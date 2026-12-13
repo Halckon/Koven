@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（标准源授权）、4/5（native 读取） |
-| 语言规范 | [Guide v0.80 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)，[启用账本](../../archive/migrations/v0.80-enablement.md) |
+| 语言规范 | [Guide v0.81 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)，[启用账本](../../archive/migrations/v0.81-enablement.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md) |
 
@@ -18,7 +18,7 @@ Guide 13 已列出 `stdin.readLine(maxBytes: Int): Result<String?, IoError>`，�
 
 ## 用户决定（2026-12-12）
 
-错误归类按推荐方案，随 Guide v0.80 写入 Guide 13（v0.78、v0.79 先后由 SPEC-0938 #808、SPEC-0927 #828 占用并合入）：
+错误归类按推荐方案，随 Guide v0.81 写入 Guide 13（v0.78、v0.79、v0.80 先后由 SPEC-0938 #808、SPEC-0927 #828、SPEC-0930 #822 占用并合入）：
 
 - maxBytes 为负报 InvalidInput，不读取 stdin。
 - 终止符之前的原始字节超过 maxBytes 报 LimitExceeded，不返回截断行。

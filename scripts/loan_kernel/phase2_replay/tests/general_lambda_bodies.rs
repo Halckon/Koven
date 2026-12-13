@@ -291,10 +291,12 @@ fn nothing_typed_calls_end_the_flow() {
             "fun f(c: Boolean) { val h = Res(1); if (c) { nope() }; eat(h); eat(h) }",
             Some(("MOVE_UNAVAILABLE", 67)),
         ),
+        // 表达式内的 Nothing 调用同样结束该路径（剩余分组 4）；另一臂交出的 `h` 已被移出（前端 L0131）。
+        (
+            "fun f() { val h = Res(1); look(if (true) h else nope()); eat(h) }",
+            Some(("MOVE_UNAVAILABLE", 61)),
+        ),
     ]);
-    // 表达式内的 Nothing 调用未建模，报告范围外。
-    let function = "fun f() { val h = Res(1); look(if (true) h else nope()); eat(h) }";
-    assert!(projected(function).is_err(), "{function}");
 }
 
 #[test]

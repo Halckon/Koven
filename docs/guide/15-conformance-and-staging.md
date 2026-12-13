@@ -1,8 +1,8 @@
-# Koven v0.80：一致性、Phase 与实施边界
+# Koven v0.81：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.80） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.80 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -447,7 +447,11 @@ socket 系统调用只经 runtime 平台适配层，不开放用户 FFI。TCP �
 
 ## v0.80 启用边界
 
-v0.80 继承 v0.79，补齐 `koven.io.stdin.readLine` 的错误归类，见[标准流与便利文件](13-program-runtime-standard-library.md#标准流与便利文件)：
+Phase 5 提供测试模式标准源，Phase 6 提供[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)。沿用已授权的名称、类型、所有权和原生入口合同。
+
+## v0.81 启用边界
+
+v0.81 继承 v0.80，补齐 `koven.io.stdin.readLine` 的错误归类，见[标准流与便利文件](13-program-runtime-standard-library.md#标准流与便利文件)：
 负上限为 InvalidInput，宿主错误沿用便利文件的分类表，超限为 LimitExceeded，非法 UTF-8 为 InvalidEncoding，
 `operation` 为 `stdin.readLine`、`path` 为 null；EINTR 自动重试，不产生 Interrupted。不新增语法与诊断码。
 Phase 2 覆盖标准源授权，Phase 4/5 覆盖无库缓冲的逐行读取。`Directory.list` 仍未实现。

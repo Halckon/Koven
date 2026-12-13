@@ -194,14 +194,15 @@ fn the_error_exit_is_a_separate_return_path() {
             vec![Disposition::Return]
         ]
     );
-    // 外层调用已求值的 own 实参在 Err 出口已交给该调用的实参，与其他跳转相同，不再作为局部回收。
+    // 外层调用已求值的 own 实参在 Err 出口已交给该调用的实参（部分调用，见 `abandon_pending`），与
+    // 其他跳转相同，不再作为局部回收。
     let mut paths =
         dispositions("fun f(own g: F): Result<Int, Int> { twof(g, num(1)?); return Result.Ok(1) }");
     paths.sort_by_key(|events| format!("{events:?}"));
     assert_eq!(
         paths,
         vec![
-            vec![Disposition::Move],
+            vec![Disposition::Own { argument: 0 }],
             vec![Disposition::Own { argument: 0 }]
         ]
     );
