@@ -375,18 +375,18 @@ impl Builder<'_> {
                         operand(put.key(), ParameterMode::Value),
                         operand(put.value(), ParameterMode::Value),
                     ];
-                    self.call_operands(operands, span)?;
+                    // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
+                    self.call_operands(operands, span, true)?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
             }
-            // 表达式内的 Nothing 调用与表达式内的跳转相同，未建模。
-            Expression::Call { .. } if self.diverges(expr)? => {
-                return Err("general: call of type Nothing inside an expression".into());
-            }
+            // Guide 06：值位置的跳转与 Nothing 调用没有正常后继，按语句级处理（外层调用已求值的
+            // own 实参被取走）；此后的求值落在不可达块中。
+            Expression::Call { .. } if self.diverges(expr)? => self.expression_statement(expr)?,
             Expression::Call { .. } => self.call(expr, span)?,
             Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
-                return Err("general: jump inside an expression".into());
+                self.expression_statement(expr)?
             }
             Expression::If { .. } | Expression::When { .. } => {
                 // 值位置的跳转在外层调用只求值了部分实参时离开，由 `abandon_pending` 取走已求值的
@@ -559,12 +559,27 @@ impl Builder<'_> {
                 self.callee_kind(callee)?
             ));
         }
-        self.call_operands(operands, span)
+        self.call_operands(operands, span, false)
     }
 
     /// 按顺序求值操作数，并把直接引用跟踪槽的操作数汇成一次调用。
-    fn call_operands(&mut self, operands: Vec<Operand>, span: Span) -> Result<(), String> {
-        self.pending.push((self.loops.len(), Vec::new()));
+    /// `late_receiver`：首个操作数（receiver）在全部实参之后才检查，实参中跳转离开时不检查它。
+    fn call_operands(
+        &mut self,
+        operands: Vec<Operand>,
+        span: Span,
+        late_receiver: bool,
+    ) -> Result<(), String> {
+        self.pending.push(super::PendingCall {
+            loops: self.loops.len(),
+            span,
+            late_receiver,
+            skip: 0,
+            parameters: Vec::new(),
+            arguments: Vec::new(),
+            reserved_receiver: false,
+            held: Vec::new(),
+        });
         let result = self.call_operands_in_frame(operands, span);
         self.pending.pop();
         result
@@ -585,8 +600,18 @@ impl Builder<'_> {
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
         let mut reserved_receiver = false;
-        for operand in operands {
+        for (index, operand) in operands.into_iter().enumerate() {
             self.release_reserved(std::mem::take(&mut held));
+            // 本操作数中的跳转离开时，此前已求值的操作数仍须检查（前端逐个实参求值即检查）。
+            if let Some(frame) = self.pending.last_mut() {
+                if index == 1 && frame.late_receiver {
+                    frame.skip = taken.len();
+                }
+                frame.parameters.clone_from(&parameters);
+                frame.arguments.clone_from(&taken);
+                frame.reserved_receiver = reserved_receiver;
+            }
+            // 本操作数求值期间的隐藏共享借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
             {
@@ -684,6 +709,9 @@ impl Builder<'_> {
                 }
                 let at = bytes(self.src.expression(operand.value)?.span());
                 held = self.hold_reserved(&reserved, at);
+                if let Some(frame) = self.pending.last_mut() {
+                    frame.held.clone_from(&held);
+                }
             }
             if operand.mode == ParameterMode::Borrow
                 && let Some((outer, parameter)) = operand.borrow_argument
@@ -738,16 +766,6 @@ impl Builder<'_> {
                         field: None,
                         receiver,
                     });
-                    if mode == Mode::Own
-                        && let Some((_, owned)) = self.pending.last_mut()
-                    {
-                        owned.push(Argument {
-                            local,
-                            span: at,
-                            field: None,
-                            receiver: false,
-                        });
-                    }
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
