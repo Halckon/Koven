@@ -230,6 +230,7 @@
   <path d="M 300 92 C 4312 92, 4312 257, 8324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4048 92, 4048 422, 7796 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 2200 92, 2200 734, 4100 734" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 5236 92, 5236 257, 10172 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -1056,6 +1057,10 @@
   <text x="4748" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
   <text x="4748" y="573" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>
   <text x="4748" y="591" text-anchor="middle" font-size="13">借用观察</text>
+  <rect x="10172" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="10292" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
+  <text x="10292" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
+  <text x="10292" y="279" text-anchor="middle" font-size="13">fine 支持</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，632 份</text>

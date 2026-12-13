@@ -1096,6 +1096,7 @@
   <path d="M 1620 413 C 26752 413, 26752 578, 51884 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 27148 413, 27148 569, 52676 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11916 101 C 32956 101, 32956 1202, 53996 1202" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11916 101 C 34936 101, 34936 257, 57956 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 12444 110 C 33352 110, 33352 257, 54260 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13236 101 C 34276 101, 34276 248, 55316 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13644 120 C 13644 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1104,6 +1105,8 @@
   <path d="M 52796 138 C 52796 170, 52268 7208, 52268 7240" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14292 110 C 34804 110, 34804 248, 55316 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14556 110 C 33220 110, 33220 6029, 51884 6029" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14820 110 C 36388 110, 36388 257, 57956 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 16404 110 C 37180 110, 37180 257, 57956 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 16932 110 C 35332 110, 35332 890, 53732 890" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53588 120 C 53588 152, 53588 188, 53588 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 34764 138 C 34764 170, 3084 188, 3084 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5084,4 +5087,8 @@
   <text x="4668" y="243" text-anchor="middle" font-size="13">SPEC-0948</text>
   <text x="4668" y="261" text-anchor="middle" font-size="13">隔离 Linux 运行峰值采</text>
   <text x="4668" y="279" text-anchor="middle" font-size="13">样并定位计时噪声</text>
+  <rect x="57956" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="58076" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
+  <text x="58076" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
+  <text x="58076" y="279" text-anchor="middle" font-size="13">fine 支持</text>
 </svg>
