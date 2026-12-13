@@ -1,8 +1,11 @@
 //! SPEC-0392 §894 `Flip '<op>'` 二元表达式翻转重构：
 //! - 支持 `==`/`!=`/`<`/`<=`/`>`/`>=`/`*`/`&&`/`||` 以及数值类型 `+` 的左右操作数互换与关系符同步反转。
 //! - 严格排除 `String` 字符串拼接 `+`、非交换运算符（`-`/`/`/`%`）、左右文本相同的无意义翻转，
-//!   以及无法证明无副作用/无陷阱的操作数（函数调用、索引、`!!`、`?`、`as`、非常量非零除数等）。
+//!   无法证明无副作用/无陷阱的操作数（函数调用、索引、`!!`、`?`、`as`、非常量非零除数等），
+//!   以及存在跨操作数判空（`== null`/`!= null`）或类型收窄（`is`/`!is`）依赖的 `&&`/`||`。
 //! - 按 Koven Pratt 运算符优先级与左结合性为互换后的操作数补充必要括号，防止语义/整数截断结果漂移。
+
+use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -90,6 +93,13 @@ pub(super) fn add_flip_binary_refactors(
         }
         if !is_provably_pure_operand(parsed, left, text, 0)
             || !is_provably_pure_operand(parsed, right, text, 0)
+        {
+            continue;
+        }
+        if matches!(
+            operator,
+            BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
+        ) && logical_operands_have_narrowing_dependency(parsed, left, right, text)
         {
             continue;
         }
@@ -271,6 +281,201 @@ fn is_provably_pure_operand(
                 | BinaryOperator::In
                 | BinaryOperator::NotIn => false,
             }
+        }
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct NarrowingTargets {
+    names: BTreeSet<String>,
+    has_unknown_or_this: bool,
+}
+
+/// 检测 `&&` / `||` 左右操作数之间是否存在判空（`== null`/`!= null`）或类型收窄（`is`/`!is`）依赖。
+/// 任何一侧对某绑定做判空/类型测试且另一侧引用同一根绑定（或收窄 `this`/无法静态归约目标）时均禁止翻转。
+fn logical_operands_have_narrowing_dependency(
+    parsed: &ParsedFile,
+    left: ExpressionId,
+    right: ExpressionId,
+    text: &str,
+) -> bool {
+    let mut left_guards = NarrowingTargets::default();
+    let mut right_guards = NarrowingTargets::default();
+    collect_narrowing_targets(parsed, left, text, 0, &mut left_guards);
+    collect_narrowing_targets(parsed, right, text, 0, &mut right_guards);
+
+    if left_guards.has_unknown_or_this || right_guards.has_unknown_or_this {
+        return true;
+    }
+    if left_guards.names.is_empty() && right_guards.names.is_empty() {
+        return false;
+    }
+
+    if !left_guards.names.is_empty() {
+        let mut right_refs = BTreeSet::new();
+        if !collect_referenced_names(parsed, right, text, 0, &mut right_refs)
+            || left_guards.names.iter().any(|n| right_refs.contains(n))
+        {
+            return true;
+        }
+    }
+    if !right_guards.names.is_empty() {
+        let mut left_refs = BTreeSet::new();
+        if !collect_referenced_names(parsed, left, text, 0, &mut left_refs)
+            || right_guards.names.iter().any(|n| left_refs.contains(n))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_narrowing_targets(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    text: &str,
+    depth: usize,
+    out: &mut NarrowingTargets,
+) {
+    if depth >= MAX_PURITY_DEPTH {
+        out.has_unknown_or_this = true;
+        return;
+    }
+    let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+        out.has_unknown_or_this = true;
+        return;
+    };
+    match *node.payload() {
+        Expression::Group { expression } => {
+            collect_narrowing_targets(parsed, expression, text, depth + 1, out);
+        }
+        Expression::Prefix {
+            operator: PrefixOperator::Not,
+            operand,
+            ..
+        } => {
+            collect_narrowing_targets(parsed, operand, text, depth + 1, out);
+        }
+        Expression::TypeTest { expression, .. } => {
+            record_narrowing_root(parsed, expression, text, depth + 1, out);
+        }
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
+            right,
+            ..
+        } => {
+            collect_narrowing_targets(parsed, left, text, depth + 1, out);
+            collect_narrowing_targets(parsed, right, text, depth + 1, out);
+        }
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            right,
+            ..
+        } => {
+            let left_null = is_null_literal(parsed, left);
+            let right_null = is_null_literal(parsed, right);
+            if left_null && !right_null {
+                record_narrowing_root(parsed, right, text, depth + 1, out);
+            } else if right_null && !left_null {
+                record_narrowing_root(parsed, left, text, depth + 1, out);
+            } else {
+                collect_narrowing_targets(parsed, left, text, depth + 1, out);
+                collect_narrowing_targets(parsed, right, text, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn record_narrowing_root(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    text: &str,
+    depth: usize,
+    out: &mut NarrowingTargets,
+) {
+    if depth >= MAX_PURITY_DEPTH {
+        out.has_unknown_or_this = true;
+        return;
+    }
+    let inner = unwrap_groups(parsed, expr_id);
+    let Ok(node) = parsed.ast().expressions().get(inner) else {
+        out.has_unknown_or_this = true;
+        return;
+    };
+    match *node.payload() {
+        Expression::Name => {
+            if let Some(name) = text.get(node.span().start()..node.span().end()) {
+                out.names.insert(name.trim().to_owned());
+            } else {
+                out.has_unknown_or_this = true;
+            }
+        }
+        Expression::Member { receiver, .. } => {
+            record_narrowing_root(parsed, receiver, text, depth + 1, out);
+        }
+        _ => {
+            out.has_unknown_or_this = true;
+        }
+    }
+}
+
+fn is_null_literal(parsed: &ParsedFile, expr_id: ExpressionId) -> bool {
+    let inner = unwrap_groups(parsed, expr_id);
+    parsed
+        .ast()
+        .expressions()
+        .get(inner)
+        .is_ok_and(|n| matches!(n.payload(), Expression::Literal(LiteralKind::Null)))
+}
+
+fn collect_referenced_names(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    text: &str,
+    depth: usize,
+    out: &mut BTreeSet<String>,
+) -> bool {
+    if depth >= MAX_PURITY_DEPTH {
+        return false;
+    }
+    let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+        return false;
+    };
+    match node.payload() {
+        Expression::Literal(_) | Expression::This => true,
+        Expression::Name => {
+            let Some(name) = text.get(node.span().start()..node.span().end()) else {
+                return false;
+            };
+            out.insert(name.trim().to_owned());
+            true
+        }
+        Expression::Group { expression } => {
+            collect_referenced_names(parsed, *expression, text, depth + 1, out)
+        }
+        Expression::Member { receiver, .. } => {
+            collect_referenced_names(parsed, *receiver, text, depth + 1, out)
+        }
+        Expression::String { parts } => parts.iter().all(|part| match part {
+            StringPart::Text(_) => true,
+            StringPart::Interpolation { expression, .. } => {
+                collect_referenced_names(parsed, *expression, text, depth + 1, out)
+            }
+            StringPart::Error(_) => false,
+        }),
+        Expression::Prefix { operand, .. } => {
+            collect_referenced_names(parsed, *operand, text, depth + 1, out)
+        }
+        Expression::TypeTest { expression, .. } | Expression::Cast { expression, .. } => {
+            collect_referenced_names(parsed, *expression, text, depth + 1, out)
+        }
+        Expression::Binary { left, right, .. } => {
+            collect_referenced_names(parsed, *left, text, depth + 1, out)
+                && collect_referenced_names(parsed, *right, text, depth + 1, out)
         }
         _ => false,
     }
