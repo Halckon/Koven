@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0949](0949-bench-evidence.md)：性能采样证据转存与离线核验。
+
 - [SPEC-0929](0929-program-performance-baseline.md)：用户程序性能基线首片，经 PR #819 合入主干并核验双宿主八份手动采样。
 
 - [SPEC-0926](0926-file-io.md)：koven.io.File 便利文件读写，经 PR #810 远端 CI 验收合入 `main@fb2a67834` 归档。
@@ -202,7 +204,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 630 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 631 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
