@@ -3,8 +3,16 @@
 use super::{Checker, OwnershipCheckingError, build};
 
 impl Checker<'_> {
+    #[cfg(test)]
     pub(in super::super) fn run(
         &mut self,
+    ) -> Result<super::super::drop_planner::Analysis, OwnershipCheckingError> {
+        self.run_with_type_validity(self.typed.has_valid_type_facts())
+    }
+
+    pub(in super::super) fn run_with_type_validity(
+        &mut self,
+        type_facts_valid: bool,
     ) -> Result<super::super::drop_planner::Analysis, OwnershipCheckingError> {
         for (item, _) in self.parsed.ast().items().iter() {
             self.collect_mutability(item)?;
@@ -21,7 +29,7 @@ impl Checker<'_> {
             self.receiver_activations.clear();
             return Err(error);
         }
-        self.plan_checked_roots()
+        self.plan_checked_roots(type_facts_valid)
     }
 
     // Do not keep Planner result/receipt slots live during recursive
@@ -43,6 +51,7 @@ impl Checker<'_> {
     #[inline(never)]
     fn plan_checked_roots(
         &mut self,
+        type_facts_valid: bool,
     ) -> Result<super::super::drop_planner::Analysis, OwnershipCheckingError> {
         let marker_obstruction = self.hold_nested_shared_obstruction();
         let (mut obstruction, mut rotating, mut direct_obstruction) = (None, None, None);
@@ -65,7 +74,7 @@ impl Checker<'_> {
             } else {
                 None
             };
-            if self.diagnostics.is_empty() && self.typed.has_valid_type_facts() {
+            if self.diagnostics.is_empty() && type_facts_valid {
                 let plan = match (named, direct_site) {
                     (Some(plan), None) => plan,
                     (None, Some(site)) => super::super::drop_planner::plan_direct(self, site)?,
