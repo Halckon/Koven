@@ -217,3 +217,68 @@ fn user_tests_can_share_the_display_path_of_an_embedded_assertion_file() {
     assert_eq!(listed["name"], "koven.test.testCustom");
     assert_eq!(listed["location"]["path"], "koven-std/koven/test/assert.ko");
 }
+
+#[test]
+fn state_assertions_borrow_payloads_and_isolate_failures() {
+    let project = TestProject::create("state-assertions");
+    let manifest = test_manifest(&project);
+    project.write("src/App.ko", "class Token(val value: Int) {}");
+    project.write(
+        "tests/State.ko",
+        r#"
+import koven.test.assertNull
+import koven.test.assertNotNull
+import koven.test.assertOk
+import koven.test.assertErr
+import koven.test.assertEquals
+
+fun present(): Token? = Token(7)
+fun missing(): Token? = null
+fun good(): Result<Token, Int> = Ok(Token(8))
+fun bad(): Result<Token, Int> = Err(9)
+fun testA(): Unit { assertNull(present()) }
+fun testB(): Unit { assertNotNull(missing()) }
+fun testC(): Unit { assertOk(bad()) }
+fun testD(): Unit { assertErr(good()) }
+fun testReuse(): Unit {
+    val value = present()
+    assertNotNull(value)
+    val empty = missing()
+    assertNull(empty)
+    assertNull(empty)
+    if (value != null) { assertEquals(7, value.value) }
+    val success = good()
+    assertOk(success)
+    assertOk(success)
+    val failure = bad()
+    assertErr(failure)
+    assertErr(failure)
+}
+"#,
+    );
+    let output = run([
+        OsStr::new("--message-format=json"),
+        OsStr::new("test"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let events: Vec<Value> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 6, "{output:?}");
+    for (event, expected) in events.iter().zip(["null", "non-null", "Ok", "Err"]) {
+        assert_eq!(event["outcome"], "aborted", "{event}");
+        assert!(
+            event["stderr"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("assertion failed: expected {expected}\n")),
+            "{event}"
+        );
+    }
+    assert_eq!(events[4]["outcome"], "passed");
+    assert_eq!(events[5]["failed"], 4);
+}

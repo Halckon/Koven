@@ -1,0 +1,18 @@
+package logs
+
+import koven.io.File
+
+fun main(args: Array<String>): Result<Unit, String> {
+    if (args.size != 1) { return Err("expected a log path") }
+    val input = File.readText(args[0], 1048576)
+    when (input) {
+        is Ok -> {
+            val report = aggregate(input.success)
+            when (report) {
+                is Ok -> return Ok(println(report.success))
+                is Err -> return Err(report.error)
+            }
+        }
+        is Err -> return Err("cannot read ${args[0].clone()}")
+    }
+}
