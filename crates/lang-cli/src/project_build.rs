@@ -149,6 +149,17 @@ fn prepare_unit(
     let user_pair =
         if lang_cli_kernel::project_path_guard::project_user_pair_enabled(descriptors.len()) {
             Some([descriptors[0].source_id(), descriptors[1].source_id()])
+        } else if mode == ProjectMode::Test {
+            // Keep the entire unit for checking. Only the production pair may
+            // supply resource facts when additional test inputs are present.
+            let mut production = descriptors
+                .iter()
+                .map(UnitSourceDescriptor::source_id)
+                .filter(|id| !test_sources.contains(id));
+            match (production.next(), production.next(), production.next()) {
+                (Some(a), Some(b), None) => Some([a, b]),
+                _ => None,
+            }
         } else {
             None
         };

@@ -68,4 +68,5 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.48 Map 中缀求值顺序启用账本](migrations/v0.48-enablement.md)
 
 - [v0.80 用户项目测试启用账本](migrations/v0.80-enablement.md)
-- [v0.81 stdin.readLine 错误归类启用账本](migrations/v0.81-enablement.md)
+- [v0.81 可空值与 Result 测试断言启用账本](migrations/v0.81-enablement.md)
+- [v0.82 stdin.readLine 错误归类启用账本](migrations/v0.82-enablement.md)

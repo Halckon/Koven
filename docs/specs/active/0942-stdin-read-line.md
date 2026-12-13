@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（标准源授权）、4/5（native 读取） |
-| 语言规范 | [Guide v0.81 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)，[启用账本](../../archive/migrations/v0.81-enablement.md) |
+| 语言规范 | [Guide v0.82 标准流与便利文件](../../guide/13-program-runtime-standard-library.md#标准流与便利文件)，[启用账本](../../archive/migrations/v0.82-enablement.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md) |
 
@@ -18,7 +18,7 @@ Guide 13 已列出 `stdin.readLine(maxBytes: Int): Result<String?, IoError>`，�
 
 ## 用户决定（2026-12-12）
 
-错误归类按推荐方案，随 Guide v0.81 写入 Guide 13（v0.78、v0.79、v0.80 先后由 SPEC-0938 #808、SPEC-0927 #828、SPEC-0930 #822 占用并合入）：
+错误归类按推荐方案，随 Guide v0.82 写入 Guide 13（v0.78–v0.81 先后由 SPEC-0938 #808、SPEC-0927 #828、SPEC-0930 #822、SPEC-0956 占用并合入）：
 
 - maxBytes 为负报 InvalidInput，不读取 stdin。
 - 终止符之前的原始字节超过 maxBytes 报 LimitExceeded，不返回截断行。
@@ -59,3 +59,4 @@ Guide 13 已列出 `stdin.readLine(maxBytes: Int): Result<String?, IoError>`，�
 | 回归（main 23b10a286 上） | fmt、clippy `-D warnings`、尺寸护栏、`lang-frontend`/`lang-codegen` 全量、`lang-cli` 全量（含 native_cli 391 项）、`check_docs` | 通过 |
 | 合入 main（v0.78）并升 v0.79 后（已作废，v0.79 被 #828 先占用） | `check_docs`、check_docs 单测 41 项、conformance 门禁 181/182 程序 10/10 regression 0、`native_cli io_` 18 项 | 通过 |
 | 合入 main（v0.79，含 SPEC-0927 net 原语）并升 v0.80 后 | `stdinReadLine` 改在 net 符号之后登记（既有编号不变，Kani tag 30，共 31 个原语）；clippy、`type_checking` 单测 116 项、`native_cli io_` 18 项、`check_docs` 及其单测 41 项、conformance 181/182 程序 10/10 regression 0 | 通过 |
+| 合入 main（v0.81，SPEC-0956 已占）并改为 v0.82 后 | v0.81 快照清单摘要 ec1e8c50…；`type_checking` 单测 116 项、所有权内核单测 5 项、`check_docs` 及其单测、fmt 通过 | 通过；native 测试本机因首次启动扫描超时，依赖 CI |

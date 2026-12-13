@@ -80,3 +80,19 @@ python3 scripts/bench_evidence.py verify .local-artifacts/perf/49084993433-1/evi
 ```
 
 两条命令均核对包身份、当前 checkout 的语料及预期字节、每次执行结果、轮次与两侧描述统计和差值。工具不执行包内代码。历史噪声判读与 Markdown 由原包摘要保护，不以新版报告器重新判定。若语料已变化，需要在保留相同输入的检出中复核。
+
+## 测量用户项目测试
+
+手动运行 [kovenc test 采样脚本](kovenc_test_bench.py)。首次可在仓库根目录用上面构建的编译器试采一例，再按需测量完整规模。
+
+```sh
+python3 -m unittest discover -s scripts/tests -p test_kovenc_test_bench.py
+python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --size 1
+mkdir -p .local-artifacts/perf
+python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --rounds 3 \
+  > .local-artifacts/perf/kovenc-test.json
+```
+
+默认依次生成 1、10、50、100 例的临时项目，每个规模跑一轮。可重复指定不同的 `--size`。每例断言同一个 internal 生产函数的返回值。每轮串行测量列举（`list`）、筛选（`filter`）和全量执行（`full`）。筛选使用完整限定名 `sample.testCase001`，固定三位编号使子串匹配只选中第一例。
+
+`koven-test-bench/1` 记录宿主系统、内核版本、架构、编译器及各输入文件的 SHA-256、参数和轮数。每个项目的 `wall_ns` 按轮次记录从发起命令到进程结束并收完输出的墙钟纳秒数，包含执行模式下的逐例编译、链接和运行。无预热，文件缓存不受控。计时后核验退出码、空 stderr、JSON Lines 事件顺序、声明位置、执行结果和末尾计数。任一失败即非零退出，整批不输出报告。大规模采样仅供手动观察，不设耗时门槛。
