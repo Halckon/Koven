@@ -80,7 +80,7 @@ impl ResourceIntake<'_> {
                         })
                     });
         }
-        let Ok(user_pair) = <&[SourceId; 2]>::try_from(project.users.as_slice()) else {
+        let Some(user_pair) = project.user_pair else {
             return false;
         };
         let encode = |id: SourceId| -> u32 {

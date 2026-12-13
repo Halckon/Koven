@@ -3,7 +3,17 @@ use crate::type_checking::{DeferredReason, IntrinsicTypeConstructor, UnitTypeKin
 
 use super::*;
 
+#[cfg(test)]
+std::thread_local! {
+    static FACT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl CompilationUnitTypes {
+    #[cfg(test)]
+    pub(crate) fn fact_check_count() -> usize {
+        FACT_CHECKS.get()
+    }
+
     /// 查询有插值的字符串已解析的执行步骤。纯文本与尚未恢复的插值均无计划。
     #[must_use]
     pub fn interpolation_plan(
@@ -644,6 +654,8 @@ impl CompilationUnitTypes {
 
     /// 同一完整判据供能力验证与后续 producer 继承；原 required-fact 校验不缩减。
     pub(crate) fn has_valid_type_facts(&self) -> bool {
+        #[cfg(test)]
+        FACT_CHECKS.set(FACT_CHECKS.get() + 1);
         self.signatures.is_valid()
             && self.storage_recovery.pending_iterations.is_empty()
             && !self

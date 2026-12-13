@@ -51,6 +51,9 @@ impl Builder<'_> {
             // 调用与（非 `?:`）二元运算交出新值，由隐藏 owner 承接，不与任何具名值别名。
             Expression::Call { .. } => None,
             Expression::Binary { operator, .. } if *operator != BinaryOperator::Elvis => None,
+            // 控制表达式的各臂交出新值（剩余分组 4）。臂中触及移动专属跟踪值时，前端把来源当作在回边
+            // 上重新求值（在臂内报 L0131），与只求值一次的 Guide 不符，报告范围外。
+            Expression::If { .. } | Expression::When { .. } if !self.touches_moved(inner)? => None,
             _ => return Err("general: loop source shape".into()),
         };
         let Some(root) = root else {

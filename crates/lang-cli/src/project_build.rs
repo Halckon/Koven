@@ -89,6 +89,7 @@ pub(crate) struct PreparedProjectUnit {
 
 #[derive(Debug)]
 pub(crate) struct ProjectResourceSources {
+    pub(crate) user_pair: Option<[SourceId; 2]>,
     pub(crate) users: Vec<SourceId>,
     pub(crate) standard: Vec<SourceId>,
 }
@@ -151,6 +152,25 @@ fn prepare_unit(
         ));
     }
     let user_count = descriptors.len();
+    // Classify only the IDs assigned to explicit user inputs, not root names
+    // or path labels that the added embedded sources may also resemble.
+    let user_pair =
+        if lang_cli_kernel::project_path_guard::project_user_pair_enabled(descriptors.len()) {
+            Some([descriptors[0].source_id(), descriptors[1].source_id()])
+        } else if mode == ProjectMode::Test {
+            // Keep the entire unit for checking. Only the production pair may
+            // supply resource facts when additional test inputs are present.
+            let mut production = descriptors
+                .iter()
+                .map(UnitSourceDescriptor::source_id)
+                .filter(|id| !test_sources.contains(id));
+            match (production.next(), production.next(), production.next()) {
+                (Some(a), Some(b), None) => Some([a, b]),
+                _ => None,
+            }
+        } else {
+            None
+        };
     let (mut name_environment, mut type_environment) = standard_environments();
     crate::standard_sources::append_project_standard_sources(
         &mut sources,
@@ -161,13 +181,23 @@ fn prepare_unit(
     )?;
     // Capture host-issued identities before name analysis sorts the descriptors.
     // A user root or path resembling a standard source confers no authority.
-    let resource_sources = (user_count == 1
-        || lang_cli_kernel::project_path_guard::project_user_pair_enabled(user_count))
-    .then(|| {
+    let admits_standard = user_count == 1
+        || lang_cli_kernel::project_path_guard::project_user_pair_enabled(user_count);
+    let resource_sources = (admits_standard || user_pair.is_some()).then(|| {
         let (users, standard) = descriptors.split_at(user_count);
+        // The test-only production pair does not widen the standard-source gate.
+        let (users, standard) = if admits_standard {
+            (
+                users.iter().map(|source| source.source_id()).collect(),
+                standard.iter().map(|source| source.source_id()).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         ProjectResourceSources {
-            users: users.iter().map(|source| source.source_id()).collect(),
-            standard: standard.iter().map(|source| source.source_id()).collect(),
+            user_pair,
+            users,
+            standard,
         }
     });
     let snapshot =

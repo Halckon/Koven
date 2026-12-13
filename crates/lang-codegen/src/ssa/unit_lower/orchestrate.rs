@@ -52,14 +52,27 @@ use root_set::lower_unit_impl;
 pub(crate) fn lower_prepared_resource_unit(
     view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     entry: DeclarationId,
-) -> Result<(Program, FunctionId), LoweringError> {
-    let (program, roots) = lower_unit_roots_with_partial(
+    test: bool,
+    display: Option<&ResolvedUnitCallInstance>,
+) -> Result<(Program, FunctionId, Option<FunctionId>), LoweringError> {
+    // Each proof needs a concrete lowering consumer even when this test
+    // never calls the production function. Only entry becomes a process root.
+    let mut entries = vec![entry];
+    if test {
+        for decl in view.names().names().index().declarations() {
+            let item = UnitItemId::new(decl.source_unit(), decl.root());
+            if decl.id() != entry && view.callers().contains_key(&item) {
+                entries.push(decl.id());
+            }
+        }
+    }
+    let (program, roots, formatter) = lower_unit_roots_with_display(
         (view.sources(), view.inputs()),
         view.names(),
         view.types(),
         view.ownership(),
         None,
-        (&[entry], false),
+        ((&entries, test), display),
         Some(view),
         None,
         None,
@@ -71,7 +84,7 @@ pub(crate) fn lower_prepared_resource_unit(
         kind: LoweringErrorKind::MissingFact,
         span: None,
     })?;
-    Ok((program, id))
+    Ok((program, id, formatter))
 }
 
 pub(crate) fn lower_prepared_loop_resource_unit(
@@ -351,7 +364,7 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
-        if let Some(prepared) = indexed_preparation {
+        if indexed_preparation.is_some() || (top_level_only && display.is_some()) {
             return super::super::unit_plan::plan_unit_root_set_inner(
                 &parsed_by_source,
                 names,
@@ -360,8 +373,8 @@ fn lower_unit_roots_with_display(
                 entries,
                 MAX_UNIT_GENERIC_INSTANCES,
                 top_level_only,
-                None,
-                Some(prepared),
+                display,
+                indexed_preparation,
             );
         }
         let normal = if top_level_only {
