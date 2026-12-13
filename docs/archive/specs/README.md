@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0930](0930-kovenc-test.md)：单项目测试发现、原生隔离执行和测试专用标准断言，在 macOS 与 Linux 通过同一组公开 CLI 验收。
+
 - [SPEC-0929](0929-program-performance-baseline.md)：用户程序性能基线首片，经 PR #819 合入主干并核验双宿主八份手动采样。
 
 - [SPEC-0926](0926-file-io.md)：koven.io.File 便利文件读写，经 PR #810 远端 CI 验收合入 `main@fb2a67834` 归档。

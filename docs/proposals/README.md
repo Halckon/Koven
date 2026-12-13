@@ -6,6 +6,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 已移入 guide，剩余候选仍未启用；普通开发任务不要读取本目录。
 
 - [面向 Agent 的 Koven 工具链](ai-native-tooling.md)：现有 CLI/LSP、借用诊断单文件试点和生产接口的验收条件
+- [用户项目测试工具 `kovenc test`（M1-S4）](kovenc-test.md)
 - [v0.44 类型、控制流与基础集合补全](v0.44-language-completion.md)：选定规则已启用，后继候选与实施验收分开
 - [v0.46 v1 待决规则定稿](v0.46-language-decisions.md)：规则已由 Guide v0.46 启用，保留范围与验收要求
 - [unsafe 与 FFI 边界](unsafe-and-ffi-boundary.md)：v0.46 从 Guide 13 移出的 `extern`/`RawPtr`/`unsafe` 草图，v2 再议

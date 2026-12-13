@@ -33,6 +33,19 @@ pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<S
 pub(crate) fn load_project_source_set(
     manifest_path: &Path,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
+    load_project_sources(manifest_path, ProjectMode::Production)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectMode {
+    Production,
+    Test,
+}
+
+pub(crate) fn load_project_sources(
+    manifest_path: &Path,
+    mode: ProjectMode,
+) -> Result<ProjectSourceSet, ProjectLoadError> {
     if manifest_path.file_name() != Some(OsStr::new("project.toml")) {
         return Err(ProjectLoadError::InvalidManifestFileName {
             path: manifest_path.to_path_buf(),
@@ -54,5 +67,5 @@ pub(crate) fn load_project_source_set(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    discovery::discover_project(manifest_dir, manifest)
+    discovery::discover_project(manifest_dir, manifest, mode)
 }
