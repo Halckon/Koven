@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 635 份"))
+ARCH(("已完成<br/>archive 636 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -201,6 +201,7 @@ subgraph Gactive["现行 active"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
+  S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -299,6 +300,7 @@ S0815 --> S0747
 S0815 --> S0817
 S0817 --> S0758
 S0817 --> S0819
+S0818 --> S0951
 S0819 --> S0903
 S0821 --> S0823
 S0821 --> S0827
@@ -631,6 +633,7 @@ ARCH --> S0953
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
+| SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](active/0953-sanitizer-all-run-ok.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
@@ -640,4 +643,4 @@ ARCH --> S0953
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（635 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（636 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

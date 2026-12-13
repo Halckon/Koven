@@ -6,7 +6,7 @@
   </defs>
   <rect width="68736" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="51760" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，635 份）</text>
+  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，636 份）</text>
   <rect x="51864" y="30" width="14536" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="59132" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="66464" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1326,6 +1326,7 @@
   <path d="M 56492 120 C 56492 152, 54644 188, 54644 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 276 C 54644 308, 52796 344, 52796 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 276 C 54644 308, 53588 344, 53588 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 54908 294 C 54908 326, 55700 344, 55700 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53588 450 C 53588 482, 53060 6584, 53060 6616" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52268 606 C 52268 638, 52004 656, 52004 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52268 606 C 52268 638, 52532 812, 52532 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1440,6 +1441,7 @@
   <path d="M 50988 110 C 51568 110, 51568 5570, 52148 5570" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51660 138 C 51660 170, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 936 C 53852 968, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 7314 C 52004 7346, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 294 C 4668 326, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5096,6 +5098,11 @@
   <rect x="3228" y="376" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="3348" y="399" text-anchor="middle" font-size="13">SPEC-0950</text>
   <text x="3348" y="417" text-anchor="middle" font-size="13">单独采样单文件 check</text>
+  <rect x="55580" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="55700" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0951</text>
+  <text x="55700" y="417" text-anchor="middle" font-size="13">泛型 class 的 com</text>
+  <text x="55700" y="435" text-anchor="middle" font-size="13">panion 泛型工厂原生构</text>
+  <text x="55700" y="453" text-anchor="middle" font-size="13">建</text>
   <rect x="52148" y="5524" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="52268" y="5547" text-anchor="middle" font-size="13" font-weight="600">SPEC-0953</text>
   <text x="52268" y="5565" text-anchor="middle" font-size="13">Linux ASan/LSa</text>
@@ -5105,4 +5112,7 @@
   <text x="2028" y="555" text-anchor="middle" font-size="13">SPEC-0955</text>
   <text x="2028" y="573" text-anchor="middle" font-size="13">消除单次前端检查中的重复校验</text>
   <text x="2028" y="591" text-anchor="middle" font-size="13">与复制</text>
+  <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
+  <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
 </svg>

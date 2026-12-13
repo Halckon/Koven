@@ -2,7 +2,9 @@
 use super::control::Rhs;
 use super::{Builder, Val};
 use crate::host::bytes;
-use koven_offline_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span, TypeClass};
+use koven_offline_kernel::input::{
+    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
+};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitReferenceTarget,
@@ -128,7 +130,8 @@ impl Builder<'_> {
                         return Err("general: index touches a tracked value".into());
                     }
                     // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
-                    if self.has_jump(*index)? {
+                    // 语法跳转之外，Nothing 调用与各臂都跳转的控制表达式同样让下标离开（复审）。
+                    if self.has_jump(*index)? || self.has_nothing(*index)? {
                         return Err("general: jump inside an index".into());
                     }
                     if self.has_lambda(*index)? {
@@ -366,6 +369,8 @@ impl Builder<'_> {
                     ];
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
+                } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
+                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -396,6 +401,55 @@ impl Builder<'_> {
             Expression::Error => return Err("general: error expression".into()),
         }
         Ok(Val::Other)
+    }
+
+    /// 顺序容器元素赋值（含复合赋值），投影为 receiver Inout、index 与右值按值的一次调用。与 Map
+    /// 下标赋值不同，前端在右值之前就检查 receiver 的可写性与可用性，所以 receiver 不晚检查。右值读取 receiver 的形状落在
+    /// 同一调用保留根的闸门内。在下方两道闸门之后，晚检查与早检查给出相同判定（右值总有正常后继，
+    /// 该路径上做完整检查）。
+    fn element_assign(
+        &mut self,
+        receiver: ExpressionId,
+        index: UnitExpressionId,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<(), String> {
+        // Guide 10 的 mutable place 只含 `var` 与 Inout 根；前端却接受 `val` 局部的元素赋值，规范
+        // 未对此作规定，报告范围外而不是交给内核一个更严的判定。Borrow 形参（前端 L0134）照常交给内核。
+        if let Some(Val::Place(local, _)) = self.name(receiver)?
+            && self.locals[local].root == Root::Owned
+            && !self.locals[local].mutable
+        {
+            return Err("general: element assignment through an immutable binding".into());
+        }
+        // 字段 receiver（`h.xs[0] = v`）：前端同样放宽 value class 不可变根的可写性，冲突诊断又标在
+        // 整个元素 place 的起点，与字段实参的区间规则不同。只投影直接作用于名称的元素赋值。
+        if !matches!(
+            self.src.expression(self.ungroup(receiver)?)?.payload(),
+            Expression::Name
+        ) {
+            return Err("general: element assignment through a member receiver".into());
+        }
+        // 前端在右值之前检查 receiver 的可写性与可用性，与存续借用的冲突却在右值之后（Guide 12 的
+        // 替换顺序）。右值可能没有正常后继时（含 Nothing 子表达式，如 `ni(boom(), 0)`）赋值不发生、
+        // 冲突不报告，单次 Inout 无法同时表达，保守地报告范围外。
+        if self.has_nothing(value)? {
+            return Err("general: element assignment of a diverging value".into());
+        }
+        // 下标先于右值求值；其中可能离开时（Nothing 子表达式），前端同样不再检查冲突（复审）。
+        if self.has_nothing(index.expression())? {
+            return Err("general: element assignment with a diverging index".into());
+        }
+        let plain = |value, mode| Operand {
+            value,
+            ..operand(index, mode)
+        };
+        let operands = vec![
+            plain(receiver, ParameterMode::Inout),
+            plain(index.expression(), ParameterMode::Value),
+            plain(value, ParameterMode::Value),
+        ];
+        self.call_operands(operands, span, false)
     }
 
     fn assign(
