@@ -39,3 +39,26 @@ python3 scripts/bench_compare.py .local-artifacts/perf/raw.json --json
 `koven-bench-host-baseline/1` 以同一二进制 A/A 的 head 侧为参考值。`aa_head` 各行依照 `aa_head_columns` 排列，包含样本数、中位数、MAD、最小值、最大值、head 侧噪声标志和两侧校准判读。`ab_status` 来自同作业的历史版本对照，`ab_changes` 仅列触发调查的变化。噪声超线的指标需重新采集才能判断方向。跨作业摘要仅供观察趋势。
 
 本批 Linux 运行 RSS 在每个作业内均为常量，无法据此判断负载的内存差异。macOS 的全部 13 项程序均出现编译墙时噪声超线。具体分布见[托管验收](../docs/archive/specs/0929-program-performance-baseline.md#托管验收)。
+
+## 到期前转存和离线核验
+
+从成功的 Performance A/B 作业获取 run ID、attempt、宿主和工作流 checkout 的完整 SHA。该 SHA 标识采样脚本与语料，可能和测量的编译器版本不同。在语料与该作业一致的检出目录下，用已登录且能读取仓库 Actions 的 `gh` 执行。下例复用一次实际 Linux 作业的参数，到期后请换成新作业。
+
+```sh
+python3 scripts/bench_evidence.py capture \
+  --run 49084993433 --attempt 1 --host linux \
+  --harness 721eae7e140a1ff5da9c87fd032959d298012120 \
+  --output .local-artifacts/perf/49084993433-1
+```
+
+命令只读访问 Halckon/Koven。通过核验后一次性发布 `evidence.zip` 和 `receipt.json`，目标目录必须尚不存在。核对输出中的 base、head、负载组和二进制对照方式，按[证据保留规则](../docs/development/testing.md#证据保留)将目录放入长期存储，并在独立的验收账本登记 ZIP 摘要与采样器 SHA。原始包不入 Git。
+
+离线核对时从受审账本取得两个固定值。下面的示例读取上一步保存的 ZIP，不依赖 GitHub、网络或同目录的索引。
+
+```sh
+python3 scripts/bench_evidence.py verify .local-artifacts/perf/49084993433-1/evidence.zip \
+  --sha256 b332c72be3651f6b1c8a9426ce36caf4f1eeefe4879b4661189368eef588e667 \
+  --harness 721eae7e140a1ff5da9c87fd032959d298012120
+```
+
+两条命令均核对包身份、当前 checkout 的语料及预期字节、每次执行结果、轮次与两侧描述统计和差值。工具不执行包内代码。历史噪声判读与 Markdown 由原包摘要保护，不以新版报告器重新判定。若语料已变化，需要在保留相同输入的检出中复核。
