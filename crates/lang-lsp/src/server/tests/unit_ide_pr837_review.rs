@@ -503,3 +503,106 @@ fn pr837_if_to_when_64_branch_cap_does_not_truncate() {
 
     shutdown_server(&client, handle);
 }
+
+#[test]
+fn pr837_flip_logical_guards_null_and_type_narrowing() {
+    let (client, handle) = spawn_server();
+    initialize_server(&client);
+
+    let src = "\
+class Box(val v: Int)
+enum class Maybe {
+    None,
+    Some(x: Int)
+}
+fun narrowingGuards(a: Box?, b: Box?, e: Maybe, flag: Boolean): Boolean {
+    val n1 = b != null && b.v > 0
+    val n2 = null != b && b.v > 0
+    val n3 = b == null || b.v > 0
+    val n4 = !(b == null) && b.v > 0
+    val n5 = (b != null && flag) && b.v > 0
+    val t1 = b is Box && b.v > 0
+    val t2 = b !is Box || b.v > 0
+    val t3 = e is Maybe.Some && e.x > 0
+    val t4 = e !is Maybe.Some || e.x > 0
+    val rev = b?.v == 1 && b != null
+    val indep = a != null && b != null
+    return n1 || n2 || n3 || n4 || n5 || t1 || t2 || t3 || t4 || rev || indep
+}
+";
+    let uri = test_uri("flip_narrowing_guards.ko");
+    let d_init = open_doc(&client, &uri, src);
+    assert!(
+        d_init.diagnostics.is_empty(),
+        "seed narrowing cases must type-check cleanly: {:?}",
+        d_init.diagnostics
+    );
+
+    for (req_id, needle, label) in [
+        (40, "b != null && b.v", "b != null && b.v > 0"),
+        (41, "null != b && b.v", "null != b && b.v > 0"),
+        (42, "b == null || b.v", "b == null || b.v > 0"),
+        (43, "!(b == null) && b.v", "!(b == null) && b.v > 0"),
+        (44, "flag) && b.v", "(b != null && flag) && b.v > 0"),
+        (45, "b is Box && b.v", "b is Box && b.v > 0"),
+        (46, "b !is Box || b.v", "b !is Box || b.v > 0"),
+        (47, "e is Maybe.Some && e.x", "e is Maybe.Some && e.x > 0"),
+        (48, "e !is Maybe.Some || e.x", "e !is Maybe.Some || e.x > 0"),
+        (49, "b?.v == 1 && b != null", "b?.v == 1 && b != null"),
+    ] {
+        // Place cursor directly on the `&&` or `||` operator token.
+        let op_offset = needle
+            .find("&&")
+            .or_else(|| needle.find("||"))
+            .expect("logical op in needle");
+        let base = pos_of(src, needle, 0);
+        let pos = Position::new(base.line, base.character + op_offset as u32);
+        let acts = request_code_actions(
+            &client,
+            req_id,
+            &uri,
+            Range::new(pos, pos),
+            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+        );
+        assert!(
+            !acts
+                .iter()
+                .any(|a| a.title == "Flip '&&'" || a.title == "Flip '||'"),
+            "must NOT offer logical Flip when narrowing/null-check depends on operand order ({label}), got: {:?}",
+            acts.iter().map(|a| &a.title).collect::<Vec<_>>()
+        );
+    }
+
+    // Independent null checks `a != null && b != null` have no cross-operand narrowing dependency.
+    let indep_base = pos_of(src, "a != null && b != null", 0);
+    let indep_pos = Position::new(indep_base.line, indep_base.character + 10);
+    let acts_indep = request_code_actions(
+        &client,
+        50,
+        &uri,
+        Range::new(indep_pos, indep_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let flip_indep = acts_indep
+        .iter()
+        .find(|a| a.title == "Flip '&&'")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Flip '&&' on independent `a != null && b != null`, got: {:?}",
+                acts_indep.iter().map(|a| &a.title).collect::<Vec<_>>()
+            )
+        });
+    let upd_indep = apply_workspace_edit(src, flip_indep.edit.as_ref().expect("edit"));
+    assert!(
+        upd_indep.contains("val indep = b != null && a != null"),
+        "expected flipped independent null checks:\n{upd_indep}"
+    );
+    let after_indep = change_doc(&client, &uri, 2, &upd_indep);
+    assert!(
+        after_indep.diagnostics.is_empty(),
+        "flipped independent null checks must compile cleanly: {:?}",
+        after_indep.diagnostics
+    );
+
+    shutdown_server(&client, handle);
+}
