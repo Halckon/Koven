@@ -186,10 +186,12 @@ fn build(source_text: &str) -> (TestDirectory, PathBuf) {
     (directory, executable)
 }
 
-/// 用 NET0 的 `TcpListener.bind` 绑定 `ip:port`，打印实际地址或错误分类。
-fn bind_and_report(ip: &str, port: u16) -> String {
-    let program = format!(
+/// 用 NET0 的 `TcpListener.bind` 监听 `ip:0`，把实际端口（或错误分类）写入 `ready` 文件后保持
+/// 监听，直到 `go` 文件出现才退出。用文件而非 stdout 交接，避免输出缓冲。
+fn holding_program(ip: &str) -> String {
+    format!(
         r#"
+import koven.io.*
 import koven.net.*
 
 fun kindName(error: NetError): String = when (error.kind) {{
@@ -198,61 +200,103 @@ fun kindName(error: NetError): String = when (error.kind) {{
     else -> "other"
 }}
 
-fun show(listener: TcpListener): Unit {{
-    val addr = listener.localAddr()
-    when (addr) {{
-        is Ok -> println(formatAddr(addr.success))
-        is Err -> println("localAddr " + kindName(addr.error))
-    }}
+fun present(path: String): Boolean {{
+    val r = File.readBytes(path, 16)
+    return r is Ok
 }}
 
-fun formatAddr(addr: SocketAddr): String = "${{addr}}"
+fun waitFor(path: String): Unit {{
+    while (!present(path)) {{}}
+}}
 
-fun main(): Unit {{
-    val r = TcpListener.bind(SocketAddr({ip}, {port}u))
+fun portOf(addr: SocketAddr): String = "${{addr.port}}"
+
+fun portText(listener: TcpListener): String {{
+    val addr = listener.localAddr()
+    if (addr is Ok) {{
+        return portOf(addr.success)
+    }}
+    return "localAddr failed"
+}}
+
+fun hold(listener: TcpListener, ready: String, go: String): Unit {{
+    val written = File.writeText(ready, portText(listener))
+    waitFor(go)
+}}
+
+fun main(args: Array<String>): Unit {{
+    val r = TcpListener.bind(SocketAddr({ip}, 0u))
     when (r) {{
-        is Ok -> show(r.success)
-        is Err -> println("bind " + kindName(r.error))
+        is Ok -> hold(r.success, args[0], args[1])
+        is Err -> {{
+            val written = File.writeText(args[0], "bind " + kindName(r.error))
+        }}
     }}
 }}
 "#
-    );
-    let (_directory, executable) = build(&program);
-    let output = Command::new(&executable).output().unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    String::from_utf8(output.stdout).unwrap()
+    )
 }
 
-/// 适配层：`TcpListener.bind([::]:P)` 设了 `IPV6_V6ONLY`。宿主先占住 IPv4 通配 `0.0.0.0:P`；
-/// 双栈 IPv6 通配监听与之冲突（宿主对照），v6-only 监听不冲突。所以 NET0 的 bind 成功即证明
-/// 选项生效；同端口的 IPv4 bind 报 AddressInUse 是适配层的正对照。监听不产生连接流量。
+/// 启动 `holding_program`，等待 `ready` 文件给出端口，在监听存活期间运行 `probe`，
+/// 然后写 `go` 让程序退出并核对退出码。
+fn with_holding_listener(ip: &str, probe: impl FnOnce(u16)) {
+    let (directory, executable) = build(&holding_program(ip));
+    let ready = directory.join("ready");
+    let go = directory.join("go");
+    let mut child = Command::new(&executable)
+        .arg(&ready)
+        .arg(&go)
+        .spawn()
+        .expect("program must start");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let text = loop {
+        if let Ok(text) = std::fs::read_to_string(&ready)
+            && !text.is_empty()
+        {
+            break text;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("listener program never reported its port");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let port = text.trim().parse::<u16>().unwrap_or_else(|_| {
+        let _ = child.wait();
+        blocked("TcpListener.bind([::]:0)", text.trim())
+    });
+    assert_ne!(port, 0);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| probe(port)));
+    std::fs::write(&go, b"go").unwrap();
+    let status = child.wait().unwrap();
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+    assert!(status.success(), "{status:?}");
+}
+
+/// 适配层：`TcpListener.bind([::]:0)` 设了 `IPV6_V6ONLY`。监听存活期间，`[::1]` 连接被内核接入
+/// backlog（正对照：监听确实在该端口），而 IPv4 回环连接同一端口被拒绝。宿主层测试里的双栈对照
+/// 证明同一宿主上非 v6-only 的通配监听会接入 IPv4，所以拒绝来自该选项。
+///
+/// 不用「IPv4 通配监听占住端口后 IPv6 通配 bind 是否冲突」判定：macOS 允许双栈通配与 IPv4
+/// 通配共存，该对照无法区分。
 #[test]
 fn ipv6_preflight_adapter_wildcard_listener_is_v6_only() {
-    let holder = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
-        .expect("IPv4 wildcard holder");
-    let port = holder.local_addr().unwrap().port();
-
-    match ipv6_wildcard_listener(port, false) {
-        Err(error) if error.raw_os_error() == Some(libc::EADDRINUSE) => {}
-        Err(error) => blocked("dual-stack conflict control", error),
-        Ok(_) => blocked(
-            "dual-stack conflict control",
-            "host lets a dual-stack [::] listener share an IPv4 wildcard port, so bind cannot tell v6-only apart",
-        ),
-    }
-    let v6_only = ipv6_wildcard_listener(port, true)
-        .unwrap_or_else(|error| blocked("v6-only host control on the held port", error));
-    drop(v6_only);
-
-    assert_eq!(
-        bind_and_report("IpAddr.V6(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)", port),
-        format!("[::]:{port}\n"),
-        "TcpListener.bind([::]) must be v6-only and coexist with the IPv4 holder"
-    );
-    assert_eq!(
-        bind_and_report("IpAddr.V4(0u, 0u, 0u, 0u)", port),
-        "bind in-use\n",
-        "IPv4 bind on the held port is the adapter's positive control"
-    );
-    drop(holder);
+    with_holding_listener("IpAddr.V6(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u)", |port| {
+        let target = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0));
+        TcpStream::connect_timeout(&target, IO_TIMEOUT)
+            .unwrap_or_else(|error| blocked("connect [::1] to the adapter listener", error));
+        match TcpStream::connect_timeout(&loopback_v4(port), IO_TIMEOUT) {
+            Err(error) => assert_eq!(
+                error.kind(),
+                ErrorKind::ConnectionRefused,
+                "IPv4 into the adapter's [::] listener must be refused: {error}"
+            ),
+            Ok(stream) => panic!(
+                "IPv4 connection entered TcpListener.bind([::]) (peer {:?}); IPV6_V6ONLY is not set",
+                stream.peer_addr()
+            ),
+        }
+    });
 }
