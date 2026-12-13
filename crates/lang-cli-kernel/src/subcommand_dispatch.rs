@@ -19,6 +19,8 @@ pub enum SubcommandRoute {
     Build,
     /// `run` 子命令。
     Run,
+    /// 用户项目测试。
+    Test,
     /// 未知子命令。
     Unknown,
     /// 缺失子命令。
@@ -41,6 +43,7 @@ pub fn classify_subcommand(command: Option<&str>) -> SubcommandRoute {
         "check" => SubcommandRoute::Check,
         "build" => SubcommandRoute::Build,
         "run" => SubcommandRoute::Run,
+        "test" => SubcommandRoute::Test,
         _ => SubcommandRoute::Unknown,
     }
 }

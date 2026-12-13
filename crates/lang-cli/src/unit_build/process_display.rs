@@ -9,12 +9,13 @@ pub(super) fn complete_selected<'a>(
     selection: UnitEntrySelection<'_>,
     checked: CheckedUnit<'a>,
 ) -> Result<(CheckedUnit<'a>, NativeUnitEntry), UnitBuildError> {
-    let (typed, owned) = match &checked.products {
-        CheckedProducts::Basic { typed, owned, .. } => (typed.types(), Some(owned.ownership())),
-        CheckedProducts::Constant { typed, owned } => (typed.types(), Some(owned.ownership())),
-        CheckedProducts::PreparedResource { typed, .. }
-        | CheckedProducts::PreparedLoopResource { typed, .. }
-        | CheckedProducts::PreparedMixedLoop { typed, .. } => (typed.types(), None),
+    let typed = checked.types();
+    let owned = match &checked.products {
+        CheckedProducts::Basic { owned, .. } => Some(owned.ownership()),
+        CheckedProducts::Constant { owned, .. } => Some(owned.ownership()),
+        CheckedProducts::PreparedResource { .. }
+        | CheckedProducts::PreparedLoopResource { .. }
+        | CheckedProducts::PreparedMixedLoop { .. } => None,
     };
     let names = checked.names;
     let inputs = snapshot.inputs();

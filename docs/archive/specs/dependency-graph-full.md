@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，633 份）"]
+subgraph Garchive["已完成（archive，634 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -639,6 +639,7 @@ subgraph Garchive["已完成（archive，633 份）"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
   S0929["S0929<br/>用户程序性能基线首片"]
+  S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
   S0948["S0948<br/>隔离 Linux 运行峰值采样并定位计时噪声"]
   S0949["S0949<br/>性能采样证据转存与离线核验"]
   S0950["S0950<br/>单独采样单文件 check"]
@@ -2913,6 +2914,7 @@ S0949 --> S0950
 | SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
 | SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
 | SPEC-0929 | archive | [0929-program-performance-baseline.md](0929-program-performance-baseline.md) |
+| SPEC-0930 | archive | [0930-kovenc-test.md](0930-kovenc-test.md) |
 | SPEC-0948 | archive | [0948-bench-measurement.md](0948-bench-measurement.md) |
 | SPEC-0949 | archive | [0949-bench-evidence.md](0949-bench-evidence.md) |
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |

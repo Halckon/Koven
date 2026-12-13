@@ -12,7 +12,16 @@ fn verify_cli_subcommand_missing_and_help_exhaustive() {
 #[kani::proof]
 #[kani::unwind(32)]
 fn verify_cli_subcommand_core_commands_routed() {
-    let cmds = ["source-set", "doc", "format", "check", "build", "run"];
+    assert_eq!(classify_subcommand(Some("test")), SubcommandRoute::Test);
+    let cmds = [
+        "source-set",
+        "doc",
+        "format",
+        "check",
+        "build",
+        "run",
+        "test",
+    ];
     let idx: usize = kani::any();
     kani::assume(idx < cmds.len());
     assert_ne!(
