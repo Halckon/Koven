@@ -1436,6 +1436,7 @@
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51516 92 C 54604 92, 54604 257, 57692 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53588 936 C 53588 968, 51740 7364, 51740 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51740 7314 C 51740 7346, 51740 7364, 51740 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
@@ -5075,4 +5076,8 @@
   <text x="51740" y="7419" text-anchor="middle" font-size="13" font-weight="600">SPEC-0943</text>
   <text x="51740" y="7437" text-anchor="middle" font-size="13">条件消费前的资源获取与可失败</text>
   <text x="51740" y="7455" text-anchor="middle" font-size="13">借用观察</text>
+  <rect x="57692" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="57812" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0948</text>
+  <text x="57812" y="261" text-anchor="middle" font-size="13">隔离 Linux 运行峰值采</text>
+  <text x="57812" y="279" text-anchor="middle" font-size="13">样并定位计时噪声</text>
 </svg>
