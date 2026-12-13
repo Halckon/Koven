@@ -78,38 +78,41 @@ impl BodyChecker<'_> {
             }));
         }
         let (parameters, result) = kind.signature();
-        let mode = if kind.consumes_operands() {
-            ParameterMode::Value
-        } else {
-            ParameterMode::Borrow
-        };
         let parameters = parameters
             .iter()
-            .map(|shape| MappedParameter {
+            .enumerate()
+            .map(|(index, shape)| MappedParameter {
                 name: None,
-                mode,
+                mode: if kind.consumes_operands() {
+                    ParameterMode::Value
+                } else if kind.exclusive_operand(index) {
+                    ParameterMode::Inout
+                } else {
+                    ParameterMode::Borrow
+                },
                 ty: self.text_operand_type(*shape),
                 span: None,
             })
             .collect::<Vec<_>>();
-        let mapping =
-            match map_arguments(self.sources, &parameters, arguments, span, |_| Ok(false))? {
-                Ok(mapping) => mapping,
-                Err(error) => {
-                    self.emit_mapping_error(error)?;
-                    let mut flow = super::super::call_operand_flow::CallOperandFlow::new(
-                        self.tracks_pending_call_flow(),
-                    );
-                    for argument in arguments {
-                        flow.check(self, source, argument.value, None, None, return_type)?;
-                    }
-                    flow.record_completion(self, UnitExpressionId::new(source, expression));
-                    return Ok(Some(ExpressionCheck {
-                        ty: self.error_type(),
-                        falls_through: flow.falls_through(),
-                    }));
+        let mapping = match map_arguments(self.sources, &parameters, arguments, span, |argument| {
+            Ok(self.is_inout_argument_syntax(source, argument))
+        })? {
+            Ok(mapping) => mapping,
+            Err(error) => {
+                self.emit_mapping_error(error)?;
+                let mut flow = super::super::call_operand_flow::CallOperandFlow::new(
+                    self.tracks_pending_call_flow(),
+                );
+                for argument in arguments {
+                    flow.check(self, source, argument.value, None, None, return_type)?;
                 }
-            };
+                flow.record_completion(self, UnitExpressionId::new(source, expression));
+                return Ok(Some(ExpressionCheck {
+                    ty: self.error_type(),
+                    falls_through: flow.falls_through(),
+                }));
+            }
+        };
         let candidate = CallCandidate {
             target: UnitCallTarget::External(external),
             declaration_span: None,
