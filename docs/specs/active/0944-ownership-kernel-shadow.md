@@ -58,16 +58,16 @@
 
 ## 5. 验收标准
 
-- [ ] 内核原有测试在新 crate 与离线差分包中全部通过，总数不变；`cargo clippy -p lang-frontend-kernel --all-targets -- -D warnings` 通过。
-- [ ] `python3 scripts/check_workspace_dependencies.py` 报告 8 个成员、7 条边。
-- [ ] `phase2_replay` 全部测试经生产投影通过；语料对照的可对照数与不一致数不劣于迁移前（1620 例、0 不一致）。
-- [ ] 影子入口的 `lang-frontend` 定向测试：一致、三类分歧（以注入的测试内核结果构造）、范围外，以及报告排序的确定性。
+- [x] 内核原有测试在新 crate 与离线差分包中全部通过，总数不变；`cargo clippy -p lang-frontend-kernel --all-targets -- -D warnings` 通过。
+- [x] `python3 scripts/check_workspace_dependencies.py` 报告 8 个成员、7 条边。
+- [x] `phase2_replay` 全部测试经生产投影通过；语料对照的可对照数与不一致数不劣于迁移前（1620 例、0 不一致）。
+- [x] 影子入口的 `lang-frontend` 定向测试：一致、三类分歧（以注入的测试内核结果构造）、范围外，以及报告排序的确定性。
 - [ ] CLI 集成测试：开关关闭时输出与退出码和基线逐字节相同；开启时报告出现在 stderr，退出码不变。
-- [ ] 用开关对 `conformance/` 全部用例运行 `kovenc check`，分歧数为 0；记录一致数与范围外数。
-- [ ] 手写 Rust 文件不超过 1000 行软上限，或按尺寸护栏登记例外。
-- [ ] Architecture 所有权与 workspace 页更新为实现后的事实。
-- [ ] compile-pass / compile-fail 用例：N/A，本切片不改变语言行为。
-- [ ] 表面语法增量门禁：N/A。
+- [x] 用开关对 `conformance/` 全部用例运行 `kovenc check`，分歧数为 0；记录一致数与范围外数。
+- [x] 手写 Rust 文件不超过 1000 行软上限，或按尺寸护栏登记例外。
+- [x] Architecture 更新为实现后的事实：workspace 页与新页[所有权内核影子对照](../../architecture/ownership-kernel-shadow.md)（所有权入口页已达 200 行上限，不再增长）。
+- [x] compile-pass / compile-fail 用例：N/A，本切片不改变语言行为。
+- [x] 表面语法增量门禁：N/A。
 
 ## 6. 技术方案与边界
 
@@ -91,7 +91,7 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 2. [x] 投影迁入 `lang-frontend`，宿主改用生产投影 → 验证：宿主测试与语料对照不退化；新模块定向测试。
 3. [x] 影子入口与对照报告 → 验证：`lang-frontend` 定向测试。
 4. [x] CLI 隐藏开关 → 验证：CLI 集成测试；`conformance/` 全量影子运行。
-5. [ ] 同步 Architecture 与本 Spec 验收记录 → 验证：`python3 scripts/check_docs.py`。
+5. [x] 同步 Architecture 与本 Spec 验收记录 → 验证：`python3 scripts/check_docs.py`。
 
 ## 8. 提交计划
 
@@ -110,4 +110,19 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
-| 〈待填写〉 | 未执行 |  |
+| `cargo test -p lang-frontend-kernel`；`cargo clippy -p lang-frontend-kernel --all-targets -D warnings` | 224 passed；clippy 通过 | — |
+| `scripts/loan_kernel/rust` 离线差分包 `cargo test` | 124 passed（224 + 124 = 348，与迁移前总数相同） | — |
+| `python3 scripts/check_workspace_dependencies.py` | 8 个成员、7 条边 | — |
+| `phase2_replay` 宿主测试（经生产投影） | 532 passed | — |
+| 语料对照 `projection_coverage`（crates、conformance、scripts、docs、editors） | with_slots 1622、both_accept 1579、both_reject 43、不一致 0、panics 0（迁移前 1620、0） | 1622 含 g10 合并后的覆盖 |
+| Python 差分 unittest（caller_rust_transport、field_reborrow_matrix、phase2_baseline_replay、kernel_differential、field_matrix_host） | 52 passed | — |
+| `cargo test -p lang-frontend` | 4558 passed，其中 `kernel_projection` 定向 11 项（一致、静默丢失、内核更严、区间不同、内核失败、范围外、前端不支持；compare 的 source、半开区间、severity、不支持码过滤） | 排序确定性由 CLI 测试覆盖 |
+| `cargo test -p lang-cli --test ownership_shadow_cli` | 6 passed（接受、拒绝同点一致、类型错误未对照、仅 `1` 开启、范围外按源码顺序且重复运行一致、`koven-std/` 路径的用户文件仍对照） | — |
+| 变异：CLI 3 项、排序 1 项、compare 过滤与内核失败 5 项 | 全部被测试捕获 | — |
+| 开关关闭 vs 影子改动前基线（1488755cc）对全仓 778 个 `.ko` 运行 `kovenc check` | 退出码、stdout、stderr 778/778 逐字节相同 | — |
+| 开关开启 vs 关闭，同 778 个文件 | 退出码与 stdout 相同；stderr 去掉报告行后逐字节相同；2262 函数：一致 2244、分歧 0、范围外 18 | — |
+| `conformance/` 192 个文件开启开关 | 258 函数：一致 252、分歧 0、范围外 6；20 个文件未对照（名称/类型阶段报错的负例与常量单元） | — |
+| 新上下文复审（两轮） | 第一轮 7 项（内核失败口径、标准源码按显示名识别等）已修复；复核通过，剩余 2 项轻微问题已修复 | — |
+| 手写 Rust 文件行数 | 最大 `unit_build.rs` 913 行、`kernel_projection/mod.rs` 899 行，未超 1000 | — |
+| `cargo test -p lang-cli` 全量（`--no-fail-fast`） | 704 项：首轮 688 passed、16 项原生执行超过 10 秒被杀；这 16 项以 `--test-threads=2` 重跑 16 passed | 超时发生于本机高负载与 macOS 首次启动扫描期间（新二进制首启约 6–18 秒，程序本身 0.00s）；超时的是被测原生程序，开关关闭时不运行内核，且全仓 `check` 输出与基线逐字节相同 |
+| `python3 scripts/check_docs.py` | 通过；投影迁移导致的 4 处开发计划链接已改指新位置 | — |

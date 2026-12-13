@@ -33,46 +33,44 @@ const NET_PATH: &str = "koven/net/net.ko";
 const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
-/// 全部标准源码的逻辑路径。
-const STANDARD_PATHS: [&str; 12] = [
-    RANGE_PATH,
-    RESULT_PATH,
-    TEXT_PATH,
-    DISPLAY_PATH,
-    IO_PATH,
-    PAIR_PATH,
-    STDOUT_PATH,
-    STDERR_PATH,
-    MATH_PATH,
-    CONCURRENT_PATH,
-    FILE_PATH,
-    NET_PATH,
+/// 内嵌文本的标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
+/// 判断。新增标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
+const EMBEDDED_STANDARD: [(&str, &str); 11] = [
+    (RANGE_PATH, RANGE_TEXT),
+    (RESULT_PATH, RESULT_TEXT),
+    (TEXT_PATH, TEXT_TEXT),
+    (IO_PATH, IO_TEXT),
+    (PAIR_PATH, PAIR_TEXT),
+    (STDOUT_PATH, STDOUT_TEXT),
+    (STDERR_PATH, STDERR_TEXT),
+    (MATH_PATH, MATH_TEXT),
+    (CONCURRENT_PATH, CONCURRENT_TEXT),
+    (FILE_PATH, FILE_TEXT),
+    (NET_PATH, NET_TEXT),
 ];
 
+/// 逻辑路径是否属于某份标准源码。
+fn is_standard_path(path: &str) -> bool {
+    path == DISPLAY_PATH
+        || EMBEDDED_STANDARD
+            .iter()
+            .any(|(standard, _)| *standard == path)
+}
+
 /// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份内嵌
-/// 标准源码（`display` 文本由 frontend 生成，按其逻辑路径与 root 下的同组身份判断）的输入是标准
-/// 源码。用户文件只有逐字复制标准源码且使用同一逻辑路径时才会被排除；这样的文件与真正的标准
-/// 源码声明同一 package 与同名声明，在名称阶段即报错，不会走到所有权对照。
+/// 标准源码的输入是标准源码；`display` 按其逻辑路径与这些标准源码同 root 判断（
+/// [`available_standard_root`] 保证标准 root 不与持有标准逻辑路径的用户 root 相同）。用户文件
+/// 只有逐字复制标准源码且使用同一逻辑路径时才会被排除；这样的文件与真正的标准源码声明同一
+/// package 与同名声明，在更早阶段即报错，不会走到所有权对照。
 pub(crate) fn user_source_ids(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
 ) -> Vec<SourceId> {
     let embedded = |input: &SourceUnitInput<'_>| {
         let text = sources.source_text(input.source_id()).ok();
-        match input.logical_path() {
-            Some(RANGE_PATH) => text == Some(RANGE_TEXT),
-            Some(RESULT_PATH) => text == Some(RESULT_TEXT),
-            Some(TEXT_PATH) => text == Some(TEXT_TEXT),
-            Some(IO_PATH) => text == Some(IO_TEXT),
-            Some(PAIR_PATH) => text == Some(PAIR_TEXT),
-            Some(STDOUT_PATH) => text == Some(STDOUT_TEXT),
-            Some(STDERR_PATH) => text == Some(STDERR_TEXT),
-            Some(MATH_PATH) => text == Some(MATH_TEXT),
-            Some(CONCURRENT_PATH) => text == Some(CONCURRENT_TEXT),
-            Some(FILE_PATH) => text == Some(FILE_TEXT),
-            Some(NET_PATH) => text == Some(NET_TEXT),
-            _ => false,
-        }
+        EMBEDDED_STANDARD
+            .iter()
+            .any(|(path, standard)| input.logical_path() == Some(*path) && text == Some(*standard))
     };
     // 标准 root：持有嵌入文本标准源码的 root；display 与它们同 root 追加。
     let standard_root = inputs
@@ -194,11 +192,7 @@ pub(crate) fn append_standard_sources(
 fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
     let occupied = descriptors
         .iter()
-        .filter(|source| {
-            source
-                .logical_path()
-                .is_some_and(|path| STANDARD_PATHS.contains(&path))
-        })
+        .filter(|source| source.logical_path().is_some_and(is_standard_path))
         .filter_map(UnitSourceDescriptor::root_identity)
         .collect::<BTreeSet<_>>();
     let mut root = STANDARD_ROOT.to_owned();

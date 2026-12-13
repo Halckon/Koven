@@ -1574,7 +1574,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 跨语句借用 P1：借用返回函数体
 
-按[跨语句借用](offline-kernel-persistent-borrows.md)的 P1，借用返回函数 `: borrow T from p` 进入通用投影，内核不变，见 [borrow_return](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_return.rs)。来源合同（L0162、L0164）由前端判定，根级内核不表达，所以投影只承认前端可证明来源的写法的一个子集，返回值投影为对来源的共享读取：
+按[跨语句借用](offline-kernel-persistent-borrows.md)的 P1，借用返回函数 `: borrow T from p` 进入通用投影，内核不变，见 [borrow_return](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs)。来源合同（L0162、L0164）由前端判定，根级内核不表达，所以投影只承认前端可证明来源的写法的一个子集，返回值投影为对来源的共享读取：
 
 - 来源必须是 Borrow 模式的具名形参。receiver、Inout 与 Own 来源，以及新 carrier 结果，报告范围外。
 - 返回值的类型必须等于声明的结果类型；不相等就需要可空转换，前端拒绝。
@@ -1619,7 +1619,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 与 proposal 的两处差别：派生借用由宿主折算到同一根，并对父借用发出一次 `BorrowUse`，内核不需要借用到借用的边；借用局部作 Own 或 Inout 实参（前端 L0133）由宿主报告范围外，未单列 `BORROW_MOVE`。
 
-宿主见 [borrow_local](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_local.rs)：
+宿主见 [borrow_local](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_local.rs)：
 
 - 初值只承认字段链（根为跟踪槽、Borrow 形参或另一借用局部）与指向源码声明、无 receiver、无 Inout 实参的借用调用。借用调用的来源区间取调用末尾：同一调用先借出来源再交付它时，前端只报冲突（语料 `overlap_owned_after_borrow`）。
 - 对借用局部的读取与 Borrow 实参投影为 `BorrowUse`。移出借用局部、需要类型转换的初值、循环体内的声明（前端 L0164）与 lambda 捕获报告范围外。以 Borrow 形参为根的借用局部不产生内核操作。
@@ -1644,7 +1644,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 跨语句借用 P3：借用式 `for`
 
-按[跨语句借用](offline-kernel-persistent-borrows.md)的 P3 与 Guide 12 §37，测试宿主把借用式 `for` 投影到 P2 的借用局部上，仍不接入生产。宿主见 [borrow_for](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_for.rs)：
+按[跨语句借用](offline-kernel-persistent-borrows.md)的 P3 与 Guide 12 §37，测试宿主把借用式 `for` 投影到 P2 的借用局部上，仍不接入生产。宿主见 [borrow_for](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_for.rs)：
 
 - 具名 owned source（跟踪槽或以它为根的字段链）求值后开启隐藏借用，覆盖循环体与回边。正常耗尽经单独的块关闭；`break` 在本轮作用域清理之后关闭；`return` 在返回值交付之后关闭；`continue` 保留。两条离开路径因此不会重复关闭。
 - source 为借用局部时只发出一次 `BorrowUse`：它所在块含 `for`，不是直线块，本就持有到作用域退出。Borrow/Inout 形参不可移动，不建借用。
@@ -1744,7 +1744,7 @@ P3 之后，`&&`、`||` 的右操作数触及跟踪值是通用投影范围外�
 - `!!` 包住临时值的移动专属字段或元素（`take(mkn().r!!)`、`look(mkl()[0]!!)`）时，前端报 L0132、L0136，内核接受：`!!` 的检查只看是否触及跟踪值，挡住了里层的部分移出检查。现在 `!!` 的操作数若是移动专属的成员或元素即报告范围外，读取位置也一样。
 - Borrow 实参的字段或下标链不逐项投影，下标中的跳转被忽略：`look(h.l[if (d) { break } else { 0 }])` 之后前端对 `k` 报 L0131，内核接受。现在下标含跳转即报告范围外。
 
-8 例反例写入回归，两条规则的变异均被测出，语料结果不变。`expr.rs` 随后达到 932 行，接近尺寸护栏；控制流部分（`if`/`when` 建块、臂尾结果、跳转取走实参）已按职责移入 [control](../../scripts/loan_kernel/phase2_replay/tests/general_input/control.rs)，拆分前后测试与语料输出逐字节相同。
+8 例反例写入回归，两条规则的变异均被测出，语料结果不变。`expr.rs` 随后达到 932 行，接近尺寸护栏；控制流部分（`if`/`when` 建块、臂尾结果、跳转取走实参）已按职责移入 [control](../../crates/lang-frontend/src/ownership_checking/kernel_projection/control.rs)，拆分前后测试与语料输出逐字节相同。
 
 ### 带标准源码的编译单元
 

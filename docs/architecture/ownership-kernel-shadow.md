@@ -1,0 +1,15 @@
+# 所有权内核影子对照
+
+> **性质**：当前实现事实 · **状态**：current · **读取时机**：修改所有权内核投影、影子对照或其 CLI 开关时 · **唯一真源**：`lang-frontend` 的 `ownership_checking::kernel_projection`、`lang-cli` 的 `ownership_shadow` 及直接测试
+
+[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)：`ownership_checking::kernel_projection` 把已通过名称与类型检查的顶层函数投影为 `lang-frontend-kernel` 的输入，无法证明的形态返回范围外原因；`kernel_projection::shadow` 在前端所有权检查取走 typed 产物之前算出内核结果，再与前端已产出的诊断按函数对照（一致、静默丢失、内核更严、区间不同、内核失败、范围外、前端不支持）。前端仍是唯一判定者：对照结果不产生诊断。CLI 仅在 `KOVEN_OWNERSHIP_SHADOW=1` 时运行对照，在 stderr 输出文本报告（`--message-format=json` 下同样是文本行，不是 JSON 记录）；标准源码按逻辑路径与内嵌文本识别并排除。常量单元、未走到普通所有权检查的单元报告为未对照；词法、语法或装配阶段即失败的输入不输出报告。报告基于名称 snapshot 上最后一次普通所有权检查；`build`/`run` 选中入口后的 process display 补全重检不参与对照；投影成功而内核判为不支持或无效即“内核失败”（`kernel-failed`），计为分歧。离线语料对照 `scripts/loan_kernel/phase2_replay` 复用同一投影。
+
+## 实现与测试位置
+
+| 位置 | 内容 |
+|---|---|
+| `crates/lang-frontend-kernel` | 零依赖所有权判定内核 |
+| `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤 |
+| `crates/lang-cli/src/ownership_shadow.rs`、`unit_build.rs` | 开关、报告渲染与接线；`standard_sources::user_source_ids` 识别用户源码 |
+| `crates/lang-cli/tests/ownership_shadow_cli.rs` | 开关真实进程验收 |
+| `scripts/loan_kernel/phase2_replay` | 离线宿主测试与语料对照，复用生产投影 |
