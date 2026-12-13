@@ -77,6 +77,16 @@ def workspace_init(root):
     return {"capabilities": {}, "workspaceFolders": [{"uri": root.resolve().as_uri(), "name": "agent"}]}
 
 
+def check_workspace_sync(init):
+    sync = init["capabilities"]["textDocumentSync"]
+    if not matches_fields(sync, {"openClose": True, "change": 2}):
+        raise ValueError("expected workspace open/close and incremental sync")
+    # The save notification used here omits the document text.
+    save = sync.get("save")
+    if save is not True and not (isinstance(save, dict) and save.get("includeText", False) is False):
+        raise ValueError("expected workspace save notifications without text")
+
+
 def session(lsp, root, unit, requests, last_id):
     command = [lsp, "--diagnostic-context"]
     if unit is None:
@@ -95,8 +105,8 @@ def session(lsp, root, unit, requests, last_id):
     replies, batches = results(BytesIO(output))
     if set(replies) != {99, *range(1, last_id + 1)} or replies[99] is not None:
         raise ValueError(f"unexpected response sequence: {list(replies)}")
-    if unit is None and replies[1]["capabilities"]["textDocumentSync"]["change"] != 2:
-        raise ValueError("workspace manifest did not enable incremental sync")
+    if unit is None:
+        check_workspace_sync(replies[1])
     return replies, batches
 
 
@@ -278,7 +288,9 @@ def workspace_refresh(cli, lsp, manifest, uris, calls, errors):
         deadline = Timer(COMMAND_TIMEOUT, proc.kill)
         deadline.start()
         try:
-            request(frame("initialize", workspace_init(root), 1), 1)
+            init, batches = request(frame("initialize", workspace_init(root), 1), 1)
+            check_workspace_sync(init)
+            check_batches(batches, {})
             # Consume the initial unversioned batch before opening the caller.
             target, batches = request(frame("initialized", {}) + definition(calls[0], 2), 2)
             if target != location(lib, 1, 4):
@@ -364,7 +376,7 @@ def import_overlay(cli, lsp, manifest, source, expression):
     for call in calls:
         start = call["range"]["start"]
         end = {**start, "character": start["character"] + len(expression)}
-        errors.append({"code": "L0162", "range": {"start": start, "end": end}})
+        errors.append({"code": "L0162", "severity": 1, "range": {"start": start, "end": end}})
 
     expected = {}
     for index, (state, _, caller_version, dependency_version) in enumerate(states):
