@@ -3,9 +3,11 @@
 
 import argparse
 import json
+from io import BytesIO
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Timer
 
 from check_agent_pilot import (COMMAND_TIMEOUT, ROOT, check_output, invoke,
                                location as diagnostic_location, matches_fields, signatures)
@@ -23,18 +25,23 @@ def frame(method, params, request_id=None):
     return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
 
 
-def results(stream):
+def results(stream, until=None):
     replies = {}
     batches = {}
     pending = []
-    while stream:
-        header, stream = stream.split(b"\r\n\r\n", 1)
-        fields = dict(line.split(b":", 1) for line in header.lower().split(b"\r\n"))
+    while header := stream.readline():
+        fields = {}
+        while header != b"\r\n":
+            name, value = header.split(b":", 1)
+            fields[name.lower()] = value
+            header = stream.readline()
         size = int(fields[b"content-length"])
-        if not 0 < size <= len(stream):
+        if size <= 0:
             raise ValueError("invalid LSP frame length")
-        message = json.loads(stream[:size])
-        stream = stream[size:]
+        body = stream.read(size)
+        if len(body) != size:
+            raise ValueError("truncated LSP frame")
+        message = json.loads(body)
         if "id" in message:
             key = message["id"]
             if key in replies or "result" not in message or "error" in message:
@@ -43,6 +50,8 @@ def results(stream):
             if pending:
                 batches[key] = pending
                 pending = []
+            if until is not None and key == until:
+                break
         elif message.get("method") == "textDocument/publishDiagnostics":
             params = message["params"]
             pending.append({"uri": params["uri"], "version": params.get("version"),
@@ -64,14 +73,17 @@ def source_set(cli, manifest):
     return unit, {item["logicalPath"]: item["uri"] for item in unit["sources"]}
 
 
+def workspace_init(root):
+    return {"capabilities": {}, "workspaceFolders": [{"uri": root.resolve().as_uri(), "name": "agent"}]}
+
+
 def session(lsp, root, unit, requests, last_id):
     command = [lsp, "--diagnostic-context"]
-    init = {"capabilities": {}}
     if unit is None:
         command.append("--workspace-manifest")
-        init["workspaceFolders"] = [{"uri": root.resolve().as_uri(), "name": "agent"}]
+        init = workspace_init(root)
     else:
-        init["initializationOptions"] = {"koven": {"sourceSet": unit}}
+        init = {"capabilities": {}, "initializationOptions": {"koven": {"sourceSet": unit}}}
     frames = [frame("initialize", init, 1),
               frame("initialized", {})]
     frames.extend(requests)
@@ -80,7 +92,7 @@ def session(lsp, root, unit, requests, last_id):
     cwd = root.parent if unit is None else root
     output = subprocess.check_output(command, input=b"".join(frames),
                                      cwd=cwd, timeout=COMMAND_TIMEOUT)
-    replies, batches = results(output)
+    replies, batches = results(BytesIO(output))
     if set(replies) != {99, *range(1, last_id + 1)} or replies[99] is not None:
         raise ValueError(f"unexpected response sequence: {list(replies)}")
     if unit is None and replies[1]["capabilities"]["textDocumentSync"]["change"] != 2:
@@ -228,6 +240,88 @@ def independent_versions(lsp, root, unit, uris, calls, errors, *, incremental):
     check_batches(batches, expected)
 
 
+def workspace_refresh(cli, lsp, manifest, uris, calls, errors):
+    """Synchronize disk writes with replies so the server cannot read a future edit."""
+    root = manifest.parent
+    app = {"uri": uris["app/Wrap.ko"]}
+    lib = {"uri": uris["lib/Leaf.ko"]}
+    other = {"uri": uris["other/Helper.ko"]}
+    provider = root / "src/lib/Leaf.ko"
+    before = provider.read_text(encoding="utf-8")
+    after = before.replace("from spare = spare", "from selected = selected")
+    caller = (root / "src/app/Wrap.ko").read_text(encoding="utf-8")
+    check = [cli, "--message-format=json", "check", "--project", manifest]
+    watched = frame("workspace/didChangeWatchedFiles", {"changes": [{**lib, "type": 2}]})
+    close = frame("textDocument/didClose", {"textDocument": lib})
+    command = [lsp, "--workspace-manifest", "--diagnostic-context"]
+    with subprocess.Popen(command, cwd=root.parent, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        def request(data, key):
+            proc.stdin.write(data)
+            proc.stdin.flush()
+            replies, batches = results(proc.stdout, until=key)
+            if set(replies) != {key}:
+                raise ValueError(f"unexpected workspace replies: {list(replies)}")
+            return replies[key], batches
+
+        def step(key, event, version, diagnostics, line=1):
+            target, batches = request(event + definition(calls[0], key), key)
+            if target != location(lib, line, 4):
+                raise ValueError(f"workspace reply {key}: wrong dependency definition {target!r}")
+            expected = {} if diagnostics is None else {key: [
+                {**app, "version": 7, "diagnostics": diagnostics},
+                {**lib, "version": version, "diagnostics": []},
+                {**other, "version": None, "diagnostics": []},
+            ]}
+            check_batches(batches, expected)
+
+        deadline = Timer(COMMAND_TIMEOUT, proc.kill)
+        deadline.start()
+        try:
+            request(frame("initialize", workspace_init(root), 1), 1)
+            # Consume the initial unversioned batch before opening the caller.
+            target, batches = request(frame("initialized", {}) + definition(calls[0], 2), 2)
+            if target != location(lib, 1, 4):
+                raise ValueError("workspace did not load the expected project")
+            check_batches(batches, {2: [{**doc, "version": None, "diagnostics": []}
+                                        for doc in (app, lib, other)]})
+            step(3, opened(app, 7, caller), None, [])
+            step(4, opened(lib, 7, before), 7, [])
+            step(5, line_changes(lib, 9, before, after, [1]), 9, errors)
+            check_output(check, root)
+
+            provider.write_text(after, encoding="utf-8")
+            step(6, frame("textDocument/didSave", {"textDocument": lib}), 9, errors)
+            step(7, close, None, errors)
+            stdout, raw = invoke(check, root, 1)
+            expected = [{"code": "L0162", "primary": {"source": "src/app/Wrap.ko",
+                                                       "start": {"line": line}}} for line in (4, 5)]
+            if stdout or not matches_fields([json.loads(row) for row in raw.splitlines()], expected):
+                raise ValueError(f"unexpected saved project diagnostics: {raw!r}")
+
+            # External changes refresh a closed document immediately. For an open
+            # document they update only the base that will be used on close.
+            provider.write_text(before, encoding="utf-8")
+            step(8, watched, None, [])
+            step(9, opened(lib, 10, after), 10, errors)
+            provider.write_text("\n" + before, encoding="utf-8")
+            step(10, watched, 10, None)
+            step(11, close, None, [], line=2)
+            check_output(check, root)
+            if request(frame("shutdown", None, 99), 99) != (None, {}):
+                raise ValueError("invalid workspace shutdown")
+            proc.stdin.write(frame("exit", None))
+            proc.stdin.close()
+            if proc.stdout.read(1):
+                raise ValueError("unexpected workspace output after shutdown")
+            if proc.wait() != 0:
+                raise ValueError("workspace server exited unsuccessfully")
+        finally:
+            deadline.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
+
 def import_overlay(cli, lsp, manifest, source, expression):
     """Keep the caller at v7 while an independent v7 overlay changes its diagnostics."""
     unit, uris = source_set(cli, manifest)
@@ -300,6 +394,7 @@ def import_overlay(cli, lsp, manifest, source, expression):
 
     for incremental in (False, True):
         independent_versions(lsp, manifest.parent, unit, uris, calls, errors, incremental=incremental)
+    workspace_refresh(cli, lsp, manifest, uris, calls, errors)
 
 
 def project_repairs(cli, lsp, root, *, named=False, twin=False):
@@ -435,7 +530,8 @@ def main():
     print("Agent navigation passed: source-set, alias, UTF-16, edit, stale version, "
           "close and project repairs. Same-signature alias isolation passed."
           " Import overlay passed. Two-document invalidation passed."
-          " Per-document versions passed. Incremental workspace passed.")
+          " Per-document versions passed. Incremental workspace passed."
+          " Save and disk refresh passed.")
 
 
 if __name__ == "__main__":
