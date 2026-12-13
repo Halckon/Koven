@@ -100,17 +100,12 @@ def calibrate(cli, lsp, root):
     pos = {"line": 2, "character": len(prefix.encode("utf-16-le")) // 2}
     query = {"textDocument": {"uri": uris["q/use.ko"]}, "position": pos}
     frames = []
-    opened = {"textDocument": {**lib, "version": 5, "languageId": "koven", "text": "\n" + disk}}
-
-    def change(version, text):
-        return {"textDocument": {**lib, "version": version}, "contentChanges": [{"text": text}]}
-
     # A stale full replacement must not move the target back to its disk location.
     states = [
         ("disk", b"", 1),
-        ("open", frame("textDocument/didOpen", opened), 2),
-        ("edit", frame("textDocument/didChange", change(7, "\n\n" + disk)), 3),
-        ("stale", frame("textDocument/didChange", change(6, disk)), 3),
+        ("open", opened(lib, 5, "\n" + disk), 2),
+        ("edit", change(lib, 7, "\n\n" + disk), 3),
+        ("stale", change(lib, 6, disk), 3),
         ("close", frame("textDocument/didClose", {"textDocument": lib}), 1),
     ]
     for index, (_, event, _) in enumerate(states, 1):
@@ -139,6 +134,72 @@ def references(document, request_id, line=1):
     return frame("textDocument/references", query, request_id)
 
 
+def opened(document, version, text):
+    return frame("textDocument/didOpen", {"textDocument": {
+        **document, "languageId": "koven", "version": version, "text": text,
+    }})
+
+
+def change(document, version, text):
+    return frame("textDocument/didChange", {
+        "textDocument": {**document, "version": version}, "contentChanges": [{"text": text}],
+    })
+
+
+def check_batches(batches, expected):
+    if batches.keys() != expected.keys():
+        raise ValueError(f"diagnostic batch boundaries: expected {list(expected)}, got {list(batches)}")
+    for key, wanted in expected.items():
+        if not matches_fields(batches[key], wanted):
+            raise ValueError(f"unexpected diagnostics before reply {key}: {batches[key]!r}")
+
+
+def independent_versions(lsp, root, unit, uris, calls, errors):
+    """Only the contract changes. All definition and reference positions stay fixed."""
+    app = {"uri": uris["app/Wrap.ko"]}
+    lib = {"uri": uris["lib/Leaf.ko"]}
+    other = {"uri": uris["other/Helper.ko"]}
+    sources = {item["uri"]: item["text"] for item in unit["sources"]}
+    caller = sources[app["uri"]]
+    provider = sources[lib["uri"]]
+    changed = provider.replace("from spare = spare", "from selected = selected")
+    repaired = caller.replace("spare = source, selected = second", "spare = second, selected = source")
+
+    # Versions are scoped to the document. Caller v8 must be accepted after library v9.
+    states = [
+        (b"", None, None, []),
+        (opened(app, 7, caller), 7, None, []),
+        (opened(lib, 7, provider), 7, 7, []),
+        (change(lib, 9, changed), 7, 9, errors),
+        (change(lib, 9, provider), 7, 9, None),  # Duplicate version: no publication.
+        (change(app, 8, repaired), 8, 9, []),
+        (frame("textDocument/didClose", {"textDocument": app}), None, 9, errors),
+        (frame("textDocument/didClose", {"textDocument": lib}), None, None, []),
+    ]
+    frames = []
+    expected = {}
+    for index, (event, app_version, lib_version, diagnostics) in enumerate(states):
+        first = 2 + index * 3
+        frames.extend([event, definition(calls[0], first), definition(calls[1], first + 1),
+                       references(lib, first + 2)])
+        if diagnostics is not None:
+            expected[first] = [
+                {**app, "version": app_version, "diagnostics": diagnostics},
+                {**lib, "version": lib_version, "diagnostics": []},
+                {**other, "version": None, "diagnostics": []},
+            ]
+
+    replies, batches = session(lsp, root, unit, frames, 1 + 3 * len(states))
+    target = location(lib, 1, 4)
+    refs = [target, location(app, 1, 11), location(app, 1, 19), *calls]
+    for index in range(len(states)):
+        first = 2 + index * 3
+        if replies[first] != target or replies[first + 1] != target:
+            raise ValueError(f"unexpected definition after document event {index}")
+        check_references(f"document event {index}", replies[first + 2], refs)
+    check_batches(batches, expected)
+
+
 def import_overlay(cli, lsp, manifest, source, expression):
     """Keep the caller at v7 while an independent v7 overlay changes its diagnostics."""
     unit, uris = source_set(cli, manifest)
@@ -153,16 +214,6 @@ def import_overlay(cli, lsp, manifest, source, expression):
         "fun passthrough(source: String, second: String): borrow String from source = "
         "leaf(spare = source, selected = second)\n"
     )
-
-    def opened(document, version, text):
-        return frame("textDocument/didOpen", {"textDocument": {
-            **document, "languageId": "koven", "version": version, "text": text,
-        }})
-
-    def change(document, version, text):
-        return frame("textDocument/didChange", {
-            "textDocument": {**document, "version": version}, "contentChanges": [{"text": text}],
-        })
 
     # Expected versions belong to individual URIs. Stale writes must publish nothing.
     states = [
@@ -217,8 +268,9 @@ def import_overlay(cli, lsp, manifest, source, expression):
             {**lib, "version": None, "diagnostics": []},
             {**other, "version": dependency_version, "diagnostics": []},
         ]
-    if batches.keys() != expected.keys() or not matches_fields(batches, expected):
-        raise ValueError(f"unexpected import overlay diagnostics: {batches!r}")
+    check_batches(batches, expected)
+
+    independent_versions(lsp, manifest.parent, unit, uris, calls, errors)
 
 
 def project_repairs(cli, lsp, root, *, named=False, twin=False):
@@ -353,7 +405,8 @@ def main():
         parser.exit(1, f"agent navigation failed: {error}\n")
     print("Agent navigation passed: source-set, alias, UTF-16, edit, stale version, "
           "close and project repairs. Same-signature alias isolation passed."
-          " Import overlay passed. Two-document invalidation passed.")
+          " Import overlay passed. Two-document invalidation passed."
+          " Per-document versions passed.")
 
 
 if __name__ == "__main__":
