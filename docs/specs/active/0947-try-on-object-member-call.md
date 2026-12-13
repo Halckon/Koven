@@ -47,5 +47,7 @@ fun show(): Result<Unit, IoError> { val t = File.readText(path, 64)?; println(t)
 | object 调用直接 `?`、先存局部再 `?`、object 调用后对普通函数 `?`：普通 Refine 路由、SSA 校验、LLVM | `cargo test -p lang-codegen --lib object_member_call_and_propagation` | macOS 实现前红（`UnsupportedNode`，span 为 `Gate.read(1)?`），实现后 1/1 |
 | `File.readText(...)?` / `File.writeText(...)?` 成功与两类错误路径，单文件与无包项目入口 | `cargo test -p lang-cli --test native_cli try_on_file_calls_propagates_io_errors_in_both_entries` | macOS 实现前红，实现后 1/1 |
 | 同一程序 `package app` 项目 `app.main` 入口 | `cargo test -p lang-cli --test native_cli try_on_file_calls_propagates_io_errors_in_a_packaged_project` | macOS 实现前红，实现后 1/1 |
-| 回归门禁 | 见 PR 描述 | 见 PR 描述 |
+| codegen 全量 lib 测试 | `cargo test -p lang-codegen --lib` | macOS 4136 通过、0 失败、79 忽略 |
+| native CLI 全量 | `cargo test -p lang-cli --test native_cli` | macOS 421/422；`while_flow::map_with_value_ends_pending_loans_when_an_argument_exits` 在并行负载下超 10 秒被杀，单独重跑 1/1 通过 |
+| conformance | `python3 scripts/conformance_gate.py` | 首次 regression=0、internal_error=1（`u01_enum_case_borrow_arg` 单文件模式负载下超时，单独运行正常）；复跑 exit 0：181/182、regression=0、internal_error=0、known_unimplemented=1 |
 | 主干合并候选的双平台 CI | GitHub Actions | 待跑 |
