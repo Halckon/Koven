@@ -9,10 +9,28 @@ pub(in crate::ssa) fn static_call_callees(
     typed: &CompilationUnitTypes,
     include_declarations: bool,
 ) -> Result<BTreeSet<UnitExpressionId>, LoweringError> {
+    static_call_callees_within(
+        parsed,
+        instance.source_unit(),
+        instance.span(),
+        typed,
+        include_declarations,
+    )
+}
+
+/// 按模板源单元与源码范围收集静态调用的非值表达式；实例尚未落定的规划阶段
+/// （如析构可达性）也据此排除 companion 限定名，避免把类型名当作值布局。
+pub(in crate::ssa::unit_plan) fn static_call_callees_within(
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    span: Span,
+    typed: &CompilationUnitTypes,
+    include_declarations: bool,
+) -> Result<BTreeSet<UnitExpressionId>, LoweringError> {
     let mut callees = BTreeSet::new();
     for call in typed.calls() {
         let expression = call.expression();
-        if expression.source_unit() != instance.source_unit() {
+        if expression.source_unit() != source_unit {
             continue;
         }
         let companion = match call.target() {
@@ -33,8 +51,8 @@ pub(in crate::ssa) fn static_call_callees(
             .ast()
             .expressions()
             .get(expression.expression())
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?;
-        if !span_contains(instance.span(), node.span()) {
+            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        if !span_contains(span, node.span()) {
             continue;
         }
         let Expression::Call { callee, .. } = node.payload() else {
