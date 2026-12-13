@@ -121,4 +121,10 @@ python3 scripts/agent_check.py --cli target/debug/kovenc "$pilot_dir/view.ko"
 
 [导航校准](../../scripts/check_agent_navigation.py)复跑这两种调用形式，将干扰项加强为同名、相同参数列表但返回来源不同的函数及其合法调用。从库定义查询出错项目的 LSP 引用，逐项验证定义、导入、可选别名和两处调用，并核对 CLI 诊断及其形参标签。两个会话都没有依靠 LSP 解题，因此只能证明这两题可用源码解决，不能据此估计导航命令的收益。
 
-试验借用了[已有项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)的分支结构。该项目本地前端检查通过，原生运行在 lowering 阶段报告 `UnsupportedNode`。上述两题改用可原生执行的 `String` 参数，运行结论只覆盖这两个派生项目。下一次评估优先选取仅靠文本检索会误选的同签名调用，分别记录自主查找与已有 LSP 查询的结果。
+试验借用了[已有项目](../../scripts/loan_kernel/differential_cases/wrapper-origin-project/project.toml)的分支结构。该项目本地前端检查通过，原生运行在 lowering 阶段报告 `UnsupportedNode`。上述两题改用可原生执行的 `String` 参数，运行结论只覆盖这两个派生项目。
+
+### 同签名、同别名的跨包调用
+
+四包项目中，`lib.leaf` 和 `vendor.leaf` 的签名及返回来源完全一致，两个调用文件都把导入命名为 `pick`。三处调用文本相同。`app.nameOf` 必须从 `source` 返回，两处分支都要修复；`other.copyOf` 必须从 `second` 返回，原调用合法。独立会话利用源码、导入关系和项目检查选对了两处，没有使用 LSP。这个样本说明全局替换有风险，不能据此断定新增 CLI 的收益。
+
+双宿主[导航校准](../../scripts/check_agent_navigation.py)在同一会话分别查询两个定义的引用，精确核对 5 处和 4 处位置（含定义、导入名和别名）。再按 CLI 当轮主区间逐条修复，核对签名、未选调用文件 `other/Helper.ko` 的字节和原生输出。最后模拟全局替换，要求只在 `other/Helper.ko` 的调用处出现一条 `L0162`。复跑命令仍为 `python3 scripts/check_agent_navigation.py`。
