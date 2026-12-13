@@ -27,6 +27,23 @@
 
 对[日志审计示例](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)，列举两项时退出 0，但 `not_run=2`。用 `--filter LogFile` 只执行 `audit.testLogFile`，另一项计入 `filtered_out`。筛选未命中时，执行返回 1 和 `no-tests`；选集确定前的语言诊断也可能返回 1，但 stdout 不会产生测试事件。Agent 应结合退出状态、终结事件、逐例结果与 stderr 决定下一步。执行会运行用户项目代码，只在授权范围内进行。
 
+### 对照预期测试名验证一次执行
+
+[实验校验器](../../scripts/agent_test.py)从 stdin 读取同次执行的 stdout，要求调用方传入原始退出码和预先确定的完整测试名。不要从本次已通过事件反推期望集合。以下示例在仓库根目录运行可信的公开项目，stderr 仍由调用方保留。
+
+```sh
+(
+  events=$(mktemp) || exit 2
+  trap 'rm -f "$events"' EXIT
+  code=0
+  target/debug/kovenc --message-format=json test \
+    --project crates/lang-cli/tests/fixtures/kovenc-test/project.toml >"$events" || code=$?
+  python3 scripts/agent_test.py --exit-code "$code" audit.testEmptyLog audit.testLogFile <"$events"
+)
+```
+
+校验器退出 0 只证明所列名称与本次成功事件一一对应，退出 1 表示证据不足。只校验判定所需的字段，不验证位置、耗时、捕获文本或项目版本。调用方仍需将日志和源码版本关联。即使输出里含有形似事件的文字，也只读顶层 JSONL。筛选后的单项通过可以证明该项，不能证明整个示例。用[项目回放](../../scripts/check_agent_project_tests.py)在临时副本分别验证列举、空选集、单项、全量、断言失败和选择前的语言诊断。中断与不完整事件由[单元测试](../../scripts/tests/test_agent_test.py)覆盖。
+
 ### 一条错误能说明什么
 
 ```koven
@@ -62,9 +79,10 @@ fun view(source: String, other: String): borrow String from source = other
 
 ```sh
 cargo build --locked -p lang-cli -p lang-lsp
-python3 -m unittest -v scripts.tests.test_agent_check
+python3 -m unittest -v scripts.tests.test_agent_check scripts.tests.test_agent_test
 python3 scripts/check_agent_pilot.py --cli target/debug/kovenc
 python3 scripts/check_agent_navigation.py
+python3 scripts/check_agent_project_tests.py
 # 在仓库外生成一份可复现的负例
 pilot_dir=$(mktemp -d)
 printf '%s\n' 'fun view(source: String, other: String): borrow String from source = other' > "$pilot_dir/view.ko"

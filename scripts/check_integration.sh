@@ -22,3 +22,4 @@ python3 scripts/check_kovenlings.py
 python3 scripts/check_api_examples.py > /dev/null
 python3 scripts/check_agent_pilot.py
 python3 scripts/check_agent_navigation.py
+python3 scripts/check_agent_project_tests.py
