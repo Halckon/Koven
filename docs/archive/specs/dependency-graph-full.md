@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，629 份）"]
+subgraph Garchive["已完成（archive，630 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -638,6 +638,7 @@ subgraph Garchive["已完成（archive，629 份）"]
   S0924["S0924<br/>无分量解构源类型统一报 L0172"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
+  S0929["S0929<br/>用户程序性能基线首片"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -822,7 +823,6 @@ subgraph Gactive["现行 active"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0928["S0928<br/>编辑器消费本地模块源码图"]
-  S0929["S0929<br/>用户程序性能基线首片"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
@@ -2910,6 +2910,7 @@ S0944 --> S0928
 | SPEC-0924 | archive | [0924-componentless-destructuring-sources.md](0924-componentless-destructuring-sources.md) |
 | SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
 | SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
+| SPEC-0929 | archive | [0929-program-performance-baseline.md](0929-program-performance-baseline.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3092,7 +3093,6 @@ S0944 --> S0928
 | SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0928 | active | [0928-lsp-project-source-graph.md](../../specs/active/0928-lsp-project-source-graph.md) |
-| SPEC-0929 | active | [0929-program-performance-baseline.md](../../specs/active/0929-program-performance-baseline.md) |
 | SPEC-0931 | active | [0931-safe-member.md](../../specs/active/0931-safe-member.md) |
 | SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](../../specs/active/0932-refine-result-class-and-field-reborrow.md) |
 | SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](../../specs/active/0933-conditional-resource-result-propagation.md) |

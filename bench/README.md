@@ -22,6 +22,14 @@ python3 scripts/bench_compare.py .local-artifacts/perf/raw.json --json
 
 ## 手动 CI 与读数
 
-在 **Performance A/B** 中指定本仓两份完整提交 SHA，选一个宿主及 conformance 或 runtime 组。两侧共用发起工作流的 checkout 中的语料和预期结果。作业结束后看 summary，或下载保留 30 天的 artifact。正式归档时将原始证据移入约定的长期存储，并用显式 PR 登记摘要及来源。
+在 **Performance A/B** 中指定本仓两份完整提交 SHA，选一个宿主及 conformance 或 runtime 组。两侧共用发起工作流的 checkout 中的语料和预期结果。作业结束后看 summary，或下载 artifact。工作流申请保留 30 天，实际到期时间以 GitHub 返回的 expires_at 为准。正式归档时将原始证据移入约定的长期存储，并用显式 PR 登记摘要及来源。
 
-原始格式为 `koven-bench-raw/1`，摘要为 `koven-bench-summary/1`。报告按程序列出每个指标的中位数、MAD、最小值、最大值和样本数。`--rounds` 是每侧每程序正式构建次数，`--warm-runs` 是每次构建在首启之后的热跑次数。预热轮从统计中排除。RSS 单位为 KiB，产物大小单位为字节，仅包含可执行文件本体；另行生成的调试文件不计入。任何一轮失败都会暂停该程序的方向判读。校准与双宿主验收条件见 [SPEC-0929](../docs/specs/active/0929-program-performance-baseline.md)。
+原始格式为 `koven-bench-raw/1`，摘要为 `koven-bench-summary/1`。报告按程序列出每个指标的中位数、MAD、最小值、最大值和样本数。`--rounds` 是每侧每程序正式构建次数，`--warm-runs` 是每次构建在首启之后的热跑次数。预热轮从统计中排除。RSS 单位为 KiB，产物大小单位为字节，仅包含可执行文件本体；另行生成的调试文件不计入。任何一轮失败都会暂停该程序的方向判读。校准与双宿主验收条件见 [SPEC-0929](../docs/archive/specs/0929-program-performance-baseline.md)。
+
+## 首份托管基线
+
+[Linux x86_64](baselines/linux-x86_64.json) 与 [macOS arm64](baselines/macos-arm64.json) 分别记录主干 `9c411ee18` 的手动试采。每个宿主分两组运行，各做一次 A/A 和一次 A/B。每侧每程序有 10 次正式构建，每次首启后热跑 2 次。两组的作业与机器身份分别记录在 `receipts` 中。
+
+`koven-bench-host-baseline/1` 以同一二进制 A/A 的 head 侧为参考值。`aa_head` 各行依照 `aa_head_columns` 排列，包含样本数、中位数、MAD、最小值、最大值、head 侧噪声标志和两侧校准判读。`ab_status` 来自同作业的历史版本对照，`ab_changes` 仅列触发调查的变化。噪声超线的指标需重新采集才能判断方向。跨作业摘要仅供观察趋势。
+
+本批 Linux 运行 RSS 在每个作业内均为常量，无法据此判断负载的内存差异。macOS 的全部 13 项程序均出现编译墙时噪声超线。具体分布见[托管验收](../docs/archive/specs/0929-program-performance-baseline.md#托管验收)。

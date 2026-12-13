@@ -217,32 +217,14 @@ fn unprojectable_writes_stay_out_of_scope() {
             "fun f(inout x: Int) { borrow val y = x; x = y }",
             "stores a borrow local",
         ),
-        // 前端接受与 L0131 `c`：移动专属跟踪值作 `?:`、`!!` 的操作数。
-        (
-            "fun f() { var c: C? = C(1, 2, R(1)); val d = c ?: C(1, 2, R(1)); c = null }",
-            "non-null or elvis operand moves a tracked value",
-        ),
-        (
-            "fun f() { var c: C? = C(1, 2, R(1)); val d = c!!; look(c!!) }",
-            "non-null or elvis operand moves a tracked value",
-        ),
-        // L0133 `y`：从借用局部移出（根为 Borrow 形参或跟踪槽）。
+        // L0133 `y`：从借用局部提取（根为 Borrow 形参或跟踪槽）。
         (
             "fun f(x: C?) { borrow val y = x; val d = y!!; look(d) }",
-            "non-null or elvis operand moves a tracked value",
+            "consumes a borrow local",
         ),
         (
             "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
-            "non-null or elvis operand moves a tracked value",
-        ),
-        // L0133 `c`：从 Borrow 形参移出。
-        (
-            "fun f(c: C?) { val d = c!!; look(d) }",
-            "non-null or elvis operand moves a tracked value",
-        ),
-        (
-            "fun f(borrow c: C?) { val d = c ?: C(1, 2, R(1)); look(d) }",
-            "non-null or elvis operand moves a tracked value",
+            "consumes a borrow local",
         ),
         // 前端接受：多级字段。
         (
@@ -252,6 +234,32 @@ fn unprojectable_writes_stay_out_of_scope() {
     ] {
         let error = projected(function).expect_err(function);
         assert!(error.contains(reason), "{function}: {error}");
+    }
+}
+
+#[test]
+fn nullable_extraction_of_written_locals_is_judged() {
+    // Guide 09：`?:`、`!!` 整体消费移动专属 owner（剩余分组 4）；重新赋值后可再用。期望值经前端核对。
+    for (function, expected) in [
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c ?: C(1, 2, R(1)); c = null }",
+            None,
+        ),
+        (
+            "fun f() { var c: C? = C(1, 2, R(1)); val d = c!!; look(c!!) }",
+            Some(("MOVE_UNAVAILABLE", 55)),
+        ),
+        // L0133 `c`：从 Borrow 形参提取。
+        (
+            "fun f(c: C?) { val d = c!!; look(d) }",
+            Some(("MOVE_BORROWED", 23)),
+        ),
+        (
+            "fun f(borrow c: C?) { val d = c ?: C(1, 2, R(1)); look(d) }",
+            Some(("MOVE_BORROWED", 30)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
     }
 }
 

@@ -99,27 +99,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 同 `touches`，但不计 Copyable 跟踪槽：对它们的移出是复制（K4），不改变可用性。
-    fn touches_moved(&self, expr: ExpressionId) -> Result<bool, String> {
-        let span = self.src.expression(expr)?.span();
-        for (id, node) in self.src.ast.expressions().iter() {
-            let inner = node.span();
-            if span.start() <= inner.start()
-                && inner.end() <= span.end()
-                && match self.name(id)? {
-                    Some(Val::Place(local, _)) => {
-                        self.types[self.locals[local].ty] != TypeClass::Copyable
-                    }
-                    Some(Val::Borrowed | Val::Loan(..)) => true,
-                    _ => false,
-                }
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// 子树中是否出现对给定跟踪槽的名称引用。
     fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
@@ -136,7 +115,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现 `?` 传播。
-    fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn propagates(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
@@ -184,19 +163,6 @@ impl Builder<'_> {
         let mut current = expr;
         while let Expression::Group { expression } = self.src.expression(current)?.payload() {
             current = *expression;
-        }
-        // `!!` 与 `?:` 在值位置移出其左操作数；投影只把它们当作读取，触及移动专属的跟踪值时报告
-        // 范围外（Copyable 跟踪槽的移出是复制）。
-        if matches!(
-            self.src.expression(current)?.payload(),
-            Expression::NonNullAssert { .. }
-                | Expression::Binary {
-                    operator: BinaryOperator::Elvis,
-                    ..
-                }
-        ) && self.touches_moved(current)?
-        {
-            return Err("general: non-null or elvis operand moves a tracked value".into());
         }
         // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
         // L0132、元素报 L0136。
@@ -321,17 +287,10 @@ impl Builder<'_> {
                 self.project_lambda_body(expr, &[])?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
-            Expression::NonNullAssert { operand, .. } => {
-                // 前端在读取位置（成员 receiver、Borrow 实参、条件）同样把 `!!` 的操作数移出。
-                if self.touches_moved(*operand)? {
-                    return Err("general: non-null or elvis operand moves a tracked value".into());
-                }
-                // 被包住的若是移动专属字段或元素（根可以是临时值），即部分移出（L0132、L0136）。
-                if self.component(*operand)? {
-                    return Err("general: moves a component of a value".into());
-                }
-                self.read_expr(*operand)?
-            }
+            // Guide 09：`!!` 是 Value extraction，读取位置（成员 receiver、Borrow 实参、条件）同样
+            // 整体消费操作数；Copyable 跟踪槽的移出是复制。移动专属字段或元素（L0132、L0136）与借用
+            // 形参（L0133）不能整体交出，由 `consume` 报告范围外。
+            Expression::NonNullAssert { operand, .. } => self.consume(*operand)?,
             // `as` / `as?` 的类型在现行 Guide 中延后，完整流水线以 L0165 拒绝，所有权语义也未定义；
             // 前端单独的所有权分析会把它当作读取而接受，对照没有意义。
             Expression::Cast { .. } => return Err("general: cast (rejected as L0165)".into()),
@@ -343,11 +302,9 @@ impl Builder<'_> {
                 ..
             } => {
                 let (left, right, operator) = (*left, *right, *operator);
-                if operator == BinaryOperator::Elvis
-                    && (self.touches_moved(left)? || self.touches_moved(right)?)
-                {
-                    // `?:` 即使在读取位置也会移出被选中的臂（前端 L0131），各臂交出的值去向未建模。
-                    return Err("general: non-null or elvis operand moves a tracked value".into());
+                if operator == BinaryOperator::Elvis {
+                    self.elvis(expr, left, right)?;
+                    return Ok(Val::Other);
                 }
                 self.read_expr(left)?;
                 let and = operator == BinaryOperator::LogicalAnd;
