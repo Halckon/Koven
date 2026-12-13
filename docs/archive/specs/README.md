@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0955](0955-frontend-check.md)：在所有权分析中复用类型事实校验，减少类型检查的声明与签名复制。
+
 - [SPEC-0950](0950-check-only.md)：单独采样单文件 check。
 
 - [SPEC-0949](0949-bench-evidence.md)：性能采样证据转存与离线核验。
@@ -210,7 +212,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 634 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 635 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
