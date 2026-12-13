@@ -419,6 +419,37 @@ fun main(): Unit {
 }
 
 #[test]
+fn conditional_resource_runs_ordinary_statements_before_and_after_the_join() {
+    // The false arm keeps the listener through the continuation. Each call must
+    // still release its bind before the next call reuses the same port.
+    let program = r#"
+import koven.net.*
+fun done(flag: Boolean): Unit { println("done ${flag}") }
+fun work(addr: SocketAddr, closeNow: Boolean): Result<Unit, NetError> {
+    val listener = TcpListener.bind(addr)?
+    println("start")
+    if (closeNow) {
+        listener.close()?
+        println("closed early")
+    }
+    println("end")
+    return Ok(done(closeNow))
+}
+fun main(): Unit {
+    val addr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORT)
+    val a = work(addr, true)
+    val b = work(addr, false)
+    val c = work(addr, true)
+}
+"#
+    .replace("PORT", &format!("{}u", free_port()));
+    assert_standard_resource_runs(
+        &program,
+        b"start\nclosed early\nend\ndone true\nstart\nend\ndone false\nstart\nclosed early\nend\ndone true\n",
+    );
+}
+
+#[test]
 fn net0_borrow_address_then_conditionally_close_and_rebind_both_entries() {
     // The conditional cleanup proof accepts a literal join expression.
     // The address value itself is verified by the dedicated snapshot tests.

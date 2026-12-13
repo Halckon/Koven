@@ -92,6 +92,32 @@ fn conditional_resource_fallible_member_observation_cleans_each_error_edge() {
 }
 
 #[test]
+fn conditional_resource_continuation_preserves_errors_and_drop_order() {
+    let program = PROGRAM
+        .replace(
+            "fun work(",
+            "fun finish(move: Boolean): Unit { println(\"done ${move}\") }\nfun work(",
+        )
+        .replace(
+            "lease.close(fail)? }",
+            "lease.close(fail)?; println(\"closed early\") }",
+        )
+        .replace(
+            "return Ok(println(\"join\"))",
+            "println(\"end\")\n    return Ok(finish(move))",
+        );
+    for output in ordinary_entries(&program, "run") {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"release\nerr 11\nretain\nend\ndone false\nrelease\nok\nclose\nrelease\nclosed early\nend\ndone true\nok\nrelease\nerr 7\n",
+            "{output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
 fn conditional_resource_fallible_member_observation_does_not_permit_reuse_after_move() {
     let moved = PROGRAM.replace("return Ok(println(\"join\"))", "return lease.close(fail)");
     for output in ordinary_entries(&moved, "check") {

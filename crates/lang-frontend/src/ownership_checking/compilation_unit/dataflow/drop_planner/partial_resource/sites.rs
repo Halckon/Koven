@@ -47,7 +47,9 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
             let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
                 return None;
             };
-            if let Some((control, site)) = result_site(checker, item, parameters, elements) {
+            if let Some((control, site)) = result_site(checker, item, parameters, elements, false)
+                .or_else(|| result_site(checker, item, parameters, elements, true))
+            {
                 return Some((control, site));
             }
             let sequence = match elements.as_slice() {
@@ -409,12 +411,22 @@ fn result_site(
     item: crate::ast::ItemId,
     parameters: &[ValueParameter],
     elements: &[StatementId],
+    ordinary: bool,
 ) -> Option<(UnitExpressionId, Site)> {
-    let (locals, split, returned) = match elements {
-        [locals @ .., split, returned] if matches!(locals.len(), 1..=3) => {
-            (locals, *split, *returned)
+    let [before_return @ .., returned] = elements else {
+        return None;
+    };
+    let returned = *returned;
+    let (locals, split) = if ordinary {
+        continuation::split_site(checker, before_return)?
+    } else {
+        let [locals @ .., split] = before_return else {
+            return None;
+        };
+        if !matches!(locals.len(), 1..=3) {
+            return None;
         }
-        _ => return None,
+        (locals, *split)
     };
     let parameter_count = parameters.len();
     if !(1..=3).contains(&parameter_count) {
@@ -453,7 +465,7 @@ fn result_site(
         derived = Some(root);
         member_statement = Some(*statement);
     }
-    if locals.len() > 2 {
+    if locals.len() > 2 || ordinary && !derived.is_some_and(|root| root.companion) {
         return None;
     }
     if (parameter_count == 3 || (observation.is_some() && locals.len() == 2)) && derived.is_none() {
@@ -494,20 +506,30 @@ fn result_site(
     {
         return None;
     }
-    let then = arm_expression(checker, *then_branch)?;
+    let arm_result = |arm| {
+        if ordinary {
+            continuation::first_arm_expression(checker, arm)
+        } else {
+            arm_expression(checker, arm)
+        }
+    };
+    let retained = |arm, first: UnitExpressionId| {
+        if ordinary {
+            continuation::ordinary_arm(checker, arm)
+        } else {
+            static_output(checker, first.expression()).is_some()
+        }
+    };
+    let then = arm_result(*then_branch)?;
     let (propagation, descriptor) = match else_branch {
         Some(otherwise) => {
-            let other = arm_expression(checker, *otherwise)?;
+            let other = arm_result(*otherwise)?;
             match (
                 typed.result_propagation(then),
                 typed.result_propagation(other),
             ) {
-                (Some(row), None) if static_output(checker, other.expression()).is_some() => {
-                    (then, row)
-                }
-                (None, Some(row)) if static_output(checker, then.expression()).is_some() => {
-                    (other, row)
-                }
+                (Some(row), None) if retained(*otherwise, other) => (then, row),
+                (None, Some(row)) if retained(*then_branch, then) => (other, row),
                 _ => return None,
             }
         }
@@ -555,7 +577,25 @@ fn result_site(
         return None;
     }
     let call = operand.argument().expression();
-    let literal = static_output(checker, call)?;
+    let output = if ordinary {
+        if !continuation::ordinary_expr(checker, *value)
+            || !continuation::matches_transfer(
+                checker,
+                if then == propagation {
+                    *then_branch
+                } else {
+                    (*else_branch)?
+                },
+                propagation,
+                true,
+            )
+        {
+            return None;
+        }
+        None
+    } else {
+        Some((returned, call, static_output(checker, call)?))
+    };
     let control = checker.unit_expression(control);
     Some((
         control,
@@ -570,7 +610,7 @@ fn result_site(
                 propagation,
                 derived,
                 call: descriptor.operand(),
-                output: (returned, call, literal),
+                output,
                 observation,
                 member_observation,
             }),
