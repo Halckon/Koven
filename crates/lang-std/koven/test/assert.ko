@@ -39,3 +39,25 @@ public fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: St
 public fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit {
     assertEquals(expected, actual.toString())
 }
+
+public fun <T> assertNull(actual: T?): Unit {
+    if (actual != null) { fail("expected null") }
+}
+
+public fun <T> assertNotNull(actual: T?): Unit {
+    if (actual == null) { fail("expected non-null") }
+}
+
+public fun <T, E> assertOk(actual: Result<T, E>): Unit {
+    when (actual) {
+        is Ok -> return
+        is Err -> fail("expected Ok")
+    }
+}
+
+public fun <T, E> assertErr(actual: Result<T, E>): Unit {
+    when (actual) {
+        is Ok -> fail("expected Err")
+        is Err -> return
+    }
+}
