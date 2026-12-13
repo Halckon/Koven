@@ -1,0 +1,505 @@
+//! PR #837 源码审阅回归测试：
+//! 1. `Flip '<op>'`：按优先级补括号（`5 / 2 * 3` -> `3 * (5 / 2)`、`10 - 3 + 2` -> `2 + (10 - 3)`），
+//!    并拒绝无法证明无副作用/无陷阱的操作数（`false && probe()`、`f() + g()`、`b != 0 && a / b > 1`、索引与 `!!`）。
+//! 2. `Convert 'if' to 'when'`：超过 64 个分支时拒绝提供该动作（绝不截断第 65 分支与最终 `else`），
+//!    同时验证恰好 64 分支 + `else` 可完整无损转换并通过复检。
+
+use super::*;
+use lsp_types::{
+    ClientCapabilities, CodeActionClientCapabilities, CodeActionContext, CodeActionKind,
+    CodeActionLiteralSupport, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
+    CodeActionTriggerKind, DidChangeTextDocumentParams, Range, TextDocumentClientCapabilities,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextEdit, Uri,
+    VersionedTextDocumentIdentifier, WorkspaceEdit, notification::DidChangeTextDocument,
+    request::CodeActionRequest,
+};
+
+fn spawn_server() -> (Connection, thread::JoinHandle<()>) {
+    let (client, server) = Connection::memory();
+    let handle = thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            run(server).expect("server exit");
+        })
+        .expect("spawn server thread");
+    (client, handle)
+}
+
+fn shutdown_server(client: &Connection, handle: thread::JoinHandle<()>) {
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(999_i32),
+            method: Shutdown::METHOD.to_owned(),
+            params: serde_json::Value::Null,
+        }))
+        .expect("shutdown");
+    let _ = client
+        .receiver
+        .recv_timeout(TIMEOUT)
+        .expect("shutdown resp");
+    send_notification(client, Exit::METHOD, serde_json::Value::Null);
+    handle.join().expect("join");
+}
+
+fn test_uri(name: &str) -> Uri {
+    format!("file:///pr837/{name}").parse().expect("uri")
+}
+
+fn initialize_server(client: &Connection) -> InitializeResult {
+    let capabilities = ClientCapabilities {
+        text_document: Some(TextDocumentClientCapabilities {
+            code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport::default()),
+                ..CodeActionClientCapabilities::default()
+            }),
+            ..TextDocumentClientCapabilities::default()
+        }),
+        ..ClientCapabilities::default()
+    };
+    let params = serde_json::to_value(InitializeParams {
+        capabilities,
+        ..InitializeParams::default()
+    })
+    .expect("params");
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(1_i32),
+            method: Initialize::METHOD.to_owned(),
+            params,
+        }))
+        .expect("initialize request");
+    let Message::Response(response) = client.receiver.recv_timeout(TIMEOUT).expect("response")
+    else {
+        panic!("expected initialize response");
+    };
+    let result: InitializeResult =
+        serde_json::from_value(response.response_result.expect("initialize result"))
+            .expect("typed initialize result");
+    send_notification(
+        client,
+        Initialized::METHOD,
+        serde_json::to_value(InitializedParams {}).expect("initialized params"),
+    );
+    result
+}
+
+fn open_doc(client: &Connection, uri: &Uri, text: &str) -> lsp_types::PublishDiagnosticsParams {
+    send_notification(
+        client,
+        DidOpenTextDocument::METHOD,
+        serde_json::to_value(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "koven".to_owned(),
+                version: 1,
+                text: text.to_owned(),
+            },
+        })
+        .expect("didOpen"),
+    );
+    receive_diagnostics(client)
+}
+
+fn change_doc(
+    client: &Connection,
+    uri: &Uri,
+    version: i32,
+    text: &str,
+) -> lsp_types::PublishDiagnosticsParams {
+    send_notification(
+        client,
+        DidChangeTextDocument::METHOD,
+        serde_json::to_value(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: uri.clone(),
+                version,
+            },
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: text.to_owned(),
+            }],
+        })
+        .expect("didChange"),
+    );
+    receive_diagnostics(client)
+}
+
+fn request_code_actions(
+    client: &Connection,
+    id: i32,
+    uri: &Uri,
+    range: Range,
+    only: Option<Vec<CodeActionKind>>,
+) -> Vec<lsp_types::CodeAction> {
+    client
+        .sender
+        .send(Message::Request(Request {
+            id: RequestId::from(id),
+            method: CodeActionRequest::METHOD.to_owned(),
+            params: serde_json::to_value(CodeActionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                range,
+                context: CodeActionContext {
+                    diagnostics: Vec::new(),
+                    only,
+                    trigger_kind: Some(CodeActionTriggerKind::INVOKED),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .expect("code action params"),
+        }))
+        .expect("send codeAction");
+    let Message::Response(response) = client
+        .receiver
+        .recv_timeout(TIMEOUT)
+        .expect("codeAction resp")
+    else {
+        panic!("expected codeAction response");
+    };
+    let parsed: Option<CodeActionResponse> =
+        serde_json::from_value(response.response_result.expect("codeAction result"))
+            .expect("codeAction typed");
+    parsed
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| match item {
+            CodeActionOrCommand::CodeAction(ca) => Some(ca),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .collect()
+}
+
+fn pos_of(text: &str, needle: &str, occurrence: usize) -> Position {
+    let byte = text
+        .match_indices(needle)
+        .nth(occurrence)
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| panic!("needle {needle:?} #{occurrence} not found in:\n{text}"));
+    byte_to_position(text, byte)
+}
+
+fn byte_to_position(text: &str, byte_offset: usize) -> Position {
+    let prefix = &text[..byte_offset];
+    let line = prefix.matches('\n').count() as u32;
+    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
+    let character = text[line_start..byte_offset].encode_utf16().count() as u32;
+    Position::new(line, character)
+}
+
+fn position_to_byte(text: &str, pos: Position) -> usize {
+    let mut line = 0u32;
+    let mut line_start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if line == pos.line {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            line_start = idx + 1;
+        }
+    }
+    let rest = &text[line_start..];
+    let mut utf16 = 0u32;
+    for (rel, ch) in rest.char_indices() {
+        if utf16 >= pos.character {
+            return line_start + rel;
+        }
+        utf16 += ch.len_utf16() as u32;
+    }
+    line_start + rest.len()
+}
+
+fn apply_workspace_edit(text: &str, edit: &WorkspaceEdit) -> String {
+    let mut edits: Vec<TextEdit> = Vec::new();
+    if let Some(changes) = &edit.changes {
+        for list in changes.values() {
+            edits.extend(list.iter().cloned());
+        }
+    }
+    if let Some(lsp_types::DocumentChanges::Edits(doc_edits)) = &edit.document_changes {
+        for doc_edit in doc_edits {
+            for e in &doc_edit.edits {
+                if let lsp_types::OneOf::Left(te) = e {
+                    edits.push(te.clone());
+                }
+            }
+        }
+    }
+    let mut spans: Vec<(usize, usize, String)> = edits
+        .into_iter()
+        .map(|te| {
+            (
+                position_to_byte(text, te.range.start),
+                position_to_byte(text, te.range.end),
+                te.new_text,
+            )
+        })
+        .collect();
+    spans.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut out = text.to_owned();
+    for (start, end, new_text) in spans {
+        out.replace_range(start..end, &new_text);
+    }
+    out
+}
+
+#[test]
+fn pr837_flip_binary_precedence_and_purity_guards() {
+    let (client, handle) = spawn_server();
+    initialize_server(&client);
+
+    // 1. Precedence preservation: `5 / 2 * 3` must become `3 * (5 / 2)`, NOT `3 * 5 / 2`.
+    let src_prec = "\
+fun math(a: Int, b: Int, c: Int): Int {
+    val x = 5 / 2 * 3
+    val y = 10 - 3 + 2
+    val z = a * b + c
+    return x + y + z
+}
+";
+    let uri_prec = test_uri("flip_prec.ko");
+    let d_prec = open_doc(&client, &uri_prec, src_prec);
+    assert!(d_prec.diagnostics.is_empty(), "{:?}", d_prec.diagnostics);
+
+    let mul_pos = pos_of(src_prec, "* 3", 0);
+    let acts_mul = request_code_actions(
+        &client,
+        10,
+        &uri_prec,
+        Range::new(mul_pos, mul_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let flip_mul = acts_mul
+        .iter()
+        .find(|a| a.title == "Flip '*'")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Flip '*' on pure 5 / 2 * 3, got: {:?}",
+                acts_mul.iter().map(|a| &a.title).collect::<Vec<_>>()
+            )
+        });
+    let upd_mul = apply_workspace_edit(src_prec, flip_mul.edit.as_ref().expect("edit"));
+    assert!(
+        upd_mul.contains("val x = 3 * (5 / 2)"),
+        "expected parenthesized 3 * (5 / 2) to preserve integer result 6:\n{upd_mul}"
+    );
+    let after_mul = change_doc(&client, &uri_prec, 2, &upd_mul);
+    assert!(
+        after_mul.diagnostics.is_empty(),
+        "expected 0 diagnostics:\n{upd_mul}\n{:?}",
+        after_mul.diagnostics
+    );
+
+    // `10 - 3 + 2` -> `2 + (10 - 3)`
+    let _ = change_doc(&client, &uri_prec, 3, src_prec);
+    let add1_pos = pos_of(src_prec, "+ 2", 0);
+    let acts_add1 = request_code_actions(
+        &client,
+        11,
+        &uri_prec,
+        Range::new(add1_pos, add1_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let flip_add1 = acts_add1
+        .iter()
+        .find(|a| a.title == "Flip '+'")
+        .expect("expected Flip '+' on 10 - 3 + 2");
+    let upd_add1 = apply_workspace_edit(src_prec, flip_add1.edit.as_ref().expect("edit"));
+    assert!(
+        upd_add1.contains("val y = 2 + (10 - 3)"),
+        "expected parenthesized 2 + (10 - 3):\n{upd_add1}"
+    );
+    let after_add1 = change_doc(&client, &uri_prec, 4, &upd_add1);
+    assert!(
+        after_add1.diagnostics.is_empty(),
+        "{:?}",
+        after_add1.diagnostics
+    );
+
+    // Higher-precedence child `a * b + c` -> `c + a * b` (no extra parens needed).
+    let _ = change_doc(&client, &uri_prec, 5, src_prec);
+    let add2_pos = pos_of(src_prec, "+ c", 0);
+    let acts_add2 = request_code_actions(
+        &client,
+        12,
+        &uri_prec,
+        Range::new(add2_pos, add2_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let flip_add2 = acts_add2
+        .iter()
+        .find(|a| a.title == "Flip '+'")
+        .expect("expected Flip '+' on a * b + c");
+    let upd_add2 = apply_workspace_edit(src_prec, flip_add2.edit.as_ref().expect("edit"));
+    assert!(
+        upd_add2.contains("val z = c + a * b"),
+        "expected c + a * b without redundant parens:\n{upd_add2}"
+    );
+    let after_add2 = change_doc(&client, &uri_prec, 6, &upd_add2);
+    assert!(
+        after_add2.diagnostics.is_empty(),
+        "{:?}",
+        after_add2.diagnostics
+    );
+
+    // 2. Evaluation behavior / short-circuiting / trap guards.
+    let src_impure = "\
+fun probe(): Boolean = true
+fun side(n: Int): Int = n + 1
+fun guards(a: Int, b: Int, p: Int?, xs: List<Int>, i: Int, f1: Boolean, f2: Boolean): Boolean {
+    val c1 = false && probe()
+    val c2 = probe() || true
+    val c3 = side(1) + side(2)
+    val c4 = b != 0 && a / b > 1
+    val c5 = i >= 0 && xs[i] == 0
+    val c6 = f1 && p!! > 0
+    val pureOk = f1 && f2
+    return c1 || c2 || c3 > 0 || c4 || c5 || c6 || pureOk
+}
+";
+    let uri_impure = test_uri("flip_purity_guards.ko");
+    let d_impure = open_doc(&client, &uri_impure, src_impure);
+    assert!(
+        d_impure.diagnostics.is_empty(),
+        "{:?}",
+        d_impure.diagnostics
+    );
+
+    for (req_id, needle, label) in [
+        (20, "&& probe()", "false && probe()"),
+        (21, "|| true", "probe() || true"),
+        (22, "+ side(2)", "side(1) + side(2)"),
+        (23, "&& a / b", "b != 0 && a / b > 1"),
+        (24, "&& xs[i]", "i >= 0 && xs[i] == 0"),
+        (25, "&& p!!", "p != null && p!! > 0"),
+    ] {
+        let pos = pos_of(src_impure, needle, 0);
+        let acts = request_code_actions(
+            &client,
+            req_id,
+            &uri_impure,
+            Range::new(pos, pos),
+            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+        );
+        assert!(
+            !acts.iter().any(|a| a.title.starts_with("Flip ")),
+            "must NOT offer Flip for impure/trapping {label}, got: {:?}",
+            acts.iter().map(|a| &a.title).collect::<Vec<_>>()
+        );
+    }
+
+    // Pure `f1 && f2` IS safe to flip.
+    let pure_pos = pos_of(src_impure, "&& f2", 0);
+    let acts_pure = request_code_actions(
+        &client,
+        26,
+        &uri_impure,
+        Range::new(pure_pos, pure_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let flip_pure = acts_pure
+        .iter()
+        .find(|a| a.title == "Flip '&&'")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Flip '&&' on pure f1 && f2, got: {:?}",
+                acts_pure.iter().map(|a| &a.title).collect::<Vec<_>>()
+            )
+        });
+    let upd_pure = apply_workspace_edit(src_impure, flip_pure.edit.as_ref().expect("edit"));
+    assert!(
+        upd_pure.contains("val pureOk = f2 && f1"),
+        "expected f2 && f1:\n{upd_pure}"
+    );
+    let after_pure = change_doc(&client, &uri_impure, 2, &upd_pure);
+    assert!(
+        after_pure.diagnostics.is_empty(),
+        "{:?}",
+        after_pure.diagnostics
+    );
+
+    shutdown_server(&client, handle);
+}
+
+fn build_if_chain_source(branch_count: usize) -> String {
+    let mut s = String::from("fun classify(x: Int): Int {\n    return ");
+    for i in 0..branch_count {
+        if i == 0 {
+            s.push_str(&format!("if (x == {i}) {{\n        {i}\n    }}"));
+        } else {
+            s.push_str(&format!(" else if (x == {i}) {{\n        {i}\n    }}"));
+        }
+    }
+    s.push_str(" else {\n        -1\n    }\n}\n");
+    s
+}
+
+#[test]
+fn pr837_if_to_when_64_branch_cap_does_not_truncate() {
+    let (client, handle) = spawn_server();
+    initialize_server(&client);
+
+    // 1. 65 `if`/`else if` branches + final `else`: exceeds 64-branch cap -> MUST NOT offer action.
+    let src_65 = build_if_chain_source(65);
+    let uri_65 = test_uri("if_chain_65.ko");
+    let d_65 = open_doc(&client, &uri_65, &src_65);
+    assert!(d_65.diagnostics.is_empty(), "{:?}", d_65.diagnostics);
+
+    let pos_65 = pos_of(&src_65, "if (x == 0)", 0);
+    let acts_65 = request_code_actions(
+        &client,
+        30,
+        &uri_65,
+        Range::new(pos_65, pos_65),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    assert!(
+        !acts_65.iter().any(|a| a.title == "Convert 'if' to 'when'"),
+        "must NOT offer Convert 'if' to 'when' when branch count exceeds 64 cap: {:?}",
+        acts_65.iter().map(|a| &a.title).collect::<Vec<_>>()
+    );
+
+    // 2. Exactly 64 `if`/`else if` branches + final `else`: within cap -> converts losslessly.
+    let src_64 = build_if_chain_source(64);
+    let uri_64 = test_uri("if_chain_64.ko");
+    let d_64 = open_doc(&client, &uri_64, &src_64);
+    assert!(d_64.diagnostics.is_empty(), "{:?}", d_64.diagnostics);
+
+    let pos_64 = pos_of(&src_64, "if (x == 0)", 0);
+    let acts_64 = request_code_actions(
+        &client,
+        31,
+        &uri_64,
+        Range::new(pos_64, pos_64),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let conv_64 = acts_64
+        .iter()
+        .find(|a| a.title == "Convert 'if' to 'when'")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected Convert 'if' to 'when' on 64-branch chain, got: {:?}",
+                acts_64.iter().map(|a| &a.title).collect::<Vec<_>>()
+            )
+        });
+    let upd_64 = apply_workspace_edit(&src_64, conv_64.edit.as_ref().expect("edit"));
+    assert!(
+        upd_64.contains("when (x)")
+            && upd_64.contains("0 -> 0")
+            && upd_64.contains("63 -> 63")
+            && upd_64.contains("else -> -1"),
+        "expected all 64 branches + else preserved:\n{upd_64}"
+    );
+    let after_64 = change_doc(&client, &uri_64, 2, &upd_64);
+    assert!(
+        after_64.diagnostics.is_empty(),
+        "expected 0 diagnostics after lossless 64-branch conversion: {:?}",
+        after_64.diagnostics
+    );
+
+    shutdown_server(&client, handle);
+}
