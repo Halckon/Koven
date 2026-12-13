@@ -194,10 +194,13 @@ subgraph Gactive["现行 active"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
+  S0934["S0934<br/>普通 class 的字段返回清理与 String 插值借用"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
+  S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
+  S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -212,9 +215,11 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
 S0341 --> S0933
+S0341 --> S0934
 S0341 --> S0940
 S0368 --> S0731
 S0368 --> S0785
+S0368 --> S0934
 S0392 --> S0788
 S0567 --> S0805
 S0567 --> S0807
@@ -301,6 +306,7 @@ S0821 --> S0833
 S0821 --> S0848
 S0823 --> S0827
 S0824 --> S0826
+S0824 --> S0941
 S0825 --> S0830
 S0826 --> S0828
 S0826 --> S0829
@@ -391,6 +397,8 @@ S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
 S0912 --> S0913
+S0932 --> S0943
+S0933 --> S0943
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -422,6 +430,7 @@ ARCH --> S0864
 ARCH --> S0871
 ARCH --> S0872
 ARCH --> S0932
+ARCH --> S0941
 ```
 
 ## 节点链接
@@ -612,10 +621,13 @@ ARCH --> S0932
 | SPEC-0931 | active | [0931-safe-member.md](active/0931-safe-member.md) |
 | SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](active/0932-refine-result-class-and-field-reborrow.md) |
 | SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](active/0933-conditional-resource-result-propagation.md) |
+| SPEC-0934 | active | [0934-ordinary-class-return-and-string-interpolation.md](active/0934-ordinary-class-return-and-string-interpolation.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
 | SPEC-0937 | active | [0937-tour-refresh.md](active/0937-tour-refresh.md) |
 | SPEC-0938 | active | [0938-std-errors-display.md](active/0938-std-errors-display.md) |
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
+| SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
+| SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -16,6 +16,7 @@ mod map;
 mod named_owned_forward;
 pub(super) mod named_route;
 mod nullable_when;
+mod ordinary_class_return;
 mod owned_receiver_sequence_route;
 mod pending_callback_exit;
 mod range_borrow;
@@ -86,6 +87,8 @@ struct Checker<'i, 'a> {
     nullable: bool,
     /// Enclosing `while`/`loop` statements; `break`/`continue` need one.
     loops: usize,
+    /// Whether the current statement is inside an if with two reachable outcomes.
+    in_runtime_if_arm: bool,
     /// Routing gate: the function uses a construct whose family moved to this layer.
     migrated: bool,
     /// A validated local destructuring in this callable requires refinement.
@@ -139,6 +142,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         non_dispatching_field_calls: BTreeSet::new(),
         nullable: false,
         loops: 0,
+        in_runtime_if_arm: false,
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
@@ -446,6 +450,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         non_dispatching_field_calls: BTreeSet::new(),
         nullable: false,
         loops: 0,
+        in_runtime_if_arm: false,
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
