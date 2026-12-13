@@ -8,7 +8,7 @@
 
 | 领域 | ADR |
 |---|---|
-| 治理与 workspace | [0001 ADR 流程](accepted/0001-record-architecture-decisions.md)、[0002 workspace](accepted/0002-bootstrap-workspace-layout.md)、[0042 lang-cli-kernel 成员](accepted/0042-lang-cli-kernel-workspace-member.md)、[0043 lang-codegen-kernel 成员](accepted/0043-lang-codegen-kernel-workspace-member.md) |
+| 治理与 workspace | [0001 ADR 流程](accepted/0001-record-architecture-decisions.md)、[0002 workspace](accepted/0002-bootstrap-workspace-layout.md)、[0042 lang-cli-kernel 成员](accepted/0042-lang-cli-kernel-workspace-member.md)、[0043 lang-codegen-kernel 成员](accepted/0043-lang-codegen-kernel-workspace-member.md)、[0046 lang-frontend-kernel 所有权影子](accepted/0046-lang-frontend-kernel-ownership-shadow.md) |
 | 诊断与 Source | [0003 诊断架构](accepted/0003-diagnostic-architecture.md)、[0004 Span 模型](accepted/0004-source-span-position-model.md)、[0014 机器诊断](accepted/0014-versioned-machine-diagnostics.md) |
 | package / tooling | [0005 source root](accepted/0005-package-source-root-mapping.md)、[0013 formatter](accepted/0013-conservative-source-formatting.md)、[0020 compilation unit](accepted/0020-multifile-compilation-unit.md)、[0021 LSP source set](accepted/0021-lsp-explicit-source-set-protocol.md)、[0022 project manifest](accepted/0022-minimal-project-manifest-source-discovery.md) |
 | SSA / target / native | [0006 typed SSA](accepted/0006-typed-ssa-block-parameters.md)、[0007 LLVM/target](accepted/0007-llvm-toolchain-and-first-target.md)、[0010 object/linker](accepted/0010-first-native-object-and-linker-contract.md)、[0011 DWARF](accepted/0011-first-dwarf-line-mapping.md)、[0026 Linux 本机目标](accepted/0026-linux-x86-64-native-host.md) |
@@ -53,6 +53,9 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 
 [0043 新增 lang-codegen-kernel 零 LLVM 纯内核成员](accepted/0043-lang-codegen-kernel-workspace-member.md)
 于 2026-12-05 经用户确认接受，局部扩展 0002 与 0042，由 SPEC-0634–0636 起实施。
+
+[0046 新增 lang-frontend-kernel 所有权内核成员并以影子模式接入](accepted/0046-lang-frontend-kernel-ownership-shadow.md)
+于 2026-12-13 经用户明确授权接受，局部扩展 0002、0042 与 0043，调整 J30 启动时机，由 SPEC-0944 实施。
 
 ## Proposed
 
