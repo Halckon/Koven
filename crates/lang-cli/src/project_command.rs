@@ -3,6 +3,7 @@
 use std::{
     ffi::OsString,
     fs, io,
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -327,10 +328,10 @@ fn cleanup_build_output(
     output
 }
 
-struct TemporaryDirectory(Option<PathBuf>);
+pub(super) struct TemporaryDirectory(Option<PathBuf>);
 
 impl TemporaryDirectory {
-    fn create() -> io::Result<Self> {
+    pub(super) fn create() -> io::Result<Self> {
         let max_attempts = lang_cli_kernel::temp_dir_retry::TEMP_DIR_MAX_ATTEMPTS;
         for attempt in 0..max_attempts {
             let path = std::env::temp_dir().join(format!(
@@ -338,7 +339,7 @@ impl TemporaryDirectory {
                 std::process::id(),
                 NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
             ));
-            let result = fs::create_dir(&path);
+            let result = fs::DirBuilder::new().mode(0o700).create(&path);
             let already_exists = result
                 .as_ref()
                 .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists);
@@ -364,11 +365,11 @@ impl TemporaryDirectory {
         ))
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.0.as_deref().expect("live temporary directory")
     }
 
-    fn cleanup(mut self) -> io::Result<()> {
+    pub(super) fn cleanup(mut self) -> io::Result<()> {
         let path = self.0.take().expect("live temporary directory");
         fs::remove_dir_all(path)
     }
