@@ -334,6 +334,7 @@ mod runtime;
 #[cfg(test)]
 mod runtime_tests;
 mod scalar;
+pub(crate) mod stack_slot;
 pub(crate) mod string;
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -367,7 +368,8 @@ mod tagged {
                 "tagged construction payload type does not match variant".to_owned(),
             ));
         }
-        let storage = builder.build_alloca(layout.value, &format!("{name}.slot"))?;
+        let storage =
+            super::stack_slot::entry_alloca(builder, layout.value, &format!("{name}.slot"))?;
         let tag = builder.build_struct_gep(layout.value, storage, 0, &format!("{name}.tag"))?;
         builder.build_store(
             tag,
@@ -451,7 +453,8 @@ mod tagged {
                 "tagged payload place has invalid owner or variant".to_owned(),
             ));
         }
-        let storage = builder.build_alloca(layout.value, &format!("{name}.owner"))?;
+        let storage =
+            super::stack_slot::entry_alloca(builder, layout.value, &format!("{name}.owner"))?;
         builder.build_store(storage, owner)?;
         Ok(builder.build_struct_gep(layout.value, storage, 1, name)?)
     }
