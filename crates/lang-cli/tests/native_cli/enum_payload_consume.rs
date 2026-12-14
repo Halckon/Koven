@@ -206,6 +206,13 @@ fun main(): Unit {
 "#;
 
 #[test]
+fn independent_process_root_plans_unreached_resource_when_consumer() {
+    let (definitions, _) = JOINED_RESOURCE_WHEN.split_once("\nfun main()").unwrap();
+    let source = format!("{definitions}\nfun main(): Unit {{ println(\"ok\") }}\n");
+    assert_both_native_streams(&source, b"ok\n", b"");
+}
+
+#[test]
 fn joined_resource_when_keeps_an_independent_list_loop_in_both_entries() {
     // A sibling List loop needs ordinary provider facts in the same Unit.
     let with_loop = JOINED_RESOURCE_WHEN.replace(
