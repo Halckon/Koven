@@ -422,6 +422,18 @@ fn batch_930_931_inline_and_redundant_else_soundness_guards() {
         "Remove redundant 'else'",
     );
 
+    // 8c. batch_931: `else` declaring local resources before trailing statements preserves `block { ... }`
+    //     so `deinit()` still runs before trailing `println("after")`.
+    let deinit_src = "class Res {\n    deinit() {\n        println(\"deinit\")\n    }\n}\nfun run(flag: Boolean) {\n    if (flag) {\n        return\n    } else {\n        val r = Res()\n    }\n    println(\"after\")\n}\n";
+    let after_deinit =
+        h.apply_and_assert_clean(deinit_src, "if (flag)", false, "Remove redundant 'else'");
+    assert!(
+        after_deinit.contains(
+            "    if (flag) {\n        return\n    }\n    block {\n        val r = Res()\n    }\n    println(\"after\")"
+        ),
+        "expected `block {{ ... }}` scope preserved for deinit resource:\n{after_deinit}"
+    );
+
     h.shutdown(handle);
 }
 

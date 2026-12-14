@@ -131,14 +131,23 @@ pub(super) fn add_remove_redundant_else_actions(
                         continue;
                     }
                 }
-                let inner = &else_text[1..else_text.len() - 1];
-                let promoted = reindent_block_inner(inner, if_indent, nl);
-                let rep = if promoted.is_empty() {
-                    String::new()
+                let has_trailing = !elements[elem_idx + 1..].is_empty();
+                let else_exits = definitely_exits(parsed, typed, source_unit, *else_stmt_id);
+                if !else_locals.is_empty() && has_trailing && !else_exits {
+                    // Preserve independent lexical scope via `block { ... }` so `else`-local
+                    // `deinit` resources still drop before trailing statements execute.
+                    let rep = format!("{nl}{if_indent}block {else_text}");
+                    ((then_node.span().end(), else_node.span().end()), rep)
                 } else {
-                    format!("{nl}{promoted}")
-                };
-                ((then_node.span().end(), else_node.span().end()), rep)
+                    let inner = &else_text[1..else_text.len() - 1];
+                    let promoted = reindent_block_inner(inner, if_indent, nl);
+                    let rep = if promoted.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{nl}{promoted}")
+                    };
+                    ((then_node.span().end(), else_node.span().end()), rep)
+                }
             } else {
                 continue;
             };
