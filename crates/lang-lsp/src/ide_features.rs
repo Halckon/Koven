@@ -1,5 +1,6 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+mod construct_hover;
 pub(crate) mod doc_comments;
 pub(crate) mod inlay_hint_resolve;
 mod keyword_literal_hover;

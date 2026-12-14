@@ -52,6 +52,12 @@ pub(super) fn keyword_or_literal_hover_at(
         .parsed_files()
         .iter()
         .find(|p| p.source_id() == source_id);
+    if let Some(parsed) = parsed_file
+        && let Some(hover) =
+            super::construct_hover::construct_hover_at(snapshot, source_unit, parsed, text, offset)?
+    {
+        return Ok(Some(hover));
+    }
     let typed = snapshot.typed();
 
     let markdown = match tok.kind() {

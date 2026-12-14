@@ -8,6 +8,7 @@ mod postfix;
 pub(crate) mod resolve;
 mod snippet_context;
 mod super_interface;
+mod when_cases;
 
 use std::collections::BTreeMap;
 
@@ -263,10 +264,19 @@ fn compute_completions(
             doc_uri,
             clamped,
             prefix,
+            snippet_support,
         );
     }
 
-    scope_completions(snapshot, source_unit, source_id, doc_uri, clamped, prefix)
+    scope_completions(
+        snapshot,
+        source_unit,
+        source_id,
+        doc_uri,
+        clamped,
+        prefix,
+        snippet_support,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -710,6 +720,7 @@ fn add_target_dot_completions(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scope_completions(
     snapshot: &UnitAnalysisSnapshot,
     source_unit: SourceUnitId,
@@ -717,6 +728,7 @@ fn scope_completions(
     doc_uri: Option<&lsp_types::Uri>,
     offset: usize,
     prefix: &str,
+    snippet_support: bool,
 ) -> Vec<CompletionItem> {
     let names = snapshot.name_snapshot().names();
     let typed = snapshot.typed();
@@ -728,6 +740,20 @@ fn scope_completions(
         .find(|p| p.source_id() == source_id);
     let prefix_lower = prefix.to_ascii_lowercase();
     let mut items: BTreeMap<String, CompletionItem> = BTreeMap::new();
+
+    // 0. SPEC-0392 §927: `when (enum)` missing-branch completions in condition position.
+    if let (Some(parsed), Ok(text)) = (parsed_file, sources.source_text(source_id)) {
+        when_cases::add_when_branch_completions(
+            snapshot,
+            parsed,
+            source_unit,
+            text,
+            offset,
+            prefix,
+            snippet_support,
+            &mut items,
+        );
+    }
 
     // 1. Lexically enclosing local scopes (innermost -> outermost; excludes self-initializer).
     for (sym_id, sym) in local_symbols_in_scope(names, parsed_file, source_unit, source_id, offset)

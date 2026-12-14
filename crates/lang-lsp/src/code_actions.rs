@@ -1,6 +1,7 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
 mod batch_922_refactors;
+mod batch_928_when_branches;
 mod interface_stubs;
 mod unused_imports;
 
@@ -226,6 +227,21 @@ pub(crate) fn code_actions(
                 names,
                 parsed,
                 parsed_files,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                &visible_types,
+                supports_document_changes,
+                &mut actions,
+            )?;
+            batch_928_when_branches::add_missing_when_branch_actions(
+                typed,
+                names,
+                parsed,
                 sources,
                 source_unit,
                 source_id,
@@ -627,7 +643,7 @@ fn format_type_in_scope(
     }
 }
 
-fn resolve_nominal_type_spelling(
+pub(crate) fn resolve_nominal_type_spelling(
     target_id: DeclarationId,
     names: &CompilationUnitNames,
     source_unit: SourceUnitId,
