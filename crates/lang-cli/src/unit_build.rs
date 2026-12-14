@@ -282,7 +282,7 @@ mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 mod test_discovery;
-pub(crate) use test_discovery::{TestEntry, discover_tests, emit_test_object};
+pub(crate) use test_discovery::{TestEntry, TestSuite, discover_tests, emit_test_object};
 
 fn check_unit_frontend_for<'a>(
     snapshot: &'a UnitNameSnapshot,
@@ -557,8 +557,9 @@ pub(crate) fn emit_unit_object(
             check_project_unit_frontend(snapshot, type_environment, user_pair)
         }
     }?;
-    let (checked, entry) =
-        process_display::complete_selected(snapshot, type_environment, selection, checked)?;
+    let (replacement, entry) =
+        process_display::complete_selected(snapshot, type_environment, selection, &checked)?;
+    let checked = replacement.unwrap_or(checked);
     emit_resolved(
         snapshot,
         type_environment,

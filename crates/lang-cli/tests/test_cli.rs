@@ -251,6 +251,14 @@ fn test_timings_require_an_instrumented_build_and_explicit_opt_in() {
         "tests/counter/sample.ko",
         "package counter\nfun testA(): Unit {}\nfun testB(): Unit {}\n",
     );
+    let ordinary = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+        .env_remove("KOVENC_TEST_TIMINGS")
+        .args(["--message-format=json", "test", "--list", "--project"])
+        .arg(p.0.join("project.toml"))
+        .output()
+        .unwrap();
+    assert_eq!(events(&ordinary, 0).len(), 3);
+    assert!(ordinary.stderr.is_empty(), "{ordinary:?}");
     for list in [true, false] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kovenc"));
         cmd.env("KOVENC_TEST_TIMINGS", "1")
@@ -268,7 +276,9 @@ fn test_timings_require_an_instrumented_build_and_explicit_opt_in() {
             for key in ["prepare", "discover"] {
                 assert_eq!(stages[key]["count"], 1);
             }
-            for key in ["recheck", "entry", "emit", "link", "run"] {
+            assert_eq!(stages["recheck"]["count"], 0);
+            assert_eq!(stages["recheck"]["ns"], 0);
+            for key in ["entry", "emit", "link", "run"] {
                 assert_eq!(stages[key]["count"], if list { 0 } else { 2 }, "{key}");
                 assert!(stages[key]["ns"].is_u64());
             }

@@ -7,8 +7,8 @@ pub(super) fn complete_selected<'a>(
     snapshot: &'a UnitNameSnapshot,
     environment: &TypeEnvironment,
     selection: UnitEntrySelection<'_>,
-    checked: CheckedUnit<'a>,
-) -> Result<(CheckedUnit<'a>, NativeUnitEntry), UnitBuildError> {
+    checked: &CheckedUnit<'a>,
+) -> Result<(Option<CheckedUnit<'a>>, NativeUnitEntry), UnitBuildError> {
     let typed = checked.types();
     let owned = match &checked.products {
         CheckedProducts::Basic { owned, .. } => Some(owned.ownership()),
@@ -52,7 +52,7 @@ pub(super) fn complete_selected<'a>(
                 completed,
                 ResourceIntake::CrossFile(pair),
             )?;
-            return Ok((checked, entry));
+            return Ok((Some(checked), entry));
         }
     }
     if let Some(owned) = owned
@@ -74,7 +74,7 @@ pub(super) fn complete_selected<'a>(
             completed,
             ResourceIntake::Disabled,
         )?;
-        return Ok((checked, entry));
+        return Ok((Some(checked), entry));
     }
-    Ok((checked, entry))
+    Ok((None, entry))
 }
