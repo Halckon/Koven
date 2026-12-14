@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0958](0958-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
+
 - [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
 
 - [SPEC-0955](0955-frontend-check.md)：在所有权分析中复用类型事实校验，减少类型检查的声明与签名复制。
@@ -214,7 +216,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 636 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 637 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

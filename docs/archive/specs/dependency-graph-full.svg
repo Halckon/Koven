@@ -6,7 +6,7 @@
   </defs>
   <rect width="69000" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="51760" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，636 份）</text>
+  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，637 份）</text>
   <rect x="51864" y="30" width="14800" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="59264" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="66728" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1446,7 +1446,7 @@
   <path d="M 4668 294 C 4668 326, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 276 C 4932 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 432 C 3348 464, 2028 500, 2028 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 2148 569 C 27676 569, 27676 725, 53204 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 606 C 2028 638, 1764 656, 1764 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5116,8 +5116,8 @@
   <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
   <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
-  <rect x="53204" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="53324" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0958</text>
-  <text x="53324" y="729" text-anchor="middle" font-size="13">所有权逐源遍历与类型固定点重</text>
-  <text x="53324" y="747" text-anchor="middle" font-size="13">放</text>
+  <rect x="1644" y="688" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="711" text-anchor="middle" font-size="13">SPEC-0958</text>
+  <text x="1764" y="729" text-anchor="middle" font-size="13">所有权逐源遍历与类型固定点重</text>
+  <text x="1764" y="747" text-anchor="middle" font-size="13">放</text>
 </svg>
