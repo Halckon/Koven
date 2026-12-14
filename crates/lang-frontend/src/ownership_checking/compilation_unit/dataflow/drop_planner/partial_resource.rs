@@ -1,6 +1,8 @@
 //! Private evidence at a checked two-edge resource join; never a cleanup plan.
 //! Production preparation only; never an execution capability until consumed.
 
+mod continuation;
+use continuation::arm_expression;
 mod sites;
 use sites::sites;
 mod early_exit;
@@ -128,22 +130,6 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct PartialReso
     additional: Option<multi::AdditionalEdge>,
 }
 
-fn arm_expression(checker: &Checker<'_>, arm: StatementId) -> Option<UnitExpressionId> {
-    let ast = checker.parsed.ast().statements();
-    let (Statement::Block { elements } | Statement::ControlBody { elements }) =
-        ast.get(arm).ok()?.payload()
-    else {
-        return None;
-    };
-    let [element] = elements.as_slice() else {
-        return None;
-    };
-    let Statement::Expression { expression } = ast.get(*element).ok()?.payload() else {
-        return None;
-    };
-    Some(checker.unit_expression(*expression))
-}
-
 fn settled(state: &ValueState) -> bool {
     state.pending_loans.is_empty()
         && state.pending_temporaries.is_empty()
@@ -221,8 +207,12 @@ fn partial_edges_with_implicit(
         _ => return None,
     };
     if reinit.is_none()
-        && arm_expression(checker, arms[absent_arm]?)
-            != Some(propagation.unwrap_or(transferred.call))
+        && !continuation::matches_transfer(
+            checker,
+            arms[absent_arm]?,
+            propagation.unwrap_or(transferred.call),
+            propagation.is_some(),
+        )
     {
         return None;
     }
@@ -336,7 +326,7 @@ struct ResultSite {
     propagation: UnitExpressionId,
     derived: Option<ResultRootSite>,
     call: UnitExpressionId,
-    output: OutputSite,
+    output: Option<OutputSite>,
     observation: Option<UnitExpressionId>,
     member_observation: Option<MemberObservationSite>,
 }
@@ -674,8 +664,14 @@ impl Preparation {
         let (call, inner) = if let Some(result) = site.result {
             if !matches!(incoming.values.len(), 1 | 2)
                 || reinit.is_some()
-                || arms[absent].and_then(|arm| arm_expression(checker, arm))
-                    != Some(result.propagation)
+                || !arms[absent].is_some_and(|arm| {
+                    continuation::matches_transfer(
+                        checker,
+                        arm,
+                        result.propagation,
+                        result.output.is_none(),
+                    )
+                })
                 || result.derived.is_some_and(|derived| {
                     // Successful propagation installs exactly the payload binding;
                     // the original carrier is no longer live. The acquisition Err
@@ -799,13 +795,20 @@ impl Preparation {
         {
             return None;
         }
+        if site.returned == returned && site.result.is_some_and(|row| row.output.is_none()) {
+            // The source index ruled out any additional exit. Ordinary lowering
+            // still owns its temporary cleanup; it may not drop a named owner
+            // or discharge anything at a different control transfer here.
+            return continuation::ordinary_tail_facts(prior_facts.get(*frontier..)?)
+                .then_some(candidate);
+        }
         let (output, preceding) = match (site.early, *early_drop) {
             (Some(early), None) if early.returned == returned => (early.early_output, None),
             (Some(early), Some(drop)) if site.returned == returned => {
                 (early.late_output, Some((early.early_output, drop)))
             }
             (None, None) if site.returned == returned && site.result.is_some() => {
-                (site.result?.output, None)
+                (site.result?.output?, None)
             }
             (None, None) if site.returned == returned => (
                 sole_common_exit(

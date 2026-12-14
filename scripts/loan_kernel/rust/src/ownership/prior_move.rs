@@ -172,12 +172,13 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                 Op::CallUnit {
                     callee, arguments, ..
                 } => call(*callee, arguments),
-                // 入口已按范围外拒绝借用局部、写入与分量移出。
+                // 入口已按范围外拒绝借用局部、写入、分量移出与逃逸。
                 Op::BorrowOpen { .. }
                 | Op::BorrowUse(_)
                 | Op::BorrowClose(_)
                 | Op::Write(_)
-                | Op::MoveComponent { .. } => {
+                | Op::MoveComponent { .. }
+                | Op::Escape(_) => {
                     continue;
                 }
             };

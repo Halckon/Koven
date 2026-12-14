@@ -72,7 +72,7 @@ impl Builder<'_> {
     }
 
     /// 类型（含 nullable、泛型实参、字段与枚举载荷）中是否存放函数值；同前端 `type_has_closure_storage`。
-    fn closure_storage(&self, root: UnitTypeId) -> bool {
+    pub(super) fn closure_storage(&self, root: UnitTypeId) -> bool {
         let typed = self.src.typed;
         let mut pending = vec![root];
         let mut visited = std::collections::BTreeSet::new();

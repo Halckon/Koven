@@ -78,7 +78,8 @@ impl FlowState {
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::BorrowOpen { source, .. }
             | Op::Write(source)
-            | Op::MoveComponent { place: source, .. } => open(source.local),
+            | Op::MoveComponent { place: source, .. }
+            | Op::Escape(source) => open(source.local),
             Op::BorrowUse(_) | Op::BorrowClose(_) => true,
         };
         if !valid {
@@ -185,6 +186,16 @@ fn visit_block(
                 "MOVE_BORROWED"
             } else {
                 "MOVE_COMPONENT"
+            };
+            emit(Rejected((place.span, place.local, code, None)));
+            continue;
+        }
+        // 逃逸先要求整个局部可用，再拒绝；被拒绝的交付视为未发生（Guide 07 L0137）。
+        if let Op::Escape(place) = stmt.op {
+            let code = if state.values[place.local] != Availability::Present {
+                "MOVE_UNAVAILABLE"
+            } else {
+                "CLOSURE_ESCAPE"
             };
             emit(Rejected((place.span, place.local, code, None)));
             continue;
@@ -300,7 +311,7 @@ fn visit_block(
                 }
             }
             // 已在上方判定并跳过。
-            Op::MoveComponent { .. } => {}
+            Op::MoveComponent { .. } | Op::Escape(_) => {}
             Op::Write(place) => {
                 if slots[place.local] != Availability::Present {
                     emit(Rejected((
@@ -434,7 +445,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if has_writes(input) {
-        return Err(Failure::Unsupported("写入与分量移出只由 check_flow 检查"));
+        return Err(Failure::Unsupported(
+            "写入、分量移出与逃逸只由 check_flow 检查",
+        ));
     }
     if has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
@@ -463,11 +476,12 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
 
 /// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
 pub(crate) fn has_writes(input: &Input) -> bool {
-    input
-        .blocks
-        .iter()
-        .flat_map(|b| &b.statements)
-        .any(|s| matches!(s.op, Op::Write(_) | Op::MoveComponent { .. }))
+    input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
+        matches!(
+            s.op,
+            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_)
+        )
+    })
 }
 
 /// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。
