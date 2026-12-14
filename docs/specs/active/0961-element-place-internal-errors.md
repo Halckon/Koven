@@ -48,9 +48,13 @@
      `cannot move a non-Copyable field out of a sequential container element`；
    - `own` 实参的 Copyable 字段报 L0164 `passing a field of a container element by value is not yet supported`。
 
+3. 复审补充：Borrow 或 Inout 方法 receiver 是元素字段（`hs[0].tag.show()`、`hs[0].tag.bump()`）或调用临时值
+   字段（`mk().tag.show()`）时，receiver 准入原先同样报 `invalid compilation-unit argument place`，
+   现报 L0164（`a field of a container element / a temporary value cannot yet be used as a method receiver`）。
+
 非目标：元素字段的原生借用与读取（E3）；q2 的 deferred 报错文本；
 `this.e.text()` 这类方法体内 `this` 字段 receiver 的 `UnsupportedNode`；
-临时值字段 receiver `mk().e.text()` 的 `invalid compilation-unit argument place`；Guide 变更。
+临时值字段 receiver（`mk().e.text()`）与元素字段 receiver 的原生支持（交付 3 只把它们的内部错误改为诊断）；Guide 变更。
 
 ## 验收
 
@@ -68,3 +72,6 @@
   与 `"${r.error}"` 写法一致。
 - 本地 macOS arm64 的定向测试、fmt、clippy、受影响 crate 测试、conformance 门禁与文档门禁结果记录在 PR 中。
   正式双宿主 CI 待验。
+- 复审边界对照（`element_place_internal_errors`，双入口）：元素根 Borrow/Inout receiver 与临时根 receiver
+  在 `check` 报 L0164；具名 owner 字段作 Inout receiver 不走本片 Borrow 路由，`check` 通过、`run` 报结构化
+  UnsupportedNode（既有边界），均不出现 `argument place` 或 `InvalidModel`。

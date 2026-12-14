@@ -571,12 +571,12 @@ fn conditional_field_call_keeps_mutually_exclusive_normal_and_prefix_points() {
 }
 
 fn assert_unformed_field_source(text: &str, operand: &str, type_rejected: bool) {
-    use lang_frontend::ownership_checking::OwnershipCheckingError;
     let mut sources = SourceMap::new();
     let source = sources.add_source("call_ends.ko", text).unwrap();
     let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
     assert!(parsed.diagnostics().is_empty());
-    let expression = parsed
+    // operand 必须真实出现在源码中。
+    let _operand = parsed
         .ast()
         .expressions()
         .iter()
@@ -610,18 +610,25 @@ fn assert_unformed_field_source(text: &str, operand: &str, type_rejected: bool) 
                 complete_compilation_unit_types(&sources, &inputs, &names, &types, &typed);
             completion.unwrap();
             let typed = typed.validate().unwrap();
-            let result =
-                check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed);
-            assert!(
-                matches!(result, Err(OwnershipCheckingError::InvalidUnitArgumentPlace { source_unit, expression: invalid }) if source_unit == names.names().index().source_units()[0].id().index() && invalid == expression.index()),
-                "{result:?}"
+            // SPEC-0961：临时值字段 receiver 仍不形成 place，但以 L0164 结构化拒绝，不再是
+            // `InvalidUnitArgumentPlace` 内部错误；诊断落在该 operand 上，且不发布任何 loan。
+            let ownership =
+                check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+                    .expect("structured diagnostic, not an internal error");
+            let diagnostics = ownership.diagnostics();
+            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+            assert_eq!(diagnostics[0].code().to_string(), "L0164");
+            assert_eq!(
+                sources.slice(diagnostics[0].primary_span()).unwrap(),
+                operand
             );
+            assert!(ownership.loans().is_empty());
         }
     }
 }
 
 #[test]
-fn temporary_field_receiver_keeps_its_existing_unformed_place_error() {
+fn temporary_field_receiver_is_a_structured_unformed_place_diagnostic() {
     for next in ["0", "return"] {
         // Preserve this exact failed probe; it is not an admitted empty-table oracle.
         assert_unformed_field_source(

@@ -169,3 +169,62 @@ fun main(): Unit {
         "passing a field of a container element by value is not yet supported",
     );
 }
+
+/// 复审边界对照：字段识别只看形状与类型，这里分别锁定三种根的应有结果。
+/// 元素根（Borrow 与 Inout receiver）与调用临时值根在所有权准入以 L0164 拒绝，不报内部错误；
+/// 具名 owner 字段作 Inout receiver 不走本片的 Borrow 路由，前端通过、原生构建报结构化
+/// UnsupportedNode（既有边界，见 receiver 借用快照）。
+const RECEIVER_PRELUDE: &str = r#"class Tag(var id: Int) {
+    fun show(): Int = id
+    inout fun bump(): Unit { this.id = this.id + 1 }
+}
+class Holder(var tag: Tag)
+fun mk(): Holder = Holder(Tag(7))
+"#;
+
+#[test]
+fn element_root_field_receiver_is_a_structured_diagnostic() {
+    let element = "a field of a container element cannot yet be used as a method receiver";
+    assert_check_rejects(
+        &format!(
+            "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = listOf(Holder(Tag(1)))\n    val v = hs[0].tag.show()\n    println(\"${{v}}\")\n}}\n"
+        ),
+        "L0164",
+        element,
+    );
+    assert_check_rejects(
+        &format!(
+            "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = mutableListOf(Holder(Tag(1)))\n    hs[0].tag.bump()\n}}\n"
+        ),
+        "L0164",
+        element,
+    );
+}
+
+#[test]
+fn temporary_root_field_receiver_is_a_structured_diagnostic() {
+    assert_check_rejects(
+        &format!(
+            "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val v = mk().tag.show()\n    println(\"${{v}}\")\n}}\n"
+        ),
+        "L0164",
+        "a field of a temporary value cannot yet be used as a method receiver",
+    );
+}
+
+#[test]
+fn named_field_inout_receiver_stays_outside_the_borrow_route() {
+    let program = format!(
+        "{RECEIVER_PRELUDE}fun main(): Unit {{\n    var h = Holder(Tag(1))\n    h.tag.bump()\n    val v = h.tag.show()\n    println(\"${{v}}\")\n}}\n"
+    );
+    for output in run_single_and_project("check", &program) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+    for output in run_single_and_project("run", &program) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_ne!(output.status.code(), Some(0), "{output:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{stderr}");
+        assert!(!stderr.contains("argument place"), "{stderr}");
+        assert!(!stderr.contains("InvalidModel"), "{stderr}");
+    }
+}
