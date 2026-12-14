@@ -180,7 +180,17 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(ended);
         let errno = self.errno_value(b)?;
         let clean = b.build_int_compare(IntPredicate::EQ, errno, int.const_zero(), "clean")?;
-        b.build_conditional_branch(clean, finish, read_failed)?;
+        let read_errno = block("read_errno");
+        b.build_conditional_branch(clean, finish, read_errno)?;
+        // EINTR 重试同一次读取（Guide 13：EINTR 自动重试）；readdir 失败时流位置未前进。
+        b.position_at_end(read_errno);
+        let interrupted = b.build_int_compare(
+            IntPredicate::EQ,
+            errno,
+            self.constant(libc::EINTR),
+            "read_eintr",
+        )?;
+        b.build_conditional_branch(interrupted, next, read_failed)?;
         b.position_at_end(read_failed);
         let status = self.classify(b, errno)?;
         fail_with(b, status)?;
@@ -600,6 +610,14 @@ impl<'ctx> Natives<'ctx> {
         let capacity = b
             .build_load(size, capacity_slot, "capacity")?
             .into_int_value();
+        // 零长度追加不触碰缓冲：空目录时 data 仍为空指针，不依赖宿主容忍 memcpy(NULL, _, 0)。
+        let nonempty = block("nonempty");
+        let nothing = block("nothing");
+        let zero = b.build_int_compare(IntPredicate::EQ, length, size.const_zero(), "zero")?;
+        b.build_conditional_branch(zero, nothing, nonempty)?;
+        b.position_at_end(nothing);
+        b.build_return(Some(&int.const_zero()))?;
+        b.position_at_end(nonempty);
         let wanted = b.build_int_add(filled, length, "wanted")?;
         let over = b.build_int_compare(
             IntPredicate::UGT,
@@ -663,3 +681,7 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 }
+
+#[cfg(test)]
+#[path = "directory_tests.rs"]
+mod tests;

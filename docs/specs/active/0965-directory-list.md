@@ -91,9 +91,18 @@ kind（File／Directory／Symlink／Other）与 `size: Long?`，读取元信息�
 | 原语登记、签名与 Kani 枚举 | `type_checking` 单测与 `borrow_result_kernel_kani.rs`（32 个原语；Kani 本机未运行） | `type_checking` 116 项通过 |
 | 回归（#839 head 9d4e6c7d3 上，macOS arm64） | `cargo fmt --check`；clippy `-D warnings`（frontend、codegen、cli 全 target）；尺寸护栏；`lang-frontend` `type_checking` 116 项；`lang-std`；`lang-codegen --lib file` 49 项与 `verify_operation` 2 项；`kovenc` `standard_sources` 17 项；`native_cli io_` 23 项（`--test-threads=2`）；`check_docs` | 通过。`lang-codegen` 全量（4215 项）与 `lang-cli` 全量本机因负载过高未跑完，依赖 CI；默认并发下 io 用例曾因 10 秒启动超时失败，降并发后全部通过 |
 
+## 复审修复（2026-12-14）
+
+| 项 | 修复 | 证据 |
+|---|---|---|
+| `readdir` 返回 NULL 且 errno 为 EINTR 原被当作失败，违背“EINTR 自动重试” | 回到同一读取循环重试（readdir 失败时流位置未前进） | `lang-codegen` `runtime::file::directory::tests::readdir_eintr_retries_the_same_read_instead_of_failing`：撤掉修复时红，修复后绿 |
+| 空目录把零长、空指针的表送进追加 helper（`memcpy(NULL, _, 0)` 依赖宿主容忍） | 零长度追加直接返回 0，不触碰缓冲 | 同模块 `zero_length_push_returns_before_touching_the_buffer`：撤掉修复时红，修复后绿 |
+
+宿主 EINTR 无法在原生测试中确定性触发，上述两项为 helper 的 IR 控制流检查，不是运行期故障注入。
+
 ## 剩余不确定性
 
-- -9（打包结果超过 Int.MAX_VALUE 字节）需要约 800 万个条目才会触发，本片按 LimitExceeded 报告，
+- -9（打包结果超过 Int.MAX_VALUE 字节，与 maxEntries 无关，是 `size` 原语可表示的上限）需要约 800 万个条目才会触发，本片按 LimitExceeded 报告，
   未经用户单独确认，也没有原生用例。
 - “条目在调用中消失”无法在测试中确定性复现，只由宿主分类覆盖，没有原生验证。
 - glibc 2.33 之前不导出 `fstatat` 符号；ADR-0026 未规定 glibc 下限，CI 的 Ubuntu 26.04 满足。
