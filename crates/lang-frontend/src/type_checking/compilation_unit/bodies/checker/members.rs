@@ -15,7 +15,7 @@ use crate::{
         BuiltinType, DeferredReason, IntrinsicTypeConstructor, ParameterMode, TypeCheckingError,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitCallableSignature, UnitCallableTarget,
-        UnitExpressionId, UnitFieldSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind,
+        UnitExpressionId, UnitNominalSignature, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -398,10 +398,10 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             });
         }
-        if let Some(declaration_span) =
+        if let Some((declaration_span, code, message)) =
             self.inaccessible_member_span(source, receiver, receiver_result.ty, name_span)?
         {
-            self.emit_private_member_access(name_span, declaration_span)?;
+            self.emit_member_access_error(code, message, name_span, declaration_span)?;
             return Ok(ExpressionCheck {
                 ty: self.error_type(),
                 falls_through: receiver_result.falls_through,
@@ -533,8 +533,11 @@ impl BodyChecker<'_> {
         let Some(field) = field else {
             return Ok(None);
         };
-        if self.private_field_inaccessible(owner.declaration(), &field) {
-            return Ok(None);
+        if let Some((code, message)) =
+            self.member_access_error(source, owner.declaration(), field.visibility())
+        {
+            self.emit_member_access_error(code, message, name_span, field.span())?;
+            return Ok(Some(self.error_type()));
         }
         let substitutions = owner
             .type_parameters()
@@ -586,26 +589,51 @@ impl BodyChecker<'_> {
         Some((owner, arguments.clone()))
     }
 
-    pub(super) fn private_field_inaccessible(
-        &self,
-        owner: DeclarationId,
-        field: &UnitFieldSignature,
-    ) -> bool {
-        field.visibility() == DeclarationVisibility::Private && self.current_owner != Some(owner)
-    }
-
-    pub(super) fn emit_private_member_access(
+    pub(super) fn emit_member_access_error(
         &mut self,
-        access: Span,
+        code: &'static str,
+        message: &'static str,
+        usage: Span,
         declaration: Span,
     ) -> Result<(), CompilationUnitTypeError> {
-        self.emit_maybe_label(
-            codes::UNRESOLVED_NAME,
-            "member is private to its declaring classifier",
-            access,
-            Some(declaration),
-            "private member declared here",
-        )
+        let label = if code == codes::UNRESOLVED_NAME {
+            "private member declared here"
+        } else {
+            "member declared here"
+        };
+        self.emit_maybe_label(code, message, usage, Some(declaration), label)
+    }
+
+    /// Resolve the selected member in the calling source's project and classifier.
+    pub(super) fn member_access_error(
+        &self,
+        source: SourceUnitId,
+        owner: DeclarationId,
+        visibility: DeclarationVisibility,
+    ) -> Option<(&'static str, &'static str)> {
+        let index = self.names.index();
+        let units = index.source_units();
+        let caller = &units[source.index()];
+        let target = &units[index.declarations()[owner.index()].source_unit().index()];
+        if caller.can_access(target, visibility, self.current_owner == Some(owner)) {
+            return None;
+        }
+        if !caller.can_name_project(target) {
+            Some((
+                codes::INDIRECT_PROJECT_REFERENCE,
+                "member belongs to a project that is not a direct dependency; add it to [dependencies]",
+            ))
+        } else if visibility == DeclarationVisibility::Internal {
+            Some((
+                codes::INVISIBLE_IMPORT_TARGET,
+                "member is internal to its declaring project",
+            ))
+        } else {
+            Some((
+                codes::UNRESOLVED_NAME,
+                "member is private to its declaring classifier",
+            ))
+        }
     }
 
     fn inaccessible_member_span(
@@ -614,7 +642,7 @@ impl BodyChecker<'_> {
         receiver: ExpressionId,
         receiver_type: UnitTypeId,
         name_span: Span,
-    ) -> Result<Option<Span>, CompilationUnitTypeError> {
+    ) -> Result<Option<(Span, &'static str, &'static str)>, CompilationUnitTypeError> {
         let mut receiver_type = receiver_type;
         while let Some(
             UnitTypeKind::Nullable(inner)
@@ -627,9 +655,6 @@ impl BodyChecker<'_> {
         let Some((owner, _)) = self.nominal_instance(receiver_type) else {
             return Ok(None);
         };
-        if self.current_owner == Some(owner.declaration()) {
-            return Ok(None);
-        }
         let name = self
             .sources
             .slice(name_span)
@@ -648,35 +673,55 @@ impl BodyChecker<'_> {
             Some(UnitReferenceTarget::Declaration(declaration)) => Some(*declaration),
             _ => None,
         };
+        let inaccessible = |owner, callable: &UnitCallableSignature| {
+            if callable.name() != name {
+                return None;
+            }
+            self.member_access_error(source, owner, callable.visibility())
+                .map(|(code, message)| (callable.name_span(), code, message))
+        };
         if static_owner == Some(owner.declaration())
             && owner.kind() != crate::type_checking::NominalKind::Object
         {
             return Ok(owner
                 .companion_members()
                 .iter()
-                .find(|callable| {
-                    callable.name() == name
-                        && callable.visibility() == DeclarationVisibility::Private
-                })
-                .map(UnitCallableSignature::name_span));
+                .find_map(|member| inaccessible(owner.declaration(), member)));
         }
-        Ok(owner
-            .fields()
+        if let Some(field) = owner.fields().iter().find(|field| field.name() == name)
+            && let Some((code, message)) =
+                self.member_access_error(source, owner.declaration(), field.visibility())
+        {
+            return Ok(Some((field.span(), code, message)));
+        }
+        if let Some(denied) = owner
+            .members()
             .iter()
-            .find(|field| {
-                field.name() == name && field.visibility() == DeclarationVisibility::Private
-            })
-            .map(UnitFieldSignature::span)
-            .or_else(|| {
-                owner
-                    .members()
-                    .iter()
-                    .find(|callable| {
-                        callable.name() == name
-                            && callable.visibility() == DeclarationVisibility::Private
-                    })
-                    .map(UnitCallableSignature::name_span)
-            }))
+            .find_map(|member| inaccessible(owner.declaration(), member))
+        {
+            return Ok(Some(denied));
+        }
+        for interface in owner.interfaces() {
+            let Some(&UnitTypeKind::Nominal { declaration, .. }) =
+                self.signatures.types().get(*interface)
+            else {
+                continue;
+            };
+            if let Some(denied) = self
+                .signatures
+                .declaration(declaration)
+                .and_then(|signature| signature.nominal())
+                .and_then(|nominal| {
+                    nominal
+                        .members()
+                        .iter()
+                        .find_map(|member| inaccessible(declaration, member))
+                })
+            {
+                return Ok(Some(denied));
+            }
+        }
+        Ok(None)
     }
 
     fn payload_candidates(
