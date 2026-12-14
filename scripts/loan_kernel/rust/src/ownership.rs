@@ -445,7 +445,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if has_writes(input) {
-        return Err(Failure::Unsupported("写入、分量移出与逃逸只由 check_flow 检查"));
+        return Err(Failure::Unsupported(
+            "写入、分量移出与逃逸只由 check_flow 检查",
+        ));
     }
     if has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
