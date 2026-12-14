@@ -1,6 +1,6 @@
 //! 根据 main 中实际选择的调用，把交付、被调方打印和构造实例的析构串成同一条路径。
 use super::{CONDITIONAL, REINITIALIZED, cleanup_input::guarded_main_output_literals, host};
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 use std::path::Path;
 
 fn sites(source: &str) -> Result<Vec<Span>, String> {

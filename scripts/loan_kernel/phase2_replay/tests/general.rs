@@ -8,7 +8,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const STRAIGHT: &str = include_str!("../../differential_cases/move-to-local.ko");
 const STRAIGHT_ERR: &str = include_str!("../../differential_cases/use-after-move.ko");

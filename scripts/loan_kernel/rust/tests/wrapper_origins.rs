@@ -1,7 +1,7 @@
 //! 手工关联同一份 .ko 的声明和每个正常返回，不读取 Python 或 v1 的来源判定。
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Mode, Span, TypeClass};
-use koven_offline_kernel::return_origin::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{Mode, Span, TypeClass};
+use lang_frontend_kernel::return_origin::{
     Field, FieldReturn, Formal, Forward, Input, Signature, check,
 };
 
@@ -136,8 +136,8 @@ fn the_same_slot_in_two_inputs_keeps_each_proofs_own_declaration() {
 
 mod caller_evidence {
     use super::*;
-    use koven_offline_kernel::input::Argument;
-    use koven_offline_kernel::return_origin::caller::{self, Event, Outcome, ValueParameter};
+    use lang_frontend_kernel::input::Argument;
+    use lang_frontend_kernel::return_origin::caller::{self, Event, Outcome, ValueParameter};
 
     fn binding(source: &str, second: &str, second_local: usize) -> caller::Input {
         let call_text = format!("nameOf(source, {second})");

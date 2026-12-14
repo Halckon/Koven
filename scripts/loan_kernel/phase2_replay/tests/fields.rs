@@ -9,8 +9,8 @@ mod output_host;
 mod python_replay;
 
 use field_input::from_source;
-use koven_offline_kernel::field_values::{Outcome, check};
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::field_values::{Outcome, check};
+use lang_frontend_kernel::input::Span;
 
 const COPY: &str = include_str!("../../differential_cases/field-move-copyable-read.ko");
 const WHOLE: &str = include_str!("../../differential_cases/field-move-whole-consume.ko");

@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 class C(var n: Int, var m: Int, val k: Int, var r: R) { inout fun step(own k: Int) {} }\n\
