@@ -61,12 +61,12 @@ fn is_standard_path(path: &str, mode: ProjectMode) -> bool {
 }
 
 /// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份常驻
-/// 内嵌标准源码的输入是标准源码，它们所在的 root 即标准 root；`display` 与仅测试模式追加的
-/// 断言库按逻辑路径（断言库另需文本相同）且与标准 root 同 root 判断（[`available_standard_root`]
-/// 保证标准 root 不与持有 `mode` 下标准逻辑路径的用户 root 相同）。因此用户 root 中逐字复制的
-/// 断言库在非测试模式下仍是用户源码。用户文件只有逐字复制常驻标准源码且使用同一逻辑路径时
-/// 才会被排除；这样的文件与真正的标准源码声明同一 package 与同名声明，在更早阶段即报错，
-/// 不会走到所有权对照。
+/// 内嵌标准源码的输入是标准源码，它们所在的 root 即标准 root。`display` 与仅测试模式追加的
+/// 断言库（另需文本相同）还须与标准 root 同 root，且不来自磁盘文件：CLI 以规范化绝对路径登记
+/// 用户文件名，宿主追加的源码只有相对的登记名。非测试模式不避让持有断言库路径的用户 root，
+/// 用户 root 可能恰与标准 root 同名，此时靠后一条区分。用户文件只有逐字复制常驻标准源码且
+/// 使用同一逻辑路径时才会被排除；这样的文件与真正的标准源码声明同一 package 与同名声明，
+/// 在更早阶段即报错，不会走到所有权对照。
 pub(crate) fn user_source_ids(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
@@ -77,6 +77,11 @@ pub(crate) fn user_source_ids(
             input.logical_path() == Some(*path) && text(input) == Some(*standard)
         })
     };
+    let from_file = |input: &SourceUnitInput<'_>| {
+        sources
+            .source_file_name(input.source_id())
+            .is_ok_and(|name| std::path::Path::new(name).is_absolute())
+    };
     // 标准 root：持有常驻内嵌标准源码的 root；display 与断言库与它们同 root 追加。
     let standard_root = inputs
         .iter()
@@ -85,12 +90,13 @@ pub(crate) fn user_source_ids(
     inputs
         .iter()
         .filter(|input| {
-            let in_standard_root =
-                standard_root.is_some() && input.root_identity() == standard_root;
+            let hosted = standard_root.is_some()
+                && input.root_identity() == standard_root
+                && !from_file(input);
             let display = input.logical_path() == Some(DISPLAY_PATH);
             let assertions =
                 input.logical_path() == Some(ASSERT_PATH) && text(input) == Some(ASSERT_TEXT);
-            !embedded(input) && !(in_standard_root && (display || assertions))
+            !embedded(input) && !(hosted && (display || assertions))
         })
         .map(|input| input.source_id())
         .collect()

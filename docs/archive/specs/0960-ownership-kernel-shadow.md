@@ -117,7 +117,7 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 | 语料对照 `projection_coverage`（crates、conformance、scripts、docs、editors） | with_slots 1622、both_accept 1579、both_reject 43、不一致 0、panics 0（迁移前 1620、0） | 1622 含 g10 合并后的覆盖 |
 | Python 差分 unittest（caller_rust_transport、field_reborrow_matrix、phase2_baseline_replay、kernel_differential、field_matrix_host） | 52 passed | — |
 | `cargo test -p lang-frontend` | 4558 passed，其中 `kernel_projection` 定向 11 项（一致、静默丢失、内核更严、区间不同、内核失败、范围外、前端不支持；compare 的 source、半开区间、severity、不支持码过滤） | 排序确定性由 CLI 测试覆盖 |
-| `cargo test -p lang-cli --test ownership_shadow_cli` | 8 passed（接受、拒绝同点一致、类型错误未对照、仅 `1` 开启、范围外按源码顺序且重复运行一致、`koven-std/` 路径的用户文件仍对照、`kovenc test` 测试模式排除断言库、非测试模式下用户 root 中逐字复制的断言库仍对照） | 断言库一项先在去掉排除时失败（`functions=16`，断言库 14 个函数混入）|
+| `cargo test -p lang-cli --test ownership_shadow_cli` | 8 passed（接受、拒绝同点一致、类型错误未对照、仅 `1` 开启、范围外按源码顺序且重复运行一致、`koven-std/` 路径的用户文件仍对照、`kovenc test` 测试模式排除断言库、非测试模式下用户 root 中逐字复制的断言库仍对照，含源码根名为 `koven-std` 的情形） | 断言库一项先在去掉排除时失败（`functions=16`，断言库 14 个函数混入）|
 | 变异：CLI 3 项、排序 1 项、compare 过滤与内核失败 5 项 | 全部被测试捕获 | — |
 | 开关关闭 vs 影子改动前基线（1488755cc）对全仓 778 个 `.ko` 运行 `kovenc check` | 退出码、stdout、stderr 778/778 逐字节相同 | — |
 | 开关开启 vs 关闭，同 778 个文件 | 退出码与 stdout 相同；stderr 去掉报告行后逐字节相同；2262 函数：一致 2244、分歧 0、范围外 18 | — |
@@ -132,3 +132,4 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 | 合入 main 后复验：`lang-frontend-kernel`、`lang-frontend`、`phase2_replay` | 224、4562、532 passed | — |
 | 合入 main 后复验：`cargo test -p lang-cli --no-fail-fast -- --test-threads=3` | 743 项：741 passed；`d10_project_cli` 2 项原生程序到 deadline 被杀，单线程重跑该文件 3 passed | 前一轮 `--test-threads=4` 另有 10 项原生执行超 10 秒被杀（stdout 为空），以 `--test-threads=2` 重跑全部通过；同属本机负载下首启超时 |
 | 合并 main 后的新上下文复审 | 3 项轻微：proposal 中 SPEC-0927 的 ADR-0046 被误改（已还原）；非测试模式下用户逐字复制的断言库被排除（改为须与常驻标准源码同 root，先写失败测试 `functions=1`，两项变异均被捕获）；`kovenc test` 报告重复 N+1 次（记入 Architecture，不改行为） | — |
+| 复审复核 | F1、F3 确认；F2 在源码根名恰为 `koven-std` 时仍误排除（非测试模式不避让该 root）。改为宿主追加的 display 与断言库还须不来自磁盘文件（用户文件以规范化绝对路径登记）；先写失败用例（`koven-std: functions=1`），去掉该条件的变异被捕获 | — |

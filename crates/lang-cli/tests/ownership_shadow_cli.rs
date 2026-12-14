@@ -252,6 +252,13 @@ fn test_mode_excludes_the_assertion_library() {
 /// 必须参与对照，不得因与断言库同名同文而被静默排除。
 #[test]
 fn check_mode_compares_a_user_copy_of_the_assertion_library() {
+    // 源码根名与宿主标准 root 同名时，也不得按同 root 误判为标准源码。
+    for root in ["src", "koven-std"] {
+        compare_user_copy_of_the_assertion_library(root);
+    }
+}
+
+fn compare_user_copy_of_the_assertion_library(root: &str) {
     let directory = TestDirectory::create();
     let write = |relative: &str, text: &str| {
         let path = directory.0.join(relative);
@@ -260,11 +267,16 @@ fn check_mode_compares_a_user_copy_of_the_assertion_library() {
     };
     write(
         "project.toml",
-        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"app\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\n",
+        &format!(
+            "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"app\"\nlanguage-version = \"1\"\nsource-roots = [\"{root}\"]\n"
+        ),
     );
-    write("src/app/main.ko", "package app\nfun main() {}\n");
     write(
-        "src/koven/test/assert.ko",
+        &format!("{root}/app/main.ko"),
+        "package app\nfun main() {}\n",
+    );
+    write(
+        &format!("{root}/koven/test/assert.ko"),
         include_str!("../../lang-std/koven/test/assert.ko"),
     );
     let run = |shadow: bool| {
@@ -281,6 +293,6 @@ fn check_mode_compares_a_user_copy_of_the_assertion_library() {
     let report = assert_only_report_added(&run(false), &run(true));
     assert!(
         report.starts_with("ownership-shadow: functions=15 "),
-        "{report}"
+        "{root}: {report}"
     );
 }
