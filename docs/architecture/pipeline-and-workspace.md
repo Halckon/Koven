@@ -9,7 +9,7 @@
 | Crate | 当前职责 | 直接 workspace 依赖 |
 |---|---|---|
 | `lang-frontend` | Source/Span、Lexer、Parser/AST、名称、类型、所有权、纯分析 snapshot、诊断、formatter | `lang-frontend-kernel` |
-| `lang-frontend-kernel` | 零依赖的所有权纯判定内核（[ADR-0046](../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)）；`lang-frontend` 仅在影子对照中调用，不参与生产判定 | 无 |
+| `lang-frontend-kernel` | 零依赖的所有权纯判定内核（[ADR-0048](../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md)）；`lang-frontend` 仅在影子对照中调用，不参与生产判定 | 无 |
 | `lang-codegen` | typed SSA、验证、frontend lowering、LLVM、object 生成 | `lang-frontend`、`lang-codegen-kernel`、`inkwell` |
 | `lang-codegen-kernel` | 零 LLVM 依赖的 Codegen 纯算法内核，供 F6 证明共用 | 无 |
 | `lang-cli` | `kovenc` 命令、诊断渲染、project discovery、链接与运行 | `lang-frontend`、`lang-codegen`、`lang-cli-kernel` |

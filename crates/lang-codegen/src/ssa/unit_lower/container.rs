@@ -21,6 +21,7 @@ use crate::ssa::{
     model::{
         EntityId, EntityType, LoanId, LoanKind, Operation, Origin, PlaceId, SsaTypeId, ValueId,
     },
+    unit_plan::resolve_nominal_runtime_field_types,
 };
 
 impl UnitExpressionLowerer<'_> {
@@ -290,21 +291,20 @@ impl UnitExpressionLowerer<'_> {
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if nominal.kind() != NominalKind::Class
-            || !arguments.is_empty()
-            || !nominal.type_parameters().is_empty()
-        {
+        if nominal.kind() != NominalKind::Class {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }
+        // SPEC-0951：泛型 class 实例按 frontend 发布的 concrete 字段布局核对字段类型；
+        // 非泛型 class 的 concrete 字段即模板字段，行为不变。
+        let concrete_fields =
+            resolve_nominal_runtime_field_types(self.typed, owner_type, nominal, arguments)?;
         let field = self
             .field_indices
             .get(&(owner_type, symbol))
             .copied()
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        if nominal
-            .fields()
-            .get(field)
-            .is_none_or(|field| field.symbol() != symbol || field.ty() != field_type)
+        if nominal.fields().get(field).map(|field| field.symbol()) != Some(symbol)
+            || concrete_fields.get(field).copied() != Some(field_type)
         {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }

@@ -1,8 +1,12 @@
 # Active Specs
 
-[SPEC-0944：所有权内核迁入 lang-frontend-kernel 并以影子模式接入](0944-ownership-kernel-shadow.md)。
+[SPEC-0960：所有权内核迁入 lang-frontend-kernel 并以影子模式接入](0960-ownership-kernel-shadow.md)。
+
+[SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
+
+[SPEC-0946：普通类的可空标量字段布局](0946-nullable-scalar-class-field.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](0940-ordinary-receiver-and-result-cleanup-refine.md)。
@@ -70,6 +74,7 @@
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
 [SPEC-0938：标准错误类型实现 Display](0938-std-errors-display.md)。
+[SPEC-0944：可实测的已知限制页](0944-known-limitations.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

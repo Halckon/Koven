@@ -2,6 +2,8 @@
 
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
+#[path = "native_cli/companion_generic_factory.rs"]
+mod companion_generic_factory;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
@@ -77,6 +79,8 @@ mod nullable_channel;
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
 mod nullable_map_values;
+#[path = "native_cli/nullable_scalar_field.rs"]
+mod nullable_scalar_field;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 
@@ -107,6 +111,8 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/net_ipv6_preflight.rs"]
+mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
 #[path = "native_cli/net_values.rs"]

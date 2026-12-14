@@ -1,4 +1,4 @@
-//! SPEC-0944 所有权内核影子对照的真实进程验收：开关只增加 stderr 报告，不改变诊断、stdout 与
+//! SPEC-0960 所有权内核影子对照的真实进程验收：开关只增加 stderr 报告，不改变诊断、stdout 与
 //! 退出码；关闭时输出逐字节不变。影子模式的价值在于"零行为变化地收集分歧"，任何行为变化都会让
 //! 它不能在真实项目上默认试用。
 
@@ -205,5 +205,42 @@ fn a_user_file_whose_path_looks_standard_is_still_compared() {
         stderr(&output).starts_with("ownership-shadow: functions=3 agree=3 divergences=0"),
         "{}",
         stderr(&output)
+    );
+}
+
+/// `kovenc test` 在测试模式下追加断言库 `koven/test/assert.ko`；它是标准源码，不得计入对照，
+/// 否则报告会混入用户无法修改的函数。
+#[test]
+fn test_mode_excludes_the_assertion_library() {
+    let directory = TestDirectory::create();
+    let write = |relative: &str, text: &str| {
+        let path = directory.0.join(relative);
+        fs::create_dir_all(path.parent().expect("file has a parent")).expect("dir creatable");
+        fs::write(path, text).expect("file writable");
+    };
+    write(
+        "project.toml",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"counter\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\ntest-roots = [\"tests\"]\n",
+    );
+    write("src/counter/model.ko", "package counter\ninternal fun count(): Int = 7\n");
+    write(
+        "tests/counter/sample.ko",
+        "package counter\nfun testCount(): Unit { println(\"${count()}\") }\n",
+    );
+    let run = |shadow: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        command
+            .args(["test", "--list", "--project"])
+            .arg(directory.0.join("project.toml"))
+            .env_remove(SHADOW);
+        if shadow {
+            command.env(SHADOW, "1");
+        }
+        command.output().expect("kovenc process must start")
+    };
+    let report = assert_only_report_added(&run(false), &run(true));
+    assert!(
+        report.starts_with("ownership-shadow: functions=2 agree=2 divergences=0"),
+        "{report}"
     );
 }

@@ -89,6 +89,8 @@ jobs:
               - 'scripts/check_tutorial.py'
               - 'scripts/check_word_frequency.py'
               - 'scripts/tests/test_word_frequency_contracts.py'
+              - 'scripts/check_known_limitations.py'
+              - 'scripts/tests/test_known_limitations.py'
               - 'scripts/conformance_gate.py'
               - 'scripts/conformance_matrix.sh'
               - 'scripts/tests/test_conformance_gate.py'
@@ -450,6 +452,8 @@ jobs:
           name: word-frequency-${{ runner.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/koven-word-frequency
           if-no-files-found: error
+      - name: Known limitations still reproduce (SPEC-0944)
+        run: python3 scripts/check_known_limitations.py
       - name: Public-entry conformance oracle and regression gate
         timeout-minutes: 15
         run: |

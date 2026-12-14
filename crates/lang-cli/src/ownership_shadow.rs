@@ -1,4 +1,4 @@
-//! 所有权内核影子对照的 CLI 边界（ADR-0046，SPEC-0944）。设置环境变量
+//! 所有权内核影子对照的 CLI 边界（ADR-0048，SPEC-0960）。设置环境变量
 //! `KOVEN_OWNERSHIP_SHADOW=1` 时，前端检查路径额外运行 `lang-frontend-kernel` 并在 stderr 输出
 //! 对照报告；不改变诊断、退出码与产物。默认关闭时不运行内核。
 use std::fmt::Write as _;

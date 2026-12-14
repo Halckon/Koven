@@ -1,5 +1,5 @@
 //! 测试入口：在合成源码中按名称或区间选择顶层函数，调用生产投影
-//! `lang_frontend::ownership_checking::kernel_projection`（SPEC-0944）。
+//! `lang_frontend::ownership_checking::kernel_projection`（SPEC-0960）。
 use crate::host::{
     function, function_in_source, with_source, with_standard_source, with_trusted_ranges,
 };

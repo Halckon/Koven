@@ -11,13 +11,16 @@ use lang_frontend::{
 };
 
 /// 最小授权源：只用 §3 的四个原语与 value class 包装，不依赖真实 `net.ko` 的公开表面。
+/// `port` 经受信任入口共享借用 token，一次读完整地址到独占数组，只交回状态码。
 const NET_FIXTURE: &str = "package koven.net\n\
-public value class Listener(private val handle: NetHandle, private val fd: Long) {\n\
-    public fun port(): Long {\n        return netLocalAddr(this.fd, 0)\n    }\n\
-    public own fun close(): Int {\n        val (handle, fd) = this\n        return netClose(handle)\n    }\n\
+private fun readStatus(handle: NetHandle): Int {\n\
+    var raw = Array<UByte>(19, { index -> 0u })\n    return netLocalAddr(handle, &raw)\n}\n\
+public value class Listener(private val handle: NetHandle) {\n\
+    public fun port(): Int = readStatus(this.handle)\n\
+    public own fun close(): Int {\n        val (handle) = this\n        return netClose(handle)\n    }\n\
 }\n\
 public fun openFd(): Long {\n    return netTcpOpen(0L, 2130706433L, 262144)\n}\n\
-public fun adopt(fd: Long): Listener {\n    return Listener(netAdopt(fd), fd)\n}\n";
+public fun adopt(fd: Long): Listener {\n    return Listener(netAdopt(fd))\n}\n";
 
 const USER_OK: &str = "import koven.net.*\n\
 fun main(): Unit {\n    val listener = adopt(openFd())\n    val port = listener.port()\n    val status = listener.close()\n}\n";
@@ -151,21 +154,66 @@ fn token_is_move_only_and_not_constructible() {
     assert!(!codes.is_empty(), "constructing NetHandle must be rejected");
 }
 
-/// `netLocalAddr` 读描述符副本，不取 token（C8 前的过渡）；只有 `netClose` 改变 token 所有权。
+/// C8：`netLocalAddr` 共享借用 token、独占借用地址数组；子借用在调用结束时归还，父 owner
+/// 随后仍可再借、再关闭。
 #[test]
-fn local_addr_reads_descriptor_copy_not_token() {
+fn local_addr_child_borrow_ends_and_parent_stays_valid() {
     let reuse = format!(
-        "{NET_FIXTURE}\nfun reuse(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netLocalAddr(fd, 0)\n    val b = netLocalAddr(fd, 1)\n    val s = netClose(h)\n    return a + b\n}}\n"
+        "{NET_FIXTURE}\nfun reuse(fd: Long): Int {{\n    val h = netAdopt(fd)\n    var raw = Array<UByte>(19, {{ index -> 0u }})\n    val a = netLocalAddr(h, &raw)\n    val b = readStatus(h)\n    val c = netLocalAddr(h, &raw)\n    val s = netClose(h)\n    return a + b + c + s\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &reuse, true);
     assert!(codes.is_empty(), "{codes:?}");
+}
 
-    let token = format!(
-        "{NET_FIXTURE}\nfun viaToken(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netLocalAddr(h, 0)\n    val s = netClose(h)\n    return a\n}}\n"
+/// C8：`netLocalAddr` 不再接受描述符副本，地址数组必须以 `&` 独占借出。
+#[test]
+fn local_addr_takes_the_token_and_an_exclusive_array() {
+    for body in [
+        "    var raw = Array<UByte>(19, { index -> 0u })\n    return netLocalAddr(fd, &raw)",
+        "    val h = netAdopt(fd)\n    val raw = Array<UByte>(19, { index -> 0u })\n    val a = netLocalAddr(h, raw)\n    val s = netClose(h)\n    return a",
+    ] {
+        let source = format!("{NET_FIXTURE}\nfun bad(fd: Long): Int {{\n{body}\n}}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{body}");
+    }
+}
+
+/// C8：借来的 token 不能转成 own——不能被受信任入口之外的调用消费、返回、装进新 owner，
+/// 非 own 方法也不能取走字段；关闭后也不能再借。
+#[test]
+fn borrowed_token_cannot_become_owned() {
+    let cases = [
+        (
+            "L0133",
+            "handle",
+            "fun steal(handle: NetHandle): Int = netClose(handle)",
+        ),
+        (
+            "L0133",
+            "handle",
+            "fun leak(handle: NetHandle): NetHandle = handle",
+        ),
+        (
+            "L0133",
+            "handle",
+            "fun wrap(handle: NetHandle): Listener = Listener(handle)",
+        ),
+        (
+            "L0131",
+            "h",
+            "fun late(fd: Long): Int {\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    return readStatus(h)\n}",
+        ),
+    ];
+    for (code, text, extra) in cases {
+        let source = format!("{NET_FIXTURE}\n{extra}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(has(&codes, code, text), "{extra}: {codes:?}");
+    }
+    let field = NET_FIXTURE.replace(
+        "public fun port(): Int = readStatus(this.handle)\n",
+        "public fun port(): Int = readStatus(this.handle)\npublic fun take(): Int = netClose(this.handle)\n",
     );
-    let (codes, _) = unit("fun main(): Unit {}\n", &token, true);
-    assert!(
-        !codes.is_empty(),
-        "netLocalAddr must not accept a NetHandle"
-    );
+    assert_ne!(field, NET_FIXTURE);
+    let (codes, _) = unit("fun main(): Unit {}\n", &field, true);
+    assert!(has(&codes, "L0132", "handle"), "{codes:?}");
 }

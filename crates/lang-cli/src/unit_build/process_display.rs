@@ -9,16 +9,53 @@ pub(super) fn complete_selected<'a>(
     selection: UnitEntrySelection<'_>,
     checked: CheckedUnit<'a>,
 ) -> Result<(CheckedUnit<'a>, NativeUnitEntry), UnitBuildError> {
-    let (typed, owned) = match &checked.products {
-        CheckedProducts::Basic { typed, owned, .. } => (typed.types(), Some(owned.ownership())),
-        CheckedProducts::Constant { typed, owned } => (typed.types(), Some(owned.ownership())),
-        CheckedProducts::PreparedResource { typed, .. }
-        | CheckedProducts::PreparedLoopResource { typed, .. }
-        | CheckedProducts::PreparedMixedLoop { typed, .. } => (typed.types(), None),
+    let typed = checked.types();
+    let owned = match &checked.products {
+        CheckedProducts::Basic { owned, .. } => Some(owned.ownership()),
+        CheckedProducts::Constant { owned, .. } => Some(owned.ownership()),
+        CheckedProducts::PreparedResource { .. }
+        | CheckedProducts::PreparedLoopResource { .. }
+        | CheckedProducts::PreparedMixedLoop { .. } => None,
     };
     let names = checked.names;
     let inputs = snapshot.inputs();
     let entry = select_unit_entry(selection, &inputs, names, typed)?;
+    if let (
+        UnitEntrySelection::Test {
+            user_pair: Some(pair),
+            ..
+        },
+        CheckedProducts::PreparedResource { typed, owned },
+    ) = (selection, &checked.products)
+    {
+        let view = prepared_resource_refine_view(
+            snapshot.sources(),
+            &inputs,
+            names,
+            environment,
+            typed,
+            owned,
+        )
+        .map_err(|_| UnitBuildError::IncompleteOwnership)?
+        .ok_or(UnitBuildError::IncompleteOwnership)?;
+        if let Some(completed) = lang_frontend::analysis::complete_resource_process_display_types(
+            &view,
+            environment,
+            entry.declaration(),
+        )
+        .map_err(UnitBuildError::Type)?
+        {
+            let checked = check_typed_unit(
+                snapshot,
+                names,
+                environment,
+                completed,
+                ResourceIntake::CrossFile(pair),
+                None,
+            )?;
+            return Ok((checked, entry));
+        }
+    }
     if let Some(owned) = owned
         && let Some(completed) = complete_process_display_types(
             snapshot.sources(),

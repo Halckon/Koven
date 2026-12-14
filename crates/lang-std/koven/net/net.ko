@@ -158,29 +158,39 @@ private fun netFamily(ip: IpAddr): Int = when (ip) {
     is IpAddr.V6 -> 6
 }
 
-private fun netGroup(word: Long, shift: Long): UShort = ((word shr shift) and 65535L).toUShort()
+// netLocalAddr 地址数组：[0] 为 4 或 6，[1..3) 为网络序端口，其后为网络序地址（SPEC-0927 §3）。
+private fun netPair(raw: Array<UByte>, at: Int): UShort =
+    ((raw[at].toLong() shl 8L) or raw[at + 1].toLong()).toUShort()
 
-private fun netOctet(word: Long, shift: Long): UByte = ((word shr shift) and 255L).toUByte()
-
-private fun netDecodeAddr(header: Long, high: Long, low: Long): SocketAddr {
-    val port = (header and 65535L).toUShort()
-    if ((header shr 16L) == 4L) {
-        return SocketAddr(IpAddr.V4(netOctet(low, 24L), netOctet(low, 16L), netOctet(low, 8L), netOctet(low, 0L)), port)
+private fun netDecodeAddr(raw: Array<UByte>): SocketAddr {
+    val port = netPair(raw, 1)
+    if (raw[0] == 4u) {
+        return SocketAddr(IpAddr.V4(raw[3], raw[4], raw[5], raw[6]), port)
     }
     val ip = IpAddr.V6(
-        netGroup(high, 48L), netGroup(high, 32L), netGroup(high, 16L), netGroup(high, 0L),
-        netGroup(low, 48L), netGroup(low, 32L), netGroup(low, 16L), netGroup(low, 0L)
+        netPair(raw, 3), netPair(raw, 5), netPair(raw, 7), netPair(raw, 9),
+        netPair(raw, 11), netPair(raw, 13), netPair(raw, 15), netPair(raw, 17)
     )
     return SocketAddr(ip, port)
+}
+
+// 受信任入口：共享借用 token，一次读取完整本端地址；状态码与地址数据分开返回。借用只活到
+// netLocalAddr 调用结束，本函数不能关闭或转移 token（SPEC-0927 §3）。
+private fun netReadLocalAddr(handle: NetHandle): Result<SocketAddr, NetError> {
+    var raw = Array<UByte>(19, { index -> 0u })
+    val status = netLocalAddr(handle, &raw)
+    if (status < 0) {
+        return Err(netStatusError(status, "TcpListener.localAddr", null))
+    }
+    return Ok(netDecodeAddr(raw))
 }
 
 private fun netClosed(): Unit {}
 
 // TCP 监听 owner。关闭权只由私有 release token 持有：用户源无法命名 NetHandle，
 // 也不能构造或解构本类型（私有字段）；显式 close 与析构共享同一 token，宿主 close 至多一次。
-// `descriptor` 是同一描述符的私有只读副本，只供 netLocalAddr 读取（SPEC-0927 §3，C8 前的
-// 过渡）；close 消费整个 owner，副本随之不可达。
-public value class TcpListener(private val handle: NetHandle, private val descriptor: Long) {
+// localAddr 只把 token 共享借给 netReadLocalAddr；close 消费整个 owner。
+public value class TcpListener(private val handle: NetHandle) {
     companion {
         public fun bind(addr: SocketAddr): Result<TcpListener, NetError> {
             val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
@@ -188,20 +198,14 @@ public value class TcpListener(private val handle: NetHandle, private val descri
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "TcpListener.bind", addr))
             }
-            return Ok(TcpListener(netAdopt(fd), fd))
+            return Ok(TcpListener(netAdopt(fd)))
         }
     }
 
-    public fun localAddr(): Result<SocketAddr, NetError> {
-        val header = netLocalAddr(this.descriptor, 0)
-        if (header < 0L) {
-            return Err(netStatusError(header.toInt(), "TcpListener.localAddr", null))
-        }
-        return Ok(netDecodeAddr(header, netLocalAddr(this.descriptor, 1), netLocalAddr(this.descriptor, 2)))
-    }
+    public fun localAddr(): Result<SocketAddr, NetError> = netReadLocalAddr(this.handle)
 
     public own fun close(): Result<Unit, NetError> {
-        val (handle, descriptor) = this
+        val (handle) = this
         val status = netClose(handle)
         if (status < 0) {
             return Err(netStatusError(status, "TcpListener.close", null))

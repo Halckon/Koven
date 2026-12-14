@@ -1,4 +1,4 @@
-# SPEC-0944：所有权内核迁入 `lang-frontend-kernel` 并以影子模式接入
+# SPEC-0960：所有权内核迁入 `lang-frontend-kernel` 并以影子模式接入
 
 > **性质**：实现合同与验收账本 · **状态**：in-progress · **读取时机**：迁移或接入所有权内核、维护影子对照时 · **唯一真源**：本切片的范围与验收
 
@@ -9,7 +9,7 @@
 | 语言规范 | 现行 [Guide](../../guide/README.md)；所有权语义见 [Guide 10](../../guide/10-ownership-borrowing-drop.md) |
 | 批准依据 | 2026-12-13 用户明确授权：新增 crate、接入 frontend 与 cli，影子模式，命名 `lang-frontend-kernel`，迁移离线内核 |
 | 前置 Spec | 无 |
-| 前置 ADR | [ADR-0046](../../adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md) |
+| 前置 ADR | [ADR-0048](../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
 | 关联 ADR | [ADR-0032](../../adr/accepted/0032-ownership-refinement-layer.md) |
 | 阻塞项 | 步骤 1 等离线内核剩余分组的 PR（第 4–7 组）合入 `main` 后再迁移，避免与进行中的离线改动冲突 |
 | 影响范围 | 新增 `lang-frontend-kernel`；`lang-frontend` 所有权模块；`lang-cli` 隐藏开关；`scripts/loan_kernel/phase2_replay`；依赖与文档门禁 |
@@ -21,7 +21,7 @@
 
 ## 2. 背景
 
-离线内核与前端在仓库全部语料上可对照的 1620 个函数中没有分歧，但它不在生产管线里，真实项目没有对照证据。ADR-0046 决定把它迁入生产 workspace，先以影子模式运行。
+离线内核与前端在仓库全部语料上可对照的 1620 个函数中没有分歧，但它不在生产管线里，真实项目没有对照证据。ADR-0048 决定把它迁入生产 workspace，先以影子模式运行。
 
 ## 3. 范围与需求
 
@@ -97,10 +97,10 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 
 | 顺序 | 提交边界 | 建议提交信息 |
 |---|---|---|
-| 0 | ADR-0046 与本 Spec | `docs(spec-0944): 所有权内核影子接入的 ADR 与 Spec (SPEC-0944)` |
-| 1 | 内核迁移与门禁 | `feat(frontend-kernel): 离线所有权内核迁入 lang-frontend-kernel (SPEC-0944)` |
-| 2–3 | 投影迁入 frontend、影子入口与报告（实际合为一次提交） | `feat(frontend): 所有权内核投影进入生产并提供影子对照 (SPEC-0944)` |
-| 4 | CLI 开关、Architecture 与验收 | `feat(cli): 所有权内核影子开关 (SPEC-0944)` |
+| 0 | ADR-0048 与本 Spec | `docs(spec-0960): 所有权内核影子接入的 ADR 与 Spec (SPEC-0960)` |
+| 1 | 内核迁移与门禁 | `feat(frontend-kernel): 离线所有权内核迁入 lang-frontend-kernel (SPEC-0960)` |
+| 2–3 | 投影迁入 frontend、影子入口与报告（实际合为一次提交） | `feat(frontend): 所有权内核投影进入生产并提供影子对照 (SPEC-0960)` |
+| 4 | CLI 开关、Architecture 与验收 | `feat(cli): 所有权内核影子开关 (SPEC-0960)` |
 
 ## 9. 未决问题
 

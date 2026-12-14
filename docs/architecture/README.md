@@ -18,7 +18,7 @@ Architecture 只描述当前仓库已经落地的结构，不保存决策历史�
 六个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
 CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
 
-[性能采样工具](../../bench/README.md)以独立进程调用 CLI 的 check、build 和生成的可执行文件，输入与预期输出绑定到同一套语料。
+[性能采样工具](../../bench/README.md)以独立进程调用 CLI 的 check、build 和生成的可执行文件，输入与预期输出绑定到同一套语料。本地可用独立的 `check-v1` 协议只测单文件检查的墙时和 CPU 时间。Linux 的首启和热跑由[小型启动器](../../scripts/bench_linux.c)派生子进程并读取 wait4 统计，隔离 Python 采样器自身的内存高水位。[证据工具](../../scripts/bench_evidence.py)按手动作业的身份转存原包，并从原始执行记录复算描述统计。
 
 ## 当前成熟度
 
@@ -78,7 +78,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | single 外层非Resource Map正常耗尽的phi/carrier与边界 | [Map loop owner运输](map-loop-owner-carry.md) |
 | Map receiver清理身份、key return与Group临时值 | [Map调用前缀](map-call-prefixes.md) |
 | borrowed closure owned 交付与 known-clean 值证明 | [Closure 逃逸检查](borrowed-closure-escape.md) |
-| 所有权内核投影与影子对照（ADR-0046） | [所有权内核影子对照](ownership-kernel-shadow.md) |
+| 所有权内核投影与影子对照（ADR-0048） | [所有权内核影子对照](ownership-kernel-shadow.md) |
 | 同步 Borrow 容器生成与 callable 当前捕获证明 | [Borrowed generator](borrowed-container-generation.md) |
 | lambda expected 类型与临时 owned capture 清理 | [move literal 前端事实](expected-move-literals.md) |
 | 泛型 helper 的 Function canonical 只读替换 | [Callable 类型替换](canonical-callable-specialization.md) |

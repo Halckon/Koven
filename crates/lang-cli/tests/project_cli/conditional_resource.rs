@@ -62,6 +62,111 @@ unrelated
 "
     );
 
+    // Sorting test roots first must not change which two production IDs
+    // authenticate the resource transfer, even for an unrelated test entry.
+    project.write(
+        "cases/app/Cases.ko",
+        "package app\nfun testSimple(): Unit {}\n",
+    );
+    project.write(
+        "cases/app/Run.ko",
+        "package app\nfun testWork(): Unit { work(true) }\n",
+    );
+    let manifest_text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        format!("{manifest_text}test-roots = [\"cases\"]\n"),
+    )
+    .unwrap();
+    let tests = |list: bool| {
+        run([
+            OsStr::new("--message-format=json"),
+            OsStr::new("test"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]
+        .into_iter()
+        .chain(list.then_some(OsStr::new("--list"))))
+    };
+    for list in [true, false] {
+        let output = tests(list);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let report = String::from_utf8(output.stdout).unwrap();
+        let events: Vec<serde_json::Value> = report
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 3, "{report}");
+        assert_eq!(events[0]["name"], "app.testSimple");
+        assert_eq!(events[1]["name"], "app.testWork");
+        if !list {
+            assert_eq!(events[0]["stdout"], "");
+            assert_eq!(events[1]["stdout"], "consume\noriginal\njoin\nunrelated\n");
+            assert_eq!(events[2]["passed"], 2);
+        }
+    }
+    // Both builtin and user Display error paths must survive the same
+    // multi-root planning and remain isolated from the other entries.
+    project.write(
+        "cases/app/Errors.ko",
+        r#"
+package app
+class Trace(val label: String) : Display {
+    override fun toString(): String {
+        println("format")
+        return label.clone()
+    }
+    deinit() { println("drop") }
+}
+fun testBuiltin(): Result<Unit, String> = Err("boom")
+fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
+"#,
+    );
+    let failures = tests(false);
+    assert_eq!(failures.status.code(), Some(1), "{failures:?}");
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&failures.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 5, "{failures:?}");
+    assert_eq!(events[0]["outcome"], "returned-error");
+    assert_eq!(events[0]["stderr"], "error: boom\n");
+    assert_eq!(events[1]["outcome"], "returned-error");
+    assert_eq!(events[1]["stdout"], "format\ndrop\n");
+    assert_eq!(events[1]["stderr"], "error: detail\n");
+    assert_eq!(events[4]["passed"], 2);
+    assert_eq!(events[4]["failed"], 2);
+    fs::remove_file(project.join("cases/app/Errors.ko")).unwrap();
+
+    project.write("src/app/Third.ko", "package app\nfun extra(): Unit {}\n");
+    let rejected = tests(true);
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("deferred codegen facts"));
+    fs::remove_file(project.join("src/app/Third.ko")).unwrap();
+
+    // A test file cannot supply the resource owner in place of production.
+    project.write("cases/app/Resource.ko", resource);
+    project.write(
+        "src/app/Resource.ko",
+        "package app\nfun unrelated(): Unit {}\n",
+    );
+    let rejected = tests(true);
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("deferred codegen facts"));
+    fs::remove_file(project.join("cases/app/Resource.ko")).unwrap();
+    project.write("src/app/Resource.ko", resource);
+    project.write(
+        "cases/app/Broken.ko",
+        "package app\nfun broken(): Int = false\n",
+    );
+    let invalid = tests(true);
+    assert!(!invalid.status.success(), "{invalid:?}");
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("Broken.ko"),
+        "{invalid:?}"
+    );
+
     // Still two real user inputs and the same logic, but the ordinary project
     // retry is specifically bounded to the authenticated cross-file nominal.
     project.write(

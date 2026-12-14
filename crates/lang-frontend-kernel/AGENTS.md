@@ -1,11 +1,11 @@
 # `lang-frontend-kernel` 领域规则
 
-> **性质**：Scoped 工作规则 · **状态**：current · **读取时机**：修改 `crates/lang-frontend-kernel/` 或其 `lang-frontend` 投影边界时 · **唯一真源**：依赖边界以 [ADR-0046](../../docs/adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md) 为准
+> **性质**：Scoped 工作规则 · **状态**：current · **读取时机**：修改 `crates/lang-frontend-kernel/` 或其 `lang-frontend` 投影边界时 · **唯一真源**：依赖边界以 [ADR-0048](../../docs/adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) 为准
 
 ## 按任务读取
 
-- **修改判定或中立输入**：[ADR-0046](../../docs/adr/accepted/0046-lang-frontend-kernel-ownership-shadow.md)、[所有权架构](../../docs/architecture/ownership.md)、[所有权](../../docs/guide/10-ownership-borrowing-drop.md)
-- **影子接入交付**：[SPEC-0944](../../docs/specs/active/0944-ownership-kernel-shadow.md)
+- **修改判定或中立输入**：[ADR-0048](../../docs/adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md)、[所有权架构](../../docs/architecture/ownership.md)、[所有权](../../docs/guide/10-ownership-borrowing-drop.md)
+- **影子接入交付**：[SPEC-0960](../../docs/specs/active/0960-ownership-kernel-shadow.md)
 
 ## 硬边界
 
