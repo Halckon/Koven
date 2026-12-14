@@ -823,6 +823,16 @@ pub(in crate::ssa::unit_lower) mod scalar {
                 BinaryOperator::Equal | BinaryOperator::NotEqual => {
                     Operation::StringEqual { left, right }
                 }
+                // SPEC-0962：`<`/`<=`/`>`/`>=` 按 UTF-8 字节字典序。
+                BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual => Operation::StringCompare {
+                    operator: comparison_operator(operator)
+                        .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?,
+                    left,
+                    right,
+                },
                 _ => return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span)),
             };
             let result = self.append_scalar(operation, ty, span)?;

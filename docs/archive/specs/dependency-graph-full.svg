@@ -1418,6 +1418,7 @@
   <path d="M 62036 156 C 62036 188, 52796 188, 52796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 57020 294 C 57020 326, 54908 344, 54908 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54908 432 C 54908 464, 53060 500, 53060 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 63356 138 C 63356 170, 58340 188, 58340 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53060 6690 C 53060 6722, 52796 6740, 52796 6772" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 606 C 53324 638, 52268 656, 52268 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53588 918 C 53588 950, 52004 1124, 52004 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5115,4 +5116,9 @@
   <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
   <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
+  <rect x="58220" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="58340" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0962</text>
+  <text x="58340" y="261" text-anchor="middle" font-size="13">Comparable 的 C</text>
+  <text x="58340" y="279" text-anchor="middle" font-size="13">har、浮点实例与 Stri</text>
+  <text x="58340" y="297" text-anchor="middle" font-size="13">ng 排序</text>
 </svg>

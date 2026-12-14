@@ -1,5 +1,7 @@
 # Active Specs
 
+[SPEC-0962：Comparable 的 Char、浮点实例与 String 排序](0962-comparable-char-float-string.md)。
+
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。

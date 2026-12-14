@@ -189,6 +189,7 @@
   <path d="M 10556 156 C 10556 188, 2108 188, 2108 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9236 294 C 9236 326, 6860 344, 6860 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 432 C 6860 464, 3956 500, 3956 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11876 138 C 11876 170, 10556 188, 10556 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4220 606 C 4220 638, 2636 656, 2636 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4484 606 C 4484 638, 3164 656, 3164 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7124 450 C 7124 482, 788 656, 788 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1069,6 +1070,11 @@
   <text x="8972" y="417" text-anchor="middle" font-size="13">泛型 class 的 com</text>
   <text x="8972" y="435" text-anchor="middle" font-size="13">panion 泛型工厂原生构</text>
   <text x="8972" y="453" text-anchor="middle" font-size="13">建</text>
+  <rect x="10436" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="10556" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0962</text>
+  <text x="10556" y="261" text-anchor="middle" font-size="13">Comparable 的 C</text>
+  <text x="10556" y="279" text-anchor="middle" font-size="13">har、浮点实例与 Stri</text>
+  <text x="10556" y="297" text-anchor="middle" font-size="13">ng 排序</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，636 份</text>

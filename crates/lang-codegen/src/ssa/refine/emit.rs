@@ -113,6 +113,15 @@ impl Emitter<'_> {
                 left: self.get(*left, span)?,
                 right: self.get(*right, span)?,
             },
+            ROp::StringCompare {
+                operator,
+                left,
+                right,
+            } => Operation::StringCompare {
+                operator: *operator,
+                left: self.get(*left, span)?,
+                right: self.get(*right, span)?,
+            },
             ROp::RootPlace { owner } => Operation::RootPlace {
                 owner: self.value(*owner, span)?,
             },

@@ -62,6 +62,12 @@ pub(super) enum ROp {
         left: Slot,
         right: Slot,
     },
+    /// SPEC-0962：`<`/`<=`/`>`/`>=` over two String views by UTF-8 bytes; neither is consumed.
+    StringCompare {
+        operator: ComparisonOperator,
+        left: Slot,
+        right: Slot,
+    },
     /// Copy a Copyable value out of a shared loan.
     ReadLoan {
         loan: Slot,
@@ -673,5 +679,34 @@ impl RefinedBody {
     pub(super) fn block(&mut self) -> BlockRef {
         self.blocks.push(RBlock::default());
         BlockRef(self.blocks.len() - 1)
+    }
+}
+
+impl ROp {
+    /// SPEC-0962：String 排序运算符的 refined operation；其余运算符不属于 String 排序。
+    pub(super) fn string_order(
+        operator: lang_frontend::parser::BinaryOperator,
+        left: Slot,
+        right: Slot,
+        span: Span,
+    ) -> Result<Self, crate::ssa::LoweringError> {
+        use lang_frontend::parser::BinaryOperator;
+        let operator = match operator {
+            BinaryOperator::Less => ComparisonOperator::LessThan,
+            BinaryOperator::LessEqual => ComparisonOperator::LessThanOrEqual,
+            BinaryOperator::Greater => ComparisonOperator::GreaterThan,
+            BinaryOperator::GreaterEqual => ComparisonOperator::GreaterThanOrEqual,
+            _ => {
+                return Err(crate::ssa::lowering_support::error(
+                    crate::ssa::LoweringErrorKind::UnsupportedNode,
+                    span,
+                ));
+            }
+        };
+        Ok(Self::StringCompare {
+            operator,
+            left,
+            right,
+        })
     }
 }

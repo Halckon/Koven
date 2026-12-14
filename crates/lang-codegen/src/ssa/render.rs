@@ -382,6 +382,16 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str(", ")?;
             write_entity_id(output, *right)
         }
+        Operation::StringCompare {
+            operator,
+            left,
+            right,
+        } => {
+            write!(output, "string.cmp.{} ", comparison_name(*operator))?;
+            write_entity_id(output, *left)?;
+            output.write_str(", ")?;
+            write_entity_id(output, *right)
+        }
         Operation::PrintString { value } => {
             output.write_str("print.string ")?;
             write_entity_id(output, EntityId::Loan(*value))
