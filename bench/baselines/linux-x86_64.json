@@ -1,0 +1,409 @@
+{
+  "schema": "koven-bench-host-baseline/1",
+  "host": "linux",
+  "arch": "x86_64",
+  "aa_head_columns": ["n", "median", "mad", "min", "max", "head_noisy", "aa_status"],
+  "receipts": {
+    "conformance_aa": {
+      "run_id": 48968371707,
+      "attempt": 1,
+      "job_id": 150613280553,
+      "artifact_id": 16614297152,
+      "job_url": "https://github.com/Halckon/Koven/actions/runs/48968371707/job/150613280553",
+      "artifact_url": "https://github.com/Halckon/Koven/actions/runs/48968371707/artifacts/16614297152",
+      "artifact_digest": "sha256:0f7f767dbfc9cee6105bc2a8bef6a65d7fb34daf8779a1e6e6f8051f61b9a800",
+      "expires_at": "2026-12-15T11:24:04Z",
+      "raw_sha256": "ee0f5b044b4cd234c47c26baed1bf036f85a0432498292da70593d768d4d10d5",
+      "summary_sha256": "a7b0899706c0ed9564bd872cc431014efb70de9d9415d2af9f61d2992b67d308",
+      "harness_sha": "2bdd424200a83655f3357b5d07aeef6fd3edc970",
+      "collected_at": "2026-12-12T11:27:21.431067+00:00",
+      "protocol": "v1",
+      "comparison": "same_binary",
+      "config": {"file_cache": "uncontrolled", "order": "AB/BA", "rounds": 10, "timeout_seconds": 60, "warm_runs": 2},
+      "host": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
+        "cpu_count": 4,
+        "total_ram_bytes": 16759427072,
+        "kernel": "7.0.0-1020-azure",
+        "macos_version": null,
+        "libc": "glibc 2.43",
+        "runner": "GitHub Actions 1000050416 (Linux/X64)",
+        "image": "ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e",
+        "linker_version": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+        "loadavg": [3.419921875, 1.76611328125, 0.7060546875],
+        "linker_driver": "cc",
+        "hosted_image": "unknown/unknown"
+      },
+      "toolchain": {"profile": "release", "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)", "llvm": "21.1.8", "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)"},
+      "compilers": {
+        "base": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "f24ffbc6796f9ffbbd209f3940a1b5c17205d3ee05b4f894aea2e2671596090e"},
+        "head": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "f24ffbc6796f9ffbbd209f3940a1b5c17205d3ee05b4f894aea2e2671596090e"}
+      }
+    },
+    "conformance_ab": {
+      "run_id": 48968777200,
+      "attempt": 1,
+      "job_id": 150614577715,
+      "artifact_id": 16614458908,
+      "job_url": "https://github.com/Halckon/Koven/actions/runs/48968777200/job/150614577715",
+      "artifact_url": "https://github.com/Halckon/Koven/actions/runs/48968777200/artifacts/16614458908",
+      "artifact_digest": "sha256:c155f24f5b7bf60497d048d55a081f84a818ea1ea2d9d5119ecee0d2076e3684",
+      "expires_at": "2026-12-15T11:28:32Z",
+      "raw_sha256": "98607c7b0d21f2c2dfebcf1477fde45b7d9ff6ad9e86b7888f8c705bd90a8aa6",
+      "summary_sha256": "b2357da707ba8fac3c427609a1cad629974e2c852c7e65131e5437acd4f76a92",
+      "harness_sha": "2bdd424200a83655f3357b5d07aeef6fd3edc970",
+      "collected_at": "2026-12-12T11:34:28.755969+00:00",
+      "protocol": "v1",
+      "comparison": "different_binaries",
+      "config": {"file_cache": "uncontrolled", "order": "AB/BA", "rounds": 10, "timeout_seconds": 60, "warm_runs": 2},
+      "host": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
+        "cpu_count": 4,
+        "total_ram_bytes": 16759427072,
+        "kernel": "7.0.0-1020-azure",
+        "macos_version": null,
+        "libc": "glibc 2.43",
+        "runner": "GitHub Actions 1000050433 (Linux/X64)",
+        "image": "ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e",
+        "linker_version": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+        "loadavg": [3.80126953125, 2.638671875, 1.2041015625],
+        "linker_driver": "cc",
+        "hosted_image": "unknown/unknown"
+      },
+      "toolchain": {"profile": "release", "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)", "llvm": "21.1.8", "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)"},
+      "compilers": {
+        "base": {"revision": "40ee4aa834b8527c50e6393e8adb695352db816d", "sha256": "4658a9193e1b7941c47fc25591db7ff253cf1bb979671657e2d7d988c5f91af7"},
+        "head": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "ae54aa636394275ca3d9049087e62e147b34da88d54fc656ca3f39db108b1c94"}
+      }
+    },
+    "runtime_aa": {
+      "run_id": 48969414900,
+      "attempt": 1,
+      "job_id": 150616561178,
+      "artifact_id": 16615146756,
+      "job_url": "https://github.com/Halckon/Koven/actions/runs/48969414900/job/150616561178",
+      "artifact_url": "https://github.com/Halckon/Koven/actions/runs/48969414900/artifacts/16615146756",
+      "artifact_digest": "sha256:46a1cbc197c123c3a5a181ed58622c0e15e888ea9dc58f46063dbd99d99c3362",
+      "expires_at": "2026-12-15T11:35:26Z",
+      "raw_sha256": "b5b1ed360ba623bd1afe10a9a848472486645a68de2533ef36d41a4564b9a2d9",
+      "summary_sha256": "58e3a607d5f55696bc94cffeec0e643483f8d188e8c0bce6c3ca541d68eb4e1f",
+      "harness_sha": "2bdd424200a83655f3357b5d07aeef6fd3edc970",
+      "collected_at": "2026-12-12T11:41:21.714775+00:00",
+      "protocol": "v1",
+      "comparison": "same_binary",
+      "config": {"file_cache": "uncontrolled", "order": "AB/BA", "rounds": 10, "timeout_seconds": 60, "warm_runs": 2},
+      "host": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpu_count": 4,
+        "total_ram_bytes": 16759431168,
+        "kernel": "7.0.0-1020-azure",
+        "macos_version": null,
+        "libc": "glibc 2.43",
+        "runner": "GitHub Actions 1000050497 (Linux/X64)",
+        "image": "ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e",
+        "linker_version": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+        "loadavg": [4.09619140625, 2.1904296875, 0.91796875],
+        "linker_driver": "cc",
+        "hosted_image": "unknown/unknown"
+      },
+      "toolchain": {"profile": "release", "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)", "llvm": "21.1.8", "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)"},
+      "compilers": {
+        "base": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "ae54aa636394275ca3d9049087e62e147b34da88d54fc656ca3f39db108b1c94"},
+        "head": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "ae54aa636394275ca3d9049087e62e147b34da88d54fc656ca3f39db108b1c94"}
+      }
+    },
+    "runtime_ab": {
+      "run_id": 48970189103,
+      "attempt": 1,
+      "job_id": 150619007678,
+      "artifact_id": 16615465895,
+      "job_url": "https://github.com/Halckon/Koven/actions/runs/48970189103/job/150619007678",
+      "artifact_url": "https://github.com/Halckon/Koven/actions/runs/48970189103/artifacts/16615465895",
+      "artifact_digest": "sha256:e240a624b1c3af49b21a9d13c5638f2726995fc190c731873ebfff2c8defe680",
+      "expires_at": "2026-12-15T11:44:06Z",
+      "raw_sha256": "a68a67ef45725cd42036cc45f5e6651999fe691aea882ef12c183c5657265082",
+      "summary_sha256": "5647eb2399696f8d646fb110fc3e6ab63a6e329c72cdc9ea86df913dc03be48e",
+      "harness_sha": "2bdd424200a83655f3357b5d07aeef6fd3edc970",
+      "collected_at": "2026-12-12T11:53:05.091650+00:00",
+      "protocol": "v1",
+      "comparison": "different_binaries",
+      "config": {"file_cache": "uncontrolled", "order": "AB/BA", "rounds": 10, "timeout_seconds": 60, "warm_runs": 2},
+      "host": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+        "cpu_count": 4,
+        "total_ram_bytes": 16758394880,
+        "kernel": "7.0.0-1020-azure",
+        "macos_version": null,
+        "libc": "glibc 2.43",
+        "runner": "GitHub Actions 1000050570 (Linux/X64)",
+        "image": "ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e",
+        "linker_version": "cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+        "loadavg": [3.84033203125, 3.09033203125, 1.5556640625],
+        "linker_driver": "cc",
+        "hosted_image": "unknown/unknown"
+      },
+      "toolchain": {"profile": "release", "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)", "llvm": "21.1.8", "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)"},
+      "compilers": {
+        "base": {"revision": "40ee4aa834b8527c50e6393e8adb695352db816d", "sha256": "21757fdff8108df6445a7fd681e27452339504d70fdbb60375f7f45bbb4e259a"},
+        "head": {"revision": "9c411ee18e0bd465130e0ab55f3531780363ed6b", "sha256": "f24ffbc6796f9ffbbd209f3940a1b5c17205d3ee05b4f894aea2e2671596090e"}
+      }
+    }
+  },
+  "programs": {
+    "config_parse": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "dc1410aa94f4bb8b76682710241a74a70a34f950dd9b6f4b1016b32b11252816",
+      "expected_sha256": "4fff2827a336c190aa7d862a09ec9ecdbe58349b61463ef16bdd5c36aaa14e17",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 50.2182535, 0.21315350000000421, 49.696318, 53.561343, false, "within_threshold"],
+        "build_wall_ms": [10, 98.634332, 1.3954390000000032, 96.996725, 101.372563, false, "within_threshold"],
+        "build_cpu_ms": [10, 98.53899999999999, 1.3624999999999972, 96.923, 101.34299999999999, false, "descriptive"],
+        "build_peak_rss_kib": [10, 88932.0, 326.0, 88124.0, 89384.0, false, "within_threshold"],
+        "artifact_bytes": [10, 47960.0, 0.0, 47960, 47960, false, "within_threshold"],
+        "first_run_ms": [10, 0.6836335, 0.021508000000000027, 0.644344, 0.74758, false, "descriptive"],
+        "run_wall_ms": [20, 0.606487, 0.011446999999999985, 0.577663, 0.656473, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "dag_refcount": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "1208cc036e917cded51c91f4258c81abf626dee0761a592fb23756944c5f564a",
+      "expected_sha256": "599c8f2d5fce3bd533a106d830105aafa957c577e446af5bab89cdeb135591a1",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 32.464931, 0.30500800000000083, 31.898522, 32.932827, false, "within_threshold"],
+        "build_wall_ms": [10, 64.203641, 0.36456150000000065, 63.46271, 65.584587, false, "within_threshold"],
+        "build_cpu_ms": [10, 64.07, 0.3210000000000015, 63.374999999999986, 65.508, false, "descriptive"],
+        "build_peak_rss_kib": [10, 86946.0, 486.0, 86096.0, 88064.0, false, "within_threshold"],
+        "artifact_bytes": [10, 27856.0, 0.0, 27856, 27856, false, "within_threshold"],
+        "first_run_ms": [10, 0.6730324999999999, 0.004857000000000056, 0.651115, 0.710414, false, "descriptive"],
+        "run_wall_ms": [20, 0.6090855, 0.010680499999999982, 0.574088, 0.630644, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "expr_eval": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "4e21f2c3832f6d793fc6aa9be1afaab8a3136bc11eeeab285699c49f32be18a6",
+      "expected_sha256": "c9530ec173624a9c9d229b8e219e089412bef9da707ac12b4929bbf310a28b79",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 34.619755999999995, 0.3558279999999989, 33.821954, 35.939141, false, "within_threshold"],
+        "build_wall_ms": [10, 86.066441, 0.8185509999999923, 84.926789, 87.504866, false, "within_threshold"],
+        "build_cpu_ms": [10, 86.014, 0.829500000000003, 84.842, 87.337, false, "descriptive"],
+        "build_peak_rss_kib": [10, 89066.0, 268.0, 88156.0, 90032.0, false, "within_threshold"],
+        "artifact_bytes": [10, 48120.0, 0.0, 48120, 48120, false, "within_threshold"],
+        "first_run_ms": [10, 0.678841, 0.006554500000000019, 0.656903, 0.713319, false, "descriptive"],
+        "run_wall_ms": [20, 0.607769, 0.009559500000000054, 0.56902, 0.657113, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "linked_stack": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "603171c6bf1e677d4c748b1e60144dee36453b0b9da5b28ff8280d0fba4cfd13",
+      "expected_sha256": "bebcbde32ea8dd5a716c5e26cacefdc85a2642c8b822c9076e88ca8fb4057c17",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 34.0697055, 0.42217099999999874, 33.264528, 35.386016, false, "within_threshold"],
+        "build_wall_ms": [10, 74.18945099999999, 0.5560659999999942, 73.584585, 80.667632, false, "within_threshold"],
+        "build_cpu_ms": [10, 74.056, 0.5715000000000003, 73.44000000000001, 80.54899999999999, false, "descriptive"],
+        "build_peak_rss_kib": [10, 88752.0, 196.0, 88264.0, 89048.0, false, "within_threshold"],
+        "artifact_bytes": [10, 38232.0, 0.0, 38232, 38232, false, "within_threshold"],
+        "first_run_ms": [10, 0.6710295, 0.004031500000000021, 0.643943, 0.689082, false, "descriptive"],
+        "run_wall_ms": [20, 0.6030415, 0.01322000000000001, 0.561469, 0.645656, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "noisy", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "query_pipeline": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "fc533fb269521c8c20ee05f9112875d26e3e8af210f15df401f1c3a612f79847",
+      "expected_sha256": "01b65b813379a259e5cdaa5b780c83622d78c9aea204d190603683567cd3fbc4",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 33.627933, 0.3043719999999972, 32.964227, 36.484066, false, "within_threshold"],
+        "build_wall_ms": [10, 78.061635, 0.9776134999999968, 76.748915, 84.452293, false, "within_threshold"],
+        "build_cpu_ms": [10, 77.98349999999999, 0.9489999999999981, 76.68599999999999, 84.41, false, "descriptive"],
+        "build_peak_rss_kib": [10, 89548.0, 280.0, 88928.0, 90012.0, false, "within_threshold"],
+        "artifact_bytes": [10, 47864.0, 0.0, 47864, 47864, false, "within_threshold"],
+        "first_run_ms": [10, 0.6902485, 0.00973449999999998, 0.66185, 0.758827, false, "descriptive"],
+        "run_wall_ms": [20, 0.6240585000000001, 0.015252500000000002, 0.584133, 0.688661, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "raii_state_machine": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "034389765de013a6cc45c18cca45eebfd002bf50765a4989d462c4415e4de718",
+      "expected_sha256": "0de6a3667bc60c77d3aa2afac93e4daa1562589c8194037a9c294708b57979c7",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 33.217774500000004, 0.6740740000000045, 32.444247, 35.226715, false, "within_threshold"],
+        "build_wall_ms": [10, 68.2335475, 0.6393614999999997, 67.303136, 73.323129, false, "within_threshold"],
+        "build_cpu_ms": [10, 68.125, 0.5760000000000076, 67.303, 73.108, false, "descriptive"],
+        "build_peak_rss_kib": [10, 87228.0, 400.0, 86784.0, 88020.0, false, "within_threshold"],
+        "artifact_bytes": [10, 32072.0, 0.0, 32072, 32072, false, "within_threshold"],
+        "first_run_ms": [10, 0.7329885, 0.007245999999999975, 0.691135, 0.79351, false, "descriptive"],
+        "run_wall_ms": [20, 0.6492415, 0.008618499999999973, 0.604454, 0.710324, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "text_log_summary": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "875aacbb16e75339af9e72e885aca9b2f45507e632dba01ee94301c8f5bc7ef6",
+      "expected_sha256": "4f37dae2bb06c8bc691b7fbba0c4f60d21439a42e80e2c7388de4fe5947156f2",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 48.4475015, 0.30580449999999715, 47.812678, 49.913909, false, "within_threshold"],
+        "build_wall_ms": [10, 136.633422, 0.5588154999999944, 135.569748, 142.205944, false, "noisy"],
+        "build_cpu_ms": [10, 136.57, 0.5644999999999953, 135.453, 142.165, false, "descriptive"],
+        "build_peak_rss_kib": [10, 90874.0, 150.0, 90288.0, 91112.0, false, "within_threshold"],
+        "artifact_bytes": [10, 84440.0, 0.0, 84440, 84440, false, "within_threshold"],
+        "first_run_ms": [10, 0.7043699999999999, 0.031503, 0.668201, 0.755021, false, "descriptive"],
+        "run_wall_ms": [20, 0.6172930000000001, 0.013050000000000117, 0.580187, 0.809634, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "varint_codec": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "d12cc3b0618a9bf784ec6cf8d56f78c660c32e1d96f6e791603981a3cabab1f7",
+      "expected_sha256": "7566e6b5cdb3d9c3d8bf557eebf03baa72211ef889beba1b8c4d6d070eece571",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 33.555745, 0.2342519999999979, 33.030749, 34.097228, false, "within_threshold"],
+        "build_wall_ms": [10, 77.3486165, 0.24214950000000357, 77.007256, 80.747032, false, "within_threshold"],
+        "build_cpu_ms": [10, 77.219, 0.21399999999999864, 76.952, 80.65, false, "descriptive"],
+        "build_peak_rss_kib": [10, 89192.0, 176.0, 88340.0, 89888.0, false, "within_threshold"],
+        "artifact_bytes": [10, 47040.0, 0.0, 47040, 47040, false, "within_threshold"],
+        "first_run_ms": [10, 0.7041845, 0.0061995000000000244, 0.674359, 0.732758, false, "descriptive"],
+        "run_wall_ms": [20, 0.6171530000000001, 0.008132499999999987, 0.579486, 0.67483, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "word_count": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "e0acd2673ee5ce051246067fb593f7fd4bb6da759aa60ccd0e031629149fb5de",
+      "expected_sha256": "3b1a26f04983fb6bb189548492f1e9e766ed3de2b03f2a658e4f7a3f1c780adc",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 32.54361, 0.1379765000000006, 32.219448, 33.665976, false, "within_threshold"],
+        "build_wall_ms": [10, 72.618381, 0.6276289999999989, 71.454604, 76.081228, false, "within_threshold"],
+        "build_cpu_ms": [10, 72.53999999999999, 0.6240000000000023, 71.393, 76.0, false, "descriptive"],
+        "build_peak_rss_kib": [10, 89186.0, 74.0, 88460.0, 90052.0, false, "within_threshold"],
+        "artifact_bytes": [10, 45272.0, 0.0, 45272, 45272, false, "within_threshold"],
+        "first_run_ms": [10, 0.6953659999999999, 0.020264999999999977, 0.670483, 0.741591, false, "descriptive"],
+        "run_wall_ms": [20, 0.620043, 0.014485999999999999, 0.583152, 0.650503, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "noisy", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "worker_pipeline": {
+      "group": "conformance",
+      "tier": 1,
+      "source_sha256": "cbd5853a46531eeb34ffd6e9550aa7aab55836d4d0ad1d4fe2daeb220ffde16c",
+      "expected_sha256": "18fa33adfbb2c36d27943d255e200127ab578e71730e4692d5dd59b30014d2a7",
+      "runtime_aggregate": false,
+      "aa_head": {
+        "check_wall_ms": [10, 32.6424595, 0.5018585000000009, 31.989184, 34.618776, false, "within_threshold"],
+        "build_wall_ms": [10, 69.376795, 0.524658500000001, 68.052016, 72.357258, false, "within_threshold"],
+        "build_cpu_ms": [10, 69.2875, 0.5309999999999988, 67.96999999999998, 72.26299999999999, false, "descriptive"],
+        "build_peak_rss_kib": [10, 88466.0, 196.0, 87904.0, 89132.0, false, "within_threshold"],
+        "artifact_bytes": [10, 38160.0, 0.0, 38160, 38160, false, "within_threshold"],
+        "first_run_ms": [10, 0.840345, 0.029930000000000012, 0.789484, 0.904267, false, "descriptive"],
+        "run_wall_ms": [20, 0.729112, 0.01392549999999998, 0.690253, 0.826349, false, "descriptive"],
+        "run_peak_rss_kib": [20, 33492.0, 0.0, 33492.0, 33492.0, false, "descriptive"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "noisy", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "descriptive", "run_peak_rss_kib": "descriptive"},
+      "ab_changes": {}
+    },
+    "map_wordfreq": {
+      "group": "runtime",
+      "tier": 2,
+      "source_sha256": "072556c54b48c2ab2347c004f1f388ab9708028f6028eb779ae5ffda02aabbe6",
+      "expected_sha256": "a92373742eac3ba9e17aa3c09b8bcb19aefda9be4f665a6a94048ab1ae6247c8",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 38.7571635, 0.19864250000000183, 38.396795, 39.346548, false, "within_threshold"],
+        "build_wall_ms": [10, 79.47279549999999, 0.6281515000000013, 78.245138, 81.725005, false, "within_threshold"],
+        "build_cpu_ms": [10, 79.56700000000001, 0.6464999999999961, 78.258, 81.79700000000001, false, "descriptive"],
+        "build_peak_rss_kib": [10, 88074.0, 436.0, 87328.0, 89332.0, false, "within_threshold"],
+        "artifact_bytes": [10, 36088.0, 0.0, 36088, 36088, false, "within_threshold"],
+        "first_run_ms": [10, 778.1411069999999, 0.5251059999999939, 776.456638, 786.275154, false, "descriptive"],
+        "run_wall_ms": [20, 778.3590595000001, 1.1596744999999942, 776.093395, 801.893129, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 32984.0, 0.0, 32984.0, 32984.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "rc_graph": {
+      "group": "runtime",
+      "tier": 2,
+      "source_sha256": "a08383ac6f3941d76db9ab2af7d133d1782aa64af87381619acc40b34876f3fd",
+      "expected_sha256": "68d3668e1a064702070655f30fe0a23fef8af5dbdf732b1641c138229732419f",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 38.025717, 0.2646979999999992, 37.330388, 39.706815, false, "within_threshold"],
+        "build_wall_ms": [10, 68.608459, 0.7852719999999991, 67.30726, 71.586665, false, "within_threshold"],
+        "build_cpu_ms": [10, 68.673, 0.8239999999999981, 67.46, 71.678, false, "descriptive"],
+        "build_peak_rss_kib": [10, 85986.0, 218.0, 85188.0, 86932.0, false, "within_threshold"],
+        "artifact_bytes": [10, 22688.0, 0.0, 22688, 22688, false, "within_threshold"],
+        "first_run_ms": [10, 156.7610205, 0.143258000000003, 156.598281, 157.767554, false, "descriptive"],
+        "run_wall_ms": [20, 157.153185, 0.562088000000017, 156.241639, 161.220198, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 32984.0, 0.0, 32984.0, 32984.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    },
+    "varint_loop": {
+      "group": "runtime",
+      "tier": 2,
+      "source_sha256": "48d181f1fded835983f04b13564d44f841a99c4269dbf3763f12ab705a808707",
+      "expected_sha256": "0496d9b19c31b88a0fa73b44259197c5208b78b1367d4795cb422456ca4ba842",
+      "runtime_aggregate": true,
+      "aa_head": {
+        "check_wall_ms": [10, 39.256064, 0.608312999999999, 37.664394, 41.362987, false, "within_threshold"],
+        "build_wall_ms": [10, 73.4165095, 1.5998365000000092, 70.88397, 86.60427, true, "noisy"],
+        "build_cpu_ms": [10, 73.48599999999999, 1.5864999999999867, 70.942, 86.502, true, "noisy"],
+        "build_peak_rss_kib": [10, 87074.0, 300.0, 86580.0, 88032.0, false, "within_threshold"],
+        "artifact_bytes": [10, 26984.0, 0.0, 26984, 26984, false, "within_threshold"],
+        "first_run_ms": [10, 944.3734775, 0.459517500000004, 943.638517, 952.877799, false, "descriptive"],
+        "run_wall_ms": [20, 944.3349255, 0.22514150000000654, 943.899395, 946.04905, false, "within_threshold"],
+        "run_peak_rss_kib": [20, 32984.0, 0.0, 32984.0, 32984.0, false, "within_threshold"]
+      },
+      "ab_status": {"check_wall_ms": "within_threshold", "build_wall_ms": "within_threshold", "build_cpu_ms": "descriptive", "build_peak_rss_kib": "within_threshold", "artifact_bytes": "within_threshold", "first_run_ms": "descriptive", "run_wall_ms": "within_threshold", "run_peak_rss_kib": "within_threshold"},
+      "ab_changes": {}
+    }
+  }
+}

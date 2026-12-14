@@ -11,10 +11,12 @@ mod expression;
 mod field;
 mod heap;
 mod imported_receiver_route;
+mod imported_resource_receiver;
 mod map;
 mod named_owned_forward;
 pub(super) mod named_route;
 mod nullable_when;
+mod ordinary_class_return;
 mod owned_receiver_sequence_route;
 mod pending_callback_exit;
 mod range_borrow;
@@ -85,6 +87,8 @@ struct Checker<'i, 'a> {
     nullable: bool,
     /// Enclosing `while`/`loop` statements; `break`/`continue` need one.
     loops: usize,
+    /// Whether the current statement is inside an if with two reachable outcomes.
+    in_runtime_if_arm: bool,
     /// Routing gate: the function uses a construct whose family moved to this layer.
     migrated: bool,
     /// A validated local destructuring in this callable requires refinement.
@@ -138,6 +142,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         non_dispatching_field_calls: BTreeSet::new(),
         nullable: false,
         loops: 0,
+        in_runtime_if_arm: false,
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
@@ -303,6 +308,15 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                                         || checker.nullable_storage(ty)
                                         // SPEC-0919：端点方法只借用接收者。
                                         || checker.channel_endpoint(ty)
+                                        // SPEC-0927 C8：`NetHandle` 只能在授权的 net 源中命名；其借用
+                                        // 形参只转借给受信任原语，前端已拒绝消费、返回或存入它。
+                                        || matches!(
+                                            checker.kind(ty),
+                                            Some(UnitTypeKind::Intrinsic {
+                                                constructor: lang_frontend::type_checking::IntrinsicTypeConstructor::NetHandle,
+                                                ..
+                                            })
+                                        )
                                 }
                                 ParameterMode::Inout => true,
                             }
@@ -374,6 +388,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || inputs.loop_resource.is_some()
             || checker.bounded_receiver_route()
             || checker.imported_receiver_route().is_some()
+            || checker.imported_resource_receiver_route().is_some()
             || checker.owned_receiver_sequence_route().is_some()
             || checker.bounded_named_call().is_some()
             || checker.bounded_named_class_call().is_some()
@@ -444,6 +459,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         non_dispatching_field_calls: BTreeSet::new(),
         nullable: false,
         loops: 0,
+        in_runtime_if_arm: false,
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
@@ -830,7 +846,7 @@ impl Checker<'_, '_> {
                 true
             }
             Statement::Expression { expression } => self.expression(expression),
-            Statement::LocalVariable { declaration } => self.local_variable(declaration),
+            Statement::LocalVariable { declaration } => self.local_variable(statement, declaration),
             Statement::While {
                 condition, body, ..
             } => self.check_while(condition, body, node.span()),

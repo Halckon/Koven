@@ -1,0 +1,87 @@
+//! SPEC-0927：`Operation::Net` 的类型合同。
+
+use super::{is_koven_int, single_value_result, value_type};
+use crate::ssa::model::{
+    EntityId, EntityType, Function, LoanId, LoanKind, Module, NetCall, SequentialContainerKind,
+    SsaTypeId, SsaTypeKind, ValueId,
+};
+
+/// 地址字与描述符为有符号 64 位，端口编码为 Koven Int；`LocalAddr` 共享借用 `NetHandle`、
+/// 独占借用 `Array<UByte>`，`Close` 按值取得 `NetHandle`。结果：`TcpOpen` 为 Long，`Adopt` 为
+/// `NetHandle`，`LocalAddr`/`Close` 为 Int 状态码。
+pub(super) fn net_call_contract(
+    module: &Module,
+    function: &Function,
+    call: NetCall<LoanId, ValueId>,
+    results: &[EntityType],
+) -> bool {
+    let is_long = |ty: SsaTypeId| {
+        matches!(
+            module.type_kind(ty),
+            Some(SsaTypeKind::Integer {
+                bits: 64,
+                signed: true
+            })
+        )
+    };
+    let is_handle = |ty: SsaTypeId| matches!(module.type_kind(ty), Some(SsaTypeKind::NetHandle));
+    let value = |value: ValueId, check: &dyn Fn(SsaTypeId) -> bool| {
+        value_type(function, value).is_some_and(check)
+    };
+    let int = |ty: SsaTypeId| is_koven_int(module, ty);
+    let result = single_value_result(results);
+    match call {
+        NetCall::TcpOpen {
+            high,
+            low,
+            family_port,
+        } => {
+            value(high, &is_long)
+                && value(low, &is_long)
+                && value(family_port, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::Adopt { descriptor } => {
+            value(descriptor, &is_long) && result.is_some_and(is_handle)
+        }
+        NetCall::Close { handle } => value(handle, &is_handle) && result.is_some_and(int),
+        NetCall::LocalAddr { handle, raw } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, raw, LoanKind::Exclusive, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && result.is_some_and(int)
+        }
+    }
+}
+
+/// loan 的种类与目标类型都符合。
+fn loan_is(
+    function: &Function,
+    loan: LoanId,
+    kind: LoanKind,
+    target: &dyn Fn(SsaTypeId) -> bool,
+) -> bool {
+    matches!(
+        super::entity_type(function, EntityId::Loan(loan)),
+        EntityType::Loan { target: ty, kind: actual } if actual == kind && target(ty)
+    )
+}
+
+/// `Array<UByte>`：元素为无符号 8 位整数的数组。
+fn is_byte_array(module: &Module, ty: SsaTypeId) -> bool {
+    let Some(SsaTypeKind::SequentialContainer {
+        kind: SequentialContainerKind::Array,
+        element,
+    }) = module.type_kind(ty)
+    else {
+        return false;
+    };
+    matches!(
+        module.type_kind(*element),
+        Some(SsaTypeKind::Integer {
+            bits: 8,
+            signed: false
+        })
+    )
+}

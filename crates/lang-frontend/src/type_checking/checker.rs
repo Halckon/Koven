@@ -837,6 +837,7 @@ impl<'a> Checker<'a> {
                     IntrinsicTypeConstructor::Thread => "Thread",
                     IntrinsicTypeConstructor::Sender => "Sender",
                     IntrinsicTypeConstructor::Receiver => "Receiver",
+                    IntrinsicTypeConstructor::NetHandle => "NetHandle",
                 };
                 let args = arguments
                     .iter()

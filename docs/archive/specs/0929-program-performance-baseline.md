@@ -1,10 +1,10 @@
 # SPEC-0929：用户程序性能基线首片
 
-> **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：运行基准、核对报告或验收双宿主手动采样时 · **唯一真源**：本片的实现范围和验收记录
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：运行基准、核对报告或验收双宿主手动采样时 · **唯一真源**：本片的实现范围和验收记录
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 6（开发工具，黑盒观测 check/build/native 入口） |
 | 基点 | 主干 `2e2f02196b294d6320e14efc1285523d7315e70d` |
 | 路线图 | [V7](../../roadmap/by-stage.md#p5-验收与发布) |
@@ -34,4 +34,25 @@
 - 对三个运行负载使用上述两份提交各做两轮、一轮一次热跑。18 个构建循环、30 次程序执行全部通过。两个独立构建的编译器 SHA-256 都是 `a28bc1391560cee498ef2b70fe14f8da329a4a52d8f733771d122870e2d99b9c`。报告将这次配对标为同一二进制的校准。四次热跑的实际范围为 varint 1.29–1.89 秒、词频 0.79–1.13 秒、共享引用 0.34–0.76 秒。相同提交与二进制的 word_count A/A 也通过全部六个构建循环。
 - 补选含生产变动的历史基点 `40ee4aa834b8527c50e6393e8adb695352db816d`，以同一工具链和独立 target 构建。二进制 SHA-256 为 `270cdb300b45e911f783a5eccad362c12f7daf9e8b6d39a60c239f482ae21720`。与本页基点对 word_count 做两轮交错 A/B，六个构建循环、十次执行全部成功。报告确认两侧二进制不同，正式轮数低于调查下限。
 
-正式 CI 的两个宿主待采集；运行方式见[基准说明](../../../bench/README.md)。
+## 托管验收
+
+[实现 PR #819](https://github.com/Halckon/Koven/pull/819) 经[双宿主门禁](https://github.com/Halckon/Koven/actions/runs/48956974183)合入 [主干 9c411ee18](https://github.com/Halckon/Koven/actions/runs/48968340802)。该提交是所有采集的 head。A/A 两侧共用同一构建，A/B 的 base 固定为上文的 40ee4aa83。工作流与语料固定在 2bdd424200a83655f3357b5d07aeef6fd3edc970，与合入版本的采样代码和输入一致。
+
+每侧每程序预热一次、正式构建十次，每次正式构建后执行一次首启和两次热跑。八个作业共 1144 个构建循环，3224 次程序执行，含 check 和 build 共 5512 次命令调用。逐个核对成功状态、压缩包摘要、工具链、输入哈希、返回码与输出，并从原始记录复算 Markdown 及 JSON。按每程序八个指标计数，超噪声线的项暂停判读。
+
+| 宿主 | 组 | 对照 | 作业 | 线内 | 仅描述 | 噪声超线 | 触发调查 |
+|---|---|---|---|---:|---:|---:|---:|
+| linux-x86_64 | conformance | A/A | [48968371707](https://github.com/Halckon/Koven/actions/runs/48968371707/job/150613280553) | 57 | 22 | 1 | 0 |
+| linux-x86_64 | conformance | A/B | [48968777200](https://github.com/Halckon/Koven/actions/runs/48968777200/job/150614577715) | 52 | 20 | 8 | 0 |
+| linux-x86_64 | runtime | A/A | [48969414900](https://github.com/Halckon/Koven/actions/runs/48969414900/job/150616561178) | 17 | 5 | 2 | 0 |
+| linux-x86_64 | runtime | A/B | [48970189103](https://github.com/Halckon/Koven/actions/runs/48970189103/job/150619007678) | 18 | 6 | 0 | 0 |
+| macos-arm64 | conformance | A/A | [48968374110](https://github.com/Halckon/Koven/actions/runs/48968374110/job/150613286337) | 36 | 10 | 34 | 0 |
+| macos-arm64 | conformance | A/B | [48969615444](https://github.com/Halckon/Koven/actions/runs/48969615444/job/150617196361) | 32 | 7 | 41 | 0 |
+| macos-arm64 | runtime | A/A | [48981377058](https://github.com/Halckon/Koven/actions/runs/48981377058/job/150654821410) | 9 | 0 | 15 | 0 |
+| macos-arm64 | runtime | A/B | [48986313461](https://github.com/Halckon/Koven/actions/runs/48986313461/job/150670496484) | 9 | 0 | 15 | 0 |
+
+两宿主各有 104 个 A/B 指标。Linux 的 8 个超噪声指标为 6 项 build 墙时和 2 项 build CPU。macOS 有 56 项超噪声，覆盖全部 13 个程序的 check 墙时、build 墙时和 build CPU，因此此次不能判断 macOS 编译耗时的变化方向。Linux 的运行负载 A/A 和 A/B 分配到不同型号 CPU，每个作业内两侧共享同一机器，跨作业只保留趋势参考。
+
+Linux 四个作业内，所有子程序首启与热跑的 wait4 峰值 RSS 各自恒定，按表中顺序为 33492、33212、32984、32872 KiB。保留原始判读，但这组读数无法区分负载的实际占用，不能据此确认运行内存稳定。
+
+[Linux 摘要](../../../bench/baselines/linux-x86_64.json)和 [macOS 摘要](../../../bench/baselines/macos-arm64.json)保留作业与 artifact 身份、实际到期时间和逐指标统计。原始证据按作业在维护者主检出目录的 `.local-artifacts/perf-evidence/SPEC-0929/` 本地留存。运行方法与列定义见[基准说明](../../../bench/README.md)。本次验收限于手动采样和报告，调查线仍处于校准期。

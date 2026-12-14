@@ -20,6 +20,7 @@
 
 - [手写 Rust 尺寸护栏](rust-size-policy.md)：真实base增长、历史baseline与显式例外。
 - [Preview 候选工具](preview-candidate.md)：现有打包、安装与核验入口；发布授权独立。
+- [CI 宿主策略与合入证据](ci-host-policy.md)：普通 PR、双宿主回归及确切发布候选的验证边界。
 
 具体 crate 的职责和最近测试入口由 `crates/**/AGENTS.md` 就近说明。
 

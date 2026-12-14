@@ -2,13 +2,13 @@ namespace F6CliSubcommandDispatch
 
 inductive CmdTok where
   | help | helpLong | helpShort
-  | sourceSet | doc | fmt | check | build | run
+  | sourceSet | doc | fmt | check | build | run | test
   | other
   deriving DecidableEq, Repr
 
 inductive SubcommandRoute where
   | help
-  | sourceSet | doc | fmt | check | build | run
+  | sourceSet | doc | fmt | check | build | run | test
   | unknown | missing
   deriving DecidableEq, Repr
 
@@ -21,6 +21,7 @@ def dispatch (tok : Option CmdTok) : SubcommandRoute :=
   | some .fmt => .fmt
   | some .check => .check
   | some .build => .build
+  | some .test => .test
   | some .run => .run
   | some .other => .unknown
 
@@ -35,6 +36,7 @@ theorem dispatch_help_spellings :
   decide
 
 theorem dispatch_core_routes :
+    dispatch (some .test) = .test ∧
     dispatch (some .build) = .build ∧
     dispatch (some .run) = .run ∧
     dispatch (some .check) = .check ∧

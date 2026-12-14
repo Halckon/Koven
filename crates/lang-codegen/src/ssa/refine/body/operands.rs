@@ -7,6 +7,7 @@ impl ROp {
             Self::FloatArithmetic { left, right, .. } => {
                 std::iter::once(*left).chain(*right).collect()
             }
+            Self::Net(call) => call.loans().into_iter().chain(call.values()).collect(),
             Self::File(call) => call
                 .path()
                 .into_iter()

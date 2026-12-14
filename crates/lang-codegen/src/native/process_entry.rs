@@ -33,6 +33,19 @@ impl NativeUnitEntry {
     ) -> Option<Self> {
         classify(names, typed, declaration).map(|(shape, _)| shape)
     }
+
+    /// For a zero-argument process entry, reports whether its authenticated return is Result.
+    #[must_use]
+    pub fn zero_argument_process_returns_result(
+        names: &ValidatedCompilationUnitNames,
+        typed: &CompilationUnitTypes,
+        declaration: DeclarationId,
+    ) -> Option<bool> {
+        match classify(names, typed, declaration)? {
+            (Self::NoArguments(_), returned) => Some(matches!(returned, EntryReturn::Result(_))),
+            (Self::BorrowedArguments(_), _) => None,
+        }
+    }
 }
 
 fn classify(

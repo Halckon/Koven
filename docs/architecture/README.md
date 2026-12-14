@@ -18,7 +18,7 @@ Architecture 只描述当前仓库已经落地的结构，不保存决策历史�
 六个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
 CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
 
-[性能采样工具](../../bench/README.md)以独立进程调用 CLI 的 check、build 和生成的可执行文件，输入与预期输出绑定到同一套语料。
+[性能采样工具](../../bench/README.md)以独立进程调用 CLI 的 check、build 和生成的可执行文件，输入与预期输出绑定到同一套语料。本地可用独立的 `check-v1` 协议只测单文件检查的墙时和 CPU 时间。Linux 的首启和热跑由[小型启动器](../../scripts/bench_linux.c)派生子进程并读取 wait4 统计，隔离 Python 采样器自身的内存高水位。[证据工具](../../scripts/bench_evidence.py)按手动作业的身份转存原包，并从原始执行记录复算描述统计。
 
 ## 当前成熟度
 
@@ -27,7 +27,7 @@ CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核�
 | Source、Lexer、Parser | 确定性词法、完整文件组合、表达式/声明/block/lambda/class-family 与恢复路径已接入 |
 | 名称与类型 | 单文件及 compilation-unit package/import、名义/泛型/interface、call/member/container 等事实已接入 |
 | 所有权 | move/loan/drop/capture、结构移动、容器 element place、跨文件所有权与 validated gate 已接入 |
-| SSA / LLVM | owner-aware typed SSA、标量/聚合/容器/closure/String/Rc/nullable/receiver、[安全调用 `?.`](../specs/active/0931-safe-member.md) 首片与多文件 native 路径已接入；宿主支持 AArch64 macOS 和 x86_64 Linux + glibc |
+| SSA / LLVM | owner-aware typed SSA、标量/聚合/容器/closure/String/Rc/nullable/receiver、[安全调用 `?.`](../specs/active/0931-safe-member.md) 首片与多文件 native 路径已接入；[普通借用接收者及具名 Result 清理](../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md)复用现有 Unit 证明和 Refine 发射；宿主支持 AArch64 macOS 和 x86_64 Linux + glibc |
 | 标准库 | Koven prelude、`error`、`println(String)`、`Pair`、内建 `Result`/`Ok`/`Err`（`koven/core/result.ko`）、String 与 Rc 核心路径、[`koven.io.File`](../archive/specs/0926-file-io.md) 便利读写已接入；[范围 carrier](range-carrier.md) 的 List/View 顶层及可信 receiver take/drop/dropLast 已接通 |
 | 工具 | 单文件/本地 project build/run、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter 已接入 |
 
