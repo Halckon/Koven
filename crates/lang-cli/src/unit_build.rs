@@ -283,7 +283,7 @@ mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
 mod test_discovery;
-pub(crate) use test_discovery::{TestEntry, discover_tests, emit_test_object};
+pub(crate) use test_discovery::{TestEntry, TestSuite, discover_tests, emit_test_object};
 
 /// 打开影子对照（`KOVEN_OWNERSHIP_SHADOW=1`）时，名称 snapshot 建立后的前端检查结束时向
 /// stderr 输出一次对照报告（检查失败时也输出）；检查结果与诊断不变。词法、语法或装配阶段即失败
@@ -619,8 +619,27 @@ pub(crate) fn emit_unit_object(
             resource_sources, ..
         } => check_project_unit_frontend(snapshot, type_environment, resource_sources),
     }?;
-    let (checked, entry) =
-        process_display::complete_selected(snapshot, type_environment, selection, checked)?;
+    let (replacement, entry) =
+        process_display::complete_selected(snapshot, type_environment, selection, &checked)?;
+    let checked = replacement.unwrap_or(checked);
+    emit_resolved(
+        snapshot,
+        type_environment,
+        selection,
+        &checked,
+        entry,
+        object,
+    )
+}
+
+fn emit_resolved(
+    snapshot: &UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    selection: UnitEntrySelection<'_>,
+    checked: &CheckedUnit<'_>,
+    entry: NativeUnitEntry,
+    object: &Path,
+) -> Result<(), UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
