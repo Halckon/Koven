@@ -2,6 +2,8 @@
 
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
+[SPEC-0958：项目测试阶段计时与前端复用](0958-test-frontend-reuse.md)。
+
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 

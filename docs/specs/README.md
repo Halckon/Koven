@@ -2,6 +2,8 @@
 
 [0570 Result 丢弃诊断](../archive/specs/0570-result-must-use.md)已按 PR #513 的最终双宿主 CI 验收归档。
 > **性质**：变更合同索引 · **状态**：current · **读取时机**：计划、实施或验收一项具体变更时 · **唯一真源**：各 Spec 正文；本轮收尾清单与当前交付见本页，演进实施账本仅保留历史基线
+[SPEC-0958：项目测试阶段计时与前端复用](active/0958-test-frontend-reuse.md)。
+
 
 - [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](active/0940-ordinary-receiver-and-result-cleanup-refine.md)。
 
