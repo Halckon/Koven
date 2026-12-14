@@ -675,3 +675,60 @@ v2 的 interface 值、`Shareable`，v3 协程。
 | X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动 |
 
 首批启用为 Guide v0.85（[启用账本](../archive/migrations/v0.85-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
+
+## 10. 扩展属性（Q-A2）的表面语法门禁
+
+Q-A2 a 已裁定，但 `val R.name: T get() = e` 是新增表面语法，按[增量门禁](README.md#表面语法提案增量门禁仅限新增或修改表面语法)
+须补齐下列 6 项并经评审放行后才能写入 Guide；v0.85 未包含本项。Bison 原始文法与报告只保存在本地 `.local-artifacts/`，不入库。
+
+### 10.1 拟议条文（未启用）
+
+```ebnf
+top_level_declaration += extension_property ;
+extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identifier,
+                     ":", type_ref, { NL }, "get", "(", ")", "=", expression ;
+```
+
+- 只在顶层（`parse_file` 与独立 `parse_declaration`）解析；block 内、class 体内不解析。
+- `qualified_type` 的最后一个 `.Identifier` 是属性名，其前是 receiver 类型（与 `function_head` 相同的切分）。
+- 只有 `= expression` 形式的 getter；没有 `get() { ... }`、setter、`var`、backing field 或 `field`。
+- 读取 `recv.name`（不带括号）按[可信扩展声明](../guide/05-declarations-callables.md#可信扩展声明)的成员优先、import 可见与
+  receiver 结构匹配规则解析为一次 getter 调用；结果为 owned 值。
+- 非扩展属性的访问器（`val x: Int get() = 1`、class 体内 getter）不在本条文内，保持现行解析错误。
+
+### 10.2 扩展属性表面语法增量门禁
+
+1. **受影响入口与规则 ID**：`parse_file`（文件模式顶层声明）与 `parse_declaration`（独立声明入口）；`parse_block` 与
+   `parse_expression` 不变。唯一 Guide 章节为 Guide 05“可信扩展声明”，Guide 15 只链接不复述；Guide 14 语法索引加一行。
+   规则落在 F3e 声明切片的 `variable_declaration` 分派之后：`val` 后若为 `<`，或 Identifier 后紧跟 `.` / `<`，进入扩展属性。
+2. **纯 CFG 与冲突变化**：GNU Bison 2.3（macOS AArch64）最小顶层声明文法（`val`/`var`/带 receiver 的 `fun`、
+   限定类型、分隔符 NL 与 `;`）实测：基线 **0 conflicts**；加入上面产生式（getter 前允许任意个 NL）后 **0 conflicts**。
+   中间写法 `VAL tparams_opt qtype ...`（类型参数表为可空产生式）报 **1 shift/reduce**（前瞻 ID，归约空 `tparams_opt`
+   与移入 `var_decl` 的 ID 冲突）；这是 LALR(1) 对空产生式的提前归约，不是真二义，按“有/无类型参数表”拆成两条显式
+   产生式消除，未使用优先级指令。`val x: T` 后的 NL 不产生附着二义：扩展属性不能在类型后结束，普通变量声明此处
+   需要 `=`，二者前缀已在 `.`/`<` 处分开。
+3. **软关键字、词法与换行影响**：不新增关键字；`get` 只在扩展属性类型标注之后（可隔 NL、注释）作为上下文词识别，
+   其他位置仍是普通 Identifier。该位置的 NL 与含换行块注释视为续行；`;` 阻断（`val Int.x: Int; get() = 1` 报缺少 getter）。
+   CRLF 与 LF 同等处理。不改词法器。
+4. **恢复边界与资源合同影响（R1–R5）**：缺少 `get` 时在类型后的位置报既有 L0020（expected initializer 同类锚点），恢复区间
+   与 `parse_required_initializer` 相同（停在根声明边界与 `;`），不越过下一个顶层声明；未闭合 `get(` 按既有括号恢复。
+   新路径只多一次有界前瞻（`val` 后最多看类型参数表与限定类型），不增加递归深度，扫描保持线性。
+5. **正反例与边界见证矩阵**：预期由上面的拟议条文独立写出，不从实现回填：
+   - 接受：`val Int.twice: Int get() = this * 2`；getter 在下一行（LF、CRLF、中间夹行注释或含换行块注释）；
+     `val <T> List<T>.lastIndex: Int get() = this.size - 1`。
+   - 拒绝：`val Int.x: Int; get() = 1`（分号阻断，L0020）；`val Int.x: Int`（文件末，L0020）；`val Int.x get() = 1`（缺类型标注）；
+     `val Int.x: Int get() { 1 }`（block getter 不支持）；`var Int.x: Int get() = 1`（`var` 不支持）；
+     `val Int.x: Int get(` 未闭合回退不吞下一个声明。
+   - 互斥对照：`val x: Int = 1`、`val x = a.b`（普通声明不受影响）；`val get = 1`、`fun get()`（`get` 仍是普通名字）；
+     block 内 `val Int.x: Int get() = 1` 仍按局部声明报错；用户源码中的合法扩展属性解析成功后由 Phase 2 报 L0176。
+6. **下游同步范围**：Formatter 往返投影（F4c）新增扩展属性节点，规范输出把 getter 放同一行；独立参考差分语料（F4a/F3e）
+   增加上面的正反例；Tree-sitter（F4b）同步语法或登记为已知漂移。parser F6 机器证明（`declaration_kani.rs` 等）若改动
+   受证纯函数，须同步 Kani/Lean，否则登记为范围外。
+
+#### 评审放行清单
+
+- [ ] 规则增量已回链唯一 Guide 章节，未在多章复制互相矛盾的允许条件。
+- [ ] 冲突变化已由离线参考工具实测并保留原始报告；任何真正的多重推导已在条文中规定唯一消解规则。
+- [ ] 软词、换行与邻接谓词均未破坏既有普通 `Identifier` 或词法错误交接（R4）。
+- [ ] 正反例覆盖跨行（LF/CRLF/含换行块注释）、分号阻断、未闭合回退与调用方边界。
+- [ ] 未将离线参考工具或 Tree-sitter 提升为第二规范，未夸称有限用例为全语言证明。
