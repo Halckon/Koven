@@ -2,6 +2,9 @@
 
 mod batch_922_refactors;
 mod batch_928_when_branches;
+mod batch_929_fn_body;
+mod batch_930_inline_local;
+mod batch_931_redundant_else;
 mod interface_stubs;
 mod unused_imports;
 
@@ -57,6 +60,7 @@ pub(crate) fn code_actions(
 
     let allow_quickfix = kind_allowed(only, &CodeActionKind::QUICKFIX);
     let allow_refactor = kind_allowed(only, &CodeActionKind::REFACTOR_REWRITE);
+    let allow_refactor_inline = kind_allowed(only, &CodeActionKind::REFACTOR_INLINE);
     let allow_organize_imports = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
 
     // 1. QuickFix: Auto-import for L0080 unresolved names overlapping `requested_range`.
@@ -377,9 +381,55 @@ pub(crate) fn code_actions(
             supports_document_changes,
             &mut actions,
         )?;
+        batch_929_fn_body::add_fn_body_conversion_actions(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        batch_931_redundant_else::add_remove_redundant_else_actions(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
     // 3. Source: Organize imports (drop unused/duplicate exact imports, sort deterministically).
+    if allow_refactor_inline
+        && let Some(typed) = snapshot.typed()
+        && let Some(parsed) = parsed_file
+    {
+        batch_930_inline_local::add_inline_local_actions(
+            typed,
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
     if allow_organize_imports && let Some(parsed) = parsed_file {
         unused_imports::add_organize_imports_action(
             names,
