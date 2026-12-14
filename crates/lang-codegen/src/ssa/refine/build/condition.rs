@@ -208,7 +208,8 @@ impl Builder<'_, '_> {
             if self.move_only(nullable_ty)
                 && let Some(&source) = self.borrowed.get(&fact.symbol())
             {
-                let class = self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(inner);
+                let class =
+                    self.inputs.condition_nullable_class_inner(fact.symbol()) == Some(inner);
                 if views.borrowed.allows(fact.non_null_when_true())
                     && matches!(
                         self.body.slots[source.0],

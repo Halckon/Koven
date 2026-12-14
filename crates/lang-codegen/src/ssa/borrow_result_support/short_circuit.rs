@@ -1,6 +1,6 @@
 //! Select only already-proven lexical range scopes and normal Boolean uses.
 use super::*;
-use lang_frontend::parser::{PrefixOperator, StringPart, VariableKind};
+use lang_frontend::parser::{BinaryOperator, PrefixOperator, StringPart, VariableKind};
 
 pub(super) fn allows(
     parsed: &ParsedFile,

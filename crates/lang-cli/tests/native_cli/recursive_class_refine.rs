@@ -46,3 +46,32 @@ fun main(): Unit {
         b"present\nagain\nempty\nlive\ndrop 1\ndrop 2\n",
     );
 }
+
+#[test]
+fn shared_recursive_field_when_reborrows_only_on_the_present_edge() {
+    assert_both_native_entries(
+        r#"class Node(val v: Int, val next: Node?) {
+    deinit() { println("drop ${this.v}") }
+}
+
+fun child(borrow n: Node): Unit { println("child ${n.v}") }
+
+fun read(borrow n: Node): Unit {
+    borrow val next = n.next
+    when (next) {
+        null -> println("empty")
+        else -> child(next)
+    }
+    println("root ${n.v}")
+}
+
+fun main(): Unit {
+    val l = Node(1, Node(2, null))
+    val r = Node(3, null)
+    read(l)
+    read(r)
+}
+"#,
+        b"child 2\nroot 1\nempty\nroot 3\ndrop 3\ndrop 1\ndrop 2\n",
+    );
+}

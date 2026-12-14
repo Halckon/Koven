@@ -22,6 +22,9 @@ impl Checker<'_, '_> {
         nullable: UnitTypeId,
     ) -> Option<bool> {
         let mode = self.parameter_mode(symbol);
+        let projected_class = mode.is_none()
+            && self.for_borrowed.contains(&symbol)
+            && self.inputs.projected_nullable_class_inner(symbol).is_some();
         let lexical = mode.is_none()
             && self.inputs.is_nullable_string(nullable)
             && self.for_borrowed.contains(&symbol)
@@ -35,7 +38,7 @@ impl Checker<'_, '_> {
                     self.inputs.owned.borrow_results().bindings()[index].storage()
                         == BorrowBindingStorage::BorrowedStorage
                 });
-        ((lexical || matches!(mode, Some(ParameterMode::Borrow | ParameterMode::Inout)))
+        ((lexical || projected_class || matches!(mode, Some(ParameterMode::Borrow | ParameterMode::Inout)))
             && self.copyability_of(nullable) == Copyability::MoveOnly)
             .then(|| {
                 matches!(
@@ -44,6 +47,7 @@ impl Checker<'_, '_> {
                         if self.map_kv(*inner).is_none()
                             && self.view_inner(*inner)
                             && (mode == Some(ParameterMode::Borrow)
+                                || projected_class
                                 || matches!(self.kind(*inner), Some(UnitTypeKind::Builtin(BuiltinType::String)))
                                 || self.rc_payload(*inner).is_some())
                 )
@@ -310,18 +314,25 @@ impl Checker<'_, '_> {
                 return false;
             };
             let mode = self.parameter_mode(root);
+            let projected_shared_class = source.loan_kind
+                == Some(crate::ssa::model::LoanKind::Shared)
+                && mode.is_none()
+                && source.lexical_origin.is_some()
+                && self.for_borrowed.contains(&root)
+                && self.inputs.projected_nullable_class_inner(root) == Some(inner);
             if !self.known.contains(&root)
                 || self.view_symbols.contains(&root)
-                || !matches!(
-                    (source.loan_kind, mode),
-                    (
-                        Some(crate::ssa::model::LoanKind::Shared),
-                        Some(ParameterMode::Borrow)
-                    ) | (
-                        Some(crate::ssa::model::LoanKind::Exclusive),
-                        Some(ParameterMode::Inout)
-                    ) | (None, None | Some(ParameterMode::Value))
-                )
+                || (!projected_shared_class
+                    && !matches!(
+                        (source.loan_kind, mode),
+                        (
+                            Some(crate::ssa::model::LoanKind::Shared),
+                            Some(ParameterMode::Borrow)
+                        ) | (
+                            Some(crate::ssa::model::LoanKind::Exclusive),
+                            Some(ParameterMode::Inout)
+                        ) | (None, None | Some(ParameterMode::Value))
+                    ))
             {
                 return false;
             }

@@ -35,6 +35,13 @@ impl LexicalEnds {
     }
 }
 
+/// Unindexed fallback for callers that need the uniquely proven endpoint.
+pub(super) fn walk_point(rows: &[End], binding: UnitSymbolId) -> Option<UnitDropPoint> {
+    let mut matching = rows.iter().filter(|end| end.binding() == binding);
+    let end = matching.next()?;
+    matching.next().is_none().then(|| end.point())
+}
+
 pub(super) fn walk_ends_at(rows: &[End], binding: UnitSymbolId, point: UnitDropPoint) -> bool {
     let mut matching = rows
         .iter()

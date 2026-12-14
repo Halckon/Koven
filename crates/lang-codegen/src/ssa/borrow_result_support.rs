@@ -2,7 +2,9 @@
 use std::collections::BTreeSet;
 
 use super::{
-    LoweringError, LoweringErrorKind, lowering_support::error,
+    LoweringError, LoweringErrorKind,
+    integer::{checked_operator, comparison_operator},
+    lowering_support::{error, is_integer_builtin},
     unit_lower::span_contains as contains,
 };
 use lang_frontend::{
@@ -167,9 +169,9 @@ pub(super) fn binding(
         if allowed_controls.is_some_and(|controls| controls.contains(&expression.index())) {
             continue;
         }
-        // Checked Int arithmetic uses the existing success/Abort edges and their
-        // explicit carrier/root/source-loan transport; other borrow bindings keep
-        // the original CFG frontier. Syntax alone is not a scalar type proof.
+        // Same-width integer comparison is one ordinary typed SSA operation
+        // and does not split the live Range loan. Checked arithmetic still
+        // requires the existing Int success/Abort transport.
         if range
             && let Expression::Binary {
                 operator,
@@ -177,25 +179,35 @@ pub(super) fn binding(
                 right,
                 ..
             } = node.payload()
-            && [*left, *right]
-                .into_iter()
-                .all(|operand| builtin(operand) == Some(BuiltinType::Int))
-            && match operator {
-                BinaryOperator::Add
-                | BinaryOperator::Subtract
-                | BinaryOperator::Multiply
-                | BinaryOperator::Divide
-                | BinaryOperator::Remainder => builtin(expression) == Some(BuiltinType::Int),
-                // Comparisons do not create CFG edges. Both operand types and
-                // the distinct Boolean result must come from typed facts.
-                BinaryOperator::Equal
-                | BinaryOperator::NotEqual
-                | BinaryOperator::Less
-                | BinaryOperator::LessEqual
-                | BinaryOperator::Greater
-                | BinaryOperator::GreaterEqual => builtin(expression) == Some(BuiltinType::Boolean),
-                _ => false,
-            }
+            && let Some(operand_type) = builtin(*left)
+            && builtin(*right) == Some(operand_type)
+            && (operand_type == BuiltinType::Int
+                && checked_operator(*operator).is_some()
+                && builtin(expression) == Some(BuiltinType::Int)
+                || is_integer_builtin(operand_type)
+                    && comparison_operator(*operator).is_some()
+                    && builtin(expression) == Some(BuiltinType::Boolean))
+        {
+            continue;
+        }
+        // A pair of named String operands has no nested control. Use ordinary
+        // Refine StringConcat, including its operand read and drop handling.
+        if range
+            && let Expression::Binary {
+                operator: BinaryOperator::Add,
+                left,
+                right,
+                ..
+            } = node.payload()
+            && [*left, *right].iter().all(|&operand| {
+                builtin(operand) == Some(BuiltinType::String)
+                    && parsed
+                        .ast()
+                        .expressions()
+                        .get(operand)
+                        .is_ok_and(|node| matches!(node.payload(), Expression::Name))
+            })
+            && builtin(expression) == Some(BuiltinType::String)
         {
             continue;
         }

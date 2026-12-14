@@ -353,21 +353,27 @@ pub(super) fn source<'i, 'a>(
         (false, InoutRoot) => Some(LoanKind::Exclusive),
         _ => None,
     };
-    if loan_kind.is_some()
-        && (!inputs
-            .concrete(descriptor.inner_type())
-            .is_some_and(|inner| {
-                matches!(
-                    inputs.typed.types().get(inner),
-                    Some(
-                        UnitTypeKind::Builtin(BuiltinType::String)
-                            | UnitTypeKind::Intrinsic {
-                                constructor: IntrinsicTypeConstructor::Rc,
-                                ..
-                            }
-                    )
+    // A projected shared class is backed by the exact lexical binding
+    // fact already used by if narrowing, never by its narrowed AST alone.
+    let supported_loan_payload = inputs
+        .concrete(descriptor.inner_type())
+        .is_some_and(|inner| {
+            matches!(
+                inputs.typed.types().get(inner),
+                Some(
+                    UnitTypeKind::Builtin(BuiltinType::String)
+                        | UnitTypeKind::Intrinsic {
+                            constructor: IntrinsicTypeConstructor::Rc,
+                            ..
+                        }
                 )
-            })
+            ) || (category == BorrowRoot
+                && descriptor
+                    .stable_symbol()
+                    .is_some_and(|root| inputs.projected_nullable_class_inner(root) == Some(inner)))
+        });
+    if loan_kind.is_some()
+        && (!supported_loan_payload
             || plan
                 .uses()
                 .iter()

@@ -231,3 +231,71 @@ fun main():Unit{{scan(2);scan(4)}}"#
         assert!(run.stderr.is_empty(), "{run:?}");
     }
 }
+
+#[test]
+fn public_std_range_live_view_reuses_typed_integer_comparison() {
+    for (kind, arguments, comparison, expected) in [
+        ("Int", "4,5", "left == right", "different"),
+        ("Long", "4L,5L", "left == right", "different"),
+        ("Long", "5L,5L", "left == right", "equal"),
+    ] {
+        let project = Project::new();
+        let built = project.build(&format!(
+            r#"package app
+import koven.algorithms.take
+fun read(view:View<String>):Unit {{ for(item in view) {{ println(item) }} }}
+fun show(equal:Boolean):Unit {{ if(equal) {{ println("equal") }} else {{ println("different") }} }}
+fun consume(own source:List<String>):Unit {{ println("consume") }}
+fun scan(left:{kind},right:{kind}):Unit {{
+    val root=listOf("kept","excluded")
+    block {{
+        borrow val view=take(root,1)
+        read(view)
+        val result={comparison}
+        read(view)
+        show(result)
+    }}
+    consume(root)
+}}
+fun main():Unit {{ scan({arguments}) }}"#
+        ));
+        assert!(built.status.success(), "{kind} {arguments}: {built:?}");
+        assert!(built.stderr.is_empty(), "{kind} {arguments}: {built:?}");
+        let run = Command::new(project.0.join("program")).output().unwrap();
+        assert_eq!(run.status.code(), Some(0), "{kind} {arguments}: {run:?}");
+        assert_eq!(
+            run.stdout,
+            format!("kept\nkept\n{expected}\nconsume\n").as_bytes()
+        );
+        assert!(run.stderr.is_empty(), "{kind} {arguments}: {run:?}");
+    }
+}
+
+#[test]
+fn public_std_range_live_view_reuses_named_string_concat() {
+    let project = Project::new();
+    let built = project.build(
+        r#"package app
+import koven.algorithms.take
+fun read(view:View<String>):Unit { for(item in view) { println(item) } }
+fun consume(own source:List<String>):Unit { println("consume") }
+fun scan(left:String,right:String):Unit {
+    val root=listOf("kept","excluded")
+    block {
+        borrow val view=take(root,1)
+        read(view)
+        val result=left + right
+        read(view)
+        println(result)
+    }
+    consume(root)
+}
+fun main():Unit { scan("red","blue") }"#,
+    );
+    assert!(built.status.success(), "{built:?}");
+    assert!(built.stderr.is_empty(), "{built:?}");
+    let run = Command::new(project.0.join("program")).output().unwrap();
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert_eq!(run.stdout, b"kept\nkept\nredblue\nconsume\n");
+    assert!(run.stderr.is_empty(), "{run:?}");
+}

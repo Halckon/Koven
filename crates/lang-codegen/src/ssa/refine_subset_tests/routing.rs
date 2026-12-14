@@ -538,6 +538,26 @@ fun f(): Unit {
 }
 
 #[test]
+fn shared_nullable_field_binding_narrows_on_the_non_null_edge() {
+    let source = r#"class Node(val v: Int, val next: Node?) { deinit() {} }
+fun read(borrow n: Node): Int {
+    borrow val nx = n.next
+    if (nx != null) { return nx.v }
+    return 0
+}
+fun f(): Unit {
+    val full = Node(1, Node(2, null))
+    val empty = Node(3, null)
+    println("${read(full)}")
+    println("${read(empty)}")
+}"#;
+    let (result, routed) = routes_from_entry(source, "f");
+    let program = result.unwrap_or_else(|err| panic!("{err:?}; routes: {routed:?}"));
+    assert!(routed.iter().any(|name| name.starts_with("koven.p.read.d")));
+    crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
+}
+
+#[test]
 fn lexical_field_reborrow_does_not_admit_unrelated_controls() {
     let source = r#"class Part(val value: Int) { deinit() {} }
 class Holder(val part: Part) { deinit() {} }

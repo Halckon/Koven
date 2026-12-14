@@ -75,6 +75,15 @@ fn measure(scopes: usize) -> [usize; 3] {
     let with_duplicate = super::lexical_end::LexicalEnds::build(&duplicates);
     for (i, end) in actual.iter().enumerate() {
         assert!(index.ends_at(end.binding(), end.point()));
+        assert_eq!(
+            super::lexical_end::walk_point(actual, end.binding()),
+            index.point(end.binding())
+        );
+        assert_eq!(
+            super::lexical_end::walk_point(&duplicates, end.binding()),
+            with_duplicate.point(end.binding())
+        );
+        assert_eq!(super::lexical_end::walk_point(&[], end.binding()), None);
         assert_eq!(with_duplicate.ends_at(end.binding(), end.point()), i != 0);
         if let Some(other) = actual.iter().find(|other| other.point() != end.point()) {
             assert!(!index.ends_at(end.binding(), other.point()));

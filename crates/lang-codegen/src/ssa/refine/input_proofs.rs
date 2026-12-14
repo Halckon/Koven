@@ -391,7 +391,7 @@ impl RefineInputs<'_> {
     // Only a checked shared formal's existing nullable class slot can
     // contribute this view. Owned, Inout and lexical-loan roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
-        use lang_frontend::{ownership_checking::OwnershipBindingKind, type_checking::NominalKind};
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
         if !self
             .parameters
             .iter()
@@ -401,6 +401,42 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        self.nullable_class_inner(symbol)
+    }
+
+    // Use the existing source-qualified binding proof, not the narrowed AST
+    // type alone. Only direct shared field reborrows qualify here.
+    pub(super) fn projected_nullable_class_inner(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        use lang_frontend::ownership_checking::{BorrowBindingStorage, UnitLoanTarget};
+        let bindings = self.owned.borrow_results().bindings();
+        let binding = &bindings[bindings
+            .binary_search_by_key(&symbol, |fact| fact.binding())
+            .ok()?];
+        if symbol.source_unit() != self.source_unit
+            || binding.initializer().source_unit() != self.source_unit
+            || binding.storage() != BorrowBindingStorage::BorrowedStorage
+            || binding.source_loan().is_some()
+            || !matches!(binding.origin(), UnitLoanTarget::Place(place)
+                if place.fields().len() == 1 && place.elements().is_empty())
+        {
+            return None;
+        }
+        self.nullable_class_inner(symbol)
+    }
+
+    pub(super) fn condition_nullable_class_inner(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        self.borrowed_nullable_class_inner(symbol)
+            .or_else(|| self.projected_nullable_class_inner(symbol))
+    }
+
+    fn nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
+        use lang_frontend::type_checking::NominalKind;
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
         let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
             return None;
@@ -427,7 +463,7 @@ impl RefineInputs<'_> {
         control: Span,
     ) -> bool {
         let class = self
-            .borrowed_nullable_class_inner(symbol)
+            .condition_nullable_class_inner(symbol)
             .and_then(|inner| self.typed.types().get(inner));
         self.narrowing_used_after(symbol, control, |kind| {
             class == Some(kind)

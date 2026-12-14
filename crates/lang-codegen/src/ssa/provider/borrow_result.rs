@@ -721,13 +721,7 @@ fn validate_binding<'facts>(
                 .ends
                 .get_or_init(|| lexical_end::LexicalEnds::build(ends))
                 .point(fact.binding()),
-            None => {
-                let mut matching = ends.iter().filter(|end| end.binding() == fact.binding());
-                matching
-                    .next()
-                    .filter(|_| matching.next().is_none())
-                    .map(|end| end.point())
-            }
+            None => lexical_end::walk_point(ends, fact.binding()),
         };
         if let Some(UnitDropPoint::AfterStatement(end)) = end
             && end.source_unit() == fact.binding().source_unit()
