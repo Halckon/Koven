@@ -85,3 +85,33 @@ fun main(): Unit {
         b"true false true true\ntrue false first second\nfalse true kotlin\n",
     );
 }
+
+/// 复审负例：可空 String 不是 Comparable，也不接受 `<`/`>`/`<=`/`>=`（Guide 03 只给非空 String
+/// 排序）；直接比较与泛型实参分别报 L0085 与 L0161，都是结构化诊断。
+#[test]
+fn nullable_string_ordering_is_rejected() {
+    use std::{ffi::OsStr, fs};
+    let directory = super::TestDirectory::create();
+    for (name, body, code) in [
+        (
+            "direct",
+            "fun pick(): String? = null\nfun main() {\n    val a = pick()\n    val b = a < \"x\"\n    println(\"${b}\")\n}\n",
+            "L0085",
+        ),
+        (
+            "generic",
+            "fun pick(): String? = null\nfun main() {\n    val a = pick()\n    println(\"${isBefore(a, a)}\")\n}\n",
+            "L0161",
+        ),
+    ] {
+        let source = directory.join(&format!("{name}.ko"));
+        fs::write(&source, format!("{ORDERING}{body}")).unwrap();
+        let output = super::run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")),
+            "{name}: {stderr}"
+        );
+    }
+}

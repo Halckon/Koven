@@ -53,3 +53,12 @@ SPEC-0900 接通 `<T : Comparable>` 后，整数实例原生运行，其余均�
 | SPEC-0900 回归 | `cargo test -p lang-cli --test range_project_cli comparable_bound` | 绿（3/3） |
 | 门禁 | 见 PR 描述 | 见 PR 描述 |
 | 主干合并候选的双平台 CI | GitHub Actions | 待跑 |
+
+## 复审补充（2026-12-14）
+
+- 可空 String 排序负例：`native_cli comparable_scalar_text::nullable_string_ordering_is_rejected`，直接比较报
+  L0085、作 `<T : Comparable>` 实参报 L0161。
+- verifier 负例：`ssa::string_operation_tests::order_contract`，`StringCompare` 只接受两个同型非空 String view、
+  四个排序运算符与 Boolean 结果；可空 view、相等运算符、非 Boolean 结果均报 OperationContract。
+- 本片浮点比较是 IEEE 754 有序谓词（`NaN` 比较为 false、`-0.0 == 0.0`），与集合排序（S3/F5）要求的全序
+  （`NaN` 最后、`-0.0 < +0.0`）是两套合同，互不替代。
