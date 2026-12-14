@@ -669,6 +669,7 @@
         6
       ],
       "title": "kovenc build/run、本地 project、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter",
+      "note": "后续本地源码模块由 ECO-V1-M3 / SPEC-0957 推进：Guide v0.83 启用同一 project.toml 的工作区与直接依赖边界，SPEC-0928 接入 LSP 显式源码图，SPEC-0936 支持磁盘发现、热重载和成员切换，编辑器与用户测试联验仍由 M3 追踪。",
       "specs": [
         "0187",
         "0251",
@@ -1775,7 +1776,7 @@
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Directory.list 待实现（DirectoryEntry 的 size: Long? 受类可空标量字段的原生缺口阻塞）。",
+      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.83 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Directory.list 待实现（DirectoryEntry 的 size: Long? 受类可空标量字段的原生缺口阻塞）。",
       "specs": ["0831", "0842", "0878", "0926", "0942"]
     },
     {

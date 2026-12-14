@@ -1,0 +1,10 @@
+package audit
+
+import textkit.identity
+import textkit.message
+
+fun main(): Unit {
+    if (identity(true)) {
+        println(message())
+    }
+}

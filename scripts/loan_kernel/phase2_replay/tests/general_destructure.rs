@@ -109,7 +109,7 @@ fn destructuring_a_borrowed_parameter_is_rejected_by_the_kernel() {
 }
 
 #[test]
-fn destructuring_a_borrowed_or_component_source_stays_out_of_scope() {
+fn destructuring_a_borrowed_source_stays_out_of_scope() {
     for (function, reason) in [
         // L0133：从借用局部或 Inout 形参消费。
         (
@@ -120,13 +120,17 @@ fn destructuring_a_borrowed_or_component_source_stays_out_of_scope() {
             "fun f(inout p: Packet) { val (token, n) = p; lookt(token) }",
             "general: moves out of an inout parameter",
         ),
-        // L0132：从聚合的字段中移出。
-        (
-            "fun f(own h: Holder) { val (token, n) = h.packet; lookt(token) }",
-            "general: moves a component of a value",
-        ),
     ] {
         let error = project(&format!("{PRE}{function}\n"), "f").err();
         assert_eq!(error.as_deref(), Some(reason), "{function}");
     }
+}
+
+#[test]
+fn destructuring_a_field_is_a_rejected_component_move() {
+    // L0132 "packet" @42：从聚合的字段中移出。
+    assert_eq!(
+        judged("fun f(own h: Holder) { val (token, n) = h.packet; lookt(token) }"),
+        Some(("MOVE_COMPONENT", 42))
+    );
 }

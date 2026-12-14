@@ -107,10 +107,13 @@ const WRITEBACK: &str = include_str!("../../differential_cases/owned-field-write
 const FIELD_AFTER: &str = include_str!("../../differential_cases/field-move-read-after-consume.ko");
 
 #[test]
-fn partial_moves_stay_out_of_scope_instead_of_being_read() {
+fn partial_moves_are_rejected_instead_of_being_read() {
     // Guide 禁止部分移出；投影若把 `pair.first` 当作读取，就会在前端拒绝处给出通过。
-    let error = project(PARTIAL, "fail").err().expect("部分移出应在范围外");
-    assert!(error.contains("moves a component"), "{error}");
+    // 前端 L0132 182..187（`first`，见同名 .diag）。
+    assert_eq!(
+        verdict(PARTIAL, "fail").as_deref(),
+        Some("MOVE_COMPONENT first")
+    );
 }
 
 #[test]

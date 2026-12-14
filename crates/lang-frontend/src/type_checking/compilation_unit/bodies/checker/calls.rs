@@ -201,14 +201,16 @@ impl BodyChecker<'_> {
         let allow_implicit_receiver = !matches!(callee_payload, Expression::Member { .. });
         match target.clone() {
             Some(UnitReferenceTarget::Symbol(symbol)) => {
-                if let Some(candidate) = self.symbol_candidate(symbol, allow_implicit_receiver)? {
+                if let Some(candidate) =
+                    self.symbol_candidate(source, symbol, allow_implicit_receiver)?
+                {
                     candidates.push(candidate);
                 }
             }
             Some(UnitReferenceTarget::Symbols(symbols)) => {
                 for symbol in symbols {
                     if let Some(candidate) =
-                        self.symbol_candidate(symbol, allow_implicit_receiver)?
+                        self.symbol_candidate(source, symbol, allow_implicit_receiver)?
                     {
                         candidates.push(candidate);
                     }
