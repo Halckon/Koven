@@ -6,6 +6,7 @@
 //! 若 drop 或失败路径漏关描述符，循环会在几十次内遇到 EMFILE 并报 Other。
 use std::{
     ffi::OsStr,
+    fs,
     net::{Ipv6Addr, SocketAddrV6, TcpListener as HostListener},
     os::unix::process::CommandExt,
     path::PathBuf,
@@ -338,4 +339,137 @@ fn user_source_cannot_reach_the_token() {
             "{name}: {stderr}"
         );
     }
+}
+
+// Keep these resource paths on the ordinary user-facing run command in both layouts.
+fn assert_standard_resource_runs(source_text: &str, expected: &[u8]) {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).expect("project source directory");
+    let source = directory.join("src/main.ko");
+    fs::write(&source, source_text).expect("fixture source");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"standard-resource\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("project manifest");
+    let single = run([OsStr::new("run"), source.as_os_str()]);
+    let project = run([
+        OsStr::new("run"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("main"),
+    ]);
+    for (label, output) in [("single", single), ("project", project)] {
+        assert_eq!(output.status.code(), Some(0), "{label}: {output:?}");
+        assert_eq!(output.stdout, expected, "{label}");
+        assert!(output.stderr.is_empty(), "{label}: {output:?}");
+    }
+}
+
+#[test]
+fn local_addr_twice_before_consuming_close_on_both_entries() {
+    let port = free_port();
+    let source = r#"
+import koven.net.*
+
+fun show(addr: SocketAddr): Unit = println("${addr}")
+
+fun check(): Result<Unit, NetError> {
+    val l = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORTu))?
+    val a = l.localAddr()?
+    val b = l.localAddr()?
+    show(a)
+    show(b)
+    return l.close()
+}
+
+fun main(): Unit {
+    val r = check()
+    if (r is Ok) { println("closed") }
+}
+"#
+    .replace("PORT", &port.to_string());
+    assert_standard_resource_runs(
+        &source,
+        format!("127.0.0.1:{port}\n127.0.0.1:{port}\nclosed\n").as_bytes(),
+    );
+}
+
+#[test]
+fn conditional_resource_bind_with_address_parameter_releases_both_paths() {
+    // Rebinding the same port requires both the lexical drop and the explicit close.
+    let program = r#"
+import koven.net.*
+fun work(addr: SocketAddr, closeNow: Boolean): Result<Unit, NetError> {
+    val listener = TcpListener.bind(addr)?
+    if (closeNow) { listener.close()? }
+    return Ok(println("join"))
+}
+fun main(): Unit {
+    val addr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORT)
+    val a = work(addr, true)
+    val b = work(addr, false)
+    val c = work(addr, true)
+}
+"#
+    .replace("PORT", &format!("{}u", free_port()));
+    assert_standard_resource_runs(&program, b"join\njoin\njoin\n");
+}
+
+#[test]
+fn conditional_resource_runs_ordinary_statements_before_and_after_the_join() {
+    // The false arm keeps the listener through the continuation. Each call must
+    // still release its bind before the next call reuses the same port.
+    let program = r#"
+import koven.net.*
+fun done(flag: Boolean): Unit { println("done ${flag}") }
+fun work(addr: SocketAddr, closeNow: Boolean): Result<Unit, NetError> {
+    val listener = TcpListener.bind(addr)?
+    println("start")
+    if (closeNow) {
+        listener.close()?
+        println("closed early")
+    }
+    println("end")
+    return Ok(done(closeNow))
+}
+fun main(): Unit {
+    val addr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORT)
+    val a = work(addr, true)
+    val b = work(addr, false)
+    val c = work(addr, true)
+}
+"#
+    .replace("PORT", &format!("{}u", free_port()));
+    assert_standard_resource_runs(
+        &program,
+        b"start\nclosed early\nend\ndone true\nstart\nend\ndone false\nstart\nclosed early\nend\ndone true\n",
+    );
+}
+
+#[test]
+fn net0_borrow_address_then_conditionally_close_and_rebind_both_entries() {
+    // The conditional cleanup proof accepts a literal join expression.
+    // The address value itself is verified by the dedicated snapshot tests.
+    let port = free_port();
+    let source = r#"
+import koven.net.*
+
+fun exercise(closeNow: Boolean): Result<Unit, NetError> {
+    val listener = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORTu))?
+    val addr = listener.localAddr()?
+    if (closeNow) { listener.close()? }
+    return Ok(println("join"))
+}
+
+fun main(): Unit {
+    val explicit = exercise(true)
+    val lexical = exercise(false)
+    val rebound = exercise(true)
+}
+"#
+    .replace("PORT", &port.to_string());
+    assert_standard_resource_runs(&source, b"join\njoin\njoin\n");
 }
