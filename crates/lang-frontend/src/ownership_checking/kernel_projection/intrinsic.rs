@@ -61,6 +61,16 @@ impl Builder<'_> {
                     Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
                 )
+            } else if let Some(found) = typed.map_with_value(id) {
+                // Guide 12：`withValue(key, action)` 借用 receiver 与 key，存在时同步调用 action；
+                // action 按 Borrow 实参交给立即执行 lambda 的投影，其捕获在调用期间与 receiver 同时生效。
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![
+                        operand(found.key(), Borrow),
+                        operand(found.action(), Borrow),
+                    ],
+                )
             } else if let Some(found) = typed.map_remove(id) {
                 (
                     Some(operand(found.receiver(), Inout)),

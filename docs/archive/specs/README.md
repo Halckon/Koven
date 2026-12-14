@@ -1,6 +1,6 @@
 # 完成 Specs
 
-- [SPEC-0975](0975-ownership-shadow-scope-batch1.md)：影子对照范围外分类，收敛枚举无参变体与 `Thread.join()` 两类投影误判。
+- [SPEC-0975](0975-ownership-shadow-scope-batch1.md)：影子对照范围外分类，收敛枚举无参变体、`Thread.join()` 与 `Map.withValue` 三类。
 
 - [SPEC-0970](0970-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
 
