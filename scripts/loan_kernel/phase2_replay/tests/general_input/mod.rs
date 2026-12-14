@@ -10,6 +10,7 @@ mod borrow_return;
 mod closure;
 mod control;
 mod copyable;
+mod element;
 mod elvis;
 mod expr;
 mod field_arg;
@@ -388,6 +389,19 @@ impl<'a> Builder<'a> {
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
         Ok(builder)
+    }
+
+    /// 表达式内（含自身）是否有 Nothing 类型的子表达式：其中的跳转或 Nothing 调用可能让整个表达式
+    /// 离开，前端随后不再检查所在调用或赋值。
+    pub(super) fn has_nothing(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        let nothing = self.src.builtin(BuiltinType::Nothing)?;
+        Ok(self.src.ast.expressions().iter().any(|(id, node)| {
+            let inner = node.span();
+            span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && self.src.typed.expression_type(self.src.id(id)) == Some(nothing)
+        }))
     }
 
     /// 是否为 Nothing 类型的调用：它不返回，其后的代码不可达，前端不检查。

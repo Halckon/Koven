@@ -2152,3 +2152,32 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 只改宿主。值位置 `if`/`when` 与 Elvis 臂内的 `?` 原先报告范围外：旧的 `abandon_pending` 只取走 own 实参，臂内出口会丢失外层调用其余操作数的检查。跳转改为发出部分调用之后（见“值位置的跳转与 Nothing 调用”），Err 出口与 `return` 一样处理，闸门删除。回归：`general_arm_propagation`（带标准源码，六例逐一经前端核对，结论与主区间一致）；`general_propagate` 中原先报告范围外的一例改为内核判定（前端接受）。语料中“propagation exit”原因清零：`expr_eval` 的 `eval` 推进到同一调用保留折算成员的边界（第 5 组）。至此第 4 组的语料范围外原因全部清零。
 
 这两项的新上下文复审（约 205 个探针，与基线逐例比对）未见静默丢失、内核更严或主区间不同。前端对少数形状本身报内部错误（移动专属 Result 的 `?` 放在控制表达式臂内、`subList`/`withIndex` 作来源），宿主报告范围外。
+
+### 顺序容器元素赋值（剩余分组 5：Place 与容器写入）
+
+`container[i] = value`（含复合赋值）按前端的元素 place 事实投影为一次调用：receiver 为 Inout，index 与右值按值。Map 下标赋值在右值之后才检查 receiver；元素赋值不同，前端在右值之前就检查 receiver 的可写性（`xs[0] = return` 对 Borrow 形参报 L0134），所以 receiver 不晚检查。
+
+以下形状报告范围外：
+- `val` 局部的元素赋值。Guide 10 的 mutable place 只含 `var` 与 Inout 根，Guide 12 的元素替换没有规定绑定可变性，而前端接受这种写法。规范未定，不交给内核作更严的判定。
+- 下标或右值读取 receiver（如 `xs[0] = xs[1]`）。与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
+
+新上下文复审（约 218 个探针，与父提交逐例比对）确认三处，均已收紧为范围外：
+- value class 字段作 receiver（`h.xs[0] = r`，根不可变）：前端接受，内核按字段可写规则报 LOAN_IMMUTABLE，属于内核更严。
+- 普通 class 字段 receiver 的冲突：前端标在整个元素 place 的起点，与字段实参的区间规则不同，属于主区间不同。
+- 右值没有正常后继（`for (y in xs) { xs[0] = return }`）：前端在右值之后才检查与存续借用的冲突，因此接受；单次 Inout 立即判冲突，属于内核更严。
+
+现在只投影 receiver 为名称的元素赋值，并对 Nothing 类型的右值报告范围外。第二轮复审（约 340 个探针）指出，下标含 Nothing 子表达式时同理：例如 `xs[boom()] = 1` 与各臂都跳转的 `when`，前端在下标离开后不再检查冲突。现在这类下标在元素赋值和成员实参（`member_root`）中都报告范围外，成员实参的原有缺口也随之修复（`look(xs[boom()])`）。第三轮确认（156 个探针）指出，右值自身类型不是 Nothing、子表达式里却总会离开时同理（`xs[0] = ni(boom(), 0)`）。现在右值闸门也改为 `has_nothing`。这是保守做法：`if (c) return else 1` 这类有正常路径的右值，以及含 lambda 体内 `return` 的下标或右值，也会报告范围外。语料没有覆盖损失。在这两道闸门之下，receiver 的早检查与晚检查判定相同：右值总有正常后继，该路径上会做完整检查。早晚检查的变异因此是等价变异。其余三项变异测出。
+
+回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。
+
+### 顺序容器元素的独占借用（剩余分组 5：Place 与容器写入）
+
+`&xs[i]` 作为 Inout 实参时，投影成容器根的 Inout 借用（Guide 12：`mutate(&container[i])` 对 Array 与 MutableList 合法）。receiver 须是具名跟踪槽（可带括号），诊断位于 `&`。前端对 L0131 标在 receiver，与整根 `&x` 的既有主区间差异相同。
+
+以下形状报告范围外：
+- `val` 局部的元素独占借用：前端接受，Guide 10 的 mutable place 只含 `var` 与 Inout 根。
+- 同一调用中同根的其他实参（`mut2(&xs[0], &xs[1])`、`mutl(&xs[0], xs[1])`、`wmut(xs, &xs[0])`）：前端按逻辑索引区分元素，根级模型无法表达。
+- 字段与嵌套下标作 receiver（`&b.xs[0]`、`&xs[0][0]`）。
+- 下标触及跟踪值或含跳转：沿用成员实参的原有闸门。
+
+为控制 `expr.rs` 行数，元素赋值与元素借用的投影移到 `general_input/element.rs`。五项变异测出。回归：`general_element_borrows`。复审（122 个探针）确认的 Nothing 下标问题由上一节的 `has_nothing` 闸门一并覆盖。语料可对照 1615，不一致 0，“exclusive borrow of an untracked place”清零。
