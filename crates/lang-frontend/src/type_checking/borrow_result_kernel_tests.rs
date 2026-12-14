@@ -67,7 +67,7 @@ fn math_primitive_signatures_keep_their_float_width() {
 }
 
 /// SPEC-0926：文件原语只交换标量句柄与借用的 String/字节数组；只有 `fileWrite` 读取字节数组，
-/// 只有 `fileLoadedByte` 产出 UByte，`fileLoad` 产出 Long 句柄，其余结果都是 Int。
+/// 只有 `fileLoadedByte` 产出 UByte，`fileLoad` 与 `stdinReadLine` 产出 Long 句柄，其余结果都是 Int。
 #[test]
 fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
     use super::{BuiltinType, FileOperation};
@@ -78,7 +78,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
         assert_eq!(reads_bytes, operation == FileOperation::Write);
         let expected = match operation {
             FileOperation::LoadedByte => BuiltinType::UByte,
-            FileOperation::Load => BuiltinType::Long,
+            FileOperation::Load | FileOperation::ReadLine => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

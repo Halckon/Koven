@@ -837,6 +837,7 @@ subgraph Gactive["现行 active"]
   S0938["S0938<br/>标准错误类型实现 Display"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
+  S0942["S0942<br/>koven.io.stdin.readLine"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
@@ -3123,6 +3124,7 @@ S0950 --> S0955
 | SPEC-0938 | active | [0938-std-errors-display.md](../../specs/active/0938-std-errors-display.md) |
 | SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](../../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
+| SPEC-0942 | active | [0942-stdin-read-line.md](../../specs/active/0942-stdin-read-line.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
