@@ -193,7 +193,8 @@ fn scalar_view<'ctx>(
                 .get_context()
                 .i8_type()
                 .array_type(decimal::BUFFER_BYTES);
-            let buffer = builder.build_alloca(buffer_type, "result.decimal")?;
+            let buffer =
+                super::super::stack_slot::entry_alloca(builder, buffer_type, "result.decimal")?;
             decimal::format_into(builder, function, buffer, value, signed)?
         }
         ScalarErrorDisplay::Boolean => {
@@ -201,7 +202,8 @@ fn scalar_view<'ctx>(
         }
         ScalarErrorDisplay::Char => {
             let (bytes, length) = encode_char(builder, value)?;
-            let buffer = builder.build_alloca(bytes.get_type(), "result.char")?;
+            let buffer =
+                super::super::stack_slot::entry_alloca(builder, bytes.get_type(), "result.char")?;
             builder.build_store(buffer, bytes)?;
             (buffer, length)
         }

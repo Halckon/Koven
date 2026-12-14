@@ -841,6 +841,7 @@ subgraph Gactive["现行 active"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
+  S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -1938,6 +1939,7 @@ S0354 --> S0349
 S0355 --> S0809
 S0355 --> S0864
 S0358 --> S0941
+S0358 --> S0952
 S0361 --> S0814
 S0364 --> S0837
 S0366 --> S0367
@@ -1946,6 +1948,8 @@ S0368 --> S0785
 S0368 --> S0934
 S0370 --> S0837
 S0371 --> S0746
+S0372 --> S0952
+S0378 --> S0952
 S0380 --> S0932
 S0392 --> S0788
 S0451 --> S0456
@@ -3127,6 +3131,7 @@ S0950 --> S0955
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
+| SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
 | SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](../../specs/active/0954-nullable-when-and-temporary-safe-member.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |

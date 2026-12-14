@@ -1040,9 +1040,10 @@
         "0379",
         "0892",
         "0719",
-        "0788"
+        "0788",
+        "0952"
       ],
-      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0892/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。"
+      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0892/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。SPEC-0952 将字段赋值扩展到多层成员路径（局部、inout 参数与 inout receiver 根，标量/String 叶字段）。"
     },
     {
       "id": "N02",
