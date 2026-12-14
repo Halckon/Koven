@@ -1,0 +1,171 @@
+//! SPEC-0961：Guide 合法程序不得以内部错误结束原生编译。
+//!
+//! 1. 以字段投影作 Borrow 方法 receiver（`h.tag.show()`、`r.error.describe()`）须就地借出字段，
+//!    不得把 MoveOnly 字段按值读出再借用；单文件与 `package app` 两入口原生运行并输出正确。
+//! 2. 顺序容器元素之后的字段作调用实参（`println(entries[1].name)`）在所有权 place 模型中尚无
+//!    表示（归 E3）；准入边界以结构化诊断拒绝，不再报 `invalid compilation-unit argument place`。
+use super::*;
+
+/// 写出同一程序的单文件与 `package app` project 两种入口，返回两次 `kovenc <command>` 的输出。
+fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {
+    let directory = TestDirectory::create();
+    let single = directory.join("single.ko");
+    fs::write(&single, program).expect("single source write");
+    fs::create_dir_all(directory.join("src/app")).expect("project source root");
+    fs::write(
+        directory.join("src/app/Main.ko"),
+        format!("package app\n{program}"),
+    )
+    .expect("project source write");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"element-place\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("project manifest write");
+    let single_output = run([OsStr::new(command), single.as_os_str()]);
+    let project_output = if command == "check" {
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ])
+    } else {
+        run([
+            OsStr::new(command),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ])
+    };
+    [single_output, project_output]
+}
+
+/// 两入口 `run` 均以 0 退出，stdout 逐字节相等且 stderr 为空。
+fn assert_runs(program: &str, stdout: &[u8]) {
+    for output in run_single_and_project("run", program) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, stdout, "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+/// 两入口 `check` 均以 1 退出并给出指定诊断码与措辞，且不出现内部错误文本。
+fn assert_check_rejects(program: &str, code: &str, message: &str) {
+    for output in run_single_and_project("check", program) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(stderr.contains(&format!("error[{code}]")), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+        assert!(!stderr.contains("argument place"), "{stderr}");
+    }
+}
+
+/// 一层与两层字段投影 receiver 调用 Borrow 方法：字段留在 owner 中，各 owner 恰好析构一次。
+#[test]
+fn field_projection_receiver_lends_the_field_in_place() {
+    assert_runs(
+        r#"class Tag(val id: Int) {
+    fun show(): Int = id
+    deinit() { println("drop ${this.id}") }
+}
+class Holder(val tag: Tag)
+class Outer(val holder: Holder)
+fun main(): Unit {
+    val h = Holder(Tag(1))
+    val k = h.tag.show()
+    println("k ${k}")
+    val o = Outer(Holder(Tag(2)))
+    val j = o.holder.tag.show()
+    println("j ${j}")
+    println("end")
+}
+"#,
+        b"k 1\nj 2\nend\ndrop 2\ndrop 1\n",
+    );
+}
+
+/// `when` 分支内对 Result 载荷字段直接调用方法（原 w_a 形状，改用确定性的用户错误类型）。
+#[test]
+fn result_payload_receiver_calls_a_method_inside_when_arms() {
+    assert_runs(
+        r#"class Failure(val reason: String) {
+    fun describe(): String = "failure: " + reason
+}
+class Payload(val label: String) {
+    fun describe(): String = "payload: " + label
+}
+fun load(k: Int): Result<Payload, Failure> {
+    if (k == 0) { return Err(Failure("missing")) }
+    return Ok(Payload("ready"))
+}
+fun main(): Unit {
+    val bad = load(0)
+    when (bad) {
+        is Ok -> println(bad.success.describe())
+        is Err -> println(bad.error.describe())
+    }
+    val good = load(1)
+    when (good) {
+        is Ok -> println(good.success.describe())
+        is Err -> println(good.error.describe())
+    }
+}
+"#,
+        b"failure: missing\npayload: ready\n",
+    );
+}
+
+/// 元素字段作 Borrow 实参（原 q1/q9/p4c 形状）以 L0164 拒绝；Array 与 List、嵌套字段同理。
+#[test]
+fn element_field_borrow_argument_is_a_structured_diagnostic() {
+    assert_check_rejects(
+        r#"public class Entry(public val name: String)
+fun main(): Unit {
+    val entries = Array<Entry>(2, { i -> Entry("n") })
+    println(entries[1].name)
+}
+"#,
+        "L0164",
+        "borrowing a field of a container element is not yet supported",
+    );
+    assert_check_rejects(
+        r#"public class Inner(public val name: String)
+public class Entry(public val inner: Inner)
+fun main(): Unit {
+    val entries = listOf(Entry(Inner("a")), Entry(Inner("b")))
+    println(entries[1].inner.name)
+}
+"#,
+        "L0164",
+        "borrowing a field of a container element is not yet supported",
+    );
+}
+
+/// 元素字段作 `own` 实参：MoveOnly 字段按 Guide 12 报 L0136，Copyable 字段报 L0164。
+#[test]
+fn element_field_value_argument_is_a_structured_diagnostic() {
+    assert_check_rejects(
+        r#"public class Entry(public val name: String)
+fun take(own s: String): Unit { println(s) }
+fun main(): Unit {
+    val entries = Array<Entry>(2, { i -> Entry("n") })
+    take(entries[1].name)
+}
+"#,
+        "L0136",
+        "cannot move a non-Copyable field out of a sequential container element",
+    );
+    assert_check_rejects(
+        r#"public class Entry(public val n: Int)
+fun take(own n: Int): Unit { println("${n}") }
+fun main(): Unit {
+    val entries = Array<Entry>(2, { i -> Entry(i) })
+    take(entries[1].n)
+}
+"#,
+        "L0164",
+        "passing a field of a container element by value is not yet supported",
+    );
+}

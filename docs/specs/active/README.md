@@ -1,5 +1,7 @@
 # Active Specs
 
+[SPEC-0961：字段投影 receiver 与元素字段实参的内部错误](0961-element-place-internal-errors.md)。
+
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。

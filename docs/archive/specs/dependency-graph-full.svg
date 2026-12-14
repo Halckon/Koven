@@ -1445,7 +1445,9 @@
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51660 138 C 51660 170, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 936 C 53852 968, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53852 936 C 53852 968, 52268 7364, 52268 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52004 7314 C 52004 7346, 52004 7364, 52004 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52532 7332 C 52532 7364, 52268 7364, 52268 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 294 C 4668 326, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 276 C 4932 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 432 C 3348 464, 2028 500, 2028 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5122,4 +5124,8 @@
   <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
   <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
+  <rect x="52148" y="7396" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52268" y="7419" text-anchor="middle" font-size="13" font-weight="600">SPEC-0961</text>
+  <text x="52268" y="7437" text-anchor="middle" font-size="13">字段投影 receiver </text>
+  <text x="52268" y="7455" text-anchor="middle" font-size="13">与元素字段实参的内部错误</text>
 </svg>

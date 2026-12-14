@@ -842,6 +842,7 @@ subgraph Gactive["现行 active"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
+  S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2287,7 +2288,9 @@ S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
 S0932 --> S0943
+S0932 --> S0961
 S0933 --> S0943
+S0940 --> S0961
 S0948 --> S0950
 S0949 --> S0950
 S0950 --> S0955
@@ -3128,6 +3131,7 @@ S0950 --> S0955
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
+| SPEC-0961 | active | [0961-element-place-internal-errors.md](../../specs/active/0961-element-place-internal-errors.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
