@@ -38,7 +38,7 @@ mod enum_case;
 mod graph;
 mod range_carrier;
 mod recovery;
-mod text_extension;
+mod trusted_extension;
 
 pub(crate) use recovery::collect_compilation_unit_signatures_recovering;
 pub(super) use recovery::{collect_signatures_with_files, diagnosed_missing_name};

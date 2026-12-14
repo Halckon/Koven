@@ -113,8 +113,9 @@ fn authorization_does_not_enable_extensions_or_invalid_carrier_contracts() {
         "borrow fun List<Int>.take(count: Int): View<Int> from this",
         true,
     );
+    // producer 授权不是扩展授权：SPEC-0966 起按用户源码报 L0176。
     for codes in [memory, unit] {
-        assert!(codes.iter().any(|c| c == "L0164"), "{codes:?}");
+        assert!(codes.iter().any(|c| c == "L0176"), "{codes:?}");
     }
     let (memory, unit) = checked(
         "fun produce(own source: List<Int>): View<Int> from source",
@@ -182,10 +183,11 @@ fn memory_document_signatures_preserve_full_authority_diagnostics() {
         (
             "borrow fun List<Int>.take(count: Int): View<Int> from this",
             true,
+            // 只有 producer 授权不构成可信扩展来源（SPEC-0966）：按用户源码报 L0176。
             vec![(
-                "L0164",
-                "extension receiver lacks a trusted canonical standard Borrow binding",
-                ".",
+                "L0176",
+                "extension declarations are only available in trusted standard sources",
+                "List<Int>",
             )],
         ),
         (

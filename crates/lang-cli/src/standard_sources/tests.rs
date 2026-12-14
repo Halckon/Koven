@@ -248,7 +248,7 @@ fn a_forged_standard_receiver_cannot_inherit_loader_extension_authority() {
         typed
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.code().to_string() == "L0164"
+            .any(|diagnostic| diagnostic.code().to_string() == "L0176"
                 && diagnostic.primary_span().source_id() == forged),
         "{:?}",
         typed.diagnostics()

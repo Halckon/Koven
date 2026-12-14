@@ -76,14 +76,14 @@ private fun testPrivate(): Unit {}
         );
     }
 
-    // User-defined extensions have no trusted canonical binding. This is a
-    // language diagnostic even if its name would match the test convention.
+    // User-defined extensions are rejected by source (SPEC-0966, L0176). This is
+    // a language diagnostic even if its name would match the test convention.
     p.write("src/Extension.ko", "fun Int.testExtension(): Unit {}\n");
     let rejected = p.run(&["--list", "--filter", "ignored"]);
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
     assert!(rejected.stdout.is_empty());
     let diagnostic: Value = serde_json::from_slice(&rejected.stderr).unwrap();
-    assert_eq!(diagnostic["code"], "L0164");
+    assert_eq!(diagnostic["code"], "L0176");
 }
 
 #[test]

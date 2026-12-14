@@ -642,7 +642,7 @@ impl Builder<'_, '_> {
                 .signatures()
                 .declaration(id)
                 .and_then(|sig| sig.callable())
-                .is_some_and(|c| c.range_extension().is_some() || c.text_extension().is_some()),
+                .is_some_and(|c| c.range_extension().is_some() || c.trusted_extension().is_some()),
             _ => false,
         };
         let ext_offset = usize::from(is_extension);

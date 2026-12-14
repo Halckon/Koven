@@ -288,7 +288,9 @@ impl BodyChecker<'_> {
                 );
             }
         }
-        if let Some((template, actual)) = self.range_extension_receiver_types(&candidate)
+        if let Some((template, actual)) = self
+            .range_extension_receiver_types(&candidate)
+            .or_else(|| self.trusted_extension_receiver_types(&candidate))
             && let Err(parameter) = self.infer_unit_type_arguments_tracking(
                 template,
                 actual,

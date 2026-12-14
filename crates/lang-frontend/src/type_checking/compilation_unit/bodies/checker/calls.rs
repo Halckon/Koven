@@ -28,8 +28,8 @@ mod generic;
 mod member;
 mod overload;
 mod range_extension;
-mod text_extension;
 mod text_primitive;
+mod trusted_extension;
 
 #[derive(Clone, Copy)]
 pub(super) struct ArgumentCheckStart {
