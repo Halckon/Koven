@@ -22,11 +22,12 @@ pub(super) fn complete_selected<'a>(
     let entry = select_unit_entry(selection, &inputs, names, typed)?;
     if let (
         UnitEntrySelection::Test {
-            user_pair: Some(pair),
+            resource_sources: Some(sources),
             ..
         },
         CheckedProducts::PreparedResource { typed, owned },
     ) = (selection, &checked.products)
+        && sources.user_pair.is_some()
     {
         let view = prepared_resource_refine_view(
             snapshot.sources(),
@@ -50,7 +51,7 @@ pub(super) fn complete_selected<'a>(
                 names,
                 environment,
                 completed,
-                ResourceIntake::CrossFile(pair),
+                ResourceIntake::Project(sources),
                 None,
             )?;
             return Ok((checked, entry));

@@ -80,7 +80,7 @@ pub(crate) enum UnitEntrySelection<'a> {
     Project {
         selector: &'a [String],
         root_sources: &'a [SourceId],
-        user_pair: Option<[SourceId; 2]>,
+        resource_sources: Option<&'a crate::project_build::ProjectResourceSources>,
     },
     Single {
         source: SourceId,
@@ -88,7 +88,7 @@ pub(crate) enum UnitEntrySelection<'a> {
     },
     Test {
         entry: &'a TestEntry,
-        user_pair: Option<[SourceId; 2]>,
+        resource_sources: Option<&'a crate::project_build::ProjectResourceSources>,
     },
 }
 
@@ -270,10 +270,10 @@ pub(crate) fn check_single_unit_frontend<'a>(
 pub(crate) fn check_project_unit_frontend<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
-    user_pair: Option<[SourceId; 2]>,
+    resource_sources: Option<&crate::project_build::ProjectResourceSources>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
-    if let Some(pair) = user_pair {
-        check_unit_frontend_for(snapshot, type_environment, ResourceIntake::CrossFile(pair))
+    if let Some(sources) = resource_sources {
+        check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Project(sources))
     } else {
         check_unit_frontend(snapshot, type_environment)
     }
@@ -291,7 +291,7 @@ pub(crate) use test_discovery::{TestEntry, discover_tests, emit_test_object};
 fn check_unit_frontend_for<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
-    intake: ResourceIntake,
+    intake: ResourceIntake<'_>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     if !crate::ownership_shadow::enabled() {
         return check_unit_frontend_with(snapshot, type_environment, intake, None);
@@ -308,7 +308,7 @@ fn check_unit_frontend_for<'a>(
 fn check_unit_frontend_with<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
-    intake: ResourceIntake,
+    intake: ResourceIntake<'_>,
     mut shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     let sources = snapshot.sources();
@@ -384,7 +384,7 @@ fn check_typed_unit<'a>(
     names: &'a ValidatedCompilationUnitNames,
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
-    intake: ResourceIntake,
+    intake: ResourceIntake<'_>,
     shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
     // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
@@ -479,7 +479,7 @@ fn finish_checked_unit<'a>(
     type_environment: &TypeEnvironment,
     final_types: UnitFinalTypeReceipt,
     outcome: (BasicOwnershipOutcome, Option<MixedLoopCleanupProof>),
-    intake: ResourceIntake,
+    intake: ResourceIntake<'_>,
     shadow: Option<(
         lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts,
         &mut crate::ownership_shadow::ShadowSlot,
@@ -612,10 +612,12 @@ pub(crate) fn emit_unit_object(
 ) -> Result<(), UnitBuildError> {
     let checked = match selection {
         UnitEntrySelection::Single { .. } => check_single_unit_frontend(snapshot, type_environment),
-        UnitEntrySelection::Project { user_pair, .. }
-        | UnitEntrySelection::Test { user_pair, .. } => {
-            check_project_unit_frontend(snapshot, type_environment, user_pair)
+        UnitEntrySelection::Project {
+            resource_sources, ..
         }
+        | UnitEntrySelection::Test {
+            resource_sources, ..
+        } => check_project_unit_frontend(snapshot, type_environment, resource_sources),
     }?;
     let (checked, entry) =
         process_display::complete_selected(snapshot, type_environment, selection, checked)?;
