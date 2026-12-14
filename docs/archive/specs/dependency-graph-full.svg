@@ -6,7 +6,7 @@
   </defs>
   <rect width="69792" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="52288" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="26184" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，640 份）</text>
+  <text x="26184" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，641 份）</text>
   <rect x="52392" y="30" width="15064" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="59924" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="67520" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1451,6 +1451,7 @@
   <path d="M 5196 276 C 5196 308, 3612 344, 3612 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 432 C 3612 464, 2028 500, 2028 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51924 120 C 51924 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52188 156 C 52188 188, 5724 188, 5724 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5143,4 +5144,8 @@
   <text x="52188" y="105" text-anchor="middle" font-size="13">所有权内核迁入 lang-f</text>
   <text x="52188" y="123" text-anchor="middle" font-size="13">rontend-kernel</text>
   <text x="52188" y="141" text-anchor="middle" font-size="13"> 并以影子模式接入</text>
+  <rect x="5604" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5724" y="243" text-anchor="middle" font-size="13">SPEC-0975</text>
+  <text x="5724" y="261" text-anchor="middle" font-size="13">所有权影子对照范围外收敛（第</text>
+  <text x="5724" y="279" text-anchor="middle" font-size="13">一批）</text>
 </svg>

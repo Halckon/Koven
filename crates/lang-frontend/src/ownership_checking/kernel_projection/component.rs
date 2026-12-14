@@ -2,7 +2,13 @@
 //! 投影为内核的 `Op::MoveComponent`，由内核按借用冲突、根可用性、分量与根的种类给出拒绝。
 use super::source::bytes;
 use super::{Builder, Val};
-use crate::{ast::ExpressionId, parser::Expression, type_checking::UnitAggregateProjectionKind};
+use crate::{
+    ast::ExpressionId,
+    name_resolution::{SymbolKind, UnitReferenceTarget},
+    parser::Expression,
+    source::Span as SourceSpan,
+    type_checking::UnitAggregateProjectionKind,
+};
 use lang_frontend_kernel::input::{Argument, FieldPlace, Op, TypeClass};
 
 impl Builder<'_> {
@@ -35,12 +41,33 @@ impl Builder<'_> {
         ) {
             return Ok(false);
         }
+        // 无参枚举变体（`E.A`）用成员语法引用一个新值，不是某个根的分量，消费它不构成部分移动。
+        if let Expression::Member { name_span, .. } = self.src.expression(expr)?.payload()
+            && self.enum_variant(*name_span)
+        {
+            return Ok(false);
+        }
         let ty = self
             .src
             .typed
             .expression_type(self.src.id(expr))
             .ok_or("general: unresolved component type")?;
         Ok(self.class_of(ty)? != TypeClass::Copyable)
+    }
+
+    /// 成员名是否唯一解析到枚举变体符号（变体可能声明在其他源码单元）。
+    fn enum_variant(&self, name: SourceSpan) -> bool {
+        let [reference] = self.src.names.references_at(self.src.unit, name) else {
+            return false;
+        };
+        let UnitReferenceTarget::Symbol(symbol) = reference.target() else {
+            return false;
+        };
+        self.src.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols()
+            .get(symbol.symbol().index())
+            .is_some_and(|s| s.kind() == SymbolKind::EnumVariant)
     }
 
     /// 分量的 place 与是否为元素。诊断区间与前端相同：字段取最外层成员名，元素取整个下标表达式。
