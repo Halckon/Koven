@@ -655,6 +655,73 @@ fn unit_diverging_replace_initializer_returns_the_borrow_and_drops_the_local() {
     }
 }
 
+/// SPEC-0952：多层路径 String 叶字段赋值经局部与 inout 参数两种根各替换一次；
+/// 3 个类 owner 与 3 个拼接 String 恰好各释放一次（被替换旧值不泄漏、不二次释放）。
+#[test]
+fn unit_nested_field_assignment_native_frees_each_replaced_string_once() {
+    for constants in [false, true] {
+        run_native(
+            r#"
+            class Leaf(var n: Int, var s: String)
+            class Mid(var leaf: Leaf)
+            class Top(var mid: Mid)
+            fun set(inout t: Top): Unit { t.mid.leaf.s = "p" + "q" }
+            fun entry(): Unit {
+                var o = Top(Mid(Leaf(1, "a" + "b")))
+                o.mid.leaf.s = "c" + "d"
+                set(&o)
+                if (o.mid.leaf.s == "pq") { println("pq") }
+            }
+            "#,
+            constants,
+            6,
+            b"pq\n",
+        );
+    }
+}
+
+/// SPEC-0952：多层路径赋值由 Refine 层降低（非 Compatibility）；value class 中间字段或根、
+/// 临时调用结果根不在本规则内，仍以结构化 UnsupportedNode 拒绝。
+#[test]
+fn unit_nested_field_assignment_routes_through_refine_and_keeps_boundaries() {
+    let (lowered, routes) = crate::ssa::observe_routing(|| {
+        lower(
+            r#"
+            class Leaf(var n: Int, var s: String)
+            class Top(var leaf: Leaf) { inout fun bump(): Unit { leaf.n = 2 } }
+            fun set(inout t: Top): Unit { t.leaf.s = "p" }
+            fun entry(): Unit {
+                var o = Top(Leaf(1, "a"))
+                o.leaf.n = 3
+                set(&o)
+                o.bump()
+            }
+            "#,
+            false,
+        )
+    });
+    lowered.expect("nested field assignment lowers");
+    for callable in [".entry.", ".set.", ".bump."] {
+        assert!(
+            routes.iter().any(|name| name.contains(callable)),
+            "{callable}: {routes:?}"
+        );
+    }
+    for source in [
+        "value class In(var v: Int)\nclass Out(var inner: In)\nfun entry(): Unit {\nvar o = Out(In(1))\no.inner.v = 5\n}",
+        "class In(var v: Int)\nclass Out(var inner: In)\nfun mk(): Out = Out(In(1))\nfun entry(): Unit {\nmk().inner.v = 5\n}",
+        "class In(var v: Int)\nclass Mid(var inner: In)\nvalue class Top(val mid: Mid)\nfun entry(): Unit {\nvar t = Top(Mid(In(1)))\nt.mid.inner.v = 5\n}",
+    ] {
+        for constants in [false, true] {
+            let error = lower(source, constants)
+                .err()
+                .expect("source is outside the nested field assignment boundary");
+            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{source}");
+        }
+    }
+}
+
 mod element_swap;
 mod field_swap;
 mod inout_primitive;
+mod nested_assignment;

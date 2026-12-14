@@ -6,7 +6,7 @@
 
 ## v0.2 评审与修订
 
-输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 Guide v0.79。同步 [d64cd737f](https://github.com/Halckon/Koven/commit/d64cd737f062806d5a932bb386b8e128a7b99272) 后，按 Guide v0.80 补入项目测试入口。[Guide v0.81](../guide/README.md) 扩充了测试断言，测试事件合同保持不变。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
+输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 Guide v0.79。同步 [d64cd737f](https://github.com/Halckon/Koven/commit/d64cd737f062806d5a932bb386b8e128a7b99272) 后，按 Guide v0.80 补入项目测试入口。Guide v0.81 扩充了测试断言，[现行 Guide](../guide/README.md) 的测试事件合同保持不变。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
 
 | 影响判断的发现 | 本版修订 |
 |---|---|
