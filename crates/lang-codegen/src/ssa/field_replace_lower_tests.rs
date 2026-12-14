@@ -349,7 +349,6 @@ fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() 
             "value class Inline(val id: Int)\nclass Holder(val state: Box<Inline>?)",
             "Holder",
         ),
-        ("class Holder(val state: Int?)", "Holder"),
         (
             "enum class Choice { Empty }\nclass Holder(val state: Choice?)",
             "Holder",
@@ -386,6 +385,17 @@ fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() 
             if module.type_kind(*inner) == Some(&SsaTypeKind::StringOwner)
     )));
     render_verified_program(&program).expect("direct nullable String field layout reaches LLVM");
+
+    // SPEC-0946：直接可空 Copyable 标量字段沿内联存在位布局（无 niche）。
+    let source = "class Holder(val state: Int?)\nfun test(own input: Holder): Unit {}";
+    let program = lower_field(&analyze_field(source))
+        .unwrap_or_else(|error| panic!("nullable scalar field layout: {error:?}"));
+    let module = &program.modules[0];
+    assert!(module.types.iter().any(|kind| matches!(
+        kind, SsaTypeKind::InlineNullable { inner, niche: false }
+            if matches!(module.type_kind(*inner), Some(SsaTypeKind::Integer { bits: 32, signed: true }))
+    )));
+    render_verified_program(&program).expect("nullable scalar field layout reaches LLVM");
 
     // SPEC-0927：非泛型 class 中可空的非泛型 value class 字段（`NetError.endpoint: SocketAddr?`）。
     let source = "value class Inline(val id: Int)\nclass Holder(val state: Inline?)\nfun test(own input: Holder): Unit {}";

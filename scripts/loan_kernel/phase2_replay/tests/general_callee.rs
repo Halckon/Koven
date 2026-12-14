@@ -76,11 +76,9 @@ fn calling_a_tracked_function_value_by_name_reads_it() {
 
 #[test]
 fn moves_the_kernel_cannot_express_stay_out_of_scope() {
-    // 内核的移交要求同类型、替换要求可变局部；投影若照常发出，内核只会返回 Invalid。
+    // 替换要求可变局部；投影若照常发出，内核只会返回 Invalid。移入他型局部见
+    // `general_retyped_moves`。
     for function in [
-        // 前端接受：移入可空类型的局部。
-        "fun f(own x: R) { val y: R? = x }",
-        "fun <T> f(own x: T) { var y: T? = null; y = x }",
         // 前端 L0131、L0134：对不可变 own 形参赋值。
         "fun <T> f(own x: T) { eat(x); x = mkid(x) }",
         "fun f(own x: R) { x = R(1) }",

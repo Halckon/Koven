@@ -213,7 +213,11 @@ fn user_sources_cannot_call_file_primitives() {
 #[cfg(unix)]
 #[test]
 fn file_read_text_in_a_loop_does_not_grow_the_stack() {
-    use std::{ffi::OsStr, fs, process::Command};
+    use std::{
+        ffi::OsStr,
+        fs,
+        process::{Command, Stdio},
+    };
 
     let directory = TestDirectory::create();
     let source = directory.join("loop.ko");
@@ -247,12 +251,14 @@ fun main(): Unit {
         executable.as_os_str(),
     ]);
     assert!(built.status.success(), "{built:?}");
-    let executed = Command::new("/bin/sh")
-        .args(["-c", "ulimit -s 256 && exec \"$0\""])
-        .arg(&executable)
-        .current_dir(&directory.0)
-        .output()
-        .unwrap();
+    let executed = super::bounded_iteration_run::run_command(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -s 256 && exec \"$0\""])
+            .arg(&executable)
+            .current_dir(&directory.0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     assert!(executed.status.success(), "{executed:?}");
     assert_eq!(executed.stdout, b"done\n");
     assert!(executed.stderr.is_empty(), "{executed:?}");

@@ -15,11 +15,12 @@ pub(super) fn run_with_stdout(executable: &Path, stdout: Stdio) -> Output {
 
 /// 调用方指定两条输出流，例如把其中一条接到已关闭读端的管道。
 pub(super) fn run_with_streams(executable: &Path, stdout: Stdio, stderr: Stdio) -> Output {
-    let mut child = Command::new(executable)
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .expect("bounded numeric iteration program starts");
+    run_command(Command::new(executable).stdout(stdout).stderr(stderr))
+}
+
+/// 可在启动前指定工作目录和栈限制，仍使用同一个执行时限。
+pub(super) fn run_command(command: &mut Command) -> Output {
+    let mut child = command.spawn().expect("bounded iteration program starts");
     let start = Instant::now();
     loop {
         if child.try_wait().expect("child status").is_some() {

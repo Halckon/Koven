@@ -76,24 +76,13 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             Operation::TaggedPayloadPlace { owner, variant } => {
                 let result = place_result(instruction)?;
                 let tagged_type = value_type(self.function, *owner)?;
-                let name = format!("p{}", result.index());
-                let layout = self.dependencies.type_map.tagged_layout(tagged_type)?;
-                let value = self.struct_value(*owner)?;
-                if value.get_type() != layout.value {
-                    return Err(LlvmAdapterError::InvalidSsa(
-                        "tagged payload place has invalid owner".to_owned(),
-                    ));
-                }
-                let storage =
-                    self.place_alloca(result, layout.value.into(), &format!("{name}.owner"))?;
-                self.builder.build_store(storage, value)?;
-                let pointer = tagged::payload_from_place(
+                let pointer = tagged::payload_place(
                     &self.builder,
                     self.dependencies.type_map,
                     tagged_type,
                     *variant,
-                    storage,
-                    &name,
+                    self.struct_value(*owner)?,
+                    &format!("p{}", result.index()),
                 )?;
                 self.places.insert(result, pointer);
             }
