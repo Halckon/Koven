@@ -863,3 +863,133 @@ fn pr837_soundness_audit_guards_compile_safety() {
 
     shutdown_server(&client, handle);
 }
+
+#[test]
+fn pr837_if_to_when_mutable_subject_and_duplicate_guards() {
+    let (client, handle) = spawn_server();
+    initialize_server(&client);
+
+    // 1. Mutable / side-effecting LHS (`bump(&x) == x`) or RHS (`x == bump(&x)`):
+    //    must NOT hoist `when (x)`; must fall back to subjectless `when { ... }` preserving order.
+    let src_mut = "\
+fun bump(inout v: Int): Int {
+    v = v + 1
+    return v
+}
+fun testLhs(inout x: Int): Int {
+    if (bump(&x) == x) {
+        return 10
+    } else if (x == 2) {
+        return 20
+    } else {
+        return 30
+    }
+}
+fun testRhs(inout x: Int): Int {
+    if (x == bump(&x)) {
+        return 10
+    } else if (x == 2) {
+        return 20
+    } else {
+        return 30
+    }
+}
+";
+    let uri_mut = test_uri("if_to_when_mut_subject.ko");
+    let d_mut = open_doc(&client, &uri_mut, src_mut);
+    assert!(d_mut.diagnostics.is_empty(), "{:?}", d_mut.diagnostics);
+
+    let lhs_pos = pos_of(src_mut, "if (bump(&x) == x)", 0);
+    let acts_lhs = request_code_actions(
+        &client,
+        80,
+        &uri_mut,
+        Range::new(lhs_pos, lhs_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let conv_lhs = acts_lhs
+        .iter()
+        .find(|a| a.title == "Convert 'if' to 'when'")
+        .expect("expected subjectless Convert 'if' to 'when' for bump(&x) == x");
+    let upd_lhs = apply_workspace_edit(src_mut, conv_lhs.edit.as_ref().expect("edit"));
+    assert!(
+        !upd_lhs.contains("when (x)")
+            && upd_lhs.contains("when {")
+            && upd_lhs.contains("bump(&x) == x ->")
+            && upd_lhs.contains("x == 2 ->"),
+        "must fall back to subjectless when without hoisting x:\n{upd_lhs}"
+    );
+    let after_lhs = change_doc(&client, &uri_mut, 2, &upd_lhs);
+    assert!(
+        after_lhs.diagnostics.is_empty(),
+        "{:?}",
+        after_lhs.diagnostics
+    );
+
+    let _ = change_doc(&client, &uri_mut, 3, src_mut);
+    let rhs_pos = pos_of(src_mut, "if (x == bump(&x))", 0);
+    let acts_rhs = request_code_actions(
+        &client,
+        81,
+        &uri_mut,
+        Range::new(rhs_pos, rhs_pos),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    let conv_rhs = acts_rhs
+        .iter()
+        .find(|a| a.title == "Convert 'if' to 'when'")
+        .expect("expected subjectless Convert 'if' to 'when' for x == bump(&x)");
+    let upd_rhs = apply_workspace_edit(src_mut, conv_rhs.edit.as_ref().expect("edit"));
+    assert!(
+        !upd_rhs.contains("when (x)")
+            && upd_rhs.contains("when {")
+            && upd_rhs.contains("x == bump(&x) ->")
+            && upd_rhs.contains("x == 2 ->"),
+        "must fall back to subjectless when without hoisting x:\n{upd_rhs}"
+    );
+    let after_rhs = change_doc(&client, &uri_mut, 4, &upd_rhs);
+    assert!(
+        after_rhs.diagnostics.is_empty(),
+        "{:?}",
+        after_rhs.diagnostics
+    );
+
+    // 2. Duplicate comparisons must NOT offer `Convert 'if' to 'when'`.
+    let dup_cases: &[(&str, &str, &str)] = &[
+        (
+            "dup_same_eq.ko",
+            "fun f(x: Int): Int {\n    if (x == 1) {\n        return 10\n    } else if (x == 1) {\n        return 20\n    } else {\n        return 30\n    }\n}\n",
+            "if (x == 1)",
+        ),
+        (
+            "dup_swapped_eq.ko",
+            "fun f(x: Int): Int {\n    if (x == 1) {\n        return 10\n    } else if (1 == x) {\n        return 20\n    } else {\n        return 30\n    }\n}\n",
+            "if (x == 1)",
+        ),
+        (
+            "dup_bool_cond.ko",
+            "fun f(flag: Boolean): Int {\n    if (flag) {\n        return 10\n    } else if (flag) {\n        return 20\n    } else {\n        return 30\n    }\n}\n",
+            "if (flag)",
+        ),
+    ];
+    for (idx, &(name, src, needle)) in dup_cases.iter().enumerate() {
+        let uri = test_uri(name);
+        let d0 = open_doc(&client, &uri, src);
+        assert!(d0.diagnostics.is_empty(), "{name}: {:?}", d0.diagnostics);
+        let pos = pos_of(src, needle, 0);
+        let acts = request_code_actions(
+            &client,
+            90 + idx as i32,
+            &uri,
+            Range::new(pos, pos),
+            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+        );
+        assert!(
+            !acts.iter().any(|a| a.title == "Convert 'if' to 'when'"),
+            "{name}: must NOT offer Convert 'if' to 'when' on duplicate comparisons, got: {:?}",
+            acts.iter().map(|a| &a.title).collect::<Vec<_>>()
+        );
+    }
+
+    shutdown_server(&client, handle);
+}

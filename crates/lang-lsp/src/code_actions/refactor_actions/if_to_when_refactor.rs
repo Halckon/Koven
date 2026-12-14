@@ -16,7 +16,10 @@ use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
 };
 
-use super::invert_if_refactor::{is_else_if_child_of_outer_if, unwrap_unbraced_else_if};
+use super::{
+    flip_binary_refactor::is_provably_pure_operand,
+    invert_if_refactor::{is_else_if_child_of_outer_if, unwrap_unbraced_else_if},
+};
 
 /// 为与 `requested_range` 重叠的 `if ... else if` 链生成 `Convert 'if' to 'when'` 重构。
 #[allow(clippy::too_many_arguments)]
@@ -144,6 +147,9 @@ fn render_if_chain_as_when(
     let arm_indent = format!("{base_indent}    ");
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
 
+    if has_duplicate_branch_conditions(parsed, &branches, text) {
+        return None;
+    }
     // Try extracting a shared equality subject (`x == v1`, `x == v2`, ...).
     let shared_subject = extract_shared_equality_subject(parsed, &branches, text);
     if shared_subject.is_none()
@@ -181,12 +187,80 @@ fn render_if_chain_as_when(
     Some(out)
 }
 
+fn has_duplicate_branch_conditions(
+    parsed: &ParsedFile,
+    branches: &[(ExpressionId, StatementId)],
+    text: &str,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    let mut seen_raw: BTreeSet<String> = BTreeSet::new();
+    let mut seen_pure_eq: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for &(cond_id, _) in branches {
+        let unwrapped = unwrap_group_expr(parsed, cond_id);
+        let Ok(node) = exprs.get(unwrapped) else {
+            return true;
+        };
+        let Some(raw) = text.get(node.span().start()..node.span().end()) else {
+            return true;
+        };
+        if !seen_raw.insert(raw.trim().to_owned()) {
+            return true;
+        }
+        if let Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal,
+            right,
+            ..
+        } = *node.payload()
+            && is_provably_pure_operand(parsed, left, text, 0)
+            && is_provably_pure_operand(parsed, right, text, 0)
+            && let (Some(l_txt), Some(r_txt)) = (
+                unwrapped_expr_text(parsed, left, text),
+                unwrapped_expr_text(parsed, right, text),
+            )
+        {
+            let pair = if l_txt <= r_txt {
+                (l_txt, r_txt)
+            } else {
+                (r_txt, l_txt)
+            };
+            if !seen_pure_eq.insert(pair) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn unwrap_group_expr(parsed: &ParsedFile, mut expr_id: ExpressionId) -> ExpressionId {
+    let exprs = parsed.ast().expressions();
+    for _ in 0..32 {
+        let Ok(node) = exprs.get(expr_id) else {
+            break;
+        };
+        if let Expression::Group { expression } = *node.payload() {
+            expr_id = expression;
+        } else {
+            break;
+        }
+    }
+    expr_id
+}
+
+fn unwrapped_expr_text(parsed: &ParsedFile, expr_id: ExpressionId, text: &str) -> Option<String> {
+    let inner = unwrap_group_expr(parsed, expr_id);
+    let node = parsed.ast().expressions().get(inner).ok()?;
+    text.get(node.span().start()..node.span().end())
+        .map(|s| s.trim().to_owned())
+}
+
 fn extract_shared_equality_subject(
     parsed: &ParsedFile,
     branches: &[(ExpressionId, StatementId)],
     text: &str,
 ) -> Option<(String, Vec<String>)> {
-    let mut candidates: Vec<Vec<(String, String)>> = Vec::with_capacity(branches.len());
+    let mut candidates: Vec<Vec<(String, String, String)>> = Vec::with_capacity(branches.len());
     for &(cond_id, _) in branches {
         let pairs = equality_subject_pairs(parsed, cond_id, text);
         if pairs.is_empty() {
@@ -194,11 +268,16 @@ fn extract_shared_equality_subject(
         }
         candidates.push(pairs);
     }
-    for (subject, _) in &candidates[0] {
+    for (subject, _, _) in &candidates[0] {
         let mut patterns = Vec::with_capacity(branches.len());
+        let mut seen_patterns = BTreeSet::new();
         let mut matched_all = true;
         for branch_pairs in &candidates {
-            if let Some((_, pat)) = branch_pairs.iter().find(|(s, _)| s == subject) {
+            if let Some((_, pat, norm_pat)) = branch_pairs.iter().find(|(s, _, _)| s == subject) {
+                if !seen_patterns.insert(norm_pat.clone()) {
+                    matched_all = false;
+                    break;
+                }
                 patterns.push(pat.clone());
             } else {
                 matched_all = false;
@@ -214,17 +293,11 @@ fn extract_shared_equality_subject(
 
 fn equality_subject_pairs(
     parsed: &ParsedFile,
-    mut expr_id: ExpressionId,
+    expr_id: ExpressionId,
     text: &str,
-) -> Vec<(String, String)> {
+) -> Vec<(String, String, String)> {
     let exprs = parsed.ast().expressions();
-    while let Ok(node) = exprs.get(expr_id) {
-        if let Expression::Group { expression } = *node.payload() {
-            expr_id = expression;
-        } else {
-            break;
-        }
-    }
+    let expr_id = unwrap_group_expr(parsed, expr_id);
     let Ok(node) = exprs.get(expr_id) else {
         return Vec::new();
     };
@@ -247,11 +320,24 @@ fn equality_subject_pairs(
         return Vec::new();
     };
     let mut out = Vec::new();
-    if is_simple_subject_expr(parsed, left) {
-        out.push((l_txt.trim().to_owned(), r_txt.trim().to_owned()));
+    // Only hoist a shared subject when both subject and pattern are provably pure:
+    // otherwise single-evaluation `when (subject)` or LHS/RHS reordering changes semantics
+    // (e.g. `bump(&x) == x` or `x == bump(&x)` followed by `x == 2`).
+    if is_simple_subject_expr(parsed, left)
+        && is_provably_pure_operand(parsed, left, text, 0)
+        && is_provably_pure_operand(parsed, right, text, 0)
+    {
+        let norm =
+            unwrapped_expr_text(parsed, right, text).unwrap_or_else(|| r_txt.trim().to_owned());
+        out.push((l_txt.trim().to_owned(), r_txt.trim().to_owned(), norm));
     }
-    if is_simple_subject_expr(parsed, right) {
-        out.push((r_txt.trim().to_owned(), l_txt.trim().to_owned()));
+    if is_simple_subject_expr(parsed, right)
+        && is_provably_pure_operand(parsed, right, text, 0)
+        && is_provably_pure_operand(parsed, left, text, 0)
+    {
+        let norm =
+            unwrapped_expr_text(parsed, left, text).unwrap_or_else(|| l_txt.trim().to_owned());
+        out.push((r_txt.trim().to_owned(), l_txt.trim().to_owned(), norm));
     }
     out
 }

@@ -191,7 +191,7 @@ fn flippable_operator(op: BinaryOperator) -> Option<(&'static str, &'static str)
 }
 
 /// 仅放行可证明无副作用、无短路改变且无除零/越界/解包陷阱的操作数。
-fn is_provably_pure_operand(
+pub(super) fn is_provably_pure_operand(
     parsed: &ParsedFile,
     expr_id: ExpressionId,
     text: &str,
