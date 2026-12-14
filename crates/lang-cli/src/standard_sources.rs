@@ -210,7 +210,11 @@ pub(crate) fn append_project_standard_sources(
 fn available_standard_root(descriptors: &[UnitSourceDescriptor], mode: ProjectMode) -> String {
     let occupied = descriptors
         .iter()
-        .filter(|source| source.logical_path().is_some_and(|path| is_standard_path(path, mode)))
+        .filter(|source| {
+            source
+                .logical_path()
+                .is_some_and(|path| is_standard_path(path, mode))
+        })
         .filter_map(UnitSourceDescriptor::root_identity)
         .collect::<BTreeSet<_>>();
     let mut root = STANDARD_ROOT.to_owned();

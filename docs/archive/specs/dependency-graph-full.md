@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，636 份）"]
+subgraph Garchive["已完成（archive，637 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -645,6 +645,7 @@ subgraph Garchive["已完成（archive，636 份）"]
   S0950["S0950<br/>单独采样单文件 check"]
   S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
+  S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -841,7 +842,6 @@ subgraph Gactive["现行 active"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
-  S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2930,6 +2930,7 @@ S0950 --> S0955
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |
 | SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
+| SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3124,7 +3125,6 @@ S0950 --> S0955
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
-| SPEC-0960 | active | [0960-ownership-kernel-shadow.md](../../specs/active/0960-ownership-kernel-shadow.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -222,7 +222,10 @@ fn test_mode_excludes_the_assertion_library() {
         "project.toml",
         "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"counter\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\ntest-roots = [\"tests\"]\n",
     );
-    write("src/counter/model.ko", "package counter\ninternal fun count(): Int = 7\n");
+    write(
+        "src/counter/model.ko",
+        "package counter\ninternal fun count(): Int = 7\n",
+    );
     write(
         "tests/counter/sample.ko",
         "package counter\nfun testCount(): Unit { println(\"${count()}\") }\n",

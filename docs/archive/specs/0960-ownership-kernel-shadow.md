@@ -1,17 +1,17 @@
 # SPEC-0960：所有权内核迁入 `lang-frontend-kernel` 并以影子模式接入
 
-> **性质**：实现合同与验收账本 · **状态**：in-progress · **读取时机**：迁移或接入所有权内核、维护影子对照时 · **唯一真源**：本切片的范围与验收
+> **性质**：实现合同与验收账本 · **状态**：done · **读取时机**：迁移或接入所有权内核、维护影子对照时 · **唯一真源**：本切片的范围与验收
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 2（所有权检查） |
 | 语言规范 | 现行 [Guide](../../guide/README.md)；所有权语义见 [Guide 10](../../guide/10-ownership-borrowing-drop.md) |
 | 批准依据 | 2026-12-13 用户明确授权：新增 crate、接入 frontend 与 cli，影子模式，命名 `lang-frontend-kernel`，迁移离线内核 |
 | 前置 Spec | 无 |
 | 前置 ADR | [ADR-0048](../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
 | 关联 ADR | [ADR-0032](../../adr/accepted/0032-ownership-refinement-layer.md) |
-| 阻塞项 | 步骤 1 等离线内核剩余分组的 PR（第 4–7 组）合入 `main` 后再迁移，避免与进行中的离线改动冲突 |
+| 阻塞项 | 无；离线内核剩余分组（第 4–7 组）的 PR 合入顺序见验证记录 |
 | 影响范围 | 新增 `lang-frontend-kernel`；`lang-frontend` 所有权模块；`lang-cli` 隐藏开关；`scripts/loan_kernel/phase2_replay`；依赖与文档门禁 |
 | 语言语义变更 | 否 |
 
@@ -62,7 +62,7 @@
 - [x] `python3 scripts/check_workspace_dependencies.py` 报告 8 个成员、7 条边。
 - [x] `phase2_replay` 全部测试经生产投影通过；语料对照的可对照数与不一致数不劣于迁移前（1620 例、0 不一致）。
 - [x] 影子入口的 `lang-frontend` 定向测试：一致、三类分歧（以注入的测试内核结果构造）、范围外，以及报告排序的确定性。
-- [ ] CLI 集成测试：开关关闭时输出与退出码和基线逐字节相同；开启时报告出现在 stderr，退出码不变。
+- [x] CLI 集成测试：开关关闭时输出与退出码和基线逐字节相同；开启时报告出现在 stderr，退出码不变。
 - [x] 用开关对 `conformance/` 全部用例运行 `kovenc check`，分歧数为 0；记录一致数与范围外数。
 - [x] 手写 Rust 文件不超过 1000 行软上限，或按尺寸护栏登记例外。
 - [x] Architecture 更新为实现后的事实：workspace 页与新页[所有权内核影子对照](../../architecture/ownership-kernel-shadow.md)（所有权入口页已达 200 行上限，不再增长）。
@@ -117,7 +117,7 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 | 语料对照 `projection_coverage`（crates、conformance、scripts、docs、editors） | with_slots 1622、both_accept 1579、both_reject 43、不一致 0、panics 0（迁移前 1620、0） | 1622 含 g10 合并后的覆盖 |
 | Python 差分 unittest（caller_rust_transport、field_reborrow_matrix、phase2_baseline_replay、kernel_differential、field_matrix_host） | 52 passed | — |
 | `cargo test -p lang-frontend` | 4558 passed，其中 `kernel_projection` 定向 11 项（一致、静默丢失、内核更严、区间不同、内核失败、范围外、前端不支持；compare 的 source、半开区间、severity、不支持码过滤） | 排序确定性由 CLI 测试覆盖 |
-| `cargo test -p lang-cli --test ownership_shadow_cli` | 6 passed（接受、拒绝同点一致、类型错误未对照、仅 `1` 开启、范围外按源码顺序且重复运行一致、`koven-std/` 路径的用户文件仍对照） | — |
+| `cargo test -p lang-cli --test ownership_shadow_cli` | 7 passed（接受、拒绝同点一致、类型错误未对照、仅 `1` 开启、范围外按源码顺序且重复运行一致、`koven-std/` 路径的用户文件仍对照、`kovenc test` 测试模式排除断言库） | 断言库一项先在去掉排除时失败（`functions=16`，断言库 14 个函数混入）|
 | 变异：CLI 3 项、排序 1 项、compare 过滤与内核失败 5 项 | 全部被测试捕获 | — |
 | 开关关闭 vs 影子改动前基线（1488755cc）对全仓 778 个 `.ko` 运行 `kovenc check` | 退出码、stdout、stderr 778/778 逐字节相同 | — |
 | 开关开启 vs 关闭，同 778 个文件 | 退出码与 stdout 相同；stderr 去掉报告行后逐字节相同；2262 函数：一致 2244、分歧 0、范围外 18 | — |
@@ -126,3 +126,8 @@ analyze_final_basic_unit_ownership 的输入（ast、names、typed，validate �
 | 手写 Rust 文件行数 | 最大 `unit_build.rs` 913 行、`kernel_projection/mod.rs` 899 行，未超 1000 | — |
 | `cargo test -p lang-cli` 全量（`--no-fail-fast`） | 704 项：首轮 688 passed、16 项原生执行超过 10 秒被杀；这 16 项以 `--test-threads=2` 重跑 16 passed | 超时发生于本机高负载与 macOS 首次启动扫描期间（新二进制首启约 6–18 秒，程序本身 0.00s）；超时的是被测原生程序，开关关闭时不运行内核，且全仓 `check` 输出与基线逐字节相同 |
 | `python3 scripts/check_docs.py` | 通过；投影迁移导致的 4 处开发计划链接已改指新位置 | — |
+| 编号调整 | 合入 main 时 SPEC-0944 已被“已知限制页”占用、ADR-0046 已被开放中的 SPEC-0927 占用，本交付改为 SPEC-0960 与 ADR-0048；分支早期提交信息中的 SPEC-0944 即本 Spec | — |
+| 合入 main（含离线分组 g10 最终头 `216494ef4` 与测试模式断言库） | g10 的 lambda 结果修复经重命名检测落入 `kernel_projection`，调用处同步；main 新增的 process display 跨文件重检传 `None`，不参与对照 | — |
+| 合入 main 后复验：`cargo clippy -p lang-frontend-kernel -p lang-frontend -p lang-cli --all-targets -D warnings`、`cargo fmt --all --check` | 通过（fmt 先报 2 处由合并解决冲突引入的格式差异，已修） | — |
+| 合入 main 后复验：`lang-frontend-kernel`、`lang-frontend`、`phase2_replay` | 224、4562、532 passed | — |
+| 合入 main 后复验：`cargo test -p lang-cli --no-fail-fast -- --test-threads=3` | 743 项：741 passed；`d10_project_cli` 2 项原生程序到 deadline 被杀，单线程重跑该文件 3 passed | 前一轮 `--test-threads=4` 另有 10 项原生执行超 10 秒被杀（stdout 为空），以 `--test-threads=2` 重跑全部通过；同属本机负载下首启超时 |

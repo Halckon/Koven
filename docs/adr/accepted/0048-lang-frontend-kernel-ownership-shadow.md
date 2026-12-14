@@ -90,7 +90,7 @@ J30 原定在细化层迁移完成后、并先有新 ADR 时才启动，目的�
 
 ## 关联
 
-- 相关 Spec：[SPEC-0960](../../specs/active/0960-ownership-kernel-shadow.md)
+- 相关 Spec：[SPEC-0960](../../archive/specs/0960-ownership-kernel-shadow.md)
 - 局部扩展的 ADR：[ADR-0002](0002-bootstrap-workspace-layout.md)、[ADR-0042](0042-lang-cli-kernel-workspace-member.md)、[ADR-0043](0043-lang-codegen-kernel-workspace-member.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
