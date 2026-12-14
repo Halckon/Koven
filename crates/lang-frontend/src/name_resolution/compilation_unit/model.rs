@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::{
     ast::ItemId,
     diagnostic::{Diagnostic, Severity},
@@ -54,17 +56,30 @@ impl UnitSymbolId {
 
 /// 调用方提供的稳定、不透明 source-root 身份。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SourceRootIdentity(String);
+pub struct SourceRootIdentity {
+    project: Option<String>,
+    root: String,
+}
 impl SourceRootIdentity {
     /// 保存调用方提供的不透明稳定 identity。
     #[must_use]
     pub fn new(identity: impl Into<String>) -> Self {
-        Self(identity.into())
+        Self {
+            project: None,
+            root: identity.into(),
+        }
     }
     /// 返回未经展示路径改写的 identity。
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.root
+    }
+    pub(super) fn project_name(&self) -> Option<&str> {
+        self.project.as_deref()
+    }
+    pub(super) fn in_project(mut self, project: Option<&str>) -> Self {
+        self.project = project.map(str::to_owned);
+        self
     }
 }
 
@@ -129,6 +144,8 @@ impl SourceUnitKey {
 pub enum SourceUnitInputKey<'input> {
     /// 显式 root-relative 输入，不在此构造器预先校验路径。
     Rooted {
+        /// 可选的宿主项目身份，与 root 字符串独立排序。
+        project: Option<&'input str>,
         /// 调用方的不透明 root identity。
         root_identity: &'input str,
         /// 调用方的原逻辑路径。
@@ -145,6 +162,7 @@ pub struct SourceUnitInput<'parsed> {
     source_id: SourceId,
     parsed: &'parsed ParsedFile,
     embedded_support: bool,
+    direct_dependencies: Option<&'parsed BTreeSet<String>>,
 }
 impl<'parsed> SourceUnitInput<'parsed> {
     /// 构造显式 rooted 输入；全部不变量由索引入口统一校验。
@@ -157,12 +175,14 @@ impl<'parsed> SourceUnitInput<'parsed> {
     ) -> Self {
         Self {
             key: SourceUnitInputKey::Rooted {
+                project: None,
                 root_identity,
                 logical_path,
             },
             source_id,
             parsed,
             embedded_support: false,
+            direct_dependencies: None,
         }
     }
     /// 构造独立内存文档输入；不从 URI 或 package 推导路径。
@@ -173,7 +193,24 @@ impl<'parsed> SourceUnitInput<'parsed> {
             source_id,
             parsed,
             embedded_support: false,
+            direct_dependencies: None,
         }
+    }
+    /// 标注宿主已解析的项目身份与直接依赖。编译器不解析宿主文件系统。
+    #[must_use]
+    pub fn with_project(
+        mut self,
+        owner: &'parsed str,
+        dependencies: &'parsed BTreeSet<String>,
+    ) -> Self {
+        if let SourceUnitInputKey::Rooted { project, .. } = &mut self.key {
+            *project = Some(owner);
+            self.direct_dependencies = Some(dependencies);
+        }
+        self
+    }
+    pub(super) const fn direct_dependencies(self) -> Option<&'parsed BTreeSet<String>> {
+        self.direct_dependencies
     }
     pub(crate) const fn with_embedded_support(mut self) -> Self {
         self.embedded_support = true;
@@ -282,6 +319,7 @@ pub struct SourceUnit {
     key: SourceUnitKey,
     source_id: SourceId,
     package: PackageId,
+    direct_dependencies: BTreeSet<String>,
 }
 impl SourceUnit {
     pub(super) const fn new(
@@ -289,12 +327,43 @@ impl SourceUnit {
         key: SourceUnitKey,
         source_id: SourceId,
         package: PackageId,
+        direct_dependencies: BTreeSet<String>,
     ) -> Self {
         Self {
+            direct_dependencies,
             id,
             key,
             source_id,
             package,
+        }
+    }
+    /// 返回宿主提供的项目身份；未分配项目的标准源码或旧式输入返回 None。
+    #[must_use]
+    pub fn project_name(&self) -> Option<&str> {
+        self.key.root().and_then(SourceRootIdentity::project_name)
+    }
+    /// 检查导出声明所属项目是否在当前源的直接可见域内。
+    #[must_use]
+    pub fn can_name_project(&self, target: &Self) -> bool {
+        match (self.project_name(), target.project_name()) {
+            (Some(caller), Some(owner)) => {
+                caller == owner || self.direct_dependencies.contains(owner)
+            }
+            _ => true,
+        }
+    }
+    /// 项目边界与 private 的词法条件分别检查。
+    #[must_use]
+    pub fn can_access(
+        &self,
+        target: &Self,
+        visibility: DeclarationVisibility,
+        private_allowed: bool,
+    ) -> bool {
+        match visibility {
+            DeclarationVisibility::Public => self.can_name_project(target),
+            DeclarationVisibility::Internal => self.project_name() == target.project_name(),
+            DeclarationVisibility::Private => private_allowed,
         }
     }
     /// 返回本次索引内的 source-unit identity。
@@ -324,7 +393,7 @@ impl SourceUnit {
 pub enum DeclarationVisibility {
     /// 其他 package 可见。
     Public,
-    /// 当前 compilation unit 内可见。
+    /// 当前模块内可见；无项目输入沿用 compilation unit。
     Internal,
     /// 仅声明 source unit 内可见。
     Private,

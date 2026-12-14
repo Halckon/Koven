@@ -197,7 +197,12 @@ fn replay_events<T>(
             } => call(*callee, arguments)?,
             // 入口已按范围外拒绝借用局部。
             // 入口已按范围外拒绝写入。
-            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) | Op::Write(_) => {}
+            Op::BorrowOpen { .. }
+            | Op::BorrowUse(_)
+            | Op::BorrowClose(_)
+            | Op::Write(_)
+            | Op::MoveComponent { .. }
+            | Op::Escape(_) => {}
         }
     }
     Ok(())

@@ -109,12 +109,16 @@ mod io_file;
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
+#[path = "native_cli/io_stdin.rs"]
+mod io_stdin;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/nested_field_assignment.rs"]
+mod nested_field_assignment;
 #[path = "native_cli/net_ipv6_preflight.rs"]
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]

@@ -172,11 +172,33 @@ fn workspace_and_dependency_tables_cannot_silently_fall_back_to_a_single_project
     let project = TestProject::create("test-module-boundary");
     let manifest = test_manifest(&project);
     let base = fs::read_to_string(&manifest).unwrap();
-    for (table, value) in [
-        ("workspace", "members = [\"member\"]"),
-        ("dependencies", "library = { path = \"../lib\" }"),
+    // A valid member and a discoverable test rule out incidental discovery failures.
+    project.write("src/App.ko", "fun app(): Unit {}");
+    project.write("tests/App.ko", "fun testApp(): Unit { app() }");
+    project.write(
+        "member/project.toml",
+        &base.replace("cli-project", "library"),
+    );
+    project.write(
+        "member/src/library/Lib.ko",
+        "package library\nfun value(): Int = 1",
+    );
+    project.write("member/tests/Lib.ko", "fun testValue(): Unit {}");
+    for (table, value, selector) in [
+        ("workspace", "members = [\"member\"]", "--workspace"),
+        (
+            "dependencies",
+            "library = { path = \"member\" }",
+            "--project",
+        ),
     ] {
         fs::write(&manifest, format!("{base}\n[{table}]\n{value}\n")).unwrap();
+        let check = run([
+            OsStr::new("check"),
+            OsStr::new(selector),
+            manifest.as_os_str(),
+        ]);
+        assert!(check.status.success(), "{check:?}");
         let output = run([
             OsStr::new("test"),
             OsStr::new("--project"),
