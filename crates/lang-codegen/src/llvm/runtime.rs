@@ -636,8 +636,11 @@ impl<'ctx> RuntimeAbi<'ctx> {
                         })?;
                         // The existing Borrow ABI passes a pointer to the owner handle, not
                         // its payload. The readonly body returns before any field is released.
-                        let receiver =
-                            builder.build_alloca(types.basic_type(*ty)?, "deinit.receiver")?;
+                        let receiver = super::stack_slot::entry_alloca(
+                            &builder,
+                            types.basic_type(*ty)?,
+                            "deinit.receiver",
+                        )?;
                         builder.build_store(receiver, value)?;
                         builder.build_call(deinit, &[receiver.into()], "")?;
                     }
