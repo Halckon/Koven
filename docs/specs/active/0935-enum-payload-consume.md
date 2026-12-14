@@ -73,6 +73,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 | 项 | 证据 | 结果 |
 |---|---|---|
 | 函数尾资源 subject 部分消费、未消费分支与较早资源的逆序析构；后续副作用或后声明资源不提前释放 | `lang-cli/tests/native_cli/enum_payload_consume.rs` | macOS 双入口原生正例、单文件 check 两条拒绝通过；Linux 待验 |
+| 独立测试入口与未调用的资源 when 消费者同处一个测试源 | `independent_test_root_plans_unreached_resource_when_consumer` | 修复前能发现测试，但原生发射报 MissingFact；修复后只执行所选入口，macOS 定向原生组 11/11，原始 a2_when 单文件/项目入口均通过 |
 | 前端：owned 形参/局部、`if`/`when` 各分支取出 | `lang-frontend/tests/ownership_structural/enum_payload_consume.rs` | 实现前 L0132（红），实现后通过 |
 | 前端：`when` 后 maybe-moved L0131；同 case 二次取出 L0131 | 同上 | 通过 |
 | 前端：Copyable payload 读取不消费；借用形参仍 L0133 | 同上 | 通过 |

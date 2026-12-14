@@ -59,9 +59,10 @@ pub(crate) fn lower_prepared_resource_unit(
     // never calls the production function. Only entry becomes a process root.
     let mut entries = vec![entry];
     if test {
+        let owns = EitherCallerSet::Return(view);
         for decl in view.names().names().index().declarations() {
             let item = UnitItemId::new(decl.source_unit(), decl.root());
-            if decl.id() != entry && view.callers().contains_key(&item) {
+            if decl.id() != entry && owns.contains(&item) {
                 entries.push(decl.id());
             }
         }
