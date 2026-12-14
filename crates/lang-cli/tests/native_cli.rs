@@ -37,6 +37,8 @@ mod integer_map_keys;
 mod integer_range;
 #[path = "native_cli/lambda_tail_inference.rs"]
 mod lambda_tail_inference;
+#[path = "native_cli/loop_stack_slots.rs"]
+mod loop_stack_slots;
 #[path = "native_cli/map_membership.rs"]
 mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]

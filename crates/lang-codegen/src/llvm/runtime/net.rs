@@ -21,6 +21,7 @@ use inkwell::{
 
 use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
+use crate::llvm::stack_slot::entry_alloca;
 
 const INVALID_INPUT: i32 = -1;
 const ADDRESS_IN_USE: i32 = -2;
@@ -552,9 +553,9 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&self.constant(INVALID_INPUT)))?;
 
         b.position_at_end(query);
-        let storage = b.build_alloca(self.storage, "sockaddr")?;
+        let storage = entry_alloca(b, self.storage, "sockaddr")?;
         b.build_store(storage, self.storage.const_zero())?;
-        let size = b.build_alloca(int, "sockaddr_length")?;
+        let size = entry_alloca(b, int, "sockaddr_length")?;
         b.build_store(size, int.const_int(STORAGE_SIZE as u64, false))?;
         let fd = b.build_int_truncate(descriptor, int, "fd")?;
         let result = self.call(
