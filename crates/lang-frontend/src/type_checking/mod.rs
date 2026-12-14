@@ -322,7 +322,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .filter(|operation| {
             !matches!(
                 operation,
-                FileOperation::ReadLine | FileOperation::DirectoryLoad
+                FileOperation::ReadLine | FileOperation::DirectoryLoad | FileOperation::ProcessExit
             )
         })
         .map(|operation| {
@@ -338,8 +338,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-0927：koven.net 的 release token 与 socket 原语继续追加在末尾。
     let net = names.register_net_names();
     // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变；
-    // SPEC-0965：directoryLoad 接在其后。
-    for operation in [FileOperation::ReadLine, FileOperation::DirectoryLoad] {
+    // SPEC-0965：directoryLoad 接在其后；SPEC-0969：processExit 再接其后。
+    for operation in [
+        FileOperation::ReadLine,
+        FileOperation::DirectoryLoad,
+        FileOperation::ProcessExit,
+    ] {
         let symbol = names
             .declare_function(operation.primitive_name())
             .expect("file primitive names must remain unique");
@@ -580,6 +584,7 @@ mod tests {
             "netClose",
             "stdinReadLine",
             "directoryLoad",
+            "processExit",
         ]);
         let actual = first_names
             .symbols()
@@ -687,6 +692,10 @@ mod tests {
             (
                 "directoryLoad",
                 super::StandardPrimitiveKind::File(super::FileOperation::DirectoryLoad),
+            ),
+            (
+                "processExit",
+                super::StandardPrimitiveKind::File(super::FileOperation::ProcessExit),
             ),
         ] {
             assert_eq!(

@@ -31,6 +31,8 @@ const FILE_PATH: &str = "koven/io/file.ko";
 const FILE_TEXT: &str = include_str!("../../lang-std/koven/io/file.ko");
 const NET_PATH: &str = "koven/net/net.ko";
 const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
+const SYSTEM_PATH: &str = "koven/system/system.ko";
+const SYSTEM_TEXT: &str = include_str!("../../lang-std/koven/system/system.ko");
 const ASSERT_PATH: &str = "koven/test/assert.ko";
 const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
 const STANDARD_ROOT: &str = "koven-std";
@@ -141,6 +143,13 @@ pub(crate) fn append_project_standard_sources(
         .authorize_net_source(sources, net)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, NET_PATH, net));
+    // SPEC-0969：koven.system 追加在末尾，既有标准 descriptor 位置不变；只有该实际源可调用
+    // 进程退出原语。
+    let system = register(sources, descriptors.len(), SYSTEM_PATH, SYSTEM_TEXT)?;
+    types
+        .authorize_system_source(sources, system)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, SYSTEM_PATH, system));
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));
@@ -168,6 +177,7 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor], mode: ProjectMo
                         | CONCURRENT_PATH
                         | FILE_PATH
                         | NET_PATH
+                        | SYSTEM_PATH
                 )
             ) || (mode == ProjectMode::Test && source.logical_path() == Some(ASSERT_PATH))
         })
