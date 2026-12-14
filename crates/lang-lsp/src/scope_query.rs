@@ -1,12 +1,15 @@
 //! 补全与签名帮助共享的作用域查询、表达式定位与内存错误恢复工具。
 
+mod visibility;
+pub(crate) use visibility::{declaration_accessible, member_accessible};
+
 use std::collections::BTreeSet;
 
 use lang_frontend::{
-    analysis::{DISPLAY_PATH, UnitSourceDescriptor, analyze_unit_names, append_builtin_display},
+    analysis::{analyze_unit_names, append_builtin_display},
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, SourceUnitKey,
+        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId,
         SymbolKind as FrontSymbolKind, UnitDeclaration, UnitReferenceTarget,
     },
     parser::{
@@ -41,12 +44,7 @@ pub(crate) fn recover_unit_snapshot(
         let name = orig_sources.source_name(sid).ok()?;
         // Skip the previously appended embedded Display source; we re-append it via
         // `append_builtin_display` so the new `NameEnvironment` authorizes its exact `SourceId`.
-        if su
-            .key()
-            .logical_path()
-            .is_some_and(|p| p.as_str() == DISPLAY_PATH)
-            && name.starts_with("koven-std/")
-        {
+        if Some(sid) == snapshot.name_snapshot().names().builtin_display_source() {
             continue;
         }
         let orig_text = orig_sources.source_text(sid).ok()?;
@@ -59,13 +57,8 @@ pub(crate) fn recover_unit_snapshot(
         if su.id() == target_unit {
             new_target_sid = Some(new_sid);
         }
-        let desc = match su.key() {
-            SourceUnitKey::Rooted { root, logical_path } => {
-                UnitSourceDescriptor::new(root.as_str(), logical_path.as_str(), new_sid)
-            }
-            SourceUnitKey::MemoryDocument => UnitSourceDescriptor::memory_document(new_sid),
-        };
-        descriptors.push(desc);
+        let descriptor = &snapshot.name_snapshot().descriptors()[su.id().index()];
+        descriptors.push(descriptor.user_source_with_id(new_sid));
     }
 
     let (mut name_env, type_env) = standard_environments();
@@ -403,11 +396,7 @@ pub(crate) fn resolve_super_interface<'a>(
         names.index().declarations().iter().find(|decl| {
             decl.namespace() == Namespace::Type
                 && decl.name() == type_name
-                && (decl.source_unit() == source_unit
-                    || matches!(
-                        decl.visibility(),
-                        DeclarationVisibility::Public | DeclarationVisibility::Internal
-                    ))
+                && declaration_accessible(names, source_unit, decl)
                 && decl_matches_package(names, decl, pkg_segs)
         })?
     };
@@ -865,13 +854,7 @@ pub(crate) fn visible_declarations<'a>(
     for decl in names.index().declarations() {
         let same_file = decl.source_unit() == source_unit;
         let same_pkg = Some(decl.package()) == current_pkg;
-        if same_file
-            || (same_pkg
-                && matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                ))
-        {
+        if (same_file || same_pkg) && declaration_accessible(names, source_unit, decl) {
             shadowed_by_explicit.insert((ns_key(decl.namespace()), decl.name().to_owned()));
             out.push((decl.name().to_owned(), decl));
         }
@@ -907,10 +890,8 @@ pub(crate) fn visible_declarations<'a>(
             for decl in names.index().declarations() {
                 if decl_matches_package(names, decl, pkg_segs)
                     && decl.name() == target_name
-                    && matches!(
-                        decl.visibility(),
-                        DeclarationVisibility::Public | DeclarationVisibility::Internal
-                    )
+                    && declaration_accessible(names, source_unit, decl)
+                    && decl.visibility() != DeclarationVisibility::Private
                 {
                     shadowed_by_explicit
                         .insert((ns_key(decl.namespace()), exposed_name.to_owned()));
@@ -929,10 +910,8 @@ pub(crate) fn visible_declarations<'a>(
                     continue;
                 }
                 if decl_matches_package(names, decl, &segs)
-                    && matches!(
-                        decl.visibility(),
-                        DeclarationVisibility::Public | DeclarationVisibility::Internal
-                    )
+                    && declaration_accessible(names, source_unit, decl)
+                    && decl.visibility() != DeclarationVisibility::Private
                 {
                     out.push((decl.name().to_owned(), decl));
                 }

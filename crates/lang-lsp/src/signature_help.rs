@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
-    name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId, UnitSymbolId,
-    },
+    name_resolution::{CompilationUnitNames, Namespace, SourceUnitId, UnitSymbolId},
     source::SourceId,
     type_checking::{
         CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitTypeId, UnitTypeKind,
@@ -184,11 +182,8 @@ pub(crate) fn signature_help_at(
                         {
                             continue;
                         }
-                        let accessible = sibling.source_unit() == active_su
-                            || matches!(
-                                sibling.visibility(),
-                                DeclarationVisibility::Public | DeclarationVisibility::Internal
-                            );
+                        let accessible =
+                            crate::scope_query::declaration_accessible(names, active_su, sibling);
                         if accessible
                             && let Some(sib_sig) = typed.signatures().declaration(sibling.id())
                             && sib_sig.callable().is_some()
@@ -250,8 +245,13 @@ pub(crate) fn signature_help_at(
                             for sibling in nominal.members() {
                                 if sibling.name() == member.name()
                                     && !seen_member_spans.contains(&sibling.name_span())
-                                    && (inside_decl
-                                        || sibling.visibility() != DeclarationVisibility::Private)
+                                    && crate::scope_query::member_accessible(
+                                        names,
+                                        active_su,
+                                        decl,
+                                        sibling.visibility(),
+                                        inside_decl,
+                                    )
                                 {
                                     seen_member_spans.push(sibling.name_span());
                                     seen_sigs.push(callable_signature_key(
@@ -290,9 +290,13 @@ pub(crate) fn signature_help_at(
                                         if iface_member.name() == member.name()
                                             && !seen_member_spans
                                                 .contains(&iface_member.name_span())
-                                            && (inside_iface
-                                                || iface_member.visibility()
-                                                    != DeclarationVisibility::Private)
+                                            && crate::scope_query::member_accessible(
+                                                names,
+                                                active_su,
+                                                iface_decl,
+                                                iface_member.visibility(),
+                                                inside_iface,
+                                            )
                                         {
                                             let key = callable_signature_key(
                                                 iface_member,
@@ -324,8 +328,13 @@ pub(crate) fn signature_help_at(
                             for sibling in nominal.companion_members() {
                                 if sibling.name() == member.name()
                                     && !seen_member_spans.contains(&sibling.name_span())
-                                    && (inside_decl
-                                        || sibling.visibility() != DeclarationVisibility::Private)
+                                    && crate::scope_query::member_accessible(
+                                        names,
+                                        active_su,
+                                        decl,
+                                        sibling.visibility(),
+                                        inside_decl,
+                                    )
                                 {
                                     seen_member_spans.push(sibling.name_span());
                                     entries.push(callable_signature_entry(sibling, typed, names));
@@ -639,11 +648,7 @@ fn resolve_dot_callee_signatures(
                             .zip(qualifier.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::scope_query::declaration_accessible(names, source_unit, decl);
             if pkg_matches
                 && accessible
                 && let Some(sig) = typed.signatures().declaration(decl.id())
@@ -735,11 +740,7 @@ fn resolve_dot_callee_signatures(
                             .zip(pkg_segs.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::scope_query::declaration_accessible(names, source_unit, decl);
             if pkg_matches
                 && accessible
                 && let Some(nominal) = typed

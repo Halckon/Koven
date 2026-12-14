@@ -187,6 +187,30 @@ fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Fail
     Ok(())
 }
 
+/// 分量移出：字段属于根的类型，区间落在语句内，不带 receiver 标志。
+fn validate_component(input: &Input, place: Argument, span: Span) -> Result<(), Failure> {
+    let local = input
+        .locals
+        .get(place.local)
+        .ok_or(Failure::Invalid("invalid component local"))?;
+    if place
+        .field
+        .is_some_and(|FieldPlace { field, .. }| field.owner != local.ty)
+    {
+        return Err(Failure::Invalid(
+            "moved component belongs to a different owner type",
+        ));
+    }
+    if place.receiver
+        || place.span.start < span.start
+        || place.span.start >= place.span.end
+        || place.span.end > span.end
+    {
+        return Err(Failure::Invalid("invalid component span or receiver flag"));
+    }
+    Ok(())
+}
+
 /// 调用实参、写入与借用局部来源的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
     let fields: Vec<FieldPlace> = input
@@ -195,7 +219,9 @@ fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
         .flat_map(|block| &block.statements)
         .flat_map(|statement| match &statement.op {
             Op::CallUnit { arguments, .. } => arguments.as_slice(),
-            Op::Write(place) | Op::BorrowOpen { source: place, .. } => std::slice::from_ref(place),
+            Op::Write(place)
+            | Op::MoveComponent { place, .. }
+            | Op::BorrowOpen { source: place, .. } => std::slice::from_ref(place),
             _ => &[],
         })
         .filter_map(|argument| argument.field)
@@ -359,6 +385,18 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
                 Op::Write(place) => validate_write(input, place, statement.span)?,
+                Op::MoveComponent { place, element } => {
+                    if element && place.field.is_some() {
+                        return Err(Failure::Invalid("a moved element has no field"));
+                    }
+                    validate_component(input, place, statement.span)?;
+                }
+                Op::Escape(place) => {
+                    if place.field.is_some() {
+                        return Err(Failure::Invalid("an escape carries a whole local"));
+                    }
+                    validate_component(input, place, statement.span)?;
+                }
             }
         }
         if let Some(reason) = unsupported {
@@ -391,7 +429,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if crate::ownership::has_writes(input) {
-        return Err(Failure::Unsupported("写入只由 check_flow 检查"));
+        return Err(Failure::Unsupported(
+            "写入、分量移出与逃逸只由 check_flow 检查",
+        ));
     }
     if crate::ownership::has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));

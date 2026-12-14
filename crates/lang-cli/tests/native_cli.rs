@@ -109,6 +109,8 @@ mod io_file;
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
+#[path = "native_cli/io_stdin.rs"]
+mod io_stdin;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
 #[path = "native_cli/literal_operand.rs"]

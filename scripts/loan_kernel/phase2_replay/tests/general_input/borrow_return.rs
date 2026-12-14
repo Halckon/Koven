@@ -105,6 +105,9 @@ impl Builder<'_> {
     /// 投影一个返回值：普通函数整值交付，借用返回函数只读取已证明的来源。
     pub(super) fn returned(&mut self, expr: ExpressionId) -> Result<(), String> {
         let Some(contract) = self.borrow_return else {
+            if self.escape(expr, false)? {
+                return Ok(());
+            }
             return self.consume(expr);
         };
         // 类型不同即需要可空转换，前端以 L0162 拒绝（不存在已有的可空存储可借）。
