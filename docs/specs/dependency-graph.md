@@ -202,6 +202,7 @@ subgraph Gactive["现行 active"]
   S0941["S0941<br/>借入数组写入与活动 Result 字段的 Refine 支持"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
+  S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
 end
@@ -276,6 +277,7 @@ S0756 --> S0828
 S0760 --> S0843
 S0760 --> S0904
 S0764 --> S0779
+S0764 --> S0946
 S0766 --> S0770
 S0778 --> S0781
 S0778 --> S0784
@@ -635,6 +637,7 @@ ARCH --> S0953
 | SPEC-0941 | active | [0941-refine-array-write-result-field.md](active/0941-refine-array-write-result-field.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
+| SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](active/0953-sanitizer-all-run-ok.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
