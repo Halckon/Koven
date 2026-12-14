@@ -119,8 +119,13 @@ pub(super) fn add_super_interface_completions(
 
     let inside_iface = is_inside_nominal_decl(parsed_files, iface_decl, source_unit, cursor_offset);
     for member in iface_nominal.members() {
-        if crate::completion_kernel::member_accessible(inside_iface, member.visibility())
-            && !crate::scope_query::is_abstract_interface_method(parsed_files, member.name_span())
+        if crate::scope_query::member_accessible(
+            names,
+            source_unit,
+            iface_decl,
+            member.visibility(),
+            inside_iface,
+        ) && !crate::scope_query::is_abstract_interface_method(parsed_files, member.name_span())
             && matches_prefix(member.name(), prefix_lower)
         {
             insert_item(
@@ -136,12 +141,16 @@ pub(super) fn add_super_interface_completions(
         let inside_super =
             is_inside_nominal_decl(parsed_files, super_decl, source_unit, cursor_offset);
         for member in super_nominal.members() {
-            if !crate::completion_kernel::member_accessible(inside_super, member.visibility())
-                || crate::scope_query::is_abstract_interface_method(
-                    parsed_files,
-                    member.name_span(),
-                )
-                || !matches_prefix(member.name(), prefix_lower)
+            if !crate::scope_query::member_accessible(
+                names,
+                source_unit,
+                super_decl,
+                member.visibility(),
+                inside_super,
+            ) || crate::scope_query::is_abstract_interface_method(
+                parsed_files,
+                member.name_span(),
+            ) || !matches_prefix(member.name(), prefix_lower)
             {
                 continue;
             }

@@ -8,10 +8,12 @@ mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod closure;
+mod component;
 mod control;
 mod copyable;
 mod element;
 mod elvis;
+mod escape;
 mod expr;
 mod field_arg;
 mod intrinsic;
@@ -138,6 +140,8 @@ struct Builder<'a> {
     borrowed: Vec<UnitSymbolId>,
     /// 以未跟踪的 Copyable 值为根的借用局部（见 `borrow_local`）。
     copyable_borrows: Vec<UnitSymbolId>,
+    /// 值携带借用捕获的局部（Guide 07 borrowed closure 及捕获它的 move closure，见 `escape`）。
+    borrowed_closures: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -317,6 +321,7 @@ fn project_declaration(
             return Err("general: borrowed result declaration without a body".into());
         }
         let mut builder = Builder::new(src, source, bytes(node.span()), borrowed_receiver)?;
+        builder.reject_lambda_results(node.span(), body.and_then(|body| body.err()))?;
         if let Some((result, type_ref)) = result {
             let contract = builder.borrow_return_contract(result, type_ref, parameters, source)?;
             builder.borrow_return = Some(contract);
@@ -371,6 +376,7 @@ impl<'a> Builder<'a> {
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
             copyable_borrows: Vec::new(),
+            borrowed_closures: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -756,7 +762,10 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
+                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
+                let outer = std::mem::replace(&mut self.enclosing_loop, true);
                 self.read_expr(*condition)?;
+                self.enclosing_loop = outer;
                 self.looped(header, *body, None)
             }
             Statement::For {
@@ -913,11 +922,23 @@ impl Builder<'_> {
         if self.declare_closure(symbol, mutable, *initializer, span)? {
             return Ok(());
         }
+        // 携带借用的闭包值登记到局部，之后的逃逸由 `escape` 检查；可重新赋值的不跟踪。
+        if self.carries_borrow(*initializer)? {
+            if mutable {
+                return Err("general: var holding a borrowed closure".into());
+            }
+            self.borrowed_closures.push(symbol);
+        } else if self.hides_borrowed_closure(*initializer)? {
+            return Err("general: borrowed closure through a control expression".into());
+        }
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
-        self.reject_component_move(*initializer)?;
-        let mut value = self.value(*initializer)?;
+        let mut value = if self.reject_component_move(*initializer)? {
+            Val::Other
+        } else {
+            self.value(*initializer)?
+        };
         if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {

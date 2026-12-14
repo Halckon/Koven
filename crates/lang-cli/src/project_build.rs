@@ -67,12 +67,13 @@ pub(crate) fn emit_project_object(
     object: &Path,
     protected_outputs: &[&Path],
 ) -> Result<(), ProjectBuildError> {
-    let prepared = prepare_project_unit(manifest, protected_outputs)?;
+    let prepared = prepare_project_unit(manifest, protected_outputs, false)?;
     emit_unit_object(
         &prepared.snapshot,
         &prepared.types,
         UnitEntrySelection::Project {
             selector,
+            root_sources: &prepared.root_sources,
             resource_sources: prepared.resource_sources.as_ref(),
         },
         object,
@@ -81,6 +82,7 @@ pub(crate) fn emit_project_object(
 }
 
 pub(crate) struct PreparedProjectUnit {
+    pub(crate) root_sources: Vec<SourceId>,
     pub(crate) snapshot: UnitNameSnapshot,
     pub(crate) types: TypeEnvironment,
     pub(crate) test_sources: HashSet<SourceId>,
@@ -98,31 +100,45 @@ pub(crate) struct ProjectResourceSources {
 pub(crate) fn prepare_project_unit(
     manifest: &Path,
     protected_outputs: &[&Path],
+    qualify_source_names: bool,
 ) -> Result<PreparedProjectUnit, ProjectBuildError> {
-    prepare_unit(manifest, protected_outputs, ProjectMode::Production)
+    prepare_unit(
+        manifest,
+        protected_outputs,
+        ProjectMode::Production,
+        qualify_source_names,
+    )
 }
 
 /// 从同一次装载保留测试源身份，后续枚举与逐例发射可借用这份快照。
 pub(crate) fn prepare_test_project_unit(
     manifest: &Path,
 ) -> Result<PreparedProjectUnit, ProjectBuildError> {
-    prepare_unit(manifest, &[], ProjectMode::Test)
+    prepare_unit(manifest, &[], ProjectMode::Test, false)
 }
 
 fn prepare_unit(
     manifest: &Path,
     protected_outputs: &[&Path],
     mode: ProjectMode,
+    qualify_source_names: bool,
 ) -> Result<PreparedProjectUnit, ProjectBuildError> {
     let project = load_project_sources(manifest, mode).map_err(ProjectBuildError::Project)?;
     if mode == ProjectMode::Production {
-        validate_project_paths(manifest, &project, protected_outputs)?;
+        validate_project_paths(&project, protected_outputs)?;
     }
     let mut test_sources = HashSet::new();
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::with_capacity(project.sources().len());
+    let mut root_sources = Vec::new();
+    let has_dependencies = project.project_manifests().len() > 1;
     for source in project.sources() {
-        let source_name = format!("{}/{}", source.root_identity(), source.logical_path());
+        let local_path = format!("{}/{}", source.root_identity(), source.logical_path());
+        let source_name = if has_dependencies || qualify_source_names {
+            format!("{}:{local_path}", source.owner())
+        } else {
+            local_path
+        };
         // 不将宿主物理路径用作项目逻辑身份或诊断名称。
         let file_path = fs::canonicalize(source.presentation_path()).map_err(|error| {
             ProjectBuildError::InvalidPaths(format!(
@@ -145,11 +161,19 @@ fn prepare_unit(
         {
             test_sources.insert(source_id);
         }
-        descriptors.push(UnitSourceDescriptor::new(
-            source.root_identity(),
-            source.logical_path(),
-            source_id,
-        ));
+        if source.owner() == project.name() {
+            root_sources.push(source_id);
+        }
+        let descriptor =
+            UnitSourceDescriptor::new(source.root_identity(), source.logical_path(), source_id);
+        descriptors.push(if has_dependencies {
+            descriptor.with_project(
+                source.owner(),
+                &project.direct_dependencies()[source.owner()],
+            )
+        } else {
+            descriptor
+        });
     }
     let user_count = descriptors.len();
     // Classify only the IDs assigned to explicit user inputs, not root names
@@ -203,6 +227,7 @@ fn prepare_unit(
     let snapshot =
         analyze_unit_names(sources, descriptors, name_environment).map_err(UnitBuildError::from)?;
     Ok(PreparedProjectUnit {
+        root_sources,
         snapshot,
         types: type_environment,
         test_sources,
@@ -211,14 +236,18 @@ fn prepare_unit(
 }
 
 fn validate_project_paths(
-    manifest: &Path,
     project: &ProjectSourceSet,
     outputs: &[&Path],
 ) -> Result<(), ProjectBuildError> {
-    let manifest = fs::canonicalize(manifest).map_err(|error| ProjectBuildError::InspectPath {
-        path: manifest.to_path_buf(),
-        kind: error.kind(),
-    })?;
+    let manifests = project
+        .manifest_paths()
+        .map(|path| {
+            fs::canonicalize(path).map_err(|error| ProjectBuildError::InspectPath {
+                path: path.to_path_buf(),
+                kind: error.kind(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let sources = project
         .sources()
         .iter()
@@ -246,7 +275,7 @@ fn validate_project_paths(
     for output in outputs {
         if let Ok(output) = fs::canonicalize(output)
             && lang_cli_kernel::project_path_guard::decide_project_output_guard(
-                output == manifest,
+                manifests.contains(&output),
                 sources.contains(&output),
                 false,
                 false,
