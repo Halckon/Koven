@@ -26,6 +26,8 @@ DIVERGENCE_KINDS = ("silent-loss", "kernel-stricter", "span-differs", "kernel-fa
 STANDARD_SOURCES = "crates/lang-std/"
 # `kovenc check` 的内部或操作错误退出码（诊断为 1，panic 为 101）。
 OPERATIONAL_FAILURE = 2
+# check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
+KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
 
 @dataclass
@@ -115,6 +117,9 @@ def check(cli, files, root, jobs=1):
         totals.files += 1
         if crashed(result):
             failures.append(f"{name}: kovenc crashed (exit {result.returncode})")
+            continue
+        if result.returncode not in KNOWN_EXIT_CODES:
+            failures.append(f"{name}: unexpected kovenc check exit {result.returncode}")
             continue
         try:
             report = parse(result.stderr)

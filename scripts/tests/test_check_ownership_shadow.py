@@ -56,7 +56,7 @@ if 'CRASH' in source:
     sys.exit(101)
 if os.environ.get('KOVEN_OWNERSHIP_SHADOW') == '1' and 'REPORT:' in source:
     sys.stderr.write(source.split('REPORT:', 1)[1].replace('\\\\n', '\\n'))
-sys.exit(2 if 'ICE' in source else 1 if 'ERR' in source else 0)
+sys.exit(7 if 'ODD' in source else 2 if 'ICE' in source else 1 if 'ERR' in source else 0)
 """
 
 
@@ -108,6 +108,21 @@ class CheckTest(unittest.TestCase):
             totals, failures = gate.check(cli, ["a.ko", "b.ko", "c.ko"], root, jobs=2)
         self.assertEqual([failure.split(":")[0] for failure in failures], ["a.ko", "b.ko"])
         self.assertEqual(totals.functions, 3)
+
+    def test_unknown_exit_code_fails_even_with_a_report(self):
+        # check 只约定 0、1、2；新增的退出码不能被当成正常结果静默计数。
+        _, failures = self.run_gate(a=AGREE, b=AGREE)
+        self.assertEqual(failures, [])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cli = root / "kovenc"
+            cli.write_text(FAKE_CLI)
+            cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+            (root / "a.ko").write_text("ODD REPORT:" + AGREE.replace("\n", "\\n"))
+            (root / "b.ko").write_text("REPORT:" + AGREE.replace("\n", "\\n"))
+            _, failures = gate.check(cli, ["a.ko", "b.ko"], root)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("exit 7", failures[0])
 
     def test_gate_that_compared_nothing_fails(self):
         # 开关失效或报告整体消失时每个文件都“无报告”，门禁不能因此通过。
