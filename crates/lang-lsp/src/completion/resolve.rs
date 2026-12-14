@@ -138,6 +138,7 @@ fn describe_target_markdown(
         .find(|u| u.id() == target_unit)?;
     let target_text = sources.source_text(target_source.source_id()).ok()?;
     let (signature, doc_comment) = crate::ide_features::describe_target(
+        sources,
         names,
         typed,
         parsed_files,

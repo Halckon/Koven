@@ -4,6 +4,7 @@ pub(crate) mod doc_comments;
 pub(crate) mod inlay_hint_resolve;
 mod keyword_literal_hover;
 mod member_hover;
+mod override_hover;
 
 use std::collections::BTreeMap;
 
@@ -76,6 +77,7 @@ pub(crate) fn hover_at(
             (None, None, None)
         };
         let (signature, doc_comment) = describe_target(
+            sources,
             names,
             typed,
             parsed_files,
@@ -265,6 +267,7 @@ pub(crate) fn prepare_rename_at(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn describe_target(
+    sources: &SourceMap,
     names: &CompilationUnitNames,
     typed: Option<&CompilationUnitTypes>,
     parsed_files: &[ParsedFile],
@@ -378,9 +381,17 @@ pub(crate) fn describe_target(
             });
             let header = substituted.unwrap_or(raw_header);
             if !header.is_empty() {
-                let docs = extract_leading_doc_comment(
+                let own_docs = extract_leading_doc_comment(
                     target_text,
                     ast_span.map_or(target_span.start(), Span::start),
+                );
+                let docs = override_hover::enrich_override_method_docs(
+                    sources,
+                    names,
+                    typed,
+                    parsed_files,
+                    target_span,
+                    own_docs,
                 );
                 return (Some(header), docs);
             }

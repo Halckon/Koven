@@ -548,19 +548,6 @@ pub(super) fn workspace_symbol_response(
             list
         }
     };
-    syms.sort_by(|a, b| {
-        (
-            a.name.as_str(),
-            a.location.uri.as_str(),
-            a.location.range.start.line,
-            a.location.range.start.character,
-        )
-            .cmp(&(
-                b.name.as_str(),
-                b.location.uri.as_str(),
-                b.location.range.start.line,
-                b.location.range.start.character,
-            ))
-    });
+    symbols::sort_workspace_symbols(&mut syms, &params.query);
     Ok(Some(WorkspaceSymbolResponse::Flat(syms)))
 }
