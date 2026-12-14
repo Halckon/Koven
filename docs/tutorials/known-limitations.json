@@ -2,11 +2,6 @@
   "version": 1,
   "limitations": [
     {
-      "id": "nullable-scalar-field",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "size=7\n"
-    },
-    {
       "id": "try-on-library-call",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "err\n"
