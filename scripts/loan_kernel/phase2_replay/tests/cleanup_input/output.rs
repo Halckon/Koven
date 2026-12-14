@@ -1,5 +1,5 @@
 //! 普通打印发生在下一条所有权操作之前。析构打印由轨迹选中实际释放的构造实例。
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::{
         ResourceId,
         trace::{self, Disposition},

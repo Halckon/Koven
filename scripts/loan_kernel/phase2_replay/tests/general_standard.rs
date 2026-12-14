@@ -10,7 +10,7 @@ mod output_host;
 
 use general_input::{project, project_with_standard};
 use host::standard::SOURCES;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 use std::{fs, path::Path};
 
 const PRE: &str = "import koven.io.Path\n\

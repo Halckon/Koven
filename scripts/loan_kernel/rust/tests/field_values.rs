@@ -1,6 +1,6 @@
 //! 四份原始 .ko 的手写类型化调用。绝对字节锚点也要能切出当前源码的相应 token。
-use koven_offline_kernel::field_values::{Field, Input, Outcome, ValueParameter, ValueUse, check};
-use koven_offline_kernel::input::{Mode, Span, TypeClass};
+use lang_frontend_kernel::field_values::{Field, Input, Outcome, ValueParameter, ValueUse, check};
+use lang_frontend_kernel::input::{Mode, Span, TypeClass};
 
 const PAIR: usize = 0;
 const RESOURCE: usize = 1;

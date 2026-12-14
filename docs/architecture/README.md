@@ -78,6 +78,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | single 外层非Resource Map正常耗尽的phi/carrier与边界 | [Map loop owner运输](map-loop-owner-carry.md) |
 | Map receiver清理身份、key return与Group临时值 | [Map调用前缀](map-call-prefixes.md) |
 | borrowed closure owned 交付与 known-clean 值证明 | [Closure 逃逸检查](borrowed-closure-escape.md) |
+| 所有权内核投影与影子对照（ADR-0048） | [所有权内核影子对照](ownership-kernel-shadow.md) |
 | 同步 Borrow 容器生成与 callable 当前捕获证明 | [Borrowed generator](borrowed-container-generation.md) |
 | lambda expected 类型与临时 owned capture 清理 | [move literal 前端事实](expected-move-literals.md) |
 | 泛型 helper 的 Function canonical 只读替换 | [Callable 类型替换](canonical-callable-specialization.md) |
