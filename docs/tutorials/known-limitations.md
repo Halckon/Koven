@@ -6,22 +6,6 @@
 `kovenc build`／`run` 以退出码 2 失败。每条给出可运行的绕行写法。`scripts/check_known_limitations.py`
 逐条实测：限制不再复现或绕行写法输出不符时检查失败，本页随之删改，不会过期。
 
-## 类带可空标量字段
-
-字段类型为 `Int?`、`Long?` 等可空标量的普通 class，构造或读取都无法原生编译。
-
-```koven limit-nullable-scalar-field
-class Entry(val name: String, val size: Long?)
-fun main() { val e = Entry("a", 7L); println(e.name) }
-```
-
-绕行：改用非空字段并单独记录是否存在。
-
-```koven fix-nullable-scalar-field
-class Entry(val name: String, val size: Long, val hasSize: Boolean)
-fun main() { val e = Entry("a", 7L, true); if (e.hasSize) { println("size=${e.size}") } else { println("no size") } }
-```
-
 ## Elvis 作为调用实参
 
 `?:` 表达式直接作为函数实参无法原生编译。
