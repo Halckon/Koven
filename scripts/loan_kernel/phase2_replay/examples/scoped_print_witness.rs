@@ -12,7 +12,7 @@ mod host;
 #[path = "../tests/host/output.rs"]
 mod output_host;
 
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 use std::{
     env,
     ffi::OsString,

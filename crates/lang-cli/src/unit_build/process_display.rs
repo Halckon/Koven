@@ -52,6 +52,7 @@ pub(super) fn complete_selected<'a>(
                 environment,
                 completed,
                 ResourceIntake::Project(sources),
+                None,
             )?;
             return Ok((checked, entry));
         }
@@ -74,6 +75,7 @@ pub(super) fn complete_selected<'a>(
             environment,
             completed,
             ResourceIntake::Disabled,
+            None,
         )?;
         return Ok((checked, entry));
     }

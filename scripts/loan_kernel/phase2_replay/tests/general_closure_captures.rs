@@ -13,7 +13,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(val n: Int)\n\
 class Box2(var a: Res, var n: Int)\n\

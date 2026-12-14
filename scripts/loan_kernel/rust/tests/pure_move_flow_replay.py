@@ -25,7 +25,7 @@ RETURN_PATHS = {
 }
 
 # 直接在 Rust 接收端检查每个实际局部和作用域事件，独立于下面的 Python 导出逻辑。
-RUST_PRELUDE = """use koven_offline_kernel::{Failure, cleanup::trace::Replay, input::*, ownership::{check_flow, unique_prior_move}};
+RUST_PRELUDE = """use lang_frontend_kernel::{Failure, cleanup::trace::Replay, input::*, ownership::{check_flow, unique_prior_move}};
 
 fn check_fixture_shape(input: &Input, scoped_count: usize) {
     let local_count = 2 + scoped_count;
@@ -139,14 +139,14 @@ def case_test(name):
 
 
 def main():
-    kernel = Path(__file__).resolve().parents[1]
+    kernel = Path(__file__).resolve().parents[4] / "crates" / "lang-frontend-kernel"
     tests = "\n".join(case_test(name) for name in SCOPED_COUNTS)
     with TemporaryDirectory(prefix="koven-pure-move-") as directory:
         package = Path(directory)
         (package / "tests").mkdir()
         (package / "Cargo.toml").write_text(
             '[package]\nname = "pure-move-flow-replay"\nversion = "0.0.0"\nedition = "2024"\n'
-            f'[dependencies]\nkoven-offline-kernel = {{ path = {json.dumps(str(kernel), ensure_ascii=False)} }}\n',
+            f'[dependencies]\nlang-frontend-kernel = {{ path = {json.dumps(str(kernel), ensure_ascii=False)} }}\n',
             encoding="utf-8")
         (package / "tests" / "flow.rs").write_text(RUST_PRELUDE + tests, encoding="utf-8")
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", str(package / "Cargo.toml"),
