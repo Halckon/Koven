@@ -1,0 +1,193 @@
+//! SPEC-0957：owned Elvis 结果作调用实参、在循环体内汇合，以及回退读取另一已收窄局部。
+use super::assert_both_native_entries;
+
+/// 供各用例共用的可空 String / 普通类生产者与借用、own 形参消费者。
+const PRELUDE: &str = r#"
+class Tag(val name: String)
+fun find(k: Int): String? {
+    if (k == 0) { return null }
+    return "f" + "${k}"
+}
+fun tag(k: Int): Tag? {
+    if (k == 0) { return null }
+    return Tag("t" + "${k}")
+}
+fun show(s: String) { println("show " + s) }
+fun take(own s: String) { println("take " + s) }
+fun both(n: Int, s: String) { println("${n} " + s) }
+fun wrap(s: String): String = "[" + s + "]"
+fun tagName(t: Tag): String = t.name.clone()
+"#;
+
+fn program(body: &str) -> String {
+    format!("{PRELUDE}{body}")
+}
+
+/// Elvis 直接作外部函数、借用形参、own 形参、前置标量实参之后与嵌套调用的实参；`return`
+/// 与表达式体中的包裹调用同样准入。左侧调用只求值一次，回退只在缺值时求值。
+#[test]
+fn elvis_call_argument_delivers_the_joined_value() {
+    assert_both_native_entries(
+        &program(
+            r#"
+fun r(k: Int): String { return wrap(find(k) ?: "w") }
+fun e(k: Int): String = wrap(find(k) ?: "e")
+fun main() {
+    println(find(0) ?: "missing")
+    println(find(1) ?: "m1")
+    show(find(0) ?: "x")
+    show(find(2) ?: "x")
+    take(find(0) ?: "y")
+    take(find(3) ?: "y")
+    both(7, find(0) ?: "z")
+    println(tagName(tag(0) ?: Tag("dflt")))
+    println(tagName(tag(4) ?: Tag("dflt")))
+    println(find(0) ?: "a" + "b")
+    println((find(5)) ?: "p")
+    val t = find(0)
+    println(t ?: "named")
+    println(r(0))
+    println(r(1))
+    println(e(0))
+    println(e(2))
+}
+"#,
+        ),
+        b"missing\nf1\nshow x\nshow f2\ntake y\ntake f3\n7 z\ndflt\nt4\nab\nf5\nnamed\n[w]\n[f1]\n[e]\n[f2]\n",
+    );
+}
+
+/// String 与普通类载荷的 Elvis 在 while、区间与列表 for、loop、嵌套循环中逐轮汇合；
+/// 汇合之后的 break / continue 与具名可空局部作左侧同样可用。
+#[test]
+fn elvis_joins_inside_loop_bodies() {
+    assert_both_native_entries(
+        &program(
+            r#"
+fun main() {
+    var i = 0
+    while (i < 3) {
+        val s = find(i) ?: "none"
+        println(s)
+        i = i + 1
+    }
+    val words = listOf("a", "bb")
+    for (w in words) {
+        val s = find(0) ?: w + "!"
+        println(s)
+    }
+    for (k in 0..3) {
+        val s = find(k) ?: "n${k}"
+        println(s)
+        if (k == 1) { break }
+    }
+    var j = 0
+    loop {
+        val t = tag(j) ?: Tag("lt")
+        println(t.name)
+        j = j + 1
+        if (j > 1) { break }
+    }
+    for (a in 0..1) {
+        for (b in 0..1) {
+            val n = a * b
+            println(find(n) ?: "z")
+        }
+    }
+    var m = 0
+    while (m < 3) {
+        val n = m
+        m = m + 1
+        val s = find(n) ?: "skip"
+        if (m == 1) { continue }
+        println(s)
+    }
+    for (q in 0..1) {
+        val o = find(q)
+        val s = o ?: "x${q}"
+        show(s)
+    }
+}
+"#,
+        ),
+        b"none\nf1\nf2\na!\nbb!\nn0\nf1\nlt\nt1\nz\nz\nz\nf1\nf1\nf2\nshow x0\nshow f1\n",
+    );
+}
+
+/// 回退读取另一已收窄的可空局部：该局部的最后一次使用在回退里时，前端在存在边的分支出口
+/// 结束它，两条边离开时活动视图一致。具名与调用临时值左侧、循环体内、调用实参、分支内
+/// 收窄与回退借用普通类局部都可构建；该局部之后仍被使用时两条边都不结束其视图。
+#[test]
+fn elvis_fallback_reads_another_narrowed_local() {
+    assert_both_native_entries(
+        &program(
+            r##"
+fun named(k: Int): String {
+    val kept = find(1)
+    if (kept == null) { return "early" }
+    val other = find(k)
+    return other ?: kept + "!"
+}
+fun call(k: Int): String {
+    val kept = find(1)
+    if (kept == null) { return "early" }
+    return find(k) ?: kept + "?"
+}
+fun later(k: Int): String {
+    val kept = find(1)
+    if (kept == null) { return "early" }
+    val s = find(k) ?: kept + "#"
+    println(s)
+    return kept
+}
+fun scoped(k: Int): String {
+    val kept = find(2)
+    if (kept != null) {
+        val s = find(k) ?: kept + "%"
+        return s
+    }
+    return "none"
+}
+fun looped() {
+    val kept = find(1)
+    if (kept == null) { return }
+    for (i in 0..2) {
+        val s = find(i) ?: kept + "@"
+        println(s)
+    }
+    println(find(0) ?: kept + "&")
+}
+fun classField(k: Int): String {
+    val h = Tag("h" + "x")
+    return find(k) ?: tagName(h) + "!"
+}
+fun branchReturn(own o: String?, c: Boolean): String {
+    val p: String? = find(1)
+    if (p != null) {
+        if (c) {
+            return o ?: "x"
+        }
+    }
+    if (p != null) { println(p) }
+    return "tail"
+}
+fun main() {
+    println(named(0))
+    println(named(3))
+    println(call(0))
+    println(call(4))
+    println(later(0))
+    println(scoped(0))
+    println(scoped(5))
+    looped()
+    println(classField(0))
+    println(classField(6))
+    println(branchReturn(null, true))
+    println(branchReturn("o" + "k", true))
+    println(branchReturn(null, false))
+}
+"##,
+        ),
+        b"f1!\nf3\nf1?\nf4\nf1#\nf1\nf2%\nf5\nf1@\nf1\nf2\nf1&\nhx!\nf6\nx\nok\nf1\ntail\n",
+    );
+}

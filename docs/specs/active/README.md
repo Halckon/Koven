@@ -1,5 +1,7 @@
 # Active Specs
 
+[SPEC-0957：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退](0957-elvis-value-delivery.md)。
+
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。

@@ -1,0 +1,146 @@
+//! Statement positions where the owned Elvis joins are admitted (SPEC-0920/0922/0957).
+use super::super::RefineInputs;
+use lang_frontend::{
+    ast::{ExpressionId, StatementId},
+    parser::{Expression, Item, Statement, VariableKind},
+    type_checking::{Copyability, ParameterMode, UnitCallTarget, UnitExpressionId},
+};
+
+/// SPEC-0920/0922/0957: the Elvis is a statement-level `val` initializer or `return`
+/// value of the block body, or the sole value of a call argument in such a position
+/// (including an expression statement). It is reached only through nested `block { }`
+/// bodies, the branches of statement-position `if` and subject-less `when`, and loop
+/// bodies. Lambda bodies are never entered; a loop body only adds a loop frame whose
+/// view marks the builder restores per edge and compares at the join.
+pub(in crate::ssa::refine) fn top_level_value(
+    inputs: &RefineInputs<'_>,
+    body: StatementId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let elements = match ast.statements().get(body).map(|node| node.payload()) {
+        Ok(Statement::Block { elements } | Statement::ControlBody { elements }) => elements,
+        _ => return false,
+    };
+    elements
+        .iter()
+        .any(|statement| statement_value(inputs, *statement, expression))
+}
+
+/// One statement of a searched body: a `val` initializer, a `return` value, an
+/// expression-statement call, a nested `block { }`, a loop body, or a
+/// statement-position `if` / subject-less `when` whose branches are searched in turn.
+fn statement_value(
+    inputs: &RefineInputs<'_>,
+    statement: StatementId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    match ast.statements().get(statement).map(|node| node.payload()) {
+        Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
+            top_level_value(inputs, statement, expression)
+        }
+        // SPEC-0957: the loop condition / source is evaluated before the body, so a
+        // body statement starts without pending loans of its own.
+        Ok(Statement::While { body, .. } | Statement::For { body, .. } | Statement::Loop { body, .. }) => {
+            top_level_value(inputs, *body, expression)
+        }
+        Ok(Statement::LocalVariable { declaration }) => {
+            ast.items().get(*declaration).is_ok_and(|item| {
+                matches!(item.payload(),
+                    Item::Variable { kind: VariableKind::Val, initializer, .. }
+                        if *initializer == expression || call_argument(inputs, *initializer, expression))
+            })
+        }
+        Ok(Statement::Expression {
+            expression: statement,
+        }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
+            Ok(Expression::Return {
+                value: Some(value), ..
+            }) => *value == expression || call_argument(inputs, *value, expression),
+            Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
+            Ok(Expression::If {
+                then_branch,
+                else_branch,
+                ..
+            }) => {
+                top_level_value(inputs, *then_branch, expression)
+                    || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
+            }
+            // Only a subject-less `when`: a subject may keep a loan or payload view
+            // open across the entries, which the join's entry checks refuse.
+            Ok(Expression::When {
+                subject: None,
+                entries,
+                ..
+            }) => entries
+                .iter()
+                .any(|entry| top_level_value(inputs, entry.body, expression)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// SPEC-0957: `expression` is a positional, unmarked actual of a direct top-level or
+/// external declaration call without receiver or type arguments (possibly nested in
+/// such calls). Every earlier actual is a Copyable literal or name read, so at most
+/// their argument loans are pending when the Elvis is lowered and no owned temporary
+/// is; the Elvis result is then an ordinary argument temporary whose cleanup the
+/// frontend plans at the call.
+pub(super) fn call_argument(
+    inputs: &RefineInputs<'_>,
+    call: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(Expression::Call { arguments, .. }) =
+        ast.expressions().get(call).map(|node| node.payload())
+    else {
+        return false;
+    };
+    let Some(descriptor) = inputs.typed.call(at(call)) else {
+        return false;
+    };
+    // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
+    // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
+    let Some(position) = arguments.iter().position(|actual| {
+        actual.value == expression || call_argument(inputs, actual.value, expression)
+    }) else {
+        return false;
+    };
+    let actual = &arguments[position];
+    let simple_read = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            Ok(Expression::Literal(_) | Expression::Name) => return true,
+            _ => return false,
+        }
+    };
+    matches!(
+        descriptor.target(),
+        UnitCallTarget::Declaration(_) | UnitCallTarget::External(_)
+    ) && descriptor.receiver().is_none()
+        && descriptor.instance().type_arguments().is_empty()
+        && arguments.len() == descriptor.arguments().len()
+        && actual.named_prefix.is_none()
+        && actual.mode_marker.is_none()
+        && descriptor
+            .arguments()
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| {
+                argument.argument_index() == index
+                    && argument.parameter_index() == index
+                    && !argument.crosses_thread()
+                    && matches!(
+                        argument.mode(),
+                        ParameterMode::Value | ParameterMode::Borrow
+                    )
+                    && (index >= position
+                        || (inputs.typed.copyability(argument.parameter_type())
+                            == Copyability::Copyable
+                            && simple_read(arguments[index].value)))
+            })
+}

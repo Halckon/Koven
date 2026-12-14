@@ -12,11 +12,6 @@
       "stdout": "err\n"
     },
     {
-      "id": "elvis-call-argument",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "missing\n"
-    },
-    {
       "id": "nullable-string-payload-test",
       "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with MissingFact\n",
       "stdout": "eof\n"

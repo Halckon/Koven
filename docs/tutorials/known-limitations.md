@@ -45,22 +45,6 @@ fun show(): Result<Unit, IoError> { val text = load("/nonexistent/x")?; println(
 fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
 ```
 
-## Elvis 作为调用实参
-
-`?:` 表达式直接作为函数实参无法原生编译。
-
-```koven limit-elvis-call-argument
-fun find(k: Int): String? { if (k == 0) { return null }; return "found" }
-fun main() { println(find(0) ?: "missing") }
-```
-
-绕行：先绑定到局部 `val`。
-
-```koven fix-elvis-call-argument
-fun find(k: Int): String? { if (k == 0) { return null }; return "found" }
-fun main() { val s = find(0) ?: "missing"; println(s) }
-```
-
 ## 在分支内直接判空 `Result<String?, E>` 的载荷
 
 `is Ok` 分支里直接写 `r.success == null` 时后端报内部模型错误（`InvalidModel`／`MissingFact`）。

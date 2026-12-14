@@ -223,20 +223,11 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         // SPEC-0920: views of other bindings (for example an earlier early-return
-        // narrowing) may stay active across the join, but none may involve the operand,
-        // and the null edge must leave exactly the same views active.
-        let views = |builder: &Self| -> Vec<_> {
-            builder
-                .active_views
-                .iter()
-                .map(|view| (view.symbol, view.slot))
-                .collect()
-        };
-        let entry_views = views(self);
-        if !self.loops.is_empty()
-            || entry_views.iter().any(|(viewed, _)| *viewed == symbol)
+        // narrowing) may stay active across the join, but none may involve the operand.
+        // SPEC-0957: both edges must leave the same views active (see `JoinViews`).
+        let entry = JoinViews::capture(self);
+        if entry.views.iter().any(|view| view.symbol == symbol)
             || !self.pending_views.is_empty()
-            || !self.pending_call_loans.is_empty()
             || !self.temporaries.is_empty()
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
@@ -277,20 +268,24 @@ impl Builder<'_, '_> {
         self.sync_dead();
         if !self.dead.contains(&symbol)
             || !self.temporaries.is_empty()
-            || views(self) != entry_views
             || !self.pending_views.is_empty()
-            || !self.pending_call_loans.is_empty()
+            || self.pending_call_loans != entry.call_loans
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
         {
             return Err(invalid());
         }
+        let absent_exit = JoinViews::capture(self);
         self.goto(join, span)?;
+        entry.restore(self);
         self.enter(present);
         let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.dead.insert(symbol);
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        if !absent_exit.matches(self) {
+            return Err(invalid());
+        }
         self.goto(join, span)?;
         self.enter(join);
         Ok(Lowered::Value(result))
@@ -311,17 +306,8 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
-        let views = |builder: &Self| -> Vec<_> {
-            builder
-                .active_views
-                .iter()
-                .map(|view| (view.symbol, view.slot))
-                .collect()
-        };
-        let entry_views = views(self);
-        if !self.loops.is_empty()
-            || !self.pending_views.is_empty()
-            || !self.pending_call_loans.is_empty()
+        let entry = JoinViews::capture(self);
+        if !self.pending_views.is_empty()
             || !self.temporaries.is_empty()
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
@@ -365,15 +351,16 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
         if !self.temporaries.is_empty()
-            || views(self) != entry_views
             || !self.pending_views.is_empty()
-            || !self.pending_call_loans.is_empty()
+            || self.pending_call_loans != entry.call_loans
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
         {
             return Err(invalid());
         }
+        let absent_exit = JoinViews::capture(self);
         self.goto(join, span)?;
+        entry.restore(self);
         self.enter(present);
         self.temporaries = aliases;
         let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
@@ -383,8 +370,58 @@ impl Builder<'_, '_> {
         }
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        if !absent_exit.matches(self) {
+            return Err(invalid());
+        }
         self.goto(join, span)?;
         self.enter(join);
         Ok(Lowered::Value(result))
+    }
+}
+
+/// SPEC-0957: the views active on one owned Elvis edge, with the enclosing loops' view
+/// marks and the loans of earlier call arguments. The null edge may end a narrowed view
+/// inside the fallback (its binding's last use) when the frontend ends the same binding
+/// on the present edge's branch exit, so the join compares the two exits with each
+/// other rather than with the entry state. Pending argument loans (an Elvis passed as a
+/// later call argument) stay untouched on both edges.
+struct JoinViews {
+    views: Vec<View>,
+    loop_marks: Vec<usize>,
+    call_loans: Vec<Slot>,
+}
+
+impl JoinViews {
+    fn capture(builder: &Builder<'_, '_>) -> Self {
+        Self {
+            views: builder.active_views.clone(),
+            loop_marks: builder.loops.iter().map(|frame| frame.views).collect(),
+            call_loans: builder.pending_call_loans.clone(),
+        }
+    }
+
+    /// Rewinds to the entry state before lowering the second edge.
+    fn restore(&self, builder: &mut Builder<'_, '_>) {
+        builder.active_views.clone_from(&self.views);
+        for (frame, mark) in builder.loops.iter_mut().zip(&self.loop_marks) {
+            frame.views = *mark;
+        }
+        builder.pending_call_loans.clone_from(&self.call_loans);
+    }
+
+    /// Both edges reach the join with the same active views and loop marks.
+    fn matches(&self, builder: &Builder<'_, '_>) -> bool {
+        builder.active_views.len() == self.views.len()
+            && builder
+                .active_views
+                .iter()
+                .zip(&self.views)
+                .all(|(left, right)| left.symbol == right.symbol && left.slot == right.slot)
+            && builder
+                .loops
+                .iter()
+                .map(|frame| frame.views)
+                .eq(self.loop_marks.iter().copied())
+            && builder.pending_call_loans == self.call_loans
     }
 }

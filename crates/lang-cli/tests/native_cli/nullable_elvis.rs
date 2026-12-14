@@ -367,50 +367,6 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0920 复审：回退读取另一被收窄的可空局部时，只有缺值边会结束其视图，两条边状态不同，
-/// 因此不准入；构建必须以 UnsupportedNode 结构化失败，而不是 InvalidModel。去掉 Elvis 的同形程序可构建。
-#[test]
-fn owned_nullable_elvis_rejects_a_fallback_that_reads_another_narrowed_local() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    let fixture = r#"
-fun pick(present: Boolean): String? {
-    if (present) { return "val" + "ue" }
-    return null
-}
-fun go(present: Boolean): String {
-    val kept = pick(present)
-    if (kept == null) { return "early" }
-    val other = pick(false)
-    return other ?: kept + "!"
-}
-fun main(): Unit { println(go(true)) }
-"#;
-    let build = |name: &str| {
-        let output = directory.join(name);
-        run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            output.as_os_str(),
-        ])
-    };
-    fs::write(
-        &source,
-        fixture.replace("other ?: kept + \"!\"", "kept + \"!\""),
-    )
-    .unwrap();
-    let control = build("control");
-    assert_eq!(control.status.code(), Some(0), "{control:?}");
-
-    fs::write(&source, fixture).unwrap();
-    let built = build("elvis");
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
-}
-
 /// SPEC-0921：调用临时值作 Copyable Elvis 左侧。左侧调用只求值一次，fallback 只在
 /// 缺值时求值；0 与 false 等合法载荷不得被当作缺值。
 #[test]
@@ -494,53 +450,11 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0921：fallback 读取另一个已窄化的可空局部时，两条边的活动视图不同，准入必须
-/// 拒绝并退化为 UnsupportedNode，不得进入 refine 后报 InvalidModel。
+/// SPEC-0921 复审 / SPEC-0957：前端把未选定的调用临时值 Elvis 回退按读取规划，回退本身是
+/// MoveOnly place（移动局部或 own 形参）时会交付一个前端仍持有的 owner，准入必须拒绝为
+/// UnsupportedNode。回退中借用或读字段的形状由 SPEC-0957 放开（见 `elvis_value_delivery`）。
 #[test]
-fn owned_call_temporary_elvis_rejects_a_fallback_that_reads_a_narrowed_local() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    let fixture = r#"
-fun pick(present: Boolean): String? {
-    if (present) { return "val" + "ue" }
-    return null
-}
-fun go(present: Boolean): String {
-    val kept = pick(present)
-    if (kept == null) { return "early" }
-    return pick(false) ?: kept + "!"
-}
-fun main(): Unit { println(go(true)) }
-"#;
-    let build = |name: &str| {
-        let output = directory.join(name);
-        run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            output.as_os_str(),
-        ])
-    };
-    fs::write(
-        &source,
-        fixture.replace("pick(false) ?: kept + \"!\"", "kept + \"!\""),
-    )
-    .unwrap();
-    let control = build("control");
-    assert_eq!(control.status.code(), Some(0), "{control:?}");
-
-    fs::write(&source, fixture).unwrap();
-    let built = build("elvis");
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
-}
-
-/// SPEC-0921 复审：前端不为可正常完成的调用临时值 Elvis 规划分支清理，fallback 中对
-/// MoveOnly 绑定的移动、借用或字段读取无法在两条边上对齐，准入必须拒绝为 UnsupportedNode。
-#[test]
-fn owned_call_temporary_elvis_rejects_fallbacks_touching_move_only_bindings() {
+fn owned_call_temporary_elvis_rejects_fallbacks_moving_move_only_places() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     let prelude = r#"
@@ -554,8 +468,6 @@ fun nameOf(tag: Tag): String = "n"
     for (index, tail) in [
         "fun g(flag: Boolean): String {\n    val loc = \"lo\" + \"c\"\n    val a = s(flag) ?: loc\n    return a\n}",
         "fun h(own p: String, flag: Boolean): String = s(flag) ?: p\nfun g(flag: Boolean): String = h(\"p\" + \"q\", flag)",
-        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: h.name + \"!\"\n    return a\n}",
-        "fun g(flag: Boolean): String {\n    val h = Tag(\"h\" + \"x\")\n    val a = s(flag) ?: nameOf(h)\n    return a\n}",
     ]
     .into_iter()
     .enumerate()
@@ -665,12 +577,11 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0922：循环体、带 subject 的 `when`、作为取值的 `if` 与 lambda 体仍不在准入位置；
-/// 这些位置的入口状态可能带循环或待定借用，必须退化为 UnsupportedNode 而非 InvalidModel。
-/// 复审：分支内 Elvis 所在路径随后 return、而另一个窄化中的 owned 可空局部在别的路径仍被
-/// 使用时，前端把它的析构挂在 Elvis 分支出口，会在一条边上结束其视图，同样必须拒绝。
+/// SPEC-0922：带 subject 的 `when`、作为取值的 `if` 与 lambda 体仍不在准入位置；这些位置的
+/// 入口状态可能带待定借用，必须退化为 UnsupportedNode 而非 InvalidModel。循环体与“分支内
+/// return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0957 放开。
 #[test]
-fn nested_owned_elvis_rejects_loops_subject_when_and_value_if() {
+fn nested_owned_elvis_rejects_subject_when_value_if_and_lambda() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     let prelude = r#"
@@ -681,10 +592,8 @@ fun s(flag: Boolean): String? {
 fun run(body: () -> Unit) { body() }
 "#;
     for (index, tail) in [
-        "fun g(flag: Boolean): String {\n    var i = 0\n    while (i < 1) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        i = i + 1\n    }\n    return \"r\"\n}",
         "fun g(flag: Boolean): String {\n    val n = 1\n    when (n) {\n        1 -> {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        else -> println(\"e\")\n    }\n    return \"r\"\n}",
         "fun g(flag: Boolean): String {\n    val x = if (flag) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        1\n    } else {\n        0\n    }\n    return \"${x}\"\n}",
-        "fun h(own o: String?, c: Boolean, d: Boolean): String {\n    val p: String? = s(c)\n    if (p != null) {\n        if (d) {\n            return o ?: \"x\"\n        }\n    }\n    println(\"mid\")\n    if (p != null) {\n        println(p)\n    }\n    return \"tail\"\n}\nfun g(flag: Boolean): String = h(s(flag), flag, flag)",
         "fun g(flag: Boolean): String {\n    run {\n        if (flag) {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        println(\"t\")\n    }\n    return \"r\"\n}",
     ]
     .into_iter()
