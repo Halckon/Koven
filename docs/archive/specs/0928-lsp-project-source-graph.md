@@ -1,10 +1,10 @@
 # SPEC-0928：编辑器消费本地模块源码图
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：接入多模块编辑器会话时 · **唯一真源**：本切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：接入多模块编辑器会话时 · **唯一真源**：本切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | LSP 工具层，复用 Phase 2 名称与类型分析 |
 | 前置 Spec | SPEC-0957；[本地源码模块决策](../../adr/accepted/0046-local-source-modules.md) |
 | 生态归属 | [M3 单项目多模块](../../development/ecosystem/M3.md)，阶段 3A |
@@ -30,3 +30,7 @@
 - macOS 上，LSP 301 项单元测试与 2 项 stdio 测试通过。两项既有 stdio 在一次运行中触发 10 秒超时，最终用原阈值重跑完整套件通过。
 - 使用同一 report/textkit 导出分别验证默认和带 `--workspace-manifest` 的语言服务器。两种模式都能从应用跳到库，库 overlay 改为 internal 后消费者在 import 处报 L0149，关闭后恢复。磁盘模式的 save 和清单变更通知也纳入验证。
 - 独立复审发现，补全接口实现时可能把间接依赖中无法拼写的参数和返回类型替换为 Any 与 Unit。回归验证仅在调用方能够拼写完整 override 签名时提供该修改。
+
+## 分支验收
+
+[PR #832](https://github.com/Halckon/Koven/pull/832) 的实现提交 `b493f352f` 已通过 [Ubuntu 与 macOS 双宿主 CI](https://github.com/Halckon/Koven/actions/runs/49161964303)。本片按上述范围结项，具体编辑器客户端与多模块用户测试联验仍由 [M3](../../development/ecosystem/M3.md) 追踪。

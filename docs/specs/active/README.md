@@ -3,6 +3,8 @@
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
+
+[SPEC-0946：普通类的可空标量字段布局](0946-nullable-scalar-class-field.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](0940-ordinary-receiver-and-result-cleanup-refine.md)。
@@ -304,7 +306,3 @@ actual-main CI [38150175528](https://github.com/Halckon/Koven/actions/runs/38150
 - [完成 Spec Archive](../../archive/specs/README.md)：只按需追溯原验收
 
 - [0369 CLI 最终调试产物](../../archive/specs/0369-final-debug-artifacts.md)：实现已合入 main，本机 macOS 定向与真实 LLDB 断点验收通过并归档；部分发布失败例外保留为后续独立议题。
-
-[SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
-[SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
-[SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。

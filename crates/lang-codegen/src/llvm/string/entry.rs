@@ -353,7 +353,8 @@ fn define_borrowed_arguments_wrapper<'ctx>(
 
     builder.position_at_end(call);
     let array = container::build_header(&builder, layout.header, buffer, count, "argv.owner")?;
-    let owner_slot = builder.build_alloca(layout.header, "argv.owner.slot")?;
+    let owner_slot =
+        super::super::stack_slot::entry_alloca(&builder, layout.header, "argv.owner.slot")?;
     builder.build_store(owner_slot, array)?;
     let value = builder.build_call(
         target,

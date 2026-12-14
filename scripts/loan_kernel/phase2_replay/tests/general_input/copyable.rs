@@ -6,7 +6,7 @@ use super::Builder;
 use koven_offline_kernel::input::TypeClass;
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::{UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{Expression, ParameterModeMarker},
     type_checking::{ParameterMode, UnitCallReceiverOrigin, UnitTypeId},
 };
@@ -69,6 +69,21 @@ impl Builder<'_> {
                 _ => None,
             },
         )
+    }
+
+    /// 名称是否指向局部或形参（不含常量；顶层只允许 `const val`，Guide 05）。
+    pub(super) fn local_name(&self, expr: ExpressionId) -> Result<bool, String> {
+        let Some(symbol) = self.symbol_of(expr)? else {
+            return Ok(false);
+        };
+        if symbol.source_unit() != self.src.unit {
+            return Ok(false);
+        }
+        Ok(self.src.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols()
+            .get(symbol.symbol().index())
+            .is_some_and(|s| matches!(s.kind(), SymbolKind::Variable | SymbolKind::ValueParameter)))
     }
 
     /// 函数区间内出现在独占位置的名称所指的符号（含 lambda 体内）。只取直接是名称的表达式；字段、

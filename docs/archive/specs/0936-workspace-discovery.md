@@ -1,10 +1,10 @@
 # SPEC-0936：磁盘工作区发现、热重载与成员切换
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：配置多模块工作区会话时 · **唯一真源**：本切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：配置多模块工作区会话时 · **唯一真源**：本切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | CLI 项目发现、LSP 会话及 Phase 2 的既有访问检查 |
 | 前置 Spec | SPEC-0928 |
 | 生态归属 | [M3](../../development/ecosystem/M3.md) 阶段 3B |
@@ -29,3 +29,7 @@
 - 主干安全调用与本地模块整合后，直接依赖允许访问公开字段，间接依赖及 internal 字段分别触发 L0174、L0149。见 [跨项目可见性回归](../../../crates/lang-frontend/tests/local_project_visibility.rs)。
 - 本机 301 项 LSP 单测及 2 项既有 stdio 测试通过。真实双进程验证了修改依赖路径后跳转到新文件、热重载保留共享库 overlay、无效选择继续使用原图及 null 恢复默认成员。
 - 独立复审发现已离开闭包的文档可能被过期事件覆盖。修复后复验，v7 打开、切出后接受 v8 增量、忽略重复打开及非递增更新，切回后版本仍为 v8，跳转正确。默认单文件协议保留旧版本处理约定。
+
+## 分支验收
+
+[PR #832](https://github.com/Halckon/Koven/pull/832) 的实现提交 `b493f352f` 已通过 [Ubuntu 与 macOS 双宿主 CI](https://github.com/Halckon/Koven/actions/runs/49161964303)。本片按上述范围结项，具体编辑器客户端与多模块用户测试联验仍由 [M3](../../development/ecosystem/M3.md) 追踪。

@@ -268,7 +268,7 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 .iter()
                 .position(Option::is_none)
                 .ok_or_else(|| unsupported("more than two simultaneous scoped slots"))?;
-            let raw = self.builder.build_alloca(layout.value, "scoped.raw")?;
+            let raw = self.entry_alloca(layout.value.into(), "scoped.raw")?;
             lifetime(
                 self.context,
                 self.llvm,

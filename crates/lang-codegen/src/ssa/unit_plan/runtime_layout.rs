@@ -346,7 +346,8 @@ pub(crate) fn resolve_nominal_runtime_field_types(
 }
 
 /// 递归 recipe 支持 `List`、单参数普通 class、直接 owner 参数，以及普通 class 的 `MutableList`。
-/// 顶层 nullable 另接受 String、direct owner parameter，或非泛型 ordinary class 中的非泛型
+/// 顶层 nullable 另接受 String、Copyable 标量（SPEC-0946：`DirectoryEntry.size: Long?`）、
+/// direct owner parameter，或非泛型 ordinary class 中的非泛型
 /// class 与 value class（SPEC-0927：`NetError.endpoint: SocketAddr?`）；
 /// 其余 nullable recipe 不因类型闭合而自动放行；可空堆句柄的 payload 定义由 type mapper 完成。
 fn supported_nested_runtime_field_recipe(
@@ -357,6 +358,7 @@ fn supported_nested_runtime_field_recipe(
     if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(template) {
         if direct_owner_type_parameter(typed, owner, *inner)
             || typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            || nullable_scalar_field_inner(typed, *inner)
         {
             return true;
         }
@@ -378,6 +380,28 @@ fn supported_nested_runtime_field_recipe(
         );
     }
     supported_nested_runtime_field_recipe_with(typed, owner, template, &mut BTreeSet::new())
+}
+
+/// SPEC-0946：直接可空字段的 Copyable 标量内层，与 `T?` 代入标量后同走 ADR-0033 内联可空布局
+/// （存在位 + 内联载荷），不引入新布局；`Unit?` 与枚举等其余内层不在本准入内。
+fn nullable_scalar_field_inner(typed: &CompilationUnitTypes, inner: UnitTypeId) -> bool {
+    matches!(
+        typed.types().get(inner),
+        Some(UnitTypeKind::Builtin(
+            BuiltinType::Boolean
+                | BuiltinType::Char
+                | BuiltinType::Float
+                | BuiltinType::Double
+                | BuiltinType::Byte
+                | BuiltinType::Short
+                | BuiltinType::Int
+                | BuiltinType::Long
+                | BuiltinType::UByte
+                | BuiltinType::UShort
+                | BuiltinType::UInt
+                | BuiltinType::ULong
+        ))
+    )
 }
 
 fn supported_nested_runtime_field_recipe_with(
