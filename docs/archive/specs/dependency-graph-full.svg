@@ -1096,6 +1096,7 @@
   <path d="M 1620 413 C 26884 413, 26884 578, 52148 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 413 C 27280 413, 27280 569, 52940 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11916 101 C 33088 101, 33088 1202, 54260 1202" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11916 101 C 35200 101, 35200 257, 58484 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 12444 110 C 33484 110, 33484 257, 54524 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13236 101 C 34408 101, 34408 248, 55580 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13644 120 C 13644 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1104,6 +1105,8 @@
   <path d="M 53060 138 C 53060 170, 52532 7208, 52532 7240" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14292 110 C 34936 110, 34936 248, 55580 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14556 110 C 33352 110, 33352 6029, 52148 6029" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14820 110 C 36652 110, 36652 257, 58484 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 16404 110 C 37444 110, 37444 257, 58484 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 16932 110 C 35464 110, 35464 890, 53996 890" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53852 120 C 53852 152, 53852 188, 53852 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 34764 138 C 34764 170, 3084 188, 3084 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5108,6 +5111,10 @@
   <text x="55964" y="417" text-anchor="middle" font-size="13">泛型 class 的 com</text>
   <text x="55964" y="435" text-anchor="middle" font-size="13">panion 泛型工厂原生构</text>
   <text x="55964" y="453" text-anchor="middle" font-size="13">建</text>
+  <rect x="58484" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="58604" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
+  <text x="58604" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
+  <text x="58604" y="279" text-anchor="middle" font-size="13">fine 支持</text>
   <rect x="1908" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="2028" y="555" text-anchor="middle" font-size="13">SPEC-0955</text>
   <text x="2028" y="573" text-anchor="middle" font-size="13">消除单次前端检查中的重复校验</text>

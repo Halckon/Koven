@@ -147,6 +147,34 @@ fn is_inout_base(function: &Function, dependencies: &ReborrowDependencies, loan:
                 .is_some_and(|origins| origins.len() == 1))
 }
 
+/// SPEC-0952：多层成员路径赋值的独占字段借用基——精确 Inout 根、局部 owner 根的
+/// 独占借用，或在它们之上逐层取得的独占字段借用。
+fn is_exclusive_field_chain_base(
+    function: &Function,
+    dependencies: &ReborrowDependencies,
+    loan: LoanId,
+) -> bool {
+    is_inout_base(function, dependencies, loan)
+        || is_exclusive_local_root_loan(function, loan)
+        || exclusive_field_base(function, loan)
+            .is_some_and(|base| is_exclusive_field_chain_base(function, dependencies, base))
+}
+
+/// `borrow.exclusive (root_place owner)`：局部 owner 根本身的独占借用。
+fn is_exclusive_local_root_loan(function: &Function, loan: LoanId) -> bool {
+    let defining = |entity| match function.entity(entity)?.definition {
+        Definition::InstructionResult {
+            instruction,
+            index: 0,
+        } => function.instruction(instruction).map(|i| &i.operation),
+        _ => None,
+    };
+    matches!(defining(EntityId::Loan(loan)), Some(Operation::BorrowBegin {
+        place,
+        kind: LoanKind::Exclusive,
+    }) if matches!(defining(EntityId::Place(*place)), Some(Operation::RootPlace { .. })))
+}
+
 pub(super) fn exclusive_field_base(function: &Function, origin: LoanId) -> Option<LoanId> {
     let Definition::InstructionResult {
         instruction,
@@ -187,7 +215,7 @@ pub(super) fn apply(
             match lang_codegen_kernel::receiver_field_gate::check_heap_field_loan_precheck(
                 state.loans.contains(&base),
                 loan_kind(function, base) == LoanKind::Shared,
-                is_inout_base(function, reborrows, base),
+                is_exclusive_field_chain_base(function, reborrows, base),
             ) {
                 lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::LoanInactive => {
                     errors.push(error(
@@ -221,6 +249,8 @@ pub(super) fn apply(
             };
             if let Some(active) = state.loans.iter().copied().find(|active| {
                 !reborrows.same_origin(base, *active)
+                    // SPEC-0952：base 的精确祖先借用已被逐层再借用挂起，不构成冲突。
+                    && !reborrows.has_exact_ancestor(base, *active)
                     && (exclusive || loan_kind(function, *active) == LoanKind::Exclusive)
                     && aliases.overlap(EntityId::Loan(base), EntityId::Loan(*active))
                     && !aliases

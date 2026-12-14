@@ -113,6 +113,8 @@ mod io_stdout;
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/nested_field_assignment.rs"]
+mod nested_field_assignment;
 #[path = "native_cli/net_ipv6_preflight.rs"]
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
