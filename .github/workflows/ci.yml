@@ -454,8 +454,8 @@ jobs:
           if-no-files-found: error
       - name: Known limitations still reproduce (SPEC-0944)
         run: python3 scripts/check_known_limitations.py
-      # 影子对照只依赖前端与内核的纯判定，与宿主平台无关，只在 Linux 跑一次（SPEC-0965）。
-      - name: Ownership shadow comparison has no divergence (SPEC-0965)
+      # 影子对照只依赖前端与内核的纯判定，与宿主平台无关，只在 Linux 跑一次（SPEC-0970）。
+      - name: Ownership shadow comparison has no divergence (SPEC-0970)
         if: runner.os == 'Linux'
         timeout-minutes: 15
         run: python3 scripts/check_ownership_shadow.py

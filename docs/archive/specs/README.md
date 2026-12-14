@@ -1,6 +1,6 @@
 # 完成 Specs
 
-- [SPEC-0965](0965-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
+- [SPEC-0970](0970-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
 
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 

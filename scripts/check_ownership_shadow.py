@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPEC-0965：所有权影子对照门禁。
+"""SPEC-0970：所有权影子对照门禁。
 
 对 git 跟踪的每个用户 `.ko`（标准库源码除外）在 `KOVEN_OWNERSHIP_SHADOW=1` 下运行
 `kovenc check`，汇总影子报告。任何分歧（静默丢失、内核更严、区间不同、内核失败）、进程崩溃、
