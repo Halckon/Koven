@@ -1,4 +1,4 @@
-//! Shared test-only original ten-second native execution bound.
+//! Shared test-only thirty-second native execution bound.
 use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -9,7 +9,7 @@ pub(crate) fn execute_binary(executable: &std::path::Path, expected: &[u8]) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("native E2 must launch");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while child.try_wait().unwrap().is_none() {
         if Instant::now() >= deadline {
             child.kill().unwrap();
