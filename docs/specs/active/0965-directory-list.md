@@ -102,7 +102,7 @@ kind（File／Directory／Symlink／Other）与 `size: Long?`，读取元信息�
 
 ## 剩余不确定性
 
-- -9（打包结果超过 Int.MAX_VALUE 字节，与 maxEntries 无关，是 `size` 原语可表示的上限）需要约 800 万个条目才会触发，本片按 LimitExceeded 报告，
-  未经用户单独确认，也没有原生用例。
+- -9（打包结果超过 Int.MAX_VALUE 字节，与 maxEntries 无关，是 `size` 原语可表示的上限）需要约 800 万个条目才会触发，本片按 LimitExceeded 报告；
+  2026-12-14 用户确认采用该归类。仍没有原生用例。
 - “条目在调用中消失”无法在测试中确定性复现，只由宿主分类覆盖，没有原生验证。
 - glibc 2.33 之前不导出 `fstatat` 符号；ADR-0026 未规定 glibc 下限，CI 的 Ubuntu 26.04 满足。
