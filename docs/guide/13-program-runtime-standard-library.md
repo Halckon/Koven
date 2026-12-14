@@ -1,8 +1,8 @@
-# Koven v0.81：程序入口、Runtime 与标准库
+# Koven v0.83：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.83） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.83 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -238,7 +238,7 @@ kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>..
   单段 selector 精确表示默认 package 的函数。它不经过当前文件 import，不接受 alias、wildcard、
   root identity、logical file path、类型 member 或 overload signature 文本。不能按该 grammar
   解析的 selector 是 CLI usage error，不进入 package lookup。
-- selector 在完整、validated compilation unit 的 package/declaration index 上解析。entry 必须是
+- selector 在完整、validated compilation unit 的 package/declaration index 上解析。entry 必须属于所选根项目，是
   有 body、顶层、非泛型的 `public` 或 `internal` 具名函数；顶层 `private` 只具有 source-unit identity，
   不能由 project selector 绕过可见性或用文件路径消歧。
 
@@ -308,11 +308,10 @@ kovenc help | --help | -h
   单文件与 project 的 `build`/`run` 遇到 frontend 诊断同样以 `1` 结束。
 - `help`、`--help`、`-h` 把完整命令用法写到 stdout 并以 `0` 结束。
 
-本节不定义 manifest target/default entry、依赖解析、lock、跨 compilation-unit import/ABI、
-多 object、library artifact、安装/发布、cross target、缓存或全项目 conventional main。无依赖
-dependency-aware build 不属于现行语言，必须等待独立 manifest、ABI 与构建规范。
-
----
+项目还可声明 [本地源码依赖与 workspace](../adr/accepted/0046-local-source-modules.md)。
+`check --workspace <project.toml>` 逐成员检查各自闭包；加 `--member <name>` 只检查一个成员。
+`build/run --workspace <project.toml> --member <name>` 针对该成员，后续参数同 project 模式。
+一次 build 只为选定成员生成一个可执行文件。远程包、版本求解、lockfile 和分别编译的 ABI 留待后续合同。
 
 ## 标准所有权原语与字符串分层
 
@@ -520,6 +519,10 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 #### 标准流与便利文件
 
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
+readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回
+InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节
+超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。
+EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄；先操作失败再关闭失败时保留操作错误，

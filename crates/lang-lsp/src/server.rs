@@ -16,8 +16,9 @@ use lsp_types::{
     InitializeResult, Location, LogMessageParams, MessageType, PublishDiagnosticsParams,
     ServerInfo, Uri,
     notification::{
-        DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-        DidSaveTextDocument, LogMessage, Notification as LspNotification, PublishDiagnostics,
+        DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument,
+        DidOpenTextDocument, DidSaveTextDocument, LogMessage, Notification as LspNotification,
+        PublishDiagnostics,
     },
     request::{
         CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
@@ -119,21 +120,19 @@ pub(crate) fn run_with_options(
         }
     };
     let explicit_source_set = source_set.is_some();
-    let source_set = match source_set {
-        Some(config) => Some(config),
-        None if options.workspace_manifest => {
-            match workspace_manifest::discover_source_set(&initialize_params) {
-                Ok(discovered) => discovered,
-                Err(error) => {
-                    let _ = send_log(
-                        &connection,
-                        format!("workspace project.toml discovery skipped: {error}"),
-                    );
-                    None
-                }
-            }
+    let mut member = initialize_params
+        .initialization_options
+        .as_ref()
+        .and_then(|value| value.pointer("/koven/member"))
+        .cloned()
+        .unwrap_or_default();
+    let (source_set, discovery_error) = if options.workspace_manifest && !explicit_source_set {
+        match notifications::discover(&initialize_params, &member) {
+            Ok(config) => (config, None),
+            Err(error) => (None, Some(error)),
         }
-        None => None,
+    } else {
+        (source_set, None)
     };
     let (mut state, initial_publications) = match source_set {
         Some(config) => match UnitSession::new_with_options(
@@ -186,6 +185,9 @@ pub(crate) fn run_with_options(
         }),
     };
     connection.initialize_finish(initialize_id, serde_json::to_value(initialize_result)?)?;
+    if let Some(error) = discovery_error {
+        notifications::report_discovery_error(&connection, error)?;
+    }
     if let Some(publications) = initial_publications {
         publish_unit(&connection, &publications)
             .map_err(|error| ServerError::Internal(error.to_string()))?;
@@ -314,6 +316,7 @@ pub(crate) fn run_with_options(
                     options,
                     &initialize_params,
                     explicit_source_set,
+                    &mut member,
                 ) {
                     send_log(&connection, error.to_string())?;
                 }
@@ -368,15 +371,20 @@ fn handle_notification(
     options: ServerOptions,
     initialize_params: &InitializeParams,
     explicit_source_set: bool,
+    member: &mut serde_json::Value,
 ) -> Result<(), NotificationError> {
-    if notification.method.as_str() == DidChangeWatchedFiles::METHOD {
+    if matches!(
+        notification.method.as_str(),
+        DidChangeWatchedFiles::METHOD | DidChangeConfiguration::METHOD
+    ) {
         if options.workspace_manifest && !explicit_source_set {
-            notifications::handle_watched_files(
+            notifications::handle_workspace(
                 connection,
                 notification,
                 state,
                 options,
                 initialize_params,
+                member,
             )?;
         }
         return Ok(());
@@ -392,6 +400,13 @@ fn handle_notification(
             )
         }
         SessionState::Unit { session, fallback } => {
+            // 显式图的文本由客户端提供，保存事件只刷新磁盘发现图的基线。
+            if explicit_source_set
+                && session.is_graph()
+                && notification.method == DidSaveTextDocument::METHOD
+            {
+                return Ok(());
+            }
             let doc_uri = notification_document_uri(&notification);
             let in_session = doc_uri
                 .as_ref()
@@ -454,6 +469,9 @@ fn handle_single_document_notification_with_options(
         DidOpenTextDocument::METHOD => {
             let params: DidOpenTextDocumentParams = serde_json::from_value(notification.params)?;
             let uri = params.text_document.uri;
+            if allow_incremental && documents.contains_key(uri.as_str()) {
+                return Ok(());
+            }
             let document = OpenDocument::analyze(
                 &uri,
                 params.text_document.version,
@@ -467,6 +485,16 @@ fn handle_single_document_notification_with_options(
             let Some(existing) = documents.get(params.text_document.uri.as_str()) else {
                 return Ok(());
             };
+            // 脱离所选成员的文档仍可能重新加入，不能让旧编辑覆盖较新版本。
+            if allow_incremental
+                && crate::unit_session_kernel::check_overlay_change(
+                    Some(existing.version()),
+                    params.text_document.version,
+                )
+                .is_err()
+            {
+                return Ok(());
+            }
             let new_text = if allow_incremental {
                 let current_text = existing
                     .analysis
@@ -888,6 +916,7 @@ impl From<serde_json::Error> for ServerError {
 
 #[derive(Debug)]
 enum NotificationError {
+    Discovery(workspace_manifest::WorkspaceManifestError),
     Json(serde_json::Error),
     Analysis(AnalysisError),
     Mapping(DiagnosticMappingError),
@@ -900,6 +929,7 @@ enum NotificationError {
 impl fmt::Display for NotificationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Discovery(error) => error.fmt(formatter),
             Self::Json(error) => write!(formatter, "invalid notification params: {error}"),
             Self::Analysis(error) => write!(formatter, "document analysis failed: {error}"),
             Self::Mapping(error) => write!(formatter, "diagnostic mapping failed: {error}"),

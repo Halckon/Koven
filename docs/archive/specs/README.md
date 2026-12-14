@@ -2,6 +2,10 @@
 
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 
+- [SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
+- [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
+- [SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。
+
 - [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
 
 - [SPEC-0955](0955-frontend-check.md)：在所有权分析中复用类型事实校验，减少类型检查的声明与签名复制。
