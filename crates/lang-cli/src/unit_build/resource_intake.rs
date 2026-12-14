@@ -46,7 +46,14 @@ impl ResourceIntake {
         let (Some(owner), Some(body), Some(callee)) = (
             declared_in(*declaration),
             source(caller.source_unit()),
-            declared_in(proof.callee()),
+            match proof.callee() {
+                lang_frontend::type_checking::UnitCallableTarget::Declaration(declaration) => {
+                    declared_in(declaration)
+                }
+                lang_frontend::type_checking::UnitCallableTarget::Symbol(symbol) => {
+                    source(symbol.source_unit())
+                }
+            },
         ) else {
             return false;
         };

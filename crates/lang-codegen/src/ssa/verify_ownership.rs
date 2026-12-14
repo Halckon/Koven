@@ -1,4 +1,5 @@
 mod channel;
+mod net;
 mod operation;
 mod string;
 use operation::apply_operation;

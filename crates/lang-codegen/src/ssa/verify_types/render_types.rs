@@ -107,6 +107,7 @@ pub(in crate::ssa) fn write_type_kind(output: &mut String, kind: &SsaTypeKind) -
             ChannelEnd::Sender => write!(output, "sender<t{}>", element.index()),
             ChannelEnd::Receiver => write!(output, "receiver<t{}>", element.index()),
         },
+        SsaTypeKind::NetHandle => output.write_str("net_handle"),
         SsaTypeKind::Unit => output.write_str("unit"),
         SsaTypeKind::Uninhabited => output.write_str("uninhabited"),
         SsaTypeKind::Boolean => output.write_str("bool"),

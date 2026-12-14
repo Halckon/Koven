@@ -127,6 +127,9 @@ python3 scripts/check_preview_release.py \
 
 在可读取候选和实际测试提交的可信 checkout 中，用有 Actions 读取权限的 `gh` 核对同一次运行。
 PR 实际测试合流须与候选同树。测试与候选提交相同时可省略 `--test-commit`。
+若普通主干推送只跑了 Linux，请在 `main` 仍指向该候选时手动触发完整 CI（`workflow_dispatch`），
+并核对实际 run 的 `head_sha` 和构建源码等于候选；若已推进，不得静默改用新提交。
+定时回归即使为同一 SHA，也不是本联合验收所接受的发布证据。
 
 ```sh
 python3 scripts/check_release_actions.py \

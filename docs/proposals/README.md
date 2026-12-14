@@ -5,6 +5,7 @@
 Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先级。已选 String.clone 部分
 已移入 guide，剩余候选仍未启用；普通开发任务不要读取本目录。
 
+- [用户项目测试工具 `kovenc test`（M1-S4）](kovenc-test.md)
 - [v0.44 类型、控制流与基础集合补全](v0.44-language-completion.md)：选定规则已启用，后继候选与实施验收分开
 - [v0.46 v1 待决规则定稿](v0.46-language-decisions.md)：规则已由 Guide v0.46 启用，保留范围与验收要求
 - [unsafe 与 FFI 边界](unsafe-and-ffi-boundary.md)：v0.46 从 Guide 13 移出的 `extern`/`RawPtr`/`unsafe` 草图，v2 再议
@@ -14,6 +15,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)
 - [线程所有权转移（M6）](thread-transfer.md)
+- [同步 Socket 的 Guide 13 候选条文（koven.net，NET0 切片）](sync-socket-net.md)：§2–§4 已由 Guide v0.79 启用
 - [通用借用访问结果（M2B）](general-borrow-access-results.md)
 - [借用结果声明与类型合同比较](borrow-access-contract-comparison.md)
 - [Map / MutableMap 所有权候选](map-ownership.md)

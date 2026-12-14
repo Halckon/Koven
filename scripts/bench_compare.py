@@ -32,19 +32,44 @@ def statistics(values):
                 min=min(values), max=max(values))
 
 
-def noisy(metric, stats):
+def noise_rules(metric, stats):
     if not stats:
-        return False
+        return []
     spread = stats['max'] - stats['min']
     if metric == 'artifact_bytes':
-        return spread != 0
+        return ['size_changed'] if spread else []
     # RSS has no time-valued floor. Keep RSS in KiB throughout.
     floor_mad, floor_range = (5, 10) if metric.endswith('_ms') else (0, 0)
-    return (stats['mad'] > max(floor_mad, stats['median'] * 0.10) or
-            spread > max(floor_range, stats['median'] * 0.20))
+    rules = []
+    if stats['mad'] > max(floor_mad, stats['median'] * 0.10):
+        rules.append('mad')
+    if spread > max(floor_range, stats['median'] * 0.20):
+        rules.append('range')
+    return rules
 
 
-def collect_sample(sample, warm_count):
+def timing_extrema(metric, values, stats, cycles, warm_count):
+    """Locate the first observed tie in the same ordered values used for statistics."""
+    source = {'check_wall_ms': 'check', 'check_cpu_ms': 'check', 'build_wall_ms': 'build', 'build_cpu_ms': 'build',
+              'first_run_ms': 'first_run', 'run_wall_ms': 'warm_runs'}[metric]
+    per_cycle = warm_count if source == 'warm_runs' else 1
+    extrema = {}
+    for end in ('min', 'max'):
+        cycle_index, hot_index = divmod(values.index(stats[end]), per_cycle)
+        cycle = cycles[cycle_index]
+        entry = {'round': cycle['round']}
+        invocation = cycle[source]
+        if source == 'warm_runs':
+            entry['warm_run'] = hot_index + 1
+            invocation = invocation[hot_index]
+        # Historical wall-time observations do not require a companion CPU value.
+        cpu = invocation.get('cpu_ms')
+        entry['cpu_ms'] = cpu if type(cpu) in (int, float) and math.isfinite(cpu) and cpu >= 0 else None
+        extrema[end] = entry
+    return extrema
+
+
+def collect_sample(sample, warm_count, check_only=False):
     """Extract successful invocations; a partially failed sample contributes nothing."""
     def measure(invocation, field):
         if invocation['ok'] is not True or invocation['exit_code'] != 0 or invocation['timed_out']:
@@ -53,6 +78,12 @@ def collect_sample(sample, warm_count):
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
             raise ValueError(f'invalid {field}: {value}')
         return value
+
+    if check_only:
+        check = sample['check']
+        if any(check[key + '_len'] != 0 or check[key + '_b64'] != '' for key in ('stdout', 'stderr')):
+            raise ValueError('nonempty output from successful check')
+        return {'check_wall_ms': [measure(check, 'wall_ms')], 'check_cpu_ms': [measure(check, 'cpu_ms')]}
 
     runs = sample['warm_runs']
     if not isinstance(runs, list) or len(runs) != warm_count:
@@ -136,12 +167,36 @@ def classify(metric, program, row, failed, rounds, known_toolchain, comparison):
     return 'increase' if delta > 0 else 'decrease'
 
 
+def paired_observation(metrics, collected):
+    """Only report corroborated short shifts. Never override the investigation threshold."""
+    wall = metrics['check_wall_ms']
+    if wall['status'] != 'within_threshold' or metrics['check_cpu_ms']['noisy_sides']:
+        return None
+    delta = wall['delta']
+    relative, _ = THRESHOLDS['check_wall_ms']
+    limit = max(relative * wall['base']['median'], wall['base']['mad'] + wall['head']['mad'])
+    # Median subtraction can round a decimal tie just above the relative threshold.
+    if abs(delta) <= limit or math.isclose(abs(delta), limit, rel_tol=1e-14):
+        return None
+    # The validated schedule aligns formal values by round despite alternating AB/BA.
+    for key in metrics:
+        for a, b in zip(collected['base'][key], collected['head'][key]):
+            if (b - a) * delta <= 0:
+                return None
+    return 'increase' if delta > 0 else 'decrease'
+
+
 def summarize(raw):
-    if raw['schema'] != 'koven-bench-raw/1' or raw['protocol'] != 'v1':
-        raise ValueError('expected one koven-bench-raw/1 session with protocol v1')
+    identity = raw['schema'], raw['protocol']
+    check_only = identity == ('koven-bench-check-raw/1', 'check-v1')
+    if not check_only and identity != ('koven-bench-raw/1', 'v1'):
+        raise ValueError('unknown benchmark schema or protocol')
     config = raw['config']
-    rounds, warm_count = config['rounds'], config['warm_runs']
-    if any(type(n) is not int or n < 1 for n in (rounds, warm_count)):
+    if check_only and ('warm_runs' in config or 'runtime_measurement' in config):
+        raise ValueError('check-only sessions cannot include runtime settings')
+    rounds = config['rounds']
+    warm_count = 0 if check_only else config['warm_runs']
+    if type(rounds) is not int or rounds < 1 or (not check_only and (type(warm_count) is not int or warm_count < 1)):
         raise ValueError('rounds and warm_runs must be positive integers')
     if not isinstance(raw['compilers'], dict):
         raise ValueError('missing compiler identities')
@@ -153,6 +208,10 @@ def summarize(raw):
     if not isinstance(programs, dict) or not programs:
         raise ValueError('missing program identities')
     known_toolchain = validate_session_identity(raw)
+    linux = raw['host']['os'] == 'linux'
+    measurement = config.get('runtime_measurement', 'direct-wait4')
+    if measurement != 'direct-wait4' and not (linux and measurement == 'linux-fork-wait4'):
+        raise ValueError('unsupported runtime measurement for this host')
     if paired and rounds % 2:
         raise ValueError('A/B requires balanced AB/BA rounds')
     samples = raw['samples']
@@ -177,41 +236,79 @@ def summarize(raw):
     if paired:
         binaries_match = raw['compilers']['base']['sha256'] == raw['compilers']['head']['sha256']
         comparison = 'same_binary' if binaries_match else 'different_binaries'
-    result.update(schema='koven-bench-summary/1', comparison=comparison, programs={})
+    metric_names = ('check_wall_ms', 'check_cpu_ms') if check_only else METRICS
+    schema = 'koven-bench-check-summary/1' if check_only else 'koven-bench-summary/1'
+    result.update(schema=schema, comparison=comparison, programs={})
     for name, program in programs.items():
         if type(program['tier']) is not int or program['tier'] not in (1, 2):
             raise ValueError(f'{name}: unknown tier')
         if type(program['runtime_aggregate']) is not bool:
             raise ValueError(f'{name}: invalid runtime_aggregate')
-        collected = {side: {m: [] for m in METRICS} for side in sides}
+        collected = {side: {m: [] for m in metric_names} for side in sides}
+        cycles = {side: [] for side in sides}
         failures = {side: 0 for side in sides}
         for sample in groups[name]:
             r, side = sample['round'], sample['side']
+            if check_only and set(sample) != {'program', 'round', 'side', 'ok', 'check'}:
+                raise ValueError('invalid check-only sample')
             if type(sample['ok']) is not bool:
                 raise ValueError(f'{name}: invalid status')
             if not sample['ok']:
                 failures[side] += 1
                 continue
-            values = collect_sample(sample, warm_count if r else 0)
+            values = collect_sample(sample, warm_count if r else 0, check_only)
             if r:
+                cycles[side].append(sample)
                 for m, measurements in values.items():
                     collected[side][m].extend(measurements)
         metrics = {}
-        for m in METRICS:
+        for m in metric_names:
             row = {side: statistics(collected[side][m]) for side in sides}
-            row['noisy_sides'] = [side for side in sides if noisy(m, row[side])]
+            details = {}
+            for side in sides:
+                rules = noise_rules(m, row[side])
+                if rules:
+                    detail = {'rules': rules}
+                    if m.endswith('_ms'):
+                        detail.update(timing_extrema(m, collected[side][m], row[side], cycles[side], warm_count))
+                    details[side] = detail
+            row['noisy_sides'] = list(details)
+            if details:
+                row['noise_details'] = details
             if paired and row['base'] and row['head']:
                 row['delta'] = row['head']['median'] - row['base']['median']
             row['status'] = classify(m, program, row, any(failures.values()), rounds, known_toolchain, comparison)
+            if linux and m == 'run_peak_rss_kib' and not any(failures.values()):
+                if measurement == 'direct-wait4' or any(row[s]['min'] == 0 for s in sides):
+                    row['status'] = 'rss_unreliable'
             metrics[m] = row
+        if check_only and comparison == 'different_binaries':
+            note = paired_observation(metrics, collected)
+            if note:
+                metrics['check_wall_ms']['paired_observation'] = note
         result['programs'][name] = dict(program, failures=failures, metrics=metrics)
     return result
 
 
-STATUS = {'calibration_drift': 'A/A 校准超过调查线', 'increase': '增加，触发调查', 'decrease': '减少，触发调查',
+STATUS = {'rss_unreliable': '运行 RSS 不可判读（旧启动器或零读数）',
+          'calibration_drift': 'A/A 校准超过调查线', 'increase': '增加，触发调查', 'decrease': '减少，触发调查',
           'within_threshold': '调查线以内', 'failed': '有失败，暂停判断',
           'noisy': '噪声超线，暂停判断', 'insufficient': '试采，轮数不足',
           'unknown_toolchain': '编译器构建信息未知，仅描述', 'descriptive': '仅描述', 'single': '单侧摘要'}
+
+
+def noise_note(side, detail):
+    parts = [side + ' ' + ' + '.join(detail['rules'])]
+    for end, label in (('min', '最小'), ('max', '最大')):
+        if end not in detail:
+            continue
+        event = detail[end]
+        location = f"第{event['round']}轮"
+        if 'warm_run' in event:
+            location += f"热跑{event['warm_run']}"
+        cpu = '未知' if event['cpu_ms'] is None else f"{event['cpu_ms']:g} ms"
+        parts.append(f'{label} {location}，CPU {cpu}')
+    return '，'.join(parts)
 
 
 def markdown(summary):
@@ -220,6 +317,11 @@ def markdown(summary):
     host = summary['host']
     lines = ['# Koven 性能采样', '', f"宿主 {host['os']} / {host['arch']}。各值按指标名标出的单位计。",
              '每格依次列出中位数、MAD、最小值、最大值、有效样本数。调查线为候选值。', '']
+    check_only = summary['protocol'] == 'check-v1'
+    if check_only:
+        lines.extend(['单独测量 check，未构建或执行程序。请勿与完整流程混合比较。', ''])
+    if 'runtime_measurement' in summary['config']:
+        lines.extend([f"运行测量方式 `{summary['config']['runtime_measurement']}`。", ''])
     if summary['comparison'] == 'same_binary':
         lines.extend(['两侧使用同一二进制。差值用于 A/A 噪声校准。', ''])
     for side in sides:
@@ -228,9 +330,9 @@ def markdown(summary):
     for name, program in summary['programs'].items():
         lines += ['', f'## {name}', '', '失败样本数 ' + '，'.join(
             f'{s} {program["failures"][s]}' for s in sides) + '。']
-        if not program['runtime_aggregate']:
+        if not check_only and not program['runtime_aggregate']:
             lines.append('该程序的运行项仅供描述。')
-        if program['tier'] == 1:
+        if not check_only and program['tier'] == 1:
             lines.append('第一档运行时间包含进程启动。')
         headers = ['指标', *sides] + (['head − base'] if paired else []) + ['标记']
         lines += ['', '| ' + ' | '.join(headers) + ' |', '|' + '---|' * len(headers)]
@@ -243,7 +345,12 @@ def markdown(summary):
             if paired:
                 cells.append(f'{row["delta"]:+g}' if 'delta' in row else '—')
             note = STATUS[row['status']]
-            if row['noisy_sides']:
+            if 'paired_observation' in row:
+                direction = '增加' if row['paired_observation'] == 'increase' else '减少'
+                note += f'（墙时与 CPU 逐轮同向{direction}，建议复核）'
+            if row.get('noise_details'):
+                note += '（' + ' / '.join(noise_note(s, d) for s, d in row['noise_details'].items()) + '）'
+            elif row['noisy_sides']:
                 note += '（' + ', '.join(row['noisy_sides']) + ' 超噪声线）'
             cells.append(note)
             lines.append('| ' + ' | '.join(cells) + ' |')

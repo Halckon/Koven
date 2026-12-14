@@ -1,8 +1,8 @@
-# Koven v0.76：一致性、Phase 与实施边界
+# Koven v0.81：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.76） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.76 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -422,3 +422,34 @@ v0.76 继承 v0.75，定义[安全调用 `?.`](09-nullability-errors.md#安全�
 名义 receiver 的 `Copyable` 字段定型与 MoveOnly 字段的 L0175；Phase 4/5 接入具名 owned 局部与共享 Borrow
 形参作 receiver 读取 `Copyable` 存储字段（可空形参限普通 `class`；含作为 Elvis 左操作数）。临时 receiver、
 智能窄化后的 receiver、方法调用 `?.` 与链式 `?.` 的定型或 native 接线仍待后继 Spec。
+
+## v0.77 启用边界
+
+v0.77 继承 v0.76，定义 [enum payload 的消费式匹配](10-ownership-borrowing-drop.md#enum-payload-的消费式匹配)，不新增语法与诊断码。
+Phase 3 覆盖 owned 局部与 `own` 形参 subject 在 `is` 窄化后读取 MoveOnly payload 时整体消费 subject（兄弟 payload 上的
+loan 同样冲突，`when` 之后 maybe-moved 报 L0131）；Phase 4/5 接入同一形态的 native 取出，其余 MoveOnly payload 当场
+drop。多层 payload 路径与 `this` subject 的移出仍报 L0132；分支内移动资源类型 owner 仍受既有资源生命周期边界限制。
+
+## v0.78 启用边界
+
+v0.78 继承 v0.77，让标准错误类型 `koven.io.IoError`、`koven.text.TextError` 与 `koven.text.ParseError`
+实现预声明接口 `Display`，文案见[文本字节与严格解析](13-program-runtime-standard-library.md#文本字节与严格解析)与
+IoError 合同；不新增语法与诊断码。三者因此可作 `main(): Result<Unit, E>` 的错误类型并满足 `<T : Display>`
+上界。Phase 2 覆盖标准源的 `Display` 准入；Phase 4/5 覆盖格式化与 Result 进程入口的 stderr 输出。
+`IoError.toString()` 不含可空 `path`。
+
+## v0.79 启用边界
+
+v0.79 继承 v0.78，启用[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)
+的最小表面：`IpAddr`、`SocketAddr`、`NetErrorKind`、`NetError` 与 `TcpListener` 的 bind、localAddr、close。
+socket 系统调用只经 runtime 平台适配层，不开放用户 FFI。TCP 连接与读写、UDP、主机名解析、IPv6 scope
+与超时不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。
+
+## v0.80 启用边界
+
+Phase 5 提供测试模式标准源，Phase 6 提供[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)。沿用已授权的名称、类型、所有权和原生入口合同。
+
+## v0.81 启用边界
+
+v0.81 继承 v0.80。Phase 5 仅在[测试模式断言](13-program-runtime-standard-library.md#测试模式断言)
+中增加可空值与内建 Result 的状态检查，沿用现行借用和析构规则。

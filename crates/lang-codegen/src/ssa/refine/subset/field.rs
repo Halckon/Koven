@@ -1,9 +1,10 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+mod unused_result;
 mod value_class;
 
 use lang_frontend::{
-    ast::{ExpressionId, ItemId},
+    ast::{ExpressionId, ItemId, StatementId},
     name_resolution::SymbolKind,
     ownership_checking::{
         LoanKind, UnitCallArgumentOwnershipKind, UnitDropPoint, UnitDropTarget, UnitLoanFact,
@@ -51,7 +52,11 @@ impl Checker<'_, '_> {
                 .filter(|ty| !super::super::elvis::is_null_only(self.inputs, *ty))
             })
     }
-    pub(super) fn local_variable(&mut self, mut declaration: ItemId) -> bool {
+    pub(super) fn local_variable(
+        &mut self,
+        statement: StatementId,
+        mut declaration: ItemId,
+    ) -> bool {
         while let Ok(node) = self.inputs.parsed.ast().items().get(declaration) {
             if let Item::Modified {
                 declaration: inner, ..
@@ -164,6 +169,9 @@ impl Checker<'_, '_> {
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
             && (take || self.expression(initializer));
+        self.migrated |= supported
+            && kind == VariableKind::Val
+            && self.unused_owned_result_val(statement, symbol, name_span, initializer_id, declared);
         self.known.insert(symbol);
         if supported
             && super::super::elvis::initialized_int_val(self.inputs, kind, declared, initializer)
@@ -910,10 +918,18 @@ impl Checker<'_, '_> {
                     let Some(owner_type) = self.expression_type(inner) else {
                         return false;
                     };
-                    if inline_nullable
-                        || !self.value_class(owner_type)
-                        || !self.value_projection(inner)
-                    {
+                    if inline_nullable || !self.value_class(owner_type) {
+                        return false;
+                    }
+                    // Copy the exact active inline payload using the same enum
+                    // projection as an explicit local snapshot. The outer field
+                    // read continues through ordinary aggregate projection.
+                    let copies_result_payload = self.scalar(field_type)
+                        && self
+                            .inputs
+                            .owned_local_result_success_value_class(self.id(inner), owner_type)
+                        && self.enum_projection(inner);
+                    if !copies_result_payload && !self.value_projection(inner) {
                         return false;
                     }
                     self.migrated = true;
