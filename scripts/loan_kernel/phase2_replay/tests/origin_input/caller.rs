@@ -3,13 +3,6 @@ mod branches;
 use super::{Callee, Source, initializer::Binding, type_index, with_origin};
 use crate::host::{bytes, function, message, type_class};
 pub(crate) use branches::{ArmLocalPaths, arm_local_paths, branch_outcomes};
-use lang_frontend_kernel::{
-    input::{Argument, Mode, Span, TypeClass},
-    return_origin::{
-        self,
-        caller::{self, ArgumentOrder, Event, Outcome, ValueParameter},
-    },
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},
@@ -19,6 +12,13 @@ use lang_frontend::{
         BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
         UnitCallArgumentDescriptor, UnitCallDescriptor, UnitCallTarget, UnitConstructionTarget,
         UnitExpressionId, UnitTypeId,
+    },
+};
+use lang_frontend_kernel::{
+    input::{Argument, Mode, Span, TypeClass},
+    return_origin::{
+        self,
+        caller::{self, ArgumentOrder, Event, Outcome, ValueParameter},
     },
 };
 

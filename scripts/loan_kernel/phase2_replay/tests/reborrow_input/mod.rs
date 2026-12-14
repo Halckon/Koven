@@ -1,10 +1,5 @@
 //! 将所选函数唯一一次直接调用的一级字段借用，投影为离线内核的输入。
 use crate::host::{bytes, function, message, type_class, with_source};
-use lang_frontend_kernel::{
-    field_reborrow::{Argument, FieldDecl, Input, Root},
-    field_values::{Field, ValueParameter},
-    input::{Mode, Span},
-};
 use lang_frontend::{
     ast::{ItemId, StatementId},
     name_resolution::{
@@ -20,6 +15,11 @@ use lang_frontend::{
         ParameterMode, UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableSignature,
         UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
+};
+use lang_frontend_kernel::{
+    field_reborrow::{Argument, FieldDecl, Input, Root},
+    field_values::{Field, ValueParameter},
+    input::{Mode, Span},
 };
 
 fn mode(value: ParameterMode) -> Result<Mode, String> {

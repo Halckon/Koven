@@ -2,8 +2,6 @@
 mod initializer;
 pub(crate) mod join;
 use super::{Replay, ResolvedValue, bytes, message, type_class, with_source};
-use lang_frontend_kernel::destructure::{Input, ValueUse};
-use lang_frontend_kernel::input::Span;
 use lang_frontend::{
     ast::StatementId,
     parser::{Expression, NameMarker, Statement},
@@ -12,6 +10,8 @@ use lang_frontend::{
         UnitStatementId, UnitTypeKind,
     },
 };
+use lang_frontend_kernel::destructure::{Input, ValueUse};
+use lang_frontend_kernel::input::Span;
 
 impl<'a> Replay<'a> {
     fn statement_values(&self, statement: StatementId) -> Result<Vec<ResolvedValue<'a>>, String> {

@@ -1,9 +1,5 @@
 //! 从已选函数、方法体和实参的交付模式，恢复一次预留期间实际发生的操作。
 use super::{Facts, Root};
-use lang_frontend_kernel::{
-    input::{Argument, Span},
-    receiver::SharedEnd,
-};
 use lang_frontend::{
     ast::{ExpressionId, ItemId},
     name_resolution::UnitSymbolId,
@@ -13,6 +9,10 @@ use lang_frontend::{
         UnitCallReceiverOrigin, UnitCallTarget, UnitCallableSignature, UnitCallableTarget,
         UnitTypeKind,
     },
+};
+use lang_frontend_kernel::{
+    input::{Argument, Span},
+    receiver::SharedEnd,
 };
 
 struct Call<'a> {

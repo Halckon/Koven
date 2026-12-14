@@ -2,10 +2,6 @@
 pub(crate) mod structural;
 use crate::host::{bytes, function, message, type_class, with_source};
 use crate::output_host::{Source, main_output};
-use lang_frontend_kernel::{
-    field_values::{Field, Input, ValueParameter, ValueUse},
-    input::{Mode, Span, TypeClass},
-};
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{
@@ -18,6 +14,10 @@ use lang_frontend::{
         UnitCallableInstanceKey, UnitCallableSignature, UnitExpressionId, UnitTypeId,
         UnitTypeRefId,
     },
+};
+use lang_frontend_kernel::{
+    field_values::{Field, Input, ValueParameter, ValueUse},
+    input::{Mode, Span, TypeClass},
 };
 
 fn intern<K: PartialEq, V>(rows: &mut Vec<(K, V)>, key: K, value: V) -> usize {

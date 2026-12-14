@@ -1,13 +1,13 @@
 //! 按项目文件和函数名称选定声明，再由该声明的 source unit 取得语法树。
 use super::{Callee, Source, assemble, caller::CallerBody, message};
 use crate::host::with_snapshot;
-use lang_frontend_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, caller};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitDeclaration},
     source::SourceMap,
     type_checking::{CompilationUnitTypes, UnitTypeId},
 };
+use lang_frontend_kernel::return_origin::{self, Input, OriginUnit, UnitLengths, caller};
 use std::{ffi::OsStr, path::Path};
 
 pub(crate) struct ProjectInput {

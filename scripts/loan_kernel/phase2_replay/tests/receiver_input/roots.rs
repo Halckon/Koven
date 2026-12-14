@@ -1,7 +1,6 @@
 //! 已初始化的独立根必须来自一次无附带行为的普通 class 构造。
 use super::{Facts, Root};
 use crate::host::type_class;
-use lang_frontend_kernel::input::TypeClass;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::SymbolKind,
@@ -11,6 +10,7 @@ use lang_frontend::{
         UnitTypeRefId,
     },
 };
+use lang_frontend_kernel::input::TypeClass;
 
 impl Facts<'_> {
     pub(super) fn declare(&self, id: StatementId) -> Result<Root, String> {

@@ -24,7 +24,6 @@ mod output_host;
 #[path = "../tests/whole_call_input/mod.rs"]
 mod whole_call_input;
 
-use lang_frontend_kernel::{Failure, field_values, input::Input, ownership::check_flow};
 use lang_frontend::{
     analysis::{
         UnitNameSnapshot, UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names,
@@ -36,6 +35,7 @@ use lang_frontend::{
     source::{SourceId, SourceMap},
     type_checking::{TypeEnvironment, check_compilation_unit_types, standard_environments},
 };
+use lang_frontend_kernel::{Failure, field_values, input::Input, ownership::check_flow};
 use std::{
     collections::BTreeMap,
     env, fs,

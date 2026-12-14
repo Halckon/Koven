@@ -10,9 +10,6 @@ pub(super) use counted::{counted_from_source, project_counted};
 pub(super) use scoped::{scoped_from_source, scoped_main_output_literals, scoped_output_literals};
 
 use crate::host::{bytes, function, function_in_source, with_source_at};
-use lang_frontend_kernel::input::{
-    Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitDeclaration, UnitSymbolId},
@@ -20,6 +17,9 @@ use lang_frontend::{
         Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
     },
     type_checking::{BuiltinType, CallableResultSource, ParameterMode, UnitTypeId, UnitTypeRefId},
+};
+use lang_frontend_kernel::input::{
+    Block, Edge, Input, Mode, Op, Parameter, Span, Statement as Step,
 };
 use roots::Slots;
 

@@ -9,13 +9,6 @@ pub(super) use project::{
 };
 
 use crate::host::{bytes, function, message, type_class, with_source};
-use lang_frontend_kernel::{
-    input::Mode,
-    return_origin::{
-        Field, FieldReturn, Formal, Forward, Input, Proof, Signature, UnitLengths,
-        caller::ArgumentOrder,
-    },
-};
 use lang_frontend::{
     ast::{AstNode, ExpressionId, ItemId, StatementId},
     name_resolution::{
@@ -30,6 +23,13 @@ use lang_frontend::{
         BorrowReturnOrigin, BuiltinType, CompilationUnitTypes, ParameterMode,
         UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableSignature, UnitExpressionId,
         UnitTypeId, UnitTypeKind,
+    },
+};
+use lang_frontend_kernel::{
+    input::Mode,
+    return_origin::{
+        Field, FieldReturn, Formal, Forward, Input, Proof, Signature, UnitLengths,
+        caller::ArgumentOrder,
     },
 };
 

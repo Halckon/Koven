@@ -6,16 +6,16 @@ mod source;
 use source::Source as Facts;
 
 use crate::host::{bytes, function, with_source};
-use lang_frontend_kernel::{
-    Failure,
-    input::{Argument, Span},
-    receiver::{self, Effect},
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitDeclaration, UnitSymbolId},
     parser::{Expression, FunctionBody, FunctionForm, Item},
     type_checking::{CallableResultSource, UnitTypeId},
+};
+use lang_frontend_kernel::{
+    Failure,
+    input::{Argument, Span},
+    receiver::{self, Effect},
 };
 
 struct Root {

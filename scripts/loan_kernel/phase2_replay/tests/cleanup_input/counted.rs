@@ -4,12 +4,6 @@ mod backedge;
 use super::{
     Block, Edge, Input, Op, Slots, Source, Step, at_end, bytes, roots::close_slots, with_unary_body,
 };
-use lang_frontend_kernel::{
-    Failure,
-    cleanup::trace::Replay,
-    input::{BlockId, Span},
-    ownership::unique_prior_move,
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -18,6 +12,12 @@ use lang_frontend::{
         VariableKind,
     },
     type_checking::BuiltinType,
+};
+use lang_frontend_kernel::{
+    Failure,
+    cleanup::trace::Replay,
+    input::{BlockId, Span},
+    ownership::unique_prior_move,
 };
 
 pub(in super::super) fn counted_from_source(source: &str, target: &str) -> Result<Input, String> {
