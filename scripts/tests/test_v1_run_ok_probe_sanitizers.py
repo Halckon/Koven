@@ -46,6 +46,176 @@ def result_entry(name):
     )
 
 
+def framed_result_entry(name):
+    # ASan's static frame around an entry-block Err payload owner, as exported by clang 21.
+    carrier = "%koven.enum.t0"
+    return (
+        f"{carrier} = type {{ i32, [3 x i64] }}\n"
+        f"define internal {carrier} @{name}() {{\n  ret {carrier} zeroinitializer\n}}\n"
+        "define i32 @main() {\n"
+        "entry:\n"
+        "  %asan_local_stack_base = alloca i64, align 8\n"
+        "  %0 = load i32, ptr @__asan_option_detect_stack_use_after_return, align 4\n"
+        "  %1 = icmp ne i32 %0, 0\n"
+        "  br i1 %1, label %2, label %4\n"
+        "2:\n"
+        "  %3 = call i64 @__asan_stack_malloc_1(i64 96)\n"
+        "  br label %4\n"
+        "4:\n"
+        "  %5 = phi i64 [ 0, %entry ], [ %3, %2 ]\n"
+        "  %6 = icmp eq i64 %5, 0\n"
+        "  br i1 %6, label %7, label %9\n"
+        "7:\n"
+        "  %MyAlloca = alloca i8, i64 96, align 32\n"
+        "  %8 = ptrtoint ptr %MyAlloca to i64\n"
+        "  br label %9\n"
+        "9:\n"
+        "  %10 = phi i64 [ %5, %4 ], [ %8, %7 ]\n"
+        "  store i64 %10, ptr %asan_local_stack_base, align 8\n"
+        "  %11 = add i64 %10, 32\n"
+        "  %12 = inttoptr i64 %11 to ptr\n"
+        "  %13 = inttoptr i64 %10 to ptr\n"
+        "  store i64 1102416563, ptr %13, align 8\n"
+        "  %14 = add i64 %10, 8\n"
+        "  %15 = inttoptr i64 %14 to ptr\n"
+        "  store i64 ptrtoint (ptr @___asan_gen_stack.0 to i64), ptr %15, align 8\n"
+        "  %16 = add i64 %10, 16\n"
+        "  %17 = inttoptr i64 %16 to ptr\n"
+        "  store i64 ptrtoint (ptr @main to i64), ptr %17, align 8\n"
+        "  %18 = lshr i64 %10, 3\n"
+        "  %19 = add i64 %18, 2147450880\n"
+        "  %20 = add i64 %19, 0\n"
+        "  %21 = inttoptr i64 %20 to ptr\n"
+        "  store i32 -235802127, ptr %21, align 1\n"
+        "  %22 = add i64 %19, 8\n"
+        "  %23 = inttoptr i64 %22 to ptr\n"
+        "  store i32 -202116109, ptr %23, align 1\n"
+        f"  %result = call {carrier} @{name}()\n"
+        f"  %result.tag = extractvalue {carrier} %result, 0\n"
+        "  %result.is_err = icmp eq i32 %result.tag, 1\n"
+        "  br i1 %result.is_err, label %result.err, label %result.cleanup\n"
+        "result.err:\n"
+        "  %24 = ptrtoint ptr %12 to i64\n"
+        "  %25 = add i64 %24, 31\n"
+        "  %26 = inttoptr i64 %25 to ptr\n"
+        "  %27 = ptrtoint ptr %12 to i64\n"
+        "  %28 = lshr i64 %27, 3\n"
+        "  %29 = add i64 %28, 2147450880\n"
+        "  %30 = inttoptr i64 %29 to ptr\n"
+        "  %31 = load i8, ptr %30, align 1\n"
+        "  %32 = icmp ne i8 %31, 0\n"
+        "  br i1 %32, label %33, label %38\n"
+        "33:\n"
+        "  %34 = and i64 %27, 7\n"
+        "  %35 = trunc i64 %34 to i8\n"
+        "  %36 = icmp sge i8 %35, %31\n"
+        "  br i1 %36, label %37, label %38\n"
+        "37:\n"
+        "  call void @__asan_report_store_n(i64 %27, i64 32)\n"
+        "  unreachable\n"
+        "38:\n"
+        "  %39 = ptrtoint ptr %26 to i64\n"
+        "  %40 = lshr i64 %39, 3\n"
+        "  %41 = add i64 %40, 2147450880\n"
+        "  %42 = inttoptr i64 %41 to ptr\n"
+        "  %43 = load i8, ptr %42, align 1\n"
+        "  %44 = icmp ne i8 %43, 0\n"
+        "  br i1 %44, label %45, label %50\n"
+        "45:\n"
+        "  %46 = and i64 %39, 7\n"
+        "  %47 = trunc i64 %46 to i8\n"
+        "  %48 = icmp sge i8 %47, %43\n"
+        "  br i1 %48, label %49, label %50\n"
+        "49:\n"
+        "  call void @__asan_report_store_n(i64 %39, i64 32)\n"
+        "  unreachable\n"
+        "50:\n"
+        f"  store {carrier} %result, ptr %12, align 8\n"
+        f"  %result.payload = getelementptr inbounds nuw {carrier}, ptr %12, i32 0, i32 1\n"
+        "  %result.error = getelementptr inbounds nuw %koven.t1, ptr %result.payload, i32 0, i32 0\n"
+        "  %51 = ptrtoint ptr %result.error to i64\n"
+        "  %52 = add i64 %51, 23\n"
+        "  %53 = inttoptr i64 %52 to ptr\n"
+        "  %54 = ptrtoint ptr %result.error to i64\n"
+        "  %55 = lshr i64 %54, 3\n"
+        "  %56 = add i64 %55, 2147450880\n"
+        "  %57 = inttoptr i64 %56 to ptr\n"
+        "  %58 = load i8, ptr %57, align 1\n"
+        "  %59 = icmp ne i8 %58, 0\n"
+        "  br i1 %59, label %60, label %65\n"
+        "60:\n"
+        "  %61 = and i64 %54, 7\n"
+        "  %62 = trunc i64 %61 to i8\n"
+        "  %63 = icmp sge i8 %62, %58\n"
+        "  br i1 %63, label %64, label %65\n"
+        "64:\n"
+        "  call void @__asan_report_load_n(i64 %54, i64 24)\n"
+        "  unreachable\n"
+        "65:\n"
+        "  %66 = ptrtoint ptr %53 to i64\n"
+        "  %67 = lshr i64 %66, 3\n"
+        "  %68 = add i64 %67, 2147450880\n"
+        "  %69 = inttoptr i64 %68 to ptr\n"
+        "  %70 = load i8, ptr %69, align 1\n"
+        "  %71 = icmp ne i8 %70, 0\n"
+        "  br i1 %71, label %72, label %77\n"
+        "72:\n"
+        "  %73 = and i64 %66, 7\n"
+        "  %74 = trunc i64 %73 to i8\n"
+        "  %75 = icmp sge i8 %74, %70\n"
+        "  br i1 %75, label %76, label %77\n"
+        "76:\n"
+        "  call void @__asan_report_load_n(i64 %66, i64 24)\n"
+        "  unreachable\n"
+        "77:\n"
+        "  %result.error.value = load %koven.string.t2, ptr %result.error, align 8\n"
+        "  %result.text.bytes = extractvalue %koven.string.t2 %result.error.value, 0\n"
+        "  %result.text.length = extractvalue %koven.string.t2 %result.error.value, 1\n"
+        "  %entry.sigpipe.previous = call ptr @signal(i32 13, ptr inttoptr (i64 1 to ptr))\n"
+        "  %entry.sigpipe.address = ptrtoint ptr %entry.sigpipe.previous to i64\n"
+        "  %entry.sigpipe.failed = icmp eq i64 %entry.sigpipe.address, -1\n"
+        "  br i1 %entry.sigpipe.failed, label %entry.error.done, label %entry.error.write\n"
+        "result.cleanup:\n"
+        f"  call void @koven.drop.t0({carrier} %result)\n"
+        "  %result.status = zext i1 %result.is_err to i32\n"
+        "  store i64 1172321806, ptr %13, align 8\n"
+        "  %78 = icmp ne i64 %5, 0\n"
+        "  br i1 %78, label %79, label %88\n"
+        "79:\n"
+        "  %80 = add i64 %19, 0\n"
+        "  %81 = inttoptr i64 %80 to ptr\n"
+        "  store i64 -723401728380766731, ptr %81, align 1\n"
+        "  %82 = add i64 %19, 8\n"
+        "  %83 = inttoptr i64 %82 to ptr\n"
+        "  store i64 -723401728380766731, ptr %83, align 1\n"
+        "  %84 = add i64 %5, 120\n"
+        "  %85 = inttoptr i64 %84 to ptr\n"
+        "  %86 = load i64, ptr %85, align 8\n"
+        "  %87 = inttoptr i64 %86 to ptr\n"
+        "  store i8 0, ptr %87, align 1\n"
+        "  br label %93\n"
+        "88:\n"
+        "  %89 = add i64 %19, 0\n"
+        "  %90 = inttoptr i64 %89 to ptr\n"
+        "  store i32 0, ptr %90, align 1\n"
+        "  %91 = add i64 %19, 8\n"
+        "  %92 = inttoptr i64 %91 to ptr\n"
+        "  store i32 0, ptr %92, align 1\n"
+        "  br label %93\n"
+        "93:\n"
+        "  ret i32 %result.status\n"
+        "entry.error.write:\n"
+        "  call void @koven.abort.write(ptr @entry.error.prefix, i64 7)\n"
+        "  call void @koven.abort.write(ptr %result.text.bytes, i64 %result.text.length)\n"
+        "  call void @koven.abort.write(ptr @entry.error.newline, i64 1)\n"
+        "  %94 = call ptr @signal(i32 13, ptr %entry.sigpipe.previous)\n"
+        "  br label %entry.error.done\n"
+        "entry.error.done:\n"
+        "  br label %result.cleanup\n"
+        "}\n"
+    )
+
+
 class RunOkProbeSanitizers(unittest.TestCase):
     def test_release_binds_the_automatic_exporter_to_the_tested_checkout(self):
         commit = "a" * 40
@@ -205,6 +375,38 @@ access:
         ):
             with self.subTest(changed=original), self.assertRaises(ValueError):
                 release.rooted_result_entry(llvm.replace(original, changed), "app.main")
+
+    def test_result_wrapper_accepts_entry_block_payload_owner(self):
+        name = "f0.koven.app.main.d0"
+        carrier = "%koven.enum.t0"
+        owner = f"  %result.payload.owner = alloca {carrier}, align 8\n"
+        llvm = result_entry(name).replace(owner, "").replace(
+            "define i32 @main() {\nentry:\n", "define i32 @main() {\nentry:\n" + owner)
+        self.assertEqual(release.rooted_result_entry(llvm, "app.main"), name)
+        # The owner lives in exactly one block.
+        doubled = llvm.replace("result.err:\n", "result.err:\n" + owner)
+        with self.assertRaises(ValueError):
+            release.rooted_result_entry(doubled, "app.main")
+
+    def test_result_wrapper_accepts_static_asan_frame_for_payload_owner(self):
+        name = "f0.koven.app.main.d0"
+        llvm = framed_result_entry(name)
+        self.assertEqual(release.rooted_result_entry(llvm, "app.main", instrumented=True), name)
+        with self.assertRaises(ValueError):
+            release.rooted_result_entry(llvm, "app.main")
+
+        for original, changed in (
+            ("  store i64 1102416563, ptr %13, align 8\n", ""),
+            ("@__asan_stack_malloc_1(i64 96)", "@__asan_stack_malloc_1(i64 64)"),
+            ("  store %koven.enum.t0 %result, ptr %12, align 8", "  store %koven.enum.t0 %result, ptr %13, align 8"),
+            ("  %result = call", "  call void @unrelated()\n  %result = call"),
+            ("  store i64 1172321806, ptr %13, align 8\n", ""),
+            ("  store i8 0, ptr %87, align 1\n", "  store i8 1, ptr %87, align 1\n"),
+            ("93:\n  ret i32 %result.status", "93:\n  ret i32 0"),
+            ("@koven.drop.t0(%koven.enum.t0 %result)", "@koven.drop.t0(%koven.enum.t0 zeroinitializer)"),
+        ):
+            with self.subTest(changed=original), self.assertRaises(ValueError):
+                release.rooted_result_entry(llvm.replace(original, changed, 1), "app.main", instrumented=True)
 
     def test_result_asan_guard_rejects_unrelated_shadow_or_report_address(self):
         blocks = {
