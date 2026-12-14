@@ -7,7 +7,8 @@ pub type UnitMapConsumeDescriptor =
 pub type UnitMapRequireValueDescriptor =
     crate::type_checking::MapRequireValueDescriptor<UnitExpressionId, UnitTypeId>;
 
-/// compilation-unit 中经过 Phase 2 检查的 Map 构造调用 (`mapOf()` / `mutableMapOf()`)。
+/// compilation-unit 中经过 Phase 2 检查的 Map 构造调用 (`mapOf()` / `mutableMapOf()`，
+/// 以及 v0.86 的非空形式 `mapOf(p1, ..., pn)`)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitMapConstructionDescriptor {
     expression: UnitExpressionId,
@@ -15,6 +16,8 @@ pub struct UnitMapConstructionDescriptor {
     map_type: UnitTypeId,
     key_type: UnitTypeId,
     value_type: UnitTypeId,
+    /// 非空形式中每个实参的形参类型 `Pair<K, V>`；空构造为 `None`。
+    entry_type: Option<UnitTypeId>,
 }
 
 impl UnitMapConstructionDescriptor {
@@ -24,6 +27,7 @@ impl UnitMapConstructionDescriptor {
         map_type: UnitTypeId,
         key_type: UnitTypeId,
         value_type: UnitTypeId,
+        entry_type: Option<UnitTypeId>,
     ) -> Self {
         Self {
             expression,
@@ -31,7 +35,14 @@ impl UnitMapConstructionDescriptor {
             map_type,
             key_type,
             value_type,
+            entry_type,
         }
+    }
+
+    /// 返回非空构造中每个 `Pair<K, V>` 实参的形参类型；空构造返回 `None`。
+    #[must_use]
+    pub const fn entry_type(self) -> Option<UnitTypeId> {
+        self.entry_type
     }
 
     /// 返回 Map 构造调用的表达式节点。

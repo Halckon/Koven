@@ -73,6 +73,8 @@ mod readonly_methods;
 #[path = "native_cli/recursive_class_refine.rs"]
 mod recursive_class_refine;
 
+#[path = "native_cli/non_empty_map_of.rs"]
+mod non_empty_map_of;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]

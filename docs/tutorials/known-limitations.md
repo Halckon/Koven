@@ -63,3 +63,17 @@ class Err1(val msg: String)
 fun line(k: Int): Result<String?, Err1> { if (k == 0) { return Ok(null) }; return Ok("x") }
 fun main() { val l = line(0); when (l) { is Ok -> { val s = l.success; if (s == null) { println("eof") } else { println(s) } }; is Err -> println("err") } }
 ```
+
+## 非空 `mapOf(...)` / `mutableMapOf(...)`
+
+带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.86，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
+
+```koven limit-non-empty-map-of
+fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
+```
+
+绕行：从空 `mutableMapOf` 开始逐个 `put`。
+
+```koven fix-non-empty-map-of
+fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); println("${m.size}") }
+```
