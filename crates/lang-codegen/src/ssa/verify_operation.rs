@@ -874,7 +874,7 @@ fn file_call_contract(
         })
     };
     let operands = match call {
-        FileCall::Load { limit, .. } => value_is(limit, false),
+        FileCall::Load { limit, .. } | FileCall::ReadLine { limit } => value_is(limit, false),
         FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
         FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
         FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),

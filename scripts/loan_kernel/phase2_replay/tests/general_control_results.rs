@@ -296,13 +296,13 @@ fn a_borrowed_parameter_as_a_tail_value_is_rejected_by_the_kernel() {
 
 #[test]
 fn shapes_the_projection_does_not_cover_stay_out_of_scope() {
-    // 借用局部、借用元素作尾值（L0133；借用形参作尾值由内核拒绝，见下），字段作尾值（L0132），同一调用中再触及已保留的根，
+    // 借用局部、借用元素作尾值（L0133；借用形参作尾值由内核拒绝，见下；字段作尾值见
+    // general_component_moves），同一调用中再触及已保留的根，
     // 以及臂内的借用调用。值位置的跳转见 general_control_jumps。
     for function in [
         "fun f(own h: H, d: Boolean) { borrow val b = view(h); val y = if (d) b else R(2) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); look(b); R(1) } else R(2); takeh(h) }",
         "fun f(own h: H, d: Boolean) { val y = if (d) { borrow val b = view(h); R(b.id) } else R(2); takeh(h) }",
-        "fun f(own h: H, d: Boolean) { val y = if (d) h.r else R(1) }",
         "fun f(own h: R, d: Boolean) { two(h, if (d) { take(h); return } else { true }) }",
         "fun f(own h: R, d: Boolean) { two(h, if (d) look(h) else false) }",
         "fun f(own l: List<R>, d: Boolean) { for (r in l) { val y = if (d) r else R(1) } }",

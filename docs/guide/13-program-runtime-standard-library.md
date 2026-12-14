@@ -1,8 +1,8 @@
-# Koven v0.81：程序入口、Runtime 与标准库
+# Koven v0.82：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.81） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.82） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.81 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.82 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -520,6 +520,10 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 #### 标准流与便利文件
 
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
+readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回
+InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节
+超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。
+EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄；先操作失败再关闭失败时保留操作错误，
