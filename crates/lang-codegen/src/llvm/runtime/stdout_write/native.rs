@@ -5,6 +5,7 @@ use std::mem::{align_of, size_of};
 use inkwell::{types::FunctionType, values::BasicValue};
 
 use super::*;
+use crate::llvm::stack_slot::entry_alloca;
 
 const SUCCESS: i32 = 0;
 const PERMISSION_DENIED: i32 = 1;
@@ -120,8 +121,8 @@ pub(in super::super) fn define<'ctx>(
     let pending_before = signal_set(context, b, "pending_before")?;
     let pending_after = signal_set(context, b, "pending_after")?;
     let one_signal = signal_set(context, b, "one_signal")?;
-    let observed = b.build_alloca(int, "observed_signal")?;
-    let status = b.build_alloca(int, "status")?;
+    let observed = entry_alloca(b, int, "observed_signal")?;
+    let status = entry_alloca(b, int, "status")?;
     b.build_store(status, constant(OTHER))?;
     call(sigemptyset, &[blocked.into()], "empty_mask")?;
     for signal in [libc::SIGPIPE, libc::SIGXFSZ] {
@@ -324,7 +325,7 @@ fn signal_set<'ctx>(
     let ty = context
         .i8_type()
         .array_type(size_of::<libc::sigset_t>() as u32);
-    let storage = builder.build_alloca(ty, name)?;
+    let storage = entry_alloca(builder, ty, name)?;
     storage
         .as_instruction_value()
         .expect("alloca")

@@ -137,6 +137,7 @@ fn lower_verified_module<'ctx>(
     llvm_module
         .verify()
         .map_err(|error| LlvmAdapterError::Verify(error.to_string()))?;
+    super::super::stack_slot::require_entry_slots(&llvm_module)?;
     Ok(llvm_module)
 }
 

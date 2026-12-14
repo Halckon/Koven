@@ -1,0 +1,11 @@
+fun apply(body: (Int) -> Int): Int = body(1)
+fun main(): Unit {
+    val step = 2
+    var i = 0
+    var total = 0
+    while (i < 2000000) {
+        total = total + apply { n -> n + step }
+        i = i + 1
+    }
+    println("${total}")
+}

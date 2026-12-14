@@ -188,11 +188,17 @@ def result_entry_flow(wrapper, call, carrier, *, instrumented):
     if (prefix or len(blocks) * 2 != len(labeled) or not named_blocks <= blocks.keys()
             or (extra and not instrumented) or any(not re.fullmatch(r"[0-9]+", name) for name in extra)):
         return False
+    # Current exporters keep the Err payload owner in the entry block, so ASan gives it a fixed frame slot.
+    frame = result_asan_frame(blocks) if instrumented else None
+    call_text = frame["call_text"] if frame else blocks["entry"].rstrip()
     # Clang may zero a dynamic stack bookkeeping slot. Older exporters also set stdout SIGPIPE.
     stack_slot = (
         r"(?:  (?P<asan_slot>%[0-9]+) = alloca i64, align 32\n"
         r"  store i64 0, ptr (?P=asan_slot), align 8\n)?"
-    ) if instrumented else ""
+    ) if instrumented and not frame else ""
+    owner = "" if frame else (
+        rf"(?P<owner>  %result\.payload\.owner = alloca {re.escape(carrier)}, align 8\n)?"
+    )
     stdout_sigpipe = (
         r"(?:  %entry.stdout.sigpipe = call ptr @signal\(i32 13, ptr inttoptr \(i64 1 to ptr\)\)\n)?"
     )
@@ -202,7 +208,7 @@ def result_entry_flow(wrapper, call, carrier, *, instrumented):
         "  %result.is_err = icmp eq i32 %result.tag, 1",
         "  br i1 %result.is_err, label %result.err, label %result.cleanup",
     ))
-    entry_flow = re.fullmatch(stack_slot + stdout_sigpipe + re.escape(entry), blocks["entry"].rstrip())
+    entry_flow = re.fullmatch(stack_slot + owner + stdout_sigpipe + re.escape(entry), call_text)
     if entry_flow is None:
         return False
 
@@ -219,17 +225,150 @@ def result_entry_flow(wrapper, call, carrier, *, instrumented):
 
     cleanup_prefix = (f"  call void @koven.drop.{carrier.removeprefix('%koven.enum.')}({carrier} %result)\n"
                       "  %result.status = zext i1 %result.is_err to i32\n")
-    asan_slot = entry_flow["asan_slot"] if instrumented else None
-    unpoison = (
-        r"  (?P<address>%[0-9]+) = ptrtoint ptr %[0-9]+ to i64\n"
-        rf"  (?P<start>%[0-9]+) = load i64, ptr {re.escape(asan_slot)}, align 8\n"
-        r"  call void @__asan_allocas_unpoison\(i64 (?P=start), i64 (?P=address)\)\n"
-    ) if asan_slot else ""
-    if not re.fullmatch(re.escape(cleanup_prefix) + unpoison + r"  ret i32 %result.status",
-                        blocks["result.cleanup"].rstrip()):
-        return False
-    error_blocks = {name: blocks[name].rstrip() for name in ("result.err", *sorted(extra))}
-    return result_error_flow(error_blocks, carrier)
+    cleanup = blocks["result.cleanup"].rstrip()
+    if frame:
+        if not cleanup.startswith(cleanup_prefix):
+            return False
+        epilogue = result_asan_frame_exit(blocks, cleanup.removeprefix(cleanup_prefix), frame)
+        if epilogue is None:
+            return False
+        frame_blocks = frame["blocks"] | epilogue
+    else:
+        asan_slot = entry_flow["asan_slot"] if instrumented else None
+        unpoison = (
+            r"  (?P<address>%[0-9]+) = ptrtoint ptr %[0-9]+ to i64\n"
+            rf"  (?P<start>%[0-9]+) = load i64, ptr {re.escape(asan_slot)}, align 8\n"
+            r"  call void @__asan_allocas_unpoison\(i64 (?P=start), i64 (?P=address)\)\n"
+        ) if asan_slot else ""
+        if not re.fullmatch(re.escape(cleanup_prefix) + unpoison + r"  ret i32 %result.status", cleanup):
+            return False
+        frame_blocks = set()
+    error_names = ("result.err", *sorted(extra - frame_blocks))
+    error_blocks = {name: blocks[name].rstrip() for name in error_names}
+    hoisted = frame is not None or entry_flow["owner"] is not None
+    return result_error_flow(error_blocks, carrier, hoisted=hoisted,
+                             slot=frame["slot"] if frame else None)
+
+
+def result_asan_frame(blocks):
+    # ASan's static frame for the hoisted payload owner: optional fake stack, real stack fallback, frame header.
+    def number(name):
+        return rf"(?P<{name}>{RESULT_ASAN_NUMBER})"
+
+    def label(name):
+        return rf"label %(?P<{name}>[0-9]+)"
+
+    start = re.fullmatch(
+        r"  %asan_local_stack_base = alloca i64, align 8\n"
+        rf"  {number('flag')} = load i32, ptr @__asan_option_detect_stack_use_after_return, align 4\n"
+        rf"  {number('enabled')} = icmp ne i32 (?P=flag), 0\n"
+        rf"  br i1 (?P=enabled), {label('fake_block')}, {label('join_block')}",
+        blocks["entry"].rstrip(),
+    )
+    if start is None:
+        return None
+    fake_block, join_block = start["fake_block"], start["join_block"]
+    fake = re.fullmatch(
+        rf"  {number('fake')} = call i64 @__asan_stack_malloc_[0-9]+\(i64 (?P<size>[0-9]+)\)\n"
+        rf"  br label %{join_block}",
+        blocks.get(fake_block, "").rstrip(),
+    )
+    if fake is None:
+        return None
+    join = re.fullmatch(
+        rf"  {number('base')} = phi i64 \[ 0, %entry \], \[ {fake['fake']}, %{fake_block} \]\n"
+        rf"  {number('missing')} = icmp eq i64 (?P=base), 0\n"
+        rf"  br i1 (?P=missing), {label('real_block')}, {label('frame_block')}",
+        blocks.get(join_block, "").rstrip(),
+    )
+    if join is None:
+        return None
+    real_block, frame_block = join["real_block"], join["frame_block"]
+    real = re.fullmatch(
+        rf"  %MyAlloca = alloca i8, i64 {fake['size']}, align 32\n"
+        rf"  {number('real')} = ptrtoint ptr %MyAlloca to i64\n"
+        rf"  br label %{frame_block}",
+        blocks.get(real_block, "").rstrip(),
+    )
+    if real is None:
+        return None
+    header = re.match(
+        rf"  {number('top')} = phi i64 \[ {join['base']}, %{join_block} \], \[ {real['real']}, %{real_block} \]\n"
+        r"  store i64 (?P=top), ptr %asan_local_stack_base, align 8\n"
+        rf"  {number('slot_at')} = add i64 (?P=top), [0-9]+\n"
+        rf"  {number('slot')} = inttoptr i64 (?P=slot_at) to ptr\n"
+        rf"  {number('header')} = inttoptr i64 (?P=top) to ptr\n"
+        r"  store i64 1102416563, ptr (?P=header), align 8\n"
+        rf"  {number('name_at')} = add i64 (?P=top), 8\n"
+        rf"  {number('name')} = inttoptr i64 (?P=name_at) to ptr\n"
+        r"  store i64 ptrtoint \(ptr @___asan_gen_stack(?:\.[0-9]+)? to i64\), ptr (?P=name), align 8\n"
+        rf"  {number('function_at')} = add i64 (?P=top), 16\n"
+        rf"  {number('function')} = inttoptr i64 (?P=function_at) to ptr\n"
+        r"  store i64 ptrtoint \(ptr @main to i64\), ptr (?P=function), align 8\n"
+        rf"  {number('shadow_at')} = lshr i64 (?P=top), 3\n"
+        rf"  {number('shadow')} = add i64 (?P=shadow_at), 2147450880\n",
+        blocks.get(frame_block, ""),
+    )
+    if header is None:
+        return None
+    body = blocks[frame_block]
+    end = result_asan_shadow_stores(body, header.end(), header["shadow"])
+    if end is None or end == header.end():
+        return None
+    return {
+        "blocks": {fake_block, join_block, real_block, frame_block},
+        "call_text": body[end:].rstrip(),
+        "base": join["base"], "header": header["header"], "shadow": header["shadow"], "slot": header["slot"],
+    }
+
+
+def result_asan_shadow_stores(body, position, shadow):
+    # Consume consecutive frame shadow writes (poison on entry, unpoison on exit) at constant offsets.
+    store = re.compile(
+        rf"  (?P<at>{RESULT_ASAN_NUMBER}) = add i64 {re.escape(shadow)}, [0-9]+\n"
+        rf"  (?P<pointer>{RESULT_ASAN_NUMBER}) = inttoptr i64 (?P=at) to ptr\n"
+        r"  store i(?:8|16|32|64) -?[0-9]+, ptr (?P=pointer), align 1\n"
+    )
+    while (match := store.match(body, position)) is not None:
+        position = match.end()
+    return position
+
+
+def result_asan_frame_exit(blocks, tail, frame):
+    # Retire the frame header, then release the fake stack or clear the real-stack shadow before returning.
+    split = re.fullmatch(
+        rf"  store i64 1172321806, ptr {re.escape(frame['header'])}, align 8\n"
+        rf"  (?P<fake>{RESULT_ASAN_NUMBER}) = icmp ne i64 {re.escape(frame['base'])}, 0\n"
+        r"  br i1 (?P=fake), label %(?P<fake_exit>[0-9]+), label %(?P<real_exit>[0-9]+)",
+        tail,
+    )
+    if split is None:
+        return None
+    fake_exit, real_exit = split["fake_exit"], split["real_exit"]
+    exits = []
+    for name in (fake_exit, real_exit):
+        body = blocks.get(name, "")
+        end = result_asan_shadow_stores(body, 0, frame["shadow"])
+        if end is None or end == 0:
+            return None
+        exits.append(body[end:].rstrip())
+    base = re.escape(frame["base"])
+    release = (
+        rf"(?:  (?P<flag_at>{RESULT_ASAN_NUMBER}) = add i64 {base}, [0-9]+\n"
+        rf"  (?P<flag_ptr>{RESULT_ASAN_NUMBER}) = inttoptr i64 (?P=flag_at) to ptr\n"
+        rf"  (?P<flag>{RESULT_ASAN_NUMBER}) = load i64, ptr (?P=flag_ptr), align 8\n"
+        rf"  (?P<flag_byte>{RESULT_ASAN_NUMBER}) = inttoptr i64 (?P=flag) to ptr\n"
+        r"  store i8 0, ptr (?P=flag_byte), align 1\n"
+        rf"|  call void @__asan_stack_free_[0-9]+\(i64 {base}, i64 [0-9]+\)\n)"
+        r"  br label %(?P<done>[0-9]+)"
+    )
+    fake = re.fullmatch(release, exits[0])
+    if fake is None or exits[1] != f"  br label %{fake['done']}":
+        return None
+    done = fake["done"]
+    if blocks.get(done, "").rstrip() != "  ret i32 %result.status" or len({fake_exit, real_exit, done}) != 3:
+        return None
+    return {fake_exit, real_exit, done}
 
 
 def result_asan_guard(blocks, name, direction, size, seen):
@@ -285,7 +424,7 @@ def result_asan_access(blocks, name, direction, size, seen):
     return (pointer, access) if re.search(end_address, blocks[name], re.M) else None
 
 
-def result_error_flow(blocks, carrier):
+def result_error_flow(blocks, carrier, *, hoisted=False, slot=None):
     def payload(pointer):
         ptr = re.escape(pointer)
         return (
@@ -295,7 +434,7 @@ def result_error_flow(blocks, carrier):
         )
 
     if len(blocks) == 1:
-        original = rf"  %result.payload.owner = alloca {re.escape(carrier)}, align 8\n"
+        original = "" if hoisted else rf"  %result.payload.owner = alloca {re.escape(carrier)}, align 8\n"
         return re.fullmatch(original + payload("%result.payload.owner") + RESULT_ERROR_TAIL.pattern,
                             blocks["result.err"]) is not None
 
@@ -304,7 +443,7 @@ def result_error_flow(blocks, carrier):
     if store is None:
         return False
     pointer, store_block = store
-    if not re.match(payload(pointer), blocks[store_block]):
+    if (slot is not None and pointer != slot) or not re.match(payload(pointer), blocks[store_block]):
         return False
     load = result_asan_access(blocks, store_block, "load", 24, seen)
     if load is None:

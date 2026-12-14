@@ -1,0 +1,10 @@
+fun pick(n: Int): Int = n
+fun main(): Unit {
+    var i = 0
+    var s = 0
+    while (i < 2000000) {
+        s = s + pick(16)
+        i = i + 1
+    }
+    println("${s}")
+}

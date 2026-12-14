@@ -80,6 +80,16 @@ pub(in crate::ssa) mod direct_fields {
                                 )]
                                 .into()
                             }
+                            // SPEC-0952：嵌套独占字段借用的按类型路径会把父子字段误判为不相交，
+                            // 因此保守记为 Unknown。
+                            Operation::ExclusiveHeapFieldLoan { base, .. }
+                                if super::super::receiver_field_exchange::exclusive_field_base(
+                                    function, *base,
+                                )
+                                .is_some() =>
+                            {
+                                [Path::Unknown].into()
+                            }
                             Operation::ExclusiveHeapFieldLoan { base, field }
                             | Operation::SharedHeapFieldLoan { base, field }
                                 if loan_kind(function, *base) == LoanKind::Exclusive =>
