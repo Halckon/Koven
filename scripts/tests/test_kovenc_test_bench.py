@@ -37,6 +37,13 @@ def encode(rows):
     return b"".join(json.dumps(row).encode() + b"\n" for row in rows)
 
 
+def timings(executed, recheck):
+    counts = dict(prepare=1, discover=1, recheck=recheck, entry=executed,
+                  emit=executed, link=executed, run=executed)
+    return {"schema": "koven.test-timings/1",
+            "stages": {name: dict(count=n, ns=n * 2) for name, n in counts.items()}}
+
+
 class TestBenchmark(unittest.TestCase):
     @patch("sys.argv", ["bench", "--compiler", __file__, "--size", "10", "--rounds", "2"])
     @patch("bench.kovenc_test_bench.subprocess.run")
@@ -57,6 +64,7 @@ class TestBenchmark(unittest.TestCase):
         self.assertEqual(report["compiler_sha256"], sha256(Path(__file__).read_bytes()).hexdigest())
         self.assertEqual(report["rounds"], 2)
         project, = report["projects"]
+        self.assertNotIn("stages", project)
         self.assertEqual(project["size"], 10)
         self.assertEqual(len(project["wall_ns"]), 2)
         for times in project["wall_ns"]:
@@ -70,6 +78,50 @@ class TestBenchmark(unittest.TestCase):
         self.assertNotEqual(failure.exception.code, 0)
         self.assertEqual(output.getvalue(), "")
         self.assertIn("mode=filter", errors.getvalue())
+
+    @patch("sys.argv", ["bench", "--compiler", __file__, "--size", "10", "--timings"])
+    @patch("bench.kovenc_test_bench.subprocess.run")
+    def test_timings_match_execution_and_preserve_wall_times(self, run):
+        for repeated in (True, False):
+            expected = {mode: timings(n, n if repeated else 0)
+                        for mode, n in [("list", 0), ("filter", 1), ("full", 10)]}
+            run.side_effect = [CompletedProcess([], 0, encode(events(10, mode)), encode([row]))
+                               for mode, row in expected.items()]
+            with redirect_stdout(StringIO()) as output:
+                bench.main()
+            project, = json.loads(output.getvalue())["projects"]
+            self.assertEqual(project["stages"], [{m: r["stages"] for m, r in expected.items()}])
+            self.assertEqual(set(project["wall_ns"][0]), set(expected))
+            self.assertEqual(run.call_args.kwargs["env"]["KOVENC_TEST_TIMINGS"], "1")
+
+        run.side_effect = [CompletedProcess([], 0, encode(events(10, "list")), b"")]
+        with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit):
+                bench.main()
+        self.assertEqual(output.getvalue(), "")
+
+    def test_reject_misleading_stages(self):
+        row = timings(10, 0)
+        data = encode([row])
+        stages = row["stages"]
+        for bad in (b"", data + data, b"\n" + data, data + b"warning",
+                    data.replace(b'"ns": 2', b'"ns": 1, "ns": 2'),
+                    encode([dict(row, schema="other")]), encode([dict(row, extra=0)]),
+                    encode([dict(row, stages={})]), encode([timings(1, 1)]),
+                    encode([timings(10, 3)]), encode([timings(10, 10)])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                # 84 ns covers the six active stages exactly, with no room for recheck.
+                bench.validate_timings(bad, 10, "full", 84)
+        for stage, values in [("discover", dict(count=True, ns=2)),
+                              ("prepare", dict(count=0, ns=0)),
+                              ("emit", dict(count=10, ns=-1)),
+                              ("run", dict(count=10, ns=1.5)),
+                              ("link", dict(count=10, ns=0, extra=0)),
+                              ("recheck", dict(count=0, ns=1))]:
+            bad = dict(row, stages={**stages, stage: values})
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                bench.validate_timings(encode([bad]), 10, "full", 1000)
+        self.assertEqual(bench.validate_timings(data, 10, "full", 84), stages)
 
     def test_unique_filter_and_all_sizes(self):
         self.assertEqual(bench.SIZES, (1, 10, 50, 100))

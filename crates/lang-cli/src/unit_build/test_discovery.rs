@@ -141,14 +141,21 @@ pub(crate) fn emit_test_object(
     prepared: &PreparedProjectUnit,
     entry: &TestEntry,
     object: &Path,
+    timings: &mut crate::test_command::Timings,
 ) -> Result<(), UnitBuildError> {
-    emit_unit_object(
-        &prepared.snapshot,
-        &prepared.types,
-        UnitEntrySelection::Test {
-            entry,
-            user_pair: prepared.user_pair,
-        },
-        object,
-    )
+    let selection = UnitEntrySelection::Test {
+        entry,
+        user_pair: prepared.user_pair,
+    };
+    let snapshot = &prepared.snapshot;
+    let types = &prepared.types;
+    let checked = timings.measure("recheck", || {
+        check_project_unit_frontend(snapshot, types, prepared.user_pair)
+    })?;
+    let (checked, native) = timings.measure("entry", || {
+        process_display::complete_selected(snapshot, types, selection, checked)
+    })?;
+    timings.measure("emit", || {
+        emit_resolved(snapshot, types, selection, &checked, native, object)
+    })
 }

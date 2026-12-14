@@ -1,5 +1,7 @@
 //! Run tests selected from one immutable user project snapshot.
 mod report;
+mod timings;
+pub(crate) use timings::Timings;
 
 use std::{
     ffi::OsString,
@@ -112,10 +114,13 @@ fn execute_inner(
             return Ok(2);
         }
     };
-    let discovered = prepare_test_project_unit(options.manifest).and_then(|project| {
-        let tests = discover_tests(&project)?;
-        Ok((project, tests))
-    });
+    let mut timings = Timings::from_env();
+    let discovered = timings
+        .measure("prepare", || prepare_test_project_unit(options.manifest))
+        .and_then(|project| {
+            let tests = timings.measure("discover", || discover_tests(&project))?;
+            Ok((project, tests))
+        });
     if let Some(signal) = control.cancelled() {
         control.finish()?;
         return Ok(interrupt_status(signal));
@@ -156,7 +161,7 @@ fn execute_inner(
             reporter.listed(test)?;
             continue;
         }
-        match run_one(&project, test, cwd, options.timeout, &control) {
+        match run_one(&project, test, cwd, options.timeout, &control, &mut timings) {
             Ok((TestRunOutcome::Cancelled(signal), _)) => {
                 interrupted = Some(signal);
                 break;
@@ -209,6 +214,9 @@ fn execute_inner(
         writeln!(err, "error: cannot restore signal handlers: {error}")?;
         return Ok(2);
     }
+    if status == 0 {
+        timings.publish(err)?;
+    }
     Ok(status)
 }
 
@@ -244,6 +252,7 @@ fn run_one(
     cwd: &Path,
     timeout: Duration,
     control: &RunControl,
+    timings: &mut Timings,
 ) -> Result<(TestRunOutcome, Duration), TestError> {
     let directory = TemporaryDirectory::create()
         .map_err(|e| TestError::Host(format!("cannot reserve test directory: {e}")))?;
@@ -252,8 +261,8 @@ fn run_one(
             std::path::absolute(directory.path()).map_err(|e| TestError::Host(e.to_string()))?;
         let object = dir.join("test.o");
         let exe = dir.join("test");
-        emit_test_object(project, test, &object).map_err(TestError::Unit)?;
-        match link_native_object(&object, &exe, Some(control)) {
+        emit_test_object(project, test, &object, timings).map_err(TestError::Unit)?;
+        match timings.measure("link", || link_native_object(&object, &exe, Some(control))) {
             Ok(()) => {}
             Err(LinkerError::Cancelled { signal }) => {
                 return Ok((TestRunOutcome::Cancelled(signal), Duration::ZERO));
@@ -264,7 +273,9 @@ fn run_one(
         let outcome = control
             .test_output(&exe, cwd, timeout)
             .map_err(|e| TestError::Host(format!("cannot supervise {}: {e}", test.name)))?;
-        Ok((outcome, start.elapsed()))
+        let elapsed = start.elapsed();
+        timings.record_run(elapsed);
+        Ok((outcome, elapsed))
     })();
     directory
         .cleanup()

@@ -559,6 +559,24 @@ pub(crate) fn emit_unit_object(
     }?;
     let (checked, entry) =
         process_display::complete_selected(snapshot, type_environment, selection, checked)?;
+    emit_resolved(
+        snapshot,
+        type_environment,
+        selection,
+        &checked,
+        entry,
+        object,
+    )
+}
+
+fn emit_resolved(
+    snapshot: &UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    selection: UnitEntrySelection<'_>,
+    checked: &CheckedUnit<'_>,
+    entry: NativeUnitEntry,
+    object: &Path,
+) -> Result<(), UnitBuildError> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
