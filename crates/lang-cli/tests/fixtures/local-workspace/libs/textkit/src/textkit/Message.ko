@@ -1,0 +1,7 @@
+package textkit
+
+internal fun revision(): String = "first"
+
+public fun message(): String = revision()
+
+public fun <T: Copyable> identity(value: T): T = value
