@@ -16,6 +16,8 @@ pub(crate) enum FileCall<L, V> {
     Release { handle: V },
     /// `fileWrite(path, bytes)`：创建或截断后写满，返回 0 或负分类码。
     Write { path: L, bytes: L },
+    /// SPEC-0942：`stdinReadLine(maxBytes)`：读一行到与 `Load` 相同的句柄，或返回负码。
+    ReadLine { limit: V },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -44,6 +46,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 path: loan(path)?,
                 bytes: loan(bytes)?,
             },
+            Self::ReadLine { limit } => FileCall::ReadLine {
+                limit: value(limit)?,
+            },
         })
     }
 
@@ -66,7 +71,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// 标量操作数，按源码实参顺序。
     pub(crate) fn values(self) -> Vec<V> {
         match self {
-            Self::Load { limit, .. } => vec![limit],
+            Self::Load { limit, .. } | Self::ReadLine { limit } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::Write { .. } => Vec::new(),
@@ -80,6 +85,6 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
 
     /// 结果是否为 Long 句柄；除 `returns_byte` 外其余形态返回 Koven `Int`。
     pub(crate) const fn returns_handle(self) -> bool {
-        matches!(self, Self::Load { .. })
+        matches!(self, Self::Load { .. } | Self::ReadLine { .. })
     }
 }

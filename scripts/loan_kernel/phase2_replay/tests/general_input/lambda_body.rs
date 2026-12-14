@@ -37,6 +37,19 @@ impl Builder<'_> {
         captures: &[(UnitSymbolId, Binding)],
     ) -> Result<(), String> {
         let node = self.src.expression(lambda)?;
+        // 以未跟踪的 Copyable 值为根的借用局部不是跟踪值，不进入捕获表；lambda 捕获它时前端报
+        // L0164，这里报告范围外。所有 lambda 形态（闭包局部、实参、move lambda）都经过此处。
+        let span = node.span();
+        for (id, inner) in self.src.ast.expressions().iter() {
+            if span.start() <= inner.span().start()
+                && inner.span().end() <= span.end()
+                && self
+                    .symbol_of(id)?
+                    .is_some_and(|symbol| self.copyable_borrows.contains(&symbol))
+            {
+                return Err("general: lambda captures a copyable borrow local".into());
+            }
+        }
         let Expression::Lambda {
             opener_span,
             parameters,
