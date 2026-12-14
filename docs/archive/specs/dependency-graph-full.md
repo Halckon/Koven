@@ -840,6 +840,7 @@ subgraph Gactive["现行 active"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
+  S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -2142,6 +2143,7 @@ S0756 --> S0828
 S0760 --> S0843
 S0760 --> S0904
 S0764 --> S0779
+S0764 --> S0946
 S0766 --> S0770
 S0778 --> S0781
 S0778 --> S0784
@@ -3123,6 +3125,7 @@ S0950 --> S0955
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
 | SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](../../specs/active/0945-result-nullable-string-payload-test.md) |
+| SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
