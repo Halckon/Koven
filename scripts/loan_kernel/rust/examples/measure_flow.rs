@@ -2,10 +2,10 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::{cleanup, graph, ownership};
+use lang_frontend_kernel::{cleanup, graph, ownership};
 
 const SITE: Span = Span { start: 0, end: 1 };
 const USAGE: &str = "measure_flow <loop-flow|dag-flow|dag-analyze|dag-values-analyze|loop-values|loop-storage|loop-origins|loop-joined|loop-overwrites|dag-overwrites> <blocks> <slots> [mixed]";
@@ -197,7 +197,7 @@ fn measure_ownership(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koven_offline_kernel::Failure;
+    use lang_frontend_kernel::Failure;
 
     #[test]
     fn dense_back_edge_needs_the_second_body_block_to_restore_the_root_slot() {

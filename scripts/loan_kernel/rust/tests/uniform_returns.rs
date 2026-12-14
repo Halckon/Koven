@@ -4,17 +4,17 @@ mod return_resources;
 
 use std::collections::BTreeMap;
 
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::GuardedAction::{Always, IfOwned};
-use koven_offline_kernel::cleanup::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::GuardedAction::{Always, IfOwned};
+use lang_frontend_kernel::cleanup::{
     Action, GuardedAction, ResourceId, conditional_returns, plan, uniform_returns,
 };
-use koven_offline_kernel::graph::validate;
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::graph::validate;
+use lang_frontend_kernel::input::{
     Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
     TypeClass,
 };
-use koven_offline_kernel::ownership::{Checked, analyze};
+use lang_frontend_kernel::ownership::{Checked, analyze};
 
 const SITE: Span = Span { start: 0, end: 1 };
 const OWN: usize = 0;
@@ -126,7 +126,7 @@ fn conditional_consume_keeps_unrelated_cleanup_on_both_arms() {
     let mut expected = vec![guards.join(" ")];
     for (label, arm) in [("consume", 1), ("retain", 2)] {
         let mut line = vec![label];
-        for action in koven_offline_kernel::cleanup::plan_path(&graph, &[0, arm, 3]).unwrap() {
+        for action in lang_frontend_kernel::cleanup::plan_path(&graph, &[0, arm, 3]).unwrap() {
             line.push(names[action.owner]);
         }
         expected.push(line.join(" "));
@@ -370,7 +370,7 @@ fn thirty_independent_conditional_owners_share_one_return_summary() {
         .map(|i| action(i, 3 * i, 0))
         .collect();
     assert_eq!(
-        koven_offline_kernel::cleanup::plan_path(&graph, &path),
+        lang_frontend_kernel::cleanup::plan_path(&graph, &path),
         Ok(retained)
     );
 }
@@ -472,7 +472,7 @@ fn three_predecessors_preserve_each_return_owners_initialization_identity() {
 
 #[test]
 fn reinitialization_keeps_the_owner_but_changes_the_native_drop_identity() {
-    use koven_offline_kernel::cleanup::{Plan, plan_path, verify};
+    use lang_frontend_kernel::cleanup::{Plan, plan_path, verify};
 
     let graph = checked(vec![
         block([Op::Init(0), Op::Init(1)], Edge::Branch(1, 2)),

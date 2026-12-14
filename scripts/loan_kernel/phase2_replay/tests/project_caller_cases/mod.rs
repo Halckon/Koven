@@ -2,7 +2,7 @@
 mod branches;
 
 use super::{LEAF, at, origin_input::project_caller_outcome};
-use koven_offline_kernel::{input::Span, return_origin::caller::Outcome};
+use lang_frontend_kernel::{input::Span, return_origin::caller::Outcome};
 
 const APP: &str = "src/app/Same.ko";
 const LIB: &str = "src/lib/Same.ko";
@@ -264,7 +264,7 @@ fn a_well_typed_boolean_call_cannot_disappear_from_argument_evaluation() {
         (APP, "nameOf"),
     )
     .unwrap();
-    assert!(koven_offline_kernel::return_origin::check_units(&project.input).is_ok());
+    assert!(lang_frontend_kernel::return_origin::check_units(&project.input).is_ok());
     assert_eq!(
         guarded_outcome(&app).unwrap_err(),
         "guard argument must be a Boolean literal"
@@ -273,7 +273,7 @@ fn a_well_typed_boolean_call_cannot_disappear_from_argument_evaluation() {
 
 #[test]
 fn a_literal_guard_cannot_hide_a_wrong_origin_on_the_unselected_exit() {
-    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    use lang_frontend_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
     for (flag, unselected) in [
         (true, "    return leaf(second, source)"),
         (false, "if (flag) { return leaf(second, source)"),

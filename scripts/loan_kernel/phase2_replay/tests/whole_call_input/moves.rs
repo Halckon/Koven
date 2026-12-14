@@ -1,15 +1,15 @@
 //! 构造、直接移交、可选单层 if/while 与具名返回；所有根均为同一名义结果类型。
 use super::Source;
 use crate::host::{bytes, function, type_class, with_source};
-use koven_offline_kernel::input::{
-    Block, Edge, Input, Local, Op, Root, Span, Statement as Step, TypeClass,
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{ScopeKind, UnitSymbolId},
     parser::{Expression, Statement},
     source::Span as SourceSpan,
     type_checking::{BuiltinType, CallableResultSource, ParameterMode, UnitTypeId},
+};
+use lang_frontend_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement as Step, TypeClass,
 };
 
 struct Slots {

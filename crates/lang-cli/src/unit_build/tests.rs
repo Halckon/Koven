@@ -254,7 +254,7 @@ fn discovered_declaration_cannot_be_reused_against_an_identical_second_load() {
             snapshot: analyze_unit_names(sources, vec![descriptor], names).unwrap(),
             types,
             test_sources: HashSet::from([source]),
-            user_pair: None,
+            resource_sources: None,
         }
     };
     let first = prepare();

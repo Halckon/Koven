@@ -1,7 +1,7 @@
 //! 仅为首轮合法、整图拒绝的计数循环选择回边诊断。
 use super::Counted;
-use koven_offline_kernel::input::{BlockId, Edge, LocalId, Mode, Op, Span};
-use koven_offline_kernel::{Failure, ownership::common_prior_move};
+use lang_frontend_kernel::input::{BlockId, Edge, LocalId, Mode, Op, Span};
+use lang_frontend_kernel::{Failure, ownership::common_prior_move};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Counted {

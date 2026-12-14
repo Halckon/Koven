@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::{project_range, project_trusted_ranges};
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const RANGES: &str = host::standard::SOURCES[0].1;
 

@@ -2,12 +2,12 @@
 mod arm_local;
 use super::{ArgumentOrder, CallerBody, Event, Outcome, Source, Span, caller, with_caller};
 pub(crate) use arm_local::{ArmLocalPaths, arm_local_paths};
-use koven_offline_kernel::Failure;
 use lang_frontend::{
     ast::StatementId,
     name_resolution::UnitSymbolId,
     parser::{Expression, Statement},
 };
+use lang_frontend_kernel::Failure;
 
 impl Source<'_> {
     fn arm_statements(&self, id: StatementId) -> Result<&[StatementId], String> {

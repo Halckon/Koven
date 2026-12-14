@@ -2,7 +2,7 @@
 mod matrix;
 
 use super::origin_input::branch_outcomes;
-use koven_offline_kernel::{input::Span, return_origin::caller::Outcome};
+use lang_frontend_kernel::{input::Span, return_origin::caller::Outcome};
 
 const OTHER_ARM: &str = include_str!("../../../differential_cases/caller-other-arm-move.ko");
 const BOTH_READ: &str = include_str!("../../../differential_cases/caller-both-use-before-move.ko");

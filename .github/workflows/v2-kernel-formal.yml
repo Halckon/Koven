@@ -8,6 +8,7 @@ on:
       - 'formal/v2_kernel/**'
       - 'scripts/verify_v2_kernel_lean.py'
       - 'scripts/loan_kernel/rust/**'
+      - 'crates/lang-frontend-kernel/**'
       - '.github/workflows/v2-kernel-formal.yml'
   push:
     branches:
@@ -16,6 +17,7 @@ on:
       - 'formal/v2_kernel/**'
       - 'scripts/verify_v2_kernel_lean.py'
       - 'scripts/loan_kernel/rust/**'
+      - 'crates/lang-frontend-kernel/**'
       - '.github/workflows/v2-kernel-formal.yml'
   workflow_dispatch:
 
@@ -50,20 +52,17 @@ jobs:
         run: python3 scripts/verify_v2_kernel_lean.py
 
   offline-kernel-bounded-exhaustive:
-    name: Offline Kernel Rust Bounded Exhaustive (T1/T2/T5/T6)
+    name: Ownership Kernel Rust Bounded Exhaustive (T1/T2/T5/T6)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: scripts/loan_kernel/rust
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.96.0'
           components: rustfmt, clippy
-      - name: Format, test, and clippy offline ownership kernel
+      - name: Format, test, and clippy the ownership kernel
         run: |
-          cargo fmt --check
-          cargo test --quiet
-          cargo clippy --lib --test formal_bounded_exhaustive -- -D warnings
+          cargo fmt -p lang-frontend-kernel --check
+          cargo test --locked --quiet -p lang-frontend-kernel
+          cargo clippy --locked -p lang-frontend-kernel --lib --test formal_bounded_exhaustive -- -D warnings
