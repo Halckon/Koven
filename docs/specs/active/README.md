@@ -5,6 +5,8 @@
 [SPEC-0958：项目测试阶段计时与前端复用](0958-test-frontend-reuse.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
+
+[SPEC-0946：普通类的可空标量字段布局](0946-nullable-scalar-class-field.md)。
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](0940-ordinary-receiver-and-result-cleanup-refine.md)。
