@@ -51,7 +51,11 @@ pub(crate) fn discover_tests(
     prepared: &PreparedProjectUnit,
 ) -> Result<(TestSuite<'_>, Vec<TestEntry>), UnitBuildError> {
     let snapshot = &prepared.snapshot;
-    let checked = check_project_unit_frontend(snapshot, &prepared.types, prepared.user_pair)?;
+    let checked = check_project_unit_frontend(
+        snapshot,
+        &prepared.types,
+        prepared.resource_sources.as_ref(),
+    )?;
     let inputs = snapshot.inputs();
     let sources = snapshot.sources();
     let index = checked.names.names().index();
@@ -152,7 +156,7 @@ pub(crate) fn emit_test_object(
     let prepared = suite.prepared;
     let selection = UnitEntrySelection::Test {
         entry,
-        user_pair: prepared.user_pair,
+        resource_sources: prepared.resource_sources.as_ref(),
     };
     let snapshot = &prepared.snapshot;
     let types = &prepared.types;

@@ -74,7 +74,7 @@ pub(crate) fn emit_project_object(
         UnitEntrySelection::Project {
             selector,
             root_sources: &prepared.root_sources,
-            user_pair: prepared.user_pair,
+            resource_sources: prepared.resource_sources.as_ref(),
         },
         object,
     )
@@ -85,8 +85,15 @@ pub(crate) struct PreparedProjectUnit {
     pub(crate) root_sources: Vec<SourceId>,
     pub(crate) snapshot: UnitNameSnapshot,
     pub(crate) types: TypeEnvironment,
-    pub(crate) user_pair: Option<[SourceId; 2]>,
     pub(crate) test_sources: HashSet<SourceId>,
+    pub(crate) resource_sources: Option<ProjectResourceSources>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ProjectResourceSources {
+    pub(crate) user_pair: Option<[SourceId; 2]>,
+    pub(crate) users: Vec<SourceId>,
+    pub(crate) standard: Vec<SourceId>,
 }
 
 /// 加载显式 project source set，追加标准源并完成名称前缀；build/run 与 `check` 共用。
@@ -168,6 +175,7 @@ fn prepare_unit(
             descriptor
         });
     }
+    let user_count = descriptors.len();
     // Classify only the IDs assigned to explicit user inputs, not root names
     // or path labels that the added embedded sources may also resemble.
     let user_pair =
@@ -195,14 +203,35 @@ fn prepare_unit(
         &mut type_environment,
         mode,
     )?;
+    // Capture host-issued identities before name analysis sorts the descriptors.
+    // A user root or path resembling a standard source confers no authority.
+    let admits_standard = user_count == 1
+        || lang_cli_kernel::project_path_guard::project_user_pair_enabled(user_count);
+    let resource_sources = (admits_standard || user_pair.is_some()).then(|| {
+        let (users, standard) = descriptors.split_at(user_count);
+        // The test-only production pair does not widen the standard-source gate.
+        let (users, standard) = if admits_standard {
+            (
+                users.iter().map(|source| source.source_id()).collect(),
+                standard.iter().map(|source| source.source_id()).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        ProjectResourceSources {
+            user_pair,
+            users,
+            standard,
+        }
+    });
     let snapshot =
         analyze_unit_names(sources, descriptors, name_environment).map_err(UnitBuildError::from)?;
     Ok(PreparedProjectUnit {
         root_sources,
         snapshot,
         types: type_environment,
-        user_pair,
         test_sources,
+        resource_sources,
     })
 }
 
