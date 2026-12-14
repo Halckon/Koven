@@ -25,7 +25,7 @@
 
 | 阶段 | 输入、产物与并行边界 | 验收 |
 |---|---|---|
-| 0 规范 | 在主干基线复核设计，启用 Guide v0.82、工具层 ADR 与 Spec | 既有无依赖单项目、聚合根及混合根的合同均可追溯 |
+| 0 规范 | 在主干基线复核设计，启用 Guide v0.83、工具层 ADR 与 Spec | 既有无依赖单项目、聚合根及混合根的合同均可追溯 |
 | 1A 项目图 | CLI loader 解析 members 和 dependencies；只发现所选成员的编译闭包 | 钻石、环、同名异址、未知键、物理文件重复、顺序与搬迁、外部路径依赖 |
 | 1B 编译边界 | 前端独立于磁盘，以有归属的源和直接边检查 package、顶层与成员可见性 | 同项目 internal 可用；跨项目拒绝；A→B→C 的传递引用和直接边变化可区分 |
 | 1C 工具入口 | workspace 成员调度、专用图导出、旧 LSP 模式识别 | `check` 可遍历或限定成员，`run/build` 明确选择一个成员，旧协议结构保持 |
@@ -48,7 +48,7 @@ kovenc run --workspace project.toml --member audit --entry audit.main
 
 - 单项目协议的五项既有 source-set 集成测试保持通过。LSP 本机通过 291 项单元测试和 2 项 stdio 测试，含不支持多模块时的初始化与热重载回归。
 - 首次独立复审根据两个反例要求修正：聚合检查中，同一逻辑路径的诊断必须能定位到成员；间接依赖包中缺失的 exact endpoint 仍须报 L0148。两项均有回归。
-- Guide v0.82 启用前的 16 个 v0.81 归档页面与主干 e259b9b5d 逐页对照，仅调整相对链接。文档治理 41 项测试通过。
+- Guide v0.83 启用前的 16 个 v0.82 归档页面与主干 d320b134e 逐页对照，仅调整相对链接。文档治理 41 项测试通过。
 - 用户测试命令在工作区或依赖图下明确报项目错误，多模块测试与具体编辑器联验由 M3 继续追踪。
 - macOS 前端 8 个定向套件共 406 项通过，覆盖默认包、间接类型推断、继承方法、关联成员以及既有多文件行为。
 - CLI 单元 92 项、check 17 项、workspace 3 项通过。真实的 report 和 audit 经 workspace 选择各输出 first；同一库改为 second 后，两个应用的直接构建、执行和 run 结果也通过。项目套件高并发运行时有 5 个既有 while-flow 用例触发 10 秒期限；原阈值下以 3 个测试线程重跑完整 project_cli，60/60 通过，workspace_cli 3/3 通过。重新构建的 CLI 对同一间接包的 missing/present 端点分别报 L0148/L0174。CLI/LSP 全 target Clippy 和 `cargo build --locked -p lang-cli` 通过。
