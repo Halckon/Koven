@@ -14,7 +14,7 @@ use lang_frontend::{
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edits, ranges_overlap};
+use super::{build_single_file_edits, ranges_overlap, type_may_have_deinit};
 use crate::{
     completion::intrinsic_members::is_copyable_type,
     navigation_extras::collect_assignment_write_spans,
@@ -238,11 +238,19 @@ pub(super) fn add_inline_local_actions(
             continue;
         }
 
+        // Resource destruction-order guard (§930–932): refuse inlining when the local's type
+        // may hold `deinit` or compiler resources (converting named resource to temporary drops early).
+        let Some(init_ty) = typed.expression_type(UnitExpressionId::new(source_unit, *initializer))
+        else {
+            continue;
+        };
+        if type_may_have_deinit(typed, init_ty) {
+            continue;
+        }
+
         // Non-Copyable / move-only guard: duplicating or looping a non-Copyable non-name
         // initializer duplicates allocations or triggers move errors (L0131).
         if !is_simple_name
-            && let Some(init_ty) =
-                typed.expression_type(UnitExpressionId::new(source_unit, *initializer))
             && !is_copyable_type(init_ty, typed)
             && (use_spans.len() > 1
                 || use_spans

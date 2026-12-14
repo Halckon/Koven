@@ -18,7 +18,7 @@ use lang_frontend::{
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri};
 
-use super::build_single_file_edits;
+use super::{build_single_file_edits, type_may_have_deinit};
 use crate::{
     completion::intrinsic_members::is_copyable_type,
     definition::callable_signature_for_target,
@@ -257,6 +257,12 @@ fn is_extractable_expression(
             return false;
         }
         _ => {}
+    }
+
+    // Resource destruction-order guard (§930–932): extracting a resource (or unproved generic
+    // resource) turns a statement-scoped temporary into a block-scoped named local, delaying `deinit`.
+    if type_may_have_deinit(typed, ty_id) {
+        return false;
     }
 
     // Ownership guard: extracting a non-Copyable field/index place (e.g. `o.inner`) attempts to

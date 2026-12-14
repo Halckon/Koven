@@ -978,3 +978,9 @@ pub(super) fn build_single_file_edits(
         }
     }
 }
+
+/// §930–932 共用析构守卫：仅当能静态证明类型不持有（也不传递持有）用户 `deinit` 或编译器资源时
+/// 返回 `false`；对于持有 `deinit`、资源句柄或无法证明的类型（`None`）统一保守返回 `true`。
+pub(super) fn type_may_have_deinit(typed: &CompilationUnitTypes, ty_id: UnitTypeId) -> bool {
+    typed.is_resource_type(ty_id) != Some(false)
+}

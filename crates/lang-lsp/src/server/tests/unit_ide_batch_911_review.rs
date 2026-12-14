@@ -406,6 +406,21 @@ fn batch_930_931_inline_and_redundant_else_soundness_guards() {
         "expected parenthesized `(a ?: b)::get`, got:\n{after_ref}"
     );
 
+    // 7e. batch_930: resource with `deinit()` (or unproved generic type parameter `T`) must NOT
+    //     be inlined because converting a named resource into a temporary drops it early.
+    h.assert_not_offered(
+        "class Res {\n    deinit() {\n        println(\"deinit\")\n    }\n}\nfun useRes(r: Res): Int = 1\nfun f(): Int {\n    val r = Res()\n    val x = useRes(r)\n    println(\"after\")\n    return x\n}\n",
+        "val r",
+        false,
+        "Inline local variable",
+    );
+    h.assert_not_offered(
+        "fun <T> take(v: T): Int = 1\nfun <T> f(own x: T): Int {\n    val y = x\n    return take(y)\n}\n",
+        "val y",
+        false,
+        "Inline local variable",
+    );
+
     // 8a. batch_931: unwrapping `else` must not shadow parameter referenced by trailing return.
     h.assert_not_offered(
         "fun useInt(v: Int) {}\nfun f(x: Int): Int {\n    if (x < 0) {\n        return 0\n    } else {\n        val x = 1\n        useInt(x)\n    }\n    return x\n}\n",
@@ -497,6 +512,21 @@ fn batch_932_extract_local_and_postfix_soundness_guards() {
     h.assert_not_offered(
         "class C(var n: Int)\nfun bump(inout c: C): Int { c.n = c.n + 1; return c.n }\nfun read(c: C): Int = c.n\nfun f(inout c: C): Int {\n    return bump(&c) + read(c)\n}\n",
         "read(c)",
+        true,
+        "Extract local variable",
+    );
+
+    // 9g. Resource temporary (`deinit()`) or unproved generic `T` must NOT be extracted to a
+    //     block-scoped named local, which would delay `deinit()` past trailing statements.
+    h.assert_not_offered(
+        "class Res {\n    deinit() {\n        println(\"deinit\")\n    }\n}\nfun useRes(r: Res): Int = 1\nfun f(): Int {\n    val x = useRes(Res())\n    println(\"after\")\n    return x\n}\n",
+        "Res()",
+        true,
+        "Extract local variable",
+    );
+    h.assert_not_offered(
+        "fun <T> make(): T = error(\"stub\")\nfun <T> take(v: T): Int = 1\nfun <T> f(): Int {\n    val x = take(make<T>())\n    println(\"after\")\n    return x\n}\n",
+        "make<T>()",
         true,
         "Extract local variable",
     );
