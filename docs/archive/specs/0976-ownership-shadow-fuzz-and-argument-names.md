@@ -8,7 +8,7 @@
 | 所属 Phase | Phase 2（所有权检查）；改内核输入、投影与脚本，不改前端判定 |
 | 语言规范 | 不改变 Guide |
 | 批准依据 | 2026-12-14 用户同意门禁之后依次收敛范围外与已知内核更严、区间差异 |
-| 前置 Spec | [SPEC-0970](0970-ownership-shadow-ci-gate.md)、[SPEC-0975](0975-ownership-shadow-scope-batch1.md) |
+| 前置 Spec | [SPEC-0977](0977-ownership-shadow-ci-gate.md)、[SPEC-0975](0975-ownership-shadow-scope-batch1.md) |
 | 前置 ADR | [ADR-0048](../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
 | 语言语义变更 | 否 |
 

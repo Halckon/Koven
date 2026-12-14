@@ -650,9 +650,9 @@ subgraph Garchive["已完成（archive，644 份）"]
   S0957["S0957<br/>工作区与本地源码模块"]
   S0958["S0958<br/>项目测试阶段计时与前端复用"]
   S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
-  S0970["S0970<br/>所有权影子对照的 CI 零分歧门禁"]
   S0975["S0975<br/>所有权影子对照范围外收敛（第一批）"]
   S0976["S0976<br/>所有权影子随机差分与带 &amp; 实参的名称区间"]
+  S0977["S0977<br/>所有权影子对照的 CI 零分歧门禁"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2303,10 +2303,10 @@ S0949 --> S0950
 S0950 --> S0955
 S0956 --> S0958
 S0957 --> S0928
-S0960 --> S0970
 S0960 --> S0975
-S0970 --> S0976
+S0960 --> S0977
 S0975 --> S0976
+S0977 --> S0976
 ```
 
 ## 节点链接
@@ -2954,9 +2954,9 @@ S0975 --> S0976
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0958 | archive | [0958-test-frontend-reuse.md](0958-test-frontend-reuse.md) |
 | SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
-| SPEC-0970 | archive | [0970-ownership-shadow-ci-gate.md](0970-ownership-shadow-ci-gate.md) |
 | SPEC-0975 | archive | [0975-ownership-shadow-scope-batch1.md](0975-ownership-shadow-scope-batch1.md) |
 | SPEC-0976 | archive | [0976-ownership-shadow-fuzz-and-argument-names.md](0976-ownership-shadow-fuzz-and-argument-names.md) |
+| SPEC-0977 | archive | [0977-ownership-shadow-ci-gate.md](0977-ownership-shadow-ci-gate.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

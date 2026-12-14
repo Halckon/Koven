@@ -4,7 +4,7 @@
 
 - [SPEC-0975](0975-ownership-shadow-scope-batch1.md)：影子对照范围外分类，收敛枚举无参变体、`Thread.join()` 与 `Map.withValue` 三类。
 
-- [SPEC-0970](0970-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
+- [SPEC-0977](0977-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
 
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。

@@ -55,5 +55,5 @@
 | 变异：`enum_variant` 恒假 | 被捕获 | 即修复前状态 |
 | 变异：`withValue` receiver 改 Inout、action 改 Value | 均被捕获 | — |
 | 变异：去掉 `EnumVariant` 种类判断（任何唯一符号引用都视为非分量） | 存活，等价变异 | 插桩统计全部回放测试：被消费成员名上的唯一符号引用只有 `EnumVariant`；字段成员名不经名称解析。种类判断作为防御保留 |
-| 全仓门禁（SPEC-0970 脚本，本分支 kovenc） | files=789、functions=2273、agree=2259、out_of_scope=14、not_compared=116、no_report=21、分歧 0 | 基线 agree=2255、out_of_scope=18 |
+| 全仓门禁（SPEC-0977 脚本，本分支 kovenc） | files=789、functions=2273、agree=2259、out_of_scope=14、not_compared=116、no_report=21、分歧 0 | 基线 agree=2255、out_of_scope=18 |
 | 新上下文复审 | 无正确性问题 | 26 个 shadow 探针（枚举变体 13、join 14，2 个写错的探针在语法阶段失败），能进入所有权检查的全部一致；采纳建议，把“字段名与变体同名仍是分量”（`h.A`，L0132）和“字段 receiver 的 join 是分量移出”（`h.t.join()`，L0132）固化为测试 |
