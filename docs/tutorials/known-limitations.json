@@ -15,6 +15,11 @@
       "id": "nullable-string-payload-test",
       "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with MissingFact\n",
       "stdout": "eof\n"
+    },
+    {
+      "id": "non-empty-map-of",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "2\n"
     }
   ]
 }

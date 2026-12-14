@@ -284,6 +284,9 @@ macro_rules! selected {
                 construction.key_type().index(),
                 construction.value_type().index(),
             ]);
+            result
+                .types
+                .extend(construction.entry_type().map(|ty| ty.index()));
         }
         if let Some(operation) = typed.string_operation(id) {
             selected = true;

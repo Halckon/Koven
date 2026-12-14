@@ -64,10 +64,14 @@ impl UnitExpressionLowerer<'_> {
         span: Span,
     ) -> Result<LoweredValue, LoweringError> {
         let id = UnitExpressionId::new(self.source_unit, expression);
-        let _descriptor = self
+        let descriptor = self
             .typed
             .map_construction(id)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        // SPEC-0968：非空 mapOf 需要把 Pair 拆为键值逐个插入，本层没有该能力。
+        if descriptor.entry_type().is_some() {
+            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let map_ty = self.expression_ssa_type(expression, span)?;
         let result_id = self
             .function

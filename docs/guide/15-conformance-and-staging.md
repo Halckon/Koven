@@ -488,5 +488,5 @@ v0.86 继承 v0.85：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](1
 （预声明构造；expected 流入直接写出的 `a to b`，否则首个完整 `Pair` 定型；先全部求值再按序插入，重复键替换键与值、位置不变、旧键值各析构一次）
 与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
 （不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
-Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。
+Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，本版前端定型已交付，native 暂报 UnsupportedNode（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md) 与[已知限制页](../tutorials/known-limitations.md#非空-mapof--mutablemapof)）。
 
