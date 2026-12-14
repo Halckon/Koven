@@ -151,7 +151,12 @@ enum EitherCallerSet<'a, 'v, 'p: 'v> {
 impl EitherCallerSet<'_, '_, '_> {
     fn contains(&self, item: &UnitItemId) -> bool {
         match self {
-            Self::Return(view) => view.callers().contains_key(item),
+            Self::Return(view) => {
+                view.callers().contains_key(item)
+                    || view
+                        .when_resource()
+                        .is_some_and(|row| row.callable() == *item)
+            }
             Self::Loop(view) => view.callers().contains_key(item),
         }
     }
@@ -510,7 +515,12 @@ fn lower_unit_roots_with_display(
     let previous_choice_callers =
         closure::previous_choice_preflight::index(&previous_choices, &plans)?;
     if let Some((expected, owns)) = partial_resource
-        .map(|view| (view.callers().len(), EitherCallerSet::Return(view)))
+        .map(|view| {
+            (
+                view.callers().len() + usize::from(view.when_resource().is_some()),
+                EitherCallerSet::Return(view),
+            )
+        })
         .or_else(|| loop_resource.map(|view| (view.callers().len(), EitherCallerSet::Loop(view))))
     {
         let mut consumers = std::collections::BTreeSet::new();
@@ -549,6 +559,7 @@ fn lower_unit_roots_with_display(
     let body_context = super::planned_body::PlannedBodyContext {
         indexed_route: indexed_route.as_ref(),
         mixed_loop,
+        when_resource: partial_resource.and_then(|view| view.when_resource()),
         partial_resource: partial_resource.map(|view| view.callers()),
         loop_resource: loop_resource.map(|view| view.callers()),
         sources,
@@ -750,6 +761,7 @@ pub(super) fn emit_thunk(
         indexed_borrow_preparation: None,
         direct_capture_worker: None,
         direct_capture_calls: None,
+        when_resource: None,
         partial_resource: None,
         loop_resource: None,
         sources: context.sources,
