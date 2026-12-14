@@ -1,6 +1,6 @@
 use super::{REPLACE, SOURCE, project};
 use crate::cleanup_input::project_counted;
-use koven_offline_kernel::{Failure, cleanup::flow_flags, input::Span};
+use lang_frontend_kernel::{Failure, cleanup::flow_flags, input::Span};
 
 fn diagnostic(text: &str) -> (Failure, Result<Option<Span>, Failure>) {
     let error = project_counted(text, "observe")
@@ -140,7 +140,7 @@ fn a_limited_prior_query_cannot_replace_the_primary_error() {
         );
     let input = project(&text, "observe").unwrap();
     // 每轮恢复根，首轮和整图只有同一处失败。原样保留内核对槽间赋值的查询结果。
-    let prior = koven_offline_kernel::ownership::unique_prior_move(&input);
+    let prior = lang_frontend_kernel::ownership::unique_prior_move(&input);
     let read = name(
         text.find("consume(original)").unwrap() + "consume(".len(),
         "original",
@@ -259,7 +259,7 @@ fn both_next_reads_can_point_to_a_consumption_outside_either_arm() {
     let input = project(&text, "observe").unwrap();
     // 两个读取都可能失败，原有单操作查询必须保留 None。
     assert_eq!(
-        koven_offline_kernel::ownership::unique_prior_move(&input),
+        lang_frontend_kernel::ownership::unique_prior_move(&input),
         Ok(None)
     );
     let origin = name(text.rfind("original").unwrap(), "original");

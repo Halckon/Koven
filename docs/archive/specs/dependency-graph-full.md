@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，639 份）"]
+subgraph Garchive["已完成（archive，640 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -648,6 +648,7 @@ subgraph Garchive["已完成（archive，639 份）"]
   S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
   S0957["S0957<br/>工作区与本地源码模块"]
+  S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2942,6 +2943,7 @@ S0957 --> S0928
 | SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
+| SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

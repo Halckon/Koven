@@ -1,12 +1,12 @@
 use super::python_replay::verify_flags;
 use super::{block, fixture};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
-use koven_offline_kernel::cleanup::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
+use lang_frontend_kernel::cleanup::{
     FlagWrite, FlowFlagPlan, OwnerResources, ResourceId, ReturnFlagPlan, dag_flags, return_flags,
 };
-use koven_offline_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span, TypeClass};
-use koven_offline_kernel::{graph, ownership};
+use lang_frontend_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span, TypeClass};
+use lang_frontend_kernel::{graph, ownership};
 
 fn generate(input: &Input) -> ReturnFlagPlan {
     let checked = ownership::analyze(graph::validate(input.clone()).unwrap()).unwrap();

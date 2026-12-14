@@ -1,10 +1,10 @@
 //! 用串联菱形和带出口的回边测量各离线阶段。输入构造、核对结果与打印排除在计时外。
 use std::time::Instant;
 
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::{Failure, cleanup, graph, ownership};
+use lang_frontend_kernel::{Failure, cleanup, graph, ownership};
 
 fn diamonds(depth: usize, back_edge: bool) -> Input {
     let site = Span { start: 0, end: 1 };

@@ -1,12 +1,12 @@
 //! 只对整份文件的预期诊断都已知的样例，独立调用本次检出的前端。
 use crate::host;
-use koven_offline_kernel::input::Span;
 use lang_frontend::{
     analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},
     diagnostic::{DiagnosticDetail, Severity},
     source::{SourceMap, Span as SourceSpan},
     type_checking::{check_compilation_unit_types, standard_environments},
 };
+use lang_frontend_kernel::input::Span;
 
 pub(super) fn assert_diagnostics(
     text: &str,

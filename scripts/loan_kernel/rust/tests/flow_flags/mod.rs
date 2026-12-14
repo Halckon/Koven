@@ -1,12 +1,12 @@
 use super::return_flags::write;
 use super::return_resources::resources;
 use super::{INOUT, OWN, SITE, block, call, input_with_locals};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::trace::Disposition::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::trace::Disposition::{
     Move, Overwrite, Own, Return, StorageDead,
 };
-use koven_offline_kernel::cleanup::{FlowFlagPlan, OwnerResources, dag_flags, flow_flags, trace};
-use koven_offline_kernel::input::{Argument, BlockId, Edge, Input, Op, TypeClass};
+use lang_frontend_kernel::cleanup::{FlowFlagPlan, OwnerResources, dag_flags, flow_flags, trace};
+use lang_frontend_kernel::input::{Argument, BlockId, Edge, Input, Op, TypeClass};
 use std::collections::{BTreeMap, BTreeSet};
 
 // 只解释计划中的守卫和写入。具体实例由 trace 跟踪，计划的静态来源必须包含它。

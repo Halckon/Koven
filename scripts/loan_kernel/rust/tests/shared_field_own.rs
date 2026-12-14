@@ -1,5 +1,5 @@
 //! 一级共享字段与 Own 整值同时出现时，保留字段类型与两个根的可用性。
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::{
         self, Action, FlagWrite, ResourceId,

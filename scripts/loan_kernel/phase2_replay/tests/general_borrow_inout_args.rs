@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "fun view(source: String, inout other: String): borrow String from source = source\n\
 fun view2(inout other: String, source: String): borrow String from source = source\n\

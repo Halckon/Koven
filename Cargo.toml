@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/lang-frontend",
+    "crates/lang-frontend-kernel",
     "crates/lang-codegen",
     "crates/lang-codegen-kernel",
     "crates/lang-cli",
@@ -25,6 +26,7 @@ lang-cli-kernel = { path = "crates/lang-cli-kernel" }
 lang-codegen = { path = "crates/lang-codegen" }
 lang-codegen-kernel = { path = "crates/lang-codegen-kernel" }
 lang-frontend = { path = "crates/lang-frontend" }
+lang-frontend-kernel = { path = "crates/lang-frontend-kernel" }
 lsp-server = "0.10.0"
 lsp-types = { version = "0.97.0", default-features = false }
 serde_json = "1.0.140"

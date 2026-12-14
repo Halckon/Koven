@@ -4,7 +4,7 @@ mod factory;
 mod join;
 use super::{site, spot};
 use crate::field_input::{self, structural::from_source};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     destructure::{Outcome, check},
     input::TypeClass,
 };
@@ -271,7 +271,7 @@ fn binding_members_and_nested_source_fields_are_outside_the_projection() {
 
 #[test]
 fn moving_one_ordinary_field_stays_on_the_partial_move_diagnostic_path() {
-    use koven_offline_kernel::field_values;
+    use lang_frontend_kernel::field_values;
     let text = format!(
         "{PAIR}{TAKE}fun deliver(own item: Pair<Resource, Int>): Unit {{}}\nfun probe(own pair: Pair<Resource, Int>): Unit {{\n    take(pair.first)\n    deliver(pair)\n}}\n"
     );
