@@ -5,6 +5,8 @@ package koven.io
 // 分类码：-1 NotFound，-2 PermissionDenied，-3 宿主 LimitExceeded，-4 内容超过 maxBytes，其余 Other。
 // SPEC-0942：stdin.readLine 复用同一组句柄原语（stdinReadLine 交出与 fileLoad 同布局的句柄），
 // 因此与 File 同处本源；-7 表示 EOF 前没有任何字节。
+// SPEC-0960：Directory.list 同样复用句柄原语（directoryLoad 交出同布局的打包句柄）；
+// -4 表示条目数超过 maxEntries，-8 负的宿主文件大小，-9 打包结果超过 Int 上限。
 
 private fun completeFileOperation(): Unit {}
 
@@ -122,4 +124,143 @@ private fun stdinLine(maxBytes: Int): Result<String?, IoError> {
 public object stdin {
     // Guide 13：EOF 前无字节为 null；LF／CRLF 去终止符；上限按终止符之前的原始字节计。
     public fun readLine(maxBytes: Int): Result<String?, IoError> = stdinLine(maxBytes)
+}
+
+public enum class DirectoryEntryKind {
+    File,
+    Directory,
+    Symlink,
+    Other
+}
+
+// Guide 13：size 只对普通文件存在由 Directory.list 保证；构造器公开，用户构造的值不受此约束。
+public class DirectoryEntry(
+    public val name: String,
+    public val kind: DirectoryEntryKind,
+    public val size: Long?
+)
+
+private fun directoryStatusError(status: Int, path: String): IoError {
+    if (status == -1) {
+        return IoError(IoErrorKind.NotFound, "Directory.list", path.clone(), "directory or entry not found")
+    }
+    if (status == -2) {
+        return IoError(IoErrorKind.PermissionDenied, "Directory.list", path.clone(), "permission denied")
+    }
+    if (status == -3) {
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "host size or quota limit exceeded")
+    }
+    if (status == -4) {
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory has more than maxEntries entries")
+    }
+    if (status == -9) {
+        return IoError(IoErrorKind.LimitExceeded, "Directory.list", path.clone(), "directory listing is too large")
+    }
+    if (status == -8) {
+        return IoError(IoErrorKind.Other, "Directory.list", path.clone(), "host reported a negative file size")
+    }
+    return IoError(IoErrorKind.Other, "Directory.list", path.clone(), "directory operation failed")
+}
+
+// 打包句柄：记录 | 每条记录起点（u32 LE）| 条目数（u32 LE）。
+// 记录 = kind 字节（0 File、1 Directory、2 Symlink、3 Other），File 再跟 size（i64 LE），然后是名字字节。
+private fun directoryWord(handle: Long, at: Int): Int {
+    var value = 0
+    var index = 4
+    while (index > 0) {
+        index = index - 1
+        value = value * 256 + fileLoadedByte(handle, at + index).toInt()
+    }
+    return value
+}
+
+private fun directoryCount(handle: Long): Int = directoryWord(handle, fileLoadedSize(handle) - 4)
+
+private fun directoryTable(handle: Long): Int = fileLoadedSize(handle) - 4 - 4 * directoryCount(handle)
+
+private fun directoryRecord(handle: Long, index: Int): Int = directoryWord(handle, directoryTable(handle) + 4 * index)
+
+private fun directoryKindCode(handle: Long, index: Int): Int = fileLoadedByte(handle, directoryRecord(handle, index)).toInt()
+
+private fun directoryNameStart(handle: Long, index: Int): Int {
+    if (directoryKindCode(handle, index) == 0) {
+        return directoryRecord(handle, index) + 9
+    }
+    return directoryRecord(handle, index) + 1
+}
+
+private fun directoryNameEnd(handle: Long, index: Int): Int {
+    if (index + 1 < directoryCount(handle)) {
+        return directoryRecord(handle, index + 1)
+    }
+    return directoryTable(handle)
+}
+
+private fun directoryNameBytes(handle: Long, index: Int): Array<UByte> {
+    val start = directoryNameStart(handle, index)
+    return Array<UByte>(directoryNameEnd(handle, index) - start, { offset -> fileLoadedByte(handle, start + offset) })
+}
+
+private fun directoryKind(code: Int): DirectoryEntryKind {
+    if (code == 0) { return DirectoryEntryKind.File }
+    if (code == 1) { return DirectoryEntryKind.Directory }
+    if (code == 2) { return DirectoryEntryKind.Symlink }
+    return DirectoryEntryKind.Other
+}
+
+private fun directorySize(handle: Long, index: Int): Long? {
+    if (directoryKindCode(handle, index) != 0) {
+        return null
+    }
+    val start = directoryRecord(handle, index) + 1
+    var value = 0L
+    var offset = 8
+    while (offset > 0) {
+        offset = offset - 1
+        value = value * 256L + fileLoadedByte(handle, start + offset).toLong()
+    }
+    return value
+}
+
+private fun directoryEntryAt(handle: Long, index: Int): DirectoryEntry {
+    val bytes = directoryNameBytes(handle, index)
+    return DirectoryEntry(textCopyBytes(bytes), directoryKind(directoryKindCode(handle, index)), directorySize(handle, index))
+}
+
+private fun directoryNamesAreUtf8(handle: Long): Boolean {
+    val count = directoryCount(handle)
+    var index = 0
+    while (index < count) {
+        val bytes = directoryNameBytes(handle, index)
+        if (textUtf8ErrorOffset(bytes) >= 0) { return false }
+        index = index + 1
+    }
+    return true
+}
+
+private fun directoryEntries(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError> {
+    if (fileHasNul(path)) {
+        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "path contains NUL"))
+    }
+    if (maxEntries < 0) {
+        return Err(IoError(IoErrorKind.InvalidInput, "Directory.list", path.clone(), "maxEntries is negative"))
+    }
+    val handle = directoryLoad(path, maxEntries)
+    if (handle < 0) {
+        return Err(directoryStatusError(handle.toInt(), path))
+    }
+    // 先检验全部名字，任一非法时尚未创建任何 entry owner。
+    if (!directoryNamesAreUtf8(handle)) {
+        fileRelease(handle)
+        return Err(IoError(IoErrorKind.InvalidEncoding, "Directory.list", path.clone(), "entry name is not valid UTF-8"))
+    }
+    val entries = Array<DirectoryEntry>(directoryCount(handle), { index -> directoryEntryAt(handle, index) })
+    fileRelease(handle)
+    return Ok(entries)
+}
+
+public object Directory {
+    // Guide 13：非递归，排除 . 与 ..，结果无顺序保证；读取元信息不跟随链接。
+    public fun list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError> =
+        directoryEntries(path, maxEntries)
 }

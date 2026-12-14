@@ -99,6 +99,8 @@ mod equality_capability;
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
+#[path = "native_cli/io_directory.rs"]
+mod io_directory;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[path = "native_cli/io_path.rs"]

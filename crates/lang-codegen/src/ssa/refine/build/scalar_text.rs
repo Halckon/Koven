@@ -531,6 +531,10 @@ impl Builder<'_, '_> {
             (FileOperation::ReadLine, [limit]) => FileCall::ReadLine {
                 limit: self.text_index_slot(*limit, span)?,
             },
+            (FileOperation::DirectoryLoad, [path, limit]) => FileCall::DirectoryLoad {
+                path: *path,
+                limit: self.text_index_slot(*limit, span)?,
+            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

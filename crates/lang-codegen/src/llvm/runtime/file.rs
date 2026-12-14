@@ -16,6 +16,7 @@ use inkwell::{
 use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
+mod directory;
 mod read_line;
 
 const NOT_FOUND: i32 = -1;
@@ -40,6 +41,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) write: FunctionValue<'ctx>,
     /// SPEC-0942：`stdin.readLine` 读一行到同布局句柄。
     pub(in crate::llvm) read_line: FunctionValue<'ctx>,
+    /// SPEC-0960：`Directory.list` 枚举目录到同布局句柄（打包记录 + 偏移表）。
+    pub(in crate::llvm) directory: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -113,6 +116,7 @@ impl<'ctx> FileRuntime<'ctx> {
             release: natives.define_release(llvm)?,
             write: natives.define_write(llvm, descriptor_write)?,
             read_line: natives.define_read_line(llvm)?,
+            directory: natives.define_directory(llvm)?,
         })
     }
 }
