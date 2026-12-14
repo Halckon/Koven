@@ -14,7 +14,7 @@
 | 断言 | `lang-std/koven/test` 的普通 Koven 源 | 随同一编译器嵌入，仅在测试模式提供内建发行的断言源 |
 | CI、IDE、报告转换器 | 消费公开 CLI 与有版本的 JSON Lines | 有独立消费者和发布周期时可独立维护；IDE 集成归 [M3-S5](../development/ecosystem/M3.md) |
 
-2026-12-12 核对的远端 main 和本次基线均为 `2e2f02196`（#814，Guide v0.75）。附件引用的 `1ad8756c5` 是 #813。`feature/spec-0927` 在 `e8af5ced3` 已使用 Guide v0.76 和 ADR-0048 定义本地源码模块，0928、0929 也已有其他工作。本文采用 [ADR-0047](../adr/accepted/0047-project-test-roots.md) 和 SPEC-0930。启用时须对齐当时的主干和模块工作，不能按原稿预计的顺序分配版本。生态 M1 为交付归属，core roadmap 的增项应按发布治理另作决定。
+2026-12-12 核对的远端 main 和本次基线均为 `2e2f02196`（#814，Guide v0.75）。附件引用的 `1ad8756c5` 是 #813。`feature/spec-0927` 在 `e8af5ced3` 已使用 Guide v0.76 和 ADR-0046 定义本地源码模块，0928、0929 也已有其他工作。本文采用 [ADR-0047](../adr/accepted/0047-project-test-roots.md) 和 SPEC-0930。启用时须对齐当时的主干和模块工作，不能按原稿预计的顺序分配版本。生态 M1 为交付归属，core roadmap 的增项应按发布治理另作决定。
 
 ## 使用方式
 

@@ -247,3 +247,40 @@ fn test_mode_excludes_the_assertion_library() {
         "{report}"
     );
 }
+
+/// 非测试模式不追加断言库：用户源码根下逐字复制的 `koven/test/assert.ko` 是用户源码，
+/// 必须参与对照，不得因与断言库同名同文而被静默排除。
+#[test]
+fn check_mode_compares_a_user_copy_of_the_assertion_library() {
+    let directory = TestDirectory::create();
+    let write = |relative: &str, text: &str| {
+        let path = directory.0.join(relative);
+        fs::create_dir_all(path.parent().expect("file has a parent")).expect("dir creatable");
+        fs::write(path, text).expect("file writable");
+    };
+    write(
+        "project.toml",
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"app\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\n",
+    );
+    write("src/app/main.ko", "package app\nfun main() {}\n");
+    write(
+        "src/koven/test/assert.ko",
+        include_str!("../../lang-std/koven/test/assert.ko"),
+    );
+    let run = |shadow: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        command
+            .args(["check", "--project"])
+            .arg(directory.0.join("project.toml"))
+            .env_remove(SHADOW);
+        if shadow {
+            command.env(SHADOW, "1");
+        }
+        command.output().expect("kovenc process must start")
+    };
+    let report = assert_only_report_added(&run(false), &run(true));
+    assert!(
+        report.starts_with("ownership-shadow: functions=15 "),
+        "{report}"
+    );
+}

@@ -60,23 +60,24 @@ fn is_standard_path(path: &str, mode: ProjectMode) -> bool {
         || (mode == ProjectMode::Test && path == ASSERT_PATH)
 }
 
-/// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份内嵌
-/// 标准源码的输入是标准源码；`display` 按其逻辑路径与这些标准源码同 root 判断（
-/// [`available_standard_root`] 保证标准 root 不与持有标准逻辑路径的用户 root 相同）。用户文件
-/// 只有逐字复制标准源码且使用同一逻辑路径时才会被排除；这样的文件与真正的标准源码声明同一
-/// package 与同名声明，在更早阶段即报错，不会走到所有权对照。
+/// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份常驻
+/// 内嵌标准源码的输入是标准源码，它们所在的 root 即标准 root；`display` 与仅测试模式追加的
+/// 断言库按逻辑路径（断言库另需文本相同）且与标准 root 同 root 判断（[`available_standard_root`]
+/// 保证标准 root 不与持有 `mode` 下标准逻辑路径的用户 root 相同）。因此用户 root 中逐字复制的
+/// 断言库在非测试模式下仍是用户源码。用户文件只有逐字复制常驻标准源码且使用同一逻辑路径时
+/// 才会被排除；这样的文件与真正的标准源码声明同一 package 与同名声明，在更早阶段即报错，
+/// 不会走到所有权对照。
 pub(crate) fn user_source_ids(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
 ) -> Vec<SourceId> {
+    let text = |input: &SourceUnitInput<'_>| sources.source_text(input.source_id()).ok();
     let embedded = |input: &SourceUnitInput<'_>| {
-        let text = sources.source_text(input.source_id()).ok();
-        EMBEDDED_STANDARD
-            .iter()
-            .chain([(ASSERT_PATH, ASSERT_TEXT)].iter())
-            .any(|(path, standard)| input.logical_path() == Some(*path) && text == Some(*standard))
+        EMBEDDED_STANDARD.iter().any(|(path, standard)| {
+            input.logical_path() == Some(*path) && text(input) == Some(*standard)
+        })
     };
-    // 标准 root：持有嵌入文本标准源码的 root；display 与它们同 root 追加。
+    // 标准 root：持有常驻内嵌标准源码的 root；display 与断言库与它们同 root 追加。
     let standard_root = inputs
         .iter()
         .find(|input| embedded(input))
@@ -84,10 +85,12 @@ pub(crate) fn user_source_ids(
     inputs
         .iter()
         .filter(|input| {
-            let display = input.logical_path() == Some(DISPLAY_PATH)
-                && standard_root.is_some()
-                && input.root_identity() == standard_root;
-            !embedded(input) && !display
+            let in_standard_root =
+                standard_root.is_some() && input.root_identity() == standard_root;
+            let display = input.logical_path() == Some(DISPLAY_PATH);
+            let assertions =
+                input.logical_path() == Some(ASSERT_PATH) && text(input) == Some(ASSERT_TEXT);
+            !embedded(input) && !(in_standard_root && (display || assertions))
         })
         .map(|input| input.source_id())
         .collect()
