@@ -15,6 +15,8 @@ pub(super) struct PrimitiveSources {
     pub(super) concurrent: Option<SourceId>,
     pub(super) file: Option<SourceId>,
     pub(super) net: Option<SourceId>,
+    /// SPEC-0969：`koven/system/system.ko`，只有它可调用进程退出原语。
+    pub(super) system: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -128,6 +130,25 @@ impl TypeEnvironment {
             self.advance_snapshot();
         }
         Ok(())
+    }
+
+    /// SPEC-0969：授权实际的 `koven/system/system.ko`；只有该源可调用 `processExit`。
+    pub fn authorize_system_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.system != Some(source) {
+            self.primitive_sources.system = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven/system/system.ko`。
+    pub fn is_authorized_system_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.system == Some(source)
     }
 
     /// 查询实际 SourceId 是否为授权的 `koven/net/net.ko`。

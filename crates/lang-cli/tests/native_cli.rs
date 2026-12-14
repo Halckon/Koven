@@ -181,6 +181,8 @@ mod channel_native;
 mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
+#[path = "native_cli/process_exit.rs"]
+mod process_exit;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]

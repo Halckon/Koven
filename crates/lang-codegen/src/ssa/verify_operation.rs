@@ -877,6 +877,7 @@ fn file_call_contract(
         FileCall::Load { limit, .. }
         | FileCall::ReadLine { limit }
         | FileCall::DirectoryLoad { limit, .. } => value_is(limit, false),
+        FileCall::ProcessExit { status } => value_is(status, false),
         FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
         FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
         FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),
