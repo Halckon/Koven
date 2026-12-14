@@ -1,5 +1,6 @@
 //! Subset rules for local variables, assignments, field replacement (SPEC-0358), and drop facts.
 mod conditional_drop;
+mod nested_owner;
 mod unused_result;
 mod value_class;
 
@@ -357,8 +358,9 @@ impl Checker<'_, '_> {
             }
             UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
         };
-        let owner_ok = self
-            .owner_type(owner, ParameterMode::Inout)
+        // SPEC-0952：接收者本身是字段投影链时，被赋值字段的 owner 取链末端类型。
+        let owner_ok = (self.nested_receiver_owner(projection.receiver()))
+            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
             .is_some_and(|owner| {
                 self.class_field(owner, projection.field())
                     || (is_this
