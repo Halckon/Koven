@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    ast::ExpressionId,
     name_resolution::SourceUnitId,
     parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement},
     source::{SourceId, Span},
@@ -134,10 +135,21 @@ fn add_function_body_toggle_refactors(
                         };
                         val_node.span()
                     }
-                    Expression::Return { value: None, .. } | Expression::Assignment { .. } => {
+                    Expression::Return { value: None, .. }
+                    | Expression::Assignment { .. }
+                    | Expression::Error => {
                         continue;
                     }
-                    _ if is_unit_ret => expr_node.span(),
+                    _ if is_unit_ret
+                        && is_safe_unit_expression_body(
+                            typed,
+                            parsed,
+                            source_unit,
+                            *expression,
+                        ) =>
+                    {
+                        expr_node.span()
+                    }
                     _ => continue,
                 };
                 let Some(expr_text) = slice_span(text, target_span) else {
@@ -267,6 +279,63 @@ fn add_redundant_nonnull_assert_refactors(
     }
 
     Ok(())
+}
+
+/// 将 `Unit` 函数的单表达式块体转为表达式体前，校验表达式类型本身为 `Unit` 且不依赖语句上下文
+/// （如无 `else` 的 `if` / 无 `else` 的 `when` 移入值位置会触发 `L0057` / `L0111`）。
+fn is_safe_unit_expression_body(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    mut expr_id: ExpressionId,
+) -> bool {
+    let Some(ty_id) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
+        return false;
+    };
+    if !matches!(
+        typed.types().get(ty_id),
+        Some(UnitTypeKind::Builtin(BuiltinType::Unit))
+    ) {
+        return false;
+    }
+    for _ in 0..32 {
+        let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+            return false;
+        };
+        match node.payload() {
+            Expression::Group { expression } => expr_id = *expression,
+            Expression::If {
+                else_branch: None, ..
+            } => return false,
+            Expression::If {
+                else_branch: Some(else_stmt),
+                ..
+            } => {
+                let Ok(stmt_node) = parsed.ast().statements().get(*else_stmt) else {
+                    return false;
+                };
+                match stmt_node.payload() {
+                    Statement::Expression { expression } => expr_id = *expression,
+                    Statement::ControlBody { elements } if elements.len() == 1 => {
+                        let Ok(inner) = parsed.ast().statements().get(elements[0]) else {
+                            return false;
+                        };
+                        if let Statement::Expression { expression } = inner.payload() {
+                            expr_id = *expression;
+                        } else {
+                            return true;
+                        }
+                    }
+                    _ => return true,
+                }
+            }
+            Expression::When { entries, .. } => {
+                return entries.iter().any(|e| e.else_span.is_some());
+            }
+            _ => return true,
+        }
+    }
+    false
 }
 
 fn slice_span(text: &str, span: Span) -> Option<&str> {

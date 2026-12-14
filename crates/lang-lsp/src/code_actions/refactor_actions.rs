@@ -97,8 +97,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     invert_if_refactor::add_invert_if_refactors(
+        typed,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,
@@ -178,8 +180,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     de_morgan_refactor::add_de_morgan_refactors(
+        typed,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,
@@ -189,8 +193,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     lift_assignment_refactor::add_lift_assignment_refactors(
+        snapshot,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,
@@ -200,8 +206,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     redundant_parens_refactor::add_redundant_parens_refactors(
+        typed,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,

@@ -69,9 +69,9 @@ pub(super) fn add_simplify_boolean_refactors(
                 let core = if keep_same {
                     extract_trimmed_expr(parsed, other, text)
                 } else {
-                    negate_condition_text(parsed, other, text)
+                    negate_condition_text(typed, parsed, source_unit, other, text)
                 };
-                core.map(|c| maybe_wrap_for_parent(parsed, expr_id, &c))
+                core.map(|c| maybe_wrap_for_parent(parsed, expr_id, other, !keep_same, &c))
             }
             Expression::Prefix {
                 operator: PrefixOperator::Not,
@@ -96,7 +96,7 @@ pub(super) fn add_simplify_boolean_refactors(
                     continue;
                 }
                 extract_trimmed_expr(parsed, target, text)
-                    .map(|c| maybe_wrap_for_parent(parsed, expr_id, &c))
+                    .map(|c| maybe_wrap_for_parent(parsed, expr_id, target, false, &c))
             }
             Expression::If {
                 keyword_span,
@@ -123,9 +123,9 @@ pub(super) fn add_simplify_boolean_refactors(
                 let core = if then_b {
                     extract_trimmed_expr(parsed, condition, text)
                 } else {
-                    negate_condition_text(parsed, condition, text)
+                    negate_condition_text(typed, parsed, source_unit, condition, text)
                 };
-                core.map(|c| maybe_wrap_for_parent(parsed, expr_id, &c))
+                core.map(|c| maybe_wrap_for_parent(parsed, expr_id, condition, !then_b, &c))
             }
             _ => None,
         };
@@ -215,11 +215,65 @@ fn extract_trimmed_expr(parsed: &ParsedFile, expr_id: ExpressionId, text: &str) 
     (!slice.is_empty()).then(|| slice.to_owned())
 }
 
-fn maybe_wrap_for_parent(parsed: &ParsedFile, expr_id: ExpressionId, replacement: &str) -> String {
-    let is_simple_atom = replacement
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
-    if is_simple_atom || (replacement.starts_with('(') && replacement.ends_with(')')) {
+#[derive(Clone, Copy)]
+enum ReplacementShape {
+    Atom,
+    Prefix,
+    BinaryPrec(u8),
+    Low,
+}
+
+fn replacement_shape(
+    parsed: &ParsedFile,
+    source_expr_id: ExpressionId,
+    negated: bool,
+    replacement: &str,
+) -> ReplacementShape {
+    if negated && replacement.starts_with('!') {
+        return ReplacementShape::Prefix;
+    }
+    let mut effective_id = unwrap_groups(parsed, source_expr_id);
+    if negated
+        && let Ok(node) = parsed.ast().expressions().get(effective_id)
+        && let Expression::Prefix {
+            operator: PrefixOperator::Not,
+            operand,
+            ..
+        } = *node.payload()
+    {
+        effective_id = unwrap_groups(parsed, operand);
+    }
+    let Ok(node) = parsed.ast().expressions().get(effective_id) else {
+        return ReplacementShape::Low;
+    };
+    match *node.payload() {
+        Expression::Name
+        | Expression::This
+        | Expression::Literal(_)
+        | Expression::String { .. }
+        | Expression::Member { .. }
+        | Expression::Call { .. }
+        | Expression::Index { .. }
+        | Expression::NonNullAssert { .. }
+        | Expression::Propagate { .. } => ReplacementShape::Atom,
+        Expression::Prefix { .. } => ReplacementShape::Prefix,
+        Expression::Binary { operator, .. } => {
+            ReplacementShape::BinaryPrec(binary_precedence(operator))
+        }
+        Expression::TypeTest { .. } => ReplacementShape::BinaryPrec(6),
+        _ => ReplacementShape::Low,
+    }
+}
+
+fn maybe_wrap_for_parent(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    source_expr_id: ExpressionId,
+    negated: bool,
+    replacement: &str,
+) -> String {
+    let shape = replacement_shape(parsed, source_expr_id, negated, replacement);
+    if matches!(shape, ReplacementShape::Atom) {
         return replacement.to_owned();
     }
     let needs_parens = parsed
@@ -240,16 +294,48 @@ fn maybe_wrap_for_parent(parsed: &ParsedFile, expr_id: ExpressionId, replacement
             Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. }
                 if expression == expr_id =>
             {
-                true
+                !matches!(shape, ReplacementShape::Prefix)
             }
-            Expression::Binary { left, right, .. } if left == expr_id || right == expr_id => {
-                replacement.contains(' ')
-            }
+            Expression::Binary {
+                left,
+                operator: parent_op,
+                right,
+                ..
+            } if left == expr_id || right == expr_id => match shape {
+                ReplacementShape::Atom | ReplacementShape::Prefix => false,
+                ReplacementShape::Low => true,
+                ReplacementShape::BinaryPrec(inner_prec) => {
+                    let parent_prec = binary_precedence(parent_op);
+                    inner_prec < parent_prec || (inner_prec == parent_prec && right == expr_id)
+                }
+            },
             _ => false,
         });
     if needs_parens {
         format!("({replacement})")
     } else {
         replacement.to_owned()
+    }
+}
+
+const fn binary_precedence(op: BinaryOperator) -> u8 {
+    match op {
+        BinaryOperator::LogicalOr => 2,
+        BinaryOperator::LogicalAnd => 3,
+        BinaryOperator::Equal | BinaryOperator::NotEqual => 4,
+        BinaryOperator::Less
+        | BinaryOperator::Greater
+        | BinaryOperator::LessEqual
+        | BinaryOperator::GreaterEqual => 5,
+        BinaryOperator::In | BinaryOperator::NotIn => 6,
+        BinaryOperator::Elvis => 7,
+        BinaryOperator::To => 8,
+        BinaryOperator::InclusiveRange | BinaryOperator::ExclusiveRange => 9,
+        BinaryOperator::BitwiseOr => 10,
+        BinaryOperator::BitwiseXor => 11,
+        BinaryOperator::BitwiseAnd => 12,
+        BinaryOperator::Shl | BinaryOperator::Shr | BinaryOperator::Ushr => 13,
+        BinaryOperator::Add | BinaryOperator::Subtract => 14,
+        BinaryOperator::Multiply | BinaryOperator::Divide | BinaryOperator::Remainder => 15,
     }
 }

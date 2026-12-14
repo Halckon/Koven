@@ -606,3 +606,260 @@ fun narrowingGuards(a: Box?, b: Box?, e: Maybe, flag: Boolean): Boolean {
 
     shutdown_server(&client, handle);
 }
+
+#[test]
+fn pr837_soundness_audit_guards_compile_safety() {
+    let (client, handle) = spawn_server();
+    initialize_server(&client);
+
+    // 1..5 & 7..8: Negative guards — each case must compile cleanly initially and MUST NOT offer the unsafe refactor.
+    let neg_cases: &[(&str, &str, &str, usize, &str)] = &[
+        (
+            "if_to_when_narrow.ko",
+            "class Box(val v: Int)\nfun f(b: Box?): Int {\n    if (b == null) {\n        return 0\n    } else if (b.v > 0) {\n        return b.v\n    } else {\n        return -1\n    }\n}\n",
+            "if (b == null)",
+            0,
+            "Convert 'if' to 'when'",
+        ),
+        (
+            "safe_call_elvis.ko",
+            "class Box(val v: Int)\nfun f(b: Box): Int = b?.v ?: 0\n",
+            "?.",
+            0,
+            "Replace unnecessary '?.' with '.'",
+        ),
+        (
+            "safe_call_untyped_var.ko",
+            "class Box(val v: Int)\nfun f(b: Box) {\n    var x = b?.v\n    x = null\n}\n",
+            "?.",
+            0,
+            "Replace unnecessary '?.' with '.'",
+        ),
+        (
+            "lift_ret_non_exh_when.ko",
+            "fun pick(x: Int): Int {\n    when (x) {\n        1 -> return 10\n        2 -> return 20\n    }\n    return 30\n}\n",
+            "when (x)",
+            0,
+            "Lift 'return' out of 'when'",
+        ),
+        (
+            "when_to_if_enum_no_else.ko",
+            "enum class Color { Red, Blue }\nfun code(c: Color): Int = when (c) {\n    Color.Red -> 1\n    Color.Blue -> 2\n}\n",
+            "when (c)",
+            0,
+            "Convert 'when' to 'if'",
+        ),
+        (
+            "when_to_if_bool_no_else.ko",
+            "fun pick(b: Boolean): Int = when (b) {\n    true -> 1\n    false -> 2\n}\n",
+            "when (b)",
+            0,
+            "Convert 'when' to 'if'",
+        ),
+        (
+            "unit_expr_nonunit.ko",
+            "fun compute(): Int = 42\nfun run(): Unit {\n    compute()\n}\n",
+            "compute()",
+            0,
+            "Convert to expression body",
+        ),
+        (
+            "unit_expr_if_no_else.ko",
+            "fun nop(): Unit {}\nfun run(flag: Boolean): Unit {\n    if (flag) {\n        nop()\n    }\n}\n",
+            "if (flag)",
+            0,
+            "Convert to expression body",
+        ),
+        (
+            "unit_expr_when_no_else.ko",
+            "fun nop(): Unit {}\nfun run(x: Int): Unit {\n    when (x) {\n        1 -> nop()\n    }\n}\n",
+            "when (x)",
+            0,
+            "Convert to expression body",
+        ),
+        (
+            "parens_return_glue.ko",
+            "fun f(x: Int): Int {\n    return(x)\n}\n",
+            "(x)",
+            0,
+            "Remove redundant parentheses",
+        ),
+        (
+            "parens_for_in_glue.ko",
+            "fun f(xs: List<Int>) {\n    for (x in(xs)) {\n    }\n}\n",
+            "(xs)",
+            0,
+            "Remove redundant parentheses",
+        ),
+        (
+            "parens_double_assoc.ko",
+            "fun f(a: Double, b: Double, c: Double): Double = a + (b + c)\n",
+            "(b + c)",
+            0,
+            "Remove redundant parentheses",
+        ),
+        (
+            "lift_assign_local_only.ko",
+            "fun f(flag: Boolean) {\n    if (flag) {\n        var x = 1\n        x = 2\n    } else {\n        var x = 3\n        x = 4\n    }\n}\n",
+            "if (flag)",
+            0,
+            "Lift assignment out of 'if'",
+        ),
+        (
+            "lift_assign_shadowing.ko",
+            "fun f(flag: Boolean): Int {\n    var x = 0\n    if (flag) {\n        var x = 10\n        x = 20\n    } else {\n        x = 30\n    }\n    return x\n}\n",
+            "if (flag)",
+            0,
+            "Lift assignment out of 'if'",
+        ),
+        (
+            "lift_assign_recv_rebind.ko",
+            "class Box(var v: Int)\nfun f(flag: Boolean) {\n    var b = Box(0)\n    if (flag) {\n        b = Box(1)\n        b.v = 2\n    } else {\n        b.v = 3\n    }\n}\n",
+            "if (flag)",
+            0,
+            "Lift assignment out of 'if'",
+        ),
+    ];
+
+    let mut req_id = 60i32;
+    for &(name, src, needle, occ, forbidden_title) in neg_cases {
+        let uri = test_uri(name);
+        let d0 = open_doc(&client, &uri, src);
+        assert!(
+            d0.diagnostics.is_empty(),
+            "{name}: seed must be clean, got: {:?}",
+            d0.diagnostics
+        );
+        let pos = pos_of(src, needle, occ);
+        let acts = request_code_actions(
+            &client,
+            req_id,
+            &uri,
+            Range::new(pos, pos),
+            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+        );
+        req_id += 1;
+        assert!(
+            !acts.iter().any(|a| a.title == forbidden_title),
+            "{name}: must NOT offer {forbidden_title:?}, got: {:?}",
+            acts.iter().map(|a| &a.title).collect::<Vec<_>>()
+        );
+    }
+
+    // Positive soundness checks: precedence-preserving rewrites & float NaN negation must compile with 0 diagnostics.
+    let pos_cases: &[(&str, &str, &str, usize, &str, &str)] = &[
+        (
+            "elvis_to_if_eq_parens.ko",
+            "fun f(x: Int?): Boolean = x ?: 0 == 0\n",
+            "?:",
+            0,
+            "Convert '?:' to 'if'",
+            "(if (x != null) x else 0) == 0",
+        ),
+        (
+            "if_to_elvis_cmp_parens.ko",
+            "fun f(a: Boolean?, x: Int): Boolean = if (a != null) a else x > 0\n",
+            "if (a != null)",
+            0,
+            "Convert 'if' to '?:'",
+            "a ?: (x > 0)",
+        ),
+        (
+            "if_to_elvis_or_parens.ko",
+            "fun f(a: Boolean?, b: Boolean, c: Boolean): Boolean = if (a != null) a else b || c\n",
+            "if (a != null)",
+            0,
+            "Convert 'if' to '?:'",
+            "a ?: (b || c)",
+        ),
+        (
+            "bool_paren_or_and.ko",
+            "fun f(a: Boolean, b: Boolean, c: Boolean): Boolean = ((a) || (b)) == true && c\n",
+            "== true",
+            0,
+            "Simplify boolean expression",
+            "((a) || (b)) && c",
+        ),
+        (
+            "bool_nospace_or_and.ko",
+            "fun f(a: Boolean, b: Boolean, c: Boolean): Boolean = (a||b) == true && c\n",
+            "== true",
+            0,
+            "Simplify boolean expression",
+            "(a||b) && c",
+        ),
+        (
+            "invert_if_double_nan.ko",
+            "fun f(x: Double): Int {\n    if (x < 0.0) {\n        return 1\n    } else {\n        return 2\n    }\n}\n",
+            "if (x < 0.0)",
+            0,
+            "Invert 'if' condition",
+            "if (!(x < 0.0))",
+        ),
+        (
+            "demorgan_double_nan.ko",
+            "fun f(x: Double, y: Double): Boolean = !(x < 0.0 && y > 1.0)\n",
+            "&&",
+            0,
+            "Apply De Morgan's law",
+            "!(x < 0.0) || !(y > 1.0)",
+        ),
+        (
+            "when_to_if_stmt_no_else.ko",
+            "fun nop(): Unit {}\nfun run(x: Int): Unit {\n    when (x) {\n        1 -> nop()\n        2 -> nop()\n    }\n}\n",
+            "when (x)",
+            0,
+            "Convert 'when' to 'if'",
+            "if (x == 1)",
+        ),
+        (
+            "parens_int_assoc.ko",
+            "fun f(a: Int, b: Int, c: Int): Int = a + (b + c)\n",
+            "(b + c)",
+            0,
+            "Remove redundant parentheses",
+            "= a + b + c",
+        ),
+    ];
+
+    for &(name, src, needle, occ, expected_title, expected_substr) in pos_cases {
+        let uri = test_uri(name);
+        let d0 = open_doc(&client, &uri, src);
+        assert!(
+            d0.diagnostics.is_empty(),
+            "{name}: seed must be clean, got: {:?}",
+            d0.diagnostics
+        );
+        let pos = pos_of(src, needle, occ);
+        let acts = request_code_actions(
+            &client,
+            req_id,
+            &uri,
+            Range::new(pos, pos),
+            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+        );
+        req_id += 1;
+        let act = acts
+            .iter()
+            .find(|a| a.title == expected_title)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{name}: expected {expected_title:?}, got: {:?}",
+                    acts.iter().map(|a| &a.title).collect::<Vec<_>>()
+                )
+            });
+        let updated = apply_workspace_edit(src, act.edit.as_ref().expect("edit"));
+        assert!(
+            updated.contains(expected_substr),
+            "{name}: expected {expected_substr:?} in:\n{updated}"
+        );
+        let d1 = change_doc(&client, &uri, 2, &updated);
+        assert!(
+            d1.diagnostics.is_empty(),
+            "{name}: refactored code must compile cleanly:\n{updated}\ndiags: {:?}",
+            d1.diagnostics
+        );
+    }
+
+    shutdown_server(&client, handle);
+}

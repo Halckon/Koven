@@ -81,7 +81,12 @@ pub(super) fn add_null_safety_refactors(
                 if !seen_elvis_to_if.insert((span.start(), span.end())) {
                     continue;
                 }
-                let replacement = format!("if ({lhs_text} != null) {lhs_text} else {rhs_text}");
+                let raw_if = format!("if ({lhs_text} != null) {lhs_text} else {rhs_text}");
+                let replacement = if elvis_to_if_needs_outer_parens(parsed, expr_id) {
+                    format!("({raw_if})")
+                } else {
+                    raw_if
+                };
                 let edit = build_single_file_edit(
                     uri,
                     doc_version,
@@ -155,7 +160,17 @@ pub(super) fn add_null_safety_refactors(
                     && let Some(fallback_text) = slice_span(text, null_node.span())
                     && seen_if_to_elvis.insert((span.start(), span.end()))
                 {
-                    let replacement = format!("{checked_text} ?: {fallback_text}");
+                    let rhs = if elvis_rhs_needs_parens(null_node.payload()) {
+                        format!("({fallback_text})")
+                    } else {
+                        fallback_text.to_owned()
+                    };
+                    let raw_elvis = format!("{checked_text} ?: {rhs}");
+                    let replacement = if elvis_needs_outer_parens(parsed, expr_id) {
+                        format!("({raw_elvis})")
+                    } else {
+                        raw_elvis
+                    };
                     let edit = build_single_file_edit(
                         uri,
                         doc_version,
@@ -339,6 +354,100 @@ fn is_copyable_nominal_field(
         .zip(arguments.iter().copied())
         .collect();
     is_copyable_type_with_subst(field.ty(), typed, &subst)
+}
+
+fn elvis_to_if_needs_outer_parens(parsed: &ParsedFile, expr_id: ExpressionId) -> bool {
+    parsed
+        .ast()
+        .expressions()
+        .iter()
+        .any(|(_, node)| match *node.payload() {
+            Expression::Binary { left, right, .. } if left == expr_id || right == expr_id => true,
+            Expression::Prefix { operand, .. } if operand == expr_id => true,
+            Expression::Member { receiver, .. }
+            | Expression::Index { receiver, .. }
+            | Expression::CallableReference {
+                receiver: Some(receiver),
+                ..
+            } if receiver == expr_id => true,
+            Expression::Call { callee, .. } if callee == expr_id => true,
+            Expression::NonNullAssert { operand, .. } if operand == expr_id => true,
+            Expression::Propagate { value, .. } if value == expr_id => true,
+            Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. }
+                if expression == expr_id =>
+            {
+                true
+            }
+            _ => false,
+        })
+}
+
+fn elvis_rhs_needs_parens(payload: &Expression) -> bool {
+    matches!(
+        payload,
+        Expression::Binary {
+            operator: BinaryOperator::LogicalOr
+                | BinaryOperator::LogicalAnd
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::Greater
+                | BinaryOperator::LessEqual
+                | BinaryOperator::GreaterEqual
+                | BinaryOperator::In
+                | BinaryOperator::NotIn
+                | BinaryOperator::Elvis,
+            ..
+        } | Expression::TypeTest { .. }
+            | Expression::If { .. }
+            | Expression::When { .. }
+            | Expression::Assignment { .. }
+            | Expression::Return { .. }
+    )
+}
+
+fn elvis_needs_outer_parens(parsed: &ParsedFile, expr_id: ExpressionId) -> bool {
+    parsed
+        .ast()
+        .expressions()
+        .iter()
+        .any(|(_, node)| match *node.payload() {
+            Expression::Prefix { operand, .. } if operand == expr_id => true,
+            Expression::Member { receiver, .. }
+            | Expression::Index { receiver, .. }
+            | Expression::CallableReference {
+                receiver: Some(receiver),
+                ..
+            } if receiver == expr_id => true,
+            Expression::Call { callee, .. } if callee == expr_id => true,
+            Expression::NonNullAssert { operand, .. } if operand == expr_id => true,
+            Expression::Propagate { value, .. } if value == expr_id => true,
+            Expression::Cast { expression, .. } if expression == expr_id => true,
+            Expression::Binary {
+                left,
+                operator,
+                right,
+                ..
+            } if left == expr_id || right == expr_id => matches!(
+                operator,
+                BinaryOperator::Elvis
+                    | BinaryOperator::To
+                    | BinaryOperator::InclusiveRange
+                    | BinaryOperator::ExclusiveRange
+                    | BinaryOperator::BitwiseOr
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::Shl
+                    | BinaryOperator::Shr
+                    | BinaryOperator::Ushr
+                    | BinaryOperator::Add
+                    | BinaryOperator::Subtract
+                    | BinaryOperator::Multiply
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Remainder
+            ),
+            _ => false,
+        })
 }
 
 fn slice_span(text: &str, span: Span) -> Option<&str> {

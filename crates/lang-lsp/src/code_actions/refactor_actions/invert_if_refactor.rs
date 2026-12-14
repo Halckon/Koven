@@ -4,8 +4,10 @@
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    name_resolution::SourceUnitId,
     parser::{BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement},
     source::{SourceId, SourceMap},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -17,8 +19,10 @@ use crate::{
 /// 为与 `requested_range` 重叠的最内层可反转 `if` 生成 `Invert 'if' condition` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_invert_if_refactors(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -88,7 +92,8 @@ pub(super) fn add_invert_if_refactors(
     if cond_span.end() > then_span.start() || then_span.end() > else_span.start() {
         return Ok(());
     }
-    let Some(negated_cond) = negate_condition_text(parsed, condition, text) else {
+    let Some(negated_cond) = negate_condition_text(typed, parsed, source_unit, condition, text)
+    else {
         return Ok(());
     };
     let Some(then_text) = text.get(then_span.start()..then_span.end()) else {
@@ -159,7 +164,9 @@ pub(super) fn is_else_if_child_of_outer_if(
 }
 
 pub(super) fn negate_condition_text(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
+    source_unit: SourceUnitId,
     mut expr_id: ExpressionId,
     text: &str,
 ) -> Option<String> {
@@ -196,16 +203,28 @@ pub(super) fn negate_condition_text(
                 right,
                 ..
             } => {
-                let inverted_op = match operator {
-                    BinaryOperator::Equal => Some("!="),
-                    BinaryOperator::NotEqual => Some("=="),
-                    BinaryOperator::Less => Some(">="),
-                    BinaryOperator::GreaterEqual => Some("<"),
-                    BinaryOperator::LessEqual => Some(">"),
-                    BinaryOperator::Greater => Some("<="),
-                    BinaryOperator::In => Some("!in"),
-                    BinaryOperator::NotIn => Some("in"),
-                    _ => None,
+                let is_float_cmp = matches!(
+                    operator,
+                    BinaryOperator::Less
+                        | BinaryOperator::GreaterEqual
+                        | BinaryOperator::LessEqual
+                        | BinaryOperator::Greater
+                ) && (is_float_or_unknown_type(typed, source_unit, left)
+                    || is_float_or_unknown_type(typed, source_unit, right));
+                let inverted_op = if is_float_cmp {
+                    None
+                } else {
+                    match operator {
+                        BinaryOperator::Equal => Some("!="),
+                        BinaryOperator::NotEqual => Some("=="),
+                        BinaryOperator::Less => Some(">="),
+                        BinaryOperator::GreaterEqual => Some("<"),
+                        BinaryOperator::LessEqual => Some(">"),
+                        BinaryOperator::Greater => Some("<="),
+                        BinaryOperator::In => Some("!in"),
+                        BinaryOperator::NotIn => Some("in"),
+                        _ => None,
+                    }
                 };
                 if let Some(op_str) = inverted_op {
                     let left_span = exprs.get(left).ok()?.span();
@@ -246,4 +265,23 @@ pub(super) fn negate_condition_text(
             }
         }
     }
+}
+
+/// 浮点类型（`Float` / `Double`）存在 `NaN`，`!(x < y)` 与 `x >= y` 不等价，禁止直接反转有序比较符。
+fn is_float_or_unknown_type(
+    typed: &CompilationUnitTypes,
+    source_unit: SourceUnitId,
+    expr_id: ExpressionId,
+) -> bool {
+    let Some(ty_id) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
+        return true;
+    };
+    matches!(
+        typed.types().get(ty_id),
+        None | Some(
+            UnitTypeKind::Builtin(BuiltinType::Float | BuiltinType::Double)
+                | UnitTypeKind::Error
+                | UnitTypeKind::Deferred(_)
+        )
+    )
 }

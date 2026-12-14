@@ -2,10 +2,12 @@
 //! - 仅对包含至少一个 `else if` 分支的顶层 `if` 链提供转换，守护普通两分支 `if`。
 //! - 当所有分支均为同一简单主语的 `==` 比较时，自动提取为 `when (subject) { ... }`；否则生成无主语 `when { ... }`。
 
+use std::collections::BTreeSet;
+
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    parser::{BinaryOperator, Expression, ParsedFile, Statement},
-    source::{SourceId, SourceMap},
+    parser::{BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement},
+    source::{SourceId, SourceMap, Span},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -144,6 +146,11 @@ fn render_if_chain_as_when(
 
     // Try extracting a shared equality subject (`x == v1`, `x == v2`, ...).
     let shared_subject = extract_shared_equality_subject(parsed, &branches, text);
+    if shared_subject.is_none()
+        && subjectless_when_breaks_branch_narrowing(parsed, &branches, final_else, text)
+    {
+        return None;
+    }
 
     let mut out = String::new();
     if let Some((subject, _)) = &shared_subject {
@@ -314,4 +321,172 @@ pub(super) fn line_indent(text: &str, offset: usize) -> &str {
         indent_end += 1;
     }
     &text[line_start..indent_end]
+}
+
+#[derive(Default)]
+struct BranchNarrowingGuards {
+    names: BTreeSet<String>,
+    has_unknown_or_this: bool,
+}
+
+/// 无主题 `when` 不会把前驱分支的否定判空/类型收窄传播到后续分支条件或分支体，
+/// 因此只要前驱条件对某绑定执行判空或 `is`/`!is` 测试且后续分支引用该绑定，便禁止转换。
+fn subjectless_when_breaks_branch_narrowing(
+    parsed: &ParsedFile,
+    branches: &[(ExpressionId, StatementId)],
+    final_else: Option<StatementId>,
+    text: &str,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    let stmts = parsed.ast().statements();
+    let mut accumulated = BranchNarrowingGuards::default();
+
+    for (idx, &(cond_id, body_stmt)) in branches.iter().enumerate() {
+        if idx > 0 {
+            let cond_span = exprs.get(cond_id).ok().map(|n| n.span());
+            let body_span = stmts.get(body_stmt).ok().map(|n| n.span());
+            if cond_span.is_some_and(|s| span_references_guarded(parsed, s, text, &accumulated))
+                || body_span.is_some_and(|s| span_references_guarded(parsed, s, text, &accumulated))
+            {
+                return true;
+            }
+        }
+        collect_narrowing_guards(parsed, cond_id, text, 0, &mut accumulated);
+    }
+
+    if let Some(else_stmt) = final_else
+        && let Ok(else_node) = stmts.get(else_stmt)
+        && span_references_guarded(parsed, else_node.span(), text, &accumulated)
+    {
+        return true;
+    }
+    false
+}
+
+fn span_references_guarded(
+    parsed: &ParsedFile,
+    span: Span,
+    text: &str,
+    guards: &BranchNarrowingGuards,
+) -> bool {
+    if guards.has_unknown_or_this {
+        return true;
+    }
+    if guards.names.is_empty() {
+        return false;
+    }
+    parsed.ast().expressions().iter().any(|(_, node)| {
+        let s = node.span();
+        if s.source_id() != span.source_id() || s.start() < span.start() || s.end() > span.end() {
+            return false;
+        }
+        match node.payload() {
+            Expression::Name => text
+                .get(s.start()..s.end())
+                .map(str::trim)
+                .is_some_and(|name| guards.names.contains(name)),
+            _ => false,
+        }
+    })
+}
+
+fn collect_narrowing_guards(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    text: &str,
+    depth: usize,
+    out: &mut BranchNarrowingGuards,
+) {
+    if depth >= 32 {
+        out.has_unknown_or_this = true;
+        return;
+    }
+    let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+        out.has_unknown_or_this = true;
+        return;
+    };
+    match *node.payload() {
+        Expression::Group { expression }
+        | Expression::Prefix {
+            operator: PrefixOperator::Not,
+            operand: expression,
+            ..
+        } => collect_narrowing_guards(parsed, expression, text, depth + 1, out),
+        Expression::TypeTest { expression, .. } => {
+            record_guard_root(parsed, expression, text, depth + 1, out);
+        }
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
+            right,
+            ..
+        } => {
+            collect_narrowing_guards(parsed, left, text, depth + 1, out);
+            collect_narrowing_guards(parsed, right, text, depth + 1, out);
+        }
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            right,
+            ..
+        } => {
+            let l_null = is_null_lit(parsed, left);
+            let r_null = is_null_lit(parsed, right);
+            if l_null && !r_null {
+                record_guard_root(parsed, right, text, depth + 1, out);
+            } else if r_null && !l_null {
+                record_guard_root(parsed, left, text, depth + 1, out);
+            } else {
+                collect_narrowing_guards(parsed, left, text, depth + 1, out);
+                collect_narrowing_guards(parsed, right, text, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn record_guard_root(
+    parsed: &ParsedFile,
+    mut expr_id: ExpressionId,
+    text: &str,
+    depth: usize,
+    out: &mut BranchNarrowingGuards,
+) {
+    for _ in depth..32 {
+        let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+            out.has_unknown_or_this = true;
+            return;
+        };
+        match *node.payload() {
+            Expression::Group { expression } => expr_id = expression,
+            Expression::Member { receiver, .. } => expr_id = receiver,
+            Expression::Name => {
+                if let Some(name) = text.get(node.span().start()..node.span().end()) {
+                    out.names.insert(name.trim().to_owned());
+                } else {
+                    out.has_unknown_or_this = true;
+                }
+                return;
+            }
+            _ => {
+                out.has_unknown_or_this = true;
+                return;
+            }
+        }
+    }
+    out.has_unknown_or_this = true;
+}
+
+fn is_null_lit(parsed: &ParsedFile, mut expr_id: ExpressionId) -> bool {
+    for _ in 0..32 {
+        let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+            return false;
+        };
+        match *node.payload() {
+            Expression::Group { expression } => expr_id = expression,
+            Expression::Literal(LiteralKind::Null) => return true,
+            _ => return false,
+        }
+    }
+    false
 }

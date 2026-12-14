@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
-    ast::ExpressionId,
-    parser::{BinaryOperator, Expression, ParsedFile, Statement, WhenCondition, WhenEntry},
+    ast::{ExpressionId, StatementId},
+    parser::{
+        BinaryOperator, Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement,
+        WhenCondition, WhenEntry,
+    },
     source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -31,7 +34,7 @@ pub(super) fn add_when_to_if_refactors(
 ) -> Result<(), PositionMappingError> {
     let mut handled: BTreeSet<(usize, usize)> = BTreeSet::new();
 
-    for (_, node) in parsed.ast().expressions().iter() {
+    for (when_id, node) in parsed.ast().expressions().iter() {
         let Expression::When {
             keyword_span,
             subject,
@@ -45,6 +48,10 @@ pub(super) fn add_when_to_if_refactors(
         }
         let kw_range = span_range(sources, *keyword_span)?;
         if !ranges_overlap(kw_range, requested_range) {
+            continue;
+        }
+        let has_else = entries.iter().any(|e| e.else_span.is_some());
+        if !has_else && !is_statement_position_expr(parsed, when_id, 0) {
             continue;
         }
         let when_span = node.span();
@@ -323,11 +330,90 @@ fn format_when_body_as_block(
     if raw.is_empty() {
         return None;
     }
-    if raw.starts_with('{') && raw.ends_with('}') {
+    if matches!(
+        body_node.payload(),
+        Statement::Block { .. } | Statement::ControlBody { .. }
+    ) && raw.starts_with('{')
+        && raw.ends_with('}')
+    {
         return Some(raw.to_owned());
     }
     if matches!(body_node.payload(), Statement::Error) {
         return None;
     }
     Some(format!("{{{nl}{inner_indent}{raw}{nl}{base_indent}}}"))
+}
+
+/// 值上下文中无 `else` 的穷尽 `when`（如 `enum`/`Boolean`）不可直接转为无 `else` 的 `if-else if`（会报 `L0057`/`L0084`）。
+/// 仅在可证明处于语句上下文时放行无 `else` 的 `when` 转换。
+fn is_statement_position_expr(parsed: &ParsedFile, expr_id: ExpressionId, depth: usize) -> bool {
+    if depth >= 16 {
+        return false;
+    }
+    let Some(stmt_id) =
+        parsed
+            .ast()
+            .statements()
+            .iter()
+            .find_map(|(sid, stmt)| match *stmt.payload() {
+                Statement::Expression { expression } if expression == expr_id => Some(sid),
+                _ => None,
+            })
+    else {
+        return false;
+    };
+    is_statement_position_stmt(parsed, stmt_id, depth + 1)
+}
+
+fn is_statement_position_stmt(parsed: &ParsedFile, stmt_id: StatementId, depth: usize) -> bool {
+    if depth >= 16 {
+        return false;
+    }
+    let is_fn_block = parsed.ast().items().iter().any(|(_, item)| {
+        matches!(
+            item.payload(),
+            Item::Function {
+                form: FunctionForm::Explicit {
+                    body: FunctionBody::Block(block_id),
+                    ..
+                },
+                ..
+            } if *block_id == stmt_id
+        )
+    });
+    if is_fn_block {
+        return true;
+    }
+    for (parent_sid, stmt) in parsed.ast().statements().iter() {
+        match stmt.payload() {
+            Statement::Block { elements } | Statement::ControlBody { elements } => {
+                if let Some(pos) = elements.iter().position(|&id| id == stmt_id) {
+                    if pos + 1 < elements.len() {
+                        return true;
+                    }
+                    return is_statement_position_stmt(parsed, parent_sid, depth + 1);
+                }
+            }
+            Statement::While { body, .. } | Statement::For { body, .. } if *body == stmt_id => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    for (parent_eid, expr) in parsed.ast().expressions().iter() {
+        match expr.payload() {
+            Expression::If {
+                then_branch,
+                else_branch,
+                ..
+            } if *then_branch == stmt_id || *else_branch == Some(stmt_id) => {
+                return is_statement_position_expr(parsed, parent_eid, depth + 1);
+            }
+            Expression::When { entries, .. } if entries.iter().any(|e| e.body == stmt_id) => {
+                return is_statement_position_expr(parsed, parent_eid, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    false
 }

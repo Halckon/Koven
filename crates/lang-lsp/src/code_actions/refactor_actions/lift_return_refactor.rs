@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{Expression, ParsedFile, Statement},
-    source::{SourceId, SourceMap, Span},
+    source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -19,12 +19,10 @@ use super::{
     invert_if_refactor::{is_else_if_child_of_outer_if, unwrap_unbraced_else_if},
 };
 
-const NON_EXHAUSTIVE_WHEN_CODE: &str = "L0111";
-
 /// 针对所有分支末尾均为带值 `return <expr>` 的 `if` / `when` 语句，提供 `Lift 'return' out of '...'` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_lift_return_refactors(
-    snapshot: &UnitAnalysisSnapshot,
+    _snapshot: &UnitAnalysisSnapshot,
     parsed: &ParsedFile,
     sources: &SourceMap,
     source_id: SourceId,
@@ -92,7 +90,7 @@ pub(super) fn add_lift_return_refactors(
                     continue;
                 }
                 let has_else = entries.iter().any(|e| e.else_span.is_some());
-                if !has_else && has_non_exhaustive_when_diag(snapshot, source_id, expr_span) {
+                if !has_else {
                     continue;
                 }
                 let mut removals = Vec::new();
@@ -228,17 +226,4 @@ fn extract_branch_trailing_return_removal(
     let start = keyword_span.start();
     let end = val_node.span().start();
     (start < end).then_some((start, end))
-}
-
-fn has_non_exhaustive_when_diag(
-    snapshot: &UnitAnalysisSnapshot,
-    source_id: SourceId,
-    when_span: Span,
-) -> bool {
-    snapshot.diagnostics().iter().any(|d| {
-        d.code().to_string() == NON_EXHAUSTIVE_WHEN_CODE
-            && d.primary_span().source_id() == source_id
-            && d.primary_span().start() >= when_span.start()
-            && d.primary_span().end() <= when_span.end()
-    })
 }

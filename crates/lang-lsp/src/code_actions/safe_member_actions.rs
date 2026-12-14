@@ -5,8 +5,9 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    ast::ExpressionId,
     name_resolution::SourceUnitId,
-    parser::{Expression, ParsedFile},
+    parser::{BinaryOperator, Expression, Item, LiteralKind, ParsedFile},
     source::{SourceId, SourceMap},
     type_checking::{CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
@@ -142,6 +143,7 @@ pub(super) fn add_unnecessary_safe_call_refactors(
         if node.span().source_id() != source_id
             || !ranges_overlap(span_range(sources, node.span())?, requested_range)
             || text.get(operator_span.start()..operator_span.end()) != Some("?.")
+            || safe_member_has_nullable_dependent_context(parsed, safe.expression().expression())
             || !seen_ops.insert(operator_span.start())
         {
             continue;
@@ -160,4 +162,72 @@ pub(super) fn add_unnecessary_safe_call_refactors(
         }));
     }
     Ok(())
+}
+
+/// 即使接收者非空，`r?.field` 的结果类型仍是 `T?`；改写为 `r.field`（`T`）会破坏依赖可空类型的上游上下文
+/// （如 `?:` 左操作数、`!!`、与 `null` 比较、或无显式类型标注的 `val`/`var` 初始化表达式）。
+fn safe_member_has_nullable_dependent_context(
+    parsed: &ParsedFile,
+    mut expr_id: ExpressionId,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    for _ in 0..32 {
+        let parent_group = exprs.iter().find_map(|(id, node)| match *node.payload() {
+            Expression::Group { expression } if expression == expr_id => Some(id),
+            _ => None,
+        });
+        if let Some(group_id) = parent_group {
+            expr_id = group_id;
+        } else {
+            break;
+        }
+    }
+
+    let has_nullable_expr_parent = exprs.iter().any(|(_, node)| match *node.payload() {
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::Elvis,
+            ..
+        } if left == expr_id => true,
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            right,
+            ..
+        } if (left == expr_id && is_null_literal(parsed, right))
+            || (right == expr_id && is_null_literal(parsed, left)) =>
+        {
+            true
+        }
+        Expression::NonNullAssert { operand, .. } if operand == expr_id => true,
+        _ => false,
+    });
+    if has_nullable_expr_parent {
+        return true;
+    }
+
+    parsed.ast().items().iter().any(|(_, item)| {
+        matches!(
+            item.payload(),
+            Item::Variable {
+                type_ref: None,
+                initializer,
+                ..
+            } if *initializer == expr_id
+        )
+    })
+}
+
+fn is_null_literal(parsed: &ParsedFile, mut expr_id: ExpressionId) -> bool {
+    for _ in 0..32 {
+        let Ok(node) = parsed.ast().expressions().get(expr_id) else {
+            return false;
+        };
+        match *node.payload() {
+            Expression::Group { expression } => expr_id = expression,
+            Expression::Literal(LiteralKind::Null) => return true,
+            _ => return false,
+        }
+    }
+    false
 }

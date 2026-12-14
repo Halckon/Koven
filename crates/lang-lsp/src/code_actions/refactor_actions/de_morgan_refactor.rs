@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::SourceUnitId,
     parser::{BinaryOperator, Expression, ParsedFile, PrefixOperator},
     source::{SourceId, SourceMap},
+    type_checking::CompilationUnitTypes,
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -19,8 +21,10 @@ use super::{
 /// 针对 `!(a && b)` / `!(a || b)` 与 `!a && !b` / `!a || !b` 提供 `Apply De Morgan's law` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_de_morgan_refactors(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -68,10 +72,12 @@ pub(super) fn add_de_morgan_refactors(
         }
 
         let new_op = flip_logical_op(op);
-        let Some(lhs) = negate_operand_for_logical(parsed, text, left, new_op) else {
+        let Some(lhs) = negate_operand_for_logical(typed, parsed, source_unit, text, left, new_op)
+        else {
             continue;
         };
-        let Some(rhs) = negate_operand_for_logical(parsed, text, right, new_op) else {
+        let Some(rhs) = negate_operand_for_logical(typed, parsed, source_unit, text, right, new_op)
+        else {
             continue;
         };
         let core = format!("{lhs} {} {rhs}", logical_op_str(new_op));
@@ -191,7 +197,9 @@ fn logical_op_str(op: BinaryOperator) -> &'static str {
 }
 
 fn negate_operand_for_logical(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
+    source_unit: SourceUnitId,
     text: &str,
     expr_id: ExpressionId,
     target_op: BinaryOperator,
@@ -199,7 +207,7 @@ fn negate_operand_for_logical(
     if let Some(inner) = strip_logical_not(parsed, expr_id) {
         return format_operand_for_logical(parsed, text, inner, target_op);
     }
-    negate_condition_text(parsed, expr_id, text)
+    negate_condition_text(typed, parsed, source_unit, expr_id, text)
 }
 
 fn format_operand_for_logical(
