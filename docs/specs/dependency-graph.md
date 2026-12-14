@@ -204,6 +204,7 @@ subgraph Gactive["现行 active"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
+  S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -436,6 +437,7 @@ ARCH --> S0871
 ARCH --> S0872
 ARCH --> S0932
 ARCH --> S0941
+ARCH --> S0963
 ```
 
 ## 节点链接
@@ -636,6 +638,7 @@ ARCH --> S0941
 | SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
+| SPEC-0963 | active | [0963-l11-p27-reconcile.md](active/0963-l11-p27-reconcile.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

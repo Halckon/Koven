@@ -334,7 +334,6 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
 
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
 UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
-    "p27_thread": ["T1", "N04"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
 
@@ -402,7 +401,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p21_box_enum": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box'",
     "p22_rc": "Rc(Data(4)).share().value.n == 4 holds and prints 'rc'",
     "p25b_linked_recursive": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list'",
-    "p27_thread": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
+    "p27_thread": "thread(move { println('thread') }).join() runs the worker closure once and prints 'thread'",
     "p28_companion": "P.origin() constructs a Point through its anonymous companion, then the program prints 'companion'",
     "p35_value_eq": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq'",
     "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack'",

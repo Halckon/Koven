@@ -16,12 +16,12 @@
 | P0 止血 | 8 | 0 | 2 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
-| P3 语言增量 | 16 | 5 | 0 | 5 | 0 | 0 | 26 |
+| P3 语言增量 | 17 | 5 | 0 | 4 | 0 | 0 | 26 |
 | P4 文本与 IO | 1 | 4 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 2 | 3 | 1 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 84 项（必做 75，其中已交付 47）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 48）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -148,7 +148,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | L9a | 封闭 if/when 结果 join：不再合并到 Any（D3） | v1 必做 | 控制流 | 已定义 | 2 | [0326](../archive/specs/0326-closed-control-branch-join.md) | — |
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | v1 必做 | 类型、泛型与声明 | 已定义 | 2 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) | — |
 | ✅ 已交付 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | v1 建议 | 类型、泛型与声明 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) [0887](../specs/active/0887-guide-box-case-sync.md) | SPEC-0349 已实现从同一 enum 实例推断无实参 case type，原 p37 两入口可运行。Guide 06 已规定 value-context 分支不满足期望类型报 L0084，无效类型测试报 L0106；L0086 保留给 callable 之外的 return。固定 Linux 两入口均已复核。Guide 对无实参 case type 的明确规则仍待同步。 SPEC-0887（Guide v0.63）写明无实参 case 从 subject 取类型实参、显式实参不一致报 L0106。 |
-| ☐ 未开始 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | v1 必做 | 所有权、借用与析构 | 需新增 | 2,3 | — | — |
+| ✅ 已交付 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | v1 必做 | 所有权、借用与析构 | 已定义 | 2,3 | [0963](../specs/active/0963-l11-p27-reconcile.md) | Guide 10 双轨析构已规定未实例化类型参数按资源类型在词法作用域结束时析构；SPEC-0963 核对泛型函数体内 own 形参与局部的逆序作用域析构、原样返回移交及纯内存实例化，双入口回归。泛型类以资源类型作实参（如 Holder<R>，R 带 deinit）仍报 UnsupportedNode，属资源复合析构覆盖，交 E3 线评估。 |
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0331](../archive/specs/0331-map-borrowed-iteration.md) | Map 双分量借用遍历已交付；单文件“局部声明夹在 put 与 for 之间”失败随 E2 消失。 |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) | consume 已交付；0291 其余待项仍 active。 |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | v1 必做 | 控制流 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) | while 保守流事实已交付；`while (x != null)`（Int?，v13）已随 SPEC-0350 通过。 |

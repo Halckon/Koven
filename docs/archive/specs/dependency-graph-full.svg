@@ -1432,6 +1432,7 @@
   <path d="M 4140 312 C 4140 344, 2556 344, 2556 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 312 C 4140 344, 1764 500, 1764 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 312 C 4140 344, 2820 344, 2820 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4260 266 C 30052 266, 30052 422, 55844 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2556 450 C 2556 482, 1764 500, 1764 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 624 C 1764 656, 1500 656, 1500 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 468 C 2820 500, 1500 656, 1500 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5115,4 +5116,9 @@
   <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
   <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
+  <rect x="55844" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="55964" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0963</text>
+  <text x="55964" y="417" text-anchor="middle" font-size="13">L11 泛型资源轨道核对与 </text>
+  <text x="55964" y="435" text-anchor="middle" font-size="13">p27_thread 语料勘</text>
+  <text x="55964" y="453" text-anchor="middle" font-size="13">误</text>
 </svg>

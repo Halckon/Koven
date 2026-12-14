@@ -321,3 +321,30 @@ fun main(): Unit { visit(Resource("drop:source"), true) }
         "{executed:?}"
     );
 }
+
+/// SPEC-0963（L11）：泛型体内未约束的 `T` 按资源轨道处理（Guide 10 双轨析构），
+/// 最后一次使用后不提前析构，而在词法作用域结束时按声明逆序析构；原样返回则移交调用者。
+#[test]
+fn unconstrained_generic_values_drop_at_lexical_scope_end() {
+    let source = r#"class R(val n: Int) { deinit() { println("drop ${n}") } }
+fun <T> keep(own a: T, own b: T): Unit {
+    val c = a
+    println("used")
+    println("end")
+}
+fun <T> pass(own x: T): T { println("pass"); return x }
+fun main(): Unit {
+    keep<R>(R(1), R(2))
+    println("after")
+    val r = pass(R(3))
+    println("got ${r.n}")
+    keep<Int>(4, 5)
+    keep<String>("s", "t")
+    println("done")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"used\nend\ndrop 1\ndrop 2\nafter\npass\ngot 3\nused\nend\nused\nend\ndone\ndrop 3\n",
+    );
+}

@@ -1435,13 +1435,15 @@
       "stage": "P3",
       "area": "ownership",
       "priority": "must",
-      "status": "todo",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [
         2,
         3
       ],
-      "title": "泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构）"
+      "title": "泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构）",
+      "specs": ["0963"],
+      "note": "Guide 10 双轨析构已规定未实例化类型参数按资源类型在词法作用域结束时析构；SPEC-0963 核对泛型函数体内 own 形参与局部的逆序作用域析构、原样返回移交及纯内存实例化，双入口回归。泛型类以资源类型作实参（如 Holder<R>，R 带 deinit）仍报 UnsupportedNode，属资源复合析构覆盖，交 E3 线评估。"
     },
     {
       "id": "L13",

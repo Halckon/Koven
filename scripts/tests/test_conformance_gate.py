@@ -1043,10 +1043,10 @@ sys.exit(1)
         parsed_audit = json.loads(audit_out.getvalue())
         self.assertEqual(parsed_audit["schema"], "koven.conformance-audit-summary.v1")
         self.assertEqual(parsed_audit["total_probes"], 182)
-        self.assertEqual(parsed_audit["probe_capability_passed"], 181)
+        self.assertEqual(parsed_audit["probe_capability_passed"], 182)
         self.assertEqual(parsed_audit["program_run_ok"], 10)
-        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 72)
-        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 9)
+        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 73)
+        self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 10)
 
         # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 182-row baseline
         loaded = gate.load_expectations(
