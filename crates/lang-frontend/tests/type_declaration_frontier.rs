@@ -12,24 +12,35 @@ use lang_frontend::{
     },
 };
 
+// SPEC-0966：用户源码扩展声明以 receiver 类型为 primary 报 L0176。
 const CASES: &[(&str, &str)] = &[
-    ("fun Int.inspect(source: Int): Int = source", "."),
+    ("fun Int.inspect(source: Int): Int = source", "Int"),
     (
         "borrow fun List<Int>.inspect(source: Int): Int = source",
-        ".",
+        "List<Int>",
     ),
-    ("own fun List<Int>.inspect(source: Int): Int = source", "."),
+    (
+        "own fun List<Int>.inspect(source: Int): Int = source",
+        "List<Int>",
+    ),
     ("fun view(source: Int): Int from source = source", "from"),
 ];
+
+/// 每个固定标记对应的拒绝码与消息。
+fn frontier_rejection(marker: &str) -> (&'static str, &'static str) {
+    match marker {
+        "from" => ("L0164", "carrier producer source is not authorized"),
+        _ => (
+            "L0176",
+            "extension declarations are only available in trusted standard sources",
+        ),
+    }
+}
 
 fn expected_diagnostics(sources: &SourceMap, source: SourceId, marker: &str) -> Vec<Diagnostic> {
     let text = sources.source_text(source).unwrap();
     let at = text.find(marker).unwrap();
-    let message = match marker {
-        "." => "extension receiver lacks a trusted canonical standard Borrow binding",
-        "from" => "carrier producer source is not authorized",
-        _ => panic!("unexpected fixed frontier marker"),
-    };
+    let (code, message) = frontier_rejection(marker);
     let diagnostic = |code: &str, message: &str, start, length| {
         Diagnostic::new(
             sources,
@@ -40,7 +51,7 @@ fn expected_diagnostics(sources: &SourceMap, source: SourceId, marker: &str) -> 
         )
         .unwrap()
     };
-    let mut expected = vec![diagnostic("L0164", message, at, marker.len())];
+    let mut expected = vec![diagnostic(code, message, at, marker.len())];
     if marker == "from" {
         let source_at = text.find("from source").unwrap() + "from ".len();
         expected.push(diagnostic(
@@ -76,7 +87,7 @@ fn single_frontier_declarations_have_an_explicit_typed_rejection_at_the_new_mark
         let rejection = typed
             .diagnostics()
             .iter()
-            .find(|d| d.code().to_string() == "L0164")
+            .find(|d| d.code().to_string() == frontier_rejection(marker).0)
             .expect("new declaration must not become an ordinary owned callable");
         assert_eq!(sources.slice(rejection.primary_span()).unwrap(), marker);
         assert!(
@@ -132,7 +143,7 @@ fn unit_frontier_rejects_at_the_marker_without_publishing_borrow_return_or_owner
             let rejection = typed
                 .diagnostics()
                 .iter()
-                .find(|d| d.code().to_string() == "L0164")
+                .find(|d| d.code().to_string() == frontier_rejection(marker).0)
                 .expect("new declaration must not become an ordinary owned callable");
             let start = text.find(marker).unwrap();
             assert_eq!(

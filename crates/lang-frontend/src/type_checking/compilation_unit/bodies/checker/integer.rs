@@ -8,9 +8,9 @@ use crate::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, ExpressionCategory, IntegerOperationKind,
-        ParameterMode, TextExtensionKind, TypeCheckingError, UnitExpressionId,
-        UnitFunctionParameterType, UnitIntegerOperationDescriptor, UnitTypeId, UnitTypeKind,
+        CompilationUnitTypeError, ExpressionCategory, IntegerOperationKind, ParameterMode,
+        TypeCheckingError, UnitExpressionId, UnitFunctionParameterType,
+        UnitIntegerOperationDescriptor, UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
     },
 };
@@ -62,14 +62,19 @@ impl BodyChecker<'_> {
         if self.is_resolved_package_receiver(source, receiver)? {
             return Ok(None);
         }
-        let text_start = TextExtensionKind::from_name(member).map(|_| self.argument_check_start());
+        let extension_start = self.argument_check_start();
         let deferred = self.deferred_facts.len();
         let receiver_result = self.check_expression(source, receiver, None, None, return_type)?;
-        if let Some(start) = text_start
-            && self.is_builtin(receiver_result.ty, BuiltinType::String)
+        // 成员优先：只有 receiver 没有该内建数值成员、且有可见可信扩展匹配时才交给普通解析
+        // （SPEC-0966；如 String.checkedPlus）。Ordinary resolution reuses the cached receiver
+        // and must see its diagnostics.
+        if !matches!(
+            self.signatures.types().get(receiver_result.ty),
+            Some(UnitTypeKind::Builtin(receiver))
+                if admits_numeric_operation(*receiver, operation_kind, target_builtin)
+        ) && self.has_trusted_extension(source, receiver_result.ty, name_span)?
         {
-            // Ordinary resolution reuses the cached receiver and must see its diagnostics.
-            *text_receiver_start = Some(start);
+            *text_receiver_start = Some(extension_start);
             return Ok(None);
         }
         let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;

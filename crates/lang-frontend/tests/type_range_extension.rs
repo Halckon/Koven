@@ -45,7 +45,7 @@ fn extension_receiver_type_uses_the_callable_type_parameter_scope() {
         typed
             .diagnostics()
             .iter()
-            .any(|d| d.code().to_string() == "L0164")
+            .any(|d| d.code().to_string() == "L0176")
     );
     let ty = typed
         .type_ref_type(UnitTypeRefId::new(source_unit, receiver.type_ref))

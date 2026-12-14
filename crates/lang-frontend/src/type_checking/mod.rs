@@ -123,6 +123,9 @@ mod rc;
 mod resource;
 mod string;
 mod string_length;
+// SPEC-0966：按函数名登记的 String 白名单只剩历史单文件 oracle 与 F6 证明使用；
+// 生产准入改由可信扩展声明统一绑定（trusted_extension）。
+#[cfg_attr(not(any(test, kani)), allow(dead_code))]
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
@@ -182,8 +185,10 @@ mod display;
 pub use display::ProcessResultDisplay;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
+mod trusted_extension;
 pub use string::*;
 pub use string_length::MAX_STRING_BYTE_LENGTH;
+pub use trusted_extension::TrustedExtensionBinding;
 
 /// 构造一组共享身份、包含全部编译器内建类型的标准分析环境。
 ///

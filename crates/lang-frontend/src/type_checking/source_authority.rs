@@ -164,6 +164,12 @@ impl TypeEnvironment {
         is_source_authorized(&self.range_extension_sources, &source)
     }
 
+    /// SPEC-0966：可信扩展声明的来源身份。复用宿主已授予的文本或范围扩展身份，
+    /// 不新增第二套授权；package、源码名或路径不能冒充。
+    pub fn is_trusted_extension_source(&self, source: SourceId) -> bool {
+        self.is_authorized_text_source(source) || self.is_authorized_range_extension_source(source)
+    }
+
     /// 授权已加载的标准来源使用受限 N1a producer/构造原语。
     /// SourceId 包含 SourceMap 身份；同名文件和其他 map 的同下标不能冒充。
     pub fn authorize_range_source(

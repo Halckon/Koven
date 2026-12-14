@@ -5,8 +5,8 @@ use lang_frontend::{
     parser::parse_file,
     source::{SourceId, SourceMap},
     type_checking::{
-        CallableResultSource, CompilationUnitTypes, TextExtensionKind,
-        check_compilation_unit_types, standard_environments,
+        CallableResultSource, CompilationUnitTypes, check_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -82,10 +82,9 @@ fn trusted_text_receiver_uses_the_canonical_callable_and_owned_result() {
         .declarations()
         .iter()
         .filter_map(|d| d.callable())
-        .find(|c| c.text_extension().is_some())
+        .find(|c| c.trusted_extension().is_some())
         .unwrap();
-    let binding = callable.text_extension().unwrap();
-    assert_eq!(binding.kind(), TextExtensionKind::ByteLength);
+    let binding = callable.trusted_extension().unwrap();
     assert_eq!(binding.source(), source);
     assert_eq!(binding.callable(), callable.target());
     assert_eq!(binding.receiver_type(), callable.receiver().unwrap().ty());
@@ -97,10 +96,9 @@ fn trusted_text_receiver_uses_the_canonical_callable_and_owned_result() {
         .declarations()
         .iter()
         .filter_map(|d| d.callable())
-        .find(|c| c.text_extension().is_some())
+        .find(|c| c.trusted_extension().is_some())
         .unwrap();
-    let binding = callable.text_extension().unwrap();
-    assert_eq!(binding.kind(), TextExtensionKind::ByteLength);
+    let binding = callable.trusted_extension().unwrap();
     assert_eq!(binding.callable(), callable.target());
     assert_eq!(binding.source(), source);
     assert_eq!(binding.receiver_type(), callable.receiver().unwrap().ty());
@@ -113,16 +111,14 @@ fn trusted_text_receiver_uses_the_canonical_callable_and_owned_result() {
 
 #[test]
 fn owned_text_results_keep_receiver_identity_inside_the_body() {
-    for (declaration, call, kind) in [
+    for (declaration, call) in [
         (
             "borrow fun String.toBytes(): Array<UByte> = Array<UByte>(0, { index -> 0u })",
             "fun run(text: String): Array<UByte> = text.toBytes()",
-            TextExtensionKind::ToBytes,
         ),
         (
             "borrow fun String.checkedPlus(other: String): String? = this + other",
             "fun run(text: String): String? = text.checkedPlus(text)",
-            TextExtensionKind::CheckedPlus,
         ),
     ] {
         let (_, memory, unit) = checked(&format!("{declaration}\n{call}"), true);
@@ -141,18 +137,18 @@ fn owned_text_results_keep_receiver_identity_inside_the_body() {
             .declarations()
             .iter()
             .filter_map(|d| d.callable())
-            .find(|c| c.text_extension().is_some())
+            .find(|c| c.trusted_extension().is_some())
             .unwrap();
-        assert_eq!(memory_callable.text_extension().unwrap().kind(), kind);
+        assert!(memory_callable.trusted_extension().is_some());
         assert_eq!(memory_callable.result_source(), CallableResultSource::Owned);
         let unit_callable = unit
             .signatures()
             .declarations()
             .iter()
             .filter_map(|d| d.callable())
-            .find(|c| c.text_extension().is_some())
+            .find(|c| c.trusted_extension().is_some())
             .unwrap();
-        assert_eq!(unit_callable.text_extension().unwrap().kind(), kind);
+        assert!(unit_callable.trusted_extension().is_some());
         assert_eq!(unit_callable.result_source(), CallableResultSource::Owned);
     }
 }
@@ -194,8 +190,10 @@ fun run(condition: {condition}): String? = (if (condition) {{ "left" }} else {{ 
                             .signatures()
                             .declaration(id)
                             .and_then(|declaration| declaration.callable())
-                            .and_then(|callable| callable.text_extension())
-                            .is_some_and(|binding| binding.kind() == TextExtensionKind::CheckedPlus)
+                            .is_some_and(|callable| {
+                                callable.trusted_extension().is_some()
+                                    && callable.name() == "checkedPlus"
+                            })
                 })
                 .count();
             assert_eq!(
@@ -225,8 +223,7 @@ fun run(text: String): Array<String> = text.lines()"#;
             .filter_map(|d| d.callable())
             .find(|c| c.name() == "lines")
             .unwrap();
-        let binding = callable.text_extension().unwrap();
-        assert_eq!(binding.kind(), TextExtensionKind::Lines);
+        let binding = callable.trusted_extension().unwrap();
         assert_eq!(binding.source(), source_id);
         assert_eq!(binding.callable(), callable.target());
         assert_eq!(callable.result_source(), CallableResultSource::Owned);
@@ -236,17 +233,18 @@ fun run(text: String): Array<String> = text.lines()"#;
 
 #[test]
 fn a_matching_package_and_path_cannot_authorize_text_extensions() {
+    // 未授权的源即用户源码：SPEC-0966 起报 L0176。
     let (_, memory, unit) = checked("borrow fun String.byteLength(): Int = 0", false);
     assert!(
         memory
             .diagnostics()
             .iter()
-            .any(|d| d.code().to_string() == "L0164")
+            .any(|d| d.code().to_string() == "L0176")
     );
     assert!(
         unit.diagnostics()
             .iter()
-            .any(|d| d.code().to_string() == "L0164")
+            .any(|d| d.code().to_string() == "L0176")
     );
     assert!(
         memory
@@ -254,32 +252,57 @@ fn a_matching_package_and_path_cannot_authorize_text_extensions() {
             .declarations()
             .iter()
             .filter_map(|d| d.callable())
-            .all(|c| c.text_extension().is_none())
+            .all(|c| c.trusted_extension().is_none())
     );
     assert!(
         unit.signatures()
             .declarations()
             .iter()
             .filter_map(|d| d.callable())
-            .all(|c| c.text_extension().is_none())
+            .all(|c| c.trusted_extension().is_none())
     );
 }
 
 #[test]
-fn trusted_text_authority_does_not_admit_other_receivers_names_or_signatures() {
+fn trusted_text_authority_admits_any_name_and_signature_but_not_other_modes_or_borrow_results() {
+    // SPEC-0966：名字、参数与 owned 结果类型不再登记；这些在 v0.84 前被白名单拒绝的形态现在可绑定。
     for declaration in [
         "borrow fun Int.byteLength(): Int = 0",
         "borrow fun String.arbitrary(): Int = 0",
         "borrow fun String.byteLength(value: Int): Int = value",
-        "borrow fun String.byteLength(): Long = 0",
-        "own fun String.byteLength(): Int = 0",
+        "borrow fun String.byteLength(): Long = 0L",
         "borrow fun <T> String.byteLength(): Int = 0",
         "borrow fun String.toBytes(): Array<Int> = Array<Int>(0, { index -> 0 })",
         "borrow fun String.checkedPlus(own other: String): String? = null",
         "borrow fun String.checkedPlus(other: String): String = other.clone()",
-        "borrow fun String.byteLength(): borrow String from this = this",
         "borrow fun String.lines(): Array<UByte> = Array<UByte>(0, { _index -> 0u })",
         "borrow fun String.lines(separator: String): Array<String> = Array<String>(0, { _index -> separator.clone() })",
+    ] {
+        let (_, memory, unit) = checked(declaration, true);
+        for checked in [memory, unit] {
+            assert!(
+                checked
+                    .diagnostics()
+                    .iter()
+                    .all(|d| d.code().to_string() != "L0164"),
+                "{declaration}: {:?}",
+                checked.diagnostics()
+            );
+            assert!(
+                checked
+                    .signatures()
+                    .declarations()
+                    .iter()
+                    .filter_map(|d| d.callable())
+                    .any(|c| c.trusted_extension().is_some()),
+                "{declaration}"
+            );
+        }
+    }
+    // receiver mode 与借用结果仍在集合外。
+    for declaration in [
+        "own fun String.byteLength(): Int = 0",
+        "borrow fun String.byteLength(): borrow String from this = this",
     ] {
         let (_, memory, unit) = checked(declaration, true);
         assert!(
@@ -358,7 +381,7 @@ fn explicit_imports_select_the_same_text_declaration_including_aliases() {
             .unwrap();
         assert_eq!(callable.name(), "byteLength");
         assert_eq!(
-            callable.text_extension().unwrap().callable(),
+            callable.trusted_extension().unwrap().callable(),
             UnitCallableTarget::Declaration(id)
         );
         assert_eq!(call.result_source(), CallableResultSource::Owned);
@@ -379,17 +402,17 @@ fn loading_text_does_not_bypass_import_or_local_shadowing() {
 }
 
 #[test]
-fn text_results_require_builtin_result_and_authorized_error_identity() {
+/// SPEC-0966：结果类型不再参与准入；Result 与错误类型来自哪里都只按普通类型规则检查。
+fn text_results_are_admitted_whatever_the_result_identity() {
     use lang_frontend::type_checking::UnitCallTarget;
 
-    for (name, parameters, payload, body, arguments, kind) in [
+    for (name, parameters, payload, body, arguments) in [
         (
             "sliceBytes",
             "start: Int, end: Int",
             "String",
             "this.clone()",
             "0, 0",
-            TextExtensionKind::SliceBytes,
         ),
         (
             "split",
@@ -397,14 +420,9 @@ fn text_results_require_builtin_result_and_authorized_error_identity() {
             "Array<String>",
             "Array<String>(1, { _index -> separator.clone() })",
             "\",\"",
-            TextExtensionKind::Split,
         ),
     ] {
-        for (builtin_authorized, foreign_error, accepted) in [
-            (true, false, true),
-            (false, false, false),
-            (true, true, false),
-        ] {
+        for (builtin_authorized, foreign_error) in [(true, false), (false, false), (true, true)] {
             let mut sources = SourceMap::new();
             let result = sources
                 .add_source(
@@ -454,23 +472,22 @@ fn text_results_require_builtin_result_and_authorized_error_identity() {
                 .filter_map(|d| d.callable())
                 .find(|c| c.name() == name)
                 .unwrap()
-                .text_extension();
-            assert_eq!(
+                .trusted_extension();
+            assert!(
                 binding.is_some(),
-                accepted,
                 "{name}: builtin={builtin_authorized}, foreign={foreign_error}: {:?}",
                 unit.diagnostics()
             );
-            if accepted {
+            assert!(
+                unit.diagnostics()
+                    .iter()
+                    .all(|d| d.code().to_string() != "L0164"),
+                "{:?}",
+                unit.diagnostics()
+            );
+            if builtin_authorized && !foreign_error {
                 assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-                assert_eq!(binding.unwrap().kind(), kind);
                 assert!(unit.calls().iter().any(|c| matches!(c.target(), UnitCallTarget::Declaration(id) if unit.signatures().declaration(id).and_then(|d| d.callable()).is_some_and(|c| c.name() == name))));
-            } else {
-                assert!(
-                    unit.diagnostics()
-                        .iter()
-                        .any(|d| d.code().to_string() == "L0164")
-                );
             }
         }
     }
