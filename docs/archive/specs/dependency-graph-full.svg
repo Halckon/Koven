@@ -1301,6 +1301,7 @@
   <path d="M 53060 450 C 53060 482, 52796 812, 52796 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53060 450 C 53060 482, 53324 500, 53324 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 55436 138 C 55436 170, 53324 188, 53324 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 55436 138 C 55436 170, 58076 188, 58076 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52268 6846 C 52268 6878, 52532 6896, 52532 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 432 C 53324 464, 52532 968, 52532 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 432 C 53324 464, 52268 1124, 52268 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5093,6 +5094,9 @@
   <rect x="66668" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="66788" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0944</text>
   <text x="66788" y="105" text-anchor="middle" font-size="13">可实测的已知限制页</text>
+  <rect x="57956" y="220" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="58076" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0946</text>
+  <text x="58076" y="261" text-anchor="middle" font-size="13">普通类的可空标量字段布局</text>
   <rect x="4548" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="4668" y="243" text-anchor="middle" font-size="13">SPEC-0948</text>
   <text x="4668" y="261" text-anchor="middle" font-size="13">隔离 Linux 运行峰值采</text>

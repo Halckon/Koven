@@ -79,6 +79,8 @@ mod nullable_channel;
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
 mod nullable_map_values;
+#[path = "native_cli/nullable_scalar_field.rs"]
+mod nullable_scalar_field;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 
