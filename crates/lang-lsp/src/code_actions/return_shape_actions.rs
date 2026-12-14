@@ -96,7 +96,7 @@ pub(super) fn add_return_shape_l0087_quickfixes(
                             Some(UnitTypeKind::Builtin(BuiltinType::Unit))
                         )
                         && let Some(ty_text) =
-                            format_return_type(ty_id, typed, names, visible_types)
+                            format_return_type(ty_id, typed, names, source_unit, visible_types)
                         && let Some(sig_edit) = build_change_return_type_edit(
                             parsed,
                             sources,
@@ -298,6 +298,7 @@ fn format_return_type(
     ty_id: lang_frontend::type_checking::UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
     visible_types: &[(String, DeclarationId)],
 ) -> Option<String> {
     if matches!(
@@ -306,7 +307,17 @@ fn format_return_type(
     ) {
         return Some("Int".to_owned());
     }
-    format_type_in_scope(ty_id, typed, names, visible_types, None, None, false, 0)
+    format_type_in_scope(
+        ty_id,
+        typed,
+        names,
+        source_unit,
+        visible_types,
+        None,
+        None,
+        false,
+        0,
+    )
 }
 
 fn build_change_return_type_edit(
