@@ -2181,3 +2181,25 @@ L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端�
 - 下标触及跟踪值或含跳转：沿用成员实参的原有闸门。
 
 为控制 `expr.rs` 行数，元素赋值与元素借用的投影移到 `general_input/element.rs`。五项变异测出。回归：`general_element_borrows`。复审（122 个探针）确认的 Nothing 下标问题由上一节的 `has_nothing` 闸门一并覆盖。语料可对照 1615，不一致 0，“exclusive borrow of an untracked place”清零。
+
+### 带括号的 `consume()` receiver（剩余分组 5：Place 与容器写入）
+
+`(m).consume()` 与 `m.consume()` 相同：按 Guide 10，括号透明。闸门改为按去掉括号后的名称判定是否为 owned 本地根，其余照旧，之后的诊断由前端标在内部名称上，主区间一致。变异测出。回归：`general_grouped_consume`。
+
+### `Box.unbox()` 消费拆箱（剩余分组 5：Place 与容器写入）
+
+Guide 11：`box.unbox()` 消费 `Box<T>`，把载荷所有权交给调用方；之后再用原 box 报 L0131。按前端的 `box_unbox_receiver` 事实，投影为 receiver 按值的一次调用，Borrow 形参的拆箱由内核按 L0133 拒绝。变异测出。回归：`general_box_unbox`。语料可对照 1616 → 1617，不一致 0。
+
+### 移入他型局部（剩余分组 5：Place 与容器写入）
+
+`val y: R? = r` 或 `y = r`（目标为可空等他型）：源整体移出，目标以转换后的新值初始化或替换（前端之后对 `r` 报 L0131）。内核的 Transfer 要求同类型，所以投影为源的 Move 加目标的 Init 或 ReplaceFresh。声明与赋值两处的变异都测出。回归：`general_retyped_moves`。`general_callee` 中原先报告范围外的两例（含泛型来源）改由内核判定。语料可对照 1617，不一致 0，“moves into a local of another type”清零。
+
+### Copyable 值的借用局部（剩余分组 5：Place 与容器写入）
+
+借用局部的根是未跟踪的 Copyable 值（如 `val source = 7; borrow val item = view(source)`）时，借用存续期间没有可冲突的访问：任何写入或独占借用都会让根建跟踪槽（K4、K5）。因此借用局部同样按未跟踪的 Copyable 值处理，不再报告范围外。
+
+Copyable 借用局部按值传递（`take(item)`）是复制，与作为 Borrow 实参相同，只是对借用的一次使用。于是写入过、已建槽的根也能判定，例如借用存续期间 `source = 8` 报 L0135。移动专属借用局部按值交出仍报告范围外（前端 L0133）。
+
+三项变异测出。另有一项是等价变异：未跟踪根去掉 Copyable 条件后，有效源码中没有未跟踪的移动专属名称根（object 尚不支持），该条件是防御性的。回归：`general_copyable_borrows`。语料可对照 1617，不一致 0，“borrow local of an untracked value”清零。
+
+新上下文复审（311 个探针）发现两类静默丢失：根是 `const val` 常量（前端 L0162），以及 lambda 捕获这类借用局部（前端 L0164）。修复后根只接受局部与形参，借用局部的符号单独登记，所有 lambda 形态在体投影入口遇到它即报告范围外。复审复核（151 个探针）无分歧，也没有把原来能判定的用例变成范围外。

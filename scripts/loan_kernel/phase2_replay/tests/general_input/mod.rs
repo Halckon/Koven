@@ -136,6 +136,8 @@ struct Builder<'a> {
     /// 出现在独占位置的符号；其中的 Copyable 局部与形参建跟踪槽（K4，见 `copyable`）。
     exclusive_copyables: Vec<UnitSymbolId>,
     borrowed: Vec<UnitSymbolId>,
+    /// 以未跟踪的 Copyable 值为根的借用局部（见 `borrow_local`）。
+    copyable_borrows: Vec<UnitSymbolId>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -368,6 +370,7 @@ impl<'a> Builder<'a> {
             parameters: 0,
             exclusive_copyables: Vec::new(),
             borrowed: Vec::new(),
+            copyable_borrows: Vec::new(),
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -914,12 +917,13 @@ impl Builder<'_> {
             return self.effects(*initializer);
         };
         self.reject_component_move(*initializer)?;
-        let value = self.value(*initializer)?;
-        if let Val::Place(from, _) = value
+        let mut value = self.value(*initializer)?;
+        if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {
-            // 如 `val y: R? = x`：内核的移交要求同类型。
-            return Err("general: moves into a local of another type".into());
+            // 如 `val y: R? = x`：源整体移出，目标以转换后的新值初始化；内核的 Transfer 要求同类型。
+            self.push(Op::Move(from), at);
+            value = Val::Other;
         }
         let local = self.open_local(symbol, class, mutable, span);
         match value {
