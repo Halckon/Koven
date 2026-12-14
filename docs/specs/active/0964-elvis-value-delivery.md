@@ -73,3 +73,12 @@
 | native_cli 中 elvis / nullable / safe_member / channel 过滤集 | `cargo test -p lang-cli --test native_cli -- elvis nullable safe_member channel` | 5 项 native 程序超 10 秒时限（macOS 首启扫描），逐项单线程重跑全部通过；其余通过 |
 | 格式、lint、文档与 conformance 门禁 | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`check_docs.py`、`conformance_gate.py` | 全部通过（conformance regression 0） |
 | 主干合并候选的双平台 CI | GitHub Actions | 待跑 |
+
+## 复审补充（2026-12-14）
+
+- 新增 `elvis_value_delivery::elvis_evaluates_left_once_and_fallback_only_after_absence`：左侧与回退均为带
+  输出标记的调用，逐行断言左侧恰好求值一次、回退只在缺值时且在左侧之后求值，覆盖调用实参（含前置标量
+  实参）、普通类载荷、循环体与 return 包裹调用；单文件与项目双入口通过（行为既有正确，此为护栏）。
+- 复审未确认双重析构：前端两臂各在自己的分支状态中清理，不是同一路径清理两次。
+- 未处理的潜在规模问题：`refine/elvis.rs` 的准入检查对每个 Elvis 扫描 drop 表，再对待清理绑定扫描引用，
+  复杂度随函数内 Elvis 数与绑定数相乘增长。本片未改为按控制点索引，也未测编译耗时；如需处理另立切片。

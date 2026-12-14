@@ -191,3 +191,55 @@ fun main() {
         b"f1!\nf3\nf1?\nf4\nf1#\nf1\nf2%\nf5\nf1@\nf1\nf2\nf1&\nhx!\nf6\nx\nok\nf1\ntail\n",
     );
 }
+
+/// 复审回归：左侧与回退都是带输出标记的调用，逐行核对求值次数与顺序。左侧恰好求值一次；
+/// 回退只在缺值时、且在左侧之后求值；汇合值交付给消费者之前两侧都已求值完毕。覆盖调用实参
+/// （含前置标量实参）、普通类载荷、循环体与 return 中的包裹调用。
+#[test]
+fn elvis_evaluates_left_once_and_fallback_only_after_absence() {
+    assert_both_native_entries(
+        &program(
+            r#"
+fun lf(k: Int): String? {
+    println("L${k}")
+    if (k == 0) { return null }
+    return "l" + "${k}"
+}
+fun rf(k: Int): String {
+    println("R${k}")
+    return "r" + "${k}"
+}
+fun lt(k: Int): Tag? {
+    println("LT${k}")
+    if (k == 0) { return null }
+    return Tag("lt" + "${k}")
+}
+fun rt(k: Int): Tag {
+    println("RT${k}")
+    return Tag("rt" + "${k}")
+}
+fun ret(k: Int): String { return wrap(lf(k) ?: rf(k)) }
+fun main() {
+    show(lf(0) ?: rf(0))
+    show(lf(1) ?: rf(1))
+    both(7, lf(0) ?: rf(2))
+    println(tagName(lt(0) ?: rt(3)))
+    println(tagName(lt(4) ?: rt(4)))
+    var i = 0
+    while (i < 2) {
+        val s = lf(i) ?: rf(i)
+        println(s)
+        i = i + 1
+    }
+    for (k in 0..1) {
+        take(lf(k) ?: rf(k))
+    }
+    println(ret(0))
+    println(ret(5))
+}
+"#,
+        ),
+        b"L0\nR0\nshow r0\nL1\nshow l1\nL0\nR2\n7 r2\nLT0\nRT3\nrt3\nLT4\nlt4\n\
+L0\nR0\nr0\nL1\nl1\nL0\nR0\ntake r0\nL1\ntake l1\nL0\nR0\n[r0]\nL5\n[l5]\n",
+    );
+}
