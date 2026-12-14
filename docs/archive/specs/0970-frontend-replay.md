@@ -1,4 +1,4 @@
-# SPEC-0958：所有权逐源遍历与类型固定点重放
+# SPEC-0970：所有权逐源遍历与类型固定点重放
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对前端检查成本与重放语义时 · **唯一真源**：本次优化及测量范围
 
@@ -51,3 +51,15 @@
 13 项 check 墙钟均在调查线内。全部 104 项中 62 项在调查线内，26 项仅描述，16 项构建或运行指标噪声偏高。重复遍历及预复制已减少，本轮没有足够证据确认端到端提速。未做发布级双宿主验收。
 
 原始证据另存于主检出的 `.local-artifacts/perf-evidence/SPEC-0958/`，66 个文件逐项校验，SHA256SUMS 的 SHA-256 为 `d2f59d31d958ac665fc9c1d4f8efe3430532c52b347113723d54f136a90d47e6`。
+
+## 主干更新后的复验
+
+本次开发期间 [PR #867](https://github.com/Halckon/Koven/pull/867) 先以 SPEC-0958 归档了测试发现优化。本合同改用 SPEC-0970，保留早期分支和原始证据目录名，以免破坏历史引用。以下各批独立使用对应基点的工具和相同协议，每批 286 个循环含预热。两列数值为各组 check 墙钟变化率中位数，含高噪声项。
+
+| 基点 → 候选 | conformance | runtime | check 噪声 |
+|---|---|---|---|
+| `d320b134e` → `39d3c7728` | [−0.255%](https://github.com/Halckon/Koven/actions/runs/49237305364) | [−1.203%](https://github.com/Halckon/Koven/actions/runs/49237291451) | 无 |
+| `12388565d` → `f7674e35c` | [−0.234%](https://github.com/Halckon/Koven/actions/runs/49274603363) | [+1.100%](https://github.com/Halckon/Koven/actions/runs/49274594700) | config_parse、rc_graph、varint_loop |
+| `72e8b0a51` → `f0d27a07a` | [−0.188%](https://github.com/Halckon/Koven/actions/runs/49350327034) | [−0.094%](https://github.com/Halckon/Koven/actions/runs/49350317970) | 无 |
+
+六份补测回执均校验通过，原始证据目录在首轮目录名后追加连字符及基点前八位。各批其余 check 墙钟均在调查线内，跨批方向有变化。加入项目可见性后独立复核源键、契约顺序和签名前缀不变量。最后一批在原定向套件追加 local_project_visibility，共 2,098 项通过、14 项忽略。后续同步 #867 未改动两个优化文件，表内数据只对应所列提交。
