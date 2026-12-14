@@ -17,7 +17,10 @@ use super::*;
 
 impl<'ctx> Natives<'ctx> {
     /// 读取原始 errno。
-    fn errno_value(&self, b: &Builder<'ctx>) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+    pub(super) fn errno_value(
+        &self,
+        b: &Builder<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
         let address = match b
             .build_call(self.errno, &[], "errno_address")?
             .try_as_basic_value()

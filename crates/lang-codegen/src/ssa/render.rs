@@ -354,6 +354,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 NetCall::Close { .. } => "net.close ",
                 NetCall::TcpConnect { .. } => "net.tcp_connect ",
                 NetCall::Accept { .. } => "net.accept ",
+                NetCall::Read { .. } => "net.read ",
+                NetCall::Write { .. } => "net.write ",
+                NetCall::ShutdownWrite { .. } => "net.shutdown_write ",
+                NetCall::PeerAddr { .. } => "net.peer_addr ",
             })?;
             write_entity_ids(output, &operation.entities())
         }

@@ -23,6 +23,16 @@ pub(crate) enum NetCall<L, V> {
     /// NET1 `netAccept(handle)`：共享借用监听 token，阻塞接受一个连接；返回新描述符或负状态码。
     /// 不保留 loan，新描述符不与监听 token 共享释放权。
     Accept { handle: L },
+    /// NET1 `netRead(handle, &raw)`：共享借用流 token、独占借用字节数组，一次 recv 写入前缀；
+    /// 返回字节数（0 为 EOF）或负状态码，失败时不写数组。
+    Read { handle: L, raw: L },
+    /// NET1 `netWrite(handle, bytes, offset)`：共享借用 token 与字节数组，一次 send 发送
+    /// `offset` 起的后缀；返回正的字节数或负状态码。
+    Write { handle: L, bytes: L, offset: V },
+    /// NET1 `netShutdownWrite(handle)`：共享借用 token，只关写方向；返回 0 或负状态码。
+    ShutdownWrite { handle: L },
+    /// NET1 `netPeerAddr(handle, &raw)`：同 `LocalAddr`，读对端地址。
+    PeerAddr { handle: L, raw: L },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -64,6 +74,26 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::Accept { handle } => NetCall::Accept {
                 handle: loan(handle)?,
             },
+            Self::Read { handle, raw } => NetCall::Read {
+                handle: loan(handle)?,
+                raw: loan(raw)?,
+            },
+            Self::Write {
+                handle,
+                bytes,
+                offset,
+            } => NetCall::Write {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                offset: value(offset)?,
+            },
+            Self::ShutdownWrite { handle } => NetCall::ShutdownWrite {
+                handle: loan(handle)?,
+            },
+            Self::PeerAddr { handle, raw } => NetCall::PeerAddr {
+                handle: loan(handle)?,
+                raw: loan(raw)?,
+            },
         })
     }
 
@@ -90,15 +120,23 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             } => vec![high, low, family_port],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
-            Self::LocalAddr { .. } | Self::Accept { .. } => Vec::new(),
+            Self::Write { offset, .. } => vec![offset],
+            Self::LocalAddr { .. }
+            | Self::Accept { .. }
+            | Self::Read { .. }
+            | Self::ShutdownWrite { .. }
+            | Self::PeerAddr { .. } => Vec::new(),
         }
     }
 
-    /// 借用操作数（token 共享借用在前，字节数组独占借用在后）。
+    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write` 共享，其余独占）。
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
-            Self::LocalAddr { handle, raw } => vec![handle, raw],
-            Self::Accept { handle } => vec![handle],
+            Self::LocalAddr { handle, raw }
+            | Self::Read { handle, raw }
+            | Self::PeerAddr { handle, raw } => vec![handle, raw],
+            Self::Write { handle, bytes, .. } => vec![handle, bytes],
+            Self::Accept { handle } | Self::ShutdownWrite { handle } => vec![handle],
             _ => Vec::new(),
         }
     }

@@ -13,6 +13,10 @@ pub(crate) struct NetSymbols {
     pub(crate) close: ExternalSymbolId,
     pub(crate) tcp_connect: ExternalSymbolId,
     pub(crate) accept: ExternalSymbolId,
+    pub(crate) read: ExternalSymbolId,
+    pub(crate) write: ExternalSymbolId,
+    pub(crate) shutdown_write: ExternalSymbolId,
+    pub(crate) peer_addr: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -27,6 +31,10 @@ impl NameEnvironment {
             close: self.register_hidden("netClose", ExternalSymbolKind::Function),
             tcp_connect: self.register_hidden("netTcpConnect", ExternalSymbolKind::Function),
             accept: self.register_hidden("netAccept", ExternalSymbolKind::Function),
+            read: self.register_hidden("netRead", ExternalSymbolKind::Function),
+            write: self.register_hidden("netWrite", ExternalSymbolKind::Function),
+            shutdown_write: self.register_hidden("netShutdownWrite", ExternalSymbolKind::Function),
+            peer_addr: self.register_hidden("netPeerAddr", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -36,6 +44,10 @@ impl NameEnvironment {
             symbols.close,
             symbols.tcp_connect,
             symbols.accept,
+            symbols.read,
+            symbols.write,
+            symbols.shutdown_write,
+            symbols.peer_addr,
         ]);
         symbols
     }

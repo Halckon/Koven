@@ -1,5 +1,6 @@
 //! SPEC-0927：`Operation::Net` 的所有权效果——`Close` 消费句柄，`LocalAddr` 的两个 loan 与 NET1
-//! `Accept` 的 token loan 在调用时必须活跃，其余操作数是标量。
+//! 各原语（`Accept`、`Read`、`Write`、`ShutdownWrite`、`PeerAddr`）的 loan 在调用时必须活跃，
+//! 其余操作数是标量。
 use super::*;
 use crate::ssa::model::Instruction;
 
@@ -16,7 +17,7 @@ pub(super) fn apply(
     };
     let location = VerifyLocation::Instruction(instruction.id);
     let origin = &instruction.origin;
-    // `LocalAddr`/`Accept`：token 共享借用（及地址数组独占借用）在调用时都必须仍活跃。
+    // 借用形态的原语：token 共享借用及字节数组借用在调用时都必须仍活跃。
     for loan in call.loans() {
         if !state.loans.contains(&loan) {
             errors.push(error(

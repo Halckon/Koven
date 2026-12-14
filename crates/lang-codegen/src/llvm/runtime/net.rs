@@ -10,7 +10,8 @@
 //!   并返回 InvalidInput。宿主给出非零 IPv6 scope id 时返回 Unsupported，不静默丢弃。不保留指针。
 //! - `i32 koven.net.close(i64 fd)`：恰好一次宿主 close，不对 EINTR 重试（描述符数字可能已被复用）；
 //!   `NetHandle` 的 drop glue 调用它并丢弃结果。
-//! - NET1 的 `koven.net.tcp_connect` 与 `koven.net.accept` 见 [`stream`]。
+//! - NET1 的 `koven.net.tcp_connect` 与 `koven.net.accept` 见 [`stream`]；`read`、`write`、
+//!   `shutdown_write` 见 [`io`]；`koven.net.peer_addr` 与 `local_addr` 同一编码，改用 getpeername。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。
@@ -24,6 +25,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 use crate::llvm::stack_slot::entry_alloca;
 
+mod io;
 mod stream;
 
 const INVALID_INPUT: i32 = -1;
@@ -49,6 +51,14 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) tcp_connect: FunctionValue<'ctx>,
     /// NET1：`i64 koven.net.accept(i64 fd)`。
     pub(in crate::llvm) accept: FunctionValue<'ctx>,
+    /// NET1：`i64 koven.net.read(i64 fd, ptr data, i64 length)`。
+    pub(in crate::llvm) read: FunctionValue<'ctx>,
+    /// NET1：`i64 koven.net.write(i64 fd, ptr data, i64 length, i32 offset)`。
+    pub(in crate::llvm) write: FunctionValue<'ctx>,
+    /// NET1：`i32 koven.net.shutdown_write(i64 fd)`。
+    pub(in crate::llvm) shutdown_write: FunctionValue<'ctx>,
+    /// NET1：`i32 koven.net.peer_addr(i64 fd, ptr raw, i64 length)`。
+    pub(in crate::llvm) peer_addr: FunctionValue<'ctx>,
 }
 
 /// 已写入 `sockaddr` 的目标端点；`encode_endpoint` 返回时 builder 位于其后的公共块。
@@ -70,6 +80,10 @@ struct Natives<'ctx> {
     bind: FunctionValue<'ctx>,
     listen: FunctionValue<'ctx>,
     getsockname: FunctionValue<'ctx>,
+    getpeername: FunctionValue<'ctx>,
+    recv: FunctionValue<'ctx>,
+    send: FunctionValue<'ctx>,
+    shutdown: FunctionValue<'ctx>,
     close: FunctionValue<'ctx>,
     connect: FunctionValue<'ctx>,
     /// Linux 为 `accept4`（原子 CLOEXEC），macOS 为 `accept`。
@@ -91,11 +105,12 @@ impl<'ctx> NetRuntime<'ctx> {
             ));
         }
         let int = context.i32_type();
+        let long = context.i64_type();
         let pointer = context.ptr_type(AddressSpace::default());
         let natives = Natives {
             context,
             int,
-            long: context.i64_type(),
+            long,
             byte: context.i8_type(),
             storage: context.i8_type().array_type(STORAGE_SIZE),
             socket: declare(
@@ -132,6 +147,32 @@ impl<'ctx> NetRuntime<'ctx> {
                 "getsockname",
                 int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
             )?,
+            getpeername: declare(
+                llvm,
+                "getpeername",
+                int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
+            )?,
+            recv: declare(
+                llvm,
+                "recv",
+                long.fn_type(
+                    &[int.into(), pointer.into(), long.into(), int.into()],
+                    false,
+                ),
+            )?,
+            send: declare(
+                llvm,
+                "send",
+                long.fn_type(
+                    &[int.into(), pointer.into(), long.into(), int.into()],
+                    false,
+                ),
+            )?,
+            shutdown: declare(
+                llvm,
+                "shutdown",
+                int.fn_type(&[int.into(), int.into()], false),
+            )?,
             close: declare(llvm, "close", int.fn_type(&[int.into()], false))?,
             connect: declare(
                 llvm,
@@ -160,7 +201,19 @@ impl<'ctx> NetRuntime<'ctx> {
         };
         Ok(Self {
             tcp_open: natives.define_tcp_open(llvm)?,
-            local_addr: natives.define_local_addr(llvm)?,
+            local_addr: natives.define_address_query(
+                llvm,
+                "koven.net.local_addr",
+                natives.getsockname,
+            )?,
+            peer_addr: natives.define_address_query(
+                llvm,
+                "koven.net.peer_addr",
+                natives.getpeername,
+            )?,
+            read: natives.define_read(llvm)?,
+            write: natives.define_write(llvm)?,
+            shutdown_write: natives.define_shutdown_write(llvm)?,
             close: natives.define_close(llvm)?,
             tcp_connect: natives.define_tcp_connect(llvm)?,
             accept: natives.define_accept(llvm)?,
@@ -577,15 +630,18 @@ impl<'ctx> Natives<'ctx> {
 
     /// `i32 koven.net.local_addr(i64 fd, ptr raw, i64 length)`：一次 getsockname，把完整本端地址
     /// 写入调用方独占的字节数组前缀并返回 0；失败返回负状态码。
-    fn define_local_addr(
+    /// `name` 为 helper 名，`syscall` 为 getsockname 或 getpeername（NET1 的 `peer_addr`）。
+    fn define_address_query(
         &self,
         llvm: &LlvmModule<'ctx>,
+        name: &str,
+        syscall: FunctionValue<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
         let function = self.function(
             llvm,
-            "koven.net.local_addr",
+            name,
             int.fn_type(&[long.into(), pointer.into(), long.into()], false),
         );
         let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
@@ -624,7 +680,7 @@ impl<'ctx> Natives<'ctx> {
         let fd = b.build_int_truncate(descriptor, int, "fd")?;
         let result = self.call(
             b,
-            self.getsockname,
+            syscall,
             &[fd.into(), storage.into(), size.into()],
             "named",
         )?;

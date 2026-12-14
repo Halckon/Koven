@@ -87,7 +87,8 @@ struct Types {
     bytes: SsaTypeId,
 }
 
-/// 一段 open → connect → adopt → localAddr 与 accept（借 token 与数组）→ 归还 → close 的函数；`shape` 指定一处破坏。
+/// 一段 open → connect → adopt → localAddr、accept、peerAddr、read、write、shutdownWrite（借 token 与数组）
+/// → 归还 → close 的函数；`shape` 指定一处破坏。
 fn net_program(shape: &str) -> Program {
     let origin = origin();
     let mut program = Program::default();
@@ -250,7 +251,83 @@ fn net_program(shape: &str) -> Program {
         })],
         &origin,
     );
+    // NET1：peerAddr 与 localAddr 同一合同；read 共享借 token、独占借数组，返回 Long。
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::PeerAddr {
+            handle: token,
+            raw: buffer,
+        }),
+        vec![EntityType::Value(if shape == "peer-long-result" {
+            types.long
+        } else {
+            types.int
+        })],
+        &origin,
+    );
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::Read {
+            handle: token,
+            raw: buffer,
+        }),
+        vec![EntityType::Value(if shape == "read-int-result" {
+            types.int
+        } else {
+            types.long
+        })],
+        &origin,
+    );
     end(function, entry, buffer, &origin);
+    // NET1：write 共享借 token 与数组，偏移为 Int，返回 Long；shutdownWrite 只借 token。
+    let shared = borrow(
+        function,
+        entry,
+        raw,
+        (
+            types.bytes,
+            if shape == "write-exclusive-bytes" {
+                LoanKind::Exclusive
+            } else {
+                LoanKind::Shared
+            },
+        ),
+        &origin,
+    );
+    let offset = constant(
+        function,
+        if shape == "write-long-offset" {
+            types.long
+        } else {
+            types.int
+        },
+        0,
+    );
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::Write {
+            handle: token,
+            bytes: shared,
+            offset,
+        }),
+        vec![EntityType::Value(types.long)],
+        &origin,
+    );
+    end(function, entry, shared, &origin);
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::ShutdownWrite { handle: token }),
+        vec![EntityType::Value(if shape == "shutdown-long-result" {
+            types.long
+        } else {
+            types.int
+        })],
+        &origin,
+    );
     if shape != "local-ended" && shape != "close-while-borrowed" {
         end(function, entry, token, &origin);
     }
@@ -319,6 +396,10 @@ fn net_operations_verify_and_render_deterministically() {
         "net.accept ",
         "net.adopt ",
         "net.local_addr ",
+        "net.peer_addr ",
+        "net.read ",
+        "net.write ",
+        "net.shutdown_write ",
         "net.close ",
         "net_handle",
     ] {
@@ -338,6 +419,11 @@ fn net_operation_contract_rejects_wrong_scalar_and_token_types() {
         "close-descriptor",
         "connect-int-result",
         "accept-int-result",
+        "peer-long-result",
+        "read-int-result",
+        "write-exclusive-bytes",
+        "write-long-offset",
+        "shutdown-long-result",
     ] {
         let errors = verify_program(&net_program(shape)).expect_err(shape);
         assert_diagnostic!(

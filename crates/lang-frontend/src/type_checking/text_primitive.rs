@@ -47,6 +47,16 @@ pub enum StandardPrimitiveKind {
     /// NET1: `netAccept(handle)`：共享借用监听 token，阻塞接受一个连接；返回新描述符或负状态码。
     /// 新描述符须立即经 `NetAdopt` 收为独立 token。
     NetAccept,
+    /// NET1: `netRead(handle, &raw)`：共享借用流 token、独占借用 `Array<UByte>`，一次 recv 写入数组
+    /// 前缀；返回读到的字节数（0 为 EOF，空数组不调用宿主）或负状态码。失败时不写数组。
+    NetRead,
+    /// NET1: `netWrite(handle, bytes, offset)`：共享借用 token 与数组，一次 send 发送 `offset` 起的
+    /// 后缀；返回正的发送字节数或负状态码（零进度报错）。后缀为空时不调用宿主、返回 0。
+    NetWrite,
+    /// NET1: `netShutdownWrite(handle)`：共享借用 token，只关写方向；返回 0 或负状态码。
+    NetShutdownWrite,
+    /// NET1: `netPeerAddr(handle, &raw)`：同 `NetLocalAddr` 的数组编码，读对端地址（getpeername）。
+    NetPeerAddr,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -190,6 +200,10 @@ impl StandardPrimitiveKind {
             Self::NetClose => (&[NetHandle], B(Int)),
             Self::NetTcpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
             Self::NetAccept => (&[NetHandle], B(Long)),
+            Self::NetRead => (&[NetHandle, Bytes], B(Long)),
+            Self::NetWrite => (&[NetHandle, Bytes, B(Int)], B(Long)),
+            Self::NetShutdownWrite => (&[NetHandle], B(Int)),
+            Self::NetPeerAddr => (&[NetHandle, Bytes], B(Int)),
         }
     }
 
@@ -198,9 +212,9 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有 `NetLocalAddr` 的地址数组是。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead` 的数组是。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
-        matches!(self, Self::NetLocalAddr) && index == 1
+        matches!(self, Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead) && index == 1
     }
 
     pub(crate) fn is_authorized_source(
@@ -218,7 +232,11 @@ impl StandardPrimitiveKind {
             | Self::NetLocalAddr
             | Self::NetClose
             | Self::NetTcpConnect
-            | Self::NetAccept => environment.primitive_sources.net == Some(source),
+            | Self::NetAccept
+            | Self::NetRead
+            | Self::NetWrite
+            | Self::NetShutdownWrite
+            | Self::NetPeerAddr => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

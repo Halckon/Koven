@@ -491,6 +491,25 @@ impl Builder<'_, '_> {
             (StandardPrimitiveKind::NetAccept, [handle]) => {
                 ROp::Net(NetCall::Accept { handle: *handle })
             }
+            // NET1：token 与字节数组都以 loan 交付；write 的偏移读出为值。
+            (StandardPrimitiveKind::NetRead, [handle, raw]) => ROp::Net(NetCall::Read {
+                handle: *handle,
+                raw: *raw,
+            }),
+            (StandardPrimitiveKind::NetWrite, [handle, bytes, offset]) => {
+                ROp::Net(NetCall::Write {
+                    handle: *handle,
+                    bytes: *bytes,
+                    offset: self.text_index_slot(*offset, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetShutdownWrite, [handle]) => {
+                ROp::Net(NetCall::ShutdownWrite { handle: *handle })
+            }
+            (StandardPrimitiveKind::NetPeerAddr, [handle, raw]) => ROp::Net(NetCall::PeerAddr {
+                handle: *handle,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

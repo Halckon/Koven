@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-0927、SPEC-0932、SPEC-0933、SPEC-0943、SPEC-0935 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | Guide 启用（单独决定）；macOS 运行证据（需 CI）；第 2、3 步未实施 |
+| 阻塞项 | Guide 启用（单独决定）；macOS 运行证据（需 CI）；第 3 步未实施 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide 启用时生效；版本号届时取空号） |
 | 开发分支 | `codex/net1-tcp`（三步依次提交，尚未开 PR） |
@@ -85,14 +85,25 @@ NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operatio
 - **未发布窗口**：描述符只以整数存在于授权源 `netTcpConnect`／`netAccept` 返回到 `netAdopt` 之间的
   直线代码中，这段没有可失败步骤；失败分支不持有活 token。适配层与 token 不会各关一次。
 
-### 3.2 第 2 步（计划）：读写、半关闭与端点查询
+### 3.2 第 2 步（已实施）：读写、半关闭与端点查询
 
 按候选稿 §1、§2、§3 与 §5.1 交付 `TcpStream.read(inout buffer: Array<UByte>): Result<Int, NetError>`、
 `write(bytes: Array<UByte>): Result<Int, NetError>`、`writeAll(bytes: Array<UByte>): Result<Unit, NetError>`、
 `shutdownWrite(): Result<Unit, NetError>`、`localAddr()` 与 `peerAddr()`（均为 `Result<SocketAddr, NetError>`）。
 
 - 原语一律借用 token（仿 `netLocalAddr`／`netAccept`），不复制描述符；`read` 独占借用调用方数组，`write`
-  共享借用数组；入口不保留指针、不替换数组、不改变长度。原语名与参数形状随实现提交确定。
+  共享借用数组；入口不保留指针、不替换数组、不改变长度。实际原语（`text_primitive.rs` 签名，SSA 为同名
+  `NetCall`，verifier 要求 token 为活跃 Shared loan）：
+  - `netRead(handle: NetHandle, inout raw: Array<UByte>): Long`（`NetCall::Read`，数组为 Exclusive loan）；
+  - `netWrite(handle: NetHandle, bytes: Array<UByte>, offset: Int): Long`（`NetCall::Write`，数组为 Shared loan，
+    偏移为 Int 值）；
+  - `netShutdownWrite(handle: NetHandle): Int`（`NetCall::ShutdownWrite`）；
+  - `netPeerAddr(handle: NetHandle, inout raw: Array<UByte>): Int`（`NetCall::PeerAddr`，与 `netLocalAddr` 同一合同）。
+- runtime helper 在 `runtime/net/io.rs`：`i64 koven.net.read(i64 fd, ptr data, i64 length)`、
+  `i64 koven.net.write(i64 fd, ptr data, i64 length, i32 offset)`、`i32 koven.net.shutdown_write(i64 fd)`；
+  `koven.net.peer_addr` 与 `local_addr` 共用 `define_address_query`，只把 getsockname 换成 getpeername。
+  `writeAll` 的循环在 `net.ko`（`netWriteEvery`）：每次以已确认进度为偏移调用 `netWrite`，失败归到
+  `TcpStream.writeAll`。偏移越界（负或大于长度）返回 InvalidInput；宿主计数为 0 或超过请求长度返回 Other。
 - **读**：非空数组 `Ok(n)` 满足 `0 ≤ n ≤ buffer.size`，只覆盖前 `n` 个元素；`Ok(0)` 表示对端有序结束；
   连接重置为 Err，不当 EOF。空数组直接 `Ok(0)`，不调用宿主。Err 时数组不变；直接写入无法证明这一点
   时内部分段暂存、仅成功时提交，不允许写入后才因可预检的长度问题返回 Err。
@@ -106,8 +117,8 @@ NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operatio
 - **半关闭**：`shutdownWrite()` 为 `shutdown(SHUT_WR)`，不消费 owner、不代替 close；之后仍可读，发送
   非空数据失败。不保证重复调用返回 Ok。
 - **端点**：`localAddr()`／`peerAddr()` 一次宿主查询读出完整地址（与 `netLocalAddr` 同一数组编码），
-  非零 IPv6 scope 返回 `Unsupported` 且不关闭流。现有 `netReadLocalAddr` 把 operation 固定为
-  `TcpListener.localAddr`，需改为按调用方传入接口全名。
+  非零 IPv6 scope 返回 `Unsupported` 且不关闭流。`netReadLocalAddr` 改为由调用方传入接口全名
+  （`TcpListener.localAddr`／`TcpStream.localAddr`）；`peerAddr` 失败为 `TcpStream.peerAddr`。
 
 ### 3.3 第 3 步（计划）：公开错误分类
 
@@ -133,17 +144,21 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 - [x] 用户源命名 `netTcpConnect`／`netAccept` 报 L0080；`netAccept` 只共享借用，关闭后再 accept 报 L0131；
       verifier 拒绝 `TcpConnect`／`Accept` 的错误结果类型。
 - [ ] macOS arm64 上 `net_stream` 全部通过（`SOCK_STREAM` + `FD_CLOEXEC` + `SO_NOSIGPIPE` 路径）。
-- [ ] `borrow_result_kernel_kani` 原语签名证明扩到 33 个原语。
+- [ ] `borrow_result_kernel_kani` 原语签名证明扩到 37 个原语（第 2 步已加标签 33–36，Kani 未在本地运行）。
 
 第 2 步：
 
-- [ ] 双宿主、单文件／项目入口的双向字节流；握手限制首次可读量，精确长度循环累计。
-- [ ] 哨兵验证短读只覆盖前 `n` 个元素、Err 时数组整块不变；空读、空写不调用宿主；EOF 为非空数组 `Ok(0)`。
-- [ ] 半关闭：一方 `shutdownWrite`、对端读尽到 EOF，反向仍可读写。
-- [ ] 子进程并发读校验大块 `writeAll` 的内容与总量；短写、零进度、部分进度后 Err 由受控适配层测试，核对不重发。
-- [ ] SIGPIPE：默认 SIGPIPE 处置的子进程在对端受控断开后观察到普通 Err、未因信号退出；connect 与 accept 得到的流分别验证。
-- [ ] `localAddr`／`peerAddr` 与宿主一致；`[::1]` 连通；IPv6 宿主不可用时记为环境阻塞，不算通过。
-- [ ] 新原语的所有权效果、借用结束与用户源不可调用负例；`net.ko` 与验收程序逐函数路由为 Refine。
+- [x] 单文件／项目入口的双向字节流，精确长度循环累计（`native_cli net_stream_io`，Linux）。macOS 待 CI。
+- [ ] 哨兵验证短读只覆盖前 `n` 个元素（已做）；Err 时数组整块不变（未做：缺受控读失败）；空读、空写不调用
+      宿主（已做：无数据时空读不阻塞）；EOF 为非空数组 `Ok(0)`（已做）。
+- [x] 半关闭：一方 `shutdownWrite`、对端读尽到 EOF，反向仍可读写，关写后发送得到 Err。（Linux）
+- [ ] 测试进程线程并发读校验 4 MiB `writeAll` 的内容与总量（已做）；短写、零进度、部分进度后 Err 的受控
+      适配层测试（未做）。
+- [x] SIGPIPE：默认 SIGPIPE 处置的子进程在对端关闭后得到普通 Err、未因信号退出；connect 与 accept 得到的流
+      分别验证。（Linux）
+- [ ] `localAddr`／`peerAddr` 与宿主一致（已做：两端端口交叉一致）；`[::1]` 连通（本机无 IPv6，环境阻塞）。
+- [x] 新原语的类型破坏有 verifier 单测（`peer-long-result`、`read-int-result`、`write-exclusive-bytes`、
+      `write-long-offset`、`shutdown-long-result`）；用户源命名四个新原语报 L0080。
 - [ ] Linux ASan/LSan；macOS 原生功能与独立泄漏证据，两宿主结论分开记录。
 
 第 3 步：
@@ -154,10 +169,10 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 ## 6. 技术方案与边界
 
 - frontend：`register_net_names` 追加隐藏符号；`StandardPrimitiveKind` 新增 `NetTcpConnect`、`NetAccept`
-  （第 2 步再加读写、半关闭与端点原语），授权只认 `primitive_sources.net`。
+  与第 2 步的 `NetRead`、`NetWrite`、`NetShutdownWrite`、`NetPeerAddr`，授权只认 `primitive_sources.net`。
 - codegen：`NetCall` 追加形态；refine 在 `scalar_text.rs` 的标量原语 build 中接入（connect 读出标量，
   accept 以 loan 交付）；verifier 的操作合同与所有权效果同步；兼容路径不接。
-- runtime：系统调用只在 `runtime/net.rs` 及其子模块 `runtime/net/stream.rs` 声明与调用，按 Z3 不开放
+- runtime：系统调用只在 `runtime/net.rs` 及其子模块 `runtime/net/stream.rs`、`runtime/net/io.rs` 声明与调用，按 Z3 不开放
   用户 FFI；每个 helper 写平台无关的合同注释。捕获主错误后再清理，清理错误不覆盖主错误。
 - std：`koven/net/net.ko` 只用今天能走 Refine 的形状（同 SPEC-0927 §3 的标准源写法约束：不插值 Display
   值、无带活 owner 的条件提前返回）。
@@ -167,7 +182,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 1. [x] 第 1 步：`TcpStream` 类型、`connect`／`close`、`TcpListener.accept`、`netTcpConnect`／`netAccept`、
    `koven.net.tcp_connect`／`koven.net.accept` → 验证：`native_cli net_stream`、`net_frontend_types`、`net_operation_tests`
 2. [ ] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`
-3. [ ] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目
+3. [x] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目（未勾项见 §5）
 4. [ ] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目
 5. [ ] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，提请 Guide 启用 → 验证：`check_docs.py`
 
@@ -183,8 +198,6 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 ## 9. 未决问题
 
 - Guide 启用：接口与跨平台合同待独立确认；版本号启用时取 main 的下一个空号，本 Spec 不预留。
-- 第 2 步原语的名称与形状（`writeAll` 的循环放在 `net.ko` 还是 runtime helper、偏移如何传入）随实现提交裁定，
-  须满足 §3.2 的 operation 归属与不重发合同。
 - 第 3 步三个 case 在 enum 中的位置与状态码取值随实现裁定；runtime 状态码与 `NetErrorKind` 的对应须保持一一。
 
 ### 已知边界（依赖其他 Spec，不是 NET1 缺陷）

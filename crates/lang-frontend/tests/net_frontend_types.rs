@@ -135,7 +135,9 @@ fn user_source_cannot_name_token_or_primitives() {
 fun keep(h: NetHandle): Unit {}\n\
 fun main(): Unit {\n    val fd = netTcpOpen(0L, 0L, 262144)\n    val status = netClose(netAdopt(fd))\n\
     val peer = netTcpConnect(0L, 2130706433L, 262144)\n}\n\
-fun serve(h: NetHandle): Long = netAccept(h)\n";
+fun serve(h: NetHandle): Long = netAccept(h)\n\
+fun io(h: NetHandle, inout b: Array<UByte>): Long = netRead(h, &b) + netWrite(h, b, 0)\n\
+fun ends(h: NetHandle, inout b: Array<UByte>): Int = netShutdownWrite(h) + netPeerAddr(h, &b)\n";
     let (codes, _) = unit(user, NET_FIXTURE, true);
     for name in [
         "NetHandle",
@@ -144,6 +146,10 @@ fun serve(h: NetHandle): Long = netAccept(h)\n";
         "netAdopt",
         "netTcpConnect",
         "netAccept",
+        "netRead",
+        "netWrite",
+        "netShutdownWrite",
+        "netPeerAddr",
     ] {
         assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
     }

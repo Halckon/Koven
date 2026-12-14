@@ -123,6 +123,8 @@ mod net_ipv6_preflight;
 mod net_listener;
 #[path = "native_cli/net_stream.rs"]
 mod net_stream;
+#[path = "native_cli/net_stream_io.rs"]
+mod net_stream_io;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
