@@ -106,7 +106,8 @@ pub(super) fn prepare<'ctx>(
             let environment = builder
                 .build_extract_value(callable, 1, &format!("{name}.environment"))?
                 .into_struct_value();
-            let storage = builder.build_alloca(
+            let storage = super::stack_slot::entry_alloca(
+                builder,
                 environment.get_type(),
                 &format!("{name}.environment.storage"),
             )?;

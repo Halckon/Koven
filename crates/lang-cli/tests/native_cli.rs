@@ -37,6 +37,8 @@ mod integer_map_keys;
 mod integer_range;
 #[path = "native_cli/lambda_tail_inference.rs"]
 mod lambda_tail_inference;
+#[path = "native_cli/loop_stack_slots.rs"]
+mod loop_stack_slots;
 #[path = "native_cli/map_membership.rs"]
 mod map_membership;
 #[path = "native_cli/numeric_iteration.rs"]
@@ -79,6 +81,8 @@ mod nullable_channel;
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
 mod nullable_map_values;
+#[path = "native_cli/nullable_scalar_field.rs"]
+mod nullable_scalar_field;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 
@@ -103,12 +107,16 @@ mod io_file;
 mod io_path;
 #[path = "native_cli/io_stderr.rs"]
 mod io_stderr;
+#[path = "native_cli/io_stdin.rs"]
+mod io_stdin;
 #[path = "native_cli/io_stdout.rs"]
 mod io_stdout;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
 #[path = "native_cli/math.rs"]
 mod math;
+#[path = "native_cli/nested_field_assignment.rs"]
+mod nested_field_assignment;
 #[path = "native_cli/net_ipv6_preflight.rs"]
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
