@@ -201,7 +201,8 @@ fn replay_events<T>(
             | Op::BorrowUse(_)
             | Op::BorrowClose(_)
             | Op::Write(_)
-            | Op::MoveComponent { .. } => {}
+            | Op::MoveComponent { .. }
+            | Op::Escape(_) => {}
         }
     }
     Ok(())
