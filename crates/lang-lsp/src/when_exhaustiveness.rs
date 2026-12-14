@@ -91,7 +91,9 @@ pub(crate) fn missing_when_branches(
     let Some(subj_ty) = typed.expression_type(UnitExpressionId::new(source_unit, subject)) else {
         return Vec::new();
     };
-    let Some(domain) = classify_closed_domain(subj_ty, typed, names, visible_types, false) else {
+    let Some(domain) =
+        classify_closed_domain(subj_ty, typed, names, source_unit, visible_types, false)
+    else {
         return Vec::new();
     };
 
@@ -156,15 +158,16 @@ fn classify_closed_domain(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
     visible_types: &[(String, DeclarationId)],
     nullable: bool,
 ) -> Option<ClosedDomain> {
     match typed.types().get(ty)? {
         UnitTypeKind::Nullable(inner) => {
-            classify_closed_domain(*inner, typed, names, visible_types, true)
+            classify_closed_domain(*inner, typed, names, source_unit, visible_types, true)
         }
         UnitTypeKind::EnumCase { root, .. } => {
-            classify_closed_domain(*root, typed, names, visible_types, nullable)
+            classify_closed_domain(*root, typed, names, source_unit, visible_types, nullable)
         }
         UnitTypeKind::Builtin(BuiltinType::Boolean) => Some(ClosedDomain::Boolean { nullable }),
         UnitTypeKind::Nominal { declaration, .. } => {
@@ -175,7 +178,8 @@ fn classify_closed_domain(
             if nominal.kind() != NominalKind::EnumClass {
                 return None;
             }
-            let spelling = resolve_nominal_type_spelling(*declaration, names, visible_types)?;
+            let spelling =
+                resolve_nominal_type_spelling(*declaration, names, source_unit, visible_types)?;
             let is_generic = !nominal.type_parameters().is_empty();
             let cases = nominal
                 .enum_cases()

@@ -897,6 +897,7 @@ fn scope_completions(
     // 2b. Cross-package unimported accessible declarations with `additionalTextEdits` auto-import.
     let auto_imports = auto_import::collect_auto_import_completions(
         snapshot,
+        source_unit,
         source_id,
         parsed_file,
         current_pkg,

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::{DeclarationVisibility, PackageId},
+    name_resolution::{PackageId, SourceUnitId},
     parser::ParsedFile,
     source::SourceId,
 };
@@ -13,12 +13,14 @@ use super::{decl_completion_kind, decl_detail, matches_prefix, resolve, snippet_
 use crate::{
     code_actions::import_insertion_point,
     ide_features::doc_comments::{doc_for_declaration, markdown_documentation},
+    scope_query::declaration_accessible,
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_auto_import_completions(
     snapshot: &UnitAnalysisSnapshot,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     parsed_file: Option<&ParsedFile>,
     current_pkg: Option<PackageId>,
@@ -53,10 +55,7 @@ pub(super) fn collect_auto_import_completions(
     for decl in names.index().declarations() {
         if Some(decl.name_span().source_id()) == embedded
             || Some(decl.package()) == current_pkg
-            || !matches!(
-                decl.visibility(),
-                DeclarationVisibility::Public | DeclarationVisibility::Internal
-            )
+            || !declaration_accessible(names, source_unit, decl)
             || !matches_prefix(decl.name(), prefix_lower)
             || existing_items.contains_key(decl.name())
         {
