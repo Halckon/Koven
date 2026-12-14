@@ -1,12 +1,12 @@
-# Koven v0.84：一致性、Phase 与实施边界
+# Koven v0.85：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.84） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.85） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.84 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.85 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
-真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和扩展函数一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
+真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和用户源码中的扩展函数（Phase 2 报 L0176；可信标准源的扩展见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
 
 ## 动态分发与匿名对象边界
 
@@ -473,3 +473,11 @@ v0.84 继承 v0.83，补齐 `koven.io.Directory.list` 的条目类型与错误�
 InvalidInput 且不访问宿主，宿主错误沿用便利文件的分类表（ENOTDIR 为 NotFound），超限为 LimitExceeded，非法 UTF-8
 名字为 InvalidEncoding；`operation` 为 `Directory.list`、`path` 为调用者传入的目录。不新增语法与诊断码。
 Phase 2 覆盖标准源授权，Phase 4/5 覆盖 native 目录枚举。
+
+## v0.85 启用边界
+
+v0.85 继承 v0.84：现有 N1a 范围扩展与 String 扩展统一为[可信扩展声明](05-declarations-callables.md#可信扩展声明)
+（只限可信标准源；receiver 为标量、`String`、`Array`/`List`/`MutableList`/`View`；`borrow` receiver；owned 结果或 N1a carrier；
+成员优先、显式 import 可见、receiver 结构精确匹配），用户源码声明扩展新增 L0176；唯一候选调用省略类型实参时，
+lambda 结果按[两段式、源码顺序、不回溯](07-calls-lambdas-closures.md#范围与边界)补解类型实参。不新增语法；本版不发布新的
+标准库扩展成员，扩展属性、`inout` receiver 与借用结果扩展不在本版。Phase 2 覆盖扩展准入、查找与推导，Phase 4/5 复用既有调用 lowering。

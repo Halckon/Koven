@@ -847,6 +847,8 @@ subgraph Gactive["现行 active"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0965["S0965<br/>koven.io.Directory.list"]
+  S0966["S0966<br/>可信扩展声明统一基底"]
+  S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3140,6 +3142,8 @@ S0957 --> S0928
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
 | SPEC-0965 | active | [0965-directory-list.md](../../specs/active/0965-directory-list.md) |
+| SPEC-0966 | active | [0966-trusted-extensions.md](../../specs/active/0966-trusted-extensions.md) |
+| SPEC-0967 | active | [0967-lambda-result-inference.md](../../specs/active/0967-lambda-result-inference.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

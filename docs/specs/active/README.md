@@ -76,6 +76,8 @@
 [SPEC-0944：可实测的已知限制页](0944-known-limitations.md)。
 [SPEC-0942：koven.io.stdin.readLine](0942-stdin-read-line.md)。
 [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
+[SPEC-0966：可信扩展声明统一基底](0966-trusted-extensions.md)。
+[SPEC-0967：lambda 结果参与泛型推导（S2）](0967-lambda-result-inference.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。
