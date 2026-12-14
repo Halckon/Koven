@@ -3,7 +3,7 @@
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
-/// 由标准环境绑定到 `NetHandle` 内建类型与四个原语的编译器符号。
+/// 由标准环境绑定到 `NetHandle` 内建类型与 socket 原语的编译器符号。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NetSymbols {
     pub(crate) handle: ExternalSymbolId,
@@ -11,6 +11,8 @@ pub(crate) struct NetSymbols {
     pub(crate) adopt: ExternalSymbolId,
     pub(crate) local_addr: ExternalSymbolId,
     pub(crate) close: ExternalSymbolId,
+    pub(crate) tcp_connect: ExternalSymbolId,
+    pub(crate) accept: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -23,6 +25,8 @@ impl NameEnvironment {
             adopt: self.register_hidden("netAdopt", ExternalSymbolKind::Function),
             local_addr: self.register_hidden("netLocalAddr", ExternalSymbolKind::Function),
             close: self.register_hidden("netClose", ExternalSymbolKind::Function),
+            tcp_connect: self.register_hidden("netTcpConnect", ExternalSymbolKind::Function),
+            accept: self.register_hidden("netAccept", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -30,6 +34,8 @@ impl NameEnvironment {
             symbols.adopt,
             symbols.local_addr,
             symbols.close,
+            symbols.tcp_connect,
+            symbols.accept,
         ]);
         symbols
     }

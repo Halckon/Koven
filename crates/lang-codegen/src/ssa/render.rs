@@ -352,6 +352,8 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 NetCall::Adopt { .. } => "net.adopt ",
                 NetCall::LocalAddr { .. } => "net.local_addr ",
                 NetCall::Close { .. } => "net.close ",
+                NetCall::TcpConnect { .. } => "net.tcp_connect ",
+                NetCall::Accept { .. } => "net.accept ",
             })?;
             write_entity_ids(output, &operation.entities())
         }

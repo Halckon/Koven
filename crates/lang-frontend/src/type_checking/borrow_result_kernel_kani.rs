@@ -16,8 +16,9 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 31 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
-/// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语与 SPEC-0942 的 `stdinReadLine`。
+/// 覆盖全部 33 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
+/// 与 NET1 的 `netTcpConnect`、`netAccept`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -33,6 +34,8 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         28 => StandardPrimitiveKind::NetLocalAddr,
         29 => StandardPrimitiveKind::NetClose,
         30 => StandardPrimitiveKind::File(FileOperation::ReadLine),
+        31 => StandardPrimitiveKind::NetTcpConnect,
+        32 => StandardPrimitiveKind::NetAccept,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -117,7 +120,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 31);
+    kani::assume(tag < 33);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -215,7 +218,7 @@ fn verify_text_primitive_signatures_exhaustive() {
                 matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == expected)
             );
         }
-        StandardPrimitiveKind::NetTcpOpen => {
+        StandardPrimitiveKind::NetTcpOpen | StandardPrimitiveKind::NetTcpConnect => {
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
@@ -242,6 +245,16 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0) && kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetAccept => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
         }
         StandardPrimitiveKind::NetClose => {
             assert_eq!(params.len(), 1);

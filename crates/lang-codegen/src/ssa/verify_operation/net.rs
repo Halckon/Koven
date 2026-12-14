@@ -7,8 +7,8 @@ use crate::ssa::model::{
 };
 
 /// 地址字与描述符为有符号 64 位，端口编码为 Koven Int；`LocalAddr` 共享借用 `NetHandle`、
-/// 独占借用 `Array<UByte>`，`Close` 按值取得 `NetHandle`。结果：`TcpOpen` 为 Long，`Adopt` 为
-/// `NetHandle`，`LocalAddr`/`Close` 为 Int 状态码。
+/// 独占借用 `Array<UByte>`，`Accept` 共享借用 `NetHandle`，`Close` 按值取得 `NetHandle`。结果：
+/// `TcpOpen`/`TcpConnect`/`Accept` 为 Long，`Adopt` 为 `NetHandle`，`LocalAddr`/`Close` 为 Int 状态码。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -35,6 +35,11 @@ pub(super) fn net_call_contract(
             high,
             low,
             family_port,
+        }
+        | NetCall::TcpConnect {
+            high,
+            low,
+            family_port,
         } => {
             value(high, &is_long)
                 && value(low, &is_long)
@@ -51,6 +56,9 @@ pub(super) fn net_call_contract(
                     is_byte_array(module, ty)
                 })
                 && result.is_some_and(int)
+        }
+        NetCall::Accept { handle } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle) && result.is_some_and(is_long)
         }
     }
 }

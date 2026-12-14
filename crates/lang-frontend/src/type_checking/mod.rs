@@ -364,6 +364,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.adopt, StandardPrimitiveKind::NetAdopt),
         (net.local_addr, StandardPrimitiveKind::NetLocalAddr),
         (net.close, StandardPrimitiveKind::NetClose),
+        (net.tcp_connect, StandardPrimitiveKind::NetTcpConnect),
+        (net.accept, StandardPrimitiveKind::NetAccept),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -565,6 +567,8 @@ mod tests {
             "netAdopt",
             "netLocalAddr",
             "netClose",
+            "netTcpConnect",
+            "netAccept",
             "stdinReadLine",
         ]);
         let actual = first_names
@@ -691,6 +695,8 @@ mod tests {
             ("netAdopt", super::StandardPrimitiveKind::NetAdopt),
             ("netLocalAddr", super::StandardPrimitiveKind::NetLocalAddr),
             ("netClose", super::StandardPrimitiveKind::NetClose),
+            ("netTcpConnect", super::StandardPrimitiveKind::NetTcpConnect),
+            ("netAccept", super::StandardPrimitiveKind::NetAccept),
         ] {
             assert_eq!(
                 binding(name),

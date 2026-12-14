@@ -10,6 +10,7 @@
 //!   并返回 InvalidInput。宿主给出非零 IPv6 scope id 时返回 Unsupported，不静默丢弃。不保留指针。
 //! - `i32 koven.net.close(i64 fd)`：恰好一次宿主 close，不对 EINTR 重试（描述符数字可能已被复用）；
 //!   `NetHandle` 的 drop glue 调用它并丢弃结果。
+//! - NET1 的 `koven.net.tcp_connect` 与 `koven.net.accept` 见 [`stream`]。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。
@@ -22,6 +23,8 @@ use inkwell::{
 use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 use crate::llvm::stack_slot::entry_alloca;
+
+mod stream;
 
 const INVALID_INPUT: i32 = -1;
 const ADDRESS_IN_USE: i32 = -2;
@@ -42,6 +45,18 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) tcp_open: FunctionValue<'ctx>,
     pub(in crate::llvm) local_addr: FunctionValue<'ctx>,
     pub(in crate::llvm) close: FunctionValue<'ctx>,
+    /// NET1：`i64 koven.net.tcp_connect(i64 high, i64 low, i32 family_port)`。
+    pub(in crate::llvm) tcp_connect: FunctionValue<'ctx>,
+    /// NET1：`i64 koven.net.accept(i64 fd)`。
+    pub(in crate::llvm) accept: FunctionValue<'ctx>,
+}
+
+/// 已写入 `sockaddr` 的目标端点；`encode_endpoint` 返回时 builder 位于其后的公共块。
+struct Endpoint<'ctx> {
+    storage: PointerValue<'ctx>,
+    domain: IntValue<'ctx>,
+    length: IntValue<'ctx>,
+    is_v6: IntValue<'ctx>,
 }
 
 struct Natives<'ctx> {
@@ -56,6 +71,9 @@ struct Natives<'ctx> {
     listen: FunctionValue<'ctx>,
     getsockname: FunctionValue<'ctx>,
     close: FunctionValue<'ctx>,
+    connect: FunctionValue<'ctx>,
+    /// Linux 为 `accept4`（原子 CLOEXEC），macOS 为 `accept`。
+    accept: FunctionValue<'ctx>,
     #[cfg(target_os = "macos")]
     fcntl: FunctionValue<'ctx>,
     errno: FunctionValue<'ctx>,
@@ -115,6 +133,26 @@ impl<'ctx> NetRuntime<'ctx> {
                 int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
             )?,
             close: declare(llvm, "close", int.fn_type(&[int.into()], false))?,
+            connect: declare(
+                llvm,
+                "connect",
+                int.fn_type(&[int.into(), pointer.into(), int.into()], false),
+            )?,
+            #[cfg(target_os = "linux")]
+            accept: declare(
+                llvm,
+                "accept4",
+                int.fn_type(
+                    &[int.into(), pointer.into(), pointer.into(), int.into()],
+                    false,
+                ),
+            )?,
+            #[cfg(target_os = "macos")]
+            accept: declare(
+                llvm,
+                "accept",
+                int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
+            )?,
             // fcntl 是变参函数；macOS 没有 SOCK_CLOEXEC，创建后再设置 FD_CLOEXEC。
             #[cfg(target_os = "macos")]
             fcntl: declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?,
@@ -124,6 +162,8 @@ impl<'ctx> NetRuntime<'ctx> {
             tcp_open: natives.define_tcp_open(llvm)?,
             local_addr: natives.define_local_addr(llvm)?,
             close: natives.define_close(llvm)?,
+            tcp_connect: natives.define_tcp_connect(llvm)?,
+            accept: natives.define_accept(llvm)?,
         })
     }
 }
@@ -321,43 +361,28 @@ impl<'ctx> Natives<'ctx> {
         )
     }
 
-    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`。
-    fn define_tcp_open(
+    /// 在新函数的 entry 起把 `family_port`（`family << 16 | port`）与两个地址字写入零初始化的
+    /// `sockaddr_storage`。family 不是 4 或 6 时直接返回 `InvalidInput`；返回后 builder 位于
+    /// 两族汇合的块。
+    fn encode_endpoint(
         &self,
-        llvm: &LlvmModule<'ctx>,
-    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        high: IntValue<'ctx>,
+        low: IntValue<'ctx>,
+        family_port: IntValue<'ctx>,
+    ) -> Result<Endpoint<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
-        let function = self.function(
-            llvm,
-            "koven.net.tcp_open",
-            long.fn_type(&[long.into(), long.into(), int.into()], false),
-        );
-        let high = function.get_nth_param(0).expect("high").into_int_value();
-        let low = function.get_nth_param(1).expect("low").into_int_value();
-        let family_port = function
-            .get_nth_param(2)
-            .expect("family_port")
-            .into_int_value();
-        let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
         let invalid = block("invalid_family");
         let v4 = block("ipv4");
         let v6 = block("ipv6");
         let create = block("create");
-        let socket_failed = block("socket_failed");
-        let created = block("created");
-        let failed = block("failed_close");
-        let v6only = block("v6only");
-        let do_bind = block("bind");
-        let do_listen = block("listen");
-        let listening = block("listening");
 
         b.position_at_end(entry);
         let storage = b.build_alloca(self.storage, "sockaddr")?;
         b.build_store(storage, self.storage.const_zero())?;
-        let flag = b.build_alloca(int, "option_flag")?;
-        b.build_store(flag, self.constant(1))?;
         let family = b.build_right_shift(family_port, self.constant(16), false, "family")?;
         let port = b.build_and(family_port, self.constant(0xffff), "port")?;
         let is_v4 = b.build_int_compare(IntPredicate::EQ, family, self.constant(4), "is_v4")?;
@@ -396,6 +421,49 @@ impl<'ctx> Natives<'ctx> {
             (&int.const_int(IPV4_SIZE, false), v4),
             (&int.const_int(IPV6_SIZE, false), v6),
         ]);
+        Ok(Endpoint {
+            storage,
+            domain: domain.as_basic_value().into_int_value(),
+            length: length.as_basic_value().into_int_value(),
+            is_v6,
+        })
+    }
+
+    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`。
+    fn define_tcp_open(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let function = self.function(
+            llvm,
+            "koven.net.tcp_open",
+            long.fn_type(&[long.into(), long.into(), int.into()], false),
+        );
+        let high = function.get_nth_param(0).expect("high").into_int_value();
+        let low = function.get_nth_param(1).expect("low").into_int_value();
+        let family_port = function
+            .get_nth_param(2)
+            .expect("family_port")
+            .into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let Endpoint {
+            storage,
+            domain,
+            length,
+            is_v6,
+        } = self.encode_endpoint(b, function, high, low, family_port)?;
+        let flag = entry_alloca(b, int, "option_flag")?;
+        b.build_store(flag, self.constant(1))?;
+        let socket_failed = block("socket_failed");
+        let created = block("created");
+        let failed = block("failed_close");
+        let v6only = block("v6only");
+        let do_bind = block("bind");
+        let do_listen = block("listen");
+        let listening = block("listening");
+
         #[cfg(target_os = "linux")]
         let socket_type = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
         #[cfg(target_os = "macos")]
@@ -404,7 +472,7 @@ impl<'ctx> Natives<'ctx> {
             b,
             self.socket,
             &[
-                domain.as_basic_value().into(),
+                domain.into(),
                 self.constant(socket_type).into(),
                 self.constant(0).into(),
             ],
@@ -480,11 +548,7 @@ impl<'ctx> Natives<'ctx> {
         let bound = self.call(
             b,
             self.bind,
-            &[
-                descriptor.into(),
-                storage.into(),
-                length.as_basic_value().into(),
-            ],
+            &[descriptor.into(), storage.into(), length.into()],
             "bound",
         )?;
         let error =

@@ -85,9 +85,9 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
     }
 }
 
-/// SPEC-0927：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
+/// SPEC-0927/NET1：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
 /// `netAdopt` 产出 token，只有 `netClose` 消费 token；`netLocalAddr` 共享借用 token、独占借用
-/// 地址数组，只返回状态码。
+/// 地址数组，只返回状态码；`netAccept` 共享借用监听 token，只返回描述符或状态码。
 #[test]
 fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
     use super::BuiltinType::{Int, Long};
@@ -97,6 +97,8 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetAdopt,
         StandardPrimitiveKind::NetLocalAddr,
         StandardPrimitiveKind::NetClose,
+        StandardPrimitiveKind::NetTcpConnect,
+        StandardPrimitiveKind::NetAccept,
     ] {
         let (params, result) = kind.signature();
         assert!(!params.is_empty() && params.len() <= 3);
@@ -112,7 +114,9 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             takes_token,
             matches!(
                 kind,
-                StandardPrimitiveKind::NetClose | StandardPrimitiveKind::NetLocalAddr
+                StandardPrimitiveKind::NetClose
+                    | StandardPrimitiveKind::NetLocalAddr
+                    | StandardPrimitiveKind::NetAccept
             )
         );
         assert_eq!(

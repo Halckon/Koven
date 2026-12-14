@@ -17,6 +17,12 @@ pub(crate) enum NetCall<L, V> {
     LocalAddr { handle: L, raw: L },
     /// `netClose(own handle)`：消费句柄，宿主 close 一次，返回 0 或负状态码。
     Close { handle: V },
+    /// NET1 `netTcpConnect(high, low, familyPort)`：socket、流选项、阻塞 connect；返回描述符或负
+    /// 状态码，失败时描述符已关闭。
+    TcpConnect { high: V, low: V, family_port: V },
+    /// NET1 `netAccept(handle)`：共享借用监听 token，阻塞接受一个连接；返回新描述符或负状态码。
+    /// 不保留 loan，新描述符不与监听 token 共享释放权。
+    Accept { handle: L },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -46,6 +52,18 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::Close { handle } => NetCall::Close {
                 handle: value(handle)?,
             },
+            Self::TcpConnect {
+                high,
+                low,
+                family_port,
+            } => NetCall::TcpConnect {
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::Accept { handle } => NetCall::Accept {
+                handle: loan(handle)?,
+            },
         })
     }
 
@@ -64,10 +82,15 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 high,
                 low,
                 family_port,
+            }
+            | Self::TcpConnect {
+                high,
+                low,
+                family_port,
             } => vec![high, low, family_port],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
-            Self::LocalAddr { .. } => Vec::new(),
+            Self::LocalAddr { .. } | Self::Accept { .. } => Vec::new(),
         }
     }
 
@@ -75,6 +98,7 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
             Self::LocalAddr { handle, raw } => vec![handle, raw],
+            Self::Accept { handle } => vec![handle],
             _ => Vec::new(),
         }
     }

@@ -32,6 +32,35 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &name,
                 )?
             }
+            NetCall::TcpConnect {
+                high,
+                low,
+                family_port,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.tcp_connect,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            // 经监听 token 的 loan 读出描述符；helper 不保留它，新描述符由调用方立即 adopt。
+            NetCall::Accept { handle } => {
+                let nets = self.dependencies.runtime.nets()?;
+                let descriptor = self
+                    .builder
+                    .build_load(
+                        self.context.i64_type(),
+                        self.access(PlaceAccess::Loan(handle))?,
+                        &format!("{name}.fd"),
+                    )?
+                    .into_int_value();
+                self.call_integer(nets.accept, &[descriptor.into()], &name)?
+            }
             // 描述符原样成为 i64 token；之后由 token 唯一负责关闭。
             NetCall::Adopt { descriptor } => self.int_value(descriptor)?,
             NetCall::Close { handle } => {

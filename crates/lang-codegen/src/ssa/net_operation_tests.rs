@@ -87,7 +87,7 @@ struct Types {
     bytes: SsaTypeId,
 }
 
-/// 一段 open → adopt → localAddr（借 token 与数组）→ 归还 → close 的函数；`shape` 指定一处破坏。
+/// 一段 open → connect → adopt → localAddr 与 accept（借 token 与数组）→ 归还 → close 的函数；`shape` 指定一处破坏。
 fn net_program(shape: &str) -> Program {
     let origin = origin();
     let mut program = Program::default();
@@ -151,6 +151,22 @@ fn net_program(shape: &str) -> Program {
             vec![EntityType::Value(types.long)],
             &origin,
         )[0],
+    );
+    // NET1：connect 与 open 同一标量合同，返回描述符。
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::TcpConnect {
+            high,
+            low,
+            family_port,
+        }),
+        vec![EntityType::Value(if shape == "connect-int-result" {
+            types.int
+        } else {
+            types.long
+        })],
+        &origin,
     );
     let handle = value(
         append(
@@ -222,6 +238,18 @@ fn net_program(shape: &str) -> Program {
         })],
         &origin,
     );
+    // NET1：accept 只共享借用监听 token，返回新描述符。
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::Accept { handle: token }),
+        vec![EntityType::Value(if shape == "accept-int-result" {
+            types.int
+        } else {
+            types.long
+        })],
+        &origin,
+    );
     end(function, entry, buffer, &origin);
     if shape != "local-ended" && shape != "close-while-borrowed" {
         end(function, entry, token, &origin);
@@ -287,6 +315,8 @@ fn net_operations_verify_and_render_deterministically() {
     let rendered = render_program(&net_program(""));
     for name in [
         "net.tcp_open ",
+        "net.tcp_connect ",
+        "net.accept ",
         "net.adopt ",
         "net.local_addr ",
         "net.close ",
@@ -306,6 +336,8 @@ fn net_operation_contract_rejects_wrong_scalar_and_token_types() {
         "local-exclusive-handle",
         "local-long-result",
         "close-descriptor",
+        "connect-int-result",
+        "accept-int-result",
     ] {
         let errors = verify_program(&net_program(shape)).expect_err(shape);
         assert_diagnostic!(

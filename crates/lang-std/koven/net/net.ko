@@ -2,6 +2,7 @@ package koven.net
 
 // SPEC-0927：Guide v0.79 的 koven.net 最小网络表面（NET0）。
 // 本版只公开地址值、错误类型与 TcpListener（bind/localAddr/close）；连接、读写与 UDP 另行启用。
+// NET1 第 1 步（尚未在 Guide 启用）：TcpStream（connect/close）与 TcpListener.accept。
 
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
@@ -187,6 +188,16 @@ private fun netReadLocalAddr(handle: NetHandle): Result<SocketAddr, NetError> {
 
 private fun netClosed(): Unit {}
 
+// 受信任入口：共享借用监听 token 做一次 accept；新描述符立即包进自己的 release token。
+// 借用只活到 netAccept 调用结束，不能关闭或转移监听 token。
+private fun netAcceptStream(handle: NetHandle): Result<TcpStream, NetError> {
+    val fd = netAccept(handle)
+    if (fd < 0L) {
+        return Err(netStatusError(fd.toInt(), "TcpListener.accept", null))
+    }
+    return Ok(TcpStream(netAdopt(fd)))
+}
+
 // TCP 监听 owner。关闭权只由私有 release token 持有：用户源无法命名 NetHandle，
 // 也不能构造或解构本类型（私有字段）；显式 close 与析构共享同一 token，宿主 close 至多一次。
 // localAddr 只把 token 共享借给 netReadLocalAddr；close 消费整个 owner。
@@ -204,11 +215,39 @@ public value class TcpListener(private val handle: NetHandle) {
 
     public fun localAddr(): Result<SocketAddr, NetError> = netReadLocalAddr(this.handle)
 
+    // 阻塞到一个连接到达；只在 EINTR 时重试。新流与监听器各自持有 token，互不影响关闭。
+    public fun accept(): Result<TcpStream, NetError> = netAcceptStream(this.handle)
+
     public own fun close(): Result<Unit, NetError> {
         val (handle) = this
         val status = netClose(handle)
         if (status < 0) {
             return Err(netStatusError(status, "TcpListener.close", null))
+        }
+        return Ok(netClosed())
+    }
+}
+
+// TCP 连接 owner（NET1）。与 TcpListener 相同：关闭权只由私有 release token 持有，显式 close 与析构
+// 共享同一 token，宿主 close 至多一次。宿主侧不改进程信号状态（macOS 每个流设 SO_NOSIGPIPE）。
+public value class TcpStream(private val handle: NetHandle) {
+    companion {
+        // 一次 connect；被中断或失败都关闭未发布的描述符并返回 Err，不重连。
+        public fun connect(addr: SocketAddr): Result<TcpStream, NetError> {
+            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+            val fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            if (fd < 0L) {
+                return Err(netStatusError(fd.toInt(), "TcpStream.connect", addr))
+            }
+            return Ok(TcpStream(netAdopt(fd)))
+        }
+    }
+
+    public own fun close(): Result<Unit, NetError> {
+        val (handle) = this
+        val status = netClose(handle)
+        if (status < 0) {
+            return Err(netStatusError(status, "TcpStream.close", null))
         }
         return Ok(netClosed())
     }

@@ -41,6 +41,12 @@ pub enum StandardPrimitiveKind {
     NetLocalAddr,
     /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
     NetClose,
+    /// NET1: `netTcpConnect(high, low, familyPort)`：socket + 流选项 + 阻塞 connect；编码同
+    /// `NetTcpOpen`。返回描述符或负状态码，失败时入口内已关闭描述符。
+    NetTcpConnect,
+    /// NET1: `netAccept(handle)`：共享借用监听 token，阻塞接受一个连接；返回新描述符或负状态码。
+    /// 新描述符须立即经 `NetAdopt` 收为独立 token。
+    NetAccept,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -182,6 +188,8 @@ impl StandardPrimitiveKind {
             Self::NetAdopt => (&[B(Long)], NetHandle),
             Self::NetLocalAddr => (&[NetHandle, Bytes], B(Int)),
             Self::NetClose => (&[NetHandle], B(Int)),
+            Self::NetTcpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetAccept => (&[NetHandle], B(Long)),
         }
     }
 
@@ -205,9 +213,12 @@ impl StandardPrimitiveKind {
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
             Self::File(_) => environment.primitive_sources.file == Some(source),
-            Self::NetTcpOpen | Self::NetAdopt | Self::NetLocalAddr | Self::NetClose => {
-                environment.primitive_sources.net == Some(source)
-            }
+            Self::NetTcpOpen
+            | Self::NetAdopt
+            | Self::NetLocalAddr
+            | Self::NetClose
+            | Self::NetTcpConnect
+            | Self::NetAccept => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }
