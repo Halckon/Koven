@@ -150,11 +150,15 @@ impl Checker<'_> {
         index: usize,
         body: StatementId,
         mut state: State,
-        usage: ExpressionUse,
-        escaping: bool,
+        (usage, escaping): (ExpressionUse, bool),
+        terminal_lookup: Option<ExpressionId>,
     ) -> Result<Flows, OwnershipCheckingError> {
         self.release_branch_captures(control, index, &mut state);
-        let flows = self.check_control_body(body, state, usage, escaping)?;
+        let flows = if let Some(lookup) = terminal_lookup {
+            self.check_borrow_return(lookup, state)?
+        } else {
+            self.check_control_body(body, state, usage, escaping)?
+        };
         let control = self.unit_expression(control);
         self.conditional_alias_arm(control, index, &flows);
         if let Some(plan) = self.nullable_whens.plans.get_mut(&control) {

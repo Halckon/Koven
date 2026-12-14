@@ -182,6 +182,14 @@ pub trait UnitPreflightFacts: sealed::Sealed {
     }
     /// Original borrow results query; no fact reconstruction.
     fn borrow_results(&self) -> &UnitBorrowResults;
+    /// Exact terminal split and its unique per-arm origin, forwarding and loan rows.
+    /// The caller must still verify syntax, declaration identity, types and cleanup.
+    fn terminal_map_return(
+        &self,
+        exit: UnitExpressionId,
+        root: UnitSymbolId,
+        marker: crate::source::Span,
+    ) -> Option<&TerminalMapSplit<UnitExpressionId>>;
     /// Original borrow return origins query; no fact reconstruction.
     fn borrow_return_origins(
         &self,
@@ -599,6 +607,14 @@ impl UnitPreflightFacts for CompilationUnitOwnership {
         CompilationUnitOwnership::paired_range_retirement(self, outer)
     }
 
+    fn terminal_map_return(
+        &self,
+        exit: UnitExpressionId,
+        root: UnitSymbolId,
+        marker: crate::source::Span,
+    ) -> Option<&TerminalMapSplit<UnitExpressionId>> {
+        self.exact_terminal_map_return(exit, root, marker)
+    }
     fn borrow_results(&self) -> &UnitBorrowResults {
         CompilationUnitOwnership::borrow_results(self)
     }

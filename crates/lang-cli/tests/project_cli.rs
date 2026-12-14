@@ -24,13 +24,14 @@ mod inout_array_replace;
 mod integer_range;
 #[path = "project_cli/interpolation_class_string.rs"]
 mod interpolation_class_string;
+#[path = "project_cli/map_field_put.rs"]
+mod map_field_put;
+#[path = "project_cli/mutable_list_delivery.rs"]
+mod mutable_list_delivery;
 #[path = "project_cli/numeric_iteration.rs"]
 mod numeric_iteration;
 #[path = "project_cli/while_flow.rs"]
 mod while_flow;
-
-#[path = "project_cli/mutable_list_delivery.rs"]
-mod mutable_list_delivery;
 
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;

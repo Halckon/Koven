@@ -368,6 +368,34 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.values.insert(*result, new_owner.into());
             }
+            Operation::MapPutInout { loan, key, value } => {
+                if !results.is_empty() {
+                    return Err(invalid_result_count("map put inout", 0, results.len()));
+                }
+                let access = PlaceAccess::Loan(*loan);
+                let map_ty = access_type(self.function, access)?;
+                let pointer = self.access(access)?;
+                let header = self.builder.build_load(
+                    self.dependencies.type_map.basic_type(map_ty)?,
+                    pointer,
+                    "map.put.inout.header",
+                )?;
+                let updated = map::put(
+                    self.context,
+                    self.llvm,
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.type_map,
+                    self.dependencies.runtime,
+                    self.module,
+                    map_ty,
+                    header.into_struct_value(),
+                    self.value(*key)?,
+                    self.value(*value)?,
+                    "map.put.inout",
+                )?;
+                self.builder.build_store(pointer, updated)?;
+            }
             Operation::MapRemove { owner, key } => {
                 let [result, removed] = results.as_slice() else {
                     return Err(invalid_result_count("map remove", 2, results.len()));

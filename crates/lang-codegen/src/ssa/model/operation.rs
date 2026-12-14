@@ -475,6 +475,12 @@ pub(crate) enum Operation {
         key: ValueId,
         value: ValueId,
     },
+    /// Insert into a live exclusive MutableMap place and write back its header.
+    MapPutInout {
+        loan: LoanId,
+        key: ValueId,
+        value: ValueId,
+    },
     MapRemove {
         owner: ValueId,
         key: EntityId,
@@ -820,6 +826,11 @@ impl Operation {
                 EntityId::Value(*key),
                 EntityId::Value(*value),
             ],
+            Self::MapPutInout { loan, key, value } => vec![
+                EntityId::Loan(*loan),
+                EntityId::Value(*key),
+                EntityId::Value(*value),
+            ],
             Self::MapRemove { owner, key } => {
                 vec![EntityId::Value(*owner), *key]
             }
@@ -897,6 +908,10 @@ pub(crate) enum ScalarConstant {
 #[cfg(test)]
 #[path = "operation/map_with_tests.rs"]
 mod map_with_tests;
+
+#[cfg(test)]
+#[path = "operation/map_put_inout_tests.rs"]
+mod map_put_inout_tests;
 
 #[path = "operation/file.rs"]
 mod file;

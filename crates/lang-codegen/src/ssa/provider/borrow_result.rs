@@ -1,5 +1,6 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
 mod exact_preflight;
+pub(in crate::ssa) mod terminal_map_split;
 pub(in crate::ssa) use exact_preflight::IndependentCallbackBodies;
 use exact_preflight::{checked_indexed_declaration, disjoint_scalar_elvis};
 mod branch_child;
@@ -79,8 +80,14 @@ pub(in crate::ssa) fn validate_declarations(
             let checked_indexed = indexed.is_some_and(|prepared| {
                 checked_indexed_declaration(file, names, typed, callable, prepared)
             });
+            // The exact Map query proves the same marker and field-only root on
+            // both arms. Do not repeat the whole-Unit existential scan below.
+            let terminal_map = !indexed_entry
+                && !checked_indexed
+                && terminal_map_split::admits(file, names, typed, owned, callable);
             if !indexed_entry
                 && !checked_indexed
+                && !terminal_map
                 && string_entry_block_return(file, names, typed, owned, callable).is_none()
                 && !branch_declaration::allows(file, names, typed, owned, callable)
                 && !nested_declaration::allows(file, names, typed, owned, callable)
@@ -93,7 +100,7 @@ pub(in crate::ssa) fn validate_declarations(
             if !matches!(contract.origin(), BorrowReturnOrigin::Parameter(index) if callable.parameters().get(index).is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow))
                     || callable.receiver().is_some()
                     || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
-                    || !indexed_entry && !checked_indexed && !owned.borrow_return_origins().iter().any(|fact| {
+                    || !indexed_entry && !checked_indexed && !terminal_map && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
                             && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some())
                     })

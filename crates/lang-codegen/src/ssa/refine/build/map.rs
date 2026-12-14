@@ -228,11 +228,22 @@ impl Builder<'_, '_> {
             .inputs
             .typed
             .map_put(id)
+            .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let projected = self.inputs.map_put_field(id);
+        let named = if projected.is_none() {
+            Some(self.named_container_symbol(descriptor.receiver().expression(), span)?)
+        } else {
+            None
+        };
         let key_expr = descriptor.key().expression();
         let Some(key) = self.required(key_expr)? else {
             return Ok(Lowered::Diverged);
+        };
+        let key = if projected.is_some() {
+            self.snapshot_binding_if_name(key_expr, key)?
+        } else {
+            key
         };
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
@@ -246,19 +257,39 @@ impl Builder<'_, '_> {
         if self.move_only(value_ty) {
             self.deliver(value_expr);
         }
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::MapPut {
-                owner: binding,
-                key,
-                value: val,
-            },
-            vec![binding],
-            span,
-        )?;
+        if let Some((field, activated)) = projected {
+            if !activated {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            // A bare named field is a stable place. The frontend held its reservation
+            // throughout argument evaluation; materialize only the actual activation.
+            let loan = self.borrow_inout_field(field)?;
+            self.push(
+                ROp::MapPutInout {
+                    loan,
+                    key,
+                    value: val,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else {
+            let symbol = named.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let binding = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.push(
+                ROp::MapPut {
+                    owner: binding,
+                    key,
+                    value: val,
+                },
+                vec![binding],
+                span,
+            )?;
+        }
         self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Unit)

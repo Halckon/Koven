@@ -233,6 +233,11 @@ impl ROp {
                 key: start,
                 value: end,
             }
+            | Self::MapPutInout {
+                loan: source,
+                key: start,
+                value: end,
+            }
             | Self::MapWithValue {
                 source,
                 key: start,
@@ -374,6 +379,8 @@ impl ROp {
                 key: index,
                 value: element,
             } => vec![*owner, *index, *element],
+
+            Self::MapPutInout { key, value, .. } => vec![*key, *value],
 
             Self::HeapFieldReplace { value, .. }
             | Self::InlineFieldReplace { value, .. }

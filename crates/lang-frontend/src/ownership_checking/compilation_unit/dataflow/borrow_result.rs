@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+mod terminal_map;
+
 // Preserve the index and fields in evaluation order. The terminal element
 // region is only a conflict check; it is not the returned leaf.
 struct IndexedReturnPath {

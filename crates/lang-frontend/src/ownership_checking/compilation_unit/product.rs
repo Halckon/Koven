@@ -188,7 +188,8 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
-        Self {
+        let mut unit = Self {
+            terminal_map_index: None,
             prepared_partial_resources,
             prepared_loop_resources,
             held_rotation: dataflow.rotation,
@@ -532,7 +533,9 @@ impl CompilationUnitOwnership {
                 deferred.extend(covered_resource_markers);
                 deferred
             },
-        }
+        };
+        unit.terminal_map_index = terminal_map_index::Index::build(&unit);
+        unit
     }
 
     // Exact named declaration dispatch only. No generic API can read or use

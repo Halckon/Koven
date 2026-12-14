@@ -390,6 +390,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::MapGet { .. }
             | Operation::MapResultUnwrap { .. }
             | Operation::MapPut { .. }
+            | Operation::MapPutInout { .. }
             | Operation::MapRemove { .. } => self.lower_map_operation(instruction)?,
             _ => {
                 return Err(unsupported(

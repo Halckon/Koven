@@ -875,6 +875,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
         | Operation::MapGet { .. }
         | Operation::MapResultUnwrap { .. }
         | Operation::MapPut { .. }
+        | Operation::MapPutInout { .. }
         | Operation::MapRemove { .. } => map::write_operation(output, operation),
         Operation::FieldPlace { base, field } => {
             output.write_str("field_place ")?;

@@ -495,6 +495,12 @@ pub(super) enum ROp {
         key: Slot,
         value: Slot,
     },
+    /// Consumes key and value, writing the updated Map through the exclusive field loan.
+    MapPutInout {
+        loan: Slot,
+        key: Slot,
+        value: Slot,
+    },
     /// Consumes `owner` and reads `key`, returning `[updated_owner, removed_result]`.
     MapRemove {
         owner: Slot,

@@ -50,6 +50,25 @@ impl Checker<'_> {
         branch_usage: ExpressionUse,
         escaping: bool,
     ) -> Result<Flows, OwnershipCheckingError> {
+        self.check_if_delivery(
+            control,
+            condition,
+            arms,
+            state,
+            (branch_usage, escaping),
+            None,
+        )
+    }
+
+    pub(super) fn check_if_delivery(
+        &mut self,
+        control: ExpressionId,
+        condition: ExpressionId,
+        arms: (StatementId, Option<StatementId>),
+        state: State,
+        (branch_usage, escaping): (ExpressionUse, bool),
+        terminal_lookups: Option<[ExpressionId; 2]>,
+    ) -> Result<Flows, OwnershipCheckingError> {
         let candidate = self.prefix_plan(control);
         let scoped_guard = self.observes_exact_guard(control, condition);
         let evaluation =
@@ -106,7 +125,11 @@ impl Checker<'_> {
             checker.release_branch_captures(control, index, &mut state);
             let scoped =
                 body.and_then(|body| checker.conditional_else_scope(control, index, body, &state));
-            let flows = if let Some((outer, scope)) = scoped {
+            let flows = if let Some(lookups) = terminal_lookups {
+                // These arms consist solely of the previously identified call.
+                // Give each arm only its own borrow-return permission.
+                checker.check_borrow_return(lookups[index], state)?
+            } else if let Some((outer, scope)) = scoped {
                 let carrier = scope.carrier;
                 let previous = checker.inline_range.replace(scope);
                 let previous_allowed = checker.allowed_borrow_call.replace(carrier);
@@ -293,6 +316,25 @@ impl Checker<'_> {
         branch_usage: ExpressionUse,
         escaping: bool,
     ) -> Result<Flows, OwnershipCheckingError> {
+        self.check_when_delivery(
+            control,
+            subject,
+            entries,
+            state,
+            (branch_usage, escaping),
+            None,
+        )
+    }
+
+    pub(super) fn check_when_delivery(
+        &mut self,
+        control: ExpressionId,
+        subject: Option<ExpressionId>,
+        entries: &[WhenEntry],
+        state: State,
+        delivery: (ExpressionUse, bool),
+        terminal_lookups: Option<[ExpressionId; 2]>,
+    ) -> Result<Flows, OwnershipCheckingError> {
         let mut prefix = Flows::next(state);
         if let Some(subject) = subject {
             prefix = self.check_nullable_when_subject(control, subject, prefix)?;
@@ -315,8 +357,8 @@ impl Checker<'_> {
                     entry_index,
                     entry.body,
                     unmatched,
-                    branch_usage,
-                    escaping,
+                    delivery,
+                    terminal_lookups.map(|calls| calls[entry_index]),
                 )?);
                 prefix.merge(branches);
                 return Ok(prefix);
@@ -366,8 +408,8 @@ impl Checker<'_> {
                     entry_index,
                     entry.body,
                     body_state,
-                    branch_usage,
-                    escaping,
+                    delivery,
+                    terminal_lookups.map(|calls| calls[entry_index]),
                 )?);
             }
             let Some(next) = condition_state else {

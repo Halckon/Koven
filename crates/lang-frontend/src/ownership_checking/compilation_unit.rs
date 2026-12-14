@@ -129,6 +129,7 @@ mod map_iteration;
 mod map_iteration_validation;
 mod primitive_accessors;
 mod product;
+mod terminal_map_index;
 pub use guarded_capture_layout::UnitGuardedCaptureLayout;
 pub use map_iteration::*;
 #[cfg(test)]
@@ -494,6 +495,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    terminal_map_index: Option<Arc<terminal_map_index::Index>>,
     prepared_partial_resources:
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,

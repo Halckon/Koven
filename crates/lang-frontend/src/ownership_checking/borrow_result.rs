@@ -491,6 +491,150 @@ pub(crate) struct IndexedBorrowContinuity<E, S, P> {
     pub(crate) end: BorrowBindingEndFact<S, P>,
 }
 
+/// Key materialization is not a second source of the returned borrow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TerminalKey<E> {
+    Parameter(E),
+    Literal(E),
+    Call(E, crate::name_resolution::DeclarationId),
+}
+
+impl TerminalKey<crate::type_checking::UnitExpressionId> {
+    /// The caller proves formal identity. Integer width does not change
+    /// the lifetime of a named key; temporaries have a separate proof.
+    pub(crate) fn integer_parameter(
+        typed: &crate::type_checking::CompilationUnitTypes,
+        key: crate::type_checking::UnitExpressionId,
+    ) -> Option<Self> {
+        use crate::type_checking::{UnitTypeKind, is_integer_builtin};
+        let UnitTypeKind::Builtin(kind) = typed.types().get(typed.expression_type(key)?)? else {
+            return None;
+        };
+        is_integer_builtin(*kind).then_some(Self::Parameter(key))
+    }
+
+    /// Recognize only a scalar temporary; a place still needs an exact formal.
+    pub(crate) fn temporary(
+        file: &ParsedFile,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        key: crate::type_checking::UnitExpressionId,
+    ) -> Option<Self> {
+        use crate::parser::{IntegerLiteralKind, LiteralKind};
+        use crate::type_checking::{
+            BuiltinType, CallableResultSource, ExpressionCategory, UnitCallTarget,
+            UnitCallableTarget,
+        };
+        let int = typed.types().builtin(BuiltinType::Int)?;
+        if typed.expression_type(key) != Some(int)
+            || typed.expression_category(key) != Some(ExpressionCategory::Temporary)
+            || typed.expression_falls_through(key) != Some(true)
+        {
+            return None;
+        }
+        let expressions = file.ast().expressions();
+        match expressions.get(key.expression()).ok()?.payload() {
+            Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {
+                Some(Self::Literal(key))
+            }
+            Expression::Call {
+                callee,
+                arguments,
+                type_arguments,
+                ..
+            } if arguments.is_empty()
+                && type_arguments.is_empty()
+                && matches!(expressions.get(*callee).ok()?.payload(), Expression::Name) =>
+            {
+                let call = typed.call(key)?;
+                let UnitCallTarget::Declaration(target) = call.target() else {
+                    return None;
+                };
+                let declaration = typed.signatures().declaration(target)?;
+                let signature = declaration.callable()?;
+                (declaration.declaration() == target
+                    && declaration.symbol().source_unit() == key.source_unit()
+                    && signature.target() == UnitCallableTarget::Declaration(target)
+                    && signature.name_span().source_id() == file.source_id()
+                    && signature.has_body()
+                    && signature.type_parameters().is_empty()
+                    && signature.parameters().is_empty()
+                    && signature.receiver().is_none()
+                    && signature.result_source() == CallableResultSource::Owned
+                    && signature.return_type() == int
+                    && call.expression() == key
+                    && call.receiver().is_none()
+                    && call.arguments().is_empty()
+                    && call.instance().target() == call.target()
+                    && call.instance().type_arguments().is_empty()
+                    && call.return_type() == int
+                    && call.result_source() == CallableResultSource::Owned
+                    && !call.aborts())
+                .then_some(Self::Call(key, target))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Two alternative source loans, in authored order, never two simultaneous
+/// deliveries. This is producer evidence only, not a caller cleanup receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalMapSplit<E> {
+    pub(crate) exit: E,
+    pub(crate) control: E,
+    pub(crate) guard: E,
+    pub(crate) first_value: bool,
+    pub(crate) keys: [TerminalKey<E>; 2],
+    pub(crate) arms: [BorrowSourceLoan<E>; 2],
+}
+
+impl TerminalMapSplit<crate::type_checking::UnitExpressionId> {
+    /// Validate the exact key and, for a temporary call, its original static
+    /// target. The caller authenticates a named key against its own formals.
+    pub fn matches_key(
+        &self,
+        index: usize,
+        file: &ParsedFile,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        key: crate::type_checking::UnitExpressionId,
+    ) -> bool {
+        let named = file
+            .ast()
+            .expressions()
+            .get(key.expression())
+            .is_ok_and(|n| matches!(n.payload(), Expression::Name));
+        let expected = if named {
+            TerminalKey::integer_parameter(typed, key)
+        } else {
+            TerminalKey::temporary(file, typed, key)
+        };
+        expected.is_some_and(|key| self.keys.get(index) == Some(&key))
+    }
+}
+
+impl<E: Copy> TerminalMapSplit<E> {
+    /// Explicit return expression that owns the split.
+    pub const fn exit(&self) -> E {
+        self.exit
+    }
+    /// The authored if or when, not either lookup.
+    pub const fn control(&self) -> E {
+        self.control
+    }
+    /// Exact Boolean condition (if) or subject (when), evaluated once.
+    pub const fn guard(&self) -> E {
+        self.guard
+    }
+    /// Which value enters the first authored arm, not necessarily true.
+    pub const fn first_value(&self) -> bool {
+        self.first_value
+    }
+    /// Look up the typed key by each original call ID.
+    pub const fn arms(&self) -> [BorrowSourceLoan<E>; 2] {
+        self.arms
+    }
+}
+
 /// 只读、原子发布的 caller continuation 与转发合同。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BorrowResultFacts<E, S, T, P> {
@@ -504,6 +648,7 @@ pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) closed_range_joins: Vec<ClosedRangeJoin<E, S, P>>,
     pub(crate) closed_range_pairs: Vec<ClosedRangePair<E, S, P>>,
     pub(crate) named_range_loop_reuses: Vec<NamedRangeLoopReuse<E, S, P>>,
+    pub(crate) terminal_map_splits: Vec<TerminalMapSplit<E>>,
     pub(crate) forwarded: Vec<BorrowSourceLoan<E>>,
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
     pub(crate) range_uses: Vec<RangeUseFact<E, T>>,
@@ -522,6 +667,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             closed_range_joins: Vec::new(),
             closed_range_pairs: Vec::new(),
             named_range_loop_reuses: Vec::new(),
+            terminal_map_splits: Vec::new(),
             forwarded: Vec::new(),
             range_returns: Vec::new(),
             range_uses: Vec::new(),
@@ -541,6 +687,7 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
             .extend(source.indexed_return_traces);
         self.indexed_binding_traces
             .extend(source.indexed_binding_traces);
+        self.terminal_map_splits.extend(source.terminal_map_splits);
         self.forwarded.extend(source.forwarded);
         self.alias_range_replacements
             .extend(source.alias_range_replacements);
@@ -565,6 +712,10 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
     /// 新 descriptor 的实际返回根证明；不使用普通借用返回 ABI。
     pub fn range_return_origins(&self) -> &[RangeReturnOriginFact<E, T>] {
         &self.range_returns
+    }
+    /// Checked direct lookup alternatives at explicit returns.
+    pub fn terminal_map_splits(&self) -> &[TerminalMapSplit<E>] {
+        &self.terminal_map_splits
     }
     /// 返回实际交付给 caller 的来源 loan，不能在 CallReturn 结束。
     pub fn forwarded_source_loans(&self) -> &[BorrowSourceLoan<E>] {

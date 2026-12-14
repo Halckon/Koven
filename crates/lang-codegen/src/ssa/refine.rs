@@ -4,6 +4,7 @@
 //! During migration `lower_owned_unit_with_entry` routes a function instance here only
 //! when [`accepts`] proves its whole body lies inside the migrated subset. Once routed,
 //! a failure is an error; there is no fallback to the per-family lowering.
+mod terminal_map_split;
 mod type_inputs;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 pub(in crate::ssa) use type_inputs::{RefineTypes, prepare_types};

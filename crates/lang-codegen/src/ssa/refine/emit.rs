@@ -577,6 +577,15 @@ impl Emitter<'_> {
                 key: self.value(*key, span)?,
                 value: self.value(*value, span)?,
             },
+            ROp::MapPutInout {
+                loan: slot,
+                key,
+                value,
+            } => Operation::MapPutInout {
+                loan: loan(self.get(*slot, span)?, span)?,
+                key: self.value(*key, span)?,
+                value: self.value(*value, span)?,
+            },
             ROp::MapRemove { owner, key } => Operation::MapRemove {
                 owner: self.value(*owner, span)?,
                 key: self.get(*key, span)?,

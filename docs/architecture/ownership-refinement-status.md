@@ -162,7 +162,7 @@ Mac 定向验证了无额外触发条件的异方法原源码、同方法、近�
 ### #449：默认路由迁移不等于兼容实现退役
 
 固定原语 `rangeView(id(xs), 0, 1)` 已在宿主授权的本地 List 来源下验证；普通应用用 `take(id(xs), 1)`，不获原语权限。真实 Carrier 来源凭据、原生验收及保留拒绝见 [Range 内联借用来源](synchronous-borrow-result-arguments.md#本地候选range-的内联借用来源)。
-Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役：普通 Unit 混合函数不满足整个 Refine 子集时，仍可能经 Compatibility 发出这些操作，不能以存在 Refine 正例替代旧消费者消失的证明。
+Map 构造／大小、Rc 构造及顺序容器大小的独立用例、先替换而不读旧值的混合函数，默认已走 Refine；这不等于 Compatibility 退役：普通 Unit 混合函数不满足整个 Refine 子集时，仍可能经 Compatibility 发出这些操作，不能以存在 Refine 正例替代旧消费者消失的证明。 BR-04 本地候选（基线 `9927b0f0`）迁移 [Map 一级可变字段 `put`](../../crates/lang-cli/tests/project_cli/map_field_put.rs)：实参全部完成后才激活独占字段借用，原位回填更新后的 Map header，随后结束该借用。Mac 定向验证 7/7（3 个 SSA verifier、1 个 Refine 路由、3 个单文件／两文件原生回归），覆盖扩容、替换析构、提前返回及异根允许／同根 L0135 对照。仅验证该形状，不涵盖字段下标赋值、Inout Map 形参、多级字段或任意泛型组合，也不代表已通过远端 CI。
 本地 `46bb895d` 将原 `c200c909` [混合回归](../../crates/lang-codegen/src/ssa/refine_subset_tests/scalar/read_then_clear.rs)迁到普通 Refine：非空臂恰为 `observe(x); x = null`，同一真实投影先观察、结束借用，再释放原对象并清空。双布局 SSA/LLVM 保留四项 Map/List/Rc 操作；Mac 原生核对两次观察、空输入跳过及三次正确尺寸。本地 `7da6aa51` 另迁入精确四句非空臂：`observe(x); x = null; if (x != null) { observe(x) }; println("clear")`。原 Shared 借用在第一次观察返回时结束，再释放同一原 owner 并写入新 nullable SSA 值；后续真实判空使用新值，非空边产生不同的 Shared 投影及实际调用返回结束凭据，不依赖常量折叠或运行时跳过。无 feature 定向 3/3（含原短形态及覆盖对照）；双布局 SSA/LLVM 与 Mac 原生核对旧值只观察一次、刷新后跳过并唯一释放原分配。分组判空与再加无关语句仍走 Compatibility；证据不外推其他路由或远端 CI。
 
 当前两例断言实际 `f` 走 Refine 并验证 SSA/LLVM：别名用例只在被调函数读 Map 大小；可空 Map 循环在 `f` 中只写入 null 并检查结果，Map 构造只在原生驱动中（清空、未进循环、空输入）。历史 `a2014e81` 已验证旧用例。在本地 `f88d69e2` 临时组合恢复两个互不干扰的历史路由限制（借用 Map 别名、带非空视图的 while），当前两例均可完成 lowering，但在各自的 `expected refine routing` 断言处按预期失败。补丁已撤回；未重跑无变异基线，不改变默认路由。

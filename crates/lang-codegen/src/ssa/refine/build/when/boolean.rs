@@ -104,41 +104,11 @@ impl Builder<'_, '_> {
         let [first, second] = entries else {
             return None;
         };
-        // `true -> ...; else -> ...` is the same closed Boolean decision as
-        // true/false arms. Keep its source control identity, not a literal's span.
-        if first.else_span.is_none()
-            && second.else_span.is_some()
-            && second.conditions.is_empty()
-            && let [WhenCondition::Expression(condition)] = first.conditions.as_slice()
-            && let Ok((Expression::Literal(lang_frontend::parser::LiteralKind::Boolean(value)), _)) =
-                self.node(*condition)
-        {
-            return Some(if value {
-                ((0, first.body), (1, second.body))
-            } else {
-                ((1, second.body), (0, first.body))
-            });
-        }
-        if first.else_span.is_some() || second.else_span.is_some() {
-            return None;
-        }
-        let ([WhenCondition::Expression(left)], [WhenCondition::Expression(right)]) =
-            (first.conditions.as_slice(), second.conditions.as_slice())
-        else {
-            return None;
-        };
-        let (
-            Ok((Expression::Literal(lang_frontend::parser::LiteralKind::Boolean(a)), _)),
-            Ok((Expression::Literal(lang_frontend::parser::LiteralKind::Boolean(b)), _)),
-        ) = (self.node(*left), self.node(*right))
-        else {
-            return None;
-        };
-        match (a, b) {
-            (true, false) => Some(((0, first.body), (1, second.body))),
-            (false, true) => Some(((1, second.body), (0, first.body))),
-            _ => None,
-        }
+        Some(if self.inputs.parsed.first_boolean_when_value(entries)? {
+            ((0, first.body), (1, second.body))
+        } else {
+            ((1, second.body), (0, first.body))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

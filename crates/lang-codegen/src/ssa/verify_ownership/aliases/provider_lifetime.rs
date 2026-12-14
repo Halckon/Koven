@@ -371,7 +371,8 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                 }
                 Operation::LoanReplace { loan, .. }
                 | Operation::LoanMutate { loan, .. }
-                | Operation::ContainerAppendInout { loan, .. } => {
+                | Operation::ContainerAppendInout { loan, .. }
+                | Operation::MapPutInout { loan, .. } => {
                     state.invalidate_places(loan);
                     None
                 }

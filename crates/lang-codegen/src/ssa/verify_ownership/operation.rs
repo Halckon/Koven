@@ -921,56 +921,18 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::LoanMutate { loan, value }
-        | Operation::LoanReplace { loan, value }
-        | Operation::ContainerAppendInout {
-            loan,
-            element: value,
-        } => {
-            let parameter_requirement = element_swap::loan_parameter_requirement(
-                function,
-                reborrows,
-                *loan,
-                &instruction.operation,
-            );
-            if let Some(reason) = parameter_requirement
-                && !inout::is_parameter_loan(function, reborrows, *loan)
-            {
-                errors.push(error(
-                    VerifyErrorKind::OperationContract { reason },
-                    location.clone(),
-                    origin,
-                ));
-            }
-            if !state.loans.contains(loan) {
-                errors.push(error(
-                    VerifyErrorKind::LoanInactive { loan: *loan },
-                    location.clone(),
-                    origin,
-                ));
-            } else if let Some(dependent) = reborrows.active_descendant(*loan, aliases, state) {
-                errors.push(error(
-                    VerifyErrorKind::LoanDependencyActive {
-                        parent: *loan,
-                        dependent,
-                    },
-                    location.clone(),
-                    origin,
-                ));
-            }
-            consume_value(
-                module,
-                function,
-                *value,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location,
-                origin,
-                errors,
-            );
-        }
+        Operation::LoanMutate { .. }
+        | Operation::LoanReplace { .. }
+        | Operation::ContainerAppendInout { .. }
+        | Operation::MapPutInout { .. } => super::loan_mutation::apply(
+            module,
+            function,
+            instruction,
+            aliases,
+            reborrows,
+            state,
+            errors,
+        ),
         Operation::Mutate { place, value } => {
             if require_place(*place, state, location.clone(), origin, errors)
                 && has_any_loan(*place, aliases, state)

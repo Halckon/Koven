@@ -33,6 +33,34 @@ impl ParsedFile {
         &self.ast
     }
 
+    /// Syntax only: the first selector in a pair of complementary Boolean
+    /// literals, or one Boolean literal followed by else. Callers must prove
+    /// the subject type and reachability separately.
+    #[must_use]
+    pub fn first_boolean_when_value(&self, entries: &[super::WhenEntry]) -> Option<bool> {
+        use super::{Expression, LiteralKind, WhenCondition, WhenEntry};
+        let [first, second] = entries else {
+            return None;
+        };
+        let literal = |entry: &WhenEntry| {
+            let [WhenCondition::Expression(selector)] = entry.conditions.as_slice() else {
+                return None;
+            };
+            let Expression::Literal(LiteralKind::Boolean(value)) =
+                self.ast().expressions().get(*selector).ok()?.payload()
+            else {
+                return None;
+            };
+            entry.else_span.is_none().then_some(*value)
+        };
+        let value = literal(first)?;
+        if second.else_span.is_some() {
+            second.conditions.is_empty().then_some(value)
+        } else {
+            (value != literal(second)?).then_some(value)
+        }
+    }
+
     /// 只返回此解析产物中缺少右花括号的 block 的实际恢复点。
     pub(crate) fn block_closer_recovery(&self, block: StatementId) -> Option<Span> {
         self.missing_block_closers

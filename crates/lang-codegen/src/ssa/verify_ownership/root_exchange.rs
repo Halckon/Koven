@@ -813,6 +813,23 @@ pub(in crate::ssa) mod integer {
                         && value_type(function, *value) == Some(val_ty)
                         && single_value_result(results) == value_type(function, *owner)
                 }
+                Operation::MapPutInout { loan, key, value } => {
+                    let Some(EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target,
+                    }) = function.entity(EntityId::Loan(*loan)).map(|data| data.ty)
+                    else {
+                        return false;
+                    };
+                    let Some((MapContainerKind::MutableMap, key_ty, value_ty)) =
+                        module.map_container(target)
+                    else {
+                        return false;
+                    };
+                    results.is_empty()
+                        && value_type(function, *key) == Some(key_ty)
+                        && value_type(function, *value) == Some(value_ty)
+                }
                 Operation::MapRemove { owner, key } => {
                     let Some((kind, key_ty, val_ty)) =
                         value_type(function, *owner).and_then(|ty| module.map_container(ty))

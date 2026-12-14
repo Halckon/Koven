@@ -28,6 +28,62 @@ impl Builder<'_, '_> {
         Err(error(LoweringErrorKind::InvalidModel, span))
     }
 
+    fn lower_terminal_map_split(
+        &mut self,
+        control: UnitExpressionId,
+        plan: crate::ssa::provider::borrow_result::terminal_map_split::Plan,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        // No shared return cleanup: only borrowed formals, no locals and no
+        // outer exit rows. Each branch transfers its own descendant loan.
+        if !self.borrowed.contains_key(&plan.root)
+            || !self.active_views.is_empty()
+            || !self.pending_views.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || !self.short_ranges.is_empty()
+            || !self.index_receiver_loans.is_empty()
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let first = self.body.block();
+        let second = self.body.block();
+        // Keep cleanup points and receipts in authored order. Reverse only
+        // the incoming edges of a false-first Boolean selection.
+        let (on_true, on_false) = if plan.first_value {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        self.condition_for_control(plan.guard, on_true, on_false, span)?;
+        if !self.pending_views.is_empty() {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let temporaries = self.temporaries.clone();
+        for (branch, block) in [first, second].into_iter().enumerate() {
+            if !self.body.blocks[block.0].has_predecessor {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.temporaries.clone_from(&temporaries);
+            self.body.blocks[block.0].origin = Some(self.statement_span(plan.bodies[branch])?);
+            let mark = self.enter(block);
+            self.drops(UnitDropPoint::BranchEntry { control, branch })?;
+            let arm = plan.arms[branch];
+            let actual = arm.call().expression();
+            let Some((loan, created)) =
+                self.lower_result_call(actual, arm, self.span(actual), None, None, None)?
+            else {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            };
+            if !created.is_empty() {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            self.leave(mark, span)?;
+            self.drops(UnitDropPoint::BranchExit { control, branch })?;
+            self.terminate(RTerm::BorrowReturn { loan }, span)?;
+        }
+        Ok(Lowered::Diverged)
+    }
+
     pub(in crate::ssa::refine::build) fn lower_borrow_return(
         &mut self,
         control_expr: ExpressionId,
@@ -36,6 +92,9 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let return_id = self.unit(control_expr);
         let value_id = self.unit(value_expr);
+        if let Some(plan) = self.inputs.terminal_map_split(return_id, value_id) {
+            return self.lower_terminal_map_split(value_id, plan, span);
+        }
         let actual = self.ungrouped_expr(value_expr)?;
         let id = self.unit(actual);
         if self.inputs.abandoned_borrow_result_call(id) {

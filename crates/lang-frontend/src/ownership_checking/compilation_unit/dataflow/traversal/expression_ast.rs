@@ -299,13 +299,17 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let mut flows = if let Some(value) = value {
-            self.check_return_expression(
-                value,
-                state,
-                ExpressionUse::Consume {
-                    parameter_span: None,
-                },
-            )?
+            if let Some(plan) = self.terminal_map_split(id, value) {
+                self.check_terminal_map_split(plan, state)?
+            } else {
+                self.check_return_expression(
+                    value,
+                    state,
+                    ExpressionUse::Consume {
+                        parameter_span: None,
+                    },
+                )?
+            }
         } else {
             Flows::next(state)
         };

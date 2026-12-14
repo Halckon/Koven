@@ -244,3 +244,263 @@ fn nullable_copy_loan_end_witness_covers_call_return_and_later_argument_exit() {
         );
     }
 }
+
+#[test]
+fn terminal_map_if_keeps_both_direct_receiver_loans_in_authored_order() {
+    let source = r#"
+class Row(val n: Int) { deinit() {} }
+fun lookup(borrow source: MutableMap<Int, Row>, a: Int, b: Int, first: Boolean): borrow Row from source {
+    return if (first) source.requireValue(a) else source.requireValue(b)
+}"#;
+    for result in checked(source) {
+        assert!(
+            result.diagnostics().is_empty(),
+            "{:?}",
+            result.diagnostics()
+        );
+        assert!(result.deferred().is_empty(), "{:?}", result.deferred());
+        let [split] = result.borrow_results().terminal_map_splits() else {
+            panic!("one checked return")
+        };
+        let [left, right] = split.arms();
+        assert_ne!(split.control(), split.exit());
+        assert_ne!(left.call(), right.call());
+        assert_ne!(left.argument(), right.argument());
+
+        assert_eq!(
+            result.borrow_results().forwarded_source_loans(),
+            &[left, right]
+        );
+        let origins = result.borrow_return_origins();
+        assert_eq!(origins.len(), 2);
+        assert_eq!(origins[0].origin(), origins[1].origin());
+        for (arm, lookup) in split
+            .arms()
+            .into_iter()
+            .zip(["source.requireValue(a)", "source.requireValue(b)"])
+        {
+            assert!(origins.iter().any(|row| row.expression() == arm.call()));
+            let loan = result
+                .loans()
+                .iter()
+                .find(|loan| {
+                    loan.call() == arm.call()
+                        && loan.argument() == arm.argument()
+                        && loan.target() == origins[0].origin()
+                })
+                .expect("exact receiver loan");
+            assert_eq!(loan.begin_span().start(), source.find(lookup).unwrap());
+        }
+        assert!(
+            result.drops().is_empty(),
+            "borrowed rows must not be dropped"
+        );
+    }
+}
+
+#[test]
+fn terminal_map_when_keeps_authored_arm_order_and_boolean_polarity() {
+    for (selection, first_value) in [
+        (
+            "when (first) { false -> source.requireValue(a); true -> source.requireValue(b) }",
+            false,
+        ),
+        (
+            "when (first) { true -> source.requireValue(a); else -> source.requireValue(b) }",
+            true,
+        ),
+    ] {
+        let src = format!(
+            "class Row(val n: Int)\nfun lookup(borrow source: MutableMap<Int, Row>, a: Int, b: Int, first: Boolean): borrow Row from source {{ return {selection} }}"
+        );
+        for result in checked(&src) {
+            assert!(
+                result.diagnostics().is_empty(),
+                "{:?}",
+                result.diagnostics()
+            );
+            assert!(result.deferred().is_empty(), "{:?}", result.deferred());
+            let [split] = result.borrow_results().terminal_map_splits() else {
+                panic!("one terminal decision")
+            };
+            assert_eq!(split.first_value(), first_value);
+            assert_ne!(split.guard(), split.control());
+            assert_eq!(
+                result.borrow_results().forwarded_source_loans(),
+                split.arms()
+            );
+            let origins = result.borrow_return_origins();
+            assert_eq!(origins.len(), 2);
+            assert_eq!(origins[0].origin(), origins[1].origin());
+            for (row, arm) in origins.iter().zip(split.arms()) {
+                assert_eq!(row.expression(), arm.call());
+            }
+        }
+    }
+}
+
+#[test]
+fn terminal_map_if_rejects_partial_or_unproved_selections() {
+    for (selection, code) in [
+        (
+            "if (first) source.requireValue(a) else other.requireValue(b)",
+            "L0162",
+        ),
+        (
+            "if (first) other.requireValue(a) else source.requireValue(b)",
+            "L0162",
+        ),
+        (
+            "if (first) source.requireValue(a) else source.requireValue(b+1)",
+            "L0164",
+        ),
+        (
+            "if (first) source.requireValue(a) else if (first) source.requireValue(a) else source.requireValue(b)",
+            "L0164",
+        ),
+        (
+            "when (first) { false -> other.requireValue(a); true -> source.requireValue(b) }",
+            "L0162",
+        ),
+        (
+            "when (first) { true -> source.requireValue(a); else -> other.requireValue(b) }",
+            "L0162",
+        ),
+        (
+            "when (first) { true -> source.requireValue(a); false -> source.requireValue(b+1) }",
+            "L0164",
+        ),
+        (
+            "when (!first) { false -> source.requireValue(a); true -> source.requireValue(b) }",
+            "L0164",
+        ),
+        (
+            "when { first -> source.requireValue(a); else -> source.requireValue(b) }",
+            "L0164",
+        ),
+    ] {
+        let text = format!(
+            "class Row(val n: Int)\nfun lookup(borrow source: MutableMap<Int, Row>, borrow other: MutableMap<Int, Row>, a: Int, b: Int, first: Boolean): borrow Row from source {{ return {selection} }}"
+        );
+        for result in checked(&text) {
+            let diagnostics: Vec<_> = result
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect();
+            assert_eq!(diagnostics, [code], "{selection}");
+            assert!(result.borrow_results().terminal_map_splits().is_empty());
+            assert!(result.borrow_results().forwarded_source_loans().is_empty());
+            assert!(result.borrow_return_origins().is_empty());
+        }
+    }
+}
+
+#[test]
+fn terminal_map_short_key_retains_only_the_receiver_and_excludes_non_nullary_calls() {
+    const SRC: &str = r#"
+class Row(val n: Int)
+fun choose(): Int = 2
+fun echo(k:Int): Int = k
+fun lookup(borrow source: MutableMap<Int, Row>, first: Boolean): borrow Row from source {
+    return if (first) source.requireValue(choose()) else source.requireValue(1)
+}
+"#;
+    for result in checked(SRC) {
+        assert!(
+            result.diagnostics().is_empty(),
+            "{:?}",
+            result.diagnostics()
+        );
+        assert!(result.deferred().is_empty(), "{:?}", result.deferred());
+        let [split] = result.borrow_results().terminal_map_splits() else {
+            panic!("one terminal decision")
+        };
+        assert_eq!(
+            result.borrow_results().forwarded_source_loans(),
+            split.arms()
+        );
+        for arm in split.arms() {
+            let mut temporary = result
+                .loans()
+                .iter()
+                .filter(|l| l.call() == arm.call() && l.argument() != arm.argument());
+            let loan = temporary.next().unwrap();
+            assert_eq!(
+                loan.target(),
+                &lang_frontend::ownership_checking::UnitLoanTarget::Temporary(loan.argument())
+            );
+            assert!(temporary.next().is_none());
+        }
+    }
+    for result in checked(&SRC.replace("requireValue(choose())", "requireValue(echo(2))")) {
+        let codes: Vec<_> = result
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0164"]);
+        assert!(result.borrow_results().terminal_map_splits().is_empty());
+    }
+}
+
+#[test]
+fn terminal_map_integer_formals_keep_exact_map_source() {
+    const MODEL: &str = r#"
+class Row(val n: Int)
+fun lookup(borrow source: MutableMap<KEY, Row>, borrow other: MutableMap<KEY, Row>, a: KEY, b: KEY, first: Boolean): borrow Row from source {
+    return if (first) source.requireValue(a) else source.requireValue(b)
+}
+"#;
+    for key in [
+        "Byte", "Short", "Int", "Long", "UByte", "UShort", "UInt", "ULong",
+    ] {
+        let text = MODEL.replace("KEY", key);
+        for result in checked(&text) {
+            assert!(
+                result.diagnostics().is_empty(),
+                "{key}: {:?}",
+                result.diagnostics()
+            );
+            assert!(
+                result.deferred().is_empty(),
+                "{key}: {:?}",
+                result.deferred()
+            );
+            let [split] = result.borrow_results().terminal_map_splits() else {
+                panic!("{key}: expected one terminal decision")
+            };
+            assert_eq!(
+                result.borrow_results().forwarded_source_loans(),
+                split.arms()
+            );
+            let origins = result.borrow_return_origins();
+            assert_eq!(origins.len(), 2);
+            assert_eq!(origins[0].origin(), origins[1].origin());
+        }
+        let wrong = text.replace("source.requireValue(b)", "other.requireValue(b)");
+        for result in checked(&wrong) {
+            let codes: Vec<_> = result
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect();
+            assert_eq!(codes, ["L0162"], "{key}");
+            assert!(result.borrow_results().terminal_map_splits().is_empty());
+            assert!(result.borrow_results().forwarded_source_loans().is_empty());
+            assert!(result.borrow_return_origins().is_empty());
+        }
+    }
+    let temporary = MODEL
+        .replace("KEY", "Long")
+        .replace("requireValue(b)", "requireValue(1L)");
+    for result in checked(&temporary) {
+        let codes: Vec<_> = result
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0164"]);
+        assert!(result.borrow_results().terminal_map_splits().is_empty());
+    }
+}

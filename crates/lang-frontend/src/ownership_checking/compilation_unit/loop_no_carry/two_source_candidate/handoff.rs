@@ -165,6 +165,16 @@ impl UnitPreflightFacts for ExperimentalUnitHandoff<'_, '_> {
     fn borrow_forward_transports(&self) -> &[UnitBorrowForwardTransportFact] {
         self.experiment.retained.borrow_forward_transports()
     }
+    fn terminal_map_return(
+        &self,
+        exit: UnitExpressionId,
+        root: UnitSymbolId,
+        marker: crate::source::Span,
+    ) -> Option<&TerminalMapSplit<UnitExpressionId>> {
+        self.experiment
+            .retained
+            .terminal_map_return(exit, root, marker)
+    }
     fn borrow_results(&self) -> &UnitBorrowResults {
         self.experiment.retained.borrow_results()
     }

@@ -954,6 +954,15 @@ impl Checker<'_, '_> {
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);
+        if let Some(plan) = self.inputs.terminal_map_split(return_id, value_id) {
+            let ok = self.expression(plan.guard)
+                && plan
+                    .arms
+                    .into_iter()
+                    .all(|arm| self.map_require_value(arm.call().expression(), arm));
+            self.migrated |= ok;
+            return ok;
+        }
         let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
             return false;
         };

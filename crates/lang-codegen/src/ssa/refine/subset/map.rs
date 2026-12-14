@@ -256,6 +256,11 @@ impl Checker<'_, '_> {
             || self
                 .named_container_owner(descriptor.receiver().expression(), map_ty, false)
                 .is_none()
+                && !self.inputs.map_put_field(id).is_some_and(|(field, _)| {
+                    self.known.contains(&field.owner)
+                        && self.parameter_mode(field.owner).is_none()
+                        && self.class_field(field.owner_ty, field.field)
+                })
         {
             return false;
         }
