@@ -121,6 +121,7 @@ impl Builder<'_> {
                 span,
                 field,
                 receiver: false,
+                name: None,
             },
             element,
         )))

@@ -27,6 +27,7 @@ fn argument(start: usize, receiver: bool) -> Argument {
         },
         field: None,
         receiver,
+        name: None,
     }
 }
 

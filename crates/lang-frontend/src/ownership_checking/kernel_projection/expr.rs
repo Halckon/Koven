@@ -419,6 +419,7 @@ impl Builder<'_> {
                                 span: at,
                                 field: None,
                                 receiver: false,
+                                name: None,
                             },
                             to,
                         },
@@ -606,6 +607,8 @@ impl Builder<'_> {
             {
                 // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
+                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
+                let name = operand.marker.map(|_| at);
                 if let Some(start) = operand.marker {
                     at.start = start;
                 } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
@@ -623,6 +626,7 @@ impl Builder<'_> {
                     span: at,
                     field: Some(field),
                     receiver: false,
+                    name,
                 });
                 continue;
             }
@@ -650,6 +654,8 @@ impl Builder<'_> {
                 if taken.iter().any(|argument| argument.local == local) {
                     return Err("general: element borrow of a root used by the same call".into());
                 }
+                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
+                let name = operand.marker.map(|_| at);
                 if let Some(start) = operand.marker {
                     at.start = start;
                 }
@@ -662,6 +668,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                     receiver: false,
+                    name,
                 });
                 // 之后触及该根的实参同样报告范围外（成员实参见下，其余见保留检查）。
                 folded_at.push(taken.len() - 1);
@@ -684,6 +691,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                     receiver: false,
+                    name: None,
                 });
                 folded.push(local);
                 // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。
@@ -748,6 +756,7 @@ impl Builder<'_> {
                         span: at,
                         field,
                         receiver: false,
+                        name: None,
                     });
                 }
                 continue;
@@ -762,6 +771,8 @@ impl Builder<'_> {
                     let receiver = operand.receiver
                         && mode == Mode::Inout
                         && self.class_handle(operand.value)?;
+                    // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
+                    let name = operand.marker.map(|_| at);
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
@@ -774,6 +785,7 @@ impl Builder<'_> {
                         span: at,
                         field: None,
                         receiver,
+                        name,
                     });
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {

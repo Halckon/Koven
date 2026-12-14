@@ -594,6 +594,7 @@ impl Builder<'_> {
                     span,
                     field: None,
                     receiver: false,
+                    name: None,
                 }],
             },
             span,

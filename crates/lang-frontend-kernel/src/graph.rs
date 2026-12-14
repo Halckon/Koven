@@ -683,6 +683,7 @@ mod tests {
             span: Span { start, end },
             field: None,
             receiver: false,
+            name: None,
         }
     }
 

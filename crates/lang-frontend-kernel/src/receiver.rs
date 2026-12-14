@@ -123,12 +123,14 @@ mod tests {
                 span: Span { start: 1, end: 4 },
                 field: None,
                 receiver: false,
+                name: None,
             },
             operand: Argument {
                 local: 0,
                 span: Span { start: 7, end: 10 },
                 field: None,
                 receiver: false,
+                name: None,
             },
             effect,
             activation: Span { start: 11, end: 12 },
@@ -186,6 +188,7 @@ mod tests {
             span: Span { start: 12, end: 13 },
             field: None,
             receiver: false,
+            name: None,
         };
         assert_eq!(check_then_return(&input, returned), check(&input));
         input.operand.local = 1;
@@ -233,6 +236,7 @@ mod tests {
                 span: Span { start, end },
                 field: None,
                 receiver: false,
+                name: None,
             };
             assert!(matches!(
                 check_then_return(&input, returned),

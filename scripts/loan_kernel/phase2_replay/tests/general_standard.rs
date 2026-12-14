@@ -171,7 +171,10 @@ class Ht(val t: Thread<Int>)\n";
             Some(("MOVE_UNAVAILABLE", 92)),
         ),
         // 字段 receiver 的 join 是分量移出（前端 L0132 @29 "t"）。
-        ("fun f(own h: Ht) { val c = h.t.join() }", Some(("MOVE_COMPONENT", 29))),
+        (
+            "fun f(own h: Ht) { val c = h.t.join() }",
+            Some(("MOVE_COMPONENT", 29)),
+        ),
     ] {
         assert_eq!(judged_after(CONCURRENT, function), expected, "{function}");
     }

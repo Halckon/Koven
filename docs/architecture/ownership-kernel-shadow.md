@@ -14,3 +14,4 @@
 | `crates/lang-cli/tests/ownership_shadow_cli.rs` | 开关真实进程验收 |
 | `scripts/loan_kernel/phase2_replay` | 离线宿主测试与语料对照，复用生产投影 |
 | `scripts/check_ownership_shadow.py` | CI 门禁（SPEC-0970）：Linux 定向测试作业对全部 git 跟踪的用户 `.ko` 开启开关运行 `kovenc check`，任何分歧、崩溃、报告格式不符或未对照到任何函数即失败 |
+| `scripts/ownership_shadow_fuzz.py` | 随机差分（SPEC-0976，不进 CI）：按种子生成所有权形状组合的函数并对照，失败源码留存复现，范围外按原因计数 |

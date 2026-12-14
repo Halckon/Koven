@@ -35,6 +35,7 @@ impl<'a> Facts<'a> {
                 span: bytes(self.expression(expr)?.span()),
                 field: None,
                 receiver: false,
+                name: None,
             });
         }
         Err("expected a direct name of an initialized owning root".into())
