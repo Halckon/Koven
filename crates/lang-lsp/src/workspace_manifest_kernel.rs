@@ -18,6 +18,7 @@ pub(crate) const fn hex_val(b: u8) -> Option<u8> {
 /// 同时识别双引号基本字符串（支持 `\` 转义）与单引号字面量字符串（TOML 语义下不处理 `\` 转义）。
 /// 由于 `\`、`"`、`'`、`#` 均为单字节 ASCII（`< 0x80`），在合法 UTF-8 字节切片上扫描
 /// 返回的偏移必然落在 UTF-8 字符边界上。
+#[cfg(any(test, kani))]
 pub(crate) fn strip_toml_comment_len(bytes: &[u8]) -> usize {
     let mut in_double = false;
     let mut in_single = false;

@@ -25,8 +25,11 @@ impl Builder<'_> {
         {
             return Err("general: elvis outside the frontend's selection".into());
         }
-        self.reject_component_move(left)?;
-        let selected = self.value(left)?;
+        let selected = if self.reject_component_move(left)? {
+            Val::Other
+        } else {
+            self.value(left)?
+        };
         let (non_null, null, join) = (self.block(), self.block(), self.block());
         self.finish(Edge::Branch(non_null, null));
         self.current = non_null;
@@ -69,7 +72,7 @@ impl Builder<'_> {
     }
 
     /// 类型（含 nullable、泛型实参、字段与枚举载荷）中是否存放函数值；同前端 `type_has_closure_storage`。
-    fn closure_storage(&self, root: UnitTypeId) -> bool {
+    pub(super) fn closure_storage(&self, root: UnitTypeId) -> bool {
         let typed = self.src.typed;
         let mut pending = vec![root];
         let mut visited = std::collections::BTreeSet::new();
