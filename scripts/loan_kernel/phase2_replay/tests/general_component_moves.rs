@@ -253,8 +253,12 @@ fn enum_variants_are_values_not_components() {
         ("fun f(own r: R): E { eat(r); return E.A }", None),
         ("fun f(own r: R) { eate(E.A); eat(r) }", None),
         ("fun f(own r: R) { eat(r); eat(r); eate(E.A) }", Some(("MOVE_UNAVAILABLE", 30))),
+        // 字段名恰与变体同名：`h.A` 解析到字段而不是变体，仍是分量（前端 L0132 @26 "A"）。
+        ("fun f(own h: HA) { eate(h.A) }", Some(("MOVE_COMPONENT", 26))),
     ] {
-        let source = format!("{PRE}enum class E {{ A, B(r: R) }}\nfun eate(own e: E) {{}}\n{function}\n");
+        let source = format!(
+            "{PRE}enum class E {{ A, B(r: R) }}\nclass HA(val A: E)\nfun eate(own e: E) {{}}\n{function}\n"
+        );
         let base = source.rfind("fun f").expect("测试函数");
         let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
         assert!(projection.tracked > 0, "{function}");

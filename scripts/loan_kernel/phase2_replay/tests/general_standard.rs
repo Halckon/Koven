@@ -158,7 +158,8 @@ fn thread_join_consumes_its_receiver() {
     // Guide 13：`join()` 是 own receiver，消费 handle 并交付 body 结果；其后再用 handle 前端报 L0131。
     const CONCURRENT: &str = "import koven.concurrent.*\n\
 class R(val id: Int)\n\
-fun take(own r: R) {}\n";
+fun take(own r: R) {}\n\
+class Ht(val t: Thread<Int>)\n";
     for (function, expected) in [
         (
             "fun f(own h: R) { val t: Thread<Int> = thread(move { return 2 }); val c = t.join(); take(h) }",
@@ -169,6 +170,8 @@ fun take(own r: R) {}\n";
             "fun f(own h: R) { val t: Thread<Int> = thread(move { return 2 }); val c = t.join(); val d = t.join() }",
             Some(("MOVE_UNAVAILABLE", 92)),
         ),
+        // 字段 receiver 的 join 是分量移出（前端 L0132 @29 "t"）。
+        ("fun f(own h: Ht) { val c = h.t.join() }", Some(("MOVE_COMPONENT", 29))),
     ] {
         assert_eq!(judged_after(CONCURRENT, function), expected, "{function}");
     }
