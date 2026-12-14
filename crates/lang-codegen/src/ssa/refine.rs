@@ -216,6 +216,10 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) indexed_borrow_preparation:
         Option<&'a lang_frontend::ownership_checking::IndexedBorrowPreparation>,
     pub(in crate::ssa) sources: &'a SourceMap,
+    pub(in crate::ssa) when_resource: Option<(
+        &'a lang_frontend::ownership_checking::PreparedWhenResource,
+        SsaTypeId,
+    )>,
     pub(in crate::ssa) partial_resource: Option<PartialResourceInput>,
     pub(in crate::ssa) loop_resource: Option<build::partial_resource::LoopResourceInput>,
     pub(in crate::ssa) parsed: &'a ParsedFile,

@@ -48,9 +48,23 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
   - `TaggedTake` 取出 payload 聚合，再用 `AggregateExplode` 拆成各分量。
   - 返回目标分量，其余 MoveOnly 分量当场 `Drop`；Copyable 分量不 drop，否则 verifier 报 DropCopyable。
 
+## 函数尾资源分支补充
+
+- 对函数块最后一条直接的 Unit `when`，若具名资源 subject 仅在部分正常继续边存活，所有继续边均能对应到显式分支，且该 subject 是存活边按逆声明顺序应最先释放的 owner，普通 Unit planner 在相应 `BranchExit` 释放它。
+- 只使用实际分支的具名 owner 状态与现有 drop 事实。已消费边不再释放该 subject；仍持有的分支照常按活动 tag 析构。这里不把没有读取 payload 当作无需释放的证明。
+- 不改变选择器合流、控制转移、借用检查或后端 ABI；存活边的待处理借用、临时值、闭包、替换等不由本切片处理。
+
+## 非尾资源分支的直线后续
+
+- 对已经具备两条真实继续边、具名 owned 枚举形参和同一词法出口的有序后声明资源清理事实的 `when`，后续允许一条或多条静态文本输出。逐句复用 C1 的类型、调用正常派发和实参完成证明，按源码顺序登记调用身份；不根据函数拼写放行。
+- 仍用同一个可空 owner 和原词法退出点。所有输出先执行，再释放后声明资源，最后仅在保留边释放枚举；不在汇合处提前析构。中间插入未证明调用、局部声明、跳转、已移动根的使用或没有输出时，均不授予该证据。
+- 回归入口：`when_resource_provenance_seals_the_entire_ordered_output_suffix`、`when_resource_provenance_rejects_reuse_or_unaccounted_suffix` 与双入口 `joined_resource_when_runs_every_effect_before_lexical_cleanup_in_both_entries`；单资源直线输出序列已通过 macOS 定向验证，见 `dee943473`。
+
+多资源前缀只覆盖在选择前已分别由直接文字实参构造的不可变资源。两条继续边须保留相同的来源、身份和声明序列；合流后仍只有上述静态输出。实际退出前逐条核对逆声明顺序的原始事实、不同的物理槽和析构位置；普通析构仍由原发射器负责，随后只清理一个条件 owner。macOS 原生定向组 10/10 通过，覆盖三资源的单文件/项目双入口；原始 Socket a2_when 的两个入口都退出 0。事实损坏和槽位冲突的独立测试及 Linux CI 仍待验证。
+
 ## 已知边界（不在本切片）
 
-- 分支内移动“资源类型 owner”（含 deinit 的 class 或包含它的 enum）在 main 上已是 deferred（`ResourceLifetime`）。整体移出 `m`（`keepM(m)`）与移出其 payload 同样受此限制。
+- 若 `when` 后尚有操作，或另有后声明的资源需先析构，本切片不提前清理；没有独立清理证明的部分消费仍 deferred（`ResourceLifetime`）。
   - `!is` 提前离开后在直线代码中取出资源 payload 可以原生运行，并能观测到其余 payload 当场析构。
 - 多层 payload 路径（`m.inner.x`）与 `this` subject 的移出仍报 L0132。
 
@@ -58,6 +72,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 
 | 项 | 证据 | 结果 |
 |---|---|---|
+| 函数尾资源 subject 部分消费、未消费分支与较早资源的逆序析构；后续副作用或后声明资源不提前释放 | `lang-cli/tests/native_cli/enum_payload_consume.rs` | macOS 双入口原生正例、单文件 check 两条拒绝通过；Linux 待验 |
 | 前端：owned 形参/局部、`if`/`when` 各分支取出 | `lang-frontend/tests/ownership_structural/enum_payload_consume.rs` | 实现前 L0132（红），实现后通过 |
 | 前端：`when` 后 maybe-moved L0131；同 case 二次取出 L0131 | 同上 | 通过 |
 | 前端：Copyable payload 读取不消费；借用形参仍 L0133 | 同上 | 通过 |

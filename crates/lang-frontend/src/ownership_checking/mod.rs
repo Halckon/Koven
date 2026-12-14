@@ -29,7 +29,8 @@ mod compilation_unit;
 
 pub use compilation_unit::{
     IndexedBorrowPreparation, PreparedLoopResource, PreparedPartialResource,
-    PreparedResourceColumn, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    PreparedResourceColumn, PreparedWhenResource, UnitBoxSharedArgumentFact,
+    UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;
