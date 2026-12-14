@@ -59,16 +59,12 @@ fn move_lambda_tail_value_infers_and_checks_bounds() {
     }
 }
 
-/// 推导仍是单向局部的：带参 lambda、没有正常结果（只 abort，R 为 Nothing）与 overload 候选不从 body 推导。
-/// （v0.72 起 `return value` 参与 R，`run { return 2 }` 推出 Int，见 SPEC-0916。）
+/// 推导仍是单向局部的：没有正常结果（只 abort，R 为 Nothing）的 lambda 不提供依据，同参数形状的多个
+/// overload 候选不由 body 选择。（v0.72 起 `return value` 参与 R，见 SPEC-0916；v0.85 起带参 lambda 与
+/// 映射后唯一的 overload 候选也可由 lambda 结果补解，见 SPEC-0967 的 `lambda_result_inference`。）
 #[test]
 fn inference_stays_local_for_parameterized_jump_and_overloaded_lambdas() {
     for (name, text, code) in [
-        (
-            "parameterized",
-            "fun <T> apply(body: (Int) -> T): T = body(1)\nfun main(): Unit { val x = apply { n -> n } }",
-            "L0140",
-        ),
         (
             "abort-only",
             "fun <T> run(body: () -> T): T = body()\nfun main(): Unit { val x: Int = run { error(\"stop\") } }",
@@ -76,7 +72,7 @@ fn inference_stays_local_for_parameterized_jump_and_overloaded_lambdas() {
         ),
         (
             "overloaded",
-            "fun <T> pick(body: () -> T): T = body()\nfun <T> pick(value: T, body: () -> T): T = value\nfun main(): Unit { val x = pick { 1 } }",
+            "fun <T> pick(body: () -> T): T = body()\nfun <T> pick(body: (Int) -> T): T = body(1)\nfun main(): Unit { val x = pick { 1 } }",
             "L0123",
         ),
     ] {

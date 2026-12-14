@@ -25,6 +25,7 @@ use super::pending_constraints::PendingConstraints;
 use super::while_flow::PendingControlSite;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
 mod generic;
+mod lambda_result;
 mod member;
 mod overload;
 mod range_extension;

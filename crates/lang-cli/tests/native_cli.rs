@@ -35,6 +35,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/lambda_result_inference.rs"]
+mod lambda_result_inference;
 #[path = "native_cli/lambda_tail_inference.rs"]
 mod lambda_tail_inference;
 #[path = "native_cli/loop_stack_slots.rs"]
