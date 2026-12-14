@@ -16,12 +16,22 @@ FIXTURE = ROOT / "crates/lang-cli/tests/fixtures/kovenc-test"
 EXPECTED = ("audit.testEmptyLog", "audit.testLogFile")
 
 
-def decision(raw, code, names, accepted):
+def decision(raw, code, names, status):
+    accepted = status == "passed"
     command = [sys.executable, ROOT / "scripts/agent_test.py", "--exit-code", str(code), *names]
     result = subprocess.run(command, input=raw, capture_output=True, timeout=COMMAND_TIMEOUT)
     if result.returncode != (0 if accepted else 1) or (
             not accepted and not result.stderr.startswith(b"test pass unconfirmed:")):
         raise ValueError(f"unexpected decision for {names}: {result!r}")
+    result = subprocess.run([*command, "--json"], input=raw, capture_output=True, timeout=COMMAND_TIMEOUT)
+    report = json.loads(result.stdout)
+    if result.returncode != int(not accepted) or report.get("status") != status:
+        raise ValueError(f"unexpected structured decision for {names}: {result!r}")
+    if status == "failed" and [(f["name"], f["outcome"]) for f in report["failures"]] != [
+            (EXPECTED[1], "aborted")]:
+        raise ValueError(f"missing aborted case: {report!r}")
+    if status == "selection-mismatch" and report["missing"] != [EXPECTED[0]]:
+        raise ValueError(f"missing filtered case: {report!r}")
 
 
 def calibrate(cli, root):
@@ -49,14 +59,14 @@ def calibrate(cli, root):
                 raise ValueError(f"unexpected case for {status}: {row!r}")
             if outcome == "aborted" and "assertion failed:" not in row.get("stderr", ""):
                 raise ValueError("expected the deliberately failed assertion")
-        decision(raw, code, EXPECTED, status == "passed" and not options)
+        decision(raw, code, EXPECTED, "selection-mismatch" if status == "passed" and options else status)
         return raw
 
     empty, log = EXPECTED
     replay("listed", 0, [(empty, None), (log, None)], "--list")
     replay("no-tests", 1, [], "--filter", "NoSuchTest")
     filtered = replay("passed", 0, [(log, "passed")], "--filter", "LogFile")
-    decision(filtered, 0, EXPECTED[1:], True)
+    decision(filtered, 0, EXPECTED[1:], "passed")
     replay("passed", 0, [(empty, "passed"), (log, "passed")])
 
     # Keep both tests intact while changing the observed result of just one.
@@ -67,7 +77,7 @@ def calibrate(cli, root):
     if raw or not any(json.loads(line).get("schema") == "koven.diagnostic"
                       for line in errors.splitlines()):
         raise ValueError("expected a language diagnostic before selection")
-    decision(raw, 1, EXPECTED, False)
+    decision(raw, 1, EXPECTED, "unconfirmed")
 
 
 def main():

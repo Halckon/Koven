@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import signal
 import sys
 
 
@@ -17,10 +18,27 @@ def unique_fields(pairs):
     return row
 
 
-def verify(raw, exit_code, expected):
-    """Accept only a complete successful run of exactly the requested tests."""
-    if exit_code != 0:
-        raise ValueError(f"kovenc exited with {exit_code}")
+def check_outcome(row):
+    code, sig, limit = (row.get(key, False) for key in ("exit_code", "signal", "timeout_seconds"))
+    if not ((type(code) is int and 0 <= code <= 255 and sig is None)
+            or (code is None and type(sig) is int and sig > 0)):
+        raise ValueError("invalid child exit evidence")
+    outcome = row.get("outcome")
+    if outcome == "timeout":
+        # A timeout takes precedence even when only draining output exceeded the limit.
+        if type(limit) is int and limit > 0:
+            return
+    elif limit is None:
+        if ((outcome == "passed" and code == 0)
+                or (outcome == "returned-error" and code == 1)
+                or (outcome == "aborted" and sig == signal.SIGABRT)
+                or (outcome == "crashed" and code != 0 and sig != signal.SIGABRT)):
+            return
+    raise ValueError("inconsistent test outcome")
+
+
+def assess(raw, exit_code, expected):
+    """Cross-check the terminal summary and project only trusted event fields."""
     if not expected or len(set(expected)) != len(expected) or not all(expected):
         raise ValueError("expected distinct, nonempty test names")
     if not raw.endswith(b"\n"):
@@ -34,39 +52,76 @@ def verify(raw, exit_code, expected):
             raise ValueError("unsupported test event")
 
     summary = rows.pop()
-    if (summary.get("event"), summary.get("mode"), summary.get("status")) != (
-            "summary", "run", "passed"):
-        raise ValueError("missing terminal run/passed summary")
+    mode, status = summary.get("mode"), summary.get("status")
+    if summary.get("event") != "summary" or mode not in ("list", "run"):
+        raise ValueError("missing terminal summary")
     for field in ("selected", "passed", "failed", "not_run", "filtered_out"):
         if type(summary.get(field)) is not int or summary[field] < 0:
             raise ValueError(f"invalid summary field {field}")
-    if (summary["selected"], summary["passed"], summary["failed"], summary["not_run"]) != (
-            len(expected), len(expected), 0, 0):
-        raise ValueError("summary does not cover the expected selection")
 
-    remaining = set(expected)
+    seen, failures = set(), []
+    listing = mode == "list"
     for row in rows:
         name = row.get("name")
-        if (row.get("event") != "test" or row.get("outcome") != "passed"
-                or type(row.get("exit_code")) is not int or row["exit_code"] != 0
-                or row.get("signal", False) is not None or row.get("timeout_seconds", False) is not None):
-            raise ValueError("expected a successful test event")
-        if not isinstance(name, str) or name not in remaining:
-            raise ValueError(f"unexpected or repeated test {name!r}")
-        remaining.remove(name)
-    if remaining:
-        raise ValueError(f"missing tests: {sorted(remaining)!r}")
+        if not isinstance(name, str) or not name or name in seen:
+            raise ValueError("invalid or repeated test name")
+        seen.add(name)
+        if row.get("event") != ("listed" if listing else "test"):
+            raise ValueError("unexpected event for summary mode")
+        if not listing:
+            check_outcome(row)
+            if row["outcome"] != "passed":
+                failures.append({key: row[key] for key in
+                                 ("name", "outcome", "exit_code", "signal", "timeout_seconds")})
+
+    selected = summary["selected"]
+    completed = 0 if listing else len(rows)
+    if (len(rows) > selected or summary["passed"] != completed - len(failures)
+            or summary["failed"] != len(failures) or summary["not_run"] != selected - completed):
+        raise ValueError("inconsistent summary counts")
+    if status == "interrupted":
+        valid = exit_code in (130, 143)
+    elif status == "error":
+        valid = not listing and exit_code == 2 and completed < selected
+    else:
+        terminal = ("listed" if listing else "no-tests" if not selected else
+                    "failed" if failures else "passed")
+        valid = (len(rows) == selected and status == terminal
+                 and exit_code == int(terminal in ("failed", "no-tests")))
+    if not valid:
+        raise ValueError("inconsistent terminal status or exit code")
+
+    wanted = set(expected)
+    if status == "passed" and seen != wanted:
+        status = "selection-mismatch"
+    return {"mode": mode, "status": status, "passed": summary["passed"],
+            "not_run": summary["not_run"], "failures": failures,
+            "missing": sorted(wanted - seen), "unexpected": sorted(seen - wanted)}
+
+
+def verify(raw, exit_code, expected):
+    report = assess(raw, exit_code, expected)
+    if report["status"] != "passed":
+        raise ValueError(report["status"])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exit-code", type=int, required=True, help="original kovenc exit code")
     parser.add_argument("expected", nargs="+", help="fully qualified test names")
+    parser.add_argument("--json", action="store_true", help="report observed failures and selection gaps")
     args = parser.parse_args()
     try:
-        verify(sys.stdin.buffer.read(), args.exit_code, args.expected)
+        report = assess(sys.stdin.buffer.read(), args.exit_code, args.expected)
     except ValueError as error:
+        if args.json:
+            print(json.dumps({"status": "unconfirmed"}))
         parser.exit(1, f"test pass unconfirmed: {error}\n")
+    if args.json:
+        print(json.dumps(report))
+        parser.exit(int(report["status"] != "passed"))
+    if report["status"] != "passed":
+        parser.exit(1, f"test pass unconfirmed: {report['status']}\n")
     print(f"Verified {len(args.expected)} passing tests.")
 
 

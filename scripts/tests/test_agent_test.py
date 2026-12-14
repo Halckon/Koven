@@ -55,3 +55,50 @@ class ProjectEvidenceTests(unittest.TestCase):
                         raw.replace(b'{', b'{"other": NaN,', 1)):
             with self.subTest(raw=invalid), self.assertRaises(ValueError):
                 verify(invalid, 0, self.names)
+
+    def report(self, *rows, code, names=None):
+        from scripts.agent_test import assess
+        raw = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+        return assess(raw, code, names or self.names)
+
+    def test_crash_is_distinct_from_timeout_and_program_output_is_not_evidence(self):
+        summary = dict(self.summary, status="failed", failed=1, passed=0)
+        for outcome, sig, limit in (("crashed", 11, None), ("timeout", 9, 5), ("aborted", 6, None)):
+            case = dict(self.case, outcome=outcome, exit_code=None, signal=sig, timeout_seconds=limit)
+            report = self.report(case, summary, code=1)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["failures"], [dict(name=self.names[0], outcome=outcome,
+                                                      exit_code=None, signal=sig, timeout_seconds=limit)])
+            self.assertNotIn("stdout", json.dumps(report))
+            with self.assertRaises(ValueError):
+                self.report(case, summary, code=0)
+            with self.assertRaises(ValueError):
+                self.report(case, self.summary, code=0)
+
+    def test_unobserved_names_are_not_assumed_to_have_failed(self):
+        for status, code in (("interrupted", 143), ("error", 2)):
+            report = self.report(self.case, dict(self.summary, status=status, selected=2, not_run=1),
+                                 code=code, names=self.names + ["audit.testEmptyLog"])
+            self.assertEqual(report["status"], status)
+            self.assertEqual(report["missing"], ["audit.testEmptyLog"])
+            self.assertEqual(report["failures"], [])
+        report = self.report(self.case, self.summary, code=0, names=["wrong.testLogFile"])
+        self.assertEqual(report["status"], "selection-mismatch")
+        self.assertEqual(report["unexpected"], self.names)
+
+    def test_inconsistent_failure_evidence_is_rejected(self):
+        failed = dict(self.summary, status="failed", passed=0, failed=1)
+        case = dict(self.case, outcome="returned-error", exit_code=1)
+        self.assertEqual(self.report(case, failed, code=1)["failures"][0]["outcome"], "returned-error")
+        for change in (dict(signal=11), dict(exit_code=0), dict(outcome="timeout"),
+                       dict(outcome="aborted"), dict(outcome="unknown"), dict(exit_code=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.report(dict(case, **change), failed, code=1)
+
+    def test_interrupted_listing_does_not_imply_execution(self):
+        partial = dict(self.summary, status="interrupted", not_run=1)
+        listing = self.report(event("listed", name=self.names[0]),
+                              dict(partial, mode="list", passed=0), code=130)
+        running = self.report(self.case, dict(partial, selected=2), code=130)
+        self.assertEqual((listing["mode"], running["mode"]), ("list", "run"))
+        self.assertEqual((listing["passed"], running["passed"]), (0, 1))
