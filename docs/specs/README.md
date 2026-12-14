@@ -2,8 +2,6 @@
 
 [0570 Result 丢弃诊断](../archive/specs/0570-result-must-use.md)已按 PR #513 的最终双宿主 CI 验收归档。
 > **性质**：变更合同索引 · **状态**：current · **读取时机**：计划、实施或验收一项具体变更时 · **唯一真源**：各 Spec 正文；本轮收尾清单与当前交付见本页，演进实施账本仅保留历史基线
-[SPEC-0958：项目测试阶段计时与前端复用](active/0958-test-frontend-reuse.md)。
-
 
 - [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](active/0940-ordinary-receiver-and-result-cleanup-refine.md)。
 
@@ -257,7 +255,7 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - [v0.40](drafts/v0.40/README.md)：v0.40 已继承的三项规则实施入口；v0.41引入并由现行版本继承的 move literal 澄清由 SPEC-0279 验收
 - [v0.36](drafts/v0.36/README.md)：常量 Phase 2/3/4 已完成
 - [v0.37](drafts/v0.37/README.md)：0179/0211/0212 已归档；0182本机补强证据按需从archive追溯
-- [完成 Spec Archive](../archive/specs/README.md)：636 份 `done`/`superseded`，只在追溯时读取
+- [完成 Spec Archive](../archive/specs/README.md)：637 份 `done`/`superseded`，只在追溯时读取
 - [Proposals](../proposals/README.md)：尚未启用的候选，不因本批归档取得规范地位
 
 ## PR439 有界收口
