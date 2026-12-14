@@ -6,7 +6,7 @@
   </defs>
   <rect width="69000" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="51760" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，636 份）</text>
+  <text x="25920" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，637 份）</text>
   <rect x="51864" y="30" width="14800" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="59264" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="66728" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1437,6 +1437,7 @@
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51132 138 C 51132 170, 5460 188, 5460 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51660 138 C 51660 170, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5111,4 +5112,7 @@
   <rect x="5076" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5196" y="243" text-anchor="middle" font-size="13">SPEC-0956</text>
   <text x="5196" y="261" text-anchor="middle" font-size="13">用户项目测试兼容性与验收基线</text>
+  <rect x="5340" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5460" y="243" text-anchor="middle" font-size="13">SPEC-0959</text>
+  <text x="5460" y="261" text-anchor="middle" font-size="13">循环中根位置的栈空间复用</text>
 </svg>

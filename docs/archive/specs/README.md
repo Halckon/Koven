@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0959](0959-loop-root-stack.md)：限制循环内借用根位置与枚举载荷位置的栈占用，保留跨边地址。
+
 - [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
 
 - [SPEC-0955](0955-frontend-check.md)：在所有权分析中复用类型事实校验，减少类型检查的声明与签名复制。

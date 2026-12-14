@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，636 份）"]
+subgraph Garchive["已完成（archive，637 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -645,6 +645,7 @@ subgraph Garchive["已完成（archive，636 份）"]
   S0950["S0950<br/>单独采样单文件 check"]
   S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
+  S0959["S0959<br/>循环中根位置的栈空间复用"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2277,6 +2278,7 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0926 --> S0959
 S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
@@ -2927,6 +2929,7 @@ S0950 --> S0955
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |
 | SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
+| SPEC-0959 | archive | [0959-loop-root-stack.md](0959-loop-root-stack.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

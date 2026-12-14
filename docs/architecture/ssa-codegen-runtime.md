@@ -169,7 +169,7 @@ concrete 表示返回带 source origin 的 typed error，而不是生成猜测�
 ## LLVM 与 ABI 边界
 
 `lang-codegen::llvm` 是 LLVM 细节的唯一边界。type map 将已验证 SSA type 映射为 target type；layout
-预检在构造 LLVM 复合类型前检查 size、alignment、stride 和算术溢出。
+预检在构造 LLVM 复合类型前检查 size、alignment、stride 和算术溢出。循环内不跨块传递地址的根位置和枚举载荷位置在函数入口各自分配栈槽，仍在原指令处写入当前值。跨边存活的地址保留逐次分配。
 
 当前 ABI 要点：
 

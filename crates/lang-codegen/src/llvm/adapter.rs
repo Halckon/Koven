@@ -38,7 +38,7 @@ pub(crate) use call::text_copy;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::storage;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use inkwell::{IntPredicate, basic_block::BasicBlock, builder::Builder, context::Context};
 use inkwell::{
@@ -217,6 +217,7 @@ struct FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources> {
     builder: Builder<'ctx>,
     blocks: BTreeMap<BlockId, BasicBlock<'ctx>>,
     values: BTreeMap<ValueId, BasicValueEnum<'ctx>>,
+    escaping_addresses: BTreeSet<EntityId>,
     places: BTreeMap<PlaceId, PointerValue<'ctx>>,
     loans: BTreeMap<LoanId, PointerValue<'ctx>>,
     zero_sized_places: BTreeMap<PlaceId, BasicValueEnum<'ctx>>,
@@ -258,6 +259,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             builder: context.create_builder(),
             blocks: BTreeMap::new(),
             values: BTreeMap::new(),
+            escaping_addresses: BTreeSet::new(),
             places: BTreeMap::new(),
             loans: BTreeMap::new(),
             zero_sized_places: BTreeMap::new(),
@@ -278,6 +280,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             if block.id.index() == 0 {
                 self.prepare_scoped_local_backing()?;
             }
+            self.track_escaping_addresses(block)?;
             for instruction_id in &block.instructions {
                 let instruction = self.function.instruction(*instruction_id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("block 引用未知 instruction".to_owned())
@@ -632,6 +635,44 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 "shared owner 不能是 place".to_owned(),
             )),
         }
+    }
+
+    // Verified places and loans cannot be implicit live-ins. Trace outgoing addresses
+    // back through projections and reborrows before reusing storage on the next visit.
+    fn track_escaping_addresses(
+        &mut self,
+        block: &crate::ssa::model::Block,
+    ) -> Result<(), LlvmAdapterError> {
+        let addresses = &mut self.escaping_addresses;
+        addresses.clear();
+        let is_address = |id: &EntityId| !matches!(id, EntityId::Value(_));
+        if let Some(term) = &block.terminator {
+            addresses.extend(term.kind.entities().into_iter().filter(is_address));
+        }
+        for id in block.instructions.iter().rev() {
+            let inst = self.function.instruction(*id).ok_or_else(|| {
+                LlvmAdapterError::InvalidSsa("block 引用未知 instruction".to_owned())
+            })?;
+            // A closure can retain a loan inside a value, even without a loan phi.
+            if matches!(inst.operation, Operation::ClosureConstruct { .. })
+                || inst.results.iter().any(|result| addresses.contains(result))
+            {
+                addresses.extend(inst.operation.entities().into_iter().filter(is_address));
+            }
+        }
+        Ok(())
+    }
+
+    fn place_alloca(
+        &self,
+        place: PlaceId,
+        ty: inkwell::types::BasicTypeEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
+        if self.escaping_addresses.contains(&EntityId::Place(place)) {
+            return Ok(self.builder.build_alloca(ty, name)?);
+        }
+        self.entry_alloca(ty, name)
     }
 
     /// A stack slot in the entry block, reused by every execution of the requesting operation.
