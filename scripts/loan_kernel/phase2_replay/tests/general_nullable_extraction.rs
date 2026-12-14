@@ -144,14 +144,15 @@ fn safe_member_results_are_copies() {
 }
 
 #[test]
-fn extraction_from_places_that_cannot_deliver_stays_out_of_scope() {
-    // 容器元素（L0136）不能整体交出，投影报告范围外。
-    for function in [
+fn extraction_from_container_elements_is_rejected() {
+    // 容器元素（L0136 "l[0]" @42）不能整体交出：`!!` 由内核拒绝；Elvis 左侧仍报告范围外
+    // （不在前端选定的形状内）。
+    verdicts(&[(
         "fun f(own l: MutableList<Res?>) { val y = l[0]!! }",
-        "fun f(own l: MutableList<Res?>) { val y = l[0] ?: mk() }",
-    ] {
-        assert!(projected(function).is_err(), "{function}");
-    }
+        Some(("MOVE_ELEMENT", 42)),
+    )]);
+    let function = "fun f(own l: MutableList<Res?>) { val y = l[0] ?: mk() }";
+    assert!(projected(function).is_err(), "{function}");
 }
 
 #[test]

@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{
-        CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId,
-        SymbolKind as FrontSymbolKind, UnitDeclaration, UnitSymbolId,
+        CompilationUnitNames, Namespace, SourceUnitId, SymbolKind as FrontSymbolKind,
+        UnitDeclaration, UnitSymbolId,
     },
     parser::ParsedFile,
     source::SourceId,
@@ -25,11 +25,11 @@ use crate::{
     code_actions::import_insertion_point,
     ide_features::format_unit_type,
     scope_query::{
-        collect_qualifier_segments, enclosing_instance_nominal_decl, expression_type_ending_at,
-        find_local_symbol_in_scope, find_receiver_expression_start, is_inside_nominal_decl,
-        local_symbols_in_scope, non_trivia_tokens_through, recover_unit_snapshot,
-        replace_span_with_spaces, replace_span_with_zero, resolve_super_interface,
-        visible_declarations,
+        collect_qualifier_segments, declaration_accessible, enclosing_instance_nominal_decl,
+        expression_type_ending_at, find_local_symbol_in_scope, find_receiver_expression_start,
+        is_inside_nominal_decl, local_symbols_in_scope, member_accessible,
+        non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
+        replace_span_with_zero, resolve_super_interface, visible_declarations,
     },
     symbols::format_callable_detail,
     unit_analysis_snapshot::UnitAnalysisSnapshot,
@@ -217,7 +217,16 @@ fn dot_completions(
     // 1. Multi-segment package qualifier completion (e.g. `a.shared.`).
     let qualifier = collect_qualifier_segments(text, receiver_tokens);
     if !qualifier.is_empty() {
+        let units = names.index().source_units();
+        let caller = &units[source_unit.index()];
         for pkg in names.index().packages() {
+            if caller.project_name().is_some()
+                && !units
+                    .iter()
+                    .any(|target| target.package() == pkg.id() && caller.can_name_project(target))
+            {
+                continue;
+            }
             let Some(pkg_name) = pkg.name() else {
                 continue;
             };
@@ -254,10 +263,7 @@ fn dot_completions(
                             .zip(qualifier.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = crate::completion_kernel::top_level_accessible(
-                decl.source_unit() == source_unit,
-                decl.visibility(),
-            );
+            let accessible = declaration_accessible(names, source_unit, decl);
             if matches_pkg && accessible && matches_prefix(decl.name(), &prefix_lower) {
                 let detail = typed.and_then(|t| decl_detail(decl.id(), t, names));
                 insert_item(
@@ -396,10 +402,7 @@ fn dot_completions(
                             .zip(pkg_segs.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = crate::completion_kernel::top_level_accessible(
-                decl.source_unit() == source_unit,
-                decl.visibility(),
-            );
+            let accessible = declaration_accessible(names, source_unit, decl);
             if pkg_matches && accessible {
                 add_target_dot_completions(
                     names,
@@ -489,7 +492,7 @@ fn add_target_dot_completions(
     {
         let inside_decl = is_inside_nominal_decl(parsed_files, decl, caller_unit, cursor_offset);
         for member in nominal.companion_members() {
-            if crate::completion_kernel::member_accessible(inside_decl, member.visibility())
+            if member_accessible(names, caller_unit, decl, member.visibility(), inside_decl)
                 && matches_prefix(member.name(), prefix_lower)
             {
                 insert_item(
@@ -507,6 +510,7 @@ fn add_target_dot_completions(
             parsed_files,
             names,
             typed,
+            caller_unit,
             inside_decl,
             prefix_lower,
             items,
@@ -727,10 +731,7 @@ fn scope_completions(
         for decl in names.index().declarations() {
             if Some(decl.name_span().source_id()) == embedded
                 || Some(decl.package()) == current_pkg
-                || !matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                )
+                || !declaration_accessible(names, source_unit, decl)
                 || !matches_prefix(decl.name(), &prefix_lower)
                 || items.contains_key(decl.name())
             {

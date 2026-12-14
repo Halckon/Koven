@@ -221,7 +221,39 @@ impl Builder<'_> {
     }
 
     /// 区间内一般调用的 Borrow 实参（不带 `&`）与 Borrow receiver 表达式。
-    fn borrow_positions(&self, (start, end): (usize, usize)) -> Result<Vec<ExpressionId>, String> {
+    fn borrow_positions(&self, range: (usize, usize)) -> Result<Vec<ExpressionId>, String> {
+        self.argument_positions(range, ParameterMode::Borrow)
+    }
+
+    /// 区间内的逃逸位置（括号透明）：Value 实参（不含 receiver）与 `return` 的返回值。
+    pub(super) fn escape_positions(
+        &self,
+        (start, end): (usize, usize),
+    ) -> Result<Vec<ExpressionId>, String> {
+        let mut found = Vec::new();
+        for position in self.argument_positions((start, end), ParameterMode::Value)? {
+            found.push(self.ungroup(position)?);
+        }
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if start <= inner.start()
+                && inner.end() <= end
+                && let Expression::Return {
+                    value: Some(value), ..
+                } = node.payload()
+            {
+                found.push(self.ungroup(*value)?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// 区间内按 `mode` 交付的调用实参；Borrow 时含 Borrow receiver。
+    fn argument_positions(
+        &self,
+        (start, end): (usize, usize),
+        mode: ParameterMode,
+    ) -> Result<Vec<ExpressionId>, String> {
         let mut found = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
@@ -235,6 +267,7 @@ impl Builder<'_> {
                 continue;
             };
             if let Some(receiver) = call.receiver()
+                && mode == ParameterMode::Borrow
                 && receiver.mode() == ParameterMode::Borrow
                 && let UnitCallReceiverOrigin::Expression(expr) = receiver.origin()
             {
@@ -246,7 +279,7 @@ impl Builder<'_> {
                 continue;
             }
             for (syntax, binding) in arguments.iter().zip(&bindings) {
-                if binding.mode() == ParameterMode::Borrow && syntax.mode_marker.is_none() {
+                if binding.mode() == mode && syntax.mode_marker.is_none() {
                     found.push(syntax.value);
                 }
             }
@@ -288,6 +321,8 @@ impl Builder<'_> {
             roots,
             declared: span.start,
         };
+        // 逃逸位置由 `escape` 检查。
+        self.borrowed_closures.push(symbol);
         let scope = self.scopes.len() - 1;
         for capture in captures {
             match capture.value {
@@ -325,12 +360,13 @@ impl Builder<'_> {
         Ok(true)
     }
 
-    /// 闭包局部之后的每次出现都须是调用 `a()` 的 callee 或一般调用的 Borrow 实参；复制或移动闭包值
-    /// （`val b = a`）、逃逸（L0137）与被另一闭包捕获报告范围外。`shared` 时（有共享捕获）在循环内
-    /// 出现也报告范围外。
+    /// 闭包局部之后的每次出现都须是调用 `a()` 的 callee、一般调用的 Borrow 实参，或逃逸位置（Value
+    /// 实参与返回值，由 `escape` 拒绝，L0137）；复制或移动闭包值（`val b = a`）与被另一闭包捕获
+    /// 报告范围外。`shared` 时（有共享捕获）在循环内出现也报告范围外。
     fn check_closure_uses(&self, symbol: UnitSymbolId, shared: bool) -> Result<(), String> {
         let (start, end) = (self.span.start, self.span.end);
         let borrowed = self.borrow_positions((start, end))?;
+        let escaping = self.escape_positions((start, end))?;
         let nodes = self.src.ast.expressions();
         for (id, node) in nodes.iter() {
             let inner = node.span();
@@ -349,7 +385,7 @@ impl Builder<'_> {
             let called = nodes.iter().any(|(_, call)| {
                 matches!(call.payload(), Expression::Call { callee, .. } if *callee == id)
             });
-            if !called && !borrowed.contains(&id) {
+            if !called && !borrowed.contains(&id) && !escaping.contains(&id) {
                 return Err("general: closure local used outside a call".into());
             }
             if shared && self.inside_loop(inner)? {

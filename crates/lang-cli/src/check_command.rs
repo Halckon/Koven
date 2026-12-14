@@ -42,7 +42,7 @@ pub(super) fn project_manifest(arguments: &[OsString]) -> Option<&OsString> {
 pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> CommandOutput {
     let result = match classify(arguments) {
         lang_cli_kernel::check_args::CheckArgsDecision::ProjectManifest => {
-            check_project(Path::new(&arguments[1]))
+            check_project(Path::new(&arguments[1]), false)
         }
         lang_cli_kernel::check_args::CheckArgsDecision::SingleSource => {
             check_single(Path::new(&arguments[0]), None)
@@ -62,6 +62,14 @@ pub(super) fn execute(arguments: &[OsString], message_format: MessageFormat) -> 
             );
         }
     };
+    render(result, message_format)
+}
+
+pub(super) fn check_workspace_member(manifest: &Path, format: MessageFormat) -> CommandOutput {
+    render(check_project(manifest, true), format)
+}
+
+fn render(result: Result<(), CheckFailure>, message_format: MessageFormat) -> CommandOutput {
     match result {
         Ok(()) => CommandOutput::success(Vec::new()),
         Err(CheckFailure::Diagnostics { human, json }) => CommandOutput {
@@ -87,8 +95,9 @@ fn check_single(source: &Path, source_root: Option<&Path>) -> Result<(), CheckFa
         .map_err(unit_failure)
 }
 
-fn check_project(manifest: &Path) -> Result<(), CheckFailure> {
-    let prepared = prepare_project_unit(manifest, &[]).map_err(project_failure)?;
+fn check_project(manifest: &Path, qualify_source_names: bool) -> Result<(), CheckFailure> {
+    let prepared =
+        prepare_project_unit(manifest, &[], qualify_source_names).map_err(project_failure)?;
     check_project_unit_frontend(&prepared.snapshot, &prepared.types, prepared.user_pair)
         .map(|_| ())
         .map_err(unit_failure)

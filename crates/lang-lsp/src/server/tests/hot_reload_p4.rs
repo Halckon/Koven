@@ -217,7 +217,7 @@ fn p4_watched_files_does_not_override_explicit_source_set() {
         ..InitializeParams::default()
     })
     .expect("params");
-    init_params["initializationOptions"] = serde_json::json!({"koven": {"sourceSet": {
+    init_params["initializationOptions"] = serde_json::json!({"koven": {"member": "missing", "sourceSet": {
         "schema": "koven.lsp.source-set",
         "version": 1,
         "roots": ["src"],
@@ -260,6 +260,11 @@ fn p4_watched_files_does_not_override_explicit_source_set() {
     assert_eq!(open_diag.uri, explicit_uri);
     assert_eq!(open_diag.version, Some(1));
 
+    send_notification(
+        &client,
+        "workspace/didChangeConfiguration",
+        serde_json::json!({"settings":{"koven":{"member":"missing"}}}),
+    );
     // Send watched-files CHANGED and DELETED for disk `project.toml`; neither may override explicit `koven.sourceSet`.
     send_notification(
         &client,
@@ -310,4 +315,91 @@ fn p4_watched_files_does_not_override_explicit_source_set() {
         .expect("server thread")
         .expect("clean exit");
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+/// 发现失败仍接受配置修正和清单修复，不能在下一次文件事件偷偷选回默认成员。
+#[test]
+fn failed_discovery_preserves_selection_and_allows_recovery() {
+    let dir = std::env::temp_dir().join(format!(
+        "koven-lsp-discovery-recovery-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let dir = std::fs::canonicalize(dir).unwrap();
+    let manifest = dir.join("project.toml");
+    let solo = "schema='koven.project'\nversion=1\n[project]\nname='app'\nsource-roots=['src']\n";
+    let graph = format!("{solo}['dependencies']\nlib={{path='../lib'}}\n");
+    std::fs::write(dir.join("src/App.ko"), "fun problem(): Int = absent\n").unwrap();
+    let source_uri: lsp_types::Uri = format!("file://{}/src/App.ko", dir.display())
+        .parse()
+        .unwrap();
+    for reload in [false, true] {
+        std::fs::write(&manifest, solo).unwrap();
+        let (server, client) = Connection::memory();
+        let worker = thread::spawn(|| {
+            super::super::run_with_options(
+                server,
+                super::super::ServerOptions {
+                    workspace_manifest: true,
+                    diagnostic_context: false,
+                },
+            )
+        });
+        let mut params = serde_json::json!({
+            "capabilities": {}, "workspaceFolders": [{"uri": format!("file://{}", dir.display()), "name":"app"}]
+        });
+        if !reload {
+            params["initializationOptions"] = serde_json::json!({"koven":{"member":42}});
+        }
+        send_request(&client, RequestId::from(1), Initialize::METHOD, params);
+        assert!(receive_response(&client).response_result.is_ok());
+        send_notification(&client, Initialized::METHOD, serde_json::json!({}));
+        let expect_error = || {
+            let Message::Notification(n) = client.receiver.recv_timeout(TIMEOUT).unwrap() else {
+                panic!("expected user-visible discovery error");
+            };
+            assert_eq!(n.method, "window/showMessage");
+            assert_eq!(n.params["type"], 1);
+        };
+        let notify_manifest = || {
+            send_notification(
+                &client,
+                DidChangeWatchedFiles::METHOD,
+                serde_json::json!({"changes": [
+                    {"uri": format!("file://{}", manifest.display()), "type": 2}
+                ]}),
+            )
+        };
+        let configure = |settings| {
+            send_notification(
+                &client,
+                "workspace/didChangeConfiguration",
+                serde_json::json!({"settings":settings}),
+            )
+        };
+        if reload {
+            let old = receive_diagnostics(&client);
+            assert_eq!(old.uri, source_uri);
+            assert!(!old.diagnostics.is_empty());
+            std::fs::write(&manifest, &graph).unwrap();
+            notify_manifest();
+            expect_error();
+            std::fs::write(&manifest, solo).unwrap();
+            configure(serde_json::json!({"koven":{"member":false}}));
+            expect_error();
+            notify_manifest();
+        } else {
+            expect_error();
+            configure(serde_json::json!({"koven":{}}));
+            notify_manifest();
+            expect_error();
+            configure(serde_json::json!({"koven":{"member":null}}));
+        }
+        let restored = receive_diagnostics(&client);
+        assert_eq!(restored.uri, source_uri);
+        assert!(!restored.diagnostics.is_empty());
+        shutdown(&client);
+        worker.join().unwrap().unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
