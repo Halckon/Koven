@@ -1,8 +1,8 @@
-# Koven v0.85：名称、文件、Package 与 Import
+# Koven v0.86：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.85） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.86） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.85 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.86 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -43,6 +43,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
 | `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型；Directory、DirectoryEntry、DirectoryEntryKind 由 `file.ko` 提供（`stdin` 待对应实施 Spec 落地） |
 | `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round`，不自动进入内建环境 |
+| `koven.system` | `crates/lang-std/koven/system/system.ko` | 显式 import [`exitProcess`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)，不自动进入内建环境（v0.86） |
 | `koven.concurrent` | `crates/lang-std/koven/concurrent/concurrent.ko` | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |

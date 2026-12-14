@@ -1,8 +1,8 @@
-# Koven v0.85：一致性、Phase 与实施边界
+# Koven v0.86：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.85） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.86） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.85 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.86 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -481,3 +481,12 @@ v0.85 继承 v0.84：现有 N1a 范围扩展与 String 扩展统一为[可信扩
 成员优先、显式 import 可见、receiver 结构精确匹配），用户源码声明扩展新增 L0176；唯一候选调用省略类型实参时，
 lambda 结果按[两段式、源码顺序、不回溯](07-calls-lambdas-closures.md#范围与边界)补解类型实参。不新增语法；本版不发布新的
 标准库扩展成员，扩展属性、`inout` receiver 与借用结果扩展不在本版。Phase 2 覆盖扩展准入、查找与推导，Phase 4/5 复用既有调用 lowering。
+
+## v0.86 启用边界
+
+v0.86 继承 v0.85：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)
+（预声明构造；expected 流入直接写出的 `a to b`，否则首个完整 `Pair` 定型；先全部求值再按序插入，重复键替换键与值、位置不变、旧键值各析构一次）
+与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
+（不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
+Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。
+
