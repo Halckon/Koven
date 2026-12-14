@@ -116,6 +116,21 @@ impl Builder<'_> {
         Ok(false)
     }
 
+    /// 成员、下标与括号链最内层根名称的区间。
+    fn root_name(&self, expr: ExpressionId) -> Result<Span, String> {
+        let mut current = expr;
+        loop {
+            match self.src.expression(current)?.payload() {
+                Expression::Group { expression } => current = *expression,
+                Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
+                    current = *receiver;
+                }
+                Expression::Name => return Ok(bytes(self.src.expression(current)?.span())),
+                _ => return Err("general: element borrow without a root name".into()),
+            }
+        }
+    }
+
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     pub(super) fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
@@ -654,8 +669,12 @@ impl Builder<'_> {
                 if taken.iter().any(|argument| argument.local == local) {
                     return Err("general: element borrow of a root used by the same call".into());
                 }
-                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
-                let name = operand.marker.map(|_| at);
+                // 带 `&` 的实参：不可用报在根名处（SPEC-0976；括号内的根名，不是整个元素表达式），
+                // 不可变与冲突报在 `&`。
+                let name = match operand.marker {
+                    Some(_) => Some(self.root_name(operand.value)?),
+                    None => None,
+                };
                 if let Some(start) = operand.marker {
                     at.start = start;
                 }

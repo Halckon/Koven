@@ -70,6 +70,11 @@ fn element_borrows_take_the_container_exclusively() {
             "fun f() { var xs = mutableListOf(Res(1)); val ys = xs; mut(&xs[0]) }",
             Some(("LOAN_UNAVAILABLE", 60)),
         ),
+        // 括号包住的根：L0131 标在括号内的根名 `xs`（@61），不是 `(`（复审 SPEC-0976）。
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); val ys = xs; mut(&(xs)[0]) }",
+            Some(("LOAN_UNAVAILABLE", 61)),
+        ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
     }

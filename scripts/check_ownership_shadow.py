@@ -40,8 +40,8 @@ class Report:
     out_of_scope: int = 0
     frontend_unsupported: int = 0
     divergences: list[str] = field(default_factory=list)
-    # 范围外函数的原因（`out-of-scope` 之后的文本），供随机差分按原因计数。
-    scoped: list[str] = field(default_factory=list)
+    # 范围外函数的 `(函数名, 原因)`，供随机差分按原因计数并识别被测函数。
+    scoped: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -84,7 +84,7 @@ def parse(stderr):
             report.divergences.append(detail)
         elif kind == "out-of-scope":
             scoped += 1
-            report.scoped.append(parts[3] if len(parts) > 3 else "")
+            report.scoped.append((parts[1], parts[3] if len(parts) > 3 else ""))
         else:
             raise ValueError(f"unrecognised shadow line: {detail!r}")
     counted = (len(report.divergences), scoped, agree + len(report.divergences) + scoped + unsupported)

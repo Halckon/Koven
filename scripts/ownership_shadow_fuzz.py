@@ -155,8 +155,18 @@ def fuzz(cli, seeds, jobs, keep):
             else:
                 stats["agree"] += value.agree
                 stats["out_of_scope"] += value.out_of_scope
-                reasons.update(value.scoped)
+                reasons.update(reason for _, reason in value.scoped)
+                # 前置声明的函数总能对照；只有被测函数 `f` 本身进入对照才说明生成与开关有效。
+                if all(function != "f" for function, _ in value.scoped):
+                    stats["compared_f"] += 1
     return stats, reasons, failures
+
+
+def verdict(stats, failures):
+    """失败描述列表：逐程序失败，加上被测函数一个都没对照到时的整体失败。"""
+    if stats["compared_f"] == 0:
+        return failures + ["no generated function was compared; the generator or switch is broken"]
+    return failures
 
 
 if __name__ == "__main__":
@@ -171,13 +181,12 @@ if __name__ == "__main__":
     seeds = range(arguments.seed, arguments.seed + arguments.count)
     stats, reasons, failures = fuzz(arguments.cli.resolve(strict=True), seeds, arguments.jobs,
                                     arguments.keep)
+    failures = verdict(stats, failures)
     print("ownership shadow fuzz: " + " ".join(f"{key}={stats[key]}" for key in
-          ("programs", "agree", "out_of_scope", "not_compared", "no_report")) +
+          ("programs", "compared_f", "agree", "out_of_scope", "not_compared", "no_report")) +
           f" failures={len(failures)}")
     for reason, count in reasons.most_common(arguments.reasons):
         print(f"  {count}\t{reason}")
     for failure in failures:
         print(f"FAIL {failure}")
-    if stats["agree"] == 0:
-        print("FAIL no generated function was compared; the generator or switch is broken")
-    raise SystemExit(1 if failures or stats["agree"] == 0 else 0)
+    raise SystemExit(1 if failures else 0)
