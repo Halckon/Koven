@@ -1,3 +1,5 @@
+mod test_roots;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -111,7 +113,7 @@ fn strict_manifest_accepts_only_version_one_schema() {
 #[test]
 fn strict_manifest_rejects_unknown_fields_and_invalid_values() {
     let path = Path::new("project.toml");
-    for field in ["dependencies", "target", "entry"] {
+    for field in ["target", "entry"] {
         let source = manifest(&["src"]).replacen(
             "version = 1\n",
             &format!("version = 1\n{field} = true\n"),
@@ -691,82 +693,303 @@ fn manifest_language_version_accepts_only_one_and_records_absence() {
     ));
 }
 
-#[test]
-fn test_roots_use_the_same_portable_paths_as_production() {
-    let directory = TestDirectory::new("test-roots");
-    let path = write_project_manifest(directory.path(), &["src"]);
-    let base = manifest(&["src"]);
-    fs::create_dir(directory.path().join("src")).unwrap();
-
-    for extra in ["", "test-roots = []"] {
-        write_file(&path, format!("{base}{extra}\n"));
-        let source_set = super::load_project_sources(&path, super::ProjectMode::Test).unwrap();
-        assert!(source_set.test_roots().is_empty());
-        assert_eq!(source_set.roots().len(), 1);
-    }
-    for bad in ["1", "[1]", "[\"../escape\"]", "[\"tests\", \"tests\"]"] {
-        write_file(&path, format!("{base}test-roots = {bad}\n"));
-        assert!(parse_manifest(&path, &fs::read_to_string(&path).unwrap()).is_err());
-    }
-    for overlap in ["src", "SRC/nested"] {
-        write_file(&path, format!("{base}test-roots = [{overlap:?}]\n"));
-        assert!(matches!(
-            load_project_source_set(&path),
-            Err(ProjectLoadError::OverlappingSourceRoots { .. })
-        ));
-    }
+fn write_named_project(dir: &Path, name: &str, extra: &str) -> PathBuf {
+    let path = dir.join("project.toml");
+    write_file(
+        &path,
+        format!("{}{extra}", manifest(&["src"]).replace("hello-world", name)),
+    );
+    write_file(&dir.join("src/Main.ko"), "");
+    path
 }
 
-#[cfg(unix)]
 #[test]
-fn test_load_checks_the_directory_chain_and_shares_physical_file_identity_across_roles() {
-    let directory = TestDirectory::new("test-role-safety");
-    let path = directory.path().join("project.toml");
-    let base = manifest(&["src"]);
-    write_file(&path, format!("{base}test-roots = [\"suite/tests\"]\n"));
-    let original = directory.path().join("src/App.ko");
-    write_file(&original, "fun app(): Unit {}");
-    let alias = directory.path().join("suite");
-    std::os::unix::fs::symlink(directory.path().join("src"), &alias).unwrap();
-    assert!(load_project_source_set(&path).is_ok());
+fn diamond_dependencies_share_inputs_without_sharing_local_root_names() {
+    let tree = TestDirectory::new("diamond");
+    let node = |name: &str, edges: &[&str]| {
+        let mut dependencies = String::from("[dependencies]\n");
+        for edge in edges {
+            dependencies.push_str(&format!("{edge} = {{ path = \"../{edge}\" }}\n"));
+        }
+        write_named_project(&tree.path().join(name), name, &dependencies)
+    };
+    let app = node("app", &["right", "left"]);
+    node("left", &["bottom"]);
+    node("right", &["bottom"]);
+    node("bottom", &[]);
+    let snapshot = load_project_source_set(&app).expect("diamond must load");
+    let owners: Vec<_> = snapshot
+        .sources()
+        .iter()
+        .map(|s| (s.owner(), s.root_identity()))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("app", "src"),
+            ("bottom", "src"),
+            ("left", "src"),
+            ("right", "src")
+        ]
+    );
+    assert_eq!(
+        snapshot.direct_dependencies()["app"]
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["left", "right"]
+    );
+    assert_eq!(snapshot.manifest_paths().len(), 4);
+    node("bottom", &["app"]);
+    assert!(
+        load_project_source_set(&app)
+            .unwrap_err()
+            .to_string()
+            .contains("app -> left -> bottom -> app")
+    );
+}
+
+#[test]
+fn workspace_members_do_not_grant_source_visibility() {
+    let tree = TestDirectory::new("workspace");
+    let root = write_named_project(tree.path(), "root", "[workspace]\nmembers = [\"client\"]\n");
+    write_named_project(&tree.path().join("client"), "client", "");
+    let members = super::load_workspace_members(&root).unwrap();
+    assert_eq!(
+        members
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["client", "root"]
+    );
+    assert_eq!(load_project_source_set(&root).unwrap().sources().len(), 1);
+    write_file(
+        &root,
+        "schema = \"koven.project\"\nversion = 1\n[workspace]\nmembers = [\"client\"]\n",
+    );
+    assert_eq!(super::load_workspace_members(&root).unwrap().len(), 1);
+    assert!(
+        load_project_source_set(&root)
+            .unwrap_err()
+            .to_string()
+            .contains("member")
+    );
+}
+
+#[test]
+fn dependency_graph_rejects_cross_project_physical_source_aliases() {
+    let tree = TestDirectory::new("graph-hardlink");
+    let app = write_named_project(
+        &tree.path().join("app"),
+        "app",
+        "[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write_named_project(&tree.path().join("lib"), "lib", "");
+    fs::hard_link(
+        tree.path().join("app/src/Main.ko"),
+        tree.path().join("lib/src/Alias.ko"),
+    )
+    .unwrap();
     assert!(matches!(
-        super::load_project_sources(&path, super::ProjectMode::Test),
-        Err(ProjectLoadError::SymlinkSourceRoot { .. })
-    ));
-    fs::remove_file(alias).unwrap();
-    let tests = directory.path().join("suite/tests");
-    fs::create_dir_all(&tests).unwrap();
-    fs::hard_link(original, tests.join("Alias.ko")).unwrap();
-    assert!(matches!(
-        super::load_project_sources(&path, super::ProjectMode::Test),
+        load_project_source_set(&app),
         Err(ProjectLoadError::DuplicatePhysicalSource { .. })
     ));
 }
 
-#[cfg(unix)]
 #[test]
-fn unreadable_tests_only_fail_test_mode() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = TestDirectory::new("test-permission");
-    let path = directory.path().join("project.toml");
+fn graph_projects_use_declared_names_and_validate_all_reachable_manifests() {
+    let tree = TestDirectory::new("graph-errors");
+    let lib = tree.path().join("lib");
+    let app = tree.path().join("app");
+    let write_app = |edge: &str| {
+        write_named_project(
+            &app,
+            "app",
+            &format!("[dependencies]\n{edge} = {{ path = \"../lib\" }}\n"),
+        )
+    };
+    let path = write_app("lib");
+    assert!(
+        load_project_source_set(&path).is_err(),
+        "missing dependency"
+    );
+    write_named_project(&lib, "other", "");
+    assert!(
+        load_project_source_set(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("other")
+    );
+    let dependency = write_named_project(&lib, "lib", "");
+    let invalid = fs::read_to_string(&dependency)
+        .unwrap()
+        .replace("[project]", "[project]\nlanguage-version = \"2\"");
+    write_file(&dependency, invalid);
+    assert!(
+        load_project_source_set(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("language-version")
+    );
+
+    write_named_project(
+        &lib,
+        "lib",
+        "[dependencies]\napp = { path = \"../third\" }\n",
+    );
+    write_named_project(&tree.path().join("third"), "app", "");
+    assert!(
+        load_project_source_set(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate project name")
+    );
+}
+
+#[test]
+fn graph_rejects_overlapping_roots_across_projects_before_loading_sources() {
+    let tree = TestDirectory::new("graph-root-overlap");
+    let app = write_named_project(
+        tree.path(),
+        "app",
+        "[dependencies]\nlib = { path = \"src/lib\" }\n",
+    );
+    write_named_project(&tree.path().join("src/lib"), "lib", "");
+    assert!(matches!(
+        load_project_source_set(&app),
+        Err(ProjectLoadError::OverlappingSourceRoots { .. })
+    ));
+}
+
+#[test]
+fn workspace_member_paths_cannot_escape_or_repeat() {
+    let tree = TestDirectory::new("member-paths");
+    let manifest = tree.path().join("project.toml");
+    let workspace = |members: &str| {
+        write_file(
+            &manifest,
+            format!(
+                "schema = \"koven.project\"\nversion = 1\n[workspace]\nmembers = [{members}]\n"
+            ),
+        )
+    };
+    for invalid in [".", "../lib", "/lib", "C:/lib", "lib//nested", "lib/"] {
+        workspace(&format!("{invalid:?}"));
+        assert!(
+            super::load_workspace_members(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("member")
+        );
+    }
+    workspace("\"lib\", \"lib\"");
+    assert!(
+        super::load_workspace_members(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate")
+    );
+    #[cfg(unix)]
+    {
+        let outside = TestDirectory::new("member-outside");
+        write_named_project(outside.path(), "external", "");
+        std::os::unix::fs::symlink(outside.path(), tree.path().join("link")).unwrap();
+        workspace("\"link\"");
+        assert!(
+            super::load_workspace_members(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("escapes")
+        );
+    }
+}
+
+#[test]
+fn dependency_paths_accept_parent_segments_but_not_nonportable_spelling() {
+    let tree = TestDirectory::new("dep-paths");
+    for path in [
+        "",
+        "/absolute",
+        "a//b",
+        "C:/absolute",
+        "../C:bad",
+        "a/",
+        "dir\\foo",
+    ] {
+        let extra = format!("[dependencies]\nlib = {{ path = {path:?} }}\n");
+        let manifest = write_named_project(tree.path(), "app", &extra);
+        assert!(
+            load_project_source_set(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid path")
+        );
+    }
+    for extra in [
+        "[dependencies]\nfoo = { path = \"src\", git = \"no\" }",
+        "[dependencies]\nfoo = \"src\"",
+    ] {
+        let manifest = write_named_project(tree.path(), "app", extra);
+        assert!(load_project_source_set(&manifest).is_err());
+    }
+}
+
+#[test]
+fn only_a_mixed_workspace_may_have_no_explicit_members() {
+    let tree = TestDirectory::new("empty-workspace");
+    let path = write_named_project(tree.path(), "app", "[workspace]\nmembers=[]\n");
+    assert_eq!(super::load_workspace_members(&path).unwrap()[0].0, "app");
     write_file(
         &path,
-        format!("{}test-roots = [\"tests\"]\n", manifest(&["src"])),
+        "schema='koven.project'\nversion=1\n[workspace]\nmembers=[]\n",
     );
-    fs::create_dir(directory.path().join("src")).unwrap();
-    let test = directory.path().join("tests/Denied.ko");
-    write_file(&test, "fun testDenied(): Unit {}");
-    let original = fs::metadata(&test).unwrap().permissions();
-    fs::set_permissions(&test, fs::Permissions::from_mode(0o000)).unwrap();
-    let production = load_project_source_set(&path);
-    let combined = super::load_project_sources(&path, super::ProjectMode::Test);
-    fs::set_permissions(&test, original).unwrap();
-    assert!(production.is_ok());
-    assert!(matches!(
-        combined,
-        Err(ProjectLoadError::Io {
-            operation: IoOperation::ReadSource,
-            ..
-        })
-    ));
+    assert!(
+        super::load_workspace_members(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("empty")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_rejects_external_manifest_and_intermediate_links_that_reenter() {
+    use std::os::unix::fs::symlink;
+    let workspace = TestDirectory::new("symlink-workspace");
+    let outside = TestDirectory::new("symlink-elsewhere");
+    let target = write_named_project(outside.path(), "external", "");
+    let root = write_named_project(workspace.path(), "app", "[workspace]\nmembers=['lib']\n");
+    let lib = workspace.path().join("lib");
+    fs::create_dir(&lib).unwrap();
+    symlink(&target, lib.join("project.toml")).unwrap();
+    assert!(
+        super::load_workspace_members(&root)
+            .unwrap_err()
+            .to_string()
+            .contains("escapes")
+    );
+    let member = workspace.path().join("real");
+    write_named_project(&member, "real", "");
+    symlink(&member, outside.path().join("return")).unwrap();
+    symlink(outside.path(), workspace.path().join("leave")).unwrap();
+    write_named_project(
+        workspace.path(),
+        "app",
+        "[workspace]\nmembers=['leave/return']\n",
+    );
+    assert!(
+        super::load_workspace_members(&root)
+            .unwrap_err()
+            .to_string()
+            .contains("escapes")
+    );
+    let alias_dir = workspace.path().join("alias");
+    fs::create_dir(&alias_dir).unwrap();
+    symlink(&root, alias_dir.join("project.toml")).unwrap();
+    assert!(
+        super::load_workspace_members(&alias_dir.join("project.toml"))
+            .unwrap_err()
+            .to_string()
+            .contains("escapes")
+    );
 }

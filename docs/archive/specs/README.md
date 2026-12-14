@@ -1,6 +1,10 @@
 # 完成 Specs
 
-- [SPEC-0959](0959-loop-root-stack.md)：限制循环内借用根位置与枚举载荷位置的栈占用，保留跨边地址。
+- [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
+
+- [SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
+- [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
+- [SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。
 
 - [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
 

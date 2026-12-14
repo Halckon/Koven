@@ -391,6 +391,12 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                     validate_component(input, place, statement.span)?;
                 }
+                Op::Escape(place) => {
+                    if place.field.is_some() {
+                        return Err(Failure::Invalid("an escape carries a whole local"));
+                    }
+                    validate_component(input, place, statement.span)?;
+                }
             }
         }
         if let Some(reason) = unsupported {
@@ -423,7 +429,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
     if crate::ownership::has_writes(input) {
-        return Err(Failure::Unsupported("写入与分量移出只由 check_flow 检查"));
+        return Err(Failure::Unsupported(
+            "写入、分量移出与逃逸只由 check_flow 检查",
+        ));
     }
     if crate::ownership::has_field_copies(input) {
         return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
