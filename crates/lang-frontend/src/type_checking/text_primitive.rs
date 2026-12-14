@@ -62,7 +62,7 @@ pub enum FileOperation {
     /// SPEC-0942：`stdinReadLine(maxBytes)` 读一行（去终止符）到与 `Load` 相同的句柄；
     /// 失败或 EOF 前无字节时返回负码。
     ReadLine,
-    /// SPEC-0960：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
+    /// SPEC-0965：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
     /// （打包记录 + 偏移表），失败返回负码。
     DirectoryLoad,
 }

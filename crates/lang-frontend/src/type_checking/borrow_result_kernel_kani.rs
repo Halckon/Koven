@@ -18,7 +18,7 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
 
 /// 覆盖全部 32 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
-/// 与 SPEC-0960 的 `directoryLoad`。
+/// 与 SPEC-0965 的 `directoryLoad`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,

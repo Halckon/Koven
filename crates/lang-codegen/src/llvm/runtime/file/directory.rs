@@ -1,4 +1,4 @@
-//! SPEC-0960：`koven.io.Directory.list` 的宿主 helper（Guide 13 同步 IO 与资源责任）。
+//! SPEC-0965：`koven.io.Directory.list` 的宿主 helper（Guide 13 同步 IO 与资源责任）。
 //!
 //! `opendir` 后逐条 `readdir`，跳过 `.`／`..`，以 `fstatat(…, AT_SYMLINK_NOFOLLOW)` 读取元信息
 //! （不跟随链接），把条目打包进与 `load` 同布局的句柄 `{ i64 size, ptr data }`：

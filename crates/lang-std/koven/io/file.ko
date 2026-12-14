@@ -5,7 +5,7 @@ package koven.io
 // 分类码：-1 NotFound，-2 PermissionDenied，-3 宿主 LimitExceeded，-4 内容超过 maxBytes，其余 Other。
 // SPEC-0942：stdin.readLine 复用同一组句柄原语（stdinReadLine 交出与 fileLoad 同布局的句柄），
 // 因此与 File 同处本源；-7 表示 EOF 前没有任何字节。
-// SPEC-0960：Directory.list 同样复用句柄原语（directoryLoad 交出同布局的打包句柄）；
+// SPEC-0965：Directory.list 同样复用句柄原语（directoryLoad 交出同布局的打包句柄）；
 // -4 表示条目数超过 maxEntries，-8 负的宿主文件大小，-9 打包结果超过 Int 上限。
 
 private fun completeFileOperation(): Unit {}

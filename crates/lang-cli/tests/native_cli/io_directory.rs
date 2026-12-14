@@ -1,4 +1,4 @@
-//! SPEC-0960：`koven.io.Directory.list`（Guide 13 同步 IO 与资源责任）。
+//! SPEC-0965：`koven.io.Directory.list`（Guide 13 同步 IO 与资源责任）。
 //! 每个程序在单文件与项目两种入口各跑一次。结果无顺序保证，因此每次列出的条目行
 //! （以两个空格开头）在比较前排序；其余行逐字节比较。
 #![cfg(unix)]

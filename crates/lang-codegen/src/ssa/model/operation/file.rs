@@ -18,7 +18,7 @@ pub(crate) enum FileCall<L, V> {
     Write { path: L, bytes: L },
     /// SPEC-0942：`stdinReadLine(maxBytes)`：读一行到与 `Load` 相同的句柄，或返回负码。
     ReadLine { limit: V },
-    /// SPEC-0960：`directoryLoad(path, maxEntries)`：枚举目录到与 `Load` 相同布局的句柄，或返回负码。
+    /// SPEC-0965：`directoryLoad(path, maxEntries)`：枚举目录到与 `Load` 相同布局的句柄，或返回负码。
     DirectoryLoad { path: L, limit: V },
 }
 

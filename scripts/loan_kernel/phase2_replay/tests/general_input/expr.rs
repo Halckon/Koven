@@ -150,37 +150,6 @@ impl Builder<'_> {
         }
     }
 
-    /// 被消费的表达式若是成员或元素且自身移动专属，即部分移出，属于范围外。
-    pub(super) fn reject_component_move(&self, expr: ExpressionId) -> Result<(), String> {
-        let mut current = expr;
-        while let Expression::Group { expression } = self.src.expression(current)?.payload() {
-            current = *expression;
-        }
-        // 不论根是跟踪值还是临时值（调用、构造、控制表达式的结果），前端对移出移动专属字段报
-        // L0132、元素报 L0136。
-        if self.component(current)? {
-            return Err("general: moves a component of a value".into());
-        }
-        Ok(())
-    }
-
-    /// 表达式（括号透明）是否为移动专属的成员或元素。
-    fn component(&self, expr: ExpressionId) -> Result<bool, String> {
-        let expr = self.ungroup(expr)?;
-        if !matches!(
-            self.src.expression(expr)?.payload(),
-            Expression::Member { .. } | Expression::Index { .. }
-        ) {
-            return Ok(false);
-        }
-        let ty = self
-            .src
-            .typed
-            .expression_type(self.src.id(expr))
-            .ok_or("general: unresolved component type")?;
-        Ok(self.class_of(ty)? != koven_offline_kernel::input::TypeClass::Copyable)
-    }
-
     /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
     fn has_jump(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
@@ -235,7 +204,9 @@ impl Builder<'_> {
 
     /// 消费表达式的值：跟踪槽整值移出，借用形参属于范围外。
     pub(super) fn consume(&mut self, expr: ExpressionId) -> Result<(), String> {
-        self.reject_component_move(expr)?;
+        if self.reject_component_move(expr)? {
+            return Ok(());
+        }
         match self.value(expr)? {
             Val::Place(local, span) => self.push(Op::Move(local), span),
             Val::Borrowed => return Err("general: consumes a borrowed parameter".into()),
@@ -410,8 +381,15 @@ impl Builder<'_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<(), String> {
-        self.reject_component_move(value)?;
-        let rhs = self.value(value)?;
+        // 携带借用的闭包值赋给局部或字段（字段写入是逃逸，L0137）都不跟踪。
+        if self.carries_borrow(value)? || self.hides_borrowed_closure(value)? {
+            return Err("general: assigns a borrowed closure".into());
+        }
+        let rhs = if self.reject_component_move(value)? {
+            Val::Other
+        } else {
+            self.value(value)?
+        };
         match self.name(target)? {
             // Copyable 跟踪槽的赋值与复合赋值都是一次整值写入（K5），可写性由内核判定。
             Some(Val::Place(to, _)) if self.types[self.locals[to].ty] == TypeClass::Copyable => {
@@ -421,15 +399,17 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
-                // 内核只替换可变局部，且移交要求同类型；其余情形（前端多报 L0134 或接受可空
-                // 目标）报告范围外，而不是交给内核一个非法输入。
+                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。移交要求同类型：他型
+                // 来源（如可空目标）按源移出、目标替换为新值投影。
                 if !self.locals[to].mutable {
                     return Err("general: assigns to an immutable binding".into());
                 }
-                if let Val::Place(local, _) = rhs
+                let mut rhs = rhs;
+                if let Val::Place(local, at) = rhs
                     && self.locals[local].ty != self.locals[to].ty
                 {
-                    return Err("general: moves into a local of another type".into());
+                    self.push(Op::Move(local), at);
+                    rhs = Val::Other;
                 }
                 match rhs {
                     Val::Place(local, at) => self.push(
@@ -647,7 +627,12 @@ impl Builder<'_> {
                 continue;
             }
             if operand.mode == ParameterMode::Value {
-                self.reject_component_move(operand.value)?;
+                if self.escape(operand.value, true)? {
+                    continue;
+                }
+                if self.reject_component_move(operand.value)? {
+                    continue;
+                }
             } else if operand.mode == ParameterMode::Inout
                 && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
             {
@@ -794,8 +779,13 @@ impl Builder<'_> {
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
                 }
-                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）。
-                Val::Loan(loan, at) if operand.mode == ParameterMode::Borrow => {
+                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）；
+                // Copyable 借用局部按值传递是复制，同样只是一次使用。
+                Val::Loan(loan, at)
+                    if operand.mode == ParameterMode::Borrow
+                        || operand.mode == ParameterMode::Value
+                            && self.copyable_expr(operand.value)? =>
+                {
                     self.push(Op::BorrowUse(loan), at);
                 }
                 Val::Loan(..) => return Err("general: consumes a borrow local".into()),

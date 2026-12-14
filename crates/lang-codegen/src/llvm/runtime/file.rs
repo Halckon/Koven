@@ -41,7 +41,7 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) write: FunctionValue<'ctx>,
     /// SPEC-0942：`stdin.readLine` 读一行到同布局句柄。
     pub(in crate::llvm) read_line: FunctionValue<'ctx>,
-    /// SPEC-0960：`Directory.list` 枚举目录到同布局句柄（打包记录 + 偏移表）。
+    /// SPEC-0965：`Directory.list` 枚举目录到同布局句柄（打包记录 + 偏移表）。
     pub(in crate::llvm) directory: FunctionValue<'ctx>,
 }
 

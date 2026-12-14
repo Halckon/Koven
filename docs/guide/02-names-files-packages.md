@@ -1,8 +1,8 @@
-# Koven v0.82：名称、文件、Package 与 Import
+# Koven v0.84：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.82） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.84） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.82 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.84 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -41,7 +41,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.test` | `crates/lang-std/koven/test/assert.ko` | [项目测试模式](13-program-runtime-standard-library.md#用户项目测试)显式 import 断言 |
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
 | `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
-| `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（目录/`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型（Directory、DirectoryEntry、`stdin` 待对应实施 Spec 落地） |
+| `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型；Directory、DirectoryEntry、DirectoryEntryKind 由 `file.ko` 提供（`stdin` 待对应实施 Spec 落地） |
 | `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round`，不自动进入内建环境 |
 | `koven.concurrent` | `crates/lang-std/koven/concurrent/concurrent.ko` | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
@@ -167,11 +167,14 @@ package 名称阶段负责。文件内查询的
 
 ### 跨文件可见性
 
-- 顶层 `public` 声明可被同一 compilation unit 的其他 package 通过 exact/wildcard import 或
-  绝对限定名引用，并作为未来依赖项目的可导出表面。
-- 顶层 `internal` 声明对同一 compilation unit 内所有 package 可见；跨 package 使用时仍须
-  显式 import 或限定。它不向未来的依赖 compilation unit 导出。source set/依赖图尚未发布
-  时，`internal` 的边界就是 driver 本次显式交付的 compilation unit。
+- 项目模式中，一个 project 是一个源码模块。本次选中项目和它的本地依赖闭包合为一个 compilation unit。
+  driver 显式提供每个用户源的项目、root、logical path 和项目的直接依赖。标准源由宿主注入，仍按真实源身份授权。
+- 同一模块的多个 root 可贡献同一 package。不同用户模块在同一闭包中声明同一 package（含默认包）
+  是 L0173；位置按稳定源码键选择，无 package 指令时用文件起点。
+- 顶层 `public` 对本模块及显式直接依赖它的模块可见。`internal` 限声明模块。单文件与无图输入保留
+  原单元范围。exact、alias、wildcard、绝对限定类型/表达式和成员选择均遵守使用点的模块边界。
+  直接依赖中不可见的顶层目标沿用 L0149；显式引用闭包中非直接依赖的顶层声明或导入该包使用 L0174。
+  推断得到的值可以传递；对其成员的引用仍按声明归属检查。workspace 的成员关系不授予访问权。
 - 顶层 `private` 声明只在其 source unit 内可见，不能由同 package 的其他文件导入或限定。
   member `private` 继续是 declaring classifier 内可见，不因多文件而扩大。
 - 默认可见性继续遵守既有声明规则；本节不新增 package-private 修饰符，也不让 import
@@ -217,11 +220,12 @@ L0146–L0151 分别表示 package 与逻辑路径不匹配、同 package 跨文
 未解析、目标不可见、exact import 绑定冲突、wildcard 实际使用歧义。诊断必须包含发生使用或
 声明冲突的主 `Span`，并在可用时附带目标/冲突声明位置；排序由稳定 source-unit key、字节
 位置和错误码决定。省略 package 但文件不在 source root 根目录时，L0146 的 primary 是文件
-起始处的空 Span；无效逻辑路径、重复 `(root identity, logical path)` 属于 driver/unit 输入错误，
+起始处的空 Span；无效逻辑路径、重复的项目内 `(root identity, logical path)` 属于 driver/unit 输入错误，
 不是可归因于 Koven 源码的 L-code。
 
-import 诊断按固定优先级选择：完整 exact endpoint 没有可导入的顶层目标使用 L0148；顶层目标
-存在但类型/值两个命名空间都没有可见目标时使用 L0149；任一命名空间存在可见目标即成功，且只
+import 诊断按固定优先级选择：完整 exact endpoint 没有可导入的顶层目标使用 L0148。顶层目标
+存在但类型/值两个命名空间都没有可见目标时，目标仅属于非直接依赖则使用 L0174，其他情况使用
+L0149。任一命名空间存在可见目标即成功，且只
 绑定可见侧。只有成功 target 与既有文件级绑定冲突时才使用 L0150，失败 directive 不追加
 L0150。L0151 只在实际裸名查询时产生，且仅当词法、当前文件、同 package 与 exact import 都未
 决定该命名空间中的名称，而多个 wildcard 提供不同可见 target。member/case 形式的非法 exact

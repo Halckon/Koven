@@ -669,6 +669,7 @@
         6
       ],
       "title": "kovenc build/run、本地 project、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter",
+      "note": "后续本地源码模块由 ECO-V1-M3 / SPEC-0957 推进：Guide v0.83 启用同一 project.toml 的工作区与直接依赖边界，SPEC-0928 接入 LSP 显式源码图，SPEC-0936 支持磁盘发现、热重载和成员切换，编辑器与用户测试联验仍由 M3 追踪。",
       "specs": [
         "0187",
         "0251",
@@ -1040,9 +1041,10 @@
         "0379",
         "0892",
         "0719",
-        "0788"
+        "0788",
+        "0952"
       ],
-      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0892/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。"
+      "note": "0325 只覆盖简单变量赋值的类型。SPEC-0358 在细化层交付字段替换（p12b）、Inout 标量参数（p12c）与 Inout class 参数/receiver（q09）；标量/String 字段的泛型 class 与 inout 方法由 SPEC-0372 迁入细化层，SPEC-0378 接通复合字段的基础，SPEC-0892/0719 接通泛型 MutableList 字段布局及当前 Inout 接收者的字段追加；MoveOnly 局部 var 重赋值由 SPEC-0379 迁入细化层。SPEC-0788 接通具名局部 Float/Double 复合赋值。SPEC-0952 将字段赋值扩展到多层成员路径（局部、inout 参数与 inout receiver 根，标量/String 叶字段）。"
     },
     {
       "id": "N02",
@@ -1772,8 +1774,8 @@
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；SPEC-0946 解除可空标量字段阻塞后，SPEC-0960 实现 Directory.list（错误归类待随 Guide v0.83 启用）。",
-      "specs": ["0831", "0842", "0878", "0926", "0942", "0960"]
+      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Guide v0.84 补齐 Directory.list 的条目类型与错误归类，SPEC-0965 实现。",
+      "specs": ["0831", "0842", "0878", "0926", "0942", "0965"]
     },
     {
       "id": "L21",

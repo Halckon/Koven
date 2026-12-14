@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，636 份）"]
+subgraph Garchive["已完成（archive，639 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -638,13 +638,16 @@ subgraph Garchive["已完成（archive，636 份）"]
   S0924["S0924<br/>无分量解构源类型统一报 L0172"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
+  S0928["S0928<br/>编辑器消费本地模块源码图"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
+  S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
   S0948["S0948<br/>隔离 Linux 运行峰值采样并定位计时噪声"]
   S0949["S0949<br/>性能采样证据转存与离线核验"]
   S0950["S0950<br/>单独采样单文件 check"]
   S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
+  S0957["S0957<br/>工作区与本地源码模块"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -842,7 +845,8 @@ subgraph Gactive["现行 active"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
-  S0960["S0960<br/>koven.io.Directory.list"]
+  S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
+  S0965["S0965<br/>koven.io.Directory.list"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -1939,6 +1943,7 @@ S0354 --> S0349
 S0355 --> S0809
 S0355 --> S0864
 S0358 --> S0941
+S0358 --> S0952
 S0361 --> S0814
 S0364 --> S0837
 S0366 --> S0367
@@ -1947,6 +1952,8 @@ S0368 --> S0785
 S0368 --> S0934
 S0370 --> S0837
 S0371 --> S0746
+S0372 --> S0952
+S0378 --> S0952
 S0380 --> S0932
 S0392 --> S0788
 S0451 --> S0456
@@ -2281,6 +2288,7 @@ S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
 S0921 --> S0922
+S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
@@ -2289,6 +2297,7 @@ S0933 --> S0943
 S0948 --> S0950
 S0949 --> S0950
 S0950 --> S0955
+S0957 --> S0928
 ```
 
 ## 节点链接
@@ -2924,13 +2933,16 @@ S0950 --> S0955
 | SPEC-0924 | archive | [0924-componentless-destructuring-sources.md](0924-componentless-destructuring-sources.md) |
 | SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
 | SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
+| SPEC-0928 | archive | [0928-lsp-project-source-graph.md](0928-lsp-project-source-graph.md) |
 | SPEC-0929 | archive | [0929-program-performance-baseline.md](0929-program-performance-baseline.md) |
 | SPEC-0930 | archive | [0930-kovenc-test.md](0930-kovenc-test.md) |
+| SPEC-0936 | archive | [0936-workspace-discovery.md](0936-workspace-discovery.md) |
 | SPEC-0948 | archive | [0948-bench-measurement.md](0948-bench-measurement.md) |
 | SPEC-0949 | archive | [0949-bench-evidence.md](0949-bench-evidence.md) |
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |
 | SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
+| SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3126,7 +3138,8 @@ S0950 --> S0955
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
-| SPEC-0960 | active | [0960-directory-list.md](../../specs/active/0960-directory-list.md) |
+| SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
+| SPEC-0965 | active | [0965-directory-list.md](../../specs/active/0965-directory-list.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

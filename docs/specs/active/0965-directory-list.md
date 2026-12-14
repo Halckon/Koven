@@ -1,4 +1,4 @@
-# SPEC-0960：koven.io.Directory.list
+# SPEC-0965：koven.io.Directory.list
 
 > **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.io.Directory`、`DirectoryEntry`、`directoryLoad` 原语或其宿主 helper 时 · **唯一真源**：本实施切片
 
@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（标准源授权）、4/5（native 目录枚举） |
-| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；错误归类与 kind 类型名待随 Guide v0.83 启用（见下文“Guide 草稿”） |
+| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.84 补齐 DirectoryEntryKind 与错误归类（[启用账本](../../archive/migrations/v0.84-enablement.md)） |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
 | 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md)、[SPEC-0942](0942-stdin-read-line.md)、[SPEC-0946](0946-nullable-scalar-class-field.md) |
 
@@ -34,31 +34,8 @@ kind（File／Directory／Symlink／Other）与 `size: Long?`，读取元信息�
 4. 检查顺序：path 含 NUL（InvalidInput）→ maxEntries 为负（InvalidInput）→ 宿主错误或超上限
    （按宿主枚举顺序首个失败生效）→ 非法 UTF-8 名字（InvalidEncoding）。结果无序，因此多个错误同时
    存在时报告哪一个跨运行不确定。
-5. Guide 版本：v0.83 在 [#839](https://github.com/Halckon/koven/pull/839)（v0.82）合入 main 后另行启用；
-   本分支先交付实现与测试，Guide 正文暂存于下文草稿。
-
-## Guide 草稿（待随 v0.83 搬入 Guide 13 与 Guide 02）
-
-> `koven.io.DirectoryEntryKind` 公开四个 case：File、Directory、Symlink、Other。普通 MoveOnly class
-> `DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 提供同名公开只读字段与普通构造器；
-> “size 只对普通文件存在”只由 `Directory.list` 保证，用户构造的值不受此约束。
->
-> `koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为
-> `Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
->
-> 1. path 含 NUL 时返回 InvalidInput，不访问宿主。
-> 2. maxEntries 为负时返回 InvalidInput，不访问宿主。
-> 3. 打开、枚举目录或读取条目元信息失败时按便利文件读写的宿主原因表分类（入口不是目录的
->    ENOTDIR 为 NotFound；条目在调用中消失为 NotFound）；EINTR 自动重试，不产生 Interrupted。
->    宿主报告负的普通文件大小为 Other。条目数（不计 `.`、`..`）超过 maxEntries 时返回 LimitExceeded，
->    等于上限仍合法。
-> 4. 任一条目名不是严格 UTF-8 时返回 InvalidEncoding。
->
-> 结果无顺序保证，因此多个条目同时满足第 3、4 步的失败条件时，报告哪一个跨运行不确定。
-> 关闭目录句柄遵循便利文件 API 的关闭规则。
-
-Guide 02 的 `koven.io` 行同步把“目录待对应实施 Spec 落地”改为已由 `file.ko` 提供
-Directory、DirectoryEntry、DirectoryEntryKind。
+5. Guide 版本：原计划 v0.83，因 main 已以 v0.83 启用本地源码模块，顺延为 v0.84（Guide 02/13/15）。
+   编号原为 SPEC-0960，与所有权内核影子接入撞号，改为 SPEC-0965。
 
 ## 设计
 
@@ -90,7 +67,6 @@ Directory、DirectoryEntry、DirectoryEntryKind。
 
 ## 非目标
 
-- Guide 版本提升（v0.83）及 Guide 02/13/15 正文修改，待 #839 合入后在本分支续做。
 - 以下既有原生缺口（调研实测，均与本实现无关，本片不修）：
   - a：索引元素的字段作为调用实参（如 `println(entries[1].name)`）在所有权检查报内部错误
     `invalid compilation-unit argument place`，不是结构化诊断。
