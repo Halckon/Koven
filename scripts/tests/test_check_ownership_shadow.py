@@ -56,7 +56,7 @@ if 'CRASH' in source:
     sys.exit(101)
 if os.environ.get('KOVEN_OWNERSHIP_SHADOW') == '1' and 'REPORT:' in source:
     sys.stderr.write(source.split('REPORT:', 1)[1].replace('\\\\n', '\\n'))
-sys.exit(1 if 'ERR' in source else 0)
+sys.exit(2 if 'ICE' in source else 1 if 'ERR' in source else 0)
 """
 
 
@@ -93,6 +93,21 @@ class CheckTest(unittest.TestCase):
             _, failures = gate.check(cli, ["a.ko", "b.ko"], root)
         self.assertEqual(len(failures), 1)
         self.assertIn("a.ko", failures[0])
+
+    def test_internal_error_without_completed_comparison_fails(self):
+        # 退出码 2 是内部或操作错误：未完成对照时可能掩盖所有权阶段的 ICE，门禁必须失败；
+        # 已完成对照的退出码 2（对照之后的阶段失败）只要零分歧就不失败。
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cli = root / "kovenc"
+            cli.write_text(FAKE_CLI)
+            cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
+            (root / "a.ko").write_text("ICE")
+            (root / "b.ko").write_text("ICE REPORT:" + NOT_COMPARED.replace("\n", "\\n"))
+            (root / "c.ko").write_text("ICE REPORT:" + AGREE.replace("\n", "\\n"))
+            totals, failures = gate.check(cli, ["a.ko", "b.ko", "c.ko"], root, jobs=2)
+        self.assertEqual([failure.split(":")[0] for failure in failures], ["a.ko", "b.ko"])
+        self.assertEqual(totals.functions, 3)
 
     def test_gate_that_compared_nothing_fails(self):
         # 开关失效或报告整体消失时每个文件都“无报告”，门禁不能因此通过。

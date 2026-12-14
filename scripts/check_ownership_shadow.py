@@ -24,6 +24,8 @@ NOT_COMPARED = "not compared (no ordinary ownership check ran)"
 # 逐函数行：`<文件:行:列> <函数名> <结论> ...`；分歧结论见 lang-cli 的 ownership_shadow::render。
 DIVERGENCE_KINDS = ("silent-loss", "kernel-stricter", "span-differs", "kernel-failed")
 STANDARD_SOURCES = "crates/lang-std/"
+# `kovenc check` 的内部或操作错误退出码（诊断为 1，panic 为 101）。
+OPERATIONAL_FAILURE = 2
 
 
 @dataclass
@@ -70,6 +72,8 @@ def parse(stderr):
                     frontend_unsupported=unsupported)
     scoped = 0
     for detail in details:
+        # 位置串与函数名都不含空格（标识符无空格；git 跟踪的 `.ko` 路径不含空格）。前提被打破时
+        # 结论字段取错，会落到下面的 ValueError 而失败，不会漏掉分歧。
         parts = detail.split(" ", 3)
         kind = parts[2] if len(parts) > 2 else ""
         if kind in DIVERGENCE_KINDS:
@@ -116,6 +120,11 @@ def check(cli, files, root, jobs=1):
             report = parse(result.stderr)
         except ValueError as error:
             failures.append(f"{name}: {error}")
+            continue
+        if result.returncode == OPERATIONAL_FAILURE and (report is None or report.not_compared):
+            # 内部或操作错误发生在对照完成之前，可能掩盖所有权阶段的 ICE。
+            failures.append(f"{name}: kovenc check failed operationally before the comparison "
+                            f"(exit {result.returncode}): {result.stderr.strip()[-200:]}")
             continue
         if report is None:
             totals.no_report += 1
