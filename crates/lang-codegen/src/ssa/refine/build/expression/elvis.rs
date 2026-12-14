@@ -224,7 +224,7 @@ impl Builder<'_, '_> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         // SPEC-0920: views of other bindings (for example an earlier early-return
         // narrowing) may stay active across the join, but none may involve the operand.
-        // SPEC-0957: both edges must leave the same views active (see `JoinViews`).
+        // SPEC-0964: both edges must leave the same views active (see `JoinViews`).
         let entry = JoinViews::capture(self);
         if entry.views.iter().any(|view| view.symbol == symbol)
             || !self.pending_views.is_empty()
@@ -379,7 +379,7 @@ impl Builder<'_, '_> {
     }
 }
 
-/// SPEC-0957: the views active on one owned Elvis edge, with the enclosing loops' view
+/// SPEC-0964: the views active on one owned Elvis edge, with the enclosing loops' view
 /// marks and the loans of earlier call arguments. The null edge may end a narrowed view
 /// inside the fallback (its binding's last use) when the frontend ends the same binding
 /// on the present edge's branch exit, so the join compares the two exits with each

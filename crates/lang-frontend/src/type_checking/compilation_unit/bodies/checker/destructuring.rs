@@ -110,7 +110,8 @@ impl BodyChecker<'_> {
         )?;
         let private_pattern = matches.iter().any(|(_, index)| {
             index.is_some_and(|index| {
-                self.private_field_inaccessible(declaration, &nominal.fields()[index])
+                self.member_access_error(source, declaration, nominal.fields()[index].visibility())
+                    .is_some()
             })
         });
         let mut typed_components = vec![None; component_types.len()];
@@ -135,8 +136,10 @@ impl BodyChecker<'_> {
                 continue;
             };
             let field = &nominal.fields()[index];
-            if self.private_field_inaccessible(declaration, field) {
-                self.emit_private_member_access(span, field.span())?;
+            if let Some((code, message)) =
+                self.member_access_error(source, declaration, field.visibility())
+            {
+                self.emit_member_access_error(code, message, span, field.span())?;
             }
             if private_pattern {
                 // No binding receives a value when the complete split is inaccessible.

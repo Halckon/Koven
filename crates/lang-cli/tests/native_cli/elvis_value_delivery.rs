@@ -1,4 +1,4 @@
-//! SPEC-0957：owned Elvis 结果作调用实参、在循环体内汇合，以及回退读取另一已收窄局部。
+//! SPEC-0964：owned Elvis 结果作调用实参、在循环体内汇合，以及回退读取另一已收窄局部。
 use super::assert_both_native_entries;
 
 /// 供各用例共用的可空 String / 普通类生产者与借用、own 形参消费者。

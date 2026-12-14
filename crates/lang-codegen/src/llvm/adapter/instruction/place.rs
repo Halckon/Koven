@@ -166,7 +166,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
             Operation::RootPlace { owner } => {
                 let result = place_result(instruction)?;
-                let pointer = self.builder.build_alloca(
+                let pointer = self.entry_alloca(
                     self.local_storage_type(value_type(self.function, *owner)?)?,
                     &format!("p{}", result.index()),
                 )?;

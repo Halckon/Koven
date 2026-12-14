@@ -141,7 +141,7 @@ impl Checker<'_> {
             }) || self.is_explicit_receiver_field_replace(call.expression())?))
     }
 
-    /// SPEC-0957: an unselected Elvis whose left operand is a direct call temporary of
+    /// SPEC-0964: an unselected Elvis whose left operand is a direct call temporary of
     /// a MoveOnly nullable type. The backend retires the wrapper itself; the planner
     /// still gives each edge its branch-exit cleanup of the bindings it leaves dead.
     pub(super) fn owned_call_elvis(

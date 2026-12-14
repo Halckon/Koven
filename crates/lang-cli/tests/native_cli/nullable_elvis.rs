@@ -450,9 +450,9 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0921 复审 / SPEC-0957：前端把未选定的调用临时值 Elvis 回退按读取规划，回退本身是
+/// SPEC-0921 复审 / SPEC-0964：前端把未选定的调用临时值 Elvis 回退按读取规划，回退本身是
 /// MoveOnly place（移动局部或 own 形参）时会交付一个前端仍持有的 owner，准入必须拒绝为
-/// UnsupportedNode。回退中借用或读字段的形状由 SPEC-0957 放开（见 `elvis_value_delivery`）。
+/// UnsupportedNode。回退中借用或读字段的形状由 SPEC-0964 放开（见 `elvis_value_delivery`）。
 #[test]
 fn owned_call_temporary_elvis_rejects_fallbacks_moving_move_only_places() {
     let directory = TestDirectory::create();
@@ -579,7 +579,7 @@ fun main(): Unit {
 
 /// SPEC-0922：带 subject 的 `when`、作为取值的 `if` 与 lambda 体仍不在准入位置；这些位置的
 /// 入口状态可能带待定借用，必须退化为 UnsupportedNode 而非 InvalidModel。循环体与“分支内
-/// return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0957 放开。
+/// return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0964 放开。
 #[test]
 fn nested_owned_elvis_rejects_subject_when_value_if_and_lambda() {
     let directory = TestDirectory::create();

@@ -1,4 +1,4 @@
-//! Statement positions where the owned Elvis joins are admitted (SPEC-0920/0922/0957).
+//! Statement positions where the owned Elvis joins are admitted (SPEC-0920/0922/0964).
 use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -6,7 +6,7 @@ use lang_frontend::{
     type_checking::{Copyability, ParameterMode, UnitCallTarget, UnitExpressionId},
 };
 
-/// SPEC-0920/0922/0957: the Elvis is a statement-level `val` initializer or `return`
+/// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
 /// value of the block body, or the sole value of a call argument in such a position
 /// (including an expression statement). It is reached only through nested `block { }`
 /// bodies, the branches of statement-position `if` and subject-less `when`, and loop
@@ -40,7 +40,7 @@ fn statement_value(
         Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
             top_level_value(inputs, statement, expression)
         }
-        // SPEC-0957: the loop condition / source is evaluated before the body, so a
+        // SPEC-0964: the loop condition / source is evaluated before the body, so a
         // body statement starts without pending loans of its own.
         Ok(Statement::While { body, .. } | Statement::For { body, .. } | Statement::Loop { body, .. }) => {
             top_level_value(inputs, *body, expression)
@@ -82,7 +82,7 @@ fn statement_value(
     }
 }
 
-/// SPEC-0957: `expression` is a positional, unmarked actual of a direct top-level or
+/// SPEC-0964: `expression` is a positional, unmarked actual of a direct top-level or
 /// external declaration call without receiver or type arguments (possibly nested in
 /// such calls). Every earlier actual is a Copyable literal or name read, so at most
 /// their argument loans are pending when the Elvis is lowered and no owned temporary

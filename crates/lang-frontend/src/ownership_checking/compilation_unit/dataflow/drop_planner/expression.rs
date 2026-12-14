@@ -368,7 +368,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if !self.expression(left, DropExpressionUse::Read, state)? {
                     return Ok(false);
                 }
-                // SPEC-0957: an owned call-temporary Elvis ends bindings that are dead
+                // SPEC-0964: an owned call-temporary Elvis ends bindings that are dead
                 // after the join on each edge, so a fallback's last use cannot leave the
                 // other edge without its cleanup.
                 let branch_cleanup = self.checker.owned_call_elvis(id, left)?;

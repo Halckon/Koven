@@ -311,8 +311,10 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
     let concurrent = names.register_concurrent_names();
     // SPEC-0926：koven.io.File 的宿主原语继续追加在末尾，按授权 file 源准入。
-    let file_primitives = FileOperation::ALL
+    // SPEC-0942 的 ReadLine 在 net 之后登记，见下文。
+    let mut file_primitives = FileOperation::ALL
         .into_iter()
+        .filter(|operation| *operation != FileOperation::ReadLine)
         .map(|operation| {
             let symbol = names
                 .declare_function(operation.primitive_name())
@@ -325,6 +327,14 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .collect::<Vec<_>>();
     // SPEC-0927：koven.net 的 release token 与 socket 原语继续追加在末尾。
     let net = names.register_net_names();
+    // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变。
+    let read_line = names
+        .declare_function(FileOperation::ReadLine.primitive_name())
+        .expect("file primitive names must remain unique");
+    file_primitives.push((
+        read_line,
+        IntrinsicCallable::Primitive(StandardPrimitiveKind::File(FileOperation::ReadLine)),
+    ));
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -555,6 +565,7 @@ mod tests {
             "netAdopt",
             "netLocalAddr",
             "netClose",
+            "stdinReadLine",
         ]);
         let actual = first_names
             .symbols()

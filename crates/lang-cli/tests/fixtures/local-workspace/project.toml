@@ -1,0 +1,5 @@
+schema = "koven.project"
+version = 1
+
+[workspace]
+members = ["apps/report", "apps/audit", "libs/textkit"]

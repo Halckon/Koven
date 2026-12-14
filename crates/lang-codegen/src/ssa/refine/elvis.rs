@@ -801,7 +801,7 @@ pub(super) fn owned_call_temporary_join(
     .then_some((source, payload))
 }
 
-/// SPEC-0922/0957: the builder requires both edges to reach the join with the same
+/// SPEC-0922/0964: the builder requires both edges to reach the join with the same
 /// active views. A binding dropped on one Elvis branch exit must therefore end on the
 /// other edge too: on the other branch exit, or (for the present edge) at its last use
 /// inside the fallback. Only the operand's own retirement and bindings that can never
@@ -854,7 +854,7 @@ fn branch_exits_balanced(
         })
 }
 
-/// SPEC-0921/0957: the frontend plans an unselected Elvis fallback as a read, so a
+/// SPEC-0921/0964: the frontend plans an unselected Elvis fallback as a read, so a
 /// fallback that is itself a MoveOnly place (`s() ?: loc`) would deliver a binding the
 /// planner still owns. Calls, operators and projections inside the fallback produce
 /// fresh values and are planned normally.

@@ -7,6 +7,7 @@ use super::*;
 mod basic_ownership;
 mod finite_owned_loop;
 mod manual;
+mod project_graph;
 
 const PROVIDER_URI: &str = "untitled:/z-provider.ko";
 const CONSUMER_URI: &str = "file:///a-consumer.ko";
