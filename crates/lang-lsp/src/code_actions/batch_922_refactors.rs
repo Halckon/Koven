@@ -102,7 +102,7 @@ fn add_unit_return_refactors(
         }
         match form {
             FunctionForm::ImplicitUnitBlock(body_stmt) => {
-                if unit_shadowed {
+                if unit_shadowed || unit_shadowed_by_type_param(parsed, text, node.span()) {
                     continue;
                 }
                 let Ok(body_node) = parsed.ast().statements().get(*body_stmt) else {
@@ -474,6 +474,35 @@ fn has_comment_in_range(lexemes: &[Lexeme], text: &str, start: usize, end: usize
             && let Some(slice) = text.get(lexeme.span().start()..lexeme.span().end())
             && (slice.starts_with("//") || slice.starts_with("/*"))
         {
+            return true;
+        }
+    }
+    false
+}
+
+fn unit_shadowed_by_type_param(
+    parsed: &ParsedFile,
+    text: &str,
+    fn_span: lang_frontend::source::Span,
+) -> bool {
+    for (_, item_node) in parsed.ast().items().iter() {
+        let sp = item_node.span();
+        if sp.source_id() != fn_span.source_id()
+            || sp.start() > fn_span.start()
+            || fn_span.end() > sp.end()
+        {
+            continue;
+        }
+        let type_params = match item_node.payload() {
+            Item::Function {
+                type_parameters, ..
+            } => type_parameters.as_slice(),
+            Item::Classifier(classifier) => classifier.type_parameters.as_slice(),
+            _ => continue,
+        };
+        if type_params.iter().any(|tp| {
+            matches!(tp.name, NameMarker::Present(nsp) if text.get(nsp.start()..nsp.end()) == Some("Unit"))
+        }) {
             return true;
         }
     }

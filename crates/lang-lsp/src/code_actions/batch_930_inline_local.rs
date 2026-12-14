@@ -6,8 +6,8 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{CompilationUnitNames, SourceUnitId, UnitReferenceTarget, UnitSymbolId},
     parser::{
-        BinaryOperator, Expression, Item, LiteralKind, NameMarker, ParsedFile, Statement,
-        StringPart, VariableKind,
+        BinaryOperator, Expression, Item, LiteralKind, NameMarker, ParameterModeMarker, ParsedFile,
+        Statement, StringPart, VariableKind,
     },
     source::{SourceId, SourceMap, Span},
     type_checking::{CompilationUnitTypes, UnitExpressionId},
@@ -16,6 +16,7 @@ use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit
 
 use super::{build_single_file_edits, ranges_overlap};
 use crate::{
+    completion::intrinsic_members::is_copyable_type,
     navigation_extras::collect_assignment_write_spans,
     position_adapter::{PositionMappingError, span_range, utf16_position},
 };
@@ -57,22 +58,75 @@ pub(super) fn add_inline_local_actions(
         })
         .collect();
 
-    // Collect all `var` local/item symbols in this file so we never inline an expression
-    // reading a mutable variable that could be mutated before a use site.
+    // Collect all `var` local/item symbols, `inout` parameters, and symbols passed via `&arg`
+    // or mutated through field/index assignment roots, plus all `var` field names in this file.
     let mut mutable_syms: BTreeSet<UnitSymbolId> = written_syms.clone();
+    let mut mutable_field_names: BTreeSet<String> = BTreeSet::new();
     for (_, item_node) in parsed.ast().items().iter() {
-        if let Item::Variable {
-            kind: VariableKind::Var,
-            name: NameMarker::Present(nspan),
-            ..
-        } = item_node.payload()
-            && let Some(sym) = unit_names
-                .resolution()
-                .symbols()
-                .iter()
-                .find(|s| s.span() == *nspan)
-        {
-            mutable_syms.insert(UnitSymbolId::new(source_unit, sym.id()));
+        match item_node.payload() {
+            Item::Variable {
+                kind: VariableKind::Var,
+                name: NameMarker::Present(nspan),
+                ..
+            } => {
+                if let Some(sym) = unit_names
+                    .resolution()
+                    .symbols()
+                    .iter()
+                    .find(|s| s.span() == *nspan)
+                {
+                    mutable_syms.insert(UnitSymbolId::new(source_unit, sym.id()));
+                }
+                if let Some(fname) = text.get(nspan.start()..nspan.end()) {
+                    mutable_field_names.insert(fname.to_owned());
+                }
+            }
+            Item::Function { parameters, .. } => {
+                for param in parameters {
+                    if matches!(param.mode_marker, Some(ParameterModeMarker::Inout(_)))
+                        && let NameMarker::Present(nspan) = param.name
+                        && let Some(sym) = unit_names
+                            .resolution()
+                            .symbols()
+                            .iter()
+                            .find(|s| s.span() == nspan)
+                    {
+                        mutable_syms.insert(UnitSymbolId::new(source_unit, sym.id()));
+                    }
+                }
+            }
+            Item::Classifier(decl) => {
+                if let Some(ctor) = &decl.primary_constructor {
+                    for field in &ctor.fields {
+                        if field.kind == VariableKind::Var
+                            && let NameMarker::Present(nspan) = field.name
+                            && let Some(fname) = text.get(nspan.start()..nspan.end())
+                        {
+                            mutable_field_names.insert(fname.to_owned());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (_, expr_node) in parsed.ast().expressions().iter() {
+        match expr_node.payload() {
+            Expression::Assignment { target, .. } => {
+                if let Some(root_span) = place_root_span(parsed, *target) {
+                    insert_ref_symbol_at(names, source_unit, root_span, &mut mutable_syms);
+                }
+            }
+            Expression::Call { arguments, .. } => {
+                for arg in arguments {
+                    if matches!(arg.mode_marker, Some(ParameterModeMarker::Inout(_)))
+                        && let Some(root_span) = place_root_span(parsed, arg.value)
+                    {
+                        insert_ref_symbol_at(names, source_unit, root_span, &mut mutable_syms);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -149,7 +203,9 @@ pub(super) fn add_inline_local_actions(
         }
 
         // Locate enclosing statement container and declaration index.
-        let Some((container_elements, decl_idx)) = find_enclosing_elements(parsed, stmt_id) else {
+        let Some((container_span, container_elements, decl_idx)) =
+            find_enclosing_elements(parsed, stmt_id)
+        else {
             continue;
         };
 
@@ -174,6 +230,28 @@ pub(super) fn add_inline_local_actions(
             continue;
         }
 
+        let is_simple_name = matches!(init_node.payload(), Expression::Name | Expression::This);
+
+        // Smart-cast / flow-narrowing guard: Koven narrows local names (e.g. `if (x != null)`),
+        // not member accesses or compound expressions.
+        if !is_simple_name && any_use_participates_in_narrowing(parsed, &use_spans) {
+            continue;
+        }
+
+        // Non-Copyable / move-only guard: duplicating or looping a non-Copyable non-name
+        // initializer duplicates allocations or triggers move errors (L0131).
+        if !is_simple_name
+            && let Some(init_ty) =
+                typed.expression_type(UnitExpressionId::new(source_unit, *initializer))
+            && !is_copyable_type(init_ty, typed)
+            && (use_spans.len() > 1
+                || use_spans
+                    .iter()
+                    .any(|u| is_inside_loop_or_lambda(parsed, container_span, *u)))
+        {
+            continue;
+        }
+
         // Shadowing guard: reject if any referenced identifier is shadowed at any use site.
         if has_shadowing_at_uses(
             parsed,
@@ -187,8 +265,8 @@ pub(super) fn add_inline_local_actions(
             continue;
         }
 
-        // Purity / side-effect / loop-capture guard.
-        let pure = is_pure_expr(parsed, *initializer);
+        // Purity / side-effect / evaluation-order / loop-capture guard.
+        let pure = is_pure_expr(parsed, text, &mutable_field_names, *initializer);
         if !pure {
             if use_spans.len() != 1 {
                 continue;
@@ -206,6 +284,16 @@ pub(super) fn add_inline_local_actions(
                 continue;
             }
             if is_inside_conditional_or_loop(parsed, next_stmt.span(), use_span) {
+                continue;
+            }
+            if has_earlier_effectful_sibling(
+                parsed,
+                names,
+                source_unit,
+                &mutable_syms,
+                next_stmt.span(),
+                use_span,
+            ) {
                 continue;
             }
         }
@@ -248,10 +336,41 @@ pub(super) fn add_inline_local_actions(
     Ok(())
 }
 
+fn place_root_span(parsed: &ParsedFile, mut expr_id: ExpressionId) -> Option<Span> {
+    let exprs = parsed.ast().expressions();
+    loop {
+        let node = exprs.get(expr_id).ok()?;
+        match node.payload() {
+            Expression::Group { expression } => expr_id = *expression,
+            Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
+                expr_id = *receiver;
+            }
+            Expression::Name => return Some(node.span()),
+            _ => return None,
+        }
+    }
+}
+
+fn insert_ref_symbol_at(
+    names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
+    span: Span,
+    out: &mut BTreeSet<UnitSymbolId>,
+) {
+    for r in names.references() {
+        if r.source_unit() == source_unit
+            && r.span() == span
+            && let UnitReferenceTarget::Symbol(sym) = r.target()
+        {
+            out.insert(*sym);
+        }
+    }
+}
+
 fn find_enclosing_elements(
     parsed: &ParsedFile,
     target: StatementId,
-) -> Option<(&[StatementId], usize)> {
+) -> Option<(Span, &[StatementId], usize)> {
     for (_, node) in parsed.ast().statements().iter() {
         let elems = match node.payload() {
             Statement::Block { elements }
@@ -260,10 +379,144 @@ fn find_enclosing_elements(
             _ => continue,
         };
         if let Some(pos) = elems.iter().position(|id| *id == target) {
-            return Some((elems, pos));
+            return Some((node.span(), elems, pos));
         }
     }
     None
+}
+
+fn any_use_participates_in_narrowing(parsed: &ParsedFile, use_spans: &[Span]) -> bool {
+    let exprs = parsed.ast().expressions();
+    let use_ids: Vec<ExpressionId> = exprs
+        .iter()
+        .filter(|(_, n)| matches!(n.payload(), Expression::Name) && use_spans.contains(&n.span()))
+        .map(|(id, _)| id)
+        .collect();
+    if use_ids.is_empty() {
+        return false;
+    }
+    for (_, node) in exprs.iter() {
+        match node.payload() {
+            Expression::Binary {
+                operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+                left,
+                right,
+                ..
+            } => {
+                let left_is_null = exprs
+                    .get(*left)
+                    .is_ok_and(|n| matches!(n.payload(), Expression::Literal(LiteralKind::Null)));
+                let right_is_null = exprs
+                    .get(*right)
+                    .is_ok_and(|n| matches!(n.payload(), Expression::Literal(LiteralKind::Null)));
+                if (use_ids.contains(left) && right_is_null)
+                    || (use_ids.contains(right) && left_is_null)
+                {
+                    return true;
+                }
+            }
+            Expression::TypeTest { expression, .. } if use_ids.contains(expression) => {
+                return true;
+            }
+            Expression::When {
+                subject: Some(subj),
+                ..
+            } if use_ids.contains(subj) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_inside_loop_or_lambda(parsed: &ParsedFile, outer_span: Span, use_span: Span) -> bool {
+    for (_, stmt) in parsed.ast().statements().iter() {
+        let s = stmt.span();
+        if s.start() < outer_span.start() || s.end() > outer_span.end() {
+            continue;
+        }
+        if matches!(
+            stmt.payload(),
+            Statement::For { .. } | Statement::While { .. } | Statement::Loop { .. }
+        ) && s.start() <= use_span.start()
+            && use_span.end() <= s.end()
+        {
+            return true;
+        }
+    }
+    for (_, expr) in parsed.ast().expressions().iter() {
+        let s = expr.span();
+        if s.start() < outer_span.start() || s.end() > outer_span.end() {
+            continue;
+        }
+        if matches!(expr.payload(), Expression::Lambda { .. })
+            && s.start() <= use_span.start()
+            && use_span.end() <= s.end()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_earlier_effectful_sibling(
+    parsed: &ParsedFile,
+    names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
+    mutable_syms: &BTreeSet<UnitSymbolId>,
+    stmt_span: Span,
+    use_span: Span,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    // Collect callees of `Call` expressions that wrap `use_span` (e.g. `foo(x)` where `foo` is
+    // merely the target identifier of the call evaluating `x`).
+    let mut wrapping_callees: Vec<ExpressionId> = Vec::new();
+    for (_, node) in exprs.iter() {
+        let sp = node.span();
+        if sp.start() >= stmt_span.start()
+            && sp.end() <= stmt_span.end()
+            && sp.start() <= use_span.start()
+            && use_span.end() <= sp.end()
+            && let Expression::Call { callee, .. } = node.payload()
+        {
+            wrapping_callees.push(*callee);
+        }
+    }
+
+    for (id, node) in exprs.iter() {
+        let sp = node.span();
+        if sp.start() < stmt_span.start() || sp.end() > use_span.start() {
+            continue;
+        }
+        if wrapping_callees.contains(&id) && matches!(node.payload(), Expression::Name) {
+            continue;
+        }
+        match node.payload() {
+            Expression::Call { .. }
+            | Expression::Assignment { .. }
+            | Expression::Member { .. }
+            | Expression::Index { .. }
+            | Expression::NonNullAssert { .. }
+            | Expression::Propagate { .. }
+            | Expression::Binary {
+                operator: BinaryOperator::Divide | BinaryOperator::Remainder,
+                ..
+            } => return true,
+            Expression::Name => {
+                let reads_mutable = names.references().iter().any(|r| {
+                    r.source_unit() == source_unit
+                        && r.span() == sp
+                        && matches!(r.target(), UnitReferenceTarget::Symbol(s) if mutable_syms.contains(s))
+                });
+                if reads_mutable {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn has_shadowing_at_uses(
@@ -288,8 +541,6 @@ fn has_shadowing_at_uses(
                 continue;
             }
             let sym_span = sym.span();
-            // Check if this different symbol with the same name is declared in a scope
-            // that encloses any use site (and after the original `val` declaration).
             for use_span in use_spans {
                 if sym_span.start() < use_span.start()
                     && scope_of_symbol_encloses(parsed, sym_span, *use_span)
@@ -304,7 +555,6 @@ fn has_shadowing_at_uses(
 }
 
 fn scope_of_symbol_encloses(parsed: &ParsedFile, sym_span: Span, target_span: Span) -> bool {
-    // Find innermost block/control/lambda/for statement containing `sym_span`.
     let scope_span = parsed
         .ast()
         .statements()
@@ -325,21 +575,48 @@ fn scope_of_symbol_encloses(parsed: &ParsedFile, sym_span: Span, target_span: Sp
     scope_span.is_some_and(|s| s.start() <= target_span.start() && target_span.end() <= s.end())
 }
 
-fn is_pure_expr(parsed: &ParsedFile, expr_id: ExpressionId) -> bool {
+fn is_pure_expr(
+    parsed: &ParsedFile,
+    text: &str,
+    mutable_field_names: &BTreeSet<String>,
+    expr_id: ExpressionId,
+) -> bool {
     let Ok(node) = parsed.ast().expressions().get(expr_id) else {
         return false;
     };
     match node.payload() {
         Expression::Name | Expression::This | Expression::Literal(_) => true,
-        Expression::Group { expression } => is_pure_expr(parsed, *expression),
-        Expression::Prefix { operand, .. } => is_pure_expr(parsed, *operand),
-        Expression::Member { receiver, .. } => is_pure_expr(parsed, *receiver),
-        Expression::Binary { left, right, .. } => {
-            is_pure_expr(parsed, *left) && is_pure_expr(parsed, *right)
+        Expression::Group { expression } => {
+            is_pure_expr(parsed, text, mutable_field_names, *expression)
+        }
+        Expression::Prefix { operand, .. } => {
+            is_pure_expr(parsed, text, mutable_field_names, *operand)
+        }
+        Expression::Member {
+            receiver,
+            name_span,
+            ..
+        } => {
+            let field_mutable = text
+                .get(name_span.start()..name_span.end())
+                .is_none_or(|n| mutable_field_names.contains(n));
+            !field_mutable && is_pure_expr(parsed, text, mutable_field_names, *receiver)
+        }
+        Expression::Binary {
+            operator,
+            left,
+            right,
+            ..
+        } => {
+            !matches!(operator, BinaryOperator::Divide | BinaryOperator::Remainder)
+                && is_pure_expr(parsed, text, mutable_field_names, *left)
+                && is_pure_expr(parsed, text, mutable_field_names, *right)
         }
         Expression::String { parts } => parts.iter().all(|part| match part {
             StringPart::Text(_) => true,
-            StringPart::Interpolation { expression, .. } => is_pure_expr(parsed, *expression),
+            StringPart::Interpolation { expression, .. } => {
+                is_pure_expr(parsed, text, mutable_field_names, *expression)
+            }
             StringPart::Error(_) => false,
         }),
         _ => false,
@@ -427,6 +704,12 @@ fn is_embedded_operand(parsed: &ParsedFile, use_span: Span) -> bool {
             Expression::Member { receiver, .. } => *receiver == use_expr_id,
             Expression::Call { callee, .. } => *callee == use_expr_id,
             Expression::Index { receiver, .. } => *receiver == use_expr_id,
+            Expression::NonNullAssert { operand, .. } => *operand == use_expr_id,
+            Expression::Propagate { value, .. } => *value == use_expr_id,
+            Expression::CallableReference {
+                receiver: Some(receiver),
+                ..
+            } => *receiver == use_expr_id,
             Expression::Cast { expression, .. } | Expression::TypeTest { expression, .. } => {
                 *expression == use_expr_id
             }

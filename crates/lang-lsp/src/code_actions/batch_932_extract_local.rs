@@ -1,21 +1,29 @@
 //! SPEC-0392 §932: 语义安全的 `Extract local variable` 重构（`CodeActionKind::REFACTOR_EXTRACT`）。
 //!
 //! 仅当选区精确匹配一个非平凡、非 `Unit`/`Nothing` 表达式，且提升到最近块级语句前不会跨越短路求值、
-//! 空安全调用、条件分支、循环或 lambda 边界时提供；自动选择不与当前文件符号冲突的局部变量名。
+//! 空安全调用、条件分支、循环、lambda、求值顺序或所有权/可变位置边界时提供；自动选择不与当前文件符号冲突的局部变量名。
 
 use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{CompilationUnitNames, SourceUnitId},
-    parser::{BinaryOperator, Expression, Item, ParsedFile, Statement},
+    parser::{
+        BinaryOperator, Expression, Item, LiteralKind, ParameterModeMarker, ParsedFile, Statement,
+    },
     source::{SourceId, SourceMap, Span},
-    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitTypeKind,
+    },
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri};
 
 use super::build_single_file_edits;
-use crate::position_adapter::{PositionMappingError, span_range, utf16_position};
+use crate::{
+    completion::intrinsic_members::is_copyable_type,
+    definition::callable_signature_for_target,
+    position_adapter::{PositionMappingError, span_range, utf16_position},
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_extract_local_actions(
@@ -64,6 +72,11 @@ pub(super) fn add_extract_local_actions(
 
     // Guard: never hoist across short-circuit RHS, safe-call args, conditionals, lambdas, or loops.
     if crosses_conditional_or_deferred_boundary(parsed, source_id, stmt_span, expr_span) {
+        return Ok(());
+    }
+
+    // Guard: never hoist an expression past earlier side-effecting subexpressions in the same statement.
+    if hoisting_reorders_side_effects(parsed, source_id, stmt_span, expr_span) {
         return Ok(());
     }
 
@@ -122,6 +135,12 @@ fn find_exact_expression(
     })
 }
 
+fn span_contains(outer: Span, inner: Span) -> bool {
+    outer.source_id() == inner.source_id()
+        && outer.start() <= inner.start()
+        && inner.end() <= outer.end()
+}
+
 fn is_extractable_expression(
     typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
@@ -130,7 +149,8 @@ fn is_extractable_expression(
     expr_id: ExpressionId,
     expr_span: Span,
 ) -> bool {
-    let Ok(expr_node) = parsed.ast().expressions().get(expr_id) else {
+    let exprs = parsed.ast().expressions();
+    let Ok(expr_node) = exprs.get(expr_id) else {
         return false;
     };
     if matches!(
@@ -143,17 +163,46 @@ fn is_extractable_expression(
             | Expression::Continue { .. }
             | Expression::Assignment { .. }
             | Expression::SuperMember { .. }
+            | Expression::Literal(LiteralKind::Null)
+            | Expression::Lambda { .. }
     ) {
         return false;
     }
 
-    // Reject if the expression is a call callee or assignment target.
-    for (_, node) in parsed.ast().expressions().iter() {
+    // Reject if the expression is a call callee, lies inside any assignment target, or lies
+    // inside an `&arg` (`inout`) call argument.
+    for (_, node) in exprs.iter() {
         match node.payload() {
-            Expression::Call { callee, .. } if *callee == expr_id => return false,
-            Expression::Assignment { target, .. } if *target == expr_id => return false,
+            Expression::Call {
+                callee, arguments, ..
+            } => {
+                if *callee == expr_id {
+                    return false;
+                }
+                for arg in arguments {
+                    if matches!(arg.mode_marker, Some(ParameterModeMarker::Inout(_)))
+                        && let Ok(arg_node) = exprs.get(arg.value)
+                        && span_contains(arg_node.span(), expr_span)
+                    {
+                        return false;
+                    }
+                }
+            }
+            Expression::Assignment { target, .. } => {
+                if let Ok(target_node) = exprs.get(*target)
+                    && span_contains(target_node.span(), expr_span)
+                {
+                    return false;
+                }
+            }
             _ => {}
         }
+    }
+
+    // Reject if the expression lies inside the receiver of an `inout`-receiver call or mutating
+    // container intrinsic.
+    if is_inside_mutating_receiver(typed, parsed, source_unit, expr_span) {
+        return false;
     }
 
     // Reject if the expression is already the entire initializer of a variable/constant/destructuring.
@@ -179,15 +228,49 @@ fn is_extractable_expression(
     let Some(ty_id) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
         return false;
     };
-    match typed.types().get(ty_id) {
-        None
-        | Some(UnitTypeKind::Error)
-        | Some(UnitTypeKind::Builtin(BuiltinType::Unit | BuiltinType::Nothing)) => return false,
-        Some(_) => {}
+    let Some(ty_kind) = typed.types().get(ty_id) else {
+        return false;
+    };
+    if matches!(
+        ty_kind,
+        UnitTypeKind::Error
+            | UnitTypeKind::Deferred(_)
+            | UnitTypeKind::Builtin(BuiltinType::Unit | BuiltinType::Nothing)
+    ) {
+        return false;
+    }
+
+    // Contextual literal guard: extracting `1` when expected type is `Long` (or float literal
+    // when expected type is not `Double`) changes its inferred type in `val value = 1`.
+    match expr_node.payload() {
+        Expression::Literal(LiteralKind::Integer(_))
+            if !matches!(
+                ty_kind,
+                UnitTypeKind::Builtin(BuiltinType::Int) | UnitTypeKind::IntegerLiteral(_)
+            ) =>
+        {
+            return false;
+        }
+        Expression::Literal(LiteralKind::Float(_))
+            if !matches!(ty_kind, UnitTypeKind::Builtin(BuiltinType::Double)) =>
+        {
+            return false;
+        }
+        _ => {}
+    }
+
+    // Ownership guard: extracting a non-Copyable field/index place (e.g. `o.inner`) attempts to
+    // move out of a borrowed receiver (`L0133`).
+    if matches!(
+        expr_node.payload(),
+        Expression::Member { .. } | Expression::Index { .. }
+    ) && !is_copyable_type(ty_id, typed)
+    {
+        return false;
     }
 
     // Reject expressions containing control-flow exits, assignments, or syntax errors.
-    for (_, node) in parsed.ast().expressions().iter() {
+    for (_, node) in exprs.iter() {
         let sp = node.span();
         if sp.source_id() == source_id
             && sp.start() >= expr_span.start()
@@ -206,6 +289,66 @@ fn is_extractable_expression(
     }
 
     true
+}
+
+fn is_inside_mutating_receiver(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    expr_span: Span,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    for call in typed.calls() {
+        if call.expression().source_unit() != source_unit {
+            continue;
+        }
+        let Some(callable) = callable_signature_for_target(typed, call.target()) else {
+            continue;
+        };
+        if callable.receiver().map(|r| r.mode()) != Some(ParameterMode::Inout) {
+            continue;
+        }
+        let Ok(call_node) = exprs.get(call.expression().expression()) else {
+            continue;
+        };
+        let Expression::Call { mut callee, .. } = *call_node.payload() else {
+            continue;
+        };
+        while let Ok(callee_node) = exprs.get(callee) {
+            match callee_node.payload() {
+                Expression::Group { expression } => callee = *expression,
+                Expression::Member { receiver, .. } => {
+                    if let Ok(recv_node) = exprs.get(*receiver)
+                        && span_contains(recv_node.span(), expr_span)
+                    {
+                        return true;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    for recv in typed
+        .container_appends()
+        .iter()
+        .map(|d| d.receiver())
+        .chain(typed.container_clears().iter().map(|d| d.receiver()))
+        .chain(typed.container_remove_ats().iter().map(|d| d.receiver()))
+        .chain(typed.container_remove_lasts().iter().map(|d| d.receiver()))
+        .chain(typed.container_remove_firsts().iter().map(|d| d.receiver()))
+        .chain(typed.container_insert_ats().iter().map(|d| d.receiver()))
+        .chain(typed.map_puts().iter().map(|d| d.receiver()))
+        .chain(typed.map_removes().iter().map(|d| d.receiver()))
+    {
+        if recv.source_unit() == source_unit
+            && let Ok(recv_node) = exprs.get(recv.expression())
+            && span_contains(recv_node.span(), expr_span)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn innermost_block_statement(
@@ -305,6 +448,14 @@ fn crosses_conditional_or_deferred_boundary(
             {
                 return true;
             }
+            Expression::Index { receiver, index }
+                if expr_contains_safe_member(parsed, *receiver)
+                    && exprs
+                        .get(*index)
+                        .is_ok_and(|idx_node| span_contains(idx_node.span(), expr_span)) =>
+            {
+                return true;
+            }
             _ => {}
         }
     }
@@ -329,6 +480,95 @@ fn crosses_conditional_or_deferred_boundary(
     false
 }
 
+fn hoisting_reorders_side_effects(
+    parsed: &ParsedFile,
+    source_id: SourceId,
+    stmt_span: Span,
+    expr_span: Span,
+) -> bool {
+    let exprs = parsed.ast().expressions();
+    let mut extracted_has_effects = false;
+    let mut extracted_observes_state = false;
+    for (_, node) in exprs.iter() {
+        let sp = node.span();
+        if sp.source_id() != source_id
+            || sp.start() < expr_span.start()
+            || sp.end() > expr_span.end()
+        {
+            continue;
+        }
+        match node.payload() {
+            Expression::Call { .. }
+            | Expression::Propagate { .. }
+            | Expression::NonNullAssert { .. }
+            | Expression::Binary {
+                operator: BinaryOperator::Divide | BinaryOperator::Remainder,
+                ..
+            } => {
+                extracted_has_effects = true;
+                extracted_observes_state = true;
+            }
+            Expression::Member { .. } | Expression::Index { .. } => {
+                extracted_observes_state = true;
+            }
+            _ => {}
+        }
+    }
+    if !extracted_has_effects && !extracted_observes_state {
+        return false;
+    }
+
+    // Callees of calls wrapping `expr_span` are call targets, not independent side-effect siblings
+    // when they are plain identifiers (e.g. `foo(bar())`).
+    let mut wrapping_callees: Vec<ExpressionId> = Vec::new();
+    for (_, node) in exprs.iter() {
+        let sp = node.span();
+        if sp.source_id() == source_id
+            && sp.start() >= stmt_span.start()
+            && sp.end() <= stmt_span.end()
+            && sp.start() <= expr_span.start()
+            && expr_span.end() <= sp.end()
+            && let Expression::Call { callee, .. } = node.payload()
+        {
+            wrapping_callees.push(*callee);
+        }
+    }
+
+    for (id, node) in exprs.iter() {
+        let sp = node.span();
+        if sp.source_id() != source_id
+            || sp.start() < stmt_span.start()
+            || sp.end() > expr_span.start()
+        {
+            continue;
+        }
+        if wrapping_callees.contains(&id) && matches!(node.payload(), Expression::Name) {
+            continue;
+        }
+        let earlier_has_effects = matches!(
+            node.payload(),
+            Expression::Call { .. }
+                | Expression::Assignment { .. }
+                | Expression::Propagate { .. }
+                | Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: BinaryOperator::Divide | BinaryOperator::Remainder,
+                    ..
+                }
+        );
+        let earlier_reads_state = matches!(
+            node.payload(),
+            Expression::Name | Expression::Member { .. } | Expression::Index { .. }
+        );
+        if (extracted_observes_state && earlier_has_effects)
+            || (extracted_has_effects && (earlier_has_effects || earlier_reads_state))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn expr_contains_safe_member(parsed: &ParsedFile, mut expr_id: ExpressionId) -> bool {
     let exprs = parsed.ast().expressions();
     loop {
@@ -341,9 +581,12 @@ fn expr_contains_safe_member(parsed: &ParsedFile, mut expr_id: ExpressionId) -> 
                 receiver,
                 safe: false,
                 ..
-            } => expr_id = *receiver,
+            }
+            | Expression::Index { receiver, .. } => expr_id = *receiver,
             Expression::Call { callee, .. } => expr_id = *callee,
             Expression::Group { expression } => expr_id = *expression,
+            Expression::NonNullAssert { operand, .. } => expr_id = *operand,
+            Expression::Propagate { value, .. } => expr_id = *value,
             _ => return false,
         }
     }
@@ -357,9 +600,6 @@ fn choose_fresh_local_name(
     source_id: SourceId,
     stmt_span: Span,
 ) -> String {
-    // Scope collision check to the innermost enclosing function/deinit (plus any non-function
-    // symbols and referenced identifiers inside the enclosing function) so sibling functions'
-    // locals do not force numbered names.
     let mut fn_spans: Vec<Span> = Vec::new();
     let mut enclosing_fn: Option<Span> = None;
     for (_, item_node) in parsed.ast().items().iter() {

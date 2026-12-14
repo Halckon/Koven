@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind},
-    parser::{Item, ParsedFile},
+    name_resolution::SourceUnitId,
+    parser::{Expression, FunctionForm, Item, ParsedFile},
     source::{SourceId, SourceMap},
-    type_checking::{BuiltinType, CompilationUnitTypes, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitTypeId, UnitTypeKind, UnitTypeRefId},
 };
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, InsertTextFormat, Range, TextEdit,
@@ -21,6 +22,7 @@ pub(super) fn add_postfix_completions(
     typed: &CompilationUnitTypes,
     sources: &SourceMap,
     parsed_file: Option<&ParsedFile>,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     tokens_before_dot: &[Lexeme],
@@ -60,8 +62,17 @@ pub(super) fn add_postfix_completions(
         typed.types().get(receiver_ty),
         Some(UnitTypeKind::Builtin(BuiltinType::Boolean))
     );
+    let is_value_type = !matches!(
+        typed.types().get(receiver_ty),
+        None | Some(
+            UnitTypeKind::Error
+                | UnitTypeKind::Deferred(_)
+                | UnitTypeKind::Builtin(BuiltinType::Unit | BuiltinType::Nothing)
+        )
+    );
     let stmt_start = is_statement_start(text, tokens_before_dot, expr_start);
-    let in_callable = is_inside_callable(parsed_file, expr_start);
+    let can_return_value = is_value_type
+        && enclosing_function_returns_value(parsed_file, typed, source_unit, expr_start);
     let indent = line_indent_at(text, expr_start);
 
     // 1. `.not` — Boolean receiver in any expression or statement position, preserving precedence.
@@ -102,8 +113,8 @@ pub(super) fn add_postfix_completions(
         );
     }
 
-    // 3. `.return` — Statement start inside a function / callable body.
-    if in_callable && matches_prefix("return", prefix_lower) {
+    // 3. `.return` — Statement start inside a non-Unit function body.
+    if can_return_value && matches_prefix("return", prefix_lower) {
         let replacement = format!("return {expr_text}");
         insert_postfix_item(
             items,
@@ -115,8 +126,8 @@ pub(super) fn add_postfix_completions(
         );
     }
 
-    // 4. `.val` / `.var` — Statement start binding.
-    if matches_prefix("val", prefix_lower) {
+    // 4. `.val` / `.var` — Statement start binding for value expressions.
+    if is_value_type && matches_prefix("val", prefix_lower) {
         let replacement = if snippet_support {
             format!("val ${{1:value}} = {expr_text}")
         } else {
@@ -131,7 +142,7 @@ pub(super) fn add_postfix_completions(
             snippet_support,
         );
     }
-    if matches_prefix("var", prefix_lower) {
+    if is_value_type && matches_prefix("var", prefix_lower) {
         let replacement = if snippet_support {
             format!("var ${{1:value}} = {expr_text}")
         } else {
@@ -239,15 +250,55 @@ fn is_statement_start(text: &str, tokens_before_dot: &[Lexeme], expr_start: usiz
     )
 }
 
-fn is_inside_callable(parsed_file: Option<&ParsedFile>, offset: usize) -> bool {
+fn enclosing_function_returns_value(
+    parsed_file: Option<&ParsedFile>,
+    typed: &CompilationUnitTypes,
+    source_unit: SourceUnitId,
+    offset: usize,
+) -> bool {
     let Some(parsed) = parsed_file else {
         return false;
     };
-    parsed.ast().items().iter().any(|(_, node)| {
-        matches!(node.payload(), Item::Function { .. } | Item::Deinit { .. })
-            && node.span().start() <= offset
-            && offset <= node.span().end()
-    })
+    let innermost_item = parsed
+        .ast()
+        .items()
+        .iter()
+        .filter(|(_, node)| {
+            matches!(node.payload(), Item::Function { .. } | Item::Deinit { .. })
+                && node.span().start() <= offset
+                && offset <= node.span().end()
+        })
+        .min_by_key(|(_, node)| node.span().len())
+        .map(|(_, node)| node);
+    let Some(item_node) = innermost_item else {
+        return false;
+    };
+    // Reject if an inner lambda sits inside the enclosing function around `offset`.
+    let inside_inner_lambda = parsed.ast().expressions().iter().any(|(_, expr)| {
+        matches!(expr.payload(), Expression::Lambda { .. })
+            && expr.span().start() >= item_node.span().start()
+            && expr.span().end() <= item_node.span().end()
+            && expr.span().start() <= offset
+            && offset <= expr.span().end()
+    });
+    if inside_inner_lambda {
+        return false;
+    }
+    let Item::Function { form, .. } = item_node.payload() else {
+        return false;
+    };
+    let FunctionForm::Explicit { type_ref, .. } = form else {
+        return false;
+    };
+    typed
+        .signatures()
+        .type_ref_type(UnitTypeRefId::new(source_unit, *type_ref))
+        .is_some_and(|ret_ty| {
+            !matches!(
+                typed.types().get(ret_ty),
+                None | Some(UnitTypeKind::Error | UnitTypeKind::Builtin(BuiltinType::Unit))
+            )
+        })
 }
 
 fn line_indent_at(text: &str, offset: usize) -> &str {

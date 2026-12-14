@@ -2,7 +2,7 @@
 
 use lang_frontend::{
     name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId},
-    parser::{Expression, ParsedFile},
+    parser::{Expression, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap},
     type_checking::CompilationUnitTypes,
 };
@@ -52,6 +52,9 @@ pub(super) fn add_missing_when_branch_actions(
         };
         let when_range = span_range(sources, node.span())?;
         if !ranges_overlap(when_range, requested_range) {
+            continue;
+        }
+        if is_error_shadowed_at(parsed, text, node.span()) {
             continue;
         }
         let missing = missing_when_branches(
@@ -138,4 +141,66 @@ fn line_indent_at(text: &str, offset: usize) -> &str {
         .take_while(|b| *b == b' ' || *b == b'\t')
         .count();
     &tail[..indent_len]
+}
+
+fn is_error_shadowed_at(
+    parsed: &ParsedFile,
+    text: &str,
+    when_span: lang_frontend::source::Span,
+) -> bool {
+    let is_error_name = |marker: &NameMarker| matches!(marker, NameMarker::Present(sp) if text.get(sp.start()..sp.end()) == Some("error"));
+    for (_, item_node) in parsed.ast().items().iter() {
+        let sp = item_node.span();
+        if sp.source_id() != when_span.source_id() {
+            continue;
+        }
+        match item_node.payload() {
+            Item::Function {
+                name, parameters, ..
+            } => {
+                if is_error_name(name) {
+                    return true;
+                }
+                if sp.start() <= when_span.start()
+                    && when_span.end() <= sp.end()
+                    && parameters.iter().any(|p| is_error_name(&p.name))
+                {
+                    return true;
+                }
+            }
+            Item::Variable { name, .. } | Item::Constant { name, .. }
+                if is_error_name(name) && sp.start() < when_span.start() =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    for (_, stmt_node) in parsed.ast().statements().iter() {
+        let sp = stmt_node.span();
+        if sp.source_id() != when_span.source_id() || sp.start() >= when_span.start() {
+            continue;
+        }
+        match stmt_node.payload() {
+            Statement::LocalDestructuring { bindings, .. }
+                if bindings.iter().any(is_error_name) =>
+            {
+                return true;
+            }
+            Statement::For { binding, .. }
+                if sp.start() <= when_span.start()
+                    && when_span.end() <= sp.end()
+                    && match binding {
+                        lang_frontend::parser::ForBinding::Name(m) => is_error_name(m),
+                        lang_frontend::parser::ForBinding::Destructuring { names, .. } => {
+                            names.iter().any(is_error_name)
+                        }
+                    } =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }

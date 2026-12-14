@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::StatementId,
+    lexer::{Lexeme, LexemeKind, TokenKind, TriviaKind, lex},
     name_resolution::SourceUnitId,
     parser::{Expression, Item, NameMarker, ParsedFile, Statement},
-    source::{SourceId, SourceMap},
+    source::{SourceId, SourceMap, Span},
     type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -30,13 +31,15 @@ pub(super) fn add_remove_redundant_else_actions(
     actions: &mut Vec<CodeActionOrCommand>,
 ) -> Result<(), PositionMappingError> {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lexed = lex(sources, source_id).ok();
+    let lexemes: &[Lexeme] = lexed.as_ref().map_or(&[], |l| l.lexemes());
     let mut emitted_spans: BTreeSet<(usize, usize)> = BTreeSet::new();
 
     for (_, container) in parsed.ast().statements().iter() {
         let Statement::Block { elements } = container.payload() else {
             continue;
         };
-        for &elem_id in elements {
+        for (elem_idx, &elem_id) in elements.iter().enumerate() {
             let Ok(elem_node) = parsed.ast().statements().get(elem_id) else {
                 continue;
             };
@@ -56,8 +59,8 @@ pub(super) fn add_remove_redundant_else_actions(
                 continue;
             };
             let if_span = if_node.span();
-            // Reject inner `else if` attached to an outer `if`.
-            if text[..if_span.start()].trim_end().ends_with("else") {
+            // Reject inner `else if` attached to an outer `if` (AST-based).
+            if is_else_branch_of_outer_if(parsed, elem_id) {
                 continue;
             }
             let Ok(then_node) = parsed.ast().statements().get(*then_branch) else {
@@ -69,9 +72,16 @@ pub(super) fn add_remove_redundant_else_actions(
             let Some(else_text) = text.get(else_node.span().start()..else_node.span().end()) else {
                 continue;
             };
+            let else_is_if = is_if_statement(parsed, *else_stmt_id);
+            let else_is_block = matches!(
+                else_node.payload(),
+                Statement::Block { .. } | Statement::ControlBody { .. }
+            ) && else_text.starts_with('{')
+                && else_text.ends_with('}');
+
             // For `else if (...)`, restrict trigger range to `if .. else if` header so placing
             // the cursor deeper inside the nested `else if`'s own `else` does not fire the outer `if`.
-            let trigger_end = if else_text.starts_with("if") {
+            let trigger_end = if else_is_if {
                 (else_node.span().start() + 2).max(else_span.end())
             } else {
                 if_span.end()
@@ -86,21 +96,40 @@ pub(super) fn add_remove_redundant_else_actions(
             if !definitely_exits(parsed, typed, source_unit, *then_branch) {
                 continue;
             }
+            // Comment-preservation guard: never silently drop comments between `then` and `else` body.
+            if slice_contains_comment(lexemes, then_node.span().end(), else_node.span().start()) {
+                continue;
+            }
+
             let if_indent = line_indent_at(text, if_span.start());
 
-            let ((rep_start, rep_end), replacement) = if else_text.starts_with("if") {
+            let ((rep_start, rep_end), replacement) = if else_is_if {
                 // `else if (...) ...` -> keep standalone `if (...) ...` on the next line.
                 (
                     (then_node.span().end(), else_node.span().start()),
                     format!("{nl}{if_indent}"),
                 )
-            } else if else_text.starts_with('{') && else_text.ends_with('}') {
-                // Scope-collision soundness guard: ensure unwrapping `{ ... }` does not collide
-                // with any local declared in the enclosing block.
+            } else if else_is_block {
+                // Scope-collision and shadowing soundness guard: ensure unwrapping `{ ... }` does
+                // not collide with enclosing locals/parameters or shadow names used in trailing statements.
                 let else_locals = direct_declared_names(parsed, *else_stmt_id, text);
-                let enclosing_locals = block_declared_names_except(parsed, elements, elem_id, text);
-                if else_locals.iter().any(|n| enclosing_locals.contains(n)) {
-                    continue;
+                if !else_locals.is_empty() {
+                    let enclosing_locals =
+                        block_declared_names_except(parsed, elements, elem_id, text);
+                    let enclosing_params = enclosing_callable_param_names(parsed, if_span, text);
+                    let trailing_idents = trailing_statement_identifiers(
+                        parsed,
+                        lexemes,
+                        &elements[elem_idx + 1..],
+                        text,
+                    );
+                    if else_locals.iter().any(|n| {
+                        enclosing_locals.contains(n)
+                            || enclosing_params.contains(n)
+                            || trailing_idents.contains(n)
+                    }) {
+                        continue;
+                    }
                 }
                 let inner = &else_text[1..else_text.len() - 1];
                 let promoted = reindent_block_inner(inner, if_indent, nl);
@@ -136,6 +165,100 @@ pub(super) fn add_remove_redundant_else_actions(
         }
     }
     Ok(())
+}
+
+fn is_else_branch_of_outer_if(parsed: &ParsedFile, stmt_id: StatementId) -> bool {
+    parsed.ast().expressions().iter().any(|(_, expr)| {
+        matches!(
+            expr.payload(),
+            Expression::If {
+                else_branch: Some(else_id),
+                ..
+            } if *else_id == stmt_id
+        )
+    })
+}
+
+fn is_if_statement(parsed: &ParsedFile, stmt_id: StatementId) -> bool {
+    let Ok(node) = parsed.ast().statements().get(stmt_id) else {
+        return false;
+    };
+    let Statement::Expression { expression } = node.payload() else {
+        return false;
+    };
+    parsed
+        .ast()
+        .expressions()
+        .get(*expression)
+        .is_ok_and(|expr| matches!(expr.payload(), Expression::If { .. }))
+}
+
+fn slice_contains_comment(lexemes: &[Lexeme], start: usize, end: usize) -> bool {
+    lexemes.iter().any(|lexeme| {
+        lexeme.span().start() >= start
+            && lexeme.span().end() <= end
+            && matches!(
+                lexeme.kind(),
+                LexemeKind::Trivia(TriviaKind::LineComment | TriviaKind::BlockComment)
+            )
+    })
+}
+
+fn enclosing_callable_param_names(parsed: &ParsedFile, span: Span, text: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for (_, item_node) in parsed.ast().items().iter() {
+        if item_node.span().start() <= span.start()
+            && span.end() <= item_node.span().end()
+            && let Item::Function { parameters, .. } = item_node.payload()
+        {
+            for param in parameters {
+                if let NameMarker::Present(nspan) = param.name
+                    && let Some(n) = text.get(nspan.start()..nspan.end())
+                {
+                    names.insert(n.to_owned());
+                }
+            }
+        }
+    }
+    for (_, expr_node) in parsed.ast().expressions().iter() {
+        if expr_node.span().start() <= span.start()
+            && span.end() <= expr_node.span().end()
+            && let Expression::Lambda { parameters, .. } = expr_node.payload()
+        {
+            for nspan in parameters {
+                if let Some(n) = text.get(nspan.start()..nspan.end()) {
+                    names.insert(n.to_owned());
+                }
+            }
+        }
+    }
+    names
+}
+
+fn trailing_statement_identifiers(
+    parsed: &ParsedFile,
+    lexemes: &[Lexeme],
+    trailing: &[StatementId],
+    text: &str,
+) -> BTreeSet<String> {
+    let mut idents = BTreeSet::new();
+    for &stmt_id in trailing {
+        let Ok(stmt_node) = parsed.ast().statements().get(stmt_id) else {
+            continue;
+        };
+        let sp = stmt_node.span();
+        for lexeme in lexemes {
+            let lsp = lexeme.span();
+            if lsp.start() >= sp.start()
+                && lsp.end() <= sp.end()
+                && matches!(lexeme.kind(), LexemeKind::Token(TokenKind::Identifier))
+                && let Some(ident) = text.get(lsp.start()..lsp.end())
+            {
+                idents.insert(ident.to_owned());
+            }
+        }
+    }
+    idents
 }
 
 fn definitely_exits(

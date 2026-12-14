@@ -176,6 +176,7 @@ fn classify_closed_domain(
                 return None;
             }
             let spelling = resolve_nominal_type_spelling(*declaration, names, visible_types)?;
+            let is_generic = !nominal.type_parameters().is_empty();
             let cases = nominal
                 .enum_cases()
                 .iter()
@@ -184,7 +185,7 @@ fn classify_closed_domain(
                         c.type_symbol(),
                         c.value_symbol(),
                         c.name().to_owned(),
-                        c.payloads().is_empty(),
+                        c.payloads().is_empty() && !is_generic,
                     )
                 })
                 .collect();

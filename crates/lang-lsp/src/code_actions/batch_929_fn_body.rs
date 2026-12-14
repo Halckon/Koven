@@ -129,6 +129,17 @@ pub(super) fn add_fn_body_conversion_actions(
                 if matches!(expr_node.payload(), Expression::Error) {
                     continue;
                 }
+                if lexed.as_ref().is_some_and(|l| {
+                    l.lexemes().iter().any(|tok| {
+                        matches!(
+                            tok.kind(),
+                            LexemeKind::Trivia(TriviaKind::LineComment | TriviaKind::BlockComment)
+                        ) && tok.span().start() >= equals_span.start()
+                            && tok.span().end() <= expr_node.span().start()
+                    })
+                }) {
+                    continue;
+                }
                 let Some(expr_text) = text.get(expr_node.span().start()..expr_node.span().end())
                 else {
                     continue;
