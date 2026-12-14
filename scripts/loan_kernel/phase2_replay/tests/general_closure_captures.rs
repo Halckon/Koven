@@ -156,10 +156,9 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 
 #[test]
 fn unproven_captures_stay_out_of_scope() {
-    // 逃逸（L0137）、体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
+    // 体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
     // （L0135）、捕获借用局部（L0164）与嵌套 lambda 报告范围外。
     for function in [
-        "fun f() { $H keep({ look(h) }) }",
         "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
@@ -268,7 +267,6 @@ fn unproven_closure_locals_stay_out_of_scope() {
     for function in [
         // 复制闭包值、逃逸（L0137）、`var` 闭包。
         "fun f() { $H val a = { look(h) }; val b = a; b(); eat(h) }",
-        "fun f() { $H val a = { look(h) }; keep(a) }",
         "fun f() { $H var a = { look(h) }; a() }",
         // 派生借用只能跟住第一个捕获的持有：前端 L0135，接受即静默丢失。
         "fun f() { $H val g = Res(2); val a = { look(h); look(g) }; borrow val b = a; eat(g); b() }",
@@ -287,5 +285,19 @@ fn unproven_closure_locals_stay_out_of_scope() {
         "fun f() { var x = 0; for (i in 0..2) { val a = { x = x + 1 }; a() }; pi(x) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn escaping_closures_are_rejected() {
+    // L0137：立即 lambda 与闭包局部交给 Value 形参（逃逸检查见 general_closure_escape）。
+    for (function, expected) in [
+        ("fun f() { $H keep({ look(h) }) }", ("CLOSURE_ESCAPE", 31)),
+        (
+            "fun f() { $H val a = { look(h) }; keep(a) }",
+            ("CLOSURE_ESCAPE", 52),
+        ),
+    ] {
+        assert_eq!(projected(function), Ok(Some(expected)), "{function}");
     }
 }
