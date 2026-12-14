@@ -1,5 +1,6 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
+mod chaining_hints;
 mod construct_hover;
 pub(crate) mod doc_comments;
 pub(crate) mod inlay_hint_resolve;
@@ -228,6 +229,17 @@ pub(crate) fn inlay_hints_for_source(
             padding_right: Some(false),
             data: Some(inlay_hint_resolve::inlay_hint_data(uri, span.start())),
         });
+    }
+    if let Some(parsed) = parsed_file {
+        chaining_hints::add_chaining_hints(
+            typed,
+            names,
+            parsed,
+            sources,
+            source_unit,
+            range,
+            &mut hints,
+        )?;
     }
     hints.sort_by_key(|h| (h.position.line, h.position.character));
     Ok(hints)

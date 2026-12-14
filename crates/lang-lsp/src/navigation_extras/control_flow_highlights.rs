@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    ast::{ExpressionId, StatementId},
     lexer::{Keyword, LexemeKind, TokenKind, lex},
     parser::{Expression, Item, NameMarker, ParsedFile, Statement},
     source::{SourceId, SourceMap, Span},
@@ -134,7 +135,153 @@ pub(super) fn control_flow_highlights(
         return spans_to_highlights(sources, spans);
     }
 
+    // 4. Check `if` / `else if` / `else` chain highlights (SPEC-0392 §933).
+    if let Some(spans) = if_else_chain_highlights(parsed, sources, source_id, offset) {
+        return spans_to_highlights(sources, spans);
+    }
+
+    // 5. Check `when` / `->` / `else` branch highlights (SPEC-0392 §933).
+    if let Some(spans) = when_branch_highlights(parsed, source_id, offset) {
+        return spans_to_highlights(sources, spans);
+    }
+
     Ok(Vec::new())
+}
+
+fn unwrap_else_if_expr(
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    stmt_id: StatementId,
+) -> Option<ExpressionId> {
+    let stmt_node = parsed.ast().statements().get(stmt_id).ok()?;
+    match stmt_node.payload() {
+        Statement::Expression { expression } => parsed
+            .ast()
+            .expressions()
+            .get(*expression)
+            .ok()
+            .is_some_and(|n| matches!(n.payload(), Expression::If { .. }))
+            .then_some(*expression),
+        Statement::ControlBody { elements } if elements.len() == 1 => {
+            if sources
+                .slice(stmt_node.span())
+                .is_ok_and(|s| s.trim_start().starts_with('{'))
+            {
+                return None;
+            }
+            let inner = parsed.ast().statements().get(elements[0]).ok()?;
+            if let Statement::Expression { expression } = inner.payload()
+                && parsed
+                    .ast()
+                    .expressions()
+                    .get(*expression)
+                    .ok()
+                    .is_some_and(|n| matches!(n.payload(), Expression::If { .. }))
+            {
+                return Some(*expression);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn if_else_chain_highlights(
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_id: SourceId,
+    offset: usize,
+) -> Option<Vec<Span>> {
+    let exprs = parsed.ast().expressions();
+    let mut child_ifs: BTreeSet<usize> = BTreeSet::new();
+    for (_, node) in exprs.iter() {
+        if let Expression::If {
+            else_branch: Some(else_stmt),
+            ..
+        } = node.payload()
+            && let Some(next_if) = unwrap_else_if_expr(parsed, sources, *else_stmt)
+        {
+            child_ifs.insert(next_if.index());
+        }
+    }
+
+    for (root_id, node) in exprs.iter() {
+        if child_ifs.contains(&root_id.index()) {
+            continue;
+        }
+        let Expression::If { keyword_span, .. } = node.payload() else {
+            continue;
+        };
+        if keyword_span.source_id() != source_id {
+            continue;
+        }
+        let mut spans = Vec::new();
+        let mut cur = Some(root_id);
+        while let Some(id) = cur {
+            let Ok(cur_node) = exprs.get(id) else {
+                break;
+            };
+            let Expression::If {
+                keyword_span,
+                else_span,
+                else_branch,
+                ..
+            } = cur_node.payload()
+            else {
+                break;
+            };
+            if keyword_span.source_id() == source_id && !keyword_span.is_empty() {
+                spans.push(*keyword_span);
+            }
+            if let Some(es) = else_span
+                && es.source_id() == source_id
+                && !es.is_empty()
+            {
+                spans.push(*es);
+            }
+            cur = else_branch.and_then(|eb| unwrap_else_if_expr(parsed, sources, eb));
+        }
+        if spans.len() >= 2 && spans.iter().any(|sp| span_contains_offset(*sp, offset)) {
+            return Some(spans);
+        }
+    }
+    None
+}
+
+fn when_branch_highlights(
+    parsed: &ParsedFile,
+    source_id: SourceId,
+    offset: usize,
+) -> Option<Vec<Span>> {
+    for (_, node) in parsed.ast().expressions().iter() {
+        let Expression::When {
+            keyword_span,
+            entries,
+            ..
+        } = node.payload()
+        else {
+            continue;
+        };
+        if keyword_span.source_id() != source_id || keyword_span.is_empty() {
+            continue;
+        }
+        let mut spans = vec![*keyword_span];
+        for entry in entries {
+            if let Some(es) = entry.else_span
+                && es.source_id() == source_id
+                && !es.is_empty()
+            {
+                spans.push(es);
+            }
+            if entry.arrow_span.source_id() == source_id && !entry.arrow_span.is_empty() {
+                spans.push(entry.arrow_span);
+            }
+        }
+        if spans.iter().any(|sp| span_contains_offset(*sp, offset)) {
+            return Some(spans);
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

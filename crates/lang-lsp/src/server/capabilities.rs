@@ -68,6 +68,7 @@ pub(super) fn capabilities(
                     CodeActionKind::QUICKFIX,
                     CodeActionKind::REFACTOR_REWRITE,
                     CodeActionKind::REFACTOR_INLINE,
+                    CodeActionKind::REFACTOR_EXTRACT,
                     CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
                 ]),
                 ..CodeActionOptions::default()
