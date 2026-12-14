@@ -8,6 +8,7 @@ mod borrow_for;
 mod borrow_local;
 mod borrow_return;
 mod closure;
+mod component;
 mod control;
 mod copyable;
 mod element;
@@ -756,7 +757,10 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
+                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
+                let outer = std::mem::replace(&mut self.enclosing_loop, true);
                 self.read_expr(*condition)?;
+                self.enclosing_loop = outer;
                 self.looped(header, *body, None)
             }
             Statement::For {
@@ -916,8 +920,11 @@ impl Builder<'_> {
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
-        self.reject_component_move(*initializer)?;
-        let mut value = self.value(*initializer)?;
+        let mut value = if self.reject_component_move(*initializer)? {
+            Val::Other
+        } else {
+            self.value(*initializer)?
+        };
         if let Val::Place(from, at) = value
             && self.type_ids[self.locals[from].ty] != class.0
         {
