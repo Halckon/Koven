@@ -18,8 +18,8 @@ use crate::{
     type_checking::{
         BorrowReturnContract, BorrowReturnOrigin, BuiltinType, CallableResultSource,
         CompilationUnitTypes, ParameterMode, UnitAggregateProjectionDescriptor,
-        UnitAggregateProjectionKind, UnitCallableTarget, UnitElementPlaceDescriptor, UnitItemId,
-        UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallableTarget,
+        UnitElementPlaceDescriptor, UnitItemId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
@@ -92,6 +92,7 @@ fn indexed_publication_refusal(
 pub(super) struct BorrowReturnContext {
     item: UnitItemId,
     source: ReturnSource<UnitSymbolId>,
+    member_origin: Option<DeclarationId>,
 }
 
 impl BorrowReturnContext {
@@ -126,9 +127,23 @@ impl<'a> Checker<'a> {
         let source = borrow_return_source(self.sources, form, parameters, receiver, |marker| {
             self.marker_symbol(marker).copied()
         })?;
+        let member_origin = match form {
+            FunctionForm::Explicit {
+                result_source: Some(FunctionResultSource::Borrow(syntax)),
+                ..
+            } if matches!(syntax.source, BorrowReturnSource::Receiver(_))
+                && source.symbol.is_none() =>
+            {
+                self.current_receiver
+                    .filter(|receiver| receiver.mode == ParameterMode::Borrow)
+                    .map(|receiver| receiver.owner)
+            }
+            _ => None,
+        };
         Some(BorrowReturnContext {
             item: UnitItemId::new(self.source_unit, item),
             source,
+            member_origin,
         })
     }
 
@@ -274,7 +289,7 @@ impl<'a> Checker<'a> {
         expression: ExpressionId,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let Some(source) = self.current_borrow_return.map(BorrowReturnContext::source) else {
+        let Some(context) = self.current_borrow_return else {
             return self.check_escaping_expression(
                 expression,
                 state,
@@ -283,6 +298,7 @@ impl<'a> Checker<'a> {
                 },
             );
         };
+        let source = context.source();
         if matches!(
             self.parsed.ast().expressions().get(expression)?.payload(),
             crate::parser::Expression::If { .. } | crate::parser::Expression::When { .. }
@@ -357,6 +373,12 @@ impl<'a> Checker<'a> {
         let Some(next) = flows.next.as_mut() else {
             return Ok(flows);
         };
+        if let Some(owner) = context.member_origin {
+            if self.diagnostics.len() == before {
+                self.record_direct_member_borrow_return(expression, source, owner)?;
+            }
+            return Ok(flows);
+        }
         let Some(symbol) = source.symbol else {
             self.diagnostics.push(Diagnostic::new(
                 self.sources,
@@ -459,6 +481,88 @@ impl<'a> Checker<'a> {
 
     /// A staged obligation grants only ordinary traversal of its checked
     /// address, never a copy-read fact or a public return contract.
+    fn record_direct_member_borrow_return(
+        &mut self,
+        expression: ExpressionId,
+        source: ReturnSource<UnitSymbolId>,
+        owner: DeclarationId,
+    ) -> Result<(), OwnershipCheckingError> {
+        use crate::parser::Expression;
+        let mut leaf = expression;
+        while let Expression::Group { expression } =
+            self.parsed.ast().expressions().get(leaf)?.payload()
+        {
+            leaf = *expression;
+        }
+        let matches_receiver = self.current_receiver.is_some_and(|receiver| {
+            receiver.owner == owner && receiver.mode == ParameterMode::Borrow
+        });
+        let (matches_field, known_foreign) = if let Some(projection) =
+            self.typed.aggregate_projection(self.unit_expression(leaf))
+            && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+        {
+            let local_receiver = receiver.source_unit() == self.source_unit;
+            let field_of_this = local_receiver
+                && self.expression_is_this(receiver.expression())?
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(owner)
+                    .and_then(|row| row.nominal())
+                    .is_some_and(|nominal| {
+                        nominal
+                            .fields()
+                            .iter()
+                            .any(|field| field.symbol() == projection.field())
+                    });
+            let foreign = local_receiver
+                && self.place(receiver.expression())?.is_some_and(|place| {
+                    place.is_root()
+                        && self.symbol_kind(place.root()) == Some(SymbolKind::ValueParameter)
+                });
+            (field_of_this, foreign)
+        } else {
+            (false, false)
+        };
+        let exact_type = self
+            .typed
+            .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))
+            .is_some_and(|expected| !self.borrow_needs_nullable_conversion(expression, expected));
+        if matches_receiver && matches_field && exact_type {
+            self.borrow_return_origins.push(BorrowReturnOriginFact::new(
+                self.unit_expression(expression),
+                LoanTarget::This(owner),
+                source.marker,
+            ));
+        } else {
+            let span = self.parsed.ast().expressions().get(expression)?.span();
+            let mut diagnostic = Diagnostic::new(
+                self.sources,
+                Severity::Error,
+                codes::catalog()?.resolve(if known_foreign || (matches_field && !exact_type) {
+                    codes::INVALID_BORROW_CONTRACT
+                } else {
+                    codes::UNSUPPORTED_BORROW_FLOW
+                })?,
+                if known_foreign {
+                    "returned borrow does not originate from the declared receiver"
+                } else if matches_field && !exact_type {
+                    "returned borrow requires existing nullable storage"
+                } else {
+                    "borrow result from this requires a proven direct receiver field"
+                },
+                span,
+            )?;
+            diagnostic.add_label(
+                self.sources,
+                source.span,
+                "required borrow source declared here",
+            )?;
+            self.diagnostics.push(diagnostic);
+        }
+        Ok(())
+    }
+
     pub(super) fn staged_indexed_return_address(
         &self,
         expression: crate::type_checking::UnitExpressionId,
@@ -675,7 +779,7 @@ fn indexed_return_authority<'a>(
     context: BorrowReturnContext,
     root: UnitSymbolId,
 ) -> Option<IndexedReturnAuthority<'a>> {
-    let BorrowReturnContext { item, source } = context;
+    let BorrowReturnContext { item, source, .. } = context;
     let unit = item.source_unit();
     let index = names.index();
     if index.source_units().get(unit.index())?.source_id() != parsed.source_id()
@@ -799,6 +903,7 @@ mod tests {
             let context = BorrowReturnContext {
                 item: UnitItemId::new(unit, item),
                 source,
+                member_origin: None,
             };
             let authority = indexed_return_authority(names, parsed, typed, context, root)
                 .expect("active authored declaration and exact shared parameter");
@@ -821,7 +926,8 @@ mod tests {
                     typed,
                     BorrowReturnContext {
                         item: UnitItemId::new(unit, parsed.roots()[0]),
-                        source
+                        source,
+                        member_origin: None,
                     },
                     root,
                 )

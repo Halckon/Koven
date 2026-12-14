@@ -60,6 +60,70 @@ impl Checker<'_> {
         )
     }
 
+    // Only the explicit borrow-val initializer opts into this continuation.
+    // The receiver is a lease on the whole root, not a claim that the callee
+    // returns the receiver value or any particular projected field.
+    pub(super) fn member_binding_receiver(&self, expression: ExpressionId) -> Option<ExpressionId> {
+        use crate::type_checking::{
+            CallableResultSource, NominalKind, UnitCallReceiverOrigin, UnitCallableTarget,
+        };
+        let call = self.typed.call(self.unit_expression(expression))?;
+        let CallableResultSource::Borrow(contract) = call.result_source() else {
+            return None;
+        };
+        let UnitCallTarget::Symbol(member) = call.target() else {
+            return None;
+        };
+        let receiver = call.receiver()?;
+        let UnitCallReceiverOrigin::Expression(id) = receiver.origin() else {
+            return None;
+        };
+        if contract.origin() != BorrowReturnOrigin::Receiver
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.category() != ExpressionCategory::Place
+            || receiver.is_qualified_super()
+            || !call.arguments().is_empty()
+            || call.aborts()
+            || id.source_unit() != self.source_unit
+            || !matches!(
+                self.parsed
+                    .ast()
+                    .expressions()
+                    .get(id.expression())
+                    .ok()?
+                    .payload(),
+                Expression::Name
+            )
+        {
+            return None;
+        }
+        let place = self.place(id.expression()).ok()??;
+        if !place.is_root() || self.typed.symbol_type(place.root()) != Some(receiver.ty()) {
+            return None;
+        }
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(receiver.ty())?
+        else {
+            return None;
+        };
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        (nominal.kind() == NominalKind::Class
+            && nominal.members().iter().any(|signature| {
+                signature.target() == UnitCallableTarget::Symbol(member)
+                    && signature.has_body()
+                    && signature.parameters().is_empty()
+                    && signature.type_parameters().is_empty()
+                    && signature
+                        .receiver()
+                        .is_some_and(|r| r.mode() == ParameterMode::Borrow)
+                    && signature.borrow_return() == Some(contract)
+            }))
+        .then_some(id.expression())
+    }
+
     pub(super) fn canonical_borrow_place(
         &self,
         place: &OwnershipPlace,
@@ -104,10 +168,21 @@ impl Checker<'_> {
             )?;
             return Ok(Flows::next(state));
         }
-        let call = self.borrow_result_call(initializer);
-        let actual = origin_expression(self.parsed, initializer, |call| {
-            self.borrowed_call_source(call)
-        })?;
+        let receiver = self.member_binding_receiver(initializer).filter(|&id| {
+            self.place(id)
+                .ok()
+                .flatten()
+                .is_some_and(|p| !state.borrow_bindings.contains_key(&p.root()))
+        });
+        let call = receiver
+            .map(|_| initializer)
+            .or_else(|| self.borrow_result_call(initializer));
+        let actual = match receiver {
+            Some(id) => Some(id),
+            None => origin_expression(self.parsed, initializer, |call| {
+                self.borrowed_call_source(call)
+            })?,
+        };
         // Borrow-return calls check the actual source after earlier arguments run.
         if call.is_none()
             && let Some(actual) = actual
@@ -218,7 +293,7 @@ impl Checker<'_> {
             });
         let origin = self.canonical_borrow_place(&place, next);
         let source_loan = call.and_then(|call| {
-            let argument = self.borrowed_call_source(call)?;
+            let argument = receiver.or_else(|| self.borrowed_call_source(call))?;
             self.loans
                 .iter()
                 .find(|loan| {

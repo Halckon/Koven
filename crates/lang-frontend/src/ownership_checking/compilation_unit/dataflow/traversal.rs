@@ -127,15 +127,15 @@ impl Checker<'_> {
                         c.name_span() == crate::ownership_checking::borrow_result::marker_span(name)
                     })
                     .and_then(|c| c.extension_receiver_symbol());
-                let borrow_source =
-                    self.borrow_return_source(id, form, &parameters, receiver_symbol);
-                let previous_borrow =
-                    std::mem::replace(&mut self.current_borrow_return, borrow_source);
                 let previous_receiver = self.current_receiver;
                 self.current_receiver = match name {
                     super::NameMarker::Present(_) => self.receiver_context(name),
                     _ => self.missing_name_receiver(id, name)?,
                 };
+                let borrow_source =
+                    self.borrow_return_source(id, form, &parameters, receiver_symbol);
+                let previous_borrow =
+                    std::mem::replace(&mut self.current_borrow_return, borrow_source);
                 let mut function_state = State::default();
                 for parameter in parameters {
                     if let Some(symbol) = self.marker_symbol(parameter.name).copied() {

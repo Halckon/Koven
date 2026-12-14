@@ -10,6 +10,7 @@ mod exact_call_loans;
 mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
+mod member_bindings;
 #[cfg(test)]
 mod nullable_when_work;
 #[cfg(test)]
@@ -83,6 +84,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
     binding_ends: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    member_bindings: OnceCell<member_bindings::Rows>,
     binding_markers: OnceCell<HashMap<UnitSymbolId, Span>>,
     binding_initializers: OnceCell<BindingInitializers>,
     synchronous_borrows: OnceCell<HashMap<BorrowUseKey, usize>>,

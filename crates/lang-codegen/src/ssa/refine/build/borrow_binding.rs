@@ -405,9 +405,37 @@ impl Builder<'_, '_> {
             self.inputs.owned,
             &fact,
         );
-        let Some((loan, created)) =
-            self.lower_result_call(initializer, source, span, local_policy, None, None)?
-        else {
+        let lowered =
+            if let Some((receiver, callee)) = self.inputs.direct_member_binding_call(&fact) {
+                let mut created = Vec::new();
+                let Some(source_loan) =
+                    self.clone_field_loan(receiver.expression(), &mut created, span)?
+                else {
+                    return Ok(Lowered::Diverged);
+                };
+                // This lane owns a named root acquisition, not a parameter/alias loan.
+                if created.as_slice() != [source_loan] {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let target = self.ssa_type(self.expression_type(initializer)?, span)?;
+                let loan = self.value(
+                    ROp::BorrowCall {
+                        callee,
+                        arguments: vec![source_loan],
+                        source: source_loan,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    },
+                    span,
+                )?;
+                self.drops(UnitDropPoint::CallReturn(source.call()))?;
+                Some((loan, created))
+            } else {
+                self.lower_result_call(initializer, source, span, local_policy, None, None)?
+            };
+        let Some((loan, created)) = lowered else {
             return Ok(Lowered::Diverged);
         };
         self.borrowed.insert(symbol, loan);

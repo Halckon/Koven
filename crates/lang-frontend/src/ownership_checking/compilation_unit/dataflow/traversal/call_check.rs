@@ -432,7 +432,10 @@ impl Checker<'_> {
             self.record_ownership_primitive(id, arguments, next)?;
         }
         let source_origin = (self.allowed_borrow_call == Some(id))
-            .then(|| self.borrowed_call_source(id))
+            .then(|| {
+                self.borrowed_call_source(id)
+                    .or_else(|| self.member_binding_receiver(id))
+            })
             .flatten()
             .and_then(|argument| {
                 let argument = self.unit_expression(argument);

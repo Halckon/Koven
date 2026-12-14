@@ -25,6 +25,7 @@ mod parsed_source_work;
 #[cfg(test)]
 mod prefix_scan_work;
 mod range_prefix;
+pub(in crate::ssa) mod receiver_field;
 mod string_result_observers;
 use super::{
     bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
@@ -55,6 +56,7 @@ pub(in crate::ssa) fn validate_declarations(
     nullable_entry_returns: Option<&nullable_entry_return::Plans>,
     indexed: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
 ) -> Result<(), LoweringError> {
+    let receiver_origins = std::cell::OnceCell::new();
     for callable in typed
         .signatures()
         .declarations()
@@ -74,6 +76,23 @@ pub(in crate::ssa) fn validate_declarations(
                 .ok_or_else(|| {
                     lowering_error(LoweringErrorKind::MissingFact, contract.marker_span())
                 })?;
+            if contract.origin() == BorrowReturnOrigin::Receiver {
+                let row = receiver_origins
+                    .get_or_init(|| receiver_field::origins(owned))
+                    .get(&contract.marker_span())
+                    .copied()
+                    .flatten();
+                if row
+                    .and_then(|fact| receiver_field::field(file, typed, callable, fact))
+                    .is_none()
+                {
+                    return Err(lowering_error(
+                        LoweringErrorKind::UnsupportedNode,
+                        contract.marker_span(),
+                    ));
+                }
+                continue;
+            }
             let indexed_entry = matches!(callable.target(), UnitCallableTarget::Declaration(id)
                 if nullable_entry_returns.is_some_and(|plans| plans.admits(id)));
             let checked_indexed = indexed.is_some_and(|prepared| {

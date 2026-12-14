@@ -46,6 +46,34 @@ impl Builder<'_, '_> {
                 .push(UnitDropPoint::ControlTransfer(return_id));
             return Ok(Lowered::Diverged);
         }
+        if self.inputs.receiver.is_some() {
+            let (owner, symbol) = self
+                .inputs
+                .receiver_borrow_field(value_id)
+                .filter(|_| return_id == value_id)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let base = self
+                .receiver
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let field = *self
+                .types
+                .field_indices
+                .get(&(owner, symbol))
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let target = self.ssa_type(self.inputs.return_type, span)?;
+            let loan = self.value(
+                ROp::SharedHeapFieldLoan { base, field },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            // Keep the entry receiver loan live for return-chain verification.
+            self.finish_return_drops(UnitDropPoint::ControlTransfer(return_id), span)?;
+            self.terminate(RTerm::BorrowReturn { loan }, span)?;
+            return Ok(Lowered::Diverged);
+        }
         if let Some(prepared) = self.inputs.exact_indexed_borrow_producer(id) {
             let root = prepared.root();
             let (address, intermediate, leaf) = prepared.ordered_projection();

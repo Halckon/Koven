@@ -244,3 +244,155 @@ fn nullable_copy_loan_end_witness_covers_call_return_and_later_argument_exit() {
         );
     }
 }
+
+#[test]
+fn member_return_origin_uses_the_receiver_not_its_field_symbol() {
+    let program = r#"
+        class Left(val item: String) {
+            borrow fun get(): borrow String from this = this.item
+        }
+        class Right<T>(val item: T) {
+            borrow fun get(): borrow T from this = (this.item)
+        }
+        fun main(): Unit {}
+    "#;
+    for result in checked(program) {
+        assert!(
+            result.diagnostics().is_empty(),
+            "{:?}",
+            result.diagnostics()
+        );
+        assert!(result.deferred().is_empty(), "{:?}", result.deferred());
+        let [left, right] = result.borrow_return_origins() else {
+            panic!("expected exactly two receiver origins");
+        };
+        let (
+            lang_frontend::ownership_checking::UnitLoanTarget::This(left_owner),
+            lang_frontend::ownership_checking::UnitLoanTarget::This(right_owner),
+        ) = (left.origin(), right.origin())
+        else {
+            panic!("expected receiver identities, not field-only places");
+        };
+        assert_ne!(left_owner, right_owner);
+        assert_eq!(
+            left.expression().source_unit(),
+            right.expression().source_unit(),
+        );
+        assert_ne!(left.expression(), right.expression());
+    }
+}
+
+#[test]
+fn member_field_from_this_rejects_a_different_holder_of_the_same_type() {
+    for result in checked(
+        "class Holder(val item: String) { borrow fun get(other: Holder): borrow String from this = other.item }",
+    ) {
+        assert_eq!(
+            result
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect::<Vec<_>>(),
+            ["L0162"],
+        );
+        assert!(result.borrow_return_origins().is_empty());
+    }
+}
+
+#[test]
+fn member_binding_transfers_the_actual_shared_receiver_until_binding_end() {
+    use lang_frontend::ownership_checking::{
+        LoanKind, UnitLoanTarget, UnitReceiverOwnershipTarget,
+    };
+    use lang_frontend::type_checking::UnitCallReceiverOrigin;
+    for (class, ty) in [
+        (
+            "class Holder(val item: String) { borrow fun get(): borrow String from this = this.item }",
+            "Holder",
+        ),
+        (
+            "class Holder<T>(val item: T) { borrow fun get(): borrow T from this = this.item }",
+            "Holder<String>",
+        ),
+    ] {
+        let text = format!(
+            "{class}\nfun consume(own x: {ty}): Unit {{}}\n\
+             fun run(): Unit {{ val holder=Holder(\"kept\"); \
+             block {{ borrow val leaf=holder.get(); println(leaf) }}; consume(holder) }}"
+        );
+        for unit in checked(&text) {
+            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+            let [binding] = unit.borrow_results().bindings() else {
+                panic!("one binding")
+            };
+            let source = binding.source_loan().expect("actual receiver loan");
+            assert_eq!(source.call(), binding.initializer());
+            let receiver = unit.receiver_fact(source.call()).unwrap();
+            assert_eq!(
+                receiver.source(),
+                UnitCallReceiverOrigin::Expression(source.argument())
+            );
+            let UnitLoanTarget::Place(place) = binding.origin() else {
+                panic!("receiver root")
+            };
+            assert!(place.is_root());
+            assert_eq!(
+                receiver.target(),
+                &UnitReceiverOwnershipTarget::Place(place.clone())
+            );
+            let [transport] = unit.borrow_binding_transports() else {
+                panic!("one source retirement")
+            };
+            assert_eq!(transport.binding(), binding.binding());
+            let loan = transport.source_loan();
+            assert_eq!(loan.call(), source.call());
+            assert_eq!(loan.argument(), source.argument());
+            assert_eq!(loan.target(), binding.origin());
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.begin_span(), receiver.begin_span());
+            assert!(unit.loans().contains(loan));
+            assert_ne!(transport.handoff_point(), transport.point());
+            assert!(
+                unit.borrow_results()
+                    .ends()
+                    .iter()
+                    .any(|end| end.binding() == binding.binding()
+                        && end.point() == transport.point())
+            );
+            assert!(
+                !unit
+                    .receiver_call_return_ends()
+                    .iter()
+                    .any(|end| end.receiver() == receiver)
+            );
+        }
+    }
+}
+
+#[test]
+fn member_result_blocks_receiver_move_and_owned_delivery() {
+    for (body, code) in [
+        (
+            "borrow val leaf=holder.get(); consume(holder); println(leaf)",
+            "L0135",
+        ),
+        ("val leaf=holder.get()", "L0163"),
+    ] {
+        let source = format!(
+            "class Holder<T>(val item:T) {{ borrow fun get():borrow T from this = this.item }}\n\
+             fun consume(own holder:Holder<String>):Unit {{}}\n\
+             fun run():Unit {{ val holder=Holder(\"kept\"); {body} }}"
+        );
+        for unit in checked(&source) {
+            assert!(
+                unit.diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == code),
+                "{body}: {:?}",
+                unit.diagnostics()
+            );
+            assert!(unit.borrow_binding_transports().is_empty());
+        }
+    }
+}

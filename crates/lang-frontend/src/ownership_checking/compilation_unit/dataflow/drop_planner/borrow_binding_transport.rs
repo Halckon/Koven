@@ -214,12 +214,19 @@ impl DropPlanner<'_, '_> {
         let Some(call) = self.checker.typed.call(source_call) else {
             return;
         };
-        if call.receiver().is_some()
-            || !matches!(call.target(), UnitCallTarget::Declaration(_))
-            || !matches!(call.result_source(), CallableResultSource::Borrow(_))
-        {
+        if !matches!(call.result_source(), CallableResultSource::Borrow(_)) {
             return;
         }
+        let receiver = if call.receiver().is_some() {
+            let Some(operand) = self.checker.member_binding_receiver(id) else {
+                return;
+            };
+            Some(self.checker.unit_expression(operand))
+        } else if matches!(call.target(), UnitCallTarget::Declaration(_)) {
+            None
+        } else {
+            return;
+        };
         let Some(binding) = self
             .borrow_bindings_initialized_by(source_call)
             .find(|binding| {
@@ -232,29 +239,83 @@ impl DropPlanner<'_, '_> {
         let Some(source) = binding.source_loan() else {
             return;
         };
-        let Some(index) =
-            state
-                .pending_loans
-                .iter()
-                .position(|super::model::PendingLoan(action, _, _)| {
-                    matches!(action, Action::EndCallLoan(loan)
+        // A member call registers exactly one receiver token, not an argument
+        // token as well. Transfer that pending acquisition before CallReturn
+        // drains the remaining tokens. The checked loan is its public identity.
+        let (source, source_begin) = if let Some(operand) = receiver {
+            use crate::ownership_checking::{
+                LoanKind, UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+            };
+            use crate::type_checking::UnitCallReceiverOrigin;
+            if source.call() != source_call || source.argument() != operand {
+                return;
+            }
+            let loans = Self::argument_registrations(
+                &self.pending_loan_registrations,
+                self.checker,
+                &self.checker.loans[self.checker.source_loan_base..],
+            );
+            let Some([loan]) = loans.get(&(source_call, operand)).map(Vec::as_slice) else {
+                return;
+            };
+            let UnitLoanTarget::Place(root) = loan.target() else {
+                return;
+            };
+            if !root.is_root()
+                || loan.kind() != LoanKind::Shared
+                || loan.target() != binding.origin()
+            {
+                return;
+            }
+            let mut tokens = state.pending_loans.iter().enumerate().filter_map(
+                |(index, pending)| match &pending.0 {
+                    Action::EndReceiverLoan(fact) if fact.call() == source_call => {
+                        Some((index, fact))
+                    }
+                    _ => None,
+                },
+            );
+            let Some((index, fact)) = tokens.next() else {
+                return;
+            };
+            if tokens.next().is_some()
+                || fact.kind() != UnitReceiverOwnershipKind::SharedLoan
+                || fact.source() != UnitCallReceiverOrigin::Expression(operand)
+                || !matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place) if place == root)
+                || fact.begin_span() != loan.begin_span()
+                || fact.end_span() != loan.end_span()
+                || fact.declaration_span() != loan.parameter_span()
+            {
+                return;
+            }
+            ((**loan).clone(), state.pending_loans.remove(index).2)
+        } else {
+            let Some(index) =
+                state
+                    .pending_loans
+                    .iter()
+                    .position(|super::model::PendingLoan(action, _, _)| {
+                        matches!(action, Action::EndCallLoan(loan)
                 if loan.call() == source.call()
                 && loan.argument() == source.argument()
                 && loan.target() == binding.origin()
                 && (self.observes_borrow_auxiliary(loan, state)
                     || self.observes_indexed_formal(binding.binding(), loan, state)))
-                })
-        else {
-            return;
+                    })
+            else {
+                return;
+            };
+            // The normal-return retain must not discard this token. Move it intact;
+            // the binding endpoint alone cannot stand in for a source-token end.
+            let super::model::PendingLoan(Action::EndCallLoan(source), _, source_begin) =
+                state.pending_loans.remove(index)
+            else {
+                unreachable!("matched actual source token")
+            };
+            (source, source_begin)
         };
-        // The normal-return retain must not discard this token. Move it intact;
-        // the binding endpoint alone cannot stand in for a source-token end.
-        let super::model::PendingLoan(Action::EndCallLoan(source), _, source_begin) =
-            state.pending_loans.remove(index)
-        else {
-            unreachable!("matched actual source token")
-        };
-        let observable = self.observes_binding_source(binding.binding(), &source, state);
+        let observable =
+            receiver.is_none() && self.observes_binding_source(binding.binding(), &source, state);
         let dependency_owner = observable
             .then(|| self.binding_dependency_owner(&source, state))
             .flatten();

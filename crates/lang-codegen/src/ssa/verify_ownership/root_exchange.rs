@@ -361,10 +361,24 @@ pub(in crate::ssa) mod integer {
         };
 
         pub(in crate::ssa) fn parameter(function: &Function) -> Option<(LoanId, SsaTypeId)> {
-            if function.receiver.is_some() {
+            let index = function.borrow_return?;
+            if let Some(receiver) = function.receiver
+                && (index != 0
+                    || !matches!(
+                        receiver,
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }
+                    )
+                    || function.blocks.first()?.parameters.len() != 1
+                    || function
+                        .entity(*function.blocks.first()?.parameters.first()?)?
+                        .ty
+                        != receiver)
+            {
                 return None;
             }
-            let index = function.borrow_return?;
             if !function.blocks.first()?.parameters.iter().all(|entity| {
                 matches!(
                     function.entity(*entity).map(|data| data.ty),

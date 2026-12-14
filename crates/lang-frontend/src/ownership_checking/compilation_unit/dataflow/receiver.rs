@@ -237,10 +237,14 @@ impl Checker<'_> {
         let Some((target, kind)) = effect else {
             return Ok(());
         };
-        // Only a proven range producer or definite Map result continues this actual source loan.
+        // Publish the same receiver acquisition as the source loan, never a second reborrow.
         if (self.typed.map_require_value(contract.call()).is_some()
             || self.typed.map_with_value(contract.call()).is_some()
-            || self.range_expression_is_proven(contract.call().expression()))
+            || self.range_expression_is_proven(contract.call().expression())
+            || self.allowed_borrow_call == Some(contract.call().expression())
+                && self
+                    .member_binding_receiver(contract.call().expression())
+                    .is_some())
             && contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
             && let UnitCallReceiverOrigin::Expression(argument) = contract.source()
         {

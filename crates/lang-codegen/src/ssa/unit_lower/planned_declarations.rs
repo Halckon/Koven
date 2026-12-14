@@ -51,10 +51,26 @@ pub(super) fn register_checked_function_signature(
         .add_block(signature.parameter_types, Origin::Source(signature.span))
         .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, signature.span))?;
     if let Some(borrow) = signature.borrow_return {
-        function.borrow_return = Some(crate::ssa::borrow_result_support::source_index(
-            borrow,
-            signature.span,
-        )?);
+        // An instance receiver is the first physical entry parameter. It is
+        // never the first explicit source parameter of the Koven declaration.
+        function.borrow_return = Some(match (borrow, signature.receiver) {
+            (
+                lang_frontend::type_checking::BorrowReturnOrigin::Receiver,
+                Some(EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                }),
+            ) => 0,
+            (origin, None) => {
+                crate::ssa::borrow_result_support::source_index(origin, signature.span)?
+            }
+            _ => {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    signature.span,
+                ));
+            }
+        });
     }
     Ok(id)
 }
@@ -539,4 +555,71 @@ pub(super) fn declare(
         direct_borrowed,
         callable_plans,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn member_borrow_producer_abi_transports_only_a_shared_receiver_field() {
+    use crate::ssa::model::SsaTypeKind;
+    use lang_frontend::type_checking::BorrowReturnOrigin;
+    let mut sources = SourceMap::default();
+    let file = sources.add_source("producer.ko", "this.item").unwrap();
+    let span = sources.span(file, 0, 9).unwrap();
+    let origin = Origin::Source(span);
+    let mut program = Program::default();
+    let module_id = program.add_module("producer");
+    let module = program.module_mut(module_id).unwrap();
+    let string = module.intern_type(SsaTypeKind::StringOwner);
+    let payload = module
+        .add_aggregate_type("Holder.payload", vec![string])
+        .unwrap();
+    let heap = module.declare_heap_owner("Holder").unwrap();
+    module.define_heap_owner(heap, payload).unwrap();
+    let shared = |target| EntityType::Loan {
+        kind: LoanKind::Shared,
+        target,
+    };
+    let id = register_checked_function_signature(
+        module,
+        CheckedFunctionSignature {
+            name: "get".into(),
+            receiver: Some(shared(heap)),
+            parameter_types: vec![shared(heap)],
+            return_types: vec![string],
+            result_builtin: None,
+            borrow_return: Some(BorrowReturnOrigin::Receiver),
+            span,
+        },
+    )
+    .unwrap();
+    let function = module.function_mut(id).unwrap();
+    assert_eq!(function.borrow_return, Some(0));
+    let entry = function.entry_block().unwrap();
+    let EntityId::Loan(base) = function.blocks[0].parameters[0] else {
+        panic!("shared this")
+    };
+    let EntityId::Loan(loan) = function
+        .append_instruction(
+            entry,
+            Operation::SharedHeapFieldLoan { base, field: 0 },
+            vec![shared(string)],
+            origin.clone(),
+        )
+        .unwrap()
+        .1[0]
+    else {
+        panic!("shared child")
+    };
+    function
+        .set_terminator(entry, TerminatorKind::BorrowReturn { loan }, origin)
+        .unwrap();
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    program
+        .module_mut(module_id)
+        .unwrap()
+        .function_mut(id)
+        .unwrap()
+        .borrow_return = Some(1);
+    assert!(verify_program(&program).is_err());
 }

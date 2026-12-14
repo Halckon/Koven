@@ -2,6 +2,141 @@
 use super::*;
 
 impl RefineInputs<'_> {
+    /// The original receiver acquisition and its exact local retirement,
+    /// not a reconstructed leaf or an extension argument.
+    pub(super) fn direct_member_binding_call(
+        &self,
+        fact: &super::drop_index::BindingFact,
+    ) -> Option<(UnitExpressionId, FunctionId)> {
+        use lang_frontend::ownership_checking::{
+            BorrowBindingStorage, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+        };
+        use lang_frontend::type_checking::{BorrowReturnOrigin, UnitCallReceiverOrigin};
+        let UnitLoanTarget::Place(root) = fact.origin() else {
+            return None;
+        };
+        let source = fact.source_loan()?;
+        let call = self.typed.call(source.call())?;
+        let receiver = call.receiver()?;
+        let root_id = source.argument();
+        if fact.storage() != BorrowBindingStorage::BorrowedStorage
+            || fact.parent().is_some()
+            || !root.is_root()
+            || self.typed.symbol_type(root.root()) != Some(receiver.ty())
+            || fact.initializer() != source.call()
+            || [source.call(), root_id]
+                .iter()
+                .any(|id| id.source_unit() != self.source_unit)
+            || call.expression() != source.call()
+            || !matches!(call.target(), UnitCallTarget::Symbol(_))
+            || !call.arguments().is_empty()
+            || call.aborts()
+            || call.borrow_return()?.origin() != BorrowReturnOrigin::Receiver
+            || receiver.origin() != UnitCallReceiverOrigin::Expression(root_id)
+            || receiver.mode() != ParameterMode::Borrow
+            || receiver.is_qualified_super()
+        {
+            return None;
+        }
+        let receipt = match self.single_receiver_facts {
+            Some(index) => index.receiver(self.owned, source.call())?,
+            None => self.owned.receiver_fact(source.call())?,
+        };
+        if receipt.kind() != UnitReceiverOwnershipKind::SharedLoan
+            || receipt.source() != receiver.origin()
+            || receipt.target() != &UnitReceiverOwnershipTarget::Place(root.clone())
+            || match self.single_receiver_facts {
+                Some(index) => {
+                    index.has_end(self.owned, source.call(), |end| end.receiver() == receipt)
+                }
+                None => self
+                    .owned
+                    .receiver_call_return_ends()
+                    .iter()
+                    .any(|end| end.receiver() == receipt),
+            }
+        {
+            return None;
+        }
+        let transport = match self.drop_index {
+            Some(index) => index.original_member_transport(self.owned, fact.binding())?,
+            None => {
+                let mut transports = self
+                    .owned
+                    .borrow_binding_transports()
+                    .iter()
+                    .filter(|row| row.binding() == fact.binding());
+                let transport = transports.next()?;
+                if transports.next().is_some()
+                    || !self.owned.borrow_results().ends().iter().any(|row| {
+                        row.binding() == fact.binding() && row.point() == transport.point()
+                    })
+                {
+                    return None;
+                }
+                transport
+            }
+        };
+        let loan = transport.source_loan();
+        if loan.call() != source.call()
+            || loan.argument() != root_id
+            || loan.target() != fact.origin()
+            || loan.kind() != LoanKind::Shared
+            || loan.begin_span() != receipt.begin_span()
+        {
+            return None;
+        }
+        let site = self
+            .source_plan
+            .call_site(self.source_token, source.call())?;
+        let key = site.dispatch_key()?;
+        let UnitCallTarget::Symbol(member) = call.target() else {
+            return None;
+        };
+        if key.target() != lang_frontend::type_checking::UnitCallableTarget::Symbol(member)
+            || !site.delegation().is_empty()
+        {
+            return None;
+        }
+        Some((root_id, *self.function_ids.get(key)?))
+    }
+
+    pub(super) fn receiver_borrow_field(
+        &self,
+        value: lang_frontend::type_checking::UnitExpressionId,
+    ) -> Option<(UnitTypeId, UnitSymbolId)> {
+        let receiver = self.receiver?;
+        if self.borrow_return != Some(0)
+            || receiver.mode != ParameterMode::Borrow
+            || !self.parameters.is_empty()
+            || value.source_unit() != self.source_unit
+            || !matches!(self.body, RefineBody::Expression(expr) if expr == value.expression())
+        {
+            return None;
+        }
+        let target = self.source_plan.source(self.source_token)?.target();
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(receiver.owner)?
+            .nominal()?;
+        let callable = nominal
+            .members()
+            .iter()
+            .find(|member| member.target() == target)?;
+        let origin = self.borrow_return_origin(value, value)?;
+        let (owner, field) = crate::ssa::provider::borrow_result::receiver_field::field(
+            self.parsed,
+            self.typed,
+            callable,
+            origin,
+        )?;
+        (owner == receiver.owner
+            && self.concrete(callable.return_type())? == self.return_type
+            && self.concrete(self.typed.expression_type(value)?)? == self.return_type)
+            .then_some((receiver.ty, field))
+    }
+
     pub(super) fn exact_indexed_borrow_producer(
         &self,
         value: lang_frontend::type_checking::UnitExpressionId,

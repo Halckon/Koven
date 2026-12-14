@@ -23,6 +23,7 @@ mod inout_array_actual;
 mod inout_array_assignment;
 mod inout_array_replace;
 mod interpolation_class_string;
+mod member_borrow_producer;
 mod mixed_rc_contract;
 mod mixed_string_when;
 mod nested_indexed_copy;

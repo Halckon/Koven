@@ -486,6 +486,31 @@ impl DropPlanner<'_, '_> {
         }
     }
 
+    pub(super) fn argument_registrations<'b, 'c>(
+        registrations: &'b std::cell::OnceCell<ArgumentRegistrations<'c>>,
+        checker: &super::Checker<'_>,
+        source_loans: &'c [UnitLoanFact],
+    ) -> &'b ArgumentRegistrations<'c> {
+        registrations.get_or_init(|| {
+            let mut index = ArgumentRegistrations::new();
+            // These checker rows are now stable after rollback. Appending
+            // in original order preserves every matching occurrence, including duplicates.
+            for loan in source_loans {
+                #[cfg(test)]
+                super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
+                if loan.call().source_unit() == checker.source_unit
+                    && loan.argument().source_unit() == checker.source_unit
+                {
+                    index
+                        .entry((loan.call(), loan.argument()))
+                        .or_default()
+                        .push(loan);
+                }
+            }
+            index
+        })
+    }
+
     /// 只登记已完成求值的实参，不能从同call的后续facts推测其已经建立。
     pub(super) fn register_iteration_pending_loans(
         &mut self,
@@ -503,24 +528,8 @@ impl DropPlanner<'_, '_> {
         if source_loans.is_empty() {
             return;
         }
-        let by_operand = self.pending_loan_registrations.get_or_init(|| {
-            let mut index = ArgumentRegistrations::new();
-            // These checker rows are now stable after rollback. Appending
-            // in original order preserves every matching occurrence, including duplicates.
-            for loan in source_loans {
-                #[cfg(test)]
-                super::super::borrow_call_use::return_argument_probe::record_registration_work(0);
-                if loan.call().source_unit() == checker.source_unit
-                    && loan.argument().source_unit() == checker.source_unit
-                {
-                    index
-                        .entry((loan.call(), loan.argument()))
-                        .or_default()
-                        .push(loan);
-                }
-            }
-            index
-        });
+        let by_operand =
+            Self::argument_registrations(&self.pending_loan_registrations, checker, source_loans);
         let key = (
             checker.unit_expression(call),
             checker.unit_expression(argument),

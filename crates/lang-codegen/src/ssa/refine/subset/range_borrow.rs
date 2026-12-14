@@ -360,7 +360,13 @@ impl Checker<'_, '_> {
             return false;
         }
         let ok = match fact.source_loan() {
-            Some(source) => self.result_call(initializer, source),
+            Some(source) => {
+                if let Some((receiver, _)) = self.inputs.direct_member_binding_call(&fact) {
+                    self.result_place(receiver.expression())
+                } else {
+                    self.result_call(initializer, source)
+                }
+            }
             None => self.result_place(initializer),
         };
         if ok {
@@ -954,6 +960,11 @@ impl Checker<'_, '_> {
         }
         let return_id = self.id(control_expr);
         let value_id = self.id(value_expr);
+        if self.inputs.receiver.is_some() {
+            let ok = return_id == value_id && self.inputs.receiver_borrow_field(value_id).is_some();
+            self.migrated |= ok;
+            return ok;
+        }
         let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
             return false;
         };
