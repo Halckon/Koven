@@ -655,24 +655,21 @@
       "expected_bytes": 9
     },
     "p27_thread": {
-      "kind": "known_unimplemented",
-      "source_sha256": "8956c8e5921d6b0e9b91ab2d63bc0f1a8597cd3c90aca8d906cb8e2b7ea76d99",
+      "kind": "run_ok",
+      "stdout": "thread\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0963: since SPEC-0915 koven.concurrent needs an explicit import; with `import koven.concurrent.*` both public entry modes print thread",
+      "source_sha256": "a1dca05bd6b79ac9c4a431018d51ed96bfc8345009582c49d29649382f6340a7",
       "guide_chapter": "13-program-runtime-standard-library.md",
       "baseline_marker": "FE:L0080",
-      "allowed_markers": [
-        "FE:L0080",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0963",
+        "SPEC-0915"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "T1",
-        "N04"
-      ],
-      "target_stdout": "thread\n",
-      "oracle_derivation": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
-      "source_lines": 1,
-      "source_bytes": 63,
+      "oracle_derivation": "thread(move { println('thread') }).join() runs the worker closure once and prints 'thread'",
+      "source_lines": 2,
+      "source_bytes": 89,
       "expected_lines": 1,
       "expected_bytes": 7
     },

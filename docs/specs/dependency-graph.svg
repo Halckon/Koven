@@ -238,6 +238,7 @@
   <path d="M 300 92 C 4048 92, 4048 422, 7796 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 2200 92, 2200 734, 4100 734" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5368 92, 5368 257, 10436 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 5500 92, 5500 266, 10700 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -1083,6 +1084,11 @@
   <text x="10556" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
   <text x="10556" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
   <text x="10556" y="279" text-anchor="middle" font-size="13">fine 支持</text>
+  <rect x="10700" y="220" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="10820" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0963</text>
+  <text x="10820" y="261" text-anchor="middle" font-size="13">L11 泛型资源轨道核对与 </text>
+  <text x="10820" y="279" text-anchor="middle" font-size="13">p27_thread 语料勘</text>
+  <text x="10820" y="297" text-anchor="middle" font-size="13">误</text>
   <rect x="15452" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="15572" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0966</text>
   <text x="15572" y="105" text-anchor="middle" font-size="13">可信扩展声明统一基底</text>

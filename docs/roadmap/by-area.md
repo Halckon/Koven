@@ -15,7 +15,7 @@
 | 控制流 | 4 | 1 | 0 | 0 | 0 | 0 | 5 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
-| 所有权、借用与析构 | 5 | 1 | 0 | 3 | 0 | 0 | 9 |
+| 所有权、借用与析构 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
 | 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
@@ -91,7 +91,7 @@
 | ✅ 已交付 | B13 | M2B 普通借用返回：borrow T from param、多参数、混合 Value、同步 Borrow 实参、value class 字段/只读方法 | S0 已交付基线 | v1 必做 | 已定义 | 2,3,4 | [0305](../archive/specs/0305-multi-parameter-borrow-result.md) [0306](../archive/specs/0306-mixed-value-borrow-result.md) [0307](../archive/specs/0307-synchronous-borrow-result-arguments.md) [0309](../archive/specs/0309-borrow-value-class-fields.md) [0316](../archive/specs/0316-single-readonly-value-methods.md) |
 | ◐ 部分 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) [0358](../archive/specs/0358-refine-assignment-inout.md) [0372](../archive/specs/0372-refine-generic-class-enum.md) [0378](../archive/specs/0378-refine-class-fields-rc-and-null-views.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) [0892](../specs/active/0892-generic-mutable-list-field-layout.md) [0719](../specs/active/0719-inout-mutable-list-field-append.md) [0788](../specs/active/0788-floating-local-compound-assignment.md) [0952](../specs/active/0952-nested-field-assignment.md) |
 | ☐ 未开始 | N09 | borrow T from this（泛型类 receiver 来源） | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | — |
-| ☐ 未开始 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 语言增量 | v1 必做 | 需新增 | 2,3 | — |
+| ✅ 已交付 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 语言增量 | v1 必做 | 已定义 | 2,3 | [0963](../specs/active/0963-l11-p27-reconcile.md) |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 语言增量 | v1 建议 | 需新增 | 2,3 | — |
 | ⏸ 延后 | X08 | 统一非逃逸类型：可存储/条件/多来源借用、inout 返回、用户迭代协议、Str/StringView 与切片 | X v1 之外 | v2 | 需新增 | 2,3,4 | — |
 
