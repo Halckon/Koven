@@ -364,8 +364,8 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let actions_lt = request_code_actions(&client, 2, &uri, pos_lt);
     let flip_lt = actions_lt
         .iter()
-        .find(|a| a.title == "Flip binary expression")
-        .expect("expected Flip binary expression for `<`");
+        .find(|a| a.title == "Flip '<'")
+        .expect("expected Flip '<' for `<`");
     assert_eq!(flip_lt.kind, Some(CodeActionKind::REFACTOR_REWRITE));
     let edited_lt = apply_edits(
         text,
@@ -381,8 +381,8 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let actions_le = request_code_actions(&client, 3, &uri, pos_le);
     let flip_le = actions_le
         .iter()
-        .find(|a| a.title == "Flip binary expression")
-        .expect("expected Flip binary expression for `<=`");
+        .find(|a| a.title == "Flip '<='")
+        .expect("expected Flip '<=' for `<=`");
     let edited_le = apply_edits(
         text,
         &extract_edits_for(flip_le.edit.as_ref().unwrap(), &uri),
@@ -397,8 +397,8 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let actions_eq = request_code_actions(&client, 4, &uri, pos_eq);
     let flip_eq = actions_eq
         .iter()
-        .find(|a| a.title == "Flip binary expression")
-        .expect("expected Flip binary expression for `==`");
+        .find(|a| a.title == "Flip '=='")
+        .expect("expected Flip '==' for `==`");
     let edited_eq = apply_edits(
         text,
         &extract_edits_for(flip_eq.edit.as_ref().unwrap(), &uri),
@@ -413,8 +413,8 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let actions_add = request_code_actions(&client, 5, &uri, pos_add);
     let flip_add = actions_add
         .iter()
-        .find(|a| a.title == "Flip binary expression")
-        .expect("expected Flip binary expression for numeric `+`");
+        .find(|a| a.title == "Flip '+'")
+        .expect("expected Flip '+' for numeric `+`");
     let edited_add = apply_edits(
         text,
         &extract_edits_for(flip_add.edit.as_ref().unwrap(), &uri),
@@ -428,9 +428,7 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let pos_sub = pos_of(text, "- y");
     let actions_sub = request_code_actions(&client, 6, &uri, pos_sub);
     assert!(
-        actions_sub
-            .iter()
-            .all(|a| a.title != "Flip binary expression"),
+        actions_sub.iter().all(|a| !a.title.starts_with("Flip ")),
         "subtraction must not offer flip: {actions_sub:?}"
     );
 
@@ -438,9 +436,7 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     let pos_str = pos_of(text, "+ s2");
     let actions_str = request_code_actions(&client, 7, &uri, pos_str);
     assert!(
-        actions_str
-            .iter()
-            .all(|a| a.title != "Flip binary expression"),
+        actions_str.iter().all(|a| !a.title.starts_with("Flip ")),
         "string concatenation must not offer flip: {actions_str:?}"
     );
 

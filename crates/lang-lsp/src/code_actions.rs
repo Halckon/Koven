@@ -1,20 +1,35 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod batch_827_quickfixes;
 mod binary_refactor;
-mod body_refactor;
+mod body_and_nonnull_refactors;
 mod call_and_member_quickfixes;
+mod call_mode_actions;
+mod concrete_member_body_actions;
+mod destructuring_actions;
 mod diagnostic_quickfixes;
 mod extract_variable_refactor;
 mod if_refactor;
+mod immutable_place_actions;
 mod inline_variable_refactor;
 mod interface_stubs;
+mod mutability_refactor;
 mod named_args_refactor;
+mod named_argument_actions;
+mod null_safety_refactors;
 mod organize_imports;
+mod override_actions;
+mod refactor_actions;
+mod return_shape_actions;
+mod safe_member_actions;
 mod syntax_quickfixes;
+mod top_level_const_actions;
 mod type_annotation_refactor;
 mod type_spelling;
 mod unused_imports;
 mod when_else_quickfixes;
+mod when_exhaustive_actions;
+mod when_structural_actions;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,7 +44,9 @@ use lsp_types::{
     OneOf, OptionalVersionedTextDocumentIdentifier, Position, Range, TextDocumentEdit, TextEdit,
     Uri, WorkspaceEdit,
 };
-use type_spelling::{format_type_in_scope, resolve_nominal_type_spelling, symbol_name_in_unit};
+pub(crate) use type_spelling::{
+    format_type_in_scope, resolve_nominal_type_spelling, symbol_name_in_unit,
+};
 
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
@@ -248,7 +265,7 @@ pub(crate) fn code_actions(
                 supports_document_changes,
                 &mut actions,
             )?;
-            diagnostic_quickfixes::add_diagnostic_quickfixes(
+            batch_827_quickfixes::add_diagnostic_quickfixes(
                 snapshot,
                 typed,
                 names,
@@ -262,6 +279,26 @@ pub(crate) fn code_actions(
                 doc_version,
                 requested_range,
                 &visible_types,
+                supports_document_changes,
+                &mut actions,
+            )?;
+        }
+
+        // 1b2. QuickFix: Diagnostic-driven quickfixes (Stage-1/syntax + typed/ownership).
+        if let Some(parsed) = parsed_file {
+            diagnostic_quickfixes::add_diagnostic_quickfixes(
+                snapshot,
+                snapshot.typed(),
+                names,
+                parsed,
+                parsed_files,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
                 supports_document_changes,
                 &mut actions,
             )?;
@@ -351,12 +388,17 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2a. Refactor: Convert function between expression body and block body (SPEC-0392 §839)
-    //     & Invert 'if' condition (SPEC-0392 §846).
-    if allow_refactor && let Some(parsed) = parsed_file {
-        body_refactor::add_function_body_refactor_actions(
+    // 2. Refactor: Unified REFACTOR_REWRITE dispatcher (PR #837).
+    if allow_refactor
+        && let Some(typed) = snapshot.typed()
+        && let Some(parsed) = parsed_file
+    {
+        refactor_actions::add_refactor_actions(
+            snapshot,
+            typed,
             parsed,
             sources,
+            source_unit,
             source_id,
             text,
             uri,
@@ -365,6 +407,10 @@ pub(crate) fn code_actions(
             supports_document_changes,
             &mut actions,
         )?;
+    }
+
+    // 2a. Refactor: Invert 'if', replace 'if'/'when', merge nested 'if', De Morgan, string interpolation, named args (SPEC-0392 §840-§871).
+    if allow_refactor && let Some(parsed) = parsed_file {
         if_refactor::add_invert_if_refactor_actions(
             parsed,
             sources,
@@ -399,19 +445,6 @@ pub(crate) fn code_actions(
             &mut actions,
         )?;
         if_refactor::add_merge_nested_if_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        binary_refactor::add_flip_binary_refactor_actions(
-            snapshot,
-            source_unit,
             parsed,
             sources,
             source_id,

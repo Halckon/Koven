@@ -401,7 +401,7 @@ fn call_argument_mode_quickfix_handles_missing_amp_extra_amp_and_immutable_val()
     );
     let add_amp1 = actions1
         .iter()
-        .find(|a| a.title == "Add '&' for 'inout' argument")
+        .find(|a| a.title == "Add '&' for inout argument")
         .unwrap_or_else(|| panic!("expected Add '&' quickfix on positional arg, got {actions1:?}"));
     let step1 = apply_single_file_edit(source, add_amp1.edit.as_ref().expect("edit"));
     assert!(
@@ -415,7 +415,7 @@ fn call_argument_mode_quickfix_handles_missing_amp_extra_amp_and_immutable_val()
     let actions2 = request_code_actions(&client, 31, &uri, pos2);
     let add_amp2 = actions2
         .iter()
-        .find(|a| a.title == "Add '&' for 'inout' argument")
+        .find(|a| a.title == "Add '&' for inout argument")
         .unwrap_or_else(|| panic!("expected Add '&' quickfix on named arg, got {actions2:?}"));
     let step2 = apply_single_file_edit(&step1, add_amp2.edit.as_ref().expect("edit"));
     assert!(

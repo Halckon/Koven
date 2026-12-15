@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
+    ast::TypeRefId,
     name_resolution::SourceUnitId,
     parser::{
         CallArgument, Expression, FunctionBody, FunctionForm, Item, NameMarker,
@@ -14,7 +15,7 @@ use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, ParameterLabel, Range, TextEdit, Uri,
 };
 
-use super::{body_refactor::is_unit_type_ref, build_single_file_edit, ranges_overlap};
+use super::{build_single_file_edit, ranges_overlap};
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
     unit_analysis_snapshot::UnitAnalysisSnapshot,
@@ -22,6 +23,16 @@ use crate::{
 
 const CONCRETE_MEMBER_BODY_CODE: &str = "L0098";
 const INVALID_NAMED_ARGUMENT_CODE: &str = "L0120";
+
+fn is_unit_type_ref(parsed: &ParsedFile, sources: &SourceMap, type_ref: TypeRefId) -> bool {
+    parsed
+        .ast()
+        .type_refs()
+        .get(type_ref)
+        .ok()
+        .and_then(|node| sources.slice(node.span()).ok())
+        .is_some_and(|s| matches!(s.trim(), "Unit" | "koven.core.Unit"))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_call_and_member_quickfixes(

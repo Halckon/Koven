@@ -116,6 +116,21 @@ impl Builder<'_> {
         Ok(false)
     }
 
+    /// 成员、下标与括号链最内层根名称的区间。
+    fn root_name(&self, expr: ExpressionId) -> Result<Span, String> {
+        let mut current = expr;
+        loop {
+            match self.src.expression(current)?.payload() {
+                Expression::Group { expression } => current = *expression,
+                Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
+                    current = *receiver;
+                }
+                Expression::Name => return Ok(bytes(self.src.expression(current)?.span())),
+                _ => return Err("general: element borrow without a root name".into()),
+            }
+        }
+    }
+
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     pub(super) fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
@@ -419,6 +434,7 @@ impl Builder<'_> {
                                 span: at,
                                 field: None,
                                 receiver: false,
+                                name: None,
                             },
                             to,
                         },
@@ -606,6 +622,8 @@ impl Builder<'_> {
             {
                 // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
+                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
+                let name = operand.marker.map(|_| at);
                 if let Some(start) = operand.marker {
                     at.start = start;
                 } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
@@ -623,6 +641,7 @@ impl Builder<'_> {
                     span: at,
                     field: Some(field),
                     receiver: false,
+                    name,
                 });
                 continue;
             }
@@ -650,6 +669,12 @@ impl Builder<'_> {
                 if taken.iter().any(|argument| argument.local == local) {
                     return Err("general: element borrow of a root used by the same call".into());
                 }
+                // 带 `&` 的实参：不可用报在根名处（SPEC-0976；括号内的根名，不是整个元素表达式），
+                // 不可变与冲突报在 `&`。
+                let name = match operand.marker {
+                    Some(_) => Some(self.root_name(operand.value)?),
+                    None => None,
+                };
                 if let Some(start) = operand.marker {
                     at.start = start;
                 }
@@ -662,6 +687,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                     receiver: false,
+                    name,
                 });
                 // 之后触及该根的实参同样报告范围外（成员实参见下，其余见保留检查）。
                 folded_at.push(taken.len() - 1);
@@ -684,6 +710,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                     receiver: false,
+                    name: None,
                 });
                 folded.push(local);
                 // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。
@@ -748,6 +775,7 @@ impl Builder<'_> {
                         span: at,
                         field,
                         receiver: false,
+                        name: None,
                     });
                 }
                 continue;
@@ -762,6 +790,8 @@ impl Builder<'_> {
                     let receiver = operand.receiver
                         && mode == Mode::Inout
                         && self.class_handle(operand.value)?;
+                    // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
+                    let name = operand.marker.map(|_| at);
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
@@ -774,6 +804,7 @@ impl Builder<'_> {
                         span: at,
                         field: None,
                         receiver,
+                        name,
                     });
                 }
                 Val::Borrowed if operand.mode == ParameterMode::Value => {

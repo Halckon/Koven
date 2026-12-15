@@ -124,17 +124,17 @@ fn borrowed_parameters_are_shared_roots() {
 }
 
 #[test]
-fn an_unavailable_root_is_reported_differently_by_the_two_sides() {
-    // 双方都拒绝。前端先报字段名处的 L0131（`fixed` @72、`left` @72）；内核沿用整根的现有次序，
-    // 不可写先于不可用，可写的字段在 `&` 处报不可用。整根 `val r` 移出后 `&r` 同样如此。
+fn an_unavailable_root_is_reported_at_the_field_name_before_writability() {
+    // 前端先报字段名处的 L0131（`fixed` @72、`left` @72），带 `&` 的实参先判可用、再判可写；实参的
+    // 名称区间让内核报在同一处（SPEC-0976）。
     for (function, expected) in [
         (
             "fun f() { $H val g = h; both(&h.fixed, &h.left) }",
-            Some(("LOAN_IMMUTABLE", 69)),
+            Some(("LOAN_UNAVAILABLE", 72)),
         ),
         (
             "fun f() { $H val g = h; both(&h.left, &h.right) }",
-            Some(("LOAN_UNAVAILABLE", 69)),
+            Some(("LOAN_UNAVAILABLE", 72)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

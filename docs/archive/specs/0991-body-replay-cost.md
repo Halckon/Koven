@@ -1,4 +1,4 @@
-# SPEC-0976：大型程序的主体检查与固定点重放成本
+# SPEC-0991：大型程序的主体检查与固定点重放成本
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：复核主体检查重复工作时 · **唯一真源**：本次优化与观测边界
 
@@ -41,4 +41,4 @@
 - 三版逐一检查 182 个 conformance 探针，单文件、项目共 364 组退出码和双流逐字节相同，42 组 compile_fail 另核对诊断预期。未执行探针程序。
 - `cargo test -p lang-frontend --lib --test final_type_admission --test multifile_ownership_checking --test ownership_checking --test multifile_type_checking --test type_checking --test type_callable --test unit_recovery --test unit_recovery_missing_names --test unit_recovery_this --test unit_recovery_this_context --test unit_recovery_nominal_error --test unit_recovery_rejected_headers --test local_project_visibility` 共 2,099 项通过，15 项按配置忽略，其中大型负载已单独运行。部分函数期望测试覆盖零元与一元，验证 L0084 及内层调用的类型和调用记录均未提交。
 - 独立复审检查了索引依赖、各轮隔离和 lambda 诊断。补强最终 lambda 数量断言，以直接计数替代首尾地址比较，并复核了内层调用记录。旧版逐轮重建和提前扫描均由隔离副本检出。独立复算核对 252 条负载进程记录、二进制指纹及三版插桩轨迹。
-- 主检出的 `.local-artifacts/perf-evidence/SPEC-0976/` 留存 66 份本机证据，SHA256SUMS 的 SHA-256 为 `9128451e4cabbaf063d5da1207471217508f6c299f906e3a066ef7fce8de230d`。未另行调度托管基线，双宿主 PR 门禁按候选单独核对。
+- 开发时使用的编号已随 PR #881 由主干占用，本合同改为 SPEC-0991。主检出的 `.local-artifacts/perf-evidence/SPEC-0976/` 留存 66 份本机证据，SHA256SUMS 的 SHA-256 为 `9128451e4cabbaf063d5da1207471217508f6c299f906e3a066ef7fce8de230d`。未另行调度托管基线，双宿主 PR 门禁按候选单独核对。

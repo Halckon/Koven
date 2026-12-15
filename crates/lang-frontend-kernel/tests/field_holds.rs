@@ -36,6 +36,7 @@ fn place(field: Option<FieldPlace>, start: usize) -> Argument {
         },
         field,
         receiver: false,
+        name: None,
     }
 }
 

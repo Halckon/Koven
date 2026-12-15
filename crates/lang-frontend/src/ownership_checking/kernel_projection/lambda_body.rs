@@ -107,8 +107,15 @@ impl Builder<'_> {
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
         let block = self.current;
-        self.lambdas
-            .extend(projection.into_inputs().map(|input| (block, input)));
+        // 循环内形成的 lambda 不参与捕获检查的合并规则（SPEC-0990，见 `Projection::check`）。
+        let formed = (!self.within_loop()).then(|| bytes(span));
+        self.lambdas.push((block, formed, projection.input));
+        self.lambdas.extend(
+            projection
+                .lambdas
+                .into_iter()
+                .map(|(at, input)| (block, at, input)),
+        );
         Ok(())
     }
 

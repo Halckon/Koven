@@ -55,6 +55,7 @@ fn input(
                 span: Span { start: 31, end: 34 },
                 field,
                 receiver: false,
+                name: None,
             }],
         },
         span: Span { start: 30, end: 60 },

@@ -7,7 +7,7 @@ use lang_frontend::{
     type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 
-pub(super) fn symbol_name_in_unit(
+pub(crate) fn symbol_name_in_unit(
     names: &CompilationUnitNames,
     sym: UnitSymbolId,
 ) -> Option<String> {
@@ -26,7 +26,7 @@ pub(super) fn symbol_name_in_unit(
 
 /// 按当前文件的作用域/导入别名格式化类型文本，确保插入后可准确解析回原声明。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn format_type_in_scope(
+pub(crate) fn format_type_in_scope(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
@@ -191,7 +191,7 @@ pub(super) fn format_type_in_scope(
     }
 }
 
-pub(super) fn resolve_nominal_type_spelling(
+pub(crate) fn resolve_nominal_type_spelling(
     target_id: DeclarationId,
     names: &CompilationUnitNames,
     source_unit: SourceUnitId,
