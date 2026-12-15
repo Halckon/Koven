@@ -1,6 +1,6 @@
 //! 两个离线 Rust 测试宿主共用同一条 Python 参考检查器入口。
-use koven_offline_kernel::cleanup::{self, ReturnFlagPlan};
-use koven_offline_kernel::input::{Edge, Input, Op};
+use lang_frontend_kernel::cleanup::{self, ReturnFlagPlan};
+use lang_frontend_kernel::input::{Edge, Input, Op};
 use std::io::Write;
 use std::process::{Command, Stdio};
 

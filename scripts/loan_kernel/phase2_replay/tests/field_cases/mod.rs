@@ -1,7 +1,7 @@
 //! 同一调用内依源码顺序交付各个实参，形参身份来自本次已选择的声明。
 mod structural;
 use super::{Outcome, Span, check, from_source, host, replay, site};
-use koven_offline_kernel::field_values::{Rejection, diagnostics};
+use lang_frontend_kernel::field_values::{Rejection, diagnostics};
 
 fn assert_baseline(text: &str, rejected: &[Rejection]) {
     super::baseline::assert_diagnostics(

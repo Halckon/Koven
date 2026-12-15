@@ -6,7 +6,7 @@ rust-version = "1.96"
 publish = false
 
 [dev-dependencies]
-koven-offline-kernel = { path = "../rust" }
+lang-frontend-kernel = { path = "../../../crates/lang-frontend-kernel" }
 lang-frontend = { path = "../../../crates/lang-frontend" }
 
 [[example]]

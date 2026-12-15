@@ -1,6 +1,6 @@
 //! 被返回局部的实例跨出工厂，其他局部按声明逆序关闭。
 use super::{cleanup_input, host};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::trace::{self, Disposition},
     input::Op,
 };

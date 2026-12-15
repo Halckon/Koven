@@ -7,6 +7,7 @@ publish.workspace = true
 
 [features]
 default = []
+test-timings = []
 
 [dependencies]
 libc.workspace = true

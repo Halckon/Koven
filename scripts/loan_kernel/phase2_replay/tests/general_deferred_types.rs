@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::{project, project_with_standard};
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(val n: Int)\n\
 fun look(r: Res): Unit {}\n\

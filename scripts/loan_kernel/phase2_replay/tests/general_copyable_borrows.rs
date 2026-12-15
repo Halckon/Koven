@@ -12,7 +12,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "fun view(source: Int): borrow Int from source = source\n\
 fun view2(other: Int, source: Int): borrow Int from source = source\n\

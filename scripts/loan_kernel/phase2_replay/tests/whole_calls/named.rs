@@ -1,5 +1,5 @@
 use super::{AFTER, DURING, whole_call_input::project_with_parameters};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     input::{Mode, Op, Span},
     ownership::{check_flow, unique_prior_move},

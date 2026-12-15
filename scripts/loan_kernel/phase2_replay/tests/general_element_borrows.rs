@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(var n: Int)\n\
 fun eatl(own l: MutableList<Res>): Unit {}\n\
