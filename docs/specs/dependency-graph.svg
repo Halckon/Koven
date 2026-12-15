@@ -173,6 +173,7 @@
   <path d="M 6332 450 C 6332 482, 1844 500, 1844 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6596 138 C 6596 170, 7916 188, 7916 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8444 294 C 8444 326, 6596 344, 6596 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8444 294 C 8444 326, 9236 344, 9236 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 1316 188, 1316 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 8708 188, 8708 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6860 138 C 6860 170, 8972 188, 8972 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -243,6 +244,7 @@
   <path d="M 300 92 C 4048 92, 4048 422, 7796 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 2200 92, 2200 734, 4100 734" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5368 92, 5368 257, 10436 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 4708 92, 4708 422, 9116 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5632 92, 5632 266, 10964 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 5764 92, 5764 266, 11228 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
@@ -1094,6 +1096,11 @@
   <text x="10556" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
   <text x="10556" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
   <text x="10556" y="279" text-anchor="middle" font-size="13">fine 支持</text>
+  <rect x="9116" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="9236" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0953</text>
+  <text x="9236" y="417" text-anchor="middle" font-size="13">Linux ASan/LSa</text>
+  <text x="9236" y="435" text-anchor="middle" font-size="13">n 覆盖全部 run_ok </text>
+  <text x="9236" y="453" text-anchor="middle" font-size="13">probe</text>
   <rect x="4892" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="5012" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0961</text>
   <text x="5012" y="573" text-anchor="middle" font-size="13">字段投影 receiver </text>

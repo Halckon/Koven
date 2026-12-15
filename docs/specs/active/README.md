@@ -3,6 +3,7 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 [SPEC-0963：L11 泛型资源轨道核对与 p27_thread 语料勘误](0963-l11-p27-reconcile.md)。
 =======
 [SPEC-0964：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退](0964-elvis-value-delivery.md)。
@@ -13,6 +14,9 @@
 =======
 [SPEC-0962：Comparable 的 Char、浮点实例与 String 排序](0962-comparable-char-float-string.md)。
 >>>>>>> origin/feature/spec-0962-comparable-char-float-string
+=======
+[SPEC-0953：Linux ASan/LSan 覆盖全部 run_ok probe](0953-sanitizer-all-run-ok.md)。
+>>>>>>> origin/feature/spec-0953-sanitizer-all-run-ok
 
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
 

@@ -1405,6 +1405,7 @@
   <path d="M 55436 450 C 55436 482, 53060 500, 53060 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58868 138 C 58868 170, 57020 188, 57020 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53060 5442 C 53060 5474, 52796 5492, 52796 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53060 5442 C 53060 5474, 53060 5492, 53060 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59132 138 C 59132 170, 52796 188, 52796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59132 138 C 59132 170, 57284 188, 57284 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59132 138 C 59132 170, 57548 188, 57548 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1447,6 +1448,7 @@
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4524 257 C 29392 257, 29392 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3204 413 C 28732 413, 28732 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50988 110 C 51964 110, 51964 5570, 52940 5570" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5157,6 +5159,11 @@
   <text x="59132" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0952</text>
   <text x="59132" y="261" text-anchor="middle" font-size="13">多层成员路径字段赋值的 Re</text>
   <text x="59132" y="279" text-anchor="middle" font-size="13">fine 支持</text>
+  <rect x="52940" y="5524" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53060" y="5547" text-anchor="middle" font-size="13" font-weight="600">SPEC-0953</text>
+  <text x="53060" y="5565" text-anchor="middle" font-size="13">Linux ASan/LSa</text>
+  <text x="53060" y="5583" text-anchor="middle" font-size="13">n 覆盖全部 run_ok </text>
+  <text x="53060" y="5601" text-anchor="middle" font-size="13">probe</text>
   <rect x="1908" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="2028" y="555" text-anchor="middle" font-size="13">SPEC-0955</text>
   <text x="2028" y="573" text-anchor="middle" font-size="13">消除单次前端检查中的重复校验</text>
