@@ -205,6 +205,7 @@ subgraph Gactive["现行 active"]
   S0944["S0944<br/>可实测的已知限制页"]
   S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
+  S0947["S0947<br/>object 成员调用与后缀 ? 同处一个函数的 Refine 支持"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
@@ -419,6 +420,7 @@ S0905 --> S0797
 S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
+S0909 --> S0947
 S0912 --> S0913
 S0927 --> S0971
 S0931 --> S0954
@@ -463,6 +465,7 @@ ARCH --> S0871
 ARCH --> S0872
 ARCH --> S0932
 ARCH --> S0941
+ARCH --> S0947
 ARCH --> S0952
 ARCH --> S0953
 ARCH --> S0954
@@ -669,6 +672,7 @@ ARCH --> S0964
 | SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
 | SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](active/0945-result-nullable-string-payload-test.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
+| SPEC-0947 | active | [0947-try-on-object-member-call.md](active/0947-try-on-object-member-call.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](active/0952-nested-field-assignment.md) |
 | SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](active/0953-sanitizer-all-run-ok.md) |

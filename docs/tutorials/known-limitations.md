@@ -6,29 +6,6 @@
 `kovenc build`／`run` 以退出码 2 失败。每条给出可运行的绕行写法。`scripts/check_known_limitations.py`
 逐条实测：限制不再复现或绕行写法输出不符时检查失败，本页随之删改，不会过期。
 
-## 直接对标准库调用使用 `?`
-
-对 `File.readText(...)`、`stdin.readLine(...)` 等标准库调用的结果直接写后缀 `?` 无法原生编译。
-
-```koven limit-try-on-library-call
-import koven.io.File
-import koven.io.IoError
-fun done(): Unit {}
-fun show(): Result<Unit, IoError> { val text = File.readText("/nonexistent/x", 64)?; println(text); return Ok(done()) }
-fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
-```
-
-绕行：用普通函数原样返回库调用结果，再对该函数调用使用 `?`。
-
-```koven fix-try-on-library-call
-import koven.io.File
-import koven.io.IoError
-fun done(): Unit {}
-fun load(path: String): Result<String, IoError> = File.readText(path, 64)
-fun show(): Result<Unit, IoError> { val text = load("/nonexistent/x")?; println(text); return Ok(done()) }
-fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
-```
-
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
 带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.90，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
