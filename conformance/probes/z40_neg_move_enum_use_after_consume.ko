@@ -1,0 +1,19 @@
+class Res(val tag: String)
+enum class Packet {
+    One(r: Res),
+    Empty
+}
+
+fun bad(own p: Packet): Unit {
+    if (p is Packet.One) {
+        val r = p.r
+        println(r.tag)
+    }
+    if (p is Packet.Empty) {
+        println("empty")
+    }
+}
+
+fun main(): Unit {
+    bad(Packet.Empty)
+}

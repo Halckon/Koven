@@ -1,0 +1,12 @@
+class R(val v: Int)
+fun eat(own r: R): Unit {}
+fun run(f: () -> Unit): Unit { f() }
+
+fun test(c: Boolean, own b: R, y: R): Unit {
+    while (c) {
+        eat(b)
+        run({ eat(y) })
+    }
+}
+
+fun main(): Unit {}

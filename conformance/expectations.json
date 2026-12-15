@@ -2830,6 +2830,329 @@
       "source_bytes": 143,
       "expected_lines": 1,
       "expected_bytes": 6
+    },
+    "z29_equatable_bound": {
+      "kind": "run_ok",
+      "stdout": "eq-bound\n",
+      "guide_chapter": "03-types-generics.md",
+      "spec_refs": [
+        "SPEC-0896"
+      ],
+      "oracle_derivation": "Guide 03 v0.66 / SPEC-0896: generic <T : Equatable> supports Int, String, and value class structural ==, printing 'eq-bound'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "bf4f956582ddf14ae11d0b28a39230ee043aa7d7ccee0bccf5f4021a9176e0e1",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 9,
+      "source_bytes": 265,
+      "expected_lines": 1,
+      "expected_bytes": 9
+    },
+    "z30_neg_equatable_ordinary_class": {
+      "kind": "compile_fail",
+      "diagnostic": "L0085",
+      "guide_chapter": "03-types-generics.md",
+      "spec_refs": [
+        "SPEC-0897"
+      ],
+      "oracle_derivation": "Guide 03 / SPEC-0897: ordinary class does not implement Equatable, so `a == b` emits INVALID_OPERAND_TYPES L0085",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "30670e668360dfe11ce5bfca7abd73b237d96151c41084b4af7fa12a8c42a24f",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "INVALID_OPERAND_TYPES",
+      "diagnostic_ranges": [
+        [
+          "L0085",
+          6,
+          11,
+          6,
+          13
+        ]
+      ],
+      "source_lines": 9,
+      "source_bytes": 129
+    },
+    "z31_text_search_trim": {
+      "kind": "run_ok",
+      "stdout": "text-v2\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "spec_refs": [
+        "SPEC-0886",
+        "SPEC-0906",
+        "SPEC-0907"
+      ],
+      "oracle_derivation": "Guide 13 v0.62\u2013v0.68: koven.text trim/trimStart/trimEnd, startsWith/endsWith/contains/indexOfBytes, parseInt, and toCharArray print 'text-v2'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "f876ca3007b3ca4878b465eda6f64789e44a45530b82de1d179eedb60b257f6f",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 16,
+      "source_bytes": 527,
+      "expected_lines": 1,
+      "expected_bytes": 8
+    },
+    "z32_build_string": {
+      "kind": "run_ok",
+      "stdout": "build-str\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "spec_refs": [
+        "SPEC-0913"
+      ],
+      "oracle_derivation": "Guide 13 / SPEC-0913: koven.text.buildString passes inout StringBuilder and appends String/Int/Char/Double into 'k=42!1.5', printing 'build-str'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "5581a20b42e1c7cc9dd5bdbc446d5d3d155948650be11ee94cc074e2f2c07f4c",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 13,
+      "source_bytes": 249,
+      "expected_lines": 1,
+      "expected_bytes": 10
+    },
+    "z33_inout_lambda": {
+      "kind": "run_ok",
+      "stdout": "inout-lambda\n",
+      "guide_chapter": "07-calls-lambdas-closures.md",
+      "spec_refs": [
+        "SPEC-0912"
+      ],
+      "oracle_derivation": "Guide 07 / SPEC-0912: higher-order function invokes (inout Counter) -> Unit lambda twice, updating c.n from 1 to 5 and printing 'inout-lambda'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "3704d93d10c9986d9be6869a115dcb2e2ca72661be55190e4580c366ddb6bcb5",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 14,
+      "source_bytes": 288,
+      "expected_lines": 1,
+      "expected_bytes": 13
+    },
+    "z34_lambda_return_infer": {
+      "kind": "run_ok",
+      "stdout": "lambda-ret\n",
+      "guide_chapter": "07-calls-lambdas-closures.md",
+      "spec_refs": [
+        "SPEC-0916"
+      ],
+      "oracle_derivation": "Guide 07 v0.72 / SPEC-0916: parameterless lambda infers Int return type from explicit return branches, yielding 7 and printing 'lambda-ret'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "4fdc06416c5223f2983fd413cc8be0d403106148d0dbeec3025f994b7e0964f9",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 11,
+      "source_bytes": 182,
+      "expected_lines": 1,
+      "expected_bytes": 11
+    },
+    "z35_neg_destructure_non_value": {
+      "kind": "compile_fail",
+      "diagnostic": "L0172",
+      "guide_chapter": "12-collections-destructuring.md",
+      "spec_refs": [
+        "SPEC-0923",
+        "SPEC-0924"
+      ],
+      "oracle_derivation": "Guide 12 v0.73\u2013v0.74 / SPEC-0924: destructuring an Int literal emits DESTRUCTURING_WITHOUT_COMPONENTS L0172",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "c04c81eec9dd5b8f394e2b307c074672e4977a9d8dbf7f49dcb611c872a44b84",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "DESTRUCTURING_WITHOUT_COMPONENTS",
+      "diagnostic_ranges": [
+        [
+          "L0172",
+          2,
+          9,
+          2,
+          15
+        ]
+      ],
+      "source_lines": 4,
+      "source_bytes": 61
+    },
+    "z36_nested_member_assign": {
+      "kind": "run_ok",
+      "stdout": "nested-assign\n",
+      "guide_chapter": "08-class-family-members.md",
+      "spec_refs": [
+        "SPEC-0952"
+      ],
+      "oracle_derivation": "Guide 08 / SPEC-0952: multi-level member assignment `o.inner.count = 9` mutates the leaf field and prints 'nested-assign'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "1863d127517f32d9423c7cc573ac760629ab7b7d99437933d9fc9219b99e7cb0",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 10,
+      "source_bytes": 199,
+      "expected_lines": 1,
+      "expected_bytes": 14
+    },
+    "z37_nullable_scalar_field": {
+      "kind": "known_unimplemented",
+      "allowed_markers": [
+        "BE:UnsupportedNode"
+      ],
+      "roadmap_blockers": [
+        "N03"
+      ],
+      "target_stdout": "null-field\n",
+      "guide_chapter": "09-nullability-errors.md",
+      "spec_refs": [
+        "SPEC-0946"
+      ],
+      "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` currently hits BE:UnsupportedNode on main",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "bc6b829432b033cea0b1748064b6897ae3cac185ddd1f1ce99ff9b9430ae73e5",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 11,
+      "source_bytes": 216,
+      "expected_lines": 1,
+      "expected_bytes": 11
+    },
+    "z38_generic_companion_factory": {
+      "kind": "run_ok",
+      "stdout": "gen-companion\n",
+      "guide_chapter": "08-class-family-members.md",
+      "spec_refs": [
+        "SPEC-0951"
+      ],
+      "oracle_derivation": "Guide 08 / SPEC-0951: generic class companion factory Boxed.of<Int>(11) constructs Boxed<Int> and prints 'gen-companion'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "4bd6bfdc301d3b5ef3b9933dceea0e304097dd8ddf403948da680f11ee281506",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 12,
+      "source_bytes": 224,
+      "expected_lines": 1,
+      "expected_bytes": 14
+    },
+    "z39_move_enum_consume": {
+      "kind": "run_ok",
+      "stdout": "drop y\ntook x\ndrop x\ndone\n",
+      "guide_chapter": "10-ownership-borrowing-drop.md",
+      "spec_refs": [
+        "SPEC-0935"
+      ],
+      "oracle_derivation": "Guide 10 v0.77 / SPEC-0935: consuming when on MoveOnly enum extracts payload a ('x'), drops unconsumed payload b ('y') immediately, then drops a and prints 'done'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "55d31cd5554409389d2c58278c587a62fdd8c729dbd29c063a535c650d69d64b",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 23,
+      "source_bytes": 423,
+      "expected_lines": 4,
+      "expected_bytes": 26
+    },
+    "z40_neg_move_enum_use_after_consume": {
+      "kind": "compile_fail",
+      "diagnostic": "L0131",
+      "guide_chapter": "10-ownership-borrowing-drop.md",
+      "spec_refs": [
+        "SPEC-0935"
+      ],
+      "oracle_derivation": "Guide 10 v0.77 / SPEC-0935: using MoveOnly enum p after a consuming `is` branch moved p.r emits USE_AFTER_MOVE L0131",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "0bce25a090b7af360be1371c3dcb037347c1ce765b8d8be66f3d788e1eb4ca2f",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "USE_AFTER_MOVE",
+      "diagnostic_ranges": [
+        [
+          "L0131",
+          12,
+          9,
+          12,
+          10
+        ]
+      ],
+      "source_lines": 19,
+      "source_bytes": 290
+    },
+    "z41_std_error_display": {
+      "kind": "run_ok",
+      "stdout": "err-display\n",
+      "guide_chapter": "09-nullability-errors.md",
+      "spec_refs": [
+        "SPEC-0938"
+      ],
+      "oracle_derivation": "Guide 09/13 v0.78 / SPEC-0938: ParseError implements Display so main(): Result<Unit, ParseError> compiles and prints 'err-display'",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "30a4dd35920379a509c483a195bc91d8a39c05b51e7a96d19d167ab08718b49d",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 11,
+      "source_bytes": 243,
+      "expected_lines": 1,
+      "expected_bytes": 12
+    },
+    "z42_net_listener_loopback": {
+      "kind": "known_unimplemented",
+      "allowed_markers": [
+        "BE:UnsupportedNode"
+      ],
+      "roadmap_blockers": [
+        "L6"
+      ],
+      "target_stdout": "net-bound\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "spec_refs": [
+        "SPEC-0927"
+      ],
+      "oracle_derivation": "Guide 13 / SPEC-0927 (net worktree): koven.net TcpListener.bind/close surface currently hits BE:UnsupportedNode on main",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "9e079e06228f44e64a2862229e7c5fee50d77abca9f19faaeef2dbbea43e14a0",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 14,
+      "source_bytes": 329,
+      "expected_lines": 1,
+      "expected_bytes": 10
+    },
+    "z43_when_resource_custody": {
+      "kind": "run_ok",
+      "stdout": "7\n8\ndrop b\nkeep a\ndrop a\nafter when\ndrop tail\nbetween\nlive\nafter when\ndrop tail\ndrop other\ndone\n",
+      "guide_chapter": "10-ownership-borrowing-drop.md",
+      "spec_refs": [
+        "SPEC-0935"
+      ],
+      "oracle_derivation": "Guide 10 / SPEC-0935: joined resource when custody preserves reverse lexical cleanup of tail after 'after when' alongside sibling List loop",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "bb573ea9c0fd4feba0af5cf21c5f235ba1d82455f6a1efb4b0b03d3a60786a5d",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 21,
+      "source_bytes": 596,
+      "expected_lines": 13,
+      "expected_bytes": 96
+    },
+    "z44_net_borrowed_addr_before_close": {
+      "kind": "known_unimplemented",
+      "allowed_markers": [
+        "BE:UnsupportedNode"
+      ],
+      "roadmap_blockers": [
+        "L6"
+      ],
+      "target_stdout": "net-custody\n",
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "spec_refs": [
+        "SPEC-0927",
+        "SPEC-0943"
+      ],
+      "oracle_derivation": "Guide 13 / SPEC-0927+0943 (net worktree): TcpListener.localAddr() before close() currently hits BE:UnsupportedNode on main",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "9b147dc6d48b2a77fa0203fff615e2c6ac0cab2edb0c0f8da2ce6da05d02998a",
+      "baseline_marker": "POST_BASELINE",
+      "source_lines": 18,
+      "source_bytes": 465,
+      "expected_lines": 1,
+      "expected_bytes": 12
+    },
+    "z45_neg_loop_lambda_error_order": {
+      "kind": "compile_fail",
+      "diagnostic": "L0133",
+      "guide_chapter": "07-calls-lambdas-closures.md",
+      "oracle_derivation": "Guide 07/10: when loop-body lambda fails with MOVE_FROM_BORROWED_BINDING L0133, frontend reports the lambda body error and suppresses outer back-edge L0131",
+      "oracle_origin": "post_baseline_audited",
+      "source_sha256": "c4422b7f35dfac10830004bdeb6ada6c523a646cdddeaba71ed165a5150a91fc",
+      "baseline_marker": "POST_BASELINE",
+      "diagnostic_symbol": "MOVE_FROM_BORROWED_BINDING",
+      "diagnostic_ranges": [
+        [
+          "L0133",
+          8,
+          19,
+          8,
+          20
+        ]
+      ],
+      "source_lines": 12,
+      "source_bytes": 214
     }
   },
   "programs": {
@@ -2859,6 +3182,19 @@
       "oracle_origin": "expected_txt_file",
       "oracle_derivation": "exercises Rc<T> shared ownership DAG (.share/.value) and composite deinit drop ordering across Rc, Box<enum>, and MutableList"
     },
+    "enum_resource_custody": {
+      "kind": "run_ok",
+      "source_sha256": "a1e2d5bdffff308570bda0ce6bf46bea1551c89d0c2e3a718a76f5d375f43121",
+      "source_lines": 42,
+      "source_bytes": 964,
+      "guide_chapter": "10-ownership-borrowing-drop.md",
+      "expected_file": "programs/enum_resource_custody/expected.txt",
+      "expected_sha256": "5d8b738e0392774c1c6c018f1b477d5202b442804bab0bb70a56f01db07b0b44",
+      "expected_lines": 12,
+      "expected_bytes": 90,
+      "oracle_origin": "expected_txt_file",
+      "oracle_derivation": "exercises enum payload consumption via when, inout lambda mutations, nested member assignment, generic companion factory, and deterministic deinit custody across branches"
+    },
     "expr_eval": {
       "kind": "run_ok",
       "source_sha256": "4e21f2c3832f6d793fc6aa9be1afaab8a3136bc11eeeab285699c49f32be18a6",
@@ -2884,6 +3220,25 @@
       "expected_bytes": 242,
       "oracle_origin": "expected_txt_file",
       "oracle_derivation": "pushes and pops owned Node? linked stack with replace splicing and Box<Cons> snapshot, printing elements and depth"
+    },
+    "net_listener_lifecycle": {
+      "kind": "known_unimplemented",
+      "source_sha256": "d35b2ade2eda849d343565c4ba38f01363ddea5983e2a82489982177022748eb",
+      "source_lines": 22,
+      "source_bytes": 501,
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "expected_file": "programs/net_listener_lifecycle/expected.txt",
+      "expected_sha256": "3b2cb07647b1e2f7a02f83141b6358c931c9edc022cd8ccf8cb51a6006fcff5f",
+      "expected_lines": 2,
+      "expected_bytes": 13,
+      "oracle_origin": "expected_txt_file",
+      "allowed_markers": [
+        "BE:UnsupportedNode"
+      ],
+      "roadmap_blockers": [
+        "L6"
+      ],
+      "oracle_derivation": "binds a loopback TcpListener via koven.net.bindLoopback, borrows localAddr before explicit close, and validates Result/NetError lifecycle (blocked by L6)"
     },
     "query_pipeline": {
       "kind": "run_ok",
@@ -2923,6 +3278,19 @@
       "expected_bytes": 179,
       "oracle_origin": "expected_txt_file",
       "oracle_derivation": "parses UTF-8 log lines via koven.text lines/split/sliceBytes/parseLong/decodeUtf8 with const val, deinit guard on ? early return, and main(): Result"
+    },
+    "text_pipeline_v2": {
+      "kind": "run_ok",
+      "source_sha256": "0bf18712ee77adc51398ed87cd1b0bbd90f3f896d5045dcbbf500ff98aaa01e5",
+      "source_lines": 58,
+      "source_bytes": 1641,
+      "guide_chapter": "13-program-runtime-standard-library.md",
+      "expected_file": "programs/text_pipeline_v2/expected.txt",
+      "expected_sha256": "726e7c354874141affe07d037bc450912e8cfcd643641fac94d5624f1e8cac21",
+      "expected_lines": 1,
+      "expected_bytes": 15,
+      "oracle_origin": "expected_txt_file",
+      "oracle_derivation": "combines koven.text trim/contains/startsWith/endsWith/indexOf/substring and StringBuilder/buildString with Equatable<T> bound checks and main(): Result"
     },
     "varint_codec": {
       "kind": "run_ok",

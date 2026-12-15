@@ -1,0 +1,16 @@
+import koven.text.*
+
+fun main(): Unit {
+    val raw = "  hello world \n"
+    val t = raw.trim()
+    val ts = "  ab".trimStart()
+    val te = "ab  ".trimEnd()
+    val parsed = parseInt("42")
+    val chars = "a中".toCharArray()
+    if (t == "hello world" && ts == "ab" && te == "ab" &&
+        t.startsWith("hello") && t.endsWith("world") && t.contains("lo wo") &&
+        t.indexOfBytes("world") == 6 && parsed is Ok && parsed.success == 42 &&
+        chars.size == 2 && chars[1] == '中') {
+        println("text-v2")
+    }
+}
