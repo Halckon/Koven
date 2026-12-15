@@ -1,8 +1,8 @@
-# Koven v0.91：一致性、Phase 与实施边界
+# Koven v0.92：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.91） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.91 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -513,3 +513,11 @@ v0.91 继承 v0.90：[可信扩展声明](05-declarations-callables.md#可信扩
 `return` 只结束本次回调、Abort 不展开）。不新增语法与诊断码。顺序容器 `in`/`!in`、`MoveOnly` 累加器 `fold`、原地算法与
 `first`/`last` 不在本版。Phase 2 覆盖 Map receiver 准入与标准源成员定型，Phase 3 覆盖回调与 receiver 借用，Phase 4/5 复用既有调用、
 闭包与迭代 lowering。
+
+## v0.92 启用边界
+
+v0.92 继承 v0.91：顺序容器（`Array`/`List`/`MutableList`/`View`）新增编译器预声明的[包含性 `in`/`!in`](12-collections-destructuring.md#顺序容器包含性)
+（无需 import；`T : Equatable`；左侧整数字面量随元素类型定型，Map `in` 的同一规则一并写明；先左后右各求值一次；按 `contains` 合同以 `==` 比较，浮点沿用 IEEE 754；可空容器不解包，报 L0084）；
+`koven.math` 发布 `Double`/`Float` 的可信扩展 [`pow`](13-program-runtime-standard-library.md#基础数学-kovenmath)（浮点与 `Int` 指数各一重载，
+特殊值按 C11 附录 F、与 Kotlin/JVM 不同，不 abort；`Float.pow(Int)` 经 `Double` 计算后收窄）。不新增语法与诊断码。`when` 分支条件中的顺序容器 `in`、扩展属性（`absoluteValue`、`sign`）与
+`koven.time` 不在本版。Phase 2 覆盖包含性定型与 `pow` 的标准源授权，Phase 3 覆盖两侧借用，Phase 4/5 复用既有调用 lowering 并新增 `pow` runtime 入口。

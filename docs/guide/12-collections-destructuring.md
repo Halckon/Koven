@@ -1,8 +1,8 @@
-# Koven v0.91：集合、索引与解构
+# Koven v0.92：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.91） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.91 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -203,7 +203,27 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 | `MutableList<T>` | `clear(): Unit` | 按高索引到低索引析构全部元素并将 `size` 置 `0` |
 
 `MutableList` 暂无 `consume()` 只读移交或初值 `mapOf(k to v)` 式构造；`List`/`View` 的范围操作（`take`/`drop`/`dropLast` 及 `View.size`）见下文 [N1a 单来源连续范围 carrier](#n1a-单来源连续范围-carrier)。
+顺序容器的 `in` / `!in` 见下文[顺序容器包含性](#顺序容器包含性)（v0.92，无需 import）。
 `map`、`fold`、`contains`、`indexOf`、`isEmpty`、`forEach` 等只读算法不是上表的内建成员，见下文[只读集合算法与高层基础 API](#只读集合算法与高层基础-api)（v0.91，须显式 import）。
+
+### 顺序容器包含性
+
+v0.92 起，`element in c` 与 `element !in c` 对静态类型为 `Array<T>`、`List<T>`、`MutableList<T>` 或
+[`View<T>`](#n1a-单来源连续范围-carrier) 的右操作数 `c` 成立。它与 [Map 包含性](#map--mutablemap-键值容器所有权规范)
+一样是编译器预声明能力：无需 import，与是否 import `koven.algorithms` 无关，也不向作用域引入名称 `contains`；
+用户声明的同名函数或扩展不参与解析。
+
+1. **定型**：`T` 须满足 [`Equatable`](03-types-generics.md#值语义能力)，否则报 L0161（primary 为右操作数）。
+   左侧为整数字面量时以 `T` 为 expected 定型（`1 in listOf(1L)` 合法，与 Map 键相同）；左侧须可赋给 `T`，否则报 L0084（primary 为左操作数）。右侧为上述容器的可空类型（如 `List<T>?`）时
+   不自动解包，按类型不匹配报 L0084（primary 为右操作数）。结果类型为 `Boolean`。
+2. **求值**：按源码顺序各求值一次，先左侧 `element`，再右侧 `c`；左侧求值提前退出时右侧不求值，
+   已求值的临时值遵循普通清理规则。
+3. **比较**：两侧都以 Borrow 参与，借用保持到本次判定结束，不消费左侧值或容器。按索引升序以 `==`
+   比较元素与 `element`，首个相等即为 `true` 并停止；与下文只读算法 `contains` 的合同相同，`Float`/`Double`
+   沿用 IEEE 754，`NaN` 永不被包含。`View` 只检查视图范围内的元素。`!in` 反转 `in` 的结果。
+4. 与普通方法调用 `c.contains(element)`（先 receiver 后实参）的求值顺序不同；二者结果相同。
+
+本节只定义二元表达式形态；`when` 分支条件中的 `in` / `!in` 仍按 [`when` 条件](06-blocks-control-flow.md#when-条件覆盖域与重复)只在整数 Range / Map 合同内检查。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 
@@ -237,6 +257,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
      对 nullable V 不以扁平 null 代替缺失，须使用上述控制流接口；
    - 包含性检查：`key in map` 与 `key !in map` 按源码顺序各求值一次，先左侧 `key`，再右侧
      `map`。左侧求值提前退出时，右侧不求值；提前退出时已求值的临时值遵循普通清理规则。
+     左侧为整数字面量时以键类型 `K` 为 expected 定型（`1 in longKeyMap` 合法）；左侧须可赋给 `K`，否则报 L0084（primary 为左操作数）。
      查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
      普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
@@ -656,5 +677,5 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 ### 非目标
 
 `filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`、`swap`）、
-借用结果的 `first`/`last`、`MoveOnly` 累加器的 `fold`、顺序容器上的 `x in list`/`x !in list`、
+借用结果的 `first`/`last`、`MoveOnly` 累加器的 `fold`、
 `String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。
