@@ -108,37 +108,95 @@ pub(super) fn accepts(
         }
         ExpressionCategory::Temporary => {}
     }
-    let construction = typed.construction(request)?;
-    let [field] = construction.arguments() else {
-        return None;
-    };
-    let bool_ty = typed.types().builtin(BuiltinType::Boolean)?;
-    let field_expr = field.argument();
-    let argument = ast.get(field_expr.expression()).ok()?;
-    let exact_bool = match argument.payload() {
-        Expression::Literal(LiteralKind::Boolean(_)) => true,
-        Expression::Name => checker
-            .place(field_expr.expression())
-            .ok()
-            .flatten()
-            .is_some_and(|place| {
-                place.is_root()
+    checked_request_tree(checker, request, formals)
+}
+
+// Unit construction validation already checks the mapping from source operands
+// to declaration fields. Check the concrete owner of each case, and accept only
+// inert, ordered, copyable inputs. No arbitrary expression or field read can
+// add an observation, an exit or a new cleanup obligation before acquisition.
+fn checked_request_tree(
+    checker: &Checker<'_>,
+    request: UnitExpressionId,
+    formals: &[ValueParameter],
+) -> Option<()> {
+    let typed = checker.typed;
+    let ast = checker.parsed.ast().expressions();
+    let mut pending = vec![request];
+    while let Some(id) = pending.pop() {
+        let ty = typed.expression_type(id)?;
+        if id.source_unit() != checker.source_unit
+            || typed.expression_falls_through(id) != Some(true)
+            || typed.copyability(ty) != Copyability::Copyable
+            || typed.is_resource_type(ty) != Some(false)
+        {
+            return None;
+        }
+        match ast.get(id.expression()).ok()?.payload() {
+            Expression::Literal(LiteralKind::Boolean(_) | LiteralKind::Integer(_))
+                if matches!(typed.types().get(ty)?, UnitTypeKind::Builtin(_)) =>
+            {
+                continue;
+            }
+            Expression::Name if Some(ty) == typed.types().builtin(BuiltinType::Boolean) => {
+                let place = checker.place(id.expression()).ok()??;
+                if place.is_root()
                     && formals.iter().any(|formal| {
                         formal.mode_marker.is_none()
                             && checker.marker_symbol(formal.name) == Some(&place.root())
                     })
-            }),
-        _ => false,
-    };
-    (construction.expression() == request
-        && construction.result_type() == ty
-        && construction.target() == UnitConstructionTarget::Nominal(*declaration)
-        && construction.instance().type_arguments().is_empty()
-        && field.evaluation_index() == 0
-        && field.parameter_index() == 0
-        && field.parameter_type() == bool_ty
-        && field_expr.source_unit() == checker.source_unit
-        && typed.expression_type(field_expr) == Some(bool_ty)
-        && exact_bool)
-        .then_some(())
+                {
+                    continue;
+                }
+                return None;
+            }
+            Expression::Call { .. } => {}
+            _ => return None,
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(ty)?
+        else {
+            return None;
+        };
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        let construction = typed.construction(id)?;
+        if !arguments.is_empty()
+            || !nominal.type_parameters().is_empty()
+            || construction.expression() != id
+            || construction.result_type() != ty
+            || !construction.instance().type_arguments().is_empty()
+        {
+            return None;
+        }
+        let fields = match (nominal.kind(), construction.target()) {
+            (NominalKind::ValueClass, UnitConstructionTarget::Nominal(target))
+                if target == *declaration =>
+            {
+                nominal.fields()
+            }
+            (NominalKind::EnumClass, UnitConstructionTarget::EnumCase(target)) => nominal
+                .enum_cases()
+                .iter()
+                .find(|case| case.value_symbol() == target)?
+                .payloads(),
+            _ => return None,
+        };
+        if fields.len() != construction.arguments().len() {
+            return None;
+        }
+        for (index, (argument, field)) in construction.arguments().iter().zip(fields).enumerate() {
+            if argument.evaluation_index() != index
+                || argument.parameter_index() != index
+                || argument.parameter_symbol() != Some(field.symbol())
+                || argument.parameter_type() != field.ty()
+                || typed.expression_type(argument.argument()) != Some(field.ty())
+            {
+                return None;
+            }
+            pending.push(argument.argument());
+        }
+    }
+    Some(())
 }

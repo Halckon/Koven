@@ -105,8 +105,10 @@ Conditional-leaf iteration测试的实例/selector/phi回放器位于私有 `con
 
 ## 用户项目测试
 
-`kovenc test` 按 manifest 的测试根给用户源记录 SourceId，仅为测试快照追加 `koven.test`。发现通过整单元检查后保存确切的 DeclarationId 和名称 Span；发射复查身份与返回形状，复用选中 entry 的 Display 补全。每例单独编译、链接与运行，所有用例使用同一份源文本。监督器按进程组处理取消和超时，两条流持续排空，各保留 64 KiB。人类报告与 JSON Lines 共用终态计数。[公开合同](../guide/13-program-runtime-standard-library.md#用户项目测试) · [可运行的日志测试项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)
+`kovenc test` 按 manifest 的测试根给用户源记录 SourceId，仅为测试快照追加 `koven.test`。发现阶段保存整单元基础检查产物和每例的 DeclarationId、名称 Span。所有用例借用同一快照与检查产物，逐例复核声明身份与返回形状。选中入口需要 Display 补全时，对替代产物重新检查，仅供该例发射使用。逐例生成对象、链接与运行，命令结束后不保留检查产物。监督器按进程组处理取消和超时，两条流持续排空，各保留 64 KiB。人类报告与 JSON Lines 共用终态计数。[公开合同](../guide/13-program-runtime-standard-library.md#用户项目测试) · [可运行的日志测试项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)
 
 恰有两个用户输入时沿用原跨文件资源准入。额外测试文件存在时，只从生产源取得恰好两个 SourceId，在完整快照中核对资源声明、唯一调用方和被调方。测试入口编译时把已认证的顶层调用方也纳入 SSA 规划，保证每份证明有唯一消费者；进程只调用选中的测试。额外生产源或不支持的用户 Display 插值仍可导致 deferred ownership。
 
 测试标准源用显式 toString() 实现显示断言，避免向每个测试单元引入待补全的 Display 插值。四个状态断言只借用可空值或 Result，不提取载荷。[日志统计项目](../../crates/lang-cli/tests/fixtures/log-stats/project.toml) 共用生产和测试入口下的内部聚合函数。
+
+开发构建启用 `test-timings` 并显式设置 `KOVENC_TEST_TIMINGS=1` 后，成功命令另向 stderr 输出阶段计数与耗时。用法见[采样说明](../../bench/README.md#测量用户项目测试)。

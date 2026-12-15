@@ -254,11 +254,11 @@ fn discovered_declaration_cannot_be_reused_against_an_identical_second_load() {
             snapshot: analyze_unit_names(sources, vec![descriptor], names).unwrap(),
             types,
             test_sources: HashSet::from([source]),
-            user_pair: None,
+            resource_sources: None,
         }
     };
     let first = prepare();
-    let tests = super::discover_tests(&first).unwrap();
+    let (_, tests) = super::discover_tests(&first).unwrap();
     assert_eq!(tests.len(), 1);
     let second = prepare();
     let checked = super::check_unit_frontend(&second.snapshot, &second.types).unwrap();

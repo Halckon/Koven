@@ -243,3 +243,47 @@ fn timeout_has_its_own_outcome_and_later_test_still_executes() {
     assert_eq!(run[2]["failed"], 2);
     assert_eq!(run[2]["not_run"], 0);
 }
+
+#[test]
+fn test_timings_require_an_instrumented_build_and_explicit_opt_in() {
+    let p = Project::new();
+    p.write(
+        "tests/counter/sample.ko",
+        "package counter\nfun testA(): Unit {}\nfun testB(): Unit {}\n",
+    );
+    let ordinary = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+        .env_remove("KOVENC_TEST_TIMINGS")
+        .args(["--message-format=json", "test", "--list", "--project"])
+        .arg(p.0.join("project.toml"))
+        .output()
+        .unwrap();
+    assert_eq!(events(&ordinary, 0).len(), 3);
+    assert!(ordinary.stderr.is_empty(), "{ordinary:?}");
+    for list in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        cmd.env("KOVENC_TEST_TIMINGS", "1")
+            .args(["--message-format=json", "test", "--project"])
+            .arg(p.0.join("project.toml"));
+        if list {
+            cmd.arg("--list");
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(events(&output, 0).len(), 3);
+        if cfg!(feature = "test-timings") {
+            let data: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(data["schema"], "koven.test-timings/1");
+            let stages = &data["stages"];
+            for key in ["prepare", "discover"] {
+                assert_eq!(stages[key]["count"], 1);
+            }
+            assert_eq!(stages["recheck"]["count"], 0);
+            assert_eq!(stages["recheck"]["ns"], 0);
+            for key in ["entry", "emit", "link", "run"] {
+                assert_eq!(stages[key]["count"], if list { 0 } else { 2 }, "{key}");
+                assert!(stages[key]["ns"].is_u64());
+            }
+        } else {
+            assert!(output.stderr.is_empty());
+        }
+    }
+}

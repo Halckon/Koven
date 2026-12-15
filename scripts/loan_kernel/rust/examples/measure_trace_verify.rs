@@ -1,5 +1,5 @@
 //! 测量一个根反复构造后移交时，核对给定候选事件序列的成本。
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::{
         ResourceId,
         trace::{Disposition, Event, Instance, Replay},

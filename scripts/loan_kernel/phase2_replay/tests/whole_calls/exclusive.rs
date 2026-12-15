@@ -1,6 +1,6 @@
 //! 整根独占借用保留完整操作数，前端按失败阶段分别定位到 & 或根名。
 use crate::whole_call_input::{LocatedRejection, project_without_prints};
-use koven_offline_kernel::input::{Mode, Op, Span};
+use lang_frontend_kernel::input::{Mode, Op, Span};
 
 const DISTINCT: &str = include_str!("../../../differential_cases/exclusive-call-distinct-owner.ko");
 const IMMUTABLE: &str =

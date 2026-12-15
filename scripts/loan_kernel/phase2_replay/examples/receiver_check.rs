@@ -4,7 +4,7 @@ mod host;
 #[path = "../tests/receiver_input/mod.rs"]
 mod receiver_input;
 
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 fn not_projected(detail: &str) {

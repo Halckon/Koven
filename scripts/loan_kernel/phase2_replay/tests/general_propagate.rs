@@ -9,8 +9,8 @@ mod host;
 mod output_host;
 
 use general_input::project_with_standard;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::trace::{self, Disposition};
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::trace::{self, Disposition};
 
 // `Result` 来自标准源码，按 CLI 的带标准源码编译单元分析。
 const PRE: &str = "class R(val id: Int)\n\
