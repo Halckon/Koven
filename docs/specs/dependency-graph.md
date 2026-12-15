@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 642 份"))
+ARCH(("已完成<br/>archive 649 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -206,7 +206,6 @@ subgraph Gactive["现行 active"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
-  S0965["S0965<br/>koven.io.Directory.list"]
   S0966["S0966<br/>可信扩展声明统一基底"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
@@ -646,7 +645,6 @@ ARCH --> S0952
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](active/0952-nested-field-assignment.md) |
-| SPEC-0965 | active | [0965-directory-list.md](active/0965-directory-list.md) |
 | SPEC-0966 | active | [0966-trusted-extensions.md](active/0966-trusted-extensions.md) |
 | SPEC-0967 | active | [0967-lambda-result-inference.md](active/0967-lambda-result-inference.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
@@ -659,4 +657,4 @@ ARCH --> S0952
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（642 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（649 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

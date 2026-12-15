@@ -35,7 +35,7 @@ impl MapConstructionDescriptor {
         self.expression
     }
 
-    /// 文件级旧 oracle 不支持 v0.86 非空构造，恒为 `None`（与 compilation-unit 描述符同名接口）。
+    /// 文件级旧 oracle 不支持 v0.87 非空构造，恒为 `None`（与 compilation-unit 描述符同名接口）。
     #[must_use]
     pub const fn entry_type(self) -> Option<TypeId> {
         None

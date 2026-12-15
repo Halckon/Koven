@@ -2,13 +2,15 @@ use super::*;
 use crate::project::{ProjectMode, load_project_sources};
 
 #[test]
-fn test_rejects_even_empty_module_tables_before_discovery() {
+fn empty_dependency_table_and_mixed_root_still_select_the_root_project() {
     let directory = TestDirectory::new("empty-module-tables");
     let path = directory.path().join("project.toml");
+    write_file(&directory.path().join("src/App.ko"), "fun app(): Unit {}");
     for (table, value) in [("dependencies", ""), ("workspace", "members = []")] {
         write_file(&path, format!("{}[{table}]\n{value}\n", manifest(&["src"])));
-        let error = load_project_sources(&path, ProjectMode::Test).unwrap_err();
-        assert!(matches!(error, ProjectLoadError::Graph(detail) if detail.contains(table)));
+        let project = load_project_sources(&path, ProjectMode::Test).unwrap();
+        assert_eq!(project.sources().len(), 1);
+        assert_eq!(project.sources()[0].owner(), project.name());
     }
 }
 

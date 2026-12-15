@@ -17,6 +17,7 @@ fn assign(from: usize, to: usize) -> Op {
             span: RHS,
             field: None,
             receiver: false,
+            name: None,
         },
         to,
     }
@@ -295,6 +296,7 @@ fn assignment_requires_existing_type_matched_mutable_target_and_rhs_span_even_of
                 span: Span { start, end },
                 field: None,
                 receiver: false,
+                name: None,
             },
             to,
         };

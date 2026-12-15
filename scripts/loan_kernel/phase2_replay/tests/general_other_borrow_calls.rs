@@ -123,3 +123,47 @@ fn other_continuations_stay_out_of_scope() {
         assert!(projected(function).is_err(), "{function}");
     }
 }
+
+#[test]
+fn with_value_borrows_the_map_while_its_action_runs() {
+    // Guide 12：`withValue(key, action)` 借用 receiver 与 key，存在时同步调用 action；action 作为立即
+    // 执行的 lambda，其捕获成为本次调用的操作数。期望值为前端诊断，偏移从 `fun f` 起算。
+    judged(&[
+        (
+            "fun f() { $M val ok = map.withValue(1, { item -> lookr(item) }) }",
+            None,
+        ),
+        // 捕获的 binding 在 v1 闭包中不可变：L0135 @98 "map"。
+        (
+            "fun f() { $M val ok = map.withValue(1, { item -> map.put(2, R(2)) }) }",
+            Some(("LOAN_IMMUTABLE", 98)),
+        ),
+        // L0131 @121：捕获已移出的 `r`。
+        (
+            "fun f(own r: R) { $M eatr(r); val ok = map.withValue(1, { item -> lookr(r) }) }",
+            Some(("LOAN_UNAVAILABLE", 121)),
+        ),
+        // L0131 @108：`consume()` 之后的 receiver。
+        (
+            "fun f() { $M val m2: Map<Int, R> = map.consume(); val ok = map.withValue(1, { item -> lookr(item) }) }",
+            Some(("LOAN_UNAVAILABLE", 108)),
+        ),
+        // L0133 @103：条目借用不可移出。
+        (
+            "fun f() { $M val ok = map.withValue(1, { item -> eatr(item) }) }",
+            Some(("MOVE_BORROWED", 103)),
+        ),
+        // L0133 @111：共享捕获不可移出。
+        (
+            "fun f(own r: R) { $M val ok = map.withValue(1, { item -> eatr(r) }) }",
+            Some(("MOVE_BORROWED", 111)),
+        ),
+    ]);
+    // 前端接受给捕获的 `var` 重新赋值；lambda 体写捕获 place 沿用既有闸门，报告范围外。
+    assert_eq!(
+        projected(
+            "fun f() { $M var other = R(3); val ok = map.withValue(1, { item -> other = R(4) }) }"
+        ),
+        Err("general: lambda writes a captured place".into())
+    );
+}

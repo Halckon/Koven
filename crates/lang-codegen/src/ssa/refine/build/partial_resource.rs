@@ -8,10 +8,14 @@ use lang_frontend::{
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, FunctionId, Ownership, SsaTypeId, SsaTypeKind},
-    refine::body::{BlockRef, ROp, RStmt, RTerm, Slot},
+    refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
 use super::Builder;
+use optional_owner::OwnerPredecessors;
+
+pub(super) mod optional_owner;
+mod when_join;
 
 pub(super) mod mixed_loop_emission;
 pub(in crate::ssa) mod mixed_loop_input;
@@ -286,15 +290,18 @@ impl Builder<'_, '_> {
         if self.partial_resource_delivery(proof, owner, retained_exit, span)? {
             return Err(invalid());
         }
-        let slot = self.body.slot(EntityType::Value(nullable));
-        self.assign_partial_resource_edge(absent_exit, ROp::NullableNull { nullable }, slot, span);
-        self.assign_partial_resource_edge(
-            entries[retained_arm],
-            ROp::NullableWrap { nullable, owner },
-            slot,
+        OwnerPredecessors {
+            consumed: absent_exit,
+            retained: retained_exit,
+        }
+        .materialize(
+            &mut self.body,
+            self.types.ssa_types,
+            owner,
+            nullable,
+            join,
             span,
-        );
-        Ok(slot)
+        )
     }
 
     /// Replace only the exact normal-return drop sequence: ordinary owner first,
@@ -316,8 +323,11 @@ impl Builder<'_, '_> {
             return Err(invalid());
         }
         let facts = self.collect_drops(point);
-        match carrier.ordinary {
-            Some((ordinary, ordinary_origin)) => {
+        match (self.inputs.when_resource, carrier.ordinary) {
+            (Some((proof, _)), _) if proof.ordered_preceding().nth(1).is_some() => {
+                self.finish_when_prior_drops(carrier, proof, &facts, span)?;
+            }
+            (_, Some((ordinary, ordinary_origin))) => {
                 if !matches!(
                     facts.as_slice(),
                     [(_, UnitDropTarget::Named(owner), origin)]
@@ -342,7 +352,7 @@ impl Builder<'_, '_> {
                     return Err(invalid());
                 }
             }
-            None => {
+            (_, None) => {
                 if !facts.is_empty() || carrier.first_drop.is_some() {
                     return Err(invalid());
                 }
@@ -428,19 +438,18 @@ impl Builder<'_, '_> {
                 _ => return Err(invalid()),
             }
         }
-        let slot = self.body.slot(EntityType::Value(nullable));
-        self.assign_partial_resource_edge(
-            entries[reinit.replacement_arm],
-            ROp::NullableWrap { nullable, owner },
-            slot,
+        let slot = OwnerPredecessors {
+            consumed: entries[1 - reinit.replacement_arm],
+            retained: entries[reinit.replacement_arm],
+        }
+        .materialize(
+            &mut self.body,
+            self.types.ssa_types,
+            owner,
+            nullable,
+            join,
             span,
-        );
-        self.assign_partial_resource_edge(
-            entries[1 - reinit.replacement_arm],
-            ROp::NullableNull { nullable },
-            slot,
-            span,
-        );
+        )?;
         Ok(PartialReinitCarrier {
             slot,
             join,
@@ -496,7 +505,7 @@ impl Builder<'_, '_> {
         let slot = self.body.slot(EntityType::Value(nullable));
         // The nested result is already nullable. Alias consumes that actual
         // carrier; wrapping it would be a different and invalid owner type.
-        self.assign_partial_resource_edge(
+        self.body.assign_partial_resource_edge(
             exits[moved],
             ROp::Alias {
                 source: prepared.slot,
@@ -504,7 +513,7 @@ impl Builder<'_, '_> {
             slot,
             span,
         );
-        self.assign_partial_resource_edge(
+        self.body.assign_partial_resource_edge(
             exits[retained],
             ROp::NullableWrap { nullable, owner },
             slot,
@@ -516,17 +525,6 @@ impl Builder<'_, '_> {
             point: proof.point,
             ordinary: proof.ordinary,
         })
-    }
-
-    fn assign_partial_resource_edge(&mut self, block: BlockRef, op: ROp, slot: Slot, span: Span) {
-        self.body.blocks[block.0].statements.push(RStmt {
-            loop_tag: None,
-            fresh_loop_tag: None,
-            loan_tag: None,
-            op,
-            results: vec![slot],
-            span,
-        });
     }
 
     fn partial_resource_types(

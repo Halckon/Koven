@@ -73,6 +73,7 @@ fn a_coarse_join_report_does_not_hide_the_common_origin_found_by_recovery() {
             span: site(12),
             field: None,
             receiver: false,
+            name: None,
         },
         to: 1,
     };
@@ -118,12 +119,14 @@ fn support_and_storage_validation_do_not_depend_on_the_failure_count() {
                     span: site(10),
                     field: None,
                     receiver: false,
+                    name: None,
                 },
                 Argument {
                     local: 1,
                     span: site(14),
                     field: None,
                     receiver: false,
+                    name: None,
                 },
             ],
             field: Field {
@@ -253,12 +256,14 @@ fn an_unresolved_projected_field_only_blocks_reachable_queries_after_structure_v
                     span: site(10),
                     field: None,
                     receiver: false,
+                    name: None,
                 },
                 Argument {
                     local: 1,
                     span: site(14),
                     field: None,
                     receiver: false,
+                    name: None,
                 },
             ],
             field: Field {
@@ -289,6 +294,7 @@ fn call_block(locals: &[usize], edge: Edge) -> Block {
             span: site(10 + index * 4),
             field: None,
             receiver: false,
+            name: None,
         })
         .collect();
     let mut block = block(&[], edge);

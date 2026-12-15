@@ -75,7 +75,6 @@
 [SPEC-0938：标准错误类型实现 Display](0938-std-errors-display.md)。
 [SPEC-0944：可实测的已知限制页](0944-known-limitations.md)。
 [SPEC-0942：koven.io.stdin.readLine](0942-stdin-read-line.md)。
-[SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
 [SPEC-0966：可信扩展声明统一基底](0966-trusted-extensions.md)。
 [SPEC-0967：lambda 结果参与泛型推导（S2）](0967-lambda-result-inference.md)。
 [SPEC-0968：非空 mapOf / mutableMapOf（S6）](0968-non-empty-map-of.md)。

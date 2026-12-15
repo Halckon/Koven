@@ -32,6 +32,7 @@ fn component(field: Option<FieldPlace>, element: bool, start: usize) -> Op {
             },
             field,
             receiver: false,
+            name: None,
         },
         element,
     }
@@ -131,6 +132,7 @@ fn a_held_borrow_conflicts_first() {
             span: Span { start: 11, end: 12 },
             field,
             receiver: false,
+            name: None,
         },
     };
     // `borrow val b = keep(h); eat(h.r); lookh(b)`：L0135 `r`，冲突标注借用局部的开启。

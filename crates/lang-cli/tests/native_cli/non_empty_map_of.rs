@@ -1,4 +1,4 @@
-//! SPEC-0968：非空 `mapOf(p1, ..., pn)` / `mutableMapOf(...)`（Guide v0.86）的 Phase 2 定型与所有权准入。
+//! SPEC-0968：非空 `mapOf(p1, ..., pn)` / `mutableMapOf(...)`（Guide v0.87）的 Phase 2 定型与所有权准入。
 //! 原生 lowering 需要 Refine 层把 `Pair` 拆为键值并逐个插入（E3 范围），本片只交付前端；
 //! 构建必须以 UnsupportedNode 结构化失败，不能把实参当作空 Map 静默丢弃。
 use std::{ffi::OsStr, fs};

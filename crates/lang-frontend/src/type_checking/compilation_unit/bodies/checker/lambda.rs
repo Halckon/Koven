@@ -12,7 +12,7 @@ use crate::{
 use super::call_writeback::PendingCallableReturns;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
 
-/// SPEC-0967：lambda 结果补解（Guide v0.85）的检查状态。
+/// SPEC-0967：lambda 结果补解（Guide v0.86）的检查状态。
 #[derive(Default)]
 pub(super) struct LambdaResultState {
     /// 候选适用性试探期间，只能由 lambda 结果补解的类型参数按待定处理，不淘汰候选。

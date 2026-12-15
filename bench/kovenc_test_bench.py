@@ -17,23 +17,42 @@ CASES = "tests/sample/cases.ko"
 MANIFEST = """schema = "koven.project"
 version = 1
 [project]
-name = "sample"
+name = "{name}"
 language-version = "1"
 source-roots = ["src"]
-test-roots = ["tests"]
+"""
+TEST_ROOTS = 'test-roots = ["tests"]\n'
+WORKSPACE = """schema = "koven.project"
+version = 1
+[workspace]
+members = ["app", "lib"]
+"""
+DEPENDENCIES = """[dependencies]
+lib = { path = "../lib" }
 """
 
 
-def project(root, size):
-    cases = "package sample\nimport koven.test.assertEquals\n" + "".join(
-        f"fun testCase{i:03}(): Unit {{ assertEquals(7, count()) }}\n"
+def project(root, size, workspace_member=False):
+    imports = "package sample\nimport koven.test.assertEquals\n"
+    if workspace_member:
+        imports += "import lib.expected\n"
+    expected = "expected()" if workspace_member else "7"
+    cases = imports + "".join(
+        f"fun testCase{i:03}(): Unit {{ assertEquals({expected}, count()) }}\n"
         for i in range(1, size + 1)
     )
+    prefix = "app/" if workspace_member else ""
     files = {
-        "project.toml": MANIFEST,
-        "src/sample/model.ko": "package sample\ninternal fun count(): Int = 7\n",
-        CASES: cases,
+        prefix + "src/sample/model.ko": "package sample\ninternal fun count(): Int = 7\n",
+        prefix + CASES: cases,
     }
+    if workspace_member:
+        files["project.toml"] = WORKSPACE
+        files["app/project.toml"] = MANIFEST.format(name="app") + TEST_ROOTS + DEPENDENCIES
+        files["lib/project.toml"] = MANIFEST.format(name="lib")
+        files["lib/src/lib/model.ko"] = "package lib\npublic fun expected(): Int = 7\n"
+    else:
+        files["project.toml"] = MANIFEST.format(name="sample") + TEST_ROOTS
     hashes = {}
     for name, source in files.items():
         path = root / name
@@ -44,7 +63,7 @@ def project(root, size):
     return hashes
 
 
-def validate(stdout, size, mode):
+def validate(stdout, size, mode, workspace_member=False):
     rows = [json.loads(line) for line in stdout.decode().splitlines()]
     listing = mode == "list"
     selected = 1 if mode == "filter" else size
@@ -55,7 +74,8 @@ def validate(stdout, size, mode):
     for i, row in enumerate(rows[:-1], 1):
         case = dict(common, event="listed" if listing else "test",
                     name=f"sample.testCase{i:03}",
-                    location={"path": CASES, "line": i + 2, "column": 5})
+                    location={"path": CASES, "line": i + (3 if workspace_member else 2),
+                              "column": 5})
         if not listing:
             duration = row.get("duration_ms") if isinstance(row, dict) else None
             if type(duration) is not int or duration < 0:
@@ -111,15 +131,17 @@ def validate_timings(stderr, size, mode, elapsed):
     return stages
 
 
-def measure(compiler, manifest, size, mode, timings=False):
-    command = [compiler, "--message-format=json", "test", "--project", manifest, *MODES[mode]]
+def measure(compiler, manifest, size, mode, timings=False, workspace_member=False):
+    target = (["--workspace", manifest, "--member", "app"] if workspace_member
+              else ["--project", manifest])
+    command = [compiler, "--message-format=json", "test", *target, *MODES[mode]]
     options = {"env": dict(os.environ, KOVENC_TEST_TIMINGS="1")} if timings else {}
     start = perf_counter_ns()
     result = subprocess.run(command, capture_output=True, **options)
     elapsed = perf_counter_ns() - start
     if result.returncode or (result.stderr and not timings):
         raise ValueError(f"exit {result.returncode}: {result.stderr!r} {result.stdout[-500:]!r}")
-    validate(result.stdout, size, mode)
+    validate(result.stdout, size, mode, workspace_member)
     stages = validate_timings(result.stderr, size, mode, elapsed) if timings else None
     return elapsed, stages
 
@@ -129,6 +151,8 @@ def main():
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--size", type=int, choices=SIZES, action="append")
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--workspace-member", action="store_true",
+                        help="test app in a workspace with a direct dependency on lib")
     parser.add_argument("--timings", action="store_true",
                         help="collect stage timings from a test-timings build")
     args = parser.parse_args()
@@ -145,10 +169,13 @@ def main():
         "arguments": MODES,
         "projects": [],
     }
+    if args.workspace_member:
+        report["workspace_member"] = "app"
     for size in sizes:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = {"size": size, "input_sha256": project(root, size), "wall_ns": []}
+            inputs = project(root, size, args.workspace_member)
+            sample = {"size": size, "input_sha256": inputs, "wall_ns": []}
             if args.timings:
                 sample["stages"] = []
             report["projects"].append(sample)
@@ -158,7 +185,8 @@ def main():
                 for mode in MODES:
                     try:
                         times[mode], stages[mode] = measure(
-                            compiler, root / "project.toml", size, mode, args.timings)
+                            compiler, root / "project.toml", size, mode, args.timings,
+                            args.workspace_member)
                     except (OSError, ValueError) as error:
                         parser.error(f"size={size} round={number} mode={mode}: {error}")
                 sample["wall_ns"].append(times)

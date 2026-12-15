@@ -1,6 +1,6 @@
 # v1 未定义表面的统一提案
 
-> **性质**：非规范候选设计 · **状态**：已裁定（2026-12-14，见 §9）；首批 Q-A1/A5、Q-B1–B3 已由 Guide v0.85 启用，其余未启用 · **读取时机**：为 N09、L6、L6b、S2、S3、S6、S7、L16 起草 Guide 增量或 Spec 时；评审 v1 剩余表面的启用批次时 · **唯一真源**：本页维护各项候选条文、取舍与“用户裁定清单”；现行语义以 [Guide v0.81](../guide/README.md) 为准，范围与状态以 [Roadmap](../roadmap/README.md) 为准
+> **性质**：非规范候选设计 · **状态**：已裁定（2026-12-14，见 §9）；首批 Q-A1/A5、Q-B1–B3 已由 Guide v0.86 启用，其余未启用 · **读取时机**：为 N09、L6、L6b、S2、S3、S6、S7、L16 起草 Guide 增量或 Spec 时；评审 v1 剩余表面的启用批次时 · **唯一真源**：本页维护各项候选条文、取舍与“用户裁定清单”；现行语义以 [Guide v0.81](../guide/README.md) 为准，范围与状态以 [Roadmap](../roadmap/README.md) 为准
 
 本文不修改或启用任何 Guide 规则，不批准 Spec/ADR，不授权实现。基线：`main` e19115117，
 Guide v0.81，`docs/roadmap/v1.json` 同一提交。示例代码只表达拟议条文，不是现行合法源码。
@@ -674,12 +674,12 @@ v2 的 interface 值、`Shareable`，v3 协程。
 | H | H1–H4 是；补 `?` 提前返回时已形成 Pair 的精确清理用例 |
 | X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动 |
 
-首批启用为 Guide v0.85（[启用账本](../archive/migrations/v0.85-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
+首批启用为 Guide v0.86（[启用账本](../archive/migrations/v0.86-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
 
 ## 10. 扩展属性（Q-A2）的表面语法门禁
 
 Q-A2 a 已裁定，但 `val R.name: T get() = e` 是新增表面语法，按[增量门禁](README.md#表面语法提案增量门禁仅限新增或修改表面语法)
-须补齐下列 6 项并经评审放行后才能写入 Guide；v0.85 未包含本项。Bison 原始文法与报告只保存在本地 `.local-artifacts/`，不入库。
+须补齐下列 6 项并经评审放行后才能写入 Guide；v0.86 未包含本项。Bison 原始文法与报告只保存在本地 `.local-artifacts/`，不入库。
 
 ### 10.1 拟议条文（未启用）
 

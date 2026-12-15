@@ -41,7 +41,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.test` | `crates/lang-std/koven/test/assert.ko` | [项目测试模式](13-program-runtime-standard-library.md#用户项目测试)显式 import 断言 |
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko` | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` |
 | `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
-| `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型；Directory、DirectoryEntry、DirectoryEntryKind 由 `file.ko` 提供（`stdin` 待对应实施 Spec 落地） |
+| `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（目录/`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型（Directory、DirectoryEntry、`stdin` 待对应实施 Spec 落地） |
 | `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round`，不自动进入内建环境 |
 | `koven.concurrent` | `crates/lang-std/koven/concurrent/concurrent.ko` | 显式 import `thread`、`channel`、`Thread`、`Channel`、`Sender`、`Receiver`，不自动进入内建环境 |
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |

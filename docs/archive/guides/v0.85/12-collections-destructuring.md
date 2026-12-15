@@ -545,9 +545,9 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 | `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
 | `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
 
-本节 N1a 扩展按[可信扩展声明](05-declarations-callables.md#可信扩展声明)的来源、receiver 与查找规则准入；
-`carrier_return` 仍只用于本节 List/View 范围。未发布可信来源证明及 canonical 选择事实前继续拒绝扩展
-语义；用户扩展、扩展属性、mode 重载与 inout 扩展不在本节范围。
+本节 N1a 扩展声明只允许可信标准库来源和本片 List/View 的 Borrow receiver；package、源码名
+或文件路径不能充当可信来源证明。未发布该证明及 canonical 选择事实前继续拒绝扩展
+语义；不开放用户扩展、任意 receiver、扩展属性、mode 重载或 inout 扩展。
 
 范围构造原语只从实际 List/View source 和受检边界创建描述符；动态边界必须满足
 `0 <= begin <= end <= source.size`，否则按 error()/Abort（`range out of bounds`）处理，不能扩大父范围。

@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（标准源授权）；4/5（进程退出原语）；CLI（测试监督） |
-| 语言规范 | [Guide 13 进程退出](../../guide/13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess) 与[测试进程与报告](../../guide/13-program-runtime-standard-library.md#测试进程与报告)（v0.86，[启用账本](../../archive/migrations/v0.86-enablement.md)） |
+| 语言规范 | [Guide 13 进程退出](../../guide/13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess) 与[测试进程与报告](../../guide/13-program-runtime-standard-library.md#测试进程与报告)（v0.87，[启用账本](../../archive/migrations/v0.87-enablement.md)） |
 | 路线图 | L6（D9） |
 | 前置 | 无 |
 

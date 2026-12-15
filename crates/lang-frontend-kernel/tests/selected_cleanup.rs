@@ -109,6 +109,7 @@ fn validate_the_entire_path_before_reporting_an_opaque_call() {
             span: SITE,
             field: None,
             receiver: false,
+            name: None,
         }],
     };
     let graph = checked(

@@ -3,20 +3,25 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
-    lexer::{LexemeKind, Symbol, TokenKind, TriviaKind, lex},
+    lexer::{LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId, UnitReferenceTarget},
     parser::{ImportDirective, ParsedFile},
     source::{SourceId, SourceMap},
 };
-use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
+use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri};
 
-use super::ranges_overlap;
+use super::{build_single_file_edit, ranges_overlap};
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
     scope_query::non_trivia_tokens_through,
+    unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
 
-fn collect_used_bare_bindings<'a>(
+const PACKAGE_PATH_MISMATCH_CODE: &str = "L0146";
+const UNRESOLVED_IMPORT_TARGET_CODE: &str = "L0148";
+const INVISIBLE_IMPORT_TARGET_CODE: &str = "L0149";
+
+pub(super) fn collect_used_bare_bindings<'a>(
     names: &CompilationUnitNames,
     parsed: &ParsedFile,
     sources: &SourceMap,
@@ -67,7 +72,7 @@ fn collect_used_bare_bindings<'a>(
     used_bare_bindings
 }
 
-fn import_bound_name<'a>(import: &ImportDirective, text: &'a str) -> Option<&'a str> {
+pub(super) fn import_bound_name<'a>(import: &ImportDirective, text: &'a str) -> Option<&'a str> {
     import
         .alias
         .and_then(|a| {
@@ -82,7 +87,7 @@ fn import_bound_name<'a>(import: &ImportDirective, text: &'a str) -> Option<&'a 
         })
 }
 
-fn import_target_decls(
+pub(super) fn import_target_decls(
     names: &CompilationUnitNames,
     source_unit: SourceUnitId,
     source_id: SourceId,
@@ -107,30 +112,23 @@ fn import_target_decls(
     target_decls
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn add_unused_import_actions(
+/// 收集当前文件中所有未使用（或重复绑定）的精确导入在 `parsed.imports()` 中的下标。
+pub(super) fn collect_unused_import_indices(
     names: &CompilationUnitNames,
     parsed: &ParsedFile,
     sources: &SourceMap,
     source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
-    uri: &Uri,
-    doc_version: Option<i32>,
-    requested_range: Range,
-    supports_document_changes: bool,
-    actions: &mut Vec<CodeActionOrCommand>,
-) -> Result<(), PositionMappingError> {
+) -> BTreeSet<usize> {
+    let mut unused = BTreeSet::new();
     if parsed.imports().is_empty() {
-        return Ok(());
+        return unused;
     }
     let used_bare_bindings =
         collect_used_bare_bindings(names, parsed, sources, source_unit, source_id, text);
-    let lexemes = lex(sources, source_id)
-        .map(|l| l.lexemes().to_vec())
-        .unwrap_or_default();
     let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
-    for import in parsed.imports() {
+    for (imp_idx, import) in parsed.imports().iter().enumerate() {
         if import.wildcard_span.is_some() {
             continue;
         }
@@ -147,6 +145,35 @@ pub(super) fn add_unused_import_actions(
         if is_used && claimed_used_bindings.insert((target_decls, bound_name)) {
             continue;
         }
+        unused.insert(imp_idx);
+    }
+    unused
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_unused_import_actions(
+    names: &CompilationUnitNames,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let unused =
+        collect_unused_import_indices(names, parsed, sources, source_unit, source_id, text);
+    if unused.is_empty() {
+        return Ok(());
+    }
+    let lexemes = lang_frontend::lexer::lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
+    for imp_idx in unused {
+        let import = &parsed.imports()[imp_idx];
         let imp_range = span_range(sources, import.span)?;
         if !ranges_overlap(imp_range, requested_range) {
             continue;
@@ -164,160 +191,205 @@ pub(super) fn add_unused_import_actions(
     Ok(())
 }
 
-/// 构造 `source.organizeImports` 代码操作：删除未使用与重复精确导入并按路径字典序规范化排序。
+/// `L0148`（`UNRESOLVED_IMPORT_TARGET`）QuickFix：删除无法解析的 `import` 语句（SPEC-0392 §838）。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn add_organize_imports_action(
-    names: &CompilationUnitNames,
+pub(super) fn add_unresolved_import_actions(
+    snapshot: &UnitAnalysisSnapshot,
     parsed: &ParsedFile,
     sources: &SourceMap,
-    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
     doc_version: Option<i32>,
+    requested_range: Range,
     supports_document_changes: bool,
     actions: &mut Vec<CodeActionOrCommand>,
 ) -> Result<(), PositionMappingError> {
-    let imports = parsed.imports();
-    if imports.is_empty() {
-        return Ok(());
-    }
-    let first = &imports[0];
-    let last = &imports[imports.len() - 1];
-    let block_start = first.span.start();
-    let block_end = last.span.end();
-    if block_start > block_end || block_end > text.len() {
-        return Ok(());
-    }
-    let line_start = text[..block_start].rfind('\n').map_or(0, |i| i + 1);
-    if !text[line_start..block_start]
-        .bytes()
-        .all(|b| b == b' ' || b == b'\t')
-    {
-        return Ok(());
-    }
-    let line_end = text[block_end..]
-        .find('\n')
-        .map_or(text.len(), |rel| block_end + rel);
-    if !text[block_end..line_end]
-        .bytes()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\r'))
-    {
-        return Ok(());
-    }
-
-    // Refuse to rewrite if comments or non-import tokens live inside the import block.
-    let Ok(lexed) = lex(sources, source_id) else {
-        return Ok(());
-    };
-    for lexeme in lexed.lexemes() {
-        let s = lexeme.span();
-        if s.end() <= line_start || s.start() >= line_end {
-            continue;
-        }
-        match lexeme.kind() {
-            LexemeKind::Trivia(TriviaKind::LineComment | TriviaKind::BlockComment) => {
-                return Ok(());
-            }
-            LexemeKind::Trivia(_) | LexemeKind::Eof => {}
-            _ => {
-                let inside_import = imports
-                    .iter()
-                    .any(|imp| imp.span.start() <= s.start() && s.end() <= imp.span.end());
-                if !inside_import {
-                    return Ok(());
-                }
-            }
-        }
-    }
-
-    let used_bare_bindings =
-        collect_used_bare_bindings(names, parsed, sources, source_unit, source_id, text);
-    let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
-    let mut seen_canonical: BTreeSet<String> = BTreeSet::new();
-    let mut kept: Vec<((String, bool, String), String)> = Vec::new();
-
-    for import in imports {
-        let segs: Vec<&str> = import
-            .segments
-            .iter()
-            .filter_map(|s| {
-                (s.span.start() <= s.span.end() && s.span.end() <= text.len())
-                    .then_some(&text[s.span.start()..s.span.end()])
-            })
-            .collect();
-        if segs.is_empty() {
-            continue;
-        }
-        let path = segs.join(".");
-        let is_wildcard = import.wildcard_span.is_some();
-        let alias = import
-            .alias
-            .and_then(|a| {
-                (!a.name_span.is_empty() && a.name_span.end() <= text.len())
-                    .then_some(&text[a.name_span.start()..a.name_span.end()])
-            })
-            .unwrap_or("");
-        let canonical = if is_wildcard {
-            format!("import {path}.*")
-        } else if !alias.is_empty() {
-            format!("import {path} as {alias}")
-        } else {
-            format!("import {path}")
-        };
-
-        if !is_wildcard {
-            let Some(bound_name) = import_bound_name(import, text) else {
-                continue;
-            };
-            let target_decls = import_target_decls(names, source_unit, source_id, import);
-            if !target_decls.is_empty() {
-                let is_used = target_decls
-                    .iter()
-                    .any(|id| used_bare_bindings.contains(&(*id, bound_name)));
-                if !is_used || !claimed_used_bindings.insert((target_decls, bound_name)) {
-                    continue;
-                }
-            }
-        }
-        if seen_canonical.insert(canonical.clone()) {
-            kept.push(((path, is_wildcard, alias.to_owned()), canonical));
-        }
-    }
-
-    kept.sort_by(|a, b| a.0.cmp(&b.0));
-    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let (replace_start, replace_end, new_text) = if kept.is_empty() {
-        let delete_end =
-            crate::code_actions_kernel::unused_import_delete_end(text.as_bytes(), block_end);
-        (line_start, delete_end, String::new())
-    } else {
-        let joined = kept
-            .into_iter()
-            .map(|(_, line)| line)
-            .collect::<Vec<_>>()
-            .join(nl);
-        (block_start, block_end, joined)
-    };
-
-    if new_text == text[replace_start..replace_end] {
-        return Ok(());
-    }
-
-    let start_pos = utf16_position(sources, source_id, replace_start)?;
-    let end_pos = utf16_position(sources, source_id, replace_end)?;
-    let edit = super::build_single_file_edit(
+    add_package_path_mismatch_actions(
+        snapshot,
+        parsed,
+        sources,
+        source_id,
+        text,
         uri,
         doc_version,
-        TextEdit::new(Range::new(start_pos, end_pos), new_text),
+        requested_range,
         supports_document_changes,
-    );
-    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-        title: "Organize imports".to_owned(),
-        kind: Some(CodeActionKind::SOURCE_ORGANIZE_IMPORTS),
-        edit: Some(edit),
-        ..CodeAction::default()
-    }));
+        actions,
+    )?;
+    if parsed.imports().is_empty() {
+        return Ok(());
+    }
+    let mut matched_imports: std::collections::BTreeMap<usize, &'static str> = Default::default();
+    for diag in snapshot.diagnostics() {
+        if diag.primary_span().source_id() != source_id {
+            continue;
+        }
+        let title = match diag.code().to_string().as_str() {
+            UNRESOLVED_IMPORT_TARGET_CODE => "Remove unresolved import",
+            INVISIBLE_IMPORT_TARGET_CODE => "Remove inaccessible import",
+            _ => continue,
+        };
+        let span = diag.primary_span();
+        if let Some((idx, imp)) = parsed
+            .imports()
+            .iter()
+            .enumerate()
+            .find(|(_, imp)| imp.span.start() <= span.start() && span.end() <= imp.span.end())
+        {
+            let imp_range = span_range(sources, imp.span)?;
+            if ranges_overlap(imp_range, requested_range) {
+                matched_imports.entry(idx).or_insert(title);
+            }
+        }
+    }
+    if matched_imports.is_empty() {
+        return Ok(());
+    }
+    let lexemes = lang_frontend::lexer::lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
+    for (imp_idx, title) in matched_imports {
+        let import = &parsed.imports()[imp_idx];
+        let edits = unused_import_delete_edits(sources, source_id, text, &lexemes, import.span)?;
+        let edit =
+            super::build_single_file_edits(uri, doc_version, edits, supports_document_changes);
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: title.to_owned(),
+            kind: Some(CodeActionKind::QUICKFIX),
+            is_preferred: Some(true),
+            edit: Some(edit),
+            ..CodeAction::default()
+        }));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_package_path_mismatch_actions(
+    snapshot: &UnitAnalysisSnapshot,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_id: SourceId,
+    text: &str,
+    uri: &Uri,
+    doc_version: Option<i32>,
+    requested_range: Range,
+    supports_document_changes: bool,
+    actions: &mut Vec<CodeActionOrCommand>,
+) -> Result<(), PositionMappingError> {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mismatches = snapshot
+        .name_snapshot()
+        .names()
+        .index()
+        .package_path_mismatches();
+    let mut handled: BTreeSet<usize> = BTreeSet::new();
+    for diag in snapshot.diagnostics() {
+        if diag.primary_span().source_id() != source_id
+            || diag.code().to_string() != PACKAGE_PATH_MISMATCH_CODE
+            || !handled.insert(diag.primary_span().start())
+        {
+            continue;
+        }
+        let diag_range = span_range(sources, diag.primary_span())?;
+        if !ranges_overlap(diag_range, requested_range) {
+            continue;
+        }
+        let Some(mismatch) = mismatches
+            .iter()
+            .find(|m| m.primary_span() == diag.primary_span())
+        else {
+            continue;
+        };
+        if mismatch.expected().is_default() {
+            let Some(pkg) = parsed.package() else {
+                continue;
+            };
+            let bytes = text.as_bytes();
+            let line_start = text[..pkg.span.start()]
+                .rfind(['\n', '\r'])
+                .map_or(0, |i| i + 1);
+            let only_ws_before = bytes[line_start..pkg.span.start()]
+                .iter()
+                .all(|&b| matches!(b, b' ' | b'\t'));
+            let mut end = pkg.span.end();
+            while end < bytes.len() && matches!(bytes[end], b' ' | b'\t' | b';') {
+                end += 1;
+            }
+            let end_byte = crate::code_actions_kernel::unused_import_delete_end(bytes, end);
+            let start_byte = if only_ws_before
+                && (end_byte == bytes.len()
+                    || (end_byte > pkg.span.end() && matches!(bytes[end_byte - 1], b'\n' | b'\r')))
+            {
+                line_start
+            } else {
+                pkg.span.start()
+            };
+            let del_range = Range::new(
+                utf16_position(sources, source_id, start_byte)?,
+                utf16_position(sources, source_id, end_byte)?,
+            );
+            let edit = build_single_file_edit(
+                uri,
+                doc_version,
+                TextEdit::new(del_range, String::new()),
+                supports_document_changes,
+            );
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: "Remove 'package' declaration".to_owned(),
+                kind: Some(CodeActionKind::QUICKFIX),
+                is_preferred: Some(true),
+                edit: Some(edit),
+                ..CodeAction::default()
+            }));
+            continue;
+        }
+        let expected_name = mismatch.expected().segments().join(".");
+        if let Some(pkg) = parsed.package() {
+            let edit = build_single_file_edit(
+                uri,
+                doc_version,
+                TextEdit::new(
+                    span_range(sources, pkg.span)?,
+                    format!("package {expected_name}"),
+                ),
+                supports_document_changes,
+            );
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: format!("Update package declaration to '{expected_name}'"),
+                kind: Some(CodeActionKind::QUICKFIX),
+                is_preferred: Some(true),
+                edit: Some(edit),
+                ..CodeAction::default()
+            }));
+        } else {
+            let insert_pos = Position::new(0, 0);
+            let suffix = if text.is_empty() || text.starts_with(['\n', '\r']) {
+                nl
+            } else if nl == "\r\n" {
+                "\r\n\r\n"
+            } else {
+                "\n\n"
+            };
+            let edit = build_single_file_edit(
+                uri,
+                doc_version,
+                TextEdit::new(
+                    Range::new(insert_pos, insert_pos),
+                    format!("package {expected_name}{suffix}"),
+                ),
+                supports_document_changes,
+            );
+            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: format!("Add package declaration 'package {expected_name}'"),
+                kind: Some(CodeActionKind::QUICKFIX),
+                is_preferred: Some(true),
+                edit: Some(edit),
+                ..CodeAction::default()
+            }));
+        }
+    }
     Ok(())
 }
 
