@@ -580,6 +580,135 @@ pub(super) fn equal<'ctx>(
     Ok(result.as_basic_value().into_int_value())
 }
 
+/// SPEC-0962：按 UTF-8 字节序列字典序比较两个非空 String view（Guide 03），等价 Unicode 标量序。
+/// 先逐字节比较公共前缀，首个不同字节按无符号大小决定；公共前缀全同则较短者在前。结果是
+/// `-1`/`0`/`1` 的符号与 `0` 按 `predicate`（有符号谓词）比较得到的 Boolean。
+pub(super) fn compare<'ctx>(
+    context: &'ctx Context,
+    builder: &Builder<'ctx>,
+    function: FunctionValue<'ctx>,
+    runtime: &RuntimeAbi<'ctx>,
+    [left, right]: [StringView<'ctx>; 2],
+    predicate: IntPredicate,
+    name: &str,
+) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+    let preheader = builder
+        .get_insert_block()
+        .ok_or_else(|| LlvmAdapterError::Build("String ordering 缺少 preheader".to_owned()))?;
+    let compare = context.append_basic_block(function, &format!("{name}.compare"));
+    let body = context.append_basic_block(function, &format!("{name}.body"));
+    let advance = context.append_basic_block(function, &format!("{name}.advance"));
+    let prefix = context.append_basic_block(function, &format!("{name}.prefix"));
+    let mismatch = context.append_basic_block(function, &format!("{name}.mismatch"));
+    let done = context.append_basic_block(function, &format!("{name}.done"));
+    let sign_type = context.i32_type();
+    let sign = |less: IntValue<'ctx>, greater: IntValue<'ctx>, label: &str| {
+        // less → -1，greater → 1，否则 0；两者不会同时成立。
+        let negative = builder.build_select(
+            less,
+            sign_type.const_all_ones(),
+            sign_type.const_zero(),
+            &format!("{name}.{label}.negative"),
+        )?;
+        builder.build_select(
+            greater,
+            sign_type.const_int(1, false).into(),
+            negative,
+            &format!("{name}.{label}.sign"),
+        )
+    };
+    let left_shorter = builder.build_int_compare(
+        IntPredicate::ULT,
+        left.length,
+        right.length,
+        &format!("{name}.left_shorter"),
+    )?;
+    let common = builder
+        .build_select(
+            left_shorter,
+            left.length,
+            right.length,
+            &format!("{name}.common"),
+        )?
+        .into_int_value();
+    builder.build_unconditional_branch(compare)?;
+
+    builder.position_at_end(compare);
+    let index = builder.build_phi(runtime.size_type(), &format!("{name}.index"))?;
+    index.add_incoming(&[(&runtime.size_type().const_zero(), preheader)]);
+    let current = index.as_basic_value().into_int_value();
+    let remains = builder.build_int_compare(
+        IntPredicate::ULT,
+        current,
+        common,
+        &format!("{name}.remains"),
+    )?;
+    builder.build_conditional_branch(remains, body, prefix)?;
+
+    builder.position_at_end(body);
+    // SAFETY: the body is dominated by index < min(left length, right length).
+    let left_byte = unsafe {
+        builder.build_in_bounds_gep(context.i8_type(), left.bytes, &[current], "left.byte")?
+    };
+    // SAFETY: the same checked index is below the right length.
+    let right_byte = unsafe {
+        builder.build_in_bounds_gep(context.i8_type(), right.bytes, &[current], "right.byte")?
+    };
+    let left_byte = builder
+        .build_load(context.i8_type(), left_byte, "left.value")?
+        .into_int_value();
+    let right_byte = builder
+        .build_load(context.i8_type(), right_byte, "right.value")?
+        .into_int_value();
+    let same_byte = builder.build_int_compare(
+        IntPredicate::EQ,
+        left_byte,
+        right_byte,
+        &format!("{name}.same_byte"),
+    )?;
+    builder.build_conditional_branch(same_byte, advance, mismatch)?;
+
+    builder.position_at_end(advance);
+    let next = builder.build_int_add(
+        current,
+        runtime.size_type().const_int(1, false),
+        &format!("{name}.next"),
+    )?;
+    builder.build_unconditional_branch(compare)?;
+    index.add_incoming(&[(&next, advance)]);
+
+    builder.position_at_end(mismatch);
+    let byte_less = builder.build_int_compare(
+        IntPredicate::ULT,
+        left_byte,
+        right_byte,
+        &format!("{name}.byte_less"),
+    )?;
+    let byte_greater = builder.build_not(byte_less, &format!("{name}.byte_greater"))?;
+    let byte_sign = sign(byte_less, byte_greater, "byte")?;
+    builder.build_unconditional_branch(done)?;
+
+    builder.position_at_end(prefix);
+    let left_longer = builder.build_int_compare(
+        IntPredicate::UGT,
+        left.length,
+        right.length,
+        &format!("{name}.left_longer"),
+    )?;
+    let length_sign = sign(left_shorter, left_longer, "length")?;
+    builder.build_unconditional_branch(done)?;
+
+    builder.position_at_end(done);
+    let ordering = builder.build_phi(sign_type, &format!("{name}.ordering"))?;
+    ordering.add_incoming(&[(&byte_sign, mismatch), (&length_sign, prefix)]);
+    Ok(builder.build_int_compare(
+        predicate,
+        ordering.as_basic_value().into_int_value(),
+        sign_type.const_zero(),
+        name,
+    )?)
+}
+
 pub(super) fn print<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,

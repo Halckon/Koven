@@ -97,6 +97,8 @@ mod text_bytes;
 
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/comparable_scalar_text.rs"]
+mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
