@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（Map/MutableMap 扩展 receiver 准入与查找）；5（可信标准源 `.ko`）；3 回调与 receiver 借用回归；4 复用既有调用、闭包与迭代 lowering |
-| 语言规范 | [Guide 12 只读集合算法与高层基础 API](../../guide/12-collections-destructuring.md#只读集合算法与高层基础-api)（含回调合同 1–6）与 [Guide 05 可信扩展声明](../../guide/05-declarations-callables.md#可信扩展声明)的 Map receiver（v0.88，[启用账本](../../archive/migrations/v0.88-enablement.md)） |
+| 语言规范 | [Guide 12 只读集合算法与高层基础 API](../../guide/12-collections-destructuring.md#只读集合算法与高层基础-api)（含回调合同 1–6）与 [Guide 05 可信扩展声明](../../guide/05-declarations-callables.md#可信扩展声明)的 Map receiver（v0.91，[启用账本](../../archive/migrations/v0.91-enablement.md)） |
 | 路线图 | L16，Z7 |
 | 前置 | [SPEC-0966](0966-trusted-extensions.md) 可信扩展声明；S1 可变捕获；N04 Borrow 函数形参的 callable view |
 
@@ -36,7 +36,7 @@ G3 有条件是、放批次 C（`first`/`last` 不在本片）；F1 a（`koven.a
 | `forEach` | `borrow fun <K : Hashable, V> Map<K, V>.forEach(action: (K, V) -> Unit): Unit` |
 | `containsKey` | `borrow fun <K : Hashable, V> Map<K, V>.containsKey(key: K): Boolean`（= `this.contains(key)`） |
 
-**语言基底改动（v0.88 显式写出）**：Guide 05 可信扩展 receiver 集合增加 `Map<K, V>`、`MutableMap<K, V>`，
+**语言基底改动（v0.91 显式写出）**：Guide 05 可信扩展 receiver 集合增加 `Map<K, V>`、`MutableMap<K, V>`，
 两者互不匹配；键位置仍受 `Hashable` 准入。回调合同 1–6 写入 Guide 12，S3 与本片共用。
 
 ## 设计与实现落点
@@ -114,7 +114,7 @@ G3 有条件是、放批次 C（`first`/`last` 不在本片）；F1 a（`koven.a
   消息是否需要改为借用冲突措辞未定。
 - Map 成员、可变捕获求和与嵌套捕获 lambda 的原生支持属于泛型 Map 形参、泛型 mutating closure 与嵌套捕获的 codegen
   工作，超出本片；在此之前 Map 成员只有前端证据，插入序与 nullable `V` 的运行时交付未经原生观察。
-- 同时进行的 SPEC-0971 也在 `standard_sources.rs` 追加常驻源（`transforms.ko`）；合流时 descriptor 计数、
+- 同时进行的 SPEC-0980 也在 `standard_sources.rs` 追加常驻源（`transforms.ko`）；合流时 descriptor 计数、
   `EMBEDDED_STANDARD` 长度与身份测试解构需按两源合并调整。
 
 ## 非目标

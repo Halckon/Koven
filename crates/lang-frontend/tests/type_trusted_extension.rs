@@ -1,4 +1,4 @@
-//! SPEC-0966（Guide v0.86 可信扩展声明）：统一准入、来源拒绝与查找规则。
+//! SPEC-0966（Guide v0.89 可信扩展声明）：统一准入、来源拒绝与查找规则。
 //!
 //! 准入只看可信标准源 + receiver 类型集合 + `borrow` + owned 结果，不再看函数名白名单；
 //! 用户源码中的扩展声明一律 L0176。
@@ -267,7 +267,7 @@ fn two_applicable_trusted_extensions_are_an_l0124_ambiguity() {
     );
 }
 
-// SPEC-0972（Guide v0.88）：Map/MutableMap 进入 receiver 集合，两者互不匹配，键仍受 Hashable 准入。
+// SPEC-0972（Guide v0.91）：Map/MutableMap 进入 receiver 集合，两者互不匹配，键仍受 Hashable 准入。
 #[test]
 fn map_and_mutable_map_receivers_bind_without_cross_matching() {
     let std = r#"package koven.ext

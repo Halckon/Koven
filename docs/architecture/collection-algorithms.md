@@ -2,7 +2,7 @@
 
 > **性质**：实现事实 · **状态**：current · **读取时机**：修改 `koven.algorithms` 只读集合算法或其标准源授权时 · **唯一真源**：`lang-std` 源码、CLI 宿主与测试
 
-`lang-std/koven/algorithms/transforms.ko`（[SPEC-0971](../specs/active/0971-collection-algorithms-batch-a.md)）在
+`lang-std/koven/algorithms/transforms.ko`（[SPEC-0980](../specs/active/0980-collection-algorithms-batch-a.md)）在
 Array/List/MutableList/View 上各声明 `map`、`fold`、`contains`、`indexOf` 可信扩展。CLI 宿主把它追加在全部常驻标准源之后，
 既有 descriptor 位置不变，只授予范围扩展身份（即可信扩展来源），不授予范围 producer 或文本原语。
 

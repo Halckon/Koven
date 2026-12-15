@@ -1,4 +1,4 @@
-//! SPEC-0971（Guide v0.88 只读集合算法批次 A）：`koven.algorithms` 的 `fold`、`contains`、`indexOf`
+//! SPEC-0980（Guide v0.91 只读集合算法批次 A）：`koven.algorithms` 的 `fold`、`contains`、`indexOf`
 //! 经真实标准源在四种 receiver 上原生运行；`map` 与泛型被调方的可变捕获回调暂无 native ABI，
 //! 必须以 UnsupportedNode 结构化失败（见已知限制页），前端合同与所有权诊断照常发布。
 use std::{ffi::OsStr, fs};

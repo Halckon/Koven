@@ -6,7 +6,7 @@
   </defs>
   <rect width="19368" height="3988" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，649 份）</text>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，650 份）</text>
   <rect x="384" y="30" width="16648" height="3886" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="8708" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="17096" y="186" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -198,8 +198,13 @@
   <path d="M 12668 138 C 12668 170, 9764 188, 9764 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9764 294 C 9764 326, 7652 344, 7652 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13196 156 C 13196 188, 10028 188, 10028 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13724 156 C 13724 188, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7916 468 C 7916 500, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7916 468 C 7916 500, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8180 450 C 8180 482, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8180 450 C 8180 482, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14252 138 C 14252 170, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4748 606 C 4748 638, 4484 656, 4484 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 8708 92, 8708 257, 17116 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 8880 92, 8880 266, 17460 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1093,17 +1098,20 @@
   <text x="16364" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0969</text>
   <text x="16364" y="105" text-anchor="middle" font-size="13">koven.system.e</text>
   <text x="16364" y="123" text-anchor="middle" font-size="13">xitProcess</text>
+  <rect x="4364" y="688" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="4484" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-0971</text>
+  <text x="4484" y="729" text-anchor="middle" font-size="13">NET1 同步 TCP 流</text>
   <rect x="16508" y="64" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="16628" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0971</text>
-  <text x="16628" y="105" text-anchor="middle" font-size="13">owned 集合算法 S3 </text>
-  <text x="16628" y="123" text-anchor="middle" font-size="13">批次 A（map / fol</text>
-  <text x="16628" y="141" text-anchor="middle" font-size="13">d / contains …</text>
+  <text x="16628" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0972</text>
+  <text x="16628" y="105" text-anchor="middle" font-size="13">forEach 与集合高层基</text>
+  <text x="16628" y="123" text-anchor="middle" font-size="13">础 API（L16，不含 f</text>
+  <text x="16628" y="141" text-anchor="middle" font-size="13">irst/last）</text>
   <rect x="16772" y="64" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="16892" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0972</text>
-  <text x="16892" y="105" text-anchor="middle" font-size="13">forEach 与集合高层基</text>
-  <text x="16892" y="123" text-anchor="middle" font-size="13">础 API（L16，不含 f</text>
-  <text x="16892" y="141" text-anchor="middle" font-size="13">irst/last）</text>
+  <text x="16892" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0980</text>
+  <text x="16892" y="105" text-anchor="middle" font-size="13">owned 集合算法 S3 </text>
+  <text x="16892" y="123" text-anchor="middle" font-size="13">批次 A（map / fol</text>
+  <text x="16892" y="141" text-anchor="middle" font-size="13">d / contains …</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，649 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，650 份</text>
 </svg>

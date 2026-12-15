@@ -1,6 +1,6 @@
 package koven.algorithms
 
-// SPEC-0971（Guide 12 只读集合算法）：Array/List/MutableList/View 各自声明同一签名，不新增容器间转换。
+// SPEC-0980（Guide 12 只读集合算法）：Array/List/MutableList/View 各自声明同一签名，不新增容器间转换。
 // 只复用既有索引、size 与 for 迭代原语；编译器不按算法名称识别语义。
 // fold/contains/indexOf 的循环体写在私有顶层函数中，扩展只把 receiver 作为普通 Borrow 实参转发
 // （与 ranges.ko 的 take/drop 同一形状）。

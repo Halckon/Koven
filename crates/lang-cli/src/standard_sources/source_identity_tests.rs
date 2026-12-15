@@ -77,7 +77,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
                 "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms and iteration sources"
             );
         };
-        // SPEC-0971：只读集合算法源只取得范围扩展（可信扩展）身份，不取得范围 producer 或文本原语；
+        // SPEC-0980：只读集合算法源只取得范围扩展（可信扩展）身份，不取得范围 producer 或文本原语；
         // 同键用户源不取得任何授权。
         assert_eq!(transforms.logical_path(), Some(TRANSFORMS_PATH));
         assert_ne!(transforms.source_id(), user);

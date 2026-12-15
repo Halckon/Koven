@@ -88,9 +88,9 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
     }
 }
 
-/// SPEC-0927：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
+/// SPEC-0927/NET1：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
 /// `netAdopt` 产出 token，只有 `netClose` 消费 token；`netLocalAddr` 共享借用 token、独占借用
-/// 地址数组，只返回状态码。
+/// 地址数组，只返回状态码；`netAccept` 共享借用监听 token，只返回描述符或状态码。
 #[test]
 fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
     use super::BuiltinType::{Int, Long};
@@ -100,22 +100,38 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetAdopt,
         StandardPrimitiveKind::NetLocalAddr,
         StandardPrimitiveKind::NetClose,
+        StandardPrimitiveKind::NetTcpConnect,
+        StandardPrimitiveKind::NetAccept,
+        StandardPrimitiveKind::NetRead,
+        StandardPrimitiveKind::NetWrite,
+        StandardPrimitiveKind::NetShutdownWrite,
+        StandardPrimitiveKind::NetPeerAddr,
     ] {
         let (params, result) = kind.signature();
         assert!(!params.is_empty() && params.len() <= 3);
-        let local_addr = kind == StandardPrimitiveKind::NetLocalAddr;
+        let local_addr = matches!(
+            kind,
+            StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr
+        );
+        let read = kind == StandardPrimitiveKind::NetRead;
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
-            local_addr
+            local_addr || read || kind == StandardPrimitiveKind::NetWrite
         );
-        assert_eq!(kind.exclusive_operand(1), local_addr);
+        assert_eq!(kind.exclusive_operand(1), local_addr || read);
         assert!(!kind.exclusive_operand(0));
         let takes_token = params.iter().any(|param| matches!(param, NetHandle));
         assert_eq!(
             takes_token,
             matches!(
                 kind,
-                StandardPrimitiveKind::NetClose | StandardPrimitiveKind::NetLocalAddr
+                StandardPrimitiveKind::NetClose
+                    | StandardPrimitiveKind::NetLocalAddr
+                    | StandardPrimitiveKind::NetAccept
+                    | StandardPrimitiveKind::NetRead
+                    | StandardPrimitiveKind::NetWrite
+                    | StandardPrimitiveKind::NetShutdownWrite
+                    | StandardPrimitiveKind::NetPeerAddr
             )
         );
         assert_eq!(
@@ -126,7 +142,11 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             kind.consumes_operands(),
             kind == StandardPrimitiveKind::NetClose
         );
-        if kind == StandardPrimitiveKind::NetClose || local_addr {
+        if matches!(
+            kind,
+            StandardPrimitiveKind::NetClose | StandardPrimitiveKind::NetShutdownWrite
+        ) || local_addr
+        {
             assert!(matches!(result, B(Int)));
         } else if kind != StandardPrimitiveKind::NetAdopt {
             assert!(matches!(result, B(Long)));

@@ -16,9 +16,10 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 33 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 覆盖全部 39 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
-/// 、SPEC-0965 的 `directoryLoad` 与 SPEC-0969 的 `processExit`。
+/// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
+/// 以及 SPEC-0965 的 `directoryLoad` 与 SPEC-0969 的 `processExit`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -34,8 +35,14 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         28 => StandardPrimitiveKind::NetLocalAddr,
         29 => StandardPrimitiveKind::NetClose,
         30 => StandardPrimitiveKind::File(FileOperation::ReadLine),
-        31 => StandardPrimitiveKind::File(FileOperation::DirectoryLoad),
-        32 => StandardPrimitiveKind::File(FileOperation::ProcessExit),
+        31 => StandardPrimitiveKind::NetTcpConnect,
+        32 => StandardPrimitiveKind::NetAccept,
+        33 => StandardPrimitiveKind::NetRead,
+        34 => StandardPrimitiveKind::NetWrite,
+        35 => StandardPrimitiveKind::NetShutdownWrite,
+        36 => StandardPrimitiveKind::NetPeerAddr,
+        37 => StandardPrimitiveKind::File(FileOperation::DirectoryLoad),
+        38 => StandardPrimitiveKind::File(FileOperation::ProcessExit),
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -120,7 +127,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(4)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 33);
+    kani::assume(tag < 39);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -220,7 +227,7 @@ fn verify_text_primitive_signatures_exhaustive() {
                 matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == expected)
             );
         }
-        StandardPrimitiveKind::NetTcpOpen => {
+        StandardPrimitiveKind::NetTcpOpen | StandardPrimitiveKind::NetTcpConnect => {
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
@@ -237,7 +244,7 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(matches!(result, PrimitiveOperandType::NetHandle));
             assert!(!kind.consumes_operands());
         }
-        StandardPrimitiveKind::NetLocalAddr => {
+        StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr => {
             assert_eq!(params.len(), 2);
             assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
             assert!(matches!(params[1], PrimitiveOperandType::Bytes));
@@ -247,6 +254,52 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0) && kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetRead => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetWrite => {
+            assert_eq!(params.len(), 3);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetShutdownWrite => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+        }
+        StandardPrimitiveKind::NetAccept => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
         }
         StandardPrimitiveKind::NetClose => {
             assert_eq!(params.len(), 1);

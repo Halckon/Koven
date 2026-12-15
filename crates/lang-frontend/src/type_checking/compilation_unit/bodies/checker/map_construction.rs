@@ -16,7 +16,7 @@ use super::super::call_operand_flow::CallOperandFlow;
 use super::{BodyChecker, ExpressionCheck};
 
 impl BodyChecker<'_> {
-    /// 检查多文件编译单元中 `mapOf()` / `mutableMapOf()` 构造调用，以及 v0.87 的非空形式
+    /// 检查多文件编译单元中 `mapOf()` / `mutableMapOf()` 构造调用，以及 v0.90 的非空形式
     /// `mapOf(p1, ..., pn)`：每个实参按 `Pair<K, V>` 按值移入，`K`、`V` 取自显式类型实参、
     /// expected Map 类型或（都没有时）首个实参的完整 `Pair` 类型。
     #[allow(clippy::too_many_arguments)]

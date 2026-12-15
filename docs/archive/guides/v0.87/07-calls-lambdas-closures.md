@@ -158,33 +158,12 @@ constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
 函数值；不从调用结果的 expected type、赋值后的使用、带参 lambda 的 body、未定型 lambda 参数或
-另一个文件反推类型实参；lambda 结果只按下文“lambda 结果补解”（v0.86）参与。原有特例（v0.70）：调用只有一个候选且省略类型实参时，映射到零参数
+另一个文件反推类型实参。唯一例外（v0.70）：调用只有一个候选且省略类型实参时，映射到零参数
 Function 形参、且该形参返回类型含待推导类型参数的无参 lambda，先按[无 expected 的无参 lambda](03-types-generics.md)
 定型为 `() -> R` 再参与推导（`move` literal 保留 move 身份；v0.72 起 R 同时读取 body 内的
 `return value`）；推出 `() -> Nothing`、没有任何正常结果的 lambda 不提供推导依据，仍为 L0140。overload 候选不因此由 lambda body 选择。没有 expected type 的数字字面量先按[类型规则](03-types-generics.md)的默认规则定型，再
 参与推导。因此 `identity(1)` 推导 `T = Int`，而仅在 `factory<T>(): T` 返回位置出现的 `T`
 不能从 `val value: String = factory()` 推导。
-
-**lambda 结果补解（v0.86）**：省略类型实参、且按名称、receiver、实参映射、mode 与全部非 lambda 实参过滤后
-**恰剩一个候选**时，推导分两段：
-
-1. 先由 receiver 与非 lambda 实参按下节结构匹配求得部分解。
-2. 再按源码顺序处理映射到 Function 形参的每个 lambda literal。该形参的参数类型代入已有解后必须不含
-   未解类型参数，否则报 L0140（不从 body、也不从 lambda 的显式参数标注猜参数类型）。满足时以这些参数
-   类型作为 expected 检查 lambda（含隐式 `it`）；若形参返回类型代入后仍含未解类型参数，lambda 结果类型
-   按[无 expected 结果的 join](03-types-generics.md#expected-typelocal-与-lambda)（尾值与 body 内 `return value`）
-   得到，再与该返回类型结构匹配补解；返回类型已完全确定时按普通 expected 检查，行为不变。后一个
-   lambda 可使用前面 lambda 补出的解。
-3. 不回溯：每个 lambda 只检查一次并提交；同一类型参数的后续出现必须得到完全相同的类型，冲突与最终仍
-   未唯一解都报 L0140。结果为 `Nothing`（没有任何正常结果）的 lambda 不提供依据。
-
-```kotlin
-val doubled = xs.map { it * 2 }                 // T 由 receiver 得 Int，R 由 lambda 结果得 Int
-val total = xs.fold(0L) { acc, x -> acc + x }   // R 由初值得 Long，lambda 按 (Long, Int) -> Long 检查
-```
-
-不从 expected 结果类型反推（`val ys: List<Long> = xs.map { it }` 中 R 仍为 `Int`，再按赋值规则比较）。
-多候选时 lambda body 仍不参与候选选择，按下文隔离 trial 处理。上面的 v0.70 无参 lambda 例外是本规则的特例。
 
 ### 候选实例化与 Bound
 

@@ -1,4 +1,4 @@
-//! SPEC-0972（Guide 12 v0.88 只读集合算法与高层基础 API）：`koven.algorithms` 的
+//! SPEC-0972（Guide 12 v0.91 只读集合算法与高层基础 API）：`koven.algorithms` 的
 //! isEmpty/isNotEmpty/forEach/forEachIndexed/any/all/none/count 与 Map 成员，经两种入口原生执行。
 //! 每例对应回调合同 1–6 的一条可观察后果，而不是只断言能编译。
 use super::{OsStr, TestDirectory, assert_both_native_entries, fs, run};

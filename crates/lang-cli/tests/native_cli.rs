@@ -79,7 +79,7 @@ mod recursive_class_refine;
 
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
-// SPEC-0971：koven.algorithms 只读集合算法批次 A。
+// SPEC-0980：koven.algorithms 只读集合算法批次 A。
 #[path = "native_cli/collection_algorithms.rs"]
 mod collection_algorithms;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
@@ -132,6 +132,15 @@ mod nested_field_assignment;
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
+#[path = "native_cli/net_stream.rs"]
+mod net_stream;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_stream_faults.rs"]
+mod net_stream_faults;
+#[path = "native_cli/net_stream_io.rs"]
+mod net_stream_io;
+#[path = "native_cli/net_stream_ipv6.rs"]
+mod net_stream_ipv6;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]

@@ -23,7 +23,7 @@ owner 分配前拒绝超限参数并返回 operational failure。clone 不扩大
 SPEC-0966 起 unit 签名不再按函数名白名单登记 String 扩展：可信源（文本或范围扩展授权）中
 `borrow` receiver、owned 结果、receiver 属于 Guide 05 集合的扩展统一得到 `TrustedExtensionBinding`；
 旧 `TextExtensionBinding`／签名内核只保留给单文件历史 oracle 与 F6 证明。
-SPEC-0972（Guide v0.88）把 `Map`/`MutableMap`（两个类型实参）加入 receiver 集合，并由
+SPEC-0972（Guide v0.91）把 `Map`/`MutableMap`（两个类型实参）加入 receiver 集合，并由
 `koven/algorithms/iteration.ko`（宿主授予范围扩展身份）发布 isEmpty/forEach/any 等成员；refine 容器
 `for` 把可信扩展的 `this` 当作合成 Borrow 形参作为容器根。泛型 `Map<K, V>` 形参尚不能原生降级，
 Map 成员 `build` 以 UnsupportedNode 显式失败（known-limitations `map-algorithms`）。

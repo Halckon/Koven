@@ -1516,7 +1516,7 @@
         "proposals/collection-api-followups.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖 S1 与 N04。Guide v0.88 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 实施。",
+      "note": "依赖 S1 与 N04。Guide v0.91 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 实施。",
       "specs": [
         "0972"
       ]
@@ -1664,13 +1664,13 @@
         5
       ],
       "title": "owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse",
-      "note": "SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。Guide v0.88 启用批次 A 的 map/fold（累加器限 Copyable）/contains/indexOf，SPEC-0971 实施；原地算法（批次 B）仍待启用。",
+      "note": "SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。Guide v0.91 启用批次 A 的 map/fold（累加器限 Copyable）/contains/indexOf，SPEC-0980 实施；原地算法（批次 B）仍待启用。",
       "links": [
         "proposals/collection-algorithm-ownership-r3.md",
         "proposals/v1-freeze-decisions.md"
       ],
       "specs": [
-        "0971"
+        "0980"
       ]
     },
     {
@@ -1780,7 +1780,7 @@
         "proposals/text-input-and-io.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Guide v0.85 补齐 Directory.list 的条目类型与错误归类，SPEC-0965 实现。",
+      "note": "依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Guide v0.88 补齐 Directory.list 的条目类型与错误归类，SPEC-0965 实现。",
       "specs": ["0831", "0842", "0878", "0926", "0942", "0965"]
     },
     {

@@ -1,4 +1,4 @@
-//! SPEC-0967（Guide v0.86）：唯一候选调用中，lambda 结果补解类型实参的第二段推导。
+//! SPEC-0967（Guide v0.89）：唯一候选调用中，lambda 结果补解类型实参的第二段推导。
 //!
 //! 第一段（receiver 与非 lambda 实参的结构匹配）沿用既有预检；本模块按源码顺序逐个处理被推迟的
 //! lambda：参数类型代入已有解后完全确定、而结果类型仍含未解类型参数时，以参数类型作为 expected
@@ -163,7 +163,7 @@ impl BodyChecker<'_> {
         let mut solved = BTreeMap::new();
         let mut origins = BTreeMap::new();
         let mut ignored = Vec::new();
-        // receiver 模板与第一段同源：范围扩展优先，其次可信扩展（SPEC-0971 的 `map` 依赖后者求 `T`）。
+        // receiver 模板与第一段同源：范围扩展优先，其次可信扩展（SPEC-0980 的 `map` 依赖后者求 `T`）。
         let receiver = self
             .range_extension_receiver_types(candidate)
             .or_else(|| self.trusted_extension_receiver_types(candidate));

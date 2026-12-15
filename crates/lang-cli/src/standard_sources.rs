@@ -224,7 +224,7 @@ pub(crate) fn append_project_standard_sources(
         .authorize_system_source(sources, system)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, SYSTEM_PATH, system));
-    // SPEC-0971：koven.algorithms 只读集合算法追加在末尾，既有标准 descriptor 位置不变；
+    // SPEC-0980：koven.algorithms 只读集合算法追加在末尾，既有标准 descriptor 位置不变；
     // 只授予范围扩展身份（可信扩展来源），不授予范围 producer/构造原语。
     let transforms = register(sources, descriptors.len(), TRANSFORMS_PATH, TRANSFORMS_TEXT)?;
     types

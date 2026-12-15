@@ -8,25 +8,15 @@ import re
 import subprocess
 import urllib.request
 
+from ci_host_policy import documentation_only
+
 SHA = r'[0-9a-f]{40}'
-MARKER = re.compile(rf'Code CI Evidence v2 PR([1-9][0-9]*) ({SHA}) ({SHA}) ({SHA}) ([0-9a-f]{{64}}) p1-(linux|dual)')
+MARKER = re.compile(rf'Code CI Evidence v2 PR([1-9][0-9]*) ({SHA}) ({SHA}) ({SHA}) ([0-9a-f]{{64}}) p2-(linux|dual)')
 WORKFLOW = '.github/workflows/ci.yml'
-DOC_ROOTS = ('docs/specs/', 'docs/archive/', 'docs/architecture/', 'docs/development/',
-             'docs/adr/', 'docs/proposals/')
-ROADMAP_DOCS = frozenset('docs/roadmap/' + name for name in
-                         ('v1.json', 'by-area.md', 'by-stage.md', 'by-phase.md'))
 
 
 class ReuseUnavailable(ValueError):
     """A fixed diagnostic that can be reported without leaking API or Git errors."""
-
-
-def documentation_only(path, mode):
-    """Exempt ordinary docs and the roadmap checked by the always-run PR docs job."""
-    if mode != '100644' or path == 'docs/development/preview-candidate.md':
-        return False
-    return path in ROADMAP_DOCS or path in ('README.md', 'AGENTS.md', 'docs/AGENTS.md') or (
-        path.startswith(DOC_ROOTS) and path.endswith(('.md', '.svg')))
 
 
 def git(*args):
@@ -88,11 +78,11 @@ def host_tier(flags):
 
 def marker_name(context, flags):
     return (f"Code CI Evidence v2 PR{context['number']} " + ' '.join(context[key]
-            for key in ('base', 'head', 'merge', 'fingerprint')) + f' p1-{host_tier(flags)}')
+            for key in ('base', 'head', 'merge', 'fingerprint')) + f' p2-{host_tier(flags)}')
 
 
 def required_job_names(flags):
-    if (flags.get('host_policy_version') != '1'
+    if (flags.get('host_policy_version') != '2'
             or any(flags.get(key) not in ('true', 'false') for key in ('rust', 'preview', 'editors', 'macos'))):
         raise ReuseUnavailable('missing or invalid host policy or path outputs')
     macos = flags['macos'] == 'true'
