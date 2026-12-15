@@ -1,6 +1,7 @@
 //! 循环中的报告次序（SPEC-0978）。前端只用循环前的状态检查一次循环体；循环体没有错误时，循环体中
 //! 移出、在循环头仍活跃的值报在移出处。内核的不动点把回边并入循环头，判定相同，但首错会落在更早的
 //! 使用处。这里只重选拒绝的位置，不改变是否拒绝。
+use super::slots::Availability;
 use super::visit_block;
 use super::{FlowEvent, FlowPass, FlowState, Rejection, keep_first, merge, transfer_block};
 use crate::Failure;
@@ -71,9 +72,9 @@ pub(super) fn reorder(
     // 路径不在自然循环内，同块内随后重新赋值的移出不计；跨块的重新赋值不再细分。码沿用被拒绝的那次
     // 使用；多个候选按（移出处，使用处）取最前，保持确定。
     let predecessors = predecessors(input);
-    let loops: Vec<Vec<bool>> = back
+    let loops: Vec<(BlockId, Vec<bool>)> = back
         .iter()
-        .map(|&(source, header)| natural_loop(&predecessors, source, header))
+        .map(|&(source, header)| (header, natural_loop(&predecessors, source, header)))
         .collect();
     let moved = rejected
         .into_iter()
@@ -82,8 +83,14 @@ pub(super) fn reorder(
             let local = rejection.1;
             loops
                 .iter()
-                .filter(|inside| inside[block])
-                .flat_map(|inside| (0..input.blocks.len()).filter(|&b| inside[b]))
+                // 循环头首轮为空的值（循环体内声明的临时值）在循环头不活跃，前端不报；其连带拒绝不映射。
+                .filter(|(header, inside)| {
+                    inside[block]
+                        && entries[*header]
+                            .as_ref()
+                            .is_some_and(|entry| entry.values[local] != Availability::Empty)
+                })
+                .flat_map(|(_, inside)| (0..input.blocks.len()).filter(|&b| inside[b]))
                 .flat_map(|b| {
                     moves[b]
                         .iter()

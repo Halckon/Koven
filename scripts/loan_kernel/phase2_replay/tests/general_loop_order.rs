@@ -78,6 +78,11 @@ fn a_value_moved_in_a_loop_body_is_reported_where_it_moves() {
             "fun f(c: Boolean) { var y = R(0); while (c) { look(y); take(y); y = R(1); take(y) } }",
             Some(("LOAN_UNAVAILABLE", 79)),
         ),
+        // 循环体内声明的临时值在循环头不活跃，其连带拒绝不映射；报在 `y` 的移出处（@78）。
+        (
+            "fun f(c: Boolean) { var y = R(0); while (c) { look(y); val t = y; y = t; take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 78)),
+        ),
         // 每轮重新赋值、移出后跳出：双方接受。
         (
             "fun f(c: Boolean) { var y = R(1); while (c) { look(y); take(y); y = R(2) } }",
