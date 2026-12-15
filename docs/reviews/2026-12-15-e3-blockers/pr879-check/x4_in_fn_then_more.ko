@@ -1,0 +1,17 @@
+import koven.net.*
+
+fun serve(addr: SocketAddr): Unit {
+    val r = TcpListener.bind(addr)
+    if (r is Ok) {
+        val l = r.success
+        val c = l.close()
+        if (c is Ok) { println("close ok") } else { println("close err") }
+    } else {
+        println("bind err")
+    }
+    println("after")
+}
+
+fun main(): Unit {
+    serve(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+}

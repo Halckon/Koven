@@ -1,0 +1,19 @@
+import koven.net.*
+
+fun done(): Unit {}
+
+fun run(flag: Boolean): Result<Unit, NetError> {
+    val l = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))?
+    if (flag) {
+        l.close()?
+        println("closed early")
+    }
+    println("end")
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val a = run(true)
+    val b = run(false)
+    if (a is Ok && b is Ok) { println("ok") } else { println("err") }
+}

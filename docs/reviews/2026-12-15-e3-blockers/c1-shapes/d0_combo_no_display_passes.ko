@@ -1,0 +1,44 @@
+
+import koven.net.*
+
+fun done(): Unit {}
+
+fun loopback(): SocketAddr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u)
+
+fun leaveEarly(addr: SocketAddr, early: Boolean): Result<Unit, NetError> {
+    val client = TcpStream.connect(addr)?
+    if (early) {
+        return Ok(done())
+    }
+    return client.close()
+}
+
+fun maybeClose(addr: SocketAddr, closeNow: Boolean): Result<Unit, NetError> {
+    val client = TcpStream.connect(addr)?
+    if (closeNow) {
+        client.close()?
+    }
+    return Ok(done())
+}
+
+fun rounds(): Result<Int, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    var round = 0
+    while (round < 100) {
+        leaveEarly(addr, round % 2 == 0)?
+        val first = listener.accept()?
+        maybeClose(addr, round % 2 == 1)?
+        val second = listener.accept()?
+        round = round + 1
+    }
+    return Ok(round)
+}
+
+fun main(): Unit {
+    val r = rounds()
+    when (r) {
+        is Ok -> println("${r.success}")
+        is Err -> println("err")
+    }
+}
