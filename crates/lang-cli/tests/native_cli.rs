@@ -128,6 +128,8 @@ mod net_stream;
 mod net_stream_faults;
 #[path = "native_cli/net_stream_io.rs"]
 mod net_stream_io;
+#[path = "native_cli/net_stream_ipv6.rs"]
+mod net_stream_ipv6;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
