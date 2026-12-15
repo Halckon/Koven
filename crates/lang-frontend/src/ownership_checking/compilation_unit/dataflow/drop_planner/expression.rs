@@ -383,7 +383,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     }
                     continuing.push(std::mem::take(state));
                 }
-                *state = super::model::merge_value_states(continuing);
+                *state = self.merge_observed_values(continuing);
                 Ok(true)
             }
             Expression::Binary {

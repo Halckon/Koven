@@ -1,6 +1,27 @@
 //! Original declaration/body planning, with opt-in successful append observations.
 use super::*;
 impl DropPlanner<'_, '_> {
+    /// Only a direct statement of the actual function block can share its
+    /// lexical exit. Nested blocks, implicit returns and lambda tails cannot.
+    fn function_block(
+        &mut self,
+        body: StatementId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let statements = self.checker.parsed.ast().statements();
+        self.function_tail = if let Statement::Block { elements } = statements.get(body)?.payload()
+            && let Some(last) = elements.last()
+            && let Statement::Expression { expression } = statements.get(*last)?.payload()
+        {
+            Some(*expression)
+        } else {
+            None
+        };
+        let result = self.statement(body, state);
+        self.function_tail = None;
+        result
+    }
+
     pub(super) fn item(&mut self, id: ItemId) -> Result<(), OwnershipCheckingError> {
         match self.checker.parsed.ast().items().get(id)?.payload().clone() {
             Item::Modified { declaration, .. } => self.item(declaration)?,
@@ -89,7 +110,7 @@ impl DropPlanner<'_, '_> {
                 match form {
                     FunctionForm::ImplicitUnitAbsent => {}
                     FunctionForm::ImplicitUnitBlock(body) => {
-                        if self.statement(body, &mut state)? {
+                        if self.function_block(body, &mut state)? {
                             self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                         }
                     }
@@ -131,7 +152,7 @@ impl DropPlanner<'_, '_> {
                                 self.begin_bounded_coverage(id, body, &mut state);
                             let coverage = self.begin_branch_coverage(&mut state);
                             let nested_coverage = self.begin_nested_coverage(&mut state);
-                            let continues = self.statement(body, &mut state)?;
+                            let continues = self.function_block(body, &mut state)?;
                             if continues {
                                 self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                             }

@@ -1,4 +1,4 @@
-//! 内建操作（容器、Map、整数、String 与 Rc）的操作数模式：这些调用没有一般调用事实，按 Guide 的
+//! 内建操作（容器、Map、整数、String、Rc 与 Thread.join）的操作数模式：这些调用没有一般调用事实，按 Guide 的
 //! 参数契约给出 receiver 与实参的传递模式。
 
 use super::expr::{Operand, operand};
@@ -61,6 +61,16 @@ impl Builder<'_> {
                     Some(operand(found.receiver(), Borrow)),
                     vec![operand(found.key(), Borrow)],
                 )
+            } else if let Some(found) = typed.map_with_value(id) {
+                // Guide 12：`withValue(key, action)` 借用 receiver 与 key，存在时同步调用 action；
+                // action 按 Borrow 实参交给立即执行 lambda 的投影，其捕获在调用期间与 receiver 同时生效。
+                (
+                    Some(operand(found.receiver(), Borrow)),
+                    vec![
+                        operand(found.key(), Borrow),
+                        operand(found.action(), Borrow),
+                    ],
+                )
             } else if let Some(found) = typed.map_remove(id) {
                 (
                     Some(operand(found.receiver(), Inout)),
@@ -98,6 +108,9 @@ impl Builder<'_> {
                 )
             } else if let Some(receiver) = typed.box_unbox_receiver(id) {
                 // Guide 11：`unbox()` 消费 Box 并把载荷所有权交给结果，其后使用原 box 报 L0131。
+                (Some(operand(receiver, Value)), Vec::new())
+            } else if let Some(receiver) = typed.thread_join_receiver(id) {
+                // Guide 13：`join()` 是 own receiver，消费 handle 并交付 body 结果；无实参。
                 (Some(operand(receiver, Value)), Vec::new())
             } else if let Some(found) = typed.map_consume(id) {
                 // Guide 12：`consume()` 整体移交 owned 本地根，源 binding 之后不可用；形参、

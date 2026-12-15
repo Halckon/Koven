@@ -216,6 +216,7 @@ fn input(steps: &[Step]) -> Input {
         },
         field: field(place),
         receiver: false,
+        name: None,
     };
     let mut open = [false, false];
     for (index, step) in steps.iter().enumerate() {

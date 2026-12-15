@@ -14,6 +14,7 @@ fn arg(local: usize, start: usize) -> Argument {
         },
         field: None,
         receiver: false,
+        name: None,
     }
 }
 

@@ -13,12 +13,15 @@ import re
 import subprocess
 
 
-VERSION = "1"
+VERSION = "2"
 FRONTEND = re.compile(
     r"crates/lang-frontend/src/(lexer|parser|ownership_checking|type_checking|name_resolution)"
     r"/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs"
 )
-PROPOSAL = re.compile(r"docs/proposals/[A-Za-z0-9_-]+\.md")
+DOC_ROOTS = ("docs/specs/", "docs/archive/", "docs/architecture/", "docs/development/",
+             "docs/adr/", "docs/proposals/", "docs/reviews/")
+ROADMAP_DOCS = frozenset("docs/roadmap/" + name for name in
+                         ("v1.json", "by-area.md", "by-stage.md", "by-phase.md"))
 SENSITIVE = re.compile(
     r"(?:^|[^a-z0-9])(?:abi|ffi|target|platform|native|darwin|apple|macos|linux|unix|"
     r"windows|llvm|runtime|socket|net|io|libc|linker|preview|package|install|release|"
@@ -28,15 +31,26 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HEADER = re.compile(rb":(100644|000000) (100644|000000) [0-9a-f]{40} [0-9a-f]{40} ([AMD])")
 
 
+def documentation_only(path, mode):
+    """Share the docs gate boundary with PR reuse. Executable contracts stay code inputs."""
+    if mode != "100644" or path == "docs/development/preview-candidate.md":
+        return False
+    # These root globs are explicit Rust/Preview inputs even with a Markdown suffix.
+    if path.startswith(("LICENSE", "Cargo.")):
+        return False
+    if path in ROADMAP_DOCS:
+        return True
+    if path.startswith(DOC_ROOTS):
+        return path.endswith((".md", ".svg"))
+    return path.endswith(".md") and path.rpartition("/")[0] in ("", "docs")
+
+
 def portable(path):
-    # Shared SSA/Refine, Guide, tutorials, scripts, platform and unknown inputs
-    # all stay dual. Never infer portability merely from a file extension.
-    return bool((FRONTEND.fullmatch(path) or PROPOSAL.fullmatch(path))
-                and not SENSITIVE.search(path))
+    return documentation_only(path, "100644") or bool(FRONTEND.fullmatch(path) and not SENSITIVE.search(path))
 
 
 def report(reason, count=None):
-    dual = reason != "allowlisted-only"
+    dual = reason not in ("allowlisted-only", "documentation-only")
     return {"policy_version": VERSION, "reason": reason,
             "changed_path_count": count, "macos_required": dual,
             "tier": "full-dual-host" if dual else "linux-required"}
@@ -50,6 +64,7 @@ def assess(raw):
         return report("invalid-diff")
     count = len(fields) // 2
     statuses = set()
+    docs_only = True
     for index in range(0, len(fields), 2):
         header = HEADER.fullmatch(fields[index])
         if not header:
@@ -58,8 +73,15 @@ def assess(raw):
         if (old == b"000000") != (status == b"A") or (new == b"000000") != (status == b"D"):
             return report("invalid-mode", count)
         statuses.add(status)
-        if not portable(fields[index + 1].decode("utf-8", errors="replace")):
+        path = fields[index + 1].decode("utf-8", errors="strict")
+        if documentation_only(path, "100644"):
+            continue
+        docs_only = False
+        if not portable(path):
             return report("sensitive-or-unclassified-path", count)
+    # Both sides of a documentation move were checked, including deleted paths.
+    if docs_only:
+        return report("documentation-only", count)
     # --no-renames always exposes both paths. Any A+D pair may be a
     # rename, even for edited contents below Git's similarity threshold.
     if {b"A", b"D"} <= statuses:
@@ -109,6 +131,7 @@ def classify(name, event):
     for sha in (base, head):
         if git("cat-file", "-t", sha).strip() != b"commit":
             return report("invalid-commit")
+    actual = None
     if checkout != head:
         if name != "pull_request" or git("show", "-s", "--format=%P", checkout).decode().split() != [base, head]:
             return report("unexpected-parents")
@@ -120,7 +143,10 @@ def classify(name, event):
         return report("ambiguous-history")
     if bases[0] == head:
         return report("empty-diff", 0)
-    return classify_diff(bases[0], head)
+    topic = classify_diff(bases[0], head)
+    if actual and topic["reason"] == "documentation-only" and actual["reason"] != topic["reason"]:
+        return report("unexpected-merge-delta")
+    return topic
 
 
 def main():

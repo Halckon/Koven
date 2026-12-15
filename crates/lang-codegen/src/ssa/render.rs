@@ -342,6 +342,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 FileCall::Release { .. } => "file.release ",
                 FileCall::Write { .. } => "file.write ",
                 FileCall::ReadLine { .. } => "file.read_line ",
+                FileCall::DirectoryLoad { .. } => "file.directory_load ",
             })?;
             write_entity_ids(output, &operation.entities())
         }
@@ -352,6 +353,12 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 NetCall::Adopt { .. } => "net.adopt ",
                 NetCall::LocalAddr { .. } => "net.local_addr ",
                 NetCall::Close { .. } => "net.close ",
+                NetCall::TcpConnect { .. } => "net.tcp_connect ",
+                NetCall::Accept { .. } => "net.accept ",
+                NetCall::Read { .. } => "net.read ",
+                NetCall::Write { .. } => "net.write ",
+                NetCall::ShutdownWrite { .. } => "net.shutdown_write ",
+                NetCall::PeerAddr { .. } => "net.peer_addr ",
             })?;
             write_entity_ids(output, &operation.entities())
         }

@@ -131,6 +131,7 @@ impl Builder<'_> {
             span: at,
             field,
             receiver: false,
+            name: None,
         };
         self.push(
             Op::BorrowOpen {

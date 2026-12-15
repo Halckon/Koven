@@ -32,6 +32,28 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &name,
                 )?
             }
+            NetCall::TcpConnect {
+                high,
+                low,
+                family_port,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.tcp_connect,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            // 经监听 token 的 loan 读出描述符；helper 不保留它，新描述符由调用方立即 adopt。
+            NetCall::Accept { handle } => {
+                let helper = self.dependencies.runtime.nets()?.accept;
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                self.call_integer(helper, &[descriptor.into()], &name)?
+            }
             // 描述符原样成为 i64 token；之后由 token 唯一负责关闭。
             NetCall::Adopt { descriptor } => self.int_value(descriptor)?,
             NetCall::Close { handle } => {
@@ -41,30 +63,76 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             // 经 token loan 读出描述符，地址数组按原存储的数据指针与长度交给 helper；
             // helper 不保留指针。
             NetCall::LocalAddr { handle, raw } => {
-                let nets = self.dependencies.runtime.nets()?;
-                let descriptor = self
-                    .builder
-                    .build_load(
-                        self.context.i64_type(),
-                        self.access(PlaceAccess::Loan(handle))?,
-                        &format!("{name}.fd"),
-                    )?
-                    .into_int_value();
-                let (data, length) = self.byte_array_parts(raw, &name)?;
-                let length = self.builder.build_int_s_extend_or_bit_cast(
-                    length,
-                    self.context.i64_type(),
-                    &format!("{name}.length"),
-                )?;
-                self.call_integer(
-                    nets.local_addr,
-                    &[descriptor.into(), data.into(), length.into()],
-                    &name,
-                )?
+                let helper = self.dependencies.runtime.nets()?.local_addr;
+                self.call_with_bytes(helper, handle, raw, &[], &name)?
+            }
+            NetCall::PeerAddr { handle, raw } => {
+                let helper = self.dependencies.runtime.nets()?.peer_addr;
+                self.call_with_bytes(helper, handle, raw, &[], &name)?
+            }
+            // NET1：读写直接使用调用方数组的存储；helper 不保留指针，也不改变数组长度。
+            NetCall::Read { handle, raw } => {
+                let helper = self.dependencies.runtime.nets()?.read;
+                self.call_with_bytes(helper, handle, raw, &[], &name)?
+            }
+            NetCall::Write {
+                handle,
+                bytes,
+                offset,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.write;
+                let offset = self.int_value(offset)?;
+                self.call_with_bytes(helper, handle, bytes, &[offset.into()], &name)?
+            }
+            NetCall::ShutdownWrite { handle } => {
+                let helper = self.dependencies.runtime.nets()?.shutdown_write;
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                self.call_integer(helper, &[descriptor.into()], &name)?
             }
         };
         self.values.insert(*result, value.into());
         Ok(())
+    }
+
+    /// 经 token loan 读出描述符（i64）；不转移 token。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn loaned_descriptor(
+        &mut self,
+        handle: LoanId,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        Ok(self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                self.access(PlaceAccess::Loan(handle))?,
+                &format!("{name}.fd"),
+            )?
+            .into_int_value())
+    }
+
+    /// `helper(fd, data, length, extra...)`：描述符经 token loan 读出，字节数组按原存储的数据指针与
+    /// i64 长度交付。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn call_with_bytes(
+        &mut self,
+        helper: FunctionValue<'ctx>,
+        handle: LoanId,
+        bytes: LoanId,
+        extra: &[BasicMetadataValueEnum<'ctx>],
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let descriptor = self.loaned_descriptor(handle, name)?;
+        let (data, length) = self.byte_array_parts(bytes, name)?;
+        let length = self.builder.build_int_s_extend_or_bit_cast(
+            length,
+            self.context.i64_type(),
+            &format!("{name}.length"),
+        )?;
+        let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> =
+            vec![descriptor.into(), data.into(), length.into()];
+        arguments.extend_from_slice(extra);
+        self.call_integer(helper, &arguments, name)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]

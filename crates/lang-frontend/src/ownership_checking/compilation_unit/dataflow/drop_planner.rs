@@ -18,6 +18,7 @@ pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
 mod nested_borrow_return;
+pub(in crate::ownership_checking::compilation_unit) mod when_resource;
 
 mod completed_break;
 mod completed_continue;
@@ -174,6 +175,7 @@ pub(super) struct Analysis {
     pub(super) drops: Vec<UnitDropFact>,
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
+    pub(super) when_observation: Option<Box<when_resource::PreparedWhenResource>>,
     pub(super) prepared_partial_resources:
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
     pub(super) prepared_loop_resources:
@@ -210,6 +212,7 @@ use shared_index::PlannerIndex;
 type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
+    function_tail: Option<ExpressionId>,
     indexed_formal: Option<indexed_formal::Site>,
     lexical_replacement: action_source::lexical_owned_sibling::Tracker,
     pending_owned_abort: pending_owned_abort::Tracker,
@@ -409,6 +412,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_scope_depths: BTreeMap::new(),
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
+            function_tail: None,
             indexed_formal: None,
             conditional_ranges: conditional_custody::Capture::new(
                 checker.expected_conditional_sites(),

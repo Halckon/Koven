@@ -153,11 +153,13 @@ fn prepare_unit(
         let source_id = sources
             .add_source_with_file_name(source_name, source.text(), file_name)
             .map_err(UnitBuildError::Source)?;
+        // Root names are local to a project. Dependencies may use the same
+        // spelling for production sources, and the graph is in dependency order.
         if mode == ProjectMode::Test
-            && project
-                .test_roots()
-                .binary_search_by(|root| root.identity().cmp(source.root_identity()))
-                .is_ok()
+            && source.owner() == project.name()
+            && project.test_roots().iter().any(|root| {
+                root.owner() == source.owner() && root.identity() == source.root_identity()
+            })
         {
             test_sources.insert(source_id);
         }
