@@ -854,6 +854,8 @@ subgraph Gactive["现行 active"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S0969["S0969<br/>koven.system.exitProcess"]
+  S0971["S0971<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
+  S0972["S0972<br/>forEach 与集合高层基础 API（L16，不含 first/last）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3156,6 +3158,8 @@ S0957 --> S0928
 | SPEC-0967 | active | [0967-lambda-result-inference.md](../../specs/active/0967-lambda-result-inference.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
 | SPEC-0969 | active | [0969-exit-process.md](../../specs/active/0969-exit-process.md) |
+| SPEC-0971 | active | [0971-collection-algorithms-batch-a.md](../../specs/active/0971-collection-algorithms-batch-a.md) |
+| SPEC-0972 | active | [0972-foreach-high-level-api.md](../../specs/active/0972-foreach-high-level-api.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

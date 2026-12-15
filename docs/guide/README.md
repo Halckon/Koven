@@ -1,10 +1,10 @@
-# Koven v0.86 语言规范
+# Koven v0.87 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.86） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.87） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.86 -->
+<!-- current-guide: v0.87 -->
 
-本规范定义 Koven v0.86。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.87。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.86**，完整继承 v0.85，新增非空 [`mapOf`/`mutableMapOf`](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范) 与 [`koven.system.exitProcess`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)。见[v0.86 启用账本](../archive/migrations/v0.86-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v086-启用边界)。
+- 当前规范版本为 **v0.87**，完整继承 v0.86，在 `koven.algorithms` 新增[只读集合算法与高层基础 API](12-collections-destructuring.md#只读集合算法与高层基础-api)（`map`/`fold`/`contains`/`indexOf` 与 `isEmpty`/`forEach`/`any` 等，及 Map 的 `forEach`/`containsKey`），可信扩展 receiver 增加 `Map`/`MutableMap`。见[v0.87 启用账本](../archive/migrations/v0.87-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v087-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

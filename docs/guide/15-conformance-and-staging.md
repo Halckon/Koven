@@ -1,8 +1,8 @@
-# Koven v0.86：一致性、Phase 与实施边界
+# Koven v0.87：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.86） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.87） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.86 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.87 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -490,3 +490,13 @@ v0.86 继承 v0.85：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](1
 （不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
 Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，本版前端定型已交付，native 暂报 UnsupportedNode（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md) 与[已知限制页](../tutorials/known-limitations.md#非空-mapof--mutablemapof)）。
 
+## v0.87 启用边界
+
+v0.87 继承 v0.86：[可信扩展声明](05-declarations-callables.md#可信扩展声明)的 receiver 集合增加 `Map<K, V>`、`MutableMap<K, V>`；
+`koven.algorithms` 发布[只读集合算法与高层基础 API](12-collections-destructuring.md#只读集合算法与高层基础-api)：
+`Array`/`List`/`MutableList`/`View` 同签名的 `map`、`fold`（累加器限 `Copyable`）、`contains`、`indexOf`、`isEmpty`、`isNotEmpty`、
+`forEach`、`forEachIndexed`、`any`、`all`、`none`、`count`，以及 `Map`/`MutableMap` 的 `isEmpty`、`isNotEmpty`、`forEach`、
+`containsKey`（`contains` 的别名），并统一回调合同（Borrow 回调与元素、升序或插入序、短路、receiver 共享借用、回调内
+`return` 只结束本次回调、Abort 不展开）。不新增语法与诊断码。顺序容器 `in`/`!in`、`MoveOnly` 累加器 `fold`、原地算法与
+`first`/`last` 不在本版。Phase 2 覆盖 Map receiver 准入与标准源成员定型，Phase 3 覆盖回调与 receiver 借用，Phase 4/5 复用既有调用、
+闭包与迭代 lowering。

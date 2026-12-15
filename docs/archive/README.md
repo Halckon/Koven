@@ -74,3 +74,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.84 Directory.list 条目类型与错误归类启用账本](migrations/v0.84-enablement.md)
 - [v0.85 可信标准扩展与 lambda 结果参与泛型推导启用账本](migrations/v0.85-enablement.md)
 - [v0.86 非空 mapOf 与 exitProcess 启用账本](migrations/v0.86-enablement.md)
+- [v0.87 只读集合算法与高层基础 API 启用账本](migrations/v0.87-enablement.md)
