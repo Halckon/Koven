@@ -433,6 +433,21 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual([], CI.check_results(
             jobs, "pull_request", "refs/pull/1/merge", reuse_verified=True))
 
+    def test_main_docs_skip_needs_explicit_consistent_proof(self):
+        jobs = needs("true", macos="false", docs="success")
+        outputs = jobs["changes"]["outputs"]
+        self.assertTrue(CI.check_results(jobs, "push", "refs/heads/main"))
+        outputs["docs_only"] = "true"
+        self.assertEqual([], CI.check_results(jobs, "push", "refs/heads/main"))
+        for key in ("rust", "preview", "editors", "macos"):
+            outputs[key] = "true"
+            self.assertTrue(CI.check_results(jobs, "push", "refs/heads/main"))
+            outputs[key] = "false"
+        for event in ("schedule", "workflow_dispatch"):
+            self.assertTrue(CI.check_results(jobs, event, "refs/heads/main"))
+        jobs["docs"]["result"] = "skipped"
+        self.assertTrue(CI.check_results(jobs, "push", "refs/heads/main"))
+
     def test_docs_only_pr_can_skip_rust(self):
         self.assertEqual([], CI.check_results(
             needs("true", "false", docs="success"), "pull_request", "refs/pull/1/merge"))

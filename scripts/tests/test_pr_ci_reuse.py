@@ -6,6 +6,7 @@ import itertools
 import json
 from pathlib import Path
 import unittest
+import sys
 from unittest.mock import patch
 from contextlib import redirect_stdout
 import os
@@ -13,6 +14,7 @@ import re
 import subprocess
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 SPEC = importlib.util.spec_from_file_location('pr_ci_reuse', Path(__file__).resolve().parents[1] / 'pr_ci_reuse.py')
 CI = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CI)
@@ -192,10 +194,10 @@ class ReuseTests(unittest.TestCase):
         self.assertFalse(self.valid())
 
     def test_safe_document_allowlist_and_unknown_inputs(self):
-        for path in ('README.md', 'docs/specs/active/0293-example.md',
+        for path in ('README.md', 'README_CN.md', 'CONTRIBUTING.md', 'docs/specs/active/0293-example.md',
                      'docs/architecture/compiler.md', 'docs/archive/specs/0001-old.md'):
             self.assertTrue(CI.documentation_only(path, '100644'))
-        for path in ('Cargo.lock', '.cargo/config.toml', 'unknown.md',
+        for path in ('Cargo.lock', 'Cargo.notes.md', 'LICENSE.md', '.cargo/config.toml', 'other/unknown.md',
                      'docs/guide/01-lexical.md', 'docs/compiler-specs/checker.md',
                      'docs/tutorials/start.md', 'docs/development/preview-candidate.md',
                      'crates/lang-std/koven/test.ko', 'scripts/check_docs.py',
@@ -402,8 +404,13 @@ class ReuseTests(unittest.TestCase):
                             re.split(r'^  ' + name + r':\s*$', workflow, flags=re.M)[1],
                             maxsplit=1, flags=re.M)[0]
         self.assertNotIn('outputs.reuse', job('docs'))
+        self.assertNotIn('outputs.docs_only', job('docs'))
+        self.assertIn('HOST_REASON: ${{ steps.host.outputs.reason }}', workflow)
+        self.assertIn('"$HOST_REASON" != documentation-only', workflow)
+        self.assertIn("docs_only: ${{ steps.host.outputs.reason == 'documentation-only'", workflow)
         for name in ('editors', 'fmt', 'clippy', 'test', 'test-d10', 'test-e2', 'test-macos-d10-e2',
                      'preview-macos-produce', 'preview-linux-produce'):
+            self.assertIn("needs.changes.outputs.docs_only != 'true'", job(name))
             self.assertIn("needs.changes.outputs.reuse != 'true'", job(name))
         self.assertIn('python3 -m unittest discover -s scripts/tests -v', workflow)
         self.assertIn("github.event_name == 'pull_request' || needs.changes.outputs.docs", workflow)

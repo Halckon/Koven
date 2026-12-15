@@ -3,9 +3,11 @@ from pathlib import Path
 import importlib.util
 import subprocess
 import unittest
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/install_ci_llvm_ubuntu26.sh'
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class Ubuntu26Ci(unittest.TestCase):

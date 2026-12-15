@@ -72,6 +72,24 @@ class HostPolicyTests(unittest.TestCase):
         self.assertNotIn("passed", result)
         return result
 
+    def test_docs_only_includes_archival_moves_but_not_script_inputs(self):
+        self.write("docs/specs/active/0012-example.md")
+        self.base = self.commit()
+        (self.repo / "docs/specs/active/0012-example.md").unlink()
+        for path in ("docs/archive/specs/0012-example.md", "docs/architecture/llvm.md",
+                     "docs/adr/accepted/plan.md", "docs/specs/inventory.md", "docs/development/testing.md",
+                     "docs/roadmap/v1.json", "docs/reviews/report.md", "docs/proposals/example.md",
+                     "docs/specs/dependency-graph.svg", "CONTRIBUTING.md", "docs/README.md"):
+            self.write(path)
+        self.head = self.commit()
+        self.assertEqual(self.run_policy(self.pr())["reason"], "documentation-only")
+        push = {"before": self.base, "after": self.head, "ref": "refs/heads/main",
+                "forced": False, "deleted": False}
+        self.assertEqual(self.run_policy(push, "push")["reason"], "documentation-only")
+        self.write(PARSER, "more code")
+        self.head = self.commit()
+        self.assertNotEqual(self.run_policy(self.pr())["reason"], "documentation-only")
+
     def test_root_readmes_do_not_force_rust_or_preview(self):
         for path in ("README.md", "README_CN.md"):
             self.write(path)
@@ -84,7 +102,9 @@ class HostPolicyTests(unittest.TestCase):
         forced["pull_request"]["labels"] = [{"name": "ci:macos"}]
         self.assertEqual(self.run_policy(forced)["tier"], DUAL)
         for path in ("docs/guide/README.md", "docs/tutorials/example.md", "scripts/check_docs.py",
-                     "crates/lang-codegen/src/lib.rs", ".github/workflows/ci.yml", "other/README.md"):
+                     "crates/lang-codegen/src/lib.rs", ".github/workflows/ci.yml", "other/README.md",
+                     "docs/development/preview-candidate.md", "docs/compiler-specs/contract.md",
+                     "docs/specs/check.py", "docs/roadmap/other.json"):
             with self.subTest(path=path):
                 self.git("checkout", "-q", "--detach", self.head)
                 self.write(path)
@@ -167,7 +187,7 @@ class HostPolicyTests(unittest.TestCase):
         for path in ("docs/proposals/syntax.md", PARSER,
                      "crates/lang-frontend/src/ownership_checking/loan.rs"):
             self.assertTrue(policy.portable(path), path)
-        for path in ("docs/guide/01.md", "docs/tutorials/a.md", "docs/proposals/preview.md",
+        for path in ("docs/guide/01.md", "docs/tutorials/a.md", "docs/development/preview-candidate.md",
                      "docs/compiler-specs/README.md", "crates/lang-codegen/src/ssa/refine/a.rs",
                      "crates/lang-frontend/src/parser/native.rs", ".github/workflows/ci.yml",
                      "scripts/setup.sh", "rust-toolchain.toml", "crates/lang-std/socket.ko",

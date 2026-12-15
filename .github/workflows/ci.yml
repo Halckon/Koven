@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
+      docs_only: ${{ steps.host.outputs.reason == 'documentation-only' && 'true' || 'false' }}
       rust: ${{ steps.filter.outputs.rust }}
       editors: ${{ steps.filter.outputs.editors }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -167,7 +168,7 @@ jobs:
           FRONTEND: ${{ steps.paths.outputs.frontend }}
           CODEGEN: ${{ steps.paths.outputs.codegen }}
           PREVIEW: ${{ steps.paths.outputs.preview }}
-          MACOS_REQUIRED: ${{ steps.host.outputs.macos_required }}
+          HOST_REASON: ${{ steps.host.outputs.reason }}
         run: |
           set -euo pipefail
           for key in docs rust editors frontend codegen preview; do
@@ -175,8 +176,8 @@ jobs:
             value=${!upper}
             if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
               value=true
-            elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$MACOS_REQUIRED" == true && ( "$key" == rust || "$key" == preview ) ]]; then
-              # Unknown/risky file types or ci:macos cannot disappear behind a path skip.
+            elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$HOST_REASON" != documentation-only && ( "$key" == rust || "$key" == preview ) ]]; then
+              # A partial path list must not hide code mixed into a large documentation PR.
               value=true
             fi
             [[ "$value" == true || "$value" == false ]]
@@ -252,7 +253,7 @@ jobs:
     # Keep physical job names/matrices aligned with the pr_ci_reuse.py contract tests.
     name: Editor lexical contracts
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -277,7 +278,7 @@ jobs:
   fmt:
     name: Rust Code Formatting
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -292,7 +293,7 @@ jobs:
     name: Workspace Check & Clippy (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -347,7 +348,7 @@ jobs:
     name: Targeted Tests (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -540,7 +541,7 @@ jobs:
     name: Targeted Tests D10 & Receipts (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -649,7 +650,7 @@ jobs:
     name: Targeted Tests E2 (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -710,7 +711,7 @@ jobs:
     name: Targeted Tests D10 & E2 (macos-15)
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       needs.changes.outputs.macos == 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15
@@ -879,7 +880,7 @@ jobs:
     name: Preview Producer (macos-15)
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' && needs.changes.outputs.macos == 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && needs.changes.outputs.macos == 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: macos-15
@@ -1008,7 +1009,7 @@ jobs:
       KOVEN_PREVIEW_CI_SYNC_GLIBC: '1'
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
