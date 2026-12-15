@@ -1441,7 +1441,10 @@
   <path d="M 2820 468 C 2820 500, 1500 656, 1500 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 50196 110 C 52228 110, 52228 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4524 257 C 29392 257, 29392 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3204 413 C 28732 413, 28732 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5168,6 +5171,11 @@
   <text x="56756" y="417" text-anchor="middle" font-size="13">L11 泛型资源轨道核对与 </text>
   <text x="56756" y="435" text-anchor="middle" font-size="13">p27_thread 语料勘</text>
   <text x="56756" y="453" text-anchor="middle" font-size="13">误</text>
+  <rect x="54260" y="532" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="54380" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-0964</text>
+  <text x="54380" y="573" text-anchor="middle" font-size="13">owned Elvis 作调</text>
+  <text x="54380" y="591" text-anchor="middle" font-size="13">用实参、在循环体内与读取收窄</text>
+  <text x="54380" y="609" text-anchor="middle" font-size="13">局部的回退</text>
   <rect x="52332" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="52452" y="87" text-anchor="middle" font-size="13">SPEC-0965</text>
   <text x="52452" y="105" text-anchor="middle" font-size="13">koven.io.Direc</text>

@@ -858,6 +858,7 @@ subgraph Gactive["现行 active"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
+  S0964["S0964<br/>owned Elvis 作调用实参、在循环体内与读取收窄局部的回退"]
   S0966["S0966<br/>可信扩展声明统一基底"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
@@ -2304,7 +2305,10 @@ S0917 --> S0919
 S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
+S0920 --> S0964
 S0921 --> S0922
+S0921 --> S0964
+S0922 --> S0964
 S0927 --> S0971
 S0928 --> S0936
 S0929 --> S0948
@@ -3184,6 +3188,7 @@ S0978 --> S0990
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
 | SPEC-0963 | active | [0963-l11-p27-reconcile.md](../../specs/active/0963-l11-p27-reconcile.md) |
+| SPEC-0964 | active | [0964-elvis-value-delivery.md](../../specs/active/0964-elvis-value-delivery.md) |
 | SPEC-0966 | active | [0966-trusted-extensions.md](../../specs/active/0966-trusted-extensions.md) |
 | SPEC-0967 | active | [0967-lambda-result-inference.md](../../specs/active/0967-lambda-result-inference.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
