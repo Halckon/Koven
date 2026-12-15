@@ -364,6 +364,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.adopt, StandardPrimitiveKind::NetAdopt),
         (net.local_addr, StandardPrimitiveKind::NetLocalAddr),
         (net.close, StandardPrimitiveKind::NetClose),
+        (net.tcp_connect, StandardPrimitiveKind::NetTcpConnect),
+        (net.accept, StandardPrimitiveKind::NetAccept),
+        (net.read, StandardPrimitiveKind::NetRead),
+        (net.write, StandardPrimitiveKind::NetWrite),
+        (net.shutdown_write, StandardPrimitiveKind::NetShutdownWrite),
+        (net.peer_addr, StandardPrimitiveKind::NetPeerAddr),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -565,6 +571,12 @@ mod tests {
             "netAdopt",
             "netLocalAddr",
             "netClose",
+            "netTcpConnect",
+            "netAccept",
+            "netRead",
+            "netWrite",
+            "netShutdownWrite",
+            "netPeerAddr",
             "stdinReadLine",
         ]);
         let actual = first_names
@@ -691,6 +703,15 @@ mod tests {
             ("netAdopt", super::StandardPrimitiveKind::NetAdopt),
             ("netLocalAddr", super::StandardPrimitiveKind::NetLocalAddr),
             ("netClose", super::StandardPrimitiveKind::NetClose),
+            ("netTcpConnect", super::StandardPrimitiveKind::NetTcpConnect),
+            ("netAccept", super::StandardPrimitiveKind::NetAccept),
+            ("netRead", super::StandardPrimitiveKind::NetRead),
+            ("netWrite", super::StandardPrimitiveKind::NetWrite),
+            (
+                "netShutdownWrite",
+                super::StandardPrimitiveKind::NetShutdownWrite,
+            ),
+            ("netPeerAddr", super::StandardPrimitiveKind::NetPeerAddr),
         ] {
             assert_eq!(
                 binding(name),

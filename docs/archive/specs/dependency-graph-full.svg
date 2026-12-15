@@ -1441,12 +1441,17 @@
   <path d="M 50076 156 C 50076 188, 4404 188, 4404 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50076 156 C 50076 188, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 294 C 4404 326, 3084 344, 3084 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 65732 156 C 65732 188, 52532 7520, 52532 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51660 138 C 51660 170, 5460 188, 5460 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54380 936 C 54380 968, 52532 7364, 52532 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 54380 936 C 54380 968, 52532 7520, 52532 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52532 7314 C 52532 7346, 52532 7364, 52532 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52532 7314 C 52532 7346, 52532 7520, 52532 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 66260 138 C 66260 170, 52532 7520, 52532 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52532 7470 C 52532 7502, 52532 7520, 52532 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 294 C 4932 326, 3612 344, 3612 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 276 C 5196 308, 3612 344, 3612 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 432 C 3612 464, 2028 500, 2028 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5161,6 +5166,9 @@
   <text x="1764" y="711" text-anchor="middle" font-size="13">SPEC-0970</text>
   <text x="1764" y="729" text-anchor="middle" font-size="13">所有权逐源遍历与类型固定点重</text>
   <text x="1764" y="747" text-anchor="middle" font-size="13">放</text>
+  <rect x="52412" y="7552" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52532" y="7575" text-anchor="middle" font-size="13" font-weight="600">SPEC-0971</text>
+  <text x="52532" y="7593" text-anchor="middle" font-size="13">NET1 同步 TCP 流</text>
   <rect x="5604" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="5724" y="243" text-anchor="middle" font-size="13">SPEC-0975</text>
   <text x="5724" y="261" text-anchor="middle" font-size="13">所有权影子对照范围外收敛（第</text>

@@ -1,8 +1,8 @@
-# Koven v0.84：程序入口、Runtime 与标准库
+# Koven v0.87：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.84） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.87） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.84 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.87 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -53,8 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 的最小表面](#网络-owner-与-kovennet)，
-不定义 TCP 连接、读写、UDP、主机名解析、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 与 TCP 流](#网络-owner-与-kovennet)，
+不定义 UDP、主机名解析、超时、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -537,8 +537,8 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 
 #### 网络 owner 与 `koven.net`
 
-`koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版只启用下列表面；
-TCP 连接、accept、读写、半关闭、超时与 UDP 随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+`koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版启用下列表面；
+UDP、主机名解析、超时与取消随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -546,23 +546,52 @@ TCP 连接、accept、读写、半关闭、超时与 UDP 随后续版本另行�
 | `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port` |
 | `TcpListener.bind(addr: SocketAddr): Result<TcpListener, NetError>` | companion 函数；端口 0 由宿主分配；IPv6 监听显式设为仅 IPv6，不依赖宿主默认；失败时不留下描述符 |
 | `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主给出带 scope 的 IPv6 地址时报 Unsupported，不静默丢弃 |
+| `TcpListener.accept(): Result<TcpStream, NetError>` | 借用接收者；阻塞等待一个连接；新流持有独立的释放凭据，关闭监听器不影响已接受的流；不额外返回对端地址 |
 | `TcpListener.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+| `TcpStream.connect(addr: SocketAddr): Result<TcpStream, NetError>` | companion 函数；阻塞连接一个数字地址；成功交付唯一流 owner，失败不交付描述符 |
+| `TcpStream.read(inout buffer: Array<UByte>): Result<Int, NetError>` | 借用流；调用写 `stream.read(&buffer)`，`buffer` 须是可独占借用的已初始化可变位置；只写元素，不移动、替换或改变数组长度 |
+| `TcpStream.write(bytes: Array<UByte>): Result<Int, NetError>` | 借用流并共享借用数组；返回本次交给宿主的字节数 |
+| `TcpStream.writeAll(bytes: Array<UByte>): Result<Unit, NetError>` | 借用流并共享借用数组；继续发送未完成的后缀，直到全部交给宿主或出错 |
+| `TcpStream.shutdownWrite(): Result<Unit, NetError>` | 借用流；只关闭写方向，不消费 owner，不代替 close |
+| `TcpStream.localAddr()`、`TcpStream.peerAddr()`：`Result<SocketAddr, NetError>` | 借用流；读取宿主报告的本端与对端端点，scope 规则同 `TcpListener.localAddr` |
+| `TcpStream.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 
-`TcpListener` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合规则
-清理，不采用最后使用点关闭。用户源码不能构造它，也取不到底层描述符；标准库以编译器内建、不可伪造的
-释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
+`TcpListener` 与 `TcpStream` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合
+规则清理，不采用最后使用点关闭。用户源码不能构造、复制或解构它们，也取不到底层描述符；标准库以编译器
+内建、不可伪造的释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
 
 - `close()` 的 Ok 与 Err 都消费接收者；之后的使用与再次 close 在编译期拒绝（L0131），活动借用期间
   close 同样拒绝（L0135）。Result 来自宿主实际关闭；失败不交回描述符，也不重试（描述符数字可能已被复用）。
+  关闭流只关闭本端 owner，不承诺对端收到全部数据，也不等于应用层确认。
 - 未显式 close 的 owner 在作用域结束时尽力关闭并丢弃错误，不 abort、不输出。字段、可空值与容器中的
   owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
-- 创建过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
+- 创建、连接或接收过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
 
-`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开六个 case：InvalidInput、AddressInUse、
-AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly class
+**地址。** 不做 DNS，不自动切换地址族，不自动建立 IPv4-mapped 连接；传入的数字地址决定地址族。端口 0
+只用于绑定时分配本地端口；连接应使用 `localAddr()` 返回的实际端口。
+
+**读。** TCP 没有消息边界。对于非空数组，`Ok(n)` 满足 `0 ≤ n ≤ buffer.size`，只覆盖前 `n` 个元素，其余
+元素不变；短读合法。非空数组上的 `Ok(0)` 表示对端已有序结束写方向，且此前排队的字节已读尽；连接重置
+返回 Err，不当作 EOF。空数组直接返回 `Ok(0)`，不调用宿主，也不检查 EOF。Err 时调用方数组不变；这不承诺
+网络侧读状态可回滚。
+
+**写与全写。** 空数组上的 `write` 返回 `Ok(0)`、`writeAll` 返回 `Ok(Unit)`，都不调用宿主，也不是连接存活
+检测。非空数组上的 `write` 可以短写；成功必有正进度，宿主报告零进度时返回 Err。对端断开不保证下一次写
+立即失败；宿主报告发送失败时返回普通 Err，进程不因 SIGPIPE 终止。`writeAll` 只推进已确认成功的字节数，
+每次只提交剩余后缀；Err 时可能已有前缀交给宿主，返回值不含该长度，调用方不能据此整块重发，也不能假定
+数据已到达对端。需要续发进度时用 `write` 自行累计成功返回值。本版不公开偏移或范围重载。
+
+**半关闭。** `shutdownWrite()` 成功后流仍可读；之后发送非空数据返回 Err，不会重新开启写方向。已交给宿主的
+字节不由本调用回滚，对端读尽已有数据后才观察到有序 EOF。本版不保证重复调用 `shutdownWrite()` 返回 Ok。
+
+`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开九个 case：InvalidInput、AddressInUse、
+AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset 与 BrokenPipe。
+ConnectionRefused 表示目标端点拒绝连接，ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭
+（本端 `shutdownWrite` 或对端断开）的连接发送数据。中止、未连接、主机或网络不可达及系统超时等未归类的宿主错误为 Other。普通 MoveOnly class
 `NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
-普通构造器与 `Display`。未归类的宿主错误为 Other；原始 errno 与描述文本不是分支合同，后续版本按两宿主
-证据追加 case。
+普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败也归到
+`writeAll`）；`endpoint` 在 bind 与 connect 失败时为请求地址，其余接口为 null。原始 errno 与描述文本不是
+分支合同；后续版本按两宿主证据可能追加 case，对 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
 
 ## 用户项目测试
 
