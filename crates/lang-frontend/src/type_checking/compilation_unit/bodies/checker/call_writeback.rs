@@ -1,8 +1,5 @@
 //! Private recovery effects for pending values written through named inout calls.
 
-#[cfg(test)]
-mod replay_cost;
-
 use super::*;
 use crate::{parser::ParameterModeMarker, type_checking::UnitCallTarget};
 
@@ -137,12 +134,13 @@ impl<'a> BodyChecker<'a> {
 
     fn restart_from_type_checkpoint(mut self, checkpoint: usize) -> Self {
         self.signatures.types_mut().discard_after(checkpoint);
-        Self::new(
+        Self::start_pass(
             self.sources,
             self.files,
             self.names,
             self.environment,
             self.signatures,
+            self.indexes,
         )
     }
 

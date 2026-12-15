@@ -115,6 +115,6 @@ python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --timings \
 cargo test --release -p lang-frontend --lib large_body_replay -- --ignored --nocapture
 ```
 
-[负载生成器](../crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/call_writeback/replay_cost.rs)构造 512 个带隐式参数的转换函数、6 层 inout 写回链和一个先迭代再调用的循环。对照使用已知布尔值，重放组只在名称环境注册外部函数，令写回类型待定。这是前端恢复路径的合成程序，不依赖生产 CLI 接受未完成的程序。
+[负载生成器](../crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/replay_cost.rs)构造 512 个带隐式参数的转换函数、6 层 inout 写回链和一个先迭代再调用的循环。对照使用已知布尔值，重放组只在名称环境注册外部函数，令写回类型待定。这是前端恢复路径的合成程序，不依赖生产 CLI 接受未完成的程序。
 
 输出的 `passes` 统计全单元主体检查轮数。对照为 1，重放组为 8，最后一轮还要消费循环回边。测试核对写回集合、循环位置、最终迭代源和转换函数的类型事实。`body_ns` 包括主体检查器构造和重放，不含解析、名称解析、签名收集和后续准入。比较相同输入的两个版本时各预热一次，交替先后顺序，取多轮中位数。此数值与上面的 CLI check 计时分开报告。

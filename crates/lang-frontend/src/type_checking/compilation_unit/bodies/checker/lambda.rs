@@ -98,7 +98,7 @@ impl BodyChecker<'_> {
 
     fn implicit_lambda_parameter_used(&self, symbol: Option<UnitSymbolId>) -> bool {
         symbol.is_some_and(|symbol| {
-            self.references.values().any(
+            self.indexes.references.values().any(
                 |target| matches!(target, UnitReferenceTarget::Symbol(candidate) if *candidate == symbol),
             )
         })
