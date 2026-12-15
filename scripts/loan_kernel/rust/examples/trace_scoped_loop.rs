@@ -1,10 +1,10 @@
 //! 按 loop-resource-transfer.ko 的观察点打印 use、词法析构和 exit。
-#[path = "../tests/fixtures/scoped_loop.rs"]
+#[path = "../../../../crates/lang-frontend-kernel/tests/fixtures/scoped_loop.rs"]
 mod scoped_loop;
 
-use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{Disposition, Replay};
-use koven_offline_kernel::input::{Edge, Op};
+use lang_frontend_kernel::cleanup::ResourceId;
+use lang_frontend_kernel::cleanup::trace::{Disposition, Replay};
+use lang_frontend_kernel::input::{Edge, Op};
 
 fn main() {
     let cfg = scoped_loop::loop_input();

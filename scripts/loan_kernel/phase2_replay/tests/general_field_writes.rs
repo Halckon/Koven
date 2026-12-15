@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 class C(var n: Int, val k: Int, var r: R)\n\

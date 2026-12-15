@@ -1,6 +1,6 @@
 //! 比对显式打印和析构打印交错后的完整次序。
 use crate::cleanup_input::scoped_output_literals;
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 use std::collections::BTreeMap;
 
 const SOURCE: &str = include_str!("../../../differential_cases/nested-lexical-exits.ko");
@@ -141,7 +141,7 @@ fn transfers_keep_the_original_literal_and_drop_at_the_last_owners_position() {
 
 #[test]
 fn moving_twice_reports_the_second_source_name_to_the_ownership_kernel() {
-    use koven_offline_kernel::{Failure, cleanup::trace};
+    use lang_frontend_kernel::{Failure, cleanup::trace};
     let source = TRANSFERS.replace("val finalOwner = destination", "val finalOwner = source");
     let start = source.rfind("= source").unwrap() + "= ".len();
     let input = crate::cleanup_input::scoped_from_source(&source, "observe").unwrap();
@@ -230,7 +230,7 @@ fn scoped_calls_drop_the_selected_instance_after_the_callee_prints() {
 
 #[test]
 fn a_second_handoff_in_the_return_arm_reports_its_argument() {
-    use koven_offline_kernel::{Failure, cleanup::trace};
+    use lang_frontend_kernel::{Failure, cleanup::trace};
     let text = HANDOFF.replace("println(\"early\")", "consume(item)");
     let mut arguments = text.match_indices("consume(item)").map(|(offset, _)| {
         let start = offset + "consume(".len();
@@ -248,7 +248,7 @@ fn a_second_handoff_in_the_return_arm_reports_its_argument() {
     assert_eq!(code, "MOVE_UNAVAILABLE");
     assert_eq!(span, second);
     assert_eq!(
-        koven_offline_kernel::ownership::unique_prior_move(&input),
+        lang_frontend_kernel::ownership::unique_prior_move(&input),
         Ok(Some(first))
     );
 }

@@ -4,10 +4,10 @@ mod prior_move;
 #[path = "support/python_replay.rs"]
 mod python_replay;
 
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::{Failure, cleanup, graph, ownership};
+use lang_frontend_kernel::{Failure, cleanup, graph, ownership};
 
 fn block(ops: &[(Op, usize)], edge: Edge) -> Block {
     let statements = ops

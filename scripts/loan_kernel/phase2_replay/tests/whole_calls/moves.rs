@@ -1,8 +1,8 @@
 //! #518 的诊断位置从实际 .ko 读取，局部身份来自同一份 Phase 2 快照。
 use super::{site, whole_call_input::project_moves};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Edge, Op, TypeClass};
-use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{Edge, Op, TypeClass};
+use lang_frontend_kernel::ownership::{check_flow, unique_prior_move};
 
 const STRAIGHT: &str = include_str!("../../../differential_cases/move-to-local.ko");
 const STRAIGHT_ERR: &str = include_str!("../../../differential_cases/use-after-move.ko");

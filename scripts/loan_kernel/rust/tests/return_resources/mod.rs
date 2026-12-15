@@ -1,12 +1,12 @@
 use super::{INOUT, OWN, action, block, call, checked};
 use std::collections::{BTreeMap, BTreeSet};
 
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::{
     Action, OwnerResources, ResourceId, plan, plan_path, return_resources,
 };
-use koven_offline_kernel::input::{BlockId, Edge, LocalId, Op};
-use koven_offline_kernel::ownership::Checked;
+use lang_frontend_kernel::input::{BlockId, Edge, LocalId, Op};
+use lang_frontend_kernel::ownership::Checked;
 
 pub(super) fn resources(
     owner: LocalId,
@@ -80,7 +80,7 @@ fn merging_overlapping_origins_keeps_both_sibling_exits_independent() {
         (8, vec![resources(0, true, &[(1, 0), (3, 0), (5, 0)])]),
         (9, vec![resources(0, true, &[(3, 0), (5, 0)])]),
     ]);
-    let flow = koven_offline_kernel::cleanup::flow_flags(graph.graph().input()).unwrap();
+    let flow = lang_frontend_kernel::cleanup::flow_flags(graph.graph().input()).unwrap();
     assert_eq!(flow.returns, expected);
     check_small(&graph, expected);
 }

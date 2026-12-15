@@ -98,9 +98,13 @@ fn check_single(source: &Path, source_root: Option<&Path>) -> Result<(), CheckFa
 fn check_project(manifest: &Path, qualify_source_names: bool) -> Result<(), CheckFailure> {
     let prepared =
         prepare_project_unit(manifest, &[], qualify_source_names).map_err(project_failure)?;
-    check_project_unit_frontend(&prepared.snapshot, &prepared.types, prepared.user_pair)
-        .map(|_| ())
-        .map_err(unit_failure)
+    check_project_unit_frontend(
+        &prepared.snapshot,
+        &prepared.types,
+        prepared.resource_sources.as_ref(),
+    )
+    .map(|_| ())
+    .map_err(unit_failure)
 }
 
 fn single_failure(error: BootstrapError) -> CheckFailure {
