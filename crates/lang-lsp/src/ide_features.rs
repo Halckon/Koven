@@ -7,22 +7,23 @@ pub(crate) mod inlay_hint_resolve;
 mod keyword_literal_hover;
 mod member_hover;
 mod override_hover;
+mod parameter_hints;
 
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    lexer::{Keyword, Lexeme, LexemeKind, Symbol, TokenKind, lex},
+    lexer::{Keyword, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, SourceUnitId, SymbolKind, UnitSymbolId},
     parser::{Item, NameMarker, ParsedFile, VariableKind},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ParameterMode, UnitNominalSignature, UnitTypeId,
-        UnitTypeKind, UnitTypeParameterBound,
+        CompilationUnitTypes, ParameterMode, UnitNominalSignature, UnitTypeId, UnitTypeKind,
+        UnitTypeParameterBound,
     },
 };
 use lsp_types::{
-    Hover, HoverContents, InlayHint, InlayHintKind, InlayHintLabel, MarkupContent, MarkupKind,
-    Position, PrepareRenameResponse, Range,
+    Hover, HoverContents, InlayHint, MarkupContent, MarkupKind, Position, PrepareRenameResponse,
+    Range,
 };
 
 use crate::{
@@ -156,80 +157,18 @@ pub(crate) fn inlay_hints_for_source(
         .parsed_files()
         .iter()
         .find(|p| p.source_id() == source_id);
-    let Ok(source_text) = sources.source_text(source_id) else {
-        return Ok(Vec::new());
-    };
-    let Some(unit_names) = names
-        .source_units()
-        .iter()
-        .find(|u| u.source_unit() == source_unit)
-    else {
-        return Ok(Vec::new());
-    };
-
-    let mut lexed_tokens: Option<Vec<Lexeme>> = None;
     let mut hints = Vec::new();
-    for symbol in unit_names.resolution().symbols() {
-        if symbol.is_synthetic()
-            || !crate::ide_features_kernel::is_inlay_hint_symbol_kind(symbol.kind())
-        {
-            continue;
-        }
-        let span = symbol.span();
-        if span.source_id() != source_id || span.is_empty() || span.end() > source_text.len() {
-            continue;
-        }
-        let lsp_range = span_range(sources, span)?;
-        let pos = lsp_range.end;
-        if !position_in_range(pos, range) {
-            continue;
-        }
-        let tokens = lexed_tokens.get_or_insert_with(|| {
-            lex(sources, source_id)
-                .map(|file| {
-                    file.lexemes()
-                        .iter()
-                        .copied()
-                        .filter(|l| !matches!(l.kind(), LexemeKind::Trivia(_)))
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        if has_explicit_type_annotation(tokens, span.end()) {
-            continue;
-        }
-        let unit_symbol = UnitSymbolId::new(source_unit, symbol.id());
-        let Some(ty_id) = typed.symbol_type(unit_symbol) else {
-            continue;
-        };
-        if typed.types().get(ty_id) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
-            continue;
-        }
-        let Some(ty_text) = format_unit_type(ty_id, typed, names) else {
-            continue;
-        };
-        let text_edits = inlay_hint_resolve::safe_inlay_hint_text_edits(
-            symbol.kind(),
-            ty_id,
-            &ty_text,
-            pos,
-            typed,
-            names,
-            parsed_file,
-            sources,
-            source_unit,
-        );
-        hints.push(InlayHint {
-            position: pos,
-            label: InlayHintLabel::String(format!(": {ty_text}")),
-            kind: Some(InlayHintKind::TYPE),
-            text_edits,
-            tooltip: None,
-            padding_left: Some(false),
-            padding_right: Some(false),
-            data: Some(inlay_hint_resolve::inlay_hint_data(uri, span.start())),
-        });
-    }
+    inlay_hint_resolve::append_binding_type_inlay_hints(
+        typed,
+        names,
+        sources,
+        parsed_file,
+        source_unit,
+        source_id,
+        uri,
+        range,
+        &mut hints,
+    )?;
     if let Some(parsed) = parsed_file {
         chaining_hints::add_chaining_hints(
             typed,
@@ -241,6 +180,13 @@ pub(crate) fn inlay_hints_for_source(
             &mut hints,
         )?;
     }
+    parameter_hints::append_parameter_inlay_hints(
+        snapshot,
+        source_unit,
+        source_id,
+        range,
+        &mut hints,
+    )?;
     hints.sort_by_key(|h| (h.position.line, h.position.character));
     Ok(hints)
 }
@@ -556,15 +502,7 @@ fn is_unannotated_value_item(parsed: &ParsedFile, root: lang_frontend::ast::Item
     )
 }
 
-fn has_explicit_type_annotation(non_trivia_tokens: &[Lexeme], after_name_offset: usize) -> bool {
-    let idx = non_trivia_tokens.partition_point(|l| l.span().start() < after_name_offset);
-    matches!(
-        non_trivia_tokens.get(idx).map(|l| l.kind()),
-        Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Colon)))
-    )
-}
-
-fn position_in_range(pos: Position, range: Range) -> bool {
+pub(super) fn position_in_range(pos: Position, range: Range) -> bool {
     crate::ide_features_kernel::position_in_range_coords(
         (pos.line, pos.character),
         (range.start.line, range.start.character),

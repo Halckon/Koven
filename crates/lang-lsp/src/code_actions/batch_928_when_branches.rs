@@ -143,7 +143,7 @@ fn line_indent_at(text: &str, offset: usize) -> &str {
     &tail[..indent_len]
 }
 
-fn is_error_shadowed_at(
+pub(super) fn is_error_shadowed_at(
     parsed: &ParsedFile,
     text: &str,
     when_span: lang_frontend::source::Span,

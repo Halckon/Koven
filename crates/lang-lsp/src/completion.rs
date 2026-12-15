@@ -4,10 +4,13 @@ mod auto_import;
 mod companion_constants;
 pub(crate) mod intrinsic_members;
 mod member_completions;
+mod named_args;
+mod override_completion;
 mod postfix;
 pub(crate) mod resolve;
 mod snippet_context;
 mod super_interface;
+mod type_check_completion;
 mod when_cases;
 
 use std::collections::BTreeMap;
@@ -18,13 +21,12 @@ use lang_frontend::{
         CompilationUnitNames, Namespace, SourceUnitId, SymbolKind as FrontSymbolKind,
         UnitDeclaration, UnitSymbolId,
     },
-    parser::ParsedFile,
-    source::{SourceId, SourceMap},
+    source::SourceId,
     type_checking::{BuiltinType, CompilationUnitTypes, NominalKind, UnitTypeKind},
 };
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, InsertTextFormat};
 
-use self::member_completions::{add_nominal_instance_members, add_type_member_completions};
+use self::member_completions::{add_target_dot_completions, add_type_member_completions};
 use crate::{
     ide_features::{
         doc_comments::{doc_for_declaration, doc_for_name_span, markdown_documentation},
@@ -33,9 +35,9 @@ use crate::{
     scope_query::{
         collect_qualifier_segments, declaration_accessible, enclosing_instance_nominal_decl,
         expression_type_ending_at, find_local_symbol_in_scope, find_receiver_expression_start,
-        is_inside_nominal_decl, local_symbols_in_scope, member_accessible,
-        non_trivia_tokens_through, recover_unit_snapshot, replace_span_with_spaces,
-        replace_span_with_zero, resolve_super_interface, visible_declarations,
+        local_symbols_in_scope, non_trivia_tokens_through, recover_unit_snapshot,
+        replace_span_with_spaces, replace_span_with_zero, resolve_super_interface,
+        visible_declarations,
     },
     symbols::format_callable_detail,
     unit_analysis_snapshot::UnitAnalysisSnapshot,
@@ -175,15 +177,49 @@ fn compute_completions(
         _ => ("", tokens.as_slice(), clamped),
     };
 
+    // Check if preceded by `override` (or `override fun`) inside an implementing nominal type.
+    if let Some(override_ctx) = override_completion::detect_override_context(before_prefix)
+        && let Some(items) = override_completion::override_completions(
+            snapshot,
+            source_unit,
+            source_id,
+            text,
+            override_ctx,
+            erase_end,
+            prefix,
+        )
+    {
+        return items;
+    }
+
+    // Check if preceded by `is` or `!is` -> smart enum case / interface implementor completion.
+    if let Some(tc_ctx) = type_check_completion::detect_type_check_context(before_prefix)
+        && let Some(items) = type_check_completion::type_check_completions(
+            snapshot,
+            source_unit,
+            source_id,
+            text,
+            tc_ctx,
+            erase_end,
+            prefix,
+        )
+    {
+        return items;
+    }
+
     // Check if preceded by `.` or `?.` -> member / companion / enum / package completion.
     if let Some(dot) = before_prefix.last()
         && let LexemeKind::Token(TokenKind::Symbol(
             dot_symbol @ (Symbol::Dot | Symbol::QuestionDot),
         )) = dot.kind()
     {
+        let is_safe_call = matches!(
+            dot.kind(),
+            LexemeKind::Token(TokenKind::Symbol(Symbol::QuestionDot))
+        );
         let receiver_tokens = &before_prefix[..before_prefix.len() - 1];
         if snapshot.typed().is_some() {
-            return dot_completions(
+            let items = dot_completions(
                 snapshot,
                 source_unit,
                 source_id,
@@ -194,7 +230,11 @@ fn compute_completions(
                 clamped,
                 prefix,
                 snippet_support,
+                is_safe_call,
             );
+            if !items.is_empty() {
+                return items;
+            }
         }
         // Pass 1: erase only `.<prefix>` so value receivers (`origin`, `obj.field`, `factory()`)
         // remain intact expressions and preserve their exact inferred `UnitTypeId`.
@@ -213,6 +253,7 @@ fn compute_completions(
                 clamped,
                 prefix,
                 snippet_support,
+                is_safe_call,
             );
         }
         // Pass 2: fallback for type/package receivers (`Color.`, `MyGreeter.`, `a.b.MyGreeter.`)
@@ -234,6 +275,7 @@ fn compute_completions(
                 clamped,
                 prefix,
                 snippet_support,
+                is_safe_call,
             );
         }
         return dot_completions(
@@ -247,17 +289,20 @@ fn compute_completions(
             clamped,
             prefix,
             snippet_support,
+            is_safe_call,
         );
     }
 
-    if snapshot.typed().is_none()
+    let mut named =
+        named_args::named_argument_completions(snapshot, source_unit, source_id, clamped, prefix);
+    let mut scope = if snapshot.typed().is_none()
         && !prefix.is_empty()
         && let Some(last) = tokens.last()
         && let Some(repaired_text) = replace_span_with_zero(text, last.span().start(), erase_end)
         && let Some((repaired, repaired_su, repaired_sid)) =
             recover_unit_snapshot(snapshot, source_unit, source_id, repaired_text)
     {
-        return scope_completions(
+        scope_completions(
             &repaired,
             repaired_su,
             repaired_sid,
@@ -265,18 +310,20 @@ fn compute_completions(
             clamped,
             prefix,
             snippet_support,
-        );
-    }
-
-    scope_completions(
-        snapshot,
-        source_unit,
-        source_id,
-        doc_uri,
-        clamped,
-        prefix,
-        snippet_support,
-    )
+        )
+    } else {
+        scope_completions(
+            snapshot,
+            source_unit,
+            source_id,
+            doc_uri,
+            clamped,
+            prefix,
+            snippet_support,
+        )
+    };
+    named.append(&mut scope);
+    named
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -291,6 +338,7 @@ fn dot_completions(
     cursor_offset: usize,
     prefix: &str,
     snippet_support: bool,
+    is_safe_call: bool,
 ) -> Vec<CompletionItem> {
     let Some(recv_tok) = receiver_tokens.last() else {
         return Vec::new();
@@ -302,7 +350,7 @@ fn dot_completions(
 
     // 1. Multi-segment package qualifier completion (e.g. `a.shared.`).
     let qualifier = collect_qualifier_segments(text, receiver_tokens);
-    if !qualifier.is_empty() {
+    if !is_safe_call && !qualifier.is_empty() {
         let units = names.index().source_units();
         let caller = &units[source_unit.index()];
         for pkg in names.index().packages() {
@@ -385,17 +433,19 @@ fn dot_completions(
 
     // 1b. Qualified `super<Interface>.` completion -> default-implemented interface methods
     // (including inherited super-interface defaults not shadowed by abstract redeclarations).
-    if let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
-        names,
-        typed,
-        parsed_files,
-        parsed_file,
-        snapshot.name_snapshot().sources(),
-        source_unit,
-        cursor_offset,
-        text,
-        receiver_tokens,
-    ) {
+    if !is_safe_call
+        && let Some((iface_decl, iface_nominal, iface_args)) = resolve_super_interface(
+            names,
+            typed,
+            parsed_files,
+            parsed_file,
+            snapshot.name_snapshot().sources(),
+            source_unit,
+            cursor_offset,
+            text,
+            receiver_tokens,
+        )
+    {
         super_interface::add_super_interface_completions(
             iface_decl,
             iface_nominal,
@@ -412,9 +462,10 @@ fn dot_completions(
     }
 
     // 2. If `recv_tok` resolves via definition index to a nominal type, emit static/companion/enum/object members.
-    if let Some((_, targets)) = snapshot
-        .definitions()
-        .entry_at(source_unit, recv_tok.span().start())
+    if !is_safe_call
+        && let Some((_, targets)) = snapshot
+            .definitions()
+            .entry_at(source_unit, recv_tok.span().start())
         && let Some(target) = targets.first().copied()
         && names.index().declarations().iter().any(|d| {
             d.source_unit() == target.source_unit
@@ -432,6 +483,7 @@ fn dot_completions(
             target.source_unit,
             target.span,
             &prefix_lower,
+            false,
             &mut items,
         );
         return items.into_values().collect();
@@ -456,6 +508,7 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         postfix::add_postfix_completions(
@@ -493,13 +546,14 @@ fn dot_completions(
             target.source_unit,
             target.span,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         return items.into_values().collect();
     }
 
     // 5. Package-qualified nominal type receiver (e.g. `a.b.MyGreeter.` recovered via Pass 2).
-    if qualifier.len() >= 2 {
+    if !is_safe_call && qualifier.len() >= 2 {
         let (pkg_segs, type_name) = (
             &qualifier[..qualifier.len() - 1],
             qualifier[qualifier.len() - 1],
@@ -533,6 +587,7 @@ fn dot_completions(
                     decl.source_unit(),
                     decl.name_span(),
                     &prefix_lower,
+                    false,
                     &mut items,
                 );
             }
@@ -562,6 +617,7 @@ fn dot_completions(
             source_unit,
             cursor_offset,
             &prefix_lower,
+            is_safe_call,
             &mut items,
         );
         postfix::add_postfix_completions(
@@ -583,143 +639,32 @@ fn dot_completions(
         return items.into_values().collect();
     }
 
-    for (visible_name, decl) in visible_declarations(
-        names,
-        parsed_file,
-        snapshot.name_snapshot().sources(),
-        source_unit,
-    ) {
-        if visible_name == recv_name {
-            add_target_dot_completions(
-                names,
-                typed,
-                snapshot.name_snapshot().sources(),
-                parsed_files,
-                source_unit,
-                cursor_offset,
-                decl.source_unit(),
-                decl.name_span(),
-                &prefix_lower,
-                &mut items,
-            );
+    if !is_safe_call {
+        for (visible_name, decl) in visible_declarations(
+            names,
+            parsed_file,
+            snapshot.name_snapshot().sources(),
+            source_unit,
+        ) {
+            if visible_name == recv_name {
+                add_target_dot_completions(
+                    names,
+                    typed,
+                    snapshot.name_snapshot().sources(),
+                    parsed_files,
+                    source_unit,
+                    cursor_offset,
+                    decl.source_unit(),
+                    decl.name_span(),
+                    &prefix_lower,
+                    false,
+                    &mut items,
+                );
+            }
         }
     }
 
     items.into_values().collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_target_dot_completions(
-    names: &CompilationUnitNames,
-    typed: &CompilationUnitTypes,
-    sources: &SourceMap,
-    parsed_files: &[ParsedFile],
-    caller_unit: SourceUnitId,
-    cursor_offset: usize,
-    target_unit: SourceUnitId,
-    target_span: lang_frontend::source::Span,
-    prefix_lower: &str,
-    items: &mut BTreeMap<String, CompletionItem>,
-) {
-    // Case A: target is a nominal type declaration (static companion / constants / enum cases).
-    if let Some(decl) = names.index().declarations().iter().find(|d| {
-        d.source_unit() == target_unit
-            && d.name_span() == target_span
-            && d.namespace() == Namespace::Type
-    }) && let Some(sig) = typed.signatures().declaration(decl.id())
-        && let Some(nominal) = sig.nominal()
-    {
-        let inside_decl = is_inside_nominal_decl(parsed_files, decl, caller_unit, cursor_offset);
-        for member in nominal.companion_members() {
-            if member_accessible(names, caller_unit, decl, member.visibility(), inside_decl)
-                && matches_prefix(member.name(), prefix_lower)
-            {
-                let doc = doc_for_name_span(sources, parsed_files, member.name_span())
-                    .map(markdown_documentation);
-                insert_item_with_doc(
-                    items,
-                    member.name(),
-                    CompletionItemKind::METHOD,
-                    Some(format_callable_detail(member, typed, names)),
-                    doc,
-                    "0",
-                );
-            }
-        }
-        // Companion constants with AST visibility check.
-        companion_constants::add_companion_constant_completions(
-            decl,
-            parsed_files,
-            names,
-            typed,
-            caller_unit,
-            inside_decl,
-            prefix_lower,
-            items,
-        );
-        for case in nominal.enum_cases() {
-            if matches_prefix(case.name(), prefix_lower) {
-                let detail = crate::symbols::format_enum_case_detail(
-                    case,
-                    sig.ty(),
-                    decl.name(),
-                    typed,
-                    names,
-                );
-                let doc = doc_for_name_span(sources, parsed_files, case.name_span())
-                    .map(markdown_documentation);
-                insert_item_with_doc(
-                    items,
-                    case.name(),
-                    CompletionItemKind::ENUM_MEMBER,
-                    Some(detail),
-                    doc,
-                    "0",
-                );
-            }
-        }
-        // If this is a singleton `object`, also expose its instance members directly.
-        if nominal.kind() == lang_frontend::type_checking::NominalKind::Object {
-            add_nominal_instance_members(
-                decl,
-                nominal,
-                &[],
-                typed,
-                names,
-                sources,
-                parsed_files,
-                caller_unit,
-                cursor_offset,
-                prefix_lower,
-                items,
-            );
-        }
-    }
-
-    // Case B: target is a value symbol (local/param/const/field) whose type is a Nominal type.
-    if let Some(unit_names) = names
-        .source_units()
-        .iter()
-        .find(|u| u.source_unit() == target_unit)
-        && let Some(sym) = unit_names
-            .resolution()
-            .symbols()
-            .iter()
-            .find(|s| s.span() == target_span)
-        && let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(target_unit, sym.id()))
-    {
-        add_type_member_completions(
-            ty_id,
-            typed,
-            names,
-            sources,
-            parsed_files,
-            caller_unit,
-            cursor_offset,
-            prefix_lower,
-            items,
-        );
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1,22 +1,120 @@
 //! SPEC-0392 §914–§915: `inlayHint/resolve` 与可安全应用的类型注解 `text_edits`。
 
 use lang_frontend::{
+    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::{CompilationUnitNames, Namespace, SourceUnitId, SymbolKind, UnitSymbolId},
     parser::ParsedFile,
     source::{SourceId, SourceMap},
-    type_checking::{CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{
-    InlayHint, InlayHintLabel, InlayHintLabelPart, InlayHintLabelPartTooltip, InlayHintTooltip,
-    Location, MarkupContent, MarkupKind, Position, Range, TextEdit, Uri,
+    InlayHint, InlayHintKind, InlayHintLabel, InlayHintLabelPart, InlayHintLabelPartTooltip,
+    InlayHintTooltip, Location, MarkupContent, MarkupKind, Position, Range, TextEdit, Uri,
 };
 
 use crate::{
-    ide_features::{doc_comments, extract_declaration_header, format_unit_type},
-    position_adapter::span_range,
+    ide_features::{doc_comments, extract_declaration_header, format_unit_type, position_in_range},
+    position_adapter::{PositionMappingError, span_range},
     scope_query::visible_declarations,
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
+
+/// 收集指定文档可见范围内的局部绑定推断类型 Inlay Hints。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn append_binding_type_inlay_hints(
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    sources: &SourceMap,
+    parsed_file: Option<&ParsedFile>,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    uri: &Uri,
+    range: Range,
+    hints: &mut Vec<InlayHint>,
+) -> Result<(), PositionMappingError> {
+    let Ok(source_text) = sources.source_text(source_id) else {
+        return Ok(());
+    };
+    let Some(unit_names) = names
+        .source_units()
+        .iter()
+        .find(|u| u.source_unit() == source_unit)
+    else {
+        return Ok(());
+    };
+
+    let mut lexed_tokens: Option<Vec<Lexeme>> = None;
+    for symbol in unit_names.resolution().symbols() {
+        if symbol.is_synthetic()
+            || !crate::ide_features_kernel::is_inlay_hint_symbol_kind(symbol.kind())
+        {
+            continue;
+        }
+        let span = symbol.span();
+        if span.source_id() != source_id || span.is_empty() || span.end() > source_text.len() {
+            continue;
+        }
+        let lsp_range = span_range(sources, span)?;
+        let pos = lsp_range.end;
+        if !position_in_range(pos, range) {
+            continue;
+        }
+        let tokens = lexed_tokens.get_or_insert_with(|| {
+            lex(sources, source_id)
+                .map(|file| {
+                    file.lexemes()
+                        .iter()
+                        .copied()
+                        .filter(|l| !matches!(l.kind(), LexemeKind::Trivia(_)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        if has_explicit_type_annotation(tokens, span.end()) {
+            continue;
+        }
+        let unit_symbol = UnitSymbolId::new(source_unit, symbol.id());
+        let Some(ty_id) = typed.symbol_type(unit_symbol) else {
+            continue;
+        };
+        if typed.types().get(ty_id) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
+            continue;
+        }
+        let Some(ty_text) = format_unit_type(ty_id, typed, names) else {
+            continue;
+        };
+        let text_edits = safe_inlay_hint_text_edits(
+            symbol.kind(),
+            ty_id,
+            &ty_text,
+            pos,
+            typed,
+            names,
+            parsed_file,
+            sources,
+            source_unit,
+        );
+        hints.push(InlayHint {
+            position: pos,
+            label: InlayHintLabel::String(format!(": {ty_text}")),
+            kind: Some(InlayHintKind::TYPE),
+            text_edits,
+            tooltip: None,
+            padding_left: Some(false),
+            padding_right: Some(false),
+            data: Some(inlay_hint_data(uri, span.start())),
+        });
+    }
+    Ok(())
+}
+
+fn has_explicit_type_annotation(non_trivia_tokens: &[Lexeme], after_name_offset: usize) -> bool {
+    let idx = non_trivia_tokens.partition_point(|l| l.span().start() < after_name_offset);
+    matches!(
+        non_trivia_tokens.get(idx).map(|l| l.kind()),
+        Some(LexemeKind::Token(TokenKind::Symbol(Symbol::Colon)))
+    )
+}
 
 /// 构造 `inlayHint/resolve` 所需的紧凑 `data` 载荷。
 pub(crate) fn inlay_hint_data(uri: &Uri, binding_offset: usize) -> serde_json::Value {

@@ -1,6 +1,5 @@
 //! 校验单文件入口，并按 main 的语句顺序拼接目标分支或直接打印的字面量。
 use super::Source;
-use koven_offline_kernel::input::Span;
 use lang_frontend::{
     ast::StatementId,
     name_resolution::{DeclarationId, SymbolKind},
@@ -10,6 +9,7 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
+use lang_frontend_kernel::input::Span;
 use std::collections::BTreeMap;
 
 pub(crate) fn main_body(facts: &Source<'_>) -> Result<StatementId, String> {

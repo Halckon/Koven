@@ -2,7 +2,6 @@
 mod entry;
 pub(crate) mod standard;
 
-use koven_offline_kernel::input::{Span, TypeClass};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     name_resolution::{CompilationUnitNames, SymbolKind, UnitDeclaration},
@@ -13,6 +12,7 @@ use lang_frontend::{
         check_compilation_unit_types, standard_environments,
     },
 };
+use lang_frontend_kernel::input::{Span, TypeClass};
 use std::path::Path;
 
 pub(super) fn message(error: impl std::fmt::Display) -> String {

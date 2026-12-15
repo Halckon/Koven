@@ -85,3 +85,229 @@ fun main(): Unit { take(Msg.Two(R("a"), R("b"))); println("main") }
         b"",
     );
 }
+
+const RESOURCE_WHEN: &str = r#"class R(val n: String) { deinit() { println("drop " + this.n) } }
+enum class Msg { Two(a: R, b: R), Live(other: R) }
+fun keep(own r: R): Unit { println("keep " + r.n) }
+fun take(own input: Msg): Unit {
+    val earlier = R("earlier")
+    val m = input
+    when (m) {
+        is Msg.Two -> { val a = m.a; keep(a) }
+        is Msg.Live -> println("live")
+    }
+}
+fun main(): Unit {
+    take(Msg.Two(R("a"), R("b")))
+    println("between")
+    take(Msg.Live(R("other")))
+    println("done")
+}
+"#;
+
+/// 末尾 when 的两个分支都继续；仍存活的 case 在其分支副作用之后、早先资源之前释放。
+#[test]
+fn tail_when_drops_only_live_resource_subject_in_both_entries() {
+    assert_both_native_streams(
+        RESOURCE_WHEN,
+        b"drop b\nkeep a\ndrop a\ndrop earlier\nbetween\nlive\ndrop other\ndrop earlier\ndone\n",
+        b"",
+    );
+}
+
+/// The resource consumer must be planned but must not run as another test entry.
+#[test]
+fn independent_test_root_plans_unreached_resource_when_consumer() {
+    use super::{OsStr, TestDirectory, fs, run};
+
+    let directory = TestDirectory::create();
+    let manifest = directory.join("project.toml");
+    fs::create_dir(directory.join("src")).unwrap();
+    fs::create_dir(directory.join("tests")).unwrap();
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"resource-when-test\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\ntest-roots = [\"tests\"]\n",
+    )
+    .unwrap();
+    let (definitions, _) = JOINED_RESOURCE_WHEN.split_once("\nfun main()").unwrap();
+    fs::write(
+        directory.join("tests/Resource.ko"),
+        format!("{definitions}\nfun testIndependent(): Unit {{ println(\"ok\") }}\n"),
+    )
+    .unwrap();
+    for list in [true, false] {
+        let [json, test, project, manifest] = [
+            OsStr::new("--message-format=json"),
+            OsStr::new("test"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ];
+        let output = if list {
+            run([json, test, project, manifest, OsStr::new("--list")])
+        } else {
+            run([json, test, project, manifest])
+        };
+        assert_eq!(output.status.code(), Some(0), "list={list}: {output:?}");
+        assert!(output.stderr.is_empty(), "list={list}: {output:?}");
+        let events: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["name"], "testIndependent");
+        if !list {
+            assert_eq!(events[0]["stdout"], "ok\n");
+            assert_eq!(events[1]["passed"], 1);
+        }
+    }
+}
+
+/// 控制流汇合后仍有副作用，或有后声明的资源先要析构，均不可提前释放 subject。
+#[test]
+fn when_with_observable_continuation_cannot_use_tail_drop() {
+    use super::{OsStr, TestDirectory, fs, run};
+
+    let directory = TestDirectory::create();
+    let source = directory.join("continuation.ko");
+    for text in [
+        RESOURCE_WHEN.replace("    }\n}", "    }\n    println(\"after\")\n}"),
+        RESOURCE_WHEN.replace("val m = input", "val m = input\n    val tail = R(\"tail\")"),
+    ] {
+        fs::write(&source, text).unwrap();
+        let result = run([OsStr::new("check"), source.as_os_str()]);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("deferred codegen facts"),
+            "{result:?}"
+        );
+    }
+}
+
+// 与局部 subject 不同，这里 m 是形参；汇合后既有副作用又有后声明资源。
+const JOINED_RESOURCE_WHEN: &str = r#"class R(val n: String) { deinit() { println("drop " + this.n) } }
+enum class Msg { Two(a: R, b: R), Live(other: R) }
+fun keep(own r: R): Unit { println("keep " + r.n) }
+fun consume(own m: Msg): Unit { println("reused") }
+fun take(own m: Msg): Unit {
+    val tail = R("tail")
+    when (m) {
+        is Msg.Two -> { val a = m.a; keep(a) }
+        is Msg.Live -> println("live")
+    }
+    println("after when")
+}
+fun main(): Unit {
+    take(Msg.Two(R("a"), R("b")))
+    println("between")
+    take(Msg.Live(R("other")))
+    println("done")
+}
+"#;
+
+#[test]
+fn independent_process_root_plans_unreached_resource_when_consumer() {
+    let (definitions, _) = JOINED_RESOURCE_WHEN.split_once("\nfun main()").unwrap();
+    let source = format!("{definitions}\nfun main(): Unit {{ println(\"ok\") }}\n");
+    assert_both_native_streams(&source, b"ok\n", b"");
+}
+
+#[test]
+fn joined_resource_when_keeps_an_independent_list_loop_in_both_entries() {
+    // A sibling List loop needs ordinary provider facts in the same Unit.
+    let with_loop = JOINED_RESOURCE_WHEN.replace(
+        "fun main(): Unit {",
+        r#"fun visit(items: List<Int>): Unit {
+    for (_ in items) { println("visit") }
+}
+fun main(): Unit {
+    visit(listOf(7, 8))"#,
+    );
+    // On macOS even a fresh one-print executable can take nearly 10s
+    // to start. Keep a finite per-entry bound without retrying the child.
+    super::assert_both_native_streams_with_child_timeout(
+        &with_loop,
+        b"visit\nvisit\ndrop b\nkeep a\ndrop a\nafter when\ndrop tail\nbetween\nlive\nafter when\ndrop tail\ndrop other\ndone\n",
+        b"",
+        cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+    );
+}
+
+#[test]
+fn joined_resource_when_preserves_effects_and_reverse_lexical_cleanup_in_both_entries() {
+    let swapped = JOINED_RESOURCE_WHEN.replace(
+        "is Msg.Two -> { val a = m.a; keep(a) }\n        is Msg.Live -> println(\"live\")",
+        "is Msg.Live -> println(\"live\")\n        is Msg.Two -> { val a = m.a; keep(a) }",
+    );
+    assert_ne!(swapped, JOINED_RESOURCE_WHEN);
+    for program in [JOINED_RESOURCE_WHEN, &swapped] {
+        assert_both_native_streams(program,
+            b"drop b\nkeep a\ndrop a\nafter when\ndrop tail\nbetween\nlive\nafter when\ndrop tail\ndrop other\ndone\n", b"");
+    }
+}
+
+#[test]
+fn joined_resource_when_runs_every_effect_before_lexical_cleanup_in_both_entries() {
+    let source = JOINED_RESOURCE_WHEN.replace(
+        r#"println("after when")"#,
+        r#"println("after when"); println("again"); println("last")"#,
+    );
+    super::assert_both_native_streams_with_child_timeout(
+        &source,
+        b"drop b\nkeep a\ndrop a\nafter when\nagain\nlast\ndrop tail\nbetween\nlive\nafter when\nagain\nlast\ndrop tail\ndrop other\ndone\n",
+        b"",
+        cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+    );
+}
+
+#[test]
+fn joined_resource_when_drops_distinct_prior_owners_once_in_reverse_order_in_both_entries() {
+    let source = JOINED_RESOURCE_WHEN
+        .replace(
+            r#"val tail = R("tail")"#,
+            r#"val one = R("one"); val two = R("two"); val tail = R("tail")"#,
+        )
+        .replace(
+            r#"println("after when")"#,
+            r#"println("first"); println("last")"#,
+        );
+    super::assert_both_native_streams_with_child_timeout(
+        &source,
+        b"drop b\nkeep a\ndrop a\nfirst\nlast\ndrop tail\ndrop two\ndrop one\nbetween\nlive\nfirst\nlast\ndrop tail\ndrop two\ndrop one\ndrop other\ndone\n",
+        b"",
+        cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+    );
+}
+
+#[test]
+fn joined_resource_when_cannot_revive_moved_subject() {
+    use super::{OsStr, TestDirectory, fs, run};
+
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"joined-resource\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let reuse = JOINED_RESOURCE_WHEN.replace(
+        r#"println("after when")"#,
+        r#"println("after when"); consume(m)"#,
+    );
+    fs::write(&source, reuse).unwrap();
+    for result in [
+        run([OsStr::new("check"), source.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!result.status.success(), "{result:?}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(stderr.contains("error[L0131]"), "{stderr}");
+        assert!(!stderr.contains("deferred codegen facts"), "{stderr}");
+    }
+}

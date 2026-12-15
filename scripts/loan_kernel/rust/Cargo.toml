@@ -1,9 +1,12 @@
 [package]
-name = "koven-offline-kernel"
+name = "koven-offline-kernel-replay"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 publish = false
+
+[dev-dependencies]
+lang-frontend-kernel = { path = "../../../crates/lang-frontend-kernel" }
 
 [[example]]
 name = "measure_flow"
