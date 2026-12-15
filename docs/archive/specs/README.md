@@ -7,6 +7,7 @@
 - [SPEC-0975](0975-ownership-shadow-scope-batch1.md)：影子对照范围外分类，收敛枚举无参变体、`Thread.join()` 与 `Map.withValue` 三类。
 
 - [SPEC-0977](0977-ownership-shadow-ci-gate.md)：CI 在全仓用户源码上运行所有权影子对照，要求零分歧。
+- [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
@@ -229,7 +230,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 645 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 646 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
