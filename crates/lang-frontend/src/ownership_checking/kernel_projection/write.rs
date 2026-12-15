@@ -59,6 +59,7 @@ impl Builder<'_> {
             span: bytes(self.src.expression(target)?.span()),
             field,
             receiver: false,
+            name: None,
         };
         self.push(Op::Write(place), span);
         Ok(())

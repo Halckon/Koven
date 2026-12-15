@@ -233,7 +233,7 @@ impl BodyChecker<'_> {
                         && checked.valid
                         && let Some((operand, _)) = checked.operand
                     {
-                        let (yes, no) = self.syntactic_boolean_outcomes[source.index()]
+                        let (yes, no) = self.indexes.syntactic_boolean_outcomes[source.index()]
                             .possible_results(operand);
                         if !yes {
                             matched = WhenFlowDomain::Empty;
@@ -288,7 +288,7 @@ impl BodyChecker<'_> {
                         && self.flow_versions.versions_changed(&versions)
                     {
                         let edges = bypassed_result_writes(
-                            &self.syntactic_boolean_outcomes[source.index()],
+                            &self.indexes.syntactic_boolean_outcomes[source.index()],
                             operand,
                             |target| self.stable_flow_key(source, target),
                         )

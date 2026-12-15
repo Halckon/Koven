@@ -12,6 +12,7 @@ mod loan;
 mod slots;
 
 mod linear;
+mod loop_order;
 mod prior_move;
 pub use linear::{LinearRejection, linear_diagnostics};
 pub use prior_move::{common_prior_move, unique_prior_move};
@@ -547,6 +548,21 @@ pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
         transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
     })?;
     checked_verdict(input, first, needs_witness)
+}
+
+/// 与 [`check_flow`] 的判定相同，只按前端在循环中的报告次序重选拒绝位置（SPEC-0978）：首轮（忽略
+/// 回边）有拒绝时取其中区间最前者；否则拒绝只来自回边，报在被拒绝的值于循环体内的移出处。
+/// `check_flow` 仍按区间取首错，由离线 oracle 对照。需要联合路径见证时沿用 `check_flow` 的结果。
+pub fn check_flow_in_loop_order(input: Input) -> Result<(), Failure> {
+    validate_locals(&input, true)?;
+    let mut first = None;
+    let needs_witness = inspect_flow(&input, |block, state| {
+        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
+    })?;
+    if needs_witness {
+        return checked_verdict(&input, first, needs_witness);
+    }
+    verdict(loop_order::reorder(&input, first)?)
 }
 
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。

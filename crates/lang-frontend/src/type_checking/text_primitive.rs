@@ -41,6 +41,22 @@ pub enum StandardPrimitiveKind {
     NetLocalAddr,
     /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
     NetClose,
+    /// NET1: `netTcpConnect(high, low, familyPort)`：socket + 流选项 + 阻塞 connect；编码同
+    /// `NetTcpOpen`。返回描述符或负状态码，失败时入口内已关闭描述符。
+    NetTcpConnect,
+    /// NET1: `netAccept(handle)`：共享借用监听 token，阻塞接受一个连接；返回新描述符或负状态码。
+    /// 新描述符须立即经 `NetAdopt` 收为独立 token。
+    NetAccept,
+    /// NET1: `netRead(handle, &raw)`：共享借用流 token、独占借用 `Array<UByte>`，一次 recv 写入数组
+    /// 前缀；返回读到的字节数（0 为 EOF，空数组不调用宿主）或负状态码。失败时不写数组。
+    NetRead,
+    /// NET1: `netWrite(handle, bytes, offset)`：共享借用 token 与数组，一次 send 发送 `offset` 起的
+    /// 后缀；返回正的发送字节数或负状态码（零进度报错）。后缀为空时不调用宿主、返回 0。
+    NetWrite,
+    /// NET1: `netShutdownWrite(handle)`：共享借用 token，只关写方向；返回 0 或负状态码。
+    NetShutdownWrite,
+    /// NET1: `netPeerAddr(handle, &raw)`：同 `NetLocalAddr` 的数组编码，读对端地址（getpeername）。
+    NetPeerAddr,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -62,17 +78,21 @@ pub enum FileOperation {
     /// SPEC-0942：`stdinReadLine(maxBytes)` 读一行（去终止符）到与 `Load` 相同的句柄；
     /// 失败或 EOF 前无字节时返回负码。
     ReadLine,
+    /// SPEC-0965：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
+    /// （打包记录 + 偏移表），失败返回负码。
+    DirectoryLoad,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
         Self::Release,
         Self::Write,
         Self::ReadLine,
+        Self::DirectoryLoad,
     ];
 
     /// 宿主原语名；只在授权的 file 源内可调用。
@@ -84,6 +104,7 @@ impl FileOperation {
             Self::Release => "fileRelease",
             Self::Write => "fileWrite",
             Self::ReadLine => "stdinReadLine",
+            Self::DirectoryLoad => "directoryLoad",
         }
     }
 }
@@ -168,7 +189,9 @@ impl StandardPrimitiveKind {
             }
             Self::Math { .. } => (&[B(Float)], B(Float)),
             // 句柄是宿主指针，放在 Long 中；Koven Int 只有 32 位。
-            Self::File(FileOperation::Load) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::Load | FileOperation::DirectoryLoad) => {
+                (&[B(String), B(Int)], B(Long))
+            }
             Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
@@ -182,6 +205,12 @@ impl StandardPrimitiveKind {
             Self::NetAdopt => (&[B(Long)], NetHandle),
             Self::NetLocalAddr => (&[NetHandle, Bytes], B(Int)),
             Self::NetClose => (&[NetHandle], B(Int)),
+            Self::NetTcpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetAccept => (&[NetHandle], B(Long)),
+            Self::NetRead => (&[NetHandle, Bytes], B(Long)),
+            Self::NetWrite => (&[NetHandle, Bytes, B(Int)], B(Long)),
+            Self::NetShutdownWrite => (&[NetHandle], B(Int)),
+            Self::NetPeerAddr => (&[NetHandle, Bytes], B(Int)),
         }
     }
 
@@ -190,9 +219,9 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有 `NetLocalAddr` 的地址数组是。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead` 的数组是。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
-        matches!(self, Self::NetLocalAddr) && index == 1
+        matches!(self, Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead) && index == 1
     }
 
     pub(crate) fn is_authorized_source(
@@ -205,9 +234,16 @@ impl StandardPrimitiveKind {
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
             Self::File(_) => environment.primitive_sources.file == Some(source),
-            Self::NetTcpOpen | Self::NetAdopt | Self::NetLocalAddr | Self::NetClose => {
-                environment.primitive_sources.net == Some(source)
-            }
+            Self::NetTcpOpen
+            | Self::NetAdopt
+            | Self::NetLocalAddr
+            | Self::NetClose
+            | Self::NetTcpConnect
+            | Self::NetAccept
+            | Self::NetRead
+            | Self::NetWrite
+            | Self::NetShutdownWrite
+            | Self::NetPeerAddr => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

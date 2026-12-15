@@ -48,6 +48,7 @@ fn call(callee: usize, args: &[(usize, usize)]) -> Op {
                 span: span(pos),
                 field: None,
                 receiver: false,
+                name: None,
             })
             .collect(),
     }

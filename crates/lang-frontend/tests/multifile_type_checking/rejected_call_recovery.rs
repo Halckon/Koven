@@ -925,10 +925,9 @@ fn assert_call_recovery_with_raw(
             assert!(typed.types().find(&UnitTypeKind::Nullable(int)).is_none());
         }
         if call.contains("inside()") {
-            assert!(
-                typed.expression_type(call_id("inside()")).is_none(),
-                "{call}"
-            );
+            let inside = call_id("inside()");
+            assert!(typed.expression_type(inside).is_none(), "{call}");
+            assert!(typed.call(inside).is_none(), "{call}");
         }
         assert_diagnostics(&sources, typed.diagnostics(), raw);
 

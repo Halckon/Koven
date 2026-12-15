@@ -41,8 +41,29 @@ impl Edge {
 pub(crate) fn flow_entries<S: Clone>(
     input: &Input,
     entry: S,
+    transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
+    merge: impl FnMut(&mut Option<S>, &S) -> bool,
+) -> Result<Vec<Option<S>>, Failure> {
+    entries_along(input, entry, transfer, merge, &[])
+}
+
+/// 忽略给定回边的入口状态（SPEC-0978）：每个循环头只接收循环前的状态，即前端检查循环体首轮的状态。
+pub(crate) fn first_round_entries<S: Clone>(
+    input: &Input,
+    entry: S,
+    transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
+    merge: impl FnMut(&mut Option<S>, &S) -> bool,
+    back_edges: &[(BlockId, BlockId)],
+) -> Result<Vec<Option<S>>, Failure> {
+    entries_along(input, entry, transfer, merge, back_edges)
+}
+
+fn entries_along<S: Clone>(
+    input: &Input,
+    entry: S,
     mut transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
     mut merge: impl FnMut(&mut Option<S>, &S) -> bool,
+    skipped: &[(BlockId, BlockId)],
 ) -> Result<Vec<Option<S>>, Failure> {
     let mut incoming = vec![None; input.blocks.len()];
     incoming[input.entry] = Some(entry);
@@ -54,6 +75,9 @@ pub(crate) fn flow_entries<S: Clone>(
         let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
         transfer(id, &mut state)?;
         for successor in input.blocks[id].edge.successors() {
+            if skipped.contains(&(id, successor)) {
+                continue;
+            }
             if merge(&mut incoming[successor], &state) && !queued[successor] {
                 queued[successor] = true;
                 pending.push_back(successor);
@@ -474,6 +498,34 @@ pub fn validate(input: Input) -> Result<Validated, Failure> {
     Ok(Validated { input, order })
 }
 
+/// 从入口深度优先遍历可达块，指向仍在栈上的块的边即回边 `(源, 循环头)`，按发现顺序返回。投影产生的
+/// 结构化循环可归约，这些回边恰是各循环体末尾回到循环头的边。
+pub(crate) fn back_edges(input: &Input) -> Vec<(BlockId, BlockId)> {
+    let mut active = vec![false; input.blocks.len()];
+    let mut seen = vec![false; input.blocks.len()];
+    let mut stack = vec![(input.entry, input.blocks[input.entry].edge.successors())];
+    active[input.entry] = true;
+    seen[input.entry] = true;
+    let mut edges = Vec::new();
+    while let Some((id, successors)) = stack.last_mut() {
+        let id = *id;
+        match successors.next() {
+            Some(next) if active[next] => edges.push((id, next)),
+            Some(next) if !seen[next] => {
+                seen[next] = true;
+                active[next] = true;
+                stack.push((next, input.blocks[next].edge.successors()));
+            }
+            Some(_) => {}
+            None => {
+                active[id] = false;
+                stack.pop();
+            }
+        }
+    }
+    edges
+}
+
 pub(crate) fn dag_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
     validate_input(input)?;
     validated_dag_order(input)
@@ -683,6 +735,7 @@ mod tests {
             span: Span { start, end },
             field: None,
             receiver: false,
+            name: None,
         }
     }
 

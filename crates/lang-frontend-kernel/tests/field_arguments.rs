@@ -56,6 +56,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
             span: at(index),
             field: field.map(inline),
             receiver: false,
+            name: None,
         })
         .collect();
     let parameters = uses
@@ -228,6 +229,7 @@ fn assignment_sources_do_not_carry_fields() {
                     span: Span { start: 20, end: 21 },
                     field,
                     receiver: false,
+                    name: None,
                 },
                 to: 0,
             },

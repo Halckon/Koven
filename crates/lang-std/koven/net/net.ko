@@ -1,7 +1,8 @@
 package koven.net
 
-// SPEC-0927：Guide v0.79 的 koven.net 最小网络表面（NET0）。
-// 本版只公开地址值、错误类型与 TcpListener（bind/localAddr/close）；连接、读写与 UDP 另行启用。
+// SPEC-0927：Guide v0.79 启用的 koven.net 最小网络表面（NET0）：地址值、错误类型与 TcpListener。
+// SPEC-0971：Guide v0.87 启用的同步 TCP 流（NET1）：TcpStream（connect/read/write/writeAll/shutdownWrite/
+// localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。UDP 另行启用。
 
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
@@ -20,7 +21,11 @@ public enum class NetErrorKind {
     AddressNotAvailable,
     PermissionDenied,
     Unsupported,
-    Other
+    Other,
+    // Guide v0.87（NET1）追加；后续仍可能按两宿主证据追加，穷尽 when 应保留 else。
+    ConnectionRefused,
+    ConnectionReset,
+    BrokenPipe
 }
 
 public class NetError(
@@ -122,7 +127,8 @@ private fun formatIpv6(groups: Array<Int>): String {
 }
 
 // 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
-// -4 PermissionDenied，-5 Unsupported，其余 Other。原始 errno 不是分支合同。
+// -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
+// 其余 Other。原始 errno 不是分支合同。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
@@ -138,6 +144,15 @@ private fun netStatusError(status: Int, own operation: String, endpoint: SocketA
     }
     if (status == -5) {
         return NetError(NetErrorKind.Unsupported, operation, endpoint, "unsupported address or protocol")
+    }
+    if (status == -7) {
+        return NetError(NetErrorKind.ConnectionRefused, operation, endpoint, "connection refused")
+    }
+    if (status == -8) {
+        return NetError(NetErrorKind.ConnectionReset, operation, endpoint, "connection reset by peer")
+    }
+    if (status == -9) {
+        return NetError(NetErrorKind.BrokenPipe, operation, endpoint, "broken pipe")
     }
     return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
 }
@@ -176,16 +191,79 @@ private fun netDecodeAddr(raw: Array<UByte>): SocketAddr {
 
 // 受信任入口：共享借用 token，一次读取完整本端地址；状态码与地址数据分开返回。借用只活到
 // netLocalAddr 调用结束，本函数不能关闭或转移 token（SPEC-0927 §3）。
-private fun netReadLocalAddr(handle: NetHandle): Result<SocketAddr, NetError> {
+private fun netReadLocalAddr(handle: NetHandle, own operation: String): Result<SocketAddr, NetError> {
     var raw = Array<UByte>(19, { index -> 0u })
     val status = netLocalAddr(handle, &raw)
     if (status < 0) {
-        return Err(netStatusError(status, "TcpListener.localAddr", null))
+        return Err(netStatusError(status, operation, null))
     }
     return Ok(netDecodeAddr(raw))
 }
 
+// 同 netReadLocalAddr，改读对端地址（NET1）。
+private fun netReadPeerAddr(handle: NetHandle): Result<SocketAddr, NetError> {
+    var raw = Array<UByte>(19, { index -> 0u })
+    val status = netPeerAddr(handle, &raw)
+    if (status < 0) {
+        return Err(netStatusError(status, "TcpStream.peerAddr", null))
+    }
+    return Ok(netDecodeAddr(raw))
+}
+
+// 受信任入口：共享借用流 token、独占借用调用方数组，一次 recv（只在 EINTR 时重试）。
+// 成功返回 0..=buffer.size（0 即 EOF）；空数组不调用宿主；失败时数组不变。
+private fun netReadInto(handle: NetHandle, inout buffer: Array<UByte>): Result<Int, NetError> {
+    val count = netRead(handle, &buffer)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "TcpStream.read", null))
+    }
+    return Ok(count.toInt())
+}
+
+// 一次 send 提交 bytes[offset..]；返回正进度或负状态码。空后缀不调用宿主、返回 0。
+private fun netWriteFrom(handle: NetHandle, bytes: Array<UByte>, offset: Int): Long =
+    netWrite(handle, bytes, offset)
+
+private fun netWriteOnce(handle: NetHandle, bytes: Array<UByte>): Result<Int, NetError> {
+    val count = netWriteFrom(handle, bytes, 0)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "TcpStream.write", null))
+    }
+    return Ok(count.toInt())
+}
+
+// 只推进已确认成功的字节数，每次只提交剩余后缀；失败时已有前缀可能交给宿主。
+private fun netWriteEvery(handle: NetHandle, bytes: Array<UByte>): Result<Unit, NetError> {
+    var sent = 0
+    while (sent < bytes.size) {
+        val count = netWriteFrom(handle, bytes, sent)
+        if (count < 0L) {
+            return Err(netStatusError(count.toInt(), "TcpStream.writeAll", null))
+        }
+        sent = sent + count.toInt()
+    }
+    return Ok(netClosed())
+}
+
+private fun netShutdownWriting(handle: NetHandle): Result<Unit, NetError> {
+    val status = netShutdownWrite(handle)
+    if (status < 0) {
+        return Err(netStatusError(status, "TcpStream.shutdownWrite", null))
+    }
+    return Ok(netClosed())
+}
+
 private fun netClosed(): Unit {}
+
+// 受信任入口：共享借用监听 token 做一次 accept；新描述符立即包进自己的 release token。
+// 借用只活到 netAccept 调用结束，不能关闭或转移监听 token。
+private fun netAcceptStream(handle: NetHandle): Result<TcpStream, NetError> {
+    val fd = netAccept(handle)
+    if (fd < 0L) {
+        return Err(netStatusError(fd.toInt(), "TcpListener.accept", null))
+    }
+    return Ok(TcpStream(netAdopt(fd)))
+}
 
 // TCP 监听 owner。关闭权只由私有 release token 持有：用户源无法命名 NetHandle，
 // 也不能构造或解构本类型（私有字段）；显式 close 与析构共享同一 token，宿主 close 至多一次。
@@ -202,13 +280,59 @@ public value class TcpListener(private val handle: NetHandle) {
         }
     }
 
-    public fun localAddr(): Result<SocketAddr, NetError> = netReadLocalAddr(this.handle)
+    public fun localAddr(): Result<SocketAddr, NetError> =
+        netReadLocalAddr(this.handle, "TcpListener.localAddr")
+
+    // 阻塞到一个连接到达；只在 EINTR 时重试。新流与监听器各自持有 token，互不影响关闭。
+    public fun accept(): Result<TcpStream, NetError> = netAcceptStream(this.handle)
 
     public own fun close(): Result<Unit, NetError> {
         val (handle) = this
         val status = netClose(handle)
         if (status < 0) {
             return Err(netStatusError(status, "TcpListener.close", null))
+        }
+        return Ok(netClosed())
+    }
+}
+
+// TCP 连接 owner（NET1）。与 TcpListener 相同：关闭权只由私有 release token 持有，显式 close 与析构
+// 共享同一 token，宿主 close 至多一次。宿主侧不改进程信号状态（macOS 每个流设 SO_NOSIGPIPE）。
+public value class TcpStream(private val handle: NetHandle) {
+    companion {
+        // 一次 connect；被中断或失败都关闭未发布的描述符并返回 Err，不重连。
+        public fun connect(addr: SocketAddr): Result<TcpStream, NetError> {
+            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+            val fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            if (fd < 0L) {
+                return Err(netStatusError(fd.toInt(), "TcpStream.connect", addr))
+            }
+            return Ok(TcpStream(netAdopt(fd)))
+        }
+    }
+
+    // 读到调用方数组；只写元素，不改长度。0 表示有序 EOF（数组非空时）。
+    public fun read(inout buffer: Array<UByte>): Result<Int, NetError> = netReadInto(this.handle, &buffer)
+
+    // 一次发送，可能短写；成功必有正进度。空数组返回 Ok(0)，不调用宿主。
+    public fun write(bytes: Array<UByte>): Result<Int, NetError> = netWriteOnce(this.handle, bytes)
+
+    // 发送全部字节；Err 时可能已有前缀交给宿主，调用方不能据此整块重发。
+    public fun writeAll(bytes: Array<UByte>): Result<Unit, NetError> = netWriteEvery(this.handle, bytes)
+
+    // 只关写方向；流仍可读，不代替 close。
+    public fun shutdownWrite(): Result<Unit, NetError> = netShutdownWriting(this.handle)
+
+    public fun localAddr(): Result<SocketAddr, NetError> =
+        netReadLocalAddr(this.handle, "TcpStream.localAddr")
+
+    public fun peerAddr(): Result<SocketAddr, NetError> = netReadPeerAddr(this.handle)
+
+    public own fun close(): Result<Unit, NetError> {
+        val (handle) = this
+        val status = netClose(handle)
+        if (status < 0) {
+            return Err(netStatusError(status, "TcpStream.close", null))
         }
         return Ok(netClosed())
     }

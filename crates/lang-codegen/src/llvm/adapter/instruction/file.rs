@@ -17,10 +17,15 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let name = value_name(*result);
         let files = self.dependencies.runtime.files()?;
         let (helper, arguments): (_, Vec<BasicMetadataValueEnum<'ctx>>) = match call {
-            FileCall::Load { path, limit } => {
+            FileCall::Load { path, limit } | FileCall::DirectoryLoad { path, limit } => {
                 let view = self.string_view(EntityId::Loan(path))?;
+                let helper = if matches!(call, FileCall::Load { .. }) {
+                    files.load
+                } else {
+                    files.directory
+                };
                 (
-                    files.load,
+                    helper,
                     vec![
                         view.bytes().into(),
                         view.length().into(),
@@ -74,7 +79,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let value = self.call_integer(helper, &arguments, &name)?;
         if matches!(
             call,
-            FileCall::Load { .. } | FileCall::Write { .. } | FileCall::ReadLine { .. }
+            FileCall::Load { .. }
+                | FileCall::Write { .. }
+                | FileCall::ReadLine { .. }
+                | FileCall::DirectoryLoad { .. }
         ) {
             self.abort_on_file_allocation_failure(value, &name)?;
         }

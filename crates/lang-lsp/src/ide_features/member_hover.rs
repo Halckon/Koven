@@ -473,10 +473,19 @@ pub(super) fn intrinsic_member_hover_at(
         };
         if let Some(ty_text) = format_unit_type_with_substitutions(display_ty, typed, names, &[]) {
             let range = crate::position_adapter::span_range(sources, this_span)?;
+            let value = format_receiver_keyword_markdown(
+                "this",
+                &ty_text,
+                display_ty,
+                typed,
+                names,
+                sources,
+                snapshot.name_snapshot().parsed_files(),
+            );
             return Ok(Some(lsp_types::Hover {
                 contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
                     kind: lsp_types::MarkupKind::Markdown,
-                    value: format!("```koven\nthis: {ty_text}\n```"),
+                    value,
                 }),
                 range: Some(range),
             }));
@@ -524,16 +533,71 @@ pub(super) fn intrinsic_member_hover_at(
             crate::position_adapter::utf16_position(sources, source_id, super_start)?,
             crate::position_adapter::utf16_position(sources, source_id, super_end)?,
         );
+        let value = format_receiver_keyword_markdown(
+            "super",
+            &ty_text,
+            iface_ty,
+            typed,
+            names,
+            sources,
+            snapshot.name_snapshot().parsed_files(),
+        );
         return Ok(Some(lsp_types::Hover {
             contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
                 kind: lsp_types::MarkupKind::Markdown,
-                value: format!("```koven\nsuper: {ty_text}\n```"),
+                value,
             }),
             range: Some(range),
         }));
     }
 
     Ok(None)
+}
+
+fn format_receiver_keyword_markdown(
+    keyword: &str,
+    ty_text: &str,
+    ty_id: UnitTypeId,
+    typed: &CompilationUnitTypes,
+    names: &CompilationUnitNames,
+    sources: &lang_frontend::source::SourceMap,
+    parsed_files: &[ParsedFile],
+) -> String {
+    let mut parts = vec![format!("```koven\n{keyword}: {ty_text}\n```")];
+    let mut cur = ty_id;
+    let decl_id = loop {
+        match typed.types().get(cur) {
+            Some(UnitTypeKind::StaticSelf(inner))
+            | Some(UnitTypeKind::Nullable(inner))
+            | Some(UnitTypeKind::EnumCase { root: inner, .. }) => cur = *inner,
+            Some(UnitTypeKind::Nominal { declaration, .. }) => break Some(*declaration),
+            _ => break None,
+        }
+    };
+    if let Some(decl_id) = decl_id
+        && let Some(decl) = names
+            .index()
+            .declarations()
+            .iter()
+            .find(|d| d.id() == decl_id)
+    {
+        let decl_sid = decl.name_span().source_id();
+        if let Ok(decl_text) = sources.source_text(decl_sid) {
+            let item_span = parsed_files
+                .iter()
+                .find(|p| p.source_id() == decl_sid)
+                .and_then(|p| p.ast().items().get(decl.root()).ok().map(|n| n.span()));
+            let header =
+                super::extract_declaration_header(decl_text, item_span, decl.name_span().start());
+            if !header.is_empty() {
+                parts.push(format!("```koven\n{header}\n```"));
+            }
+        }
+        if let Some(doc) = super::doc_comments::doc_for_declaration(sources, parsed_files, decl) {
+            parts.push(doc);
+        }
+    }
+    parts.join("\n\n")
 }
 
 /// 解析引用点 `ref_span` 处的表达式实例类型、接收者类型与显式调用类型实参，供悬停签名做泛型替换。

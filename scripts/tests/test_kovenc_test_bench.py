@@ -45,6 +45,47 @@ def timings(executed, recheck):
 
 
 class TestBenchmark(unittest.TestCase):
+    @patch("sys.argv", ["bench", "--compiler", __file__, "--workspace-member",
+                        "--size", "10", "--timings"])
+    @patch("bench.kovenc_test_bench.subprocess.run")
+    def test_workspace_member_calls_dependency_and_hashes_every_input(self, run):
+        hashes = {}
+
+        def invoke(command, capture_output, env):
+            self.assertEqual(command[1:4], ["--message-format=json", "test", "--workspace"])
+            self.assertEqual(command[5:7], ["--member", "app"])
+            root = command[4].parent
+            self.assertEqual(command[4].name, "project.toml")
+            self.assertIn('members = ["app", "lib"]', command[4].read_text())
+            self.assertIn('lib = { path = "../lib" }', (root / "app/project.toml").read_text())
+            self.assertIn("public fun expected()", (root / "lib/src/lib/model.ko").read_text())
+            source = (root / "app/tests/sample/cases.ko").read_text()
+            self.assertIn("import lib.expected", source)
+            self.assertEqual(source.count("assertEquals(expected(), count())"), 10)
+            for path in root.rglob("*"):
+                if path.is_file():
+                    hashes[path.relative_to(root).as_posix()] = sha256(path.read_bytes()).hexdigest()
+            mode = {("--list",): "list", ("--filter", "sample.testCase001"): "filter",
+                    (): "full"}[tuple(command[7:])]
+            rows = events(10, mode)
+            for row in rows[:-1]:
+                row["location"]["line"] += 1
+            executed = {"list": 0, "filter": 1, "full": 10}[mode]
+            return CompletedProcess(command, 0, encode(rows), encode([timings(executed, 0)]))
+
+        run.side_effect = invoke
+        with redirect_stdout(StringIO()) as output:
+            bench.main()
+        report = json.loads(output.getvalue())
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(report["workspace_member"], "app")
+        self.assertEqual(set(hashes), {"project.toml", "app/project.toml", "lib/project.toml",
+                                      "app/src/sample/model.ko", "app/tests/sample/cases.ko",
+                                      "lib/src/lib/model.ko"})
+        project, = report["projects"]
+        self.assertEqual(project["input_sha256"], hashes)
+        self.assertEqual(project["stages"][0]["full"]["link"]["count"], 10)
+
     @patch("sys.argv", ["bench", "--compiler", __file__, "--size", "10", "--rounds", "2"])
     @patch("bench.kovenc_test_bench.subprocess.run")
     def test_only_publish_complete_rounds(self, run):
@@ -63,6 +104,7 @@ class TestBenchmark(unittest.TestCase):
         self.assertEqual(run.call_count, 6)
         self.assertEqual(report["compiler_sha256"], sha256(Path(__file__).read_bytes()).hexdigest())
         self.assertEqual(report["rounds"], 2)
+        self.assertNotIn("workspace_member", report)
         project, = report["projects"]
         self.assertNotIn("stages", project)
         self.assertEqual(project["size"], 10)
