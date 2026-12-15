@@ -70,6 +70,7 @@ impl Builder<'_> {
                 span,
                 field,
                 receiver,
+                name: None,
             });
         }
         Ok(true)
@@ -342,6 +343,7 @@ impl Builder<'_> {
                         span: at,
                         field: None,
                         receiver: false,
+                        name: None,
                     };
                     let exclusive = capture.exclusive;
                     self.push(
