@@ -1,5 +1,7 @@
 # Active Specs
 
+> **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
+
 [SPEC-0963：L11 泛型资源轨道核对与 p27_thread 语料勘误](0963-l11-p27-reconcile.md)。
 
 [SPEC-0964：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退](0964-elvis-value-delivery.md)。
@@ -19,7 +21,6 @@
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
 
 [SPEC-0946：普通类的可空标量字段布局](0946-nullable-scalar-class-field.md)。
-> **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](0940-ordinary-receiver-and-result-cleanup-refine.md)。
 
