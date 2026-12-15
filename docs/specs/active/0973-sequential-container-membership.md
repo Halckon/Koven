@@ -63,6 +63,13 @@
 | 回归：Map `in`/`!in`、整数 Range `in` 不变；用户同名 `contains` 不影响 `in` | `map_membership.rs`、`integer_range_values.rs` 及上述新测试 | 通过：`map_membership`、`integer_range` 4/4、`literal_operand` 2/2；用户同名 `contains`/`containsElement` 不参与（前端与 native 用例） |
 | 定向门禁：`cargo test -p lang-frontend`、`native_cli` 定向过滤、`check_docs` | 实现时记录 | 通过：`cargo test -p lang-frontend` 全绿；native_cli 定向过滤全绿；`check_docs` 通过 |
 
+验证记录（2026-12-16，基点 13cb01c49，未合入 origin/main）：`cargo fmt --all --check`、clippy（frontend/codegen/cli
+`--all-targets -D warnings`）、`cargo test -p lang-frontend`、`kovenc` bin 104/104、codegen `--lib` 过滤
+（`map`、`trusted_extension`、`static_call`、`callable_instance`）、native_cli 过滤（见上表及 `collection`、
+`structural_map_keys`）、`conformance_gate.py`（181/182 探针、10/10 程序、0 regression）、
+`check_known_limitations.py`（9 条复现）、`check_rust_sizes.py`（以唯一 merge-base 46b8bd5a4 为基）、`check_docs.py` 均通过。
+conformance probe 未新增（本表未要求）；native_cli 全量未运行。
+
 ## 用户裁定（2026-12-15）
 
 1. **整数字面量左操作数随元素类型定型**：采纳。`1 in listOf(1L)` 合法；Map `in` 以键类型定型是现行实现行为，一并补写进 Guide 12。

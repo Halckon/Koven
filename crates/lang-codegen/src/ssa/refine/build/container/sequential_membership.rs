@@ -16,6 +16,9 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<Lowered>, LoweringError> {
+        let (Expression::Binary { operator, .. }, _) = self.node(expression)? else {
+            return Ok(None);
+        };
         let Some(arguments) = self
             .inputs
             .typed
@@ -24,13 +27,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
-        let negated = matches!(
-            self.node(expression)?.0,
-            Expression::Binary {
-                operator: BinaryOperator::NotIn,
-                ..
-            }
-        );
+        let negated = operator == BinaryOperator::NotIn;
         Ok(Some(match self.call(expression, &arguments, span)? {
             Lowered::Value(result) if negated => {
                 Lowered::Value(self.typed_value(ROp::BooleanNot { operand: result }, expression)?)
