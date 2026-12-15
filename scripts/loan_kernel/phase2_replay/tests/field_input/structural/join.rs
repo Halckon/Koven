@@ -219,6 +219,7 @@ fn project(
                         span: usage.span,
                         field: None,
                         receiver: false,
+                        name: None,
                     });
                     for (path, input) in paths.iter_mut().enumerate() {
                         if index == path || (index == 2 && continues[path]) {

@@ -63,6 +63,7 @@ mod symbols_kernel_kani;
 mod symbols_kernel_tests;
 mod unit_analysis_snapshot;
 mod unit_session;
+mod when_exhaustiveness;
 mod workspace_manifest;
 mod workspace_manifest_kernel;
 #[cfg(kani)]

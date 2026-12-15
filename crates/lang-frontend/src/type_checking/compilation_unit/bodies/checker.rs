@@ -26,6 +26,7 @@ use crate::{
 
 mod assignment;
 mod bindings;
+mod body_indexes;
 mod box_value;
 mod call_operand_flow;
 mod call_writeback;
@@ -74,6 +75,8 @@ mod range_carrier;
 mod range_construction;
 mod rc;
 mod receiver_recovery;
+#[cfg(test)]
+mod replay_cost;
 mod safe_member;
 mod string;
 mod thread;
@@ -86,6 +89,7 @@ mod when;
 mod while_flow;
 
 use super::super::signatures::collect_signatures_with_files;
+use body_indexes::BodyIndexes;
 use expression_facts::ExpressionExpected;
 use flow::{FlowFacts, FlowKey, FlowVersions};
 pub(super) use type_graph::unit_assignable;
@@ -153,12 +157,8 @@ pub(super) struct BodyChecker<'a> {
     names: &'a CompilationUnitNames,
     environment: &'a TypeEnvironment,
     files: Vec<&'a ParsedFile>,
-    syntactic_boolean_outcomes: Vec<SyntacticBooleanOutcomes<'a>>,
-    expression_uses: Vec<Vec<ExpressionUse>>,
+    indexes: BodyIndexes<'a>,
     signatures: CompilationUnitSignatures,
-    references: BTreeMap<(SourceUnitId, usize, usize, u8), UnitReferenceTarget>,
-    symbols_by_span: BTreeMap<(SourceUnitId, usize, usize, u8), UnitSymbolId>,
-    stable_flow_symbols: BTreeSet<UnitSymbolId>,
     flow_facts: FlowFacts,
     flow_versions: FlowVersions,
     inactive_inout_calls: BTreeSet<UnitExpressionId>,
@@ -209,59 +209,27 @@ impl<'a> BodyChecker<'a> {
         environment: &'a TypeEnvironment,
         signatures: CompilationUnitSignatures,
     ) -> Self {
-        let references = names
-            .references()
-            .iter()
-            .filter_map(|reference| {
-                reference.namespace().map(|namespace| {
-                    (
-                        (
-                            reference.source_unit(),
-                            reference.span().start(),
-                            reference.span().end(),
-                            namespace_rank(namespace),
-                        ),
-                        reference.target().clone(),
-                    )
-                })
-            })
-            .collect();
-        let symbols_by_span = names
-            .source_units()
-            .iter()
-            .flat_map(|unit| {
-                unit.resolution().symbols().iter().map(move |symbol| {
-                    (
-                        (
-                            unit.source_unit(),
-                            symbol.span().start(),
-                            symbol.span().end(),
-                            namespace_rank(symbol.namespace()),
-                        ),
-                        UnitSymbolId::new(unit.source_unit(), symbol.id()),
-                    )
-                })
-            })
-            .collect();
-        let expression_uses = files
-            .iter()
-            .map(|file| collect_expression_uses(file))
-            .collect();
-        let syntactic_boolean_outcomes = files
-            .iter()
-            .map(|file| SyntacticBooleanOutcomes::new(file.ast()))
-            .collect();
-        let mut checker = Self {
+        let indexes = BodyIndexes::new(names, &files);
+        let mut checker = Self::start_pass(sources, files, names, environment, signatures, indexes);
+        checker.indexes.stable_flow_symbols = flow::collect_stable_flow_symbols(&checker);
+        checker
+    }
+
+    fn start_pass(
+        sources: &'a SourceMap,
+        files: Vec<&'a ParsedFile>,
+        names: &'a CompilationUnitNames,
+        environment: &'a TypeEnvironment,
+        signatures: CompilationUnitSignatures,
+        indexes: BodyIndexes<'a>,
+    ) -> Self {
+        Self {
             sources,
             names,
             environment,
             files,
-            syntactic_boolean_outcomes,
-            expression_uses,
+            indexes,
             signatures,
-            references,
-            symbols_by_span,
-            stable_flow_symbols: BTreeSet::new(),
             flow_facts: FlowFacts::default(),
             flow_versions: FlowVersions::default(),
             inactive_inout_calls: BTreeSet::new(),
@@ -301,9 +269,7 @@ impl<'a> BodyChecker<'a> {
             constant_recovery_nodes: BTreeMap::new(),
             constant_inputs: BTreeMap::new(),
             constant_values: BTreeMap::new(),
-        };
-        checker.stable_flow_symbols = flow::collect_stable_flow_symbols(&checker);
-        checker
+        }
     }
 
     fn run(self) -> Result<CompilationUnitTypes, CompilationUnitTypeError> {
@@ -311,20 +277,7 @@ impl<'a> BodyChecker<'a> {
     }
 
     fn check_source_bodies(&mut self) -> Result<(), CompilationUnitTypeError> {
-        self.parts.constant_declaration_count = self
-            .names
-            .index()
-            .source_units()
-            .iter()
-            .map(|source| {
-                self.file(source.id())
-                    .ast()
-                    .items()
-                    .iter()
-                    .filter(|(_, node)| matches!(node.payload(), Item::Constant { .. }))
-                    .count()
-            })
-            .sum();
+        self.parts.constant_declaration_count = self.indexes.constant_declaration_count;
         self.precheck_constant_dependencies()?;
         for declaration in self.names.index().declarations() {
             let file = self.files[declaration.source_unit().index()];
@@ -442,7 +395,7 @@ impl<'a> BodyChecker<'a> {
             self.parts.record_ordinary_boolean_outcomes(
                 unit,
                 self.files[unit.index()],
-                &self.syntactic_boolean_outcomes[unit.index()],
+                &self.indexes.syntactic_boolean_outcomes[unit.index()],
             );
         }
         // 排序与全部 trial 完成后才分流。诊断候选仍属原 owner，不重新发布执行表。
@@ -840,7 +793,8 @@ impl<'a> BodyChecker<'a> {
         span: Span,
         namespace: Namespace,
     ) -> Option<&UnitReferenceTarget> {
-        self.references
+        self.indexes
+            .references
             .get(&(source, span.start(), span.end(), namespace_rank(namespace)))
     }
 
@@ -962,7 +916,7 @@ impl<'a> BodyChecker<'a> {
         source: SourceUnitId,
         expression: ExpressionId,
     ) -> ExpressionUse {
-        self.expression_uses[source.index()][expression.index()]
+        self.indexes.expression_uses[source.index()][expression.index()]
     }
 }
 

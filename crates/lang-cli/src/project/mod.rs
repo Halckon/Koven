@@ -48,7 +48,7 @@ pub(crate) fn load_project_sources(
     manifest_path: &Path,
     mode: ProjectMode,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
-    discovery::discover_graph(graph::load_graph(manifest_path, mode)?, mode)
+    discovery::discover_graph(graph::load_graph(manifest_path)?, mode)
 }
 
 fn manifest_directory(path: &Path) -> &Path {

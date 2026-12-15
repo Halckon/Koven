@@ -5,7 +5,10 @@ use crate::{
         entry::NativeEntryPlan, render_verified_program_with_debug,
         render_verified_program_with_entry_plan,
     },
-    native::{NativeObjectError, const_owned_unit_process_program, owned_unit_process_program},
+    native::{
+        NativeObjectError, ResourceEntry, const_owned_unit_process_program,
+        owned_unit_process_program, prepared_resource_unit_program,
+    },
     native_tests::TestDirectory,
     ssa::{
         LoweringError,
@@ -29,6 +32,8 @@ use lang_frontend::{
     },
 };
 use std::path::Path;
+
+mod net_stream;
 
 const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT: &str = include_str!("../../../lang-std/koven/core/result.ko");
@@ -388,15 +393,32 @@ fn export_unit_ir(
                 "{label}: {:?}",
                 owned.diagnostics()
             );
-            let owned = owned.validate().unwrap_or_else(|owned| {
-                panic!("{label}: deferred ownership: {:?}", owned.deferred())
-            });
-            let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
-                .unwrap();
-            if with_abort_location {
-                render_abort(lower_owned_unit_with_entry(&view, declaration))
-            } else {
-                render_process(owned_unit_process_program(&view, declaration.into()))
+            match owned.validate() {
+                Ok(owned) => {
+                    let view = owned_compilation_unit_view(
+                        sources, &inputs, names, &types, &typed, &owned,
+                    )
+                    .unwrap();
+                    if with_abort_location {
+                        render_abort(lower_owned_unit_with_entry(&view, declaration))
+                    } else {
+                        render_process(owned_unit_process_program(&view, declaration.into()))
+                    }
+                }
+                // 单文件入口下 kovenc 对 deferred 资源生命周期先走 prepared-resource 重试
+                // （SPEC-0971 条件关闭）；与生产共用同一程序。项目入口的准入另有条件，不在此猜测。
+                Err(owned) if root == "single" && matches!(kind, ExportKind::Net) => {
+                    render_process(prepared_resource_unit_program(
+                        sources,
+                        &inputs,
+                        names,
+                        &types,
+                        &typed,
+                        &owned,
+                        ResourceEntry::Process(declaration.into()),
+                    ))
+                }
+                Err(owned) => panic!("{label}: deferred ownership: {:?}", owned.deferred()),
             }
         }
         Err(typed) => {

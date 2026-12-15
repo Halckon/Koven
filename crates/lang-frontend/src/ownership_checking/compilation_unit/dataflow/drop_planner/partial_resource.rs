@@ -130,7 +130,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct PartialReso
     additional: Option<multi::AdditionalEdge>,
 }
 
-fn settled(state: &ValueState) -> bool {
+pub(super) fn settled(state: &ValueState) -> bool {
     state.pending_loans.is_empty()
         && state.pending_temporaries.is_empty()
         && state.pending_borrows.is_empty()
@@ -237,7 +237,10 @@ fn partial_edges_with_implicit(
     })
 }
 
-fn static_output(checker: &Checker<'_>, expression: ExpressionId) -> Option<ExpressionId> {
+pub(super) fn static_output(
+    checker: &Checker<'_>,
+    expression: ExpressionId,
+) -> Option<ExpressionId> {
     let call_id = checker.unit_expression(expression);
     let call = checker.typed.call(call_id)?;
     if !call.prints_line()
@@ -393,6 +396,8 @@ fn two_arm_statements(
 
 #[derive(Default)]
 pub(super) struct Preparation {
+    pub(super) when_join: Option<Box<super::when_resource::Candidate>>,
+    pub(super) when_arm: Option<super::control::WhenArm>,
     sites: Option<BTreeMap<UnitExpressionId, Site>>,
     pub(super) fresh_loop: Option<Box<fresh_loop::Watch>>,
     pub(super) mixed_loop_plans: Option<

@@ -38,6 +38,7 @@ fn arg(place: Option<usize>, start: usize, mode: Mode) -> (Argument, Parameter) 
             },
             field: place.map(field),
             receiver: false,
+            name: None,
         },
         Parameter {
             ty: usize::from(place.is_some()),
@@ -215,6 +216,7 @@ fn a_field_copy_does_not_conflict_with_a_held_borrow_local() {
                         span: Span { start: 3, end: 4 },
                         field: source,
                         receiver: false,
+                        name: None,
                     },
                 },
                 span: Span { start: 2, end: 5 },

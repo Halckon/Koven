@@ -101,6 +101,8 @@ mod equality_capability;
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
+#[path = "native_cli/io_directory.rs"]
+mod io_directory;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[path = "native_cli/io_path.rs"]
@@ -121,6 +123,15 @@ mod nested_field_assignment;
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
+#[path = "native_cli/net_stream.rs"]
+mod net_stream;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_stream_faults.rs"]
+mod net_stream_faults;
+#[path = "native_cli/net_stream_io.rs"]
+mod net_stream_io;
+#[path = "native_cli/net_stream_ipv6.rs"]
+mod net_stream_ipv6;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
@@ -657,6 +668,17 @@ fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
 
 /// 单文件与项目两个入口都以 0 退出，stdout 与 stderr 各自逐字节相等。
 fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
+    assert_both_native_streams_with_child_timeout(source_text, stdout, stderr, None);
+}
+
+fn assert_both_native_streams_with_child_timeout(
+    source_text: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    child_timeout: Option<std::time::Duration>,
+) {
+    use std::process::Stdio;
+
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -694,7 +716,15 @@ fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
             "{built:?}"
         );
 
-        let launched = bounded_iteration_run::run(&executable);
+        let launched = match child_timeout {
+            None => bounded_iteration_run::run(&executable),
+            Some(timeout) => bounded_iteration_run::run_with_streams_and_timeout(
+                &executable,
+                Stdio::piped(),
+                Stdio::piped(),
+                timeout,
+            ),
+        };
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
         assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");
