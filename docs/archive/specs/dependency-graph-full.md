@@ -859,6 +859,7 @@ subgraph Gactive["现行 active"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
+  S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
   S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
   S0962["S0962<br/>Comparable 的 Char、浮点实例与 String 排序"]
   S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
@@ -2289,6 +2290,7 @@ S0891 --> S0758
 S0891 --> S0760
 S0891 --> S0904
 S0892 --> S0719
+S0893 --> S0954
 S0895 --> S0896
 S0896 --> S0897
 S0900 --> S0962
@@ -2314,6 +2316,7 @@ S0920 --> S0921
 S0920 --> S0922
 S0920 --> S0964
 S0921 --> S0922
+S0921 --> S0954
 S0921 --> S0964
 S0922 --> S0964
 S0925 --> S0953
@@ -2322,6 +2325,7 @@ S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
+S0931 --> S0954
 S0932 --> S0943
 S0932 --> S0945
 S0932 --> S0961
@@ -3200,6 +3204,7 @@ S0978 --> S0990
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
 | SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](../../specs/active/0953-sanitizer-all-run-ok.md) |
+| SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](../../specs/active/0954-nullable-when-and-temporary-safe-member.md) |
 | SPEC-0961 | active | [0961-element-place-internal-errors.md](../../specs/active/0961-element-place-internal-errors.md) |
 | SPEC-0962 | active | [0962-comparable-char-float-string.md](../../specs/active/0962-comparable-char-float-string.md) |
 | SPEC-0963 | active | [0963-l11-p27-reconcile.md](../../specs/active/0963-l11-p27-reconcile.md) |

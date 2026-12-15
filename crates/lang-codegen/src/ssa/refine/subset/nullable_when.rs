@@ -298,7 +298,9 @@ impl Checker<'_, '_> {
             || !self.storage_type(nullable)
             || !(self.unit(result_type)
                 || self.nothing(result_type)
-                || self.copyability_of(result_type) == Copyability::Copyable
+                // SPEC-0954：Copyable 标量主体不产生 owned 视图，结果可为任意存储类型（如 String）。
+                || (source.copyable_scalar
+                    || self.copyability_of(result_type) == Copyability::Copyable)
                     && self.storage_type(result_type))
         {
             return false;

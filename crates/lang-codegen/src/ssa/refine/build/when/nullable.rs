@@ -107,7 +107,7 @@ impl Builder<'_, '_> {
         }))
     }
 
-    pub(super) fn nullable_boolean_when_subject(
+    pub(super) fn nullable_scalar_when_subject(
         &mut self,
         subject: ExpressionId,
         inner: UnitTypeId,
@@ -149,7 +149,7 @@ impl Builder<'_, '_> {
         }
         let when_null = match selector {
             CopyableWhenSelector::Null => matched,
-            CopyableWhenSelector::Boolean(_) => next,
+            CopyableWhenSelector::Boolean(_) | CopyableWhenSelector::Value(_) => next,
         };
         let Some(&EntityType::Value(wrapper)) = self.body.slots.get(owner.0) else {
             return Err(error(LoweringErrorKind::MissingFact, span));
@@ -219,8 +219,33 @@ impl Builder<'_, '_> {
         (matched, next): (BlockRef, BlockRef),
         span: Span,
     ) -> Result<(), LoweringError> {
-        let CopyableWhenSelector::Boolean(expected) = selector else {
-            return self.goto(next, span);
+        let expected = match selector {
+            CopyableWhenSelector::Null => return self.goto(next, span),
+            CopyableWhenSelector::Boolean(expected) => expected,
+            // SPEC-0954：非空边上把已取出的载荷与 selector 值按值比较。
+            CopyableWhenSelector::Value(candidate) => {
+                let Some(candidate) = self.required(candidate)? else {
+                    return Ok(());
+                };
+                let boolean = self.boolean_type(span)?;
+                let condition = self.value(
+                    ROp::Compare {
+                        operator: crate::ssa::model::ComparisonOperator::Equal,
+                        left: condition,
+                        right: candidate,
+                    },
+                    EntityType::Value(boolean),
+                    span,
+                )?;
+                return self.terminate(
+                    RTerm::Branch {
+                        condition,
+                        when_true: matched,
+                        when_false: next,
+                    },
+                    span,
+                );
+            }
         };
         let (when_true, when_false) = if expected {
             (matched, next)

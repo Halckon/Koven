@@ -21,7 +21,10 @@ use super::{Builder, Lowered, View};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
-    refine::body::{BlockRef, RAbort, ROp, RTerm, Slot},
+    refine::{
+        body::{BlockRef, RAbort, ROp, RTerm, Slot},
+        nullable_when::CopyableWhenSelector,
+    },
 };
 
 #[derive(Clone, Debug)]
@@ -516,10 +519,11 @@ impl Builder<'_, '_> {
             WhenCondition::Expression(condition),
         ) = (subject.as_mut(), condition)
         {
+            // SPEC-0954：非字面量 selector 是与 inner 同类型的等值比较。
             let selector = self
                 .inputs
                 .copyable_when_selector(*condition)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                .unwrap_or(CopyableWhenSelector::Value(*condition));
             if let Some(payload) = *payload_on_miss {
                 return self.branch_copied_selector(selector, payload, edges, span);
             }
@@ -701,8 +705,8 @@ impl Builder<'_, '_> {
         string: bool,
         root: Option<UnitTypeId>,
     ) -> Result<Option<WhenSubject>, LoweringError> {
-        if let Some(inner) = self.inputs.nullable_boolean_inner(expression) {
-            return self.nullable_boolean_when_subject(expression, inner);
+        if let Some(inner) = self.inputs.nullable_scalar_inner(expression) {
+            return self.nullable_scalar_when_subject(expression, inner);
         }
         if string {
             let (payload, span) = self.node(expression)?;
