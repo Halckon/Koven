@@ -259,7 +259,7 @@ impl BodyChecker<'_> {
             .chain([(expression, root_has_split)])
         {
             let is_root = node.expression == root;
-            let outcomes = &self.syntactic_boolean_outcomes[source.index()];
+            let outcomes = &self.indexes.syntactic_boolean_outcomes[source.index()];
             let (yes, no) = outcomes.possible_results(node.left);
             let has_both_results = yes && no;
             let summary = if (has_both_results || prefix.is_some())
@@ -383,9 +383,9 @@ impl BodyChecker<'_> {
         let baseline_versions = self.flow_versions.clone();
         let ast = self.file(source).ast();
         let rhs_required =
-            self.syntactic_boolean_outcomes[source.index()].rhs_is_required(left, operator);
+            self.indexes.syntactic_boolean_outcomes[source.index()].rhs_is_required(left, operator);
         let rhs_bypassed =
-            self.syntactic_boolean_outcomes[source.index()].rhs_is_bypassed(left, operator);
+            self.indexes.syntactic_boolean_outcomes[source.index()].rhs_is_bypassed(left, operator);
         let left_edges = if self.has_pending_expression_exit(source, left, left_result)? {
             self.boolean_pending_edges(source, left, &baseline_versions)?
         } else {
@@ -546,7 +546,7 @@ impl BodyChecker<'_> {
         if ty == boolean {
             self.pending_boolean_edges.insert(expression, edges);
             if let Some(output) = normal_writes
-                && !self.syntactic_boolean_outcomes[source.index()].may_write(left)
+                && !self.indexes.syntactic_boolean_outcomes[source.index()].may_write(left)
             {
                 // A standalone scan starts outside any loop frame. With a
                 // write-free left operand its only writes are from the RHS.

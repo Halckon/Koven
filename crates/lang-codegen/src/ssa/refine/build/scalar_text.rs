@@ -480,6 +480,36 @@ impl Builder<'_, '_> {
                 handle: *handle,
                 raw: *raw,
             }),
+            // NET1：connect 的标量实参读出为值；accept 的监听 token 以 loan 交付。
+            (StandardPrimitiveKind::NetTcpConnect, [high, low, family_port]) => {
+                ROp::Net(NetCall::TcpConnect {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAccept, [handle]) => {
+                ROp::Net(NetCall::Accept { handle: *handle })
+            }
+            // NET1：token 与字节数组都以 loan 交付；write 的偏移读出为值。
+            (StandardPrimitiveKind::NetRead, [handle, raw]) => ROp::Net(NetCall::Read {
+                handle: *handle,
+                raw: *raw,
+            }),
+            (StandardPrimitiveKind::NetWrite, [handle, bytes, offset]) => {
+                ROp::Net(NetCall::Write {
+                    handle: *handle,
+                    bytes: *bytes,
+                    offset: self.text_index_slot(*offset, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetShutdownWrite, [handle]) => {
+                ROp::Net(NetCall::ShutdownWrite { handle: *handle })
+            }
+            (StandardPrimitiveKind::NetPeerAddr, [handle, raw]) => ROp::Net(NetCall::PeerAddr {
+                handle: *handle,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

@@ -914,12 +914,19 @@ fn explicit_external_type_identity_survives_nested_type_references() {
 
 #[test]
 fn pending_explicit_function_type_checks_lambda_header_without_committing_its_body() {
-    for (lambda, conflict) in [
-        ("{ item -> inside() }", None),
-        ("{ first, second -> inside() }", Some(("L0084", "->"))),
+    for (parameters, lambda, conflict) in [
+        ("borrow Unbound", "{ item -> inside() }", None),
+        (
+            "borrow Unbound",
+            "{ first, second -> inside() }",
+            Some(("L0084", "->")),
+        ),
+        ("borrow Unbound", "{ it; inside() }", None),
+        ("", "{ inside() }", None),
+        ("", "{ it; inside() }", Some(("L0084", "{"))),
     ] {
-        let call = format!("take<(borrow Unbound) -> Unbound>({lambda})");
-        let mut diagnostics = vec![("L0165", "Unbound"); 2];
+        let call = format!("take<({parameters}) -> Unbound>({lambda})");
+        let mut diagnostics = vec![("L0165", "Unbound"); if parameters.is_empty() { 1 } else { 2 }];
         diagnostics.extend(conflict);
         assert_call_recovery(
             "fun <T> take(callback: T): Int = 0",
