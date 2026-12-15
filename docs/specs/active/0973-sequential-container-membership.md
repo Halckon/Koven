@@ -55,13 +55,13 @@
 
 | 项 | 证据 | 结果 |
 |---|---|---|
-| 未 import 任何包时四种容器 `in`/`!in` 命中、未命中、首个匹配、`View` 只查视图范围、String 元素、`NaN` 不被包含 | `crates/lang-cli/tests/native_cli/sequential_membership.rs`（新增，先失败：现报 L0165） | 待实现 |
-| 整数字面量左侧：`1 in listOf(1L)`、`1 !in arrayOf(2L)` 合法且结果正确；Map 键同规则回归 | `crates/lang-cli/tests/native_cli/sequential_membership.rs`、`map_membership.rs` | 待实现 |
-| 求值顺序：`pick("l") in mk("r")` 先 `l` 后 `r` 各一次；左侧 `?`/`return` 提前退出时右侧不求值 | 同上 | 待实现 |
-| 左侧 MoveOnly 临时值（`nm(2) in names`）以 Borrow 参与并在判定后析构；容器不被消费、判定后仍可用 | 同上 | 待实现 |
-| `T` 为普通 class 报 L0161；`"a" in listOf(1)` 报 L0084；`1 in nullableList` 报 L0084；各 primary 位置 | `crates/lang-frontend/tests/type_sequential_membership.rs`（新增） | 待实现 |
-| 回归：Map `in`/`!in`、整数 Range `in` 不变；用户同名 `contains` 不影响 `in` | `map_membership.rs`、`integer_range_values.rs` 及上述新测试 | 待实现 |
-| 定向门禁：`cargo test -p lang-frontend`、`native_cli` 定向过滤、`check_docs` | 实现时记录 | 待实现 |
+| 未 import 任何包时四种容器 `in`/`!in` 命中、未命中、首个匹配、`View` 只查视图范围、String 元素、`NaN` 不被包含 | `crates/lang-cli/tests/native_cli/sequential_membership.rs`（新增，先失败：现报 L0165） | 通过：`native_cli sequential_membership` 5/5（`View` 用例只为构造视图 import `drop`）；实现前同类程序报 L0165 |
+| 整数字面量左侧：`1 in listOf(1L)`、`1 !in arrayOf(2L)` 合法且结果正确；Map 键同规则回归 | `crates/lang-cli/tests/native_cli/sequential_membership.rs`、`map_membership.rs` | 通过：同上；`map_membership` 4/4、`integer_map_keys` 4/4 回归 |
+| 求值顺序：`pick("l") in mk("r")` 先 `l` 后 `r` 各一次；左侧 `?`/`return` 提前退出时右侧不求值 | 同上 | 通过：同上（左侧 `return` 与 `?` 提前退出时右侧不求值） |
+| 左侧 MoveOnly 临时值（`nm(2) in names`）以 Borrow 参与并在判定后析构；容器不被消费、判定后仍可用 | 同上 | 通过：同上 |
+| `T` 为普通 class 报 L0161；`"a" in listOf(1)` 报 L0084；`1 in nullableList` 报 L0084；各 primary 位置 | `crates/lang-frontend/tests/type_sequential_membership.rs`（新增） | 通过：`type_sequential_membership` 5/5（`View<T>?` 已先报 L0163，故可空用例覆盖 List/Array/MutableList） |
+| 回归：Map `in`/`!in`、整数 Range `in` 不变；用户同名 `contains` 不影响 `in` | `map_membership.rs`、`integer_range_values.rs` 及上述新测试 | 通过：`map_membership`、`integer_range` 4/4、`literal_operand` 2/2；用户同名 `contains`/`containsElement` 不参与（前端与 native 用例） |
+| 定向门禁：`cargo test -p lang-frontend`、`native_cli` 定向过滤、`check_docs` | 实现时记录 | 通过：`cargo test -p lang-frontend` 全绿；native_cli 定向过滤全绿；`check_docs` 通过 |
 
 ## 用户裁定（2026-12-15）
 

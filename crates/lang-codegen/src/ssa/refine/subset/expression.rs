@@ -842,6 +842,13 @@ impl Checker<'_, '_> {
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> bool {
+        // SPEC-0973：顺序容器 `in` 由前端登记为可信比较函数的普通调用，实参即源码顺序 `[left, right]`。
+        if matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
+            && self.inputs.typed.call(self.id(expression)).is_some()
+        {
+            let values = [left, right];
+            return self.call(expression, &values) && self.arguments(expression, &values);
+        }
         if operator == BinaryOperator::Elvis {
             if super::super::elvis::copyable_value_join(
                 self.inputs,

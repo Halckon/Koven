@@ -291,7 +291,9 @@ impl Checker<'_> {
         let ast = self.parsed.ast().expressions().get(id)?;
         let span = ast.span();
         let expression = ast.payload().clone();
-        if matches!(expression, Expression::Call { .. }) {
+        if matches!(expression, Expression::Call { .. })
+            || self.typed.call(self.unit_expression(id)).is_some()
+        {
             self.entered_calls.insert(self.unit_expression(id));
         }
         let name = if matches!(expression, Expression::Name) {

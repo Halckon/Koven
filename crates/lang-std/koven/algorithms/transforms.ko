@@ -83,6 +83,9 @@ private fun <T : Equatable> indexOfElement(source: Array<T>, element: T): Int {
 
 borrow fun <T : Equatable> Array<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
 
+// SPEC-0973：`element in c` 的编译器绑定目标；非扩展签名使实参按源码顺序先左后右求值。
+private fun <T : Equatable> containsElement(source: Array<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
 borrow fun <T : Equatable> Array<T>.indexOf(element: T): Int = indexOfElement(this, element)
 
 private fun <T : Equatable> indexOfElement(source: List<T>, element: T): Int {
@@ -97,6 +100,8 @@ private fun <T : Equatable> indexOfElement(source: List<T>, element: T): Int {
 }
 
 borrow fun <T : Equatable> List<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+private fun <T : Equatable> containsElement(source: List<T>, element: T): Boolean = indexOfElement(source, element) >= 0
 
 borrow fun <T : Equatable> List<T>.indexOf(element: T): Int = indexOfElement(this, element)
 
@@ -113,6 +118,8 @@ private fun <T : Equatable> indexOfElement(source: MutableList<T>, element: T): 
 
 borrow fun <T : Equatable> MutableList<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
 
+private fun <T : Equatable> containsElement(source: MutableList<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
 borrow fun <T : Equatable> MutableList<T>.indexOf(element: T): Int = indexOfElement(this, element)
 
 private fun <T : Equatable> indexOfElement(source: View<T>, element: T): Int {
@@ -127,5 +134,7 @@ private fun <T : Equatable> indexOfElement(source: View<T>, element: T): Int {
 }
 
 borrow fun <T : Equatable> View<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+private fun <T : Equatable> containsElement(source: View<T>, element: T): Boolean = indexOfElement(source, element) >= 0
 
 borrow fun <T : Equatable> View<T>.indexOf(element: T): Int = indexOfElement(this, element)

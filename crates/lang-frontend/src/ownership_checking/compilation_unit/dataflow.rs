@@ -70,6 +70,7 @@ mod research_zero;
 mod resource_state;
 pub(super) mod rotation_candidate;
 mod scope_escape;
+mod sequential_membership;
 use receiver::ReceiverContext;
 pub(super) mod conditional_break;
 pub(super) mod finite_mode;
