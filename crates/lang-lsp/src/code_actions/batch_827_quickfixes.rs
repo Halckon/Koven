@@ -198,6 +198,9 @@ fn add_non_exhaustive_when_fix(
     if expr_span.end() == 0 || expr_span.end() > text.len() {
         return Ok(());
     }
+    if super::batch_928_when_branches::is_error_shadowed_at(parsed, text, expr_span) {
+        return Ok(());
+    }
     let rbrace_byte = expr_span.end() - 1;
     if text.as_bytes()[rbrace_byte] != b'}' {
         return Ok(());
