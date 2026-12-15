@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(val id: Int) { fun peek(inout o: Res) {} }\n\
 class Holder(var left: Res, var right: Res, val fixed: Res, var n: Int)\n\

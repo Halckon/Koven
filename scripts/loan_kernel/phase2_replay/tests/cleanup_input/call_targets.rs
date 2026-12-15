@@ -4,8 +4,8 @@ use super::{
     StatementId,
 };
 use crate::host::bytes;
-use koven_offline_kernel::input::TypeClass;
 use lang_frontend::type_checking::{UnitCallDescriptor, UnitCallTarget};
+use lang_frontend_kernel::input::TypeClass;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone)]

@@ -5,7 +5,7 @@ use super::{
     at,
     origin_input::{ArmLocalPaths, arm_local_paths},
 };
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     field_values::Outcome as Value, return_origin::caller::Outcome as Borrow,
 };
 

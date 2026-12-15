@@ -12,6 +12,7 @@ mod format;
 mod linker;
 mod machine_diagnostic_renderer;
 mod native_command;
+mod ownership_shadow;
 mod project;
 mod project_build;
 mod project_command;

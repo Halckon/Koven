@@ -6,7 +6,7 @@ mod host;
 #[path = "../tests/origin_input/mod.rs"]
 mod origin_input;
 
-use koven_offline_kernel::{field_values, input::Span, return_origin::caller};
+use lang_frontend_kernel::{field_values, input::Span, return_origin::caller};
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 fn rejected(
