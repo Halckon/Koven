@@ -123,6 +123,9 @@ mod net_ipv6_preflight;
 mod net_listener;
 #[path = "native_cli/net_stream.rs"]
 mod net_stream;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_stream_faults.rs"]
+mod net_stream_faults;
 #[path = "native_cli/net_stream_io.rs"]
 mod net_stream_io;
 #[path = "native_cli/net_values.rs"]
