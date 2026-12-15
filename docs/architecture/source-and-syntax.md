@@ -67,7 +67,7 @@ receiver 类型与分隔点 Span；顶层显式 mode 限于 borrow/own，inout�
 来源，不伪造 borrow Span。现行 Guide v0.46 继承的 compiler-bound View 与可信标准库
 List/View Borrow receiver 已接通 single/unit 类型选择、实际来源、静态 ABI 与 native；
 未证明路径仍由 L0164/结构化 unsupported 封闭，详见[范围 carrier](range-carrier.md)。
-SPEC-0966（Guide v0.85）起，非可信源的扩展声明在 Phase 2 统一报 L0176（primary 为 receiver 类型）。
+SPEC-0966（Guide v0.86）起，非可信源的扩展声明在 Phase 2 统一报 L0176（primary 为 receiver 类型）。
 Parser 直接覆盖为 `parser_n1a_frontier`；`type_declaration_frontier` 在 MemoryDocument/Rooted 严格链验证未授权声明拒绝，
 类型与来源接线由 `type_range_*` / `ownership_range_*` 验证，普通借用回归保持。
 

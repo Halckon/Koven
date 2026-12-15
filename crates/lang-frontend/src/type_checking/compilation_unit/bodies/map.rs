@@ -8,7 +8,7 @@ pub type UnitMapRequireValueDescriptor =
     crate::type_checking::MapRequireValueDescriptor<UnitExpressionId, UnitTypeId>;
 
 /// compilation-unit 中经过 Phase 2 检查的 Map 构造调用 (`mapOf()` / `mutableMapOf()`，
-/// 以及 v0.86 的非空形式 `mapOf(p1, ..., pn)`)。
+/// 以及 v0.87 的非空形式 `mapOf(p1, ..., pn)`)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitMapConstructionDescriptor {
     expression: UnitExpressionId,

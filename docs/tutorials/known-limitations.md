@@ -66,7 +66,7 @@ fun main() { val l = line(0); when (l) { is Ok -> { val s = l.success; if (s == 
 
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
-带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.86，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
+带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.87，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
 
 ```koven limit-non-empty-map-of
 fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
@@ -80,7 +80,7 @@ fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); 
 
 ## `koven.algorithms` 的 `map`
 
-`xs.map { ... }`（四种 receiver）符合 Guide v0.87，但其标准库实现要在 `List(size) { ... }` 的初始化闭包里调用
+`xs.map { ... }`（四种 receiver）符合 Guide v0.88，但其标准库实现要在 `List(size) { ... }` 的初始化闭包里调用
 `transform`，原生后端还没有“闭包捕获函数值”的 ABI，构建以 `UnsupportedNode` 失败。
 
 ```koven limit-collection-map
@@ -96,7 +96,7 @@ fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size) { index -> xs
 
 ## 向 `koven.algorithms` 回调传可变捕获闭包
 
-修改外层局部 `var` 的回调（如在 `fold` 回调里计数）符合 Guide v0.87，但原生后端只为非泛型被调方提供可变捕获
+修改外层局部 `var` 的回调（如在 `fold` 回调里计数）符合 Guide v0.88，但原生后端只为非泛型被调方提供可变捕获
 ABI，集合算法都是泛型扩展，构建以 `UnsupportedNode` 失败。
 
 ```koven limit-collection-mutating-callback
@@ -112,7 +112,7 @@ fun main() { val xs = listOf(1, 2); var calls = 0; var total = 0; for (x in xs) 
 
 ## `Map`/`MutableMap` 上的 `koven.algorithms` 成员
 
-`isEmpty`、`isNotEmpty`、`forEach`、`containsKey` 对 `Map`/`MutableMap` receiver 符合 Guide v0.87、
+`isEmpty`、`isNotEmpty`、`forEach`、`containsKey` 对 `Map`/`MutableMap` receiver 符合 Guide v0.88、
 `kovenc check` 通过，但它们是泛型 `Map<K, V>` 形参的函数，原生后端尚不能降级泛型 Map 形参，构建以
 `UnsupportedNode` 失败。
 

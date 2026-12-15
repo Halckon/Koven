@@ -670,6 +670,17 @@ fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
 
 /// 单文件与项目两个入口都以 0 退出，stdout 与 stderr 各自逐字节相等。
 fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
+    assert_both_native_streams_with_child_timeout(source_text, stdout, stderr, None);
+}
+
+fn assert_both_native_streams_with_child_timeout(
+    source_text: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    child_timeout: Option<std::time::Duration>,
+) {
+    use std::process::Stdio;
+
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -707,7 +718,15 @@ fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
             "{built:?}"
         );
 
-        let launched = bounded_iteration_run::run(&executable);
+        let launched = match child_timeout {
+            None => bounded_iteration_run::run(&executable),
+            Some(timeout) => bounded_iteration_run::run_with_streams_and_timeout(
+                &executable,
+                Stdio::piped(),
+                Stdio::piped(),
+                timeout,
+            ),
+        };
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
         assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");

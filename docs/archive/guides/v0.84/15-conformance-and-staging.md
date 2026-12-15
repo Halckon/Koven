@@ -468,8 +468,5 @@ Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validate
 
 ## v0.84 启用边界
 
-v0.84 继承 v0.83，补齐 `koven.io.Directory.list` 的条目类型与错误归类，见[标准流与便利文件](13-program-runtime-standard-library.md#标准流与便利文件)：
-新增公开 `DirectoryEntryKind`（File／Directory／Symlink／Other），`DirectoryEntry` 构造器公开；NUL 路径与负上限为
-InvalidInput 且不访问宿主，宿主错误沿用便利文件的分类表（ENOTDIR 为 NotFound），超限为 LimitExceeded，非法 UTF-8
-名字为 InvalidEncoding；`operation` 为 `Directory.list`、`path` 为调用者传入的目录。不新增语法与诊断码。
-Phase 2 覆盖标准源授权，Phase 4/5 覆盖 native 目录枚举。
+v0.84 继承 v0.83。Phase 6 将[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)扩展到带本地依赖的项目和工作区指定的单个成员。
+沿用项目可见性、测试名称与位置、筛选、逐例进程隔离和 JSON Lines v1 报告合同。未启用工作区聚合测试。

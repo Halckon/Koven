@@ -1,4 +1,4 @@
-//! SPEC-0971（Guide v0.87 只读集合算法）：真实 `koven/algorithms/transforms.ko` 的类型阶段准入与选择。
+//! SPEC-0971（Guide v0.88 只读集合算法）：真实 `koven/algorithms/transforms.ko` 的类型阶段准入与选择。
 //!
 //! 标准源按 CLI 宿主同样方式只授予范围扩展身份；四种 receiver 各自声明同名成员，
 //! 调用按 receiver 结构精确选择，上界违例沿用既有诊断。

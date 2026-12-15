@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 5（可信标准源 `.ko`）；2（标准源授权与成员定型回归）；3（回调与 receiver 借用回归）；4 复用既有调用、闭包与 `List(size, init)` lowering |
-| 语言规范 | [Guide 12 只读集合算法与高层基础 API](../../guide/12-collections-destructuring.md#只读集合算法与高层基础-api)（v0.87，[启用账本](../../archive/migrations/v0.87-enablement.md)） |
+| 语言规范 | [Guide 12 只读集合算法与高层基础 API](../../guide/12-collections-destructuring.md#只读集合算法与高层基础-api)（v0.88，[启用账本](../../archive/migrations/v0.88-enablement.md)） |
 | 路线图 | S3（批次 A），Z7 |
 | 前置 | [SPEC-0966](0966-trusted-extensions.md) 可信扩展声明；[SPEC-0967](0967-lambda-result-inference.md) lambda 结果补解（`map` 的 `R`） |
 
@@ -39,7 +39,7 @@ F8：`MoveOnly` 累加器的 `fold` 延后，不用未定签名占位（用户�
 
 - **顺序容器的 `x in list` / `x !in list`（Q-F7）**：现行 Guide 04 只给 Range 与 Map 定义了 `in`；Map 的 `in` 是无需 import 的
   预声明能力，而本片的 `contains` 只在 `import koven.algorithms` 后可见。`x in list` 是否须先 import、是否作为 `contains` 的语法糖还是
-  编译器绑定能力，现行 Guide 没有答案，不在本片补齐。v0.87 条文把它列为非目标。
+  编译器绑定能力，现行 Guide 没有答案，不在本片补齐。v0.88 条文把它列为非目标。
 
 ## 用户裁定（2026-12-15）
 

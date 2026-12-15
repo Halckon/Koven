@@ -27,6 +27,7 @@ impl CompilationUnitOwnership {
         &self,
     ) -> bool {
         self.deferred.is_empty()
+            && self.when_observation.is_none()
             && self.prepared_partial_resources.is_empty()
             && self.prepared_loop_resources.is_empty()
             && self.has_ordinary_ownership_core()
@@ -140,5 +141,58 @@ impl CompilationUnitOwnership {
             return None;
         }
         Some(callers)
+    }
+}
+
+impl CompilationUnitOwnership {
+    pub(in crate::ownership_checking) fn checked_when_resource(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> Option<&PreparedWhenResource> {
+        let row = self.deferred_when_resource(typed)?;
+        let prior_symbols = row
+            .ordered_preceding()
+            .filter_map(|fact| match fact.target() {
+                crate::ownership_checking::UnitDropTarget::Named(symbol) => Some(symbol),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let at_exit = self
+            .drops
+            .iter()
+            .filter(|drop| drop.point() == row.preceding().point());
+        (self.has_ordinary_ownership_core()
+            && !self
+                .interpolation_evaluations()
+                .iter()
+                .any(|e| e.completes() && e.requirement().is_some())
+            && at_exit.copied().eq(row.ordered_preceding())
+            && !self.drops.iter().any(|drop| {
+                matches!(drop.target(), crate::ownership_checking::UnitDropTarget::Named(symbol)
+                    if symbol == row.root() || (prior_symbols.contains(&symbol)
+                        && drop.point() != row.preceding().point()))
+            }))
+        .then_some(row)
+    }
+
+    /// Inspect a sole deferred enum join for Refine planning. This is not a
+    /// validated ownership view and cannot admit a native or constant route.
+    #[doc(hidden)]
+    pub fn deferred_when_resource(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> Option<&PreparedWhenResource> {
+        let row = self.when_observation.as_deref()?;
+        (self.is_compatible_with(typed)
+            && !self.provenance.requires_constant_capability
+            && self.provenance.typed_basic_is_valid
+            && self.diagnostics.is_empty()
+            && self.prepared_partial_resources.is_empty()
+            && self.prepared_loop_resources.is_empty()
+            && self.deferred.as_slice() == [row.marker]
+            && typed.types().symbol_type(row.root()) == Some(row.resource())
+            && typed.types().when_closed_after(row.control()) == Some(2)
+            && typed.types().aggregate_projection(row.payload()).is_some())
+        .then_some(row)
     }
 }

@@ -1,6 +1,6 @@
 package koven.algorithms
 
-// SPEC-0972（Guide 12 v0.87）：只读高层基础成员。四种顺序 receiver 各声明同一签名；
+// SPEC-0972（Guide 12 v0.88）：只读高层基础成员。四种顺序 receiver 各声明同一签名；
 // 回调形参为 Borrow 函数类型，同步调用、不保存；receiver 在整个算法期间保持共享借用。
 
 // ---- Array<T> ----

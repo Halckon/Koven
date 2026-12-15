@@ -189,7 +189,7 @@ Borrow。四者的满足条件：
   body 共同纳入局部约束；基础类型检查 只允许已经确定的外层 expected type 单向流入 child。
   因此本阶段不会从后续使用反推 local，不会用 lambda body 选择 overload，也不会从带参
   lambda 的 body 猜参数类型；这些限制是确定性阶段边界，不是待实现的隐式行为。唯一候选调用中
-  lambda 的**结果**类型可补解该调用的类型实参（v0.85），规则见[lambda 结果补解](07-calls-lambdas-closures.md#范围与边界)。
+  lambda 的**结果**类型可补解该调用的类型实参（v0.86），规则见[lambda 结果补解](07-calls-lambdas-closures.md#范围与边界)。
 
 ### 具名函数、控制流与 `Nothing`
 

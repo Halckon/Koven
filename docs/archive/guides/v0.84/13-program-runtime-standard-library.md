@@ -349,7 +349,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 ## 文本字节与严格解析
 
 文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；
-File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
+File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
 
 
@@ -535,24 +535,6 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
 列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
 
-`koven.io.DirectoryEntryKind` 公开四个 case：File、Directory、Symlink、Other。普通 MoveOnly class
-`DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 提供同名公开只读字段与普通构造器；
-“size 只对普通文件存在”只由 `Directory.list` 保证，用户构造的值不受此约束。
-
-`koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为
-`Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
-
-1. path 含 NUL 时返回 InvalidInput，不访问宿主。
-2. maxEntries 为负时返回 InvalidInput，不访问宿主。
-3. 打开、枚举目录或读取条目元信息失败时按[便利文件读写](#便利文件读写)的宿主原因表分类（入口不是目录的
-   ENOTDIR 为 NotFound；条目在调用中消失为 NotFound）；EINTR 自动重试，不产生 Interrupted。
-   宿主报告负的普通文件大小为 Other。条目数（不计 `.`、`..`）超过 maxEntries 时返回 LimitExceeded，
-   等于上限仍合法。
-4. 任一条目名不是严格 UTF-8 时返回 InvalidEncoding。
-
-结果无顺序保证，因此多个条目同时满足第 3、4 步的失败条件时，报告哪一个跨运行不确定。
-关闭目录句柄遵循便利文件 API 的关闭规则。
-
 #### 网络 owner 与 `koven.net`
 
 `koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版只启用下列表面；
@@ -586,15 +568,23 @@ AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly
 
 ```text
 kovenc [--message-format=human|json] test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
+kovenc [--message-format=human|json] test --workspace <project.toml> --member <name> [--filter <text>] [--list] [--test-timeout <seconds>]
 ```
 
-每个选项至多一次。manifest 必须显式提供，每例时限为十进制正整秒，默认 60；筛选文本须为非空 UTF-8。无效参数退出 2。单项目按 [ADR-0047](../../../adr/accepted/0047-project-test-roots.md) 一次性装入生产根、测试根和测试模式标准源。缺省或空测试根表示没有测试。普通生产命令仅编译生产源。测试命令对 workspace 或依赖图报项目错误。
+每个选项至多一次。manifest 必须显式提供，每例时限为十进制正整秒，默认 60；筛选文本须为非空 UTF-8。无效参数退出 2。
+
+每次调用只测试一个项目，两种入口互斥。
+
+- `--project` 选择该 manifest 的 `[project]`，允许本地依赖。同时声明 `[workspace]` 时选择根项目，只有 `[workspace]` 时报告项目错误。
+- `--workspace` 必须用 `--member` 指定一个成员，沿用 `build/run` 的成员选择规则。省略成员为用法错误，不聚合运行整个工作区。
+
+按 [ADR-0046](../../../adr/accepted/0046-local-source-modules.md) 和 [ADR-0047](../../../adr/accepted/0047-project-test-roots.md) 一次性装入被测项目的生产根与测试根、传递依赖闭包中各依赖的生产根及测试模式标准源。仅从被测项目的测试根发现测试，缺省或空测试根表示没有测试。普通生产命令仅编译生产源。
 
 ### 测试发现
 
 整单元先通过与 project 检查相同的名称、类型、最终准入与所有权检查。仅从测试根发现有函数体的普通顶层具名函数，名称须以 `test` 后接 ASCII 大写字母或下划线开头。必须有函数体、public（含默认）或 internal、非泛型、零参数，返回 Unit 或满足[进程入口](#process-shape-与选择失败)的内建 Result<Unit, E>。命名命中但形状或可见性无效时报告声明位置，退出 2。生产源的同名重载、成员和普通辅助函数不参与发现。所有候选均须合法，限定名不得重复；先验证全部候选再用区分大小写的限定名字面子串筛选，按限定名 UTF-8 字节序输出，默认包只用函数名。
 
-列表和执行消费同一输入快照、测试声明身份和进程形状。列表只检查和列举，执行时逐例构建并运行独立进程。测试源遵守同一项目的 internal 和文件级 private 规则。声明位置为 root identity 加逻辑路径，行和 Unicode scalar 列均从 1 起，指向函数名。
+列表和执行消费同一输入快照、测试声明身份和进程形状。列表只检查和列举，执行时逐例构建并运行独立进程。测试源属于被测项目，遵守同一项目的 internal 和文件级 private 规则，跨项目访问遵守[项目可见性](02-names-files-packages.md#跨文件可见性)。测试限定名和声明位置不添加项目名或工作区前缀。声明位置为 root identity 加逻辑路径，行和 Unicode scalar 列均从 1 起，指向函数名。
 
 ### 测试模式断言
 
@@ -617,7 +607,7 @@ kovenc [--message-format=human|json] test --project <project.toml> [--filter <te
 
 ### 测试进程与报告
 
-子进程从 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
+子进程从被测项目的 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
 
 默认逐项输出人类结果及计数。JSON 模式在 stdout 发 JSON Lines，逐条带 `schema="koven.test-event"`、整数 `version=1`。诊断和宿主错误走 stderr；语言诊断复用现有 human/JSON 机制。下列字段均必需：
 

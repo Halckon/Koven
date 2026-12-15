@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（类型检查）；4/5 复用既有泛型实例与 lambda lowering |
-| 语言规范 | [Guide 07 范围与边界：lambda 结果补解](../../guide/07-calls-lambdas-closures.md#范围与边界)（v0.85，[启用账本](../../archive/migrations/v0.85-enablement.md)） |
+| 语言规范 | [Guide 07 范围与边界：lambda 结果补解](../../guide/07-calls-lambdas-closures.md#范围与边界)（v0.86，[启用账本](../../archive/migrations/v0.86-enablement.md)） |
 | 路线图 | S2（map/fold 的前置；[提案 §3.2](../../proposals/v1-undefined-surfaces.md#32-lambda-返回值参与泛型推导s2)） |
 | 前置 | [SPEC-0914](0914-lambda-tail-inference.md)（v0.70 无参 lambda 尾值推导）、[SPEC-0916](../../archive/specs/0916-lambda-return-inference.md)（v0.72 lambda return 收集） |
 
@@ -51,7 +51,7 @@ Q-B1–B3 是：非 lambda 信息过滤后恰剩一个候选时，按源码顺�
 | native：`via(21) { it * 2 }`、`chain` 两段、`return` 与尾值 join 的单态实例运行 | `native_cli::lambda_result_inference::parameterized_lambda_results_infer_type_arguments_natively`（单文件 + 项目） | 实现前 L0140（红），实现后 macOS arm64 通过 |
 | 回归（macOS arm64） | `cargo fmt --check`；`cargo clippy -p lang-frontend -p lang-cli --all-targets -- -D warnings`；`lang-frontend` 全量；`native_cli lambda_` 13 项（`--test-threads=2`）；`check_rust_sizes.py --base origin/main`；`check_docs.py` | 均通过；`lang-frontend` 全量 4557 项 0 失败。`lang-cli` 全量、`lang-codegen` 与 conformance 未跑，依赖 CI |
 
-v0.70 的旧 native 负例中，`apply { n -> n }`（带参 lambda）与“按实参个数映射后唯一的 `pick { 1 }`”在 v0.85 下合法，已从负例移除，
+v0.70 的旧 native 负例中，`apply { n -> n }`（带参 lambda）与“按实参个数映射后唯一的 `pick { 1 }`”在 v0.86 下合法，已从负例移除，
 重载负例改为两个同为单参数 Function 形参的候选。
 
 ## 剩余不确定性

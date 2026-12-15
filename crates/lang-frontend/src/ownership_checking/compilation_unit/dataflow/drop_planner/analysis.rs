@@ -168,6 +168,7 @@ pub(super) fn finish_analyzed_planner(
         })
         .map(|(point, action)| (point.into_unit(checker.source_unit), action.clone()))
         .collect();
+    let when_join = planner.partial_resource.when_join.take();
     let prepared_loop_resources = std::mem::take(&mut planner.partial_resource.loop_receipts);
     let prepared_partial_resources = std::mem::take(&mut planner.partial_resource).into_receipts();
     // All markers must match before keeping any normal facts from this source.
@@ -188,7 +189,18 @@ pub(super) fn finish_analyzed_planner(
             .iter()
             .all(|marker| exact_markers.remove(&marker.expression()) == Some(*marker));
 
-    if !matched {
+    // A sole when marker can retain ordinary facts, but it must stay
+    // deferred until the separately authenticated Refine-only intake.
+    let when_observation = when_join
+        .filter(|_| {
+            !matched
+                && deferred.is_empty()
+                && prepared_partial_resources.is_empty()
+                && prepared_loop_resources.is_empty()
+        })
+        .and_then(|candidate| candidate.seal(checker, &planner.resource_deferred, &planner.facts))
+        .map(Box::new);
+    if !matched && when_observation.is_none() {
         deferred.extend(planner.resource_deferred.iter().copied());
         if prepared_partial_resources.is_empty()
             && prepared_loop_resources.is_empty()
@@ -212,6 +224,7 @@ pub(super) fn finish_analyzed_planner(
     // No existing alternate lane may claim evidence while this new boundary
     // is deferred. Keep these original ResourceLifetime markers in recovery.
     deferred.extend(prepared_loop_resources.values().map(|row| row.marker));
+    deferred.extend(when_observation.iter().map(|row| row.marker));
     let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
         let mut receipt = watch.result?.ok()?;
         receipt.seal_reader_returns(&planner.iteration_actions)?;
@@ -385,6 +398,7 @@ pub(super) fn finish_analyzed_planner(
         drops,
         conditional_receiver_drops,
         deferred,
+        when_observation,
         prepared_partial_resources,
         prepared_loop_resources,
     })

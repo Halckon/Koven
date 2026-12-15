@@ -1,14 +1,14 @@
 # SPEC-0965：koven.io.Directory.list
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.io.Directory`、`DirectoryEntry`、`directoryLoad` 原语或其宿主 helper 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `koven.io.Directory`、`DirectoryEntry`、`directoryLoad` 原语或其宿主 helper 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2（标准源授权）、4/5（native 目录枚举） |
-| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.84 补齐 DirectoryEntryKind 与错误归类（[启用账本](../../archive/migrations/v0.84-enablement.md)） |
+| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.85 补齐 DirectoryEntryKind 与错误归类（[启用账本](../migrations/v0.85-enablement.md)） |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
-| 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md)、[SPEC-0942](0942-stdin-read-line.md)、[SPEC-0946](0946-nullable-scalar-class-field.md) |
+| 前置 | [SPEC-0926](0926-file-io.md)、[SPEC-0942](../../specs/active/0942-stdin-read-line.md)、[SPEC-0946](../../specs/active/0946-nullable-scalar-class-field.md) |
 
 ## 背景
 
@@ -34,7 +34,7 @@ kind（File／Directory／Symlink／Other）与 `size: Long?`，读取元信息�
 4. 检查顺序：path 含 NUL（InvalidInput）→ maxEntries 为负（InvalidInput）→ 宿主错误或超上限
    （按宿主枚举顺序首个失败生效）→ 非法 UTF-8 名字（InvalidEncoding）。结果无序，因此多个错误同时
    存在时报告哪一个跨运行不确定。
-5. Guide 版本：原计划 v0.83，因 main 已以 v0.83 启用本地源码模块，顺延为 v0.84（Guide 02/13/15）。
+5. Guide 版本：main 的 v0.84 已启用指定成员测试，本条以 v0.85 启用（Guide 13/15），保留 v0.84 测试合同。
    编号原为 SPEC-0960，与所有权内核影子接入撞号，改为 SPEC-0965。
 
 ## 设计

@@ -218,10 +218,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
    - `MutableMap<K, V>` 是支持条目插入、覆盖与删除的可变独占 owning 容器；
    - 容器自身唯一拥有其底层哈希表与条目存储，因此不满足 `Copyable`；
    - 两者均预声明只读属性 `size: Int`；
-   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`，以及非空形式 `mapOf(p1, ..., pn)`、`mutableMapOf(p1, ..., pn)`（n ≥ 1，v0.86）：
-     - 与 `listOf` 同为编译器预声明构造，不依赖 `vararg`；每个实参的静态类型必须是[标准 `Pair<K, V>`](02-names-files-packages.md#标准-pair)，按值移入（`Copyable` 复制）。
-     - 定型：存在 expected `Map<K, V>` / `MutableMap<K, V>` 时，每个实参按 `Pair<K, V>` 检查；实参直接写成 `a to b` 时，`K`、`V` 分别作为 `a`、`b` 的 expected 类型（整数字面量可定型为 `Long`，`V` 可空时 `null` 可作值）。没有 expected 时由第一个实参的完整 `Pair` 类型确定 `K`、`V`，其余实参必须同型，不求公共父类型；首个实参的分量只有 `Nothing` / 无上下文 `null` 类型时不能定型。`K` 不满足 `Hashable` 报 L0161。
-     - 求值与插入：先从左到右求值全部实参，再按源码顺序插入，等价于对空 Map 依次 `put`。重复键时后者的键与值替换已有条目，条目位置保持首次出现处，被替换的旧键与旧值各析构一次；不做编译期重复键检测。实参中的 `?` 提前返回或 abort 时，已求值、尚未插入的 `Pair` 按普通临时值规则精确清理，尚未构造的 Map 不存在。
+   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`。
 3. **查询语义与借用访问 (对齐 M2B 合同)**（现行 `Map` / `MutableMap` 成员方法仅接受位置实参，不接受具名实参标签或 `&` 实参标记）：
    - 下标查询 `map[key]` 自动按 `Borrow` 模式借用 `key`，不消费调用者的键；
    - 当 `V` 满足 `Copyable` 时，返回复制的 `V?`（若键不存在则返回 `null`）；
@@ -589,6 +586,6 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   相同 K/V 的唯一 owner 与全部条目存储整体移交，源 binding 之后不可用，沿用 move 诊断。
 - 活跃借用阻止同来源 consume，沿用 loan 冲突；不 clone、不重新装填、不析构条目，
   转换后只读结果承担唯一清理义务。它不是借用视图，不改变元素能力或 nullable 表示。
-- 复制式 toMap 与反向转换仍留待后继合同；非空 `mapOf` 见上文工厂函数（v0.86）。
+- 复制式 toMap、反向转换与非空 mapOf 参数语法仍留待后继合同。
   [标准 Pair](02-names-files-packages.md#标准-pair)可独立构造。
   与插入序存储共用的布局及最终释放由内部合同保证，不得借转换引入公开只读变异。

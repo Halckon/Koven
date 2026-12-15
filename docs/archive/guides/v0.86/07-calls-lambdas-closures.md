@@ -158,14 +158,14 @@ constructor 遵守[构造规则](11-copyability-layout-construction.md#名义值
 
 泛型推导保持单向和局部：只读取本次调用中已经具有确定类型的非 lambda 实参，包括具名
 函数值；不从调用结果的 expected type、赋值后的使用、带参 lambda 的 body、未定型 lambda 参数或
-另一个文件反推类型实参；lambda 结果只按下文“lambda 结果补解”（v0.85）参与。原有特例（v0.70）：调用只有一个候选且省略类型实参时，映射到零参数
+另一个文件反推类型实参；lambda 结果只按下文“lambda 结果补解”（v0.86）参与。原有特例（v0.70）：调用只有一个候选且省略类型实参时，映射到零参数
 Function 形参、且该形参返回类型含待推导类型参数的无参 lambda，先按[无 expected 的无参 lambda](03-types-generics.md)
 定型为 `() -> R` 再参与推导（`move` literal 保留 move 身份；v0.72 起 R 同时读取 body 内的
 `return value`）；推出 `() -> Nothing`、没有任何正常结果的 lambda 不提供推导依据，仍为 L0140。overload 候选不因此由 lambda body 选择。没有 expected type 的数字字面量先按[类型规则](03-types-generics.md)的默认规则定型，再
 参与推导。因此 `identity(1)` 推导 `T = Int`，而仅在 `factory<T>(): T` 返回位置出现的 `T`
 不能从 `val value: String = factory()` 推导。
 
-**lambda 结果补解（v0.85）**：省略类型实参、且按名称、receiver、实参映射、mode 与全部非 lambda 实参过滤后
+**lambda 结果补解（v0.86）**：省略类型实参、且按名称、receiver、实参映射、mode 与全部非 lambda 实参过滤后
 **恰剩一个候选**时，推导分两段：
 
 1. 先由 receiver 与非 lambda 实参按下节结构匹配求得部分解。
