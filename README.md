@@ -1,10 +1,12 @@
-# Koven
+# Koven Programming Language
 
 [![CI](https://github.com/Halckon/koven/actions/workflows/ci.yml/badge.svg)](https://github.com/Halckon/koven/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust](https://img.shields.io/badge/rust-1.96.0-orange.svg)](rust-toolchain.toml)
 
 [English](README.md) | [简体中文](README_CN.md) | [Website](https://koven-lang.github.io/koven-site/)
+
+[Hello, Koven](https://koven-lang.github.io/koven-site/tour/practice/hello/) · [Borrowing tutorial](https://koven-lang.github.io/koven-site/tour/practice/borrowing/) · [Language reference](https://koven-lang.github.io/koven-site/spec/) · [Tutorial API](https://koven-lang.github.io/koven-site/api/) · [Roadmap](https://koven-lang.github.io/koven-site/roadmap/)
 
 **Koven** is a compiled systems programming language with Kotlin-inspired syntax, explicit ownership without a garbage collector, and LLVM native code generation. Programs are checked by a borrow checker with call-site loans — no lifetime annotations — and compiled to native executables for AArch64 macOS and x86_64 Linux.
 
