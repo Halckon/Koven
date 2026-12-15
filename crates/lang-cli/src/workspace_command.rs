@@ -1,4 +1,4 @@
-//! Select member projects for checking, building, running and graph export.
+//! Select member projects for checking, building, running, testing and graph export.
 use std::{ffi::OsString, io::Write, path::Path};
 
 use lang_cli_kernel::subcommand_dispatch::SubcommandRoute;
@@ -19,6 +19,12 @@ pub(super) fn select(
     stderr: &mut dyn Write,
 ) -> Result<Selection, CommandOutput> {
     let usage = || {
+        if route == SubcommandRoute::Test {
+            return CommandOutput::error(format!(
+                "error: expected one workspace member\n{}\n",
+                crate::test_command::USAGE
+            ));
+        }
         if route == SubcommandRoute::SourceSet {
             return CommandOutput::error(String::from(
                 "error: expected `source-set --workspace <project.toml> [--member <name>] --graph`\n",

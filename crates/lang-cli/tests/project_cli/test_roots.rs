@@ -167,49 +167,209 @@ fun testDisplay(): Unit { assertDisplayEquals("other", Guard(initial())) }
     assert_eq!(summary["not_run"], 0);
 }
 
-#[test]
-fn workspace_and_dependency_tables_cannot_silently_fall_back_to_a_single_project_test() {
-    let project = TestProject::create("test-module-boundary");
-    let manifest = test_manifest(&project);
-    let base = fs::read_to_string(&manifest).unwrap();
-    // A valid member and a discoverable test rule out incidental discovery failures.
-    project.write("src/App.ko", "fun app(): Unit {}");
-    project.write("tests/App.ko", "fun testApp(): Unit { app() }");
-    project.write(
-        "member/project.toml",
-        &base.replace("cli-project", "library"),
+fn member_graph() -> TestProject {
+    let tree = TestProject::create("test-member-graph");
+    tree.write(
+        "project.toml",
+        "schema='koven.project'\nversion=1\n[workspace]\nmembers=['app','lib','leaf']\n",
     );
-    project.write(
-        "member/src/library/Lib.ko",
-        "package library\nfun value(): Int = 1",
-    );
-    project.write("member/tests/Lib.ko", "fun testValue(): Unit {}");
-    for (table, value, selector) in [
-        ("workspace", "members = [\"member\"]", "--workspace"),
+    // The app's test root has the same spelling as the library's production root.
+    // Neither a missing test directory nor invalid test bytes in dependencies are inputs.
+    for (name, roots) in [
         (
-            "dependencies",
-            "library = { path = \"member\" }",
-            "--project",
+            "app",
+            "source-roots=['src']\ntest-roots=['tests']\n[dependencies]\nlib={path='../lib'}",
         ),
+        (
+            "lib",
+            "source-roots=['tests']\ntest-roots=['broken']\n[dependencies]\nleaf={path='../leaf'}",
+        ),
+        ("leaf", "source-roots=['base']\ntest-roots=['src']"),
     ] {
-        fs::write(&manifest, format!("{base}\n[{table}]\n{value}\n")).unwrap();
-        let check = run([
-            OsStr::new("check"),
-            OsStr::new(selector),
-            manifest.as_os_str(),
-        ]);
-        assert!(check.status.success(), "{check:?}");
-        let output = run([
-            OsStr::new("test"),
-            OsStr::new("--project"),
-            manifest.as_os_str(),
-            OsStr::new("--list"),
-        ]);
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
+        tree.write(
+            &format!("{name}/project.toml"),
+            &format!("schema='koven.project'\nversion=1\n[project]\nname='{name}'\nlanguage-version='1'\n{roots}\n"),
+        );
+    }
+    tree.write(
+        "leaf/base/leaf/Base.ko",
+        "package leaf\npublic fun base(): Int = 6",
+    );
+    tree.write("lib/broken/Bad.ko", "");
+    fs::write(tree.join("lib/broken/Bad.ko"), [0xff]).unwrap();
+    tree.write(
+        "lib/tests/lib/Lib.ko",
+        "package lib\nimport leaf.base\npublic fun value(): Int = base()\ninternal fun secret(): Int = 0\nfun testDecoy(): Unit {}",
+    );
+    tree.write(
+        "app/src/app/App.ko",
+        "package app\ninternal fun localValue(): Int = 1\nfun testProduction(): Unit {}",
+    );
+    tree.write(
+        "app/tests/app/Suite.ko",
+        r#"package app
+import lib.value
+import koven.io.File
+import koven.test.assertEquals
+fun testMember(): Unit {
+    assertEquals(7, value() + localValue())
+    val written = File.writeText("marker.txt", "member")
+}
+fun testOther(): Unit {}"#,
+    );
+    tree
+}
+
+fn member_test(tree: &TestProject, selector: &[&str], options: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kovenc"))
+        .current_dir(tree.path())
+        .args(["--message-format=json", "test"])
+        .args(selector)
+        .args(options)
+        .output()
+        .unwrap()
+}
+
+const APP: &[&str] = &["--workspace", "project.toml", "--member", "app"];
+
+#[test]
+fn member_tests_keep_unread_dependency_test_roots_protected_in_production() {
+    let tree = member_graph();
+    let manifest = tree.join("app/project.toml");
+    tree.write("app/src/app/Main.ko", "package app\nfun main(): Unit {}");
+    let check = run([
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    assert!(check.status.success(), "{check:?}");
+    let blocked = tree.join("lib/broken/Generated.ko");
+    let output = project_build(&manifest, "app.main", &blocked, None);
+    assert!(!output.status.success() && !blocked.exists(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("next source discovery"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn member_tests_select_only_owned_tests_and_run_from_the_selected_project() {
+    let tree = member_graph();
+    for selector in [APP, &["--project", "app/project.toml"]] {
+        for list in [true, false] {
+            let options: &[&str] = if list {
+                &["--list"]
+            } else {
+                &["--filter", "app.testMember"]
+            };
+            let output = member_test(&tree, selector, options);
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            let rows: Vec<Value> = std::str::from_utf8(&output.stdout)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(rows.len(), if list { 3 } else { 2 }, "{rows:?}");
+            for row in &rows {
+                assert_eq!(row["schema"], "koven.test-event");
+                assert_eq!(row["version"], 1);
+            }
+            assert_eq!(rows[0]["name"], "app.testMember");
+            assert_eq!(
+                rows[0]["location"],
+                serde_json::json!({"path":"tests/app/Suite.ko","line":5,"column":5})
+            );
+            let summary = rows.last().unwrap();
+            assert_eq!(summary["event"], "summary");
+            if list {
+                assert_eq!(rows[0]["event"], "listed");
+                assert_eq!(rows[1]["name"], "app.testOther");
+                assert_eq!(summary["selected"], 2);
+                assert!(!tree.join("app/marker.txt").exists());
+            } else {
+                assert_eq!(rows[0]["event"], "test");
+                assert_eq!(rows[0]["outcome"], "passed");
+                assert_eq!(summary["passed"], 1);
+                assert_eq!(summary["filtered_out"], 1);
+                let marker = tree.join("app/marker.txt");
+                assert_eq!(fs::read_to_string(&marker).unwrap(), "member");
+                fs::remove_file(marker).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn member_tests_keep_graph_visibility_and_qualified_diagnostic_paths() {
+    let tree = member_graph();
+    for (target, code) in [("lib.secret", "L0149"), ("leaf.base", "L0174")] {
+        tree.write(
+            "app/tests/app/Suite.ko",
+            &format!("package app\nimport {target}\nfun testBad(): Unit {{}}"),
+        );
+        let output = member_test(&tree, APP, &["--list"]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty());
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains(table),
+            std::str::from_utf8(&output.stderr)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .any(|d| d["code"] == code && d["primary"]["source"] == "app:tests/app/Suite.ko"),
             "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn member_tests_require_an_unambiguous_selection_and_allow_a_mixed_root() {
+    let tree = member_graph();
+    for selector in [
+        &["--project", "project.toml"][..],
+        &["--workspace", "project.toml"],
+        &["--workspace", "project.toml", "--member", "absent"],
+        &["--project", "app/project.toml", "--member", "app"],
+        &[
+            "--workspace",
+            "project.toml",
+            "--member",
+            "app",
+            "--member",
+            "lib",
+        ],
+        &[
+            "--workspace",
+            "project.toml",
+            "--member",
+            "app",
+            "--project",
+            "app/project.toml",
+        ],
+    ] {
+        let output = member_test(&tree, selector, &["--list"]);
+        assert_eq!(output.status.code(), Some(2), "{selector:?} {output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+    }
+
+    let manifest = test_manifest(&tree);
+    let base = fs::read_to_string(&manifest).unwrap();
+    fs::write(manifest, format!("{base}\n[workspace]\nmembers=['app']\n")).unwrap();
+    tree.write("src/Main.ko", "fun root(): Unit {}");
+    tree.write("tests/Suite.ko", "fun testRoot(): Unit { root() }");
+    for selector in [
+        &["--project", "project.toml"][..],
+        &["--workspace", "project.toml", "--member", "cli-project"],
+    ] {
+        let output = member_test(&tree, selector, &["--list"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert_eq!(
+            serde_json::from_str::<Value>(text.lines().next().unwrap()).unwrap()["name"],
+            "testRoot"
         );
     }
 }

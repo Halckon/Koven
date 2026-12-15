@@ -86,9 +86,15 @@ pub(crate) fn discover_tests(
             .chain(std::iter::once(decl.name()))
             .collect::<Vec<_>>()
             .join(".");
-        let path = sources
-            .source_name(span.source_id())
-            .map_err(UnitBuildError::Source)?;
+        // Diagnostic source names may include the project. Test events use
+        // the selected project's relative root and path, even with dependencies.
+        let input = inputs[decl.source_unit().index()];
+        let (Some(root), Some(relative)) = (input.root_identity(), input.logical_path()) else {
+            return Err(UnitBuildError::TestEntry(format!(
+                "missing test path for {name}"
+            )));
+        };
+        let path = format!("{root}/{relative}");
         let position = sources
             .position(span.source_id(), span.start())
             .map_err(UnitBuildError::Source)?;
@@ -108,7 +114,7 @@ pub(crate) fn discover_tests(
         };
         entries.push(TestEntry {
             name,
-            path: path.to_owned(),
+            path,
             line,
             column,
             returns_result,

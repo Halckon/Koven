@@ -1,4 +1,7 @@
-//! `textDocument/selectionRange`（智能扩展选区）实现：按 AST 层级由内向外构建严格嵌套的选区链。
+//! `textDocument/selectionRange` 智能扩选实现（按 AST 与词法层级由内向外构建严格嵌套选区链）。
+//!
+//! 在 token 边界处优先选择从光标起始或严格包含光标的 token（`start <= offset < end`），
+//! 避免在 `a+b` 的 `+` 起始列错误回退到前一个 token `a`。
 
 use lang_frontend::{
     lexer::{LexemeKind, lex},
@@ -20,100 +23,52 @@ pub(crate) fn selection_ranges(
 ) -> Result<Vec<SelectionRange>, PositionMappingError> {
     let sources = snapshot.name_snapshot().sources();
     let Ok(text) = sources.source_text(source_id) else {
-        return Ok(Vec::new());
+        return Ok(positions
+            .iter()
+            .map(|&p| SelectionRange {
+                range: Range::new(p, p),
+                parent: None,
+            })
+            .collect());
     };
     let parsed_file = snapshot
         .name_snapshot()
         .parsed_files()
         .iter()
         .find(|p| p.source_id() == source_id);
-    let tokens: Vec<Span> = lex(sources, source_id)
+
+    // 1. Collect all non-trivia token byte spans.
+    let token_spans: Vec<(usize, usize)> = lex(sources, source_id)
         .map(|lexed| {
             lexed
                 .lexemes()
                 .iter()
-                .filter(|tok| !matches!(tok.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof))
-                .map(|tok| tok.span())
-                .filter(|span| !span.is_empty())
+                .filter(|l| !matches!(l.kind(), LexemeKind::Trivia(_) | LexemeKind::Eof))
+                .map(|l| (l.span().start(), l.span().end()))
+                .filter(|&(s, e)| s < e && e <= text.len())
                 .collect()
         })
         .unwrap_or_default();
 
-    let mut out = Vec::with_capacity(positions.len());
-    for &position in positions {
-        let Some(offset) = byte_offset(sources, source_id, position)? else {
-            out.push(SelectionRange {
-                range: Range::new(position, position),
-                parent: None,
-            });
-            continue;
-        };
-        let chain = collect_nested_spans(parsed_file, &tokens, text.len(), offset);
-        let mut current: Option<SelectionRange> = None;
-        for (start, end) in chain.into_iter().rev() {
-            let range = Range::new(
-                utf16_position(sources, source_id, start)?,
-                utf16_position(sources, source_id, end)?,
-            );
-            current = Some(SelectionRange {
-                range,
-                parent: current.map(Box::new),
-            });
-        }
-        out.push(current.unwrap_or_else(|| SelectionRange {
-            range: Range::new(position, position),
-            parent: None,
-        }));
-    }
-    Ok(out)
-}
-
-fn collect_nested_spans(
-    parsed_file: Option<&ParsedFile>,
-    tokens: &[Span],
-    text_len: usize,
-    offset: usize,
-) -> Vec<(usize, usize)> {
-    let mut candidates: Vec<(usize, usize)> = Vec::new();
-
-    // 1. Prefer the token strictly covering `offset` (`start <= offset < end`);
-    //    when present, anchor AST containment to that token so a left-adjacent token/AST
-    //    ending at `offset` (e.g., `a` at `a|+b`) cannot hijack the innermost selection.
-    let strict_tok = tokens
-        .iter()
-        .copied()
-        .find(|s| s.start() <= offset && offset < s.end());
-    let anchor_tok = strict_tok.or_else(|| {
-        tokens
-            .iter()
-            .copied()
-            .find(|s| s.start() <= offset && offset <= s.end())
-    });
-
+    // 2. Collect all AST node byte spans + full document span.
+    let mut ast_spans: Vec<(usize, usize)> = Vec::new();
     let mut push_span = |span: Span| {
-        if span.is_empty() {
-            return;
-        }
-        let covers = match strict_tok {
-            Some(tok) => span.start() <= tok.start() && tok.end() <= span.end(),
-            None => span.start() <= offset && offset <= span.end(),
-        };
-        if covers {
-            candidates.push((span.start(), span.end()));
+        if span.source_id() == source_id && span.start() < span.end() && span.end() <= text.len() {
+            ast_spans.push((span.start(), span.end()));
         }
     };
-
-    if let Some(tok) = anchor_tok {
-        push_span(tok);
-    }
-
-    // 2. Collect all AST node spans containing `offset`.
     if let Some(parsed) = parsed_file {
         if let Some(pkg) = parsed.package() {
             push_span(pkg.span);
         }
         for imp in parsed.imports() {
             push_span(imp.span);
+        }
+        for (_, node) in parsed.ast().items().iter() {
+            push_span(node.span());
+        }
+        for (_, node) in parsed.ast().statements().iter() {
+            push_span(node.span());
         }
         for (_, node) in parsed.ast().expressions().iter() {
             match node.payload() {
@@ -125,36 +80,108 @@ fn collect_nested_spans(
             }
             push_span(node.span());
         }
-        for (_, node) in parsed.ast().statements().iter() {
-            push_span(node.span());
-        }
         for (_, node) in parsed.ast().type_refs().iter() {
             push_span(node.span());
         }
-        for (_, node) in parsed.ast().items().iter() {
-            push_span(node.span());
+    }
+    if !text.is_empty() {
+        ast_spans.push((0, text.len()));
+    }
+
+    let mut out = Vec::with_capacity(positions.len());
+    for &pos in positions {
+        let Some(offset) = byte_offset(sources, source_id, pos)? else {
+            out.push(SelectionRange {
+                range: Range::new(pos, pos),
+                parent: None,
+            });
+            continue;
+        };
+        let chain = collect_nested_spans(&token_spans, &ast_spans, offset);
+        let mut parent: Option<Box<SelectionRange>> = None;
+        for (start, end) in chain.into_iter().rev() {
+            let range = Range::new(
+                utf16_position(sources, source_id, start)?,
+                utf16_position(sources, source_id, end)?,
+            );
+            parent = Some(Box::new(SelectionRange { range, parent }));
         }
+        out.push(*parent.unwrap_or_else(|| {
+            Box::new(SelectionRange {
+                range: Range::new(pos, pos),
+                parent: None,
+            })
+        }));
     }
+    Ok(out)
+}
 
-    // 3. Full document root span.
-    if text_len > 0 {
-        candidates.push((0, text_len));
-    }
+fn collect_nested_spans(
+    token_spans: &[(usize, usize)],
+    ast_spans: &[(usize, usize)],
+    offset: usize,
+) -> Vec<(usize, usize)> {
+    let interior_tok = token_spans
+        .iter()
+        .copied()
+        .filter(|&(s, e)| s <= offset && offset < e)
+        .min_by_key(|&(s, e)| e - s);
 
-    // Sort from narrowest to widest and retain a strictly monotonic enclosing chain.
-    candidates.sort_by_key(|&(start, end)| (end.saturating_sub(start), start));
-    candidates.dedup();
+    let anchor = interior_tok.or_else(|| {
+        token_spans
+            .iter()
+            .copied()
+            .filter(|&(s, e)| s < offset && offset == e)
+            .min_by_key(|&(s, e)| e - s)
+    });
 
-    let mut chain: Vec<(usize, usize)> = Vec::new();
-    for span in candidates {
-        match chain.last().copied() {
-            None => chain.push(span),
-            Some(prev) => {
-                if span.0 <= prev.0 && prev.1 <= span.1 && span != prev {
-                    chain.push(span);
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    if let Some(tok) = anchor {
+        candidates.push(tok);
+        for &(s, e) in ast_spans {
+            if s <= tok.0 && tok.1 <= e {
+                candidates.push((s, e));
+            }
+        }
+    } else {
+        let mut has_interior = false;
+        for &(s, e) in ast_spans {
+            if s <= offset && offset < e {
+                has_interior = true;
+                candidates.push((s, e));
+            }
+        }
+        if !has_interior {
+            for &(s, e) in ast_spans {
+                if s <= offset && offset <= e {
+                    candidates.push((s, e));
                 }
             }
         }
     }
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    candidates.sort_by(|a, b| {
+        (a.1 - a.0)
+            .cmp(&(b.1 - b.0))
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    candidates.dedup();
+
+    let mut chain: Vec<(usize, usize)> = Vec::new();
+    for span in candidates {
+        if let Some(&prev) = chain.last() {
+            if span.0 <= prev.0 && prev.1 <= span.1 && span != prev {
+                chain.push(span);
+            }
+        } else {
+            chain.push(span);
+        }
+    }
+    let _ = ParsedFile::ast;
     chain
 }
