@@ -1,10 +1,12 @@
-# Koven
+# Koven 系统编程语言
 
 [![CI](https://github.com/Halckon/koven/actions/workflows/ci.yml/badge.svg)](https://github.com/Halckon/koven/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust](https://img.shields.io/badge/rust-1.96.0-orange.svg)](rust-toolchain.toml)
 
 [English](README.md) | [简体中文](README_CN.md) | [官网](https://koven-lang.github.io/koven-site/)
+
+[编译第一个程序](https://koven-lang.github.io/koven-site/tour/practice/hello/) · [共享借用教程](https://koven-lang.github.io/koven-site/tour/practice/borrowing/) · [语言规范](https://koven-lang.github.io/koven-site/spec/) · [教程 API](https://koven-lang.github.io/koven-site/api/) · [路线图](https://koven-lang.github.io/koven-site/roadmap/)
 
 **Koven** 是一门编译型系统编程语言，采用 Kotlin 风格语法、无垃圾回收（No-GC）的显式所有权模型与 LLVM 原生代码生成。编译器通过调用期借用检查器（borrow checker）验证所有权与借用，无需手动标注生命周期，直接编译为 AArch64 macOS 与 x86_64 Linux 本机可执行文件。
 
