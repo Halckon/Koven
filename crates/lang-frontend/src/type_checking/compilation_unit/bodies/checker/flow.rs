@@ -577,7 +577,7 @@ impl BodyChecker<'_> {
 
     pub(super) fn is_stable_flow_root(&self, key: FlowKey) -> bool {
         match key {
-            FlowKey::Symbol(symbol) => self.stable_flow_symbols.contains(&symbol),
+            FlowKey::Symbol(symbol) => self.indexes.stable_flow_symbols.contains(&symbol),
             FlowKey::This => self.current_receiver.is_some(),
         }
     }
