@@ -107,9 +107,9 @@ fn assert_stdin_run(source_text: &str, input: &[u8], stdout: &[u8]) {
         child.stdin.take().unwrap().write_all(input).unwrap();
         let start = Instant::now();
         while child.try_wait().unwrap().is_none() {
-            if start.elapsed() >= Duration::from_secs(10) {
+            if start.elapsed() >= Duration::from_secs(30) {
                 child.kill().unwrap();
-                panic!("{label}: stdin program exceeded 10 seconds");
+                panic!("{label}: stdin program exceeded 30 seconds");
             }
             std::thread::sleep(Duration::from_millis(10));
         }

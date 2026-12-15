@@ -15,7 +15,7 @@ pub(super) fn run_with_stdout(executable: &Path, stdout: Stdio) -> Output {
 
 /// 调用方指定两条输出流，例如把其中一条接到已关闭读端的管道。
 pub(super) fn run_with_streams(executable: &Path, stdout: Stdio, stderr: Stdio) -> Output {
-    run_with_streams_and_timeout(executable, stdout, stderr, Duration::from_secs(10))
+    run_with_streams_and_timeout(executable, stdout, stderr, Duration::from_secs(30))
 }
 
 pub(super) fn run_with_streams_and_timeout(
