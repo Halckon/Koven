@@ -48,7 +48,7 @@ concurrency:
 
 jobs:
   lean4-model-proof:
-    name: F6 Lean 4 Model Proofs (all 170 F6 slices, 1026 theorems)
+    name: F6 Lean 4 Model Proofs (all 166 F6 slices, 1000 theorems)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -66,7 +66,7 @@ jobs:
             curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Build and verify all 170 F6 Lean 4 slices (1026 theorems)
+      - name: Build and verify all 166 F6 Lean 4 slices (1000 theorems)
         run: python3 scripts/verify_f6_lean.py
 
   kani-frontend-heavy:
@@ -390,7 +390,7 @@ jobs:
             --harness verify_lsp_server_definition_response_shape_full_usize
 
   kani-cli-kernel:
-    name: "F6 Kani (lang-cli-kernel, zero LLVM: 135 harnesses)"
+    name: "F6 Kani (lang-cli-kernel, zero LLVM: 122 harnesses)"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -414,7 +414,7 @@ jobs:
           if [ ! -x "$HOME/.kani/kani-0.68.0/toolchain/bin/rustc" ]; then
             cargo kani setup
           fi
-      - name: "Run F6 Kani (lang-cli-kernel, zero LLVM: 135 harnesses)"
+      - name: "Run F6 Kani (lang-cli-kernel, zero LLVM: 122 harnesses)"
         run: |
           cargo kani -p lang-cli-kernel --lib \
             --harness verify_cli_parse_global_message_format_cases \
@@ -465,9 +465,6 @@ jobs:
             --harness verify_cli_single_entry_decision_full_usize \
             --harness verify_cli_project_entry_decision_full_usize \
             --harness verify_cli_project_entry_precedence_full_usize \
-            --harness verify_cli_d10_object_args_full_usize \
-            --harness verify_cli_d10_output_path_guard_exhaustive \
-            --harness verify_cli_d10_failure_exit_code_exhaustive \
             --harness verify_cli_project_output_guard_exhaustive \
             --harness verify_cli_project_output_guard_ok_iff_exhaustive \
             --harness verify_cli_project_user_pair_full_usize \
@@ -481,11 +478,7 @@ jobs:
             --harness verify_cli_unit_intake_loop_requires_single_exhaustive \
             --harness verify_cli_unit_display_completion_partition_exhaustive \
             --harness verify_cli_subcommand_missing_and_help_exhaustive \
-            --harness verify_cli_subcommand_experimental_feature_gate_exhaustive \
-            --harness verify_cli_subcommand_core_commands_independent_of_feature \
-            --harness verify_cli_d10_split_args_full_usize \
-            --harness verify_cli_d10_split_args_wrong_arity_rejected_full_usize \
-            --harness verify_cli_d10_split_sources_distinct_exhaustive \
+            --harness verify_cli_subcommand_core_commands_routed \
             --harness verify_cli_resource_intake_requires_single_caller_and_distinct_owner_body \
             --harness verify_cli_resource_intake_pair_symmetric_full_u32 \
             --harness verify_cli_resource_intake_rejects_extra_column_and_non_nominal \
@@ -534,9 +527,6 @@ jobs:
             --harness verify_cli_build_cleanup_failed_always_two_full_u8 \
             --harness verify_cli_build_cleanup_ok_preserves_base_full_u8 \
             --harness verify_cli_build_cleanup_constants \
-            --harness verify_cli_d10_output_initial_proceed_iff_exhaustive \
-            --harness verify_cli_d10_output_resolved_ok_iff_exhaustive \
-            --harness verify_cli_d10_output_overlap_always_rejected_when_dir_exhaustive \
             --harness verify_cli_ko_output_discovery_iff_exhaustive \
             --harness verify_cli_non_ko_never_enters_discovery_exhaustive \
             --harness verify_cli_ko_extension_bytes_exact \
@@ -548,10 +538,7 @@ jobs:
             --harness verify_cli_selector_valid_iff_full_usize \
             --harness verify_cli_pkg_component_match_iff_exhaustive \
             --harness verify_cli_pkg_component_non_normal_rejected_exhaustive \
-            --harness verify_cli_logical_segment_count_ge_one_full_usize \
-            --harness verify_cli_d10_admission_empty_is_deferred_exhaustive \
-            --harness verify_cli_d10_admission_nonempty_is_diagnostics_exhaustive \
-            --harness verify_cli_d10_admission_partition_exhaustive
+            --harness verify_cli_logical_segment_count_ge_one_full_usize
 
   kani-codegen-kernel:
     name: "F6 Kani (lang-codegen-kernel, zero LLVM: 135 harnesses)"
@@ -718,7 +705,7 @@ jobs:
             --harness verify_consume_or_drop_rejects_range_view
 
   kani-bounded-rust:
-    name: F6 Kani Bounded Rust Proofs (all 170 F6 slices, 503 harnesses)
+    name: F6 Kani Bounded Rust Proofs (all 166 F6 slices, 490 harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs:
@@ -728,5 +715,5 @@ jobs:
       - kani-cli-kernel
       - kani-codegen-kernel
     steps:
-      - name: All 5 parallel Kani shards succeeded (503 harnesses)
-        run: echo "All 503 F6 Kani harnesses verified across 5 parallel shards."
+      - name: All 5 parallel Kani shards succeeded (490 harnesses)
+        run: echo "All 490 F6 Kani harnesses verified across 5 parallel shards."

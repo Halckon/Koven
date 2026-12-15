@@ -10,8 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "fun view(source: String): borrow String from source = source\n\
 fun observe(left: String, right: String) { println(left); println(right) }\n\
@@ -31,7 +30,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -73,17 +72,42 @@ fn later_shared_uses_of_a_shared_reserved_root_are_projected() {
 }
 
 #[test]
-fn other_accesses_to_a_reserved_root_stay_out_of_scope() {
-    // 若照常投影，调换后的顺序会让这些前端拒绝的写法被内核接受或换成别的诊断。
+fn other_accesses_to_a_reserved_root_conflict_where_the_frontend_reports() {
+    // 后续操作数求值期间以隐藏共享借用保持保留：移出或独占借用已共享保留的根（含分支内）由内核在
+    // 嵌套处判定，与前端 L0135 同处。
+    for (function, at) in [
+        (
+            "fun f() { val source = \"kept\".clone(); obs2(view(source), eat(source)) }",
+            62,
+        ),
+        (
+            "fun f() { var source = \"kept\".clone(); obs2(view(source), poke(&source)); consume(source) }",
+            63,
+        ),
+        (
+            "fun f() { var source = \"kept\".clone(); obs2(source, poke(&source)) }",
+            57,
+        ),
+        (
+            "fun f() { val source = \"kept\".clone(); obs2(source, eat(source)) }",
+            56,
+        ),
+        (
+            "fun f(c: Boolean) { var s = \"kept\".clone(); obs2(s, if (c) poke(&s) else 2); consume(s) }",
+            64,
+        ),
+        (
+            "fun f(c: Boolean) { val s = \"kept\".clone(); obs2(s, if (c) eat(s) else 2) }",
+            63,
+        ),
+    ] {
+        assert_eq!(judged(function), Some(("LOAN_CONFLICT", at)), "{function}");
+    }
+}
+
+#[test]
+fn accesses_after_an_own_or_inout_reservation_stay_out_of_scope() {
     for function in [
-        // 后续操作数移出或独占借用已共享保留的根（L0135）。
-        "fun f() { val source = \"kept\".clone(); obs2(view(source), eat(source)) }",
-        "fun f() { var source = \"kept\".clone(); obs2(view(source), poke(&source)); consume(source) }",
-        "fun f() { var source = \"kept\".clone(); obs2(source, poke(&source)) }",
-        "fun f() { val source = \"kept\".clone(); obs2(source, eat(source)) }",
-        // 后续操作数在分支里移出或独占借用已保留的根（L0135）：扫描只覆盖当前块，分块即范围外。
-        "fun f(c: Boolean) { var s = \"kept\".clone(); obs2(s, if (c) poke(&s) else 2); consume(s) }",
-        "fun f(c: Boolean) { val s = \"kept\".clone(); obs2(s, if (c) eat(s) else 2) }",
         // 同一根先 Shared、后 Own 保留，后续操作数再触及（L0135）。
         "fun g3(a: String, own b: String, n: Int) {}\nfun f() { val s = \"kept\".clone(); g3(view(s), s, size(s)) }",
         // 前面的保留是 Own 或 Inout，后续操作数只读（L0131、L0135）。

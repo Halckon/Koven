@@ -4,12 +4,14 @@
 
 ## Workspace 边界
 
-根 workspace 固定包含六个 member，依赖保持单向且无环：
+根 workspace 固定包含八个 member，依赖保持单向且无环：
 
 | Crate | 当前职责 | 直接 workspace 依赖 |
 |---|---|---|
-| `lang-frontend` | Source/Span、Lexer、Parser/AST、名称、类型、所有权、纯分析 snapshot、诊断、formatter | 无 |
-| `lang-codegen` | typed SSA、验证、frontend lowering、LLVM、object 生成 | `lang-frontend`、`inkwell` |
+| `lang-frontend` | Source/Span、Lexer、Parser/AST、名称、类型、所有权、纯分析 snapshot、诊断、formatter | `lang-frontend-kernel` |
+| `lang-frontend-kernel` | 零依赖的所有权纯判定内核（[ADR-0048](../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md)）；`lang-frontend` 仅在影子对照中调用，不参与生产判定 | 无 |
+| `lang-codegen` | typed SSA、验证、frontend lowering、LLVM、object 生成 | `lang-frontend`、`lang-codegen-kernel`、`inkwell` |
+| `lang-codegen-kernel` | 零 LLVM 依赖的 Codegen 纯算法内核，供 F6 证明共用 | 无 |
 | `lang-cli` | `kovenc` 命令、诊断渲染、project discovery、链接与运行 | `lang-frontend`、`lang-codegen`、`lang-cli-kernel` |
 | `lang-cli-kernel` | 零第三方/零 LLVM 依赖的 CLI 纯算法内核，供 CLI 与 F6 证明共用 | 无 |
 | `lang-lsp` | stdio LSP、单文档和 source-set 会话、诊断与 definition adapter | `lang-frontend` |
@@ -19,7 +21,7 @@
 `Cargo.lock` 为准。LLVM 只出现在 `lang-codegen` 内，frontend 类型和 AST 不暴露 LLVM 表示。
 
 `scripts/check_workspace_dependencies.py`从`cargo metadata --locked --offline --no-deps`核对
-六成员和五条允许内部直接声明边；normal/dev/build、target、optional和rename声明都参与检查。
+八成员和七条允许内部直接声明边；normal/dev/build、target、optional和rename声明都参与检查。
 非成员path、重复边和反向边被拒绝。它不声称验证transitive graph、patch、Cargo配置或lock freshness。
 
 ## 编译数据流
@@ -182,3 +184,13 @@ frontend 只消费宿主明确提供的输入，不隐式读取文件系统。
 - 稳定输出按逻辑身份排序，不依赖 source 加载顺序或随机哈希迭代。
 - frontend 只发布语义事实；codegen 不重新执行名称选择或类型推断。
 - CLI/LSP 负责 IO 和协议适配；库层不直接打印用户诊断。
+
+### 条件资源接收者和 Result 错误退出
+
+普通 Unit 路径按 [SPEC-0933](../specs/active/0933-conditional-resource-result-propagation.md) 校验条件分支的消费式接收者。Unit 认证精确调用、根绑定和 Move 事实；Refine 将同一错误载体的返回与其普通清理事实绑定，同时保留正常合流处的 owner carrier。此处不定义 Socket runtime 或新的进程入口合同。
+
+[SPEC-0943](../specs/active/0943-conditional-resource-observation.md) 将获取、借用观察和条件消费绑定到同一资源根。观察失败时调用方仍负责清理，消费失败时已交付资源；两条错误边不能共用无条件析构。静态获取支持已验证的纯 Copyable 嵌套请求；项目入口以宿主追加时记录的 SourceId 区分标准资源与用户双源，校验实际消费成员，不按包名授权。
+
+### 普通类字段返回和插值
+
+[SPEC-0934](../specs/active/0934-ordinary-class-return-and-string-interpolation.md) 复用普通 Unit 的字段投影和清理事实。标量字段在两条路都可达的 `if` 分支内提前返回、且精确匹配原 owner 的已发布清理时才触发 Refine；直接 String 字段在插值片段追加完成之后结束临时投影借用，不结束来自调用方的父借用。

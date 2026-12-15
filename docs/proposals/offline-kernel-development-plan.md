@@ -18,7 +18,7 @@
 
 当前有两个独立的私有 Cargo 工作区。Python 包继续提供参考演算、图模型和差分入口。各实现的判定分别保留，便于轮换 v1 时定位差异。
 
-- [Rust 内核](../../scripts/loan_kernel/rust/Cargo.toml)只用标准库。`input` 定义中立输入，`graph` 校验结构，`ownership` 检查可用性。无环路径上的 `cleanup` 消费检查成功的产物。字段、接收者和返回来源查询各有自己的输入范围。
+- [Rust 内核](../../crates/lang-frontend-kernel/Cargo.toml)只用标准库。`input` 定义中立输入，`graph` 校验结构，`ownership` 检查可用性。无环路径上的 `cleanup` 消费检查成功的产物。字段、接收者和返回来源查询各有自己的输入范围。
 - [Phase 2 重放宿主](../../scripts/loan_kernel/phase2_replay/Cargo.toml)通过两条本地测试依赖连接内核和 `lang-frontend`。解析后的声明、类型和源码区间在宿主转换。轮换前端时先固定宿主提交，按下节协议分别重放。
 - [生产工作区检查](../../scripts/check_workspace_dependencies.py)维护生产成员与直接依赖。主干 `49e25944c69eb7d45bcb65ceed0fb44df5f1c3a6` 有六个成员，其中的 `lang-cli-kernel` 属于 CLI。两个离线包都不在其中。
 
@@ -42,7 +42,7 @@ v1 推进时，先在同一套图、语料和预期上重放旧、新两份编�
 
 上述固定提交覆盖一个已初始化的 MoveOnly 根、一级普通字段和单个 Own 实参。它验证正常调用路径上的复制与交付。原生析构时机、跨 Unit 和生产阶段交接继续按各自的验收记录推进。轮换 v1 时先用 Git 核对两次检出中的宿主、内核和四份语料是否相同，再运行同一命令。记录有变化的输入，保留 P0 的编译器差分作为独立对照。专用原型 CI 随离线切片变更运行。仅前端源码或 manifest 变更时，由 v1 基线轮换在目标提交重放，或使用专用工作流的手动入口。
 
-当前单文件的字段交付与字段重借共用声明表校验。同一实例化类型中，一个字段声明只占一个下标，重复访问复用该下标。否则同一字段可能同时被登记为可复制和只能移动。不同实例化可以共享完整的声明区间并得到不同类型，重借还要求声明的可写性一致。区间部分重叠或身份重复时，整个查询返回 `Invalid`，即使错误表项尚未使用。可在[输入回归](../../scripts/loan_kernel/rust/tests/field_inputs.rs)中复验。这个检查约束宿主交付的中立输入。
+当前单文件的字段交付与字段重借共用声明表校验。同一实例化类型中，一个字段声明只占一个下标，重复访问复用该下标。否则同一字段可能同时被登记为可复制和只能移动。不同实例化可以共享完整的声明区间并得到不同类型，重借还要求声明的可写性一致。区间部分重叠或身份重复时，整个查询返回 `Invalid`，即使错误表项尚未使用。可在[输入回归](../../crates/lang-frontend-kernel/tests/field_inputs.rs)中复验。这个检查约束宿主交付的中立输入。
 
 后续字段宿主沿同一根读取非空直接调用中的各个显式 Own 实参，按源码顺序提交用途，按已解析的形参下标取得实例化类型和声明区间。`both(value = h.n, all = h)` 先复制 Int 字段，再移交整值；交换为 `both(all = h, value = h.n)` 时，字段读取命中 L0131，两个关联区间分别指向先前交付的 `h` 和 `value` 形参。任一实参超出范围就不能提交该调用的投影。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test fields field_cases` 可复验混合及逆序具名调用、同类型泛型形参、L0132 与范围外实参。
 
@@ -193,7 +193,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 ## P1 离线实现与验收
 
-独立 [Rust package](../../scripts/loan_kernel/rust/Cargo.toml) 只依赖标准库。首轮验收时，根 workspace 的 `cargo metadata --no-deps` 列五个成员，试验 manifest 的同一命令只列试验 package。当前边界见[模块与 crate 边界](#模块与-crate-边界)。入口依次是 `graph::validate`、`ownership::analyze` 和 `cleanup::plan` / `cleanup::verify`。每一层只读上一层的成功产物。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml` 可同时重放库测试和 Python 同图对照，宿主需要 `python3`。专用原型工作流已配置同一门禁。
+独立 [Rust package](../../crates/lang-frontend-kernel/Cargo.toml) 只依赖标准库。首轮验收时，根 workspace 的 `cargo metadata --no-deps` 列五个成员，试验 manifest 的同一命令只列试验 package。当前边界见[模块与 crate 边界](#模块与-crate-边界)。入口依次是 `graph::validate`、`ownership::analyze` 和 `cleanup::plan` / `cleanup::verify`。每一层只读上一层的成功产物。运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml` 可同时重放库测试和 Python 同图对照，宿主需要 `python3`。专用原型工作流已配置同一门禁。
 
 - `Op::CallUnit` 限于已解析的直接函数、按位置传递的具名整值局部、正常返回 `Unit`。一级共享字段另由上节的 `Op::CallSharedFieldOwn` 表示。实参按源码顺序建立 Shared/Inout 或交付 Own，拒绝保留访问和冲突来源的字节区间。当前层的借用在这次调用返回时结束。
 - 清理器在每条返回路径记录当前 owner 和最初的 `Init` 身份。候选漏掉空路径、错绑资源、遗漏、重复或逆序错误均可复现。遇到可达的 `Inout` 调用，所有权检查仍可通过；精确身份清理返回范围外，因为被调方可替换槽内资源。
@@ -209,7 +209,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 9249982455295acf00637b71cd2946fe56
 
 ### 方法接收者在实参求值期间的借用
 
-[Rust 接收者检查](../../scripts/loan_kernel/rust/src/receiver.rs)验证一次已解析的同步 `inout` 方法调用。宿主提供已初始化的整值 Own 根、接收者和实参的根身份，以及实参求值与调用激活的源码位置。入口假定涉及的根没有既有活跃借用，实参只产生一个效果。嵌套调用正常返回时结束的共享借用允许激活；交给外层方法的共享借用持续至该方法返回。同一根在预留期间被移动时立即产生冲突。此查询的成功结果只覆盖本次调用的借用关系。
+[Rust 接收者检查](../../crates/lang-frontend-kernel/src/receiver.rs)验证一次已解析的同步 `inout` 方法调用。宿主提供已初始化的整值 Own 根、接收者和实参的根身份，以及实参求值与调用激活的源码位置。入口假定涉及的根没有既有活跃借用，实参只产生一个效果。嵌套调用正常返回时结束的共享借用允许激活；交给外层方法的共享借用持续至该方法返回。同一根在预留期间被移动时立即产生冲突。此查询的成功结果只覆盖本次调用的借用关系。
 
 两份 P0 固定编译器分别运行三个现有 `.ko` 样例。结果与 [Rust 源码锚点测试](../../scripts/loan_kernel/rust/tests/receiver.rs)和 [Python 中立图](../../scripts/loan_kernel/ir1_receiver_calls.py)一致。
 
@@ -239,7 +239,7 @@ python3 -m scripts.loan_kernel.ir1_receiver_calls --compiler "$KOVENC" \
 
 按模板和源码摘要复用四份历史编译器账本，新宿主对同一批 12 例逐项匹配。另用 `728508a6a9945587526865b741e373752c982a1c` 和 `b71aa5d43a89d1202d57a493e9607b90e40838fa` 各执行五份静态对照。加入同名重载和形参文本相同的无关函数后，交换声明顺序只改变形参区间。再插入中文注释、改名，三个区间均按实际源码匹配。改为交付异根并归还接收者时双方都接受。这五份对照单独计数。
 
-**调用后立即返回。** [接收者检查](../../scripts/loan_kernel/rust/src/receiver.rs)先核对返回根和区间，再判断调用。调用成功时，唯一可能使返回根不可用的操作是内层 Own 交付。此时内核在返回名处报 `MOVE_UNAVAILABLE`，宿主用 `prior_move` 单列消费实参。该推断只适用于已初始化、调用与返回之间没有其他操作的根。
+**调用后立即返回。** [接收者检查](../../crates/lang-frontend-kernel/src/receiver.rs)先核对返回根和区间，再判断调用。调用成功时，唯一可能使返回根不可用的操作是内层 Own 交付。此时内核在返回名处报 `MOVE_UNAVAILABLE`，宿主用 `prior_move` 单列消费实参。该推断只适用于已初始化、调用与返回之间没有其他操作的根。
 
 在上述差分命令末尾加 `--return-moves` 可单独验证四例。它只改变移动组的返回根，默认 12 例及 #518 分母保持不变。上述两版编译器各执行四次 `check`，均只报一条错误。宿主与保存的同输入诊断逐项匹配。
 
@@ -280,7 +280,7 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 | 10 | 1,024 | 21,504 | 21 |
 | 11 | 超出全图预算 | 无计划 | 23 |
 
-在 macOS arm64、Rust 1.96.0 的 release 构建上，七次独立进程的中位数为深度 10 全图 670 µs、全左路径 1.25 µs。两次调用各自交付表中所列的不同覆盖范围。深度 11 的单路径仍交付预期 owner 和初始化点。回归另用两臂产生不同资源、条件消费至空出口的手写图，并在 Rust/Python 条件清理对照中核对两种 Rust 入口。 [定向验收](../../scripts/loan_kernel/rust/tests/selected_cleanup.rs)
+在 macOS arm64、Rust 1.96.0 的 release 构建上，七次独立进程的中位数为深度 10 全图 670 µs、全左路径 1.25 µs。两次调用各自交付表中所列的不同覆盖范围。深度 11 的单路径仍交付预期 owner 和初始化点。回归另用两臂产生不同资源、条件消费至空出口的手写图，并在 Rust/Python 条件清理对照中核对两种 Rust 入口。 [定向验收](../../crates/lang-frontend-kernel/tests/selected_cleanup.rs)
 
 ### 同一返回块的全路径一致性
 
@@ -307,7 +307,7 @@ Rust/Python 全路径清理差分显式使用相同预算。十个串联菱形�
 
 ### 返回析构的占用标志
 
-`cleanup::return_flags(&checked)` 为至少在一个出口条件持有的槽分配标志，初值为 false。初始化置位，移出和同步调用的 Own 实参清位，整值转移先清来源再置目标。到达出口时按该出口摘要的逆声明序析构，无条件槽直接执行，条件槽读取自己的标志。一个槽有多个可能的初始化点时，实际持有的值只析构一次。输入限正常返回的无环根作用域图。[离线实现](../../scripts/loan_kernel/rust/src/cleanup/flags.rs)
+`cleanup::return_flags(&checked)` 为至少在一个出口条件持有的槽分配标志，初值为 false。初始化置位，移出和同步调用的 Own 实参清位，整值转移先清来源再置目标。到达出口时按该出口摘要的逆声明序析构，无条件槽直接执行，条件槽读取自己的标志。一个槽有多个可能的初始化点时，实际持有的值只析构一次。输入限正常返回的无环根作用域图。[离线实现](../../crates/lang-frontend-kernel/src/cleanup/flags.rs)
 
 在提交 `1e1c71be2794af4ff4fcd5f46f3e1174b258b9c8` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test uniform_returns return_flags::` 可重放 7 项定向测试。小图按实际路径执行标志写入并核对完整析构顺序；30 次分支合流的图只需为一个槽写一次标志。另在临时测试中用 512 个三前驱组合核对两个出口的来源集合与 2,048 条路径的持有者顺序。[定向测试](../../scripts/loan_kernel/rust/tests/return_flags/mod.rs) · [三前驱输入与独立期望](https://github.com/Halckon/Koven/blob/1c60710fc0cafeaa324fafd8b4bd1b401e7e1997/scripts/loan_kernel/rust/tests/uniform_returns.rs)
 
@@ -346,7 +346,7 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 ### 覆盖时析构旧实例
 
-`ReplaceFresh` 表示同类型新资源的 RHS 已正常完成，即将提交给指定可变槽。声明仍用 `Init`。内核根据赋值点的占用状态决定是否析构旧值；新值的身份取自这次赋值的位置。具体轨迹用 `Overwrite` 记录被替换的旧实例，返回清理接口只列出出口仍持有的实例。[覆盖轨迹回归](../../scripts/loan_kernel/rust/tests/fresh_replacement.rs)
+`ReplaceFresh` 表示同类型新资源的 RHS 已正常完成，即将提交给指定可变槽。声明仍用 `Init`。内核根据赋值点的占用状态决定是否析构旧值；新值的身份取自这次赋值的位置。具体轨迹用 `Overwrite` 记录被替换的旧实例，返回清理接口只列出出口仍持有的实例。[覆盖轨迹回归](../../crates/lang-frontend-kernel/tests/fresh_replacement.rs)
 
 在条件移交后合流再赋值，两条路径在共同出口都持有新实例。只有保留旧实例的路径在赋值点执行析构，因此标志要在提交新值前查询。Rust 计划同时给出覆盖位置、旧值来源、占用条件与后续标志写入。Python IR2 执行计划时，遗漏提交前的析构会报 `OVERWRITE_WITHOUT_DROP`，改成无条件析构会报 `DOUBLE_DROP`。在后续还有条件出口的图上，删掉赋值后的置位会报 `LEAK_ON_RETURN`。[标志与来源测试](../../scripts/loan_kernel/rust/tests/flag_plan/mod.rs)
 
@@ -366,7 +366,7 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 回填后追加 `original = afterHandoff(original)`，工厂接收先前从兄弟槽移来的实例。#600 和 #631（`11b3ad55735f4a035f8c774b430da1817f5c3501`，工件 SHA-256 `e4cfb048c4d8e2208b58e53b9b5614cf9183ece7a90be0bd86a082e83cd68262`）的原件与见证均匹配 119 字节预期。省去回填并改交已移空的 `sibling` 时，两份工件首报 L0131，主区间与内核的调用方实参一致。上述条件分支中直接交付兄弟槽且不回填的原生缺口在这两份工件上仍存在。
 
-`unique_prior_move` 在 `BindOwn` 处按调用方实参区间记录移交。进入工厂后，形参在自己的词法槽内追踪。绑定失败时，诊断恢复为形参补出的状态不能成为先前移动的证据。[循环与形参回归](../../scripts/loan_kernel/rust/tests/scoped_storage.rs) · [工厂实参回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
+`unique_prior_move` 在 `BindOwn` 处按调用方实参区间记录移交。进入工厂后，形参在自己的词法槽内追踪。绑定失败时，诊断恢复为形参补出的状态不能成为先前移动的证据。[循环与形参回归](../../crates/lang-frontend-kernel/tests/scoped_storage.rs) · [工厂实参回归](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/factory.rs)
 
 在 `cleanup-live-replacement.ko` 的双分支入口中，将真臂改为消费、槽间移交或工厂接收 `sibling`，随后再次交给工厂。按原声明顺序，三例的先前移动与 L0131 主区间分别为 `527..534 → 568..575`、`530..537 → 570..577`、`543..550 → 584..591`。连续交付三次时，两次失败都指向首次交付，单失败查询返回 `None`。四例各将工厂定义放在调用前后，#600、#631 共 16 次静态检查，主区间、移动标签和形参声明标签均与源码一致。
 
@@ -434,7 +434,7 @@ cmp "$WITNESS.original.stdout" "$WITNESS.stdout"
 
 ### 具名资源槽之间的赋值
 
-源码宿主从 Phase 2 的赋值描述、声明身份、实例化类型和右值字节区间提取 `target = source`。离线内核先取出右侧已持有的实例，再析构目标剩余的旧实例，最后把右侧实例放入目标。同槽赋值保留原初始化点和持有状态。异槽赋值允许覆盖可变目标；原有 `Transfer` 仍要求目标为空且与源不同。[核心回归](../../scripts/loan_kernel/rust/tests/owned_slot_assignment.rs)
+源码宿主从 Phase 2 的赋值描述、声明身份、实例化类型和右值字节区间提取 `target = source`。离线内核先取出右侧已持有的实例，再析构目标剩余的旧实例，最后把右侧实例放入目标。同槽赋值保留原初始化点和持有状态。异槽赋值允许覆盖可变目标；原有 `Transfer` 仍要求目标为空且与源不同。[核心回归](../../crates/lang-frontend-kernel/tests/owned_slot_assignment.rs)
 
 按源码生成的计划在 Rust 中核对各路径的持有槽、实例身份和析构顺序，在 Python IR2 中分别核对 RHS 移出、覆盖前的析构、提交赋值和标志更新。漏清右侧占用标志会在返回点触发 `DOUBLE_DROP`，漏掉活目标的覆盖析构会触发 `OVERWRITE_WITHOUT_DROP`。条件移交旧目标后在共同出口赋值，只在仍持有旧目标的路径析构。[正反例与源码输入](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/slot_assignment.rs)
 
@@ -482,7 +482,7 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 ### 单文件调用方的后续诊断
 
-[直线调用方](../../scripts/loan_kernel/rust/src/return_origin/caller.rs)的 `diagnostics` 先验证整条事件流，再按顺序给出每次拒绝。借用存续期间，L0135 指向所选来源形参对应的实参，即使两个实参是同一局部也要区分出现位置。被拒绝的交付不消费该局部。借用结束后可以移交，后续 L0131 始终指向该局部首次成功的移交。各次拒绝另附本次消费形参的位置。原有查询继续返回首错或成功时的来源、字段与结束位置。这里没有合并不同分支的诊断。
+[直线调用方](../../crates/lang-frontend-kernel/src/return_origin/caller.rs)的 `diagnostics` 先验证整条事件流，再按顺序给出每次拒绝。借用存续期间，L0135 指向所选来源形参对应的实参，即使两个实参是同一局部也要区分出现位置。被拒绝的交付不消费该局部。借用结束后可以移交，后续 L0131 始终指向该局部首次成功的移交。各次拒绝另附本次消费形参的位置。原有查询继续返回首错或成功时的来源、字段与结束位置。这里没有合并不同分支的诊断。
 
 将上文两组各 160 份输入与留存的静态记录逐条对照，144 份接受、176 份拒绝，其中 24 份有两条诊断。历史记录未单列工件身份，本次仅重放离线查询。另从[借用中消费的样例](../../scripts/loan_kernel/differential_cases/wrapper-origin-live-source.ko)派生八份新源码。用 s、o、r 分别表示 `consume(source)`、`consume(other)`、`println(view)`，替换绑定后的语句。
 
@@ -496,7 +496,7 @@ python3 -m scripts.loan_kernel.ir1_wrapper_origins --compiler <kovenc>
 
 ### 一级字段重借的 Rust 首诊断
 
-在提交 `4603f47d26655c64818857c8496dfa6942dd72f5` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_reborrow`。独立的 [field_reborrow 检查器](../../scripts/loan_kernel/rust/src/field_reborrow.rs)接收同一个活跃整值父借用、两个按位置传递的一级字段、字段声明可写性和形参模式。普通 class 身份、父权限在调用期间活跃及直接同步 Unit 调用由宿主证明。六项测试覆盖同字段与不同字段、读写顺序、首个错误、非法来源区间，以及同一字段在不同实例化类型中的身份。
+在提交 `4603f47d26655c64818857c8496dfa6942dd72f5` 运行 `cargo test --locked --offline --manifest-path scripts/loan_kernel/rust/Cargo.toml --test field_reborrow`。独立的 [field_reborrow 检查器](../../crates/lang-frontend-kernel/src/field_reborrow.rs)接收同一个活跃整值父借用、两个按位置传递的一级字段、字段声明可写性和形参模式。普通 class 身份、父权限在调用期间活跃及直接同步 Unit 调用由宿主证明。六项测试覆盖同字段与不同字段、读写顺序、首个错误、非法来源区间，以及同一字段在不同实例化类型中的身份。
 
 固定较早主干 `bff0be0eef54f5d18b2581f1d2ee5301ee609570` 的编译器（SHA-256 `f581b8de85ea2625a665600a150e4b1ab44623ffb6b26b58dde0a1cdd9277b72`）与 #526 合入点 `387614cdd27b201846d351a65388621b8ff8ee3f` 的编译器（`4b90709355ec458a0170c1c067f02a3bad9cbd3e10136fabc13c0755707dbe52`）。用两份工件分别检查 64 份 `String` 字段源码，变化项为父借用模式、两个字段的可写性、两个形参各自的模式和第二个实参选中的字段。另以源码锚点向 Rust 检查器交付相应的声明与调用输入。每份编译器均有 21 例接受、37 例首报 L0134、6 例首报 L0135，首条错误码及主位置、来源、所选形参三个区间与 Rust 逐例一致。较早实参为 Inout 时，L0135 的来源只覆盖其 `&`；为 Shared 时覆盖完整字段表达式。
 
@@ -698,7 +698,7 @@ Rust 的 `field_values::check` 复用已解析的类型能力，按实例化 own
 
 ### 局部完整解构与普通字段移出
 
-[离线根解构](../../scripts/loan_kernel/rust/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。直线入口不展开任意 initializer、分支或被调函数体。下文另有一个分支对照入口。
+[离线根解构](../../crates/lang-frontend-kernel/src/destructure.rs)遵循 [Guide 的局部结构化解构](../guide/11-copyability-layout-construction.md)。源可以是具名 Own 参数、工厂返回值或直接构造的临时值。对于具名参数，完整解构这个值类前，可以先通过单实参调用把整根按值交付一次。解构后允许把根、根的一级字段或某个绑定直接传给按值接收并返回 Unit 的同步调用。所有实参必须显式给出。没有解构的普通字段投影仍走上面的值用途检查。直线入口不展开任意 initializer、分支或被调函数体。下文另有一个分支对照入口。
 
 [单文件宿主](../../scripts/loan_kernel/phase2_replay/tests/field_input/structural.rs)读取 Phase 2 交付的解构身份、模式、实例化类型和绑定符号。字段下标按主构造器声明顺序确定，绑定顺序来自模式。内核先校验整份排列和后续用途，再一次建立所有绑定。Copy 保留源。Consume 要求根仍可用，在 initializer 消费整根，分量沿用入口字段身份。再次交付根或已移走的绑定时，首个 L0131 同时保留本次实参、先前移动和所选形参区间。
 
@@ -1006,7 +1006,7 @@ kovenc check cleanup-live-replacement.ko &&
 
 #518 的六份整值 `.lk` 语料把 `Resource` 声明为不可复制、可立即释放。运行 `python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay`，从实际构图产物投影 Rust 输入，保留原始字节区间、Move/Transfer、显式存储寿命和回边。可用性和轨迹入口都检查 `PureMoveOnly` 与 `LexicalResource`。除 `dag_flags`、`flow_flags` 另列[立即释放](#纯移动槽的立即释放)外，返回清理计划仍要求所有局部均为词法资源。直线、条件合流和循环回边各有一例接受、一例拒绝。三个接受图共重放五条正常返回路径，包括循环零轮和两轮，词法事件均为空。三个拒绝均指向 original，本次失败的 `.lk` 区间依次为 `124..137`、`179..192`、`180..193`。四份固定 v1 工件对配对 `.ko` 的 24 次静态观测一致。先前移动位置须单独验证。 [六图重放](../../scripts/loan_kernel/rust/tests/pure_move_flow_replay.py)
 
-在同一组六图上，`ownership::unique_prior_move(&input)` 独立核对先前消费点。三个接受例均返回 `None`；三个拒绝的“先前移动 → 本次失败”分别是 `99..112 → 124..137`、`148..161 → 179..192`、`180..193 → 180..193`。循环两轮执行同一语句可以产生相同字节区间。先按收敛的可达入口确认只有一个失败操作，再沿该根的合法执行前缀追踪来源。任一块至多处理持值、一个已知的消费点、没有唯一来源三种入口。不同的失败操作即使共享一个区间，也报告 `None`。重新初始化后可建立新来源。这个结果补充 #518 的主诊断；清理资格仍由原入口判断。 [查询实现](../../scripts/loan_kernel/rust/src/ownership/prior_move.rs) · [正反例](../../scripts/loan_kernel/rust/tests/prior_move/mod.rs)
+在同一组六图上，`ownership::unique_prior_move(&input)` 独立核对先前消费点。三个接受例均返回 `None`；三个拒绝的“先前移动 → 本次失败”分别是 `99..112 → 124..137`、`148..161 → 179..192`、`180..193 → 180..193`。循环两轮执行同一语句可以产生相同字节区间。先按收敛的可达入口确认只有一个失败操作，再沿该根的合法执行前缀追踪来源。任一块至多处理持值、一个已知的消费点、没有唯一来源三种入口。不同的失败操作即使共享一个区间，也报告 `None`。重新初始化后可建立新来源。这个结果补充 #518 的主诊断；清理资格仍由原入口判断。 [查询实现](../../crates/lang-frontend-kernel/src/ownership/prior_move.rs) · [正反例](../../scripts/loan_kernel/rust/tests/prior_move/mod.rs)
 
 同一组六份原始 `.ko` 现在也能从单文件 Phase 2 快照重放。宿主按已解析的声明区分同名局部，按花括号范围关闭分支或循环体内的存储。直线、分支、回边的三个接受例通过。三个拒例的「先前移动 → 本次失败」字节区间依次是 `103..111 → 123..131`、`168..176 → 194..202`、`200..208 → 200..208`。四个固定 v1 工件各执行六个原例和三个变体，同名遮蔽、多字节前缀和第二失败点均与预期一致。20 次有限路径原生运行核对了返回对象的 id，循环仅执行 guard 为 false 的路径。#518 的十例分母与 #519 的析构证据分别登记。[源码投影](../../scripts/loan_kernel/phase2_replay/tests/whole_call_input/moves.rs) · [回归断言](../../scripts/loan_kernel/phase2_replay/tests/whole_calls/moves.rs)
 
@@ -1094,7 +1094,7 @@ PYTHON
 
 ## 有限循环轨迹的动态资源身份
 
-轨迹只记录词法资源的实例。纯移动槽仍参与整图可用性、借用和存储开闭检查。通过检查后，纯移动槽的构造、移交、覆盖和离域均不产生资源事件。混合调用保留原始实参编号。全纯移动的合法返回路径有一条空轨迹，伪造的析构会使核验失败。单路径查询和 `all_returns` 共用这条规则。不透明 Inout 即使只涉及纯移动槽，也保留原有的路径限制。[混合调用与路径](../../scripts/loan_kernel/rust/tests/finite_trace.rs)和[两种字段根](../../scripts/loan_kernel/rust/tests/shared_field_own.rs)覆盖这一区分。
+轨迹只记录词法资源的实例。纯移动槽仍参与整图可用性、借用和存储开闭检查。通过检查后，纯移动槽的构造、移交、覆盖和离域均不产生资源事件。混合调用保留原始实参编号。全纯移动的合法返回路径有一条空轨迹，伪造的析构会使核验失败。单路径查询和 `all_returns` 共用这条规则。不透明 Inout 即使只涉及纯移动槽，也保留原有的路径限制。[混合调用与路径](../../crates/lang-frontend-kernel/tests/finite_trace.rs)和[两种字段根](../../scripts/loan_kernel/rust/tests/shared_field_own.rs)覆盖这一区分。
 
 在同一输入上重放多条有限轨迹，可先用 `cleanup::trace::Replay::new(&input)` 检查整图。返回值借用这份输入；每次 `replay(path)` 或 `verify(path, candidate)` 都重新检查完整路径、处理所选调用效果并从头计数动态实例。一次性入口继续自行校验整图。
 
@@ -1111,7 +1111,7 @@ cargo run --quiet --locked --offline --example trace_handoffs |
   diff -u ../differential_cases/loop-resource-handoffs.stdout -
 ```
 
-[故障测试](../../scripts/loan_kernel/rust/tests/finite_trace.rs)覆盖跨轮转移、错轮身份、错 owner、遗漏、重复、同次调用的多个 Own 实参和空路径错误优先级。独立解释器另核对了 511 条分支轨迹和 8,705 个动态实例。指定轨迹的结论只覆盖本次执行路径。
+[故障测试](../../crates/lang-frontend-kernel/tests/finite_trace.rs)覆盖跨轮转移、错轮身份、错 owner、遗漏、重复、同次调用的多个 Own 实参和空路径错误优先级。独立解释器另核对了 511 条分支轨迹和 8,705 个动态实例。指定轨迹的结论只覆盖本次执行路径。
 
 ### 纯移动槽的立即释放
 
@@ -1161,7 +1161,7 @@ cargo run --quiet --locked --offline --example trace_handoffs |
 | `7 16384 20000` | 9 | 2,381 ns | 2,453 ns |
 | `1000000 0 1` | 1,000,002 | 48.33 ms | 46.15 ms |
 
-九步样例本次略慢。后两行均保留整图计数表，单机结果无法证明长路径有稳定变化。此组没有测峰值内存。[轮次回归](../../scripts/loan_kernel/rust/tests/finite_trace.rs)核对八步和九步的两个构造点、错误轮次拒绝和失败后的复用。
+九步样例本次略慢。后两行均保留整图计数表，单机结果无法证明长路径有稳定变化。此组没有测峰值内存。[轮次回归](../../crates/lang-frontend-kernel/tests/finite_trace.rs)核对八步和九步的两个构造点、错误轮次拒绝和失败后的复用。
 
 **按图大小限制比较次数。** 现在仍对至多八步的路径直接计数。更长路径若步数的平方不超过块数的 1/16，也直接计数。这样新增的前缀比较少于块数的 1/32，省去每次查询创建的整图计数表。其他路径继续用表。这个比例是保守选择。4096 块的回归同时经过 16 步和 17 步，核对两侧的实例轮次。
 
@@ -1192,7 +1192,7 @@ cargo run --quiet --locked --offline --example trace_scoped_loop |
   diff -u ../differential_cases/loop-resource-transfer.stdout -
 ```
 
-[定向回归](../../scripts/loan_kernel/rust/tests/scoped_storage.rs)同时验证了混入上一轮身份会被拒绝、交给 Own 形参后关闭空槽不重复析构，以及条件初始化路径的清理差异。后两项属于中立输入测试。原生观测只覆盖上述固定样例。
+[定向回归](../../crates/lang-frontend-kernel/tests/scoped_storage.rs)同时验证了混入上一轮身份会被拒绝、交给 Own 形参后关闭空槽不重复析构，以及条件初始化路径的清理差异。后两项属于中立输入测试。原生观测只覆盖上述固定样例。
 
 独立具体状态解释器比较 150,000 张小图，覆盖 467,272 个具体状态，其中 87,160 张图没有可达 Return。整图判定、69,922 条选定正常路径的结果及旧 DAG 入口的适用边界均与 Rust 一致。
 
@@ -1200,7 +1200,7 @@ cargo run --quiet --locked --offline --example trace_scoped_loop |
 
 `cleanup::trace::all_returns(&input)` 将每条完整块路径映射到按执行顺序排列的事件。路径中途的整值交付和存储关闭都保留语句位置、当前 owner 和初始化点；返回时记录根槽的清理义务。没有事件的路径也有独立条目。结构校验覆盖不可达块。入口仅沿可达边检查环，对可达图完成所有权检查，再按全图路径预算和调用效果预检。可达的不透明 Inout 会使整个查询报告范围外。旧 `graph::validate → analyze → plan` 继续限定于只需要返回动作的输入。
 
-入口与返回都计入 4096 个路径前缀的预算。十个串联菱形中，每个左臂构造并在离域时清理一个资源，同时一个根资源活到出口。实测得到 1024 条路径、21504 个路径键块编号和 6144 条事件。第十一个菱形在枚举前报告超限。前缀预算限制控制流展开规模，每块的语句数和实际输出事件量另计。运行 `cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test all_return_traces` 可重放这些边界。 [定向回归](../../scripts/loan_kernel/rust/tests/all_return_traces.rs)
+入口与返回都计入 4096 个路径前缀的预算。十个串联菱形中，每个左臂构造并在离域时清理一个资源，同时一个根资源活到出口。实测得到 1024 条路径、21504 个路径键块编号和 6144 条事件。第十一个菱形在枚举前报告超限。前缀预算限制控制流展开规模，每块的语句数和实际输出事件量另计。运行 `cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.toml --test all_return_traces` 可重放这些边界。 [定向回归](../../crates/lang-frontend-kernel/tests/all_return_traces.rs)
 
 对固定的嵌套词法作用域样例，手写图自动枚举出提前返回与正常返回两条路径。依照源码调用次序，将事件对齐到打印位置，两份固定编译器的 15 行原生输出均逐字节吻合。调换提前返回臂的两个关闭点后，输出顺序对照失败。此例以宿主已提供的存储边界为输入。从真实源码推导同一组边界的验证见下节。 [中立图与打印位置](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/rust/tests/nested_exits.rs) · [原生源码](https://github.com/Halckon/Koven/blob/10e292bbe3f934c9af6302657b5d5572810f4a2f/scripts/loan_kernel/differential_cases/nested-lexical-exits.ko)
 
@@ -1225,11 +1225,11 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 ## 无环图上的离域、覆盖与出口析构
 
-`cleanup::dag_flags(&input)` 先验证可达拓扑序、显式存储寿命和所有权，再沿拓扑序合并每个槽可能持有的构造点。它按块和语句位置分别记录离域与覆盖动作，按返回块记录逆声明序出口动作。多个槽在同一个 `return` 区间关闭时，各自保留独立位置。已移空的槽关闭时没有析构动作。[计划入口](../../scripts/loan_kernel/rust/src/cleanup/flags.rs) · [来源合流](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)
+`cleanup::dag_flags(&input)` 先验证可达拓扑序、显式存储寿命和所有权，再沿拓扑序合并每个槽可能持有的构造点。它按块和语句位置分别记录离域与覆盖动作，按返回块记录逆声明序出口动作。多个槽在同一个 `return` 区间关闭时，各自保留独立位置。已移空的槽关闭时没有析构动作。[计划入口](../../crates/lang-frontend-kernel/src/cleanup/flags.rs) · [来源合流](../../crates/lang-frontend-kernel/src/cleanup/origins.rs)
 
 条件性只取决于到达该清理点的路径。所有到达路径都持值时，即使来源不同，也直接析构当前实例。部分路径持值时查询占用标志。标志初始为假，先读取旧值决定本次动作，再执行该语句的标志写入。离域清零，重开后可建立新的来源。逐槽集合仅描述可能来源，完整路径上的实例组合和输出顺序由轨迹重放核对。[占用与重开回归](../../scripts/loan_kernel/rust/tests/return_flags/mod.rs)
 
-在 11 个串联分支的对照中，完整枚举超过 4096 个路径前缀的预算，摘要仍给出前 10 个分支内的离域动作及最终出口。所有权检查自身的具体入口预算仍适用。旧 `graph::validate` 和 `return_flags` 继续用于根槽计划。[预算及拒绝顺序](../../scripts/loan_kernel/rust/tests/all_return_traces.rs)
+在 11 个串联分支的对照中，完整枚举超过 4096 个路径前缀的预算，摘要仍给出前 10 个分支内的离域动作及最终出口。所有权检查自身的具体入口预算仍适用。旧 `graph::validate` 和 `return_flags` 继续用于根槽计划。[预算及拒绝顺序](../../crates/lang-frontend-kernel/tests/all_return_traces.rs)
 
 独立具体状态解释器在三槽、双出口模板上交换两臂的入口占用、合流后操作和晚出口操作。根槽与显式寿命两组共 123,008 张图，19,996 张接受，103,012 张拒绝。79,984 条合法路径上的标志、清理位置、来源和出口顺序均吻合。
 
@@ -1237,7 +1237,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 ## 回边上的静态清理点
 
-`cleanup::flow_flags(&input)` 先检查整图结构和可达所有权，再沿回边合并各槽的构造位置和占用条件。首次进入函数时槽为空，即使入口本身有回边，也要保留首次为空的可能。来源增加或持有条件由必然变成可能，都要向后传播。入口状态收敛后，每个可达块只生成一次清理动作和标志写入。没有返回块的环也能产生覆盖或离域动作。[工作队列](../../scripts/loan_kernel/rust/src/graph.rs) · [来源合流](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)
+`cleanup::flow_flags(&input)` 先检查整图结构和可达所有权，再沿回边合并各槽的构造位置和占用条件。首次进入函数时槽为空，即使入口本身有回边，也要保留首次为空的可能。来源增加或持有条件由必然变成可能，都要向后传播。入口状态收敛后，每个可达块只生成一次清理动作和标志写入。没有返回块的环也能产生覆盖或离域动作。[工作队列](../../crates/lang-frontend-kernel/src/graph.rs) · [来源合流](../../crates/lang-frontend-kernel/src/cleanup/origins.rs)
 
 来源集合按静态构造位置去重。自环反复执行同一个覆盖语句时，第一次可跳过旧值析构，后续每轮析构前一实例。具体轮次由 `trace::replay` 核对。各槽独立汇总，跨槽组合仍须按路径判断。有回边的查询保留每个可达块的入口槽表，开销随活槽和来源集合增长。已知无环时可继续用 `dag_flags` 的单次拓扑遍历。[回归](../../scripts/loan_kernel/rust/tests/flow_flags/mod.rs)
 
@@ -1318,7 +1318,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 ### 仅回边失败时的共同来源
 
-两臂都消费同一根，真臂随后返回，只有假臂能把空槽带到下一轮。直接取整图最早的失败读取会选中真臂。计数宿主在首轮合法、整图报告移动失败时，改用[共同来源查询](../../scripts/loan_kernel/rust/src/ownership/prior_move.rs)。只有所有可达失败都是同一根的移动拒绝，而且各条合法执行前缀首次失败都指向同一消费站点，才用该站点同时定位主区间和先前移动。消费也可能发生在两臂之后。共同来源为空时，主区间按下文的多来源规则选择。
+两臂都消费同一根，真臂随后返回，只有假臂能把空槽带到下一轮。直接取整图最早的失败读取会选中真臂。计数宿主在首轮合法、整图报告移动失败时，改用[共同来源查询](../../crates/lang-frontend-kernel/src/ownership/prior_move.rs)。只有所有可达失败都是同一根的移动拒绝，而且各条合法执行前缀首次失败都指向同一消费站点，才用该站点同时定位主区间和先前移动。消费也可能发生在两臂之后。共同来源为空时，主区间按下文的多来源规则选择。
 
 原有 `unique_prior_move` 仍要求单个失败操作。本轮内已有错误时也继续要求单个失败操作。两臂分别消费后又在公共后缀读取时，v1 可标出其中一个位置，离线查询仍要求唯一来源。[内核反例](../../scripts/loan_kernel/rust/tests/prior_move/mod.rs)覆盖多根、不同站点共用区间、借用拒绝及结构错误优先级。
 
@@ -1341,7 +1341,7 @@ cargo test --offline --locked --manifest-path scripts/loan_kernel/rust/Cargo.tom
 
 ### 回边入口的来源集合成本
 
-每槽只有一个构造点时，直接保存该位置。合流产生多个位置后共享集合，新增位置才需要写入。若迟到的前驱已经包含当前全部来源，后继可直接沿用前驱集合。各槽的占用条件独立更新。每个可达块仍保存入口槽表，公开结果仍按构造位置有序输出。[来源表示](../../scripts/loan_kernel/rust/src/cleanup/origins.rs) · [重叠来源和独立出口](../../scripts/loan_kernel/rust/tests/return_resources/mod.rs)
+每槽只有一个构造点时，直接保存该位置。合流产生多个位置后共享集合，新增位置才需要写入。若迟到的前驱已经包含当前全部来源，后继可直接沿用前驱集合。各槽的占用条件独立更新。每个可达块仍保存入口槽表，公开结果仍按构造位置有序输出。[来源表示](../../crates/lang-frontend-kernel/src/cleanup/origins.rs) · [重叠来源和独立出口](../../scripts/loan_kernel/rust/tests/return_resources/mod.rs)
 
 以 `c62c3814d08e5a7614874283837e3e52b6ed5653` 为基线，两侧用相同的 [measure_flow](../../scripts/loan_kernel/rust/examples/measure_flow.rs) 驱动和 release 库。macOS arm64、Rust 1.96.0，每组交替启动七对独立进程，取查询耗时和进程峰值 RSS 的中位数。复测时将本版驱动放入基线检出，沿用上文的采样命令，将入口、块数和槽数换成表中参数。
 
@@ -1471,11 +1471,11 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 以下结论只描述当前实现。各条依据可在所列代码位置复核，或来自经典数据流框架。
 
-- **可用性分析终止。** [`check_flow`](../../scripts/loan_kernel/rust/src/ownership.rs) 的每个块入口第一次收到前驱状态时直接复制，之后的合流只会把不一致的槽改成 `Maybe`（[`merge_slots`](../../scripts/loan_kernel/rust/src/ownership/slots.rs)）。首次到达算一次变化；此后值表与存储表的每个槽至多改变一次（从 `Empty` 或 `Present` 变为 `Maybe`），两张表合计 2S 次，S 为槽数。入口块初始即入队，之后的回边合流同样至多带来 2S 次变化。因此每个块入口至多改变 1 + 2S 次。[工作表](../../scripts/loan_kernel/rust/src/graph.rs)只在入口改变时重新入队，所以块转移总次数不超过 B(1 + 2S)，B 为可达块数。这是 Kildall 与 Kam–Ullman 单调框架的有限高度论证。
+- **可用性分析终止。** [`check_flow`](../../crates/lang-frontend-kernel/src/ownership.rs) 的每个块入口第一次收到前驱状态时直接复制，之后的合流只会把不一致的槽改成 `Maybe`（[`merge_slots`](../../crates/lang-frontend-kernel/src/ownership/slots.rs)）。首次到达算一次变化；此后值表与存储表的每个槽至多改变一次（从 `Empty` 或 `Present` 变为 `Maybe`），两张表合计 2S 次，S 为槽数。入口块初始即入队，之后的回边合流同样至多带来 2S 次变化。因此每个块入口至多改变 1 + 2S 次。[工作表](../../crates/lang-frontend-kernel/src/graph.rs)只在入口改变时重新入队，所以块转移总次数不超过 B(1 + 2S)，B 为可达块数。这是 Kildall 与 Kam–Ullman 单调框架的有限高度论证。
 - **`Maybe` 合流的可靠性。** `Maybe` 表示到达路径之间不一致。移出和借用要求值为 `Present`，初始化与转移的目标要求值为 `Empty`，存储开闭要求精确的开或关。`Maybe` 在两类要求下都被拒绝，所以合流只会使判定更保守。替换赋值的源与目标同为 `Maybe` 时，逐槽状态不能证明存在两者同时为空的路径，此时另求路径见证。
-- **来源分析终止。** [来源表](../../scripts/loan_kernel/rust/src/cleanup/origins.rs)的[合流](../../scripts/loan_kernel/rust/src/cleanup/uniform.rs)只增加持有者，每个持有者的构造点集合只增不减，`always_owned` 只会由真变为假。来源会随转移在槽间搬移，因此记 c 为能到达某槽的构造点数。每次入口变化至少新增一个持有者、一个构造点，或使一个 `always_owned` 变假，所以每个块入口的变化次数不超过各槽 c + 2 之和，同样有限。
+- **来源分析终止。** [来源表](../../crates/lang-frontend-kernel/src/cleanup/origins.rs)的[合流](../../crates/lang-frontend-kernel/src/cleanup/uniform.rs)只增加持有者，每个持有者的构造点集合只增不减，`always_owned` 只会由真变为假。来源会随转移在槽间搬移，因此记 c 为能到达某槽的构造点数。每次入口变化至少新增一个持有者、一个构造点，或使一个 `always_owned` 变假，所以每个块入口的变化次数不超过各槽 c + 2 之和，同样有限。
 - **合流逐槽，转移跨槽。** 两种状态都按槽号逐项合流，所以可以把三值编成两位位集，用按位运算合流。转移函数并非逐槽独立：`Transfer`、`BindOwn` 把源槽状态搬到目标槽，`ReplaceFrom` 的结果和路径见证同时依赖源与目标，来源分析也随移动搬运来源。只在使用某槽的位置传播该槽的稀疏求值不能直接成立，至少要沿转移链传播。借用检查的冲突只在同一局部内比较。两种改动目前都没有实现；上节测量表明，现有语料规模下没有必要。
-- **全路径与标志计划。** [`cleanup::plan`](../../scripts/loan_kernel/rust/src/cleanup.rs) 枚举全部返回路径，路径数随串联分支指数增长，因此设 4,096 个路径前缀的预算，只作对照工具。`dag_flags`、`flow_flags` 与 rustc 的析构细化同类，为每个槽维护占用标志，块数和槽数均为多项式规模，是可推广的形式。
+- **全路径与标志计划。** [`cleanup::plan`](../../crates/lang-frontend-kernel/src/cleanup.rs) 枚举全部返回路径，路径数随串联分支指数增长，因此设 4,096 个路径前缀的预算，只作对照工具。`dag_flags`、`flow_flags` 与 rustc 的析构细化同类，为每个槽维护占用标志，块数和槽数均为多项式规模，是可推广的形式。
 - **工作表次序。** 当前按入队先后处理。按逆后序处理通常需要更少的迭代，但没有对照测量。S 至 L 档的单次查询在微秒到毫秒级，此项暂不改动。
 
 ## Phase 2 宿主投影的覆盖
@@ -1574,7 +1574,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 跨语句借用 P1：借用返回函数体
 
-按[跨语句借用](offline-kernel-persistent-borrows.md)的 P1，借用返回函数 `: borrow T from p` 进入通用投影，内核不变，见 [borrow_return](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_return.rs)。来源合同（L0162、L0164）由前端判定，根级内核不表达，所以投影只承认前端可证明来源的写法的一个子集，返回值投影为对来源的共享读取：
+按[跨语句借用](offline-kernel-persistent-borrows.md)的 P1，借用返回函数 `: borrow T from p` 进入通用投影，内核不变，见 [borrow_return](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs)。来源合同（L0162、L0164）由前端判定，根级内核不表达，所以投影只承认前端可证明来源的写法的一个子集，返回值投影为对来源的共享读取：
 
 - 来源必须是 Borrow 模式的具名形参。receiver、Inout 与 Own 来源，以及新 carrier 结果，报告范围外。
 - 返回值的类型必须等于声明的结果类型；不相等就需要可空转换，前端拒绝。
@@ -1610,7 +1610,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 按[跨语句借用](offline-kernel-persistent-borrows.md)的 P2，内核新增借用局部，测试宿主把 `borrow val` 投影过去，仍不接入生产。
 
-内核见 [borrows](../../scripts/loan_kernel/rust/src/ownership/borrows.rs)：
+内核见 [borrows](../../crates/lang-frontend-kernel/src/ownership/borrows.rs)：
 
 - `BorrowOpen { borrow, source }` 建立对根 `source` 的 shared 借用，要求根可用，否则报告 `LOAN_UNAVAILABLE`；`BorrowUse` 要求借用仍被持有；`BorrowClose` 结束持有。
 - 持有表与可用性表同构，合流取上界。根上有持有或可能持有的借用时，对根的移动、交付、替换、Own 或 Inout 实参与关闭存储报告 `LOAN_CONFLICT`，主区间是冲突访问，label 是开启区间。
@@ -1619,13 +1619,13 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 与 proposal 的两处差别：派生借用由宿主折算到同一根，并对父借用发出一次 `BorrowUse`，内核不需要借用到借用的边；借用局部作 Own 或 Inout 实参（前端 L0133）由宿主报告范围外，未单列 `BORROW_MOVE`。
 
-宿主见 [borrow_local](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_local.rs)：
+宿主见 [borrow_local](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_local.rs)：
 
 - 初值只承认字段链（根为跟踪槽、Borrow 形参或另一借用局部）与指向源码声明、无 receiver、无 Inout 实参的借用调用。借用调用的来源区间取调用末尾：同一调用先借出来源再交付它时，前端只报冲突（语料 `overlap_owned_after_borrow`）。
 - 对借用局部的读取与 Borrow 实参投影为 `BorrowUse`。移出借用局部、需要类型转换的初值、循环体内的声明（前端 L0164）与 lambda 捕获报告范围外。以 Borrow 形参为根的借用局部不产生内核操作。
 - 终止点按前端 `StraightLineBorrowUses`：本块全部语句在直线白名单内时，在最后一次提到借用局部或其派生借用的语句之后关闭；否则在作用域的每个出口关闭，`return` 在返回值交付之后关闭。白名单取前端清单的真子集，不含 `?:`、lambda、callable reference、解构与 `closed_if` 等例外，判定过窄只会使内核更严。已知一例：可复制的 `?:` 前端算作直线，宿主不算，内核更严。
 
-开工前补了 proposal 要求的探针。Guide 不允许裸块（L0030），`if`/`when` 的控制块与函数体遵循同一规则：块内全是直线语句时在最后使用后结束，块内任一 `if`、`when`、循环、`return` 或 `&&` 使借用持有到作用域退出，与这条语句在借用之前还是之后无关；循环体内（含嵌套在 `if` 中）的声明前端报 L0164。这些探针与 proposal 表中的 b1–b3、c1–c4、p_n1、p_s4、p_t2、p_n6 共 55 例，与前端逐例核对后写入 [general_borrow_locals](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)，结论与主区间偏移全部一致。内核另有 [borrow_locals](../../scripts/loan_kernel/rust/tests/borrow_locals.rs) 的 12 个单元测试。
+开工前补了 proposal 要求的探针。Guide 不允许裸块（L0030），`if`/`when` 的控制块与函数体遵循同一规则：块内全是直线语句时在最后使用后结束，块内任一 `if`、`when`、循环、`return` 或 `&&` 使借用持有到作用域退出，与这条语句在借用之前还是之后无关；循环体内（含嵌套在 `if` 中）的声明前端报 L0164。这些探针与 proposal 表中的 b1–b3、c1–c4、p_n1、p_s4、p_t2、p_n6 共 55 例，与前端逐例核对后写入 [general_borrow_locals](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)，结论与主区间偏移全部一致。内核另有 [borrow_locals](../../crates/lang-frontend-kernel/tests/borrow_locals.rs) 的 12 个单元测试。
 
 两轮新上下文复审。第一轮发现一处主干已有的缺口：lambda 只要不触及外层跟踪值就被整体跳过，体内局部的所有权错误（L0131、L0135）被内核接受；现在 lambda 体内出现移动专属类型的名称就报告范围外。第二轮没有发现静默丢失（另核对了语料中 70 个含 `borrow val` 的文件、269 个函数），只发现内核未给借用编号设上界，手写的越界编号会 panic；现在编号不小于语句总数即为 `Invalid`。
 
@@ -1644,7 +1644,7 @@ scripts/loan_kernel/replay_phase2_baseline.sh 98b7aa66340c42e3eb6c1b91615682a736
 
 ### 跨语句借用 P3：借用式 `for`
 
-按[跨语句借用](offline-kernel-persistent-borrows.md)的 P3 与 Guide 12 §37，测试宿主把借用式 `for` 投影到 P2 的借用局部上，仍不接入生产。宿主见 [borrow_for](../../scripts/loan_kernel/phase2_replay/tests/general_input/borrow_for.rs)：
+按[跨语句借用](offline-kernel-persistent-borrows.md)的 P3 与 Guide 12 §37，测试宿主把借用式 `for` 投影到 P2 的借用局部上，仍不接入生产。宿主见 [borrow_for](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_for.rs)：
 
 - 具名 owned source（跟踪槽或以它为根的字段链）求值后开启隐藏借用，覆盖循环体与回边。正常耗尽经单独的块关闭；`break` 在本轮作用域清理之后关闭；`return` 在返回值交付之后关闭；`continue` 保留。两条离开路径因此不会重复关闭。
 - source 为借用局部时只发出一次 `BorrowUse`：它所在块含 `for`，不是直线块，本就持有到作用域退出。Borrow/Inout 形参不可移动，不建借用。
@@ -1744,7 +1744,7 @@ P3 之后，`&&`、`||` 的右操作数触及跟踪值是通用投影范围外�
 - `!!` 包住临时值的移动专属字段或元素（`take(mkn().r!!)`、`look(mkl()[0]!!)`）时，前端报 L0132、L0136，内核接受：`!!` 的检查只看是否触及跟踪值，挡住了里层的部分移出检查。现在 `!!` 的操作数若是移动专属的成员或元素即报告范围外，读取位置也一样。
 - Borrow 实参的字段或下标链不逐项投影，下标中的跳转被忽略：`look(h.l[if (d) { break } else { 0 }])` 之后前端对 `k` 报 L0131，内核接受。现在下标含跳转即报告范围外。
 
-8 例反例写入回归，两条规则的变异均被测出，语料结果不变。`expr.rs` 随后达到 932 行，接近尺寸护栏；控制流部分（`if`/`when` 建块、臂尾结果、跳转取走实参）已按职责移入 [control](../../scripts/loan_kernel/phase2_replay/tests/general_input/control.rs)，拆分前后测试与语料输出逐字节相同。
+8 例反例写入回归，两条规则的变异均被测出，语料结果不变。`expr.rs` 随后达到 932 行，接近尺寸护栏；控制流部分（`if`/`when` 建块、臂尾结果、跳转取走实参）已按职责移入 [control](../../crates/lang-frontend/src/ownership_checking/kernel_projection/control.rs)，拆分前后测试与语料输出逐字节相同。
 
 ### 带标准源码的编译单元
 
@@ -1973,3 +1973,316 @@ Copyable 字段交给 Own 形参是复制，沿用 K4 Copyable 局部的复制�
 carrier 生产者只能来自受信标准源码，回归 `general_carrier_calls` 在带标准源码的单元中分析，期望值逐例与同一单元上的前端核对。宿主变异九项中八项测出；未测出的一项是派生 View 作 `for` 来源时省略对父借用局部的 `BorrowUse`——所在块含 `for`，父借用本就持有到作用域退出，判定等价。语料可对照数 1552 → 1562（C 类 10 个函数全部可判定），结论与主区间不一致仍为 0，两次运行逐字节相同。
 
 新上下文复审 411 个对抗探针，在本提交与基线上逐函数比对：没有静默丢失、Invalid 或 panic；范围外变为双方拒绝 128 处、双方接受 93 处、主区间不同 14 处（循环第二轮的冲突位置、字段链 receiver 或 Borrow 实参来源标在根名称上，基线的非 carrier 写法同样如此）。复审发现的整根保留已修复。前端待查（宿主报告范围外，无丢失）：`readbump(xs.take(1), &xs)` 与 `read(xs.take(bumpn(&xs)))` 前端接受，View 与同根的独占借用在同一调用中并存。
+
+### 其他借用调用
+
+按[调用结果提案](offline-kernel-call-results.md) §3 B 落地，只改宿主。
+
+- Map `requireValue(key): borrow V from this`（Guide 12）没有一般调用事实，由前端的 `map_require_value` 描述符给出 receiver 与 key。作借用局部初值时来源取 receiver，与 carrier 的 receiver 来源相同；它作为内建操作投影（receiver 与 key 都是 Borrow），只在借用局部初值处放行，立即的 Borrow 实参等其余延续（前端 L0164）报告范围外——内建操作不经过一般调用的借用结果检查，缺这道闸门就会被当作普通值静默接受。
+- 借用调用的结果交给可空形参：按前端 `borrow_call_argument` 的 `copies`，只有 Copyable 结果交给其可空类型（`Int` → `Int?`）时在实参处复制，借用随即结束，外层调用不保留来源（`two(view(boxed, aux), boxed)`、`twon(view(boxed, aux), &boxed)` 前端接受；对照的非可空 `twoi(view(boxed, aux), boxed)` 报 L0135）。移动专属结果的可空转换（前端 L0164）仍报告范围外。
+
+回归 `general_other_borrow_calls` 期望值逐例经前端核对。宿主六项变异中五项测出；未测出的一项是 `actual != parameter` 条件——形参是 `Nullable(actual)` 时必然成立，已删除。语料可对照数 1562 → 1565（B 类 3 个函数全部可判定），结论与主区间不一致仍为 0，两次运行逐字节相同；剩余两个“borrowed call result outside a proven return”是 U 类（`for` source 中的普通借用调用 `same(source)`、`borrow T from this`），前端报 L0164。
+
+新上下文复审 214 个对抗探针，在本提交与基线上逐函数比对，发现并已修复一处静默丢失：借用调用的来源根是借用局部、其根槽为 Inout 形参时（`borrow val bb = boxed; observe(view(bb, aux))`，`inout boxed`），前端先把借用局部换成规范来源（`canonical_borrow_place`）再以 L0164 拒绝，宿主只检查名称本身而放行。基线上非可空的 `observei(view(bb, aux))` 已有此丢失，可空复制与 `requireValue` 借用局部扩大了触发面；现沿借用局部的根槽判定独占根，修复后同批探针无静默丢失、无内核更严，变异测出。
+
+### 闭包捕获的立即实参与 move 闭包（闭包捕获 L1）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L1 落地，只改宿主，不改内核。
+
+- 捕获由宿主按 Guide 07 自行推出（前端的捕获事实只在分析成功时导出）：lambda 体内解析到外层跟踪槽、借用形参或借用局部的名称按符号去重，首次引用按源码区间取；体内直接赋值、且为本函数 Copyable 可变局部的捕获是 mutating。
+- 有捕获的普通 lambda 直接作 Borrow 实参时，每个捕获是本次调用的一个操作数：共享捕获为根上的 Shared 实参，mutating 捕获为 Inout 实参，调用返回后不保留；与同一调用其他实参的冲突由 `check_call` 判定（`withe({ look(h) }, h)`、`apply({ v -> x = x + v }, x)` 报 L0135）。
+- move lambda 在形成处复制 Copyable 捕获、移出移动专属捕获，闭包值没有 loan；从 Borrow 形参移入由内核以 `MOVE_BORROWED` 判出（前端 L0138），借用局部与 `inout` 形参报告范围外。
+- lambda 体不投影到外层的 Input，只检查体内对捕获的使用都落在已证明的位置：移动专属捕获只作一般调用的 Borrow 实参或 Borrow receiver、Copyable 字段读取或作 Borrow 实参的字段的 receiver；Copyable 捕获作方法 receiver 时只接受 Borrow receiver；独占位置只允许 mutating 捕获自身的赋值目标。其余（L0133/L0134/L0135）、嵌套 lambda、`this`、体内自己的移动专属值、闭包局部（L2）与逃逸（L0137）报告范围外。
+
+回归 `general_closure_captures` 期望值逐例经前端核对。宿主十二项变异中十一项测出；未测出的是 move 闭包对 Copyable 捕获的读取——唯一能与之冲突的同一调用先前 Inout 保留已由宿主报告范围外，待 L2 的独占持有落地后可测。语料可对照数 1565 → 1573，双方拒绝 35 → 38，结论与主区间不一致仍为 0，两次运行逐字节相同；lambda 类范围外 18 → 8。新上下文复审 330 个对抗探针，与基线逐函数比对：无静默丢失、无内核更严，范围外变为双方接受 118、双方拒绝 63，主区间不同 2 例（循环内与 `bump(&h)` 的主区间，与不含 lambda 的同构写法在基线上相同）；复审的三个可疑点（内建 Inout receiver、过时注释、首次引用顺序）已收紧。
+
+### 独占借用局部（闭包捕获 L0）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L0 落地，为 mutating closure 绑定到局部（L2）做准备，宿主暂不发出。`BorrowOpen` 增加 `exclusive` 标记：独占持有只借本函数局部（`Root::Owned`）的整根，否则输入无效（Guide 07：mutating closure 只写本函数的局部 `var`，`inout` 形参由宿主报告范围外）；要求根可写（同 Inout 实参，`LOAN_IMMUTABLE`，先于不可用）且来源可用（`LOAN_UNAVAILABLE`）；持有期间，与之重叠的排他访问和共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与替换来源、共享借用局部的开启）都报 `LOAN_CONFLICT`，主区间是冲突访问，label 是独占开启；开启独占持有与任何重叠持有冲突。冲突的开启照常建立持有，宿主放置的使用与关闭与之匹配。与借用局部相同，只由 `check_flow` 接纳。
+
+内核单元测试 `exclusive_borrow_locals` 覆盖上述规则；一级字段有界穷举的字母表加入独占持有，参照模型按上述规则扩展，三步以内全部直线序列与内核一致。内核十二项变异全部测出（补测 Copyable 移交与替换来源、可写性先于可用性）。新上下文复审没有发现漏报的冲突或共享持有的回归；指出的 `inout` 形参根与诊断优先级两处已按上述规则收紧，文档随之更新。Lean 一侧未同步。
+
+### 闭包局部（闭包捕获 L2）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L2 落地，只改宿主，用 L0 的独占持有。
+
+- `val a = { .. }`（有捕获的普通 lambda）在形成处对每个捕获的根开启一个借用局部持有：共享捕获为共享持有，mutating 捕获为独占持有，都以 `a` 的符号登记。`a()` 与把 `a` 作 Borrow 实参是使用；`return`、`break` 与作用域出口沿用借用局部的关闭。
+- 关闭点按 Guide 07 的 ASAP drop point：本块中最后一条提到 `a` 的语句之后，不要求直线块；循环内使用时即离开循环之后（Guide 10：离开 loop 的边可析构）。
+- 报告范围外：
+  - `var` 闭包；
+  - `a` 出现在调用 callee 与 Borrow 实参以外的位置，包括复制闭包值、逃逸（前端 L0137）与派生借用。派生借用只能跟住第一个捕获的持有，接受即静默丢失，变异检查确认这道闸门不可省；
+  - 共享闭包在循环内使用：前端持有到作用域结束，比 Guide 严（提案 §2，前端待查项）；
+  - 关闭按语句放置，比前端按路径、按表达式的 ASAP 粗，二者不同的两种形状：最后一次提到 `a` 的语句也提到捕获的根（`val y = a() + gi(x)`、`if (c) { a() } else { pi(x) }`、循环内 `a(); pi(x); break`，前端接受）；声明之后、该语句之前的语句含 `return` 且提到捕获的根（`if (c) { pi(x); return }; a()`，提前退出的路径上 `a` 已不 live）。其余对根的访问要么在关闭之后，要么在每条路径上都先于 `a` 的使用；
+  - 被另一闭包捕获（嵌套闭包持有到作用域结束，Guide 10）与循环内声明。
+- L1 中 move 闭包形成时对 Copyable 捕获的读取，现在由独占持有观察到（`val b = move { pi(x) }` 在 mutating `a` 存活期间形成，前端 L0135）。
+
+回归 `general_closure_captures` 期望值逐例经前端核对；原先因“lambda 捕获跟踪值”报告范围外的三个用例改为现行原因或可判定。宿主 458 通过。宿主十八项变异中十七项测出；未测出的一项是 Borrow 绑定的共享捕获分支——它只来自 `for` 元素绑定，而闭包局部在循环内已报告范围外，属不可达分支，已删除。语料可对照数 1573 → 1575，结论与主区间不一致 0，两次运行逐字节相同。
+
+新上下文复审约 327 个探针，没有静默丢失；确认三类内核更严，根因相同：首版只对“同时提到 `a` 与根的 `if`/`when`”报告范围外，同一表达式中 `a` 之后的访问、循环出口路径与提前返回路径上的访问仍被投影成冲突。改为上述两条形状判定后，同批探针与自有 133 个探针均无静默丢失、无内核更严；代价是 `withr(a, h)` 这类同一调用中共享使用的写法（双方接受）也报告范围外。
+
+### lambda 体（闭包捕获 L3a）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L3a 落地，只改宿主。
+
+- 不捕获跟踪值的 lambda 体作为独立的 callable 投影成单独的内核输入（Guide 07：lambda 是 callable，`return` 退出最近的 lambda）。lambda 形参按函数类型的形参模式建槽（含隐式 `it`），末尾的表达式语句是结果值；体内的嵌套 lambda 在体的投影中按 L1、L2 处理。取代原先“体内有移动专属值或写入即范围外”。
+- 一个函数的结论是外层与各 lambda 体输入的合并：任一范围外则范围外，否则任一拒绝即拒绝，主区间取最靠前者（前端按源码次序报告，实测一致）。`Projection` 不再直接暴露单个输入，调用方只经合并判定取用；只有需要轨迹的测试经 `single()` 取唯一输入，有 lambda 体时报错。
+- 对 lambda 外符号的赋值与独占借用、字段等其他形状的赋值目标报告范围外。外层出现在独占位置的名称都会被外层建槽，使 lambda 走捕获的投影，因此外层名称的判定本步不可达，作为防线保留。
+
+回归 `general_lambda_bodies` 期望值逐例经前端核对，原先把 lambda 体内错误写成范围外的三处旧用例改为判定期望（前端 L0135、L0131、L0134，主区间一致）。宿主 465 通过。宿主十一项变异中十项测出，未测出的是上述不可达的外层名称判定。探针 53 个对照，无静默丢失、无内核更严。语料可对照数 1575 → 1578（Y 类 3 个函数全部可判定），结论与主区间不一致 0，两次运行逐字节相同。
+
+新上下文复审（约 420 个探针）确认两处缺陷并已修复：形成处不可达的 lambda（`return`、`break` 之后）被独立判定，内核更严，改为只并入形成处所在块可达的体输入；下标中的 lambda 不进入体的投影，造成静默丢失（基线已有），改为报告范围外。复审另指出语句级的 Nothing 类型调用（基线已有，L3a 后也出现在 lambda 体内）未终止流，内核更严；现与 `return` 相同地离开，表达式内的 Nothing 调用报告范围外。新增变异七项全部测出；修复后语料仍为 1578，复审探针无静默丢失与内核更严。
+
+L3b 复审另指出外层循环中的 lambda 体丢失循环上下文：前端按词法判断循环内的借用局部（L0164）与闭包局部，体的投影原先看不到外层循环，体内 `borrow val` 被静默接受。现在体的投影继承外层循环上下文；两项变异测出，语料不变。
+
+已知的主区间差异（双方拒绝，基线同构写法已有）：前端在一处诊断之后抑制后续诊断，合并判定取最靠前者时可能与之不同，如 `val n = 1; n = runi { ..体内 L0131.. }` 前端只报体内的 L0131，内核取 `n` 上的 LOAN_IMMUTABLE；循环第二轮的错误同理。
+
+### 捕获的 lambda 体（闭包捕获 L3b）
+
+按[闭包捕获提案](offline-kernel-closure-captures.md) §3 L3b 落地，只改宿主。
+
+- 立即实参、闭包局部与 move lambda 的体同样投影成单独的内核输入，捕获在体内按绑定建槽：共享捕获为不可变的 `Root::Shared`（体内移出即前端 L0133），mutating 捕获为可变局部，move 捕获为体拥有的不可变局部。取代 L1、L2 的体内试投影（移动专属捕获只能出现在已证明的只读位置、体内移动专属局部报告范围外）。外层的形成、操作数与闭包 loan 不变。
+- 体内对捕获根的独占使用与对 lambda 外符号的写入，除 mutating 捕获自身的直接赋值外，报告范围外（前端 L0134/L0135）；move closure 体内移出移动专属捕获 Guide 未作规定（闭包可被多次调用，前端报 L0133），报告范围外，记为待查项。
+- 保留两道实测不可达的防线：体内名称的声明区间判定（外层出现在独占位置的名称总被建槽并成为捕获），以及 Copyable 捕获作内建 Inout receiver（目前没有这样的 Copyable 类型）。
+
+回归 `general_lambda_bodies` 新增捕获用例，期望值逐例经前端核对；原先把体内移出捕获写成范围外的三处旧用例改为判定期望（前端 L0133，主区间一致）。宿主 469 通过。十二项变异中十项测出，未测出的是上述两道不可达的防线。L3a 复审探针、L2 复审探针与自有探针对照，无静默丢失、无内核更严。语料可对照数 1578 → 1580，结论与主区间不一致 0，两次运行逐字节相同；与 lambda 相关的范围外只剩闭包逃逸（L0137）。
+
+新上下文复审（406 个探针）确认两处缺陷并已修复：外层循环中的 lambda 体丢失循环上下文（体内 `borrow val` 静默丢失，L3a 同样存在，已在 L3a 修复）；move 捕获作内建 Inout receiver 时前端接受 `var` 来源，体内按不可变局部建槽导致内核更严，改为报告范围外，前端与 Guide 07“move 捕获是快照”的关系记为待查项。修复后复审探针无静默丢失与内核更严，变异测出，语料仍为 1580。已知的主区间差异：外层形成处已出错时前端不再检查体，合并判定可能取体内更早的拒绝。
+
+### 常量单元与短路执行（剩余分组 1：类型与事实接入）
+
+闭包捕获线完成后，按能力把剩余范围外分为七组（类型与事实接入、调用结果、借用返回证明、可空与控制流、place 与容器写入、部分移出、闭包逃逸），在生产接入前逐组完成。本节是第 1 组的常量部分，只改宿主。
+
+- 含常量声明或读取的单元不发布基础视图（`validate` 拒绝），前端以独立的常量能力 `check_compilation_unit_constant_ownership` 判定。宿主在基础验证失败时改走 `validate_constants`，语料统计的前端侧同样回退到常量能力；投影按单元的常量事实判断所走能力，并与实际通过的验证交叉核对，不一致报告范围外。常量读取每次物化新值（Copyable 内联复制或新的 String 临时值），投影中与字面量相同。
+- `&&`/`||` 的右操作数按前端 `short_circuit_plan` 投影为必定执行、不求值或条件执行：常量单元只看左操作数（可带括号）是否为 Boolean 常量读取或字面量；基础单元按 typed 的普通 Boolean 结果与右操作数绕过、必需事实。这同时修正了基础单元中 `false && eat(r)` 一类写法的内核更严（原先一律按条件执行）。
+
+回归 `general_constants` 期望值逐例经前端核对。宿主 473 通过。十二项变异中九项测出；未测出的三项是与前端逐项对齐的冗余判定：基础单元中由 Boolean 结果推出的“不求值/必定执行”已被 typed 的绕过与必需事实覆盖，“必定执行”与条件执行在全部探针上结论相同。语料可对照数 1580 → 1591，无需跟踪的函数 716 → 724，结论与主区间不一致 0，两次运行逐字节相同；原 24 个“Phase 2 事实不全”的函数全部进入投影，其中 4 个转为表达式内的 Nothing 调用（第 4 组）、1 个转为下标触及跟踪值。
+
+新上下文复审（约 340 个探针）未见静默丢失；确认一类内核更严：不求值的右操作数中提到闭包局部时，宿主按语法提及延长闭包持有，前端按实际访问（ASAP）已结束（基础单元原有，常量单元经本节新暴露）。现报告范围外；借用局部按词法提及持有，不求值的提及前端同样计入，照常判定。该闸门变异测出。复审另记：`Type.CONST` 形式的 String 常量作构造实参被当作部分移出报告范围外（覆盖率损失，归第 6 组），`while` 条件读取与循环体移出的主区间差异为原有现象。语料（变基后）可对照 1595，不一致 0。
+
+### 类型待定的局部与无体函数（剩余分组 1：类型与事实接入）
+
+第 1 组的其余部分，只改宿主。
+
+- 类型待最终选择（`Copyability::Unknown`，如待定的 `1 to 2`、未解析的成员调用结果）的局部不建槽：前端只在交付这类值（绑定、实参、捕获）时报内部错误，单元不可对照；单纯绑定与成员读取不检查，函数中其余跟踪值照常判定。结果类型待定的调用（`Call` 或 `to`）触及跟踪值时报告范围外：前端不把其中的实参当作移动，语义待最终类型。
+- 只有声明、没有体的函数没有可检查的所有权效果（前端接受）：形参建槽后直接返回。借用返回签名没有体证明来源（前端 L0164），报告范围外。
+
+回归 `general_deferred_types` 期望值逐例经前端核对。宿主 476 通过。四项变异全部测出（含待定调用闸门只限调用形状：放宽到所有表达式会把赋值与安全调用语句误报范围外）。语料可对照 1595 → 1597，无需跟踪的函数 725 → 733，不一致 0，两次运行逐字节相同；“类型未解析”的 11 个函数中 8 个可对照，余 2 个为待定调用触及跟踪值、1 个前端内部错误；“无函数体”的 4 个全部可对照。
+
+新上下文复审（约 340 个探针）确认两处静默丢失并已修复：无体的借用返回签名被当作无效果接受（本节引入）；`to` 的结果在带标准源码时已解析为 `Pair`，前端把操作数移入，宿主却只读取（原有）。现在 `to` 触及跟踪值时不论结果类型一律报告范围外。两项变异测出，语料不变。
+
+### carrier 结果函数体（剩余分组 2：调用结果，W）
+
+只改宿主。`View<T> from source` 与扩展函数的 `from this` 作为借用返回合同的一种：每个返回值必须是 carrier 调用（含范围构造 `rangeView`，其合同来源是第一个形参），来源实参恰为声明的来源形参名称或 `this` 本身，按借用返回读取；其余形状（字段链、括号、派生 View 局部、条件表达式）报告范围外。这与前端生产者证明（`range_producer`）只承认名称与 `this` 一致，宿主更保守之处只损失覆盖率。
+
+只有受信范围源码能声明 carrier 生产者（用户源码报 L0164），测试宿主为此增加了只供测试使用的入口：以测试文本取代 `koven/algorithms/ranges.ko` 并按受信身份分析（`host::standard::replacing_ranges`），用来构造标准库中没有的函数体与前端负例（L0162 来源不符、L0164 条件返回、L0133/L0131 体内移动）。
+
+回归 `general_carrier_results`：标准库 12 个函数逐个投影且内核接受；受信替换中的正负例逐例经前端核对。约 30 个探针未见静默丢失或内核更严。七项变异五项测出：未测出的“范围构造单独证明”是冗余分支，已删除（`rangeView` 本身带 carrier 合同）；“普通借用返回也放行 receiver”是等价变异（返回时仍报告范围外），保留该闸门只为给出准确原因。宿主 481 通过。语料：可对照 1597 → 1603，无需跟踪 733 → 739，不一致 0，两次运行逐字节相同；W 的 12 个函数全部可对照。
+
+新上下文复审（约 180 个探针）确认一处静默丢失并已修复：前端还要求被调方本身是已证明的生产者（`range_call_is_proven`），否则报 L0164；宿主原先只核对来源实参，自递归、互递归和多返回的被调方都被接受。现在镜像前端证明（`producer.rs`）：被调方是范围构造，或其函数体是表达式体或唯一末尾返回、把自己的来源转发给已证明的生产者；成环即否，被调方不在当前文件时不承认。六项变异全部测出，语料不变（标准库 12 个函数都是已证明生产者）。复审另记：receiver 来源（`from this`）不建槽，对 `this` 的违规全靠投影报告范围外，实测未见丢失。
+
+### 带实参的整数运算（剩余分组 2：调用结果，intrinsic）
+
+只改宿主。checked 整数运算（`a.checkedMinus(b)`）的另一操作数是实参，`Char(code)` 的被转换值在前端事实中是 receiver、在语法上是实参；两者都按 Guide 04 作为按值复制的读取投影，与语法实参逐一对应的核对保留。回归 `general_integer_operands` 期望值逐例经前端核对；三项变异全部测出。宿主 482 通过。语料：intrinsic 原因的 4 个函数中 3 个可对照（无需跟踪 739 → 742），`textScalars` 转为下标写入（第 5 组），不一致 0，两次运行逐字节相同。
+
+### 未选定目标的调用（剩余分组 2：调用结果）
+
+只改宿主。不带标准源码的单元里 `x.toString()`、`println(..)` 等没有调用事实，前端照常按求值顺序读取 receiver 与实参。操作数本身不是移动专属值（Copyable 值、类型待定的临时值）时按读取投影，其中的跟踪值在求值中照常判定；移动专属操作数、带 `&` 标记或以函数值槽调用时，交付方式待最终目标，仍报告范围外。回归 `general_unselected_calls` 期望值逐例经前端核对；约 20 个探针未见静默丢失，`while` 条件读取与循环体移出的主区间差异为原有现象。四项变异全部测出。宿主 484 通过。语料：可对照 1603 → 1605，无需跟踪 742 → 744，不一致 0，两次运行逐字节相同；余 4 个是移动专属 receiver 的未选定成员调用（`Box.unbox`、channel `clone`/`send` 等），按设计报告范围外。
+
+新上下文复审（约 170 个探针，覆盖本节与上一节）未见静默丢失或内核更严。复审记录一处原有的主区间差异：不是真实字段的成员读取（String `length`、未解析属性），前端按读取整个 receiver 标在 receiver 上，宿主标在成员名上（`eats(s); val k = s.length`，已解析调用中同样出现）；未选定调用放开后多了一个出口，双方结论相同。另记：前端在 `&r` 的独占借用期间读取 `r.n` 作为未选定调用的 receiver 时不报错，宿主现对带 `&` 的未选定调用报告范围外，日后放开须先核对。
+
+### 同一调用中已保留的根（剩余分组 2：调用结果）
+
+只改宿主。前面的 Shared 实参（含字段与借用调用的来源）和两阶段 Inout receiver（Guide 10）在后续操作数求值期间保持保留，只允许读取。投影在外层调用之前发出嵌套操作，原先只扫描当前块中的嵌套操作，非 Shared 访问或操作数内分块一律报告范围外。现在改为在后续操作数求值期间开启隐藏共享借用（按实参的根或一级字段），在该操作数求值后、外层调用之前关闭；操作数内的跳转随作用域关闭。移出、独占借用由内核在嵌套处判定，与前端 L0135 同处；读取与分支照常投影。Own/Inout 保留之后再触及该根仍报告范围外。
+
+既有测试中原先报告范围外的 18 例改为内核判定，逐例经前端核对，结论与主区间全部一致。回归 `general_same_call_reservations` 及更新后的 `general_two_phase`、`general_shared_reserve`、`general_control_results`、`general`。约 20 个对抗探针（跳转、嵌套、循环、借用局部、字段保留）未见不一致。六项变异全部测出（“整根代替字段”须改内核看到的来源，只改宿主记录是等价变异）。宿主 489 通过。语料：可对照 1605 → 1607，双方拒绝 39 → 40，不一致 0，两次运行逐字节相同；“reserved by the same call”原因清零。
+
+新上下文复审（约 270 个探针，与基线逐例比对）未见静默丢失，确认一类内核更严并已修复：多级成员与字段下的下标（`w.h.left`、`w.rs[0]`）作 Shared 实参时折算成整根，按整根保留会把兄弟字段的独占借用（`&w.g`，前端按路径判定不重叠）误判为冲突。现在经字段折算的保留被后续操作数触及时报告范围外，与外层调用的“folded member and exclusive field”闸门一致；根本身的下标（`l[0]`）借元素即保留整个容器，照常按整根保留。三项变异测出。代价：语料 `pending.ko` 的 `inspect(current.text, if ..)`（可空值收窄后的字段）经折算路径，回到范围外，可对照 1607 → 1606，不一致 0。复审另记：`val w = C(1); w.update(bumpc(&w))` 前端报 L0134（不可变），内核报 LOAN_CONFLICT，同处；`while` 中 break 后再移出的主区间差异为原有现象。
+
+### 借用返回来源错误（剩余分组 3：按决定维持范围外）
+
+剩余的 8 个函数中，6 个是返回借用的来源错误（前端 L0162：返回非来源形参、局部字段或错误分支的转发），2 个是前端 L0164 不支持的形状。宿主全部报告范围外，不存在静默丢失。若让内核判定 L0162，需要新增返回来源操作，并让拒绝不挂在局部上。来源证明已有独立的 `return_origin` 模型，因此用户决定（2026-12-12）这一组维持范围外，不扩展通用投影的内核输入。
+
+### 非空断言与 Elvis 的提取（剩余分组 4：可空与控制流）
+
+只改宿主。Guide 09“共同求值、证明与 owner 原则”和“非空断言 `!!`”规定，从移动专属 nullable owner 取 Value 会消费整个 owner，读取位置（成员 receiver、Borrow 实参、条件、插值）也是如此；Copyable 内值则是复制。原先投影把 `!!` 与 `?:` 当作读取，只要触及移动专属跟踪值就报告范围外。现在的处理：
+
+- `!!` 按消费投影；借用形参产生 `MOVE_BORROWED`（前端 L0133），借用局部和移动专属成员或元素仍报告范围外。
+- `?:` 的 null 判别只读取左操作数：非空边整体移出左侧（Copyable 为复制），null 边求值右操作数并按控制表达式的臂尾交出（移动专属值被消费，`return`/`break` 离开该路径），汇合后的移动是“可能已移动”。只投影前端 `elvis_selection` 建立了移出的形状：结果 Copyable，或左侧是移动专属、无闭包存储的具名跟踪局部。其余形状前端两侧都按读取检查（右侧 owner 交给结果后仍可用，与 Guide 不符，属于前端缺口），触及移动专属跟踪值时报告范围外。
+- 臂内的 `?` 传播与值位置的 `if`/`when` 一样报告范围外。这是保守边界：直接写在右侧的 `?` 不经此闸门也判定正确；嵌套在臂内的形状前端本身报内部错误（InvalidUnitArgumentType），无法对照，因此这道闸门的变异测不出。
+- 起初还为借用调用结果加了闸门。探针显示调用投影已经报告范围外（含嵌套 `if` 臂），这道闸门是冗余的，已删除。
+
+新上下文复审（约 160 个探针）未见静默丢失，确认两类内核更严并已修复：一是左操作数原先在分支之前无条件移出，null 边上左根被误判为已移出（`x ?: idr(x!!)`）；二是前端未建立选择的形状（`mkn() ?: r`、带闭包存储的类型）右侧原先被消费。修复后补充的变异全部测出；左局部的 Copyable 判定与结果 Copyable 的判定重复，已删去。
+
+修复后的聚焦复审（复跑 15 个分歧例，另加 74 个对抗探针，覆盖非空边与 null 边汇合、循环、同调用保留、借用、嵌套 `?:`、泛型与函数字段）未见分歧。
+
+回归：`general_nullable_extraction`；原先报告范围外的 17 例（`general`、`general_field_writes`、`general_short_circuit`）改为内核判定，逐例经前端核对，结论与主区间全部一致。四项变异测出。语料可对照 1606 → 1610，不一致 0。基础单元中安全成员结果（`x?.n ?: 0`）的可复制性未解析，仍报告范围外。
+
+### 值位置的跳转与 Nothing 调用（剩余分组 4：可空与控制流）
+
+只改宿主。Guide 06 规定 `return`、`break`、`continue` 是 `Nothing` 类型的跳转表达式，可以出现在值位置；Nothing 调用同样没有正常后继。原先投影只在 `if`/`when` 的臂中处理跳转，直接写在值位置的跳转（`two(r, return)`、`if (return) ..`）和表达式内的 Nothing 调用（`stop() == 1`、表达式体 `= stop()`、`x ?: error(..)`）都报告范围外。现在两者都交给语句级处理：跳转沿用 `abandon_pending` 取走外层调用已求值的 own 实参（`break` 后循环外再用，前端 L0131）；Nothing 调用照常求值实参后离开。此后的求值落在不可达块中。
+
+新上下文复审（156 个探针）确认一类静默丢失：跳转离开时外层调用节点落入不可达块，原先只把已求值的 own 实参补成移出，已求值的 Borrow、Inout、两阶段 receiver 与保留冲突的检查全部丢失（`eat(r); lk2(r, return)`、`io2(&r, return)` 等，前端拒绝而内核接受；基线中两臂都跳转的 `lk2(r, if (..) return else return)` 早已如此）。现在调用帧记录已求值的全部操作数，跳转时（含 `?` 出口与 Nothing 调用）按由外向内的次序作为部分调用交给内核，再关闭借用、离开作用域。随之调整：
+- 本操作数求值期间的隐藏共享借用先于部分调用结束。借用的开闭标记不分路径，跳转之后恢复，使其余路径照常关闭。
+- 返回值在外层调用的已求值操作数仍被保留时求值（`lk2(r, return num(r))` 前端 L0135）。
+- 下标赋值 `m[k] = v` 的 receiver 在右值之后才检查（`m[1] = return` 前端接受），部分调用不含它；`m.put(k, v)` 则先检查 receiver。
+
+第二轮聚焦复审（新增 99 个探针，与前两个基线逐例比对）又确认三处，均已修复：
+- 帧原先由外向内处理，外层的隐藏借用先于内层部分调用结束，内层实参与外层保留的冲突丢失（静默丢失，`lk2(r, numi(r, return))`）。现在由内向外处理。
+- 部分调用带着两阶段 receiver 交给内核，内核做了激活检查（内核更严，`q.st3(q.n, return)`）。现在 receiver 单独作为不保留的 Inout 实参检查。
+- 下标赋值晚检查的 receiver 原先整个被跳过，可用性检查也随之丢失（静默丢失，`val k = m; m[2] = return`）。现在 receiver 以 Shared 留在部分调用中。
+
+第三轮确认复审（新增 52 个探针）指出，receiver 拆成独立部分调用后，它与同根 Own/Inout 实参的保留冲突丢失（静默丢失，`x.sto(x, return)`）。现在 receiver 单独检查之后，仍以 Shared 保留留在其余实参中：Own/Inout 实参冲突，Shared 实参不冲突（`x.stb(x, return)` 前端接受）。复审者先在临时工作树上验证了这一改法，302 例中除这两例外输出逐字不变。
+
+修复后五项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+修复后四项变异测出。复跑复审的全部探针批次后，与前端不一致的只剩几例循环中与两阶段 receiver 的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+修复后复跑复审的四批探针，与前端不一致的只剩两例循环中的主区间差异，不含跳转的同形写法同样如此（内核在循环中按回边报告后一轮的位置），是原有现象。六项变异测出。回归：`general_value_jumps`，以及 `general_lambda_bodies` 中原先报告范围外的一例（改为内核判定，与前端 L0131 同处）；`general_propagate` 中 Err 出口的实参去向由“移出”改为“交给该调用”。语料可对照 1610 → 1612，不一致 0，“Nothing inside an expression”与“jump inside an expression”两类原因清零。
+
+### 控制表达式作 `for` 来源（剩余分组 4：可空与控制流）
+
+只改宿主。Guide 12 规定 temporary source 由隐藏 owner 承接，没有别名，只需求值。`if`/`when` 作来源且不触及移动专属跟踪值时（各臂交出调用、字面量或跳转），与调用来源一样处理。
+
+臂中触及移动专属跟踪值的形状仍报告范围外：前端把这类来源当作在回边上重新求值，例如 `if (c) { eatl(l); mkl() } else mkl()` 在臂内报 L0131，`if (c) l else m` 在循环后再用 `l` 时在臂上多报一处。这与“来源只求值一次”的 Guide 不符，属于前端缺口。
+
+回归：`general_control_sources`（带标准源码）。闸门变异测出。语料中“loop source shape”原因清零（两个函数均无跟踪槽）；可对照 1612，不一致 0。
+
+### 臂内的 `?` 传播（剩余分组 4：可空与控制流）
+
+只改宿主。值位置 `if`/`when` 与 Elvis 臂内的 `?` 原先报告范围外：旧的 `abandon_pending` 只取走 own 实参，臂内出口会丢失外层调用其余操作数的检查。跳转改为发出部分调用之后（见“值位置的跳转与 Nothing 调用”），Err 出口与 `return` 一样处理，闸门删除。回归：`general_arm_propagation`（带标准源码，六例逐一经前端核对，结论与主区间一致）；`general_propagate` 中原先报告范围外的一例改为内核判定（前端接受）。语料中“propagation exit”原因清零：`expr_eval` 的 `eval` 推进到同一调用保留折算成员的边界（第 5 组）。至此第 4 组的语料范围外原因全部清零。
+
+这两项的新上下文复审（约 205 个探针，与基线逐例比对）未见静默丢失、内核更严或主区间不同。前端对少数形状本身报内部错误（移动专属 Result 的 `?` 放在控制表达式臂内、`subList`/`withIndex` 作来源），宿主报告范围外。
+
+### 顺序容器元素赋值（剩余分组 5：Place 与容器写入）
+
+`container[i] = value`（含复合赋值）按前端的元素 place 事实投影为一次调用：receiver 为 Inout，index 与右值按值。Map 下标赋值在右值之后才检查 receiver；元素赋值不同，前端在右值之前就检查 receiver 的可写性（`xs[0] = return` 对 Borrow 形参报 L0134），所以 receiver 不晚检查。
+
+以下形状报告范围外：
+- `val` 局部的元素赋值。Guide 10 的 mutable place 只含 `var` 与 Inout 根，Guide 12 的元素替换没有规定绑定可变性，而前端接受这种写法。规范未定，不交给内核作更严的判定。
+- 下标或右值读取 receiver（如 `xs[0] = xs[1]`）。与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
+
+新上下文复审（约 218 个探针，与父提交逐例比对）确认三处，均已收紧为范围外：
+- value class 字段作 receiver（`h.xs[0] = r`，根不可变）：前端接受，内核按字段可写规则报 LOAN_IMMUTABLE，属于内核更严。
+- 普通 class 字段 receiver 的冲突：前端标在整个元素 place 的起点，与字段实参的区间规则不同，属于主区间不同。
+- 右值没有正常后继（`for (y in xs) { xs[0] = return }`）：前端在右值之后才检查与存续借用的冲突，因此接受；单次 Inout 立即判冲突，属于内核更严。
+
+现在只投影 receiver 为名称的元素赋值，并对 Nothing 类型的右值报告范围外。第二轮复审（约 340 个探针）指出，下标含 Nothing 子表达式时同理：例如 `xs[boom()] = 1` 与各臂都跳转的 `when`，前端在下标离开后不再检查冲突。现在这类下标在元素赋值和成员实参（`member_root`）中都报告范围外，成员实参的原有缺口也随之修复（`look(xs[boom()])`）。第三轮确认（156 个探针）指出，右值自身类型不是 Nothing、子表达式里却总会离开时同理（`xs[0] = ni(boom(), 0)`）。现在右值闸门也改为 `has_nothing`。这是保守做法：`if (c) return else 1` 这类有正常路径的右值，以及含 lambda 体内 `return` 的下标或右值，也会报告范围外。语料没有覆盖损失。在这两道闸门之下，receiver 的早检查与晚检查判定相同：右值总有正常后继，该路径上会做完整检查。早晚检查的变异因此是等价变异。其余三项变异测出。
+
+回归：`general_element_writes`。语料可对照 1612 → 1615，不一致 0，“writes into an untracked place”清零。
+
+### 顺序容器元素的独占借用（剩余分组 5：Place 与容器写入）
+
+`&xs[i]` 作为 Inout 实参时，投影成容器根的 Inout 借用（Guide 12：`mutate(&container[i])` 对 Array 与 MutableList 合法）。receiver 须是具名跟踪槽（可带括号），诊断位于 `&`。前端对 L0131 标在 receiver，与整根 `&x` 的既有主区间差异相同。
+
+以下形状报告范围外：
+- `val` 局部的元素独占借用：前端接受，Guide 10 的 mutable place 只含 `var` 与 Inout 根。
+- 同一调用中同根的其他实参（`mut2(&xs[0], &xs[1])`、`mutl(&xs[0], xs[1])`、`wmut(xs, &xs[0])`）：前端按逻辑索引区分元素，根级模型无法表达。
+- 字段与嵌套下标作 receiver（`&b.xs[0]`、`&xs[0][0]`）。
+- 下标触及跟踪值或含跳转：沿用成员实参的原有闸门。
+
+为控制 `expr.rs` 行数，元素赋值与元素借用的投影移到 `general_input/element.rs`。五项变异测出。回归：`general_element_borrows`。复审（122 个探针）确认的 Nothing 下标问题由上一节的 `has_nothing` 闸门一并覆盖。语料可对照 1615，不一致 0，“exclusive borrow of an untracked place”清零。
+
+### 带括号的 `consume()` receiver（剩余分组 5：Place 与容器写入）
+
+`(m).consume()` 与 `m.consume()` 相同：按 Guide 10，括号透明。闸门改为按去掉括号后的名称判定是否为 owned 本地根，其余照旧，之后的诊断由前端标在内部名称上，主区间一致。变异测出。回归：`general_grouped_consume`。
+
+### `Box.unbox()` 消费拆箱（剩余分组 5：Place 与容器写入）
+
+Guide 11：`box.unbox()` 消费 `Box<T>`，把载荷所有权交给调用方；之后再用原 box 报 L0131。按前端的 `box_unbox_receiver` 事实，投影为 receiver 按值的一次调用，Borrow 形参的拆箱由内核按 L0133 拒绝。变异测出。回归：`general_box_unbox`。语料可对照 1616 → 1617，不一致 0。
+
+### 移入他型局部（剩余分组 5：Place 与容器写入）
+
+`val y: R? = r` 或 `y = r`（目标为可空等他型）：源整体移出，目标以转换后的新值初始化或替换（前端之后对 `r` 报 L0131）。内核的 Transfer 要求同类型，所以投影为源的 Move 加目标的 Init 或 ReplaceFresh。声明与赋值两处的变异都测出。回归：`general_retyped_moves`。`general_callee` 中原先报告范围外的两例（含泛型来源）改由内核判定。语料可对照 1617，不一致 0，“moves into a local of another type”清零。
+
+### Copyable 值的借用局部（剩余分组 5：Place 与容器写入）
+
+借用局部的根是未跟踪的 Copyable 值（如 `val source = 7; borrow val item = view(source)`）时，借用存续期间没有可冲突的访问：任何写入或独占借用都会让根建跟踪槽（K4、K5）。因此借用局部同样按未跟踪的 Copyable 值处理，不再报告范围外。
+
+Copyable 借用局部按值传递（`take(item)`）是复制，与作为 Borrow 实参相同，只是对借用的一次使用。于是写入过、已建槽的根也能判定，例如借用存续期间 `source = 8` 报 L0135。移动专属借用局部按值交出仍报告范围外（前端 L0133）。
+
+三项变异测出。另有一项是等价变异：未跟踪根去掉 Copyable 条件后，有效源码中没有未跟踪的移动专属名称根（object 尚不支持），该条件是防御性的。回归：`general_copyable_borrows`。语料可对照 1617，不一致 0，“borrow local of an untracked value”清零。
+
+新上下文复审（311 个探针）发现两类静默丢失：根是 `const val` 常量（前端 L0162），以及 lambda 捕获这类借用局部（前端 L0164）。修复后根只接受局部与形参，借用局部的符号单独登记，所有 lambda 形态在体投影入口遇到它即报告范围外。复审复核（151 个探针）无分歧，也没有把原来能判定的用例变成范围外。
+
+### 分量移出（剩余分组 6：部分移出）
+
+Guide 08、12 禁止部分移动：v1 不能用字段读取或元素读取从不可复制聚合中移出分量。前端对此先报根不可用（L0131）与借用冲突（L0135），再按分量报 L0132（拥有根的字段）、L0133（Inout 与 Borrow 根的字段）、L0136（元素，不论根）。字段的主区间是最外层成员名，元素是整个下标表达式。
+
+内核新增 `Op::MoveComponent { place, element }`，按同一顺序判定：先判借用冲突，再要求根可用，最后报 MOVE_COMPONENT、MOVE_BORROWED 或 MOVE_ELEMENT。被拒绝的移出视为未发生，不改变可用性。只由 `check_flow` 检查，其余入口报告范围外。
+
+宿主在消费位置（实参、声明、赋值、`!!`、解构源、控制表达式尾值）遇到移动专属的字段或元素时，发出这条语句，并不再求值该表达式。只投影两种链：
+- 纯字段链：每级都是字段 projection；
+- 纯元素链：下标不读跟踪值、不含 Nothing。
+
+两种链的根都须是跟踪槽。以下仍报告范围外：
+- 临时值根；
+- 字段与元素混合的链（前端对 `xs[0].r` 没有结构化诊断，对 `l.xs[0]` 报 L0136）；
+- 非字段成员（`Box.value`）；
+- 下标读跟踪值（前端报在下标内）或含 Nothing（前端接受）。
+
+内核变异 7 项全部测出。宿主变异 12 项中 10 项测出，另 2 项是等价变异：
+- Elvis 左侧：现有选择闸门使分量左侧总在范围外；
+- 字段 projection 守卫：已知有效源码中，非字段成员的根都不是跟踪槽。
+
+回归：内核 `component_moves`，宿主 `general_component_moves`，以及原先断言范围外的五个用例（改为逐例经前端核对的判定）。
+
+新上下文复审（288 个探针）没有发现静默丢失或内核更严，只有两类主区间差异：
+- 循环体首轮已有诊断时，前端不再报回边上的移出，内核仍按流报区间更靠前者。这是基线已有的差异，分量移出可达即拒绝，使它更易触发。
+- 根带括号的元素链在根不可用时，前端把 L0131 标在根名上。
+
+两者现都报告范围外。复审另指出的两处已一并补上：元素不得带字段，以及入口报错文案。语料可对照 1617→1619（1 例改为循环内范围外），不一致 0。
+
+第二轮复审用 550 个探针核对修复，没有发现静默丢失或内核更严，只有两类区间不同，都是上一轮修复没补全：
+- 括号出现在元素链中间，例如 `(xss[0])[1]`：之前只记住了最内层是否带括号，现在链上任一层带括号就报告范围外。
+- `while` 条件里的分量移出：条件每轮都求值，现在也算循环内。
+
+另有两处与本节无关的旧区间差异：
+- `for` 的 iterable 里移出跟踪值后，前端会在同一位置报两次；
+- 根已不可用时，借用字段 receiver（`h.r.peek()`）的区间：前端标在字段名，内核标在根名。
+
+这两处留待后续核对。
+
+### 闭包逃逸（剩余分组 7）
+
+Guide 07：有捕获的普通 lambda 是 borrowed closure，捕获它的 move closure 同样携带借用。二者可以绑定、移交，也可以作 Borrow 实参同步调用，但不得 return、写入字段或交给 Value 形参，违反时报 L0137。前端按流在交付位置报告，不检查不可达代码；同一位置先报 L0131。立即 lambda 在形成处就报告，先于捕获读取。
+
+内核新增检查点 `Op::Escape(Argument)`：先要求承载值的整个局部可用，再拒绝为 CLOSURE_ESCAPE。它不改变可用性，只由 `check_flow` 检查。
+
+宿主负责识别携带借用的闭包值，并在 Value 实参与返回值（含表达式体）处发出检查点：
+- **什么算有捕获**：体内引用了 lambda 之外声明的局部、形参或绑定，或者 `this`。顶层函数、常量与具名 object 不算。
+- **闭包局部**：登记后取其跟踪槽，`val h = g` 与捕获它的 move lambda 都随之登记。捕获跟踪值的闭包局部只表现为对捕获根的借用，没有自己的槽。它的逃逸位置（Value 实参与返回值）获准出现：在那里先使用借用，再在根上检查逃逸。持有期间根的移动都与借用冲突，所以根总是可用。
+- **立即 lambda**：新建临时槽，在 lambda 处初始化、检查并移出，所以在循环内可以重复形成。逃逸在 lambda 起点必然拒绝，前端也先于捕获读取与体内诊断报告它，所以捕获与体不再投影；捕获跟踪值的立即 lambda 也因此可以判定。
+- **名称的区间**：取含括号的整个实参，与前端一致。
+- **move lambda**：体内的普通 lambda 借的是它自己的快照，不使它携带借用。
+
+这一节同时修掉了一类原有的静默丢失：捕获未跟踪 Copyable 值（如形参 `n: Int`）的 lambda 逃逸时，前端报 L0137，投影原先接受。
+
+以下仍报告范围外：
+- 字段写入与赋值交出借用闭包；
+- `var` 闭包局部；
+- 能存放函数值的其余表达式（控制表达式、构造、`listOf`）中提到借用闭包；
+- 复制或移动捕获跟踪值的闭包局部（沿用原有闸门）。
+
+lambda 体内交出被捕获的借用闭包时，捕获只是共享绑定，内核报 MOVE_BORROWED，与前端先报的 L0133 一致。
+
+内核变异 5 项全部测出。宿主变异 26 项中 22 项测出，另 4 项是等价变异：
+- `this` 捕获：投影只接受顶层函数与受信标准扩展；
+- 未跟踪的闭包局部：函数类型总建跟踪槽，该分支是防御性的；
+- 逃逸前的借用使用：闭包借用在最后一次提及后关闭，逃逸处必然持有；
+- 逃逸位置排除 receiver：函数类型没有 `own fun` 方法。
+
+回归：
+- 内核 `closure_escape`；
+- 宿主 `general_closure_escape`；
+- `general_closure_captures` 中原先断言范围外的两例逃逸，改为逐例经前端核对的判定。
+
+语料可对照 1619→1620，原先“closure local used outside a call”的一例可判定，不一致 0。
+
+新上下文复审用约 750 个探针核对，修掉三处：
+- **控制表达式初始化的局部**（静默丢失，基线就有）：`val k = if (c) g else h` 之后交出 `k`，前端报 L0137，原先未登记而被接受。现在声明、赋值与交付三处统一检查：值不是 lambda 或名称、类型能存放函数值、又提到携带借用的闭包时，报告范围外。
+- **lambda 的结果**（静默丢失，基线就有）：`{ x -> ({ x }) }` 体的结果是逃逸位置，宿主不投影体的结果。现在以函数值为结果、体内含有捕获 lambda 的 lambda 报告范围外。只有一种例外：处在逃逸位置的有捕获普通 lambda，`escape` 在它的起点拒绝，前端也先报外层。复核时发现最初的修复跳过了所有有捕获的外层 lambda，例如 `runfq({ ({ n }) })` 仍被接受，现已收窄为上述例外。
+- **括号区间**（本节引入）：Value 实参的逃逸标在含括号的整个实参上，return 标在去括号后的值上。名称与 lambda 现在都按位置取区间。
+
+复审还看到一类内核更严：借用持有期间到达 `return` 后，不可达的 `keepf(g)` 仍被计入。它与既有的“不可达使用延长借用”同类，`runf(g)`、`g()` 写法在基线上就是这样，留作后续。
+
+语料不变：1620，不一致 0。

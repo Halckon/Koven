@@ -107,6 +107,8 @@ pub(crate) struct UnitNullableFacts {
     pub(crate) non_null_assertions: Vec<super::UnitNonNullAssertionDescriptor>,
     pub(crate) non_null_uses: Vec<UnitNonNullUseDescriptor>,
     pub(crate) null_comparisons: Vec<UnitNullComparisonDescriptor>,
+    /// SPEC-0931：`r?.field` 的 Copyable 字段读取事实。
+    pub(crate) safe_members: Vec<super::UnitSafeMemberDescriptor>,
 }
 
 impl CompilationUnitTypes {

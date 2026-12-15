@@ -17,6 +17,9 @@ SPEC = importlib.util.spec_from_file_location('pr_ci_reuse', Path(__file__).reso
 CI = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CI)
 
+DUAL = dict(rust='true', preview='true', editors='true', macos='true', host_policy_version='1')
+DYNAMIC_OS = 'os: ${{ fromJSON(needs.changes.outputs.macos == \'true\' && \'["ubuntu-26.04","macos-15"]\' || \'["ubuntu-26.04"]\') }}'
+
 
 def workflow_job_names(flags):
     """Read the real job names/matrices, independently of the reuse allowlist."""
@@ -24,9 +27,12 @@ def workflow_job_names(flags):
     job_ids = []
     if flags['rust'] == 'true' or flags['preview'] == 'true':
         job_ids += ['fmt', 'clippy', 'test', 'test-d10', 'test-e2']
+        if flags['macos'] == 'true':
+            job_ids += ['test-macos-d10-e2']
     if flags['preview'] == 'true':
-        job_ids += ['preview-macos-produce', 'preview-macos-consume',
-                    'preview-linux-produce', 'preview-linux-consume']
+        job_ids += ['preview-linux-produce', 'preview-linux-consume']
+        if flags['macos'] == 'true':
+            job_ids += ['preview-macos-produce', 'preview-macos-consume']
     if flags['editors'] == 'true':
         job_ids += ['editors']
     names = set()
@@ -35,7 +41,12 @@ def workflow_job_names(flags):
                          workflow, re.M | re.S).group(1)
         name = re.search(r'^    name: (.+)$', body, re.M).group(1)
         if '${{ matrix.os }}' in name:
-            hosts = re.search(r'^        os: \[([^\]]+)\]$', body, re.M).group(1).split(',')
+            if job_id in ('clippy', 'test') and DYNAMIC_OS in body:
+                hosts = ['ubuntu-26.04', 'macos-15'] if flags['macos'] == 'true' else ['ubuntu-26.04']
+            elif job_id in ('test-d10', 'test-e2') and 'os: [ubuntu-26.04]' in body:
+                hosts = ['ubuntu-26.04']
+            else:
+                raise AssertionError(f'unrecognized physical matrix for {job_id}')
             expanded = [name.replace('${{ matrix.os }}', host.strip()) for host in hosts]
         else:
             expanded = [name]
@@ -51,18 +62,51 @@ class ReuseTests(unittest.TestCase):
         self.context = dict(repository='owner/repo', head_repository='owner/fork',
                             number=7, base='b' * 40, head='c' * 40,
                             merge='e' * 40, fingerprint='d' * 64, workflow_id=9, run_id=20)
-        self.flags = dict(rust='true', preview='true', editors='true')
+        self.flags = DUAL.copy()
         self.run = dict(id=10, workflow_id=9, display_title='CI pull_request PR 7', event='pull_request', status='completed',
                         conclusion='success', run_attempt=1, head_sha='a' * 40,
                         repository={'full_name': 'owner/repo'},
                         head_repository={'full_name': 'owner/fork'},
                         pull_requests=[{'number': 7}], path='.github/workflows/ci.yml')
         self.jobs = [dict(name=name, status='completed', conclusion='success', run_id=10)
-                     for name in workflow_job_names(self.flags) | {CI.marker_name({**self.context, 'head': 'a' * 40})}]
+                     for name in workflow_job_names(self.flags) | {CI.marker_name({**self.context, 'head': 'a' * 40}, self.flags)}]
 
     def valid(self):
         return CI.valid_evidence(self.run, self.jobs, self.context, self.flags,
-                                 lambda head, merge, base: 'd' * 64)
+                                 lambda head, merge, base, flags: 'd' * 64)
+
+    def test_marker_cannot_downgrade_host_or_policy(self):
+        marker = next(job for job in self.jobs if job['name'].startswith('Code CI Evidence'))
+        original = marker['name']
+        for invalid in (original.replace('v2', 'v1').split(' p1-')[0],
+                        original.replace('p1-dual', 'p1-linux'), original.replace('p1-', 'p2-')):
+            marker['name'] = invalid
+            self.assertFalse(self.valid())
+        marker['name'] = original
+        self.flags['host_policy_version'] = '2'
+        self.assertFalse(self.valid())
+
+    def test_linux_reuse_requires_every_linux_job_and_never_proves_dual(self):
+        self.flags['macos'] = 'false'
+        self.jobs = [job for job in self.jobs if '(macos-' not in job['name']]
+        self.assertFalse(self.valid())
+        for job in self.jobs:
+            job['name'] = job['name'].replace('p1-dual', 'p1-linux')
+        self.assertTrue(self.valid())
+        self.flags['macos'] = 'true'
+        self.assertFalse(self.valid())
+        self.flags['macos'] = 'false'
+        self.jobs = [job for job in self.jobs if not job['name'].startswith('Targeted Tests E2')]
+        self.assertFalse(self.valid())
+
+    def test_contract_is_bound_to_fingerprint(self):
+        with patch.object(CI, 'tree_inputs', return_value=b'tree'):
+            baseline = CI.input_fingerprint('head', 'merge', 'base', self.flags)
+            for flag in ('macos', 'preview', 'editors'):
+                self.assertNotEqual(baseline, CI.input_fingerprint(
+                    'head', 'merge', 'base', {**self.flags, flag: 'false'}))
+            with self.assertRaises(CI.ReuseUnavailable):
+                CI.input_fingerprint('head', 'merge', 'base', dict(DUAL, host_policy_version='0'))
 
     def test_successful_same_inputs(self):
         self.assertTrue(self.valid())
@@ -100,15 +144,15 @@ class ReuseTests(unittest.TestCase):
         parents = (' '.join(('e' * 40, 'b' * 40, 'c' * 40)) + '\n').encode()
         with patch.dict(os.environ, env), patch.object(CI, 'git', return_value=parents) as git, \
                 patch.object(CI, 'tree_inputs', return_value=b'input'):
-            self.assertEqual('b' * 40, CI.current_context(api, event)['base'])
+            self.assertEqual('b' * 40, CI.current_context(api, event, self.flags)['base'])
             run['head_sha'] = 'e' * 40
-            self.assertEqual('b' * 40, CI.current_context(api, event)['base'])
+            self.assertEqual('b' * 40, CI.current_context(api, event, self.flags)['base'])
             with patch.dict(os.environ, GITHUB_REF='refs/heads/main'), self.assertRaises(ValueError):
-                CI.current_context(api, event)
+                CI.current_context(api, event, self.flags)
             for malformed in (parents.replace(b'c', b'f'), parents.rsplit(b' ', 1)[0]):
                 git.return_value = malformed
                 with self.assertRaisesRegex(ValueError, 'two-parent merge'):
-                    CI.current_context(api, event)
+                    CI.current_context(api, event, self.flags)
 
     def test_roadmap_exemption_is_limited_to_docs_gate_inputs(self):
         for path in ('v1.json', 'by-area.md', 'by-stage.md', 'by-phase.md'):
@@ -122,7 +166,7 @@ class ReuseTests(unittest.TestCase):
                 jobs = copy.deepcopy(self.jobs)
                 jobs[index]['conclusion'] = result
                 self.assertFalse(CI.valid_evidence(self.run, jobs, self.context, self.flags,
-                                                   lambda head, merge, base: 'd' * 64))
+                                                   lambda head, merge, base, flags: 'd' * 64))
         self.jobs.pop()
         self.assertFalse(self.valid())
 
@@ -135,11 +179,11 @@ class ReuseTests(unittest.TestCase):
             with self.subTest(key=key):
                 run = {**self.run, key: value}
                 self.assertFalse(CI.valid_evidence(run, self.jobs, self.context, self.flags,
-                                                   lambda head, merge, base: 'd' * 64))
+                                                   lambda head, merge, base, flags: 'd' * 64))
 
     def test_marker_cannot_replace_git_tree_evidence(self):
         self.assertFalse(CI.valid_evidence(self.run, self.jobs, self.context, self.flags,
-                                           lambda head, merge, base: 'e' * 64))
+                                           lambda head, merge, base, flags: 'e' * 64))
         self.context['base'] = 'f' * 40
         self.assertFalse(self.valid())
 
@@ -160,13 +204,13 @@ class ReuseTests(unittest.TestCase):
         self.assertFalse(CI.documentation_only('README.md', '120000'))
 
     def test_required_jobs_follow_existing_path_flags(self):
-        self.assertEqual(set(), CI.required_job_names(dict(rust='false', preview='false', editors='false')))
-        self.assertEqual({'Editor lexical contracts'}, CI.required_job_names(dict(rust='false', preview='false', editors='true')))
-        self.assertEqual(13, len(CI.required_job_names(dict(rust='true', preview='true', editors='false'))))
+        self.assertEqual(set(), CI.required_job_names(dict(DUAL, rust='false', preview='false', editors='false')))
+        self.assertEqual({'Editor lexical contracts'}, CI.required_job_names(dict(DUAL, rust='false', preview='false', editors='true')))
+        self.assertEqual(12, len(CI.required_job_names(dict(DUAL, rust='true', preview='true', editors='false'))))
 
     def test_required_jobs_match_workflow_names_and_matrix_for_every_flag_combination(self):
-        for values in itertools.product(('false', 'true'), repeat=3):
-            flags = dict(zip(('rust', 'preview', 'editors'), values))
+        for values in itertools.product(('false', 'true'), repeat=4):
+            flags = dict(zip(('rust', 'preview', 'editors', 'macos'), values), host_policy_version='1')
             with self.subTest(flags=flags):
                 self.assertEqual(workflow_job_names(flags), CI.required_job_names(flags))
 
@@ -180,13 +224,13 @@ class ReuseTests(unittest.TestCase):
     def test_macos_15_jobs_are_required_and_retired_14_evidence_is_rejected(self):
         expected = {f'{name} (macos-15)' for name in (
             'Workspace Check & Clippy', 'Targeted Tests',
-            'Targeted Tests D10 & Receipts', 'Targeted Tests E2',
+            'Targeted Tests D10 & E2',
             'Preview Producer', 'Preview Independent Consumer')}
         self.assertEqual(expected, {name for name in CI.required_job_names(self.flags)
                                     if '(macos-' in name})
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
-        self.assertEqual(4, workflow.count('os: [macos-15, ubuntu-26.04]'))
-        self.assertEqual(2, workflow.count('runs-on: macos-15'))
+        self.assertEqual(2, workflow.count(DYNAMIC_OS))
+        self.assertEqual(3, workflow.count('runs-on: macos-15'))
         for name in ('Preview Producer', 'Preview Independent Consumer'):
             self.assertIn(f'name: {name} (macos-15)', workflow)
         self.assertNotIn('macos-14', workflow)
@@ -196,14 +240,14 @@ class ReuseTests(unittest.TestCase):
         for job in jobs:
             job['name'] = job['name'].replace('(macos-15)', '(macos-14)')
         self.assertFalse(CI.valid_evidence(self.run, jobs, self.context, self.flags,
-                                         lambda head, merge, base: 'd' * 64))
+                                         lambda head, merge, base, flags: 'd' * 64))
 
     def test_ubuntu_24_core_evidence_cannot_satisfy_26_jobs(self):
         jobs = copy.deepcopy(self.jobs)
         for job in jobs:
             job['name'] = job['name'].replace('(ubuntu-26.04)', '(ubuntu-24.04)')
         self.assertFalse(CI.valid_evidence(self.run, jobs, self.context, self.flags,
-                                         lambda head, merge, base: 'd' * 64))
+                                         lambda head, merge, base, flags: 'd' * 64))
 
     def test_history_search_reaches_physical_baseline_not_reuse_marker(self):
         reused = {**self.run, 'id': 15}
@@ -336,7 +380,8 @@ class ReuseTests(unittest.TestCase):
             environment = dict(GITHUB_EVENT_NAME='pull_request', GITHUB_REPOSITORY='owner/repo',
                                GITHUB_SERVER_URL='https://github.com', GITHUB_API_URL='https://api.github.com',
                                GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(output),
-                               GITHUB_STEP_SUMMARY=str(summary), CI_RUST='true', CI_EDITORS='false', CI_PREVIEW='false')
+                               GITHUB_STEP_SUMMARY=str(summary), CI_RUST='true', CI_EDITORS='false', CI_PREVIEW='false',
+                               CI_MACOS='true', CI_HOST_POLICY_VERSION='1')
             with patch.dict(os.environ, environment), patch.object(CI, 'current_context', side_effect=OSError('secret-token')):
                 CI.main()
             self.assertIn('reuse=false', output.read_text())
@@ -346,6 +391,8 @@ class ReuseTests(unittest.TestCase):
     def test_workflow_wiring_preserves_paths_and_independent_summary(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
         self.assertIn('rust: ${{ steps.filter.outputs.rust }}', workflow)
+        self.assertIn('CI_MACOS:', workflow)
+        self.assertIn('CI_HOST_POLICY_VERSION:', workflow)
         self.assertIn('reuse: ${{ steps.reuse.outputs.reuse }}', workflow)
         self.assertEqual(2, workflow.count('actions: read'))
         self.assertIn('run-name: CI ${{ github.event_name }} PR ${{ github.event.pull_request.number || 0 }}', workflow)
@@ -355,7 +402,8 @@ class ReuseTests(unittest.TestCase):
                             re.split(r'^  ' + name + r':\s*$', workflow, flags=re.M)[1],
                             maxsplit=1, flags=re.M)[0]
         self.assertNotIn('outputs.reuse', job('docs'))
-        for name in ('editors', 'fmt', 'clippy', 'test', 'preview-macos-produce', 'preview-linux-produce'):
+        for name in ('editors', 'fmt', 'clippy', 'test', 'test-d10', 'test-e2', 'test-macos-d10-e2',
+                     'preview-macos-produce', 'preview-linux-produce'):
             self.assertIn("needs.changes.outputs.reuse != 'true'", job(name))
         self.assertIn('python3 -m unittest discover -s scripts/tests -v', workflow)
         self.assertIn("github.event_name == 'pull_request' || needs.changes.outputs.docs", workflow)
@@ -385,20 +433,20 @@ class GitInputTests(unittest.TestCase):
             def in_repo(*args):
                 return subprocess.check_output(['git', '-C', directory, *args], stderr=subprocess.PIPE)
             with patch.object(CI, 'git', side_effect=in_repo):
-                before = CI.fingerprint(head, merge, base)
+                before = CI.fingerprint(head, merge, base, DUAL)
                 (root / 'README.md').write_text('second\n')
                 git('commit', '-qam', 'docs')
                 later = git('rev-parse', 'HEAD')
                 later_merge = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', base, '-p', later, input='merge docs\n')
-                self.assertEqual(before, CI.fingerprint(later, later_merge, base))
+                self.assertEqual(before, CI.fingerprint(later, later_merge, base, DUAL))
                 with self.assertRaises(ValueError):
-                    CI.fingerprint(later, later_merge, head)
+                    CI.fingerprint(later, later_merge, head, DUAL)
                 (root / 'source.rs').chmod(0o755)
                 git('add', '.')
                 git('commit', '-qm', 'mode')
                 mode_head = git('rev-parse', 'HEAD')
                 mode_merge = git('commit-tree', git('rev-parse', 'HEAD^{tree}'), '-p', base, '-p', mode_head, input='merge mode\n')
-                self.assertNotEqual(before, CI.fingerprint(mode_head, mode_merge, base))
+                self.assertNotEqual(before, CI.fingerprint(mode_head, mode_merge, base, DUAL))
 
 
 class ArchiveGitInputTests(unittest.TestCase):
@@ -425,7 +473,7 @@ class ArchiveGitInputTests(unittest.TestCase):
             ['git', '-C', str(self.root), *args], stderr=subprocess.PIPE))
         redirect.start()
         self.addCleanup(redirect.stop)
-        self.before = CI.fingerprint(self.head, self.merge, self.base)
+        self.before = CI.fingerprint(self.head, self.merge, self.base, DUAL)
         self.write_lifecycle(archived=True)
         self.archived_head = self.commit('archive Spec and declared inventory')
         self.archived_merge = self.merge_commit(self.archived_head)
@@ -489,7 +537,7 @@ class ArchiveGitInputTests(unittest.TestCase):
         self.assertEqual(CI.tree_inputs(self.head), CI.tree_inputs(self.archived_head))
         self.assertEqual(CI.tree_inputs(self.merge), CI.tree_inputs(self.archived_merge))
         self.assertEqual(self.before, CI.fingerprint(
-            self.archived_head, self.archived_merge, self.base))
+            self.archived_head, self.archived_merge, self.base, DUAL))
 
     def test_inventory_executable_and_symlink_modes_are_code_inputs(self):
         path = 'docs/specs/inventory.md'
@@ -505,7 +553,7 @@ class ArchiveGitInputTests(unittest.TestCase):
                 head = self.git('rev-parse', 'HEAD')
                 self.assertTrue(self.git('ls-tree', head, path).startswith(f'{mode} blob '))
                 self.assertNotEqual(self.before, CI.fingerprint(
-                    head, self.merge_commit(head), self.base))
+                    head, self.merge_commit(head), self.base, DUAL))
 
     def test_checker_unknown_extensions_and_guide_remain_code_inputs(self):
         for path, content in (
@@ -520,16 +568,16 @@ class ArchiveGitInputTests(unittest.TestCase):
                 self.write(path, content)
                 head = self.commit('non-exempt input')
                 self.assertNotEqual(self.before, CI.fingerprint(
-                    head, self.merge_commit(head), self.base))
+                    head, self.merge_commit(head), self.base, DUAL))
 
     def test_changed_base_requires_code_ci_even_with_identical_code_trees(self):
         base = self.git('commit-tree', self.git('rev-parse', f'{self.base}^{{tree}}'),
                         '-p', self.base, input='new base identity\n')
         merge = self.merge_commit(self.archived_head, base=base)
         self.assertEqual(CI.tree_inputs(self.archived_merge), CI.tree_inputs(merge))
-        self.assertNotEqual(self.before, CI.fingerprint(self.archived_head, merge, base))
+        self.assertNotEqual(self.before, CI.fingerprint(self.archived_head, merge, base, DUAL))
         with self.assertRaises(ValueError):
-            CI.fingerprint(self.archived_head, self.archived_merge, base)
+            CI.fingerprint(self.archived_head, self.archived_merge, base, DUAL)
 
     def test_merge_only_code_change_cannot_reuse_the_head_fingerprint(self):
         self.write('source.rs', 'fn main() { println!("merge-only change"); }\n')
@@ -538,7 +586,7 @@ class ArchiveGitInputTests(unittest.TestCase):
         self.assertEqual(self.archived_head, self.git('rev-parse', 'HEAD'))
         self.assertEqual(CI.tree_inputs(self.head), CI.tree_inputs(self.archived_head))
         self.assertNotEqual(CI.tree_inputs(self.archived_merge), CI.tree_inputs(merge))
-        self.assertNotEqual(self.before, CI.fingerprint(self.archived_head, merge, self.base))
+        self.assertNotEqual(self.before, CI.fingerprint(self.archived_head, merge, self.base, DUAL))
 
 
 if __name__ == '__main__':

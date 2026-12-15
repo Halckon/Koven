@@ -2,7 +2,7 @@
 mod host;
 mod receiver_input;
 
-use koven_offline_kernel::{Failure, input::Span};
+use lang_frontend_kernel::{Failure, input::Span};
 
 fn check_call(source: &str, function_name: &str) -> Result<Result<(), Failure>, String> {
     receiver_input::check_call(source, function_name).map(|checked| checked.result)
@@ -151,7 +151,7 @@ fn well_typed_side_effects_and_prior_operations_stay_outside_the_call_profile() 
 
 #[test]
 fn completed_read_and_activation_use_the_two_real_closing_delimiters() {
-    use koven_offline_kernel::receiver::{Effect, SharedEnd};
+    use lang_frontend_kernel::receiver::{Effect, SharedEnd};
     let source = READ.replace(
         "worker.update(worker.read())",
         "worker.update(worker.read( /* 内 ) */ ) /* 外 ) */ )",

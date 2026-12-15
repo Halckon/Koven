@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -7,11 +7,13 @@ use std::{
 
 use super::{
     error::{IoOperation, ProjectLoadError, Utf8Subject},
-    manifest::ProjectManifest,
+    graph::ProjectGraph,
     model::{ProjectSource, ProjectSourceRoot, ProjectSourceSet},
 };
 
 struct CanonicalRoot {
+    owner: String,
+    project_directory: PathBuf,
     identity: String,
     presentation_path: PathBuf,
     physical_path: PathBuf,
@@ -25,54 +27,91 @@ enum PhysicalFileIdentity {
     Windows { volume: u32, index: u64 },
 }
 
-pub(super) fn discover_project(
-    manifest_dir: &Path,
-    manifest: ProjectManifest,
+pub(super) fn discover_graph(
+    graph: ProjectGraph,
+    mode: super::ProjectMode,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
-    let project_directory = fs::canonicalize(manifest_dir).map_err(|error| {
-        ProjectLoadError::io(
-            IoOperation::CanonicalizeProject,
-            manifest_dir.to_path_buf(),
-            error,
-        )
-    })?;
-    reject_logical_root_overlap(&manifest.source_roots)?;
-
-    let mut roots = Vec::with_capacity(manifest.source_roots.len());
-    for identity in manifest.source_roots {
-        roots.push(canonicalize_root(
-            manifest_dir,
-            &project_directory,
-            identity,
-        )?);
+    let mut test_roots = Vec::new();
+    let mut roots = Vec::new();
+    let mut dependencies = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut manifests = Vec::new();
+    for (path, manifest) in graph.nodes {
+        let directory = super::manifest_directory(&path);
+        let physical = fs::canonicalize(directory).map_err(|error| {
+            ProjectLoadError::io(
+                IoOperation::CanonicalizeProject,
+                directory.to_owned(),
+                error,
+            )
+        })?;
+        // 生产模式只保护测试根下的输出路径，不枚举测试文件。
+        test_roots.extend(manifest.test_roots.iter().map(|root| {
+            ProjectSourceRoot::new(manifest.name.clone(), root.clone(), physical.join(root))
+        }));
+        let mut identities: Vec<_> = manifest
+            .source_roots
+            .iter()
+            .chain(&manifest.test_roots)
+            .collect();
+        identities.sort();
+        reject_logical_root_overlap(&identities)?;
+        for identity in identities {
+            if mode == super::ProjectMode::Production
+                && manifest.test_roots.binary_search(identity).is_ok()
+            {
+                continue;
+            }
+            roots.push(canonicalize_root(
+                directory,
+                &physical,
+                &manifest.name,
+                identity.clone(),
+            )?);
+        }
+        dependencies.insert(
+            manifest.name.clone(),
+            manifest.dependencies.into_keys().collect(),
+        );
+        manifests.push((manifest.name, path));
     }
+    roots
+        .sort_by(|left, right| (&left.owner, &left.identity).cmp(&(&right.owner, &right.identity)));
     reject_physical_root_overlap(&roots)?;
-
     let mut physical_sources = BTreeMap::new();
     let mut sources = Vec::new();
     for root in &roots {
         discover_root(
             root,
-            &project_directory,
+            &root.project_directory,
             &mut physical_sources,
             &mut sources,
         )?;
     }
     sources.sort_by(|left, right| {
-        (left.root_identity(), left.logical_path())
-            .cmp(&(right.root_identity(), right.logical_path()))
+        (left.owner(), left.root_identity(), left.logical_path()).cmp(&(
+            right.owner(),
+            right.root_identity(),
+            right.logical_path(),
+        ))
     });
-
     let roots = roots
         .into_iter()
-        .map(|root| ProjectSourceRoot::new(root.identity, root.presentation_path))
+        .map(|root| ProjectSourceRoot::new(root.owner, root.identity, root.presentation_path))
         .collect();
-    Ok(ProjectSourceSet::new(manifest.name, roots, sources))
+    Ok(ProjectSourceSet::new(
+        graph.root_name,
+        dependencies,
+        manifests,
+        roots,
+        sources,
+        test_roots,
+    ))
 }
 
 fn canonicalize_root(
     manifest_dir: &Path,
     project_directory: &Path,
+    owner: &str,
     identity: String,
 ) -> Result<CanonicalRoot, ProjectLoadError> {
     let mut current = manifest_dir.to_path_buf();
@@ -133,13 +172,15 @@ fn canonicalize_root(
         });
     }
     Ok(CanonicalRoot {
+        owner: owner.to_owned(),
+        project_directory: project_directory.to_owned(),
         identity,
         presentation_path,
         physical_path,
     })
 }
 
-fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError> {
+fn reject_logical_root_overlap(roots: &[&String]) -> Result<(), ProjectLoadError> {
     for (index, left) in roots.iter().enumerate() {
         for right in &roots[index + 1..] {
             if lang_cli_kernel::root_overlap::roots_logically_overlap_bytes(
@@ -147,8 +188,8 @@ fn reject_logical_root_overlap(roots: &[String]) -> Result<(), ProjectLoadError>
                 right.as_bytes(),
             ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
-                    first: left.clone(),
-                    second: right.clone(),
+                    first: (*left).clone(),
+                    second: (*right).clone(),
                 });
             }
         }
@@ -164,8 +205,8 @@ fn reject_physical_root_overlap(roots: &[CanonicalRoot]) -> Result<(), ProjectLo
                 right.physical_path.starts_with(&left.physical_path),
             ) {
                 return Err(ProjectLoadError::OverlappingSourceRoots {
-                    first: left.identity.clone(),
-                    second: right.identity.clone(),
+                    first: format!("{}/{}", left.owner, left.identity),
+                    second: format!("{}/{}", right.owner, right.identity),
                 });
             }
         }
@@ -259,6 +300,7 @@ fn discover_root(
                 path: path.clone(),
             })?;
             sources.push(ProjectSource::new(
+                root.owner.clone(),
                 root.identity.clone(),
                 logical_path,
                 path,

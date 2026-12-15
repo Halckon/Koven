@@ -382,7 +382,7 @@ impl DropPlanner<'_, '_> {
                 state.pending_loans.remove(index);
             if let Action::EndCallLoan(loan) = &action {
                 self.observe_alias_view_end(PlannerDropPoint::CallReturn(call), loan);
-                #[cfg(any(test, feature = "d10-catalog-experiment"))]
+                #[cfg(test)]
                 if let Some(probe) = &mut self.origin_probe {
                     use super::owner_transport::origin_probe::Event;
                     // The normal cleanup can now publish this exact End, but
@@ -415,6 +415,11 @@ impl DropPlanner<'_, '_> {
                     &state.borrow_bindings,
                     &state.borrow_binding_transports,
                 );
+            }
+            if let Action::EndCallLoan(loan) = &action {
+                let _ =
+                    self.partial_resource
+                        .record_resource_observation(self.checker, loan, state);
             }
             self.iteration_actions
                 .push((PlannerDropPoint::CallReturn(call), action));
@@ -575,7 +580,7 @@ impl DropPlanner<'_, '_> {
         self.collect_direct_call_ends(true)
     }
 
-    #[cfg(any(test, feature = "d10-catalog-experiment"))]
+    #[cfg(test)]
     pub(super) fn direct_call_loan_ends(&self) -> Vec<UnitDirectCallLoanEndFact> {
         self.collect_direct_call_ends(false).0
     }

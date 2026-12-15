@@ -4,11 +4,14 @@ use inkwell::values::IntValue;
 
 use super::*;
 
-/// 进程持有的标准输出流；stdout 与 stderr 共用同一 write-all 实现（SPEC-0842、SPEC-0878）。
+/// write-all 的目标描述符；stdout、stderr 与 SPEC-0926 的文件写入共用同一实现
+/// （SPEC-0842、SPEC-0878）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::llvm) enum StandardStream {
     Stdout,
     Stderr,
+    /// 描述符由 helper 的首个 `i32` 参数传入；调用者拥有并负责关闭它。
+    Descriptor,
 }
 
 impl StandardStream {
@@ -16,6 +19,7 @@ impl StandardStream {
         match self {
             Self::Stdout => "koven.stdout.write",
             Self::Stderr => "koven.stderr.write",
+            Self::Descriptor => "koven.descriptor.write",
         }
     }
 }
@@ -33,6 +37,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
         let helper = match stream {
             StandardStream::Stdout => self.stdout_write,
             StandardStream::Stderr => self.stderr_write,
+            StandardStream::Descriptor => None,
         }
         .ok_or_else(|| {
             LlvmAdapterError::Build(format!("{} helper not defined", stream.helper_name()))
@@ -61,7 +66,7 @@ fn integer_call<'ctx>(
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod native;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(super) use native::define;
+pub(super) use native::{ERRNO_ACCESSOR, declare, define};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn define<'ctx>(

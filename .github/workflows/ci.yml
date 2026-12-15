@@ -11,14 +11,19 @@ on:
   pull_request:
     branches:
       - main
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  schedule:
+    # UTC+8: 03:17 and 15:37. Avoid the busiest top-of-hour slots.
+    - cron: '17 19 * * *'
+    - cron: '37 7 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,6 +44,8 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       codegen: ${{ steps.filter.outputs.codegen }}
       preview: ${{ steps.filter.outputs.preview }}
+      macos: ${{ steps.host.outputs.macos_required }}
+      host_policy_version: ${{ steps.host.outputs.policy_version }}
       reuse: ${{ steps.reuse.outputs.reuse }}
       reuse_run: ${{ steps.reuse.outputs.reuse_run }}
       reuse_attempt: ${{ steps.reuse.outputs.reuse_attempt }}
@@ -50,7 +57,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dorny/paths-filter@v4
-        id: filter
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        id: paths
         with:
           filters: |
             docs:
@@ -81,6 +89,8 @@ jobs:
               - 'scripts/check_tutorial.py'
               - 'scripts/check_word_frequency.py'
               - 'scripts/tests/test_word_frequency_contracts.py'
+              - 'scripts/check_known_limitations.py'
+              - 'scripts/tests/test_known_limitations.py'
               - 'scripts/conformance_gate.py'
               - 'scripts/conformance_matrix.sh'
               - 'scripts/tests/test_conformance_gate.py'
@@ -143,6 +153,35 @@ jobs:
             codegen:
               - 'crates/lang-codegen/**'
 
+      - name: Determine required hosts before scheduling tests
+        id: host
+        run: python3 scripts/ci_host_policy.py --event-name "$GITHUB_EVENT_NAME" --event-path "$GITHUB_EVENT_PATH" --github-output "$GITHUB_OUTPUT"
+
+      - name: Normalize path decisions
+        id: filter
+        shell: bash
+        env:
+          DOCS: ${{ steps.paths.outputs.docs }}
+          RUST: ${{ steps.paths.outputs.rust }}
+          EDITORS: ${{ steps.paths.outputs.editors }}
+          FRONTEND: ${{ steps.paths.outputs.frontend }}
+          CODEGEN: ${{ steps.paths.outputs.codegen }}
+          PREVIEW: ${{ steps.paths.outputs.preview }}
+          MACOS_REQUIRED: ${{ steps.host.outputs.macos_required }}
+        run: |
+          set -euo pipefail
+          for key in docs rust editors frontend codegen preview; do
+            upper=${key^^}
+            value=${!upper}
+            if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              value=true
+            elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$MACOS_REQUIRED" == true && ( "$key" == rust || "$key" == preview ) ]]; then
+              # Unknown/risky file types or ci:macos cannot disappear behind a path skip.
+              value=true
+            fi
+            [[ "$value" == true || "$value" == false ]]
+            printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
+          done
       - name: Verify previous physical PR code CI
         id: reuse
         env:
@@ -150,6 +189,8 @@ jobs:
           CI_RUST: ${{ steps.filter.outputs.rust }}
           CI_PREVIEW: ${{ steps.filter.outputs.preview }}
           CI_EDITORS: ${{ steps.filter.outputs.editors }}
+          CI_MACOS: ${{ steps.host.outputs.macos_required }}
+          CI_HOST_POLICY_VERSION: ${{ steps.host.outputs.policy_version }}
         run: python3 scripts/pr_ci_reuse.py
 
   rust-size:
@@ -211,7 +252,7 @@ jobs:
     # Keep physical job names/matrices aligned with the pr_ci_reuse.py contract tests.
     name: Editor lexical contracts
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -236,7 +277,7 @@ jobs:
   fmt:
     name: Rust Code Formatting
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -252,12 +293,12 @@ jobs:
     needs: [changes, docs, fmt]
     if: |
       needs.changes.outputs.reuse != 'true' &&
-      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-26.04","macos-15"]' || '["ubuntu-26.04"]') }}
         include:
           - os: ubuntu-26.04
             container:
@@ -307,12 +348,12 @@ jobs:
     needs: [changes, docs, fmt]
     if: |
       needs.changes.outputs.reuse != 'true' &&
-      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["ubuntu-26.04","macos-15"]' || '["ubuntu-26.04"]') }}
         include:
           - os: ubuntu-26.04
             container:
@@ -411,6 +452,8 @@ jobs:
           name: word-frequency-${{ runner.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/koven-word-frequency
           if-no-files-found: error
+      - name: Known limitations still reproduce (SPEC-0944)
+        run: python3 scripts/check_known_limitations.py
       - name: Public-entry conformance oracle and regression gate
         timeout-minutes: 15
         run: |
@@ -493,12 +536,12 @@ jobs:
     needs: [changes, docs, fmt]
     if: |
       needs.changes.outputs.reuse != 'true' &&
-      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04]
+        os: [ubuntu-26.04]
         include:
           - os: ubuntu-26.04
             container:
@@ -528,19 +571,10 @@ jobs:
       - name: Verify the pinned Linux toolchain offline
         if: runner.os == 'Linux'
         run: bash scripts/verify_ci_toolchain_image.sh
-      - name: Set up LLVM 21
-        if: runner.os == 'macOS'
-        id: llvm
-        uses: ./.github/actions/setup-llvm
-        timeout-minutes: 10
-      - uses: dtolnay/rust-toolchain@stable
-        if: runner.os == 'macOS'
-        with:
-          toolchain: '1.96.0'
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v1-test-debug1
-          shared-key: ${{ matrix.os }}-${{ runner.arch }}-rust-1.96.0-llvm-${{ steps.llvm.outputs.version || '21.1.8' }}-${{ hashFiles('Cargo.lock', 'scripts/install_ci_llvm*.sh', '.github/actions/setup-llvm/action.yml') }}${{ matrix.container.image && format('-image-{0}-{1}', matrix.container.image, hashFiles('scripts/verify_ci_toolchain_image.sh')) || '' }}
+          shared-key: ${{ matrix.os }}-${{ runner.arch }}-rust-1.96.0-llvm-21.1.8-${{ hashFiles('Cargo.lock', 'scripts/install_ci_llvm*.sh', '.github/actions/setup-llvm/action.yml') }}${{ matrix.container.image && format('-image-{0}-{1}', matrix.container.image, hashFiles('scripts/verify_ci_toolchain_image.sh')) || '' }}
       - name: Experimental Unit root-set budget and rollback (CI only)
         run: bash scripts/check_unit_root_set_ci.sh
       - name: D10 standard callable quota (CI only)
@@ -573,56 +607,28 @@ jobs:
             --candidate-jobs default \
             --formal-gate \
             --artifacts "$RUNNER_TEMP/koven-d10-catalog-identity"
-      - name: Experimental D10 catalog RootReplace emitter
-        run: cargo test --locked -j1 -p lang-codegen --lib --features d10-catalog-experiment,loan-observation-test-support ssa::d10_catalog_emitter_tests::original_owned_catalog_emits_and_replays_actual_replace_and_cleanup -- --exact
-      - name: Independent D10 public preparation and create-only objects
+      - name: Ordinary D10 full project evidence
+        run: cargo test --locked -j1 --no-default-features -p lang-cli --test d10_project_cli ordinary_project_build_keeps_full_sources_for_nested_d10_shapes -- --exact
+      - name: Ordinary entry-call lowering regressions
+        timeout-minutes: 15
         run: |
-          test -x /usr/bin/nm
-          cargo test --locked -j1 --no-default-features -p lang-frontend --features d10-catalog-experiment --test d10_prepare_named_entry
-          cargo test --locked -j1 --no-default-features -p lang-codegen --features d10-catalog-experiment --test d10_prepared_named_entry
-          cargo test --locked -j1 --no-default-features -p lang-cli --features d10-catalog-experiment --test d10_object_cli
-          cargo test --locked -j1 --no-default-features -p lang-cli --test d10_object_cli
-      - name: Ordinary D10 split-source and full project evidence
-        run: |
-          cargo test --locked -j1 --no-default-features -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::split_named_wrapper_observations::split_sources_preserve_actual_planner_traces_and_canonical_owned_order -- --exact
-          cargo test --locked -j1 --no-default-features -p lang-codegen --lib --features d10-catalog-experiment,loan-observation-test-support ssa::d10_split_source_tests::split_sources_preserve_real_unit_call_graph_and_sealed_publication -- --exact
-          cargo test --locked -j1 --no-default-features -p lang-cli --test d10_project_cli ordinary_project_build_keeps_full_sources_for_nested_d10_shapes -- --exact
-      - name: Same-run D10 split-source sealed ownership
-        run: cargo test --locked -j1 -p lang-frontend --features d10-catalog-experiment --test d10_split_named_entry --test d10_prepare_split_named_entry
-      - name: Independent D10 split-source checked library objects
-        run: cargo test --locked -j1 --no-default-features -p lang-codegen --features d10-catalog-experiment --test d10_prepared_split_entry
-      - name: D10 source ledger publication boundaries
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::tests::original_success_and_language_failure_have_distinct_ledger_publication -- --exact
-      - name: D10 final closure ledger filtering
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::tests::closure_ledger_seals_final_filter_not_unvisited_exclusive_candidates -- --exact
-      - name: D10 original root and lambda Drop traversal ledger
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::tests::drop_traversals_preserve_roots_then_visited_lambdas_including_empty -- --exact
-      - name: D10 conditional receiver source batches
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::conditional_tests::conditional_batches_keep_full_fields_source_order_and_failed_publication -- --exact
-      - name: D10 original iteration source collections
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::iteration_tests::iteration_collections_preserve_scopes_shared_exits_and_source_order -- --exact
-      - name: D10 original iteration validation inputs
-        run: cargo test --locked -j1 -p lang-frontend --lib --features d10-catalog-experiment ownership_checking::compilation_unit::d10_catalog_experiment::source_ledger::iteration_witness_tests::iteration_witnesses_preserve_five_channels_and_all_three_loan_end_kinds -- --exact
-      - name: D10 real full-project closure audit
-        run: cargo test --locked -j1 -p lang-cli --bin kovenc --features d10-catalog-experiment unit_build::d10_project_scope_tests::real_project_keeps_standard_facts_outside_the_split_envelope -- --exact
-      - name: Explicit D10 split CLI normal contract
-        timeout-minutes: 5
-        run: |
-          cargo test --locked -j1 -p lang-cli --features d10-catalog-experiment --test d10_split_object_cli enabled::split_cli_objects_preserve_sources_selectors_and_existing_targets -- --exact
-          cargo test --locked -j1 -p lang-cli --features d10-catalog-experiment --test d10_split_object_cli enabled::split_cli_language_errors_precede_selector_and_publish_nothing -- --exact
-          split_unreachable_member="$(cargo test --locked -j1 -p lang-cli --features d10-catalog-experiment --test d10_split_object_cli enabled::split_cli_rejects_unreachable_bad_member_in_other_source_before_selector -- --exact)"
-          printf '%s\n' "$split_unreachable_member"
-          printf '%s\n' "$split_unreachable_member" | grep -Fq '1 passed; 0 failed; 0 ignored;'
-          cargo test --locked -j1 -p lang-cli --test d10_split_object_cli
-      - name: Explicit D10 split CLI native behavior
-        timeout-minutes: 5
-        run: cargo test --locked -j1 -p lang-cli --features d10-catalog-experiment --test d10_split_object_cli enabled::split_cli_native_zero_and_multiple_rounds -- --exact --test-threads=1
+          set -euo pipefail
+          prefix=ssa::entry_call_lowering_regression_tests
+          for name in \
+            named_int_entry_arguments_have_real_frontend_end_facts \
+            explicit_if_terminating_write_lowers_and_adjacent_elvis_stays_rejected; do
+            target="$prefix::$name"
+            if ! result=$(bash scripts/run_codegen_default_tests.sh -j1 "$target" -- --exact); then
+              printf '%s\n' "$result"
+              exit 1
+            fi
+            printf '%s\n' "$result"
+            grep -Fxq "test $target ... ok" <<< "$result"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' <<< "$result"
+          done
       - name: Ordinary D10 split-source native behavior
         timeout-minutes: 5
         run: cargo test --locked -j1 --no-default-features -p lang-cli --test d10_project_cli ordinary_split_project_executes_parent_child_zero_and_multiple_rounds -- --exact --test-threads=1
-      - name: Independent D10 concurrent create-only publication (CI only)
-        timeout-minutes: 5
-        run: bash scripts/check_d10_publication_ci.sh
       - name: Independent child cycle receipt faults (CI only)
         run: bash scripts/check_child_cycle_ci.sh
       - name: Verify scalar owner entry corruption fails independently
@@ -639,12 +645,12 @@ jobs:
     needs: [changes, docs, fmt]
     if: |
       needs.changes.outputs.reuse != 'true' &&
-      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-26.04]
+        os: [ubuntu-26.04]
         include:
           - os: ubuntu-26.04
             container:
@@ -674,19 +680,10 @@ jobs:
       - name: Verify the pinned Linux toolchain offline
         if: runner.os == 'Linux'
         run: bash scripts/verify_ci_toolchain_image.sh
-      - name: Set up LLVM 21
-        if: runner.os == 'macOS'
-        id: llvm
-        uses: ./.github/actions/setup-llvm
-        timeout-minutes: 10
-      - uses: dtolnay/rust-toolchain@stable
-        if: runner.os == 'macOS'
-        with:
-          toolchain: '1.96.0'
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v1-test-debug1
-          shared-key: ${{ matrix.os }}-${{ runner.arch }}-rust-1.96.0-llvm-${{ steps.llvm.outputs.version || '21.1.8' }}-${{ hashFiles('Cargo.lock', 'scripts/install_ci_llvm*.sh', '.github/actions/setup-llvm/action.yml') }}${{ matrix.container.image && format('-image-{0}-{1}', matrix.container.image, hashFiles('scripts/verify_ci_toolchain_image.sh')) || '' }}
+          shared-key: ${{ matrix.os }}-${{ runner.arch }}-rust-1.96.0-llvm-21.1.8-${{ hashFiles('Cargo.lock', 'scripts/install_ci_llvm*.sh', '.github/actions/setup-llvm/action.yml') }}${{ matrix.container.image && format('-image-{0}-{1}', matrix.container.image, hashFiles('scripts/verify_ci_toolchain_image.sh')) || '' }}
       - name: Experimental E2 replay faults (CI only)
         run: |
           python3 scripts/e2_two_source_shadow_pilot.py run \
@@ -704,13 +701,182 @@ jobs:
             --formal-gate \
             --artifacts "$RUNNER_TEMP/koven-e2-two-source-unit"
 
+  test-macos-d10-e2:
+    name: Targeted Tests D10 & E2 (macos-15)
+    needs: [changes, docs, fmt]
+    if: |
+      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.macos == 'true' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-15
+    outputs:
+      d10: ${{ steps.suites.outputs.d10 }}
+      e2: ${{ steps.suites.outputs.e2 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '1'
+      CARGO_PROFILE_TEST_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up LLVM 21
+        if: runner.os == 'macOS'
+        id: llvm
+        uses: ./.github/actions/setup-llvm
+        timeout-minutes: 10
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'macOS'
+        with:
+          toolchain: '1.96.0'
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          prefix-key: v1-test-debug1
+          shared-key: macos-15-${{ runner.arch }}-rust-1.96.0-llvm-${{ steps.llvm.outputs.version || '21.1.8' }}-${{ hashFiles('Cargo.lock', 'scripts/install_ci_llvm*.sh', '.github/actions/setup-llvm/action.yml') }}
+      - name: Experimental Unit root-set budget and rollback (CI only)
+        id: roots
+        run: bash scripts/check_unit_root_set_ci.sh
+      - name: D10 standard callable quota (CI only)
+        id: quota
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true ]]
+          prefix=ssa::unit_plan_tests::callable_identity::original_routes::root_budget
+          for name in \
+            original_recursive_borrow_view_closes_before_standard_budget \
+            original_distinct_callback_operands_share_one_standard_budget_key \
+            original_repeated_callback_origin_deduplicates_before_standard_budget \
+            standard_budget_rejects_one_extra_specialized_key; do
+            target="$prefix::$name"
+            if ! result=$(cargo test --locked -j1 -p lang-codegen --lib --features loan-observation-test-support "$target" -- --exact --ignored); then
+              printf '%s\n' "$result"
+              exit 1
+            fi
+            printf '%s\n' "$result"
+            grep -Fxq "test $target ... ok" <<< "$result"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' <<< "$result"
+          done
+      - name: Independent parent receipt CI-only fault contracts
+        id: receipts
+        run: bash scripts/check_parent_receipt_ci.sh
+      - name: Independent D10 catalog identity controls (CI only)
+        id: catalog
+        run: |
+          python3 scripts/e2_two_source_shadow_pilot.py run \
+            --manifest scripts/d10_catalog_identity_manifest.json \
+            --mode candidate \
+            --candidate-jobs default \
+            --formal-gate \
+            --artifacts "$RUNNER_TEMP/koven-d10-catalog-identity"
+      - name: Ordinary D10 full project evidence
+        id: project
+        run: cargo test --locked -j1 --no-default-features -p lang-cli --test d10_project_cli ordinary_project_build_keeps_full_sources_for_nested_d10_shapes -- --exact
+      - name: Ordinary entry-call lowering regressions
+        id: entry
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          prefix=ssa::entry_call_lowering_regression_tests
+          for name in \
+            named_int_entry_arguments_have_real_frontend_end_facts \
+            explicit_if_terminating_write_lowers_and_adjacent_elvis_stays_rejected; do
+            target="$prefix::$name"
+            if ! result=$(bash scripts/run_codegen_default_tests.sh -j1 "$target" -- --exact); then
+              printf '%s\n' "$result"
+              exit 1
+            fi
+            printf '%s\n' "$result"
+            grep -Fxq "test $target ... ok" <<< "$result"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' <<< "$result"
+          done
+      - name: Ordinary D10 split-source native behavior
+        id: split
+        timeout-minutes: 5
+        run: cargo test --locked -j1 --no-default-features -p lang-cli --test d10_project_cli ordinary_split_project_executes_parent_child_zero_and_multiple_rounds -- --exact --test-threads=1
+      - name: Independent child cycle receipt faults (CI only)
+        id: cycle
+        run: bash scripts/check_child_cycle_ci.sh
+      - name: Verify scalar owner entry corruption fails independently
+        id: scalar
+        run: |
+          python3 scripts/e2_two_source_shadow_pilot.py run \
+            --manifest scripts/scalar_owner_entry_manifest.json \
+            --mode candidate \
+            --candidate-jobs default \
+            --formal-gate \
+            --artifacts "$RUNNER_TEMP/koven-scalar-owner-entry"
+      # A failed D10 step must not suppress the independent E2 suite.
+      - name: Experimental E2 replay faults (CI only)
+        id: replay
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: |
+          python3 scripts/e2_two_source_shadow_pilot.py run \
+            --manifest scripts/e2_replay_manifest.json \
+            --mode candidate \
+            --candidate-jobs default \
+            --formal-gate \
+            --artifacts "$RUNNER_TEMP/koven-e2-replay"
+      - name: Verify opt-in two-source Unit capability and atomicity
+        id: unit
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: |
+          python3 scripts/e2_two_source_shadow_pilot.py run \
+            --manifest scripts/e2_two_source_unit_manifest.json \
+            --mode candidate \
+            --candidate-jobs default \
+            --formal-gate \
+            --artifacts "$RUNNER_TEMP/koven-e2-two-source-unit"
+      - name: Require both complete suites
+        id: suites
+        if: always()
+        env:
+          D10: >-
+            ${{ steps.roots.outcome == 'success' &&
+                steps.quota.outcome == 'success' &&
+                steps.receipts.outcome == 'success' &&
+                steps.catalog.outcome == 'success' &&
+                steps.project.outcome == 'success' &&
+                steps.entry.outcome == 'success' &&
+                steps.split.outcome == 'success' &&
+                steps.cycle.outcome == 'success' &&
+                steps.scalar.outcome == 'success' &&
+                'success' || 'failure' }}
+          E2: >-
+            ${{ steps.replay.outcome == 'success' &&
+                steps.unit.outcome == 'success' &&
+                'success' || 'failure' }}
+        run: |
+          echo "d10=$D10" >> "$GITHUB_OUTPUT"
+          echo "e2=$E2" >> "$GITHUB_OUTPUT"
+          [[ "$D10" == success && "$E2" == success ]]
+      - name: Preserve macOS D10 evidence separately
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: d10-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/koven-d10-catalog-identity
+            ${{ runner.temp }}/koven-scalar-owner-entry
+          if-no-files-found: error
+      - name: Preserve macOS E2 evidence separately
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/koven-e2-replay
+            ${{ runner.temp }}/koven-e2-two-source-unit
+          if-no-files-found: error
+
   preview-macos-produce:
     name: Preview Producer (macos-15)
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      needs.changes.outputs.reuse != 'true' && needs.changes.outputs.macos == 'true' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: macos-15
     timeout-minutes: 30
     outputs:
@@ -838,8 +1004,8 @@ jobs:
     needs: [changes, docs, fmt]
     if: |
       needs.changes.outputs.reuse != 'true' &&
-      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
-      (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -968,7 +1134,7 @@ jobs:
 
   code-evidence:
     name: ${{ needs.changes.outputs.marker || 'Code CI Evidence unavailable' }}
-    needs: [changes, rust-size, dependencies, docs, editors, fmt, clippy, test, test-d10, test-e2, preview-macos-produce, preview-linux-produce, preview-macos-consume, preview-linux-consume]
+    needs: [changes, rust-size, dependencies, docs, editors, fmt, clippy, test, test-d10, test-e2, test-macos-d10-e2, preview-macos-produce, preview-linux-produce, preview-macos-consume, preview-linux-consume]
     if: |
       always() && github.event_name == 'pull_request' &&
       needs.changes.outputs.reuse == 'false' && needs.changes.outputs.marker != '' &&
@@ -983,7 +1149,7 @@ jobs:
 
   ci-passed:
     name: CI Passed
-    needs: [changes, rust-size, dependencies, docs, editors, fmt, clippy, test, test-d10, test-e2, preview-macos-produce, preview-linux-produce, preview-macos-consume, preview-linux-consume]
+    needs: [changes, rust-size, dependencies, docs, editors, fmt, clippy, test, test-d10, test-e2, test-macos-d10-e2, preview-macos-produce, preview-linux-produce, preview-macos-consume, preview-linux-consume]
     if: always()
     permissions:
       contents: read

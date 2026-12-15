@@ -2,31 +2,31 @@
 
 mod enclosing;
 mod format;
+mod member_signatures;
 
 use std::collections::BTreeMap;
 
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
-    name_resolution::{
-        CompilationUnitNames, DeclarationId, DeclarationVisibility, Namespace, SourceUnitId,
-        UnitSymbolId,
-    },
+    name_resolution::{CompilationUnitNames, Namespace, SourceUnitId, UnitSymbolId},
     source::SourceId,
     type_checking::{
         CompilationUnitTypes, ParameterMode, UnitCallableSignature, UnitTypeId, UnitTypeKind,
-        UnitTypeParameterBound,
     },
 };
 use lsp_types::SignatureHelp;
 
-use self::format::{
-    SignatureEntry, active_named_argument, callable_signature_entry,
-    callable_signature_entry_with_substitutions, collect_call_named_arguments,
-    construction_substitutions_for_callee, explicit_type_args_between,
-    fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
-    nominal_text_substitutions, push_decl_signature, push_decl_signature_with_substitutions,
-    push_nominal_static_signatures, push_super_interface_signatures,
-    select_active_signature_and_parameter,
+use self::{
+    format::{
+        SignatureEntry, active_named_argument, callable_signature_entry,
+        callable_signature_entry_with_substitutions, collect_call_named_arguments,
+        construction_substitutions_for_callee, explicit_type_args_between,
+        fields_constructor_signature_entry_with_substitutions, function_type_signature_entry,
+        nominal_text_substitutions, push_decl_signature, push_decl_signature_with_substitutions,
+        push_nominal_static_signatures, push_super_interface_signatures,
+        select_active_signature_and_parameter,
+    },
+    member_signatures::{push_type_method_signatures, receiver_substitutions_for_owner},
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -180,11 +180,8 @@ pub(crate) fn signature_help_at(
                         {
                             continue;
                         }
-                        let accessible = sibling.source_unit() == active_su
-                            || matches!(
-                                sibling.visibility(),
-                                DeclarationVisibility::Public | DeclarationVisibility::Internal
-                            );
+                        let accessible =
+                            crate::scope_query::declaration_accessible(names, active_su, sibling);
                         if accessible
                             && let Some(sib_sig) = typed.signatures().declaration(sibling.id())
                             && sib_sig.callable().is_some()
@@ -246,8 +243,13 @@ pub(crate) fn signature_help_at(
                             for sibling in nominal.members() {
                                 if sibling.name() == member.name()
                                     && !seen_member_spans.contains(&sibling.name_span())
-                                    && (inside_decl
-                                        || sibling.visibility() != DeclarationVisibility::Private)
+                                    && crate::scope_query::member_accessible(
+                                        names,
+                                        active_su,
+                                        decl,
+                                        sibling.visibility(),
+                                        inside_decl,
+                                    )
                                 {
                                     seen_member_spans.push(sibling.name_span());
                                     seen_sigs.push(callable_signature_key(
@@ -286,9 +288,13 @@ pub(crate) fn signature_help_at(
                                         if iface_member.name() == member.name()
                                             && !seen_member_spans
                                                 .contains(&iface_member.name_span())
-                                            && (inside_iface
-                                                || iface_member.visibility()
-                                                    != DeclarationVisibility::Private)
+                                            && crate::scope_query::member_accessible(
+                                                names,
+                                                active_su,
+                                                iface_decl,
+                                                iface_member.visibility(),
+                                                inside_iface,
+                                            )
                                         {
                                             let key = callable_signature_key(
                                                 iface_member,
@@ -320,8 +326,13 @@ pub(crate) fn signature_help_at(
                             for sibling in nominal.companion_members() {
                                 if sibling.name() == member.name()
                                     && !seen_member_spans.contains(&sibling.name_span())
-                                    && (inside_decl
-                                        || sibling.visibility() != DeclarationVisibility::Private)
+                                    && crate::scope_query::member_accessible(
+                                        names,
+                                        active_su,
+                                        decl,
+                                        sibling.visibility(),
+                                        inside_decl,
+                                    )
                                 {
                                     seen_member_spans.push(sibling.name_span());
                                     entries.push(callable_signature_entry(sibling, typed, names));
@@ -632,11 +643,7 @@ fn resolve_dot_callee_signatures(
                             .zip(qualifier.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::scope_query::declaration_accessible(names, source_unit, decl);
             if pkg_matches
                 && accessible
                 && let Some(sig) = typed.signatures().declaration(decl.id())
@@ -728,11 +735,7 @@ fn resolve_dot_callee_signatures(
                             .zip(pkg_segs.iter())
                             .all(|(a, b)| a.as_str() == *b)
                 });
-            let accessible = decl.source_unit() == source_unit
-                || matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                );
+            let accessible = crate::scope_query::declaration_accessible(names, source_unit, decl);
             if pkg_matches
                 && accessible
                 && let Some(nominal) = typed
@@ -784,89 +787,6 @@ fn resolve_dot_callee_signatures(
     }
 }
 
-fn unwrap_to_nominal_type(
-    mut ty_id: UnitTypeId,
-    typed: &CompilationUnitTypes,
-) -> Option<(DeclarationId, &[UnitTypeId])> {
-    for _ in 0..8 {
-        match typed.types().get(ty_id)? {
-            UnitTypeKind::Nullable(inner)
-            | UnitTypeKind::EnumCase { root: inner, .. }
-            | UnitTypeKind::StaticSelf(inner) => ty_id = *inner,
-            UnitTypeKind::TypeParameter(sym) => {
-                let UnitTypeParameterBound::Interface(iface_ty) =
-                    typed.signatures().type_parameter(*sym)?.bound()
-                else {
-                    return None;
-                };
-                ty_id = iface_ty;
-            }
-            UnitTypeKind::Nominal {
-                declaration,
-                arguments,
-            } => return Some((*declaration, arguments.as_slice())),
-            _ => return None,
-        }
-    }
-    None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn receiver_substitutions_for_owner(
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_file: Option<&lang_frontend::parser::ParsedFile>,
-    source_unit: SourceUnitId,
-    source_id: SourceId,
-    text: &str,
-    receiver_tokens: &[Lexeme],
-    owner_decl_id: DeclarationId,
-    owner_nominal: &lang_frontend::type_checking::UnitNominalSignature,
-) -> Option<Vec<BTreeMap<UnitSymbolId, UnitTypeId>>> {
-    let recv_tok = receiver_tokens.last()?;
-    let expr_start = find_receiver_expression_start(receiver_tokens);
-    let ty_id = expression_type_ending_at(
-        typed,
-        names,
-        parsed_file,
-        source_unit,
-        expr_start,
-        recv_tok.span().end(),
-    )
-    .or_else(|| {
-        let recv_name = &text[recv_tok.span().start()..recv_tok.span().end()];
-        let (sym_id, _) = find_local_symbol_in_scope(
-            names,
-            parsed_file,
-            source_unit,
-            source_id,
-            recv_tok.span().start(),
-            recv_name,
-        )?;
-        typed.symbol_type(UnitSymbolId::new(source_unit, sym_id))
-    })?;
-    let (recv_decl_id, recv_args) = unwrap_to_nominal_type(ty_id, typed)?;
-    let recv_nominal = typed.signatures().declaration(recv_decl_id)?.nominal()?;
-    let recv_subst = nominal_type_substitutions(recv_nominal, recv_args);
-    if recv_decl_id == owner_decl_id {
-        return Some(vec![recv_subst]);
-    }
-    for &iface_ty in recv_nominal.interfaces() {
-        if let Some(UnitTypeKind::Nominal {
-            declaration: iface_id,
-            arguments: iface_args,
-        }) = typed.types().get(iface_ty)
-            && *iface_id == owner_decl_id
-        {
-            return Some(vec![
-                nominal_type_substitutions(owner_nominal, iface_args),
-                recv_subst,
-            ]);
-        }
-    }
-    None
-}
-
 pub(crate) type CallableSignatureKey = (
     Option<ParameterMode>,
     usize,
@@ -892,100 +812,4 @@ pub(crate) fn callable_signature_key(
         })
         .collect();
     (recv, method_tps.len(), params)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn push_type_method_signatures(
-    ty_id: UnitTypeId,
-    callee_name: &str,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    parsed_files: &[lang_frontend::parser::ParsedFile],
-    caller_unit: SourceUnitId,
-    cursor_offset: usize,
-    entries: &mut Vec<SignatureEntry>,
-) {
-    let Some((declaration, arguments)) = unwrap_to_nominal_type(ty_id, typed) else {
-        return;
-    };
-    let declaration = &declaration;
-    let Some(owner_decl) = names
-        .index()
-        .declarations()
-        .iter()
-        .find(|d| d.id() == *declaration)
-    else {
-        return;
-    };
-    let Some(nominal) = typed
-        .signatures()
-        .declaration(*declaration)
-        .and_then(|s| s.nominal())
-    else {
-        return;
-    };
-    let inside_owner = is_inside_nominal_decl(parsed_files, owner_decl, caller_unit, cursor_offset);
-    let owner_subst = [nominal_type_substitutions(nominal, arguments)];
-    let mut seen_sigs: Vec<CallableSignatureKey> = Vec::new();
-    for field in nominal.fields() {
-        if field.name() == callee_name
-            && (inside_owner || field.visibility() != DeclarationVisibility::Private)
-            && let Some(entry) =
-                function_type_signature_entry(field.name(), field.ty(), typed, names, &owner_subst)
-        {
-            entries.push(entry);
-        }
-    }
-    for member in nominal.members() {
-        if member.name() == callee_name
-            && (inside_owner || member.visibility() != DeclarationVisibility::Private)
-        {
-            seen_sigs.push(callable_signature_key(member, typed, names, &owner_subst));
-            entries.push(callable_signature_entry_with_substitutions(
-                member,
-                typed,
-                names,
-                &owner_subst,
-            ));
-        }
-    }
-    for &iface_ty in nominal.interfaces() {
-        if let Some(UnitTypeKind::Nominal {
-            declaration: iface_decl_id,
-            arguments: iface_args,
-        }) = typed.types().get(iface_ty)
-            && let Some(iface_decl) = names
-                .index()
-                .declarations()
-                .iter()
-                .find(|d| d.id() == *iface_decl_id)
-            && let Some(iface_nominal) = typed
-                .signatures()
-                .declaration(*iface_decl_id)
-                .and_then(|s| s.nominal())
-        {
-            let iface_subst = [
-                nominal_type_substitutions(iface_nominal, iface_args),
-                owner_subst[0].clone(),
-            ];
-            let inside_iface =
-                is_inside_nominal_decl(parsed_files, iface_decl, caller_unit, cursor_offset);
-            for member in iface_nominal.members() {
-                if member.name() == callee_name
-                    && (inside_iface || member.visibility() != DeclarationVisibility::Private)
-                {
-                    let key = callable_signature_key(member, typed, names, &iface_subst);
-                    if !seen_sigs.contains(&key) {
-                        seen_sigs.push(key);
-                        entries.push(callable_signature_entry_with_substitutions(
-                            member,
-                            typed,
-                            names,
-                            &iface_subst,
-                        ));
-                    }
-                }
-            }
-        }
-    }
 }

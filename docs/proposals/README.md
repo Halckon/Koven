@@ -5,14 +5,17 @@
 Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先级。已选 String.clone 部分
 已移入 guide，剩余候选仍未启用；普通开发任务不要读取本目录。
 
+- [用户项目测试工具 `kovenc test`（M1-S4）](kovenc-test.md)
 - [v0.44 类型、控制流与基础集合补全](v0.44-language-completion.md)：选定规则已启用，后继候选与实施验收分开
 - [v0.46 v1 待决规则定稿](v0.46-language-decisions.md)：规则已由 Guide v0.46 启用，保留范围与验收要求
 - [unsafe 与 FFI 边界](unsafe-and-ffi-boundary.md)：v0.46 从 Guide 13 移出的 `extern`/`RawPtr`/`unsafe` 草图，v2 再议
 - [文本输入与 IO（M1B-b）](text-input-and-io.md)
 - [集合剩余 API 与迭代](collection-api-followups.md)
 - [检测扩展与定向外审（M4）](native-safety-validation.md)
+- [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)
 - [线程所有权转移（M6）](thread-transfer.md)
+- [同步 Socket 的 Guide 13 候选条文（koven.net，NET0 切片）](sync-socket-net.md)：§2–§4 已由 Guide v0.79 启用
 - [通用借用访问结果（M2B）](general-borrow-access-results.md)
 - [借用结果声明与类型合同比较](borrow-access-contract-comparison.md)
 - [Map / MutableMap 所有权候选](map-ownership.md)
@@ -45,6 +48,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [离线所有权内核的跨语句借用](offline-kernel-persistent-borrows.md)：借用返回、借用局部与借用式 `for` 的内核持有表、前端实测的终止规则和分阶段验收
 - [离线所有权内核的字段级 place](offline-kernel-field-places.md)：语料中因字段 place 报告范围外的函数清单，字段路径、可变 place、Copyable 局部与字段写入的分步改法（K0–K5 已落地，持有表已细化到字段）
 - [离线所有权内核的调用结果与两阶段 receiver](offline-kernel-call-results.md)：语料中因借用调用结果、carrier 结果与方法 receiver 报告范围外的函数分类，两阶段 receiver、carrier 调用点与其他借用调用的分步改法
+- [离线所有权内核的闭包捕获](offline-kernel-closure-captures.md)：语料中因 lambda 捕获报告范围外的函数分类，前端实测的捕获 loan 持有规则，立即实参、独占借用局部与闭包局部的分步改法
 - [路线 S 挂起与生成器试金石（之七 S3/S4）](suspend-generator-litmus.md)：二叉树中序遍历生成器、单线程异步回显服务器与作用域取消（含在途 IO 交接）及五类反例矩阵
 - [路线 X 存在类型试金石与反例矩阵（之三 X2/X3）](existential-visitor-litmus.md)：借用 existential 零分配访问者、事件总线 `MutableList<EventHandler>`、`Result<T, Error>` 单 `?` 转换及五类反例矩阵
 - [借用内核演算（内核 MVP 第 1–3 步）](loan-kernel-calculus.md)：参考检查器原型的语法、规则、用例清单与原型得到的发现
@@ -71,6 +75,7 @@ Proposal 本身不修改现行 v0.46、不批准 Spec，也不代表实现优先
 - [Parser 分阶段形式化验证计划](parser-formal-verification-plan.md)：Phase 1，待评审
 - [v2 内核形式化验证提案](v2-kernel-formal-verification-plan.md)：设计期 KB1–KB5 小演算机证、实现期原生双轨与生产边界映射审计清单（含 U0 别名/失败安全机检）
 - [Origin / IO 讨论审计与候选基线](origin-io-candidate-baseline.md)：安全不变量、六项验收矩阵与未决实施门槛，非完整定稿
+- [`value class` 解构语义统一候选提案（`val` vs `for`）](destructuring-unification.md)：Guide v0.74 评审 `D-NEW-2`，对比按名统一、按位置统一与语法区分三种方案及仓库实证影响，未启用
 
 ## 候选依赖与推进顺序
 

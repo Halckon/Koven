@@ -362,8 +362,6 @@ impl Checker<'_> {
         delivery_start: usize,
     ) -> Result<(), OwnershipCheckingError> {
         self.loans.truncate(loan_start);
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.loan_producers.rollback(loan_start);
         self.value_deliveries.truncate(delivery_start);
         if let Some(item) = self.active_same_backing_item
             && self

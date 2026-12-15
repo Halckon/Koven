@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 default = []
-d10-catalog-experiment = ["lang-frontend/d10-catalog-experiment", "lang-codegen/d10-catalog-experiment"]
+test-timings = []
 
 [dependencies]
 libc.workspace = true

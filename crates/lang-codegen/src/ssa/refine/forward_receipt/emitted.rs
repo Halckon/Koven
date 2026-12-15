@@ -140,8 +140,6 @@ impl Emitted {
             return Err(invalid(span));
         }
         r.validate(plans, function, span)?;
-        #[cfg(feature = "d10-catalog-experiment")]
-        crate::ssa::d10_project_audit::forward_consumption::record(plans, function, &r);
         #[cfg(test)]
         ci_tests::record(plans, function, &r, span);
         #[cfg(test)]

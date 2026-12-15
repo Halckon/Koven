@@ -10,8 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Token(val id: Int)\n\
 value class Packet(val token: Token, val n: Int)\n\
@@ -27,7 +26,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -110,7 +109,7 @@ fn destructuring_a_borrowed_parameter_is_rejected_by_the_kernel() {
 }
 
 #[test]
-fn destructuring_a_borrowed_or_component_source_stays_out_of_scope() {
+fn destructuring_a_borrowed_source_stays_out_of_scope() {
     for (function, reason) in [
         // L0133：从借用局部或 Inout 形参消费。
         (
@@ -121,13 +120,17 @@ fn destructuring_a_borrowed_or_component_source_stays_out_of_scope() {
             "fun f(inout p: Packet) { val (token, n) = p; lookt(token) }",
             "general: moves out of an inout parameter",
         ),
-        // L0132：从聚合的字段中移出。
-        (
-            "fun f(own h: Holder) { val (token, n) = h.packet; lookt(token) }",
-            "general: moves a component of a value",
-        ),
     ] {
         let error = project(&format!("{PRE}{function}\n"), "f").err();
         assert_eq!(error.as_deref(), Some(reason), "{function}");
     }
+}
+
+#[test]
+fn destructuring_a_field_is_a_rejected_component_move() {
+    // L0132 "packet" @42：从聚合的字段中移出。
+    assert_eq!(
+        judged("fun f(own h: Holder) { val (token, n) = h.packet; lookt(token) }"),
+        Some(("MOVE_COMPONENT", 42))
+    );
 }

@@ -220,6 +220,20 @@ class NativeSanitizerGateTests(unittest.TestCase):
                 GATE.run([sys.executable, "-c", "import time; time.sleep(30)"], directory, "timeout", timeout=0.1)
             self.assertIn('"timed_out": true', (directory / "timeout.result.json").read_text())
 
+    def test_directly_executed_test_binaries_get_the_cargo_thread_stack(self):
+        # 导出器测试二进制由脚本直接执行，不经 cargo，读不到 .cargo/config.toml 的
+        # RUST_MIN_STACK；默认 2 MiB 测试线程栈会让较深的 probe 编译溢出（SPEC-0935 CI）。
+        probe = "import os; print(os.environ.get('RUST_MIN_STACK'))"
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("RUST_MIN_STACK", None)
+            directory = Path(temporary)
+            result = GATE.run([sys.executable, "-c", probe], directory, "stack")
+            self.assertEqual(result.stdout.decode().strip(), "8388608")
+            result = GATE.run([sys.executable, "-c", probe], directory, "explicit",
+                              env={"RUST_MIN_STACK": "4096"})
+            self.assertEqual(result.stdout.decode().strip(), "4096")
+
     def test_timeout_terminates_child_processes_too(self):
         import sys
         with tempfile.TemporaryDirectory() as temporary:
@@ -434,14 +448,16 @@ int main(int argc, char **argv) {
 
 
 class ConformanceSanitizerTests(unittest.TestCase):
+    def test_registers_every_v1_acceptance_program(self):
+        # V1/V3 require ASan/LSan evidence for all ten acceptance programs, not a subset.
+        programs = {path.name for path in (ROOT / "conformance/programs").iterdir() if path.is_dir()}
+        self.assertEqual(len(programs), 10)
+        self.assertEqual(set(GATE.CONFORMANCE_PROGRAMS), programs)
+
     def test_requires_all_original_program_and_mode_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             export = Path(temporary)
-            for program, method in (
-                ("raii_state_machine", "Session.apply"),
-                ("varint_codec", "Reader.next"),
-                ("word_count", "countWords"),
-            ):
+            for program, method in GATE.CONFORMANCE_PROGRAMS.items():
                 fixture = ROOT / "conformance/programs" / program
                 original = (fixture / "main.ko").read_bytes()
                 for mode, source in (("single", original), ("project", b"package app\n" + original)):
@@ -456,9 +472,8 @@ class ConformanceSanitizerTests(unittest.TestCase):
 
             actual = GATE.conformance_identities(export)
             self.assertEqual({row["case"] for row in actual}, {
-                "raii_state_machine-single", "raii_state_machine-project",
-                "varint_codec-single", "varint_codec-project",
-                "word_count-single", "word_count-project",
+                f"{program}-{mode}" for program in GATE.CONFORMANCE_PROGRAMS
+                for mode in ("single", "project")
             })
             project = next(row for row in actual if row["case"] == "varint_codec-project")
             self.assertEqual(project["project_transform"]["target_relpath"], "src/app/main.ko")

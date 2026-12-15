@@ -20,9 +20,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use lang_frontend::{
     lexer::{LexemeKind, Symbol, TokenKind},
-    name_resolution::{
-        DeclarationId, DeclarationVisibility, Namespace, SourceUnitId, UnitReferenceTarget,
-    },
+    name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget},
     parser::{ClassifierKind, Item, ParsedFile},
     source::SourceId,
 };
@@ -163,10 +161,7 @@ pub(crate) fn code_actions(
                 if decl.name() != ident || Some(decl.package()) == current_pkg {
                     continue;
                 }
-                if !matches!(
-                    decl.visibility(),
-                    DeclarationVisibility::Public | DeclarationVisibility::Internal
-                ) {
+                if !crate::scope_query::declaration_accessible(names, source_unit, decl) {
                     continue;
                 }
                 let ns_ok = match expected_ns {

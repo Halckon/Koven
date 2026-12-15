@@ -1158,18 +1158,6 @@
     ]
   },
   {
-    "working_directory": "formal/parser/f6_cli_experimental_d10",
-    "module": "F6CliExperimentalD10",
-    "theorems": [
-      "F6CliExperimentalD10.classifyD10_exact_five",
-      "F6CliExperimentalD10.classifyD10_ge_six_rejected",
-      "F6CliExperimentalD10.d10ExitCode_partition",
-      "F6CliExperimentalD10.d10OutputGuard_initial_exists_precedence",
-      "F6CliExperimentalD10.d10OutputGuard_overlap_rejected",
-      "F6CliExperimentalD10.d10OutputGuard_ok_iff"
-    ]
-  },
-  {
     "working_directory": "formal/parser/f6_cli_project_path_guard",
     "module": "F6CliProjectPathGuard",
     "theorems": [
@@ -1223,22 +1211,8 @@
     "theorems": [
       "F6CliSubcommandDispatch.dispatch_none_missing",
       "F6CliSubcommandDispatch.dispatch_help_spellings",
-      "F6CliSubcommandDispatch.dispatch_experimental_gated",
-      "F6CliSubcommandDispatch.dispatch_experimental_enabled",
-      "F6CliSubcommandDispatch.dispatch_core_independent_of_feature",
+      "F6CliSubcommandDispatch.dispatch_core_routes",
       "F6CliSubcommandDispatch.dispatch_other_always_unknown"
-    ]
-  },
-  {
-    "working_directory": "formal/parser/f6_cli_experimental_d10_split",
-    "module": "F6CliExperimentalD10Split",
-    "theorems": [
-      "F6CliExperimentalD10Split.classifySplit_exact_six",
-      "F6CliExperimentalD10Split.classifySplit_ge_seven_rejected",
-      "F6CliExperimentalD10Split.classifySplit_zero_rejected",
-      "F6CliExperimentalD10Split.classifySplit_valid_iff",
-      "F6CliExperimentalD10Split.sourcesDistinct_iff",
-      "F6CliExperimentalD10Split.sourcesDistinct_same_false"
     ]
   },
   {
@@ -1434,18 +1408,6 @@
     ]
   },
   {
-    "working_directory": "formal/parser/f6_cli_d10_output_locator",
-    "module": "F6CliD10OutputLocator",
-    "theorems": [
-      "F6CliD10OutputLocator.initial_exists_precedence",
-      "F6CliD10OutputLocator.initial_proceed_iff",
-      "F6CliD10OutputLocator.resolved_parent_not_dir_precedence",
-      "F6CliD10OutputLocator.resolved_overlap_precedence",
-      "F6CliD10OutputLocator.resolved_ok_iff",
-      "F6CliD10OutputLocator.resolved_exists_never_ok"
-    ]
-  },
-  {
     "working_directory": "formal/parser/f6_cli_project_ko_guard",
     "module": "F6CliProjectKoGuard",
     "theorems": [
@@ -1491,18 +1453,6 @@
       "F6CliPackageComponent.segmentCount_zero_is_one",
       "F6CliPackageComponent.segmentCount_ge_one",
       "F6CliPackageComponent.segmentCount_gt_pkg"
-    ]
-  },
-  {
-    "working_directory": "formal/parser/f6_cli_d10_admission_failure",
-    "module": "F6CliD10AdmissionFailure",
-    "theorems": [
-      "F6CliD10AdmissionFailure.admission_empty_deferred",
-      "F6CliD10AdmissionFailure.admission_nonempty_diagnostics",
-      "F6CliD10AdmissionFailure.admission_deferred_iff",
-      "F6CliD10AdmissionFailure.admission_diagnostics_iff",
-      "F6CliD10AdmissionFailure.admission_routes_distinct",
-      "F6CliD10AdmissionFailure.admission_partition"
     ]
   },
   {

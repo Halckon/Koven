@@ -79,14 +79,6 @@ pub(super) fn plan_with_named_observation(
         }));
     }
     planner.direct_exhaustion = direct.map(Box::new);
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_producer_catalog();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_loop_generation_probe();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_named_wrapper_probe();
-    #[cfg(feature = "d10-catalog-experiment")]
-    planner.enable_split_wrapper_probe();
     if let Some(ready) = super::super::finite_mode::take_ready(checker) {
         planner.arm_finite_mode(ready);
     }
@@ -176,6 +168,7 @@ pub(super) fn finish_analyzed_planner(
         })
         .map(|(point, action)| (point.into_unit(checker.source_unit), action.clone()))
         .collect();
+    let when_join = planner.partial_resource.when_join.take();
     let prepared_loop_resources = std::mem::take(&mut planner.partial_resource.loop_receipts);
     let prepared_partial_resources = std::mem::take(&mut planner.partial_resource).into_receipts();
     // All markers must match before keeping any normal facts from this source.
@@ -196,7 +189,18 @@ pub(super) fn finish_analyzed_planner(
             .iter()
             .all(|marker| exact_markers.remove(&marker.expression()) == Some(*marker));
 
-    if !matched {
+    // A sole when marker can retain ordinary facts, but it must stay
+    // deferred until the separately authenticated Refine-only intake.
+    let when_observation = when_join
+        .filter(|_| {
+            !matched
+                && deferred.is_empty()
+                && prepared_partial_resources.is_empty()
+                && prepared_loop_resources.is_empty()
+        })
+        .and_then(|candidate| candidate.seal(checker, &planner.resource_deferred, &planner.facts))
+        .map(Box::new);
+    if !matched && when_observation.is_none() {
         deferred.extend(planner.resource_deferred.iter().copied());
         if prepared_partial_resources.is_empty()
             && prepared_loop_resources.is_empty()
@@ -220,6 +224,7 @@ pub(super) fn finish_analyzed_planner(
     // No existing alternate lane may claim evidence while this new boundary
     // is deferred. Keep these original ResourceLifetime markers in recovery.
     deferred.extend(prepared_loop_resources.values().map(|row| row.marker));
+    deferred.extend(when_observation.iter().map(|row| row.marker));
     let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
         let mut receipt = watch.result?.ok()?;
         receipt.seal_reader_returns(&planner.iteration_actions)?;
@@ -240,20 +245,6 @@ pub(super) fn finish_analyzed_planner(
     let borrow_call_transports = planner.iteration_actions.consumer_transports();
     let return_borrow_retirements = planner.return_borrow_retirements();
     let borrow_forward_transports = planner.iteration_actions.forward_transports();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let loop_catalog = planner.loop_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let nested_catalog = planner.nested_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let dual_nested_catalog = planner.dual_nested_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let after_child_catalog = planner.after_child_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_dual_catalog = planner.wrapped_dual_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let split_source_catalog = planner.split_source_pending();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let wrapped_after_child_catalog = planner.wrapped_after_child_pending();
     let drops: Vec<_> = std::mem::take(&mut planner.facts)
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
@@ -379,24 +370,6 @@ pub(super) fn finish_analyzed_planner(
             .flatten()
             .collect(),
         guarded_capture_inputs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        drop_traversals: planner.drop_traversals,
-        #[cfg(feature = "d10-catalog-experiment")]
-        split_source_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        loop_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        nested_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        dual_nested_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        after_child_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_dual_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_after_child_catalog,
-        #[cfg(feature = "d10-catalog-experiment")]
-        catalog: planner.producer_catalog.and_then(|c| c.into_pending()),
         owner_observations: planner.owner_observations,
         loan_action_observations: planner
             .iteration_actions
@@ -425,6 +398,7 @@ pub(super) fn finish_analyzed_planner(
         drops,
         conditional_receiver_drops,
         deferred,
+        when_observation,
         prepared_partial_resources,
         prepared_loop_resources,
     })

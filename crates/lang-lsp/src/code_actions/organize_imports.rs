@@ -1,17 +1,19 @@
-//! `source.organizeImports` 实现：移除未使用导入、去重并按字典序排序（SPEC-0392 §833）。
+//! `source.organizeImports` 实现：移除未使用导入、去重并按字典序排序（SPEC-0392 §822 & §833）。
 
 use std::collections::BTreeSet;
 
 use lang_frontend::{
     lexer::{LexemeKind, TriviaKind, lex},
-    name_resolution::{CompilationUnitNames, SourceUnitId},
+    name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId},
     parser::ParsedFile,
     source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
+use super::unused_imports::{collect_used_bare_bindings, import_bound_name, import_target_decls};
 use crate::position_adapter::{PositionMappingError, utf16_position};
 
+/// 构造 `source.organizeImports` 代码操作：删除未使用与重复精确导入并按路径字典序规范化排序。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_organize_imports_action(
     names: &CompilationUnitNames,
@@ -31,100 +33,132 @@ pub(super) fn add_organize_imports_action(
     }
     let first = &imports[0];
     let last = &imports[imports.len() - 1];
-    if first.span.start() > last.span.end() || last.span.end() > text.len() {
+    let block_start = first.span.start();
+    let block_end = last.span.end();
+    if block_start > block_end || block_end > text.len() {
+        return Ok(());
+    }
+    let line_start = text[..block_start].rfind('\n').map_or(0, |i| i + 1);
+    if !text[line_start..block_start]
+        .bytes()
+        .all(|b| b == b' ' || b == b'\t')
+    {
+        return Ok(());
+    }
+    let line_end = text[block_end..]
+        .find('\n')
+        .map_or(text.len(), |rel| block_end + rel);
+    if !text[block_end..line_end]
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r'))
+    {
         return Ok(());
     }
 
-    // Do not rewrite the import block if comments are interleaved inside it.
-    if let Ok(lexed) = lex(sources, source_id) {
-        let has_interleaved_comment = lexed.lexemes().iter().any(|l| {
-            l.span().start() >= first.span.start()
-                && l.span().end() <= last.span.end()
-                && matches!(
-                    l.kind(),
-                    LexemeKind::Trivia(TriviaKind::LineComment | TriviaKind::BlockComment)
-                )
-        });
-        if has_interleaved_comment {
-            return Ok(());
-        }
-    }
-
-    let unused = super::unused_imports::collect_unused_import_indices(
-        names,
-        parsed,
-        sources,
-        source_unit,
-        source_id,
-        text,
-    );
-
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut kept: Vec<String> = Vec::new();
-    for (idx, imp) in imports.iter().enumerate() {
-        if unused.contains(&idx) || imp.span.end() > text.len() {
+    // Refuse to rewrite if comments or non-import tokens live inside the import block.
+    let Ok(lexed) = lex(sources, source_id) else {
+        return Ok(());
+    };
+    for lexeme in lexed.lexemes() {
+        let s = lexeme.span();
+        if s.end() <= line_start || s.start() >= line_end {
             continue;
         }
-        let raw = text[imp.span.start()..imp.span.end()].trim().to_owned();
-        if !raw.is_empty() && seen.insert(raw.clone()) {
-            kept.push(raw);
-        }
-    }
-    kept.sort();
-
-    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let bytes = text.as_bytes();
-    let first_line_start = text[..first.span.start()]
-        .rfind(['\n', '\r'])
-        .map_or(0, |i| i + 1);
-    let only_ws_before_first = bytes[first_line_start..first.span.start()]
-        .iter()
-        .all(|&b| matches!(b, b' ' | b'\t'));
-    let block_start = if only_ws_before_first {
-        first_line_start
-    } else {
-        first.span.start()
-    };
-
-    let mut block_end = last.span.end();
-    while block_end < bytes.len() && matches!(bytes[block_end], b' ' | b'\t') {
-        block_end += 1;
-    }
-    if block_end < bytes.len() && bytes[block_end] == b';' {
-        block_end += 1;
-        while block_end < bytes.len() && matches!(bytes[block_end], b' ' | b'\t') {
-            block_end += 1;
-        }
-    }
-
-    let replacement = if kept.is_empty() {
-        if only_ws_before_first {
-            if block_end + 1 < bytes.len()
-                && bytes[block_end] == b'\r'
-                && bytes[block_end + 1] == b'\n'
-            {
-                block_end += 2;
-            } else if block_end < bytes.len() && matches!(bytes[block_end], b'\n' | b'\r') {
-                block_end += 1;
+        match lexeme.kind() {
+            LexemeKind::Trivia(TriviaKind::LineComment | TriviaKind::BlockComment) => {
+                return Ok(());
+            }
+            LexemeKind::Trivia(_) | LexemeKind::Eof => {}
+            _ => {
+                let inside_import = imports
+                    .iter()
+                    .any(|imp| imp.span.start() <= s.start() && s.end() <= imp.span.end());
+                if !inside_import {
+                    return Ok(());
+                }
             }
         }
-        String::new()
+    }
+
+    let used_bare_bindings =
+        collect_used_bare_bindings(names, parsed, sources, source_unit, source_id, text);
+    let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
+    let mut seen_canonical: BTreeSet<String> = BTreeSet::new();
+    let mut kept: Vec<((String, bool, String), String)> = Vec::new();
+
+    for import in imports {
+        let segs: Vec<&str> = import
+            .segments
+            .iter()
+            .filter_map(|s| {
+                (s.span.start() <= s.span.end() && s.span.end() <= text.len())
+                    .then_some(&text[s.span.start()..s.span.end()])
+            })
+            .collect();
+        if segs.is_empty() {
+            continue;
+        }
+        let path = segs.join(".");
+        let is_wildcard = import.wildcard_span.is_some();
+        let alias = import
+            .alias
+            .and_then(|a| {
+                (!a.name_span.is_empty() && a.name_span.end() <= text.len())
+                    .then_some(&text[a.name_span.start()..a.name_span.end()])
+            })
+            .unwrap_or("");
+        let canonical = if is_wildcard {
+            format!("import {path}.*")
+        } else if !alias.is_empty() {
+            format!("import {path} as {alias}")
+        } else {
+            format!("import {path}")
+        };
+
+        if !is_wildcard {
+            let Some(bound_name) = import_bound_name(import, text) else {
+                continue;
+            };
+            let target_decls = import_target_decls(names, source_unit, source_id, import);
+            if !target_decls.is_empty() {
+                let is_used = target_decls
+                    .iter()
+                    .any(|id| used_bare_bindings.contains(&(*id, bound_name)));
+                if !is_used || !claimed_used_bindings.insert((target_decls, bound_name)) {
+                    continue;
+                }
+            }
+        }
+        if seen_canonical.insert(canonical.clone()) {
+            kept.push(((path, is_wildcard, alias.to_owned()), canonical));
+        }
+    }
+
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let (replace_start, replace_end, new_text) = if kept.is_empty() {
+        let delete_end =
+            crate::code_actions_kernel::unused_import_delete_end(text.as_bytes(), block_end);
+        (line_start, delete_end, String::new())
     } else {
-        kept.join(nl)
+        let joined = kept
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect::<Vec<_>>()
+            .join(nl);
+        (block_start, block_end, joined)
     };
 
-    if text[block_start..block_end] == replacement {
+    if new_text == text[replace_start..replace_end] {
         return Ok(());
     }
 
-    let range = Range::new(
-        utf16_position(sources, source_id, block_start)?,
-        utf16_position(sources, source_id, block_end)?,
-    );
-    let edit = super::build_single_file_edits(
+    let start_pos = utf16_position(sources, source_id, replace_start)?;
+    let end_pos = utf16_position(sources, source_id, replace_end)?;
+    let edit = super::build_single_file_edit(
         uri,
         doc_version,
-        vec![TextEdit::new(range, replacement)],
+        TextEdit::new(Range::new(start_pos, end_pos), new_text),
         supports_document_changes,
     );
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {

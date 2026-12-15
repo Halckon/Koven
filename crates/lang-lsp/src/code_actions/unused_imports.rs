@@ -1,11 +1,11 @@
-//! 未使用精确导入的 QuickFix 删除逻辑（独立拆分以保持 `code_actions.rs` 精简）。
+//! 未使用精确导入的 QuickFix 删除与 `source.organizeImports` 整理逻辑（独立拆分以保持 `code_actions.rs` 精简）。
 
 use std::collections::BTreeSet;
 
 use lang_frontend::{
     lexer::{LexemeKind, Symbol, TokenKind},
     name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId, UnitReferenceTarget},
-    parser::ParsedFile,
+    parser::{ImportDirective, ParsedFile},
     source::{SourceId, SourceMap},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri};
@@ -21,26 +21,21 @@ const PACKAGE_PATH_MISMATCH_CODE: &str = "L0146";
 const UNRESOLVED_IMPORT_TARGET_CODE: &str = "L0148";
 const INVISIBLE_IMPORT_TARGET_CODE: &str = "L0149";
 
-/// 收集当前文件中所有未使用（或重复绑定）的精确导入在 `parsed.imports()` 中的下标。
-pub(super) fn collect_unused_import_indices(
+pub(super) fn collect_used_bare_bindings<'a>(
     names: &CompilationUnitNames,
     parsed: &ParsedFile,
     sources: &SourceMap,
     source_unit: SourceUnitId,
     source_id: SourceId,
-    text: &str,
-) -> BTreeSet<usize> {
-    let mut unused = BTreeSet::new();
-    if parsed.imports().is_empty() {
-        return unused;
-    }
+    text: &'a str,
+) -> BTreeSet<(DeclarationId, &'a str)> {
     let import_spans: Vec<(usize, usize)> = parsed
         .imports()
         .iter()
         .map(|i| (i.span.start(), i.span.end()))
         .collect();
     let tokens = non_trivia_tokens_through(sources, source_id, text.len());
-    let mut used_bare_bindings: BTreeSet<(DeclarationId, &str)> = BTreeSet::new();
+    let mut used_bare_bindings: BTreeSet<(DeclarationId, &'a str)> = BTreeSet::new();
     for r in names.references() {
         if r.source_unit() != source_unit || r.span().source_id() != source_id {
             continue;
@@ -74,48 +69,76 @@ pub(super) fn collect_unused_import_indices(
             _ => {}
         }
     }
+    used_bare_bindings
+}
 
+pub(super) fn import_bound_name<'a>(import: &ImportDirective, text: &'a str) -> Option<&'a str> {
+    import
+        .alias
+        .and_then(|a| {
+            (!a.name_span.is_empty() && a.name_span.end() <= text.len())
+                .then_some(&text[a.name_span.start()..a.name_span.end()])
+        })
+        .or_else(|| {
+            import.segments.last().and_then(|s| {
+                (s.span.start() <= s.span.end() && s.span.end() <= text.len())
+                    .then_some(&text[s.span.start()..s.span.end()])
+            })
+        })
+}
+
+pub(super) fn import_target_decls(
+    names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    import: &ImportDirective,
+) -> Vec<DeclarationId> {
+    let mut target_decls: Vec<DeclarationId> = Vec::new();
+    for r in names.references() {
+        if r.source_unit() == source_unit
+            && r.span().source_id() == source_id
+            && import.span.start() <= r.span().start()
+            && r.span().end() <= import.span.end()
+        {
+            match r.target() {
+                UnitReferenceTarget::Declaration(id) => target_decls.push(*id),
+                UnitReferenceTarget::OverloadSet(ids) => target_decls.extend(ids.iter().copied()),
+                _ => {}
+            }
+        }
+    }
+    target_decls.sort_unstable();
+    target_decls.dedup();
+    target_decls
+}
+
+/// 收集当前文件中所有未使用（或重复绑定）的精确导入在 `parsed.imports()` 中的下标。
+pub(super) fn collect_unused_import_indices(
+    names: &CompilationUnitNames,
+    parsed: &ParsedFile,
+    sources: &SourceMap,
+    source_unit: SourceUnitId,
+    source_id: SourceId,
+    text: &str,
+) -> BTreeSet<usize> {
+    let mut unused = BTreeSet::new();
+    if parsed.imports().is_empty() {
+        return unused;
+    }
+    let used_bare_bindings =
+        collect_used_bare_bindings(names, parsed, sources, source_unit, source_id, text);
     let mut claimed_used_bindings: BTreeSet<(Vec<DeclarationId>, &str)> = BTreeSet::new();
     for (imp_idx, import) in parsed.imports().iter().enumerate() {
         if import.wildcard_span.is_some() {
             continue;
         }
-        let bound_name = import
-            .alias
-            .and_then(|a| {
-                (!a.name_span.is_empty() && a.name_span.end() <= text.len())
-                    .then_some(&text[a.name_span.start()..a.name_span.end()])
-            })
-            .or_else(|| {
-                import.segments.last().and_then(|s| {
-                    (s.span.start() <= s.span.end() && s.span.end() <= text.len())
-                        .then_some(&text[s.span.start()..s.span.end()])
-                })
-            });
-        let Some(bound_name) = bound_name else {
+        let Some(bound_name) = import_bound_name(import, text) else {
             continue;
         };
-        let mut target_decls: Vec<DeclarationId> = Vec::new();
-        for r in names.references() {
-            if r.source_unit() == source_unit
-                && r.span().source_id() == source_id
-                && import.span.start() <= r.span().start()
-                && r.span().end() <= import.span.end()
-            {
-                match r.target() {
-                    UnitReferenceTarget::Declaration(id) => target_decls.push(*id),
-                    UnitReferenceTarget::OverloadSet(ids) => {
-                        target_decls.extend(ids.iter().copied())
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let target_decls = import_target_decls(names, source_unit, source_id, import);
         if target_decls.is_empty() {
             continue;
         }
-        target_decls.sort_unstable();
-        target_decls.dedup();
         let is_used = target_decls
             .iter()
             .any(|id| used_bare_bindings.contains(&(*id, bound_name)));

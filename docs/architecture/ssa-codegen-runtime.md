@@ -6,7 +6,7 @@
 
 `lang-codegen::ssa` 自有 typed SSA，不把 LLVM 类型当作 frontend 或中间语义。`Program` 包含 module、
 function、block、entity、type 和 operation；控制流通过 block parameters 与显式 edge operands 传值。
-每个 entity 保留类型、定义位置、ownership 和 source origin；[root 原子置换](root-ownership-primitives.md)记录 replace / swap 的 commit、verifier 与 native 边界。[一级字段 replace](direct-field-replace.md)使用独立 field facts 与交换操作，已有有界本地和双平台验收。完整 `ModelError` 与 Display/Error impl 位于私有 `model/error.rs`，根直接 re-export；ProgramOwner、atomic、typed ID 仍唯一留根。
+每个 entity 保留类型、定义位置、ownership 和 source origin；[root 原子置换](root-ownership-primitives.md)记录 replace / swap 的 commit、verifier 与 native 边界。[一级字段 replace](direct-field-replace.md)使用独立 field facts 与交换操作，已有有界本地和双平台验收。完整 `ModelError` 与 Display/Error impl 位于私有 `model/error.rs`，根直接 re-export；ProgramOwner、atomic、typed ID 仍唯一留根。 [SPEC-0932](../specs/active/0932-refine-result-class-and-field-reborrow.md) 记录整值 Result 传播及父子字段重借的有界候选。
 
 验证分三层执行。私有 `verify/dominance.rs` 按可达块逆后序迭代支配集合。存储构造/投影位于 `verify_operation/storage.rs`，ownership 单指令效果位于 `verify_ownership/operation.rs`：
 
@@ -152,7 +152,7 @@ implementation 和 delegation route，不重新按名称或 shape 选择；callb
 - ordinary/value class（具体泛型 value class 限 direct T/已闭合字段，generic This 投影与嵌套模板不扩展）、enum、Box、字段投影、replacement 及[有界字段 Borrow](direct-field-replace.md)；[concrete generic enum](../specs/active/0341-shared-lowering-core.md#35-单源-unit-兼容回退concrete-generic-enum2026-10-19) 限 direct T/已闭合 payload，泛型 callable 模板中的 enum 构造及模板 payload 内嵌套/nullable T 替换仍待迁移；
 - 顺序容器构造、element place/read/replace。[SPEC-0727](../specs/active/0727-result-sequence-success.md) 在活动 Ok 边交付具现有元素布局的容器所有者；
 - closure environment、capture 与 callable thunk；
-- String owner/operation（含 [StringClone](string-clone.md)、[长度边界](string-length.md)）、Rc retain/release/payload loan。[Rc 内联资源字段读取](../specs/active/0693-rc-inline-payload-projection.md)沿用实际 owner 或父 loan。[无库缓冲 stdout](../specs/active/0842-unbuffered-stdout.md)以共享 String loan 启用原生 write-all helper；[stderr](../specs/active/0878-unbuffered-stderr.md)以独立 SSA 操作复用同一 helper 实现，仅目标描述符为 2。
+- String owner/operation（含 [StringClone](string-clone.md)、[长度边界](string-length.md)）、Rc retain/release/payload loan。[Rc 内联资源字段读取](../specs/active/0693-rc-inline-payload-projection.md)沿用实际 owner 或父 loan。[无库缓冲 stdout](../specs/active/0842-unbuffered-stdout.md)以共享 String loan 启用原生 write-all helper；[stderr](../specs/active/0878-unbuffered-stderr.md)以独立 SSA 操作复用同一 helper 实现，仅目标描述符为 2。[File](../archive/specs/0926-file-io.md)以单一 `Operation::File` 承载五个句柄原语，`llvm/runtime/file.rs` 读满至 maxBytes+1 判定超限，写入复用该 helper 的描述符参数变体。[NET0 socket](../specs/active/0927-net0-socket-owner-adapter.md)新增 MoveOnly `NetHandle` 类型（物理为 i64 描述符，drop glue 调用 close 并丢弃结果）与单一 `Operation::Net`（tcp_open/adopt/local_addr/close 四形态，只收发标量与 token，仅 close 消费 token）；`llvm/runtime/net.rs` 独占 socket 系统接口与 Linux/macOS sockaddr 布局。
 - pointer-like nullable handle；触及 nullable 且落在迁移子集内的函数改由[所有权细化层](ownership-refinement.md)lowering；
 - source-qualified drop、loan、Value delivery 和 multi-file entry。
 

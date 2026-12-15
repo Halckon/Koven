@@ -3,8 +3,8 @@
 > **性质**：实现事实 · **状态**：current · **读取时机**：修改 `koven.concurrent` 名称、`Thread`/`Sender`/`Receiver` 类型身份或线程与 channel 检查时 · **唯一真源**：frontend 名称/类型检查代码与测试
 
 语言规则见 [Guide 13 受限线程](../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)；
-长期决策见 [ADR-0045](../adr/accepted/0045-thread-entry-contract.md)；交付见 [SPEC-0915](../specs/active/0915-thread-frontend.md)、[SPEC-0917](../specs/active/0917-channel-frontend.md)、
-[SPEC-0918](../specs/active/0918-thread-lowering.md)、[SPEC-0919](../specs/active/0919-channel-lowering.md)。
+长期决策见 [ADR-0045](../adr/accepted/0045-thread-entry-contract.md)；交付见 [SPEC-0915](../archive/specs/0915-thread-frontend.md)、[SPEC-0917](../archive/specs/0917-channel-frontend.md)、
+[SPEC-0918](../archive/specs/0918-thread-lowering.md)、[SPEC-0919](../archive/specs/0919-channel-lowering.md)。
 
 - **名称**：`Thread`、`Sender`、`Receiver` 与原语 `concurrentThreadSpawn`、`concurrentChannelOpen` 是不进入全局查找的
   隐藏外部符号（`ConcurrentSymbols`）。宿主授权的

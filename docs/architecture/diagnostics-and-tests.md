@@ -102,3 +102,13 @@ macOS 的 DWARF 调试器测试保留 LLDB 断点/运行断言。Linux 的 DWARF
 `tests/fixtures.rs`保留共享模型/路径/加载校验/重复解析与报告；私有`fixtures/{discovery,execution}.rs`负责发现-sidecar与suite执行，原`tests`模块外置`fixtures/contracts.rs`且FQN不变，平台条件保护原样保留。
 
 Conditional-leaf iteration测试的实例/selector/phi回放器位于私有 `conditional_leaf/replay.rs`；场景、fixture及静态/动态断言留原测试函数，原FQN与三个tail不变，未合并其他独立oracle。
+
+## 用户项目测试
+
+`kovenc test` 按 manifest 的测试根给用户源记录 SourceId，仅为测试快照追加 `koven.test`。发现阶段保存整单元基础检查产物和每例的 DeclarationId、名称 Span。所有用例借用同一快照与检查产物，逐例复核声明身份与返回形状。选中入口需要 Display 补全时，对替代产物重新检查，仅供该例发射使用。逐例生成对象、链接与运行，命令结束后不保留检查产物。监督器按进程组处理取消和超时，两条流持续排空，各保留 64 KiB。人类报告与 JSON Lines 共用终态计数。[公开合同](../guide/13-program-runtime-standard-library.md#用户项目测试) · [可运行的日志测试项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)
+
+恰有两个用户输入时沿用原跨文件资源准入。额外测试文件存在时，只从生产源取得恰好两个 SourceId，在完整快照中核对资源声明、唯一调用方和被调方。测试入口编译时把已认证的顶层调用方也纳入 SSA 规划，保证每份证明有唯一消费者；进程只调用选中的测试。额外生产源或不支持的用户 Display 插值仍可导致 deferred ownership。
+
+测试标准源用显式 toString() 实现显示断言，避免向每个测试单元引入待补全的 Display 插值。四个状态断言只借用可空值或 Result，不提取载荷。[日志统计项目](../../crates/lang-cli/tests/fixtures/log-stats/project.toml) 共用生产和测试入口下的内部聚合函数。
+
+开发构建启用 `test-timings` 并显式设置 `KOVENC_TEST_TIMINGS=1` 后，成功命令另向 stderr 输出阶段计数与耗时。用法见[采样说明](../../bench/README.md#测量用户项目测试)。

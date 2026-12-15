@@ -2,20 +2,33 @@
 use super::{SourceId, UnitTypeKind};
 
 #[derive(Clone, Copy)]
-pub(super) enum ResourceIntake {
+pub(super) enum ResourceIntake<'a> {
     Disabled,
     Single,
-    CrossFile([SourceId; 2]),
+    Project(&'a crate::project_build::ProjectResourceSources),
 }
 
-impl ResourceIntake {
+impl ResourceIntake<'_> {
     pub(super) fn allows(
         self,
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     ) -> bool {
-        let Self::CrossFile(user_pair) = self else {
+        let Self::Project(project) = self else {
             return matches!(self, Self::Single);
         };
+        if let Some(row) = view.when_resource() {
+            let Some(UnitTypeKind::Nominal { declaration, .. }) =
+                view.types().types().get(row.resource())
+            else {
+                return false;
+            };
+            let index = view.names().names().index();
+            return view.callers().is_empty()
+                && project.users.as_slice() == [row.original().source_id()]
+                && index.declarations().iter().any(|decl| {
+                    decl.id() == *declaration && decl.source_unit() == row.callable().source_unit()
+                });
+        }
         let mut callers = view.callers().iter();
         let Some((caller, proof)) = callers.next() else {
             return false;
@@ -46,8 +59,41 @@ impl ResourceIntake {
         let (Some(owner), Some(body), Some(callee)) = (
             declared_in(*declaration),
             source(caller.source_unit()),
-            declared_in(proof.callee()),
+            match proof.callee() {
+                lang_frontend::type_checking::UnitCallableTarget::Declaration(declaration) => {
+                    declared_in(declaration)
+                }
+                lang_frontend::type_checking::UnitCallableTarget::Symbol(symbol) => {
+                    source(symbol.source_unit())
+                }
+            },
         ) else {
+            return false;
+        };
+        if project.standard.contains(&owner) {
+            // A standard resource can cross the user boundary only through
+            // the exact consuming member on its own validated declaration.
+            return owner == callee
+                && project.users.contains(&body)
+                && proof.propagation().is_some()
+                && view
+                    .types()
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|item| item.nominal())
+                    .is_some_and(|nominal| {
+                        nominal.members().iter().any(|member| {
+                            member.target() == proof.callee()
+                                && member.has_body()
+                                && member.receiver().is_some_and(|receiver| {
+                                    receiver.ty() == proof.resource()
+                                        && receiver.mode()
+                                            == lang_frontend::type_checking::ParameterMode::Value
+                                })
+                        })
+                    });
+        }
+        let Some(user_pair) = project.user_pair else {
             return false;
         };
         let encode = |id: SourceId| -> u32 {

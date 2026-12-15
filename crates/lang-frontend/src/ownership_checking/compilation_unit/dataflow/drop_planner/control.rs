@@ -13,9 +13,85 @@ use crate::{
 use super::owner_transport::EvaluatedOwner;
 
 use super::{
-    DropExpressionUse, DropPlanner, PlannerDropFact, PlannerDropPoint, PlannerDropTarget,
-    ValueState,
+    DropExpressionUse, DropPlanner, OwnedValue, PlannerDropFact, PlannerDropPoint,
+    PlannerDropTarget, ValueState, partial_resource::settled,
 };
+
+/// Ephemeral observation of one explicit body, not a second owner ledger.
+/// A missing symbol alone could also be caused by a nested intersection.
+pub(super) struct WhenArm {
+    symbol: UnitSymbolId,
+    entry: usize,
+    take: Option<(ExpressionId, OwnedValue)>,
+    invalid: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Custody {
+    Retained,
+    Consumed(ExpressionId),
+}
+
+struct WhenEdge {
+    entry: usize,
+    custody: Custody,
+}
+
+impl WhenArm {
+    fn exact(current: &OwnedValue, incoming: &OwnedValue) -> bool {
+        current.indexed_generation.is_none()
+            && incoming.indexed_generation.is_none()
+            && current == incoming
+    }
+
+    fn begin(entry: usize, incoming: &OwnedValue, state: &ValueState) -> Self {
+        let symbol = incoming.symbol;
+        Self {
+            symbol,
+            entry,
+            take: None,
+            invalid: state
+                .position(symbol)
+                .is_none_or(|i| !Self::exact(&state.values[i], incoming)),
+        }
+    }
+
+    pub(super) fn observe_take(
+        &mut self,
+        expression: ExpressionId,
+        symbol: UnitSymbolId,
+        value: Option<&OwnedValue>,
+    ) {
+        if symbol == self.symbol {
+            self.invalid |= self.take.is_some() || value.is_none();
+            self.take = value.cloned().map(|value| (expression, value));
+        }
+    }
+
+    pub(super) fn observe_join(&mut self, states: &[ValueState]) {
+        if states.len() > 1 {
+            let first = states[0].position(self.symbol).is_some();
+            self.invalid |= states[1..]
+                .iter()
+                .any(|edge| edge.position(self.symbol).is_some() != first);
+        }
+    }
+
+    fn finish(self, incoming: &OwnedValue, state: &ValueState) -> Option<WhenEdge> {
+        if self.invalid || !settled(state) {
+            return None;
+        }
+        let custody = match (self.take.as_ref(), state.position(self.symbol)) {
+            (Some((id, taken)), None) if Self::exact(taken, incoming) => Custody::Consumed(*id),
+            (None, Some(i)) if Self::exact(&state.values[i], incoming) => Custody::Retained,
+            _ => return None,
+        };
+        Some(WhenEdge {
+            entry: self.entry,
+            custody,
+        })
+    }
+}
 
 impl DropPlanner<'_, '_> {
     pub(super) fn plan_elvis(
@@ -103,7 +179,7 @@ impl DropPlanner<'_, '_> {
             continuing.push(std::mem::take(state));
         }
         let falls_through = !continuing.is_empty();
-        *state = super::model::merge_value_states(continuing);
+        *state = self.merge_observed_values(continuing);
         Ok(falls_through)
     }
 
@@ -266,6 +342,9 @@ impl DropPlanner<'_, '_> {
         let mut exits = Vec::new();
         let control = self.checker.unit_expression(id);
         let closed_after = self.checker.typed.when_closed_after(control);
+        let mut custody = self
+            .when_resource(id, subject, state)
+            .map(|incoming| (incoming, Vec::new()));
         for (entry_index, entry) in entries
             .iter()
             .take(closed_after.unwrap_or(entries.len()))
@@ -371,7 +450,14 @@ impl DropPlanner<'_, '_> {
             self.drop_branch_entry(id, entry_index, &settled, &mut branch);
             self.enter_root_branch_arm(id, entry_index);
             let alias = self.start_alias_arm(id, entry_index);
+            if let Some((incoming, _)) = &custody {
+                self.partial_resource.when_arm =
+                    Some(WhenArm::begin(entry_index, incoming, &branch));
+            }
             let evaluated = self.control_body(entry.body, usage, &mut branch);
+            let observed = custody
+                .as_ref()
+                .and_then(|_| self.partial_resource.when_arm.take());
             self.leave_root_branch_arm(id, entry_index);
             if evaluated? {
                 self.drop_branch_exit(id, entry_index, &mut branch);
@@ -381,6 +467,13 @@ impl DropPlanner<'_, '_> {
                     PlannerDropPoint::AfterExpression(id),
                     &mut branch,
                 );
+                if let Some((incoming, edges)) = &mut custody {
+                    if let Some(edge) = observed.and_then(|arm| arm.finish(incoming, &branch)) {
+                        edges.push(edge);
+                    } else {
+                        custody = None;
+                    }
+                }
                 exits.push(branch);
             }
         }
@@ -395,8 +488,93 @@ impl DropPlanner<'_, '_> {
             exits.push(implicit);
         }
         let continues = !exits.is_empty();
+        if self.function_tail != Some(id)
+            && let Some((incoming, edges)) = &custody
+            && let ([first, second], [left, right]) = (edges.as_slice(), exits.as_slice())
+            && let Some((consumed, retained, take, missing, live)) =
+                match (first.custody, second.custody) {
+                    (Custody::Consumed(take), Custody::Retained) => {
+                        Some((first.entry, second.entry, take, left, right))
+                    }
+                    (Custody::Retained, Custody::Consumed(take)) => {
+                        Some((second.entry, first.entry, take, right, left))
+                    }
+                    _ => None,
+                }
+        {
+            self.partial_resource.when_join = super::when_resource::Candidate::observe(
+                self.checker,
+                id,
+                (consumed, retained, take),
+                incoming,
+                (state, missing, live),
+            )
+            .map(Box::new);
+        }
+        if let Some((incoming, edges)) = custody
+            // Implicit fallthrough has no explicit body predecessor.
+            && edges.len() == exits.len()
+            && edges.iter().any(|edge| matches!(edge.custody, Custody::Consumed(_)))
+            && edges.iter().any(|edge| edge.custody == Custody::Retained)
+            // Knowing which predecessor owns the subject does not authorize an
+            // early release. A continuation still needs an SSA carrier and a
+            // checked lexical exit. The ordinary resource merge defers it below.
+            && self.function_tail == Some(id)
+            && edges.iter().zip(&exits).all(|(edge, state)| {
+                matches!(edge.custody, Custody::Consumed(_)) || state.values.last() == Some(incoming)
+            })
+        {
+            for (edge, state) in edges.into_iter().zip(&mut exits) {
+                if edge.custody == Custody::Retained {
+                    self.drop_named(
+                        PlannerDropPoint::BranchExit {
+                            control: id,
+                            branch: edge.entry,
+                        },
+                        incoming.symbol,
+                        state,
+                    );
+                }
+            }
+        }
         *state = self.merge_resource_states(id, exits);
         Ok(continues)
+    }
+
+    fn when_resource<'s>(
+        &self,
+        id: ExpressionId,
+        subject: Option<ExpressionId>,
+        state: &'s ValueState,
+    ) -> Option<&'s OwnedValue> {
+        let typed = self.checker.typed;
+        if self.partial_resource.when_arm.is_some()
+            || self.scope_depth != 1
+            || !self.loop_boundaries.is_empty()
+            || !settled(state)
+            || state.lambda.is_some()
+            || typed.expression_type(self.checker.unit_expression(id))?
+                != typed.types().builtin(super::BuiltinType::Unit)?
+        {
+            return None;
+        }
+        let subject = subject?;
+        let node = self.checker.parsed.ast().expressions().get(subject).ok()?;
+        if !matches!(node.payload(), crate::parser::Expression::Name)
+            || self.checker.is_mutable_place(subject).ok()?
+        {
+            return None;
+        }
+        let symbol = self.checker.reference_symbol(node.span())?;
+        let incoming = &state.values[state.position(symbol)?];
+        // OwnedValue equality deliberately ignores indexed generations. Only
+        // immutable, non-indexed roots outside loops have one lexical generation.
+        if incoming.indexed_generation.is_some() {
+            return None;
+        }
+        typed
+            .is_resource_type(typed.symbol_type(symbol)?)?
+            .then_some(incoming)
     }
 
     fn enum_when_temporary(&self, subject: ExpressionId) -> bool {
@@ -561,5 +739,59 @@ impl DropPlanner<'_, '_> {
         } else {
             DropExpressionUse::Read
         }
+    }
+}
+
+#[cfg(test)]
+mod when_custody_tests {
+    use super::{Custody, OwnedValue, ValueState, WhenArm};
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    #[test]
+    fn when_custody_pairs_actual_take_and_exit_with_explicit_entry() {
+        let fixture =
+            Fixture::new(&[("main.ko", r#"fun run(): Unit { val m = "a"; println(m) }"#)]);
+        let symbol = fixture.local(0, "m");
+        let span = fixture.parsed[0]
+            .ast()
+            .expressions()
+            .get(fixture.expression(0, r#""a""#))
+            .unwrap()
+            .span();
+        let incoming = OwnedValue {
+            indexed_generation: None,
+            owner: None,
+            symbol,
+            origin: span,
+            declaration: span,
+            scope_depth: 1,
+        };
+        let mut live = ValueState::default();
+        live.insert(incoming.clone());
+        let missing = ValueState::default();
+        let begin = || WhenArm::begin(3, &incoming, &live);
+        let retained = begin().finish(&incoming, &live).unwrap();
+        assert_eq!(retained.entry, 3);
+        assert!(retained.custody == Custody::Retained);
+        assert!(begin().finish(&incoming, &missing).is_none());
+        let take = fixture.expression(0, r#""a""#);
+        let taken = || {
+            let mut arm = begin();
+            arm.observe_take(take, symbol, Some(&incoming));
+            arm
+        };
+        let consumed = taken().finish(&incoming, &missing).unwrap();
+        assert_eq!(consumed.entry, 3);
+        assert!(consumed.custody == Custody::Consumed(take));
+        assert!(taken().finish(&incoming, &live).is_none());
+        let mut mixed = taken();
+        mixed.observe_join(&[live.clone(), missing.clone()]);
+        assert!(mixed.finish(&incoming, &missing).is_none());
+        let mut rebound = live.clone();
+        rebound.values[0].indexed_generation = Some(std::sync::Arc::new(()));
+        assert!(begin().finish(&incoming, &rebound).is_none());
+        let mut duplicate = taken();
+        duplicate.observe_take(take, symbol, Some(&incoming));
+        assert!(duplicate.finish(&incoming, &missing).is_none());
     }
 }

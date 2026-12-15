@@ -641,7 +641,7 @@ impl DropPlanner<'_, '_> {
         if !self.expression(condition, DropExpressionUse::Read, state)? {
             return Ok(false);
         }
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         self.origin_while(
             UnitStatementId::new(self.checker.source_unit, id),
             super::origin_probe::WhileRole::ConditionEvaluated,
@@ -737,7 +737,7 @@ impl DropPlanner<'_, '_> {
             let outer = std::mem::replace(&mut self.partial_resource.fresh_loop, watch);
             let frontier = self.facts.len();
             self.loop_boundaries.push(self.scope_depth);
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_while(
                 UnitStatementId::new(self.checker.source_unit, id),
                 super::origin_probe::WhileRole::BodyEnter,
@@ -759,7 +759,7 @@ impl DropPlanner<'_, '_> {
                     .loop_receipts
                     .insert(receipt.control, receipt);
             }
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_while(
                 UnitStatementId::new(self.checker.source_unit, id),
                 super::origin_probe::WhileRole::BodyExit(continued.as_ref().ok().copied()),

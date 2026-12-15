@@ -550,6 +550,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                 "06-blocks-control-flow.md",
                 "07-calls-lambdas-closures.md",
                 "08-class-family-members.md",
+                "09-nullability-errors.md",
                 "10-ownership-borrowing-drop.md",
                 "11-copyability-layout-construction.md",
                 "12-collections-destructuring.md",
@@ -557,14 +558,15 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         )
         self.assertEqual(
             len([ch for ch, r in v2_ready.items() if r["v2_status"] == "blocked_by_roadmap"]),
-            2,
+            1,
         )
         self.assertEqual(
             [ch for ch, r in v2_ready.items() if r["v2_status"] == "needs_negative_and_roadmap"],
             [],
         )
         impact = gate.summarize_blocker_unlock_impact(loaded, roadmap_items)
-        self.assertEqual(sum(len(v["sole_probes"]) for v in impact.values()), 1)
+        # SPEC-0931：z27_safe_call 晋级 run_ok 后不再有独占阻塞的探针。
+        self.assertEqual(sum(len(v["sole_probes"]) for v in impact.values()), 0)
         self.assertNotIn("N05", impact)
         self.assertNotIn("L7", impact)
         self.assertNotIn("L3b", impact)
@@ -579,7 +581,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(area_impact["collections"]["probes"], [])
         self.assertEqual(area_impact["stdlib"]["probes"], ["p27_thread"])
         promo_rows = gate.summarize_unimplemented_promotion_contracts(loaded)
-        self.assertEqual(len(promo_rows), 2)
+        self.assertEqual(len(promo_rows), 1)
         self.assertEqual(
             [r["name"] for r in promo_rows if r["foundational_group"] == "C"],
             [],
@@ -595,7 +597,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(len(phase_mat[2]["active_negative_probes"]), 15)
         self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 4)
         self.assertEqual(len(phase_mat[4]["active_negative_probes"]), 4)
-        self.assertEqual(len(phase_mat[4]["blocked_probes"]), 2)
+        self.assertEqual(len(phase_mat[4]["blocked_probes"]), 1)
         self.assertEqual(len(phase_mat[4]["blocked_programs"]), 0)
         litmus_align = gate.summarize_guide_litmus_alignment(loaded)
         self.assertEqual(list(litmus_align.keys()), list(range(1, 13)))
@@ -670,7 +672,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(pt_contracts["header_utf8"], "package app")
         self.assertEqual(pt_contracts["entry_selector"], "app.main")
         self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["count"], 173)
-        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["cap_passed"], 171)
+        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["cap_passed"], 172)
         self.assertEqual(
             pt_contracts["cohorts"]["probes_explicit_import"]["probes"],
             [

@@ -5,6 +5,7 @@ use std::mem::{align_of, size_of};
 use inkwell::{types::FunctionType, values::BasicValue};
 
 use super::*;
+use crate::llvm::stack_slot::entry_alloca;
 
 const SUCCESS: i32 = 0;
 const PERMISSION_DENIED: i32 = 1;
@@ -12,9 +13,9 @@ const LIMIT_EXCEEDED: i32 = 2;
 const OTHER: i32 = 3;
 
 #[cfg(target_os = "macos")]
-const ERRNO_ACCESSOR: &str = "__error";
+pub(in super::super) const ERRNO_ACCESSOR: &str = "__error";
 #[cfg(target_os = "linux")]
-const ERRNO_ACCESSOR: &str = "__errno_location";
+pub(in super::super) const ERRNO_ACCESSOR: &str = "__errno_location";
 
 pub(in super::super) fn define<'ctx>(
     context: &'ctx Context,
@@ -32,17 +33,40 @@ pub(in super::super) fn define<'ctx>(
     }
     let int = context.i32_type();
     let pointer = context.ptr_type(AddressSpace::default());
-    let descriptor = match stream {
-        StandardStream::Stdout => libc::STDOUT_FILENO,
-        StandardStream::Stderr => libc::STDERR_FILENO,
+    let fixed = match stream {
+        StandardStream::Stdout => Some(libc::STDOUT_FILENO),
+        StandardStream::Stderr => Some(libc::STDERR_FILENO),
+        StandardStream::Descriptor => None,
     };
-    let helper = llvm.add_function(
-        stream.helper_name(),
-        int.fn_type(&[pointer.into(), size.into()], false),
-        Some(Linkage::Internal),
-    );
-    let bytes = helper.get_nth_param(0).expect("bytes").into_pointer_value();
-    let length = helper.get_nth_param(1).expect("length").into_int_value();
+    let helper = if fixed.is_some() {
+        llvm.add_function(
+            stream.helper_name(),
+            int.fn_type(&[pointer.into(), size.into()], false),
+            Some(Linkage::Internal),
+        )
+    } else {
+        llvm.add_function(
+            stream.helper_name(),
+            int.fn_type(&[int.into(), pointer.into(), size.into()], false),
+            Some(Linkage::Internal),
+        )
+    };
+    let first = usize::from(fixed.is_none()) as u32;
+    let bytes = helper
+        .get_nth_param(first)
+        .expect("bytes")
+        .into_pointer_value();
+    let length = helper
+        .get_nth_param(first + 1)
+        .expect("length")
+        .into_int_value();
+    let descriptor = match fixed {
+        Some(fixed) => int.const_int(fixed as u64, true),
+        None => helper
+            .get_nth_param(0)
+            .expect("descriptor")
+            .into_int_value(),
+    };
     let b = &context.create_builder();
     let block = |name| context.append_basic_block(helper, name);
     let constant = |value: i32| int.const_int(value as u64, true);
@@ -97,8 +121,8 @@ pub(in super::super) fn define<'ctx>(
     let pending_before = signal_set(context, b, "pending_before")?;
     let pending_after = signal_set(context, b, "pending_after")?;
     let one_signal = signal_set(context, b, "one_signal")?;
-    let observed = b.build_alloca(int, "observed_signal")?;
-    let status = b.build_alloca(int, "status")?;
+    let observed = entry_alloca(b, int, "observed_signal")?;
+    let status = entry_alloca(b, int, "status")?;
     b.build_store(status, constant(OTHER))?;
     call(sigemptyset, &[blocked.into()], "empty_mask")?;
     for signal in [libc::SIGPIPE, libc::SIGXFSZ] {
@@ -148,11 +172,7 @@ pub(in super::super) fn define<'ctx>(
         .into_int_value();
     let written = call(
         write,
-        &[
-            constant(descriptor).into(),
-            next_byte.into(),
-            request.into(),
-        ],
+        &[descriptor.into(), next_byte.into(), request.into()],
         "written",
     )?;
     let positive =
@@ -283,7 +303,7 @@ pub(in super::super) fn define<'ctx>(
     Ok(helper)
 }
 
-fn declare<'ctx>(
+pub(in super::super) fn declare<'ctx>(
     llvm: &LlvmModule<'ctx>,
     name: &str,
     ty: FunctionType<'ctx>,
@@ -305,7 +325,7 @@ fn signal_set<'ctx>(
     let ty = context
         .i8_type()
         .array_type(size_of::<libc::sigset_t>() as u32);
-    let storage = builder.build_alloca(ty, name)?;
+    let storage = entry_alloca(builder, ty, name)?;
     storage
         .as_instruction_value()
         .expect("alloca")

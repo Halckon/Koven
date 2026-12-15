@@ -11,6 +11,12 @@ mod narrow_tests;
 mod stdout_write;
 pub(in crate::llvm) use stdout_write::StandardStream;
 mod channel;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod file;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod net;
 pub(crate) mod string;
 mod thread;
 
@@ -58,6 +64,12 @@ pub(super) struct RuntimeAbi<'ctx> {
     thread_entries: BTreeMap<SsaTypeId, thread::ThreadEntry<'ctx>>,
     /// SPEC-0919：channel 共享状态布局与内部辅助函数。
     channels: Option<channel::ChannelRuntime<'ctx>>,
+    /// SPEC-0926：`koven.io.File` 的宿主 helper。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    files: Option<file::FileRuntime<'ctx>>,
+    /// SPEC-0927：`koven.net` 的宿主 socket helper。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    nets: Option<net::NetRuntime<'ctx>>,
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -91,7 +103,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
         let write = (requirements.needs_print
             || requirements.needs_abort
             || requirements.needs_stdout_write
-            || requirements.needs_stderr_write)
+            || requirements.needs_stderr_write
+            || requirements.needs_file)
             .then(|| {
                 llvm.add_function(
                     "write",
@@ -126,6 +139,39 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 None,
             )
         });
+        // 在 malloc/free 声明之后定义，helper 复用同名声明而不另建符号。
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let files = requirements
+            .needs_file
+            .then(|| {
+                let write = write.ok_or_else(|| LlvmAdapterError::Build("write 未声明".into()))?;
+                let descriptor_write = stdout_write::define(
+                    context,
+                    llvm,
+                    size_type,
+                    write,
+                    StandardStream::Descriptor,
+                )?;
+                file::FileRuntime::define(context, llvm, size_type, descriptor_write)
+            })
+            .transpose()?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let nets = requirements
+            .needs_net
+            .then(|| net::NetRuntime::define(context, llvm, size_type))
+            .transpose()?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        if requirements.needs_net {
+            return Err(LlvmAdapterError::Unsupported(
+                "networking requires a supported native host".into(),
+            ));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        if requirements.needs_file {
+            return Err(LlvmAdapterError::Unsupported(
+                "file IO requires a supported native host".into(),
+            ));
+        }
         let zst_sentinel = if requirements.container_allocations.is_empty()
             && !requirements.needs_allocation
             && !requirements.needs_empty_string
@@ -225,12 +271,32 @@ impl<'ctx> RuntimeAbi<'ctx> {
             threads,
             thread_entries,
             channels,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            files,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            nets,
         };
         Ok(runtime)
     }
 
     pub(super) fn free(&self) -> Option<FunctionValue<'ctx>> {
         self.free
+    }
+
+    /// SPEC-0926：已定义的文件 helper；缺失表示 requirements 与 SSA 不一致。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in crate::llvm) fn files(&self) -> Result<&file::FileRuntime<'ctx>, LlvmAdapterError> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| LlvmAdapterError::Build("file helpers not defined".into()))
+    }
+
+    /// SPEC-0927：已定义的网络 helper；缺失表示 requirements 与 SSA 不一致。
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(in crate::llvm) fn nets(&self) -> Result<&net::NetRuntime<'ctx>, LlvmAdapterError> {
+        self.nets
+            .as_ref()
+            .ok_or_else(|| LlvmAdapterError::Build("net helpers not defined".into()))
     }
 
     pub(super) fn heap_payload_size(&self, owner: SsaTypeId) -> Result<u64, LlvmAdapterError> {
@@ -570,8 +636,11 @@ impl<'ctx> RuntimeAbi<'ctx> {
                         })?;
                         // The existing Borrow ABI passes a pointer to the owner handle, not
                         // its payload. The readonly body returns before any field is released.
-                        let receiver =
-                            builder.build_alloca(types.basic_type(*ty)?, "deinit.receiver")?;
+                        let receiver = super::stack_slot::entry_alloca(
+                            &builder,
+                            types.basic_type(*ty)?,
+                            "deinit.receiver",
+                        )?;
                         builder.build_store(receiver, value)?;
                         builder.build_call(deinit, &[receiver.into()], "")?;
                     }
@@ -729,6 +798,15 @@ impl<'ctx> RuntimeAbi<'ctx> {
                 Some(SsaTypeKind::ChannelEndpoint { element, end }) => {
                     self.define_channel_endpoint_drop(
                         module, types, &builder, *function, *element, *end, value,
+                    )?;
+                }
+                // SPEC-0927：作用域结束时尽力关闭描述符，丢弃结果，不 abort、不输出。
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                Some(SsaTypeKind::NetHandle) => {
+                    builder.build_call(
+                        self.nets()?.close,
+                        &[BasicMetadataValueEnum::from(value)],
+                        "net.drop.close",
                     )?;
                 }
                 Some(SsaTypeKind::ZeroSized { .. } | SsaTypeKind::FunctionPointer { .. }) => {}

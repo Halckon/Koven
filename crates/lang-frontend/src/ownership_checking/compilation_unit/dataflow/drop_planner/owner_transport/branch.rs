@@ -102,8 +102,9 @@ impl DropPlanner<'_, '_> {
         let mut branch_states = Vec::new();
         let mut then_terminated = false;
         let mut else_terminated = false;
+        let branch_fact_start = self.facts.len();
         if reaches_then {
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_branch(id, super::origin_probe::BranchRole::Enter(0));
             let mut then_state = base.clone();
             self.enter_forward_arm(id, true, &mut then_state);
@@ -146,7 +147,7 @@ impl DropPlanner<'_, '_> {
                     .previous_pick
                     .edge(pick, 0, &self.facts, &then_state);
             }
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_branch(
                 id,
                 super::origin_probe::BranchRole::Exit(0, then_result.continues),
@@ -174,7 +175,7 @@ impl DropPlanner<'_, '_> {
         }
         let then_events = self.take_owner_edge(checkpoint);
         if reaches_else {
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_branch(id, super::origin_probe::BranchRole::Enter(1));
             if let Some(else_branch) = else_branch {
                 let mut else_state = base;
@@ -217,7 +218,7 @@ impl DropPlanner<'_, '_> {
                         .previous_pick
                         .edge(pick, 1, &self.facts, &else_state);
                 }
-                #[cfg(any(test, feature = "d10-catalog-experiment"))]
+                #[cfg(test)]
                 self.origin_branch(
                     id,
                     super::origin_probe::BranchRole::Exit(1, else_result.continues),
@@ -291,7 +292,7 @@ impl DropPlanner<'_, '_> {
                 self.conditional_return_implicit(id, true, &implicit);
                 self.observe_single_hole(&implicit);
                 self.observe_multi_hole(&implicit);
-                #[cfg(any(test, feature = "d10-catalog-experiment"))]
+                #[cfg(test)]
                 self.origin_branch(id, super::origin_probe::BranchRole::Exit(1, true));
                 branch_states.push(implicit);
             }
@@ -347,7 +348,7 @@ impl DropPlanner<'_, '_> {
                 self.reject_owner_expression(id, UnitOwnerUnsupportedReason::Syntax);
             }
         }
-        #[cfg(any(test, feature = "d10-catalog-experiment"))]
+        #[cfg(test)]
         self.origin_branch(
             id,
             super::origin_probe::BranchRole::JoinInputs(branch_states.len()),
@@ -409,19 +410,18 @@ impl DropPlanner<'_, '_> {
             reaches_then && reaches_else && !then_terminated && !else_terminated,
             &self.facts,
         );
-        if reaches_then
-            && reaches_else
-            && !then_terminated
-            && !else_terminated
-            && let Some(otherwise) = else_branch
-        {
+        if reaches_then && reaches_else && !then_terminated && !else_terminated {
             self.partial_resource.observe_if(
                 self.checker,
                 id,
-                [then_branch, otherwise],
+                [Some(then_branch), else_branch],
                 state,
                 &branch_states,
-                self.facts.len(),
+                (
+                    self.facts.len(),
+                    &self.facts[branch_fact_start..],
+                    &self.loan_region_index,
+                ),
             );
         }
         self.partial_resource

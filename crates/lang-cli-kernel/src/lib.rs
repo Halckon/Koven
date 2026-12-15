@@ -95,12 +95,6 @@ mod linker_outcome_kani;
 #[cfg(test)]
 mod linker_outcome_tests;
 
-pub mod experimental_d10_args;
-#[cfg(kani)]
-mod experimental_d10_args_kani;
-#[cfg(test)]
-mod experimental_d10_args_tests;
-
 pub mod project_path_guard;
 #[cfg(kani)]
 mod project_path_guard_kani;
@@ -130,12 +124,6 @@ pub mod unit_intake_gate;
 mod unit_intake_gate_kani;
 #[cfg(test)]
 mod unit_intake_gate_tests;
-
-pub mod experimental_d10_split;
-#[cfg(kani)]
-mod experimental_d10_split_kani;
-#[cfg(test)]
-mod experimental_d10_split_tests;
 
 pub mod resource_intake_policy;
 #[cfg(kani)]
@@ -239,12 +227,6 @@ mod build_cleanup_exit_status_kani;
 #[cfg(test)]
 mod build_cleanup_exit_status_tests;
 
-pub mod d10_output_locator;
-#[cfg(kani)]
-mod d10_output_locator_kani;
-#[cfg(test)]
-mod d10_output_locator_tests;
-
 pub mod project_ko_output_guard;
 #[cfg(kani)]
 mod project_ko_output_guard_kani;
@@ -268,9 +250,3 @@ pub mod package_component_match;
 mod package_component_match_kani;
 #[cfg(test)]
 mod package_component_match_tests;
-
-pub mod d10_admission_failure;
-#[cfg(kani)]
-mod d10_admission_failure_kani;
-#[cfg(test)]
-mod d10_admission_failure_tests;

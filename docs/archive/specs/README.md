@@ -1,5 +1,40 @@
 # 完成 Specs
 
+- [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
+
+- [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
+- [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
+
+- [SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
+- [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
+- [SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。
+
+- [SPEC-0956](0956-project-test-compatibility.md)：用户项目测试兼容性、日志统计首片、规模采样与借用式状态断言。
+
+- [SPEC-0955](0955-frontend-check.md)：在所有权分析中复用类型事实校验，减少类型检查的声明与签名复制。
+
+- [SPEC-0950](0950-check-only.md)：单独采样单文件 check。
+
+- [SPEC-0949](0949-bench-evidence.md)：性能采样证据转存与离线核验。
+
+- [SPEC-0948](0948-bench-measurement.md)：隔离 Linux 运行峰值采样并定位计时噪声。
+
+- [SPEC-0930](0930-kovenc-test.md)：单项目测试发现、原生隔离执行和测试专用标准断言，在 macOS 与 Linux 通过同一组公开 CLI 验收。
+
+- [SPEC-0929](0929-program-performance-baseline.md)：用户程序性能基线首片，经 PR #819 合入主干并核验双宿主八份手动采样。
+
+- [SPEC-0926](0926-file-io.md)：koven.io.File 便利文件读写，经 PR #810 远端 CI 验收合入 `main@fb2a67834` 归档。
+- [SPEC-0925](0925-v1-program-sanitizers.md)：十个 V1 验收程序的 Linux ASan/LSan 证据，经 PR #801 远端 CI 验收合入 `main@829398f8c` 归档。
+- [SPEC-0924](0924-componentless-destructuring-sources.md)：无分量解构源类型统一报 L0172，经 PR #794 远端 CI 验收合入 `main@6e78cd8f4` 归档。
+- [SPEC-0923](0923-destructuring-nothing-source.md)：解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b），经 PR #792 远端 CI 验收合入 `main@f0ac641a6` 归档。
+- [SPEC-0922](0922-nested-owned-elvis-join.md)：分支与嵌套块内的 owned Elvis 汇合，经 PR #789 远端 CI 验收合入 `main@208a23e6e` 归档。
+- [SPEC-0921](0921-call-temporary-elvis-join.md)：调用临时值作 Elvis 左侧的汇合，经 PR #787 远端 CI 验收合入 `main@09154c0d8` 归档。
+- [SPEC-0920](0920-owned-nullable-elvis-join.md)：具名 owned 可空 MoveOnly 局部的 Elvis 汇合，经 PR #786 远端 CI 验收合入 `main@0dfe5a49a` 归档。
+- [SPEC-0919](0919-channel-lowering.md)：受限 channel lowering（channel、send、clone、receive 与端点析构），经 PR #785 远端 CI 验收合入 `main@ad76b42f2` 归档。
+- [SPEC-0918](0918-thread-lowering.md)：受限线程 lowering（thread、join 与隐式 join），经 PR #776 远端 CI 验收合入 `main@db0e635c5` 归档。
+- [SPEC-0917](0917-channel-frontend.md)：受限线程 channel 前端（Channel、Sender、Receiver），经 PR #772 远端 CI 验收合入 `main@8874f6ff4` 归档。
+- [SPEC-0916](0916-lambda-return-inference.md)：无参 lambda 的 return 参与定型与推导，经 PR #767 远端 CI 验收合入 `main@e5cc50b26` 归档。
+- [SPEC-0915](0915-thread-frontend.md)：受限线程前端（koven.concurrent 的 thread 与 join），经 PR #765 远端 CI 验收合入 `main@85f6db4a5` 归档。
 - [SPEC-0654](0654-f6-codegen-string-ownership-operand-machine-proof.md)：F6 `lang-codegen-kernel/string_ownership_operand` String 视图操作数可用性与独占借用冲突双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
 - [SPEC-0653](0653-f6-codegen-range-view-admission-machine-proof.md)：F6 `lang-codegen-kernel/range_view_admission` `RangeView` 嵌入槽位禁用与源列表准入双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
 - [SPEC-0652](0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md)：F6 `lang-codegen-kernel/ssa_aggregate_union_gate` SSA 聚合与标签联合所有权推导双轨证明，经 PR #696 远端主 CI 与 F6 双轨作业验收合入 `main@215c49d01` 归档。
@@ -188,7 +223,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 595 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 642 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

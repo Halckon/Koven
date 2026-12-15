@@ -120,16 +120,17 @@ jobs:
                            'Accept': 'application/vnd.github+json'})
               with urllib.request.urlopen(request, timeout=30) as response:
                   return json.load(response)
-          runs = get('/actions/workflows/ci.yml/runs?event=push&status=success&head_sha=' + sha)['workflow_runs']
+          runs = get('/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100&head_sha=' + sha)['workflow_runs']
           required = {'Workspace Check & Clippy (macos-15)', 'Workspace Check & Clippy (ubuntu-26.04)',
                       'Targeted Tests (macos-15)', 'Targeted Tests (ubuntu-26.04)',
-                      'Targeted Tests D10 & Receipts (macos-15)', 'Targeted Tests D10 & Receipts (ubuntu-26.04)',
-                      'Targeted Tests E2 (macos-15)', 'Targeted Tests E2 (ubuntu-26.04)',
+                      'Targeted Tests D10 & E2 (macos-15)',
+                      'Targeted Tests D10 & Receipts (ubuntu-26.04)', 'Targeted Tests E2 (ubuntu-26.04)',
                       'Preview Producer (macos-15)', 'Preview Independent Consumer (macos-15)',
                       'Preview Producer (ubuntu-24.04)', 'Preview Independent Consumer (ubuntu-24.04)',
                       'CI Passed'}
           for run in runs:
-              if (run['head_sha'], run['head_branch'], run['event'], run['conclusion']) != (sha, 'main', 'push', 'success'):
+              if ((run['head_sha'], run['head_branch'], run['conclusion']) != (sha, 'main', 'success')
+                      or run['event'] not in ('push', 'schedule', 'workflow_dispatch')):
                   continue
               jobs = []
               page = 1

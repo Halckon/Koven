@@ -1,8 +1,8 @@
-# Koven v0.74：Class Family、成员与 Receiver
+# Koven v0.83：Class Family、成员与 Receiver
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.83） · **读取时机**：实现或评审 class/value/interface/enum/object、成员与 receiver 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.83 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Value Class
 
@@ -44,7 +44,7 @@ class Node(var value: Int, var next: Node?)    // 引用语义：堆分配，遵
   仍须遵守 callee 的 `Value` / `Borrow` / `Inout` 契约；`Inout` 在调用点仍强制要求显式
   标注，不因类型可复制而省略——**这是唯一强制要求调用点 marker 的契约，调用点写作符号
   `&`（例如 `mutate(&x)`），不是关键字 `inout`；关键字 `inout` 只出现在声明侧**，理由见
-  [调用、lambda 与 closure 规则](07-calls-lambdas-closures.md)的设计说明。`Value` 与 `Borrow` 均不写调用点 marker；
+  [调用、lambda 与 closure 规则](07-calls-lambdas-closures.md#callable-参数契约与调用匹配)。`Value` 与 `Borrow` 均不写调用点 marker；
   `Borrow` 由 callee 契约自动确定，调用点 `borrow x` 不是合法语法。
   因此若声明是 `fun consume(own value: T)`，`consume(x)` 对 `Copyable` 的 `x` 交付一个
   owned copy，对不可复制的 `x` 则移动
@@ -173,7 +173,7 @@ class Service : Logger, Auditor {
 `super<InterfaceName>.method()` 语法直接对齐 Kotlin 的实际机制。如果一个类实现的多个接口存在同名默认方法，编译器强制要求显式 `override` 并在方法体内用 `super<X>` 消歧义，否则报错。
 
 v1 另保留窄化的**接口实现委托**作为组合工具：普通 `class` 可以在 supertype list 写
-`Interface by field`，其中 `field` 必须是同一主构造器中的不可变 `val` 字段，字段的具体类型
+`Interface by field`，其中 `field` 必须是同一主构造器中的不可变 `val` 字段，字段的具体类型（或受足够 interface bound 约束的类型参数，见[名义类型与 Interface](03-types-generics.md#名义身份与泛型实例)）
 必须静态满足该接口。`by` 只在此位置作为上下文软关键字；不允许任意 delegate expression、
 `var` delegate、value/enum/object delegation 或运行时代理。编译器生成保持原 callable
 规范化 Value/Borrow/Inout 与返回契约的转发，手写 `override` 优先，多来源冲突必须显式 override。
@@ -186,15 +186,7 @@ setter、惰性初始化与属性元数据，超出[动态分发与匿名对象�
 
 ### 声明语法与规范化 Receiver
 
-instance member 在既有固定 modifier 顺序末尾增加可选 receiver mode：
-
-```text
-method_receiver_mode = "borrow" | "inout" | "own" ;
-method_modifiers = [ visibility_modifier ], [ "override" ],
-                   [ method_receiver_mode ] ;
-interface_member = [ "public" ], [ method_receiver_mode ],
-                   function_declaration ;
-```
+instance member 在既有固定 modifier 顺序末尾增加可选 receiver mode（完整权威 EBNF 见下文 [Receiver Grammar](#receiver-grammar)）：
 
 ```kotlin
 class Buffer(var size: Int) {
@@ -232,16 +224,16 @@ class Buffer(var size: Int) {
   Inout method：内部 ABI 仍借用现有 handle storage，callee load 同一非空 handle 后修改 payload，
   不得写回另一 handle；内联 value/enum 会直接修改 storage，因而继续要求递归 mutable root。
 - `this` 是不可重新绑定的隐式 binding。Borrow `this` 只读或 shared reborrow；Inout `this`
-  还可修改 `var` 字段和建立 exclusive reborrow，但不能把普通字段移出后留下洞；Value `this`
-  是与普通 Value 参数一致的不可变 owned binding：可读取、shared reborrow 或整体移动，但不
-  修改字段、不形成 exclusive reborrow，也不能直接调用 Inout member。需要继续修改时，必须
-  先把整个 `this` 移入显式 `var` local；该移动后 `this` 不再可用。未消费的 Value `this` 由
+  还可修改 `var` 字段和建立 exclusive reborrow，但不能把普通字段移出后留下洞；为在 `class`、`value class`
+  与 `enum class` 三者间统一 receiver 能力模型，`Value this` 一律按不可变 owned binding 处理（不按普通 `class`
+  handle binding 放宽字段可变性）：可读取、shared reborrow 或整体移动，但不修改字段、不形成 exclusive
+  reborrow，也不能直接调用 Inout member。需要继续修改时，必须先把整个 `this` 移入局部绑定（内联类型需显式 `var` local）；该移动后 `this` 不再可用。未消费的 Value `this` 由
   callable 在正常退出路径负责唯一 drop。普通字段部分移动禁令对三种 receiver 都不放宽。
 - 裸 instance field/member 先按[作用域与可见时点](02-names-files-packages.md#作用域与可见时点)
   解析；没有局部/参数遮蔽时精确等价于同一
   receiver binding 上的 `this.name`。显式 `this.name` 可绕过局部遮蔽，但不得为一次调用构造
-  第二个 receiver 求值。[Capture 规则](07-calls-lambdas-closures.md#capture-身份与普通闭包)
-  禁止直接捕获 `this`/field；三种 receiver mode
+  第二个 receiver 求值。普通闭包可按[Capture 身份与普通闭包](07-calls-lambdas-closures.md#capture-身份与普通闭包)对
+  `this` 建立 shared capture；但 [Move Closure](07-calls-lambdas-closures.md#move-closure) 禁止直接捕获 `this`/field，三种 receiver mode
   都不能让 `move` closure 直接捕获 `this`；Value `this` 可先显式整体移动到 local，再按普通
   local capture、`Transferable` 与 use-after-move 规则处理。
 - `super<I>.method()` 仍是对当前 `this` 的静态 default 调用。当前 receiver capability 必须能
@@ -270,9 +262,9 @@ Borrow-only delegate forwarder facts；所有权检查据此建立 receiver loan
 capture facts；lowering 使用既有 Value ABI 或
 [Borrow/Inout pointer ABI](../adr/accepted/0016-interprocedural-borrow-abi.md)，不得在后端重新推导契约。
 
-本节不定义 callable reference/绑定 method value、extension method、safe call、borrow-return、
+本节不定义 callable reference/绑定 method value、extension method、borrow-return、
 动态 interface value、反射或 vtable，也不授权尚未启用的迭代设计。具体集合、IO、thread API
-由各自规范定义，不能按 member 名称硬编码。
+由各自规范定义，不能按 member 名称硬编码。safe call 见[安全调用](09-nullability-errors.md#安全调用-)。
 
 L0152 稳定表示“interface delegation cannot forward a non-Borrow receiver”；
 primary 为 `by`/delegate target，label 指向首个不兼容 interface member。其余 receiver 失败复用
@@ -301,7 +293,7 @@ classifier_declaration = value_class_declaration | class_declaration
 
 value_class_declaration = "value", "class", Identifier,
                           [ type_parameter_list ], value_primary_constructor,
-                          [ supertype_list ], [ class_body ] ;
+                          [ supertype_list ], [ value_class_body ] ;
 class_declaration = "class", Identifier, [ type_parameter_list ],
                     [ class_primary_constructor ], [ supertype_list ],
                     [ class_body ] ;
@@ -324,6 +316,9 @@ delegation_clause = soft_identifier_by, Identifier ;
 
 class_body = "{", [ class_member,
              { member_separator, class_member } ], [ member_separator ], "}" ;
+value_class_body = "{", [ value_class_member,
+                   { member_separator, value_class_member } ],
+                   [ member_separator ], "}" ;
 interface_body = "{", [ interface_member,
                  { member_separator, interface_member } ],
                  [ member_separator ], "}" ;
@@ -350,7 +345,7 @@ member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
 ```
 
 `type_parameter_list` 与 `type_ref` 复用[类型语法](03-types-generics.md#typeref-与函数类型语法)，
-`function_declaration`、`function_definition` 与 `constant_declaration` 复用[声明语法](05-declarations-callables.md#声明语法)（成员与 companion 方法直接复用不含前置 `receiver_mode` 的 `function_definition`，保证每个函数声明至多解析一次接收者修饰符）；
+`function_declaration`、`function_definition` 与 `constant_declaration` 复用[声明语法](05-declarations-callables.md#声明语法)（成员与 companion 方法直接复用不含前置 `receiver_mode` 的 `function_definition`，保证每个函数声明至多解析一次接收者修饰符；成员与 companion 中 `function_head` 仅允许普通 `Identifier`，不允许带扩展 receiver 头）；
 不得为成员复制第二套 callable 参数、返回标注或 TypeRef AST。
 
 ### 声明头、构造器字段与修饰符
@@ -366,7 +361,7 @@ member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
   不能捕获 enclosing 类型参数，关联泛型函数必须自行声明类型参数。
 - `public` / `internal` / `private` 可作为顶层声明、class-family、构造器字段、普通成员与
   companion 成员的单一 visibility；省略精确表示 `public`。Phase 1 保存显式 token 与缺省
-  的差异，文件私有、package 可见和成员访问检查属于 Phase 2。
+  的差异，文件私有、项目可见和成员访问检查属于 Phase 2。字段、方法和关联常量均遵守[项目可见性](02-names-files-packages.md#跨文件可见性)。
 - 修饰符顺序固定为 visibility 后接可选 `override` 及实例方法可选 receiver mode（`borrow`/`inout`/`own`，见下文[Receiver Grammar](#receiver-grammar)）。`override` 只接受在 class/value/enum/
   object 的实例成员函数上；interface 成员只允许省略 visibility 或显式 `public`。顶层
   `override`、重复/逆序 visibility、`extern`、`operator`、`unsafe`、`nocopy`、除[声明语法](05-declarations-callables.md#声明语法)受限标准库 `borrow` 扩展（如 `borrow fun String.byteLength()`）外出现在非实例方法位置的 receiver marker 及其他
@@ -379,7 +374,7 @@ member_separator = trivia_with_line_break | trivia*, ";", trivia* ;
 
 ### Body、Enum 变体与成员边界
 
-- class/value class body 只含实例函数和至多一个 companion；interface 只含抽象/默认函数和
+- 普通 `class` body 只含实例函数、至多一个 `deinit` 和至多一个 companion；`value class` body 只含实例函数和至多一个 companion；interface 只含抽象/默认函数和
   至多一个 companion；enum 在变体区后只含共享实例函数和至多一个 companion；具名 object
   只含实例函数与 `const val`。所有 body 都拒绝普通 `val` / `var`、嵌套 class-family、局部
   类型、getter/setter、constructor/init 和匿名 object。
@@ -463,10 +458,12 @@ method_modifiers = [ visibility_modifier ], [ "override" ],
 class_member = method_modifiers, function_definition
              | deinit_declaration
              | declaration_modifiers, companion_block ;
+value_class_member = method_modifiers, function_definition
+                   | declaration_modifiers, companion_block ;
 deinit_declaration = "deinit", "(", ")", block ;
 interface_member = [ "public" ], [ method_receiver_mode ],
                    function_definition
-                 | declaration_modifiers, companion_block ;
+                 | [ "public" ], companion_block ;
 object_member = method_modifiers, function_definition
               | declaration_modifiers, constant_declaration ;
 enum_member = method_modifiers, function_definition
@@ -499,7 +496,7 @@ class MutexGuard(val mutex: Mutex) {
 ```
 
 1. **产生式与签名约束**：
-   - 仅限普通 `class`（引用类型）声明 `deinit`，不允许在 `value class`、`enum class` 或 `interface` 中声明；
+   - 仅限普通 `class`（引用类型）声明 `deinit`，不允许在 `value class`、`enum class`、`interface`、具名 `object` 或 `companion` 中声明；
    - `deinit` 无参数，返回类型固定为 `Unit`；
    - `deinit` 不允许携带访问修饰符（`public`/`private`/`internal`），不可被外部代码作为普通方法显式调用（用户代码禁止写 `guard.deinit()`，必须由编译器在生命周期终止点自动插入析构调用）；
    - 每个 class 最多只能声明一个 `deinit` 成员。

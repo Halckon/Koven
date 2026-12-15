@@ -19,6 +19,8 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (STDERR_PATH, "koven.io"),
         (MATH_PATH, "koven.math"),
         (CONCURRENT_PATH, "koven.concurrent"),
+        (FILE_PATH, "koven.io"),
+        (NET_PATH, "koven.net"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -52,11 +54,25 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
-        let [_, io, pair, stdout, stderr, math, concurrent] = &descriptors[4..] else {
+        let [_, io, pair, stdout, stderr, math, concurrent, file, net] = &descriptors[4..] else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math and concurrent sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file and net sources"
             );
         };
+        // SPEC-0926：同键用户源不取得 file 原语或文本原语授权。
+        assert_eq!(file.logical_path(), Some(FILE_PATH));
+        assert_ne!(file.source_id(), user);
+        assert_eq!(sources.source_text(file.source_id()).unwrap(), FILE_TEXT);
+        assert!(types.is_authorized_file_source(file.source_id()));
+        assert!(!types.is_authorized_file_source(user));
+        assert!(types.is_authorized_text_source(file.source_id()));
+        assert_eq!(net.logical_path(), Some(NET_PATH));
+        assert_ne!(net.source_id(), user);
+        assert_eq!(sources.source_text(net.source_id()).unwrap(), NET_TEXT);
+        assert!(!types.is_authorized_text_source(net.source_id()));
+        // SPEC-0927：同键用户源不取得 socket 原语授权。
+        assert!(types.is_authorized_net_source(net.source_id()));
+        assert!(!types.is_authorized_net_source(user));
         assert_eq!(concurrent.logical_path(), Some(CONCURRENT_PATH));
         assert_ne!(concurrent.source_id(), user);
         assert_eq!(
@@ -184,4 +200,41 @@ fn standard_source_key_avoidance_does_not_repair_duplicate_user_keys() {
     assert!(matches!(analyze_unit_names(sources, descriptors, names),
         Err(UnitNameAnalysisError::Input(CompilationUnitInputError::DuplicateSourceKey { root, logical_path }))
         if root == "koven-std" && logical_path == RESULT_PATH));
+}
+
+#[test]
+fn embedded_assertions_move_away_from_the_user_key_without_authorizing_either_file() {
+    let mut sources = SourceMap::new();
+    let user = sources
+        .add_source(
+            "koven-std/koven/test/assert.ko",
+            "package koven.test\nfun probe(): Unit { stdOutputWrite(\"forbidden\") }",
+        )
+        .unwrap();
+    let mut descriptors = vec![UnitSourceDescriptor::new(STANDARD_ROOT, ASSERT_PATH, user)];
+    let (mut names, mut types) = standard_environments();
+    append_project_standard_sources(
+        &mut sources,
+        &mut descriptors,
+        &mut names,
+        &mut types,
+        ProjectMode::Test,
+    )
+    .unwrap();
+    let embedded = descriptors.last().unwrap();
+    assert_eq!(embedded.logical_path(), Some(ASSERT_PATH));
+    assert_eq!(embedded.root_identity(), Some("koven-std-1"));
+    assert_eq!(
+        sources.source_text(embedded.source_id()).unwrap(),
+        ASSERT_TEXT
+    );
+    for source in [user, embedded.source_id()] {
+        assert!(!types.is_authorized_text_source(source));
+    }
+    let unit = analyze_unit_names(sources, descriptors, names).unwrap();
+    let [unresolved] = unit.names().diagnostics() else {
+        panic!("only user intrinsic is unresolved")
+    };
+    assert_eq!(unresolved.code().to_string(), "L0080");
+    assert_eq!(unresolved.primary_span().source_id(), user);
 }

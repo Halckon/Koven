@@ -70,6 +70,7 @@ pub(super) fn add_diagnostic_quickfixes(
                     names,
                     parsed,
                     sources,
+                    source_unit,
                     source_id,
                     text,
                     nl,
@@ -87,6 +88,7 @@ pub(super) fn add_diagnostic_quickfixes(
                     diag,
                     names,
                     sources,
+                    source_unit,
                     text,
                     uri,
                     doc_version,
@@ -166,6 +168,7 @@ fn add_non_exhaustive_when_fix(
     names: &CompilationUnitNames,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     nl: &str,
@@ -207,9 +210,13 @@ fn add_non_exhaustive_when_fix(
                 if let Some((owner_decl, case)) =
                     find_enum_case_by_name_span(typed, names, label.span())
                 {
-                    let owner_spelling =
-                        resolve_nominal_type_spelling(owner_decl.id(), names, visible_types)
-                            .unwrap_or_else(|| owner_decl.name().to_owned());
+                    let owner_spelling = resolve_nominal_type_spelling(
+                        owner_decl.id(),
+                        names,
+                        source_unit,
+                        visible_types,
+                    )
+                    .unwrap_or_else(|| owner_decl.name().to_owned());
                     let pattern = if case.payloads().is_empty() {
                         format!("{owner_spelling}.{}", case.name())
                     } else {
@@ -772,6 +779,7 @@ fn add_enum_case_type_position_fix(
     diag: &lang_frontend::diagnostic::Diagnostic,
     names: &CompilationUnitNames,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     text: &str,
     uri: &Uri,
     doc_version: Option<i32>,
@@ -799,8 +807,9 @@ fn add_enum_case_type_position_fix(
     else {
         return Ok(());
     };
-    let root_name = resolve_nominal_type_spelling(root_decl.id(), names, visible_types)
-        .unwrap_or_else(|| root_decl.name().to_owned());
+    let root_name =
+        resolve_nominal_type_spelling(root_decl.id(), names, source_unit, visible_types)
+            .unwrap_or_else(|| root_decl.name().to_owned());
     let suffix = if let Some(lt_idx) = raw.find('<') {
         &raw[lt_idx..]
     } else if raw.ends_with('?') {

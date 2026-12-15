@@ -1,0 +1,37 @@
+// 固定四个键和有重复的词序列，反复执行字符串查找与更新。
+fun batch(): Int {
+    val words = listOf("a", "b", "a", "c", "a", "b", "a", "d")
+    var counts: MutableMap<String, Int> = mutableMapOf()
+    var i = 0
+    while (i < 1000) {
+        for (word in words) {
+            val seen = counts[word]
+            if (seen == null) {
+                counts[word.clone()] = 1
+            } else {
+                counts[word.clone()] = seen + 1
+            }
+        }
+        i = i + 1
+    }
+    if (counts["a"] != 4000 || counts["b"] != 2000 ||
+        counts["c"] != 1000 || counts["d"] != 1000) { return -1 }
+    var total = 0
+    var largest = 0
+    for ((key, count) in counts) {
+        total = total + count
+        if (count > largest) { largest = count }
+    }
+    if (counts.size != 4 || total != 8000) { return -1 }
+    return largest
+}
+
+fun main(): Unit {
+    var i = 0
+    var largestTotal = 0
+    while (i < 1000) {
+        largestTotal = largestTotal + batch()
+        i = i + 1
+    }
+    println("${largestTotal}")
+}

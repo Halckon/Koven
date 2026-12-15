@@ -9,10 +9,21 @@ mod build_outputs;
 #[path = "project_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
 
+#[path = "project_cli/result_error_field.rs"]
+mod result_error_field;
+
 #[path = "project_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "project_cli/inout_array_actual.rs"]
+mod inout_array_actual;
+
+#[path = "project_cli/inout_array_replace.rs"]
+mod inout_array_replace;
+
 #[path = "project_cli/integer_range.rs"]
 mod integer_range;
+#[path = "project_cli/interpolation_class_string.rs"]
+mod interpolation_class_string;
 #[path = "project_cli/numeric_iteration.rs"]
 mod numeric_iteration;
 #[path = "project_cli/while_flow.rs"]
@@ -24,6 +35,15 @@ mod mutable_list_delivery;
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "project_cli/local_library.rs"]
+mod local_library;
+
+#[path = "project_cli/c5_unused_result_local.rs"]
+mod c5_unused_result_local;
+
+#[path = "project_cli/test_roots.rs"]
+mod test_roots;
+
 #[path = "project_cli/relative_output.rs"]
 mod relative_output;
 
@@ -33,11 +53,16 @@ mod runtime_constructor;
 #[path = "project_cli/finite_owned_loop.rs"]
 mod finite_owned_loop;
 
+#[path = "project_cli/c5_compatibility_baseline.rs"]
+mod c5_compatibility_baseline;
 #[path = "project_cli/conditional_resource.rs"]
 mod conditional_resource;
 
 #[path = "project_cli/indexed_borrow_return.rs"]
 mod indexed_borrow_return;
+#[cfg(unix)]
+#[path = "project_cli/inout_array_assignment.rs"]
+mod inout_array_assignment;
 
 #[path = "project_cli/mixed_loop_cleanup.rs"]
 mod mixed_loop_cleanup;

@@ -6,8 +6,6 @@ mod binding_dependency_drops;
 mod binding_links;
 mod binding_regions;
 mod binding_use_sets;
-#[cfg(feature = "d10-catalog-experiment")]
-pub(super) mod entry_binding;
 mod finished_observations;
 pub(super) mod lexical_owned_sibling;
 mod loop_invariant;
@@ -77,8 +75,6 @@ impl ActionHandle {
 }
 
 pub(super) struct ActionSource {
-    #[cfg(feature = "d10-catalog-experiment")]
-    entry_binding_evidence: Vec<crate::ownership_checking::compilation_unit::d10_catalog_experiment::EntryBindingEvidence>,
     identity: Arc<()>,
     binding_use_sets: Vec<binding_use_sets::Candidate>,
     loop_invariants: Vec<loop_invariant::Candidate>,
@@ -157,8 +153,6 @@ enum Record {
 impl Default for ActionSource {
     fn default() -> Self {
         Self {
-            #[cfg(feature = "d10-catalog-experiment")]
-            entry_binding_evidence: Vec::new(),
             identity: Arc::new(()),
             records: Vec::new(),
             binding_use_sets: Vec::new(),
@@ -613,10 +607,6 @@ impl ActionSource {
     }
 
     fn has_no_non_region_link_carriers(&self) -> bool {
-        #[cfg(feature = "d10-catalog-experiment")]
-        if !self.entry_binding_evidence.is_empty() {
-            return false;
-        }
         self.binding_use_sets.is_empty()
             && self.loop_invariants.is_empty()
             && self.loop_returns.is_empty()

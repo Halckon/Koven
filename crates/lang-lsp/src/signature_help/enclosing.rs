@@ -2,7 +2,7 @@
 
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
-    name_resolution::{CompilationUnitNames, DeclarationVisibility, Namespace, SourceUnitId},
+    name_resolution::{CompilationUnitNames, Namespace, SourceUnitId},
     parser::{Item, ParsedFile},
     type_checking::{CompilationUnitTypes, UnitTypeKind},
 };
@@ -79,7 +79,19 @@ pub(super) fn push_enclosing_nominal_bare_signatures(
                     let iface_subst = [nominal_type_substitutions(iface_nominal, iface_args)];
                     for member in iface_nominal.members() {
                         if member.name() == callee_name
-                            && member.visibility() != DeclarationVisibility::Private
+                            && names
+                                .index()
+                                .declarations()
+                                .get(iface_decl_id.index())
+                                .is_some_and(|iface_decl| {
+                                    crate::scope_query::member_accessible(
+                                        names,
+                                        source_unit,
+                                        iface_decl,
+                                        member.visibility(),
+                                        false,
+                                    )
+                                })
                         {
                             let key = callable_signature_key(member, typed, names, &iface_subst);
                             if !seen_sigs.contains(&key) {

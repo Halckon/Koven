@@ -19,28 +19,6 @@ pub(in crate::ssa::refine) fn check(
     check_impl(function, covered_blocks, covered_instructions, span, None)
 }
 
-/// A single caller-validated checked-failure role, never a general Abort permission.
-#[cfg(feature = "d10-catalog-experiment")]
-pub(in crate::ssa::refine) fn check_counter_failure(
-    function: &Function,
-    covered_blocks: &BTreeSet<BlockId>,
-    covered_instructions: &BTreeSet<InstructionId>,
-    span: Span,
-    failure: (
-        BlockId,
-        crate::ssa::model::AbortReason,
-        Span,
-        crate::ssa::model::SsaTypeId,
-    ),
-) -> Result<(), LoweringError> {
-    check_impl(
-        function,
-        covered_blocks,
-        covered_instructions,
-        span,
-        Some(failure),
-    )
-}
 fn check_impl(
     function: &Function,
     covered_blocks: &BTreeSet<BlockId>,

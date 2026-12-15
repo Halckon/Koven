@@ -11,8 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 class H(val r: R, val q: R)\n\
@@ -33,7 +32,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let base = source.rfind("fun f").expect("测试函数");
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -107,7 +106,6 @@ fn moving_out_of_an_inout_parameter_stays_out_of_scope() {
         "fun f(inout p: R): R { return p }",
         "fun f(inout p: R) { p = p }",
         "fun f(inout h: H) { takeh(h) }",
-        "fun f(inout h: H) { take(h.r) }",
         // Borrow 形参不可赋值（L0134）。
         "fun f(p: R) { p = R(1) }",
     ] {
@@ -116,4 +114,13 @@ fn moving_out_of_an_inout_parameter_stays_out_of_scope() {
             "{function}"
         );
     }
+}
+
+#[test]
+fn moving_a_field_of_an_inout_parameter_is_rejected() {
+    // L0133 "r" @27：Inout 根的字段不能移出。
+    assert_eq!(
+        judged("fun f(inout h: H) { take(h.r) }"),
+        Some(("MOVE_BORROWED", 27))
+    );
 }

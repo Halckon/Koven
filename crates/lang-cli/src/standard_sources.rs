@@ -1,10 +1,10 @@
 //! 编译器自带 Koven 源码资产的加载边界；授权只绑定宿主新建的 SourceId。
 use std::collections::BTreeSet;
 
-use crate::unit_build::UnitBuildError;
+use crate::{project::ProjectMode, unit_build::UnitBuildError};
 use lang_frontend::{
     analysis::{DISPLAY_PATH, UnitSourceDescriptor, append_builtin_display},
-    name_resolution::NameEnvironment,
+    name_resolution::{NameEnvironment, SourceUnitInput},
     source::{SourceError, SourceId, SourceMap},
     type_checking::TypeEnvironment,
 };
@@ -27,7 +27,80 @@ const MATH_PATH: &str = "koven/math/math.ko";
 const MATH_TEXT: &str = include_str!("../../lang-std/koven/math/math.ko");
 const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT_TEXT: &str = include_str!("../../lang-std/koven/concurrent/concurrent.ko");
+const FILE_PATH: &str = "koven/io/file.ko";
+const FILE_TEXT: &str = include_str!("../../lang-std/koven/io/file.ko");
+const NET_PATH: &str = "koven/net/net.ko";
+const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
+const ASSERT_PATH: &str = "koven/test/assert.ko";
+const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
 const STANDARD_ROOT: &str = "koven-std";
+
+/// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
+/// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
+const EMBEDDED_STANDARD: [(&str, &str); 11] = [
+    (RANGE_PATH, RANGE_TEXT),
+    (RESULT_PATH, RESULT_TEXT),
+    (TEXT_PATH, TEXT_TEXT),
+    (IO_PATH, IO_TEXT),
+    (PAIR_PATH, PAIR_TEXT),
+    (STDOUT_PATH, STDOUT_TEXT),
+    (STDERR_PATH, STDERR_TEXT),
+    (MATH_PATH, MATH_TEXT),
+    (CONCURRENT_PATH, CONCURRENT_TEXT),
+    (FILE_PATH, FILE_TEXT),
+    (NET_PATH, NET_TEXT),
+];
+
+/// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
+fn is_standard_path(path: &str, mode: ProjectMode) -> bool {
+    path == DISPLAY_PATH
+        || EMBEDDED_STANDARD
+            .iter()
+            .any(|(standard, _)| *standard == path)
+        || (mode == ProjectMode::Test && path == ASSERT_PATH)
+}
+
+/// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份常驻
+/// 内嵌标准源码的输入是标准源码，它们所在的 root 即标准 root。`display` 与仅测试模式追加的
+/// 断言库（另需文本相同）还须与标准 root 同 root，且不来自磁盘文件：CLI 以规范化绝对路径登记
+/// 用户文件名，宿主追加的源码只有相对的登记名。非测试模式不避让持有断言库路径的用户 root，
+/// 用户 root 可能恰与标准 root 同名，此时靠后一条区分。用户文件只有逐字复制常驻标准源码且
+/// 使用同一逻辑路径时才会被排除；这样的文件与真正的标准源码声明同一 package 与同名声明，
+/// 在更早阶段即报错，不会走到所有权对照。
+pub(crate) fn user_source_ids(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+) -> Vec<SourceId> {
+    let text = |input: &SourceUnitInput<'_>| sources.source_text(input.source_id()).ok();
+    let embedded = |input: &SourceUnitInput<'_>| {
+        EMBEDDED_STANDARD.iter().any(|(path, standard)| {
+            input.logical_path() == Some(*path) && text(input) == Some(*standard)
+        })
+    };
+    let from_file = |input: &SourceUnitInput<'_>| {
+        sources
+            .source_file_name(input.source_id())
+            .is_ok_and(|name| std::path::Path::new(name).is_absolute())
+    };
+    // 标准 root：持有常驻内嵌标准源码的 root；display 与断言库与它们同 root 追加。
+    let standard_root = inputs
+        .iter()
+        .find(|input| embedded(input))
+        .and_then(|input| input.root_identity());
+    inputs
+        .iter()
+        .filter(|input| {
+            let hosted = standard_root.is_some()
+                && input.root_identity() == standard_root
+                && !from_file(input);
+            let display = input.logical_path() == Some(DISPLAY_PATH);
+            let assertions =
+                input.logical_path() == Some(ASSERT_PATH) && text(input) == Some(ASSERT_TEXT);
+            !embedded(input) && !(hosted && (display || assertions))
+        })
+        .map(|input| input.source_id())
+        .collect()
+}
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
 // N 份既有 source 最多占用 N 个候选展示名；不把该私有边界推广为任意 SourceMap 的计数 API。
@@ -38,7 +111,17 @@ pub(crate) fn append_standard_sources(
     names: &mut NameEnvironment,
     types: &mut TypeEnvironment,
 ) -> Result<(), UnitBuildError> {
-    let root = available_standard_root(descriptors);
+    append_project_standard_sources(sources, descriptors, names, types, ProjectMode::Production)
+}
+
+pub(crate) fn append_project_standard_sources(
+    sources: &mut SourceMap,
+    descriptors: &mut Vec<UnitSourceDescriptor>,
+    names: &mut NameEnvironment,
+    types: &mut TypeEnvironment,
+    mode: ProjectMode,
+) -> Result<(), UnitBuildError> {
+    let root = available_standard_root(descriptors, mode);
     let range = register(sources, descriptors.len(), RANGE_PATH, RANGE_TEXT)?;
     types
         .authorize_range_source(sources, range)
@@ -106,29 +189,40 @@ pub(crate) fn append_standard_sources(
         CONCURRENT_PATH,
         concurrent,
     ));
+    // SPEC-0926：koven.io.File 追加在末尾；同时授权文本原语以复用 UTF-8 检验与复制。
+    let file = register(sources, descriptors.len(), FILE_PATH, FILE_TEXT)?;
+    types
+        .authorize_text_source(sources, file)
+        .map_err(UnitBuildError::StandardSource)?;
+    types
+        .authorize_file_source(sources, file)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, FILE_PATH, file));
+    // SPEC-0927：koven.net 追加在末尾，既有标准 descriptor 位置不变；token 类型与 socket 原语
+    // 只在该实际源内可解析、可调用。
+    let net = register(sources, descriptors.len(), NET_PATH, NET_TEXT)?;
+    names
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::Source)?;
+    types
+        .authorize_net_source(sources, net)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, NET_PATH, net));
+    if mode == ProjectMode::Test {
+        let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
+        descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));
+    }
     Ok(())
 }
 
 // 用户 root/path 不变；只避让实际重合的完整键，标准源共享同一宿主 root。
-fn available_standard_root(descriptors: &[UnitSourceDescriptor]) -> String {
+fn available_standard_root(descriptors: &[UnitSourceDescriptor], mode: ProjectMode) -> String {
     let occupied = descriptors
         .iter()
         .filter(|source| {
-            matches!(
-                source.logical_path(),
-                Some(
-                    RANGE_PATH
-                        | RESULT_PATH
-                        | TEXT_PATH
-                        | DISPLAY_PATH
-                        | IO_PATH
-                        | PAIR_PATH
-                        | STDOUT_PATH
-                        | STDERR_PATH
-                        | MATH_PATH
-                        | CONCURRENT_PATH
-                )
-            )
+            source
+                .logical_path()
+                .is_some_and(|path| is_standard_path(path, mode))
         })
         .filter_map(UnitSourceDescriptor::root_identity)
         .collect::<BTreeSet<_>>();

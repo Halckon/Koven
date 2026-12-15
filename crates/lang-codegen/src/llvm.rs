@@ -334,6 +334,7 @@ mod runtime;
 #[cfg(test)]
 mod runtime_tests;
 mod scalar;
+pub(crate) mod stack_slot;
 pub(crate) mod string;
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -367,7 +368,8 @@ mod tagged {
                 "tagged construction payload type does not match variant".to_owned(),
             ));
         }
-        let storage = builder.build_alloca(layout.value, &format!("{name}.slot"))?;
+        let storage =
+            super::stack_slot::entry_alloca(builder, layout.value, &format!("{name}.slot"))?;
         let tag = builder.build_struct_gep(layout.value, storage, 0, &format!("{name}.tag"))?;
         builder.build_store(
             tag,
@@ -451,7 +453,8 @@ mod tagged {
                 "tagged payload place has invalid owner or variant".to_owned(),
             ));
         }
-        let storage = builder.build_alloca(layout.value, &format!("{name}.owner"))?;
+        let storage =
+            super::stack_slot::entry_alloca(builder, layout.value, &format!("{name}.owner"))?;
         builder.build_store(storage, owner)?;
         Ok(builder.build_struct_gep(layout.value, storage, 1, name)?)
     }
@@ -584,7 +587,7 @@ impl From<BuilderError> for LlvmAdapterError {
 }
 
 /// 把已验证的 target-independent SSA 映射为当前受支持宿主的 LLVM IR 文本。
-#[cfg(any(test, feature = "d10-catalog-experiment"))]
+#[cfg(test)]
 pub(crate) fn render_verified_program(program: &Program) -> Result<String, LlvmAdapterError> {
     adapter::render_verified_program(program, None)
 }
@@ -606,14 +609,6 @@ pub(crate) fn render_verified_program_with_entry_plan(
     entry: entry::NativeEntryPlan,
 ) -> Result<String, LlvmAdapterError> {
     adapter::render_verified_program(program, Some(entry))
-}
-
-/// Default-off in-memory library object, with no process entry or file publication.
-#[cfg(feature = "d10-catalog-experiment")]
-pub(crate) fn verified_library_object_bytes(
-    program: &Program,
-) -> Result<Vec<u8>, LlvmAdapterError> {
-    adapter::verified_library_object_bytes(program)
 }
 
 pub(crate) fn emit_verified_object(

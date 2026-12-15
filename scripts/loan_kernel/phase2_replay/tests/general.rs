@@ -8,8 +8,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::Failure;
 
 const STRAIGHT: &str = include_str!("../../differential_cases/move-to-local.ko");
 const STRAIGHT_ERR: &str = include_str!("../../differential_cases/use-after-move.ko");
@@ -23,7 +22,7 @@ const CALL: &str = include_str!("../../differential_cases/move-after-shared-call
 fn verdict(source: &str, function: &str) -> Option<String> {
     let projection = project(source, function).expect("投影应在范围内");
     assert!(projection.tracked > 0, "固定样例都含有移动专属槽");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => {
             Some(format!("{code} {}", &source[span.start..span.end]))
@@ -82,29 +81,19 @@ fun run(flag: Boolean) {\n    val root = Resource(0)\n    while (flag) {\n      
 }
 
 #[test]
-fn constructs_that_touch_tracked_values_are_reported_out_of_scope() {
+fn a_jump_on_the_elvis_null_arm_leaves_the_path() {
+    // Guide 09：`?:` 的右操作数只在 null 边求值；其中的 `return` 离开该路径（剩余分组 4）。前端
+    // 接受前者，对后者报 L0131 `r`。
     let base =
         "class Resource(val id: Int)\nfun sink(own value: Resource) {}\nfun maybe(): Int? = null\n";
-    for (body, reason) in [
-        (
-            "val r = Resource(1)\n    val f = { sink(r) }",
-            "lambda captures",
-        ),
-        (
-            "val r = Resource(1)\n    val f = { var m = 0\n m = m + 1 }",
-            "lambda writes",
-        ),
-        (
-            "val r = Resource(1)\n    val k = maybe() ?: return",
-            "jump inside an expression",
-        ),
+    for (body, expected) in [
+        ("", None),
+        ("\n    sink(r)\n    sink(r)", Some("MOVE_UNAVAILABLE r")),
     ] {
-        let source = format!("{base}fun run() {{\n    {body}\n}}\n");
-        let error = match project(&source, "run") {
-            Ok(_) => panic!("{body} 应在范围外"),
-            Err(error) => error,
-        };
-        assert!(error.contains(reason), "{body}: {error}");
+        let source = format!(
+            "{base}fun run() {{\n    val r = Resource(1)\n    val k = maybe() ?: return{body}\n}}\n"
+        );
+        assert_eq!(verdict(&source, "run").as_deref(), expected, "{source}");
     }
 }
 
@@ -118,10 +107,13 @@ const WRITEBACK: &str = include_str!("../../differential_cases/owned-field-write
 const FIELD_AFTER: &str = include_str!("../../differential_cases/field-move-read-after-consume.ko");
 
 #[test]
-fn partial_moves_stay_out_of_scope_instead_of_being_read() {
+fn partial_moves_are_rejected_instead_of_being_read() {
     // Guide 禁止部分移出；投影若把 `pair.first` 当作读取，就会在前端拒绝处给出通过。
-    let error = project(PARTIAL, "fail").err().expect("部分移出应在范围外");
-    assert!(error.contains("moves a component"), "{error}");
+    // 前端 L0132 182..187（`first`，见同名 .diag）。
+    assert_eq!(
+        verdict(PARTIAL, "fail").as_deref(),
+        Some("MOVE_COMPONENT first")
+    );
 }
 
 #[test]
@@ -295,13 +287,12 @@ fun run(own k: String, own v: String) {\n    ";
         let source = format!("{head}{body}\n}}\n");
         assert_eq!(verdict(&source, "run").as_deref(), expected, "{body}");
     }
-    // 元素借用之后的实参再修改同一容器，两阶段求值未建模，报告范围外。
+    // 元素借用之后的实参再修改同一容器：元素借用在后续实参求值期间保持保留，前端 L0135 `l`。
     let source = format!(
         "{head}var l = mutableListOf(k, v)\n    f(l[0], l.removeAt(0))\n}}\n\
 fun f(borrow s: String, own t: String): Unit {{}}\n"
     );
-    let error = project(&source, "run").err().expect("应在范围外");
-    assert!(error.contains("reserved by the same call"), "{error}");
+    assert_eq!(verdict(&source, "run").as_deref(), Some("LOAN_CONFLICT l"));
 }
 
 #[test]
@@ -329,29 +320,25 @@ fn expression_bodies_and_whole_container_handoffs_follow_the_frontend() {
 
 #[test]
 fn moves_the_projection_cannot_express_stay_out_of_scope() {
-    // 前端对这些写法报 L0130 / L0131；投影若把 `!!`、`?:` 当作读取或把形参交给 consume，
-    // 内核就会接受。表达式体返回借用形参同样不能当作读取。
+    // 前端对这些写法报 L0130 / L0131；投影若把形参交给 consume，内核就会接受。表达式体返回借用
+    // 形参同样不能当作读取。
     let pre = "class R(val id: Int)\nfun take(own r: R): Unit {}\nclass P(val a: R, val b: R)\n";
-    for (function, reason) in [
-        (
-            "fun run(own r: R?) { val p = P(r!!, r!!) }",
-            "non-null or elvis",
+    let function = "fun run(own m: MutableMap<String, Int>) { val r = m.consume() }";
+    match project(&format!("{pre}{function}\n"), "run") {
+        Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
+        Err(error) => assert!(
+            error.contains("consume of a receiver other than an owned local"),
+            "{function}: {error}"
         ),
-        (
-            "fun run(own r: R?) { take(r ?: R(1)) }",
-            "non-null or elvis",
-        ),
-        (
-            "fun run(own m: MutableMap<String, Int>) { val r = m.consume() }",
-            "consume of a receiver other than an owned local",
-        ),
-    ] {
-        let source = format!("{pre}{function}\n");
-        match project(&source, "run") {
-            Ok(projection) => panic!("{function} 应在范围外，tracked={}", projection.tracked),
-            Err(error) => assert!(error.contains(reason), "{function}: {error}"),
-        }
     }
+    // Guide 09：`!!`、`?:` 整体消费 owner（剩余分组 4），前端对前者报 L0131 `r`，接受后者。
+    let source = format!("{pre}fun run(own r: R?) {{ val p = P(r!!, r!!) }}\n");
+    assert_eq!(
+        verdict(&source, "run").as_deref(),
+        Some("MOVE_UNAVAILABLE r")
+    );
+    let source = format!("{pre}fun run(own r: R?) {{ take(r ?: R(1)) }}\n");
+    assert_eq!(verdict(&source, "run"), None);
     // 从 Borrow 形参移出由内核拒绝（K0 的 Shared 根，前端 L0133 `r`）。
     let source = format!("{pre}fun run(borrow r: R): R = r\n");
     assert_eq!(verdict(&source, "run").as_deref(), Some("MOVE_BORROWED r"));
@@ -502,7 +489,7 @@ fun pick(h: H, own t: R): borrow R from h = h.r\n";
         let source = format!("{pre}{function}\n");
         let base = source.rfind("fun f").expect("测试函数");
         let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
-        let actual = match check_flow(projection.input) {
+        let actual = match projection.check() {
             Ok(()) => None,
             Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
             Err(other) => panic!("{function}: {other:?}"),

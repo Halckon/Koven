@@ -52,14 +52,29 @@ use root_set::lower_unit_impl;
 pub(crate) fn lower_prepared_resource_unit(
     view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     entry: DeclarationId,
-) -> Result<(Program, FunctionId), LoweringError> {
-    let (program, roots) = lower_unit_roots_with_partial(
+    test: bool,
+    display: Option<&ResolvedUnitCallInstance>,
+) -> Result<(Program, FunctionId, Option<FunctionId>), LoweringError> {
+    // A sealed Unit-wide when proof needs one concrete lowering consumer,
+    // even when the selected entry never calls it. Only entry is launched.
+    // Keep the existing caller-root supplementation for tests.
+    let mut entries = vec![entry];
+    if test || view.when_resource().is_some() {
+        let owns = EitherCallerSet::Return(view);
+        for decl in view.names().names().index().declarations() {
+            let item = UnitItemId::new(decl.source_unit(), decl.root());
+            if decl.id() != entry && owns.contains(&item) {
+                entries.push(decl.id());
+            }
+        }
+    }
+    let (program, roots, formatter) = lower_unit_roots_with_display(
         (view.sources(), view.inputs()),
         view.names(),
         view.types(),
         view.ownership(),
         None,
-        (&[entry], false),
+        ((&entries, test), display),
         Some(view),
         None,
         None,
@@ -71,7 +86,7 @@ pub(crate) fn lower_prepared_resource_unit(
         kind: LoweringErrorKind::MissingFact,
         span: None,
     })?;
-    Ok((program, id))
+    Ok((program, id, formatter))
 }
 
 pub(crate) fn lower_prepared_loop_resource_unit(
@@ -138,7 +153,12 @@ enum EitherCallerSet<'a, 'v, 'p: 'v> {
 impl EitherCallerSet<'_, '_, '_> {
     fn contains(&self, item: &UnitItemId) -> bool {
         match self {
-            Self::Return(view) => view.callers().contains_key(item),
+            Self::Return(view) => {
+                view.callers().contains_key(item)
+                    || view
+                        .when_resource()
+                        .is_some_and(|row| row.callable() == *item)
+            }
             Self::Loop(view) => view.callers().contains_key(item),
         }
     }
@@ -351,7 +371,14 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
-        if let Some(prepared) = indexed_preparation {
+        // Only the sealed resource-when process route may add a proof
+        // consumer to ordinary instance planning; admission stays singleton.
+        let resource_when_roots = entries.len() > 1
+            && partial_resource.is_some_and(|view| view.when_resource().is_some());
+        if indexed_preparation.is_some()
+            || (top_level_only && display.is_some())
+            || resource_when_roots
+        {
             return super::super::unit_plan::plan_unit_root_set_inner(
                 &parsed_by_source,
                 names,
@@ -360,8 +387,8 @@ fn lower_unit_roots_with_display(
                 entries,
                 MAX_UNIT_GENERIC_INSTANCES,
                 top_level_only,
-                None,
-                Some(prepared),
+                display,
+                indexed_preparation,
             );
         }
         let normal = if top_level_only {
@@ -405,8 +432,6 @@ fn lower_unit_roots_with_display(
         Ok::<_, LoweringError>(normal)
     };
     let instance_plan = plan_ordinary()?;
-    #[cfg(feature = "d10-catalog-experiment")]
-    let project_audit = crate::d10_project_audit::Pending::capture(&instance_plan, names, entries);
     let indexed_route = indexed
         .map(|(final_types, owned)| {
             instance_plan
@@ -499,7 +524,12 @@ fn lower_unit_roots_with_display(
     let previous_choice_callers =
         closure::previous_choice_preflight::index(&previous_choices, &plans)?;
     if let Some((expected, owns)) = partial_resource
-        .map(|view| (view.callers().len(), EitherCallerSet::Return(view)))
+        .map(|view| {
+            (
+                view.callers().len() + usize::from(view.when_resource().is_some()),
+                EitherCallerSet::Return(view),
+            )
+        })
         .or_else(|| loop_resource.map(|view| (view.callers().len(), EitherCallerSet::Loop(view))))
     {
         let mut consumers = std::collections::BTreeSet::new();
@@ -538,6 +568,7 @@ fn lower_unit_roots_with_display(
     let body_context = super::planned_body::PlannedBodyContext {
         indexed_route: indexed_route.as_ref(),
         mixed_loop,
+        when_resource: partial_resource.and_then(|view| view.when_resource()),
         partial_resource: partial_resource.map(|view| view.callers()),
         loop_resource: loop_resource.map(|view| view.callers()),
         sources,
@@ -677,10 +708,6 @@ fn lower_unit_roots_with_display(
             }
         })?;
     }
-    #[cfg(feature = "d10-catalog-experiment")]
-    if let Some(audit) = project_audit {
-        audit.finish(&program, &function_ids, owned);
-    }
     #[cfg(test)]
     branch_publication.commit();
     #[cfg(test)]
@@ -743,6 +770,7 @@ pub(super) fn emit_thunk(
         indexed_borrow_preparation: None,
         direct_capture_worker: None,
         direct_capture_calls: None,
+        when_resource: None,
         partial_resource: None,
         loop_resource: None,
         sources: context.sources,

@@ -1,10 +1,11 @@
-//! `textDocument/selectionRange` 智能扩选实现（SPEC-0392 §842）。
+//! `textDocument/selectionRange` 智能扩选实现（按 AST 与词法层级由内向外构建严格嵌套选区链）。
 //!
 //! 在 token 边界处优先选择从光标起始或严格包含光标的 token（`start <= offset < end`），
 //! 避免在 `a+b` 的 `+` 起始列错误回退到前一个 token `a`。
 
 use lang_frontend::{
     lexer::{LexemeKind, lex},
+    parser::{Expression, ParsedFile},
     source::{SourceId, Span},
 };
 use lsp_types::{Position, Range, SelectionRange};
@@ -14,6 +15,7 @@ use crate::{
     unit_analysis_snapshot::UnitAnalysisSnapshot,
 };
 
+/// 为一组光标位置分别生成由内向外严格嵌套的 `SelectionRange` 链表。
 pub(crate) fn selection_ranges(
     snapshot: &UnitAnalysisSnapshot,
     source_id: SourceId,
@@ -29,7 +31,7 @@ pub(crate) fn selection_ranges(
             })
             .collect());
     };
-    let parsed = snapshot
+    let parsed_file = snapshot
         .name_snapshot()
         .parsed_files()
         .iter()
@@ -55,7 +57,7 @@ pub(crate) fn selection_ranges(
             ast_spans.push((span.start(), span.end()));
         }
     };
-    if let Some(parsed) = parsed {
+    if let Some(parsed) = parsed_file {
         if let Some(pkg) = parsed.package() {
             push_span(pkg.span);
         }
@@ -69,6 +71,13 @@ pub(crate) fn selection_ranges(
             push_span(node.span());
         }
         for (_, node) in parsed.ast().expressions().iter() {
+            match node.payload() {
+                Expression::Member { name_span, .. }
+                | Expression::SuperMember { name_span, .. } => {
+                    push_span(*name_span);
+                }
+                _ => {}
+            }
             push_span(node.span());
         }
         for (_, node) in parsed.ast().type_refs().iter() {
@@ -88,79 +97,7 @@ pub(crate) fn selection_ranges(
             });
             continue;
         };
-
-        // Prefer a non-trivia token strictly starting at or enclosing `offset` (`s <= offset < e`).
-        let interior_tok = token_spans
-            .iter()
-            .copied()
-            .filter(|&(s, e)| s <= offset && offset < e)
-            .min_by_key(|&(s, e)| e - s);
-
-        let anchor = interior_tok.or_else(|| {
-            // Only fall back to end-touching tokens (`s < offset && offset == e`) when no token starts/contains `offset`.
-            token_spans
-                .iter()
-                .copied()
-                .filter(|&(s, e)| s < offset && offset == e)
-                .min_by_key(|&(s, e)| e - s)
-        });
-
-        let mut candidates: Vec<(usize, usize)> = Vec::new();
-        if let Some(tok) = anchor {
-            candidates.push(tok);
-            for &(s, e) in &ast_spans {
-                if s <= tok.0 && tok.1 <= e {
-                    candidates.push((s, e));
-                }
-            }
-        } else {
-            // Cursor is in whitespace/comment: prefer interior AST spans first, else touching AST spans.
-            let mut has_interior = false;
-            for &(s, e) in &ast_spans {
-                if s <= offset && offset < e {
-                    has_interior = true;
-                    candidates.push((s, e));
-                }
-            }
-            if !has_interior {
-                for &(s, e) in &ast_spans {
-                    if s <= offset && offset <= e {
-                        candidates.push((s, e));
-                    }
-                }
-            }
-        }
-
-        if candidates.is_empty() {
-            out.push(SelectionRange {
-                range: Range::new(pos, pos),
-                parent: None,
-            });
-            continue;
-        }
-
-        // Sort narrowest-first and deduplicate identical spans.
-        candidates.sort_by(|a, b| {
-            (a.1 - a.0)
-                .cmp(&(b.1 - b.0))
-                .then_with(|| a.0.cmp(&b.0))
-                .then_with(|| a.1.cmp(&b.1))
-        });
-        candidates.dedup();
-
-        // Build strictly monotonic enclosing chain starting from the innermost span.
-        let mut chain: Vec<(usize, usize)> = Vec::new();
-        for span in candidates {
-            if let Some(&prev) = chain.last() {
-                if span.0 <= prev.0 && prev.1 <= span.1 && span != prev {
-                    chain.push(span);
-                }
-            } else {
-                chain.push(span);
-            }
-        }
-
-        // Convert chain `[innermost, ..., outermost]` into nested `SelectionRange`.
+        let chain = collect_nested_spans(&token_spans, &ast_spans, offset);
         let mut parent: Option<Box<SelectionRange>> = None;
         for (start, end) in chain.into_iter().rev() {
             let range = Range::new(
@@ -177,4 +114,74 @@ pub(crate) fn selection_ranges(
         }));
     }
     Ok(out)
+}
+
+fn collect_nested_spans(
+    token_spans: &[(usize, usize)],
+    ast_spans: &[(usize, usize)],
+    offset: usize,
+) -> Vec<(usize, usize)> {
+    let interior_tok = token_spans
+        .iter()
+        .copied()
+        .filter(|&(s, e)| s <= offset && offset < e)
+        .min_by_key(|&(s, e)| e - s);
+
+    let anchor = interior_tok.or_else(|| {
+        token_spans
+            .iter()
+            .copied()
+            .filter(|&(s, e)| s < offset && offset == e)
+            .min_by_key(|&(s, e)| e - s)
+    });
+
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
+    if let Some(tok) = anchor {
+        candidates.push(tok);
+        for &(s, e) in ast_spans {
+            if s <= tok.0 && tok.1 <= e {
+                candidates.push((s, e));
+            }
+        }
+    } else {
+        let mut has_interior = false;
+        for &(s, e) in ast_spans {
+            if s <= offset && offset < e {
+                has_interior = true;
+                candidates.push((s, e));
+            }
+        }
+        if !has_interior {
+            for &(s, e) in ast_spans {
+                if s <= offset && offset <= e {
+                    candidates.push((s, e));
+                }
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    candidates.sort_by(|a, b| {
+        (a.1 - a.0)
+            .cmp(&(b.1 - b.0))
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    candidates.dedup();
+
+    let mut chain: Vec<(usize, usize)> = Vec::new();
+    for span in candidates {
+        if let Some(&prev) = chain.last() {
+            if span.0 <= prev.0 && prev.1 <= span.1 && span != prev {
+                chain.push(span);
+            }
+        } else {
+            chain.push(span);
+        }
+    }
+    let _ = ParsedFile::ast;
+    chain
 }

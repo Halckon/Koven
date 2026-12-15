@@ -161,8 +161,6 @@ impl Checker<'_> {
             if finished.is_err() || self.diagnostics.len() != errors || !staged.publish(self, proof)
             {
                 self.loans.truncate(loan_start);
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.loan_producers.rollback(loan_start);
                 self.borrow_results.call_uses.truncate(call_use_start);
                 if finished.is_ok() && self.diagnostics.len() == errors {
                     self.emit_borrow_binding_diagnostic(

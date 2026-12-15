@@ -361,7 +361,7 @@ impl DropPlanner<'_, '_> {
         }
         if !self.facts.contains(&fact) {
             self.facts.push(fact);
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             self.origin_dropped(fact);
             if let Some(scope) = self.active_same_backing_scope {
                 scope.drop_owner(fact.into_unit(self.checker.source_unit));

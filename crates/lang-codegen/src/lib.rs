@@ -1,10 +1,5 @@
 //! Koven SSA 与本机代码生成的公共 crate 边界。
 
-#[cfg(feature = "d10-catalog-experiment")]
-pub mod d10_experiment;
-#[cfg(feature = "d10-catalog-experiment")]
-pub use ssa::d10_project_audit;
-
 mod abi;
 
 pub(crate) mod native;
@@ -674,10 +669,11 @@ mod unit_type_origin_bridge_tests {
 }
 
 pub use native::{
-    NativeObjectError, NativeObjectErrorKind, NativeUnitEntry, emit_native_const_owned_unit_object,
-    emit_native_constant_unit_object, emit_native_owned_unit_object,
-    emit_native_prepared_loop_resource_unit_object, emit_native_prepared_mixed_loop_unit_object,
-    emit_native_prepared_resource_unit_object, emit_native_unit_object,
+    NativeObjectError, NativeObjectErrorKind, NativeUnitEntry, ResourceEntry,
+    emit_native_const_owned_unit_object, emit_native_constant_unit_object,
+    emit_native_owned_unit_object, emit_native_prepared_loop_resource_unit_object,
+    emit_native_prepared_mixed_loop_unit_object, emit_native_prepared_resource_unit_object,
+    emit_native_unit_object,
 };
 
 mod llvm;

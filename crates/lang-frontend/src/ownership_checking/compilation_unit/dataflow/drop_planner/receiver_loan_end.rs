@@ -431,8 +431,13 @@ impl DropPlanner<'_, '_> {
         {
             if let Action::EndReceiverLoan(receiver) = &action {
                 on_removed_receiver(receiver);
+                let _ = self.partial_resource.record_member_return(
+                    self.checker,
+                    receiver,
+                    &state.values,
+                );
             }
-            #[cfg(any(test, feature = "d10-catalog-experiment"))]
+            #[cfg(test)]
             if let Action::EndReceiverLoan(receiver) = &action
                 && let Some(probe) = &mut self.origin_probe
             {
@@ -476,7 +481,7 @@ impl DropPlanner<'_, '_> {
                         PlannerDropPoint::CallReturn(call.expression()),
                         &loan,
                     );
-                    #[cfg(any(test, feature = "d10-catalog-experiment"))]
+                    #[cfg(test)]
                     if let Some(probe) = &mut self.origin_probe {
                         probe.push(
                             super::owner_transport::origin_probe::Event::PendingBorrowRemoved {

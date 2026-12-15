@@ -8,27 +8,26 @@ mod build_artifacts;
 mod check_command;
 mod diagnostic_renderer;
 mod doc;
-#[cfg(feature = "d10-catalog-experiment")]
-mod experimental_d10_object;
-#[cfg(feature = "d10-catalog-experiment")]
-mod experimental_d10_split_object;
 mod format;
 mod linker;
 mod machine_diagnostic_renderer;
 mod native_command;
+mod ownership_shadow;
 mod project;
 mod project_build;
 mod project_command;
 mod run_control;
 mod source_set;
 mod standard_sources;
+mod test_command;
 mod unit_build;
+mod workspace_command;
 
 use std::{ffi::OsString, io::Write, process::ExitCode};
 
 use format::CommandOutput;
 
-const GLOBAL_USAGE: &str = "usage: kovenc [--message-format=human|json] <format|check|build|run|doc|source-set|help> ...\n";
+const GLOBAL_USAGE: &str = "usage: kovenc [--message-format=human|json] <format|check|build|run|test|doc|source-set|help> ...\n";
 const HELP: &str = "\
 usage: kovenc [--message-format=human|json] <command> ...
 
@@ -36,15 +35,23 @@ commands:
   kovenc format [--check] <path>
   kovenc check <source.ko> [--source-root <dir>]
   kovenc check --project <project.toml>
+  kovenc check --workspace <project.toml> [--member <name>]
   kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
   kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
+  kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> -o <executable>
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
+  kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
+  kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc doc <path>
-  kovenc source-set --project <project.toml>
+  kovenc source-set --project <project.toml> [--graph]
+  kovenc source-set --workspace <project.toml> [--member <name>] --graph
   kovenc help | --help | -h
 
 `--message-format` selects human diagnostics or JSON Lines on stderr.
+`source-set --workspace` defaults to the root project or, for a pure workspace,
+the first member in ascending project name order.
+For test, json also writes test events and a summary to stdout.
 `check` runs every frontend check used by `build` without selecting an entry or
 generating code: exit 0 when clean, 1 with diagnostics, 2 on usage or operational errors.
 ";
@@ -89,33 +96,29 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let rest = arguments.get(1..).unwrap_or(&[]);
     let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
         arguments.first().and_then(|command| command.to_str()),
-        cfg!(feature = "d10-catalog-experiment"),
     );
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{Build, Check, Run, SourceSet};
+    let selected;
+    let rest = if matches!(route, Check | Build | Run | SourceSet)
+        && rest.first().is_some_and(|s| s == "--workspace")
+    {
+        match workspace_command::select(route, rest, message_format, stderr) {
+            Ok(workspace_command::Selection::Project(args)) => {
+                selected = args;
+                &selected
+            }
+            Ok(workspace_command::Selection::Checked(output)) | Err(output) => {
+                return write_output(output, stdout, stderr);
+            }
+        }
+    } else {
+        rest
+    };
     warn_missing_language_version(route, message_format, rest, stderr);
     let output = match route {
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Help => {
             let help = HELP.as_bytes().to_vec();
-            #[cfg(feature = "d10-catalog-experiment")]
-            let help = {
-                let mut help = help;
-                help.extend_from_slice(b"\nExperimental (builtin-only, object emission only):\n  kovenc experimental-d10-object <source.ko> --entry <name> -o <object>\n");
-                help.extend_from_slice(b"  kovenc experimental-d10-split-object <source1.ko> <source2.ko> --entry <name> -o <object>\n");
-                help
-            };
             CommandOutput::success(help)
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object => {
-            experimental_d10_object::execute(rest, message_format)
-        }
-        #[cfg(feature = "d10-catalog-experiment")]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
-            experimental_d10_split_object::execute(rest, message_format)
-        }
-        #[cfg(not(feature = "d10-catalog-experiment"))]
-        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10Object
-        | lang_cli_kernel::subcommand_dispatch::SubcommandRoute::ExperimentalD10SplitObject => {
-            unreachable!("experimental routes are disabled when feature is off")
         }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::SourceSet => {
             source_set::execute(rest)
@@ -142,19 +145,22 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
             }
             response
         }
+        lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Test => {
+            return test_command::execute(rest, message_format, stdout, stderr);
+        }
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Unknown => global_usage(format!(
-            "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
+            "unknown command {}; expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help`",
             arguments[0].to_string_lossy()
         )),
         lang_cli_kernel::subcommand_dispatch::SubcommandRoute::Missing => {
             if let Some(command) = arguments.first() {
                 global_usage(format!(
-                    "unknown command {}; expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help`",
+                    "unknown command {}; expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help`",
                     command.to_string_lossy()
                 ))
             } else {
                 global_usage(
-                    "expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command",
+                    "expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help` command",
                 )
             }
         }
@@ -279,8 +285,8 @@ mod tests {
         assert!(stdout.is_empty());
         assert_eq!(
             String::from_utf8(stderr).expect("UTF-8 stderr"),
-            "error: expected `format`, `check`, `build`, `run`, `doc`, `source-set` or `help` command\n\
-             usage: kovenc [--message-format=human|json] <format|check|build|run|doc|source-set|help> ...\n"
+            "error: expected `format`, `check`, `build`, `run`, `test`, `doc`, `source-set` or `help` command\n\
+             usage: kovenc [--message-format=human|json] <format|check|build|run|test|doc|source-set|help> ...\n"
         );
 
         let mut stdout = Vec::new();

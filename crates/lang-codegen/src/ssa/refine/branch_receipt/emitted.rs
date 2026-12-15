@@ -335,8 +335,6 @@ impl Emitted {
             paths,
         };
         receipt.validate(plans, function, span)?;
-        #[cfg(feature = "d10-catalog-experiment")]
-        crate::ssa::d10_project_audit::branch_consumption::record(plans, function, &receipt);
         #[cfg(test)]
         ci_tests::record(plans, function, &receipt, span);
         #[cfg(test)]
@@ -349,13 +347,7 @@ impl Emitted {
     }
 }
 impl Receipt {
-    #[cfg(all(
-        test,
-        any(
-            feature = "loan-observation-test-support",
-            feature = "d10-catalog-experiment"
-        )
-    ))]
+    #[cfg(all(test, feature = "loan-observation-test-support"))]
     pub(crate) fn folded_distinct_blocks(&self) -> bool {
         self.fold.is_some_and(|(from, to)| from != to)
     }

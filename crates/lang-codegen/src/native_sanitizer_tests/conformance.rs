@@ -1,8 +1,11 @@
 //! Export verified IR from original V1 conformance programs and selected probes.
 use super::{Context, MemoryBuffer, PathBuf, fs, mark_address_sanitizer};
 use crate::{
-    llvm::{render_verified_program_with_debug, render_verified_program_with_entry_plan},
-    native::plan_sanitizer_entry,
+    llvm::{
+        entry::NativeEntryPlan, render_verified_program_with_debug,
+        render_verified_program_with_entry_plan,
+    },
+    native::{NativeObjectError, const_owned_unit_process_program, owned_unit_process_program},
     native_tests::TestDirectory,
     ssa::{
         LoweringError,
@@ -22,8 +25,7 @@ use lang_frontend::{
     },
     source::SourceMap,
     type_checking::{
-        CompilationUnitTypes, check_compilation_unit_types, complete_compilation_unit_types,
-        standard_environments,
+        check_compilation_unit_types, complete_compilation_unit_types, standard_environments,
     },
 };
 use std::path::Path;
@@ -40,6 +42,10 @@ const STDERR_PATH: &str = "koven/io/stderr.ko";
 const STDERR: &str = include_str!("../../../lang-std/koven/io/stderr.ko");
 const MATH_PATH: &str = "koven/math/math.ko";
 const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
+const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
+const CONCURRENT: &str = include_str!("../../../lang-std/koven/concurrent/concurrent.ko");
+const NET_PATH: &str = "koven/net/net.ko";
+const NET: &str = include_str!("../../../lang-std/koven/net/net.ko");
 
 #[derive(Clone, Copy)]
 enum ExportKind {
@@ -51,6 +57,10 @@ enum ExportKind {
     Stderr,
     /// SPEC-0884：`koven.math`。
     Math,
+    /// SPEC-0925：`koven.concurrent`（Thread / Channel）。
+    Concurrent,
+    /// SPEC-0927：`koven.net`（NetHandle 与 TcpListener）。
+    Net,
 }
 
 macro_rules! program {
@@ -78,10 +88,17 @@ fn v1_programs_export_verified_sanitizer_ir() {
     let directory = std::env::var_os("KOVEN_SANITIZER_CONFORMANCE_ARTIFACTS")
         .map_or_else(|| temporary.join("conformance"), PathBuf::from);
     fs::create_dir(&directory).expect("conformance sanitizer export directory must be new");
-    for (name, source, expected) in [
-        program!("raii_state_machine"),
-        program!("varint_codec"),
-        program!("word_count"),
+    for ((name, source, expected), kind) in [
+        (program!("raii_state_machine"), ExportKind::Ordinary),
+        (program!("varint_codec"), ExportKind::Ordinary),
+        (program!("word_count"), ExportKind::Ordinary),
+        (program!("config_parse"), ExportKind::Ordinary),
+        (program!("expr_eval"), ExportKind::Ordinary),
+        (program!("linked_stack"), ExportKind::Ordinary),
+        (program!("text_log_summary"), ExportKind::Text),
+        (program!("query_pipeline"), ExportKind::Ordinary),
+        (program!("dag_refcount"), ExportKind::Ordinary),
+        (program!("worker_pipeline"), ExportKind::Concurrent),
     ] {
         let project = format!("package app\n{source}");
         for (mode, root, path, text) in [
@@ -93,7 +110,7 @@ fn v1_programs_export_verified_sanitizer_ir() {
             fs::create_dir(&case).unwrap();
             fs::write(case.join("main.ko"), text).unwrap();
             fs::write(case.join("expected.txt"), expected).unwrap();
-            export_unit_ir(&case, &label, root, path, text, ExportKind::Ordinary);
+            export_unit_ir(&case, &label, root, path, text, kind);
         }
     }
 }
@@ -154,6 +171,81 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
         }
     }
 }
+
+/// SPEC-0927：真实 socket 程序（loopback bind、scope 结束关闭、localAddr 文本与 AddressInUse
+/// 的 `NetError` 显示）导出 ASan 输入；输出不含随机端口。
+#[test]
+fn net_listener_program_exports_verified_sanitizer_ir() {
+    let temporary = TestDirectory::create();
+    let directory = std::env::var_os("KOVEN_SANITIZER_NET_ARTIFACTS")
+        .map_or_else(|| temporary.join("net"), PathBuf::from);
+    fs::create_dir(&directory).expect("net sanitizer export directory must be new");
+    let source = NET_LISTENER_PROGRAM;
+    let project = format!("package app\n{source}");
+    for (mode, root, path, text) in [
+        ("single", "single", "main.ko", source),
+        ("project", "src", "app/main.ko", project.as_str()),
+    ] {
+        let label = format!("net_listener-{mode}");
+        let case = directory.join(&label);
+        fs::create_dir(&case).unwrap();
+        fs::write(case.join("main.ko"), text).unwrap();
+        fs::write(case.join("expected.txt"), NET_LISTENER_EXPECTED).unwrap();
+        export_unit_ir(&case, &label, root, path, text, ExportKind::Net);
+    }
+}
+
+const NET_LISTENER_EXPECTED: &[u8] = b"20\n127.0.0.1\nin-use\n";
+const NET_LISTENER_PROGRAM: &str = r#"import koven.net.*
+
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.AddressInUse -> "in-use"
+    else -> "other"
+}
+
+fun errorText(error: NetError): String = "${error}"
+
+fun hostText(addr: SocketAddr): String = "${addr.ip}"
+
+fun bindAgain(addr: SocketAddr): Unit {
+    val again = TcpListener.bind(addr)
+    when (again) {
+        is Ok -> println("unexpected success")
+        is Err -> if (errorText(again.error) != "") println(kindName(again.error)) else println("empty")
+    }
+}
+
+fun inspect(listener: TcpListener): Unit {
+    val addr = listener.localAddr()
+    when (addr) {
+        is Ok -> println(hostText(addr.success))
+        is Err -> println("localAddr " + kindName(addr.error))
+    }
+    val again = listener.localAddr()
+    when (again) {
+        is Ok -> bindAgain(again.success)
+        is Err -> println("localAddr " + kindName(again.error))
+    }
+}
+
+fun main(): Unit {
+    var bound = 0
+    var round = 0
+    while (round < 20) {
+        val r = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+        if (r is Ok) {
+            bound = bound + 1
+        }
+        round = round + 1
+    }
+    println("${bound}")
+    val listener = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
+    when (listener) {
+        is Ok -> inspect(listener.success)
+        is Err -> println("bind " + kindName(listener.error))
+    }
+}
+"#;
 
 #[test]
 fn v1_abort_probes_export_verified_sanitizer_ir() {
@@ -217,6 +309,8 @@ fn export_unit_ir(
             (STDERR_PATH, STDERR, "stderr.ko"),
         ],
         ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
+        ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
+        ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
         ExportKind::Ordinary | ExportKind::Abort => &[],
     };
     for &(path, text, artifact) in standard {
@@ -239,6 +333,14 @@ fn export_unit_ir(
                 types.authorize_stderr_source(&sources, source).unwrap();
             }
             (ExportKind::Math, _) => types.authorize_math_source(&sources, source).unwrap(),
+            (ExportKind::Concurrent, _) => {
+                names.authorize_concurrent_source(&sources, source).unwrap();
+                types.authorize_concurrent_source(&sources, source).unwrap();
+            }
+            (ExportKind::Net, _) => {
+                names.authorize_net_source(&sources, source).unwrap();
+                types.authorize_net_source(&sources, source).unwrap();
+            }
             _ => types.authorize_text_source(&sources, source).unwrap(),
         }
         descriptors.push(UnitSourceDescriptor::new("koven-std", path, source));
@@ -267,20 +369,17 @@ fn export_unit_ir(
     let admission = analyze_basic_unit_ownership(sources, &inputs, names, &types, typed)
         .unwrap()
         .into_result();
-    let render = |lowered: Result<(Program, FunctionId), LoweringError>,
-                  unit_types: &CompilationUnitTypes| {
+    // Abort probes keep the debug rendering; ordinary programs reuse the production
+    // process-entry planning, including a user Display route for `Result` errors.
+    let render_abort = |lowered: Result<(Program, FunctionId), LoweringError>| {
         let (program, entry) = lowered
             .unwrap_or_else(|error| panic!("{label}: actual Unit lowering failed: {error:?}"));
-        if with_abort_location {
-            render_verified_program_with_debug(&program, sources, entry)
-        } else {
-            let plan = plan_sanitizer_entry(names, unit_types, declaration, &program, entry)
-                .unwrap_or_else(|error| {
-                    panic!("{label}: process entry planning failed: {error:?}")
-                });
-            render_verified_program_with_entry_plan(&program, plan)
-        }
-        .unwrap()
+        render_verified_program_with_debug(&program, sources, entry).unwrap()
+    };
+    let render_process = |planned: Result<(Program, NativeEntryPlan), NativeObjectError>| {
+        let (program, plan) = planned
+            .unwrap_or_else(|error| panic!("{label}: process program planning failed: {error:?}"));
+        render_verified_program_with_entry_plan(&program, plan).unwrap()
     };
     let original = match admission {
         Ok((typed, owned)) => {
@@ -294,10 +393,11 @@ fn export_unit_ir(
             });
             let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
                 .unwrap();
-            render(
-                lower_owned_unit_with_entry(&view, declaration),
-                view.types(),
-            )
+            if with_abort_location {
+                render_abort(lower_owned_unit_with_entry(&view, declaration))
+            } else {
+                render_process(owned_unit_process_program(&view, declaration.into()))
+            }
         }
         Err(typed) => {
             // Match the public driver's fallback for sources that need constant evaluation.
@@ -321,10 +421,11 @@ fn export_unit_ir(
             let view =
                 const_owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
                     .unwrap();
-            render(
-                lower_const_owned_unit_with_entry(&view, declaration),
-                view.types(),
-            )
+            if with_abort_location {
+                render_abort(lower_const_owned_unit_with_entry(&view, declaration))
+            } else {
+                render_process(const_owned_unit_process_program(&view, declaration.into()))
+            }
         }
     };
     fs::write(directory.join("raw.ll"), &original).unwrap();

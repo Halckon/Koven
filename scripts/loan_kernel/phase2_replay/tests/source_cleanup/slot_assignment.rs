@@ -1,7 +1,7 @@
 use super::{REINITIALIZED, action, cleanup_input, origin_text, python_replay};
-use koven_offline_kernel::cleanup::{self, trace};
-use koven_offline_kernel::input::Span;
-use koven_offline_kernel::{Failure, graph, ownership};
+use lang_frontend_kernel::cleanup::{self, trace};
+use lang_frontend_kernel::input::Span;
+use lang_frontend_kernel::{Failure, graph, ownership};
 
 fn source(arm: &str, after: &str) -> String {
     format!("// 资源槽移动\n{REINITIALIZED}")

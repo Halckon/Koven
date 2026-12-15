@@ -1,0 +1,13 @@
+package audit
+
+import koven.text.lines
+import koven.text.startsWith
+
+internal fun countErrors(log: String): Int {
+    var errors = 0
+    val rows = log.lines()
+    for (line in rows) {
+        if (line.startsWith("ERROR ")) { errors = errors + 1 }
+    }
+    return errors
+}

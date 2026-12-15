@@ -139,6 +139,8 @@ pub use paired_range_retirement::PairedRangeRetirement;
 mod same_backing_range_retirement;
 pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
+#[doc(hidden)]
+pub use dataflow::drop_planner::when_resource::PreparedWhenResource;
 mod prepared_loop_resource;
 pub use prepared_loop_resource::PreparedLoopResource;
 mod prepared_partial_resource;
@@ -494,6 +496,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    when_observation: Option<Box<PreparedWhenResource>>,
     prepared_partial_resources:
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,
@@ -541,8 +544,6 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitExpressionId, UnitComputedCalleeCleanup>,
     pub(super) guarded_capture_layouts:
         std::collections::BTreeMap<UnitExpressionId, UnitGuardedCaptureLayout>,
-    #[cfg(feature = "d10-catalog-experiment")]
-    source_collection_ledger: Option<d10_catalog_experiment::SourceCollectionLedger>,
     no_carry: loop_no_carry::CompletedNoCarry,
     pub(super) callable_provenance: super::callable_provenance::UnitCallableFacts,
     pub(super) borrow_results: super::borrow_result::UnitBorrowResults,
@@ -656,9 +657,6 @@ pub use nested_range_binding::NestedRangeBinding;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;
-
-#[cfg(feature = "d10-catalog-experiment")]
-pub mod d10_catalog_experiment;
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
 

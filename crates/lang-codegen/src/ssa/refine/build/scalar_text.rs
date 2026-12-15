@@ -6,15 +6,19 @@ use lang_frontend::{
     parser::{Expression, LiteralKind, PrefixOperator},
     source::Span,
     type_checking::{
-        BuiltinType, CheckedIntegerOperator, IntegerOperationKind, IntegerRangeOperationKind,
-        ParameterMode, StandardPrimitiveKind, StringOperationKind, UnitTypeKind,
+        BuiltinType, CheckedIntegerOperator, FileOperation, IntegerOperationKind,
+        IntegerRangeOperationKind, ParameterMode, StandardPrimitiveKind, StringOperationKind,
+        UnitTypeKind,
     },
 };
 
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{CheckedArithmeticOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
+    model::{
+        CheckedArithmeticOperator, EntityType, FileCall, LoanKind, NetCall, ScalarConstant,
+        SsaTypeId,
+    },
     refine::body::{RAbort, ROp, RTerm, Slot},
 };
 
@@ -453,6 +457,29 @@ impl Builder<'_, '_> {
                     index,
                 }
             }
+            // SPEC-0926：String 与字节数组保持 shared loan，标量实参读出为值。
+            (StandardPrimitiveKind::File(operation), operands) => {
+                ROp::File(self.file_call(operation, operands, span)?)
+            }
+            // SPEC-0927：标量实参读出为值；`netClose` 的句柄是按值交付的 owned slot。
+            (StandardPrimitiveKind::NetTcpOpen, [high, low, family_port]) => {
+                ROp::Net(NetCall::TcpOpen {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAdopt, [descriptor]) => ROp::Net(NetCall::Adopt {
+                descriptor: self.text_index_slot(*descriptor, span)?,
+            }),
+            (StandardPrimitiveKind::NetClose, [handle]) => {
+                ROp::Net(NetCall::Close { handle: *handle })
+            }
+            // token 与地址数组都以 loan 交付，不读出为值。
+            (StandardPrimitiveKind::NetLocalAddr, [handle, raw]) => ROp::Net(NetCall::LocalAddr {
+                handle: *handle,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);
@@ -473,6 +500,39 @@ impl Builder<'_, '_> {
             _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
         };
         Ok(Lowered::Value(self.typed_value(op, expression)?))
+    }
+
+    /// 按 `FileOperation` 的签名把实参 loan 排成 `FileCall`；形态不符即模型错误。
+    fn file_call(
+        &mut self,
+        operation: FileOperation,
+        operands: &[Slot],
+        span: Span,
+    ) -> Result<FileCall<Slot, Slot>, LoweringError> {
+        Ok(match (operation, operands) {
+            (FileOperation::Load, [path, limit]) => FileCall::Load {
+                path: *path,
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            (FileOperation::LoadedSize, [handle]) => FileCall::LoadedSize {
+                handle: self.text_index_slot(*handle, span)?,
+            },
+            (FileOperation::LoadedByte, [handle, index]) => FileCall::LoadedByte {
+                handle: self.text_index_slot(*handle, span)?,
+                index: self.text_index_slot(*index, span)?,
+            },
+            (FileOperation::Release, [handle]) => FileCall::Release {
+                handle: self.text_index_slot(*handle, span)?,
+            },
+            (FileOperation::Write, [path, bytes]) => FileCall::Write {
+                path: *path,
+                bytes: *bytes,
+            },
+            (FileOperation::ReadLine, [limit]) => FileCall::ReadLine {
+                limit: self.text_index_slot(*limit, span)?,
+            },
+            _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+        })
     }
 
     fn text_index_slot(&mut self, loan: Slot, span: Span) -> Result<Slot, LoweringError> {

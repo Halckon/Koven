@@ -1,8 +1,8 @@
-# Koven v0.74：程序入口、Runtime 与标准库
+# Koven v0.83：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.74） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.83） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.74 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.83 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -23,7 +23,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   `koven.concurrent` 提供，须显式 exact 或 wildcard import，不属于内建环境。`join`、`send`、`clone`、
   `receive` 是对应类型的成员，取得值后无需另行 import。
 
-- **创建**：`fun <T> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
+- **创建**：`fun <T : Transferable> thread(own body: move () -> T): Thread<T>`，要求 `T` 满足 `Transferable`，
   body 的全部捕获满足 `Transferable`（判定见[所有权规则](10-ownership-borrowing-drop.md)）。函数类型的
   `move` 前缀表示只接受不含借用捕获的闭包，调用点必须显式使用 `move` closure。创建失败时按
   [Abort 输出合同](09-nullability-errors.md#abort-输出合同) abort。
@@ -37,7 +37,7 @@ v1 提供受限线程：只转移所有权，没有共享内存。
   channel 无容量上限，`send` 不阻塞。
   - `Sender<T>.send(own value: T): Boolean`：接收端已析构时返回 `false` 并析构 `value`；
   - `Sender<T>.clone(): Sender<T>`：显式复制发送端，形成多生产者；
-  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`；
+  - `Receiver<T>.receive(): T?`：阻塞到收到值；全部发送端都已析构且队列为空时返回 `null`。当 `T` 本身为可空类型 `U?` 时，结果类型扁平化为 `U?`（不形成非法 `U??`）；若调用方需区分发送的 `null` 与通道关闭，应使用自定义 `enum` 包装载荷；
   - `Receiver<T>` 不可复制。`T` 满足 `Transferable` 时，`Sender<T>` 与 `Receiver<T>` 满足
     `Transferable`；`Thread<T>` 不满足。
   - **端点析构轨道**：`Sender<T>` 与 `Receiver<T>` 端点本身是**非资源 MoveOnly 值**（不归入
@@ -53,7 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版仅启用下文标准同步 IO 表面，不定义网络 API、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 的最小表面](#网络-owner-与-kovennet)，
+不定义 TCP 连接、读写、UDP、主机名解析、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -237,7 +238,7 @@ kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>..
   单段 selector 精确表示默认 package 的函数。它不经过当前文件 import，不接受 alias、wildcard、
   root identity、logical file path、类型 member 或 overload signature 文本。不能按该 grammar
   解析的 selector 是 CLI usage error，不进入 package lookup。
-- selector 在完整、validated compilation unit 的 package/declaration index 上解析。entry 必须是
+- selector 在完整、validated compilation unit 的 package/declaration index 上解析。entry 必须属于所选根项目，是
   有 body、顶层、非泛型的 `public` 或 `internal` 具名函数；顶层 `private` 只具有 source-unit identity，
   不能由 project selector 绕过可见性或用文件路径消歧。
 
@@ -307,11 +308,10 @@ kovenc help | --help | -h
   单文件与 project 的 `build`/`run` 遇到 frontend 诊断同样以 `1` 结束。
 - `help`、`--help`、`-h` 把完整命令用法写到 stdout 并以 `0` 结束。
 
-本节不定义 manifest target/default entry、依赖解析、lock、跨 compilation-unit import/ABI、
-多 object、library artifact、安装/发布、cross target、缓存或全项目 conventional main。无依赖
-dependency-aware build 不属于现行语言，必须等待独立 manifest、ABI 与构建规范。
-
----
+项目还可声明 [本地源码依赖与 workspace](../adr/accepted/0046-local-source-modules.md)。
+`check --workspace <project.toml>` 逐成员检查各自闭包；加 `--member <name>` 只检查一个成员。
+`build/run --workspace <project.toml> --member <name>` 针对该成员，后续参数同 project 模式。
+一次 build 只为选定成员生成一个可执行文件。远程包、版本求解、lockfile 和分别编译的 ABI 留待后续合同。
 
 ## 标准所有权原语与字符串分层
 
@@ -324,9 +324,9 @@ fun <T> replace(inout place: T, own new: T): T
 fun <T> swap(inout a: T, inout b: T): Unit
 ```
 
-- `replace(&place, new)`：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
+- `replace(&place, new)`（现行前端仅接受位置实参）：在独占借用保护下，原子将 `new` 存入 `place` 并以 owned 值返回原有旧值，完全避免未初始化空洞；
   返回类型只写 `T`，`own` 是参数模式，不是返回类型修饰符；
-- `swap(&a, &b)`：在两个互不重叠的可变借用之间原子交换值。
+- `swap(&a, &b)`（现行前端仅接受位置实参）：在两个互不重叠的可变借用之间原子交换值。
 
 ### 静态字符串类型的延后边界
 
@@ -368,8 +368,8 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 | `parseLong(text: String): Result<Long, ParseError>` | 十进制 ASCII，可选一个正负号，至少一位；不 trim、不接收分隔符／Unicode 数字；越界返回错误 |
 | `parseInt(text: String): Result<Int, ParseError>`（v0.62） | 词法与错误分类同 `parseLong`，值域为 Int |
 | `text.startsWith(prefix: String): Boolean`、`text.endsWith(suffix: String): Boolean`（v0.62） | 精确 UTF-8 字节前缀／后缀；空模式为 true |
-| `text.contains(other: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
-| `text.indexOfBytes(other: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
+| `text.contains(needle: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
+| `text.indexOfBytes(needle: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
@@ -388,6 +388,7 @@ File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、Director
 `ParseError` 为 InvalidDigit(offset)、MissingDigits、OutOfRange。偏移均从 0 开始计字节。
 `InvalidUtf8(offset)` 指向第一个无法完整解码的 UTF-8 序列的起始字节：
 `41 E2 28 A1` 与截断的 `41 E2 82` 均返回 1；孤立 continuation byte 指向自身。
+`TextError` 与 `ParseError` 均实现预声明接口 `Display`（因此可直接作为 `main(): Result<Unit, E>` 的错误类型），`toString()` 分别返回确定性的可读诊断文本（如 `"invalid UTF-8 at byte <offset>"`、`"invalid byte range"`、`"byte offset is not on a scalar boundary"`、`"separator must not be empty"` 及 `"invalid digit at byte <offset>"`、`"missing digits"`、`"integer out of range"`）。
 `parseLong` 先验证完整词法形状，再检查范围：空串及单独 `+`/`-` 为 MissingDigits，
 其他非法字符返回首个 InvalidDigit 的字节偏移；只有词法合法的数字才可能 OutOfRange。
 因此 `9223372036854775808x` 返回 InvalidDigit(19)，`x` 返回 InvalidDigit(0)。
@@ -401,7 +402,7 @@ Long 的十进制格式化复用既有 Display 合同，不新增竞争的格式
 ### String 长度与可恢复连接
 
 所有 live String 的 UTF-8 字节数不超过 Int.MAX_VALUE（2147483647），保留 target usize 内部布局。
-字面量超限是编译诊断；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
+字面量超限是编译诊断（`L0168`）；argv 超限是在进入 main 前的 operational failure；有显式上限的 IO
 超限返回 LimitExceeded；动态 `+` 超限在发布结果前 Abort。不能仅在 byteLength 处截断或转换。
 `text.checkedPlus(other: String): String?` 以调用期 shared Borrow 各求值一次、保持两输入 owner，
 返回精确拼接的新独立 String owner；仅长度超限返回 null，分配失败仍 Abort，不承诺恢复 OOM。
@@ -431,7 +432,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 `koven.io.IoErrorKind` 公开七个稳定 case：InvalidInput、NotFound、PermissionDenied、
 InvalidEncoding、LimitExceeded、Interrupted 与 Other。普通 MoveOnly class
 `IoError(kind: IoErrorKind, operation: String, path: String?, description: String)`
-提供同名公开只读字段与普通构造器。它独立持有操作、路径和描述。描述供人阅读，跨平台
+提供同名公开只读字段与普通构造器，并实现预声明接口 `Display`（`toString()` 返回 `"<operation>: <description>"`，可直接作为 `main(): Result<Unit, IoError>` 的错误类型）。它独立持有操作、路径和描述。描述供人阅读，跨平台
 错误合同以稳定分类、操作和适用路径为准。
 #### Path.join 词法拼接
 
@@ -475,6 +476,28 @@ flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operat
 `path = null`，分类与 stdout 表相同。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序
 交给宿主；两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
 
+#### 便利文件读写
+
+`koven.io.File` 是显式导入的标准单例，四个函数以 Borrow 读取实参。错误的 `operation` 为函数全名
+（`File.readBytes`、`File.readText`、`File.writeBytes`、`File.writeText`），`path` 独立持有原 path。
+检查按以下顺序，任一失败即返回 Err：
+
+1. path 含 NUL 时返回 InvalidInput，不访问宿主。
+2. 读取的 maxBytes 为负时返回 InvalidInput，不访问宿主。
+3. 宿主打开、读、写或关闭失败时按下表分类。
+4. 读取内容超过 maxBytes 时返回 LimitExceeded，不返回截断结果；等于上限仍合法。
+5. readText 的内容不是严格 UTF-8 时返回 InvalidEncoding。
+
+| 宿主原因 | 分类 |
+|---|---|
+| 不存在或父路径不是目录（ENOENT、ENOTDIR） | NotFound |
+| 权限拒绝（EACCES、EPERM） | PermissionDenied |
+| 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
+| 目录、设备空间不足、IO 错误及其他失败（如 EISDIR、ENOSPC、EIO） | Other |
+
+EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，
+新建文件的权限为 0666 并受进程 umask 约束。关闭遵循上文便利文件 API 的关闭规则。
+
 #### 基础数学 `koven.math`
 
 `koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下表；`pow` 与其他
@@ -496,6 +519,10 @@ flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operat
 #### 标准流与便利文件
 
 readLine 上限按终止符之前的原始字节计；超额／编码错误后 stdin 状态未恢复，不保证下一次调用续行。
+readLine 的错误使用 `operation = "stdin.readLine"` 与 `path = null`，检查按以下顺序：maxBytes 为负时返回
+InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便利文件读写)的宿主原因表分类；终止符之前的字节
+超过 maxBytes 时返回 LimitExceeded，不返回截断行，等于上限仍合法；行内容不是严格 UTF-8 时返回 InvalidEncoding。
+EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
 便利文件 API 在所有正常返回路径关闭自己打开的句柄；先操作失败再关闭失败时保留操作错误，
@@ -507,3 +534,79 @@ DirectoryEntry 有 owned name、kind（File／Directory／Symlink／Other）、`
 size 只对普通文件存在，无法表示的宿主大小返回错误。读取元信息不跟随链接；条目消失、
 不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
 列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
+
+#### 网络 owner 与 `koven.net`
+
+`koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版只启用下列表面；
+TCP 连接、accept、读写、半关闭、超时与 UDP 随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+
+| 公开接口 | 合同 |
+|---|---|
+| `enum class IpAddr { V4(a: UByte, b: UByte, c: UByte, d: UByte), V6(s0: UShort, …, s7: UShort) }` | 数字地址；按 enum 规则自动满足 `Equatable`；实现 `Display`：IPv4 点分十进制，IPv6 按 RFC 5952 小写压缩 |
+| `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port` |
+| `TcpListener.bind(addr: SocketAddr): Result<TcpListener, NetError>` | companion 函数；端口 0 由宿主分配；IPv6 监听显式设为仅 IPv6，不依赖宿主默认；失败时不留下描述符 |
+| `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主给出带 scope 的 IPv6 地址时报 Unsupported，不静默丢弃 |
+| `TcpListener.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+
+`TcpListener` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合规则
+清理，不采用最后使用点关闭。用户源码不能构造它，也取不到底层描述符；标准库以编译器内建、不可伪造的
+释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
+
+- `close()` 的 Ok 与 Err 都消费接收者；之后的使用与再次 close 在编译期拒绝（L0131），活动借用期间
+  close 同样拒绝（L0135）。Result 来自宿主实际关闭；失败不交回描述符，也不重试（描述符数字可能已被复用）。
+- 未显式 close 的 owner 在作用域结束时尽力关闭并丢弃错误，不 abort、不输出。字段、可空值与容器中的
+  owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
+- 创建过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
+
+`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开六个 case：InvalidInput、AddressInUse、
+AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly class
+`NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
+普通构造器与 `Display`。未归类的宿主错误为 Other；原始 errno 与描述文本不是分支合同，后续版本按两宿主
+证据追加 case。
+
+## 用户项目测试
+
+```text
+kovenc [--message-format=human|json] test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
+```
+
+每个选项至多一次。manifest 必须显式提供，每例时限为十进制正整秒，默认 60；筛选文本须为非空 UTF-8。无效参数退出 2。单项目按 [ADR-0047](../adr/accepted/0047-project-test-roots.md) 一次性装入生产根、测试根和测试模式标准源。缺省或空测试根表示没有测试。普通生产命令仅编译生产源。测试命令对 workspace 或依赖图报项目错误。
+
+### 测试发现
+
+整单元先通过与 project 检查相同的名称、类型、最终准入与所有权检查。仅从测试根发现有函数体的普通顶层具名函数，名称须以 `test` 后接 ASCII 大写字母或下划线开头。必须有函数体、public（含默认）或 internal、非泛型、零参数，返回 Unit 或满足[进程入口](#process-shape-与选择失败)的内建 Result<Unit, E>。命名命中但形状或可见性无效时报告声明位置，退出 2。生产源的同名重载、成员和普通辅助函数不参与发现。所有候选均须合法，限定名不得重复；先验证全部候选再用区分大小写的限定名字面子串筛选，按限定名 UTF-8 字节序输出，默认包只用函数名。
+
+列表和执行消费同一输入快照、测试声明身份和进程形状。列表只检查和列举，执行时逐例构建并运行独立进程。测试源遵守同一项目的 internal 和文件级 private 规则。声明位置为 root identity 加逻辑路径，行和 Unicode scalar 列均从 1 起，指向函数名。
+
+### 测试模式断言
+
+显式 import `koven.test` 的下列函数。它们使用普通 Koven 借用参数；只有测试模式装入这份标准源。
+
+| 函数 | 合同 |
+|---|---|
+| `fail(message: String): Nothing` | 以 `assertion failed: ` 加 message 调用 error |
+| `assertTrue(condition: Boolean, message: String): Unit`、`assertFalse(condition: Boolean, message: String): Unit` | 条件与期望不符时调用 fail |
+| `assertEquals(expected: T, actual: T): Unit` | Int、Long、Boolean、Char、String 各一具体重载；不等时显示 expected 与 actual |
+| `fun <T : Equatable> assertEqualValues(expected: T, actual: T, message: String): Unit` | 值不等时以给定消息失败 |
+| `fun <T : Display> assertDisplayEquals(expected: String, actual: T): Unit` | 比较显示文本，失配时显示期望文本与实际文本 |
+| `fun <T> assertNull(actual: T?): Unit` | 非空时调用 `fail("expected null")` |
+| `fun <T> assertNotNull(actual: T?): Unit` | 为空时调用 `fail("expected non-null")` |
+| `fun <T, E> assertOk(actual: Result<T, E>): Unit` | 为 Err 时调用 `fail("expected Ok")` |
+| `fun <T, E> assertErr(actual: Result<T, E>): Unit` | 为 Ok 时调用 `fail("expected Err")` |
+
+后四个断言只观察可空值是否为 null 或内建 Result 的分支，不抽取、比较或显示载荷。
+断言成功后调用方可继续使用原值。
+
+### 测试进程与报告
+
+子进程从 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
+
+默认逐项输出人类结果及计数。JSON 模式在 stdout 发 JSON Lines，逐条带 `schema="koven.test-event"`、整数 `version=1`。诊断和宿主错误走 stderr；语言诊断复用现有 human/JSON 机制。下列字段均必需：
+
+| event | 字段 |
+|---|---|
+| listed | name、location（path、line、column） |
+| test | name、location、outcome、duration_ms（非负整毫秒）、exit_code、signal（直接子进程的退出码或信号数，另一项为 null）、timeout_seconds（仅 timeout 填正整秒，其余 null）、stdout、stderr、stdout_truncated、stderr_truncated；流以 UTF-8 解码，非法序列替换为 U+FFFD |
+| summary | mode（list/run）、status、selected、filtered_out、passed、failed、not_run。selected = passed + failed + not_run |
+
+选集确定后发出一个终结 summary。列举成功为 listed、退出 0；执行无选中为 no-tests、退出 1；所有选中通过为 passed、退出 0；有完成用例失败为 failed、退出 1。逐例的编译、发射、链接、启动或监督故障为 error、退出 2，已有诊断按原格式写出。中断为 interrupted、退出 128 加信号编号。中断或工具故障时，已发布结果保留，尚无终态的测试计入 not_run。选集确定前不发 stdout 事件；语言诊断退出 1，选择、项目及 usage 错误退出 2，中断同样退出 128 加信号编号。

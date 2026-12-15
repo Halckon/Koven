@@ -12,7 +12,7 @@ accepted
 v0.32 留给 driver 的 manifest→source-set 架构空白，不改变语言语义、五 crate 边界或公开
 project build 契约。SPEC-0025 尚未完成，因此本次接受不批准 SPEC-0052，也不授权项目构建。
 
-局部扩展：[ADR-0044](0044-project-language-version.md) 为 `[project]` 增加可选字段 `language-version`。
+局部扩展：[ADR-0044](0044-project-language-version.md) 为 `[project]` 增加可选字段 `language-version`。本地依赖与工作区聚合见后继 [ADR-0046](0046-local-source-modules.md)。
 
 ## 背景
 
@@ -127,3 +127,5 @@ selector 与 process shape；它们都不是“从磁盘产生 base snapshot”�
   [ADR-0021](./0021-lsp-explicit-source-set-protocol.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无
+
+局部扩展：[ADR-0047](0047-project-test-roots.md) 为单项目声明独立的测试根。

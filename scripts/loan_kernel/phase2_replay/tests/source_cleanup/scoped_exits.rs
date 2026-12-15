@@ -1,6 +1,6 @@
 //! 用构造声明的源码区间识别实例，用实际退出点区分提前返回和逐层离域。
 use crate::cleanup_input::scoped_from_source;
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::{
         OwnerResources, dag_flags,
         trace::{self, Disposition},

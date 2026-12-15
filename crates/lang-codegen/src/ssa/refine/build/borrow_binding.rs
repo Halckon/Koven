@@ -412,8 +412,6 @@ impl Builder<'_, '_> {
         };
         self.borrowed.insert(symbol, loan);
         self.result_source_loans.insert(symbol, created);
-        #[cfg(feature = "d10-catalog-experiment")]
-        self.entry_commit(symbol);
         self.body
             .binding_plans
             .commit(symbol, &self.borrowed, &self.result_source_loans, span)?;
@@ -531,8 +529,6 @@ impl Builder<'_, '_> {
             } else {
                 self.borrowed.remove(&fact.binding())
             };
-            #[cfg(feature = "d10-catalog-experiment")]
-            self.entry_retire(fact.binding(), point, loan, transfer);
             self.body.binding_plans.retire(
                 fact.binding(),
                 point,
@@ -650,8 +646,6 @@ impl Builder<'_, '_> {
             } else {
                 self.result_source_loans.remove(&fact.binding())
             };
-            #[cfg(feature = "d10-catalog-experiment")]
-            self.entry_sources_retired(fact.binding(), sources.as_deref(), transfer);
             if let Some(sources) = sources {
                 for source in sources.into_iter().rev() {
                     self.push(ROp::BorrowEnd { loan: source }, Vec::new(), span)?;

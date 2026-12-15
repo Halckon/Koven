@@ -1,6 +1,27 @@
 //! Original declaration/body planning, with opt-in successful append observations.
 use super::*;
 impl DropPlanner<'_, '_> {
+    /// Only a direct statement of the actual function block can share its
+    /// lexical exit. Nested blocks, implicit returns and lambda tails cannot.
+    fn function_block(
+        &mut self,
+        body: StatementId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let statements = self.checker.parsed.ast().statements();
+        self.function_tail = if let Statement::Block { elements } = statements.get(body)?.payload()
+            && let Some(last) = elements.last()
+            && let Statement::Expression { expression } = statements.get(*last)?.payload()
+        {
+            Some(*expression)
+        } else {
+            None
+        };
+        let result = self.statement(body, state);
+        self.function_tail = None;
+        result
+    }
+
     pub(super) fn item(&mut self, id: ItemId) -> Result<(), OwnershipCheckingError> {
         match self.checker.parsed.ast().items().get(id)?.payload().clone() {
             Item::Modified { declaration, .. } => self.item(declaration)?,
@@ -13,8 +34,6 @@ impl DropPlanner<'_, '_> {
                 if self.liveness.skipped_functions.contains(&id.index()) {
                     return Ok(());
                 }
-                #[cfg(feature = "d10-catalog-experiment")]
-                let drop_start = (self.facts.len(), self.conditional_receiver_facts.len());
                 self.begin_owner_function(id);
                 let mut state = ValueState {
                     inherited_shared: inherited_shared_site::recognize(self.checker, id)
@@ -91,7 +110,7 @@ impl DropPlanner<'_, '_> {
                 match form {
                     FunctionForm::ImplicitUnitAbsent => {}
                     FunctionForm::ImplicitUnitBlock(body) => {
-                        if self.statement(body, &mut state)? {
+                        if self.function_block(body, &mut state)? {
                             self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                         }
                     }
@@ -133,7 +152,7 @@ impl DropPlanner<'_, '_> {
                                 self.begin_bounded_coverage(id, body, &mut state);
                             let coverage = self.begin_branch_coverage(&mut state);
                             let nested_coverage = self.begin_nested_coverage(&mut state);
-                            let continues = self.statement(body, &mut state)?;
+                            let continues = self.function_block(body, &mut state)?;
                             if continues {
                                 self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                             }
@@ -155,14 +174,6 @@ impl DropPlanner<'_, '_> {
                 self.iteration_actions.close_nested_callable(
                     crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
                 );
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.record_callable_drops(
-                    super::super::super::d10_catalog_experiment::DropCallable::Function {
-                        item: crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
-                        has_body,
-                    },
-                    drop_start,
-                );
             }
             Item::Classifier(classifier) => {
                 if let Some(body) = classifier.body {
@@ -177,8 +188,6 @@ impl DropPlanner<'_, '_> {
                 }
             }
             Item::Deinit { body, .. } => {
-                #[cfg(feature = "d10-catalog-experiment")]
-                let drop_start = (self.facts.len(), self.conditional_receiver_facts.len());
                 self.begin_unsupported_owner(
                     crate::ownership_checking::UnitOwnerCallable::Deinit(
                         crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
@@ -190,13 +199,6 @@ impl DropPlanner<'_, '_> {
                     self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                 }
                 self.finish_owner_observation();
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.record_callable_drops(
-                    super::super::super::d10_catalog_experiment::DropCallable::Deinit(
-                        crate::type_checking::UnitItemId::new(self.checker.source_unit, id),
-                    ),
-                    drop_start,
-                );
             }
             Item::Error | Item::Variable { .. } | Item::Constant { .. } => {}
         }

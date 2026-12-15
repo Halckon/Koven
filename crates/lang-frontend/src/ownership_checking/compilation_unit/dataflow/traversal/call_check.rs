@@ -565,8 +565,6 @@ impl Checker<'_> {
                         .remove(&self.unit_expression(source));
                 }
                 self.loans.truncate(loan_start);
-                #[cfg(feature = "d10-catalog-experiment")]
-                self.loan_producers.rollback(loan_start);
                 self.receiver_facts.truncate(receiver_start);
                 self.value_deliveries.truncate(delivery_start);
                 if self.diagnostics.len() == diagnostic_count {

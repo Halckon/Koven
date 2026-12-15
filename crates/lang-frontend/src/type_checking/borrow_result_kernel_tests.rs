@@ -35,7 +35,10 @@ fn text_primitive_signatures_never_return_raw_bytes() {
         StandardPrimitiveKind::CopySlice,
         StandardPrimitiveKind::StdoutWrite,
         StandardPrimitiveKind::StderrWrite,
-    ] {
+    ]
+    .into_iter()
+    .chain(super::FileOperation::ALL.map(StandardPrimitiveKind::File))
+    {
         let (params, result) = kind.signature();
         assert!(!params.is_empty() && params.len() <= 3);
         assert!(!matches!(result, PrimitiveOperandType::Bytes));
@@ -59,6 +62,71 @@ fn math_primitive_signatures_keep_their_float_width() {
                 |param| matches!(param, PrimitiveOperandType::Builtin(builtin) if *builtin == width)
             ));
             assert!(matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == width));
+        }
+    }
+}
+
+/// SPEC-0926：文件原语只交换标量句柄与借用的 String/字节数组；只有 `fileWrite` 读取字节数组，
+/// 只有 `fileLoadedByte` 产出 UByte，`fileLoad` 与 `stdinReadLine` 产出 Long 句柄，其余结果都是 Int。
+#[test]
+fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
+    use super::{BuiltinType, FileOperation};
+    use PrimitiveOperandType::{Builtin as B, Bytes};
+    for operation in FileOperation::ALL {
+        let (params, result) = StandardPrimitiveKind::File(operation).signature();
+        let reads_bytes = params.iter().any(|param| matches!(param, Bytes));
+        assert_eq!(reads_bytes, operation == FileOperation::Write);
+        let expected = match operation {
+            FileOperation::LoadedByte => BuiltinType::UByte,
+            FileOperation::Load | FileOperation::ReadLine => BuiltinType::Long,
+            _ => BuiltinType::Int,
+        };
+        assert!(matches!(result, B(builtin) if builtin == expected));
+    }
+}
+
+/// SPEC-0927：socket 原语只交换标量、`NetHandle` token 与 `netLocalAddr` 的地址数组；只有
+/// `netAdopt` 产出 token，只有 `netClose` 消费 token；`netLocalAddr` 共享借用 token、独占借用
+/// 地址数组，只返回状态码。
+#[test]
+fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
+    use super::BuiltinType::{Int, Long};
+    use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
+    for kind in [
+        StandardPrimitiveKind::NetTcpOpen,
+        StandardPrimitiveKind::NetAdopt,
+        StandardPrimitiveKind::NetLocalAddr,
+        StandardPrimitiveKind::NetClose,
+    ] {
+        let (params, result) = kind.signature();
+        assert!(!params.is_empty() && params.len() <= 3);
+        let local_addr = kind == StandardPrimitiveKind::NetLocalAddr;
+        assert_eq!(
+            params.iter().any(|param| matches!(param, Bytes)),
+            local_addr
+        );
+        assert_eq!(kind.exclusive_operand(1), local_addr);
+        assert!(!kind.exclusive_operand(0));
+        let takes_token = params.iter().any(|param| matches!(param, NetHandle));
+        assert_eq!(
+            takes_token,
+            matches!(
+                kind,
+                StandardPrimitiveKind::NetClose | StandardPrimitiveKind::NetLocalAddr
+            )
+        );
+        assert_eq!(
+            matches!(result, NetHandle),
+            kind == StandardPrimitiveKind::NetAdopt
+        );
+        assert_eq!(
+            kind.consumes_operands(),
+            kind == StandardPrimitiveKind::NetClose
+        );
+        if kind == StandardPrimitiveKind::NetClose || local_addr {
+            assert!(matches!(result, B(Int)));
+        } else if kind != StandardPrimitiveKind::NetAdopt {
+            assert!(matches!(result, B(Long)));
         }
     }
 }

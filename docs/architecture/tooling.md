@@ -10,10 +10,10 @@
 
 - 单文件 `build` / `run`，接收显式 source、可选 source-root、entry 和输出选择；`check <source.ko> [--source-root <dir>]` 与 `check --project <manifest>` 只跑同一全部 frontend gate（不选入口、不生成 object），退出 0 干净/1 诊断/2 usage 或 operational；`help`/`--help`/`-h` 写 stdout 并退出 0；
 - `format` / `format --check`，结果写 stdout，不原地改文件；`doc` 导出 syntax-only 声明 JSON，见 [API 入口](../tutorials/api/README.md)；
-- `--message-format=json` 的版本化 JSON Lines 语言诊断；
+- `--message-format=json` 的版本化 JSON Lines 语言诊断，以及 [`kovenc test` 用户项目测试事件](diagnostics-and-tests.md#用户项目测试)；
 - 显式 `project.toml` 的本地 project build/run；`source-set --project <project.toml>` 导出 ADR-0021 v1 base JSON。 project build 的裸相对 `.ko` 输出按 cwd 检查 canonical 父目录，与 `./` 拼写一致；source root 内仍拒绝，避免污染后续 discovery。
 
-project loader 校验 version 1 manifest（`[project] language-version` 可选且只接受 `"1"`，缺失时 `check`/`build`/`run --project` 在人类可读格式下于 stderr 提示一行，退出码不变，见 [ADR-0044](../adr/accepted/0044-project-language-version.md)）、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。
+project loader 校验 version 1 manifest（`[project] language-version` 可选且只接受 `"1"`，缺失时 `check`/`build`/`run --project` 在人类可读格式下于 stderr 提示一行，退出码不变，见 [ADR-0044](../adr/accepted/0044-project-language-version.md)）、root/logical path、symlink/overlap 和 physical file identity，发布稳定只读 source set；导出保留完整文本与逻辑身份，以 canonical file URI 展示，不分析源码。workspace 在同一清单列出成员，检查按成员闭包独立执行，单次 build 从所选项目的用户源码选择入口；专用图通过 `source-set --project <manifest> --graph` 导出。[本地源码模块](../adr/accepted/0046-local-source-modules.md)
 std 依次登记 ranges、result、text、display、io、pair。完整标准键碰撞时按相关占用 root 数有界选择首个空闲 `koven-std-N` 供标准源共享，保留用户 root/path 与显示名。宿主按真实 SourceId 分别授权 Result、Display、Pair 或文本原语，Path 复用文本原语。原 SourceMap 移入 `UnitNameSnapshot` 保全源码和名称事实。[SPEC-0831](../specs/active/0831-path-join.md) · [SPEC-0832](../specs/active/0832-standard-pair-to.md)
 `project_build` 与 single bootstrap 共用 `unit_build`（`check_unit_frontend` 跑全部 frontend gate，`emit_unit_object` 其后选入口并生成 object），借 snapshot/同轮类型环境推进；标准 loader/core 共用中立错误，CLI 不从 cwd/祖先猜 manifest。
 共同链在完整 names 前缀后 gate；typed diagnostics 由宿主拦截且先于 entry，再由 `complete_compilation_unit_types`
@@ -57,14 +57,14 @@ Member本身的最终类型仍检查，动态receiver及实参不会因该恢复
 
 `lang-lsp` 是标准 stdio server，声明 UTF-16 坐标、实时诊断及完整 IDE 语义能力（`definition`、`typeDefinition`、`implementation`、`references`、`documentHighlight`、`hover`、`documentSymbol`、`workspace/symbol`、`completion` 含 `.` 恢复/自动导入/Snippet、`signatureHelp`、`inlayHint`、`prepareRename`/`rename`、`codeAction` 含自动导入/`L0101` 接口实现/未使用导入清理/显式类型标注、`foldingRange`、`semanticTokens/full` 与 `full/delta` 及 `formatting`）。
 
-它有两种明确模式：
+语言服务器支持单文档及编译单元会话。
 
 - 默认单文档：每个 URI 以原 SourceId 与 `MemoryDocument` 进入共同 Unit names/raw types/ownership，
   URI 只作展示，不充当 root/path；同轮完整诊断与导航交 `UnitAnalysisSnapshot`，无旧 checker fallback；
   raw 错误不伪造执行资格，健康输入仍保真实上游资格，宿主只用既有 builtin 环境；
-- `koven.sourceSet` version 1：初始化 payload 提供 immutable base sources，open/change 形成 overlay，每次候选更新重建共同 compilation-unit snapshot，其名称前缀由 frontend `UnitNameSnapshot` 拥有；另提供显式 opt-in `--workspace-manifest`（未提供 `koven.sourceSet` 时从 `workspaceFolders`/`rootUri` 加载 `project.toml`，source-roots 外单文件回退单文档分析；启用增量 `TextDocumentSyncKind::INCREMENTAL`、`textDocument/didSave` 基线刷新及 `workspace/didChangeWatchedFiles` 外部文件/manifest 热重载）与 `--diagnostic-context`（在诊断首行附加出错短源码片段），无参数启动严格保持既有 ADR-0021 FULL sync 行为。
+- `koven.sourceSet` version 1：初始化 payload 提供 immutable base sources，open/change 形成 overlay，每次候选更新重建共同 compilation-unit snapshot，其名称前缀由 frontend `UnitNameSnapshot` 拥有；另提供显式 opt-in `--workspace-manifest`（未提供显式源码输入时从 `workspaceFolders`/`rootUri` 加载 `project.toml`，source-roots 外单文件回退单文档分析；启用增量 `TextDocumentSyncKind::INCREMENTAL`、`textDocument/didSave` 基线刷新及 `workspace/didChangeWatchedFiles` 外部文件/manifest 热重载）与 `--diagnostic-context`（在诊断首行附加出错短源码片段），无参数启动严格保持既有 ADR-0021 FULL sync 行为。
 
-source-set 模式不读取磁盘。`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
+多模块客户端以所选成员执行 `kovenc source-set --project <manifest> --graph`，把 stdout 的 JSON 对象放入 `initializationOptions.koven.sourceGraph`；会话保留每个文件的项目归属和直接依赖，并以打开文档覆盖图中的文本。显式图与 `sourceSet` 互斥。在 `--workspace-manifest` 下，磁盘发现遇到工作区或依赖表时调用同目录 kovenc 导出图；客户端通过 `koven.member` 选择成员，通过清单文件事件重载。失败时显示错误并保留上次成功会话。[配置与重载](../archive/specs/0936-workspace-discovery.md)。`unit_session` 组合唯一名称 owner，后续阶段借其 sources/inputs 与
 validated_names；同次 standard_environments 的 type 半边留宿主。names recovery 保留有效导航，
 typed diagnostics 先由宿主收集，再调用同一 `analyze_basic_unit_ownership`；成功以
 `into_types()` 保存原 typed 而不克隆，NotBasic 取回原 boxed recovery。const（包括仅声明未读）
@@ -166,7 +166,7 @@ LSan两组通过测试专用C入口和Linux linker `--wrap=main` 在worker执行
 默认stack/register/TLS扫描保留。线程创建/join失败直接成为普通执行错误，不触发退出时泄漏检测。
 Linux driver 对导出 Cargo 整体限时，并对 sanitizer 命令逐项限时；超时终止对应子进程组。
 普通 codegen suite 的 counter 调用没有独立期限。Linux test job 将源文件、IR、精确命令、版本和结果保留到 CI artifact。
-该必需步骤失败传递到 required summary，并覆盖 [V1 两个 conformance 程序的 rooted Unit 输入](../specs/active/0567-v1-release-evidence.md#v3-交接与验收表)。
+该必需步骤失败传递到 required summary，并覆盖全部十个 V1 conformance 程序 single/project 两种布局的 rooted Unit 输入（[SPEC-0567](../specs/active/0567-v1-release-evidence.md#v3-交接与验收表)、[SPEC-0925](../archive/specs/0925-v1-program-sanitizers.md)）；导出端与生产 object 共用 `owned_unit_process_program` / `const_owned_unit_process_program` 规划进程入口，含用户 `Display` 的 `Result` 入口；`koven.concurrent` 等标准源按程序授权。
 本机已验证资源计数、三层 IR 检查与属性关闭红测；Linux CI实际通过8组ASan与4组LSan动态对照。
 LSan曾因残留主线程栈指针视为可达而漏报；worker入口已验证故意泄漏报告4字节/1对象，
 正常与关闭检测对照无报告。macOS仅有普通IR/counter测试证据，动态ASan/LSan未验收。

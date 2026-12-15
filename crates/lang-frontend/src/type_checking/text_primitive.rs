@@ -1,4 +1,5 @@
-//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）与浮点数学（SPEC-0879）。
+//! 标准源专属原语：文本存储、标准流写入（SPEC-0842/0878）、浮点数学（SPEC-0879）、文件读写（SPEC-0926）
+//! 与 socket 入口（SPEC-0927）。
 //! 公开算法留在可信 Koven 源码中。文件名与调用描述访问器 `text_primitive()` 保持原名：
 //! 前者是 F6 形式化工作流的路径触发条件，后者遍布 E3 Refine 的准入判定。
 use super::{BuiltinType, ExternalTypeBinding, IntrinsicCallable, TypeEnvironment};
@@ -28,6 +29,63 @@ pub enum StandardPrimitiveKind {
         /// `true` 为 Double，`false` 为 Float。
         double: bool,
     },
+    /// SPEC-0926：`koven.io.File` 的宿主文件原语。
+    File(FileOperation),
+    /// SPEC-0927: `netTcpOpen(high, low, familyPort)`：socket + 选项 + bind + listen；`familyPort` 为
+    /// `family << 16 | port`。返回描述符或负状态码，失败时入口内已关闭描述符。
+    NetTcpOpen,
+    /// SPEC-0927: 把 `NetTcpOpen` 刚返回的非负描述符收为 `NetHandle` token。
+    NetAdopt,
+    /// SPEC-0927: `netLocalAddr(handle, &raw)`：共享借用 token、独占借用 `Array<UByte>`，一次
+    /// getsockname 把完整本端地址写入数组前缀；返回 0 或负状态码，状态与地址数据分开交回。
+    NetLocalAddr,
+    /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
+    NetClose,
+}
+
+/// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
+///
+/// 读取先由 `Load` 一次读满并交出正 `Long` 句柄（失败为负分类码），再按字节取出后 `Release`；
+/// 写入以借用的字节数组创建或截断目标文件。句柄只在授权的 file 源内流转。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileOperation {
+    /// `fileLoad(path, maxBytes)`：成功返回正句柄，失败返回负分类码。
+    Load,
+    /// `fileLoadedSize(handle)`：已读字节数。
+    LoadedSize,
+    /// `fileLoadedByte(handle, index)`：越界 Abort。
+    LoadedByte,
+    /// `fileRelease(handle)`：释放句柄，返回 0。
+    Release,
+    /// `fileWrite(path, bytes)`：成功返回 0，失败返回负分类码。
+    Write,
+    /// SPEC-0942：`stdinReadLine(maxBytes)` 读一行（去终止符）到与 `Load` 相同的句柄；
+    /// 失败或 EOF 前无字节时返回负码。
+    ReadLine,
+}
+
+impl FileOperation {
+    /// 全部操作，按原语注册顺序。
+    pub const ALL: [Self; 6] = [
+        Self::Load,
+        Self::LoadedSize,
+        Self::LoadedByte,
+        Self::Release,
+        Self::Write,
+        Self::ReadLine,
+    ];
+
+    /// 宿主原语名；只在授权的 file 源内可调用。
+    pub(crate) const fn primitive_name(self) -> &'static str {
+        match self {
+            Self::Load => "fileLoad",
+            Self::LoadedSize => "fileLoadedSize",
+            Self::LoadedByte => "fileLoadedByte",
+            Self::Release => "fileRelease",
+            Self::Write => "fileWrite",
+            Self::ReadLine => "stdinReadLine",
+        }
+    }
 }
 
 /// `koven.math` 浮点原语的运算；语义见 Guide 13 基础数学。
@@ -91,12 +149,14 @@ impl MathOperation {
 pub(crate) enum PrimitiveOperandType {
     Builtin(BuiltinType),
     Bytes,
+    /// SPEC-0927 的 release token。
+    NetHandle,
 }
 
 impl StandardPrimitiveKind {
     pub(crate) fn signature(self) -> (&'static [PrimitiveOperandType], PrimitiveOperandType) {
-        use BuiltinType::{Double, Float, Int, String, UByte};
-        use PrimitiveOperandType::{Builtin as B, Bytes};
+        use BuiltinType::{Double, Float, Int, Long, String, UByte};
+        use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
         match self {
             Self::Math {
                 operation,
@@ -107,12 +167,32 @@ impl StandardPrimitiveKind {
                 (&[B(Float), B(Float)], B(Float))
             }
             Self::Math { .. } => (&[B(Float)], B(Float)),
+            // 句柄是宿主指针，放在 Long 中；Koven Int 只有 32 位。
+            Self::File(FileOperation::Load) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
+            Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
+            Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
+            Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
+            Self::NetTcpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetAdopt => (&[B(Long)], NetHandle),
+            Self::NetLocalAddr => (&[NetHandle, Bytes], B(Int)),
+            Self::NetClose => (&[NetHandle], B(Int)),
         }
+    }
+
+    /// 只有 `NetClose` 消费其 token 形参；其余原语形参全部是共享借用。
+    pub(crate) const fn consumes_operands(self) -> bool {
+        matches!(self, Self::NetClose)
+    }
+
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有 `NetLocalAddr` 的地址数组是。
+    pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
+        matches!(self, Self::NetLocalAddr) && index == 1
     }
 
     pub(crate) fn is_authorized_source(
@@ -124,6 +204,10 @@ impl StandardPrimitiveKind {
             Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
+            Self::File(_) => environment.primitive_sources.file == Some(source),
+            Self::NetTcpOpen | Self::NetAdopt | Self::NetLocalAddr | Self::NetClose => {
+                environment.primitive_sources.net == Some(source)
+            }
             _ => environment.is_authorized_text_source(source),
         }
     }

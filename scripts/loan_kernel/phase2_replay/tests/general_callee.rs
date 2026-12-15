@@ -10,8 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::ownership::check_flow;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 fun take(own r: R) {}\n\
@@ -26,7 +25,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let base = source.rfind("\nfun ").expect("测试函数") + 1;
     let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -77,11 +76,9 @@ fn calling_a_tracked_function_value_by_name_reads_it() {
 
 #[test]
 fn moves_the_kernel_cannot_express_stay_out_of_scope() {
-    // 内核的移交要求同类型、替换要求可变局部；投影若照常发出，内核只会返回 Invalid。
+    // 替换要求可变局部；投影若照常发出，内核只会返回 Invalid。移入他型局部见
+    // `general_retyped_moves`。
     for function in [
-        // 前端接受：移入可空类型的局部。
-        "fun f(own x: R) { val y: R? = x }",
-        "fun <T> f(own x: T) { var y: T? = null; y = x }",
         // 前端 L0131、L0134：对不可变 own 形参赋值。
         "fun <T> f(own x: T) { eat(x); x = mkid(x) }",
         "fun f(own x: R) { x = R(1) }",

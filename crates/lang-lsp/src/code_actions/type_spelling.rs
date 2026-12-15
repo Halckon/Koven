@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use lang_frontend::{
-    name_resolution::{CompilationUnitNames, DeclarationId, UnitSymbolId},
+    name_resolution::{CompilationUnitNames, DeclarationId, SourceUnitId, UnitSymbolId},
     type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 
@@ -30,6 +30,7 @@ pub(super) fn format_type_in_scope(
     ty: UnitTypeId,
     typed: &CompilationUnitTypes,
     names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
     visible_types: &[(String, DeclarationId)],
     substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
     renamed_type_params: Option<&BTreeMap<UnitSymbolId, String>>,
@@ -55,6 +56,7 @@ pub(super) fn format_type_in_scope(
                     *inner,
                     typed,
                     names,
+                    source_unit,
                     visible_types,
                     substitutions,
                     renamed_type_params,
@@ -74,6 +76,7 @@ pub(super) fn format_type_in_scope(
                     p.ty(),
                     typed,
                     names,
+                    source_unit,
                     visible_types,
                     substitutions,
                     renamed_type_params,
@@ -91,6 +94,7 @@ pub(super) fn format_type_in_scope(
                 *return_type,
                 typed,
                 names,
+                source_unit,
                 visible_types,
                 substitutions,
                 renamed_type_params,
@@ -104,7 +108,8 @@ pub(super) fn format_type_in_scope(
             declaration,
             arguments,
         } => {
-            let base = resolve_nominal_type_spelling(*declaration, names, visible_types)?;
+            let base =
+                resolve_nominal_type_spelling(*declaration, names, source_unit, visible_types)?;
             if arguments.is_empty() {
                 Some(base)
             } else {
@@ -114,6 +119,7 @@ pub(super) fn format_type_in_scope(
                         *arg,
                         typed,
                         names,
+                        source_unit,
                         visible_types,
                         substitutions,
                         renamed_type_params,
@@ -138,6 +144,7 @@ pub(super) fn format_type_in_scope(
                         *arg,
                         typed,
                         names,
+                        source_unit,
                         visible_types,
                         substitutions,
                         renamed_type_params,
@@ -154,6 +161,7 @@ pub(super) fn format_type_in_scope(
                     target,
                     typed,
                     names,
+                    source_unit,
                     visible_types,
                     None,
                     renamed_type_params,
@@ -172,6 +180,7 @@ pub(super) fn format_type_in_scope(
             *root,
             typed,
             names,
+            source_unit,
             visible_types,
             substitutions,
             renamed_type_params,
@@ -185,6 +194,7 @@ pub(super) fn format_type_in_scope(
 pub(super) fn resolve_nominal_type_spelling(
     target_id: DeclarationId,
     names: &CompilationUnitNames,
+    source_unit: SourceUnitId,
     visible_types: &[(String, DeclarationId)],
 ) -> Option<String> {
     // Prefer an unambiguous visible name (including explicit alias like `import model.Point as P`).
@@ -205,6 +215,9 @@ pub(super) fn resolve_nominal_type_spelling(
         .declarations()
         .iter()
         .find(|d| d.id() == target_id)?;
+    if !crate::scope_query::declaration_accessible(names, source_unit, decl) {
+        return None;
+    }
     if Some(decl.name_span().source_id()) == names.builtin_display_source()
         && !visible_types
             .iter()

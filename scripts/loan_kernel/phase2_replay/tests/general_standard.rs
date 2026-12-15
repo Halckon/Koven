@@ -10,7 +10,7 @@ mod output_host;
 
 use general_input::{project, project_with_standard};
 use host::standard::SOURCES;
-use koven_offline_kernel::{Failure, ownership::check_flow};
+use lang_frontend_kernel::Failure;
 use std::{fs, path::Path};
 
 const PRE: &str = "import koven.io.Path\n\
@@ -44,12 +44,15 @@ fn the_standard_sources_match_the_cli_unit() {
             cli_order.push(path);
         }
     }
+    // CLI 在生产登记序列之后追加测试模式断言。生产隔离由 project_cli 的真实入口验证。
+    const TEST_ASSERTIONS: &str = "koven/test/assert.ko";
+    assert_eq!(cli_order.pop(), Some(TEST_ASSERTIONS));
     // 宿主次序取自实际装配出的单元，display 的位置也由此核对。
     let unit = host::standard::standard_unit("fun g() {}\n", "g.ko").expect("标准单元");
     let host_order: Vec<&str> = unit.standard_order.iter().map(String::as_str).collect();
     assert_eq!(host_order, cli_order);
     let host_paths: Vec<&str> = SOURCES.iter().map(|(path, _)| *path).collect();
-    // 标准库目录中其余文件：display 由前端追加，prelude 不进入编译单元。
+    // assert.ko 只在 Test 模式装配；磁盘清单仍须完整包含它。display 由前端追加，prelude 不进入编译单元。
     let mut on_disk = Vec::new();
     collect(
         Path::new(&format!("{REPO}/crates/lang-std/koven")),
@@ -58,7 +61,11 @@ fn the_standard_sources_match_the_cli_unit() {
     );
     on_disk.sort();
     let mut expected: Vec<String> = host_paths.iter().map(|p| p.to_string()).collect();
-    expected.extend(["koven/core/display.ko".into(), "koven/prelude.ko".into()]);
+    expected.extend([
+        "koven/core/display.ko".into(),
+        "koven/prelude.ko".into(),
+        TEST_ASSERTIONS.into(),
+    ]);
     expected.sort();
     assert_eq!(on_disk, expected);
 }
@@ -85,7 +92,7 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
     let projection = project_with_standard(&source, "case.ko", "f")
         .unwrap_or_else(|e| panic!("{function}: {e}"));
     assert!(projection.tracked > 0, "{function}");
-    match check_flow(projection.input) {
+    match projection.check() {
         Ok(()) => None,
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
@@ -124,7 +131,7 @@ fn standard_source_functions_are_projected_in_their_own_unit() {
     let projection = project_with_standard(text, "text.ko", "buildString")
         .unwrap_or_else(|e| panic!("{path}: {e}"));
     assert!(projection.tracked > 0);
-    assert_eq!(check_flow(projection.input), Ok(()));
+    assert_eq!(projection.check(), Ok(()));
     // display 由前端追加，不在清单中；它的内容同样只作为单元里的那一份分析。
     let unit =
         host::standard::standard_unit(host::standard::DISPLAY, "display.ko").expect("display 单元");

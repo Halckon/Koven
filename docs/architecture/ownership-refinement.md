@@ -83,7 +83,7 @@ class 构造、Copyable 字段读取（经窄化 view、局部 owner 的临时 s
 receiver 的 loan）、`!!`（Consume，null 边 Abort）；赋值与 `Inout`（SPEC-0358）：标量 `Inout` 参数经
 `LoanMutate` 整体替换，`&local` 借出 root place 并在调用后读回（MoveOnly 经 `RootPlaceTake`），`&p` 继续
 传递 `Inout` 参数的 loan；`owner.f = v` 先求值 RHS，再经 exclusive loan `HeapFieldReplace`，并由替换
-消费 `BeforeReplacement` 析构；receiver 调用中 Borrow receiver 在实参前借出，`Inout` receiver 的
+消费 `BeforeReplacement` 析构；多层成员路径 `root.f1...fn.leaf = v`（SPEC-0952）复用同一 `HeapFieldReplace`，根沿用局部借出、`Inout` 参数或 `Inout` receiver 的 loan，其后每层为 `ExclusiveHeapFieldLoan` 并逆序结束；verifier 接受这类借用链作为字段借用基，嵌套一层的字段路径保守记为未知；receiver 调用中 Borrow receiver 在实参前借出，`Inout` receiver 的
 exclusive loan 在调用点激活。payload 为标量或普通 class 的 `Rc<T>`（SPEC-0359）：构造为 `SharedAllocate`、`share()` 为
 `SharedRetain`，Copyable payload 的 `value` 经 `SharedPayloadPlace` 读取，`rc.value.f` 经 payload place 的
 临时 shared loan 读取字段。泛型函数实例（SPEC-0361）：typed 事实中的模板类型经 `RefineInputs::concrete`
@@ -181,7 +181,7 @@ selector，包括分组、逗号 alternatives 和穷举后的续流。同一 arm
 新建的来源借用并执行来源的实参完成边清理。外层调用借用单独的 nullable 槽。
 借用结果生产者的辅助参数也可使用同源 Shared Temporary 事实包装 Copyable 值。
 
-默认关闭的有界生命周期审计只消费原事实及实际 SSA，不扩大生产准入； 完整证明域、token 竞争与残余 gap 见[生命周期审计边界](ownership-lifetime-audit.md)。
+原默认关闭的 D10 有界生命周期审计已于 2026-12-11 删除，退役说明见[生命周期审计边界](ownership-lifetime-audit.md)。
 
 实现入口：`crates/lang-codegen/src/ssa/refine.rs` 及 `refine/` 子模块、`ssa/inline_nullable.rs`、
 `llvm/runtime/inline_nullable.rs`；测试在 `ssa/refine_tests.rs` 与 `llvm/inline_nullable_tests.rs`。

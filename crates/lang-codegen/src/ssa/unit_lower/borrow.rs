@@ -145,13 +145,6 @@ impl UnitExpressionLowerer<'_> {
                 fact.begin_span(),
             ));
         };
-        #[cfg(feature = "d10-catalog-experiment")]
-        crate::ssa::d10_project_audit::compatibility::loan(
-            self.function.id,
-            fact,
-            _instruction,
-            loan,
-        );
         Ok((loan, vec![loan], fact.end_span()))
     }
 

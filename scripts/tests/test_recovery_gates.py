@@ -84,7 +84,7 @@ class CompositionContracts(unittest.TestCase):
                 executable.chmod(0o755)
             result = subprocess.run(["bash", "scripts/check_integration.sh"], cwd=ROOT,
                                     # Stub tests model composition, not the hosting runner.
-                                    env={**os.environ, "GITHUB_ACTIONS": "false", "PATH": f"{path}:{os.environ['PATH']}", "CALL_LOG": str(log), "FAIL_MATCH": fail}, capture_output=True)
+                                    env={**os.environ, "GITHUB_ACTIONS": "false", "CARGO_TARGET_DIR": "fixture-target", "PATH": f"{path}:{os.environ['PATH']}", "CALL_LOG": str(log), "FAIL_MATCH": fail}, capture_output=True)
             return result.returncode, log.read_text().splitlines()
 
     def test_host_ci_environment_does_not_pollute_stub_contract(self):
@@ -105,13 +105,13 @@ class CompositionContracts(unittest.TestCase):
         added_targets = ("multifile_type_signatures", "parser_interface_delegation",
                          "parser_index_recovery", "unit_iteration_nested_capture_scope",
                          "unit_iteration_sources", "unit_map_iteration_sources",
-                         "builtin_result")
+                         "builtin_result", "local_project_visibility")
         for target in added_targets:
             self.assertEqual(1, other_targets.count(target))
         retained_targets = [target for target in other_targets
                             if target not in added_targets]
         self.assertEqual(151, len(retained_targets))
-        self.assertEqual(158, len(other_targets))
+        self.assertEqual(159, len(other_targets))
         self.assertEqual(1, retained_targets.count("formatting"))
         self.assertEqual(1, targets.count("ownership_value_api"))
         self.assertEqual(1, other_targets.count("type_text_extension"))
@@ -141,14 +141,15 @@ class CompositionContracts(unittest.TestCase):
                        "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error"):
             self.assertEqual(1, targets.count(target))
         self.assertEqual(26, len(cargo))
-        self.assertEqual(["python3 scripts/check_tutorial.py",
+        self.assertEqual(["python3 scripts/check_lsp_source_graph.py fixture-target/debug/kovenc fixture-target/debug/lang-lsp",
+                          "python3 scripts/check_tutorial.py",
                           "python3 scripts/check_kovenlings.py",
                           "python3 scripts/check_api_examples.py"],
                          [line for line in calls if line.startswith("python3 ")])
 
     def test_each_phase_propagates_failure_and_stops_following_phases(self):
         # Failure stubs are CI-only; local authoring inspects this contract as text.
-        for fail in ("--lib", "lang-codegen", "lang-cli", "ownership_iteration", "numeric_literals", "parser_class_family", "parser_prefix_truncation_matrix", "parser_long_invalid_number_boundaries", "parser_token_inventory", "guide_litmus", "check_tutorial", "check_kovenlings", "check_api_examples"):
+        for fail in ("--lib", "lang-codegen", "lang-cli", "check_lsp_source_graph", "ownership_iteration", "numeric_literals", "parser_class_family", "parser_prefix_truncation_matrix", "parser_long_invalid_number_boundaries", "parser_token_inventory", "guide_litmus", "check_tutorial", "check_kovenlings", "check_api_examples"):
             with self.subTest(fail=fail):
                 status, calls = self.invoke(fail)
                 self.assertEqual(37, status)

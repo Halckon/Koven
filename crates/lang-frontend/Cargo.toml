@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+lang-frontend-kernel.workspace = true
+
 [lints]
 workspace = true
 
@@ -12,4 +15,3 @@ workspace = true
 loan-observation-test-support = []
 e2-two-source-test-support = []
 two-source-unit = []
-d10-catalog-experiment = []

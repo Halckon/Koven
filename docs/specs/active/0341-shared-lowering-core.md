@@ -22534,3 +22534,11 @@ Unit checker 使用惰性、不可变的稀疏 span 索引复用原直线函数�
 - 本批仅覆盖在普通 Unit 中通过标准具名 Range 构造借用一个新建 List，循环自然耗尽后仍读取同一 Range，最后才移交 List 的有界形状。零轮走同一耗尽合同。未扩大 `break`、`continue`、`return` 的准入，也不改 Guide、Compatibility、SSA/LLVM 清理发射或 ABI。
 - 前端只在精确闭合的循环、普通只读观察及最后真实 Move 同时成立时缩短借用。普通 lowering 独立核对实际 provider 的 Fallthrough/Exhaustion、来源 loan、Range 的最后结束点和同一 List 的移交；缺记录、错来源或有竞争清理时不放行。
 - 基线 `df40921e` 的独立候选在 macOS arm64 通过 4 项定向：前端原凭据和负对照、SSA 验证及 LLVM、非零轮原生、零轮原生。每项覆盖 MemoryDocument / Rooted。原生确认原 List 活到实际消费者入口，最终只释放一次。Linux 和合成合并树的双平台 CI 尚待 PR 验证。
+
+### D10：删除默认关闭的 `d10-catalog-experiment` 研究代码（2026-12-11）
+
+- 前置核对：§6 验收标准不引用 `d10-catalog-experiment`，该 feature 只出现在历史账本的构建配置与实验记录中；本 Spec 的验收不依赖它。2026-11-21「实验 object CLI 与普通 project 的退役边界审计」所说的单独决策，由本次删除落实。
+- 删除范围：`lang-frontend`、`lang-codegen`、`lang-cli` 三个 crate 的 `d10-catalog-experiment` feature 及其门控代码（catalog、split-source、source ledger、`ssa/d10_project_audit` 生命周期审计、实验 emitter），两个 opt-in 命令 `experimental-d10-object` / `experimental-d10-split-object` 及其 `lang-cli-kernel` 纯内核、Kani harness 与 F6 Lean 切片，以及 `test-d10` 中只服务该 feature 的步骤和 `scripts/check_d10_publication_ci.sh`。
+- 保留：`test-d10` job 本身及不依赖该 feature 的步骤（Unit root-set、标准 callable 配额、parent receipt、child cycle、scalar owner entry、普通 D10 project 的两条 `d10_project_cli` 用例）；catalog identity 控制只剩不需 feature 的 `origin_probe::ci_only_catalog_authorization_rejects_foreign_inputs` 一条。原以 `any(test, feature = "d10-catalog-experiment")` 门控、仍被普通测试使用的代码改为 `cfg(test)` 保留。
+- 迁回普通测试：原 feature 门控测试里只用普通 Unit API 的两条回归迁入 `ssa/entry_call_lowering_regression_tests.rs`（`cfg(test)`），并在 `test-d10` 中按精确名执行：具名 `Int` 实参的两条根 `Shared` 借用在 Rooted 与 MemoryDocument 布局下各有且仅有一个 `CallReturn` 结束事实并通过 SSA/LLVM 验证；显式 `if` 终止写入成功降级、相邻 Elvis 写法按原 span 精确拒绝为 `UnsupportedNode`。
+- 默认构建、生产 selector、Unit Compatibility 与 E2/E3 路径不变；E2 两源实验、E3 Compatibility 与旧单 checker 不在本次范围。删除前基线 `main@7d9a0ae1`，原实现以 git 历史为准。

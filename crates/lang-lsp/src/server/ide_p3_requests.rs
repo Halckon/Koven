@@ -202,6 +202,24 @@ pub(super) fn folding_range_response(
     Ok(Some(ranges))
 }
 
+pub(super) fn selection_range_response(
+    params: serde_json::Value,
+    state: &SessionState,
+) -> Result<Option<Vec<SelectionRange>>, RequestError> {
+    let params: SelectionRangeParams = serde_json::from_value(params)
+        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
+    let Some(ctx) = resolve_doc_context(state, &params.text_document.uri)? else {
+        return Ok(None);
+    };
+    let ranges = navigation_extras::selection_range::selection_ranges(
+        ctx.snapshot,
+        ctx.source_id,
+        &params.positions,
+    )
+    .map_err(map_position_error)?;
+    Ok(Some(ranges))
+}
+
 pub(super) fn type_definition_response(
     params: serde_json::Value,
     state: &SessionState,
@@ -293,24 +311,6 @@ pub(super) fn semantic_tokens_range_response(
     )
     .map_err(map_position_error)?;
     Ok(Some(SemanticTokensRangeResult::Tokens(tokens)))
-}
-
-pub(super) fn selection_range_response(
-    params: serde_json::Value,
-    state: &SessionState,
-) -> Result<Option<Vec<SelectionRange>>, RequestError> {
-    let params: SelectionRangeParams = serde_json::from_value(params)
-        .map_err(|error| RequestError::InvalidParams(error.to_string()))?;
-    let Some(ctx) = resolve_doc_context(state, &params.text_document.uri)? else {
-        return Ok(None);
-    };
-    let ranges = navigation_extras::selection_range::selection_ranges(
-        ctx.snapshot,
-        ctx.source_id,
-        &params.positions,
-    )
-    .map_err(map_position_error)?;
-    Ok(Some(ranges))
 }
 
 pub(super) fn call_hierarchy_prepare_response(

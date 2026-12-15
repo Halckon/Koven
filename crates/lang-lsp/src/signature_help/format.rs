@@ -5,14 +5,13 @@ use std::collections::BTreeMap;
 use lang_frontend::{
     lexer::{Lexeme, LexemeKind, Symbol, TokenKind},
     name_resolution::{
-        CompilationUnitNames, DeclarationId, DeclarationVisibility, SourceUnitId, UnitDeclaration,
-        UnitSymbolId,
+        CompilationUnitNames, DeclarationId, SourceUnitId, UnitDeclaration, UnitSymbolId,
     },
     parser::ParsedFile,
     type_checking::{
-        CompilationUnitTypes, NominalKind, ParameterMode, UnitCallableSignature,
-        UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature, UnitTypeId,
-        UnitTypeKind,
+        BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind, ParameterMode,
+        UnitCallableSignature, UnitDeclarationSignature, UnitFieldSignature, UnitNominalSignature,
+        UnitTypeId, UnitTypeKind,
     },
 };
 use lsp_types::{ParameterInformation, ParameterLabel, SignatureInformation};
@@ -106,6 +105,31 @@ pub(super) fn callable_signature_entry_with_substitutions(
     let ret =
         format_unit_type_with_substitutions(callable.return_type(), typed, names, substitutions)
             .unwrap_or_else(|| "Unit".to_owned());
+    let ret_clause = match callable.result_source() {
+        CallableResultSource::Borrow(contract) => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("borrow {ret} from {origin}")
+        }
+        CallableResultSource::Carrier(contract) if contract.from_span().is_some() => {
+            let origin = match contract.origin() {
+                BorrowReturnOrigin::Receiver => "this",
+                BorrowReturnOrigin::Parameter(i) => callable
+                    .parameters()
+                    .get(i)
+                    .and_then(|p| p.name())
+                    .unwrap_or("_"),
+            };
+            format!("{ret} from {origin}")
+        }
+        _ => ret,
+    };
     let receiver_prefix = match callable.receiver().map(|r| r.mode()) {
         Some(ParameterMode::Value) => "own ",
         Some(ParameterMode::Inout) => "inout ",
@@ -114,9 +138,43 @@ pub(super) fn callable_signature_entry_with_substitutions(
     SignatureEntry {
         info: SignatureInformation {
             label: format!(
-                "{receiver_prefix}fun {}({}): {ret}",
+                "{receiver_prefix}fun {}({}): {ret_clause}",
                 callable.name(),
                 param_labels.join(", ")
+            ),
+            documentation: None,
+            parameters: Some(params),
+            active_parameter: None,
+        },
+        param_names,
+    }
+}
+
+pub(super) fn intrinsic_signature_entry(
+    spec: &crate::completion::intrinsic_members::IntrinsicMemberSpec,
+) -> SignatureEntry {
+    let mut params = Vec::with_capacity(spec.params.len());
+    let mut param_names = Vec::with_capacity(spec.params.len());
+    for param in &spec.params {
+        let raw_name = param.split(':').next().unwrap_or("").trim();
+        let name = raw_name
+            .strip_prefix("own ")
+            .or_else(|| raw_name.strip_prefix("inout "))
+            .unwrap_or(raw_name)
+            .trim();
+        param_names.push(name.to_owned());
+        params.push(ParameterInformation {
+            label: ParameterLabel::Simple(param.clone()),
+            documentation: None,
+        });
+    }
+    SignatureEntry {
+        info: SignatureInformation {
+            label: format!(
+                "fun {}({}): {}",
+                spec.name,
+                spec.params.join(", "),
+                spec.result_type
             ),
             documentation: None,
             parameters: Some(params),
@@ -650,7 +708,13 @@ pub(super) fn push_super_interface_signatures(
     );
     for m in iface_nominal.members() {
         if m.name() == callee_name
-            && (inside || m.visibility() != DeclarationVisibility::Private)
+            && crate::scope_query::member_accessible(
+                names,
+                source_unit,
+                iface_decl,
+                m.visibility(),
+                inside,
+            )
             && !crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
         {
             entries.push(callable_signature_entry_with_substitutions(
@@ -670,7 +734,13 @@ pub(super) fn push_super_interface_signatures(
         );
         for m in super_nominal.members() {
             if m.name() != callee_name
-                || (!inside_super && m.visibility() == DeclarationVisibility::Private)
+                || !crate::scope_query::member_accessible(
+                    names,
+                    source_unit,
+                    super_decl,
+                    m.visibility(),
+                    inside_super,
+                )
                 || crate::scope_query::is_abstract_interface_method(parsed_files, m.name_span())
             {
                 continue;
@@ -706,7 +776,13 @@ pub(super) fn push_nominal_static_signatures(
         crate::scope_query::is_inside_nominal_decl(parsed_files, decl, source_unit, cursor_offset);
     for member in nominal.companion_members() {
         if member.name() == callee_name
-            && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+            && crate::scope_query::member_accessible(
+                names,
+                source_unit,
+                decl,
+                member.visibility(),
+                inside_decl,
+            )
         {
             entries.push(callable_signature_entry(member, typed, names));
         }
@@ -715,7 +791,13 @@ pub(super) fn push_nominal_static_signatures(
         let mut seen_sigs = Vec::new();
         for member in nominal.members() {
             if member.name() == callee_name
-                && (inside_decl || member.visibility() != DeclarationVisibility::Private)
+                && crate::scope_query::member_accessible(
+                    names,
+                    source_unit,
+                    decl,
+                    member.visibility(),
+                    inside_decl,
+                )
             {
                 seen_sigs.push(super::callable_signature_key(member, typed, names, &[]));
                 entries.push(callable_signature_entry(member, typed, names));
@@ -756,7 +838,13 @@ pub(super) fn push_nominal_static_signatures(
             );
             for member in iface_nominal.members() {
                 if member.name() == callee_name
-                    && (inside_iface || member.visibility() != DeclarationVisibility::Private)
+                    && crate::scope_query::member_accessible(
+                        names,
+                        source_unit,
+                        iface_decl,
+                        member.visibility(),
+                        inside_iface,
+                    )
                 {
                     let key = super::callable_signature_key(member, typed, names, &iface_subst);
                     if !seen_sigs.contains(&key) {

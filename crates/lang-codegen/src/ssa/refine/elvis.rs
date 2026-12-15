@@ -232,7 +232,13 @@ pub(super) fn copyable_value_join(
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
     let mut local_slot = false;
-    let call_temporary = scalar && copyable_call_temporary(inputs, source, left, wrapper);
+    let call_temporary = scalar
+        && (copyable_call_temporary(inputs, source, left, wrapper)
+            // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
+            || inputs
+                .typed
+                .safe_member(at(source))
+                .is_some_and(|fact| fact.result_type() == wrapper));
     if call_temporary {
         // SPEC-0921：左侧调用临时值已由普通调用 lowering 求值一次，结果是自有的
         // Copyable 可空值，汇合不需要额外清理。

@@ -75,8 +75,6 @@ pub(super) mod conditional_break;
 pub(super) mod finite_mode;
 mod loop_control;
 mod short_circuit;
-#[cfg(feature = "d10-catalog-experiment")]
-mod source_collection;
 mod string;
 mod traversal;
 use super::{
@@ -193,22 +191,6 @@ pub(super) fn analyze(
     let mut no_carry = super::loop_no_carry::CompletedNoCarry::default();
     let mut nested_ranges = BTreeMap::new();
     let mut borrow_results = crate::ownership_checking::borrow_result::UnitBorrowResults::default();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut loop_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut nested_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut dual_nested_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut after_child_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut wrapped_dual_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut split_source_catalogs = Vec::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut wrapped_after_child_catalogs = Vec::new();
     let mut mixed_break_candidates = Vec::new();
     let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
@@ -236,12 +218,9 @@ pub(super) fn analyze(
     let mut conditional_receiver_drops = Vec::new();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
+    let mut when_observation = None;
     let mut prepared_partial_resources = BTreeMap::new();
     let mut prepared_loop_resources = BTreeMap::new();
-    #[cfg(feature = "d10-catalog-experiment")]
-    let analysis_owner = std::sync::Arc::new(());
-    #[cfg(feature = "d10-catalog-experiment")]
-    let mut source_records = Vec::new();
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
     let finite_enabled = !constant_control && !capture_index.is_empty();
     let finite_candidate = finite_mode::select_if_needed(inputs, names, finite_enabled);
@@ -256,6 +235,8 @@ pub(super) fn analyze(
     let field_kinds = traversal::collect_field_mutability(inputs, names)?;
     let range_producers =
         crate::ownership_checking::range_producer::collect_unit(sources, inputs, names, typed)?;
+    // 整个数据流分析只借用同一份类型产物。诊断和 deferred 仍在各发布点重新判断。
+    let type_facts_valid = typed.has_valid_type_facts();
     let mut parsed_sources = std::collections::HashMap::new();
     for input in inputs {
         parsed_sources
@@ -268,14 +249,6 @@ pub(super) fn analyze(
                 source_unit: source.id().index(),
             },
         )?;
-        #[cfg(feature = "d10-catalog-experiment")]
-        let source_start = (
-            loans.len(),
-            receiver_facts.len(),
-            construction_plans.len(),
-            drops.len(),
-            conditional_receiver_drops.len(),
-        );
         let mut checker = Checker::new(
             sources,
             parsed,
@@ -313,10 +286,6 @@ pub(super) fn analyze(
             &mut non_null_assertions,
             &mut callable_sources,
         )?;
-        #[cfg(feature = "d10-catalog-experiment")]
-        {
-            checker.analysis_owner = analysis_owner.clone();
-        }
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
         checker.constant_control = constant_control;
@@ -341,7 +310,7 @@ pub(super) fn analyze(
         if probe_indexed_local {
             checker.indexed_publication_obligations = Some(Vec::new());
         }
-        let mut drop_analysis = checker.run()?;
+        let mut drop_analysis = checker.run_with_type_validity(type_facts_valid)?;
         if let Some(pending) = checker.indexed_publication_obligations.take() {
             indexed_publication_obligations.extend(pending);
         }
@@ -392,8 +361,6 @@ pub(super) fn analyze(
                 .values()
                 .filter_map(|scope| scope.take_sealed()),
         );
-        #[cfg(feature = "d10-catalog-experiment")]
-        let iteration_collection = source_collection::capture_iteration(&checker, &drop_analysis);
         common_backing_choices.extend(drop_analysis.common_backing_choices.into_iter().map(
             |mut receipt| {
                 for (ordinal, _) in &mut receipt.rows {
@@ -409,23 +376,7 @@ pub(super) fn analyze(
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
-        #[cfg(feature = "d10-catalog-experiment")]
-        catalogs.extend(drop_analysis.catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        loop_catalogs.extend(drop_analysis.loop_catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        nested_catalogs.extend(drop_analysis.nested_catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        dual_nested_catalogs.extend(drop_analysis.dual_nested_catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        after_child_catalogs.extend(drop_analysis.after_child_catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_dual_catalogs.extend(drop_analysis.wrapped_dual_catalog);
-        #[cfg(feature = "d10-catalog-experiment")]
-        split_source_catalogs.extend(drop_analysis.split_source_catalog);
         pending_owned_aborts.extend(drop_analysis.pending_owned_aborts);
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_after_child_catalogs.extend(drop_analysis.wrapped_after_child_catalog);
         no_carry.extend(checker.finish_no_carry_proofs(&drop_analysis.no_carry)?);
         nullable_whens.extend(checker.nullable_whens.finish()?);
         formed_owned_locals.extend(checker.formed_owned_locals);
@@ -497,6 +448,7 @@ pub(super) fn analyze(
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
+        when_observation = when_observation.or(drop_analysis.when_observation);
         prepared_partial_resources.extend(drop_analysis.prepared_partial_resources);
         prepared_loop_resources.extend(drop_analysis.prepared_loop_resources);
         deferred.extend(checker.checker_deferred);
@@ -512,23 +464,6 @@ pub(super) fn analyze(
         borrow_results
             .lexical_alias_replacements
             .extend(drop_analysis.lexical_alias_replacements);
-        #[cfg(feature = "d10-catalog-experiment")]
-        let loan_producers = checker.loan_producers.finish();
-        #[cfg(feature = "d10-catalog-experiment")]
-        source_records.push(source_collection::capture_source(
-            source.id(),
-            source_start,
-            (
-                &loans,
-                &receiver_facts,
-                &construction_plans,
-                &drops,
-                &conditional_receiver_drops,
-            ),
-            drop_analysis.drop_traversals,
-            iteration_collection,
-            loan_producers,
-        ));
     }
     // Correlate ordinary facts first. A diagnostic replay may supply ends
     // only to the recovery lane; never use those ends for a staged obligation.
@@ -595,12 +530,24 @@ pub(super) fn analyze(
     let rotation = rotation.finish(typed, &mut diagnostics, &deferred);
     let named_direct = named_direct.finish(typed, &mut diagnostics, &deferred);
     let conditional_break_pending = conditional_break_pending.and_then(|pending| {
-        pending.veto_or_keep(
-            &mut diagnostics,
-            deferred.is_empty() && typed.has_valid_type_facts(),
-        )
+        pending.veto_or_keep(&mut diagnostics, deferred.is_empty() && type_facts_valid)
     });
-    if !diagnostics.is_empty() || !deferred.is_empty() || !typed.has_valid_type_facts() {
+    // Once all sources have contributed, a sole sealed when obligation
+    // must not erase unrelated ordinary facts. Keep the original marker
+    // visible to every alternate intake and to raw analysis consumers.
+    let when_observation = when_observation.filter(|row| {
+        diagnostics.is_empty()
+            && type_facts_valid
+            && prepared_partial_resources.is_empty()
+            && prepared_loop_resources.is_empty()
+            && deferred.as_slice() == [row.marker]
+    });
+    let ordinary_deferred = if when_observation.is_some() {
+        &[][..]
+    } else {
+        deferred.as_slice()
+    };
+    if !diagnostics.is_empty() || !ordinary_deferred.is_empty() || !type_facts_valid {
         same_backing_ranges.clear();
     }
     let diagnostics: Vec<Diagnostic> =
@@ -608,10 +555,10 @@ pub(super) fn analyze(
             .into_iter()
             .cloned()
             .collect();
-    if !deferred.is_empty() {
+    if !ordinary_deferred.is_empty() {
         conditional_receiver_deliveries.clear();
     }
-    if !deferred.is_empty() || !diagnostics.is_empty() || !typed.has_valid_type_facts() {
+    if !ordinary_deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
         indexed_copy_reads.clear();
     }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
@@ -672,7 +619,7 @@ pub(super) fn analyze(
                         if formed_owned_locals.contains(&root))
                 }))
     });
-    let callable_provenance = if diagnostics.is_empty() && typed.has_valid_type_facts() {
+    let callable_provenance = if diagnostics.is_empty() && type_facts_valid {
         callable_provenance::finish(
             &callable_sources,
             typed,
@@ -692,7 +639,12 @@ pub(super) fn analyze(
         typed,
         diagnostics.is_empty() && deferred.is_empty(),
     );
-    if !formed_publication::finalize(typed, &diagnostics, &deferred, &mut formed_owned_locals) {
+    if !formed_publication::finalize(
+        typed,
+        &diagnostics,
+        ordinary_deferred,
+        &mut formed_owned_locals,
+    ) {
         nullable_whens.clear();
         borrow_return_origins.clear();
         loan_action_observations.clear();
@@ -720,7 +672,7 @@ pub(super) fn analyze(
             plan.fresh_local_borrow = None;
         }
     }
-    if !diagnostics.is_empty() || !typed.has_valid_type_facts() || !deferred.is_empty() {
+    if !diagnostics.is_empty() || !type_facts_valid || !deferred.is_empty() {
         common_backing_choices.clear();
         replacement_choices.clear();
         previous_picks.clear();
@@ -736,7 +688,7 @@ pub(super) fn analyze(
     // projection, but no sealed loop/B capability may survive global rejection.
     owner_observations = super::owner_transport::publish_observations(
         owner_observations,
-        diagnostics.is_empty() && typed.has_valid_type_facts(),
+        diagnostics.is_empty() && type_facts_valid,
         deferred.is_empty(),
     );
     nullable_whens.sort_by_key(|plan| plan.descriptor().expression());
@@ -747,6 +699,7 @@ pub(super) fn analyze(
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
         indexed_copy_reads,
+        when_observation,
         prepared_partial_resources,
         prepared_loop_resources,
         conditional_break_pending,
@@ -769,38 +722,11 @@ pub(super) fn analyze(
         named_callable_prefixes,
         computed_callee_retirements,
         guarded_capture_inputs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        source_collection_ledger: super::d10_catalog_experiment::SourceCollectionLedger::new(
-            analysis_owner.clone(),
-            source_records,
-            call_inputs.arguments,
-            call_inputs.receivers,
-        ),
-        #[cfg(feature = "d10-catalog-experiment")]
-        split_source_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        analysis_owner,
-        #[cfg(feature = "d10-catalog-experiment")]
-        catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        loop_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        nested_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        dual_nested_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        after_child_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_dual_catalogs,
-        #[cfg(feature = "d10-catalog-experiment")]
-        wrapped_after_child_catalogs,
         no_carry,
         indexed_borrow_preparation,
-        checked_indexed_local: (diagnostics.is_empty()
-            && deferred.is_empty()
-            && typed.has_valid_type_facts())
-        .then_some(checked_indexed_local)
-        .flatten(),
+        checked_indexed_local: (diagnostics.is_empty() && deferred.is_empty() && type_facts_valid)
+            .then_some(checked_indexed_local)
+            .flatten(),
         borrow_results,
         box_shared_arguments,
         nested_ranges,
@@ -891,10 +817,6 @@ struct Checker<'a> {
         (UnitExpressionId, UnitExpressionId),
         (ExpressionId, ExpressionId, Option<ExpressionId>),
     >,
-    #[cfg(feature = "d10-catalog-experiment")]
-    loan_producers: loan_producers::Collection,
-    #[cfg(feature = "d10-catalog-experiment")]
-    analysis_owner: std::sync::Arc<()>,
     list_forms: Option<&'a list_forms::ListForms>,
     callable_sources: &'a mut callable_provenance::Collection,
     iterations: BTreeMap<

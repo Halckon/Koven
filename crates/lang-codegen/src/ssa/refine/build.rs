@@ -27,8 +27,6 @@ mod copyable_narrowing;
 mod counter_tail_receipt;
 mod drop_emission;
 mod element_swap;
-#[cfg(feature = "d10-catalog-experiment")]
-mod entry_lifecycle;
 mod expression;
 mod field_assignment;
 mod guarded_capture;
@@ -42,6 +40,7 @@ pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
 mod result_propagation;
+mod safe_member;
 mod shared_wrapper;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
@@ -70,6 +69,7 @@ use short_range_index::ShortRanges;
 pub(in crate::ssa) mod rc;
 mod while_loop;
 use rc::receiver;
+mod case_payload_take;
 mod channel;
 mod scalar_text;
 mod statements;
@@ -552,6 +552,14 @@ impl Builder<'_, '_> {
     /// Consumes every drop fact published at `point`, in publication order.
     fn drops(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {
         self.end_result_bindings(point)?;
+        if let Some((proof, _)) = self.inputs.when_resource
+            && point == proof.preceding().point()
+        {
+            if !self.maybe_finish_partial_resource(point, proof.original())? {
+                return Err(error(LoweringErrorKind::InvalidModel, proof.original()));
+            }
+            return Ok(());
+        }
         self.drops_after_result_bindings(point)
     }
 

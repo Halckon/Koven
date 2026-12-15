@@ -31,6 +31,7 @@ fn entry_resolver_filters_visibility_body_generics_and_process_shape() {
         "root/tools/Entries.ko",
         "package tools\ninternal fun argv(args: Array<String>): Unit {}\n",
     );
+    let root_sources = [root_source, tools_source];
     let inputs = [
         SourceUnitInput::new("root", "Root.ko", root_source, &root),
         SourceUnitInput::new("root", "tools/Entries.ko", tools_source, &tools),
@@ -46,42 +47,51 @@ fn entry_resolver_filters_visibility_body_generics_and_process_shape() {
         .validate()
         .expect("validated types");
 
+    let select = |name: &str| {
+        select_project_entry(
+            &segments(name),
+            &root_sources,
+            &inputs,
+            &names,
+            typed.types(),
+        )
+    };
     assert!(matches!(
-        select_project_entry(&segments("defaultEntry"), &inputs, &names, typed.types()),
+        select("defaultEntry"),
         Ok(NativeUnitEntry::NoArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("tools.argv"), &inputs, &names, typed.types()),
+        select("tools.argv"),
         Ok(NativeUnitEntry::BorrowedArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("mixed"), &inputs, &names, typed.types()),
+        select("mixed"),
         Ok(NativeUnitEntry::NoArguments(_))
     ));
     assert!(matches!(
-        select_project_entry(&segments("secret"), &inputs, &names, typed.types()),
+        select("secret"),
         Err(UnitBuildError::ProjectEntry(
             ProjectEntryError::Inaccessible(_)
         ))
     ));
     for selector in ["absent", "invalid", "generic", "notFunction"] {
         assert!(matches!(
-            select_project_entry(&segments(selector), &inputs, &names, typed.types()),
+            select(selector),
             Err(UnitBuildError::ProjectEntry(
                 ProjectEntryError::InvalidShape(_)
             ))
         ));
     }
     assert!(matches!(
-        select_project_entry(&segments("missing"), &inputs, &names, typed.types()),
+        select("missing"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
     ));
     assert!(matches!(
-        select_project_entry(&segments("unknown.missing"), &inputs, &names, typed.types()),
+        select("unknown.missing"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Missing(_)))
     ));
     assert!(matches!(
-        select_project_entry(&segments("ambiguous"), &inputs, &names, typed.types()),
+        select("ambiguous"),
         Err(UnitBuildError::ProjectEntry(ProjectEntryError::Ambiguous {
             count: 2,
             ..
@@ -152,10 +162,12 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/core/display.ko",
                 "koven-std/koven/core/pair.ko",
                 "koven-std/koven/core/result.ko",
+                "koven-std/koven/io/file.ko",
                 "koven-std/koven/io/path.ko",
                 "koven-std/koven/io/stderr.ko",
                 "koven-std/koven/io/stdout.ko",
                 "koven-std/koven/math/math.ko",
+                "koven-std/koven/net/net.ko",
                 "koven-std/koven/text/text.ko",
                 "User.ko",
             ]
@@ -222,4 +234,36 @@ fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedF
 
 fn segments(selector: &str) -> Vec<String> {
     selector.split('.').map(str::to_owned).collect()
+}
+
+#[test]
+fn discovered_declaration_cannot_be_reused_against_an_identical_second_load() {
+    use crate::project_build::PreparedProjectUnit;
+    use lang_frontend::analysis::{UnitSourceDescriptor, analyze_unit_names};
+    use std::collections::HashSet;
+
+    let prepare = || {
+        let mut sources = SourceMap::new();
+        let source = sources
+            .add_source("tests/Exact.ko", "fun testExact(): Unit {}\n")
+            .unwrap();
+        let descriptor = UnitSourceDescriptor::new("tests", "Exact.ko", source);
+        let (names, types) = standard_environments();
+        PreparedProjectUnit {
+            root_sources: vec![source],
+            snapshot: analyze_unit_names(sources, vec![descriptor], names).unwrap(),
+            types,
+            test_sources: HashSet::from([source]),
+            resource_sources: None,
+        }
+    };
+    let first = prepare();
+    let (_, tests) = super::discover_tests(&first).unwrap();
+    assert_eq!(tests.len(), 1);
+    let second = prepare();
+    let checked = super::check_unit_frontend(&second.snapshot, &second.types).unwrap();
+    assert!(matches!(
+        tests[0].resolve(checked.names, checked.types()),
+        Err(UnitBuildError::TestEntry(_))
+    ));
 }

@@ -1,6 +1,7 @@
 //! Project 宿主输入、路径保护与共同 Unit 编排的薄适配。
 
 use std::{
+    collections::HashSet,
     error::Error,
     fmt, fs, io,
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use lang_frontend::{
 };
 
 use crate::{
-    project::{ProjectLoadError, ProjectSourceSet, load_project_source_set},
+    project::{ProjectLoadError, ProjectMode, ProjectSourceSet, load_project_sources},
     unit_build::{UnitBuildError, UnitEntrySelection, emit_unit_object},
 };
 
@@ -66,13 +67,14 @@ pub(crate) fn emit_project_object(
     object: &Path,
     protected_outputs: &[&Path],
 ) -> Result<(), ProjectBuildError> {
-    let prepared = prepare_project_unit(manifest, protected_outputs)?;
+    let prepared = prepare_project_unit(manifest, protected_outputs, false)?;
     emit_unit_object(
         &prepared.snapshot,
         &prepared.types,
         UnitEntrySelection::Project {
             selector,
-            user_pair: prepared.user_pair,
+            root_sources: &prepared.root_sources,
+            resource_sources: prepared.resource_sources.as_ref(),
         },
         object,
     )
@@ -80,22 +82,63 @@ pub(crate) fn emit_project_object(
 }
 
 pub(crate) struct PreparedProjectUnit {
+    pub(crate) root_sources: Vec<SourceId>,
     pub(crate) snapshot: UnitNameSnapshot,
     pub(crate) types: TypeEnvironment,
+    pub(crate) test_sources: HashSet<SourceId>,
+    pub(crate) resource_sources: Option<ProjectResourceSources>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ProjectResourceSources {
     pub(crate) user_pair: Option<[SourceId; 2]>,
+    pub(crate) users: Vec<SourceId>,
+    pub(crate) standard: Vec<SourceId>,
 }
 
 /// 加载显式 project source set，追加标准源并完成名称前缀；build/run 与 `check` 共用。
 pub(crate) fn prepare_project_unit(
     manifest: &Path,
     protected_outputs: &[&Path],
+    qualify_source_names: bool,
 ) -> Result<PreparedProjectUnit, ProjectBuildError> {
-    let project = load_project_source_set(manifest).map_err(ProjectBuildError::Project)?;
-    validate_project_paths(manifest, &project, protected_outputs)?;
+    prepare_unit(
+        manifest,
+        protected_outputs,
+        ProjectMode::Production,
+        qualify_source_names,
+    )
+}
+
+/// 从同一次装载保留测试源身份，后续枚举与逐例发射可借用这份快照。
+pub(crate) fn prepare_test_project_unit(
+    manifest: &Path,
+) -> Result<PreparedProjectUnit, ProjectBuildError> {
+    prepare_unit(manifest, &[], ProjectMode::Test, false)
+}
+
+fn prepare_unit(
+    manifest: &Path,
+    protected_outputs: &[&Path],
+    mode: ProjectMode,
+    qualify_source_names: bool,
+) -> Result<PreparedProjectUnit, ProjectBuildError> {
+    let project = load_project_sources(manifest, mode).map_err(ProjectBuildError::Project)?;
+    if mode == ProjectMode::Production {
+        validate_project_paths(&project, protected_outputs)?;
+    }
+    let mut test_sources = HashSet::new();
     let mut sources = SourceMap::new();
     let mut descriptors = Vec::with_capacity(project.sources().len());
+    let mut root_sources = Vec::new();
+    let has_dependencies = project.project_manifests().len() > 1;
     for source in project.sources() {
-        let source_name = format!("{}/{}", source.root_identity(), source.logical_path());
+        let local_path = format!("{}/{}", source.root_identity(), source.logical_path());
+        let source_name = if has_dependencies || qualify_source_names {
+            format!("{}:{local_path}", source.owner())
+        } else {
+            local_path
+        };
         // 不将宿主物理路径用作项目逻辑身份或诊断名称。
         let file_path = fs::canonicalize(source.presentation_path()).map_err(|error| {
             ProjectBuildError::InvalidPaths(format!(
@@ -110,45 +153,101 @@ pub(crate) fn prepare_project_unit(
         let source_id = sources
             .add_source_with_file_name(source_name, source.text(), file_name)
             .map_err(UnitBuildError::Source)?;
-        descriptors.push(UnitSourceDescriptor::new(
-            source.root_identity(),
-            source.logical_path(),
-            source_id,
-        ));
+        if mode == ProjectMode::Test
+            && project
+                .test_roots()
+                .binary_search_by(|root| root.identity().cmp(source.root_identity()))
+                .is_ok()
+        {
+            test_sources.insert(source_id);
+        }
+        if source.owner() == project.name() {
+            root_sources.push(source_id);
+        }
+        let descriptor =
+            UnitSourceDescriptor::new(source.root_identity(), source.logical_path(), source_id);
+        descriptors.push(if has_dependencies {
+            descriptor.with_project(
+                source.owner(),
+                &project.direct_dependencies()[source.owner()],
+            )
+        } else {
+            descriptor
+        });
     }
+    let user_count = descriptors.len();
     // Classify only the IDs assigned to explicit user inputs, not root names
     // or path labels that the added embedded sources may also resemble.
     let user_pair =
         if lang_cli_kernel::project_path_guard::project_user_pair_enabled(descriptors.len()) {
             Some([descriptors[0].source_id(), descriptors[1].source_id()])
+        } else if mode == ProjectMode::Test {
+            // Keep the entire unit for checking. Only the production pair may
+            // supply resource facts when additional test inputs are present.
+            let mut production = descriptors
+                .iter()
+                .map(UnitSourceDescriptor::source_id)
+                .filter(|id| !test_sources.contains(id));
+            match (production.next(), production.next(), production.next()) {
+                (Some(a), Some(b), None) => Some([a, b]),
+                _ => None,
+            }
         } else {
             None
         };
     let (mut name_environment, mut type_environment) = standard_environments();
-    crate::standard_sources::append_standard_sources(
+    crate::standard_sources::append_project_standard_sources(
         &mut sources,
         &mut descriptors,
         &mut name_environment,
         &mut type_environment,
+        mode,
     )?;
+    // Capture host-issued identities before name analysis sorts the descriptors.
+    // A user root or path resembling a standard source confers no authority.
+    let admits_standard = user_count == 1
+        || lang_cli_kernel::project_path_guard::project_user_pair_enabled(user_count);
+    let resource_sources = (admits_standard || user_pair.is_some()).then(|| {
+        let (users, standard) = descriptors.split_at(user_count);
+        // The test-only production pair does not widen the standard-source gate.
+        let (users, standard) = if admits_standard {
+            (
+                users.iter().map(|source| source.source_id()).collect(),
+                standard.iter().map(|source| source.source_id()).collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        ProjectResourceSources {
+            user_pair,
+            users,
+            standard,
+        }
+    });
     let snapshot =
         analyze_unit_names(sources, descriptors, name_environment).map_err(UnitBuildError::from)?;
     Ok(PreparedProjectUnit {
+        root_sources,
         snapshot,
         types: type_environment,
-        user_pair,
+        test_sources,
+        resource_sources,
     })
 }
 
 fn validate_project_paths(
-    manifest: &Path,
     project: &ProjectSourceSet,
     outputs: &[&Path],
 ) -> Result<(), ProjectBuildError> {
-    let manifest = fs::canonicalize(manifest).map_err(|error| ProjectBuildError::InspectPath {
-        path: manifest.to_path_buf(),
-        kind: error.kind(),
-    })?;
+    let manifests = project
+        .manifest_paths()
+        .map(|path| {
+            fs::canonicalize(path).map_err(|error| ProjectBuildError::InspectPath {
+                path: path.to_path_buf(),
+                kind: error.kind(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let sources = project
         .sources()
         .iter()
@@ -176,7 +275,7 @@ fn validate_project_paths(
     for output in outputs {
         if let Ok(output) = fs::canonicalize(output)
             && lang_cli_kernel::project_path_guard::decide_project_output_guard(
-                output == manifest,
+                manifests.contains(&output),
                 sources.contains(&output),
                 false,
                 false,
@@ -200,7 +299,13 @@ fn validate_project_paths(
                     path: parent.to_path_buf(),
                     kind: error.kind(),
                 })?;
-            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root));
+            let inside_root = roots.iter().any(|root| canonical_parent.starts_with(root))
+                || project.test_roots().iter().any(|root| {
+                    let path = root.presentation_path();
+                    canonical_parent.starts_with(path)
+                        || fs::canonicalize(path)
+                            .is_ok_and(|physical| canonical_parent.starts_with(physical))
+                });
             if lang_cli_kernel::project_ko_output_guard::ko_output_enters_source_discovery(
                 is_ko,
                 inside_root,

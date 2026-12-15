@@ -21,6 +21,8 @@ mod tests {
         assert!(stdout.is_file(), "标准 stdout 必须由 Koven 源码声明");
         let stderr = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/stderr.ko");
         assert!(stderr.is_file(), "标准 stderr 必须由 Koven 源码声明");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/file.ko");
+        assert!(file.is_file(), "koven.io.File 必须由 Koven 源码声明");
         let math = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/math/math.ko");
         assert!(math.is_file(), "koven.math 必须由 Koven 源码声明");
         let concurrent =
@@ -28,6 +30,13 @@ mod tests {
         assert!(
             concurrent.is_file(),
             "koven.concurrent 必须由 Koven 源码声明"
+        );
+        let net = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/net/net.ko");
+        assert!(net.is_file(), "koven.net 必须由 Koven 源码声明");
+        let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
+        assert!(
+            assertions.is_file(),
+            "测试模式的断言必须由标准库 Koven 源码实现"
         );
         let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/pair.ko");
         assert!(pair.is_file(), "内建环境 Pair 必须由标准库 Koven 源码声明");

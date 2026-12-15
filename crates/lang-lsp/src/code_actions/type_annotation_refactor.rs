@@ -102,9 +102,17 @@ pub(super) fn add_type_annotation_refactor_actions(
                 else {
                     continue;
                 };
-                let Some(ty_text) =
-                    format_type_in_scope(ty_id, typed, names, &visible_types, None, None, false, 0)
-                else {
+                let Some(ty_text) = format_type_in_scope(
+                    ty_id,
+                    typed,
+                    names,
+                    source_unit,
+                    &visible_types,
+                    None,
+                    None,
+                    false,
+                    0,
+                ) else {
                     continue;
                 };
                 let name_end = span_range(sources, *name_span)?.end;

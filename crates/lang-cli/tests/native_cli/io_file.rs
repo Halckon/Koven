@@ -1,0 +1,210 @@
+//! SPEC-0926：koven.io.File 便利文件读写（Guide 13）。
+//! 每个程序在单文件与项目两种入口各跑一次；写入先于读取，重复运行结果相同。
+use super::{TestDirectory, assert_both_native_streams, run};
+
+/// 把测试目录拼进 Koven 源码；路径只含 ASCII，不需要转义。
+fn program(directory: &TestDirectory, body: &str) -> String {
+    let root = directory.join("data");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.to_str().expect("UTF-8 test directory").to_owned();
+    format!(
+        r#"
+import koven.io.File
+import koven.io.IoError
+import koven.io.IoErrorKind
+
+const val ROOT: String = "{root}"
+
+fun kindName(kind: IoErrorKind): String {{
+    if (kind == IoErrorKind.InvalidInput) {{ return "InvalidInput" }}
+    if (kind == IoErrorKind.NotFound) {{ return "NotFound" }}
+    if (kind == IoErrorKind.PermissionDenied) {{ return "PermissionDenied" }}
+    if (kind == IoErrorKind.InvalidEncoding) {{ return "InvalidEncoding" }}
+    if (kind == IoErrorKind.LimitExceeded) {{ return "LimitExceeded" }}
+    if (kind == IoErrorKind.Interrupted) {{ return "Interrupted" }}
+    return "Other"
+}}
+
+fun describe(err: IoError, path: String): String {{
+    val samePath = err.path == path
+    return kindName(err.kind) + " " + err.operation + " path=${{samePath}}"
+}}
+
+fun readText(path: String, maxBytes: Int): String {{
+    val result = File.readText(path, maxBytes)
+    return when (result) {{
+        is Ok -> "ok[" + result.success + "]"
+        is Err -> describe(result.error, path)
+    }}
+}}
+
+fun readSize(path: String, maxBytes: Int): String {{
+    val result = File.readBytes(path, maxBytes)
+    return when (result) {{
+        is Ok -> "bytes=${{result.success.size}}"
+        is Err -> describe(result.error, path)
+    }}
+}}
+
+fun writeText(path: String, text: String): String {{
+    val result = File.writeText(path, text)
+    return when (result) {{
+        is Ok -> "written"
+        is Err -> describe(result.error, path)
+    }}
+}}
+{body}
+"#
+    )
+}
+
+/// 往返、上限边界与截断覆盖：成功路径必须逐字节保持内容，上限等于长度仍合法。
+#[test]
+fn file_round_trip_limits_and_truncation_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = program(
+        &directory,
+        r#"
+fun main(): Unit {
+    val text = ROOT + "/a.txt"
+    println(writeText(text, "héllo\n"))
+    println(readText(text, 100))
+    println(readSize(text, 100))
+    println(readSize(text, 7))
+    println(readText(text, 6))
+    println(readSize(text, 6))
+    println(writeText(text, "s"))
+    println(readText(text, 100))
+    val empty = ROOT + "/empty.txt"
+    println(writeText(empty, ""))
+    println(readText(empty, 0))
+    println(readSize(empty, 0))
+}
+"#,
+    );
+    assert_both_native_streams(
+        &source,
+        concat!(
+            "written\n",
+            "ok[héllo\n]\n",
+            "bytes=7\n",
+            "bytes=7\n",
+            "LimitExceeded File.readText path=true\n",
+            "LimitExceeded File.readBytes path=true\n",
+            "written\n",
+            "ok[s]\n",
+            "written\n",
+            "ok[]\n",
+            "bytes=0\n",
+        )
+        .as_bytes(),
+        b"",
+    );
+}
+
+/// 错误分类与检查顺序：NUL 与负上限先于宿主访问，宿主失败按 errno 分类，非法 UTF-8 不被替换。
+#[test]
+fn file_errors_follow_the_classification_contract_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = program(
+        &directory,
+        r#"
+fun main(): Unit {
+    println(readText(ROOT + "/missing.txt", 10))
+    println(writeText(ROOT + "/missing-dir/x.txt", "x"))
+    println(readText(ROOT + "/bad\0name", 10))
+    println(writeText(ROOT + "/bad\0name", "x"))
+    println(readText(ROOT + "/missing.txt", -1))
+    println(readText(ROOT, 10))
+    val binary = ROOT + "/binary.bin"
+    val bytes = Array<UByte>(2, { index -> if (index == 0) 255u else 0u })
+    val written = File.writeBytes(binary, bytes)
+    when (written) {
+        is Ok -> println("written")
+        is Err -> println(describe(written.error, binary))
+    }
+    println(readSize(binary, 10))
+    println(readText(binary, 10))
+}
+"#,
+    );
+    assert_both_native_streams(
+        &source,
+        concat!(
+            "NotFound File.readText path=true\n",
+            "NotFound File.writeText path=true\n",
+            "InvalidInput File.readText path=true\n",
+            "InvalidInput File.writeText path=true\n",
+            "InvalidInput File.readText path=true\n",
+            "Other File.readText path=true\n",
+            "written\n",
+            "bytes=2\n",
+            "InvalidEncoding File.readText path=true\n",
+        )
+        .as_bytes(),
+        b"",
+    );
+}
+
+/// 超过初始缓冲的文件走倍增路径：上限恰为文件大小时成功，少一字节即 LimitExceeded。
+#[test]
+fn file_reads_grow_past_the_initial_buffer_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = program(
+        &directory,
+        r#"
+fun main(): Unit {
+    val large = ROOT + "/large.bin"
+    println(readSize(large, 200000))
+    println(readSize(large, 199999))
+    println(readSize(large, 2147483647))
+}
+"#,
+    );
+    std::fs::write(directory.join("data/large.bin"), vec![b'a'; 200_000]).unwrap();
+    assert_both_native_streams(
+        &source,
+        b"bytes=200000\nLimitExceeded File.readBytes path=true\nbytes=200000\n",
+        b"",
+    );
+}
+
+/// 宿主拒绝访问时为 PermissionDenied；当前进程本身能读该文件（如 root）时无法构造该场景，跳过。
+#[test]
+#[cfg(unix)]
+fn file_permission_denied_is_classified_in_both_entries() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = TestDirectory::create();
+    let source = program(
+        &directory,
+        r#"
+fun main(): Unit {
+    println(readText(ROOT + "/secret.txt", 10))
+}
+"#,
+    );
+    let secret = directory.join("data/secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&secret).is_ok() {
+        eprintln!("skipped: this process can read a mode-000 file");
+        return;
+    }
+    assert_both_native_streams(&source, b"PermissionDenied File.readText path=true\n", b"");
+}
+
+/// 句柄原语只授权给宿主加载的 `koven/io/file.ko`；用户源码直接调用被 L0164 拒绝。
+#[test]
+fn user_sources_cannot_call_file_primitives() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    std::fs::write(
+        &source,
+        "fun main(): Unit {\n    val h = fileLoad(\"x\", 10)\n    println(\"${fileLoadedSize(h)}\")\n}\n",
+    )
+    .unwrap();
+    let checked = run([std::ffi::OsStr::new("check"), source.as_os_str()]);
+    assert!(!checked.status.success());
+    let stderr = String::from_utf8(checked.stderr).unwrap();
+    assert_eq!(stderr.matches("error[L0164]").count(), 2, "{stderr}");
+}

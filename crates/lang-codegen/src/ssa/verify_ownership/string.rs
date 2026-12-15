@@ -69,6 +69,30 @@ pub(super) fn apply(
                 errors,
             );
         }
+        // SPEC-0926：路径按 String view 读取，写入字节与 Utf8ErrorOffset 同为活跃 loan。
+        Operation::File(call) => {
+            if let Some(path) = call.path() {
+                require_string_view(
+                    module,
+                    function,
+                    EntityId::Loan(path),
+                    aliases,
+                    state,
+                    location.clone(),
+                    origin,
+                    errors,
+                );
+            }
+            if let Some(bytes) = call.bytes()
+                && !state.loans.contains(&bytes)
+            {
+                errors.push(error(
+                    VerifyErrorKind::LoanInactive { loan: bytes },
+                    location,
+                    origin,
+                ));
+            }
+        }
         Operation::PrintString { value }
         | Operation::Utf8ErrorOffset { source: value }
         | Operation::StringCopyBytes { source: value } => {

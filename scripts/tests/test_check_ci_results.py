@@ -21,19 +21,23 @@ SPEC.loader.exec_module(CI)
 
 PREVIEW_JOBS = ('preview-macos-produce', 'preview-linux-produce',
                 'preview-macos-consume', 'preview-linux-consume')
-TEST_JOBS = ('test', 'test-d10', 'test-e2')
+TEST_JOBS = ('test', 'test-d10', 'test-e2', 'test-macos-d10-e2')
+DYNAMIC_OS = 'os: ${{ fromJSON(needs.changes.outputs.macos == \'true\' && \'["ubuntu-26.04","macos-15"]\' || \'["ubuntu-26.04"]\') }}'
 
 
 def needs(docs_changed="false", rust_changed="false", editors_changed="false",
-          preview_changed="false", **results):
+          preview_changed="false", macos="true", **results):
     jobs = {name: {"result": results.get(name, "skipped")}
             for name in ("docs", "editors", "fmt", "clippy", *TEST_JOBS)}
+    if jobs["test-macos-d10-e2"]["result"] == "success":
+        jobs["test-macos-d10-e2"]["outputs"] = dict(d10="success", e2="success")
     jobs["dependencies"] = {"result": results.get("dependencies", "success")}
     jobs["rust-size"] = {"result": results.get("rust-size", "success")}
     jobs.update({name: {"result": results.get(name, "skipped")} for name in PREVIEW_JOBS})
     jobs["changes"] = {"result": results.get("changes", "success"),
                        "outputs": {"docs": docs_changed, "rust": rust_changed,
-                                   "editors": editors_changed, "preview": preview_changed}}
+                                   "editors": editors_changed, "preview": preview_changed,
+                                   "macos": macos, "host_policy_version": "1"}}
     return jobs
 
 
@@ -103,7 +107,7 @@ class CheckCiResultsTests(unittest.TestCase):
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = re.split(r"^  [a-z][a-z-]+:\s*$",
                        workflow.split("  test:\n", 1)[1], maxsplit=1, flags=re.M)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertEqual(1, job.count("run: bash scripts/check_integration.sh\n"))
         composition = (root / "scripts/check_integration.sh").read_text()
         self.assertEqual(1, composition.count("bash scripts/check_core.sh\n"))
@@ -126,7 +130,7 @@ class CheckCiResultsTests(unittest.TestCase):
             self.assertTrue((root / "crates" / path).is_file())
         stage = (root / "scripts/check_stage_integration.sh").read_text()
         for target in (
-                "parser_file", "formatting", "unit_name_snapshot", "compilation_unit_memory_document",
+                "parser_file", "formatting", "unit_name_snapshot", "local_project_visibility", "compilation_unit_memory_document",
                 "unit_recovery", "unit_recovery_missing_names", "unit_recovery_rejected_headers",
                 "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error",
                 "unit_single_source_analysis", "single_file_fact_compile_contracts"):
@@ -242,7 +246,7 @@ class CheckCiResultsTests(unittest.TestCase):
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = re.split(r"^  [a-z][a-z-]+:\s*$",
                        workflow.split("  test:\n", 1)[1], maxsplit=1, flags=re.M)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertEqual(1, job.count("run: bash scripts/check_integration.sh\n"))
         composition = (root / "scripts/check_integration.sh").read_text()
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
@@ -278,7 +282,7 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
 
     def test_final_type_admission_runs_once_without_filters_on_both_hosts(self):
@@ -295,7 +299,7 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
 
     def test_enum_case_borrow_categories_runs_once_without_filters_on_both_hosts(self):
@@ -312,7 +316,7 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
 
     def test_spec_0288_frontend_targets_are_selected_once_without_filters(self):
@@ -358,7 +362,7 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
 
     def test_direct_call_loan_end_slice_runs_once_unfiltered_on_both_hosts(self):
@@ -375,7 +379,7 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(1, composition.count("bash scripts/check_stage_integration.sh\n"))
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
 
     def test_lexical_alignment_targets_are_selected_once_without_filters(self):
@@ -443,8 +447,48 @@ class CheckCiResultsTests(unittest.TestCase):
                     altered = {**jobs, name: {"result": result}}
                     self.assertTrue(CI.check_results(altered, "pull_request", "refs/pull/1/merge"))
 
+    def test_linux_policy_expects_only_linux_jobs_for_code_pr_and_main(self):
+        for event, ref in (("pull_request", "refs/pull/1/merge"), ("push", "refs/heads/main")):
+            jobs = needs(preview_changed="true", macos="false", docs="success", fmt="success",
+                         editors="success" if event == "push" else "skipped", clippy="success",
+                         **dict.fromkeys(("test", "test-d10", "test-e2", "preview-linux-produce",
+                                          "preview-linux-consume"), "success"))
+            self.assertEqual([], CI.check_results(jobs, event, ref))
+            for name in ("test-macos-d10-e2", "preview-macos-produce", "preview-macos-consume"):
+                self.assertTrue(CI.check_results({**jobs, name: {"result": "success"}}, event, ref))
+            for name in ("test", "test-d10", "test-e2", "preview-linux-produce", "preview-linux-consume"):
+                self.assertTrue(CI.check_results({**jobs, name: {"result": "skipped"}}, event, ref))
+            jobs["changes"]["outputs"]["macos"] = "true"
+            self.assertTrue(CI.check_results(jobs, event, ref))
+
+    def test_invalid_policy_fails_even_for_docs(self):
+        for key in ("macos", "host_policy_version"):
+            for value in ("", None, "unknown", "2"):
+                jobs = needs(docs="success")
+                jobs["changes"]["outputs"][key] = value
+                self.assertTrue(CI.check_results(jobs, "pull_request", "refs/pull/1/merge"))
+
+    def test_combined_mac_job_must_prove_both_suites(self):
+        jobs = needs(rust_changed="true", docs="success", fmt="success", clippy="success",
+                     **dict.fromkeys(TEST_JOBS, "success"))
+        for suite in ("d10", "e2"):
+            for result in ("skipped", "failure", "cancelled", None):
+                jobs["test-macos-d10-e2"]["outputs"][suite] = result
+                self.assertTrue(CI.check_results(jobs, "pull_request", "refs/pull/1/merge"))
+            jobs["test-macos-d10-e2"]["outputs"][suite] = "success"
+        del jobs["test-macos-d10-e2"]["outputs"]
+        self.assertTrue(CI.check_results(jobs, "pull_request", "refs/pull/1/merge"))
+
+    def test_full_regression_disallows_linux_only_policy(self):
+        for event in ("schedule", "workflow_dispatch"):
+            jobs = needs(macos="false", docs="success", editors="success", fmt="success", clippy="success",
+                         **dict.fromkeys(("test", "test-d10", "test-e2", "preview-linux-produce",
+                                          "preview-linux-consume"), "success"))
+            self.assertTrue(CI.check_results(jobs, event, "refs/heads/main"))
+
     def test_main_and_manual_dispatch_require_all_gates(self):
-        for event, ref in (("push", "refs/heads/main"), ("workflow_dispatch", "refs/heads/fix/test")):
+        for event, ref in (("push", "refs/heads/main"), ("schedule", "refs/heads/main"),
+                           ("workflow_dispatch", "refs/heads/fix/test")):
             jobs = needs("false", "false", **dict.fromkeys(
                 ("docs", "editors", "fmt", "clippy", *TEST_JOBS, *PREVIEW_JOBS), "success"))
             self.assertEqual([], CI.check_results(jobs, event, ref))
@@ -510,7 +554,8 @@ class CheckCiResultsTests(unittest.TestCase):
     def test_workflow_preserves_both_matrices_and_required_summary(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text()
-        self.assertEqual(4, workflow.count("os: [macos-15, ubuntu-26.04]"))
+        self.assertEqual(2, workflow.count(DYNAMIC_OS))
+        self.assertEqual(2, workflow.count("os: [ubuntu-26.04]"))
         self.assertEqual(4, workflow.count("fail-fast: false"))
         for name in ("changes", "rust-size", "dependencies", "docs", "editors", "fmt", "clippy", *TEST_JOBS, *PREVIEW_JOBS):
             self.assertIn(name, workflow.split('  ci-passed:\n', 1)[1].split('    if:', 1)[0])
@@ -535,7 +580,7 @@ class CheckCiResultsTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text()
         job = workflow.split("  test:\n", 1)[1].split("  ci-passed:\n", 1)[0]
-        self.assertIn("os: [macos-15, ubuntu-26.04]", job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn("run: bash scripts/check_integration.sh", job)
         composition = (root / "scripts/check_integration.sh").read_text()
         self.assertEqual(1, composition.count(
@@ -739,7 +784,7 @@ class CheckCiResultsTests(unittest.TestCase):
                      "- 'scripts/tests/test_conformance_gate.py'"):
             self.assertIn(item, rust_filters)
         job = re.split(r'^  [a-z][a-z-]+:\s*$', workflow.split('  test:\n', 1)[1], maxsplit=1, flags=re.M)[0]
-        self.assertIn('os: [macos-15, ubuntu-26.04]', job)
+        self.assertIn(DYNAMIC_OS, job)
         self.assertIn('python3 scripts/conformance_gate.py', job)
         self.assertIn('--baseline conformance/baseline-aef3f4f8.tsv', job)
         self.assertIn('--evidence "$RUNNER_TEMP/koven-conformance"', job)

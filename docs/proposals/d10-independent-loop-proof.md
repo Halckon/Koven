@@ -1,6 +1,6 @@
 # D10 独立 loop producer 与 CFG 证明候选
 
-> **性质**：非规范工程候选 · **状态**：未启用、未实现 · **读取时机**：设计 D10 独立 loop producer 与 replay 时 · **唯一真源**：本候选；现行行为仍以 SPEC-0341 与代码为准
+> **性质**：非规范工程候选 · **状态**：已退役（2026-12-11 随 `d10-catalog-experiment` 删除，见 SPEC-0341 账本） · **读取时机**：设计 D10 独立 loop producer 与 replay 时 · **唯一真源**：本候选；现行行为仍以 SPEC-0341 与代码为准
 
 状态：架构候选，未实现、未启用。基线为本地 `e24640cc`；不替换现行
 SPEC-0341、全 Replace receipt 或生产 selector。本文不裁决 Origin-based。

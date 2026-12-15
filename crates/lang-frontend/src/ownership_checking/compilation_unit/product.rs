@@ -38,9 +38,23 @@ impl CompilationUnitOwnership {
         call_argument_contracts: Vec<UnitCallArgumentOwnershipContract>,
         call_receiver_contracts: Vec<UnitCallReceiverOwnershipContract>,
         capture: capture::Analysis,
-        dataflow: dataflow::Analysis,
+        mut dataflow: dataflow::Analysis,
     ) -> Self {
         let successful = dataflow.diagnostics.is_empty() && typed.has_valid_type_facts();
+        // Like the call receipt, cover exactly its own marker during ordinary
+        // publication, never a second deferred reason. Restore the actual
+        // marker below even if the specialized intake is later vetoed.
+        let when_observation = dataflow.when_observation.take();
+        let covered_when = when_observation
+            .as_ref()
+            .filter(|row| {
+                successful
+                    && dataflow.deferred.as_slice() == [row.marker]
+                    && dataflow.prepared_partial_resources.is_empty()
+                    && dataflow.prepared_loop_resources.is_empty()
+            })
+            .and_then(|_| dataflow.deferred.pop());
+        let raw_complete = dataflow.deferred.is_empty() && when_observation.is_none();
         let mut capture = capture;
         capture.filter_unvisited(&dataflow.visited_lambdas, dataflow.short_circuits.is_some());
         let captures = if successful {
@@ -189,6 +203,7 @@ impl CompilationUnitOwnership {
             Default::default()
         };
         Self {
+            when_observation,
             prepared_partial_resources,
             prepared_loop_resources,
             held_rotation: dataflow.rotation,
@@ -303,12 +318,6 @@ impl CompilationUnitOwnership {
             } else {
                 Default::default()
             },
-            #[cfg(feature = "d10-catalog-experiment")]
-            source_collection_ledger: (successful && dataflow.deferred.is_empty()).then(|| {
-                dataflow
-                    .source_collection_ledger
-                    .with_final_closures(&captures, &capture.closures)
-            }),
             iteration_conditional_scopes: dataflow.iteration_conditional_scopes,
             iteration_owner_scopes: dataflow.iteration_owner_scopes,
             iteration_loan_ends: dataflow.iteration_loan_ends,
@@ -329,10 +338,8 @@ impl CompilationUnitOwnership {
             short_circuits: (successful && dataflow.deferred.is_empty())
                 .then_some(dataflow.short_circuits)
                 .flatten(),
-            constant_materializations: (successful
-                && dataflow.deferred.is_empty()
-                && typed.constants().is_some())
-            .then_some(dataflow.constant_materializations),
+            constant_materializations: (successful && raw_complete && typed.constants().is_some())
+                .then_some(dataflow.constant_materializations),
             no_carry: if successful && dataflow.deferred.is_empty() {
                 dataflow.no_carry
             } else {
@@ -349,7 +356,7 @@ impl CompilationUnitOwnership {
                 Default::default()
             },
             indexed_borrow_preparation: dataflow.indexed_borrow_preparation,
-            checked_indexed_local: (successful && dataflow.deferred.is_empty())
+            checked_indexed_local: (successful && raw_complete)
                 .then_some(dataflow.checked_indexed_local)
                 .flatten(),
             borrow_results: if successful && dataflow.deferred.is_empty() {
@@ -374,9 +381,6 @@ impl CompilationUnitOwnership {
                 typed_analysis_owner: Arc::clone(typed.analysis_owner()),
                 typed_basic_is_valid: typed.has_valid_basic_types(),
                 typed_const_is_valid: typed.has_valid_constant_types(),
-                #[cfg(feature = "d10-catalog-experiment")]
-                analysis_owner: dataflow.analysis_owner,
-                #[cfg(not(feature = "d10-catalog-experiment"))]
                 analysis_owner: Arc::new(()),
                 requires_constant_capability: typed
                     .constants()
@@ -434,7 +438,7 @@ impl CompilationUnitOwnership {
             owner_observations: owner_transport::publish_observations(
                 dataflow.owner_observations,
                 successful,
-                dataflow.deferred.is_empty(),
+                raw_complete,
             ),
             receiver_call_prefix_ends: if successful && dataflow.deferred.is_empty() {
                 dataflow.receiver_call_prefix_ends
@@ -539,6 +543,7 @@ impl CompilationUnitOwnership {
             deferred: {
                 let mut deferred = dataflow.deferred;
                 deferred.extend(covered_resource_markers);
+                deferred.extend(covered_when);
                 deferred
             },
         }
