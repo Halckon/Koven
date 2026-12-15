@@ -115,6 +115,54 @@ fn tail_when_drops_only_live_resource_subject_in_both_entries() {
     );
 }
 
+/// The resource consumer must be planned but must not run as another test entry.
+#[test]
+fn independent_test_root_plans_unreached_resource_when_consumer() {
+    use super::{OsStr, TestDirectory, fs, run};
+
+    let directory = TestDirectory::create();
+    let manifest = directory.join("project.toml");
+    fs::create_dir(directory.join("src")).unwrap();
+    fs::create_dir(directory.join("tests")).unwrap();
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nname = \"resource-when-test\"\nlanguage-version = \"1\"\nsource-roots = [\"src\"]\ntest-roots = [\"tests\"]\n",
+    )
+    .unwrap();
+    let (definitions, _) = JOINED_RESOURCE_WHEN.split_once("\nfun main()").unwrap();
+    fs::write(
+        directory.join("tests/Resource.ko"),
+        format!("{definitions}\nfun testIndependent(): Unit {{ println(\"ok\") }}\n"),
+    )
+    .unwrap();
+    for list in [true, false] {
+        let [json, test, project, manifest] = [
+            OsStr::new("--message-format=json"),
+            OsStr::new("test"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ];
+        let output = if list {
+            run([json, test, project, manifest, OsStr::new("--list")])
+        } else {
+            run([json, test, project, manifest])
+        };
+        assert_eq!(output.status.code(), Some(0), "list={list}: {output:?}");
+        assert!(output.stderr.is_empty(), "list={list}: {output:?}");
+        let events: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["name"], "testIndependent");
+        if !list {
+            assert_eq!(events[0]["stdout"], "ok\n");
+            assert_eq!(events[1]["passed"], 1);
+        }
+    }
+}
+
 /// 控制流汇合后仍有副作用，或有后声明的资源先要析构，均不可提前释放 subject。
 #[test]
 fn when_with_observable_continuation_cannot_use_tail_drop() {
@@ -156,6 +204,13 @@ fun main(): Unit {
     println("done")
 }
 "#;
+
+#[test]
+fn independent_process_root_plans_unreached_resource_when_consumer() {
+    let (definitions, _) = JOINED_RESOURCE_WHEN.split_once("\nfun main()").unwrap();
+    let source = format!("{definitions}\nfun main(): Unit {{ println(\"ok\") }}\n");
+    assert_both_native_streams(&source, b"ok\n", b"");
+}
 
 #[test]
 fn joined_resource_when_keeps_an_independent_list_loop_in_both_entries() {

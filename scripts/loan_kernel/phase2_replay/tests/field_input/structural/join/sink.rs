@@ -1,13 +1,13 @@
 //! 只重放简单被调方的打印位置及原资源退出次序。构造调用和 deinit 的实现另行验证。
 use super::{Replay, ResolvedValue, Span, bytes, with_calls};
-use koven_offline_kernel::{
-    cleanup::trace::{self, Disposition},
-    input::Op,
-};
 use lang_frontend::{
     name_resolution::SymbolKind,
     parser::{FunctionBody, FunctionForm, Item, NameMarker},
     type_checking::UnitCallTarget,
+};
+use lang_frontend_kernel::{
+    cleanup::trace::{self, Disposition},
+    input::Op,
 };
 use std::collections::BTreeMap;
 

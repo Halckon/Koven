@@ -1,11 +1,11 @@
 use super::{block, fixture};
 use Edge::{Branch, Goto, Return};
 use Op::{Init, Move, StorageDead, StorageLive, Transfer};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{
     Argument, Block, Edge, Field, Input, Mode, Op, Parameter, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::ownership::{check_flow, common_prior_move, unique_prior_move};
+use lang_frontend_kernel::ownership::{check_flow, common_prior_move, unique_prior_move};
 
 fn site(start: usize) -> Span {
     Span {

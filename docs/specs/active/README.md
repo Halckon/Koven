@@ -69,7 +69,7 @@
 [SPEC-0952：多层成员路径字段赋值的 Refine 支持](0952-nested-field-assignment.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
 [SPEC-0927：NET0 socket owner、release token 与平台适配层](0927-net0-socket-owner-adapter.md)。
-[SPEC-0966：NET1 同步 TCP 流](0966-net1-tcp-stream.md)。
+[SPEC-0971：NET1 同步 TCP 流](0971-net1-tcp-stream.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。

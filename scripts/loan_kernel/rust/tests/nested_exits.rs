@@ -1,6 +1,6 @@
 //! 将手写中立图的每条正常出口轨迹与 nested-lexical-exits.ko 的原生观测对照。
-use koven_offline_kernel::cleanup::trace::{self, Disposition};
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::cleanup::trace::{self, Disposition};
+use lang_frontend_kernel::input::{
     Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
 };
 

@@ -2,7 +2,7 @@
 use crate::compare::{Comparison, compare_diagnostics};
 use crate::project;
 use crate::whole_call_input::{project_with_parameters, projection};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::{
         OwnerResources, dag_flags,

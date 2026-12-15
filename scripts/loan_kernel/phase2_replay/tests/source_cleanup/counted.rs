@@ -3,7 +3,7 @@ use super::{cleanup_input::counted_from_source as project, host};
 mod branches;
 #[path = "counted/diagnostics.rs"]
 mod diagnostics;
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::{
         FlagWrite, ResourceId, flow_flags,

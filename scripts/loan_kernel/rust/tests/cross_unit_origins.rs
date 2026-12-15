@@ -1,5 +1,5 @@
 //! 直接交付双文件基线的已解析事实；所有位置都是所属文件内的字节区间。
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     input::{Mode, Span, TypeClass},
     return_origin::{
         Field, FieldReturn, Formal, Forward, Input, OriginUnit, Signature, UnitFailure,

@@ -41,9 +41,15 @@ impl TestEntry {
     }
 }
 
+/// Keep the immutable check result paired with the exact snapshot it validates.
+pub(crate) struct TestSuite<'a> {
+    prepared: &'a PreparedProjectUnit,
+    checked: CheckedUnit<'a>,
+}
+
 pub(crate) fn discover_tests(
     prepared: &PreparedProjectUnit,
-) -> Result<Vec<TestEntry>, UnitBuildError> {
+) -> Result<(TestSuite<'_>, Vec<TestEntry>), UnitBuildError> {
     let snapshot = &prepared.snapshot;
     let checked = check_project_unit_frontend(
         snapshot,
@@ -127,7 +133,7 @@ pub(crate) fn discover_tests(
         }
     }
     if errors.is_empty() {
-        Ok(entries)
+        Ok((TestSuite { prepared, checked }, entries))
     } else {
         Err(UnitBuildError::TestEntry(errors.join("\n")))
     }
@@ -142,17 +148,24 @@ fn is_test_name(name: &str) -> bool {
 }
 
 pub(crate) fn emit_test_object(
-    prepared: &PreparedProjectUnit,
+    suite: &TestSuite<'_>,
     entry: &TestEntry,
     object: &Path,
+    timings: &mut crate::test_command::Timings,
 ) -> Result<(), UnitBuildError> {
-    emit_unit_object(
-        &prepared.snapshot,
-        &prepared.types,
-        UnitEntrySelection::Test {
-            entry,
-            resource_sources: prepared.resource_sources.as_ref(),
-        },
-        object,
-    )
+    let prepared = suite.prepared;
+    let selection = UnitEntrySelection::Test {
+        entry,
+        resource_sources: prepared.resource_sources.as_ref(),
+    };
+    let snapshot = &prepared.snapshot;
+    let types = &prepared.types;
+    let (replacement, native) = timings.measure("entry", || {
+        process_display::complete_selected(snapshot, types, selection, &suite.checked)
+    })?;
+    // Any formatter-specific re-elaboration belongs to this entry alone.
+    let checked = replacement.as_ref().unwrap_or(&suite.checked);
+    timings.measure("emit", || {
+        emit_resolved(snapshot, types, selection, checked, native, object)
+    })
 }

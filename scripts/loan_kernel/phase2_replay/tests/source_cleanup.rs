@@ -28,7 +28,7 @@ mod scoped_main;
 #[path = "source_cleanup/scoped_output.rs"]
 mod scoped_output;
 
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::{self, Action, FlagWrite, ResourceId},
     graph,
     input::Op,
@@ -96,7 +96,7 @@ fn prior_move_follows_the_resource_installed_by_a_fresh_replacement() {
         let input = cleanup_input::from_source(&source, "atJoin").unwrap();
         let operands = source.match_indices("consume(original)").map(|(start, _)| {
             let start = start + "consume(".len();
-            koven_offline_kernel::input::Span {
+            lang_frontend_kernel::input::Span {
                 start,
                 end: start + "original".len(),
             }
@@ -106,7 +106,7 @@ fn prior_move_follows_the_resource_installed_by_a_fresh_replacement() {
         assert!(
             matches!(
                 ownership::check_flow(input.clone()),
-                Err(koven_offline_kernel::Failure::Reject {
+                Err(lang_frontend_kernel::Failure::Reject {
                     code: "MOVE_UNAVAILABLE", span, ..
                 }) if span == last
             ),
@@ -355,10 +355,10 @@ fn a_second_handoff_reaches_the_kernel_with_its_actual_argument_span() {
     let error = ownership::analyze(graph::validate(input).unwrap()).unwrap_err();
     assert_eq!(
         error,
-        koven_offline_kernel::Failure::Reject {
+        lang_frontend_kernel::Failure::Reject {
             code: "MOVE_UNAVAILABLE",
             local: 0,
-            span: koven_offline_kernel::input::Span {
+            span: lang_frontend_kernel::input::Span {
                 start,
                 end: start + "original".len()
             },
