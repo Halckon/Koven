@@ -1,0 +1,92 @@
+//! 通用投影：循环中的报告次序（SPEC-0978）。前端只用循环前的状态检查一次循环体；循环体没有错误时，
+//! 循环体中移出、在循环头仍活跃的值报在移出处（“may be used again on the next loop iteration”）。
+//! 内核先按忽略回边的首轮状态检查，没有拒绝时才把回边造成的不可用报在循环体内的移出处。期望值与
+//! `kovenc check` 的前端诊断逐例对照（前端两种情形都是 L0131）；码沿用内核中被拒绝的那次使用（`look`
+//! 借用为 LOAN_UNAVAILABLE，`take` 移出为 MOVE_UNAVAILABLE）。偏移从 `fun f` 起算，None 为双方接受。
+mod general_input;
+// 共享宿主的其余辅助函数供其他投影使用。
+#[allow(dead_code)]
+mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
+
+use general_input::project;
+use lang_frontend_kernel::Failure;
+
+const PRE: &str = "class R(val id: Int)\n\
+fun take(own r: R) {}\n\
+fun look(r: R): Boolean = true\n";
+
+/// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
+fn judged(function: &str) -> Option<(&'static str, usize)> {
+    let source = format!("{PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+    assert!(projection.tracked > 0, "{function}");
+    match projection.check() {
+        Ok(()) => None,
+        Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+#[test]
+fn a_value_moved_in_a_loop_body_is_reported_where_it_moves() {
+    for (function, expected) in [
+        // 首轮无错：回边上的再次使用报在移出处 `take(y)`，不是更早的 `look(y)`。
+        (
+            "fun f(c: Boolean) { val y = R(1); while (c) { look(y); take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 60)),
+        ),
+        // 两个值：前端各报一次移出处；内核取区间最前者。
+        (
+            "fun f(c: Boolean) { val y = R(1); val z = R(2); while (c) { look(z); look(y); take(z); take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 83)),
+        ),
+        // 内层循环里的读取：仍报在外层循环体内的移出处。
+        (
+            "fun f(c: Boolean) { val y = R(1); while (c) { while (c) { look(y) }; take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 74)),
+        ),
+        // 分支内移出，同样报在移出处。
+        (
+            "fun f(c: Boolean) { val y = R(1); while (c) { if (c) { take(y) } } }",
+            Some(("MOVE_UNAVAILABLE", 60)),
+        ),
+        // 循环后的使用：前端先报回边（移出处），再报循环后的使用。
+        (
+            "fun f(c: Boolean) { val y = R(1); while (c) { take(y) }; look(y) }",
+            Some(("MOVE_UNAVAILABLE", 51)),
+        ),
+        // 只算会回到循环头的移出：跳出循环（@69 后 break）或随后重新赋值的移出不计，报在 @87、@90。
+        (
+            "fun f(c: Boolean) { var y = R(1); while (c) { look(y); if (c) { take(y); break }; take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 87)),
+        ),
+        (
+            "fun f(c: Boolean) { var y = R(1); while (c) { look(y); if (c) { take(y); y = R(2) }; take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 90)),
+        ),
+        // 每轮重新赋值、移出后跳出：双方接受。
+        (
+            "fun f(c: Boolean) { var y = R(1); while (c) { look(y); take(y); y = R(2) } }",
+            None,
+        ),
+        (
+            "fun f(c: Boolean) { val y = R(1); while (c) { look(y); if (c) { take(y); break } } }",
+            None,
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_first_iteration_error_hides_the_back_edge() {
+    // 首轮已在 `look(y)` 出错（@60）：前端不再检查回边，内核也不报更早的回边上的 `take(y)`。
+    assert_eq!(
+        judged("fun f(c: Boolean) { val y = R(1); while (c) { take(y); look(y) } }"),
+        Some(("LOAN_UNAVAILABLE", 60))
+    );
+}

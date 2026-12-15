@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-0978](0978-ownership-shadow-loop-report-order.md)：内核按前端的循环报告次序选取拒绝位置，判定不变。
+
 - [SPEC-0976](0976-ownership-shadow-fuzz-and-argument-names.md)：影子随机差分；带 `&` 实参的不可用报在名称处，修正其中一类区间差异。
 
 - [SPEC-0975](0975-ownership-shadow-scope-batch1.md)：影子对照范围外分类，收敛枚举无参变体、`Thread.join()` 与 `Map.withValue` 三类。
@@ -227,7 +229,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 644 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 645 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

@@ -8,7 +8,7 @@
 
 | 位置 | 内容 |
 |---|---|
-| `crates/lang-frontend-kernel` | 零依赖所有权判定内核 |
+| `crates/lang-frontend-kernel` | 零依赖所有权判定内核；投影用 `ownership::check_flow_in_loop_order`：判定同 `check_flow`，循环中的拒绝按前端的报告次序取位置（SPEC-0978） |
 | `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤 |
 | `crates/lang-cli/src/ownership_shadow.rs`、`unit_build.rs` | 开关、报告渲染与接线；`standard_sources::user_source_ids` 识别用户源码 |
 | `crates/lang-cli/tests/ownership_shadow_cli.rs` | 开关真实进程验收 |

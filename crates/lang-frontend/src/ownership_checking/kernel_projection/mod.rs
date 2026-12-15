@@ -43,7 +43,7 @@ use lang_frontend_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
-use lang_frontend_kernel::ownership::check_flow;
+use lang_frontend_kernel::ownership::check_flow_in_loop_order;
 use source::{Source, bytes, type_class};
 
 /// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
@@ -77,7 +77,8 @@ impl Projection {
     pub fn check(&self) -> Result<(), Failure> {
         let mut first: Option<Failure> = None;
         for input in std::iter::once(&self.input).chain(&self.lambdas) {
-            match check_flow(input.clone()) {
+            // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
+            match check_flow_in_loop_order(input.clone()) {
                 Ok(()) => {}
                 Err(reject @ Failure::Reject { .. }) => {
                     let earlier = match (&first, &reject) {
