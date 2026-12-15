@@ -35,11 +35,13 @@ const SYSTEM_PATH: &str = "koven/system/system.ko";
 const SYSTEM_TEXT: &str = include_str!("../../lang-std/koven/system/system.ko");
 const ASSERT_PATH: &str = "koven/test/assert.ko";
 const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
+const ITERATION_PATH: &str = "koven/algorithms/iteration.ko";
+const ITERATION_TEXT: &str = include_str!("../../lang-std/koven/algorithms/iteration.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
 /// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
-const EMBEDDED_STANDARD: [(&str, &str); 12] = [
+const EMBEDDED_STANDARD: [(&str, &str); 13] = [
     (RANGE_PATH, RANGE_TEXT),
     (RESULT_PATH, RESULT_TEXT),
     (TEXT_PATH, TEXT_TEXT),
@@ -52,6 +54,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 12] = [
     (FILE_PATH, FILE_TEXT),
     (NET_PATH, NET_TEXT),
     (SYSTEM_PATH, SYSTEM_TEXT),
+    (ITERATION_PATH, ITERATION_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -218,6 +221,13 @@ pub(crate) fn append_project_standard_sources(
         .authorize_system_source(sources, system)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, SYSTEM_PATH, system));
+    // SPEC-0972：koven.algorithms 的只读高层成员追加在末尾，既有标准 descriptor 位置不变；
+    // 复用范围扩展身份作为可信扩展来源，不新增第二套授权，也不授予 N1a producer 原语。
+    let iteration = register(sources, descriptors.len(), ITERATION_PATH, ITERATION_TEXT)?;
+    types
+        .authorize_range_extension_source(sources, iteration)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(&root, ITERATION_PATH, iteration));
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));

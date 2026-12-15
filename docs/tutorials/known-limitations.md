@@ -77,3 +77,53 @@ fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
 ```koven fix-non-empty-map-of
 fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); println("${m.size}") }
 ```
+
+## `Map`/`MutableMap` 上的 `koven.algorithms` 成员
+
+`isEmpty`、`isNotEmpty`、`forEach`、`containsKey` 对 `Map`/`MutableMap` receiver 符合 Guide v0.87、
+`kovenc check` 通过，但它们是泛型 `Map<K, V>` 形参的函数，原生后端尚不能降级泛型 Map 形参，构建以
+`UnsupportedNode` 失败。
+
+```koven limit-map-algorithms
+import koven.algorithms.*
+fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.forEach { k, v -> println(k) } }
+```
+
+绕行：直接用内建 `size`、`contains` 与 `for ((key, value) in map)`。
+
+```koven fix-map-algorithms
+fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); for ((k, v) in m) { println(k) } }
+```
+
+## 把 mutating closure 交给泛型函数
+
+修改捕获的局部 `var` 的闭包（mutating closure）交给泛型函数（含 `koven.algorithms` 的 `forEach` 等成员）时，
+原生后端尚不能降级，构建以 `UnsupportedNode` 失败；同样的闭包交给非泛型函数可以运行。
+
+```koven limit-generic-mutating-closure
+import koven.algorithms.*
+fun main() { var sum = 0; listOf(1, 2, 3).forEach { x -> sum = sum + x }; println("${sum}") }
+```
+
+绕行：在普通 `for` 循环里直接累加。
+
+```koven fix-generic-mutating-closure
+fun main() { var sum = 0; val xs = listOf(1, 2, 3); for (x in xs) { sum += x }; println("${sum}") }
+```
+
+## 内层 lambda 捕获外层 lambda 的形参
+
+回调里再写一个捕获外层回调形参的 lambda（例如在 `forEach` 回调内调用 `count { y -> y <= x }`）时，
+原生后端尚不能降级，构建以 `UnsupportedNode` 失败。
+
+```koven limit-nested-capturing-lambda
+import koven.algorithms.*
+fun main() { val xs = listOf(1, 2); xs.forEach { x -> println("${xs.count { y -> y <= x }}") } }
+```
+
+绕行：外层改用 `for` 循环，只保留一层 lambda。
+
+```koven fix-nested-capturing-lambda
+import koven.algorithms.*
+fun main() { val xs = listOf(1, 2); for (x in xs) { println("${xs.count { y -> y <= x }}") } }
+```

@@ -2,6 +2,8 @@
 
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
+#[path = "native_cli/collection_iteration.rs"]
+mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
 #[path = "native_cli/null_only_assertion.rs"]

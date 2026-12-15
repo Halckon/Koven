@@ -22,6 +22,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (FILE_PATH, "koven.io"),
         (NET_PATH, "koven.net"),
         (SYSTEM_PATH, "koven.system"),
+        (ITERATION_PATH, "koven.algorithms"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -66,12 +67,24 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             file,
             net,
             system,
+            iteration,
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net and system sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system and iteration sources"
             );
         };
+        // SPEC-0972：同键用户源不取得可信扩展身份；标准 iteration 只取得扩展身份，不取得 N1a producer。
+        assert_eq!(iteration.logical_path(), Some(ITERATION_PATH));
+        assert_ne!(iteration.source_id(), user);
+        assert_eq!(
+            sources.source_text(iteration.source_id()).unwrap(),
+            ITERATION_TEXT
+        );
+        assert!(types.is_authorized_range_extension_source(iteration.source_id()));
+        assert!(types.is_trusted_extension_source(iteration.source_id()));
+        assert!(!types.is_authorized_range_source(iteration.source_id()));
+        assert!(!types.is_trusted_extension_source(user));
         // SPEC-0969：同键用户源不取得进程退出原语授权。
         assert_eq!(system.logical_path(), Some(SYSTEM_PATH));
         assert_ne!(system.source_id(), user);

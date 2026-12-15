@@ -181,7 +181,7 @@ fn trusted_sources_still_reject_shapes_outside_the_admitted_set_with_l0164() {
         "borrow fun String.view(): borrow String from this = this",
         "own fun String.take2(): Int = 0",
         "borrow fun <T> T.itself(): Int = 0",
-        "borrow fun Map<Int, Int>.entries2(): Int = 0",
+        "borrow fun Rc<Int>.shared(): Int = 0",
     ] {
         let unit = unit(
             &[&format!("package koven.ext\n{declaration}")],
@@ -265,4 +265,75 @@ fn two_applicable_trusted_extensions_are_an_l0124_ambiguity() {
         "{:?}",
         codes(&unit)
     );
+}
+
+// SPEC-0972（Guide v0.87）：Map/MutableMap 进入 receiver 集合，两者互不匹配，键仍受 Hashable 准入。
+#[test]
+fn map_and_mutable_map_receivers_bind_without_cross_matching() {
+    let std = r#"package koven.ext
+borrow fun <K : Hashable, V> Map<K, V>.entryCount(): Int = this.size
+borrow fun <K : Hashable, V> MutableMap<K, V>.mutableEntryCount(): Int = this.size
+borrow fun Map<String, Int>.concrete(): Int = 0
+"#;
+    let unit_ok = unit(
+        &[std],
+        r#"package app
+import koven.ext.*
+fun run(m: Map<String, Int>, n: MutableMap<Int, String?>): Int = m.entryCount() + n.mutableEntryCount() + m.concrete()"#,
+    );
+    assert!(
+        unit_ok.diagnostics().is_empty(),
+        "{:?}",
+        unit_ok.diagnostics()
+    );
+    let mut names = receiver_call_names(&unit_ok);
+    names.sort();
+    assert_eq!(names, ["concrete", "entryCount", "mutableEntryCount"]);
+    // Map 扩展不匹配 MutableMap receiver，反之亦然。
+    let crossed = unit(
+        &[std],
+        r#"package app
+import koven.ext.*
+fun run(m: Map<String, Int>, n: MutableMap<String, Int>): Int { val a = n.entryCount(); return m.mutableEntryCount() }"#,
+    );
+    assert!(receiver_call_names(&crossed).is_empty());
+    // 具体键值类型逐项结构匹配。
+    let mismatched = unit(
+        &[std],
+        "package app\nimport koven.ext.*\nfun run(m: Map<String, Long>): Int = m.concrete()",
+    );
+    assert!(receiver_call_names(&mismatched).is_empty());
+}
+
+#[test]
+fn map_receiver_members_win_over_trusted_extensions() {
+    let std = "package koven.ext\nborrow fun <K : Hashable, V> Map<K, V>.contains(key: K): Int = 0";
+    let unit = unit(
+        &[std],
+        "package app\nimport koven.ext.*\nfun run(m: Map<String, Int>): Boolean = m.contains(\"a\")",
+    );
+    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+    assert!(receiver_call_names(&unit).is_empty());
+}
+
+#[test]
+fn map_receiver_keys_without_hashable_bound_keep_l0161() {
+    let unit = unit(
+        &["package koven.ext\nborrow fun <K, V> Map<K, V>.entryCount(): Int = 0"],
+        "package app",
+    );
+    let codes = codes(&unit);
+    assert!(codes.contains(&"L0161".to_owned()), "{codes:?}");
+    assert!(!codes.contains(&"L0176".to_owned()), "{codes:?}");
+}
+
+#[test]
+fn user_source_map_extensions_report_l0176() {
+    let unit = unit(
+        &[],
+        "package app\nborrow fun <K : Hashable, V> Map<K, V>.entryCount(): Int = 0",
+    );
+    let codes = codes(&unit);
+    assert!(codes.contains(&"L0176".to_owned()), "{codes:?}");
+    assert!(!codes.contains(&"L0164".to_owned()), "{codes:?}");
 }

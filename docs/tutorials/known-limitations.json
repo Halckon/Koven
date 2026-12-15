@@ -20,6 +20,21 @@
       "id": "non-empty-map-of",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "2\n"
+    },
+    {
+      "id": "map-algorithms",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "a\n"
+    },
+    {
+      "id": "generic-mutating-closure",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "6\n"
+    },
+    {
+      "id": "nested-capturing-lambda",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "1\n2\n"
     }
   ]
 }
