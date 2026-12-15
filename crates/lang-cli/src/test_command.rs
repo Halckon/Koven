@@ -21,7 +21,7 @@ use crate::{
 };
 use report::{Reporter, Summary};
 
-const USAGE: &str = "usage: kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]";
+pub(super) const USAGE: &str = "usage: kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]\n       kovenc test --workspace <project.toml> --member <name> [--filter <text>] [--list] [--test-timeout <seconds>]";
 
 struct Options<'a> {
     manifest: &'a Path,

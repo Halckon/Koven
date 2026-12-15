@@ -1,6 +1,7 @@
 //! LSP IDE 语义查询：Hover、Inlay Hints 与 Rename 校验/准备。
 
 mod member_hover;
+mod parameter_hints;
 
 use std::collections::BTreeMap;
 
@@ -201,6 +202,13 @@ pub(crate) fn inlay_hints_for_source(
             data: None,
         });
     }
+    parameter_hints::append_parameter_inlay_hints(
+        snapshot,
+        source_unit,
+        source_id,
+        range,
+        &mut hints,
+    )?;
     hints.sort_by_key(|h| (h.position.line, h.position.character));
     Ok(hints)
 }

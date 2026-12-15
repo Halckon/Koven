@@ -16,6 +16,19 @@ impl ResourceIntake<'_> {
         let Self::Project(project) = self else {
             return matches!(self, Self::Single);
         };
+        if let Some(row) = view.when_resource() {
+            let Some(UnitTypeKind::Nominal { declaration, .. }) =
+                view.types().types().get(row.resource())
+            else {
+                return false;
+            };
+            let index = view.names().names().index();
+            return view.callers().is_empty()
+                && project.users.as_slice() == [row.original().source_id()]
+                && index.declarations().iter().any(|decl| {
+                    decl.id() == *declaration && decl.source_unit() == row.callable().source_unit()
+                });
+        }
         let mut callers = view.callers().iter();
         let Some((caller, proof)) = callers.next() else {
             return false;
