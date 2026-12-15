@@ -46,7 +46,10 @@ impl Builder<'_, '_> {
             .inputs
             .constant_owned
             .is_some_and(|owned| owned.materialization_at(unit).is_some());
+        // 无状态 `object` 单例没有资源：frontend drop 规划从不为它发布 drop 或交付，
+        // 登记后只会残留在 `temporaries` 中，令 `?` 等出口保守门误判有待清理临时值。
         if self.move_only(ty)
+            && !self.is_object_type(ty)
             && (pending
                 || is_const_temp
                 || self.inputs.typed.expression_category(unit)

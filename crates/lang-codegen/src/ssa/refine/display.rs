@@ -293,6 +293,19 @@ impl RefineInputs<'_> {
             .then_some(projection)
     }
 
+    /// 具名 owned 局部 `Result` 的活动 `String?` 载荷；判空时借用 case 载荷字段而不移出。
+    pub(super) fn owned_local_result_nullable_string_payload(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        if !self.is_nullable_string(ty) {
+            return None;
+        }
+        self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Both)
+            .map(|(projection, _)| projection)
+    }
+
     /// A Copyable Result.Ok contains one concrete inline value-class snapshot.
     pub(super) fn owned_local_result_success_value_class(
         &self,
@@ -333,8 +346,10 @@ impl RefineInputs<'_> {
         cases: ResultCaseScope,
     ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
         let types = self.typed.types();
+        // 载荷为具名类型，或 nullable String（判空经字段借用读取，见 SPEC-0945）。
         if operand.source_unit() != self.source_unit
-            || !matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
+            || !(matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
+                || self.is_nullable_string(ty))
             || self.typed.copyability(ty) != copyability
         {
             return None;

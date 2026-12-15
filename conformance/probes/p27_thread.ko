@@ -1,1 +1,2 @@
+import koven.concurrent.*
 fun main(): Unit { thread(move { println("thread") }).join() }

@@ -722,3 +722,52 @@ fn box_unbox_rejects_borrowed_moved_and_actively_loaned_receivers() {
     );
     assert!(owned.validate().is_err());
 }
+
+/// SPEC-0961: a field after an index has no named place. Borrow, Copy and
+/// Move deliveries of such a field are structured diagnostics, never an
+/// `InvalidUnitArgumentPlace` internal error, and publish no loan or delivery.
+#[test]
+fn element_field_call_arguments_report_structured_diagnostics() {
+    let mut sources = SourceMap::new();
+    let (provider_source, provider) = parsed(
+        &mut sources,
+        "p/provider.ko",
+        "package p\n\
+         public class Entry(public val name: String, public val n: Int)\n\
+         fun look(name: String): Unit {}\n\
+         fun keep(own n: Int): Unit {}\n\
+         fun take(own name: String): Unit {}",
+    );
+    let (consumer_source, consumer) = parsed(
+        &mut sources,
+        "q/consumer.ko",
+        "package q\n\
+         import p.Entry\n\
+         fun use(entries: List<Entry>): Unit {\n\
+             p.look(entries[0].name)\n\
+             p.keep(entries[0].n)\n\
+             p.take(entries[0].name)\n\
+         }",
+    );
+    let inputs = [
+        SourceUnitInput::new("root", "p/provider.ko", provider_source, &provider),
+        SourceUnitInput::new("root", "q/consumer.ko", consumer_source, &consumer),
+    ];
+    let (name_environment, type_environment) = standard_environments();
+    let names = validated_names(&sources, &inputs, &name_environment);
+    let typed = validated_types(&sources, &inputs, &names, &type_environment);
+    let ownership =
+        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+            .expect("element field arguments must not be internal errors");
+
+    assert_eq!(
+        ownership
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code().to_string())
+            .collect::<Vec<_>>(),
+        ["L0164", "L0164", "L0136"]
+    );
+    assert!(ownership.loans().is_empty());
+    assert!(ownership.value_deliveries().is_empty());
+}

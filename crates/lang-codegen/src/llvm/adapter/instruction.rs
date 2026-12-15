@@ -107,7 +107,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::StringByteLength { .. }
             | Operation::StringByteAt { .. }
             | Operation::Utf8ErrorOffset { .. }
-            | Operation::StringEqual { .. } => self.lower_instruction_text(instruction, results)?,
+            | Operation::StringEqual { .. }
+            | Operation::StringCompare { .. } => {
+                self.lower_instruction_text(instruction, results)?
+            }
             Operation::File(call) => self.lower_instruction_file(*call, &results)?,
             Operation::Net(call) => self.lower_instruction_net(*call, &results)?,
             Operation::Constant(..)

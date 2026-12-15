@@ -27,7 +27,15 @@ impl Checker<'_> {
         right: ExpressionId,
     ) -> bool {
         let eq = matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual);
-        if !eq && operator != BinaryOperator::Add {
+        // SPEC-0962：String 排序与 `==`/`+` 一样只读取两侧 String，不移动。
+        let ordering = matches!(
+            operator,
+            BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual
+        );
+        if !eq && !ordering && operator != BinaryOperator::Add {
             return false;
         }
         let operand = |mut id| {
