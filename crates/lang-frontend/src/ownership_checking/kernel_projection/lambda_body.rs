@@ -107,8 +107,13 @@ impl Builder<'_> {
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
         let block = self.current;
-        self.lambdas
-            .extend(projection.into_inputs().map(|input| (block, input)));
+        self.lambdas.push((block, bytes(span), projection.input));
+        self.lambdas.extend(
+            projection
+                .lambdas
+                .into_iter()
+                .map(|(at, input)| (block, at, input)),
+        );
         Ok(())
     }
 

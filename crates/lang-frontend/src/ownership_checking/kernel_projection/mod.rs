@@ -51,17 +51,13 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝。
 pub struct Projection {
     input: Input,
-    lambdas: Vec<Input>,
+    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间。
+    lambdas: Vec<(Span, Input)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
 
 impl Projection {
-    /// 全部内核输入：外层在前，lambda 体按投影次序在后。
-    fn into_inputs(self) -> impl Iterator<Item = Input> {
-        std::iter::once(self.input).chain(self.lambdas)
-    }
-
     /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
     /// 轨迹的测试使用。
     pub fn single(&self) -> Result<&Input, String> {
@@ -74,12 +70,31 @@ impl Projection {
 
     /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
     /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
+    ///
+    /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
+    /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
+    /// 其范围外等非拒绝失败依旧优先。嵌套 lambda 报告范围外，只需考虑外层直接形成的 lambda。
     pub fn check(&self) -> Result<(), Failure> {
+        let outer = check_flow_in_loop_order(self.input.clone());
+        let failed_capture = match &outer {
+            Err(Failure::Reject { code, span, .. })
+                if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
+            {
+                Some(*span)
+            }
+            _ => None,
+        };
         let mut first: Option<Failure> = None;
-        for input in std::iter::once(&self.input).chain(&self.lambdas) {
+        let lambdas = self.lambdas.iter().map(|(lambda, input)| {
+            let unchecked =
+                failed_capture.is_some_and(|at| lambda.start <= at.start && at.end <= lambda.end);
+            (check_flow_in_loop_order(input.clone()), unchecked)
+        });
+        for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
             // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
-            match check_flow_in_loop_order(input.clone()) {
+            match verdict {
                 Ok(()) => {}
+                Err(Failure::Reject { .. }) if unchecked => {}
                 Err(reject @ Failure::Reject { .. }) => {
                     let earlier = match (&first, &reject) {
                         (None, _) => true,
@@ -167,7 +182,7 @@ struct Builder<'a> {
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
     /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
-    lambdas: Vec<(BlockId, Input)>,
+    lambdas: Vec<(BlockId, Span, Input)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
@@ -395,14 +410,15 @@ impl<'a> Builder<'a> {
         }
         // 形成处不可达的 lambda 不会被创建，前端也不检查它的体。
         let reachable = reachable_blocks(&self.blocks);
-        let lambdas: Vec<Input> = self
+        let lambdas: Vec<(Span, Input)> = self
             .lambdas
             .into_iter()
-            .filter(|(block, _)| reachable[*block])
-            .map(|(_, input)| input)
+            .filter(|(block, ..)| reachable[*block])
+            .map(|(_, span, input)| (span, input))
             .collect();
         // lambda 体的槽同样是本函数的所有权效果。
-        let tracked = self.locals.len() + lambdas.iter().map(|i| i.locals.len()).sum::<usize>();
+        let tracked =
+            self.locals.len() + lambdas.iter().map(|(_, i)| i.locals.len()).sum::<usize>();
         Ok(Projection {
             input: Input {
                 source_len: self.text.len(),

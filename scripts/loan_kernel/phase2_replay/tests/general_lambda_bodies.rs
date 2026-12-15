@@ -325,3 +325,25 @@ fn writes_outside_the_body_stay_out_of_scope() {
     let function = "fun f() { run({ val c = Box2(Res(3), 4); c.n = 5 }) }";
     assert!(projected(function).is_err(), "{function}");
 }
+
+#[test]
+fn a_lambda_with_an_unavailable_capture_is_not_checked() {
+    // SPEC-0990：前端在形成处先查捕获可用；捕获已移出时报在体内的首次引用处，不再检查这个 lambda 的体
+    // （体内 `eat(b)` 移出共享捕获的 L0133 不报）。其他 lambda 的体照常检查。
+    judged(&[
+        (
+            "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b); eat(y) }) }",
+            Some(("LOAN_UNAVAILABLE", 62)),
+        ),
+        // 体内多个错误（移出共享捕获 `b`、之后再读它）都不报，只报捕获 `y` 的首次引用（@63）。
+        (
+            "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b); look(y); look(b) }) }",
+            Some(("LOAN_UNAVAILABLE", 63)),
+        ),
+        // 对照：失败的捕获属于后一个 lambda，前一个 lambda 的体照常报 L0133（@54）。
+        (
+            "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b) }); run({ look(y) }) }",
+            Some(("MOVE_BORROWED", 54)),
+        ),
+    ]);
+}

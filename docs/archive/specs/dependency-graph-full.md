@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，646 份）"]
+subgraph Garchive["已完成（archive，647 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -655,6 +655,7 @@ subgraph Garchive["已完成（archive，646 份）"]
   S0976["S0976<br/>所有权影子随机差分与带 &amp; 实参的名称区间"]
   S0977["S0977<br/>所有权影子对照的 CI 零分歧门禁"]
   S0978["S0978<br/>所有权影子在循环中的报告次序"]
+  S0990["S0990<br/>所有权影子中捕获不可用的 lambda 不检查其体"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2311,6 +2312,7 @@ S0960 --> S0977
 S0975 --> S0976
 S0976 --> S0978
 S0977 --> S0976
+S0978 --> S0990
 ```
 
 ## 节点链接
@@ -2963,6 +2965,7 @@ S0977 --> S0976
 | SPEC-0976 | archive | [0976-ownership-shadow-fuzz-and-argument-names.md](0976-ownership-shadow-fuzz-and-argument-names.md) |
 | SPEC-0977 | archive | [0977-ownership-shadow-ci-gate.md](0977-ownership-shadow-ci-gate.md) |
 | SPEC-0978 | archive | [0978-ownership-shadow-loop-report-order.md](0978-ownership-shadow-loop-report-order.md) |
+| SPEC-0990 | archive | [0990-ownership-shadow-capture-check-order.md](0990-ownership-shadow-capture-check-order.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
