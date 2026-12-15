@@ -68,6 +68,16 @@ fn a_value_moved_in_a_loop_body_is_reported_where_it_moves() {
             "fun f(c: Boolean) { var y = R(1); while (c) { look(y); if (c) { take(y); y = R(2) }; take(y) } }",
             Some(("LOAN_UNAVAILABLE", 90)),
         ),
+        // 移出处只取包含被拒绝使用的循环：第一个循环里的移出（跨块重新赋值）不影响第二个循环（@113）。
+        (
+            "fun f(c: Boolean) { var y = R(0); while (c) { take(y); if (c) { y = R(1) } else { y = R(2) } }; while (c) { take(y) } }",
+            Some(("MOVE_UNAVAILABLE", 113)),
+        ),
+        // 同块内移出后重新赋值，再次移出：报在第二次移出处（@79）。
+        (
+            "fun f(c: Boolean) { var y = R(0); while (c) { look(y); take(y); y = R(1); take(y) } }",
+            Some(("LOAN_UNAVAILABLE", 79)),
+        ),
         // 每轮重新赋值、移出后跳出：双方接受。
         (
             "fun f(c: Boolean) { var y = R(1); while (c) { look(y); take(y); y = R(2) } }",

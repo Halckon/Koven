@@ -1,12 +1,11 @@
 //! 循环中的报告次序（SPEC-0978）。前端只用循环前的状态检查一次循环体；循环体没有错误时，循环体中
 //! 移出、在循环头仍活跃的值报在移出处。内核的不动点把回边并入循环头，判定相同，但首错会落在更早的
 //! 使用处。这里只重选拒绝的位置，不改变是否拒绝。
-use super::slots::Availability;
+use super::visit_block;
 use super::{FlowEvent, FlowPass, FlowState, Rejection, keep_first, merge, transfer_block};
-use super::{inspect_flow, visit_block};
 use crate::Failure;
-use crate::graph::{back_edges, first_round_entries};
-use crate::input::{BlockId, Input, LocalId, Span};
+use crate::graph::{back_edges, first_round_entries, flow_entries};
+use crate::input::{BlockId, Input, LocalId, Op, Span};
 
 /// 不动点首错 `first` 存在时，返回前端会报告的位置：首轮（忽略回边）有拒绝时取其中区间最前者；
 /// 否则拒绝只来自回边，取被拒绝的值在循环体内的移出处，找不到时保留 `first`。
@@ -28,10 +27,9 @@ pub(super) fn reorder(
         merge,
         &back,
     )?;
-    // 首轮检查，同时记下各块内的移出处与出口状态。
+    // 首轮检查，同时记下各块内的移出（语句序号、值、位置）。
     let mut round = None;
-    let mut moves: Vec<Vec<(LocalId, Span)>> = vec![Vec::new(); input.blocks.len()];
-    let mut exits: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
+    let mut moves: Vec<Vec<(usize, LocalId, Span)>> = vec![Vec::new(); input.blocks.len()];
     for (id, entry) in entries.iter().enumerate() {
         let Some(entry) = entry else { continue };
         let mut state = entry.clone();
@@ -43,59 +41,101 @@ pub(super) fn reorder(
             FlowPass::Check,
             |index, event| match event {
                 FlowEvent::Rejected(error) => report(index, error),
-                FlowEvent::Moved(local, span) => moves[id].push((local, span)),
+                FlowEvent::Moved(local, span) => moves[id].push((index, local, span)),
                 FlowEvent::Forget(_) => {}
             },
         )?;
-        exits[id] = Some(state);
     }
     if round.is_some() {
         return Ok(round);
     }
-    // 循环体（自然循环）内、保持到所在块出口的移出，按值取区间最前者。跳出循环的路径不在自然循环内；
-    // 同块内随后重新赋值的移出不会回到循环头。跨块的重新赋值不再细分。
-    let mut sites: Vec<Option<Span>> = vec![None; input.locals.len()];
-    for &(source, header) in &back {
-        for block in natural_loop(input, source, header) {
-            let Some(exit) = &exits[block] else { continue };
-            for &(local, span) in &moves[block] {
-                if exit.values[local] != Availability::Present {
-                    sites[local] = Some(sites[local].map_or(span, |site: Span| site.min(span)));
-                }
-            }
-        }
+    // 不动点中的拒绝连同所在块；与 check_flow 共用同一不动点与转移。
+    let mut rejected = Vec::new();
+    let fixpoint = flow_entries(
+        input,
+        FlowState::entry(input),
+        |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
+        merge,
+    )?;
+    for (id, entry) in fixpoint.iter().enumerate() {
+        let Some(entry) = entry else { continue };
+        let mut state = entry.clone();
+        transfer_block(
+            input,
+            &input.blocks[id],
+            &mut state,
+            Some(&mut |_, error| rejected.push((id, error))),
+        )?;
     }
-    // 不动点中因不可用被拒绝的值，改报在其移出处；前端对每个这样的值都在移出处报告。
-    let mut all = Vec::new();
-    inspect_flow(input, |block, state| {
-        transfer_block(input, block, state, Some(&mut |_, error| all.push(error)))
-    })?;
-    // 码沿用被拒绝的那次使用；多个候选按（移出处，使用处）取最前，保持确定。
-    let moved = all
+    // 因不可用被拒绝的值，改报在包含该使用的循环（自然循环）内、会回到循环头的移出处：跳出循环的
+    // 路径不在自然循环内，同块内随后重新赋值的移出不计；跨块的重新赋值不再细分。码沿用被拒绝的那次
+    // 使用；多个候选按（移出处，使用处）取最前，保持确定。
+    let predecessors = predecessors(input);
+    let loops: Vec<Vec<bool>> = back
+        .iter()
+        .map(|&(source, header)| natural_loop(&predecessors, source, header))
+        .collect();
+    let moved = rejected
         .into_iter()
-        .filter(|(_, _, code, _)| matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE"))
-        .filter_map(|rejection| sites[rejection.1].map(|site| (site, rejection)))
+        .filter(|(_, (_, _, code, _))| matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE"))
+        .filter_map(|(block, rejection)| {
+            let local = rejection.1;
+            loops
+                .iter()
+                .filter(|inside| inside[block])
+                .flat_map(|inside| (0..input.blocks.len()).filter(|&b| inside[b]))
+                .flat_map(|b| {
+                    moves[b]
+                        .iter()
+                        .filter(move |&&(index, l, _)| {
+                            l == local && !reinitialized(input, b, index, l)
+                        })
+                        .map(|&(_, _, span)| span)
+                })
+                .min()
+                .map(|site| (site, rejection))
+        })
         .min_by_key(|&(site, (at, ..))| (site, at))
         .map(|(site, (_, local, code, conflict))| (site, local, code, conflict));
     Ok(Some(moved.unwrap_or(first)))
 }
 
+/// 块 `block` 中第 `index` 条语句之后是否有语句重新初始化 `local`。
+fn reinitialized(input: &Input, block: BlockId, index: usize, local: LocalId) -> bool {
+    input.blocks[block].statements[index + 1..]
+        .iter()
+        .any(|stmt| match stmt.op {
+            Op::Init(to) | Op::ReplaceFresh(to) => to == local,
+            Op::ReplaceFrom { to, .. } | Op::Transfer { to, .. } | Op::BindOwn { to, .. } => {
+                to == local
+            }
+            _ => false,
+        })
+}
+
+/// 各块的前驱表。
+fn predecessors(input: &Input) -> Vec<Vec<BlockId>> {
+    let mut table = vec![Vec::new(); input.blocks.len()];
+    for (id, block) in input.blocks.iter().enumerate() {
+        for successor in block.edge.successors() {
+            table[successor].push(id);
+        }
+    }
+    table
+}
+
 /// 回边 `source → header` 的自然循环：循环头加上不经过循环头即可到达 `source` 的块。
-fn natural_loop(input: &Input, source: BlockId, header: BlockId) -> Vec<BlockId> {
-    let mut inside = vec![false; input.blocks.len()];
+fn natural_loop(predecessors: &[Vec<BlockId>], source: BlockId, header: BlockId) -> Vec<bool> {
+    let mut inside = vec![false; predecessors.len()];
     inside[header] = true;
     let mut pending = vec![source];
     while let Some(block) = pending.pop() {
-        if inside[block] {
-            continue;
+        if !inside[block] {
+            inside[block] = true;
+            pending.extend(&predecessors[block]);
         }
-        inside[block] = true;
-        pending.extend(
-            (0..input.blocks.len())
-                .filter(|&p| input.blocks[p].edge.successors().any(|s| s == block)),
-        );
     }
-    (0..input.blocks.len()).filter(|&b| inside[b]).collect()
+    inside
 }
 
 #[cfg(test)]
@@ -236,6 +276,9 @@ mod tests {
         let input = looped(&[Take, Read], &[]);
         assert_eq!(rejected_at(check_flow(input.clone())), Some(21));
         assert_eq!(rejected_at(check_flow_in_loop_order(input)), Some(31));
+        // 同块内 `take@20; init@30; take@40`：只有最后一次移出回到循环头。
+        let input = looped(&[Take, Step::Init, Read, Take], &[]);
+        assert_eq!(rejected_at(check_flow_in_loop_order(input)), Some(51));
         // 每轮重新初始化：双方接受。
         let input = looped(&[Read, Take, Step::Init], &[]);
         assert_eq!(rejected_at(check_flow_in_loop_order(input)), None);
