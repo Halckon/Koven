@@ -24,11 +24,21 @@ pub(super) fn run_with_streams_and_timeout(
     stderr: Stdio,
     timeout: Duration,
 ) -> Output {
-    let mut child = Command::new(executable)
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .expect("bounded numeric iteration program starts");
+    run_command_with_timeout(
+        Command::new(executable).stdout(stdout).stderr(stderr),
+        timeout,
+    )
+}
+
+/// 可在启动前指定工作目录和栈限制，仍使用同一个执行时限。
+pub(super) fn run_command(command: &mut Command) -> Output {
+    run_command_with_timeout(command, Duration::from_secs(30))
+}
+
+/// 启动已配置好的命令，在 `timeout` 内等待结束；超时只终止这一子进程。
+fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> Output {
+    let program = command.get_program().to_owned();
+    let mut child = command.spawn().expect("bounded iteration program starts");
     let start = Instant::now();
     loop {
         if child.try_wait().expect("child status").is_some() {
@@ -37,7 +47,7 @@ pub(super) fn run_with_streams_and_timeout(
         if start.elapsed() >= timeout {
             child.kill().expect("stop only this timed out child");
             let output = child.wait_with_output().expect("reap timed out child");
-            panic!("{} exceeded {timeout:?}: {output:?}", executable.display());
+            panic!("{} exceeded {timeout:?}: {output:?}", program.to_string_lossy());
         }
         std::thread::sleep(Duration::from_millis(10));
     }

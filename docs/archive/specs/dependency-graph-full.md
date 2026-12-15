@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，650 份）"]
+subgraph Garchive["已完成（archive，651 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -649,6 +649,7 @@ subgraph Garchive["已完成（archive，650 份）"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
   S0957["S0957<br/>工作区与本地源码模块"]
   S0958["S0958<br/>项目测试阶段计时与前端复用"]
+  S0959["S0959<br/>循环中根位置的栈空间复用"]
   S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
   S0965["S0965<br/>koven.io.Directory.list"]
   S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
@@ -2323,6 +2324,7 @@ S0921 --> S0964
 S0922 --> S0964
 S0925 --> S0953
 S0926 --> S0947
+S0926 --> S0959
 S0927 --> S0971
 S0928 --> S0936
 S0929 --> S0948
@@ -2999,6 +3001,7 @@ S0978 --> S0990
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0958 | archive | [0958-test-frontend-reuse.md](0958-test-frontend-reuse.md) |
+| SPEC-0959 | archive | [0959-loop-root-stack.md](0959-loop-root-stack.md) |
 | SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
 | SPEC-0965 | archive | [0965-directory-list.md](0965-directory-list.md) |
 | SPEC-0970 | archive | [0970-frontend-replay.md](0970-frontend-replay.md) |

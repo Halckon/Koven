@@ -6,7 +6,7 @@
   </defs>
   <rect width="71112" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="52552" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，650 份）</text>
+  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，651 份）</text>
   <rect x="52656" y="30" width="16120" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="60716" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="68840" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1453,6 +1453,7 @@
   <path d="M 3204 413 C 28732 413, 28732 578, 54260 578" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 50988 110 C 51964 110, 51964 5570, 52940 5570" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51252 101 C 53812 101, 53812 422, 56372 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 51132 138 C 51132 170, 5724 188, 5724 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1476,12 +1477,12 @@
   <path d="M 51924 120 C 51924 152, 4668 188, 4668 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51924 120 C 51924 152, 2556 500, 2556 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3876 432 C 3876 464, 2556 500, 2556 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 52188 156 C 52188 188, 5724 188, 5724 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52188 156 C 52188 188, 5988 188, 5988 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52188 156 C 52188 188, 6252 188, 6252 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 762 C 1764 794, 972 812, 972 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 5724 294 C 5724 326, 4140 344, 4140 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 4140 450 C 4140 482, 2292 500, 2292 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 294 C 5988 326, 4140 344, 4140 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4140 450 C 4140 482, 2292 500, 2292 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6252 294 C 6252 326, 4140 344, 4140 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2292 588 C 2292 620, 2028 656, 2028 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
@@ -5191,6 +5192,9 @@
   <rect x="3756" y="376" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="3876" y="399" text-anchor="middle" font-size="13">SPEC-0958</text>
   <text x="3876" y="417" text-anchor="middle" font-size="13">项目测试阶段计时与前端复用</text>
+  <rect x="5604" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5724" y="243" text-anchor="middle" font-size="13">SPEC-0959</text>
+  <text x="5724" y="261" text-anchor="middle" font-size="13">循环中根位置的栈空间复用</text>
   <rect x="52068" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="52188" y="87" text-anchor="middle" font-size="13">SPEC-0960</text>
   <text x="52188" y="105" text-anchor="middle" font-size="13">所有权内核迁入 lang-f</text>
@@ -5241,18 +5245,18 @@
   <rect x="52676" y="7552" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="52796" y="7575" text-anchor="middle" font-size="13" font-weight="600">SPEC-0971</text>
   <text x="52796" y="7593" text-anchor="middle" font-size="13">NET1 同步 TCP 流</text>
-  <rect x="5604" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="5724" y="243" text-anchor="middle" font-size="13">SPEC-0975</text>
-  <text x="5724" y="261" text-anchor="middle" font-size="13">所有权影子对照范围外收敛（第</text>
-  <text x="5724" y="279" text-anchor="middle" font-size="13">一批）</text>
+  <rect x="5868" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5988" y="243" text-anchor="middle" font-size="13">SPEC-0975</text>
+  <text x="5988" y="261" text-anchor="middle" font-size="13">所有权影子对照范围外收敛（第</text>
+  <text x="5988" y="279" text-anchor="middle" font-size="13">一批）</text>
   <rect x="4020" y="376" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="4140" y="399" text-anchor="middle" font-size="13">SPEC-0976</text>
   <text x="4140" y="417" text-anchor="middle" font-size="13">所有权影子随机差分与带 &amp; </text>
   <text x="4140" y="435" text-anchor="middle" font-size="13">实参的名称区间</text>
-  <rect x="5868" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="5988" y="243" text-anchor="middle" font-size="13">SPEC-0977</text>
-  <text x="5988" y="261" text-anchor="middle" font-size="13">所有权影子对照的 CI 零分</text>
-  <text x="5988" y="279" text-anchor="middle" font-size="13">歧门禁</text>
+  <rect x="6132" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="6252" y="243" text-anchor="middle" font-size="13">SPEC-0977</text>
+  <text x="6252" y="261" text-anchor="middle" font-size="13">所有权影子对照的 CI 零分</text>
+  <text x="6252" y="279" text-anchor="middle" font-size="13">歧门禁</text>
   <rect x="2172" y="532" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="2292" y="555" text-anchor="middle" font-size="13">SPEC-0978</text>
   <text x="2292" y="573" text-anchor="middle" font-size="13">所有权影子在循环中的报告次序</text>

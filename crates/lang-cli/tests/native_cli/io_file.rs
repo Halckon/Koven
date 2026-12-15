@@ -289,3 +289,58 @@ fn try_on_file_calls_propagates_io_errors_in_a_packaged_project() {
         TRY_ON_FILE_CALLS_OUTPUT
     );
 }
+
+/// 路径字面量每轮都要借用。即使每轮只累积 16 字节，2 万次也会耗尽 256 KiB 栈。
+#[cfg(unix)]
+#[test]
+fn file_read_text_in_a_loop_does_not_grow_the_stack() {
+    use std::{
+        ffi::OsStr,
+        fs,
+        process::{Command, Stdio},
+    };
+
+    let directory = TestDirectory::create();
+    let source = directory.join("loop.ko");
+    fs::write(directory.join("project.toml"), "ready").unwrap();
+    fs::write(
+        &source,
+        r#"import koven.io.File
+
+fun main(): Unit {
+    var i = 0
+    while (i < 20000) {
+        val manifest = File.readText("project.toml", 4096)
+        when (manifest) {
+            is Ok -> {
+                if (manifest.success != "ready") { return }
+            }
+            is Err -> return
+        }
+        i = i + 1
+    }
+    println("done")
+}
+"#,
+    )
+    .unwrap();
+    let executable = directory.join("loop");
+    let built = run([
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("-o"),
+        executable.as_os_str(),
+    ]);
+    assert!(built.status.success(), "{built:?}");
+    let executed = super::bounded_iteration_run::run_command(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -s 256 && exec \"$0\""])
+            .arg(&executable)
+            .current_dir(&directory.0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(executed.stdout, b"done\n");
+    assert!(executed.stderr.is_empty(), "{executed:?}");
+}
