@@ -2,6 +2,7 @@
 
 pub(crate) mod call_hierarchy;
 pub(crate) mod code_lens;
+mod control_flow_highlights;
 pub(crate) mod declaration;
 pub(crate) mod document_links;
 pub(crate) mod linked_editing;
@@ -100,6 +101,12 @@ pub(crate) fn document_highlights(
                 kind: Some(kind),
             });
         }
+    }
+
+    if out.is_empty()
+        && let Some(parsed) = parsed_file
+    {
+        out = control_flow_highlights::control_flow_highlights(parsed, sources, source_id, offset)?;
     }
 
     out.sort_by(|a, b| {

@@ -12,7 +12,7 @@
 
 ## 背景
 
-v0.85 前，显式 receiver 只有两张封闭白名单：String Borrow 扩展按函数名与精确签名逐个登记
+v0.86 前，显式 receiver 只有两张封闭白名单：String Borrow 扩展按函数名与精确签名逐个登记
 （`BoundTextExtensionKind`），N1a 范围扩展只认产出 `View` 的 List/View receiver。后续 math、集合算法
 与高层 API 都需要新的 receiver 和普通值结果；继续逐个加名字就是按算法名加 intrinsic。
 

@@ -265,7 +265,7 @@ fn a_matching_package_and_path_cannot_authorize_text_extensions() {
 
 #[test]
 fn trusted_text_authority_admits_any_name_and_signature_but_not_other_modes_or_borrow_results() {
-    // SPEC-0966：名字、参数与 owned 结果类型不再登记；这些在 v0.85 前被白名单拒绝的形态现在可绑定。
+    // SPEC-0966：名字、参数与 owned 结果类型不再登记；这些在 v0.86 前被白名单拒绝的形态现在可绑定。
     for declaration in [
         "borrow fun Int.byteLength(): Int = 0",
         "borrow fun String.arbitrary(): Int = 0",
