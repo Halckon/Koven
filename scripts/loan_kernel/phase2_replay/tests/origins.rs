@@ -4,7 +4,7 @@ mod caller_cases;
 mod host;
 mod origin_input;
 
-use koven_offline_kernel::{Failure, input::Span, return_origin::check};
+use lang_frontend_kernel::{Failure, input::Span, return_origin::check};
 use origin_input::from_source;
 
 const LAST_USE: &str = include_str!("../../differential_cases/wrapper-origin-last-use.ko");
@@ -246,7 +246,7 @@ const WRAPPER: &str =
 
 #[test]
 fn project_origins_keep_file_identity_and_offsets_in_both_input_orders() {
-    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    use lang_frontend_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
     let wrong_leaf = LEAF.replace("selected.name", "spare.name");
     let wrong_wrapper = WRAPPER.replace(
         "    return leaf(second, source)",
@@ -326,7 +326,7 @@ fn a_project_selector_requires_its_function_in_the_designated_file() {
     // 两个声明都存在且可单文件投影，跨文件入口要求它们属于不同文件。
     assert!(from_source(&both, "leaf", "nameOf").is_ok());
     let control = origin_input::from_project(files, (LIB, "leaf"), (APP, "nameOf")).unwrap();
-    assert!(koven_offline_kernel::return_origin::check_units(&control.input).is_ok());
+    assert!(lang_frontend_kernel::return_origin::check_units(&control.input).is_ok());
     assert!(origin_input::from_project(files, (LIB, "leaf"), (LIB, "nameOf")).is_err());
 }
 
@@ -340,7 +340,7 @@ fn project_calls_and_field_owners_must_resolve_to_the_selected_declarations() {
         .replace("return leaf(", "return other(");
     let files = [(LIB, lib.as_str()), (APP, app.as_str())];
     let control = origin_input::from_project(files, (LIB, "other"), (APP, "nameOf")).unwrap();
-    assert!(koven_offline_kernel::return_origin::check_units(&control.input).is_ok());
+    assert!(lang_frontend_kernel::return_origin::check_units(&control.input).is_ok());
     let err = origin_input::from_project(files, (LIB, "leaf"), (APP, "nameOf"))
         .err()
         .unwrap();
@@ -375,7 +375,7 @@ fn project_replay_requires_a_koven_source_filename() {
 
 #[test]
 fn project_named_arguments_keep_the_formal_origin_and_original_utf8_offsets() {
-    use koven_offline_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
+    use lang_frontend_kernel::return_origin::{OriginUnit, UnitFailure, check_units};
     let leaf = format!("// 声明\n{LEAF}");
     let bad = "leaf(selected = second, spare = source)";
     let wrapper = format!("// 转发\n{WRAPPER}").replace(

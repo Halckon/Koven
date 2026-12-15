@@ -1,7 +1,6 @@
 //! 在同一份 Phase 2 快照中核对一元调用、标准打印和纯字符串字面量。
 use super::Source;
 use crate::host::bytes;
-use koven_offline_kernel::input::Span;
 use lang_frontend::{
     ast::ExpressionId,
     parser::{Expression, StringPart},
@@ -9,6 +8,7 @@ use lang_frontend::{
         BuiltinType, CallableResultSource, ParameterMode, UnitCallDescriptor, UnitCallTarget,
     },
 };
+use lang_frontend_kernel::input::Span;
 
 impl<'a> Source<'a> {
     pub(crate) fn direct_operand(&self, expr: ExpressionId) -> Result<ExpressionId, String> {

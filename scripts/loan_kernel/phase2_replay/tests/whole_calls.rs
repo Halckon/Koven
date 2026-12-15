@@ -14,9 +14,9 @@ mod moves;
 mod named;
 mod whole_call_input;
 
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Edge, Mode, Op, Span, TypeClass};
-use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{Edge, Mode, Op, Span, TypeClass};
+use lang_frontend_kernel::ownership::{check_flow, unique_prior_move};
 use whole_call_input::project;
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-shared-call.ko");

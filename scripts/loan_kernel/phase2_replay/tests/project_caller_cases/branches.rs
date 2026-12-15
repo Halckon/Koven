@@ -1,7 +1,7 @@
 //! 同一文件中两个已解析的 Boolean 条件分别控制 wrapper 的返回和 caller 的分支。
 use super::{APP, LEAF, LIB, Outcome, guarded, span_in};
 use crate::origin_input::{from_project, project_branch_outcomes};
-use koven_offline_kernel::return_origin::check_units;
+use lang_frontend_kernel::return_origin::check_units;
 
 fn project(arguments: &str, body: &str) -> String {
     let caller = guarded(arguments)

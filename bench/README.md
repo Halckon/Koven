@@ -96,3 +96,13 @@ python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --rounds 3 \
 默认依次生成 1、10、50、100 例的临时项目，每个规模跑一轮。可重复指定不同的 `--size`。每例断言同一个 internal 生产函数的返回值。每轮串行测量列举（`list`）、筛选（`filter`）和全量执行（`full`）。筛选使用完整限定名 `sample.testCase001`，固定三位编号使子串匹配只选中第一例。
 
 `koven-test-bench/1` 记录宿主系统、内核版本、架构、编译器及各输入文件的 SHA-256、参数和轮数。每个项目的 `wall_ns` 按轮次记录从发起命令到进程结束并收完输出的墙钟纳秒数，包含执行模式下的逐例编译、链接和运行。无预热，文件缓存不受控。计时后核验退出码、空 stderr、JSON Lines 事件顺序、声明位置、执行结果和末尾计数。任一失败即非零退出，整批不输出报告。大规模采样仅供手动观察，不设耗时门槛。
+
+要区分前端检查、发射、链接和运行成本，使用开发特性 `test-timings` 构建，再显式加 `--timings`。例如在同一宿主用相同构建配置和输入各采三轮。
+
+```sh
+cargo build --locked --release -p lang-cli --bin kovenc --features test-timings
+python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --timings \
+  --size 1 --size 10 --rounds 3
+```
+
+此模式为编译器进程设置 `KOVENC_TEST_TIMINGS=1`，要求 stderr 恰有一行 `koven.test-timings/1` JSON。报告增加与 `wall_ns` 轮次和模式一一对应的 `stages`，例如 `projects[0].stages[0].full.recheck` 包含该次调用的次数 `count` 和累计纳秒 `ns`。准备（`prepare`）和发现（`discover`）各一次，入口复核（`entry`）、发射（`emit`）、链接（`link`）和运行（`run`）各按实际执行例数计，列举时均为零。基础复查（`recheck`）允许每例一次或复用后为零。零次阶段耗时必须为零，所有阶段耗时之和不得超过该次墙钟耗时。报告、临时目录管理等开销仅计入墙钟。

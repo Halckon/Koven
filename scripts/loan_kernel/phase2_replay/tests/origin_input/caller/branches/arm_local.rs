@@ -1,13 +1,13 @@
 //! 单臂创建借用的单层分支；共同后缀在两条互斥路径上分别执行。
 use super::super::{Owner, Source, end_at_last_use, function, with_origin};
-use koven_offline_kernel::{
+use lang_frontend::{ast::StatementId, parser::Statement};
+use lang_frontend_kernel::{
     field_values,
     return_origin::{
         self,
         caller::{self, Event, Outcome},
     },
 };
-use lang_frontend::{ast::StatementId, parser::Statement};
 
 #[derive(Debug)]
 pub(crate) struct ArmLocalPaths {

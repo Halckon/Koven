@@ -1,5 +1,5 @@
 use super::{ARM, Borrow, Value, at, replay};
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 
 const BINDING: &str = "borrow val view = nameOf(source, other)";
 const READ: &str = "println(view)";

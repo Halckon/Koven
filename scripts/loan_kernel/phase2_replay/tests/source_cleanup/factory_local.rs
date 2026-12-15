@@ -1,6 +1,6 @@
 //! 工厂内局部的构造站点须随返回值移动到目标。
 use super::{cleanup_input, host};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     cleanup::trace::{Disposition, replay},
     input::Op,
 };
@@ -239,7 +239,7 @@ fn an_unconsumed_parameter_drops_before_the_callers_previous_value() {
 
 #[test]
 fn a_failed_argument_binding_keeps_its_caller_span_when_the_result_is_named() {
-    use koven_offline_kernel::{Failure, cleanup::trace, input::Span, ownership};
+    use lang_frontend_kernel::{Failure, cleanup::trace, input::Span, ownership};
     let source = both_named().replace("    consume(previous)\n", "").replace(
         "original = fresh()",
         "consume(sibling)\n        original = afterHandoff(sibling)",

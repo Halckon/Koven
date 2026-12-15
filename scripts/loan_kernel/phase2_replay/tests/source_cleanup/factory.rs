@@ -115,7 +115,7 @@ fn well_typed_factories_with_unmodeled_effects_do_not_gain_replacement_evidence(
 
 #[test]
 fn repeated_calls_keep_both_print_sites_and_replace_distinct_instances() {
-    use koven_offline_kernel::cleanup::trace::{Disposition, replay};
+    use lang_frontend_kernel::cleanup::trace::{Disposition, replay};
     let source = guarded_source()
         .replace(
             "original = fresh()",
@@ -164,7 +164,7 @@ fn repeated_calls_keep_both_print_sites_and_replace_distinct_instances() {
 
 #[test]
 fn factory_owns_the_argument_before_the_inner_sink_consumes_it() {
-    use koven_offline_kernel::input::Op;
+    use lang_frontend_kernel::input::Op;
     let source = guarded_source()
         .replace(
             "original = fresh()",
@@ -232,7 +232,7 @@ fn consuming_a_sibling_retires_the_target_only_after_the_factory_returns() {
 
 #[test]
 fn a_second_handoff_reports_the_actual_argument_that_has_already_moved() {
-    use koven_offline_kernel::{Failure, cleanup::trace, input::Span, ownership};
+    use lang_frontend_kernel::{Failure, cleanup::trace, input::Span, ownership};
     let source = guarded_source().replace(
         "original = fresh()",
         "consume(sibling)\n        original = afterHandoff(sibling)",
@@ -310,7 +310,7 @@ fn passthrough_source(body: &str) -> String {
 
 #[test]
 fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
-    use koven_offline_kernel::{
+    use lang_frontend_kernel::{
         cleanup::{
             ResourceId,
             trace::{Disposition, replay},
@@ -380,7 +380,7 @@ fn two_returns_to_the_argument_slot_preserve_the_original_resource() {
 
 #[test]
 fn returning_the_formal_waits_for_factory_locals_before_installing_the_result() {
-    use koven_offline_kernel::input::Op;
+    use lang_frontend_kernel::input::Op;
 
     for (argument, tail) in [
         ("original", "join\nsibling\nold\n"),
@@ -483,7 +483,7 @@ fn factory_transfers_preserve_the_instance_and_drop_at_the_last_holder() {
 
 #[test]
 fn a_failed_factory_transfer_reports_the_second_read_in_either_declaration_order() {
-    use koven_offline_kernel::{
+    use lang_frontend_kernel::{
         Failure,
         cleanup::trace,
         input::{Op, Span},
@@ -527,7 +527,7 @@ fn a_failed_factory_transfer_reports_the_second_read_in_either_declaration_order
 
 #[test]
 fn named_factory_handoffs_bind_the_value_and_report_its_exact_second_read() {
-    use koven_offline_kernel::{Failure, cleanup::trace, input::Span};
+    use lang_frontend_kernel::{Failure, cleanup::trace, input::Span};
     let call = "original = passthrough(previous = /* 交付 */ sibling)";
     let source = passthrough_source(&format!("{call}\n        {call}"));
     let graph = cleanup_input::from_source(&source, "replaceIf").unwrap();
@@ -584,7 +584,7 @@ fn factory_argument_labels_do_not_expand_other_call_shapes() {
 
 #[test]
 fn another_handoff_requires_refilling_the_argument_slot() {
-    use koven_offline_kernel::{
+    use lang_frontend_kernel::{
         Failure,
         cleanup::trace,
         input::{Op, Span},
