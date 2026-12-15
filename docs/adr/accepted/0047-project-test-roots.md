@@ -28,3 +28,5 @@ schema 及整数 version 保持既有值。缺省字段时旧项目继续使用�
 ## 接受依据
 
 2026-12-12 用户明确启用 M1-S4 合同。见[启用账本](../../archive/migrations/v0.80-enablement.md)和 [SPEC-0930](../../archive/specs/0930-kovenc-test.md)。
+
+2026-12-15 用户启用上文预留的模块图接入。[Guide v0.84](../../guide/13-program-runtime-standard-library.md#用户项目测试) 与 [SPEC-0979](../../specs/active/0979-member-tests.md) 落实指定成员测试，保留 JSON v1 与原测试名。
