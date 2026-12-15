@@ -2,6 +2,7 @@
 
 mod capabilities;
 mod ide_p3_requests;
+mod ide_p4_requests;
 mod ide_requests;
 mod notifications;
 
@@ -21,9 +22,10 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        Completion, DocumentSymbolRequest, Formatting, GotoDefinition, HoverRequest,
-        InlayHintRequest, PrepareRenameRequest, References, Rename, Request as LspRequest,
-        SignatureHelpRequest, WorkspaceSymbolRequest,
+        Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, Formatting, GotoDefinition,
+        HoverRequest, InlayHintRequest, InlayHintResolveRequest, PrepareRenameRequest, References,
+        Rename, Request as LspRequest, ResolveCompletionItem, SignatureHelpRequest,
+        WorkspaceDiagnosticRequest, WorkspaceSymbolRequest,
     },
 };
 
@@ -262,6 +264,28 @@ pub(crate) fn run_with_options(
                         supports_document_changes
                     )),
                     Formatting::METHOD => dispatch_json!(formatting_response(params, &state)),
+                    DocumentDiagnosticRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::document_diagnostic_response(
+                            params,
+                            &state,
+                            options.diagnostic_context
+                        ))
+                    }
+                    WorkspaceDiagnosticRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::workspace_diagnostic_response(
+                            params,
+                            &state,
+                            options.diagnostic_context
+                        ))
+                    }
+                    InlayHintResolveRequest::METHOD => {
+                        dispatch_json!(ide_p4_requests::inlay_hint_resolve_response(params, &state))
+                    }
+                    ResolveCompletionItem::METHOD => {
+                        dispatch_json!(ide_p4_requests::completion_item_resolve_response(
+                            params, &state
+                        ))
+                    }
                     other => {
                         if let Some(result) = ide_p3_requests::try_dispatch_p3_request(
                             other,

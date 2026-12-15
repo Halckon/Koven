@@ -169,6 +169,7 @@ pub(super) fn inlay_hint_response(
                     &document.analysis,
                     source_unit,
                     document.source_id,
+                    &params.text_document.uri,
                     params.range,
                 )
                 .map_err(map_position_error)?
@@ -185,6 +186,7 @@ pub(super) fn inlay_hint_response(
                 &document.analysis,
                 source_unit,
                 document.source_id,
+                &params.text_document.uri,
                 params.range,
             )
             .map_err(map_position_error)?
@@ -376,16 +378,24 @@ pub(super) fn completion_response(
                 else {
                     return Ok(None);
                 };
-                completion::completions_at_with_options(snap, su, sid, offset, snippet_support)
+                completion::completions_at_with_uri(
+                    snap,
+                    su,
+                    sid,
+                    &pos.text_document.uri,
+                    offset,
+                    snippet_support,
+                )
             } else if let Some(document) = fallback.get(pos.text_document.uri.as_str()) {
                 let Some((source_unit, offset)) = single_document_offset(document, pos.position)?
                 else {
                     return Ok(None);
                 };
-                completion::completions_at_with_options(
+                completion::completions_at_with_uri(
                     &document.analysis,
                     source_unit,
                     document.source_id,
+                    &pos.text_document.uri,
                     offset,
                     snippet_support,
                 )
@@ -401,10 +411,11 @@ pub(super) fn completion_response(
             else {
                 return Ok(None);
             };
-            completion::completions_at_with_options(
+            completion::completions_at_with_uri(
                 &document.analysis,
                 source_unit,
                 document.source_id,
+                &pos.text_document.uri,
                 offset,
                 snippet_support,
             )
@@ -537,19 +548,6 @@ pub(super) fn workspace_symbol_response(
             list
         }
     };
-    syms.sort_by(|a, b| {
-        (
-            a.name.as_str(),
-            a.location.uri.as_str(),
-            a.location.range.start.line,
-            a.location.range.start.character,
-        )
-            .cmp(&(
-                b.name.as_str(),
-                b.location.uri.as_str(),
-                b.location.range.start.line,
-                b.location.range.start.character,
-            ))
-    });
+    symbols::sort_workspace_symbols(&mut syms, &params.query);
     Ok(Some(WorkspaceSymbolResponse::Flat(syms)))
 }

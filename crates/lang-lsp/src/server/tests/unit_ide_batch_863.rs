@@ -296,8 +296,8 @@ fn extract_local_variable_refactor_extracts_selected_expression_and_skips_invali
 
     let src = concat!(
         "fun compute(a: Int, b: Int): Int {\n",
-        "    val extracted = 1\n",
-        "    val total = (a + b) * 2 + extracted\n",
+        "    val value = 1\n",
+        "    val total = (a + b) * 2 + value\n",
         "    return total\n",
         "}\n",
         "fun calc(x: Int): Int {\n",
@@ -309,7 +309,7 @@ fn extract_local_variable_refactor_extracts_selected_expression_and_skips_invali
     let d = open_doc(&client, &uri, src);
     assert!(d.diagnostics.is_empty(), "seed clean: {:?}", d.diagnostics);
 
-    // 1. Extract `a + b` where `extracted` already exists in scope -> picks `extracted1`.
+    // 1. Extract `a + b` where `value` already exists in scope -> picks `value1`.
     let actions1 = request_code_actions_range(
         &client,
         2,
@@ -327,18 +327,17 @@ fn extract_local_variable_refactor_extracts_selected_expression_and_skips_invali
         &extract_edits_for(extract1.edit.as_ref().unwrap(), &uri),
     );
     assert!(
-        after1
-            .contains("    val extracted1 = a + b\n    val total = (extracted1) * 2 + extracted\n"),
+        after1.contains("    val value1 = a + b\n    val total = (value1) * 2 + value\n"),
         "unexpected extract1 result:\n{after1}"
     );
     let check1 = change_doc(&client, &uri, 2, &after1);
     assert!(
         check1.diagnostics.is_empty(),
-        "extracted1 doc must compile cleanly: {:?}",
+        "value1 doc must compile cleanly: {:?}",
         check1.diagnostics
     );
 
-    // 2. Extract `x * 3` in `calc` where `extracted` is free -> picks `extracted`.
+    // 2. Extract `x * 3` in `calc` where `value` is free -> picks `value`.
     let actions2 = request_code_actions_range(
         &client,
         3,
@@ -355,7 +354,7 @@ fn extract_local_variable_refactor_extracts_selected_expression_and_skips_invali
         &extract_edits_for(extract2.edit.as_ref().unwrap(), &uri),
     );
     assert!(
-        after2.contains("    val extracted = x * 3\n    return extracted + whole\n"),
+        after2.contains("    val value = x * 3\n    return value + whole\n"),
         "unexpected extract2 result:\n{after2}"
     );
     let check2 = change_doc(&client, &uri, 3, &after2);
@@ -366,7 +365,7 @@ fn extract_local_variable_refactor_extracts_selected_expression_and_skips_invali
     );
 
     // 3. Negative checks: collapsed cursor, bare identifier, and entire `val` initializer RHS.
-    let collapsed = pos_of(&after2, "extracted + whole");
+    let collapsed = pos_of(&after2, "value + whole");
     for (req_id, neg_range, label) in [
         (4, Range::new(collapsed, collapsed), "collapsed cursor"),
         (5, range_of(&after2, "total\n"), "bare identifier"),

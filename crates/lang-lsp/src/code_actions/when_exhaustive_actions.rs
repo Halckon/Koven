@@ -76,6 +76,9 @@ pub(super) fn add_non_exhaustive_when_quickfixes(
         if entries.iter().any(|e| e.else_span.is_some()) {
             continue;
         }
+        if super::batch_928_when_branches::is_error_shadowed_at(parsed, text, when_span) {
+            continue;
+        }
         let Some(rbrace_offset) = find_closing_brace(text, when_span) else {
             continue;
         };
