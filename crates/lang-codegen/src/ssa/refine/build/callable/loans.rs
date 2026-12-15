@@ -316,7 +316,12 @@ impl Builder<'_, '_> {
             return Ok((loan, vec![loan], reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection) {
+        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection)
+            || self
+                .inputs
+                .owned_local_result_nullable_string_payload(id, field_type)
+                == Some(projection)
+        {
             return self
                 .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));

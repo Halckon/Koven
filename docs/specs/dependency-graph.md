@@ -203,6 +203,7 @@ subgraph Gactive["现行 active"]
   S0942["S0942<br/>koven.io.stdin.readLine"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
+  S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
@@ -296,6 +297,7 @@ S0781 --> S0784
 S0781 --> S0785
 S0781 --> S0797
 S0785 --> S0789
+S0789 --> S0945
 S0805 --> S0745
 S0805 --> S0851
 S0805 --> S0853
@@ -416,6 +418,7 @@ S0909 --> S0910
 S0912 --> S0913
 S0927 --> S0971
 S0932 --> S0943
+S0932 --> S0945
 S0932 --> S0961
 S0932 --> S0971
 S0933 --> S0943
@@ -657,6 +660,7 @@ ARCH --> S0964
 | SPEC-0942 | active | [0942-stdin-read-line.md](active/0942-stdin-read-line.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
+| SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](active/0945-result-nullable-string-payload-test.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](active/0952-nested-field-assignment.md) |

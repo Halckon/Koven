@@ -177,6 +177,9 @@ mod nullable_result_propagation;
 #[path = "native_cli/result_payload_composition.rs"]
 mod result_payload_composition;
 
+#[path = "native_cli/result_nullable_string_payload.rs"]
+mod result_nullable_string_payload;
+
 #[path = "native_cli/sequence_result_propagation.rs"]
 mod sequence_result_propagation;
 

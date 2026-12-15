@@ -29,25 +29,6 @@ fun show(): Result<Unit, IoError> { val text = load("/nonexistent/x")?; println(
 fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
 ```
 
-## 在分支内直接判空 `Result<String?, E>` 的载荷
-
-`is Ok` 分支里直接写 `r.success == null` 时后端报内部模型错误（`InvalidModel`／`MissingFact`）。
-同样写法对 `Int?` 载荷可以运行。
-
-```koven limit-nullable-string-payload-test
-class Err1(val msg: String)
-fun line(k: Int): Result<String?, Err1> { if (k == 0) { return Ok(null) }; return Ok("x") }
-fun main() { val l = line(0); when (l) { is Ok -> { if (l.success == null) { println("eof") } else { println("line") } }; is Err -> println("err") } }
-```
-
-绕行：先把载荷绑定到局部 `val` 再判空。
-
-```koven fix-nullable-string-payload-test
-class Err1(val msg: String)
-fun line(k: Int): Result<String?, Err1> { if (k == 0) { return Ok(null) }; return Ok("x") }
-fun main() { val l = line(0); when (l) { is Ok -> { val s = l.success; if (s == null) { println("eof") } else { println(s) } }; is Err -> println("err") } }
-```
-
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
 带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.90，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。

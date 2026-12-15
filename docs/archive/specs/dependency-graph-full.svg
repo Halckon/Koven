@@ -1313,6 +1313,7 @@
   <path d="M 53324 1074 C 53324 1106, 53324 1124, 53324 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 1074 C 53324 1106, 53588 1124, 53588 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 1230 C 53324 1262, 53060 1280, 53060 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53060 1404 C 53060 1436, 53324 1436, 53324 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 6846 C 53324 6878, 52796 6896, 52796 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 6846 C 53324 6878, 53588 6896, 53588 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 53324 6846 C 53324 6878, 53852 6896, 53852 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1452,6 +1453,7 @@
   <path d="M 51396 120 C 51396 152, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51660 138 C 51660 170, 5460 188, 5460 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 936 C 54644 968, 52796 7364, 52796 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 54644 936 C 54644 968, 53324 1436, 53324 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 936 C 54644 968, 53060 7364, 53060 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 936 C 54644 968, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7314 C 52796 7346, 52796 7364, 52796 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5129,6 +5131,10 @@
   <rect x="67460" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="67580" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0944</text>
   <text x="67580" y="105" text-anchor="middle" font-size="13">可实测的已知限制页</text>
+  <rect x="53204" y="1468" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53324" y="1491" text-anchor="middle" font-size="13" font-weight="600">SPEC-0945</text>
+  <text x="53324" y="1509" text-anchor="middle" font-size="13">Result 活动 Stri</text>
+  <text x="53324" y="1527" text-anchor="middle" font-size="13">ng? 载荷的直接判空</text>
   <rect x="58748" y="220" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="58868" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-0946</text>
   <text x="58868" y="261" text-anchor="middle" font-size="13">普通类的可空标量字段布局</text>
