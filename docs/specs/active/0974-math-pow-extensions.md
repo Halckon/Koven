@@ -55,7 +55,7 @@
 | 普通值：`2.0.pow(10)` 为 `1024.0`，`2.0f.pow(3)` 为 `8.0`，`4.0.pow(0.5)` 为 `2.0` | `native_cli/math.rs::pow_extensions_follow_c_annex_f_on_both_entries`（单文件与项目两入口；另含 `4.0f.pow(0.5f)`=2.0、`2.0.pow(-1074)`=4.9E-324） | 通过（macOS） |
 | 特殊值：`NaN.pow(0)`=1、`1.0.pow(NaN)`=1、`(-1.0).pow(+∞)`=1、`(-8.0).pow(1.0/3.0)` 为 NaN、`0.0.pow(-1)`=+∞、`(-0.0).pow(-1)`=-∞、`(-2.0).pow(3)`=-8 | 同上（另含 `(-1.0).pow(-∞)`=1、`NaN.toFloat().pow(0)`=1） | 通过（macOS；Linux 未运行） |
 | `Float.pow(Int)` 大奇数指数保持符号：`(-1.0f).pow(16777217)` 为 `-1.0` | 同上 | 通过 |
-| 用户同名顶层 `pow` 与扩展共存；`Int` receiver 无 `pow`（`2.pow(3)` 报未解析成员） | `type_math_pow.rs` 与 `native_cli/math.rs::pow_extension_negative_cases_report_stable_codes`：`Int` receiver 报 L0080，`Float` 配 `Double` 实参报 L0123；同名顶层 `pow` 按普通名字规则——exact import 报 L0150，wildcard import 被文件绑定遮蔽（与普通函数 `abs` 相同，L0084/L0165） | 部分：按普通规则冲突/遮蔽，同文件内不“共存”，待确认 |
+| 用户同名顶层 `pow` 按 Guide 13 的普通 overload set 规则共存或冲突；`Int` receiver 无 `pow`（`2.pow(3)` 报未解析成员） | `type_math_pow.rs` 与 `native_cli/math.rs::pow_extension_negative_cases_report_stable_codes`：`Int` receiver 报 L0080，`Float` 配 `Double` 实参报 L0123；同名顶层 `pow` 按普通名字规则——exact import 报 L0150，wildcard import 被文件绑定遮蔽（与普通函数 `abs` 相同，L0084/L0165） | 通过（Guide 13 “共存或冲突”；原验收行措辞“共存”已按 Guide 校正） |
 | 定向门禁：`cargo test -p lang-frontend`、`native_cli` 过滤 `math`、`standard_sources`、`check_docs` | 见下方“实现记录” | 通过（kovenc bin 中 run_control 11 项环境失败，见下） |
 
 ### 实现记录（2026-12-16，分支 `feature/spec-0974-impl`，基点 13cb01c49，未合 main）
