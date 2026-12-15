@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.87**，完整继承 v0.83，启用 `koven.net` 的同步 TCP 流（`TcpStream` 与 `TcpListener.accept`）并公开三个连接错误种类。见[v0.87 启用账本](../archive/migrations/v0.87-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v087-启用边界)。
+- 当前规范版本为 **v0.87**，完整继承 v0.84，启用 `koven.net` 的同步 TCP 流（`TcpStream` 与 `TcpListener.accept`）并公开三个连接错误种类。见[v0.87 启用账本](../archive/migrations/v0.87-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v087-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

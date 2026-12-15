@@ -40,6 +40,7 @@ fn arg(index: usize, place: Option<usize>, mode: Mode) -> (Argument, Parameter) 
             },
             field: place.map(field),
             receiver: false,
+            name: None,
         },
         Parameter {
             ty: usize::from(place.is_some()),

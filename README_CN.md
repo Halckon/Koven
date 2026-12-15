@@ -155,6 +155,8 @@ kovenc test --project project.toml
 kovenc test --project project.toml --filter Addition
 ```
 
+要测试工作区中名为 `report` 的成员，运行 `kovenc test --workspace project.toml --member report`。两种入口都只加载本地依赖的生产源。
+
 参见[日志审计示例](crates/lang-cli/tests/fixtures/kovenc-test/project.toml)和[测试发现规则与退出码](docs/guide/13-program-runtime-standard-library.md#用户项目测试)。
 
 ### 4. 非破坏性代码格式化器

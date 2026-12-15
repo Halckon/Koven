@@ -155,6 +155,8 @@ kovenc test --project project.toml
 kovenc test --project project.toml --filter Addition
 ```
 
+To test a single workspace member named `report`, run `kovenc test --workspace project.toml --member report`. Both forms load only production sources from local dependencies.
+
 See the [log audit example](crates/lang-cli/tests/fixtures/kovenc-test/project.toml) and [test discovery and exit codes](docs/guide/13-program-runtime-standard-library.md#用户项目测试).
 
 ### 4. Check Without Building

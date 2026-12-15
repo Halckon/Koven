@@ -1,5 +1,6 @@
 //! `textDocument/signatureHelp` 实现：支持未闭合调用恢复、显式泛型调用、零字段构造器、可见性约束与具名实参高亮。
 
+mod enclosing;
 mod format;
 mod member_signatures;
 
@@ -25,10 +26,7 @@ use self::{
         push_nominal_static_signatures, push_super_interface_signatures,
         select_active_signature_and_parameter,
     },
-    member_signatures::{
-        push_enclosing_instance_signatures, push_type_method_signatures,
-        receiver_substitutions_for_owner,
-    },
+    member_signatures::{push_type_method_signatures, receiver_substitutions_for_owner},
 };
 use crate::{
     ide_features::{format_unit_type_for_signature_key, nominal_type_substitutions},
@@ -90,7 +88,7 @@ pub(crate) fn signature_help_at(
     }
     let comma_count = scan_state.comma_count;
     let open_idx = open_paren_idx?;
-    let callee_idx = find_callee_token_before_paren(&tokens, open_idx)?;
+    let callee_idx = enclosing::find_callee_token_before_paren(&tokens, open_idx)?;
     let callee_tok = tokens[callee_idx];
     let callee_name = &text[callee_tok.span().start()..callee_tok.span().end()];
     let explicit_type_args = explicit_type_args_between(&tokens, callee_idx, open_idx, text);
@@ -442,34 +440,31 @@ pub(crate) fn signature_help_at(
         );
     }
 
-    // 3. Bare-call fallback: local binding (shadows enclosing members & top-level decls),
-    //    then enclosing instance members, then top-level declarations.
-    let shadowed_by_local = if entries.is_empty() && !is_dot_call {
-        if let Some((sym_id, sym)) = find_local_symbol_in_scope(
+    // 3. Bare-call fallback: local bindings (stopping on non-callable shadow), enclosing members, then top-level.
+    let mut shadowed_by_local = false;
+    if entries.is_empty()
+        && !is_dot_call
+        && let Some((sym_id, sym)) = find_local_symbol_in_scope(
             names,
             parsed_file,
             active_su,
             active_sid,
             callee_tok.span().start(),
             callee_name,
-        ) {
-            if let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(active_su, sym_id))
-                && let Some(entry) =
-                    function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
-            {
-                entries.push(entry);
-            }
-            true
-        } else {
-            false
+        )
+    {
+        shadowed_by_local = true;
+        if let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(active_su, sym_id))
+            && let Some(entry) = function_type_signature_entry(sym.name(), ty_id, typed, names, &[])
+        {
+            entries.push(entry);
         }
-    } else {
-        false
-    };
+    }
     if entries.is_empty() && !is_dot_call && !shadowed_by_local {
-        push_enclosing_instance_signatures(
+        enclosing::push_enclosing_nominal_bare_signatures(
             typed,
             names,
+            parsed_files,
             parsed_file,
             active_su,
             clamped,
@@ -817,17 +812,4 @@ pub(crate) fn callable_signature_key(
         })
         .collect();
     (recv, method_tps.len(), params)
-}
-
-/// 跳过显式泛型实参 `<...>` 找到真正的被调用者 token（如 `identity<Int>(` -> `identity`）。
-fn find_callee_token_before_paren(tokens: &[Lexeme], open_paren_idx: usize) -> Option<usize> {
-    let mut idx = open_paren_idx.checked_sub(1)?;
-    if matches!(
-        tokens[idx].kind(),
-        LexemeKind::Token(TokenKind::Symbol(Symbol::Greater))
-    ) {
-        let lt_idx = skip_angle_brackets_backwards(tokens, idx)?;
-        idx = lt_idx.checked_sub(1)?;
-    }
-    matches!(tokens[idx].kind(), LexemeKind::Token(TokenKind::Identifier)).then_some(idx)
 }

@@ -466,9 +466,14 @@ Phase 2 覆盖标准源授权，Phase 4/5 覆盖无库缓冲的逐行读取。`D
 本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
 Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。
 
+## v0.84 启用边界
+
+v0.84 继承 v0.83。Phase 6 将[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)扩展到带本地依赖的项目和工作区指定的单个成员。
+沿用项目可见性、测试名称与位置、筛选、逐例进程隔离和 JSON Lines v1 报告合同。未启用工作区聚合测试。
+
 ## v0.87 启用边界
 
-v0.87 继承 v0.83，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+v0.87 继承 v0.84，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
 同步 TCP 流：`TcpStream` 的 connect、read、write、writeAll、shutdownWrite、localAddr、peerAddr、close 与
 `TcpListener.accept`，并在 `NetErrorKind` 公开 ConnectionRefused、ConnectionReset 与 BrokenPipe。socket 系统调用
 仍只经 runtime 平台适配层，不开放用户 FFI。UDP、主机名解析、IPv6 zone/scope、超时与取消、读半关闭和带范围

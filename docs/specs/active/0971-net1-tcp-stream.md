@@ -201,7 +201,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 | 1 | 第 1 步（已提交 `eaf9e8f21`） | `net: add TcpStream connect/close and TcpListener.accept (NET1 step 1)` |
 | 2 | 第 2 步原语、runtime 与 native 测试 | `feat(net): TcpStream 读写、半关闭与端点查询 (SPEC-0971)` |
 | 3 | 第 3 步错误分类 | `feat(net): NetErrorKind 追加连接拒绝、重置与断管 (SPEC-0971)` |
-| 4 | Guide v0.87 启用 | `docs(guide): 启用 v0.87 的同步 TCP 流并冻结 v0.83` |
+| 4 | Guide v0.87 启用 | `docs(guide): 启用 v0.87 的同步 TCP 流并冻结 v0.83`；合入 main 时继承基础改为 v0.84，见启用账本 |
 
 ## 9. 未决问题
 

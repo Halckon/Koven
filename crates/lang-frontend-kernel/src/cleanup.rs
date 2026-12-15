@@ -397,6 +397,7 @@ mod tests {
                 span: SITE,
                 field: None,
                 receiver: false,
+                name: None,
             }],
         }
     }

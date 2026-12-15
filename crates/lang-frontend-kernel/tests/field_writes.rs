@@ -39,6 +39,7 @@ fn write(field: Option<FieldPlace>, start: usize) -> Op {
         },
         field,
         receiver: false,
+        name: None,
     })
 }
 
@@ -151,6 +152,7 @@ fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
             span: Span { start: 11, end: 12 },
             field: None,
             receiver: false,
+            name: None,
         },
     };
     let field = Some(place(FieldAccess::Payload));
