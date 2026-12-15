@@ -1,6 +1,11 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
 mod batch_827_quickfixes;
+mod batch_922_refactors;
+mod batch_928_when_branches;
+mod batch_930_inline_local;
+mod batch_931_redundant_else;
+mod batch_932_extract_local;
 mod binary_refactor;
 mod body_and_nonnull_refactors;
 mod call_and_member_quickfixes;
@@ -8,7 +13,6 @@ mod call_mode_actions;
 mod concrete_member_body_actions;
 mod destructuring_actions;
 mod diagnostic_quickfixes;
-mod extract_variable_refactor;
 mod if_refactor;
 mod immutable_place_actions;
 mod inline_variable_refactor;
@@ -38,6 +42,7 @@ use lang_frontend::{
     name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget},
     parser::{ClassifierKind, Item, ParsedFile},
     source::SourceId,
+    type_checking::{CompilationUnitTypes, UnitTypeId},
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
@@ -265,6 +270,21 @@ pub(crate) fn code_actions(
                 supports_document_changes,
                 &mut actions,
             )?;
+            batch_928_when_branches::add_missing_when_branch_actions(
+                typed,
+                names,
+                parsed,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                &visible_types,
+                supports_document_changes,
+                &mut actions,
+            )?;
             batch_827_quickfixes::add_diagnostic_quickfixes(
                 snapshot,
                 typed,
@@ -388,11 +408,44 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2. Refactor: Unified REFACTOR_REWRITE dispatcher (PR #837).
+    // 2. Refactor: Unified REFACTOR_REWRITE dispatcher (PR #837) + PR #880 refactors.
     if allow_refactor
         && let Some(typed) = snapshot.typed()
         && let Some(parsed) = parsed_file
     {
+        let visible_types: Vec<(String, DeclarationId)> =
+            visible_declarations(names, Some(parsed), sources, source_unit)
+                .into_iter()
+                .filter(|(_, d)| d.namespace() == Namespace::Type)
+                .map(|(n, d)| (n, d.id()))
+                .collect();
+        batch_922_refactors::add_batch_922_refactors(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            &visible_types,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        batch_931_redundant_else::add_remove_redundant_else_actions(
+            typed,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
         refactor_actions::add_refactor_actions(
             snapshot,
             typed,
@@ -512,8 +565,24 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2c. Refactor (inline): Inline local `val` variable (SPEC-0392 §861).
+    // 2c. Refactor (inline): Inline local `val` variable (SPEC-0392 §861 & §930).
     if allow_inline && let Some(parsed) = parsed_file {
+        if let Some(typed) = snapshot.typed() {
+            batch_930_inline_local::add_inline_local_actions(
+                typed,
+                names,
+                parsed,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
+        }
         inline_variable_refactor::add_inline_variable_refactor_actions(
             names,
             parsed,
@@ -529,9 +598,13 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2d. Refactor (extract): Extract local `val` variable (SPEC-0392 §863).
-    if allow_extract && let Some(parsed) = parsed_file {
-        extract_variable_refactor::add_extract_variable_refactor_actions(
+    // 2d. Refactor (extract): Soundness-hardened extract local `val` variable (SPEC-0392 §932).
+    if allow_extract
+        && let Some(typed) = snapshot.typed()
+        && let Some(parsed) = parsed_file
+    {
+        batch_932_extract_local::add_extract_local_actions(
+            typed,
             names,
             parsed,
             sources,
@@ -830,4 +903,10 @@ pub(super) fn build_single_file_edits(
             ..WorkspaceEdit::default()
         }
     }
+}
+
+/// §930–932 共用析构守卫：仅当能静态证明类型不持有（也不传递持有）用户 `deinit` 或编译器资源时
+/// 返回 `false`；对于持有 `deinit`、资源句柄或无法证明的类型（`None`）统一保守返回 `true`。
+pub(super) fn type_may_have_deinit(typed: &CompilationUnitTypes, ty_id: UnitTypeId) -> bool {
+    typed.is_resource_type(ty_id) != Some(false)
 }

@@ -72,3 +72,5 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.82 stdin.readLine 错误归类启用账本](migrations/v0.82-enablement.md)
 - [v0.83 本地源码模块启用账本](migrations/v0.83-enablement.md)
 - [v0.84 工作区指定成员测试启用账本](migrations/v0.84-enablement.md)
+- [v0.87 同步 TCP 流启用账本](migrations/v0.87-enablement.md)
+- [v0.88 目录枚举启用账本](migrations/v0.88-enablement.md)

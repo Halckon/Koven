@@ -781,6 +781,7 @@ impl UnitSnapshot {
             &self.analysis,
             source_unit,
             source_id,
+            uri,
             range,
         )?)
     }

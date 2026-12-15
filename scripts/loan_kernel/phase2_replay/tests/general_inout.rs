@@ -142,11 +142,55 @@ fn a_moved_root_passed_inout_is_reported_at_its_name_before_writability() {
             "fun f(c: Boolean) { val r = R(1); while (c) { poke(&r); take(r) } }",
             Some(("LOAN_IMMUTABLE", 51)),
         ),
-        // 已知差异：分支合流后的可能移出，前端报 L0131 @60 `r`；内核的合流状态与循环回边不可区分，
-        // 沿用原有次序报不可变 @59 `&`。
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_possibly_moved_root_passed_inout_is_reported_at_its_name_before_writability() {
+    // SPEC-1003：分支合流后的可能移出同样先在名称处判可用（前端 L0131）。首轮忽略回边，首轮的可能
+    // 移出只来自分支合流；首轮根仍可用时照旧先报不可变（上一测试的循环例）。
+    for (function, expected) in [
         (
             "fun f(c: Boolean) { val r = R(1); if (c) { take(r) }; poke(&r) }",
-            Some(("LOAN_IMMUTABLE", 59)),
+            Some(("LOAN_UNAVAILABLE", 60)),
+        ),
+        // 跳出循环的移出在循环后合流。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { take(r); break }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 70)),
+        ),
+        // 循环体内的分支合流，首轮即可能移出。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { if (c) { take(r) }; poke(&r) } }",
+            Some(("LOAN_UNAVAILABLE", 72)),
+        ),
+        // 移出后跳出循环：首轮 `&r` 处根仍可用，先报不可变（L0134 @78 `&`）。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { if (c) { take(r); break }; poke(&r) } }",
+            Some(("LOAN_IMMUTABLE", 78)),
+        ),
+        // 已知差异：回边带来的可能移出在循环之后的 `&r`，前端报移出处 @69 与名称 @83；内核首轮
+        // 对循环之后的代码也忽略回边，根仍可用，先报不可变 @82 `&`（SPEC-0978 的首轮模型，改动前
+        // 同样不同，见 SPEC-1003 第 3 节）。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { look(r); if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_IMMUTABLE", 82)),
+        ),
+        // 不可写字段：前端 L0131 标在字段名 `q` @72。
+        (
+            "fun f(c: Boolean) { var h = H(R(1), R(2)); if (c) { takeh(h) }; poke(&h.q) }",
+            Some(("LOAN_UNAVAILABLE", 72)),
+        ),
+        // 同一调用的两个 `&r` 与前置的共享实参。
+        (
+            "fun f(c: Boolean) { val r = R(1); if (c) { take(r) }; pk2(&r, &r) }",
+            Some(("LOAN_UNAVAILABLE", 59)),
+        ),
+        (
+            "fun f(c: Boolean) { val r = R(1); val s = R(2); if (c) { take(r) }; two(s, &r) }",
+            Some(("LOAN_UNAVAILABLE", 76)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
