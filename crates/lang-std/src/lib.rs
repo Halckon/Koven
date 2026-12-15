@@ -33,6 +33,8 @@ mod tests {
         );
         let net = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/net/net.ko");
         assert!(net.is_file(), "koven.net 必须由 Koven 源码声明");
+        let system = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/system/system.ko");
+        assert!(system.is_file(), "koven.system 必须由 Koven 源码声明");
         let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
         assert!(
             assertions.is_file(),

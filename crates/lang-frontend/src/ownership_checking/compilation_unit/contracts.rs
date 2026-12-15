@@ -456,6 +456,7 @@ pub(super) fn collect_call_argument_contracts(
         }
         contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.1);
     }
+    map::collect_constructions(inputs, names, typed, &mut seen_calls, &mut contracts)?;
     contracts.extend(map::collect(inputs, names, typed)?.1);
     contracts.sort_by_key(|contract| {
         (

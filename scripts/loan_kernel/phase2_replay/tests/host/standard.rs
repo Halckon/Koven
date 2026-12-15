@@ -19,7 +19,7 @@ use lang_frontend::{
 const ROOT: &str = "koven-std";
 
 /// CLI 追加的标准源码（`display` 由前端 `append_builtin_display` 在 text 之后追加）。
-pub(crate) const SOURCES: [(&str, &str); 11] = [
+pub(crate) const SOURCES: [(&str, &str); 12] = [
     (
         "koven/algorithms/ranges.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/ranges.ko"),
@@ -63,6 +63,10 @@ pub(crate) const SOURCES: [(&str, &str); 11] = [
     (
         "koven/net/net.ko",
         include_str!("../../../../../crates/lang-std/koven/net/net.ko"),
+    ),
+    (
+        "koven/system/system.ko",
+        include_str!("../../../../../crates/lang-std/koven/system/system.ko"),
     ),
 ];
 
@@ -195,6 +199,8 @@ fn authorize(
             names.authorize_net_source(sources, id).map_err(message)?;
             types.authorize_net_source(sources, id).map_err(message)
         }
+        // SPEC-0969：与 CLI 一致，system 源独占进程退出原语。
+        "koven/system/system.ko" => types.authorize_system_source(sources, id).map_err(message),
         other => Err(format!("unknown standard source {other}")),
     }
 }

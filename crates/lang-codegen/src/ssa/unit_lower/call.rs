@@ -359,7 +359,7 @@ impl UnitExpressionLowerer<'_> {
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?,
             )]
         };
-        // Trusted text extensions have no nominal owner. Their shared receiver is
+        // Trusted extensions (SPEC-0966) have no nominal owner. Their shared receiver is
         // the first static ABI argument, while its existing cleanup frame stays intact.
         let text_extension = match descriptor.target() {
             UnitCallTarget::Declaration(id) => self
@@ -367,7 +367,7 @@ impl UnitExpressionLowerer<'_> {
                 .signatures()
                 .declaration(id)
                 .and_then(|signature| signature.callable())
-                .is_some_and(|signature| signature.text_extension().is_some()),
+                .is_some_and(|signature| signature.trusted_extension().is_some()),
             _ => false,
         };
         let mut arguments = arguments;

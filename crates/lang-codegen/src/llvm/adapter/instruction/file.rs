@@ -34,6 +34,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )
             }
             FileCall::ReadLine { limit } => (files.read_line, vec![self.int_value(limit)?.into()]),
+            // SPEC-0969：helper 不返回；名义 Int 结果只为保持指令形态。
+            FileCall::ProcessExit { status } => {
+                (files.process_exit, vec![self.int_value(status)?.into()])
+            }
             FileCall::LoadedSize { handle } => (files.size, vec![self.int_value(handle)?.into()]),
             FileCall::LoadedByte { handle, index } => {
                 let handle = self.int_value(handle)?;

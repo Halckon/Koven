@@ -15,6 +15,8 @@ pub(super) struct PrimitiveSources {
     pub(super) concurrent: Option<SourceId>,
     pub(super) file: Option<SourceId>,
     pub(super) net: Option<SourceId>,
+    /// SPEC-0969：`koven/system/system.ko`，只有它可调用进程退出原语。
+    pub(super) system: Option<SourceId>,
 }
 
 impl TypeEnvironment {
@@ -130,6 +132,25 @@ impl TypeEnvironment {
         Ok(())
     }
 
+    /// SPEC-0969：授权实际的 `koven/system/system.ko`；只有该源可调用 `processExit`。
+    pub fn authorize_system_source(
+        &mut self,
+        sources: &SourceMap,
+        source: SourceId,
+    ) -> Result<(), TypeCheckingError> {
+        sources.source_text(source)?;
+        if self.primitive_sources.system != Some(source) {
+            self.primitive_sources.system = Some(source);
+            self.advance_snapshot();
+        }
+        Ok(())
+    }
+
+    /// 查询实际 SourceId 是否为授权的 `koven/system/system.ko`。
+    pub fn is_authorized_system_source(&self, source: SourceId) -> bool {
+        self.primitive_sources.system == Some(source)
+    }
+
     /// 查询实际 SourceId 是否为授权的 `koven/net/net.ko`。
     pub fn is_authorized_net_source(&self, source: SourceId) -> bool {
         self.primitive_sources.net == Some(source)
@@ -162,6 +183,12 @@ impl TypeEnvironment {
     /// 查询独立扩展权限；既有 producer 权限不会隐式升级。
     pub fn is_authorized_range_extension_source(&self, source: SourceId) -> bool {
         is_source_authorized(&self.range_extension_sources, &source)
+    }
+
+    /// SPEC-0966：可信扩展声明的来源身份。复用宿主已授予的文本或范围扩展身份，
+    /// 不新增第二套授权；package、源码名或路径不能冒充。
+    pub fn is_trusted_extension_source(&self, source: SourceId) -> bool {
+        self.is_authorized_text_source(source) || self.is_authorized_range_extension_source(source)
     }
 
     /// 授权已加载的标准来源使用受限 N1a producer/构造原语。

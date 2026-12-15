@@ -20,6 +20,9 @@ owner 分配前拒绝超限参数并返回 operational failure。clone 不扩大
 `koven/text/text.ko` 承载 byteLength、toBytes、decodeUtf8、sliceBytes、checkedPlus 与 TextError；
 两种 CLI 使用同一 loader，为真实标准 SourceId 单独授权文本扩展和存储原语。
 扩展依赖显式可见性与 canonical callable 身份；普通同名源不能获得授权。
+SPEC-0966 起 unit 签名不再按函数名白名单登记 String 扩展：可信源（文本或范围扩展授权）中
+`borrow` receiver、owned 结果、receiver 属于 Guide 05 集合的扩展统一得到 `TrustedExtensionBinding`；
+旧 `TextExtensionBinding`／签名内核只保留给单文件历史 oracle 与 F6 证明。
 unit lowering 消费五种 typed primitive 事实，分别生成字节读取、共享 UTF-8 扫描与独立复制操作。
 复制复用 String.clone 的分配／空串路径，范围和 UTF-8 失败先于发布新 String。
 

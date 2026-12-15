@@ -276,7 +276,7 @@ fn run_one(
         }
         let start = Instant::now();
         let outcome = control
-            .test_output(&exe, cwd, timeout)
+            .test_output(&exe, cwd, timeout, &dir.join("exited"))
             .map_err(|e| TestError::Host(format!("cannot supervise {}: {e}", test.name)))?;
         let elapsed = start.elapsed();
         timings.record_run(elapsed);

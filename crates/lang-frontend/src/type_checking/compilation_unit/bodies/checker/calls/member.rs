@@ -222,10 +222,12 @@ impl BodyChecker<'_> {
             }
             return Ok(vec![candidate]);
         }
-        if self.signatures.types().get(receiver_type)
-            == Some(&UnitTypeKind::Builtin(BuiltinType::String))
-        {
-            return self.text_extension_candidates(source, receiver_type, name_span);
+        if matches!(
+            self.signatures.types().get(receiver_type),
+            Some(UnitTypeKind::Builtin(_))
+        ) {
+            // 内建标量没有源码成员；内建成员（数值转换等）已在更早的专用入口处理（成员优先）。
+            return self.trusted_extension_candidates(source, receiver_type, name_span);
         }
         if let Some(candidates) = self.channel_member_candidates(receiver_type, name_span)? {
             return Ok(candidates);
@@ -244,7 +246,14 @@ impl BodyChecker<'_> {
         };
         let Some((owner_declaration, owner_arguments)) = self.nominal_type_parts(lookup_type)
         else {
-            return self.range_extension_candidates(source, receiver_type, name_span);
+            let mut candidates =
+                self.range_extension_candidates(source, receiver_type, name_span)?;
+            candidates.extend(self.trusted_extension_candidates(
+                source,
+                receiver_type,
+                name_span,
+            )?);
+            return Ok(candidates);
         };
         let owner = self
             .signatures

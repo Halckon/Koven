@@ -35,6 +35,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/lambda_result_inference.rs"]
+mod lambda_result_inference;
 #[path = "native_cli/lambda_tail_inference.rs"]
 mod lambda_tail_inference;
 #[path = "native_cli/loop_stack_slots.rs"]
@@ -73,6 +75,8 @@ mod readonly_methods;
 #[path = "native_cli/recursive_class_refine.rs"]
 mod recursive_class_refine;
 
+#[path = "native_cli/non_empty_map_of.rs"]
+mod non_empty_map_of;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
@@ -190,6 +194,8 @@ mod channel_native;
 mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
+#[path = "native_cli/process_exit.rs"]
+mod process_exit;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]

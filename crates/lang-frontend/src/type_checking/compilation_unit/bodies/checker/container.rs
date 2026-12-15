@@ -648,7 +648,7 @@ impl BodyChecker<'_> {
         ))
     }
 
-    fn is_nullable_nothing(&self, ty: UnitTypeId) -> bool {
+    pub(super) fn is_nullable_nothing(&self, ty: UnitTypeId) -> bool {
         matches!(
             self.signatures.types().get(ty),
             Some(UnitTypeKind::Nullable(inner))

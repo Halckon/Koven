@@ -43,7 +43,7 @@ pub(super) fn duplicate_top_level_shapes(
                 .map(|binding| binding.receiver_type())
                 .or_else(|| {
                     callable
-                        .text_extension()
+                        .trusted_extension()
                         .map(|binding| binding.receiver_type())
                 })
                 .map(|receiver_type| {

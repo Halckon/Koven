@@ -152,6 +152,8 @@ mod intrinsic_containers;
 mod intrinsic_get_or_null;
 #[path = "multifile_type_checking/iteration.rs"]
 mod iteration;
+#[path = "multifile_type_checking/lambda_result_inference.rs"]
+mod lambda_result_inference;
 #[path = "multifile_type_checking/lambdas.rs"]
 mod lambdas;
 #[path = "multifile_type_checking/members.rs"]
