@@ -1,14 +1,14 @@
 # SPEC-0965：koven.io.Directory.list
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `koven.io.Directory`、`DirectoryEntry`、`directoryLoad` 原语或其宿主 helper 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `koven.io.Directory`、`DirectoryEntry`、`directoryLoad` 原语或其宿主 helper 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2（标准源授权）、4/5（native 目录枚举） |
-| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.84 补齐 DirectoryEntryKind 与错误归类（[启用账本](../../archive/migrations/v0.84-enablement.md)） |
+| 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.84 补齐 DirectoryEntryKind 与错误归类（[启用账本](../migrations/v0.84-enablement.md)） |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
-| 前置 | [SPEC-0926](../../archive/specs/0926-file-io.md)、[SPEC-0942](0942-stdin-read-line.md)、[SPEC-0946](0946-nullable-scalar-class-field.md) |
+| 前置 | [SPEC-0926](0926-file-io.md)、[SPEC-0942](../../specs/active/0942-stdin-read-line.md)、[SPEC-0946](../../specs/active/0946-nullable-scalar-class-field.md) |
 
 ## 背景
 

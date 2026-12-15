@@ -2,6 +2,7 @@
 
 - [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
+- [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 

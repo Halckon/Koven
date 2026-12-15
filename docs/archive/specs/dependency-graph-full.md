@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，642 份）"]
+subgraph Garchive["已完成（archive，643 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -650,6 +650,7 @@ subgraph Garchive["已完成（archive，642 份）"]
   S0957["S0957<br/>工作区与本地源码模块"]
   S0958["S0958<br/>项目测试阶段计时与前端复用"]
   S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
+  S0965["S0965<br/>koven.io.Directory.list"]
   S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
 end
 subgraph Gactive["现行 active"]
@@ -849,7 +850,6 @@ subgraph Gactive["现行 active"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
-  S0965["S0965<br/>koven.io.Directory.list"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2950,6 +2950,7 @@ S0957 --> S0928
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0958 | archive | [0958-test-frontend-reuse.md](0958-test-frontend-reuse.md) |
 | SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
+| SPEC-0965 | archive | [0965-directory-list.md](0965-directory-list.md) |
 | SPEC-0970 | archive | [0970-frontend-replay.md](0970-frontend-replay.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
@@ -3147,7 +3148,6 @@ S0957 --> S0928
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
-| SPEC-0965 | active | [0965-directory-list.md](../../specs/active/0965-directory-list.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
