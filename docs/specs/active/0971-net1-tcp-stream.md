@@ -12,10 +12,10 @@
 | 前置 Spec | SPEC-0927、SPEC-0932、SPEC-0933、SPEC-0943、SPEC-0935 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | macOS 运行证据（需 CI）；§5 未勾项 |
+| 阻塞项 | 无（macOS 运行与独立泄漏证据均已取得，见 §10） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.87） |
-| 开发分支 | `codex/net1-tcp`（三步与 Guide v0.87 启用依次提交，尚未开 PR） |
+| 开发分支 | `codex/net1-tcp`（PR #887 合入 36d2ff488）；`codex/net1-followup`（PR #889 合入 c03280185）；`feature/spec-0971-macos-leaks`（macOS 独立泄漏证据） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0932](0932-refine-result-class-and-field-reborrow.md)（C7 MoveOnly Result 的 `?`、C8 借用字段交给受信任入口）、
@@ -162,12 +162,14 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
       （`net_stream_faults`：短写只重发剩余后缀，零进度立即 Err 不空转，部分进度后按 errno 分类）。（Linux）
 - [x] SIGPIPE：默认 SIGPIPE 处置的子进程在对端关闭后得到普通 Err、未因信号退出；connect 与 accept 得到的流
       分别验证。（Linux）
-- [ ] `localAddr`／`peerAddr` 与宿主一致（已做：两端端口交叉一致）；`[::1]` 连通（`net_stream_ipv6`，本机无 IPv6 时报
-      environment blocked，待 CI 证据）。
+- [x] `localAddr`／`peerAddr` 与宿主一致（两端端口交叉一致）；`[::1]` 连通（`net_stream_ipv6`；本机无 IPv6 时报
+      environment blocked，PR #889 CI 在 macOS 与 Ubuntu 上通过）。
 - [x] 新原语的类型破坏有 verifier 单测（`peer-long-result`、`read-int-result`、`write-exclusive-bytes`、
       `write-long-offset`、`shutdown-long-result`）；用户源命名四个新原语报 L0080。
-- [ ] Linux ASan/LSan（已做：11 个程序单文件与项目入口导出 IR，ASan、LSan 均无报告，见
-      `net_stream_programs_export_verified_sanitizer_ir`）；macOS 独立泄漏证据未做。macOS 原生功能已过。
+- [x] Linux ASan/LSan（11 个程序单文件与项目入口导出 IR，ASan、LSan 均无报告，见
+      `net_stream_programs_export_verified_sanitizer_ir`）；macOS 独立泄漏证据：同一组程序在 macOS 上以
+      `/usr/bin/leaks --atExit` 运行两种入口，均报 0 泄漏（`net_stream_leaks`，CI run 49587092227
+      `Targeted Tests (macos-15)`）。
 
 第 3 步：
 
@@ -192,7 +194,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 
 1. [x] 第 1 步：`TcpStream` 类型、`connect`／`close`、`TcpListener.accept`、`netTcpConnect`／`netAccept`、
    `koven.net.tcp_connect`／`koven.net.accept` → 验证：`native_cli net_stream`、`net_frontend_types`、`net_operation_tests`
-2. [ ] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`
+2. [x] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`（PR #887 CI）
 3. [x] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目（未勾项见 §5）
 4. [x] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目（macOS 已过，PR #887 CI）
 5. [x] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，Guide v0.87 启用（用户 2026-12-15「启用 Guide」） → 验证：`check_docs.py`
@@ -240,5 +242,6 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 | 第 2 步：读写、全写、半关闭、端点、SIGPIPE | 通过（Linux、macOS） | `net_stream_io`；Linux strace 确认每个描述符只 close 一次 |
 | 受控短写、零进度、部分进度后出错、读失败不改缓冲区 | 4 passed（Linux） | `net_stream_faults`，LD_PRELOAD 包装 send／recv |
 | Linux ASan／LSan | 11 个程序 × 单文件／项目，均无报告 | `native_sanitizer_tests::conformance::net_stream_programs_export_verified_sanitizer_ir` 导出 IR；另手动跑 RST 重置与 4 MiB 全写程序亦无报告 |
-| `[::1]` 连通 `net_stream_ipv6` | 本机 environment blocked | 无 IPv6；IPv4 对照通过，待 CI |
+| `[::1]` 连通 `net_stream_ipv6` | 2 passed（macOS、Ubuntu CI） | 本机无 IPv6 报 environment blocked；PR #889 CI |
+| macOS 独立泄漏：`native_cli net_stream_leaks` | 3 passed（macOS arm64） | 11 个程序 × 单文件／项目入口在 `leaks --atExit` 下均 0 泄漏；`leaks` 无法检查进程时测试以 environment blocked 失败而非通过；CI run 49587092227 `Targeted Tests (macos-15)`（workflow_dispatch） |
 | 第 3 步：`ConnectionRefused`／`ConnectionReset`／`BrokenPipe` 两宿主映射 | 通过（Linux、macOS） | 部分进度后 EPIPE／ECONNRESET 的分类另由 `net_stream_faults` 覆盖 |
