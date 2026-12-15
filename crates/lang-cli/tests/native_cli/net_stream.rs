@@ -121,14 +121,14 @@ fun main(): Unit {
 }
 
 #[test]
-fn refused_connect_reports_other_and_closes_its_socket() {
+fn refused_connect_reports_connection_refused_and_closes_its_socket() {
     let port = free_port();
     let output = run_with_descriptor_limit(&format!(
         r#"
 import koven.net.*
 
 fun kindName(error: NetError): String = when (error.kind) {{
-    NetErrorKind.Other -> "other"
+    NetErrorKind.ConnectionRefused -> "refused"
     else -> "unexpected"
 }}
 
@@ -140,7 +140,7 @@ fun main(): Unit {{
         val r = TcpStream.connect(addr)
         when (r) {{
             is Ok -> println("unexpected success")
-            is Err -> if (kindName(r.error) == "other") {{ refused = refused + 1 }}
+            is Err -> if (kindName(r.error) == "refused") {{ refused = refused + 1 }}
         }}
         round = round + 1
     }}
@@ -154,7 +154,7 @@ fun main(): Unit {{
 "#
     ));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let expected = format!("100\nTcpStream.connect 127.0.0.1:{port}: network operation failed\n");
+    let expected = format!("100\nTcpStream.connect 127.0.0.1:{port}: connection refused\n");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         expected,

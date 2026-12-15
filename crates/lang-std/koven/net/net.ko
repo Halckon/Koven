@@ -22,7 +22,11 @@ public enum class NetErrorKind {
     AddressNotAvailable,
     PermissionDenied,
     Unsupported,
-    Other
+    Other,
+    // NET1（尚未在 Guide 启用）：按两宿主证据追加；穷尽 when 应保留 else。
+    ConnectionRefused,
+    ConnectionReset,
+    BrokenPipe
 }
 
 public class NetError(
@@ -124,7 +128,8 @@ private fun formatIpv6(groups: Array<Int>): String {
 }
 
 // 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
-// -4 PermissionDenied，-5 Unsupported，其余 Other。原始 errno 不是分支合同。
+// -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
+// 其余 Other。原始 errno 不是分支合同。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
@@ -140,6 +145,15 @@ private fun netStatusError(status: Int, own operation: String, endpoint: SocketA
     }
     if (status == -5) {
         return NetError(NetErrorKind.Unsupported, operation, endpoint, "unsupported address or protocol")
+    }
+    if (status == -7) {
+        return NetError(NetErrorKind.ConnectionRefused, operation, endpoint, "connection refused")
+    }
+    if (status == -8) {
+        return NetError(NetErrorKind.ConnectionReset, operation, endpoint, "connection reset by peer")
+    }
+    if (status == -9) {
+        return NetError(NetErrorKind.BrokenPipe, operation, endpoint, "broken pipe")
     }
     return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
 }

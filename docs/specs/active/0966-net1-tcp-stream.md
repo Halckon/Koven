@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-0927、SPEC-0932、SPEC-0933、SPEC-0943、SPEC-0935 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | Guide 启用（单独决定）；macOS 运行证据（需 CI）；第 3 步未实施 |
+| 阻塞项 | Guide 启用（单独决定）；macOS 运行证据（需 CI） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide 启用时生效；版本号届时取空号） |
 | 开发分支 | `codex/net1-tcp`（三步依次提交，尚未开 PR） |
@@ -80,8 +80,8 @@ NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operatio
     返回。成功后 macOS 对新描述符补 `FD_CLOEXEC` 与 `SO_NOSIGPIPE`，配置失败时先取状态码再关闭新描述符
     并返回；Linux 已由 `accept4` 原子设置，不生成配置代码。不取对端地址。
   - 两个 helper 都不改进程级信号配置；第 1 步没有发送路径，Linux 的 `MSG_NOSIGNAL` 属第 2 步。
-  - 错误分类沿用 NET0 的 `status_from_errno` 表，未新增 errno：**连接被拒（ECONNREFUSED）目前映射为
-    `Other`**，第 3 步再改为 `ConnectionRefused`。
+  - 第 1 步提交时错误分类沿用 NET0 的 `status_from_errno` 表，连接被拒报 `Other`；第 3 步已改为
+    `ConnectionRefused`（§3.3）。
 - **未发布窗口**：描述符只以整数存在于授权源 `netTcpConnect`／`netAccept` 返回到 `netAdopt` 之间的
   直线代码中，这段没有可失败步骤；失败分支不持有活 token。适配层与 token 不会各关一次。
 
@@ -120,13 +120,18 @@ NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operatio
   非零 IPv6 scope 返回 `Unsupported` 且不关闭流。`netReadLocalAddr` 改为由调用方传入接口全名
   （`TcpListener.localAddr`／`TcpStream.localAddr`）；`peerAddr` 失败为 `TcpStream.peerAddr`。
 
-### 3.3 第 3 步（计划）：公开错误分类
+### 3.3 第 3 步（已实施）：公开错误分类
 
 `NetErrorKind` 公开追加 `ConnectionRefused`、`ConnectionReset`、`BrokenPipe`，分别对应 ECONNREFUSED、
 ECONNRESET、EPIPE；`net.ko` 的 `netStatusError` 与 runtime 状态码表同步追加。ECONNABORTED、ENOTCONN、
 EHOSTUNREACH、ENETUNREACH 及其他未冻结 errno 仍报 `Other`。映射在 Spec 冻结前用受控拒绝和断链证据
 在两宿主上确定；原始 errno 与描述文本不作分支合同。Guide 启用账本须写明本次追加，用户对
 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
+
+实施：三个 case 追加在 `Other` 之后（既有 case 序号不变），runtime 状态码 -7／-8／-9 与之一一对应
+（`status_from_errno` 表）；描述文本分别为 `connection refused`、`connection reset by peer`、`broken pipe`。
+Linux 证据：无监听端口的 connect 得 ECONNREFUSED；对端以 `SO_LINGER(1, 0)` 关闭后阻塞 read 得 ECONNRESET；
+本端 `shutdownWrite` 后 send 得 EPIPE（strace 确认，带 `MSG_NOSIGNAL`）。macOS 证据待 CI。
 
 ## 4. 非目标
 
@@ -163,8 +168,11 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 
 第 3 步：
 
-- [ ] 受控无监听端点得到 `ConnectionRefused`；受控重置与断管分别得到 `ConnectionReset`、`BrokenPipe`（两宿主）。
-- [ ] 未冻结 errno 仍为 `Other`；`refused_connect_reports_other_and_closes_its_socket` 改为断言新分类。
+- [ ] 受控无监听端点得到 `ConnectionRefused`；受控重置与断管分别得到 `ConnectionReset`、`BrokenPipe`
+      （Linux 已过：`refused_connect_reports_connection_refused_and_closes_its_socket`、
+      `a_reset_from_the_peer_reports_connection_reset`、`writing_after_shutdown_write_reports_broken_pipe_on_both_entries`；
+      macOS 待 CI）。
+- [x] 未冻结 errno 仍为 `Other`（表中只追加三项）；连接被拒用例改为断言新分类。
 
 ## 6. 技术方案与边界
 
@@ -183,7 +191,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
    `koven.net.tcp_connect`／`koven.net.accept` → 验证：`native_cli net_stream`、`net_frontend_types`、`net_operation_tests`
 2. [ ] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`
 3. [x] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目（未勾项见 §5）
-4. [ ] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目
+4. [x] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目（macOS 待 CI）
 5. [ ] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，提请 Guide 启用 → 验证：`check_docs.py`
 
 ## 8. 提交计划
@@ -198,7 +206,6 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 ## 9. 未决问题
 
 - Guide 启用：接口与跨平台合同待独立确认；版本号启用时取 main 的下一个空号，本 Spec 不预留。
-- 第 3 步三个 case 在 enum 中的位置与状态码取值随实现裁定；runtime 状态码与 `NetErrorKind` 的对应须保持一一。
 
 ### 已知边界（依赖其他 Spec，不是 NET1 缺陷）
 

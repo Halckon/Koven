@@ -14,7 +14,8 @@
 //!   `shutdown_write` 见 [`io`]；`koven.net.peer_addr` 与 `local_addr` 同一编码，改用 getpeername。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
-//! 原始 errno 不是分支合同。
+//! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
+//! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -34,6 +35,9 @@ const ADDRESS_NOT_AVAILABLE: i32 = -3;
 const PERMISSION_DENIED: i32 = -4;
 const UNSUPPORTED: i32 = -5;
 const OTHER: i32 = -6;
+const CONNECTION_REFUSED: i32 = -7;
+const CONNECTION_RESET: i32 = -8;
+const BROKEN_PIPE: i32 = -9;
 
 /// `sockaddr_storage` 的大小；两宿主均为 128 字节，足以容纳 `sockaddr_in6`。
 const STORAGE_SIZE: u32 = 128;
@@ -268,7 +272,7 @@ impl<'ctx> Natives<'ctx> {
         };
         let errno = b.build_load(self.int, address, "errno")?.into_int_value();
         // 后列的分类覆盖先列的；每个 errno 至多属于一类。
-        let table: [(&[i32], i32); 5] = [
+        let table: [(&[i32], i32); 8] = [
             (&[libc::EINVAL], INVALID_INPUT),
             (&[libc::EADDRINUSE], ADDRESS_IN_USE),
             (&[libc::EADDRNOTAVAIL], ADDRESS_NOT_AVAILABLE),
@@ -277,6 +281,9 @@ impl<'ctx> Natives<'ctx> {
                 &[libc::EAFNOSUPPORT, libc::EPROTONOSUPPORT, libc::EOPNOTSUPP],
                 UNSUPPORTED,
             ),
+            (&[libc::ECONNREFUSED], CONNECTION_REFUSED),
+            (&[libc::ECONNRESET], CONNECTION_RESET),
+            (&[libc::EPIPE], BROKEN_PIPE),
         ];
         let mut status = self.constant(OTHER);
         for (codes, kind) in table {

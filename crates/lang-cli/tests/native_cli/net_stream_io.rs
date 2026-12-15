@@ -7,7 +7,7 @@ use std::{
     ffi::OsStr,
     io::Read,
     net::TcpListener as HostListener,
-    os::unix::process::CommandExt,
+    os::{fd::AsRawFd, unix::process::CommandExt},
     process::{Command, Output},
     thread,
 };
@@ -272,6 +272,109 @@ fun main(): Unit {
     ));
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"err\nerr\n", "{output:?}");
+}
+
+#[test]
+fn writing_after_shutdown_write_reports_broken_pipe_on_both_entries() {
+    // 本端关写后再发非空数据：宿主报 EPIPE，公开为 BrokenPipe，operation 为发起的接口。
+    assert_both_native_entries(
+        &format!(
+            "{PRELUDE}{}",
+            r#"
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.BrokenPipe -> "broken-pipe"
+    else -> "unexpected"
+}
+
+fun describe(error: NetError): String = kindName(error) + " " + error.operation
+
+fun closedWriter(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val client = TcpStream.connect(addr)?
+    val server = listener.accept()?
+    client.shutdownWrite()?
+    val once = client.write(arrayOf<UByte>(1u))
+    when (once) {
+        is Ok -> println("unexpected success")
+        is Err -> println(describe(once.error))
+    }
+    val all = client.writeAll(arrayOf<UByte>(1u, 2u))
+    when (all) {
+        is Ok -> println("unexpected success")
+        is Err -> println(describe(all.error))
+    }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = closedWriter()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#
+        ),
+        b"broken-pipe TcpStream.write\nbroken-pipe TcpStream.writeAll\nok\n",
+    );
+}
+
+#[test]
+fn a_reset_from_the_peer_reports_connection_reset() {
+    // 测试进程作对端：accept 后以 SO_LINGER(1, 0) 关闭，宿主发 RST；程序的阻塞 read 得到 ECONNRESET，
+    // 公开为 ConnectionReset，不当作 EOF。
+    let host = HostListener::bind("127.0.0.1:0").expect("host loopback must be available");
+    let port = host.local_addr().unwrap().port();
+    let resetter = thread::spawn(move || {
+        let (stream, _) = host.accept().expect("program must connect");
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: the descriptor is owned by `stream` and outlives this call.
+        let status = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                std::mem::size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        drop(stream);
+    });
+    let output = run_with_default_sigpipe(
+        &format!(
+            "{PRELUDE}{}",
+            r#"
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.ConnectionReset -> "reset"
+    else -> "unexpected"
+}
+
+fun describe(error: NetError): String = kindName(error) + " " + error.operation
+
+fun receive(): Result<Unit, NetError> {
+    val stream = TcpStream.connect(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORTu))?
+    var buffer = filled(16)
+    val r = stream.read(&buffer)
+    when (r) {
+        is Ok -> println("read ok")
+        is Err -> println(describe(r.error))
+    }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = receive()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#
+        )
+        .replace("PORT", &port.to_string()),
+    );
+    resetter.join().expect("resetter thread");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"reset TcpStream.read\nok\n", "{output:?}");
 }
 
 #[test]
