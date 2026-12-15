@@ -25,6 +25,7 @@ fn call(local: usize) -> Op {
             span: SITE,
             field: None,
             receiver: false,
+            name: None,
         }],
     }
 }

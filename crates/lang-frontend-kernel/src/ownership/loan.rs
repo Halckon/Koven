@@ -47,6 +47,7 @@ pub(super) fn check_call(
             span,
             field,
             receiver,
+            name,
         } = *argument;
         let place = field.map(|place| place.field.span);
         // Copyable 局部（K4）或 Copyable 字段交给 Own 形参是复制：瞬时读取，只与已生效的独占借用
@@ -81,9 +82,13 @@ pub(super) fn check_call(
         let immutable = mode == Mode::Inout && !writable(&locals[local], field, receiver);
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
         let borrowed = mode == Mode::Own && !copy && locals[local].root != Root::Owned;
+        // 带 `&` 的实参：前端先在名称处判定可用（L0131），之后才判不可变（SPEC-0976）。只在确定
+        // 移出时提前：循环回边带来的可能移出，前端按首轮（根仍可用）先报不可变；内核的合流状态
+        // 区分不了回边与分支合流，分支合流后的可能移出仍按原有次序（已知差异，见 SPEC-0976）。
+        let marked_unavailable = name.is_some() && slots[local] == Availability::Empty;
         let rejection = if borrowed {
             Some(("MOVE_BORROWED", None))
-        } else if immutable && (!linear || available) {
+        } else if immutable && (!linear || available) && !marked_unavailable {
             Some(("LOAN_IMMUTABLE", None))
         } else if !available {
             let code = if mode == Mode::Own {
@@ -96,7 +101,14 @@ pub(super) fn check_call(
             conflict.map(|prior| ("LOAN_CONFLICT", Some(prior)))
         };
         if let Some((code, prior)) = rejection {
-            emit(FlowEvent::Rejected((span, local, code, prior)));
+            // 不可用报在名称处，其余（不可变、冲突、借用根移出）报在 `span`。
+            let unavailable = matches!(code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE");
+            let at = if unavailable {
+                name.unwrap_or(span)
+            } else {
+                span
+            };
+            emit(FlowEvent::Rejected((at, local, code, prior)));
             // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移；
             // 被拒绝的借用根移出不曾发生，两种模式都不转移。
             if linear || borrowed {
