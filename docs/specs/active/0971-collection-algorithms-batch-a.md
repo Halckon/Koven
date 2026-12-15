@@ -1,10 +1,10 @@
 # SPEC-0971：owned 集合算法 S3 批次 A（map / fold / contains / indexOf）
 
-> **性质**：交付合同和验收账本 · **状态**：approved · **读取时机**：实现或维护 `koven.algorithms` 的 `map`、`fold`、`contains`、`indexOf` 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：实现或维护 `koven.algorithms` 的 `map`、`fold`、`contains`、`indexOf` 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | approved |
+| 状态 | in-progress |
 | 所属 Phase | 5（可信标准源 `.ko`）；2（标准源授权与成员定型回归）；3（回调与 receiver 借用回归）；4 复用既有调用、闭包与 `List(size, init)` lowering |
 | 语言规范 | [Guide 12 只读集合算法与高层基础 API](../../guide/12-collections-destructuring.md#只读集合算法与高层基础-api)（v0.87，[启用账本](../../archive/migrations/v0.87-enablement.md)） |
 | 路线图 | S3（批次 A），Z7 |
@@ -68,14 +68,46 @@ F8：`MoveOnly` 累加器的 `fold` 延后，不用未定签名占位（用户�
 
 | 项 | 证据 | 结果 |
 |---|---|---|
-| 未 import `koven.algorithms` 时 `xs.map { ... }` 不可见；import 后四种 receiver 均可调用 | — | 未开始 |
-| `listOf(1, 2, 3).map { it * 2 }` 得 `[2, 4, 6]`，`R` 由 lambda 结果得出；`Array`/`MutableList`/`View` 结果均为 `List<R>` | — | 未开始 |
-| `map` 对 `MoveOnly` 元素以 Borrow 交付（`{ it.byteLength() }` 合法，`{ it }` 移出报错），回调按升序各调用一次（打印观察） | — | 未开始 |
-| `xs.fold(0L) { acc, x -> acc + x }` 求和；空 receiver 返回初值；`R` 为 `MoveOnly`（如 `String`）报 L0115 | — | 未开始 |
-| `contains`/`indexOf`：命中、未命中（`-1`）、首个匹配即停止、`View` 相对偏移；`T` 不满足 `Equatable`（普通 class）报 L0161 | — | 未开始 |
-| 回调内修改同一容器报 L0135；可变捕获局部 `var` 合法；回调内 `return` 只结束本次回调 | — | 未开始 |
-| `List` 扩展不匹配 `MutableList` receiver（各自声明生效，不歧义） | — | 未开始 |
-| 回归：`cargo test -p lang-frontend`、`native_cli` 定向、`range_project_cli`、`kovenc standard_sources`、`check_docs` | — | 未开始 |
+| 未 import `koven.algorithms` 时 `xs.map { ... }` 不可见；import 后四种 receiver 均可调用 | `crates/lang-frontend/tests/type_collection_algorithms.rs` `members_are_invisible_until_imported`、`calls_select_the_declaration_for_the_exact_receiver_without_cross_matching` | 通过（前端）；未 import 时沿既有 deferred 路径，不发布 receiver 调用 |
+| `listOf(1, 2, 3).map { it * 2 }` 得 `[2, 4, 6]`，`R` 由 lambda 结果得出；`Array`/`MutableList`/`View` 结果均为 `List<R>` | 同上（四种 receiver 以 `List<R>` expected 定型）；先失败（L0140）后修复补解 | 前端通过；**native 未交付**：`map` 构建报 UnsupportedNode（`crates/lang-cli/tests/native_cli/collection_algorithms.rs` `map_and_mutating_callbacks_are_structurally_unsupported_on_native`，已知限制 `collection-map`） |
+| `map` 对 `MoveOnly` 元素以 Borrow 交付（`{ it.byteLength() }` 合法，`{ it }` 移出报错），回调按升序各调用一次（打印观察） | `crates/lang-cli/tests/native_cli/collection_algorithms.rs`：`{ it.byteLength() }` check 通过；`{ it }` 报 L0133 | 前端/所有权通过；升序打印观察因 `map` native 未交付而以 `fold` 代测（下行） |
+| `xs.fold(0L) { acc, x -> acc + x }` 求和；空 receiver 返回初值；`R` 为 `MoveOnly`（如 `String`）报 L0115 | `crates/lang-cli/tests/native_cli/collection_algorithms.rs` `fold_contains_and_index_of_run_on_every_receiver`、`bounds_reject_move_only_accumulators_and_non_equatable_elements`；`crates/lang-frontend/tests/type_collection_algorithms.rs` `fold_rejects_a_move_only_accumulator_with_l0115` | 通过（native 四种 receiver） |
+| `contains`/`indexOf`：命中、未命中（`-1`）、首个匹配即停止、`View` 相对偏移；`T` 不满足 `Equatable`（普通 class）报 L0161 | `crates/lang-cli/tests/native_cli/collection_algorithms.rs` 前两例（含重复元素取首个索引、View 偏移、String 元素、`NaN`）；`crates/lang-frontend/tests/type_collection_algorithms.rs` `contains_and_index_of_require_equatable_elements_with_l0161` | 通过；“停止”以首个索引结果观察（`==` 无副作用，比较次数不可观察） |
+| 回调内修改同一容器报 L0135；可变捕获局部 `var` 合法；回调内 `return` 只结束本次回调 | `crates/lang-cli/tests/native_cli/collection_algorithms.rs` `callbacks_cannot_mutate_the_receiver_or_move_borrowed_elements`（L0135）、`fold_visits_in_order_and_callback_return_ends_only_that_call`（升序 + `return`） | L0135 与 `return` 通过；可变捕获前端合法，**native 未交付**（已知限制 `collection-mutating-callback`） |
+| `List` 扩展不匹配 `MutableList` receiver（各自声明生效，不歧义） | `crates/lang-frontend/tests/type_collection_algorithms.rs` `calls_select_the_declaration_for_the_exact_receiver_without_cross_matching` | 通过 |
+| 回归：`cargo test -p lang-frontend`、`native_cli` 定向、`range_project_cli`、`kovenc standard_sources`、`check_docs` | 见下“验证记录” | 见下 |
+
+### 实现结论与已知限制
+
+- 标准源 `crates/lang-std/koven/algorithms/transforms.ko`，宿主追加在全部常驻标准源之后，只授予范围扩展身份。
+- 前端最小修复：`calls/lambda_result.rs` 的第二段部分解原只取范围扩展 receiver 模板，补上与第一段相同的可信扩展回退；
+  否则 `map` 的 `T` 无解、`R` 报 L0140。
+- native 缺口与处理：(1) 扩展 receiver `this` 作 `for` 源不支持 → fold/contains/indexOf 以 ranges.ko 同形的私有顶层
+  helper 转发，纯 `.ko` 绕开；(2) View 无索引原语 → `View.map` 以同包 `drop` 取元素；(3) 闭包捕获函数值无 concrete ABI
+  （`docs/architecture/callable-instance-plans.md`）→ `map` 四种 receiver 在 native 报 UnsupportedNode；(4) 泛型被调方的
+  可变捕获回调无 direct-borrowed ABI → native 报 UnsupportedNode。(3)(4) 需新 ABI，超出本片最小修复，记入已知限制页。
+- 另见既有缺口（与本片无关，未修）：同一函数内有活跃 `borrow val` 范围绑定时，lambda 体内含调用的二元表达式 native 被拒；
+  lambda 内嵌套 lambda（如回调内再调用算法）native 被拒；临时 `listOf(...)` 直接作 `for` 源且循环体更新外层 `var` 时 native 被拒（已知限制页绕行先绑定局部 `val`）。
+
+### 验证记录
+
+2026-12-15，macOS 本机，分支 `feature/spec-0971-impl`（基点 `7b42bf650`），`CARGO_TARGET_DIR` 独立。
+
+| 命令 | 结果 |
+|---|---|
+| `cargo fmt --all --check` | 通过 |
+| `cargo clippy -j 4 -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 |
+| `cargo test -j 4 -p lang-frontend -q` | 通过（4582 passed，0 failed，22 ignored） |
+| `cargo test -p lang-frontend --test type_collection_algorithms` | 5 passed；修复前 `calls_select…` 以 L0140 失败 |
+| `cargo test -p lang-cli --test native_cli -q` 过滤 `collection_algorithms`／`lambda_result_inference`／`lambda_tail_inference`／`lambda_return_inference`／`function_reference` | 6／1／3／6／8 passed |
+| `cargo test -p lang-cli --test range_project_cli -q` | 50 passed |
+| `cargo test -j 4 -p lang-cli --bin kovenc -q standard_sources` | 17 passed |
+| `cargo test -p lang-std -q` | 通过 |
+| `python3 scripts/conformance_gate.py --cli $CARGO_TARGET_DIR/debug/kovenc` | 通过：programs 10/10，probes 181/182（known_unimplemented 1，regression 0） |
+| `python3 scripts/check_known_limitations.py --cli …/kovenc` | 6 条均复现（含新增 `collection-map`、`collection-mutating-callback`） |
+| `python3 scripts/check_rust_sizes.py --base origin/main` | 通过（仅报告 4 个既有例外，无新增超限） |
+| `python3 scripts/check_docs.py` | 通过 |
+| `native_cli` 全量、`cargo test --workspace`、Linux CI | 未运行 |
 
 ## 非目标
 

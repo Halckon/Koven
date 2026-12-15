@@ -163,7 +163,10 @@ impl BodyChecker<'_> {
         let mut solved = BTreeMap::new();
         let mut origins = BTreeMap::new();
         let mut ignored = Vec::new();
-        let receiver = self.range_extension_receiver_types(candidate);
+        // receiver 模板与第一段同源：范围扩展优先，其次可信扩展（SPEC-0971 的 `map` 依赖后者求 `T`）。
+        let receiver = self
+            .range_extension_receiver_types(candidate)
+            .or_else(|| self.trusted_extension_receiver_types(candidate));
         let arguments = mapping
             .iter()
             .zip(types)

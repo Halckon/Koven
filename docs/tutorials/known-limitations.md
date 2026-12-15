@@ -77,3 +77,35 @@ fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
 ```koven fix-non-empty-map-of
 fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); println("${m.size}") }
 ```
+
+## `koven.algorithms` 的 `map`
+
+`xs.map { ... }`（四种 receiver）符合 Guide v0.87，但其标准库实现要在 `List(size) { ... }` 的初始化闭包里调用
+`transform`，原生后端还没有“闭包捕获函数值”的 ABI，构建以 `UnsupportedNode` 失败。
+
+```koven limit-collection-map
+import koven.algorithms.map
+fun main() { val xs = listOf(1, 2, 3); val ys = xs.map { it * 2 }; println("${ys[2]}") }
+```
+
+绕行：直接用 `List(size) { index -> ... }` 按索引构造。
+
+```koven fix-collection-map
+fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size) { index -> xs[index] * 2 }; println("${ys[2]}") }
+```
+
+## 向 `koven.algorithms` 回调传可变捕获闭包
+
+修改外层局部 `var` 的回调（如在 `fold` 回调里计数）符合 Guide v0.87，但原生后端只为非泛型被调方提供可变捕获
+ABI，集合算法都是泛型扩展，构建以 `UnsupportedNode` 失败。
+
+```koven limit-collection-mutating-callback
+import koven.algorithms.fold
+fun main() { var calls = 0; val total = listOf(1, 2).fold(0) { acc, x -> calls = calls + 1; acc + x }; println("${total} ${calls}") }
+```
+
+绕行：先把容器绑定到局部 `val`，再改用 `for` 循环。
+
+```koven fix-collection-mutating-callback
+fun main() { val xs = listOf(1, 2); var calls = 0; var total = 0; for (x in xs) { calls = calls + 1; total = total + x }; println("${total} ${calls}") }
+```

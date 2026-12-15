@@ -22,6 +22,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (FILE_PATH, "koven.io"),
         (NET_PATH, "koven.net"),
         (SYSTEM_PATH, "koven.system"),
+        (TRANSFORMS_PATH, "koven.algorithms"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -50,6 +51,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
 
         assert!(!types.is_authorized_range_source(user));
         assert!(!types.is_authorized_range_extension_source(user));
+        assert!(!types.is_trusted_extension_source(user));
         assert!(!types.is_authorized_text_source(user));
         assert_eq!(names.builtin_source(), Some(descriptors[2].source_id()));
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
@@ -66,12 +68,25 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             file,
             net,
             system,
+            transforms,
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net and system sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system and transforms sources"
             );
         };
+        // SPEC-0971：只读集合算法源只取得范围扩展（可信扩展）身份，不取得范围 producer 或文本原语；
+        // 同键用户源不取得任何授权。
+        assert_eq!(transforms.logical_path(), Some(TRANSFORMS_PATH));
+        assert_ne!(transforms.source_id(), user);
+        assert_eq!(
+            sources.source_text(transforms.source_id()).unwrap(),
+            TRANSFORMS_TEXT
+        );
+        assert!(types.is_authorized_range_extension_source(transforms.source_id()));
+        assert!(types.is_trusted_extension_source(transforms.source_id()));
+        assert!(!types.is_authorized_range_source(transforms.source_id()));
+        assert!(!types.is_authorized_text_source(transforms.source_id()));
         // SPEC-0969：同键用户源不取得进程退出原语授权。
         assert_eq!(system.logical_path(), Some(SYSTEM_PATH));
         assert_ne!(system.source_id(), user);

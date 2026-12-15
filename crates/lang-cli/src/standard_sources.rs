@@ -33,13 +33,15 @@ const NET_PATH: &str = "koven/net/net.ko";
 const NET_TEXT: &str = include_str!("../../lang-std/koven/net/net.ko");
 const SYSTEM_PATH: &str = "koven/system/system.ko";
 const SYSTEM_TEXT: &str = include_str!("../../lang-std/koven/system/system.ko");
+const TRANSFORMS_PATH: &str = "koven/algorithms/transforms.ko";
+const TRANSFORMS_TEXT: &str = include_str!("../../lang-std/koven/algorithms/transforms.ko");
 const ASSERT_PATH: &str = "koven/test/assert.ko";
 const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
 /// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
-const EMBEDDED_STANDARD: [(&str, &str); 12] = [
+const EMBEDDED_STANDARD: [(&str, &str); 13] = [
     (RANGE_PATH, RANGE_TEXT),
     (RESULT_PATH, RESULT_TEXT),
     (TEXT_PATH, TEXT_TEXT),
@@ -52,6 +54,7 @@ const EMBEDDED_STANDARD: [(&str, &str); 12] = [
     (FILE_PATH, FILE_TEXT),
     (NET_PATH, NET_TEXT),
     (SYSTEM_PATH, SYSTEM_TEXT),
+    (TRANSFORMS_PATH, TRANSFORMS_TEXT),
 ];
 
 /// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
@@ -218,6 +221,17 @@ pub(crate) fn append_project_standard_sources(
         .authorize_system_source(sources, system)
         .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, SYSTEM_PATH, system));
+    // SPEC-0971：koven.algorithms 只读集合算法追加在末尾，既有标准 descriptor 位置不变；
+    // 只授予范围扩展身份（可信扩展来源），不授予范围 producer/构造原语。
+    let transforms = register(sources, descriptors.len(), TRANSFORMS_PATH, TRANSFORMS_TEXT)?;
+    types
+        .authorize_range_extension_source(sources, transforms)
+        .map_err(UnitBuildError::StandardSource)?;
+    descriptors.push(UnitSourceDescriptor::new(
+        &root,
+        TRANSFORMS_PATH,
+        transforms,
+    ));
     if mode == ProjectMode::Test {
         let assertions = register(sources, descriptors.len(), ASSERT_PATH, ASSERT_TEXT)?;
         descriptors.push(UnitSourceDescriptor::new(&root, ASSERT_PATH, assertions));

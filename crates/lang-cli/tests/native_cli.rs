@@ -77,6 +77,9 @@ mod recursive_class_refine;
 
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
+// SPEC-0971：koven.algorithms 只读集合算法批次 A。
+#[path = "native_cli/collection_algorithms.rs"]
+mod collection_algorithms;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
