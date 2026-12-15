@@ -8,8 +8,10 @@
 
 | 位置 | 内容 |
 |---|---|
-| `crates/lang-frontend-kernel` | 零依赖所有权判定内核 |
-| `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤 |
+| `crates/lang-frontend-kernel` | 零依赖所有权判定内核；投影用 `ownership::check_flow_in_loop_order`：判定同 `check_flow`，循环中的拒绝按前端的报告次序取位置（SPEC-0978） |
+| `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤；`Projection::check` 合并外层与各 lambda 体的判定，捕获不可用的 lambda 忽略其体的拒绝（SPEC-0990） |
 | `crates/lang-cli/src/ownership_shadow.rs`、`unit_build.rs` | 开关、报告渲染与接线；`standard_sources::user_source_ids` 识别用户源码 |
 | `crates/lang-cli/tests/ownership_shadow_cli.rs` | 开关真实进程验收 |
 | `scripts/loan_kernel/phase2_replay` | 离线宿主测试与语料对照，复用生产投影 |
+| `scripts/check_ownership_shadow.py` | CI 门禁（SPEC-0977）：Linux 定向测试作业对全部 git 跟踪的用户 `.ko` 开启开关运行 `kovenc check`，任何分歧、崩溃、报告格式不符或未对照到任何函数即失败 |
+| `scripts/ownership_shadow_fuzz.py` | 随机差分（SPEC-0976，不进 CI）：按种子生成所有权形状组合的函数并对照，失败源码留存复现，范围外按原因计数 |

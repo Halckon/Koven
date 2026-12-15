@@ -18,6 +18,8 @@ pub(crate) enum FileCall<L, V> {
     Write { path: L, bytes: L },
     /// SPEC-0942：`stdinReadLine(maxBytes)`：读一行到与 `Load` 相同的句柄，或返回负码。
     ReadLine { limit: V },
+    /// SPEC-0965：`directoryLoad(path, maxEntries)`：枚举目录到与 `Load` 相同布局的句柄，或返回负码。
+    DirectoryLoad { path: L, limit: V },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -49,13 +51,19 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::ReadLine { limit } => FileCall::ReadLine {
                 limit: value(limit)?,
             },
+            Self::DirectoryLoad { path, limit } => FileCall::DirectoryLoad {
+                path: loan(path)?,
+                limit: value(limit)?,
+            },
         })
     }
 
     /// 被读取的 String 路径借用（若有）。
     pub(crate) const fn path(self) -> Option<L> {
         match self {
-            Self::Load { path, .. } | Self::Write { path, .. } => Some(path),
+            Self::Load { path, .. }
+            | Self::Write { path, .. }
+            | Self::DirectoryLoad { path, .. } => Some(path),
             _ => None,
         }
     }
@@ -71,7 +79,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// 标量操作数，按源码实参顺序。
     pub(crate) fn values(self) -> Vec<V> {
         match self {
-            Self::Load { limit, .. } | Self::ReadLine { limit } => vec![limit],
+            Self::Load { limit, .. }
+            | Self::ReadLine { limit }
+            | Self::DirectoryLoad { limit, .. } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::Write { .. } => Vec::new(),
@@ -85,6 +95,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
 
     /// 结果是否为 Long 句柄；除 `returns_byte` 外其余形态返回 Koven `Int`。
     pub(crate) const fn returns_handle(self) -> bool {
-        matches!(self, Self::Load { .. } | Self::ReadLine { .. })
+        matches!(
+            self,
+            Self::Load { .. } | Self::ReadLine { .. } | Self::DirectoryLoad { .. }
+        )
     }
 }

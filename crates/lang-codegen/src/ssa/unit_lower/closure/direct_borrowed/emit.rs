@@ -131,6 +131,7 @@ impl Body {
             indexed_borrow_preparation: None,
             direct_capture_worker: self.worker,
             direct_capture_calls: None,
+            when_resource: None,
             partial_resource: None,
             loop_resource: None,
             sources: context.sources,

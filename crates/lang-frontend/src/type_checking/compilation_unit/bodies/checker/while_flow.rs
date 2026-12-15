@@ -168,7 +168,7 @@ impl BodyChecker<'_> {
         {
             edges.clone()
         } else {
-            let outcomes = &self.syntactic_boolean_outcomes[source.index()];
+            let outcomes = &self.indexes.syntactic_boolean_outcomes[source.index()];
             let is_true = outcomes.rhs_is_required(expression, BinaryOperator::LogicalAnd);
             let is_false = outcomes.rhs_is_required(expression, BinaryOperator::LogicalOr);
             PendingBooleanEdges {
@@ -290,7 +290,7 @@ impl BodyChecker<'_> {
         expression: ExpressionId,
     ) -> Result<BTreeSet<FlowKey>, CompilationUnitTypeError> {
         Ok(collect_normal_expression_mutation_targets(
-            &self.syntactic_boolean_outcomes[source.index()],
+            &self.indexes.syntactic_boolean_outcomes[source.index()],
             expression,
             |call| {
                 !self
@@ -327,7 +327,7 @@ impl BodyChecker<'_> {
         return_span: Option<Span>,
         can_exhaust: bool,
     ) -> Result<LoopCompletion, CompilationUnitTypeError> {
-        let outcomes = &self.syntactic_boolean_outcomes[source.index()];
+        let outcomes = &self.indexes.syntactic_boolean_outcomes[source.index()];
         let targets = collect_repeating_mutation_targets(outcomes, condition, body)
             .map_err(TypeCheckingError::from)?;
         let writes: BTreeSet<_> = targets

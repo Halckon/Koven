@@ -15,7 +15,7 @@ def check_results(needs, event, ref, reuse_verified=False):
     for name in ("docs", "rust", "editors", "preview", "macos"):
         if outputs.get(name) not in ("true", "false"):
             errors.append(f"changes.{name} is missing or invalid")
-    if outputs.get("host_policy_version") != "1":
+    if outputs.get("host_policy_version") != "2":
         errors.append("changes.host_policy_version is missing or unsupported")
     manual_or_scheduled = event in ("workflow_dispatch", "schedule")
     macos = outputs.get("macos") == "true"
@@ -29,11 +29,15 @@ def check_results(needs, event, ref, reuse_verified=False):
     if reuse == "true" and (event != "pull_request" or not reuse_verified):
         return ["code CI reuse requires independently verified same-PR evidence"]
     reused = reuse == "true"
-    force = ref == "refs/heads/main" or manual_or_scheduled
+    docs_only = outputs.get("docs_only") == "true"
+    if docs_only and (event not in ("push", "pull_request") or macos or reused
+                      or any(outputs[key] == "true" for key in ("rust", "preview", "editors"))):
+        return ["documentation-only classification conflicts with required checks"]
+    force = (ref == "refs/heads/main" and not docs_only) or manual_or_scheduled
     rust = outputs["rust"] == "true" or outputs["preview"] == "true" or force
     full = rust and (event == "pull_request" or force)
     preview = (outputs["preview"] == "true" or force) and full
-    required = {"rust-size": True, "dependencies": True, "docs": outputs["docs"] == "true" or force or event == "pull_request", "fmt": rust,
+    required = {"rust-size": True, "dependencies": True, "docs": docs_only or outputs["docs"] == "true" or force or event == "pull_request", "fmt": rust,
                 "clippy": full, "test": full, "test-d10": full, "test-e2": full, "editors": outputs["editors"] == "true" or force}
     required["test-macos-d10-e2"] = full and macos
     for phase in ("produce", "consume"):
