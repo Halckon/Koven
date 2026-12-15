@@ -13,7 +13,7 @@ import re
 import subprocess
 
 
-VERSION = "1"
+VERSION = "2"
 FRONTEND = re.compile(
     r"crates/lang-frontend/src/(lexer|parser|ownership_checking|type_checking|name_resolution)"
     r"/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs"
@@ -31,7 +31,7 @@ HEADER = re.compile(rb":(100644|000000) (100644|000000) [0-9a-f]{40} [0-9a-f]{40
 def portable(path):
     # Shared SSA/Refine, Guide, tutorials, scripts, platform and unknown inputs
     # all stay dual. Never infer portability merely from a file extension.
-    return bool((FRONTEND.fullmatch(path) or PROPOSAL.fullmatch(path))
+    return path in ("README.md", "README_CN.md") or bool((FRONTEND.fullmatch(path) or PROPOSAL.fullmatch(path))
                 and not SENSITIVE.search(path))
 
 

@@ -62,15 +62,35 @@ class HostPolicyTests(unittest.TestCase):
                  "--github-output", str(outputs)], env=env,
                 cwd=self.repo,
             ))
-        self.assertEqual(result["policy_version"], "1")
+        self.assertEqual(result["policy_version"], "2")
         self.assertEqual(result["macos_required"], result["tier"] == DUAL)
         self.assertEqual(outputs.read_text().splitlines(), [
-            "previous=value", "policy_version=1",
+            "previous=value", "policy_version=2",
             f"macos_required={str(result['macos_required']).lower()}",
             f"tier={result['tier']}", f"reason={result['reason']}",
         ])
         self.assertNotIn("passed", result)
         return result
+
+    def test_root_readmes_do_not_force_rust_or_preview(self):
+        for path in ("README.md", "README_CN.md"):
+            self.write(path)
+        self.base = self.commit()
+        for path in ("README.md", "README_CN.md"):
+            self.write(path, "new links")
+        self.head = self.commit()
+        self.assertEqual(self.run_policy(self.pr())["tier"], LINUX)
+        forced = self.pr()
+        forced["pull_request"]["labels"] = [{"name": "ci:macos"}]
+        self.assertEqual(self.run_policy(forced)["tier"], DUAL)
+        for path in ("docs/guide/README.md", "docs/tutorials/example.md", "scripts/check_docs.py",
+                     "crates/lang-codegen/src/lib.rs", ".github/workflows/ci.yml", "other/README.md"):
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", self.head)
+                self.write(path)
+                mixed = self.pr()
+                mixed["pull_request"]["head"]["sha"] = self.commit()
+                self.assertEqual(self.run_policy(mixed)["tier"], DUAL)
 
     def test_allowlisted_and_main(self):
         self.assertEqual(self.run_policy(self.pr())["tier"], LINUX)

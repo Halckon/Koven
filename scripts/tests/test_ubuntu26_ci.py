@@ -21,7 +21,7 @@ class Ubuntu26Ci(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('reuse26', ROOT / 'scripts/pr_ci_reuse.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        names = module.required_job_names(dict(rust='true', preview='true', editors='false', macos='true', host_policy_version='1'))
+        names = module.required_job_names(dict(rust='true', preview='true', editors='false', macos='true', host_policy_version='2'))
         for prefix in ('Targeted Tests', 'Targeted Tests D10 & Receipts', 'Targeted Tests E2'):
             self.assertIn(f'{prefix} (ubuntu-26.04)', names)
             self.assertNotIn(f'{prefix} (ubuntu-24.04)', names)
@@ -29,7 +29,7 @@ class Ubuntu26Ci(unittest.TestCase):
         self.assertNotIn('Preview Producer (ubuntu-26.04)', names)
         self.assertIn('Targeted Tests D10 & E2 (macos-15)', names)
         ordinary = module.required_job_names(
-            dict(rust='true', preview='true', editors='false', macos='false', host_policy_version='1')
+            dict(rust='true', preview='true', editors='false', macos='false', host_policy_version='2')
         )
         self.assertFalse(any('macos-15' in name for name in ordinary))
 

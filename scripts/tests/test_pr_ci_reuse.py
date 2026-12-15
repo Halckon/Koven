@@ -17,7 +17,7 @@ SPEC = importlib.util.spec_from_file_location('pr_ci_reuse', Path(__file__).reso
 CI = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CI)
 
-DUAL = dict(rust='true', preview='true', editors='true', macos='true', host_policy_version='1')
+DUAL = dict(rust='true', preview='true', editors='true', macos='true', host_policy_version='2')
 DYNAMIC_OS = 'os: ${{ fromJSON(needs.changes.outputs.macos == \'true\' && \'["ubuntu-26.04","macos-15"]\' || \'["ubuntu-26.04"]\') }}'
 
 
@@ -78,12 +78,12 @@ class ReuseTests(unittest.TestCase):
     def test_marker_cannot_downgrade_host_or_policy(self):
         marker = next(job for job in self.jobs if job['name'].startswith('Code CI Evidence'))
         original = marker['name']
-        for invalid in (original.replace('v2', 'v1').split(' p1-')[0],
-                        original.replace('p1-dual', 'p1-linux'), original.replace('p1-', 'p2-')):
+        for invalid in (original.replace('v2', 'v1').split(' p2-')[0],
+                        original.replace('p2-dual', 'p2-linux'), original.replace('p2-', 'p1-')):
             marker['name'] = invalid
             self.assertFalse(self.valid())
         marker['name'] = original
-        self.flags['host_policy_version'] = '2'
+        self.flags['host_policy_version'] = '1'
         self.assertFalse(self.valid())
 
     def test_linux_reuse_requires_every_linux_job_and_never_proves_dual(self):
@@ -91,7 +91,7 @@ class ReuseTests(unittest.TestCase):
         self.jobs = [job for job in self.jobs if '(macos-' not in job['name']]
         self.assertFalse(self.valid())
         for job in self.jobs:
-            job['name'] = job['name'].replace('p1-dual', 'p1-linux')
+            job['name'] = job['name'].replace('p2-dual', 'p2-linux')
         self.assertTrue(self.valid())
         self.flags['macos'] = 'true'
         self.assertFalse(self.valid())
@@ -210,7 +210,7 @@ class ReuseTests(unittest.TestCase):
 
     def test_required_jobs_match_workflow_names_and_matrix_for_every_flag_combination(self):
         for values in itertools.product(('false', 'true'), repeat=4):
-            flags = dict(zip(('rust', 'preview', 'editors', 'macos'), values), host_policy_version='1')
+            flags = dict(zip(('rust', 'preview', 'editors', 'macos'), values), host_policy_version='2')
             with self.subTest(flags=flags):
                 self.assertEqual(workflow_job_names(flags), CI.required_job_names(flags))
 
@@ -381,7 +381,7 @@ class ReuseTests(unittest.TestCase):
                                GITHUB_SERVER_URL='https://github.com', GITHUB_API_URL='https://api.github.com',
                                GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(output),
                                GITHUB_STEP_SUMMARY=str(summary), CI_RUST='true', CI_EDITORS='false', CI_PREVIEW='false',
-                               CI_MACOS='true', CI_HOST_POLICY_VERSION='1')
+                               CI_MACOS='true', CI_HOST_POLICY_VERSION='2')
             with patch.dict(os.environ, environment), patch.object(CI, 'current_context', side_effect=OSError('secret-token')):
                 CI.main()
             self.assertIn('reuse=false', output.read_text())

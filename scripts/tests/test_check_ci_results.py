@@ -37,7 +37,7 @@ def needs(docs_changed="false", rust_changed="false", editors_changed="false",
     jobs["changes"] = {"result": results.get("changes", "success"),
                        "outputs": {"docs": docs_changed, "rust": rust_changed,
                                    "editors": editors_changed, "preview": preview_changed,
-                                   "macos": macos, "host_policy_version": "1"}}
+                                   "macos": macos, "host_policy_version": "2"}}
     return jobs
 
 
@@ -463,7 +463,7 @@ class CheckCiResultsTests(unittest.TestCase):
 
     def test_invalid_policy_fails_even_for_docs(self):
         for key in ("macos", "host_policy_version"):
-            for value in ("", None, "unknown", "2"):
+            for value in ("", None, "unknown", "1"):
                 jobs = needs(docs="success")
                 jobs["changes"]["outputs"][key] = value
                 self.assertTrue(CI.check_results(jobs, "pull_request", "refs/pull/1/merge"))
