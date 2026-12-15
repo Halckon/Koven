@@ -1,5 +1,7 @@
 //! `textDocument/documentSymbol` 与 `workspace/symbol` 实现（支持 AST 回退与 Flat/Nested 能力协商）。
 
+mod query_match;
+
 use std::collections::BTreeMap;
 
 use lang_frontend::{
@@ -105,6 +107,7 @@ pub(crate) fn document_symbols(
             if let Some(callable) = sig.callable() {
                 detail = Some(format_callable_detail(callable, typed, names));
             } else if let Some(nominal) = sig.nominal() {
+                detail = format_nominal_detail(nominal, typed, names);
                 let ast_members = parsed_file
                     .map(|p| ast_classifier_members(sources, p, decl.root()))
                     .unwrap_or_default();
@@ -279,7 +282,7 @@ pub(crate) fn document_symbols(
     Ok(out)
 }
 
-/// 在整个编译单元内按大小写不敏感子串搜索符号（支持 `workspace/symbol` 及无 typed 快照时的 AST 回退）。
+/// 在整个编译单元内按相关性排序搜索符号（支持精确/前缀/CamelCase/snake_case/限定路径及 AST 回退）。
 pub(crate) fn workspace_symbols(
     snapshot: &UnitAnalysisSnapshot,
     uris_by_source_unit: &BTreeMap<SourceUnitId, Uri>,
@@ -289,9 +292,8 @@ pub(crate) fn workspace_symbols(
     let names = snapshot.name_snapshot().names();
     let typed = snapshot.typed();
     let parsed_files = snapshot.name_snapshot().parsed_files();
-    let needle = query.to_ascii_lowercase();
 
-    let mut out = Vec::new();
+    let mut ranked: Vec<(u8, SymbolInformation)> = Vec::new();
     for decl in deduplicated_declarations(names.index().declarations()) {
         let Some(uri) = uris_by_source_unit.get(&decl.source_unit()) else {
             continue;
@@ -308,17 +310,22 @@ pub(crate) fn workspace_symbols(
             .iter()
             .find(|p| p.source_id() == decl.name_span().source_id());
 
-        if matches_query(decl.name(), &needle) {
+        if let Some(rank) =
+            query_match::match_workspace_symbol(decl.name(), pkg_name.as_deref(), query)
+        {
             let range = span_range(sources, decl.name_span())?;
             #[allow(deprecated)]
-            out.push(SymbolInformation {
-                name: decl.name().to_owned(),
-                kind: decl_symbol_kind(decl, typed, parsed),
-                tags: None,
-                deprecated: None,
-                location: Location::new(uri.clone(), range),
-                container_name: pkg_name.clone(),
-            });
+            ranked.push((
+                rank,
+                SymbolInformation {
+                    name: decl.name().to_owned(),
+                    kind: decl_symbol_kind(decl, typed, parsed),
+                    tags: None,
+                    deprecated: None,
+                    location: Location::new(uri.clone(), range),
+                    container_name: pkg_name.clone(),
+                },
+            ));
         }
 
         let container = Some(match &pkg_name {
@@ -335,48 +342,62 @@ pub(crate) fn workspace_symbols(
                 .iter()
                 .chain(nominal.companion_members().iter())
             {
-                if matches_query(member.name(), &needle) {
+                if let Some(rank) =
+                    query_match::match_workspace_symbol(member.name(), container.as_deref(), query)
+                {
                     let range = span_range(sources, member.name_span())?;
                     #[allow(deprecated)]
-                    out.push(SymbolInformation {
-                        name: member.name().to_owned(),
-                        kind: SymbolKind::METHOD,
-                        tags: None,
-                        deprecated: None,
-                        location: Location::new(uri.clone(), range),
-                        container_name: container.clone(),
-                    });
+                    ranked.push((
+                        rank,
+                        SymbolInformation {
+                            name: member.name().to_owned(),
+                            kind: SymbolKind::METHOD,
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(uri.clone(), range),
+                            container_name: container.clone(),
+                        },
+                    ));
                 }
             }
             for case in nominal.enum_cases() {
-                if matches_query(case.name(), &needle) {
+                if let Some(rank) =
+                    query_match::match_workspace_symbol(case.name(), container.as_deref(), query)
+                {
                     let range = span_range(sources, case.name_span())?;
                     #[allow(deprecated)]
-                    out.push(SymbolInformation {
-                        name: case.name().to_owned(),
-                        kind: SymbolKind::ENUM_MEMBER,
-                        tags: None,
-                        deprecated: None,
-                        location: Location::new(uri.clone(), range),
-                        container_name: container.clone(),
-                    });
+                    ranked.push((
+                        rank,
+                        SymbolInformation {
+                            name: case.name().to_owned(),
+                            kind: SymbolKind::ENUM_MEMBER,
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(uri.clone(), range),
+                            container_name: container.clone(),
+                        },
+                    ));
                 }
             }
             if let Some(parsed) = parsed {
                 for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
                     if matches!(kind, AstMemberKind::Constant | AstMemberKind::Deinit)
-                        && matches_query(&name, &needle)
+                        && let Some(rank) =
+                            query_match::match_workspace_symbol(&name, container.as_deref(), query)
                     {
                         let range = span_range(sources, sel)?;
                         #[allow(deprecated)]
-                        out.push(SymbolInformation {
-                            name,
-                            kind: kind.symbol_kind(),
-                            tags: None,
-                            deprecated: None,
-                            location: Location::new(uri.clone(), range),
-                            container_name: container.clone(),
-                        });
+                        ranked.push((
+                            rank,
+                            SymbolInformation {
+                                name,
+                                kind: kind.symbol_kind(),
+                                tags: None,
+                                deprecated: None,
+                                location: Location::new(uri.clone(), range),
+                                container_name: container.clone(),
+                            },
+                        ));
                     }
                 }
             }
@@ -384,38 +405,76 @@ pub(crate) fn workspace_symbols(
             for (name, kind, _, sel) in ast_classifier_members(sources, parsed, decl.root()) {
                 let symbol_kind = kind.symbol_kind();
                 if crate::symbols_kernel::is_workspace_fallback_member_kind(symbol_kind)
-                    && matches_query(&name, &needle)
+                    && let Some(rank) =
+                        query_match::match_workspace_symbol(&name, container.as_deref(), query)
                 {
                     let range = span_range(sources, sel)?;
                     #[allow(deprecated)]
-                    out.push(SymbolInformation {
-                        name,
-                        kind: symbol_kind,
-                        tags: None,
-                        deprecated: None,
-                        location: Location::new(uri.clone(), range),
-                        container_name: container.clone(),
-                    });
+                    ranked.push((
+                        rank,
+                        SymbolInformation {
+                            name,
+                            kind: symbol_kind,
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(uri.clone(), range),
+                            container_name: container.clone(),
+                        },
+                    ));
                 }
             }
         }
     }
 
-    out.sort_by(|a, b| {
+    ranked.sort_by(|(ra, a), (rb, b)| {
         (
+            *ra,
             a.name.as_str(),
             a.location.uri.as_str(),
             a.location.range.start.line,
             a.location.range.start.character,
         )
             .cmp(&(
+                *rb,
                 b.name.as_str(),
                 b.location.uri.as_str(),
                 b.location.range.start.line,
                 b.location.range.start.character,
             ))
     });
-    Ok(out)
+    Ok(ranked.into_iter().map(|(_, s)| s).collect())
+}
+
+/// 按 `workspace/symbol` 匹配相关度（精确 > 前缀 > 首字母缩写 > 子串）与确定性位置顺序重排符号列表。
+pub(crate) fn sort_workspace_symbols(syms: &mut [SymbolInformation], query: &str) {
+    syms.sort_by(|a, b| {
+        let ra = query_match::match_workspace_symbol(
+            a.name.as_str(),
+            a.container_name.as_deref(),
+            query,
+        )
+        .unwrap_or(u8::MAX);
+        let rb = query_match::match_workspace_symbol(
+            b.name.as_str(),
+            b.container_name.as_deref(),
+            query,
+        )
+        .unwrap_or(u8::MAX);
+        (
+            ra,
+            a.name.as_str(),
+            a.location.uri.as_str(),
+            a.location.range.start.line,
+            a.location.range.start.character,
+        )
+            .cmp(&(
+                rb,
+                b.name.as_str(),
+                b.location.uri.as_str(),
+                b.location.range.start.line,
+                b.location.range.start.character,
+            ))
+    });
 }
 
 /// 根据成员函数名 `Span` 在 AST 中反查完整成员声明（含修饰符与方法体）的 `Span`。
@@ -589,8 +648,51 @@ fn collect_ast_member_item(
     }
 }
 
-fn matches_query(name: &str, needle_lower: &str) -> bool {
-    needle_lower.is_empty() || name.to_ascii_lowercase().contains(needle_lower)
+fn format_nominal_detail(
+    nominal: &lang_frontend::type_checking::UnitNominalSignature,
+    typed: &CompilationUnitTypes,
+    names: &lang_frontend::name_resolution::CompilationUnitNames,
+) -> Option<String> {
+    let tp_part = if nominal.type_parameters().is_empty() {
+        None
+    } else {
+        let tps = nominal
+            .type_parameters()
+            .iter()
+            .map(|sym| {
+                names
+                    .source_units()
+                    .iter()
+                    .find(|u| u.source_unit() == sym.source_unit())
+                    .and_then(|u| {
+                        u.resolution()
+                            .symbols()
+                            .iter()
+                            .find(|s| s.id() == sym.symbol())
+                    })
+                    .map_or("T", |s| s.name())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!("<{tps}>"))
+    };
+
+    let mut ifaces = Vec::new();
+    for &iface_ty in nominal.interfaces() {
+        if let Some(rendered) = format_unit_type(iface_ty, typed, names)
+            && !ifaces.contains(&rendered)
+        {
+            ifaces.push(rendered);
+        }
+    }
+    let iface_part = (!ifaces.is_empty()).then(|| format!(": {}", ifaces.join(", ")));
+
+    match (tp_part, iface_part) {
+        (Some(tp), Some(iface)) => Some(format!("{tp} {iface}")),
+        (Some(tp), None) => Some(tp),
+        (None, Some(iface)) => Some(iface),
+        (None, None) => None,
+    }
 }
 
 fn field_symbol(

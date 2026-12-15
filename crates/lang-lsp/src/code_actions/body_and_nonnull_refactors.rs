@@ -129,7 +129,12 @@ fn add_function_body_toggle_refactors(
                         };
                         let block_span = block_node.span();
                         if block_span.source_id() != source_id
-                            || block_contains_comments(text, &lexemes, block_span)
+                            || range_contains_comments(
+                                text,
+                                &lexemes,
+                                block_span.start(),
+                                block_span.end(),
+                            )
                             || !seen_blocks.insert((block_span.start(), block_span.end()))
                         {
                             continue;
@@ -173,6 +178,12 @@ fn add_function_body_toggle_refactors(
                             || equals_span.source_id() != source_id
                             || expr_span.source_id() != source_id
                             || equals_span.start() > expr_span.end()
+                            || range_contains_comments(
+                                text,
+                                &lexemes,
+                                equals_span.start(),
+                                expr_span.start(),
+                            )
                             || !seen_exprs.insert((equals_span.start(), expr_span.end()))
                         {
                             continue;
@@ -218,7 +229,7 @@ fn add_function_body_toggle_refactors(
                 };
                 let block_span = block_node.span();
                 if block_span.source_id() != source_id
-                    || block_contains_comments(text, &lexemes, block_span)
+                    || range_contains_comments(text, &lexemes, block_span.start(), block_span.end())
                     || !seen_blocks.insert((block_span.start(), block_span.end()))
                 {
                     continue;
@@ -321,10 +332,10 @@ fn line_indent_of(text: &str, offset: usize) -> &str {
     &rest[..ws_len]
 }
 
-fn block_contains_comments(text: &str, lexemes: &[Lexeme], block_span: Span) -> bool {
-    let start_idx = lexemes.partition_point(|l| l.span().start() < block_span.start());
+fn range_contains_comments(text: &str, lexemes: &[Lexeme], start: usize, end: usize) -> bool {
+    let start_idx = lexemes.partition_point(|l| l.span().start() < start);
     for tok in &lexemes[start_idx..] {
-        if tok.span().start() >= block_span.end() {
+        if tok.span().start() >= end {
             break;
         }
         if matches!(tok.kind(), LexemeKind::Trivia(_)) && tok.span().end() <= text.len() {
