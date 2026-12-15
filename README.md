@@ -1,4 +1,4 @@
-# Koven
+# Koven Programming Language
 
 [![CI](https://github.com/Halckon/koven/actions/workflows/ci.yml/badge.svg)](https://github.com/Halckon/koven/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
@@ -6,9 +6,11 @@
 
 [English](README.md) | [简体中文](README_CN.md) | [Website](https://koven-lang.github.io/koven-site/)
 
+[Hello, Koven](https://koven-lang.github.io/koven-site/tour/practice/hello/) · [Borrowing tutorial](https://koven-lang.github.io/koven-site/tour/practice/borrowing/) · [Language reference](https://koven-lang.github.io/koven-site/spec/) · [Tutorial API](https://koven-lang.github.io/koven-site/api/) · [Roadmap](https://koven-lang.github.io/koven-site/roadmap/)
+
 **Koven** is a compiled systems programming language with Kotlin-inspired syntax, explicit ownership without a garbage collector, and LLVM native code generation. Programs are checked by a borrow checker with call-site loans — no lifetime annotations — and compiled to native executables for AArch64 macOS and x86_64 Linux.
 
-The current specification is [Guide v0.87](docs/guide/README.md); start with the [executable tutorial](docs/tutorials/README.md). The native subset includes sequential collections, Map lookup/update/removal and bounded borrowed iteration, ordinary borrow results, and borrowed List/View ranges with bounded local control flow. These are specific supported combinations, not a promise of arbitrary collection APIs or control flow. See the [current tour notes](docs/tutorials/koven-tour.md#collections-and-borrow-results), [Spec index](docs/specs/README.md), and [architecture](docs/architecture/README.md) for the boundaries.
+The current specification is [Guide v0.90](docs/guide/README.md); start with the [executable tutorial](docs/tutorials/README.md). The native subset includes sequential collections, Map lookup/update/removal and bounded borrowed iteration, ordinary borrow results, and borrowed List/View ranges with bounded local control flow. These are specific supported combinations, not a promise of arbitrary collection APIs or control flow. See the [current tour notes](docs/tutorials/koven-tour.md#collections-and-borrow-results), [Spec index](docs/specs/README.md), and [architecture](docs/architecture/README.md) for the boundaries.
 
 The runtime uses no tracing garbage collector. Memory and resources follow checked ownership facts: pure-memory values use ASAP drop, while resource values use lexical cleanup. Implementation and native support are bounded; design goals are not claims that every feature or memory-safety property has been verified. Performance and cost acceptance remains deferred.
 
@@ -255,7 +257,7 @@ The repository contains comprehensive documentation organized under [`docs/`](do
 
 - [**Current executable tutorial**](docs/tutorials/README.md): Markdown source authority and real CLI contracts.
 - [**Specs and evolution status**](docs/specs/README.md): Bounded contracts, archive relationships, and capability gaps.
-- [**Language Specification (v0.87)**](docs/guide/README.md): The normative source of truth for Koven syntax, semantics, type rules, and ownership mechanics.
+- [**Language Specification (v0.90)**](docs/guide/README.md): The normative source of truth for Koven syntax, semantics, type rules, and ownership mechanics.
 - [**Compiler Architecture**](docs/architecture/README.md): Detailed snapshots of the compilation pipeline, typed SSA design, and codegen.
 - [**Development & Testing Guide**](docs/development/README.md): Guidelines for testing, layered verification, and code invariants.
 - [**Architecture Decision Records (ADRs)**](docs/adr/README.md): Records of long-term architectural designs and technical rationales.

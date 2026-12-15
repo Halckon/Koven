@@ -7,8 +7,10 @@ use crate::ssa::model::{
 };
 
 /// 地址字与描述符为有符号 64 位，端口编码为 Koven Int；`LocalAddr` 共享借用 `NetHandle`、
-/// 独占借用 `Array<UByte>`，`Close` 按值取得 `NetHandle`。结果：`TcpOpen` 为 Long，`Adopt` 为
-/// `NetHandle`，`LocalAddr`/`Close` 为 Int 状态码。
+/// 独占借用 `Array<UByte>`，`Accept` 共享借用 `NetHandle`，`Close` 按值取得 `NetHandle`。NET1：
+/// `PeerAddr` 同 `LocalAddr`；`Read` 独占借用数组，`Write` 共享借用数组并取 Int 偏移，
+/// `ShutdownWrite` 只借 token。结果：`TcpOpen`/`TcpConnect`/`Accept`/`Read`/`Write` 为 Long，
+/// `Adopt` 为 `NetHandle`，`LocalAddr`/`PeerAddr`/`Close`/`ShutdownWrite` 为 Int 状态码。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -35,6 +37,11 @@ pub(super) fn net_call_contract(
             high,
             low,
             family_port,
+        }
+        | NetCall::TcpConnect {
+            high,
+            low,
+            family_port,
         } => {
             value(high, &is_long)
                 && value(low, &is_long)
@@ -45,12 +52,37 @@ pub(super) fn net_call_contract(
             value(descriptor, &is_long) && result.is_some_and(is_handle)
         }
         NetCall::Close { handle } => value(handle, &is_handle) && result.is_some_and(int),
-        NetCall::LocalAddr { handle, raw } => {
+        NetCall::LocalAddr { handle, raw } | NetCall::PeerAddr { handle, raw } => {
             loan_is(function, handle, LoanKind::Shared, &is_handle)
                 && loan_is(function, raw, LoanKind::Exclusive, &|ty| {
                     is_byte_array(module, ty)
                 })
                 && result.is_some_and(int)
+        }
+        NetCall::Accept { handle } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle) && result.is_some_and(is_long)
+        }
+        NetCall::Read { handle, raw } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, raw, LoanKind::Exclusive, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && result.is_some_and(is_long)
+        }
+        NetCall::Write {
+            handle,
+            bytes,
+            offset,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, bytes, LoanKind::Shared, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(offset, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::ShutdownWrite { handle } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle) && result.is_some_and(int)
         }
     }
 }

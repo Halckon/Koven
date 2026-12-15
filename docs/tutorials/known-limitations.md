@@ -66,7 +66,7 @@ fun main() { val l = line(0); when (l) { is Ok -> { val s = l.success; if (s == 
 
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
-带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.87，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
+带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.90，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
 
 ```koven limit-non-empty-map-of
 fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }

@@ -1,4 +1,4 @@
-//! SPEC-0967（Guide v0.86）：带参 lambda 的结果补解类型实参后，单态实例在 native 上运行。
+//! SPEC-0967（Guide v0.89）：带参 lambda 的结果补解类型实参后，单态实例在 native 上运行。
 use super::*;
 
 /// receiver/非 lambda 实参先定参数类型，lambda 结果补出 `R`/`S`；`return value` 与尾值 join。

@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（构造定型）；4/5（Map 构造 lowering，复用 put） |
-| 语言规范 | [Guide 12 Map 工厂函数](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)（v0.87，[启用账本](../../archive/migrations/v0.87-enablement.md)） |
+| 语言规范 | [Guide 12 Map 工厂函数](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)（v0.90，[启用账本](../../archive/migrations/v0.90-enablement.md)） |
 | 路线图 | S6 |
 | 前置 | 空 `mapOf()`/`mutableMapOf()`；标准 `Pair` 与中缀 `to`（v0.51） |
 

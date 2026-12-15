@@ -6,13 +6,13 @@
 |---|---|
 | 状态 | in-progress |
 | 所属 Phase | 2（扩展声明准入、查找与选择）；4/5 复用既有调用 lowering |
-| 语言规范 | [Guide 05 可信扩展声明](../../guide/05-declarations-callables.md#可信扩展声明)（v0.86，[启用账本](../../archive/migrations/v0.86-enablement.md)） |
+| 语言规范 | [Guide 05 可信扩展声明](../../guide/05-declarations-callables.md#可信扩展声明)（v0.89，[启用账本](../../archive/migrations/v0.89-enablement.md)） |
 | 路线图 | L6b、S3、L16 的共同前置（[提案 §3.1](../../proposals/v1-undefined-surfaces.md#31-可信扩展声明的统一基底l6bs3l16-共同前置)） |
 | 前置 | [SPEC-0886](0886-text-queries.md) String 扩展白名单；N1a 范围扩展 |
 
 ## 背景
 
-v0.86 前，显式 receiver 只有两张封闭白名单：String Borrow 扩展按函数名与精确签名逐个登记
+v0.89 前，显式 receiver 只有两张封闭白名单：String Borrow 扩展按函数名与精确签名逐个登记
 （`BoundTextExtensionKind`），N1a 范围扩展只认产出 `View` 的 List/View receiver。后续 math、集合算法
 与高层 API 都需要新的 receiver 和普通值结果；继续逐个加名字就是按算法名加 intrinsic。
 
