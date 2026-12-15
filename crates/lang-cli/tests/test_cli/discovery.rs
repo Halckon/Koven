@@ -99,10 +99,19 @@ fn selected_result_entry_completes_its_nominal_display_before_lowering() {
     deinit() { println("drop") }
 }
 fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
+class Other(val code: Int) : Display {
+    override fun toString(): String = "other"
+}
+fun testSecond(): Result<Unit, Other> = Err(Other(2))
+fun testUnit(): Unit { println("done") }
 "#,
     );
     let rows = events(&p.run(&[]), 1);
     assert_eq!(rows[0]["outcome"], "returned-error");
     assert_eq!(rows[0]["stderr"], "error: detail\n");
     assert_eq!(rows[0]["stdout"], "format\ndrop\n");
+    assert_eq!(rows[1]["outcome"], "returned-error");
+    assert_eq!(rows[1]["stderr"], "error: other\n");
+    assert_eq!(rows[2]["outcome"], "passed");
+    assert_eq!(rows[2]["stdout"], "done\n");
 }

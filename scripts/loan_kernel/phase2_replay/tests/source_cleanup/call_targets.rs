@@ -1,5 +1,5 @@
 use super::cleanup_input;
-use koven_offline_kernel::{graph, input::Op, ownership};
+use lang_frontend_kernel::{graph, input::Op, ownership};
 
 const SOURCE: &str = include_str!("../../../differential_cases/cleanup-call-targets.ko");
 
@@ -80,7 +80,7 @@ fn one_declaration_can_be_called_twice_at_different_byte_offsets() {
 
 #[test]
 fn valid_graphs_cannot_run_the_two_calls_in_the_wrong_order_or_on_the_wrong_paths() {
-    use koven_offline_kernel::input::Edge;
+    use lang_frontend_kernel::input::Edge;
     for change in ["reverse", "true-only", "before-guard", "unreachable"] {
         let mut candidate = cleanup_input::project_source(SOURCE, "atJoin").unwrap();
         let blocks = &mut candidate.input.blocks;
@@ -110,14 +110,14 @@ fn swapping_the_true_and_false_successors_cannot_reverse_the_condition_for_a_cal
     );
     cleanup_input::from_source(&source, "atJoin").unwrap();
     let mut candidate = cleanup_input::project_source(&source, "atJoin").unwrap();
-    candidate.input.blocks[0].edge = koven_offline_kernel::input::Edge::Branch(2, 1);
+    candidate.input.blocks[0].edge = lang_frontend_kernel::input::Edge::Branch(2, 1);
     ownership::analyze(graph::validate(candidate.input.clone()).unwrap()).unwrap();
     assert!(candidate.verify().is_err());
 }
 
 #[test]
 fn matching_a_callee_still_requires_its_own_mode_and_the_resolved_root_operand() {
-    use koven_offline_kernel::input::Mode;
+    use lang_frontend_kernel::input::Mode;
     for change in ["mode", "different-roots", "operand-anchor"] {
         let mut candidate = cleanup_input::project_source(SOURCE, "atJoin").unwrap();
         let [left, right] = candidate.input.blocks[3].statements.as_mut_slice() else {
@@ -156,7 +156,7 @@ fn an_inlined_factory_call_must_stay_once_inside_its_factory_entry() {
             "original = fresh()",
             "original = sibling\n        sibling = fresh()\n        original = afterHandoff(original)",
         );
-    let locate = |input: &koven_offline_kernel::input::Input| {
+    let locate = |input: &lang_frontend_kernel::input::Input| {
         input
             .blocks
             .iter()

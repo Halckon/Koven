@@ -46,11 +46,9 @@ impl<'a> Checker<'a> {
             );
         }
         let mut references_by_span = BTreeMap::new();
-        for reference in names
-            .references()
-            .iter()
-            .filter(|reference| reference.source_unit() == source_unit)
-        {
+        for reference in source_rows(names.references(), source_unit.index(), |reference| {
+            reference.source_unit().index()
+        }) {
             let symbol = match reference.target() {
                 UnitReferenceTarget::Symbol(symbol) => Some(*symbol),
                 UnitReferenceTarget::Declaration(declaration) => {
@@ -63,22 +61,18 @@ impl<'a> Checker<'a> {
             }
         }
         let mut contracts_by_call = BTreeMap::<_, Vec<_>>::new();
-        for contract in contracts
-            .iter()
-            .copied()
-            .filter(|contract| contract.call().source_unit() == source_unit)
-        {
+        for &contract in source_rows(contracts, source_unit.index(), |contract| {
+            contract.call().source_unit().index()
+        }) {
             contracts_by_call
                 .entry(contract.call())
                 .or_default()
                 .push(contract);
         }
         let mut receiver_contracts_by_call = BTreeMap::new();
-        for contract in receiver_contracts
-            .iter()
-            .copied()
-            .filter(|contract| contract.call().source_unit() == source_unit)
-        {
+        for &contract in source_rows(receiver_contracts, source_unit.index(), |contract| {
+            contract.call().source_unit().index()
+        }) {
             if receiver_contracts_by_call
                 .insert(contract.call(), contract)
                 .is_some()
@@ -204,4 +198,34 @@ impl<'a> Checker<'a> {
             nullable_whens: Default::default(),
         })
     }
+}
+
+// 引用按规范源键排序，SourceUnitId 也按该键分配。两类契约以源编号为首排序键。
+fn source_rows<T>(rows: &[T], source: usize, source_of: impl Fn(&T) -> usize) -> &[T] {
+    let start = rows.partition_point(|row| source_of(row) < source);
+    let tail = &rows[start..];
+    let count = tail.partition_point(|row| source_of(row) == source);
+    &tail[..count]
+}
+
+#[test]
+fn source_rows_preserve_ties_and_skip_unrelated_sources() {
+    use std::cell::Cell;
+
+    let rows: Vec<_> = (0..4096).map(|i| (2 * (i / 4), i)).collect();
+    for source in [0, 1, 1024, 2046, 2047] {
+        let probes = Cell::new(0);
+        let selected = source_rows(&rows, source, |row| {
+            probes.set(probes.get() + 1);
+            row.0
+        });
+        let expected: Vec<_> = rows.iter().copied().filter(|row| row.0 == source).collect();
+        assert_eq!(selected, expected);
+        assert!(
+            probes.get() < 64,
+            "scanned {} keys for source {source}",
+            probes.get()
+        );
+    }
+    assert!(source_rows::<usize>(&[], 0, |row| *row).is_empty());
 }

@@ -1,6 +1,6 @@
 //! 验证真实入口的调用顺序、原始字节位置及支持边界。
 use crate::{cleanup_input::scoped_main_output_literals, host};
-use koven_offline_kernel::input::Span;
+use lang_frontend_kernel::input::Span;
 use std::path::Path;
 
 const SOURCE: &str = include_str!("../../../differential_cases/nested-lexical-exits.ko");

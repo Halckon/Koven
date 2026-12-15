@@ -9,7 +9,7 @@ mod reborrow_input;
 use std::{env, fs, path::PathBuf};
 
 use compare::{Comparison, compare_diagnostics};
-use koven_offline_kernel::field_reborrow::{Rejection, diagnostics};
+use lang_frontend_kernel::field_reborrow::{Rejection, diagnostics};
 
 fn first_row(error: Option<Rejection>) -> String {
     match error {

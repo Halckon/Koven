@@ -3,7 +3,7 @@ mod dual;
 
 use super::{Outcome, check, construction, spot};
 use crate::field_input::structural::join::{Projection, from_source};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure, cleanup,
     cleanup::trace::Disposition,
     graph,

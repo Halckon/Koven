@@ -3,17 +3,20 @@
 version = 4
 
 [[package]]
-name = "koven-offline-kernel"
-version = "0.1.0"
-
-[[package]]
 name = "koven-offline-phase2-replay"
 version = "0.1.0"
 dependencies = [
- "koven-offline-kernel",
  "lang-frontend",
+ "lang-frontend-kernel",
 ]
 
 [[package]]
 name = "lang-frontend"
+version = "0.1.0"
+dependencies = [
+ "lang-frontend-kernel",
+]
+
+[[package]]
+name = "lang-frontend-kernel"
 version = "0.1.0"

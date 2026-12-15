@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::{project::ProjectMode, unit_build::UnitBuildError};
 use lang_frontend::{
     analysis::{DISPLAY_PATH, UnitSourceDescriptor, append_builtin_display},
-    name_resolution::NameEnvironment,
+    name_resolution::{NameEnvironment, SourceUnitInput},
     source::{SourceError, SourceId, SourceMap},
     type_checking::TypeEnvironment,
 };
@@ -36,6 +36,74 @@ const SYSTEM_TEXT: &str = include_str!("../../lang-std/koven/system/system.ko");
 const ASSERT_PATH: &str = "koven/test/assert.ko";
 const ASSERT_TEXT: &str = include_str!("../../lang-std/koven/test/assert.ko");
 const STANDARD_ROOT: &str = "koven-std";
+
+/// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]
+/// 判断；仅测试模式追加的断言库另行处理。新增常驻标准源码须同时登记于此，[`available_standard_root`] 与 [`user_source_ids`] 共用。
+const EMBEDDED_STANDARD: [(&str, &str); 12] = [
+    (RANGE_PATH, RANGE_TEXT),
+    (RESULT_PATH, RESULT_TEXT),
+    (TEXT_PATH, TEXT_TEXT),
+    (IO_PATH, IO_TEXT),
+    (PAIR_PATH, PAIR_TEXT),
+    (STDOUT_PATH, STDOUT_TEXT),
+    (STDERR_PATH, STDERR_TEXT),
+    (MATH_PATH, MATH_TEXT),
+    (CONCURRENT_PATH, CONCURRENT_TEXT),
+    (FILE_PATH, FILE_TEXT),
+    (NET_PATH, NET_TEXT),
+    (SYSTEM_PATH, SYSTEM_TEXT),
+];
+
+/// 逻辑路径是否属于 `mode` 下会追加的某份标准源码；断言库只在测试模式追加。
+fn is_standard_path(path: &str, mode: ProjectMode) -> bool {
+    path == DISPLAY_PATH
+        || EMBEDDED_STANDARD
+            .iter()
+            .any(|(standard, _)| *standard == path)
+        || (mode == ProjectMode::Test && path == ASSERT_PATH)
+}
+
+/// 单元中的用户源码，按输入顺序。按身份而非显示名判断：逻辑路径与源码文本都等于某份常驻
+/// 内嵌标准源码的输入是标准源码，它们所在的 root 即标准 root。`display` 与仅测试模式追加的
+/// 断言库（另需文本相同）还须与标准 root 同 root，且不来自磁盘文件：CLI 以规范化绝对路径登记
+/// 用户文件名，宿主追加的源码只有相对的登记名。非测试模式不避让持有断言库路径的用户 root，
+/// 用户 root 可能恰与标准 root 同名，此时靠后一条区分。用户文件只有逐字复制常驻标准源码且
+/// 使用同一逻辑路径时才会被排除；这样的文件与真正的标准源码声明同一 package 与同名声明，
+/// 在更早阶段即报错，不会走到所有权对照。
+pub(crate) fn user_source_ids(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+) -> Vec<SourceId> {
+    let text = |input: &SourceUnitInput<'_>| sources.source_text(input.source_id()).ok();
+    let embedded = |input: &SourceUnitInput<'_>| {
+        EMBEDDED_STANDARD.iter().any(|(path, standard)| {
+            input.logical_path() == Some(*path) && text(input) == Some(*standard)
+        })
+    };
+    let from_file = |input: &SourceUnitInput<'_>| {
+        sources
+            .source_file_name(input.source_id())
+            .is_ok_and(|name| std::path::Path::new(name).is_absolute())
+    };
+    // 标准 root：持有常驻内嵌标准源码的 root；display 与断言库与它们同 root 追加。
+    let standard_root = inputs
+        .iter()
+        .find(|input| embedded(input))
+        .and_then(|input| input.root_identity());
+    inputs
+        .iter()
+        .filter(|input| {
+            let hosted = standard_root.is_some()
+                && input.root_identity() == standard_root
+                && !from_file(input);
+            let display = input.logical_path() == Some(DISPLAY_PATH);
+            let assertions =
+                input.logical_path() == Some(ASSERT_PATH) && text(input) == Some(ASSERT_TEXT);
+            !embedded(input) && !(hosted && (display || assertions))
+        })
+        .map(|input| input.source_id())
+        .collect()
+}
 
 // CLI caller 必须为 map 中每份既有 source 登记一个 descriptor；后续 single adapter 也须保持。
 // N 份既有 source 最多占用 N 个候选展示名；不把该私有边界推广为任意 SourceMap 的计数 API。
@@ -162,24 +230,9 @@ fn available_standard_root(descriptors: &[UnitSourceDescriptor], mode: ProjectMo
     let occupied = descriptors
         .iter()
         .filter(|source| {
-            matches!(
-                source.logical_path(),
-                Some(
-                    RANGE_PATH
-                        | RESULT_PATH
-                        | TEXT_PATH
-                        | DISPLAY_PATH
-                        | IO_PATH
-                        | PAIR_PATH
-                        | STDOUT_PATH
-                        | STDERR_PATH
-                        | MATH_PATH
-                        | CONCURRENT_PATH
-                        | FILE_PATH
-                        | NET_PATH
-                        | SYSTEM_PATH
-                )
-            ) || (mode == ProjectMode::Test && source.logical_path() == Some(ASSERT_PATH))
+            source
+                .logical_path()
+                .is_some_and(|path| is_standard_path(path, mode))
         })
         .filter_map(UnitSourceDescriptor::root_identity)
         .collect::<BTreeSet<_>>();
