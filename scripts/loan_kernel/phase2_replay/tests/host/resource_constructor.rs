@@ -1,12 +1,12 @@
 //! 宿主解析资源标签，共享构造目标、字段映射和资源声明的核对。
 use super::{Source, resource};
-use koven_offline_kernel::input::Span;
 use lang_frontend::{
     ast::ExpressionId,
     type_checking::{
         BuiltinType, ExpressionCategory, UnitConstructionTarget, UnitTypeId, UnitTypeKind,
     },
 };
+use lang_frontend_kernel::input::Span;
 
 impl Source<'_> {
     pub(crate) fn resource_constructor(

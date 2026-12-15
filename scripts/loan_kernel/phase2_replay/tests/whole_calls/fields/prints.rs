@@ -1,5 +1,5 @@
 use crate::{host, project, site, whole_call_input::project_with_prints};
-use koven_offline_kernel::cleanup::trace::{self, Disposition::*};
+use lang_frontend_kernel::cleanup::trace::{self, Disposition::*};
 
 const SOURCE: &str = r#"class Left(val id: Int) { deinit() { println("left") } }
 class Right(val id: Int) { deinit() { println("right") } }

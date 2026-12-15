@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'scripts/loan_kernel/**'
+      - 'crates/lang-frontend-kernel/**'
       - 'scripts/tests/**'
       - 'crates/lang-frontend/tests/fixtures/phase3/structural-fail/partial-move.*'
       - 'conformance/expectations.json'
@@ -16,6 +17,7 @@ on:
       - main
     paths:
       - 'scripts/loan_kernel/**'
+      - 'crates/lang-frontend-kernel/**'
       - 'scripts/tests/**'
       - 'crates/lang-frontend/tests/fixtures/phase3/structural-fail/partial-move.*'
       - 'conformance/expectations.json'
@@ -120,7 +122,11 @@ jobs:
           toolchain: '1.96.0'
       - name: Check the two offline Cargo workspace boundaries
         run: python3 -B tests/workspace_boundaries.py
-      - run: cargo test --locked --offline
+      - name: Test the ownership kernel crate
+        working-directory: .
+        run: cargo test --locked -p lang-frontend-kernel
+      - name: Replay kernel differential cases and Python oracles
+        run: cargo test --locked --offline
       - name: Replay the six frozen whole-value graphs with their declared capabilities
         working-directory: .
         run: python3 -B -m scripts.loan_kernel.rust.tests.pure_move_flow_replay

@@ -1,7 +1,7 @@
 //! 字段投影上的词法清理、轨迹和纯移动根的立即释放。
 use super::{AFTER_FIELD, DURING_FIELD, project_with_parameters, site};
 use crate::{AFTER, host, project};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     cleanup::{
         OwnerResources, dag_flags,

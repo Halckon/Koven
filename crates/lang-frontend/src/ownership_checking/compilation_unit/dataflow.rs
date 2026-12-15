@@ -218,6 +218,7 @@ pub(super) fn analyze(
     let mut conditional_receiver_drops = Vec::new();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
+    let mut when_observation = None;
     let mut prepared_partial_resources = BTreeMap::new();
     let mut prepared_loop_resources = BTreeMap::new();
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
@@ -447,6 +448,7 @@ pub(super) fn analyze(
         guarded_capture_inputs.extend(drop_analysis.guarded_capture_inputs);
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
+        when_observation = when_observation.or(drop_analysis.when_observation);
         prepared_partial_resources.extend(drop_analysis.prepared_partial_resources);
         prepared_loop_resources.extend(drop_analysis.prepared_loop_resources);
         deferred.extend(checker.checker_deferred);
@@ -530,7 +532,22 @@ pub(super) fn analyze(
     let conditional_break_pending = conditional_break_pending.and_then(|pending| {
         pending.veto_or_keep(&mut diagnostics, deferred.is_empty() && type_facts_valid)
     });
-    if !diagnostics.is_empty() || !deferred.is_empty() || !type_facts_valid {
+    // Once all sources have contributed, a sole sealed when obligation
+    // must not erase unrelated ordinary facts. Keep the original marker
+    // visible to every alternate intake and to raw analysis consumers.
+    let when_observation = when_observation.filter(|row| {
+        diagnostics.is_empty()
+            && type_facts_valid
+            && prepared_partial_resources.is_empty()
+            && prepared_loop_resources.is_empty()
+            && deferred.as_slice() == [row.marker]
+    });
+    let ordinary_deferred = if when_observation.is_some() {
+        &[][..]
+    } else {
+        deferred.as_slice()
+    };
+    if !diagnostics.is_empty() || !ordinary_deferred.is_empty() || !type_facts_valid {
         same_backing_ranges.clear();
     }
     let diagnostics: Vec<Diagnostic> =
@@ -538,10 +555,10 @@ pub(super) fn analyze(
             .into_iter()
             .cloned()
             .collect();
-    if !deferred.is_empty() {
+    if !ordinary_deferred.is_empty() {
         conditional_receiver_deliveries.clear();
     }
-    if !deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
+    if !ordinary_deferred.is_empty() || !diagnostics.is_empty() || !type_facts_valid {
         indexed_copy_reads.clear();
     }
     field_replacements.sort_by_key(|plan| plan.descriptor().expression());
@@ -622,7 +639,12 @@ pub(super) fn analyze(
         typed,
         diagnostics.is_empty() && deferred.is_empty(),
     );
-    if !formed_publication::finalize(typed, &diagnostics, &deferred, &mut formed_owned_locals) {
+    if !formed_publication::finalize(
+        typed,
+        &diagnostics,
+        ordinary_deferred,
+        &mut formed_owned_locals,
+    ) {
         nullable_whens.clear();
         borrow_return_origins.clear();
         loan_action_observations.clear();
@@ -677,6 +699,7 @@ pub(super) fn analyze(
         .sort_by_key(|fact| fact.expression());
     Ok(Analysis {
         indexed_copy_reads,
+        when_observation,
         prepared_partial_resources,
         prepared_loop_resources,
         conditional_break_pending,

@@ -2,9 +2,9 @@
 mod prints;
 use super::whole_call_input::{check_with_field_location, project_with_parameters};
 use super::{AFTER, site};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::input::{Mode, Op, Span, TypeClass};
-use koven_offline_kernel::ownership::{check_flow, unique_prior_move};
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{Mode, Op, Span, TypeClass};
+use lang_frontend_kernel::ownership::{check_flow, unique_prior_move};
 
 const AFTER_FIELD: &str =
     include_str!("../../../differential_cases/move-after-field-borrow-call.ko");

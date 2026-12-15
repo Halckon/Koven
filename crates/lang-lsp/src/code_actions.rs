@@ -1,40 +1,51 @@
 //! `textDocument/codeAction` 实现：未解析名称自动导入（QuickFix）与显式类型标注（Refactor）。
 
+mod batch_827_quickfixes;
+mod binary_refactor;
 mod body_and_nonnull_refactors;
+mod call_and_member_quickfixes;
 mod call_mode_actions;
 mod concrete_member_body_actions;
 mod destructuring_actions;
 mod diagnostic_quickfixes;
+mod extract_variable_refactor;
+mod if_refactor;
 mod immutable_place_actions;
+mod inline_variable_refactor;
 mod interface_stubs;
 mod mutability_refactor;
+mod named_args_refactor;
 mod named_argument_actions;
 mod null_safety_refactors;
+mod organize_imports;
 mod override_actions;
 mod refactor_actions;
 mod return_shape_actions;
 mod safe_member_actions;
+mod syntax_quickfixes;
 mod top_level_const_actions;
+mod type_annotation_refactor;
+mod type_spelling;
 mod unused_imports;
+mod when_else_quickfixes;
 mod when_exhaustive_actions;
 mod when_structural_actions;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use lang_frontend::{
     lexer::{LexemeKind, Symbol, TokenKind},
-    name_resolution::{
-        CompilationUnitNames, DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget,
-        UnitSymbolId,
-    },
-    parser::{ClassifierKind, Item, NameMarker, ParsedFile},
+    name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget},
+    parser::{ClassifierKind, Item, ParsedFile},
     source::SourceId,
-    type_checking::{BuiltinType, CompilationUnitTypes, ParameterMode, UnitTypeId, UnitTypeKind},
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
     OneOf, OptionalVersionedTextDocumentIdentifier, Position, Range, TextDocumentEdit, TextEdit,
     Uri, WorkspaceEdit,
+};
+pub(crate) use type_spelling::{
+    format_type_in_scope, resolve_nominal_type_spelling, symbol_name_in_unit,
 };
 
 use crate::{
@@ -71,7 +82,9 @@ pub(crate) fn code_actions(
 
     let allow_quickfix = kind_allowed(only, &CodeActionKind::QUICKFIX);
     let allow_refactor = kind_allowed(only, &CodeActionKind::REFACTOR_REWRITE);
-    let allow_organize_imports = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
+    let allow_extract = kind_allowed(only, &CodeActionKind::REFACTOR_EXTRACT);
+    let allow_inline = kind_allowed(only, &CodeActionKind::REFACTOR_INLINE);
+    let allow_organize = kind_allowed(only, &CodeActionKind::SOURCE_ORGANIZE_IMPORTS);
 
     // 1. QuickFix: Auto-import for L0080 unresolved names overlapping `requested_range`.
     if allow_quickfix {
@@ -252,6 +265,23 @@ pub(crate) fn code_actions(
                 supports_document_changes,
                 &mut actions,
             )?;
+            batch_827_quickfixes::add_diagnostic_quickfixes(
+                snapshot,
+                typed,
+                names,
+                parsed,
+                parsed_files,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                &visible_types,
+                supports_document_changes,
+                &mut actions,
+            )?;
         }
 
         // 1b2. QuickFix: Diagnostic-driven quickfixes (Stage-1/syntax + typed/ownership).
@@ -274,7 +304,7 @@ pub(crate) fn code_actions(
             )?;
         }
 
-        // 1c. QuickFix: Remove unused exact imports intersecting `requested_range`.
+        // 1c. QuickFix: Remove unused / unresolved imports & fix `when` `else` branches.
         if let Some(parsed) = parsed_file {
             unused_imports::add_unused_import_actions(
                 names,
@@ -289,101 +319,76 @@ pub(crate) fn code_actions(
                 supports_document_changes,
                 &mut actions,
             )?;
-        }
-    }
-
-    // 2. Refactor: Add explicit type annotation `: T` on unannotated `val`/`var` intersecting `requested_range`,
-    //    preserving import aliases or using qualified names when the bare name does not resolve to the target type.
-    if allow_refactor
-        && let Some(typed) = snapshot.typed()
-        && let Some(parsed) = parsed_file
-        && let Some(unit_names) = names
-            .source_units()
-            .iter()
-            .find(|u| u.source_unit() == source_unit)
-    {
-        let visible_types: Vec<(String, DeclarationId)> =
-            visible_declarations(names, Some(parsed), sources, source_unit)
-                .into_iter()
-                .filter(|(_, d)| d.namespace() == Namespace::Type)
-                .map(|(n, d)| (n, d.id()))
-                .collect();
-        let modified_spans: Vec<(lang_frontend::ast::ItemId, lang_frontend::source::Span)> = parsed
-            .ast()
-            .items()
-            .iter()
-            .filter_map(|(_, node)| match node.payload() {
-                Item::Modified { declaration, .. } => Some((*declaration, node.span())),
-                _ => None,
-            })
-            .collect();
-        let mut seen_offsets: BTreeSet<usize> = BTreeSet::new();
-        for (item_id, node) in parsed.ast().items().iter() {
-            let (Item::Variable {
-                name: NameMarker::Present(name_span),
-                type_ref: None,
-                ..
-            }
-            | Item::Constant {
-                name: NameMarker::Present(name_span),
-                type_ref: None,
-                ..
-            }) = node.payload()
-            else {
-                continue;
-            };
-            if name_span.source_id() != source_id || !seen_offsets.insert(name_span.start()) {
-                continue;
-            }
-            let effective_span = modified_spans
-                .iter()
-                .find_map(|&(id, span)| (id == item_id).then_some(span))
-                .unwrap_or_else(|| node.span());
-            let item_range = span_range(sources, effective_span)?;
-            if !ranges_overlap(item_range, requested_range) {
-                continue;
-            }
-            let Some(sym) = unit_names
-                .resolution()
-                .symbols()
-                .iter()
-                .find(|s| s.span() == *name_span)
-            else {
-                continue;
-            };
-            let Some(ty_id) = typed.symbol_type(UnitSymbolId::new(source_unit, sym.id())) else {
-                continue;
-            };
-            let Some(ty_text) = format_type_in_scope(
-                ty_id,
-                typed,
-                names,
-                source_unit,
-                &visible_types,
-                None,
-                None,
-                false,
-                0,
-            ) else {
-                continue;
-            };
-            let name_end = span_range(sources, *name_span)?.end;
-            let edit = build_single_file_edit(
+            unused_imports::add_unresolved_import_actions(
+                snapshot,
+                parsed,
+                sources,
+                source_id,
+                text,
                 uri,
                 doc_version,
-                TextEdit::new(Range::new(name_end, name_end), format!(": {ty_text}")),
+                requested_range,
                 supports_document_changes,
-            );
-            actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                title: format!("Add explicit type ': {ty_text}'"),
-                kind: Some(CodeActionKind::REFACTOR_REWRITE),
-                edit: Some(edit),
-                ..CodeAction::default()
-            }));
+                &mut actions,
+            )?;
+            when_else_quickfixes::add_when_else_quickfixes(
+                snapshot,
+                parsed,
+                sources,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
+            call_and_member_quickfixes::add_call_and_member_quickfixes(
+                snapshot,
+                parsed,
+                sources,
+                source_unit,
+                source_id,
+                text,
+                uri,
+                doc_version,
+                requested_range,
+                supports_document_changes,
+                &mut actions,
+            )?;
         }
+        // 1d. Syntax-level QuickFixes (work even when type checking is skipped after parse recovery).
+        syntax_quickfixes::add_syntax_quickfixes(
+            snapshot,
+            parsed_file,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
     }
 
-    // 2b. Refactor: Unified REFACTOR_REWRITE dispatcher.
+    // 1e. Source action: Organize imports (`source.organizeImports`).
+    if allow_organize && let Some(parsed) = parsed_file {
+        organize_imports::add_organize_imports_action(
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2. Refactor: Unified REFACTOR_REWRITE dispatcher (PR #837).
     if allow_refactor
         && let Some(typed) = snapshot.typed()
         && let Some(parsed) = parsed_file
@@ -404,9 +409,95 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 3. Source: Organize imports (drop unused/duplicate exact imports, sort deterministically).
-    if allow_organize_imports && let Some(parsed) = parsed_file {
-        unused_imports::add_organize_imports_action(
+    // 2a. Refactor: Invert 'if', replace 'if'/'when', merge nested 'if', De Morgan, string interpolation, named args (SPEC-0392 §840-§871).
+    if allow_refactor && let Some(parsed) = parsed_file {
+        if_refactor::add_invert_if_refactor_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        if_refactor::add_replace_if_with_when_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        if_refactor::add_replace_when_with_if_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        if_refactor::add_merge_nested_if_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        binary_refactor::add_de_morgan_refactor_actions(
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        binary_refactor::add_string_concat_to_interpolation_actions(
+            snapshot,
+            source_unit,
+            parsed,
+            sources,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+        named_args_refactor::add_named_arguments_refactor_actions(
+            snapshot,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2b. Refactor: Add or safely remove explicit type annotations `: T` (SPEC-0392 §852).
+    if allow_refactor && let Some(parsed) = parsed_file {
+        type_annotation_refactor::add_type_annotation_refactor_actions(
+            snapshot,
             names,
             parsed,
             sources,
@@ -415,6 +506,41 @@ pub(crate) fn code_actions(
             text,
             uri,
             doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2c. Refactor (inline): Inline local `val` variable (SPEC-0392 §861).
+    if allow_inline && let Some(parsed) = parsed_file {
+        inline_variable_refactor::add_inline_variable_refactor_actions(
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
+            supports_document_changes,
+            &mut actions,
+        )?;
+    }
+
+    // 2d. Refactor (extract): Extract local `val` variable (SPEC-0392 §863).
+    if allow_extract && let Some(parsed) = parsed_file {
+        extract_variable_refactor::add_extract_variable_refactor_actions(
+            names,
+            parsed,
+            sources,
+            source_unit,
+            source_id,
+            text,
+            uri,
+            doc_version,
+            requested_range,
             supports_document_changes,
             &mut actions,
         )?;
@@ -484,236 +610,6 @@ fn is_constructible_classifier(
         ClassifierKind::Interface { .. } => {
             followed_by_callable_ref || (followed_by_dot && has_companion())
         }
-    }
-}
-
-pub(crate) fn symbol_name_in_unit(
-    names: &CompilationUnitNames,
-    sym: UnitSymbolId,
-) -> Option<String> {
-    names
-        .source_units()
-        .iter()
-        .find(|u| u.source_unit() == sym.source_unit())
-        .and_then(|u| {
-            u.resolution()
-                .symbols()
-                .iter()
-                .find(|s| s.id() == sym.symbol())
-        })
-        .map(|s| s.name().to_owned())
-}
-
-/// 按当前文件的作用域/导入别名格式化类型文本，确保插入后可准确解析回原声明。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn format_type_in_scope(
-    ty: UnitTypeId,
-    typed: &CompilationUnitTypes,
-    names: &CompilationUnitNames,
-    source_unit: SourceUnitId,
-    visible_types: &[(String, DeclarationId)],
-    substitutions: Option<&BTreeMap<UnitSymbolId, UnitTypeId>>,
-    renamed_type_params: Option<&BTreeMap<UnitSymbolId, String>>,
-    allow_nothing: bool,
-    depth: usize,
-) -> Option<String> {
-    if depth > 16 {
-        return None;
-    }
-    match typed.types().get(ty)? {
-        UnitTypeKind::Builtin(BuiltinType::Nothing) if !allow_nothing => None,
-        UnitTypeKind::Builtin(b) => Some(b.name().to_owned()),
-        UnitTypeKind::Nullable(inner) => {
-            if matches!(
-                typed.types().get(*inner),
-                Some(UnitTypeKind::Function { .. })
-            ) {
-                return None;
-            }
-            Some(format!(
-                "{}?",
-                format_type_in_scope(
-                    *inner,
-                    typed,
-                    names,
-                    source_unit,
-                    visible_types,
-                    substitutions,
-                    renamed_type_params,
-                    allow_nothing,
-                    depth + 1
-                )?
-            ))
-        }
-        UnitTypeKind::Function {
-            move_only,
-            parameters,
-            return_type,
-        } => {
-            let mut params = Vec::with_capacity(parameters.len());
-            for p in parameters {
-                let pt = format_type_in_scope(
-                    p.ty(),
-                    typed,
-                    names,
-                    source_unit,
-                    visible_types,
-                    substitutions,
-                    renamed_type_params,
-                    allow_nothing,
-                    depth + 1,
-                )?;
-                let mode = match p.mode() {
-                    ParameterMode::Value => "own ",
-                    ParameterMode::Borrow => "",
-                    ParameterMode::Inout => "inout ",
-                };
-                params.push(format!("{mode}{pt}"));
-            }
-            let ret = format_type_in_scope(
-                *return_type,
-                typed,
-                names,
-                source_unit,
-                visible_types,
-                substitutions,
-                renamed_type_params,
-                allow_nothing,
-                depth + 1,
-            )?;
-            let prefix = if *move_only { "move " } else { "" };
-            Some(format!("{prefix}({}) -> {ret}", params.join(", ")))
-        }
-        UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } => {
-            let base =
-                resolve_nominal_type_spelling(*declaration, names, source_unit, visible_types)?;
-            if arguments.is_empty() {
-                Some(base)
-            } else {
-                let mut args = Vec::with_capacity(arguments.len());
-                for arg in arguments {
-                    args.push(format_type_in_scope(
-                        *arg,
-                        typed,
-                        names,
-                        source_unit,
-                        visible_types,
-                        substitutions,
-                        renamed_type_params,
-                        allow_nothing,
-                        depth + 1,
-                    )?);
-                }
-                Some(format!("{base}<{}>", args.join(", ")))
-            }
-        }
-        UnitTypeKind::Intrinsic {
-            constructor,
-            arguments,
-        } => {
-            let base = format!("{constructor:?}");
-            if arguments.is_empty() {
-                Some(base)
-            } else {
-                let mut args = Vec::with_capacity(arguments.len());
-                for arg in arguments {
-                    args.push(format_type_in_scope(
-                        *arg,
-                        typed,
-                        names,
-                        source_unit,
-                        visible_types,
-                        substitutions,
-                        renamed_type_params,
-                        allow_nothing,
-                        depth + 1,
-                    )?);
-                }
-                Some(format!("{base}<{}>", args.join(", ")))
-            }
-        }
-        UnitTypeKind::TypeParameter(sym) => {
-            if let Some(target) = substitutions.and_then(|map| map.get(sym).copied()) {
-                return format_type_in_scope(
-                    target,
-                    typed,
-                    names,
-                    source_unit,
-                    visible_types,
-                    None,
-                    renamed_type_params,
-                    allow_nothing,
-                    depth + 1,
-                );
-            }
-            if let Some(renamed) = renamed_type_params.and_then(|map| map.get(sym)) {
-                return Some(renamed.clone());
-            }
-            symbol_name_in_unit(names, *sym)
-        }
-        UnitTypeKind::StaticSelf(_) => Some("Self".to_owned()),
-        UnitTypeKind::Capability(cap) => Some(format!("{cap:?}")),
-        UnitTypeKind::EnumCase { root, .. } => format_type_in_scope(
-            *root,
-            typed,
-            names,
-            source_unit,
-            visible_types,
-            substitutions,
-            renamed_type_params,
-            allow_nothing,
-            depth + 1,
-        ),
-        UnitTypeKind::IntegerLiteral(_) | UnitTypeKind::Deferred(_) | UnitTypeKind::Error => None,
-    }
-}
-
-fn resolve_nominal_type_spelling(
-    target_id: DeclarationId,
-    names: &CompilationUnitNames,
-    source_unit: SourceUnitId,
-    visible_types: &[(String, DeclarationId)],
-) -> Option<String> {
-    // Prefer an unambiguous visible name (including explicit alias like `import model.Point as P`).
-    for (visible_name, id) in visible_types {
-        if *id == target_id {
-            let unique = visible_types
-                .iter()
-                .filter(|(n, _)| n == visible_name)
-                .all(|(_, other)| *other == target_id);
-            if unique {
-                return Some(visible_name.clone());
-            }
-        }
-    }
-    // Otherwise fall back to fully qualified `pkg.Name` when non-default package.
-    let decl = names
-        .index()
-        .declarations()
-        .iter()
-        .find(|d| d.id() == target_id)?;
-    if !crate::scope_query::declaration_accessible(names, source_unit, decl) {
-        return None;
-    }
-    if Some(decl.name_span().source_id()) == names.builtin_display_source()
-        && !visible_types
-            .iter()
-            .any(|(n, id)| n == decl.name() && *id != target_id)
-    {
-        return Some(decl.name().to_owned());
-    }
-    let pkg = names
-        .index()
-        .packages()
-        .get(decl.package().index())
-        .and_then(|p| p.name())?;
-    if pkg.is_default() {
-        None
-    } else {
-        Some(format!("{}.{}", pkg.segments().join("."), decl.name()))
     }
 }
 

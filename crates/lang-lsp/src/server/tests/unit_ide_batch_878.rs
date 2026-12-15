@@ -460,7 +460,7 @@ fn function_body_toggle_and_redundant_nonnull_assert_refactors() {
         &extract_edits_for(act2.edit.as_ref().unwrap(), &uri),
     );
     assert!(
-        after2.contains("fun triple(x: Int): Int { return x * 3 }\n"),
+        after2.contains("fun triple(x: Int): Int {\n    return x * 3\n}\n"),
         "unexpected after2:\n{after2}"
     );
     let c2 = change_doc(&client, &uri, 3, &after2);

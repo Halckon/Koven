@@ -1,13 +1,14 @@
 //! SPEC-0392 §879 函数体风格互转重构（`Convert to expression body` / `Convert to block body`）
 //! 与冗余非空断言消除重构（`Remove redundant '!!'`）。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use lang_frontend::{
     ast::ExpressionId,
+    lexer::{Lexeme, LexemeKind, Symbol, TokenKind, lex},
     name_resolution::SourceUnitId,
     parser::{Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement},
-    source::{SourceId, Span},
+    source::{SourceId, SourceMap, Span},
     type_checking::{
         BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind, UnitTypeRefId,
     },
@@ -15,7 +16,10 @@ use lang_frontend::{
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
 use super::{build_single_file_edit, ranges_overlap};
-use crate::position_adapter::{PositionMappingError, span_range, utf16_position};
+use crate::{
+    position_adapter::{PositionMappingError, span_range, utf16_position},
+    scope_query::non_trivia_tokens_through,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_body_and_nonnull_refactors(
@@ -63,7 +67,7 @@ pub(super) fn add_body_and_nonnull_refactors(
 fn add_function_body_toggle_refactors(
     typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
-    sources: &lang_frontend::source::SourceMap,
+    sources: &SourceMap,
     source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
@@ -73,92 +77,186 @@ fn add_function_body_toggle_refactors(
     supports_document_changes: bool,
     actions: &mut Vec<CodeActionOrCommand>,
 ) -> Result<(), PositionMappingError> {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lexemes = lex(sources, source_id)
+        .map(|l| l.lexemes().to_vec())
+        .unwrap_or_default();
+    let modified_spans: HashMap<usize, Span> = parsed
+        .ast()
+        .items()
+        .iter()
+        .filter_map(|(_, node)| match node.payload() {
+            Item::Modified { declaration, .. } => Some((declaration.index(), node.span())),
+            _ => None,
+        })
+        .collect();
     let mut seen_blocks: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut seen_exprs: BTreeSet<(usize, usize)> = BTreeSet::new();
 
-    for (_, node) in parsed.ast().items().iter() {
-        let Item::Function {
-            form: FunctionForm::Explicit { type_ref, body, .. },
-            ..
-        } = node.payload()
-        else {
+    for (item_id, node) in parsed.ast().items().iter() {
+        let Item::Function { form, .. } = node.payload() else {
             continue;
         };
-        let ret_key = UnitTypeRefId::new(source_unit, *type_ref);
-        let is_unit_ret = typed
-            .type_ref_type(ret_key)
-            .or_else(|| typed.signatures().type_ref_type(ret_key))
-            .is_some_and(|ty| {
-                matches!(
-                    typed.types().get(ty),
-                    Some(UnitTypeKind::Builtin(BuiltinType::Unit))
-                )
-            });
+        let outer_span = modified_spans
+            .get(&item_id.index())
+            .copied()
+            .unwrap_or_else(|| node.span());
+        if outer_span.source_id() != source_id {
+            continue;
+        }
+        let outer_range = span_range(sources, outer_span)?;
+        if !ranges_overlap(outer_range, requested_range) {
+            continue;
+        }
 
-        match body {
-            FunctionBody::Block(block_id) => {
+        match form {
+            FunctionForm::Explicit { type_ref, body, .. } => {
+                let ret_key = UnitTypeRefId::new(source_unit, *type_ref);
+                let is_unit_ret = typed
+                    .type_ref_type(ret_key)
+                    .or_else(|| typed.signatures().type_ref_type(ret_key))
+                    .is_some_and(|ty| {
+                        matches!(
+                            typed.types().get(ty),
+                            Some(UnitTypeKind::Builtin(BuiltinType::Unit))
+                        )
+                    });
+
+                match body {
+                    FunctionBody::Block(block_id) => {
+                        let Ok(block_node) = parsed.ast().statements().get(*block_id) else {
+                            continue;
+                        };
+                        let block_span = block_node.span();
+                        if block_span.source_id() != source_id
+                            || block_contains_comments(text, &lexemes, block_span)
+                            || !seen_blocks.insert((block_span.start(), block_span.end()))
+                        {
+                            continue;
+                        }
+                        let Some(target_span) = single_convertible_block_expr(
+                            typed,
+                            parsed,
+                            source_unit,
+                            block_node.payload(),
+                            is_unit_ret,
+                        ) else {
+                            continue;
+                        };
+                        let Some(expr_text) = slice_span(text, target_span) else {
+                            continue;
+                        };
+                        let block_range = span_range(sources, block_span)?;
+                        let edit = build_single_file_edit(
+                            uri,
+                            doc_version,
+                            TextEdit::new(block_range, format!("= {expr_text}")),
+                            supports_document_changes,
+                        );
+                        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                            title: "Convert to expression body".to_owned(),
+                            kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                            edit: Some(edit),
+                            ..CodeAction::default()
+                        }));
+                    }
+                    FunctionBody::Expression {
+                        equals_span,
+                        expression,
+                    } => {
+                        let Ok(expr_node) = parsed.ast().expressions().get(*expression) else {
+                            continue;
+                        };
+                        let expr_span = expr_node.span();
+                        if equals_span.is_empty()
+                            || matches!(expr_node.payload(), Expression::Error)
+                            || equals_span.source_id() != source_id
+                            || expr_span.source_id() != source_id
+                            || equals_span.start() > expr_span.end()
+                            || !seen_exprs.insert((equals_span.start(), expr_span.end()))
+                        {
+                            continue;
+                        }
+                        let Some(expr_text) = slice_span(text, expr_span).map(str::trim) else {
+                            continue;
+                        };
+                        if expr_text.is_empty() {
+                            continue;
+                        }
+                        let body_range = Range::new(
+                            utf16_position(sources, source_id, equals_span.start())?,
+                            utf16_position(sources, source_id, expr_span.end())?,
+                        );
+                        let indent = line_indent_of(text, outer_span.start());
+                        let body_stmt = if is_unit_ret
+                            || matches!(expr_node.payload(), Expression::Return { .. })
+                        {
+                            expr_text.to_owned()
+                        } else {
+                            format!("return {expr_text}")
+                        };
+                        let replacement = format!("{{{nl}{indent}    {body_stmt}{nl}{indent}}}");
+                        let edit = build_single_file_edit(
+                            uri,
+                            doc_version,
+                            TextEdit::new(body_range, replacement),
+                            supports_document_changes,
+                        );
+                        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                            title: "Convert to block body".to_owned(),
+                            kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                            edit: Some(edit),
+                            ..CodeAction::default()
+                        }));
+                    }
+                    FunctionBody::Absent => {}
+                }
+            }
+            FunctionForm::ImplicitUnitBlock(block_id) => {
                 let Ok(block_node) = parsed.ast().statements().get(*block_id) else {
                     continue;
                 };
                 let block_span = block_node.span();
                 if block_span.source_id() != source_id
+                    || block_contains_comments(text, &lexemes, block_span)
                     || !seen_blocks.insert((block_span.start(), block_span.end()))
                 {
                     continue;
                 }
-                let block_range = span_range(sources, block_span)?;
-                if !ranges_overlap(block_range, requested_range) {
+                let Some(target_span) = single_convertible_block_expr(
+                    typed,
+                    parsed,
+                    source_unit,
+                    block_node.payload(),
+                    true,
+                ) else {
+                    continue;
+                };
+                let Some(expr_text) = slice_span(text, target_span).map(str::trim) else {
+                    continue;
+                };
+                if expr_text.is_empty() {
                     continue;
                 }
-                let Statement::Block { elements } = block_node.payload() else {
+                let tokens_before =
+                    non_trivia_tokens_through(sources, source_id, block_span.start());
+                let Some(rparen) = tokens_before.last() else {
                     continue;
                 };
-                if elements.len() != 1 {
+                if !matches!(
+                    rparen.kind(),
+                    LexemeKind::Token(TokenKind::Symbol(Symbol::RightParen))
+                ) {
                     continue;
                 }
-                let Ok(single_stmt) = parsed.ast().statements().get(elements[0]) else {
-                    continue;
-                };
-                let Statement::Expression { expression } = single_stmt.payload() else {
-                    continue;
-                };
-                let Ok(expr_node) = parsed.ast().expressions().get(*expression) else {
-                    continue;
-                };
-                let target_span = match expr_node.payload() {
-                    Expression::Return {
-                        value: Some(val_id),
-                        ..
-                    } => {
-                        let Ok(val_node) = parsed.ast().expressions().get(*val_id) else {
-                            continue;
-                        };
-                        val_node.span()
-                    }
-                    Expression::Return { value: None, .. }
-                    | Expression::Assignment { .. }
-                    | Expression::Error => {
-                        continue;
-                    }
-                    _ if is_unit_ret
-                        && is_safe_unit_expression_body(
-                            typed,
-                            parsed,
-                            source_unit,
-                            *expression,
-                        ) =>
-                    {
-                        expr_node.span()
-                    }
-                    _ => continue,
-                };
-                let Some(expr_text) = slice_span(text, target_span) else {
-                    continue;
-                };
+                let replace_range = Range::new(
+                    utf16_position(sources, source_id, rparen.span().end())?,
+                    utf16_position(sources, source_id, block_span.end())?,
+                );
                 let edit = build_single_file_edit(
                     uri,
                     doc_version,
-                    TextEdit::new(block_range, format!("= {expr_text}")),
+                    TextEdit::new(replace_range, format!(": Unit = {expr_text}")),
                     supports_document_changes,
                 );
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -168,55 +266,75 @@ fn add_function_body_toggle_refactors(
                     ..CodeAction::default()
                 }));
             }
-            FunctionBody::Expression {
-                equals_span,
-                expression,
-            } => {
-                let Ok(expr_node) = parsed.ast().expressions().get(*expression) else {
-                    continue;
-                };
-                let expr_span = expr_node.span();
-                if equals_span.source_id() != source_id
-                    || expr_span.source_id() != source_id
-                    || equals_span.start() > expr_span.end()
-                    || !seen_exprs.insert((equals_span.start(), expr_span.end()))
-                {
-                    continue;
-                }
-                let body_range = Range::new(
-                    utf16_position(sources, source_id, equals_span.start())?,
-                    utf16_position(sources, source_id, expr_span.end())?,
-                );
-                if !ranges_overlap(body_range, requested_range) {
-                    continue;
-                }
-                let Some(expr_text) = slice_span(text, expr_span) else {
-                    continue;
-                };
-                let replacement =
-                    if is_unit_ret || matches!(expr_node.payload(), Expression::Return { .. }) {
-                        format!("{{ {expr_text} }}")
-                    } else {
-                        format!("{{ return {expr_text} }}")
-                    };
-                let edit = build_single_file_edit(
-                    uri,
-                    doc_version,
-                    TextEdit::new(body_range, replacement),
-                    supports_document_changes,
-                );
-                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                    title: "Convert to block body".to_owned(),
-                    kind: Some(CodeActionKind::REFACTOR_REWRITE),
-                    edit: Some(edit),
-                    ..CodeAction::default()
-                }));
-            }
-            FunctionBody::Absent => {}
+            FunctionForm::ImplicitUnitAbsent => {}
         }
     }
 
     Ok(())
+}
+
+fn single_convertible_block_expr(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    stmt: &Statement,
+    is_unit_ret: bool,
+) -> Option<Span> {
+    let Statement::Block { elements } = stmt else {
+        return None;
+    };
+    if elements.len() != 1 {
+        return None;
+    }
+    let single_stmt = parsed.ast().statements().get(elements[0]).ok()?;
+    let Statement::Expression { expression } = single_stmt.payload() else {
+        return None;
+    };
+    let expr_node = parsed.ast().expressions().get(*expression).ok()?;
+    match expr_node.payload() {
+        Expression::Return {
+            value: Some(val_id),
+            ..
+        } => {
+            let val_node = parsed.ast().expressions().get(*val_id).ok()?;
+            (!matches!(val_node.payload(), Expression::Error)).then_some(val_node.span())
+        }
+        Expression::Return { value: None, .. }
+        | Expression::Assignment { .. }
+        | Expression::Error => None,
+        _ if is_unit_ret
+            && is_safe_unit_expression_body(typed, parsed, source_unit, *expression) =>
+        {
+            Some(expr_node.span())
+        }
+        _ => None,
+    }
+}
+
+fn line_indent_of(text: &str, offset: usize) -> &str {
+    let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let rest = &text[line_start..offset];
+    let ws_len = rest
+        .bytes()
+        .take_while(|&b| matches!(b, b' ' | b'\t'))
+        .count();
+    &rest[..ws_len]
+}
+
+fn block_contains_comments(text: &str, lexemes: &[Lexeme], block_span: Span) -> bool {
+    let start_idx = lexemes.partition_point(|l| l.span().start() < block_span.start());
+    for tok in &lexemes[start_idx..] {
+        if tok.span().start() >= block_span.end() {
+            break;
+        }
+        if matches!(tok.kind(), LexemeKind::Trivia(_)) && tok.span().end() <= text.len() {
+            let slice = &text[tok.span().start()..tok.span().end()];
+            if slice.starts_with("//") || slice.starts_with("/*") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
