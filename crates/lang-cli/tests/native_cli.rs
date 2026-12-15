@@ -101,6 +101,8 @@ mod char_code;
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_place_internal_errors.rs"]
+mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
 #[path = "native_cli/float_conversion.rs"]

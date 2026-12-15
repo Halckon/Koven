@@ -474,6 +474,25 @@ impl Checker<'_> {
                     UnitReceiverOwnershipKind::SharedLoan,
                 )));
             }
+            // SPEC-0961：字段投影 receiver 的根是容器元素或调用临时值时，place 模型尚无可登记的
+            // loan 目标（归 E3）；以结构化诊断拒绝，不报内部错误。
+            let unsupported = if self.is_element_field_projection(expression)? {
+                Some("a field of a container element cannot yet be used as a method receiver")
+            } else if self.temporary_projection_owner(expression)?.is_some() {
+                Some("a field of a temporary value cannot yet be used as a method receiver")
+            } else {
+                None
+            };
+            if let Some(message) = unsupported {
+                self.diagnostics.push(Diagnostic::new(
+                    self.sources,
+                    Severity::Error,
+                    codes::catalog()?.resolve(codes::UNSUPPORTED_BORROW_FLOW)?,
+                    message,
+                    contract.receiver_span(),
+                )?);
+                return Ok(None);
+            }
             return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
                 source_unit: self.source_unit.index(),
                 expression: expression.index(),

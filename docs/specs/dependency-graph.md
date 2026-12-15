@@ -206,6 +206,7 @@ subgraph Gactive["现行 active"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
+  S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
   S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
   S0964["S0964<br/>owned Elvis 作调用实参、在循环体内与读取收窄局部的回退"]
   S0966["S0966<br/>可信扩展声明统一基底"]
@@ -413,10 +414,12 @@ S0909 --> S0910
 S0912 --> S0913
 S0927 --> S0971
 S0932 --> S0943
+S0932 --> S0961
 S0932 --> S0971
 S0933 --> S0943
 S0933 --> S0971
 S0935 --> S0971
+S0940 --> S0961
 S0943 --> S0971
 ARCH --> S0292
 ARCH --> S0333
@@ -655,6 +658,7 @@ ARCH --> S0964
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](active/0952-nested-field-assignment.md) |
+| SPEC-0961 | active | [0961-element-place-internal-errors.md](active/0961-element-place-internal-errors.md) |
 | SPEC-0963 | active | [0963-l11-p27-reconcile.md](active/0963-l11-p27-reconcile.md) |
 | SPEC-0964 | active | [0964-elvis-value-delivery.md](active/0964-elvis-value-delivery.md) |
 | SPEC-0966 | active | [0966-trusted-extensions.md](active/0966-trusted-extensions.md) |

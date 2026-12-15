@@ -1451,10 +1451,12 @@
   <path d="M 51396 120 C 51396 152, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51660 138 C 51660 170, 5460 188, 5460 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 936 C 54644 968, 52796 7364, 52796 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 54644 936 C 54644 968, 53060 7364, 53060 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 54644 936 C 54644 968, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7314 C 52796 7346, 52796 7364, 52796 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7314 C 52796 7346, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 66524 138 C 66524 170, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53324 7332 C 53324 7364, 53060 7364, 53060 7396" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7470 C 52796 7502, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 294 C 4932 326, 3612 344, 3612 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 276 C 5196 308, 3612 344, 3612 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5166,6 +5168,10 @@
   <text x="52188" y="105" text-anchor="middle" font-size="13">所有权内核迁入 lang-f</text>
   <text x="52188" y="123" text-anchor="middle" font-size="13">rontend-kernel</text>
   <text x="52188" y="141" text-anchor="middle" font-size="13"> 并以影子模式接入</text>
+  <rect x="52940" y="7396" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53060" y="7419" text-anchor="middle" font-size="13" font-weight="600">SPEC-0961</text>
+  <text x="53060" y="7437" text-anchor="middle" font-size="13">字段投影 receiver </text>
+  <text x="53060" y="7455" text-anchor="middle" font-size="13">与元素字段实参的内部错误</text>
   <rect x="56636" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="56756" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0963</text>
   <text x="56756" y="417" text-anchor="middle" font-size="13">L11 泛型资源轨道核对与 </text>
