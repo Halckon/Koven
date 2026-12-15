@@ -280,7 +280,7 @@ pub(crate) fn add_intrinsic_member_completions(
 }
 
 /// 按前端 `CapabilityQuery::copyability_of` 规则判定给定类型是否为 `Copyable`。
-fn is_copyable_type(ty_id: UnitTypeId, typed: &CompilationUnitTypes) -> bool {
+pub(crate) fn is_copyable_type(ty_id: UnitTypeId, typed: &CompilationUnitTypes) -> bool {
     is_copyable_with(ty_id, typed, &BTreeMap::new(), &mut BTreeSet::new(), 0)
 }
 
