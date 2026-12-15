@@ -148,30 +148,33 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 - [x] 描述符释放：低 `RLIMIT_NOFILE` 下 100 轮不触 EMFILE；strace 观察每个描述符恰好 close 一次。（Linux）
 - [x] 用户源命名 `netTcpConnect`／`netAccept` 报 L0080；`netAccept` 只共享借用，关闭后再 accept 报 L0131；
       verifier 拒绝 `TcpConnect`／`Accept` 的错误结果类型。
-- [ ] macOS arm64 上 `net_stream` 全部通过（`SOCK_STREAM` + `FD_CLOEXEC` + `SO_NOSIGPIPE` 路径）。
-- [ ] `borrow_result_kernel_kani` 原语签名证明扩到 37 个原语（第 2 步已加标签 33–36，Kani 未在本地运行）。
+- [x] macOS arm64 上 `net_stream` 全部通过（`SOCK_STREAM` + `FD_CLOEXEC` + `SO_NOSIGPIPE` 路径；PR #887 CI `Targeted Tests (macos-15)`）。
+- [x] `borrow_result_kernel_kani` 原语签名证明扩到 37 个原语（标签 33–36 为 NET1；PR #887 CI `F6 Kani (lang-frontend rest)`
+      运行 `verify_text_primitive_signatures_exhaustive` 通过）。
 
 第 2 步：
 
-- [x] 单文件／项目入口的双向字节流，精确长度循环累计（`native_cli net_stream_io`，Linux）。macOS 待 CI。
-- [ ] 哨兵验证短读只覆盖前 `n` 个元素（已做）；Err 时数组整块不变（未做：缺受控读失败）；空读、空写不调用
-      宿主（已做：无数据时空读不阻塞）；EOF 为非空数组 `Ok(0)`（已做）。
+- [x] 单文件／项目入口的双向字节流，精确长度循环累计（`native_cli net_stream_io`，Linux）。macOS 已过（PR #887 CI）。
+- [x] 哨兵验证短读只覆盖前 `n` 个元素；Err 时数组整块不变（`net_stream_faults` 以 LD_PRELOAD 让 recv 返回
+      ECONNRESET／EIO）；空读、空写不调用宿主；EOF 为非空数组 `Ok(0)`。（Linux）
 - [x] 半关闭：一方 `shutdownWrite`、对端读尽到 EOF，反向仍可读写，关写后发送得到 Err。（Linux）
-- [ ] 测试进程线程并发读校验 4 MiB `writeAll` 的内容与总量（已做）；短写、零进度、部分进度后 Err 的受控
-      适配层测试（未做）。
+- [x] 测试进程线程并发读校验 4 MiB `writeAll` 的内容与总量；短写、零进度、部分进度后 Err 的受控适配层测试
+      （`net_stream_faults`：短写只重发剩余后缀，零进度立即 Err 不空转，部分进度后按 errno 分类）。（Linux）
 - [x] SIGPIPE：默认 SIGPIPE 处置的子进程在对端关闭后得到普通 Err、未因信号退出；connect 与 accept 得到的流
       分别验证。（Linux）
-- [ ] `localAddr`／`peerAddr` 与宿主一致（已做：两端端口交叉一致）；`[::1]` 连通（本机无 IPv6，环境阻塞）。
+- [ ] `localAddr`／`peerAddr` 与宿主一致（已做：两端端口交叉一致）；`[::1]` 连通（`net_stream_ipv6`，本机无 IPv6 时报
+      environment blocked，待 CI 证据）。
 - [x] 新原语的类型破坏有 verifier 单测（`peer-long-result`、`read-int-result`、`write-exclusive-bytes`、
       `write-long-offset`、`shutdown-long-result`）；用户源命名四个新原语报 L0080。
-- [ ] Linux ASan/LSan；macOS 原生功能与独立泄漏证据，两宿主结论分开记录。
+- [ ] Linux ASan/LSan（已做：11 个程序单文件与项目入口导出 IR，ASan、LSan 均无报告，见
+      `net_stream_programs_export_verified_sanitizer_ir`）；macOS 独立泄漏证据未做。macOS 原生功能已过。
 
 第 3 步：
 
-- [ ] 受控无监听端点得到 `ConnectionRefused`；受控重置与断管分别得到 `ConnectionReset`、`BrokenPipe`
+- [x] 受控无监听端点得到 `ConnectionRefused`；受控重置与断管分别得到 `ConnectionReset`、`BrokenPipe`
       （Linux 已过：`refused_connect_reports_connection_refused_and_closes_its_socket`、
       `a_reset_from_the_peer_reports_connection_reset`、`writing_after_shutdown_write_reports_broken_pipe_on_both_entries`；
-      macOS 待 CI）。
+      macOS 已过：PR #887 CI `Targeted Tests (macos-15)`）。
 - [x] 未冻结 errno 仍为 `Other`（表中只追加三项）；连接被拒用例改为断言新分类。
 
 ## 6. 技术方案与边界
@@ -191,7 +194,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
    `koven.net.tcp_connect`／`koven.net.accept` → 验证：`native_cli net_stream`、`net_frontend_types`、`net_operation_tests`
 2. [ ] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`
 3. [x] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目（未勾项见 §5）
-4. [x] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目（macOS 待 CI）
+4. [x] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目（macOS 已过，PR #887 CI）
 5. [x] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，Guide v0.87 启用（用户 2026-12-15「启用 Guide」） → 验证：`check_docs.py`
 
 ## 8. 提交计划
@@ -232,7 +235,10 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 | 第 1 步：`cargo test -p lang-cli --test native_cli net_stream` | 6 passed（Linux x86_64） | `connect_accept_and_close_each_owner_on_both_entries`、`streams_dropped_at_scope_end_release_their_descriptors`、`refused_connect_reports_other_and_closes_its_socket`、`accept_in_a_loop_with_explicit_close_on_both_entries`、`accept_through_a_borrowed_listener_and_return_a_stream`、`early_return_and_conditional_close_release_every_stream` |
 | 第 1 步：strace 计数宿主 close | 每个描述符恰好 close 一次 | Linux；C1 形状对照 `d0_combo_no_display_passes` 100 轮 close 403 次 = 1 + 200 + 200 + 运行时 2 |
 | 第 1 步：合流 `codex/net1-tcp` 956fbae14（main 6aa7ab03f + #879 23b8ad3bc） | NET1 第 1 步测试与 C1 形状结果与合流前一致；frontend 4564、codegen 4133、lang-cli 777 passed | 全量只剩 5 项已知环境失败（root 2、IPv6 3）；见项目文件 `koven/reviews/2026-12-14-pr879-check.md` |
-| 第 1 步：macOS arm64 | 未运行 | 没有 macOS 宿主，需 CI（`macos-15`） |
-| 第 1 步：`borrow_result_kernel_kani` 33 个原语 | 待验证 | 本 Spec 未记录运行，交 CI |
-| 第 2 步：读写、全写、半关闭、端点、SIGPIPE、sanitizer | 待验证 | 未实施 |
-| 第 3 步：`ConnectionRefused`／`ConnectionReset`／`BrokenPipe` 两宿主映射 | 待验证 | 未实施 |
+| 第 1–3 步：macOS arm64 `native_cli net_` | 通过 | PR #887 CI `Targeted Tests (macos-15)`：net_stream、net_stream_io 与 net_ipv6_preflight 全部 ok |
+| `borrow_result_kernel_kani` 37 个原语 | 通过 | PR #887 CI `F6 Kani (lang-frontend rest)` |
+| 第 2 步：读写、全写、半关闭、端点、SIGPIPE | 通过（Linux、macOS） | `net_stream_io`；Linux strace 确认每个描述符只 close 一次 |
+| 受控短写、零进度、部分进度后出错、读失败不改缓冲区 | 4 passed（Linux） | `net_stream_faults`，LD_PRELOAD 包装 send／recv |
+| Linux ASan／LSan | 11 个程序 × 单文件／项目，均无报告 | `native_sanitizer_tests::conformance::net_stream_programs_export_verified_sanitizer_ir` 导出 IR；另手动跑 RST 重置与 4 MiB 全写程序亦无报告 |
+| `[::1]` 连通 `net_stream_ipv6` | 本机 environment blocked | 无 IPv6；IPv4 对照通过，待 CI |
+| 第 3 步：`ConnectionRefused`／`ConnectionReset`／`BrokenPipe` 两宿主映射 | 通过（Linux、macOS） | 部分进度后 EPIPE／ECONNRESET 的分类另由 `net_stream_faults` 覆盖 |
