@@ -139,6 +139,8 @@ pub use paired_range_retirement::PairedRangeRetirement;
 mod same_backing_range_retirement;
 pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
+#[doc(hidden)]
+pub use dataflow::drop_planner::when_resource::PreparedWhenResource;
 mod prepared_loop_resource;
 pub use prepared_loop_resource::PreparedLoopResource;
 mod prepared_partial_resource;
@@ -494,6 +496,7 @@ struct UnitOwnershipProvenance {
 /// SPEC-0198 的 recovery compilation-unit ownership product。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
+    when_observation: Option<Box<PreparedWhenResource>>,
     prepared_partial_resources:
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,

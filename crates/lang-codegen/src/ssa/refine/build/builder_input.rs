@@ -102,6 +102,14 @@ pub(super) fn build_inner<'a>(
         selected_list,
         scoped_rhs,
     };
+    if inputs.when_resource.is_some()
+        && (inputs.partial_resource.is_some()
+            || inputs.loop_resource.is_some()
+            || inputs.direct_capture_worker.is_some()
+            || !matches!(inputs.body, RefineBody::Block(_)))
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
     builder.check_multi_root_plan_exclusivity()?;
     let entry = builder.body.block();
     builder.block = Some(entry);
@@ -202,7 +210,8 @@ pub(super) fn build_inner<'a>(
         || builder.partial_resource_early.is_some()
         || builder.partial_resource_carrier.is_some()
         || builder.partial_resource_reinit.is_some()
-        || inputs.partial_resource.is_some() != builder.partial_resource_consumed
+        || (inputs.partial_resource.is_some() || inputs.when_resource.is_some())
+            != builder.partial_resource_consumed
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
