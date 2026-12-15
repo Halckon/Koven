@@ -232,7 +232,7 @@ impl BodyChecker<'_> {
             && self.flow_versions.versions_changed(&versions)
         {
             let [yes, no] = bypassed_result_writes(
-                &self.syntactic_boolean_outcomes[source.index()],
+                &self.indexes.syntactic_boolean_outcomes[source.index()],
                 condition,
                 |target| self.stable_flow_key(source, target),
             )

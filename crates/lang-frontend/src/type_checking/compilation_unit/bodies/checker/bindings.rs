@@ -105,7 +105,8 @@ impl BodyChecker<'_> {
         span: Span,
         namespace: Namespace,
     ) -> Option<UnitSymbolId> {
-        self.symbols_by_span
+        self.indexes
+            .symbols_by_span
             .get(&(source, span.start(), span.end(), namespace_rank(namespace)))
             .copied()
     }
