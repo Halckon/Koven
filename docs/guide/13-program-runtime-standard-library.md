@@ -1,8 +1,8 @@
-# Koven v0.84：程序入口、Runtime 与标准库
+# Koven v0.85：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.84） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.85） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.84 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.85 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -586,15 +586,23 @@ AddressNotAvailable、PermissionDenied、Unsupported 与 Other。普通 MoveOnly
 
 ```text
 kovenc [--message-format=human|json] test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
+kovenc [--message-format=human|json] test --workspace <project.toml> --member <name> [--filter <text>] [--list] [--test-timeout <seconds>]
 ```
 
-每个选项至多一次。manifest 必须显式提供，每例时限为十进制正整秒，默认 60；筛选文本须为非空 UTF-8。无效参数退出 2。单项目按 [ADR-0047](../adr/accepted/0047-project-test-roots.md) 一次性装入生产根、测试根和测试模式标准源。缺省或空测试根表示没有测试。普通生产命令仅编译生产源。测试命令对 workspace 或依赖图报项目错误。
+每个选项至多一次。manifest 必须显式提供，每例时限为十进制正整秒，默认 60；筛选文本须为非空 UTF-8。无效参数退出 2。
+
+每次调用只测试一个项目，两种入口互斥。
+
+- `--project` 选择该 manifest 的 `[project]`，允许本地依赖。同时声明 `[workspace]` 时选择根项目，只有 `[workspace]` 时报告项目错误。
+- `--workspace` 必须用 `--member` 指定一个成员，沿用 `build/run` 的成员选择规则。省略成员为用法错误，不聚合运行整个工作区。
+
+按 [ADR-0046](../adr/accepted/0046-local-source-modules.md) 和 [ADR-0047](../adr/accepted/0047-project-test-roots.md) 一次性装入被测项目的生产根与测试根、传递依赖闭包中各依赖的生产根及测试模式标准源。仅从被测项目的测试根发现测试，缺省或空测试根表示没有测试。普通生产命令仅编译生产源。
 
 ### 测试发现
 
 整单元先通过与 project 检查相同的名称、类型、最终准入与所有权检查。仅从测试根发现有函数体的普通顶层具名函数，名称须以 `test` 后接 ASCII 大写字母或下划线开头。必须有函数体、public（含默认）或 internal、非泛型、零参数，返回 Unit 或满足[进程入口](#process-shape-与选择失败)的内建 Result<Unit, E>。命名命中但形状或可见性无效时报告声明位置，退出 2。生产源的同名重载、成员和普通辅助函数不参与发现。所有候选均须合法，限定名不得重复；先验证全部候选再用区分大小写的限定名字面子串筛选，按限定名 UTF-8 字节序输出，默认包只用函数名。
 
-列表和执行消费同一输入快照、测试声明身份和进程形状。列表只检查和列举，执行时逐例构建并运行独立进程。测试源遵守同一项目的 internal 和文件级 private 规则。声明位置为 root identity 加逻辑路径，行和 Unicode scalar 列均从 1 起，指向函数名。
+列表和执行消费同一输入快照、测试声明身份和进程形状。列表只检查和列举，执行时逐例构建并运行独立进程。测试源属于被测项目，遵守同一项目的 internal 和文件级 private 规则，跨项目访问遵守[项目可见性](02-names-files-packages.md#跨文件可见性)。测试限定名和声明位置不添加项目名或工作区前缀。声明位置为 root identity 加逻辑路径，行和 Unicode scalar 列均从 1 起，指向函数名。
 
 ### 测试模式断言
 
@@ -617,7 +625,7 @@ kovenc [--message-format=human|json] test --project <project.toml> [--filter <te
 
 ### 测试进程与报告
 
-子进程从 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
+子进程从被测项目的 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
 
 默认逐项输出人类结果及计数。JSON 模式在 stdout 发 JSON Lines，逐条带 `schema="koven.test-event"`、整数 `version=1`。诊断和宿主错误走 stderr；语言诊断复用现有 human/JSON 机制。下列字段均必需：
 
