@@ -797,7 +797,7 @@ impl Checker<'_, '_> {
         })
     }
 
-    fn name(&mut self, expression: ExpressionId) -> bool {
+    pub(super) fn name(&mut self, expression: ExpressionId) -> bool {
         if self.object_name(expression) || self.known_function(expression) {
             self.migrated = true;
             return true;

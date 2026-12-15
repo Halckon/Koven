@@ -180,7 +180,13 @@ fn authorize(
                 .map_err(message)?;
             types.authorize_stderr_source(sources, id).map_err(message)
         }
-        "koven/math/math.ko" => types.authorize_math_source(sources, id).map_err(message),
+        // SPEC-0974：与 CLI 一致，math 源另取可信扩展身份以声明 `pow`。
+        "koven/math/math.ko" => {
+            types.authorize_math_source(sources, id).map_err(message)?;
+            types
+                .authorize_range_extension_source(sources, id)
+                .map_err(message)
+        }
         "koven/concurrent/concurrent.ko" => {
             names
                 .authorize_concurrent_source(sources, id)

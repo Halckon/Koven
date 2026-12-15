@@ -136,6 +136,11 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert_ne!(math.source_id(), user);
         assert_eq!(sources.source_text(math.source_id()).unwrap(), MATH_TEXT);
         assert!(!types.is_authorized_text_source(math.source_id()));
+        // SPEC-0974：math 源取得可信扩展身份（复用范围扩展身份）以声明 `pow`，但不取得 N1a producer；
+        // 同键用户源仍无可信扩展身份。
+        assert!(types.is_authorized_range_extension_source(math.source_id()));
+        assert!(types.is_trusted_extension_source(math.source_id()));
+        assert!(!types.is_authorized_range_source(math.source_id()));
         assert_eq!(stderr.logical_path(), Some(STDERR_PATH));
         assert_ne!(stderr.source_id(), user);
         assert_eq!(

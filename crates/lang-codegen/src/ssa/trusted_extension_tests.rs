@@ -129,3 +129,82 @@ fn trusted_extensions_with_borrowed_callback_parameters_lower_as_direct_calls() 
         matches!(&i.operation, Operation::DirectCall { callee, receiver: None, .. } if *callee == each.id)
     }));
 }
+
+/// SPEC-0974 第 1 步：浮点标量 receiver（字面量临时值与局部值）的可信扩展按实参类型在
+/// `Double`/`Int` 重载间选择，并仍以普通直接调用降级，receiver 作为首个实参交付。
+/// 扩展体内 `this` 与数值转换同处一式（`this * n.toDouble()`）时须走 refine 子集：
+/// 合成的 Copyable Borrow `this` 按具名形参读取，否则整函数回落到不支持转换的旧路由。
+#[test]
+fn trusted_extensions_on_float_scalar_receivers_select_overloads_and_lower_directly() {
+    let mut sources = SourceMap::new();
+    let (ext_id, ext) = support::parsed(
+        &mut sources,
+        "ext.ko",
+        "package koven.ext\n\
+         borrow fun Double.scaled(x: Double): Double = this * x\n\
+         borrow fun Double.scaled(n: Int): Double = this * n.toDouble()\n\
+         borrow fun Float.scaled(x: Float): Float = this * x\n\
+         borrow fun Float.scaled(n: Int): Float = this * n.toFloat()",
+    );
+    let (app_id, app) = support::parsed(
+        &mut sources,
+        "app.ko",
+        "package app\nimport koven.ext.*\n\
+         fun main(): Unit {\n\
+             val x = 3.0\n\
+             val f = 2.0f\n\
+             val d = 2.0.scaled(10) + x.scaled(0.5) + (-1.0).scaled(2)\n\
+             val g = 2.0f.scaled(3) + f.scaled(0.5f)\n\
+             if (d != 19.5) { error(\"double\") }\n\
+             if (g != 7.0f) { error(\"float\") }\n\
+             println(\"ok\")\n\
+         }",
+    );
+    let inputs = [
+        SourceUnitInput::new("std", "koven/ext/ext.ko", ext_id, &ext),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app),
+    ];
+    let (environment, mut types) = standard_environments();
+    types.authorize_text_source(&sources, ext_id).unwrap();
+    let (names, typed, owned) = support::analyze(&sources, &inputs, &environment, &types);
+    let (program, _entry) = super::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        support::declaration(&names, "app", "main"),
+    )
+    .unwrap_or_else(|error| {
+        let at = error.span.and_then(|span| sources.slice(span).ok());
+        panic!("{error:?} at {at:?}")
+    });
+    super::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = &program.modules[0];
+    let overloads = module
+        .functions
+        .iter()
+        .filter(|f| f.name.contains("scaled"))
+        .collect::<Vec<_>>();
+    assert_eq!(overloads.len(), 4, "four overloads must lower separately");
+    // 每个重载恰被选中的次数：Double(Double) 1、Double(Int) 2、Float(Float) 1、Float(Int) 1。
+    let mut counts = overloads
+        .iter()
+        .map(|function| {
+            assert!(function.receiver.is_none());
+            module
+                .functions
+                .iter()
+                .flat_map(|f| &f.instructions)
+                .filter(|i| {
+                    matches!(&i.operation, Operation::DirectCall { callee, receiver: None, .. }
+                        if *callee == function.id)
+                })
+                .count()
+        })
+        .collect::<Vec<_>>();
+    counts.sort_unstable();
+    assert_eq!(counts, [1, 1, 1, 2]);
+}

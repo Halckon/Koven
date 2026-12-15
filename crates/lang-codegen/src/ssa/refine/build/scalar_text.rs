@@ -805,5 +805,6 @@ fn math_operator(
         M::RoundHalfEven => FloatOperator::RoundHalfEven,
         M::Minimum => FloatOperator::Minimum,
         M::Maximum => FloatOperator::Maximum,
+        M::Pow => FloatOperator::Pow,
     }
 }
