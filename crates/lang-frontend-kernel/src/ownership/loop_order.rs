@@ -5,10 +5,12 @@ use super::slots::Availability;
 use super::visit_block;
 use super::{FlowEvent, FlowPass, FlowState, Rejection, keep_first, merge, transfer_block};
 use crate::Failure;
-use crate::graph::{back_edges, first_round_entries, flow_entries};
+use crate::graph::{back_edges, flow_entries};
 use crate::input::{BlockId, Input, LocalId, Op, Span};
+use std::collections::VecDeque;
 
-/// 不动点首错 `first` 存在时，返回前端会报告的位置：首轮（忽略回边）有拒绝时取其中区间最前者；
+/// 不动点首错 `first` 存在时，返回前端会报告的位置：首轮（循环头与循环体忽略回边，循环之后见一轮
+/// 循环体中的移出，SPEC-1004）有拒绝时取其中区间最前者；
 /// 否则拒绝只来自回边，取被拒绝的值在循环体内的移出处，找不到时保留 `first`。
 ///
 /// `quiet` 是体内另有输入（其中形成的 lambda 的体）报告了拒绝的循环的头：前端的循环体有错误时不做
@@ -26,13 +28,22 @@ pub(super) fn reorder(
     if back.is_empty() {
         return Ok(Some(first));
     }
-    let entries = first_round_entries(
-        input,
-        FlowState::entry(input),
-        |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
-        merge,
-        &back,
-    )?;
+    let predecessors = predecessors(input);
+    let loops: Vec<(BlockId, Vec<bool>)> = back
+        .iter()
+        .map(|&(source, header)| (header, natural_loop(&predecessors, source, header)))
+        .collect();
+    // 同一循环头的全部自然循环（有 continue 时不止一条回边）合成该循环的体。
+    let region = |header: BlockId| -> Vec<bool> {
+        let mut inside = vec![false; input.blocks.len()];
+        for (_, natural) in loops.iter().filter(|(h, _)| *h == header) {
+            for (b, &x) in natural.iter().enumerate() {
+                inside[b] |= x;
+            }
+        }
+        inside
+    };
+    let entries = round_entries(input, &back, &region)?;
     // 首轮检查，同时记下各块内的移出（语句序号、值、位置）。
     let mut round = None;
     let mut moves: Vec<Vec<(usize, LocalId, Span)>> = vec![Vec::new(); input.blocks.len()];
@@ -76,21 +87,6 @@ pub(super) fn reorder(
     // 因不可用被拒绝的值，改报在包含该使用的循环（自然循环）内、会回到循环头的移出处：跳出循环的
     // 路径不在自然循环内，同块内随后重新赋值的移出不计；跨块的重新赋值不再细分。码沿用被拒绝的那次
     // 使用；多个候选按（移出处，使用处）取最前，保持确定。
-    let predecessors = predecessors(input);
-    let loops: Vec<(BlockId, Vec<bool>)> = back
-        .iter()
-        .map(|&(source, header)| (header, natural_loop(&predecessors, source, header)))
-        .collect();
-    // 同一循环头的全部自然循环（有 continue 时不止一条回边）合成该循环的体。
-    let region = |header: BlockId| -> Vec<bool> {
-        let mut inside = vec![false; input.blocks.len()];
-        for (_, natural) in loops.iter().filter(|(h, _)| *h == header) {
-            for (b, &x) in natural.iter().enumerate() {
-                inside[b] |= x;
-            }
-        }
-        inside
-    };
     let mut dropped = false;
     let mut kept = Vec::new();
     let mut moved = Vec::new();
@@ -162,6 +158,49 @@ pub(super) fn reorder(
         return Ok(Some(first));
     }
     Ok(kept.into_iter().min())
+}
+
+/// 前端视角的首轮入口（SPEC-1004）：循环头与循环体按忽略回边的状态；回边不回到循环头，而把回边源的
+/// 出状态经循环头的转移送往循环头在循环区域之外的后继（循环出口）。前端的循环出口状态是循环前状态
+/// 并上循环体走一遍后的状态，循环之后的代码与随后的循环因此看到一轮循环体中的移出。
+fn round_entries(
+    input: &Input,
+    back: &[(BlockId, BlockId)],
+    region: &impl Fn(BlockId) -> Vec<bool>,
+) -> Result<Vec<Option<FlowState>>, Failure> {
+    let mut incoming: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
+    let mut queued = vec![false; input.blocks.len()];
+    let mut pending = VecDeque::new();
+    incoming[input.entry] = Some(FlowState::entry(input));
+    queued[input.entry] = true;
+    pending.push_back(input.entry);
+    while let Some(id) = pending.pop_front() {
+        queued[id] = false;
+        let mut state = incoming[id].clone().expect("只有已收到入口状态的块才入队");
+        transfer_block(input, &input.blocks[id], &mut state, None)?;
+        let mut out = Vec::new();
+        for successor in input.blocks[id].edge.successors() {
+            if !back.contains(&(id, successor)) {
+                out.push((successor, state.clone()));
+                continue;
+            }
+            let mut again = state.clone();
+            transfer_block(input, &input.blocks[successor], &mut again, None)?;
+            let inside = region(successor);
+            for exit in input.blocks[successor].edge.successors() {
+                if !inside[exit] {
+                    out.push((exit, again.clone()));
+                }
+            }
+        }
+        for (to, state) in out {
+            if merge(&mut incoming[to], &state) && !queued[to] {
+                queued[to] = true;
+                pending.push_back(to);
+            }
+        }
+    }
+    Ok(incoming)
 }
 
 /// 块 `block` 中第 `index` 条语句之后是否有语句重新初始化 `local`。

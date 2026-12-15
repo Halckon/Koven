@@ -16,7 +16,8 @@ use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 fun take(own r: R) {}\n\
-fun look(r: R): Boolean = true\n";
+fun look(r: R): Boolean = true\n\
+fun poke(inout r: R): Boolean = true\n";
 
 /// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
 fn judged(function: &str) -> Option<(&'static str, usize)> {
@@ -54,10 +55,11 @@ fn a_value_moved_in_a_loop_body_is_reported_where_it_moves() {
             "fun f(c: Boolean) { val y = R(1); while (c) { if (c) { take(y) } } }",
             Some(("MOVE_UNAVAILABLE", 60)),
         ),
-        // 循环后的使用：前端先报回边（移出处），再报循环后的使用。
+        // 循环后的使用：前端先报回边（移出处 @51），再报循环后的使用 @62；循环之后的代码看到一轮
+        // 循环体中的移出，内核在首轮即报后者（SPEC-1004）。
         (
             "fun f(c: Boolean) { val y = R(1); while (c) { take(y) }; look(y) }",
-            Some(("MOVE_UNAVAILABLE", 51)),
+            Some(("LOAN_UNAVAILABLE", 62)),
         ),
         // 只算会回到循环头的移出：跳出循环（@69 后 break）或随后重新赋值的移出不计，报在 @87、@90。
         (
@@ -104,4 +106,47 @@ fn a_first_iteration_error_hides_the_back_edge() {
         judged("fun f(c: Boolean) { val y = R(1); while (c) { take(y); look(y) } }"),
         Some(("LOAN_UNAVAILABLE", 60))
     );
+}
+
+#[test]
+fn code_after_a_loop_sees_the_moves_of_one_iteration() {
+    // SPEC-1004：前端的循环出口状态是循环前状态并上循环体走一遍后的状态（next、break、continue）。
+    // 循环之后的 `&r` 因此先在名称处报不可用（L0131）；首轮若对循环之后也忽略回边，根仍可用，会先报
+    // 不可变（L0134 在 `&`）。循环头与循环体仍按首轮检查。
+    for (function, expected) in [
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { look(r); if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 83)),
+        ),
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 74)),
+        ),
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { take(r) }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 63)),
+        ),
+        // 内层循环之后、仍在外层循环体内。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { while (c) { if (c) { take(r) } }; poke(&r) } }",
+            Some(("LOAN_UNAVAILABLE", 86)),
+        ),
+        // 对照：`break` 分支在循环体内，按首轮检查，回边上的移出仍报在移出处。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { if (c) { look(r); break }; take(r) } }",
+            Some(("MOVE_UNAVAILABLE", 78)),
+        ),
+        // 对照：同块内重新赋值，循环之后可用。
+        (
+            "fun f(c: Boolean) { var r = R(1); while (c) { take(r); r = R(2) }; poke(&r) }",
+            None,
+        ),
+        // 对照：另一个值的不可变在先（L0134 @96）。
+        (
+            "fun f(c: Boolean) { val r = R(1); val s = R(2); while (c) { if (c) { take(r) }; look(s) }; poke(&s); poke(&r) }",
+            Some(("LOAN_IMMUTABLE", 96)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
 }
