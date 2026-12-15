@@ -1,4 +1,4 @@
-//! SPEC-0974（Guide v0.89 `koven.math` 的 `pow` 扩展）：真实 math 标准源上的可见性与重载选择。
+//! SPEC-0974（Guide v0.92 `koven.math` 的 `pow` 扩展）：真实 math 标准源上的可见性与重载选择。
 //!
 //! math 源同时持有数学原语授权与可信扩展身份（范围扩展授权）；未 import 时扩展不可见，
 //! import 后按实参类型在 `Double`/`Int`（或 `Float`/`Int`）重载间选择，`Int` receiver 没有 `pow`。

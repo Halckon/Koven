@@ -1,4 +1,4 @@
-//! SPEC-0973（Guide 12 顺序容器包含性，v0.89）：`x in c` / `x !in c` 作用于 Array/List/MutableList/View，
+//! SPEC-0973（Guide 12 顺序容器包含性，v0.92）：`x in c` / `x !in c` 作用于 Array/List/MutableList/View，
 //! 无需 import；先左后右各求值一次，两侧以 Borrow 参与，按 `contains` 合同（IEEE `==`）比较。
 use super::assert_both_native_entries;
 

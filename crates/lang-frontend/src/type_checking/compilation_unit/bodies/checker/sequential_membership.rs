@@ -1,4 +1,4 @@
-//! SPEC-0973 顺序容器包含性 `element in c` / `element !in c`（Guide 12，v0.89）的类型检查。
+//! SPEC-0973 顺序容器包含性 `element in c` / `element !in c`（Guide 12，v0.92）的类型检查。
 //!
 //! 右操作数为 `Array`/`List`/`MutableList`/`View` 时，绑定可信标准源中按 receiver 声明的非扩展顶层
 //! 比较函数 `containsElement(source, element)`，登记为普通调用：实参按源码顺序 `[left, right]`

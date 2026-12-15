@@ -16,7 +16,7 @@ Array/List/MutableList/View 上各声明 `map`、`fold`、`contains`、`indexOf`
 
 ## 顺序容器包含性
 
-`x in c` / `x !in c`（[SPEC-0973](../specs/active/0973-sequential-container-membership.md)，Guide 12 v0.89）不经名字解析：
+`x in c` / `x !in c`（[SPEC-0973](../specs/active/0973-sequential-container-membership.md)，Guide 12 v0.92）不经名字解析：
 右操作数为 Array/List/MutableList/View 时，类型阶段在可信扩展来源中按 receiver 构造器选出私有顶层
 `containsElement(source, element)`，把二元节点登记为普通调用描述符，实参按源码顺序 `[left, right]`
 映射到 `(element, source)` 槽位，先左后右沿用具名实参乱序的既有求值路径。`UnitCallDescriptor::source_arguments`
