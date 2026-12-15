@@ -10,6 +10,7 @@ use std::{cell::Cell, fmt::Write, time::Instant};
 
 thread_local! {
     pub(super) static INDEX_BUILDS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static IT_SCANS: Cell<usize> = const { Cell::new(0) };
     pub(super) static PASSES: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -74,6 +75,7 @@ fn measure(width: usize, depth: usize, pending: bool) {
     let prepared = collect_signatures_with_files(&sources, &inputs, names.names(), &types).unwrap();
     assert_eq!(prepared.signatures.declarations().len(), width + depth + 1);
     INDEX_BUILDS.set(0);
+    IT_SCANS.set(0);
     PASSES.set(0);
     let start = Instant::now();
     let checker = BodyChecker::new(
@@ -85,6 +87,7 @@ fn measure(width: usize, depth: usize, pending: bool) {
     );
     let checked = checker.check_bodies_to_fixed_point().unwrap();
     let elapsed = start.elapsed();
+    assert_eq!(IT_SCANS.get(), 0, "已知一元函数不应扫描隐式参数引用");
     assert_eq!(INDEX_BUILDS.get(), 1, "重放不应重建主体索引");
     // 不能只验证声明存在，最终轮必须仍为每个转换函数的 lambda 发布类型。
     let typed_lambdas = checked
