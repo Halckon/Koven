@@ -51,8 +51,8 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝。
 pub struct Projection {
     input: Input,
-    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间。
-    lambdas: Vec<(Span, Input)>,
+    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间；在循环内形成的 lambda 为 None（见 `check`）。
+    lambdas: Vec<(Option<Span>, Input)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -73,7 +73,9 @@ impl Projection {
     ///
     /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
     /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
-    /// 其范围外等非拒绝失败依旧优先。嵌套 lambda 报告范围外，只需考虑外层直接形成的 lambda。
+    /// 其范围外等非拒绝失败依旧优先。嵌套 lambda 报告范围外，只需考虑外层直接形成的 lambda。循环内
+    /// 形成的 lambda 不适用：区间内的拒绝可能来自上一轮（如 move 捕获在形成处的移出），前端首轮照常
+    /// 检查体。
     pub fn check(&self) -> Result<(), Failure> {
         let outer = check_flow_in_loop_order(self.input.clone());
         let failed_capture = match &outer {
@@ -86,8 +88,9 @@ impl Projection {
         };
         let mut first: Option<Failure> = None;
         let lambdas = self.lambdas.iter().map(|(lambda, input)| {
-            let unchecked =
-                failed_capture.is_some_and(|at| lambda.start <= at.start && at.end <= lambda.end);
+            let unchecked = lambda
+                .zip(failed_capture)
+                .is_some_and(|(lambda, at)| lambda.start <= at.start && at.end <= lambda.end);
             (check_flow_in_loop_order(input.clone()), unchecked)
         });
         for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
@@ -182,7 +185,7 @@ struct Builder<'a> {
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
     /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
-    lambdas: Vec<(BlockId, Span, Input)>,
+    lambdas: Vec<(BlockId, Option<Span>, Input)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
@@ -410,7 +413,7 @@ impl<'a> Builder<'a> {
         }
         // 形成处不可达的 lambda 不会被创建，前端也不检查它的体。
         let reachable = reachable_blocks(&self.blocks);
-        let lambdas: Vec<(Span, Input)> = self
+        let lambdas: Vec<(Option<Span>, Input)> = self
             .lambdas
             .into_iter()
             .filter(|(block, ..)| reachable[*block])

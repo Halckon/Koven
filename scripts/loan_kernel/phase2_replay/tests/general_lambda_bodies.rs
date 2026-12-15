@@ -340,6 +340,16 @@ fn a_lambda_with_an_unavailable_capture_is_not_checked() {
             "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b); look(y); look(b) }) }",
             Some(("LOAN_UNAVAILABLE", 63)),
         ),
+        // 循环中的 move lambda：形成处的移出在下一轮不可用，不是捕获检查失败；前端首轮照常检查体，
+        // 报体内的 L0131（@90、@92），本规则不适用。
+        (
+            "fun f(c: Boolean) { val y = Res(1); while (c) { keepm(move { val z = Res(2); eat(z); look(z); look(y) }) } }",
+            Some(("LOAN_UNAVAILABLE", 90)),
+        ),
+        (
+            "fun f(c: Boolean) { val y = Res(1); while (c) { val g = move { val z = Res(2); eat(z); look(z); look(y) }; keepm(g) } }",
+            Some(("LOAN_UNAVAILABLE", 92)),
+        ),
         // 对照：失败的捕获属于后一个 lambda，前一个 lambda 的体照常报 L0133（@54）。
         (
             "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b) }); run({ look(y) }) }",
