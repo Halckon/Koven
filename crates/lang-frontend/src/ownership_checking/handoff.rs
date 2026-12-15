@@ -159,12 +159,17 @@ pub struct PreparedResourceRefineView<'v, 'p: 'v> {
     names: &'v ValidatedCompilationUnitNames,
     typed: &'v ValidatedCompilationUnitTypes,
     owned: &'v super::CompilationUnitOwnership,
+    when_resource: Option<&'v super::PreparedWhenResource>,
     callers: std::collections::BTreeMap<
         crate::type_checking::UnitItemId,
         &'v super::PreparedPartialResource,
     >,
 }
 impl<'v, 'p: 'v> PreparedResourceRefineView<'v, 'p> {
+    /// Mutually exclusive with the consuming-call map.
+    pub fn when_resource(&self) -> Option<&'v super::PreparedWhenResource> {
+        self.when_resource
+    }
     pub fn sources(&self) -> &'v SourceMap {
         self.sources
     }
@@ -207,16 +212,22 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
         environment,
         typed.types().signatures(),
     )?;
-    Ok(owned
-        .checked_partial_resource_callers(typed)
-        .map(|callers| PreparedResourceRefineView {
-            sources,
-            inputs,
-            names,
-            typed,
-            owned,
-            callers,
-        }))
+    let (callers, when_resource) = if let Some(row) = owned.checked_when_resource(typed) {
+        (Default::default(), Some(row))
+    } else if let Some(callers) = owned.checked_partial_resource_callers(typed) {
+        (callers, None)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(PreparedResourceRefineView {
+        sources,
+        inputs,
+        names,
+        typed,
+        owned,
+        callers,
+        when_resource,
+    }))
 }
 
 /// Basic 与 const handoff 共用来源门；不授予任一类型或所有权能力。
