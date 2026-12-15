@@ -112,8 +112,8 @@
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0328](../archive/specs/0328-integer-range-values.md) [0329](../archive/specs/0329-integer-range-iteration.md) |
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0331](../archive/specs/0331-map-borrowed-iteration.md) |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) |
-| ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 需新增 | 2,3,4,5 | [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 需新增 | 2,3,4,5 | [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 需新增 | 2,3,4,5 | [0972](../specs/active/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 需新增 | 2,3,4,5 | [0971](../specs/active/0971-collection-algorithms-batch-a.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../specs/active/0832-standard-pair-to.md) |
 | ⏸ 延后 | X04 | N1b、filter 视图、consume 链；step/downTo 与反向迭代 | X v1 之外 | v1.x | 需新增 | 2,3,4 | [0292](../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 

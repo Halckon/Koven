@@ -1516,7 +1516,10 @@
         "proposals/collection-api-followups.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖 S1 与 N04。"
+      "note": "依赖 S1 与 N04。Guide v0.87 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 实施。",
+      "specs": [
+        "0972"
+      ]
     },
     {
       "id": "L17",
@@ -1661,10 +1664,13 @@
         5
       ],
       "title": "owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse",
-      "note": "SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。",
+      "note": "SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。Guide v0.87 启用批次 A 的 map/fold（累加器限 Copyable）/contains/indexOf，SPEC-0971 实施；原地算法（批次 B）仍待启用。",
       "links": [
         "proposals/collection-algorithm-ownership-r3.md",
         "proposals/v1-freeze-decisions.md"
+      ],
+      "specs": [
+        "0971"
       ]
     },
     {

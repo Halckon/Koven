@@ -675,6 +675,7 @@ v2 的 interface 值、`Shareable`，v3 协程。
 | X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动 |
 
 首批启用为 Guide v0.85（[启用账本](../archive/migrations/v0.85-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
+集合算法 map/fold/contains/indexOf 与 L16 高层 API（不含 first/last、顺序容器 `in`）由 Guide v0.87 启用（[启用账本](../archive/migrations/v0.87-enablement.md)），实现见 SPEC-0971 与 SPEC-0972。
 
 ## 10. 扩展属性（Q-A2）的表面语法门禁
 
