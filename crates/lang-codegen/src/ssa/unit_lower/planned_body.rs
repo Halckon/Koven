@@ -9,6 +9,7 @@ pub(super) struct PlannedBodyContext<'a> {
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
     pub(super) mixed_loop: Option<super::orchestrate::mixed_loop::Selection<'a>>,
     pub(super) sources: &'a SourceMap,
+    pub(super) when_resource: Option<&'a lang_frontend::ownership_checking::PreparedWhenResource>,
     pub(super) partial_resource: Option<
         &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedPartialResource>,
     >,
@@ -67,8 +68,11 @@ impl PlannedBodyContext<'_> {
         let loop_resource = self.loop_resource.and_then(|rows| rows.get(&item).copied());
         let mixed_loop = self.mixed_loop.filter(|selection| selection.caller == item);
         let prepared_mixed = mixed_loop.is_some();
-        let prepared_resource =
-            partial_resource.is_some() || loop_resource.is_some() || prepared_mixed;
+        let when_resource = self.when_resource.filter(|row| row.callable() == item);
+        let prepared_resource = when_resource.is_some()
+            || partial_resource.is_some()
+            || loop_resource.is_some()
+            || prepared_mixed;
         if prepared_resource
             && (scoped.is_some()
                 || self.owned.nullable_owned_loop(self.typed, item).is_some()
@@ -279,6 +283,16 @@ impl PlannedBodyContext<'_> {
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,
                 direct_capture_calls: direct_calls,
+                when_resource: when_resource.map(|proof| {
+                    let span = plan.instance.span();
+                    let fail = || lowering_error(LoweringErrorKind::InvalidModel, span);
+                    let inner = types.intern(module, typed, proof.resource(), span)?;
+                    if !matches!(module.type_kind(inner), Some(crate::ssa::model::SsaTypeKind::TaggedUnion {
+                        ownership: crate::ssa::model::Ownership::MoveOnly, ..
+                    })) { return Err(fail()); }
+                    let nullable = module.add_inline_nullable_type(inner).map_err(|_| fail())?;
+                    Ok((proof, nullable))
+                }).transpose()?,
                 partial_resource: partial_resource.map(|proof| {
                     let fail = || lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span());
                     let key = source_plan.call_site(plan.instance.source_token(), proof.call())

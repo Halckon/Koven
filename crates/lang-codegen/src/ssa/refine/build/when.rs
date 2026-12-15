@@ -144,6 +144,11 @@ impl Builder<'_, '_> {
         let mut unmatched_views = outer_views.clone();
         let outer_pending_loans = self.pending_call_loans.clone();
         let outer_short_ranges = self.short_ranges.clone();
+        let resource = self
+            .inputs
+            .when_resource
+            .filter(|(proof, _)| proof.control() == control);
+        let mut arms = [None; 2];
         let mut predecessors = Vec::new();
         let mut falls_through = true;
         let closed_after = self.inputs.typed.when_closed_after(control);
@@ -351,6 +356,12 @@ impl Builder<'_, '_> {
                 self.sync_dead();
                 if let Some(cur) = self.block {
                     intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
+                    if resource.is_some() {
+                        *arms
+                            .get_mut(index)
+                            .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))? =
+                            Some((body, cur));
+                    }
                     predecessors.push(PredecessorBranch {
                         block: cur,
                         views: self.active_views.clone(),
@@ -414,7 +425,39 @@ impl Builder<'_, '_> {
         if subjectless {
             self.coalesce_borrowed_proofs(&mut predecessors, span)?;
         }
+        if resource.is_some()
+            && (predecessors.len() != 2
+                || entries.len() != 2
+                || result.is_some()
+                || closed_after != Some(2))
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
         let reached = self.join_views(predecessors, join, span)?;
+        if let Some((proof, nullable)) = resource {
+            let Some(WhenSubject::Value(owner)) = subject else {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            };
+            let Some(
+                [
+                    WhenCondition::TypeTest {
+                        type_ref,
+                        negated: false,
+                        ..
+                    },
+                ],
+            ) = entries
+                .get(proof.consumed_entry())
+                .map(|entry| entry.conditions.as_slice())
+            else {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            };
+            if root != Some(proof.resource()) {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let variant = self.type_test_variant(proof.resource(), *type_ref, span)?;
+            self.join_when_resource((proof, nullable), (owner, variant), arms, join, span)?;
+        }
         if !self.pending_views.is_empty() {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
