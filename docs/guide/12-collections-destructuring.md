@@ -609,7 +609,7 @@ v0.87 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | 成员 | 签名 | 合同 |
 |---|---|---|
 | `map` | `borrow fun <T, R> List<T>.map(transform: (T) -> R): List<R>` | 按索引升序对每个元素恰调用一次 `transform`，结果按同序成为新 `List<R>` 的元素，`size` 与 receiver 相同；`R` 由[lambda 结果补解](07-calls-lambdas-closures.md#范围与边界)得到，须为可存储元素类型 |
-| `fold` | `borrow fun <T, R : Copyable> List<T>.fold(initial: R, operation: (R, T) -> R): R` | 累加器先取 `initial` 的复制值；按索引升序对每个元素恰调用一次 `operation(累加器, 元素)` 并以其结果替换累加器；返回最终累加器，空 receiver 返回 `initial` 的复制值 |
+| `fold` | `borrow fun <T, R : Copyable> List<T>.fold(own initial: R, operation: (own R, T) -> R): R` | `initial` 以 owned 交付为累加器；按索引升序对每个元素恰调用一次 `operation(累加器, 元素)`，累加器以 owned 交给 `operation`，其结果成为新累加器；返回最终累加器，空 receiver 返回 `initial` |
 | `contains` | `borrow fun <T : Equatable> List<T>.contains(element: T): Boolean` | 按索引升序以 [`==`](03-types-generics.md#值语义能力) 比较元素与 `element`，首个相等即返回 `true` 并停止；`Float`/`Double` 沿用 IEEE 754，`NaN` 永不被包含 |
 | `indexOf` | `borrow fun <T : Equatable> List<T>.indexOf(element: T): Int` | 首个与 `element` 相等（同上 `==`）元素的索引；不存在为 `-1`；`View` 上为相对视图起点的偏移 |
 | `isEmpty`、`isNotEmpty` | `borrow fun <T> List<T>.isEmpty(): Boolean`（`isNotEmpty` 同形） | 分别等价于 `size == 0`、`size != 0`；不调用回调 |
@@ -619,8 +619,10 @@ v0.87 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | `count` | `borrow fun <T> List<T>.count(predicate: (T) -> Boolean): Int` | 对每个元素恰调用一次，返回结果为 `true` 的次数 |
 
 - `contains`/`indexOf` 的 `element` 是 Borrow 实参，不消费调用者的值；比较两侧均以 Borrow 读取。
-- `fold` 的累加器限定 `R : Copyable`（初值与每次中间结果均为复制值，替换旧累加器无可观察析构）；
-  `MoveOnly` 累加器的 owned 交接本版不定义，不得以其他签名占位。
+- `fold` 的累加器沿 owned 交接（`own initial`、`(own R, T) -> R`），本版另限 `R : Copyable`；
+  日后支持 `MoveOnly` 累加器只放宽该上界，签名形状不变（用户 2026-12-15 裁定）。
+- `contains`/`indexOf` 对 `Float`/`Double` 按 IEEE 754 `==`，与 Kotlin（`equals`，`NaN` 可被包含）不同；
+  这是有意偏离，保持与 Koven `==` 一致（用户 2026-12-15 裁定）。
 
 ### Map 与 MutableMap
 

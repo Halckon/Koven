@@ -677,6 +677,8 @@ v2 的 interface 值、`Shareable`，v3 协程。
 首批启用为 Guide v0.85（[启用账本](../archive/migrations/v0.85-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
 集合算法 map/fold/contains/indexOf 与 L16 高层 API（不含 first/last、顺序容器 `in`）由 Guide v0.87 启用（[启用账本](../archive/migrations/v0.87-enablement.md)），实现见 SPEC-0971 与 SPEC-0972。
 
+2026-12-15 补充裁定（用户）：`fold` 采用 `own initial`、`(own R, T) -> R`，v1 暂限 `R : Copyable`，日后只放宽上界；浮点 `contains`/`indexOf` 按 IEEE `==`，有意偏离 Kotlin；顺序容器 `x in list`/`x !in list`（F7）为无需 import 的预声明能力，另开增量启用。
+
 ## 10. 扩展属性（Q-A2）的表面语法门禁
 
 Q-A2 a 已裁定，但 `val R.name: T get() = e` 是新增表面语法，按[增量门禁](README.md#表面语法提案增量门禁仅限新增或修改表面语法)

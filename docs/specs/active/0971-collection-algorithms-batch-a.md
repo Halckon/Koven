@@ -24,15 +24,13 @@ F8：`MoveOnly` 累加器的 `fold` 延后，不用未定签名占位（用户�
 | 成员 | 签名 |
 |---|---|
 | `map` | `borrow fun <T, R> List<T>.map(transform: (T) -> R): List<R>`（四种 receiver 的结果都是 `List<R>`） |
-| `fold` | `borrow fun <T, R : Copyable> List<T>.fold(initial: R, operation: (R, T) -> R): R` |
+| `fold` | `borrow fun <T, R : Copyable> List<T>.fold(own initial: R, operation: (own R, T) -> R): R` |
 | `contains` | `borrow fun <T : Equatable> List<T>.contains(element: T): Boolean` |
 | `indexOf` | `borrow fun <T : Equatable> List<T>.indexOf(element: T): Int`（未找到 `-1`；`View` 为相对偏移） |
 
 语义与回调合同以 Guide 12 为准，本 Spec 不复述。
 
-**`fold` 的 v1 签名取舍（据 F8）**：全部形参保持 Borrow，累加器限 `R : Copyable`。这样不对 `MoveOnly` 累加器的 owned 交接
-（提案原稿 `own initial: R` 与 `(own R, T) -> R`）作出任何承诺。代价是：日后若放开 `MoveOnly` 累加器且需要把形参改为 `own`，
-传入具名函数值（类型为 `(R, T) -> R`）的调用不再匹配，这不是纯增量，届时只能另起名字或另行裁定。见“待用户裁定”第 2 项。
+**`fold` 的 v1 签名（用户 2026-12-15 裁定 B）**：`own initial` 与 `(own R, T) -> R`，本片另限 `R : Copyable`；日后 `MoveOnly` 累加器只需放宽上界，调用与签名形状不变。
 
 **F7 的落点**：方法调用形态已由现行调用规则保证“receiver 先、实参后、各求值一次”。F7 本身针对的 `x in list`/`x !in list` 糖
 移出本片，见下。
@@ -43,15 +41,11 @@ F8：`MoveOnly` 累加器的 `fold` 延后，不用未定签名占位（用户�
   预声明能力，而本片的 `contains` 只在 `import koven.algorithms` 后可见。`x in list` 是否须先 import、是否作为 `contains` 的语法糖还是
   编译器绑定能力，现行 Guide 没有答案，不在本片补齐。v0.87 条文把它列为非目标。
 
-## 待用户裁定
+## 用户裁定（2026-12-15）
 
-1. **`x in list` 的可见性**：(a) 作为 `contains` 的糖，仅在 `koven.algorithms` 被 import 时可用（未 import 时如何诊断亦需定）；
-   (b) 与 Map `in` 一样为编译器预声明能力，无需 import，`T : Equatable`。裁定后另开 Spec 与 Guide 增量。
-2. **`fold` 签名**：(a) 维持本片的 Borrow 形参 + `R : Copyable`（不承诺 owned 交接；日后 MoveOnly 版本不能靠放宽约束纯增量得到）；
-   (b) 现在就采用 `own initial: R`、`(own R, T) -> R` 形状并暂限 `R : Copyable`，日后只放宽约束即可（等于提前锁定 owned 交接形状，
-   与 F8“不用未定签名占位”是否冲突需用户判断）。本片按 (a) 起草。
-3. **`contains`/`indexOf` 对浮点**：按 Guide 03 的 `==`（IEEE 754），`listOf(Double.NaN).contains(NaN)` 为 `false`，与 Kotlin（`equals`，为 `true`）不同。
-   本片按现行 `==` 起草，请确认接受这一偏离。
+1. **`x in list` 的可见性**：采用 (b)，与 Map `in` 一样为编译器预声明能力，无需 import，`T : Equatable`。不属于本片；另开 Spec 与 Guide 增量。
+2. **`fold` 签名**：采用 (b)，`own initial: R`、`(own R, T) -> R`，本片暂限 `R : Copyable`；日后只放宽上界。
+3. **`contains`/`indexOf` 对浮点**：接受按 IEEE 754 `==` 的偏离（`NaN` 永不被包含），Guide 12 已注明与 Kotlin 不同。
 
 ## 设计与实现落点
 

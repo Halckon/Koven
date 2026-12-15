@@ -494,7 +494,7 @@ Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lower
 
 v0.87 继承 v0.86：[可信扩展声明](05-declarations-callables.md#可信扩展声明)的 receiver 集合增加 `Map<K, V>`、`MutableMap<K, V>`；
 `koven.algorithms` 发布[只读集合算法与高层基础 API](12-collections-destructuring.md#只读集合算法与高层基础-api)：
-`Array`/`List`/`MutableList`/`View` 同签名的 `map`、`fold`（累加器限 `Copyable`）、`contains`、`indexOf`、`isEmpty`、`isNotEmpty`、
+`Array`/`List`/`MutableList`/`View` 同签名的 `map`、`fold`（owned 交接，累加器暂限 `Copyable`）、`contains`、`indexOf`、`isEmpty`、`isNotEmpty`、
 `forEach`、`forEachIndexed`、`any`、`all`、`none`、`count`，以及 `Map`/`MutableMap` 的 `isEmpty`、`isNotEmpty`、`forEach`、
 `containsKey`（`contains` 的别名），并统一回调合同（Borrow 回调与元素、升序或插入序、短路、receiver 共享借用、回调内
 `return` 只结束本次回调、Abort 不展开）。不新增语法与诊断码。顺序容器 `in`/`!in`、`MoveOnly` 累加器 `fold`、原地算法与
