@@ -38,7 +38,8 @@ impl SignatureCollector<'_> {
     }
 
     /// receiver 类型集合：八种整数、Float、Double、Char、Boolean、String，
-    /// 以及单参数的 Array/List/MutableList/View（元素可为具体类型或类型参数）。
+    /// 单参数的 Array/List/MutableList/View（元素可为具体类型或类型参数），以及 v0.87 双参数的
+    /// Map/MutableMap（键值同样可为具体类型或类型参数；键的 Hashable 准入由既有 Map 类型检查负责）。
     fn is_trusted_extension_receiver(&self, ty: UnitTypeId) -> bool {
         match self.types.get(ty) {
             Some(UnitTypeKind::Builtin(builtin)) => matches!(
@@ -65,6 +66,10 @@ impl SignatureCollector<'_> {
                     | IntrinsicTypeConstructor::View,
                 arguments,
             }) => arguments.len() == 1,
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+                arguments,
+            }) => arguments.len() == 2,
             _ => false,
         }
     }
