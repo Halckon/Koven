@@ -51,12 +51,29 @@
 
 | 项 | 证据 | 结果 |
 |---|---|---|
-| 未 import `koven.math` 时 `2.0.pow(2.0)` 不可见；import 后四重载按实参类型选择 | `crates/lang-frontend/tests/type_trusted_extension.rs` 或新增 `type_math_pow.rs` | 待实现 |
-| 普通值：`2.0.pow(10)` 为 `1024.0`，`2.0f.pow(3)` 为 `8.0`，`4.0.pow(0.5)` 为 `2.0` | `crates/lang-cli/tests/native_cli/math.rs` | 待实现 |
-| 特殊值：`NaN.pow(0)`=1、`1.0.pow(NaN)`=1、`(-1.0).pow(+∞)`=1、`(-8.0).pow(1.0/3.0)` 为 NaN、`0.0.pow(-1)`=+∞、`(-0.0).pow(-1)`=-∞、`(-2.0).pow(3)`=-8 | 同上 | 待实现 |
-| `Float.pow(Int)` 大奇数指数保持符号：`(-1.0f).pow(16777217)` 为 `-1.0` | 同上 | 待实现 |
-| 用户同名顶层 `pow` 与扩展共存；`Int` receiver 无 `pow`（`2.pow(3)` 报未解析成员） | 前端测试 | 待实现 |
-| 定向门禁：`cargo test -p lang-frontend`、`native_cli` 过滤 `math`、`standard_sources`、`check_docs` | 实现时记录 | 待实现 |
+| 未 import `koven.math` 时 `2.0.pow(2.0)` 不可见；import 后四重载按实参类型选择 | `crates/lang-frontend/tests/type_math_pow.rs`（真实 math 源，exact/wildcard import；字面量与局部 receiver 选 `Int`/`Double`/`Float` 重载）；CLI 未 import 报 L0165（`native_cli/math.rs` 负例） | 通过 |
+| 普通值：`2.0.pow(10)` 为 `1024.0`，`2.0f.pow(3)` 为 `8.0`，`4.0.pow(0.5)` 为 `2.0` | `native_cli/math.rs::pow_extensions_follow_c_annex_f_on_both_entries`（单文件与项目两入口；另含 `4.0f.pow(0.5f)`=2.0、`2.0.pow(-1074)`=4.9E-324） | 通过（macOS） |
+| 特殊值：`NaN.pow(0)`=1、`1.0.pow(NaN)`=1、`(-1.0).pow(+∞)`=1、`(-8.0).pow(1.0/3.0)` 为 NaN、`0.0.pow(-1)`=+∞、`(-0.0).pow(-1)`=-∞、`(-2.0).pow(3)`=-8 | 同上（另含 `(-1.0).pow(-∞)`=1、`NaN.toFloat().pow(0)`=1） | 通过（macOS；Linux 未运行） |
+| `Float.pow(Int)` 大奇数指数保持符号：`(-1.0f).pow(16777217)` 为 `-1.0` | 同上 | 通过 |
+| 用户同名顶层 `pow` 与扩展共存；`Int` receiver 无 `pow`（`2.pow(3)` 报未解析成员） | `type_math_pow.rs` 与 `native_cli/math.rs::pow_extension_negative_cases_report_stable_codes`：`Int` receiver 报 L0080，`Float` 配 `Double` 实参报 L0123；同名顶层 `pow` 按普通名字规则——exact import 报 L0150，wildcard import 被文件绑定遮蔽（与普通函数 `abs` 相同，L0084/L0165） | 部分：按普通规则冲突/遮蔽，同文件内不“共存”，待确认 |
+| 定向门禁：`cargo test -p lang-frontend`、`native_cli` 过滤 `math`、`standard_sources`、`check_docs` | 见下方“实现记录” | 通过（kovenc bin 中 run_control 11 项环境失败，见下） |
+
+### 实现记录（2026-12-16，分支 `feature/spec-0974-impl`，基点 13cb01c49，未合 main）
+
+- 第 1 步结论：标量 receiver 在调用侧已可用；阻塞点在扩展体内。refine 子集的 `this` 只接受 nominal receiver，
+  可信扩展的合成 Borrow `this` 被拒后整函数回落旧路由，旧路由不支持原语调用与数值转换（`mathDoublePow(this, x)`、
+  `this * n.toDouble()` 报 UnsupportedNode）。修复：`refine/subset/tagged.rs` 与 `refine/build/tagged.rs` 在无
+  nominal receiver 时把 `this` 当具名形参（只有 Copyable 时按值读取），未新增能力；回归用例为
+  `ssa/trusted_extension_tests.rs` 的浮点标量 receiver 用例。
+- 原语 `mathDoublePow`/`mathFloatPow` 登记在 `processExit` 之后，既有标准符号编号不变；Kani 原语覆盖 33→35（Kani 未运行）。
+- `ssa/model.rs` 1000→1002 行，登记有界例外（`scripts/rust-size-policy.json`）。
+- 验证（macOS，`-j 4`）：`cargo fmt --all --check` 通过；`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -D warnings`
+  通过；`cargo test -p lang-frontend --no-fail-fast` 全部通过；`lang-codegen --lib` 过滤 `trusted_extension_tests`、
+  `verify_operation::scalar`、`refine`、`native_sanitizer_tests::conformance` 544 通过；`native_cli` 过滤
+  `math`/`trusted_extension`/`algorithms`/`text` 72 通过（与另两个 cargo 任务并行时出现子程序超时，`--test-threads 4` 重跑通过）；
+  `cargo test -p lang-cli --bin kovenc` 91 通过，`run_control` 11 项进程/信号用例失败（未改该代码，关沙箱仍失败，未在基线复现确认）；
+  `check_rust_sizes.py --base origin/main` 通过；`check_docs.py` 通过；`conformance_gate.py` probes 181/182（1 项 known_unimplemented）、programs 10/10、regression 0。
+- 未运行：Linux 平台、Kani、`scripts/loan_kernel/phase2_replay`（已同步其 math 授权）、`lang-lsp`、`native_cli` 全量。
 
 ## 用户裁定（2026-12-15）
 
