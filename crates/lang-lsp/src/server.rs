@@ -21,11 +21,9 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        CodeActionRequest, Completion, DocumentHighlightRequest, DocumentSymbolRequest,
-        FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation, GotoTypeDefinition,
-        HoverRequest, InlayHintRequest, PrepareRenameRequest, References, Rename,
-        Request as LspRequest, SelectionRangeRequest, SemanticTokensFullDeltaRequest,
-        SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
+        Completion, DocumentSymbolRequest, Formatting, GotoDefinition, HoverRequest,
+        InlayHintRequest, PrepareRenameRequest, References, Rename, Request as LspRequest,
+        SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 
@@ -184,7 +182,17 @@ pub(crate) fn run_with_options(
             version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         }),
     };
-    connection.initialize_finish(initialize_id, serde_json::to_value(initialize_result)?)?;
+    let mut initialize_result_value = serde_json::to_value(initialize_result)?;
+    if let Some(caps) = initialize_result_value
+        .get_mut("capabilities")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        caps.insert(
+            "typeHierarchyProvider".to_owned(),
+            serde_json::Value::Bool(true),
+        );
+    }
+    connection.initialize_finish(initialize_id, initialize_result_value)?;
     if let Some(error) = discovery_error {
         notifications::report_discovery_error(&connection, error)?;
     }
@@ -254,52 +262,26 @@ pub(crate) fn run_with_options(
                         supports_document_changes
                     )),
                     Formatting::METHOD => dispatch_json!(formatting_response(params, &state)),
-                    SemanticTokensFullRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::semantic_tokens_full_response(
+                    other => {
+                        if let Some(result) = ide_p3_requests::try_dispatch_p3_request(
+                            other,
                             params,
                             &state,
-                            &mut token_cache
-                        ))
-                    }
-                    SemanticTokensFullDeltaRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::semantic_tokens_full_delta_response(
-                            params,
-                            &state,
-                            &mut token_cache
-                        ))
-                    }
-                    DocumentHighlightRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::document_highlight_response(params, &state))
-                    }
-                    FoldingRangeRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::folding_range_response(params, &state))
-                    }
-                    SelectionRangeRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::selection_range_response(params, &state))
-                    }
-                    GotoTypeDefinition::METHOD => {
-                        dispatch_json!(ide_p3_requests::type_definition_response(params, &state))
-                    }
-                    GotoImplementation::METHOD => {
-                        dispatch_json!(ide_p3_requests::implementation_response(params, &state))
-                    }
-                    CodeActionRequest::METHOD => {
-                        dispatch_json!(ide_p3_requests::code_action_response(
-                            params,
-                            &state,
+                            &mut token_cache,
                             supports_document_changes,
-                            supports_code_action_literals
-                        ))
-                    }
-                    _ => {
-                        send_response(
-                            &connection,
-                            Response::new_err(
-                                id,
-                                ErrorCode::MethodNotFound as i32,
-                                format!("unsupported request method {method:?}"),
-                            ),
-                        )?;
+                            supports_code_action_literals,
+                        ) {
+                            dispatch_json!(result);
+                        } else {
+                            send_response(
+                                &connection,
+                                Response::new_err(
+                                    id,
+                                    ErrorCode::MethodNotFound as i32,
+                                    format!("unsupported request method {method:?}"),
+                                ),
+                            )?;
+                        }
                     }
                 }
             }
