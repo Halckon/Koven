@@ -78,17 +78,21 @@ pub enum FileOperation {
     /// SPEC-0942：`stdinReadLine(maxBytes)` 读一行（去终止符）到与 `Load` 相同的句柄；
     /// 失败或 EOF 前无字节时返回负码。
     ReadLine,
+    /// SPEC-0965：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
+    /// （打包记录 + 偏移表），失败返回负码。
+    DirectoryLoad,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
         Self::Release,
         Self::Write,
         Self::ReadLine,
+        Self::DirectoryLoad,
     ];
 
     /// 宿主原语名；只在授权的 file 源内可调用。
@@ -100,6 +104,7 @@ impl FileOperation {
             Self::Release => "fileRelease",
             Self::Write => "fileWrite",
             Self::ReadLine => "stdinReadLine",
+            Self::DirectoryLoad => "directoryLoad",
         }
     }
 }
@@ -184,7 +189,9 @@ impl StandardPrimitiveKind {
             }
             Self::Math { .. } => (&[B(Float)], B(Float)),
             // 句柄是宿主指针，放在 Long 中；Koven Int 只有 32 位。
-            Self::File(FileOperation::Load) => (&[B(String), B(Int)], B(Long)),
+            Self::File(FileOperation::Load | FileOperation::DirectoryLoad) => {
+                (&[B(String), B(Int)], B(Long))
+            }
             Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),

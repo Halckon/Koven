@@ -1,8 +1,8 @@
-# Koven v0.87：程序入口、Runtime 与标准库
+# Koven v0.88：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.87） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.88） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.87 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.88 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -349,7 +349,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 ## 文本字节与严格解析
 
 文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；
-File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry 由 `koven.io` 显式导入。
+File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
 
 
@@ -534,6 +534,24 @@ DirectoryEntry 有 owned name、kind（File／Directory／Symlink／Other）、`
 size 只对普通文件存在，无法表示的宿主大小返回错误。读取元信息不跟随链接；条目消失、
 不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
 列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
+
+`koven.io.DirectoryEntryKind` 公开四个 case：File、Directory、Symlink、Other。普通 MoveOnly class
+`DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 提供同名公开只读字段与普通构造器；
+“size 只对普通文件存在”只由 `Directory.list` 保证，用户构造的值不受此约束。
+
+`koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为
+`Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
+
+1. path 含 NUL 时返回 InvalidInput，不访问宿主。
+2. maxEntries 为负时返回 InvalidInput，不访问宿主。
+3. 打开、枚举目录或读取条目元信息失败时按[便利文件读写](#便利文件读写)的宿主原因表分类（入口不是目录的
+   ENOTDIR 为 NotFound；条目在调用中消失为 NotFound）；EINTR 自动重试，不产生 Interrupted。
+   宿主报告负的普通文件大小为 Other。条目数（不计 `.`、`..`）超过 maxEntries 时返回 LimitExceeded，
+   等于上限仍合法。
+4. 任一条目名不是严格 UTF-8 时返回 InvalidEncoding。
+
+结果无顺序保证，因此多个条目同时满足第 3、4 步的失败条件时，报告哪一个跨运行不确定。
+关闭目录句柄遵循便利文件 API 的关闭规则。
 
 #### 网络 owner 与 `koven.net`
 
