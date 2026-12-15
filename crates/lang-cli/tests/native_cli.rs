@@ -6,10 +6,14 @@ mod bounded_iteration_run;
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/elvis_value_delivery.rs"]
+mod elvis_value_delivery;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
 mod nullable_elvis;
+#[path = "native_cli/nullable_subject_join.rs"]
+mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 #[path = "native_cli/safe_member.rs"]
@@ -100,10 +104,14 @@ mod text_bytes;
 
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/comparable_scalar_text.rs"]
+mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_place_internal_errors.rs"]
+mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
 #[path = "native_cli/float_conversion.rs"]
@@ -175,6 +183,9 @@ mod nullable_result_propagation;
 
 #[path = "native_cli/result_payload_composition.rs"]
 mod result_payload_composition;
+
+#[path = "native_cli/result_nullable_string_payload.rs"]
+mod result_nullable_string_payload;
 
 #[path = "native_cli/sequence_result_propagation.rs"]
 mod sequence_result_propagation;

@@ -482,10 +482,13 @@ pub(super) fn source<'i, 'a>(
 pub(super) enum CopyableWhenSelector {
     Null,
     Boolean(bool),
+    /// SPEC-0954：与 inner 同类型的等值 selector，在非空边上与载荷比较。
+    Value(ExpressionId),
 }
 
 impl RefineInputs<'_> {
-    pub(super) fn nullable_boolean_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
+    /// SPEC-0954：可空 Copyable 标量主体（`Boolean?`、`Char?` 与整数可空）的 inner 类型。
+    pub(super) fn nullable_scalar_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
         let nullable = self
             .typed
             .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
@@ -493,7 +496,10 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
             return None;
         };
-        (types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))).then_some(*inner)
+        matches!(types.get(*inner), Some(UnitTypeKind::Builtin(builtin))
+            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                || super::subset::integer(*builtin))
+        .then_some(*inner)
     }
 
     /// Decode the canonical literal for a checked finite-domain selector.

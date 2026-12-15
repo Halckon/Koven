@@ -1,6 +1,6 @@
 //! SPEC-0900：`<T : Comparable>` 上界。整数类型实参原生运行；`Char`/浮点按 Guide 03 通过前端
-//! 检查（其泛型实例的原生 lowering 与 SPEC-0896 Equatable 同属已知缺口）；不可排序的类型实参报 L0161，
-//! 未约束的 `T` 不能使用 `<`。
+//! 检查（其原生运行由 SPEC-0962 的 `native_cli/comparable_scalar_text.rs` 覆盖）；不可排序的类型实参报
+//! L0161，未约束的 `T` 不能使用 `<`。
 use super::*;
 
 /// 构建并运行，返回运行标准输出。

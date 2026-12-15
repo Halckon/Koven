@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 650 份"))
+ARCH(("已完成<br/>archive 651 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
@@ -203,9 +203,17 @@ subgraph Gactive["现行 active"]
   S0942["S0942<br/>koven.io.stdin.readLine"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
+  S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
+  S0947["S0947<br/>object 成员调用与后缀 ? 同处一个函数的 Refine 支持"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
+  S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
+  S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
+  S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
+  S0962["S0962<br/>Comparable 的 Char、浮点实例与 String 排序"]
+  S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
+  S0964["S0964<br/>owned Elvis 作调用实参、在循环体内与读取收窄局部的回退"]
   S0966["S0966<br/>可信扩展声明统一基底"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
@@ -294,6 +302,7 @@ S0781 --> S0784
 S0781 --> S0785
 S0781 --> S0797
 S0785 --> S0789
+S0789 --> S0945
 S0805 --> S0745
 S0805 --> S0851
 S0805 --> S0853
@@ -385,6 +394,7 @@ S0867 --> S0905
 S0868 --> S0821
 S0869 --> S0870
 S0872 --> S0875
+S0872 --> S0953
 S0873 --> S0682
 S0873 --> S0874
 S0873 --> S0876
@@ -400,8 +410,10 @@ S0891 --> S0758
 S0891 --> S0760
 S0891 --> S0904
 S0892 --> S0719
+S0893 --> S0954
 S0895 --> S0896
 S0896 --> S0897
+S0900 --> S0962
 S0903 --> S0839
 S0904 --> S0841
 S0905 --> S0742
@@ -410,13 +422,18 @@ S0905 --> S0797
 S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
+S0909 --> S0947
 S0912 --> S0913
 S0927 --> S0971
+S0931 --> S0954
 S0932 --> S0943
+S0932 --> S0945
+S0932 --> S0961
 S0932 --> S0971
 S0933 --> S0943
 S0933 --> S0971
 S0935 --> S0971
+S0940 --> S0961
 S0943 --> S0971
 ARCH --> S0292
 ARCH --> S0333
@@ -450,7 +467,12 @@ ARCH --> S0871
 ARCH --> S0872
 ARCH --> S0932
 ARCH --> S0941
+ARCH --> S0947
 ARCH --> S0952
+ARCH --> S0953
+ARCH --> S0954
+ARCH --> S0963
+ARCH --> S0964
 ```
 
 ## 节点链接
@@ -650,9 +672,17 @@ ARCH --> S0952
 | SPEC-0942 | active | [0942-stdin-read-line.md](active/0942-stdin-read-line.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](active/0944-known-limitations.md) |
+| SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](active/0945-result-nullable-string-payload-test.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](active/0946-nullable-scalar-class-field.md) |
+| SPEC-0947 | active | [0947-try-on-object-member-call.md](active/0947-try-on-object-member-call.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](active/0952-nested-field-assignment.md) |
+| SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](active/0953-sanitizer-all-run-ok.md) |
+| SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](active/0954-nullable-when-and-temporary-safe-member.md) |
+| SPEC-0961 | active | [0961-element-place-internal-errors.md](active/0961-element-place-internal-errors.md) |
+| SPEC-0962 | active | [0962-comparable-char-float-string.md](active/0962-comparable-char-float-string.md) |
+| SPEC-0963 | active | [0963-l11-p27-reconcile.md](active/0963-l11-p27-reconcile.md) |
+| SPEC-0964 | active | [0964-elvis-value-delivery.md](active/0964-elvis-value-delivery.md) |
 | SPEC-0966 | active | [0966-trusted-extensions.md](active/0966-trusted-extensions.md) |
 | SPEC-0967 | active | [0967-lambda-result-inference.md](active/0967-lambda-result-inference.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
@@ -668,4 +698,4 @@ ARCH --> S0952
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（650 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（651 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

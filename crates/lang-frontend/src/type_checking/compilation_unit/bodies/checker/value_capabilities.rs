@@ -23,10 +23,12 @@ impl BodyChecker<'_> {
         self.signatures.satisfies_comparable_bound(ty)
     }
 
-    /// SPEC-0900：`<`/`>`/`<=`/`>=` 的操作数类型——数值、`Char` 或带 `Comparable` 上界的类型参数。
+    /// SPEC-0900/0962：`<`/`>`/`<=`/`>=` 的操作数类型——数值、`Char`、`String` 或带 `Comparable`
+    /// 上界的类型参数。
     pub(super) fn is_orderable(&self, ty: UnitTypeId) -> bool {
         self.is_numeric(ty)
             || self.is_builtin(ty, BuiltinType::Char)
+            || self.is_builtin(ty, BuiltinType::String)
             || (matches!(
                 self.signatures.types().get(ty),
                 Some(UnitTypeKind::TypeParameter(_))

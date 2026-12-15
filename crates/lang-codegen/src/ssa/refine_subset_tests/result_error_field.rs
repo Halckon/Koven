@@ -205,3 +205,72 @@ fun f(ok: Boolean): Int {
             .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
     );
 }
+
+/// SPEC-0961: a Borrow method receiver spelled `r.error` lends the active
+/// payload field in place. It must not copy the MoveOnly class out of the
+/// payload with `HeapFieldRead` (which the verifier rejects as InvalidModel).
+#[test]
+fn result_error_method_receiver_borrows_the_active_payload_field() {
+    const SOURCE: &str = r#"
+class Failure(val code: Int) {
+    fun twice(): Int = code + code
+}
+fun result(ok: Boolean): Result<Int, Failure> {
+    if (ok) { return Ok(17) }
+    return Err(Failure(21))
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> r.error.twice()
+    }
+}
+"#;
+    let program = lower_refined_result(SOURCE);
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("f");
+    let instructions = &function.instructions;
+    assert!(
+        !instructions
+            .iter()
+            .any(|i| matches!(i.operation, Operation::HeapFieldRead { .. })),
+        "the receiver field must not be read out by value"
+    );
+    let definition = |result| {
+        instructions
+            .iter()
+            .find(|i| i.results.as_slice() == [result])
+            .expect("SSA definition")
+    };
+    let [receiver] = instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::DirectCall {
+                receiver: Some(EntityId::Loan(loan)),
+                ..
+            } => Some(loan),
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one receiver call")
+    };
+    let Operation::BorrowBegin {
+        place,
+        kind: LoanKind::Shared,
+    } = definition(EntityId::Loan(receiver)).operation
+    else {
+        panic!("receiver is a shared loan")
+    };
+    let Operation::FieldPlace { base, .. } = definition(EntityId::Place(place)).operation else {
+        panic!("receiver borrows the exact payload field place")
+    };
+    assert!(matches!(
+        definition(EntityId::Place(base)).operation,
+        Operation::TaggedPayloadPlace { variant: 1, .. }
+    ));
+}
