@@ -1,8 +1,8 @@
-# Koven v0.83：一致性、Phase 与实施边界
+# Koven v0.87：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.83） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.87） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.83 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.87 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -465,3 +465,11 @@ Phase 2 覆盖标准源授权，Phase 4/5 覆盖无库缓冲的逐行读取。`D
 
 本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
 Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。
+
+## v0.87 启用边界
+
+v0.87 继承 v0.83，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+同步 TCP 流：`TcpStream` 的 connect、read、write、writeAll、shutdownWrite、localAddr、peerAddr、close 与
+`TcpListener.accept`，并在 `NetErrorKind` 公开 ConnectionRefused、ConnectionReset 与 BrokenPipe。socket 系统调用
+仍只经 runtime 平台适配层，不开放用户 FFI。UDP、主机名解析、IPv6 zone/scope、超时与取消、读半关闭和带范围
+的写入重载不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。

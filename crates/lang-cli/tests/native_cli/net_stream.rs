@@ -1,5 +1,5 @@
 //! NET1 第 1 步：`TcpStream.connect`、`TcpListener.accept` 与 `TcpStream.close` 在真实宿主 socket 上的
-//! 回环握手、失败分类与描述符释放（尚未在 Guide 启用）。
+//! 回环握手、失败分类与描述符释放（Guide v0.87，SPEC-0971）。
 //!
 //! 程序按 NET1 的真实写法：`?` 取出 owner，显式 close 或由作用域结束关闭。描述符泄漏用低
 //! `RLIMIT_NOFILE` 观察：若 accept、connect 失败路径或 drop 漏关描述符，循环会在几十次内遇到

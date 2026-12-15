@@ -1,4 +1,4 @@
-//! NET1 第 2 步：`TcpStream` 的读写 helper（Guide 13 网络 owner，尚未在 Guide 启用）。
+//! NET1 第 2 步：`TcpStream` 的读写 helper（Guide v0.87 网络 owner，SPEC-0971）。
 //!
 //! - `i64 koven.net.read(i64 fd, ptr data, i64 length)`：length 为 0 时不调用宿主、返回 0；
 //!   否则一次 recv，只在 EINTR 时重试。成功返回 0..=length（0 即 EOF），失败返回负状态码；

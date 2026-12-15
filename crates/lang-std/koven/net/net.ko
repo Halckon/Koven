@@ -1,9 +1,8 @@
 package koven.net
 
-// SPEC-0927：Guide v0.79 的 koven.net 最小网络表面（NET0）。
-// 本版只公开地址值、错误类型与 TcpListener（bind/localAddr/close）；连接、读写与 UDP 另行启用。
-// NET1（尚未在 Guide 启用）：TcpStream（connect/read/write/writeAll/shutdownWrite/localAddr/peerAddr/close）
-// 与 TcpListener.accept。
+// SPEC-0927：Guide v0.79 启用的 koven.net 最小网络表面（NET0）：地址值、错误类型与 TcpListener。
+// SPEC-0971：Guide v0.87 启用的同步 TCP 流（NET1）：TcpStream（connect/read/write/writeAll/shutdownWrite/
+// localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。UDP 另行启用。
 
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
@@ -23,7 +22,7 @@ public enum class NetErrorKind {
     PermissionDenied,
     Unsupported,
     Other,
-    // NET1（尚未在 Guide 启用）：按两宿主证据追加；穷尽 when 应保留 else。
+    // Guide v0.87（NET1）追加；后续仍可能按两宿主证据追加，穷尽 when 应保留 else。
     ConnectionRefused,
     ConnectionReset,
     BrokenPipe

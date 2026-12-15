@@ -7,15 +7,15 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET1` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.79，仅 NET0 表面）；NET1 条文尚未启用，候选稿为项目文件 `koven/proposals/2026-12-12-net1-tcp-guide-draft.md` §1–§5 |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.87 启用 NET1，见 [v0.87 启用账本](../../archive/migrations/v0.87-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-12-net1-tcp-guide-draft.md` §1–§5 |
 | 批准依据 | 用户 2026-12-13 确认候选稿 §6.5：Guide 版本号启用时取 main 的下一个空号；IO2 例外扩展到 connect、accept、read、write、shutdownWrite；`NetErrorKind` 公开追加三个 case。候选稿 §0 的 NET0 用户侧验收门禁于 2026-12-14 在候选分支上通过 |
 | 前置 Spec | SPEC-0927、SPEC-0932、SPEC-0933、SPEC-0943、SPEC-0935 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | Guide 启用（单独决定）；macOS 运行证据（需 CI） |
+| 阻塞项 | macOS 运行证据（需 CI）；§5 未勾项 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
-| 语言语义变更 | 是（Guide 启用时生效；版本号届时取空号） |
-| 开发分支 | `codex/net1-tcp`（三步依次提交，尚未开 PR） |
+| 语言语义变更 | 是（Guide v0.87） |
+| 开发分支 | `codex/net1-tcp`（三步与 Guide v0.87 启用依次提交，尚未开 PR） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0932](0932-refine-result-class-and-field-reborrow.md)（C7 MoveOnly Result 的 `?`、C8 借用字段交给受信任入口）、
@@ -38,18 +38,18 @@ SPEC-0927（NET0）交付了 `NetHandle` release token、`TcpListener.bind/local
 候选稿 §0 列出进入 NET1 正式实现的门禁：NET0 用户侧验收（C1/C3/C7/C8 在同一候选上通过）、IPv6
 主机预检（#845 合入 d64cd737f）、独占缓冲区与 token 探针、循环栈槽增长缺陷（#858 修复）。截至
 2026-12-14 前三项与新增前置均已满足（NET0 用户侧验收在候选分支 `codex/net1-tcp` 上通过；main 上
-随 #855 合入复跑），Guide 启用仍待接口与跨平台合同独立确认。
+随 #855 合入复跑），Guide 已于 2026-12-15 以 v0.87 启用。
 
 NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operation::Net` 与授权标准源
 `koven/net/net.ko`，只追加隐藏原语、runtime helper 与公开 Koven 源码表面。
 
 ## 3. 范围与需求
 
-分三步在 `codex/net1-tcp` 上交付，各步独立验收；三步完成后才提请 Guide 启用。
+分三步在 `codex/net1-tcp` 上交付，各步独立验收；三步完成后以 Guide v0.87 启用。
 
 ### 3.1 第 1 步（已完成，提交 `eaf9e8f21`）
 
-- **公开表面**（`net.ko`，Guide 未启用）：
+- **公开表面**（`net.ko`，Guide v0.87 启用）：
   - `TcpStream`：只持有私有 `NetHandle` 字段的 value class，与 `TcpListener` 同为 MoveOnly 资源；用户不能
     构造、解构或命名 token。
   - `TcpStream.connect(addr: SocketAddr): Result<TcpStream, NetError>`（companion）：失败时
@@ -125,7 +125,7 @@ NET1 不新增编译路径：沿用普通 Unit → SSA Refine、单一 `Operatio
 `NetErrorKind` 公开追加 `ConnectionRefused`、`ConnectionReset`、`BrokenPipe`，分别对应 ECONNREFUSED、
 ECONNRESET、EPIPE；`net.ko` 的 `netStatusError` 与 runtime 状态码表同步追加。ECONNABORTED、ENOTCONN、
 EHOSTUNREACH、ENETUNREACH 及其他未冻结 errno 仍报 `Other`。映射在 Spec 冻结前用受控拒绝和断链证据
-在两宿主上确定；原始 errno 与描述文本不作分支合同。Guide 启用账本须写明本次追加，用户对
+在两宿主上确定；原始 errno 与描述文本不作分支合同。[v0.87 启用账本](../../archive/migrations/v0.87-enablement.md)已写明本次追加，用户对
 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
 
 实施：三个 case 追加在 `Other` 之后（既有 case 序号不变），runtime 状态码 -7／-8／-9 与之一一对应
@@ -192,7 +192,7 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 2. [ ] 第 1 步 macOS 证据 → 验证：CI `macos-15` 定向运行 `net_stream`
 3. [x] 第 2 步：读写、全写、半关闭、端点查询 → 验证：§5 第 2 步条目（未勾项见 §5）
 4. [x] 第 3 步：公开三个错误 case → 验证：§5 第 3 步条目（macOS 待 CI）
-5. [ ] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，提请 Guide 启用 → 验证：`check_docs.py`
+5. [x] 同步 Architecture（`ssa-codegen-runtime.md`）与本 Spec 验收记录，Guide v0.87 启用（用户 2026-12-15「启用 Guide」） → 验证：`check_docs.py`
 
 ## 8. 提交计划
 
@@ -201,11 +201,11 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 | 1 | 第 1 步（已提交 `eaf9e8f21`） | `net: add TcpStream connect/close and TcpListener.accept (NET1 step 1)` |
 | 2 | 第 2 步原语、runtime 与 native 测试 | `feat(net): TcpStream 读写、半关闭与端点查询 (SPEC-0971)` |
 | 3 | 第 3 步错误分类 | `feat(net): NetErrorKind 追加连接拒绝、重置与断管 (SPEC-0971)` |
-| 4 | Guide 启用（单独决定，版本号取空号） | 随启用账本另行提交 |
+| 4 | Guide v0.87 启用 | `docs(guide): 启用 v0.87 的同步 TCP 流并冻结 v0.83` |
 
 ## 9. 未决问题
 
-- Guide 启用：接口与跨平台合同待独立确认；版本号启用时取 main 的下一个空号，本 Spec 不预留。
+- Guide 版本号：取 v0.87（v0.84–v0.86 已被打开的 PR 使用）；合入 main 前若被占用，按惯例顺延改号。
 
 ### 已知边界（依赖其他 Spec，不是 NET1 缺陷）
 

@@ -1,4 +1,4 @@
-//! NET1 第 1 步：`TcpStream` 的建立 helper（Guide 13 网络 owner，尚未在 Guide 启用）。
+//! NET1 第 1 步：`TcpStream` 的建立 helper（Guide v0.87 网络 owner，SPEC-0971）。
 //!
 //! - `i64 koven.net.tcp_connect(i64 high, i64 low, i32 family_port)`：地址编码同 `tcp_open`；
 //!   socket（Linux 原子 `SOCK_CLOEXEC`）、macOS 补 `FD_CLOEXEC` 与 `SO_NOSIGPIPE`、一次 connect。

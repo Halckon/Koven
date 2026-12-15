@@ -1,5 +1,5 @@
 //! NET1 第 2 步：`TcpStream.read`、`write`、`writeAll`、`shutdownWrite`、`localAddr`、`peerAddr`
-//! 在真实回环 socket 上的行为（尚未在 Guide 启用）。
+//! 在真实回环 socket 上的行为（Guide v0.87，SPEC-0971）。
 //!
 //! 单线程程序里收发双方都在同一进程：先写后读，数据量远小于 socket 缓冲区。大块 `writeAll` 由
 //! 测试进程的线程作为对端并发读，校验内容与总量。不以两次 send 推断两次 read：精确长度用循环累计。
