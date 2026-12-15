@@ -165,6 +165,18 @@ impl UnitDefinitionIndex {
                     );
                 }
             }
+            for safe in typed.safe_members() {
+                let expression = safe.expression();
+                let source = parsed_for_source(parsed, names, expression.source_unit())?;
+                if let Some(reference) = member_name_span(source.ast(), expression.expression())? {
+                    replace_unit_targets(
+                        &mut entries,
+                        expression.source_unit(),
+                        reference,
+                        [unit_symbol_target(names, safe.field())?],
+                    );
+                }
+            }
             let embedded = names.builtin_display_source();
             for decl in typed.signatures().declarations() {
                 if let Some(callable) = decl.callable() {
