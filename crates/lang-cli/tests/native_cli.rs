@@ -144,6 +144,12 @@ mod net_stream_faults;
 mod net_stream_io;
 #[path = "native_cli/net_stream_ipv6.rs"]
 mod net_stream_ipv6;
+#[path = "native_cli/net_udp.rs"]
+mod net_udp;
+#[path = "native_cli/net_udp_datagram.rs"]
+mod net_udp_datagram;
+#[path = "native_cli/net_udp_ipv6.rs"]
+mod net_udp_ipv6;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]

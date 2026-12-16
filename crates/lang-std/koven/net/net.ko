@@ -2,7 +2,9 @@ package koven.net
 
 // SPEC-0927：Guide v0.79 启用的 koven.net 最小网络表面（NET0）：地址值、错误类型与 TcpListener。
 // SPEC-0971：Guide v0.87 启用的同步 TCP 流（NET1）：TcpStream（connect/read/write/writeAll/shutdownWrite/
-// localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。UDP 另行启用。
+// localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。
+// SPEC-0992：未连接的同步 UDP（NET2）：UdpSocket（bind/localAddr/sendTo/receiveFrom/close）与 Datagram；
+// Guide 尚未启用，合同见 NET2 候选稿。
 
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
@@ -128,7 +130,7 @@ private fun formatIpv6(groups: Array<Int>): String {
 
 // 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
 // -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
-// 其余 Other。原始 errno 不是分支合同。
+// -10 数据报过大（NET2 内部状态，公开为 InvalidInput），其余 Other。原始 errno 与描述文本不是分支合同。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
@@ -153,6 +155,9 @@ private fun netStatusError(status: Int, own operation: String, endpoint: SocketA
     }
     if (status == -9) {
         return NetError(NetErrorKind.BrokenPipe, operation, endpoint, "broken pipe")
+    }
+    if (status == -10) {
+        return NetError(NetErrorKind.InvalidInput, operation, endpoint, "datagram too large")
     }
     return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
 }
@@ -333,6 +338,73 @@ public value class TcpStream(private val handle: NetHandle) {
         val status = netClose(handle)
         if (status < 0) {
             return Err(netStatusError(status, "TcpStream.close", null))
+        }
+        return Ok(netClosed())
+    }
+}
+
+// NET2 接收结果：count 为写入调用方数组的字节数，source 为发送方端点，truncated 表示原报文比数组长、
+// 超出部分已丢弃。构造器公开，用户构造的值不受上述约束。
+public value class Datagram(public val count: Int, public val source: SocketAddr, public val truncated: Boolean)
+
+// 受信任入口：共享借用 token 与数组，把整个数组作为一个数据报发往 addr。目标端口 0 在此拒绝、不调用
+// 宿主；宿主只在计数等于数组长度时成功（不补发）。失败的 endpoint 为目标地址。
+private fun netSendDatagram(handle: NetHandle, bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError> {
+    if (addr.port.toInt() == 0) {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
+    }
+    val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+    val count = netSendTo(handle, bytes, netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "UdpSocket.sendTo", addr))
+    }
+    return Ok(netClosed())
+}
+
+// 受信任入口：共享借用 token、独占借用调用方数组与地址数组，一次宿主调用取走一个数据报。空数组在此
+// 拒绝、不调用宿主、不取走报文。raw[0..19) 为来源端点（同 netLocalAddr 编码），raw[19] 为截断标志。
+private fun netReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>): Result<Datagram, NetError> {
+    if (buffer.size == 0) {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.receiveFrom", null, "receive buffer is empty"))
+    }
+    var raw = Array<UByte>(20, { index -> 0u })
+    val count = netReceiveFrom(handle, &buffer, &raw)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "UdpSocket.receiveFrom", null))
+    }
+    return Ok(Datagram(count.toInt(), netDecodeAddr(raw), raw[19] == 1u))
+}
+
+// 未连接 UDP owner（NET2）。与 TcpListener 相同：关闭权只由私有 release token 持有，显式 close 与析构
+// 共享同一 token，宿主 close 至多一次。bind 不设地址复用；IPv6 仅 IPv6。所有操作同步阻塞。
+public value class UdpSocket(private val handle: NetHandle) {
+    companion {
+        public fun bind(addr: SocketAddr): Result<UdpSocket, NetError> {
+            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+            val fd = netUdpOpen(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            if (fd < 0L) {
+                return Err(netStatusError(fd.toInt(), "UdpSocket.bind", addr))
+            }
+            return Ok(UdpSocket(netAdopt(fd)))
+        }
+    }
+
+    public fun localAddr(): Result<SocketAddr, NetError> =
+        netReadLocalAddr(this.handle, "UdpSocket.localAddr")
+
+    // 整个数组作为一个数据报；空数组发出零长度数据报。成功不表示对端收到。
+    public fun sendTo(bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError> =
+        netSendDatagram(this.handle, bytes, addr)
+
+    // 阻塞到取走一个数据报；只写元素，不改长度。count 0 表示空报文，不是 EOF。
+    public fun receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError> =
+        netReceiveDatagram(this.handle, &buffer)
+
+    public own fun close(): Result<Unit, NetError> {
+        val (handle) = this
+        val status = netClose(handle)
+        if (status < 0) {
+            return Err(netStatusError(status, "UdpSocket.close", null))
         }
         return Ok(netClosed())
     }

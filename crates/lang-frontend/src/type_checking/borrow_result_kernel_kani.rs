@@ -16,10 +16,11 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 39 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 覆盖全部 42 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
-/// 以及 SPEC-0965 的 `directoryLoad` 与 SPEC-0969 的 `processExit`。
+/// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit` 与 SPEC-0992（NET2）的
+/// `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -43,6 +44,9 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         36 => StandardPrimitiveKind::NetPeerAddr,
         37 => StandardPrimitiveKind::File(FileOperation::DirectoryLoad),
         38 => StandardPrimitiveKind::File(FileOperation::ProcessExit),
+        39 => StandardPrimitiveKind::NetUdpOpen,
+        40 => StandardPrimitiveKind::NetSendTo,
+        41 => StandardPrimitiveKind::NetReceiveFrom,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -123,15 +127,16 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 }
 
 #[kani::proof]
-// 参数切片至多 3 项，Math 臂的 `iter().all` 需要显式展开界，否则 CBMC 无界展开。
-#[kani::unwind(4)]
+// 参数切片至多 5 项（NET2 的 `netSendTo`），Math 臂的 `iter().all` 与 File 臂的 `iter().any`
+// 需要显式展开界，否则 CBMC 无界展开。
+#[kani::unwind(6)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 39);
+    kani::assume(tag < 42);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
-    assert!(!params.is_empty() && params.len() <= 3);
+    assert!(!params.is_empty() && params.len() <= 5);
     assert!(!matches!(result, PrimitiveOperandType::Bytes));
 
     match kind {
@@ -227,7 +232,9 @@ fn verify_text_primitive_signatures_exhaustive() {
                 matches!(result, PrimitiveOperandType::Builtin(builtin) if builtin == expected)
             );
         }
-        StandardPrimitiveKind::NetTcpOpen | StandardPrimitiveKind::NetTcpConnect => {
+        StandardPrimitiveKind::NetTcpOpen
+        | StandardPrimitiveKind::NetTcpConnect
+        | StandardPrimitiveKind::NetUdpOpen => {
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
@@ -309,6 +316,43 @@ fn verify_text_primitive_signatures_exhaustive() {
                 PrimitiveOperandType::Builtin(BuiltinType::Int)
             ));
             assert!(kind.consumes_operands());
+        }
+        StandardPrimitiveKind::NetSendTo => {
+            assert_eq!(params.len(), 5);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[4],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
+        }
+        // NET2：调用方数组与地址数组是两个独占借用；token 仍为共享借用。
+        StandardPrimitiveKind::NetReceiveFrom => {
+            assert_eq!(params.len(), 3);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(params[2], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
         }
     }
 }

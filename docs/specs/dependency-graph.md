@@ -219,6 +219,7 @@ subgraph Gactive["现行 active"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S0969["S0969<br/>koven.system.exitProcess"]
   S0971["S0971<br/>NET1 同步 TCP 流"]
+  S0992["S0992<br/>NET2 同步未连接 UDP"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -423,6 +424,7 @@ S0909 --> S0910
 S0909 --> S0947
 S0912 --> S0913
 S0927 --> S0971
+S0927 --> S0992
 S0931 --> S0954
 S0932 --> S0943
 S0932 --> S0945
@@ -433,6 +435,7 @@ S0933 --> S0971
 S0935 --> S0971
 S0940 --> S0961
 S0943 --> S0971
+S0971 --> S0992
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -686,6 +689,7 @@ ARCH --> S0964
 | SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
 | SPEC-0969 | active | [0969-exit-process.md](active/0969-exit-process.md) |
 | SPEC-0971 | active | [0971-net1-tcp-stream.md](active/0971-net1-tcp-stream.md) |
+| SPEC-0992 | active | [0992-net2-udp-datagram.md](active/0992-net2-udp-datagram.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

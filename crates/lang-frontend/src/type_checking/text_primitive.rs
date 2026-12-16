@@ -57,6 +57,15 @@ pub enum StandardPrimitiveKind {
     NetShutdownWrite,
     /// NET1: `netPeerAddr(handle, &raw)`：同 `NetLocalAddr` 的数组编码，读对端地址（getpeername）。
     NetPeerAddr,
+    /// SPEC-0992（NET2）: `netUdpOpen(high, low, familyPort)`：数据报 socket + 选项 + bind（不 listen、
+    /// 不设地址复用）；编码与返回同 `NetTcpOpen`。
+    NetUdpOpen,
+    /// NET2: `netSendTo(handle, bytes, high, low, familyPort)`：整个数组作为一个数据报发往目标；
+    /// token 与数组共享借用，返回发送计数或负状态码。
+    NetSendTo,
+    /// NET2: `netReceiveFrom(handle, &buffer, &raw)`：取走一个数据报写入 `buffer` 前缀，来源端点按
+    /// `NetLocalAddr` 的编码写入 `raw[0..19)`、截断标志写入 `raw[19]`；两个数组都独占借用。
+    NetReceiveFrom,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -218,6 +227,9 @@ impl StandardPrimitiveKind {
             Self::NetWrite => (&[NetHandle, Bytes, B(Int)], B(Long)),
             Self::NetShutdownWrite => (&[NetHandle], B(Int)),
             Self::NetPeerAddr => (&[NetHandle, Bytes], B(Int)),
+            Self::NetUdpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetSendTo => (&[NetHandle, Bytes, B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetReceiveFrom => (&[NetHandle, Bytes, Bytes], B(Long)),
         }
     }
 
@@ -226,9 +238,14 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead` 的数组是。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead` 的数组是，以及
+    /// `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
-        matches!(self, Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead) && index == 1
+        match self {
+            Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead => index == 1,
+            Self::NetReceiveFrom => index == 1 || index == 2,
+            _ => false,
+        }
     }
 
     pub(crate) fn is_authorized_source(
@@ -253,7 +270,10 @@ impl StandardPrimitiveKind {
             | Self::NetRead
             | Self::NetWrite
             | Self::NetShutdownWrite
-            | Self::NetPeerAddr => environment.primitive_sources.net == Some(source),
+            | Self::NetPeerAddr
+            | Self::NetUdpOpen
+            | Self::NetSendTo
+            | Self::NetReceiveFrom => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }
