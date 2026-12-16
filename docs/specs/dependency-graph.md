@@ -224,6 +224,7 @@ subgraph Gactive["现行 active"]
   S0974["S0974<br/>koven.math 的 pow 可信扩展（E8 部分）"]
   S0980["S0980<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
   S0992["S0992<br/>NET2 同步未连接 UDP"]
+  S1032["S1032<br/>NET3 主机名解析"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -429,6 +430,7 @@ S0909 --> S0947
 S0912 --> S0913
 S0927 --> S0971
 S0927 --> S0992
+S0927 --> S1032
 S0931 --> S0954
 S0932 --> S0943
 S0932 --> S0945
@@ -440,6 +442,8 @@ S0935 --> S0971
 S0940 --> S0961
 S0943 --> S0971
 S0971 --> S0992
+S0971 --> S1032
+S0992 --> S1032
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -698,6 +702,7 @@ ARCH --> S0964
 | SPEC-0974 | active | [0974-math-pow-extensions.md](active/0974-math-pow-extensions.md) |
 | SPEC-0980 | active | [0980-collection-algorithms-batch-a.md](active/0980-collection-algorithms-batch-a.md) |
 | SPEC-0992 | active | [0992-net2-udp-datagram.md](active/0992-net2-udp-datagram.md) |
+| SPEC-1032 | active | [1032-net3-host-resolution.md](active/1032-net3-host-resolution.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
