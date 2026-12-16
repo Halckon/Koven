@@ -122,6 +122,7 @@ pub(super) fn prepare(
     captures: &[&UnitClosureCaptureDescriptor],
     caller_ordinal: usize,
     lambda_body: StatementId,
+    result_expression: Option<ExpressionId>,
     return_type: UnitTypeId,
     lambda_entry: Vec<EntityType>,
     param_symbols: Vec<UnitSymbolId>,
@@ -130,7 +131,24 @@ pub(super) fn prepare(
 ) -> Result<Layout, LoweringError> {
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
     if captures.len() != receipt.capture_order.len()
-        || builtin_type(typed, return_type) != Some(BuiltinType::Unit)
+        || !matches!(
+            builtin_type(typed, return_type),
+            Some(
+                BuiltinType::Unit
+                    | BuiltinType::Boolean
+                    | BuiltinType::Char
+                    | BuiltinType::Byte
+                    | BuiltinType::Short
+                    | BuiltinType::Int
+                    | BuiltinType::Long
+                    | BuiltinType::UByte
+                    | BuiltinType::UShort
+                    | BuiltinType::UInt
+                    | BuiltinType::ULong
+                    | BuiltinType::Float
+                    | BuiltinType::Double
+            )
+        )
         || lambda_entry.len() != param_symbols.len()
         || lambda_entry.len() != param_modes.len()
         || call.source_unit() != receipt.formation.source_unit()
@@ -195,7 +213,7 @@ pub(super) fn prepare(
         thunk: RefineThunk {
             expression: receipt.formation,
             enclosing: None,
-            result: None,
+            result: result_expression,
             body: lambda_body,
             environment: None,
             direct_capture_call: Some(call),
@@ -239,13 +257,32 @@ pub(in crate::ssa::unit_lower) fn declare(
         let Some(SsaTypeKind::CallableView { signature }) = module.type_kind(view) else {
             return Err(missing());
         };
+        // Both results stay plain scalars (or Unit): the private worker returns exactly
+        // the ordinary worker's values and the thunk exactly the callback view's.
+        let scalar = |module: &Module, types: &[crate::ssa::model::SsaTypeId]| {
+            types.len() <= 1
+                && types.iter().all(|&ty| {
+                    matches!(
+                        module.type_kind(ty),
+                        Some(
+                            SsaTypeKind::Boolean
+                                | SsaTypeKind::Char
+                                | SsaTypeKind::Integer { .. }
+                                | SsaTypeKind::Float32
+                                | SsaTypeKind::Float64
+                        )
+                    )
+                })
+        };
+        let worker_returns = ordinary.return_types.clone();
+        let thunk_returns = signature.returns.clone();
         if ordinary.receiver.is_some()
             || ordinary.never_returns
-            || !ordinary.return_types.is_empty()
+            || !scalar(module, &worker_returns)
             || ordinary.borrow_return.is_some()
             || ordinary.carrier_return.is_some()
             || signature.parameters != layout.lambda_entry
-            || !signature.returns.is_empty()
+            || !scalar(module, &thunk_returns)
             || signature.never_returns
         {
             return Err(missing());
@@ -258,22 +295,23 @@ pub(in crate::ssa::unit_lower) fn declare(
         );
         let mut thunk_parameters = layout.capture_entry.clone();
         thunk_parameters.extend_from_slice(&layout.lambda_entry);
-        let register = |module: &mut Module, suffix, parameter_types| {
+        let register = |module: &mut Module, suffix, parameter_types, return_types: Vec<_>| {
+            let result_builtin = return_types.is_empty().then_some(BuiltinType::Unit);
             super::super::planned_declarations::register_checked_function_signature(
                 module,
                 super::super::planned_declarations::CheckedFunctionSignature {
                     name: format!("{}.{suffix}", layout.name),
                     receiver: None,
-                    return_types: Vec::new(),
+                    return_types,
                     parameter_types,
-                    result_builtin: Some(BuiltinType::Unit),
+                    result_builtin,
                     borrow_return: None,
                     span: layout.span,
                 },
             )
         };
-        let worker = register(module, "worker", parameters)?;
-        let thunk = register(module, "thunk", thunk_parameters)?;
+        let worker = register(module, "worker", parameters, worker_returns)?;
+        let thunk = register(module, "thunk", thunk_parameters, thunk_returns)?;
         declarations.insert(
             site,
             Declaration {

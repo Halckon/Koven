@@ -55,7 +55,6 @@ impl Builder<'_, '_> {
             || self.inputs.loop_resource.is_some()
             || self.inputs.borrow_return.is_some()
             || self.inputs.carrier_return.is_some()
-            || !self.is_unit(self.inputs.return_type)
         {
             return Err(invalid());
         }

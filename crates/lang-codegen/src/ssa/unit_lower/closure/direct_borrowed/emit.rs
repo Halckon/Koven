@@ -54,7 +54,15 @@ impl Declaration {
             || plan.receiver.is_some()
             || !plan.instance.key().callable_arguments().is_empty()
             || plan.instance.key().static_self().is_some()
-            || signature.return_type() != plan.return_type
+            || crate::ssa::unit_plan::resolve_concrete_type(
+                context.typed,
+                signature.return_type(),
+                plan.instance.substitutions(),
+                None,
+                self.layout.span,
+            )
+            .ok()
+                != Some(plan.return_type)
             || extension
                 .into_iter()
                 .map(Some)

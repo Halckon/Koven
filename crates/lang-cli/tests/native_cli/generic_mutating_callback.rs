@@ -78,6 +78,33 @@ fun main() {
     );
 }
 
+/// 有标量返回值的可变捕获回调：调用方与私有 worker 之间按普通直接调用交换返回值；
+/// 泛型累加器以 `own` 交接（用户自写的 fold 形状，回调直接调用、不经转交）。
+#[test]
+fn value_returning_mutating_callbacks_exchange_scalar_results() {
+    assert_both_native_entries(
+        r#"fun <T, R : Copyable> fold2(xs: List<T>, own initial: R, operation: (own R, T) -> R): R {
+    var acc = initial
+    for (x in xs) { acc = operation(acc, x) }
+    return acc
+}
+fun count(xs: List<Int>, keep: (Int) -> Boolean): Int {
+    var n = 0
+    for (x in xs) { if (keep(x)) { n = n + 1 } }
+    return n
+}
+fun main() {
+    var calls = 0
+    var seen = 0L
+    val total = fold2(listOf(1, 2, 3), 10) { acc, x -> calls = calls + 1; acc + x }
+    val kept = count(listOf(1, 5, 9)) { x -> seen = seen + 1L; x > 3 }
+    println("${total} ${calls} ${kept} ${seen}")
+}
+"#,
+        b"16 3 2 3\n",
+    );
+}
+
 fn assert_build_unsupported(source_text: &str) {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");

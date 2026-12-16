@@ -434,6 +434,7 @@ pub(in crate::ssa) fn declare(
                     &capture_facts,
                     ordinal,
                     *body,
+                    result_expression,
                     return_type,
                     callable_parameter_types,
                     parameter_symbols,

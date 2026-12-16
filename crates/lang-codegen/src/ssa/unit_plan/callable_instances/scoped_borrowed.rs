@@ -162,7 +162,6 @@ impl Evidence {
         self.invocations
             .entry(formal)
             .or_insert_with(|| {
-                let unit = typed.types().builtin(BuiltinType::Unit)?;
                 let mut invokes = BTreeSet::new();
                 for &(source, span) in refs.get(&formal)? {
                     if source != worker.source_unit || !span_contains(worker.span, span) {
@@ -173,7 +172,8 @@ impl Evidence {
                     if !span_contains(worker.span, call_span)
                         || calls.nested_in_lambda(call_span)
                         || invocation.target() != UnitCallTarget::FunctionValue
-                        || invocation.return_type() != unit
+                        // Generic templates type the invocation by the formal's own
+                        // return parameter; lowering checks the concrete thunk return.
                         || invocation.receiver().is_some()
                         || invocation.borrow_return().is_some()
                         || invocation.aborts()
@@ -245,17 +245,29 @@ impl CallablePlanner<'_> {
             || !receiver_ok
             || call.borrow_return().is_some()
             || call.aborts()
-            || call.return_type() != unit
             || self.owned.call_may_dispatch(site) != Some(true)
         {
             return None;
         }
-        if template.owner.is_some() || !signature.has_body() || signature.return_type() != unit {
+        if template.owner.is_some() || !signature.has_body() {
             return None;
         }
         // Generic callees are monomorphized per instance: compare against the formal's
         // concrete type under this worker's own substitutions.
         let worker_substitutions = self.substitutions(worker, template.span).ok()?;
+        // A value-returning worker or callback is admitted only for plain scalar results;
+        // the caller and the private worker then exchange that value like any direct call.
+        let worker_return = resolve_concrete_type(
+            self.typed,
+            signature.return_type(),
+            &worker_substitutions,
+            None,
+            template.span,
+        )
+        .ok()?;
+        if worker_return != call.return_type() || !self.scalar_or_unit(worker_return, unit) {
+            return None;
+        }
 
         let parsed_caller = self.parsed.get(site.source_unit().index())?;
         let expressions = parsed_caller.ast().expressions();
@@ -335,7 +347,7 @@ impl CallablePlanner<'_> {
                 || self.typed.expression_type(formation) != Some(expected)
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, ..
-                }) if *return_type == unit)
+                }) if self.scalar_or_unit(*return_type, unit))
                 || !matches!(
                     expressions.get(formation.expression()).ok()?.payload(),
                     Expression::Lambda {
@@ -370,5 +382,26 @@ impl CallablePlanner<'_> {
             });
         }
         proof
+    }
+
+    fn scalar_or_unit(&self, ty: UnitTypeId, unit: UnitTypeId) -> bool {
+        ty == unit
+            || matches!(
+                self.typed.types().get(ty),
+                Some(UnitTypeKind::Builtin(
+                    BuiltinType::Boolean
+                        | BuiltinType::Char
+                        | BuiltinType::Byte
+                        | BuiltinType::Short
+                        | BuiltinType::Int
+                        | BuiltinType::Long
+                        | BuiltinType::UByte
+                        | BuiltinType::UShort
+                        | BuiltinType::UInt
+                        | BuiltinType::ULong
+                        | BuiltinType::Float
+                        | BuiltinType::Double
+                ))
+            )
     }
 }
