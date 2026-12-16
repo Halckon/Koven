@@ -283,7 +283,11 @@ class RunOkProbeSanitizers(unittest.TestCase):
         live = sorted(name for name, spec in expectations.items() if spec["kind"] == "run_ok")
         self.assertEqual(sorted(producer.select_all_run_ok()), live)
         self.assertIn("s02_pair_builtin", live)
-        self.assertNotIn("p27_thread", producer.select_all_run_ok())
+        # 非 run_ok 的 oracle（compile_fail、runtime_abort、known_unimplemented）不得被选中；
+        # 从 oracle 动态取例，避免某个 probe 转为 run_ok 后断言失效（p27_thread 已由 SPEC-0963 转为 run_ok）。
+        others = sorted(name for name, spec in expectations.items() if spec["kind"] != "run_ok")
+        self.assertTrue(others)
+        self.assertTrue(set(others).isdisjoint(producer.select_all_run_ok()))
 
     def test_standard_sources_of_pair_and_path_probes_are_bound_sidecars(self):
         # SPEC-0953：Pair 与独立 import Path 的 probe 需要随导出一起核对的标准源输入。
