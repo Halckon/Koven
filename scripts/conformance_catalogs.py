@@ -52,6 +52,7 @@ DIAGNOSTIC_SYMBOL_CATALOG: dict[str, str] = {
     "L0089": "NO_COMMON_BRANCH_TYPE",
     "L0112": "WHEN_BRANCH_TYPE",
     "L0117": "INVALID_BOX_ARGUMENT",
+    "L0131": "USE_AFTER_MOVE",
     "L0132": "PARTIAL_MOVE",
     "L0133": "MOVE_FROM_BORROWED_BINDING",
     "L0135": "LOAN_CONFLICT",
@@ -64,6 +65,7 @@ DIAGNOSTIC_SYMBOL_CATALOG: dict[str, str] = {
     "L0165": "FINAL_TYPE_ANALYSIS_INCOMPLETE",
     "L0167": "UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE",
     "L0171": "DISCARDED_RESULT",
+    "L0172": "DESTRUCTURING_WITHOUT_COMPONENTS",
 }
 
 VALID_EXPECTATION_KINDS = frozenset(
@@ -330,6 +332,9 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
     "query_pipeline": "07-calls-lambdas-closures.md",
     "dag_refcount": "10-ownership-borrowing-drop.md",
     "worker_pipeline": "13-program-runtime-standard-library.md",
+    "text_pipeline_v2": "13-program-runtime-standard-library.md",
+    "enum_resource_custody": "10-ownership-borrowing-drop.md",
+    "net_listener_lifecycle": "13-program-runtime-standard-library.md",
 }
 
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
@@ -337,7 +342,7 @@ UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
 
-# Explicit mapping from all 10 V1 acceptance programs to blocking item IDs in docs/roadmap/v1.json.
+# Explicit mapping from all 13 V1 acceptance programs to blocking item IDs in docs/roadmap/v1.json.
 PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "config_parse": [],
     "expr_eval": [],
@@ -349,6 +354,9 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "query_pipeline": [],
     "dag_refcount": [],
     "worker_pipeline": [],
+    "text_pipeline_v2": [],
+    "enum_resource_custody": [],
+    "net_listener_lifecycle": [],
 }
 
 # Strict per-program marker allowlist: a different marker means the failure stage moved
@@ -367,6 +375,9 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "query_pipeline": [],
     "dag_refcount": [],
     "worker_pipeline": [],
+    "text_pipeline_v2": [],
+    "enum_resource_custody": [],
+    "net_listener_lifecycle": [],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {
@@ -380,6 +391,9 @@ PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {
     "query_pipeline": "combines generic interface-bound sumScores, by delegation, value class Equatable/Hashable Map keys with named destructuring, mutating/move closures, ::fn ref, borrow return, Double, and toIntOrNull",
     "dag_refcount": "exercises Rc<T> shared ownership DAG (.share/.value) and composite deinit drop ordering across Rc, Box<enum>, and MutableList",
     "worker_pipeline": "runs restricted concurrency via thread(move { }), channel<String>() named destructuring, Sender.clone(), Transferable String ownership transfer, join(), and implicit scope join",
+    "text_pipeline_v2": "combines koven.text trim/contains/startsWith/endsWith/indexOf/substring and StringBuilder/buildString with Equatable<T> bound checks and main(): Result",
+    "enum_resource_custody": "exercises enum payload consumption via when, inout lambda mutations, nested member assignment, generic companion factory, and deterministic deinit custody across branches",
+    "net_listener_lifecycle": "binds a loopback TcpListener via TcpListener.bind, borrows localAddr before explicit close, and validates Result/NetError lifecycle",
 }
 
 SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
@@ -622,6 +636,23 @@ PROGRAM_PREREQUISITE_PROBES: dict[str, list[str]] = {
         "p31_string_ops",
         "z09_named_destructure",
     ],
+    "text_pipeline_v2": [
+        "z29_equatable_bound",
+        "z31_text_search_trim",
+        "z32_build_string",
+        "z41_std_error_display",
+    ],
+    "enum_resource_custody": [
+        "z33_inout_lambda",
+        "z36_nested_member_assign",
+        "z38_generic_companion_factory",
+        "z39_move_enum_consume",
+        "z43_when_resource_custody",
+    ],
+    "net_listener_lifecycle": [
+        "z42_net_listener_loopback",
+        "z44_net_borrowed_addr_before_close",
+    ],
 }
 
 
@@ -636,6 +667,9 @@ PROGRAM_README_CATALOG: dict[str, tuple[str, str]] = {
     "query_pipeline": ("泛型查询管道", "泛型 `interface` bound、`by` 接口委托、`value class` 自动哈希与按名解构、可变/`move` 闭包、`::f`、`borrow T from`、`Double`、`toIntOrNull`"),
     "dag_refcount": ("共享 DAG 析构", "`Rc<T>` 共享所有权（`.share()`/`.value`）与 `Rc`/`Box<enum>`/`MutableList` 复合 `deinit` 析构"),
     "worker_pipeline": ("受限并发管道", "`thread(move { })`、`channel<T>()` 按名解构、`Sender.clone()`、`Transferable` 转移、`join()` 与隐式 join"),
+    "text_pipeline_v2": ("文本搜索与构造", "`koven.text` `trim`/`contains`/`startsWith`/`endsWith`/`indexOf`/`substring`、`StringBuilder`/`buildString`、`Equatable<T>` bound、`TextError`/`Display`"),
+    "enum_resource_custody": ("Enum 消费与分支托管", "`when` 消费 enum payload、`inout` lambda、嵌套成员赋值、泛型 companion 工厂、`deinit` 分支托管"),
+    "net_listener_lifecycle": ("网络监听生命周期", "`koven.net.TcpListener.bind`、关闭前借用 `localAddr`、显式 `close()` 与 `NetError` 生命周期"),
 }
 
 GUIDE_SYNTAX_INDEX_DOMAINS: dict[str, tuple[int, list[str], str]] = {

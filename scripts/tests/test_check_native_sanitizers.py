@@ -449,9 +449,9 @@ int main(int argc, char **argv) {
 
 class ConformanceSanitizerTests(unittest.TestCase):
     def test_registers_every_v1_acceptance_program(self):
-        # V1/V3 require ASan/LSan evidence for all ten acceptance programs, not a subset.
+        # V1/V3 require ASan/LSan evidence for every acceptance program, not a subset.
         programs = {path.name for path in (ROOT / "conformance/programs").iterdir() if path.is_dir()}
-        self.assertEqual(len(programs), 10)
+        self.assertEqual(len(programs), 13)
         self.assertEqual(set(GATE.CONFORMANCE_PROGRAMS), programs)
 
     def test_requires_all_original_program_and_mode_inputs(self):

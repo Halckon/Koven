@@ -31,6 +31,10 @@ PRIMARY_DIAGNOSTIC_RANGES: dict[str, tuple[tuple[str, int, int, int, int], ...]]
     "z20_neg_discard_result": (("L0171", 4, 5, 4, 17),),
     "z21_neg_missing_return": (("L0088", 5, 1, 5, 2),),
     "z23_neg_borrow_escape": (("L0162", 5, 12, 5, 15),),
+    "z30_neg_equatable_ordinary_class": (("L0085", 6, 11, 6, 13),),
+    "z35_neg_destructure_non_value": (("L0172", 2, 9, 2, 15),),
+    "z40_neg_move_enum_use_after_consume": (("L0131", 12, 9, 12, 10),),
+    "z45_neg_loop_lambda_error_order": (("L0133", 8, 19, 8, 20),),
 }
 
 _PRIMARY_DIAGNOSTIC = re.compile(
