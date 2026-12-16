@@ -231,6 +231,11 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 | `cargo test -p lang-frontend --test net_frontend_types` | 12 passed（新增 2） | — |
 | `cargo test -p lang-frontend --lib -- type_checking::tests borrow_result_kernel text_primitive primitive` | 19 passed（含原语绑定表与 `net_primitive_signatures_exchange_only_scalars_and_tokens`） | — |
 | Linux ASan／LSan | 5 个程序 × 单文件／项目 = 10 例，ASan 与 LSan 均退出 0、stdout 逐字节等于 expected、stderr 为空；ASan IR 含 191 处 `__asan_report` 检查 | `KOVEN_SANITIZER_NET_RESOLVE_ARTIFACTS=… cargo test -p lang-codegen --lib net_resolve_programs` 导出，按 `check_native_sanitizers.py` 的 `check_clean_llvm` 步骤以 `/opt/llvm21` clang 手动编译运行（同 SPEC-0992） |
+| `cargo test -p lang-frontend --lib --no-fail-fast` | 1275 passed，0 failed，15 ignored | — |
+| `cargo test -p lang-codegen --lib --no-fail-fast` | 4153 passed，0 failed，76 ignored | — |
+| `cargo test -p lang-cli --bins --no-fail-fast` | 100 passed，2 failed：`project::tests` 的 `unreadable_*` 2 例（以 root 运行，环境失败）；`source_identity_tests` 改为断言 net 源取得文本原语授权 | — |
+| `cargo test -p lang-cli --test native_cli --no-fail-fast` | 565 passed，7 failed：均为本机无 IPv6 的 `environment blocked:`（同上 7 例） | 在提交 `eee400f65` 上运行 |
+| `cargo test -p lang-cli --tests --no-fail-fast -- --skip net_ipv6_preflight` | 903 passed，6 failed，3 例按过滤跳过：失败均为环境失败——`unreadable_*` 2 例（root）、`net_stream_ipv6` 2、`net_udp_ipv6` 2（无 IPv6）；`single_unit_cli` 15 例全过 | 在提交 `697edf99a` 上运行；跳过的是同为无 IPv6 环境失败的 `net_ipv6_preflight` 3 例 |
 | `kovenc build` 直接构建共用程序集与垫片程序 | 5 个共用程序输出逐字节等于期望；`RESOLVER`／`CONNECTOR`／`WRITER` 构建通过 | 实现中排查 E3 形状用（§6 已知边界） |
 | `cargo fmt --all -- --check`；`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 | — |
 | `python3 scripts/check_rust_sizes.py --base 936652a9d`；`git diff --check` | 通过（新增与修改文件均 ≤ 1000 行） | — |
