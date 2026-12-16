@@ -20,6 +20,8 @@ pub(crate) enum FileCall<L, V> {
     ReadLine { limit: V },
     /// SPEC-0965：`directoryLoad(path, maxEntries)`：枚举目录到与 `Load` 相同布局的句柄，或返回负码。
     DirectoryLoad { path: L, limit: V },
+    /// SPEC-0969：`processExit(status)`：立即结束整个进程，不返回（名义结果为 Int）。
+    ProcessExit { status: V },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -55,6 +57,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 path: loan(path)?,
                 limit: value(limit)?,
             },
+            Self::ProcessExit { status } => FileCall::ProcessExit {
+                status: value(status)?,
+            },
         })
     }
 
@@ -83,6 +88,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::ReadLine { limit }
             | Self::DirectoryLoad { limit, .. } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
+            Self::ProcessExit { status } => vec![status],
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::Write { .. } => Vec::new(),
         }

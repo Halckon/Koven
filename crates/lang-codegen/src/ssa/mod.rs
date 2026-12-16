@@ -284,6 +284,8 @@ pub(in crate::ssa) mod range_lowering_tests;
 mod text_copy_tests;
 #[cfg(test)]
 pub(in crate::ssa) mod text_extension_tests;
+#[cfg(test)]
+mod trusted_extension_tests;
 
 #[cfg(test)]
 mod owned_null_cleanup_tests;

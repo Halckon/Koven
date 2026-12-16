@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，655 份）"]
+subgraph Garchive["已完成（archive，656 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -649,6 +649,7 @@ subgraph Garchive["已完成（archive，655 份）"]
   S0956["S0956<br/>用户项目测试兼容性与验收基线"]
   S0957["S0957<br/>工作区与本地源码模块"]
   S0958["S0958<br/>项目测试阶段计时与前端复用"]
+  S0959["S0959<br/>循环中根位置的栈空间复用"]
   S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
   S0965["S0965<br/>koven.io.Directory.list"]
   S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
@@ -859,10 +860,26 @@ subgraph Gactive["现行 active"]
   S0942["S0942<br/>koven.io.stdin.readLine"]
   S0943["S0943<br/>条件消费前的资源获取与可失败借用观察"]
   S0944["S0944<br/>可实测的已知限制页"]
+  S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
+  S0947["S0947<br/>object 成员调用与后缀 ? 同处一个函数的 Refine 支持"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
+  S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
+  S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
+  S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
+  S0962["S0962<br/>Comparable 的 Char、浮点实例与 String 排序"]
+  S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
+  S0964["S0964<br/>owned Elvis 作调用实参、在循环体内与读取收窄局部的回退"]
+  S0966["S0966<br/>可信扩展声明统一基底"]
+  S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
+  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
+  S0969["S0969<br/>koven.system.exitProcess"]
   S0971["S0971<br/>NET1 同步 TCP 流"]
+  S0972["S0972<br/>forEach 与集合高层基础 API（L16，不含 first/last）"]
+  S0973["S0973<br/>顺序容器包含性 in / !in（F7）"]
+  S0974["S0974<br/>koven.math 的 pow 可信扩展（E8 部分）"]
+  S0980["S0980<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2176,6 +2193,7 @@ S0781 --> S0784
 S0781 --> S0785
 S0781 --> S0797
 S0785 --> S0789
+S0789 --> S0945
 S0805 --> S0745
 S0805 --> S0851
 S0805 --> S0853
@@ -2267,6 +2285,7 @@ S0867 --> S0905
 S0868 --> S0821
 S0869 --> S0870
 S0872 --> S0875
+S0872 --> S0953
 S0873 --> S0682
 S0873 --> S0874
 S0873 --> S0876
@@ -2282,8 +2301,10 @@ S0891 --> S0758
 S0891 --> S0760
 S0891 --> S0904
 S0892 --> S0719
+S0893 --> S0954
 S0895 --> S0896
 S0896 --> S0897
+S0900 --> S0962
 S0903 --> S0839
 S0904 --> S0841
 S0905 --> S0742
@@ -2292,28 +2313,41 @@ S0905 --> S0797
 S0906 --> S0907
 S0908 --> S0909
 S0909 --> S0910
+S0909 --> S0947
 S0912 --> S0913
 S0914 --> S0915
 S0914 --> S0916
 S0915 --> S0916
 S0915 --> S0917
 S0915 --> S0918
+S0915 --> S0963
 S0916 --> S0917
 S0917 --> S0919
 S0918 --> S0919
 S0920 --> S0921
 S0920 --> S0922
+S0920 --> S0964
 S0921 --> S0922
+S0921 --> S0954
+S0921 --> S0964
+S0922 --> S0964
+S0925 --> S0953
+S0926 --> S0947
+S0926 --> S0959
 S0927 --> S0971
 S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
 S0930 --> S0956
+S0931 --> S0954
 S0932 --> S0943
+S0932 --> S0945
+S0932 --> S0961
 S0932 --> S0971
 S0933 --> S0943
 S0933 --> S0971
 S0935 --> S0971
+S0940 --> S0961
 S0943 --> S0971
 S0948 --> S0950
 S0949 --> S0950
@@ -2987,6 +3021,7 @@ S1004 --> S1006
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0958 | archive | [0958-test-frontend-reuse.md](0958-test-frontend-reuse.md) |
+| SPEC-0959 | archive | [0959-loop-root-stack.md](0959-loop-root-stack.md) |
 | SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
 | SPEC-0965 | archive | [0965-directory-list.md](0965-directory-list.md) |
 | SPEC-0970 | archive | [0970-frontend-replay.md](0970-frontend-replay.md) |
@@ -3195,10 +3230,26 @@ S1004 --> S1006
 | SPEC-0942 | active | [0942-stdin-read-line.md](../../specs/active/0942-stdin-read-line.md) |
 | SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
 | SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
+| SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](../../specs/active/0945-result-nullable-string-payload-test.md) |
 | SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
+| SPEC-0947 | active | [0947-try-on-object-member-call.md](../../specs/active/0947-try-on-object-member-call.md) |
 | SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
 | SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
+| SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](../../specs/active/0953-sanitizer-all-run-ok.md) |
+| SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](../../specs/active/0954-nullable-when-and-temporary-safe-member.md) |
+| SPEC-0961 | active | [0961-element-place-internal-errors.md](../../specs/active/0961-element-place-internal-errors.md) |
+| SPEC-0962 | active | [0962-comparable-char-float-string.md](../../specs/active/0962-comparable-char-float-string.md) |
+| SPEC-0963 | active | [0963-l11-p27-reconcile.md](../../specs/active/0963-l11-p27-reconcile.md) |
+| SPEC-0964 | active | [0964-elvis-value-delivery.md](../../specs/active/0964-elvis-value-delivery.md) |
+| SPEC-0966 | active | [0966-trusted-extensions.md](../../specs/active/0966-trusted-extensions.md) |
+| SPEC-0967 | active | [0967-lambda-result-inference.md](../../specs/active/0967-lambda-result-inference.md) |
+| SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
+| SPEC-0969 | active | [0969-exit-process.md](../../specs/active/0969-exit-process.md) |
 | SPEC-0971 | active | [0971-net1-tcp-stream.md](../../specs/active/0971-net1-tcp-stream.md) |
+| SPEC-0972 | active | [0972-foreach-high-level-api.md](../../specs/active/0972-foreach-high-level-api.md) |
+| SPEC-0973 | active | [0973-sequential-container-membership.md](../../specs/active/0973-sequential-container-membership.md) |
+| SPEC-0974 | active | [0974-math-pow-extensions.md](../../specs/active/0974-math-pow-extensions.md) |
+| SPEC-0980 | active | [0980-collection-algorithms-batch-a.md](../../specs/active/0980-collection-algorithms-batch-a.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -24,6 +24,8 @@ pub(crate) fn can_bind_text_extension_by(
 }
 
 /// 精确校验 4 种受授权 `String` 标准扩展的参数列表与返回类型签名。
+/// SPEC-0966 起生产准入不再按签名白名单，只供历史单文件 oracle 与证明使用。
+#[cfg_attr(not(any(test, kani)), allow(dead_code))]
 pub(crate) fn text_extension_signature_matches(
     kind: TextExtensionKind,
     parameters: &[TextSignatureType],

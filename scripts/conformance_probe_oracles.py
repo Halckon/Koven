@@ -95,6 +95,12 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "v046_baseline_exempt": True,
         "note": "SPEC-0832: infix to constructs the canonical standard Pair in both public entry modes",
     },
+    "p27_thread": {
+        "kind": "run_ok",
+        "stdout": "thread\n",
+        "v046_baseline_exempt": True,
+        "note": "SPEC-0963: since SPEC-0915 koven.concurrent needs an explicit import; with `import koven.concurrent.*` both public entry modes print thread",
+    },
     "q03_fn_ref": {
         "kind": "run_ok",
         "stdout": "fnref\n",

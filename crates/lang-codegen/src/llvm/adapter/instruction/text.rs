@@ -277,6 +277,34 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.values.insert(*result, value.into());
             }
+            Operation::StringCompare {
+                operator,
+                left,
+                right,
+            } => {
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count("string compare", 1, results.len()));
+                };
+                let predicate = match operator {
+                    ComparisonOperator::LessThan => IntPredicate::SLT,
+                    ComparisonOperator::LessThanOrEqual => IntPredicate::SLE,
+                    ComparisonOperator::GreaterThan => IntPredicate::SGT,
+                    ComparisonOperator::GreaterThanOrEqual => IntPredicate::SGE,
+                    ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
+                        return Err(unsupported("String ordering carries only <, <=, >, >="));
+                    }
+                };
+                let value = string::compare(
+                    self.context,
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.runtime,
+                    [self.string_view(*left)?, self.string_view(*right)?],
+                    predicate,
+                    &value_name(*result),
+                )?;
+                self.values.insert(*result, value.into());
+            }
             Operation::PrintString { value } => {
                 if !results.is_empty() {
                     return Err(invalid_result_count("print string", 0, results.len()));

@@ -277,6 +277,33 @@ class RunOkProbeSanitizers(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source differs"):
                 producer.verify_exports(export, probes)
 
+    def test_all_run_ok_selects_every_live_oracle_so_new_probes_cannot_be_skipped(self):
+        # SPEC-0953：手写清单曾漏掉 22 个 run_ok probe；门禁必须按 oracle 全集选择。
+        expectations = json.loads((producer.ROOT / "conformance/expectations.json").read_text())["probes"]
+        live = sorted(name for name, spec in expectations.items() if spec["kind"] == "run_ok")
+        self.assertEqual(sorted(producer.select_all_run_ok()), live)
+        self.assertIn("s02_pair_builtin", live)
+        # 非 run_ok 的 oracle（compile_fail、runtime_abort、known_unimplemented）不得被选中；
+        # 从 oracle 动态取例，避免某个 probe 转为 run_ok 后断言失效（p27_thread 已由 SPEC-0963 转为 run_ok）。
+        others = sorted(name for name, spec in expectations.items() if spec["kind"] != "run_ok")
+        self.assertTrue(others)
+        self.assertTrue(set(others).isdisjoint(producer.select_all_run_ok()))
+
+    def test_standard_sources_of_pair_and_path_probes_are_bound_sidecars(self):
+        # SPEC-0953：Pair 与独立 import Path 的 probe 需要随导出一起核对的标准源输入。
+        inputs = release.STANDARD_PROBE_INPUTS
+        self.assertEqual(inputs["pair.ko"], ("crates/lang-std/koven/core/pair.ko",
+                                             frozenset({"s02_pair_builtin", "s03_to_pair"})))
+        self.assertIn("z07_io_path_join", inputs["path.ko"][1])
+        self.assertIn("z12_stderr_write", inputs["path.ko"][1])
+
+    def test_fixed_stack_registry_keeps_every_previously_registered_probe(self):
+        # SPEC-0953 回归：增补固定栈登记时曾误删 z06，导致其应用访存在 Linux 上失去 ASan 见证。
+        for probe in ("z06_text_lines_split", "z10_main_result_ok", "p03b_byte_literal_cmp",
+                      "s02_pair_builtin", "s03_to_pair", "z16_float_integer_conversion",
+                      "z18_char_code_points", "z25_float_arith"):
+            self.assertIn(probe, release.FIXED_STACK_PROBES)
+
     def test_debug_functions_retain_exact_asan_attributes_and_attachment(self):
         raw = "define void @probe() !dbg !3 {\n  ret void\n}\n"
         marked = raw.replace("!dbg", "#0 !dbg", 1) + "attributes #0 = { sanitize_address }\n"

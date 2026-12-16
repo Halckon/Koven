@@ -678,6 +678,10 @@ pub use native::{
 
 mod llvm;
 
+/// SPEC-0969：`kovenc test` 监督器与 `exitProcess` 宿主 helper 共用的标记文件环境变量名；
+/// 监督器据此区分主动退出与正常完成，不读用户输出、不看退出码。
+pub const TEST_EXIT_MARKER_VARIABLE: &str = llvm::EXIT_MARKER_VARIABLE;
+
 // Production exceptions are scoped to model witnesses and diagnostic payloads.
 // Legacy test fixtures still require a separate unused-field/helper audit.
 #[cfg_attr(not(test), deny(dead_code))]

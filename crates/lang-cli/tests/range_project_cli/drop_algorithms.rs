@@ -135,15 +135,22 @@ fn public_std_drop_algorithms_keep_empty_child_and_sibling_roots_protected() {
 
 #[test]
 fn public_std_drop_algorithms_do_not_authorize_same_named_user_sources() {
-    for declaration in [
-        "fun <T> drop(source:List<T>,count:Int):View<T> from source=rangeView(source,count,source.size)",
-        "borrow fun <T> List<T>.dropLast(count:Int):View<T> from this=rangeView(this,0,this.size-count)",
+    // 未授权 carrier producer 仍为 L0164；用户源码扩展声明按来源报 L0176（SPEC-0966）。
+    for (declaration, code) in [
+        (
+            "fun <T> drop(source:List<T>,count:Int):View<T> from source=rangeView(source,count,source.size)",
+            "L0164",
+        ),
+        (
+            "borrow fun <T> List<T>.dropLast(count:Int):View<T> from this=rangeView(this,0,this.size-count)",
+            "L0176",
+        ),
     ] {
         let project = Project::new();
         let built = project.build(&format!("package app\n{declaration}\nfun main():Unit{{}}"));
         assert!(!built.status.success(), "{built:?}");
         assert!(
-            String::from_utf8_lossy(&built.stderr).contains("L0164"),
+            String::from_utf8_lossy(&built.stderr).contains(code),
             "{built:?}"
         );
         assert!(!project.0.join("program").exists());

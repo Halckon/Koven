@@ -1,8 +1,8 @@
-# Koven v0.88：程序入口、Runtime 与标准库
+# Koven v0.92：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.88） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.88 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -90,7 +90,21 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
   stderr 写 `error: ` 加 `e.toString()` 加换行，然后析构 `e`，退出码为 `1`；写 stderr 失败时忽略。
   `error()`/abort 按 [Abort 输出合同](09-nullability-errors.md#abort-输出合同) 以 SIGABRT 终止。
   链接失败和启动失败沿用既有边界。v1 不允许 `main` 返回整数、`Nothing` 或异步结果，
-  `exitProcess` 随 IO 与进程接口另行定义，也不定义多个 package 的全局 main 搜索。
+  也不定义多个 package 的全局 main 搜索；主动结束进程用下面的 `exitProcess`。
+
+### 进程退出 `koven.system.exitProcess`
+
+`koven.system` 只提供 `fun exitProcess(status: Int): Nothing`，须显式 import（`import koven.system.exitProcess`），
+不自动进入内建环境。（v0.90）
+
+- 调用立即结束整个进程，可在任意线程调用，结果类型 `Nothing`，不返回。
+- 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束
+  正常返回），不关闭用户资源，也不额外刷新输出；本库标准输出无库缓冲，已写出的字节不受影响。这不等于句柄泄漏：
+  进程结束后描述符与内存由操作系统回收。
+- `status` 可为任意 `Int`。在现行 Linux 与 macOS 宿主上，父进程经普通等待接口观察到的退出码为 `status` 的低 8 位；
+  不承诺其他宿主。`kovenc run` 透传该退出码。
+- `kovenc test` 中，测试执行期间调用 `exitProcess` 记为 `exited`（失败），无论 `status` 为何：`exitProcess(0)` 不记为
+  passed，非零退出也不记为 returned-error，见[测试进程与报告](#测试进程与报告)。
 
 `main(args)` 必须使用一般 `String` runtime 与真实 `Array<String>` owner；不得用 literal-only
 String、Rust `String` 或宿主指针替代该 ABI。
@@ -500,9 +514,9 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 
 #### 基础数学 `koven.math`
 
-`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下表；`pow` 与其他
-以扩展形式出现的成员（如 `absoluteValue`、`sign`）随标量 receiver 的扩展声明另行启用。三角、指数与
-对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
+`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下面两表；v0.92 起 `pow` 以
+[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，其他以扩展属性形式出现的成员（如 `absoluteValue`、`sign`）
+随扩展属性另行启用。三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
 
 | 声明 | 类型 | 合同 |
 |---|---|---|
@@ -513,8 +527,26 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 | `floor(x)` / `ceil(x)` | `Float`、`Double` | 向负/正无穷取整，结果仍为浮点；NaN、无穷与 `±0.0` 原样返回 |
 | `round(x)` | `Float`、`Double` | 取最近整数，恰在两整数中间时取偶数（同 Kotlin `round`）；结果仍为浮点 |
 
-`Float` 重载按 `Float` 位宽计算与舍入，不经 `Double` 中转改变结果。除上表外，`koven.math` 不向未导入的
-文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
+`Float` 重载按 `Float` 位宽计算与舍入，不经 `Double` 中转改变结果。
+
+`pow` 扩展（v0.92，同样须 import `koven.math`）：
+
+| 声明 | 合同 |
+|---|---|
+| `borrow fun Double.pow(x: Double): Double`、`borrow fun Float.pow(x: Float): Float` | `this` 的 `x` 次幂 |
+| `borrow fun Double.pow(n: Int): Double`、`borrow fun Float.pow(n: Int): Float` | `this` 的 `n` 次幂；`n` 按其精确整数值参与，奇偶性与特殊值判定不因数值转换改变 |
+
+- 特殊值按 C11 附录 F 的 `pow`（IEEE 754-2008）：`y` 为 `±0` 时结果为 `1`（含 `this` 为 NaN）；`this` 为 `1` 时结果为 `1`
+  （含 `y` 为 NaN）；其余含 NaN 的情形为 NaN；有限负底数与有限非整数指数为 NaN；`(-1).pow(±∞)` 为 `1`；`±0`、`±∞` 底数
+  与 `±∞` 指数按该附录给出 `±0` 或 `±∞`，负底数的符号由整数指数的奇偶性决定。溢出得 `±∞`，下溢得 `±0` 或次正规数。
+  不 abort。`1.0.pow(NaN)` 与 `(-1.0).pow(±∞)` 为 `1`，与 Kotlin/JVM（`Math.pow` 为 NaN）不同。
+- 普通值的结果不保证正确舍入，也不保证跨平台逐位一致。
+- `Float.pow(x: Float)` 按 `Float` 位宽计算（`powf`）；`Float.pow(n: Int)` 是上文“`Float` 重载不经 `Double` 中转”的例外：
+  先把 `this` 与 `n` 精确转为 `Double` 计算，再按就近舍入收窄为 `Float`，以保持 `n` 的奇偶性（同 Kotlin/JVM）。
+
+除上述声明外，`koven.math` 不向未导入的文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
+`Double`/`Float` 没有同名成员 `pow`，按[查找规则](05-declarations-callables.md#可信扩展声明)直接选择扩展；
+`2.0.pow(3)` 选 `Int` 重载，`2.0.pow(3.0)` 选 `Double` 重载。
 
 #### 标准流与便利文件
 
@@ -654,7 +686,7 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 
 ### 测试进程与报告
 
-子进程从被测项目的 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
+子进程从被测项目的 manifest 所在目录运行，继承环境、空 stdin、无程序参数。每例从启动到直接子进程退出且两条输出管道收完为止计时。超时终止该进程组，继续下一例；用户 SIGINT/SIGTERM 则终止套件，回收子进程并清理临时产物。每个流持续排空，保留前 65,536 字节，分别标记截断。退出 0 为 passed，Result 入口正常退出 1 为 returned-error，调用 `exitProcess` 结束为 exited（v0.90，按测试是否正常完成判定，不看退出码），SIGABRT 为 aborted，其余非零或信号为 crashed。监督器触发时限优先记 timeout。状态判定不读用户输出。失败包含测试声明位置及捕获输出；库中 error 的原始 abort 位置仍属于库。
 
 默认逐项输出人类结果及计数。JSON 模式在 stdout 发 JSON Lines，逐条带 `schema="koven.test-event"`、整数 `version=1`。诊断和宿主错误走 stderr；语言诊断复用现有 human/JSON 机制。下列字段均必需：
 
@@ -663,5 +695,7 @@ kovenc [--message-format=human|json] test --workspace <project.toml> --member <n
 | listed | name、location（path、line、column） |
 | test | name、location、outcome、duration_ms（非负整毫秒）、exit_code、signal（直接子进程的退出码或信号数，另一项为 null）、timeout_seconds（仅 timeout 填正整秒，其余 null）、stdout、stderr、stdout_truncated、stderr_truncated；流以 UTF-8 解码，非法序列替换为 U+FFFD |
 | summary | mode（list/run）、status、selected、filtered_out、passed、failed、not_run。selected = passed + failed + not_run |
+
+v0.90 起 test 事件的 outcome 增加取值 `exited`；这是对既有取值集合的追加，`version` 仍为 1，消费方应把未知 outcome 视为失败。
 
 选集确定后发出一个终结 summary。列举成功为 listed、退出 0；执行无选中为 no-tests、退出 1；所有选中通过为 passed、退出 0；有完成用例失败为 failed、退出 1。逐例的编译、发射、链接、启动或监督故障为 error、退出 2，已有诊断按原格式写出。中断为 interrupted、退出 128 加信号编号。中断或工具故障时，已发布结果保留，尚无终态的测试计入 not_run。选集确定前不发 stdout 事件；语言诊断退出 1，选择、项目及 usage 错误退出 2，中断同样退出 128 加信号编号。

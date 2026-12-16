@@ -13,6 +13,12 @@ mod tests {
         assert!(prelude.is_file(), "lang-std 必须保留 Koven 源码真源");
         let ranges = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/algorithms/ranges.ko");
         assert!(ranges.is_file(), "通用 take 必须由标准库 Koven 源码实现");
+        let transforms =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/algorithms/transforms.ko");
+        assert!(
+            transforms.is_file(),
+            "只读集合算法必须由标准库 Koven 源码实现"
+        );
         let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/text/text.ko");
         assert!(text.is_file(), "文本公共算法必须由标准库 Koven 源码实现");
         let io_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/io/path.ko");
@@ -33,6 +39,8 @@ mod tests {
         );
         let net = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/net/net.ko");
         assert!(net.is_file(), "koven.net 必须由 Koven 源码声明");
+        let system = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/system/system.ko");
+        assert!(system.is_file(), "koven.system 必须由 Koven 源码声明");
         let assertions = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/test/assert.ko");
         assert!(
             assertions.is_file(),

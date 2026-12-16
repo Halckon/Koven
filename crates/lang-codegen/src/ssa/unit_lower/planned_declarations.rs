@@ -198,7 +198,8 @@ pub(super) fn declare(
             }
             (None, None) => None,
             (Some(_), None)
-                if callable.range_extension().is_some() || callable.text_extension().is_some() =>
+                if callable.range_extension().is_some()
+                    || callable.trusted_extension().is_some() =>
             {
                 None
             }
@@ -241,7 +242,7 @@ pub(super) fn declare(
             .map(|binding| (binding.receiver_type(), binding.receiver_span()))
             .or_else(|| {
                 callable
-                    .text_extension()
+                    .trusted_extension()
                     .map(|binding| (binding.receiver_type(), binding.receiver_span()))
             });
         if let Some((receiver_type, receiver_span)) = extension {

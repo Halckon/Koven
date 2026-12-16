@@ -3,6 +3,8 @@
 //! receiver 只求值一次；`NullBranch` 的非空 edge 经 view 借用读取字段并包成可空结果，
 //! null edge 交付 null，两边在 join 汇合。receiver 不被消费，也不在此产生 drop。
 //! 不可空 receiver（事实中 receiver 类型即 inner 类型）不分支，按普通字段读取后包成可空。
+//! SPEC-0954：可空调用临时值 receiver 先求值为 owned 包装，走同一判空汇合；它不被移出，
+//! 汇合后由前端发布的临时值 drop 统一析构（null 边上包装为空，析构不触及载荷）。
 use super::*;
 use crate::ssa::model::LoanKind;
 
@@ -25,25 +27,29 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
             receiver = inner;
         }
-        let (Expression::Name, receiver_span) = self.node(receiver)? else {
-            return Err(invalid());
-        };
-        let symbol = self.reference(receiver_span)?;
         let inner_type = self.c(fact.inner_type());
         let non_null = self.c(fact.receiver_type()) == inner_type;
-        // owned 局部使用其绑定；借用形参使用其共享 loan：可空时仅限条件判空已支持的普通 class。
-        let owner = match self.bindings.get(&symbol) {
-            Some(owner) => *owner,
-            None if non_null
-                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) =>
-            {
-                *self
-                    .borrowed
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+        let owner = match self.node(receiver)? {
+            (Expression::Name, receiver_span) => {
+                self.named_safe_receiver(receiver_span, inner_type, non_null, span)?
             }
-            None => return Err(error(LoweringErrorKind::MissingFact, span)),
+            (Expression::Call { .. }, _) if !non_null => {
+                // 不经 `required`：其 AfterExpression drop 须推迟到两条边汇合之后。
+                let source = fact.receiver().expression();
+                let owner = match self.expression_inner(source)? {
+                    Lowered::Value(owner) => owner,
+                    Lowered::Diverged => return Ok(Some(Lowered::Diverged)),
+                    Lowered::Unit => return Err(invalid()),
+                };
+                self.register_temporary(source, owner)?;
+                if self.temporaries.get(&fact.receiver()) != Some(&owner) {
+                    return Err(invalid());
+                }
+                owner
+            }
+            _ => return Err(invalid()),
         };
+
         let inner = self.ssa_type(inner_type, span)?;
         let field = self
             .types
@@ -123,6 +129,29 @@ impl Builder<'_, '_> {
         self.enter(join);
         self.receiver_drops(fact.receiver().expression())?;
         Ok(Some(Lowered::Value(result)))
+    }
+
+    /// owned 局部使用其绑定；借用形参使用其共享 loan：可空时仅限条件判空已支持的普通 class。
+    fn named_safe_receiver(
+        &mut self,
+        receiver_span: Span,
+        inner_type: UnitTypeId,
+        non_null: bool,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let symbol = self.reference(receiver_span)?;
+        match self.bindings.get(&symbol) {
+            Some(owner) => Ok(*owner),
+            None if non_null
+                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) =>
+            {
+                self.borrowed
+                    .get(&symbol)
+                    .copied()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+            }
+            None => Err(error(LoweringErrorKind::MissingFact, span)),
+        }
     }
 
     /// 经共享 loan 读取 Copyable 字段：普通类为堆 owner，字段借用经堆 payload；值类为内联聚合。

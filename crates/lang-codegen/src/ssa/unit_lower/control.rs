@@ -702,6 +702,23 @@ pub(in crate::ssa::unit_lower) mod scalar {
             expression: ExpressionId,
             span: Span,
         ) -> Result<LoweredValue, LoweringError> {
+            // SPEC-0973：顺序容器 `in` 是登记在二元节点上的普通调用，`!in` 对结果取反。
+            let call =
+                lang_frontend::type_checking::UnitExpressionId::new(self.source_unit, expression);
+            if let Some(arguments) = self
+                .typed
+                .call(call)
+                .and_then(|descriptor| descriptor.source_arguments(self.parsed))
+            {
+                let result = self.lower_call(expression, &arguments, span)?;
+                return match result {
+                    LoweredValue::Value(operand) if operator == BinaryOperator::NotIn => {
+                        let boolean = self.expression_ssa_type(expression, span)?;
+                        self.append_scalar(Operation::BooleanNot { operand }, boolean, span)
+                    }
+                    lowered => Ok(lowered),
+                };
+            }
             if let Some(result) = self.lower_nullable_comparison(expression, span)? {
                 return Ok(result);
             }
@@ -823,6 +840,16 @@ pub(in crate::ssa::unit_lower) mod scalar {
                 BinaryOperator::Equal | BinaryOperator::NotEqual => {
                     Operation::StringEqual { left, right }
                 }
+                // SPEC-0962：`<`/`<=`/`>`/`>=` 按 UTF-8 字节字典序。
+                BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual => Operation::StringCompare {
+                    operator: comparison_operator(operator)
+                        .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?,
+                    left,
+                    right,
+                },
                 _ => return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span)),
             };
             let result = self.append_scalar(operation, ty, span)?;

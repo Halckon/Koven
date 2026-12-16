@@ -3,7 +3,7 @@ use super::{nullable_argument::WhenArgument, *};
 use lang_frontend::type_checking::BuiltinType;
 
 impl Builder<'_, '_> {
-    pub(super) fn call(
+    pub(in crate::ssa::refine::build) fn call(
         &mut self,
         expression: ExpressionId,
         arguments: &[CallArgument],
@@ -85,7 +85,7 @@ impl Builder<'_, '_> {
                 .declaration(id)
                 .and_then(|signature| signature.callable())
                 .is_some_and(|callable| {
-                    callable.range_extension().is_some() || callable.text_extension().is_some()
+                    callable.range_extension().is_some() || callable.trusted_extension().is_some()
                 }),
             _ => false,
         };

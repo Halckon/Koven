@@ -184,7 +184,9 @@ impl Checker<'_, '_> {
     /// `this` of a method whose receiver is in the subset and used by value or copy.
     pub(super) fn this_expression(&mut self, expression: ExpressionId) -> bool {
         let Some(receiver) = self.inputs.receiver else {
-            return false;
+            // SPEC-0974：可信扩展没有 nominal receiver，`this` 是合成的 Borrow 形参，
+            // 与具名 Borrow 形参同样只在 Copyable 时按值读取。
+            return self.name(expression);
         };
         let ok = self.expression_type(expression) == Some(receiver.ty)
             && self.storage_type(receiver.ty)

@@ -21,6 +21,9 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (CONCURRENT_PATH, "koven.concurrent"),
         (FILE_PATH, "koven.io"),
         (NET_PATH, "koven.net"),
+        (SYSTEM_PATH, "koven.system"),
+        (TRANSFORMS_PATH, "koven.algorithms"),
+        (ITERATION_PATH, "koven.algorithms"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -49,16 +52,64 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
 
         assert!(!types.is_authorized_range_source(user));
         assert!(!types.is_authorized_range_extension_source(user));
+        assert!(!types.is_trusted_extension_source(user));
         assert!(!types.is_authorized_text_source(user));
         assert_eq!(names.builtin_source(), Some(descriptors[2].source_id()));
         assert!(types.is_authorized_range_source(descriptors[1].source_id()));
         assert!(types.is_authorized_range_extension_source(descriptors[1].source_id()));
         assert!(types.is_authorized_text_source(descriptors[3].source_id()));
-        let [_, io, pair, stdout, stderr, math, concurrent, file, net] = &descriptors[4..] else {
+        let [
+            _,
+            io,
+            pair,
+            stdout,
+            stderr,
+            math,
+            concurrent,
+            file,
+            net,
+            system,
+            transforms,
+            iteration,
+        ] = &descriptors[4..]
+        else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file and net sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms and iteration sources"
             );
         };
+        // SPEC-0980：只读集合算法源只取得范围扩展（可信扩展）身份，不取得范围 producer 或文本原语；
+        // 同键用户源不取得任何授权。
+        assert_eq!(transforms.logical_path(), Some(TRANSFORMS_PATH));
+        assert_ne!(transforms.source_id(), user);
+        assert_eq!(
+            sources.source_text(transforms.source_id()).unwrap(),
+            TRANSFORMS_TEXT
+        );
+        assert!(types.is_authorized_range_extension_source(transforms.source_id()));
+        assert!(types.is_trusted_extension_source(transforms.source_id()));
+        assert!(!types.is_authorized_range_source(transforms.source_id()));
+        assert!(!types.is_authorized_text_source(transforms.source_id()));
+        // SPEC-0972：同键用户源不取得可信扩展身份；标准 iteration 只取得扩展身份，不取得 N1a producer。
+        assert_eq!(iteration.logical_path(), Some(ITERATION_PATH));
+        assert_ne!(iteration.source_id(), user);
+        assert_eq!(
+            sources.source_text(iteration.source_id()).unwrap(),
+            ITERATION_TEXT
+        );
+        assert!(types.is_authorized_range_extension_source(iteration.source_id()));
+        assert!(types.is_trusted_extension_source(iteration.source_id()));
+        assert!(!types.is_authorized_range_source(iteration.source_id()));
+        assert!(!types.is_trusted_extension_source(user));
+        // SPEC-0969：同键用户源不取得进程退出原语授权。
+        assert_eq!(system.logical_path(), Some(SYSTEM_PATH));
+        assert_ne!(system.source_id(), user);
+        assert_eq!(
+            sources.source_text(system.source_id()).unwrap(),
+            SYSTEM_TEXT
+        );
+        assert!(types.is_authorized_system_source(system.source_id()));
+        assert!(!types.is_authorized_system_source(user));
+        assert!(!types.is_authorized_text_source(system.source_id()));
         // SPEC-0926：同键用户源不取得 file 原语或文本原语授权。
         assert_eq!(file.logical_path(), Some(FILE_PATH));
         assert_ne!(file.source_id(), user);
@@ -85,6 +136,11 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         assert_ne!(math.source_id(), user);
         assert_eq!(sources.source_text(math.source_id()).unwrap(), MATH_TEXT);
         assert!(!types.is_authorized_text_source(math.source_id()));
+        // SPEC-0974：math 源取得可信扩展身份（复用范围扩展身份）以声明 `pow`，但不取得 N1a producer；
+        // 同键用户源仍无可信扩展身份。
+        assert!(types.is_authorized_range_extension_source(math.source_id()));
+        assert!(types.is_trusted_extension_source(math.source_id()));
+        assert!(!types.is_authorized_range_source(math.source_id()));
         assert_eq!(stderr.logical_path(), Some(STDERR_PATH));
         assert_ne!(stderr.source_id(), user);
         assert_eq!(

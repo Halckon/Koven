@@ -291,7 +291,12 @@ impl Checker<'_> {
         let ast = self.parsed.ast().expressions().get(id)?;
         let span = ast.span();
         let expression = ast.payload().clone();
-        if matches!(expression, Expression::Call { .. }) {
+        // SPEC-0973：顺序容器 `in` 的二元节点同样是一次调用。
+        if matches!(expression, Expression::Call { .. })
+            || matches!(&expression, Expression::Binary { operator, .. }
+                if matches!(operator, crate::parser::BinaryOperator::In | crate::parser::BinaryOperator::NotIn)
+                    && self.typed.call(self.unit_expression(id)).is_some())
+        {
             self.entered_calls.insert(self.unit_expression(id));
         }
         let name = if matches!(expression, Expression::Name) {

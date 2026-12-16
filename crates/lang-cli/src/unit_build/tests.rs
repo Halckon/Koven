@@ -157,7 +157,9 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 .map(|unit| snapshot.sources().source_name(unit.source_id()).unwrap())
                 .collect::<Vec<_>>(),
             [
+                "koven-std/koven/algorithms/iteration.ko",
                 "koven-std/koven/algorithms/ranges.ko",
+                "koven-std/koven/algorithms/transforms.ko",
                 "koven-std/koven/concurrent/concurrent.ko",
                 "koven-std/koven/core/display.ko",
                 "koven-std/koven/core/pair.ko",
@@ -168,11 +170,13 @@ fn unit_single_entry_uses_original_user_source_after_standard_sorting() {
                 "koven-std/koven/io/stdout.ko",
                 "koven-std/koven/math/math.ko",
                 "koven-std/koven/net/net.ko",
+                "koven-std/koven/system/system.ko",
                 "koven-std/koven/text/text.ko",
                 "User.ko",
             ]
         );
-        assert_eq!(units[0].source_id(), standard);
+        // 排序后 iteration.ko 位于 ranges.ko 之前；首个追加的标准源（ranges）排第二。
+        assert_eq!(units[1].source_id(), standard);
         let user_unit = units.iter().find(|unit| unit.source_id() == user).unwrap();
         assert_ne!(user_unit.id().index(), 0);
         assert_eq!(snapshot.sources().source_name(user).unwrap(), "User.ko");

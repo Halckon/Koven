@@ -17,7 +17,10 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
 mod directory;
+mod process_exit;
 mod read_line;
+
+pub(crate) use process_exit::EXIT_MARKER_VARIABLE;
 
 const NOT_FOUND: i32 = -1;
 const PERMISSION_DENIED: i32 = -2;
@@ -43,6 +46,8 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) read_line: FunctionValue<'ctx>,
     /// SPEC-0965：`Directory.list` 枚举目录到同布局句柄（打包记录 + 偏移表）。
     pub(in crate::llvm) directory: FunctionValue<'ctx>,
+    /// SPEC-0969：`exitProcess` 以 `_exit` 结束整个进程。
+    pub(in crate::llvm) process_exit: FunctionValue<'ctx>,
 }
 
 /// 构造 helper 时共享的类型与 libc 声明。
@@ -117,6 +122,7 @@ impl<'ctx> FileRuntime<'ctx> {
             write: natives.define_write(llvm, descriptor_write)?,
             read_line: natives.define_read_line(llvm)?,
             directory: natives.define_directory(llvm)?,
+            process_exit: natives.define_process_exit(llvm)?,
         })
     }
 }

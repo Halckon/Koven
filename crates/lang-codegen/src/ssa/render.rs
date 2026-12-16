@@ -343,6 +343,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 FileCall::Write { .. } => "file.write ",
                 FileCall::ReadLine { .. } => "file.read_line ",
                 FileCall::DirectoryLoad { .. } => "file.directory_load ",
+                FileCall::ProcessExit { .. } => "file.process_exit ",
             })?;
             write_entity_ids(output, &operation.entities())
         }
@@ -386,6 +387,16 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
         }
         Operation::StringEqual { left, right } => {
             output.write_str("string.equal ")?;
+            write_entity_id(output, *left)?;
+            output.write_str(", ")?;
+            write_entity_id(output, *right)
+        }
+        Operation::StringCompare {
+            operator,
+            left,
+            right,
+        } => {
+            write!(output, "string.cmp.{} ", comparison_name(*operator))?;
             write_entity_id(output, *left)?;
             output.write_str(", ")?;
             write_entity_id(output, *right)

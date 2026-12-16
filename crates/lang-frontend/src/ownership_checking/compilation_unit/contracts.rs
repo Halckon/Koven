@@ -262,7 +262,7 @@ pub(super) fn collect_call_argument_contracts(
         }
         let parsed = parsed_for_call(inputs, names, call_id)?;
         let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let Expression::Call { arguments, .. } = call_node.payload() else {
+        let Some(arguments) = call.source_arguments(parsed) else {
             return Err(invalid_unit_call(call_id));
         };
         if arguments.len() != call.arguments().len() {
@@ -456,6 +456,7 @@ pub(super) fn collect_call_argument_contracts(
         }
         contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.1);
     }
+    map::collect_constructions(inputs, names, typed, &mut seen_calls, &mut contracts)?;
     contracts.extend(map::collect(inputs, names, typed)?.1);
     contracts.sort_by_key(|contract| {
         (

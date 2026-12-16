@@ -1,8 +1,8 @@
-# Koven v0.88：声明与 Callable
+# Koven v0.92：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.88） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.88 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -121,13 +121,42 @@ type_parameter       = Identifier, [ ":", type_ref ] ;
 二者不成为 `type_ref` 的新一等类型，不接受条件 marker 或 inout 结果／局部。
 唯一来源、非逃逸及权限恢复由[普通借用结果合同](10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)定义。
 `carrier_return` 只交付 [N1a 连续范围描述符](12-collections-destructuring.md#n1a-单来源连续范围-carrier)（按值交付携根 loan 的新内联描述符，因此不写 `borrow`），
-不能用于普通对象 owned 返回。显式 receiver 仅用于该节 N1a 和
-[Guide13 文本表面](13-program-runtime-standard-library.md#文本字节与严格解析)已发布清单中的可信标准 String Borrow 扩展。
-这些 String 扩展返回普通 owned 值，不得使用 carrier/from 或交付指向 receiver 存储的借用结果；既有 clone intrinsic
-不因此改成一般扩展，其显式 import 规则不变。
-`receiver_mode` 在这些受限标准扩展声明中仅允许 `borrow`，位于 `fun` 前；普通 Identifier
-函数头不能带该前缀，也不开放 `inout`/`own` 扩展（现行实现中 `inout` 扩展在 Phase 1 报 L0076，`own` 扩展在 Phase 2 报 L0164）。缺少来源/选择事实时仍明确拒绝，
-不开放任意用户扩展。
+不能用于普通对象 owned 返回。显式 receiver 只用于下节的[可信扩展声明](#可信扩展声明)。
+
+### 可信扩展声明
+
+v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项“可信扩展声明”能力，不再按函数名
+各开白名单。一个扩展声明须同时满足：
+
+| 维度 | 允许集合 |
+|---|---|
+| 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
+| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`，以及 `Map<K, V>`、`MutableMap<K, V>`（v0.91）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
+| receiver mode | 只允许 `borrow`，位于 `fun` 前；receiver 以 Borrow 交付 |
+| 结果 | 普通 owned 值；或仅对 N1a 范围使用的 `carrier_return`（`from this`） |
+
+不支持 nullable receiver（`T?.f()`）、以裸类型参数为 receiver（`fun <T> T.f()`）、`borrow_return`
+结果、`inout`/`own` receiver 及按 mode 重载。普通 Identifier 函数头不能带 `receiver_mode`。既有 clone intrinsic
+不因此改成一般扩展，各标准 package 的显式 import 规则不变。
+
+先按语法建树，再按来源拒绝：非可信标准源（用户源码）中的扩展声明，无论 receiver 与 mode，Phase 2 一律
+报 **L0176**（primary 为 receiver 类型），不形成可调用的扩展。`inout` receiver 仍在 Phase 1 报 L0076；
+可信标准源中超出上表集合的扩展声明仍报 L0164。用户源码声明扩展随 v2（X11）另行设计。
+
+调用 `receiver.name(args)` 的查找：
+
+1. **成员优先**：receiver 的静态类型存在同名成员（含内建成员与只读属性）时，只按成员解析，扩展不参与，
+   也不在成员不适用时回退到扩展。
+2. **可见性**：扩展只在其所在 package 按现行规则显式 import 后可见；未 import 时与不存在相同。
+3. **receiver 匹配**：receiver 的规范化静态类型与声明的 receiver 类型做结构匹配（集合元素位置可解出扩展自身的
+   类型参数，规则同[泛型实例化](07-calls-lambdas-closures.md#候选实例化与-bound)）；不做隐式转换、数值 widening、
+   子类型匹配或可空解包，`List<T>` 扩展不匹配 `MutableList<T>` receiver，`Map<K, V>` 扩展不匹配 `MutableMap<K, V>` receiver，反之亦然。
+4. **候选选择**：匹配后的同名扩展与普通 overload 同样按实参映射、mode、类型实参和 lambda 规则过滤；
+   全部淘汰报 L0123，多个成功报 L0124。
+
+| 错误码 | 稳定含义 | primary |
+|---|---|---|
+| L0176 | 非可信标准源声明扩展 | 扩展声明的 receiver 类型 |
 
 ### 声明形态与分阶段边界
 

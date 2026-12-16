@@ -97,6 +97,41 @@ impl UnitCallDescriptor {
         self.prints_line
     }
 
+    /// 本次调用按源码顺序的实参；`parsed` 须是调用所在的源码文件。普通调用取 AST 实参表；
+    /// SPEC-0973 顺序容器 `left in right` 的二元节点以 `[left, right]` 为实参。其他节点返回 `None`。
+    #[must_use]
+    pub fn source_arguments(
+        &self,
+        parsed: &crate::parser::ParsedFile,
+    ) -> Option<Vec<crate::parser::CallArgument>> {
+        use crate::parser::{BinaryOperator, CallArgument, Expression};
+        let expressions = parsed.ast().expressions();
+        match expressions
+            .get(self.expression.expression())
+            .ok()?
+            .payload()
+        {
+            Expression::Call { arguments, .. } => Some(arguments.clone()),
+            Expression::Binary {
+                left,
+                operator: BinaryOperator::In | BinaryOperator::NotIn,
+                right,
+                ..
+            } => [*left, *right]
+                .into_iter()
+                .map(|value| {
+                    Some(CallArgument {
+                        span: expressions.get(value).ok()?.span(),
+                        named_prefix: None,
+                        mode_marker: None,
+                        value,
+                    })
+                })
+                .collect(),
+            _ => None,
+        }
+    }
+
     /// SPEC-0919：本次调用绑定的受信 channel 原语；其他调用为 `None`。
     #[must_use]
     pub const fn channel_primitive(&self) -> Option<crate::type_checking::IntrinsicCallable> {

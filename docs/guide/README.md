@@ -1,10 +1,10 @@
-# Koven v0.88 语言规范
+# Koven v0.92 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.88） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.92） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.88 -->
+<!-- current-guide: v0.92 -->
 
-本规范定义 Koven v0.88。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.92。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.88**，完整继承 v0.87，仅补齐 `koven.io.Directory.list` 的条目类型与错误归类。见[v0.88 启用账本](../archive/migrations/v0.88-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v088-启用边界)。
+- 当前规范版本为 **v0.92**，完整继承 v0.91，新增顺序容器的预声明[包含性 `in`/`!in`](12-collections-destructuring.md#顺序容器包含性)与 `koven.math` 的 `Double`/`Float` 可信扩展 [`pow`](13-program-runtime-standard-library.md#基础数学-kovenmath)。见[v0.92 启用账本](../archive/migrations/v0.92-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v092-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

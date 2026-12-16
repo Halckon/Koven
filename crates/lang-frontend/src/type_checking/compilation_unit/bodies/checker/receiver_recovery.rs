@@ -18,7 +18,7 @@ impl BodyChecker<'_> {
     ) -> Result<bool, CompilationUnitTypeError> {
         if self.current_receiver.is_some()
             || callable.range_extension().is_some()
-            || callable.text_extension().is_some()
+            || callable.trusted_extension().is_some()
         {
             return Ok(false);
         }
@@ -51,9 +51,12 @@ impl BodyChecker<'_> {
             .span();
         if receiver.declaration_span() != receiver_span
             || !self.signatures.diagnostics().iter().any(|diagnostic| {
+                // 可信源超出集合为 dot 上的 L0164；用户源码为 receiver 类型上的 L0176（SPEC-0966）。
                 diagnostic.severity() == Severity::Error
-                    && diagnostic.primary_span() == extension.dot_span
-                    && diagnostic.code().to_string() == codes::UNSUPPORTED_BORROW_FLOW
+                    && ((diagnostic.primary_span() == extension.dot_span
+                        && diagnostic.code().to_string() == codes::UNSUPPORTED_BORROW_FLOW)
+                        || (diagnostic.primary_span() == receiver_span
+                            && diagnostic.code().to_string() == codes::USER_SOURCE_EXTENSION))
             })
         {
             return Err(CompilationUnitTypeError::MissingDeclarationSymbol);

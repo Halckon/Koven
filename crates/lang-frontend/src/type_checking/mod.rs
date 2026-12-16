@@ -123,6 +123,9 @@ mod rc;
 mod resource;
 mod string;
 mod string_length;
+// SPEC-0966：按函数名登记的 String 白名单只剩历史单文件 oracle 与 F6 证明使用；
+// 生产准入改由可信扩展声明统一绑定（trusted_extension）。
+#[cfg_attr(not(any(test, kani)), allow(dead_code))]
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
@@ -182,8 +185,10 @@ mod display;
 pub use display::ProcessResultDisplay;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
+mod trusted_extension;
 pub use string::*;
 pub use string_length::MAX_STRING_BYTE_LENGTH;
+pub use trusted_extension::TrustedExtensionBinding;
 
 /// 构造一组共享身份、包含全部编译器内建类型的标准分析环境。
 ///
@@ -281,11 +286,13 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         )
     });
     // SPEC-0879：浮点数学原语与文本原语同样全局声明、按授权源身份准入。
-    let math_primitives = [true, false]
+    // SPEC-0974 的 Pow 在 processExit 之后登记，保持既有标准符号编号不变。
+    let mut math_primitives = [true, false]
         .into_iter()
         .flat_map(|double| {
             MathOperation::ALL
                 .into_iter()
+                .filter(|operation| *operation != MathOperation::Pow)
                 .map(move |operation| StandardPrimitiveKind::Math { operation, double })
         })
         .map(|kind| {
@@ -317,7 +324,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .filter(|operation| {
             !matches!(
                 operation,
-                FileOperation::ReadLine | FileOperation::DirectoryLoad
+                FileOperation::ReadLine | FileOperation::DirectoryLoad | FileOperation::ProcessExit
             )
         })
         .map(|operation| {
@@ -333,14 +340,31 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-0927：koven.net 的 release token 与 socket 原语继续追加在末尾。
     let net = names.register_net_names();
     // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变；
-    // SPEC-0965：directoryLoad 接在其后。
-    for operation in [FileOperation::ReadLine, FileOperation::DirectoryLoad] {
+    // SPEC-0965：directoryLoad 接在其后；SPEC-0969：processExit 再接其后。
+    for operation in [
+        FileOperation::ReadLine,
+        FileOperation::DirectoryLoad,
+        FileOperation::ProcessExit,
+    ] {
         let symbol = names
             .declare_function(operation.primitive_name())
             .expect("file primitive names must remain unique");
         file_primitives.push((
             symbol,
             IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
+    // SPEC-0974：mathDoublePow / mathFloatPow 接在 processExit 之后。
+    for double in [true, false] {
+        let symbol = names
+            .declare_function(MathOperation::Pow.primitive_name(double))
+            .expect("math primitive names must remain unique");
+        math_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::Math {
+                operation: MathOperation::Pow,
+                double,
+            }),
         ));
     }
     let mut types = TypeEnvironment::new(&names);
@@ -587,6 +611,9 @@ mod tests {
             "netPeerAddr",
             "stdinReadLine",
             "directoryLoad",
+            "processExit",
+            "mathDoublePow",
+            "mathFloatPow",
         ]);
         let actual = first_names
             .symbols()
@@ -694,6 +721,24 @@ mod tests {
             (
                 "directoryLoad",
                 super::StandardPrimitiveKind::File(super::FileOperation::DirectoryLoad),
+            ),
+            (
+                "processExit",
+                super::StandardPrimitiveKind::File(super::FileOperation::ProcessExit),
+            ),
+            (
+                "mathDoublePow",
+                super::StandardPrimitiveKind::Math {
+                    operation: super::MathOperation::Pow,
+                    double: true,
+                },
+            ),
+            (
+                "mathFloatPow",
+                super::StandardPrimitiveKind::Math {
+                    operation: super::MathOperation::Pow,
+                    double: false,
+                },
             ),
         ] {
             assert_eq!(

@@ -81,11 +81,14 @@ pub enum FileOperation {
     /// SPEC-0965：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
     /// （打包记录 + 偏移表），失败返回负码。
     DirectoryLoad,
+    /// SPEC-0969：`processExit(status)` 立即以 status 结束整个进程，不返回；
+    /// 宿主 IO 原语共用本枚举的调用管线，但只授权给 `koven/system/system.ko`。
+    ProcessExit,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -93,6 +96,7 @@ impl FileOperation {
         Self::Write,
         Self::ReadLine,
         Self::DirectoryLoad,
+        Self::ProcessExit,
     ];
 
     /// 宿主原语名；只在授权的 file 源内可调用。
@@ -105,6 +109,7 @@ impl FileOperation {
             Self::Write => "fileWrite",
             Self::ReadLine => "stdinReadLine",
             Self::DirectoryLoad => "directoryLoad",
+            Self::ProcessExit => "processExit",
         }
     }
 }
@@ -126,11 +131,13 @@ pub enum MathOperation {
     Minimum,
     /// NaN 传播、`-0.0 < 0.0` 的较大值。
     Maximum,
+    /// SPEC-0974：C11 附录 F `pow`，同位宽二元运算。
+    Pow,
 }
 
 impl MathOperation {
     /// 全部运算，按原语注册顺序。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Abs,
         Self::Sqrt,
         Self::Floor,
@@ -138,11 +145,12 @@ impl MathOperation {
         Self::RoundHalfEven,
         Self::Minimum,
         Self::Maximum,
+        Self::Pow,
     ];
 
-    /// `min`/`max` 取两个同位宽操作数，其余为一元运算。
+    /// `min`/`max`/`pow` 取两个同位宽操作数，其余为一元运算。
     pub const fn is_binary(self) -> bool {
-        matches!(self, Self::Minimum | Self::Maximum)
+        matches!(self, Self::Minimum | Self::Maximum | Self::Pow)
     }
 
     /// 宿主原语名，例如 `mathDoubleSqrt`；只在授权的 math 源内可调用。
@@ -162,6 +170,8 @@ impl MathOperation {
             (Self::Minimum, false) => "mathFloatMin",
             (Self::Maximum, true) => "mathDoubleMax",
             (Self::Maximum, false) => "mathFloatMax",
+            (Self::Pow, true) => "mathDoublePow",
+            (Self::Pow, false) => "mathFloatPow",
         }
     }
 }
@@ -196,6 +206,8 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
             Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
+            // 名义结果 Int 从不产生；`exitProcess` 在 Koven 侧把调用接到 `Nothing`。
+            Self::File(FileOperation::ProcessExit) => (&[B(Int)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
@@ -233,6 +245,9 @@ impl StandardPrimitiveKind {
             Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
+            Self::File(FileOperation::ProcessExit) => {
+                environment.primitive_sources.system == Some(source)
+            }
             Self::File(_) => environment.primitive_sources.file == Some(source),
             Self::NetTcpOpen
             | Self::NetAdopt

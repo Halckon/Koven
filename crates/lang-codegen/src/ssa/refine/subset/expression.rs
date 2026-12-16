@@ -797,7 +797,7 @@ impl Checker<'_, '_> {
         })
     }
 
-    fn name(&mut self, expression: ExpressionId) -> bool {
+    pub(super) fn name(&mut self, expression: ExpressionId) -> bool {
         if self.object_name(expression) || self.known_function(expression) {
             self.migrated = true;
             return true;
@@ -842,6 +842,13 @@ impl Checker<'_, '_> {
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> bool {
+        // SPEC-0973：顺序容器 `in` 由前端登记为可信比较函数的普通调用，实参即源码顺序 `[left, right]`。
+        if matches!(operator, BinaryOperator::In | BinaryOperator::NotIn)
+            && self.inputs.typed.call(self.id(expression)).is_some()
+        {
+            let values = [left, right];
+            return self.call(expression, &values) && self.arguments(expression, &values);
+        }
         if operator == BinaryOperator::Elvis {
             if super::super::elvis::copyable_value_join(
                 self.inputs,
@@ -950,7 +957,7 @@ impl Checker<'_, '_> {
             | BinaryOperator::LessEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterEqual => {
-                char_operand || float_operand || self.integer_type(operand)
+                char_operand || float_operand || self.integer_type(operand) || self.string(operand)
             }
             BinaryOperator::Equal | BinaryOperator::NotEqual => {
                 char_operand || float_operand || self.scalar(operand) || self.string(operand)

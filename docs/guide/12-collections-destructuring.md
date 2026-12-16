@@ -1,8 +1,8 @@
-# Koven v0.88：集合、索引与解构
+# Koven v0.92：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.88） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.88 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -203,6 +203,27 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 | `MutableList<T>` | `clear(): Unit` | 按高索引到低索引析构全部元素并将 `size` 置 `0` |
 
 `MutableList` 暂无 `consume()` 只读移交或初值 `mapOf(k to v)` 式构造；`List`/`View` 的范围操作（`take`/`drop`/`dropLast` 及 `View.size`）见下文 [N1a 单来源连续范围 carrier](#n1a-单来源连续范围-carrier)。
+顺序容器的 `in` / `!in` 见下文[顺序容器包含性](#顺序容器包含性)（v0.92，无需 import）。
+`map`、`fold`、`contains`、`indexOf`、`isEmpty`、`forEach` 等只读算法不是上表的内建成员，见下文[只读集合算法与高层基础 API](#只读集合算法与高层基础-api)（v0.91，须显式 import）。
+
+### 顺序容器包含性
+
+v0.92 起，`element in c` 与 `element !in c` 对静态类型为 `Array<T>`、`List<T>`、`MutableList<T>` 或
+[`View<T>`](#n1a-单来源连续范围-carrier) 的右操作数 `c` 成立。它与 [Map 包含性](#map--mutablemap-键值容器所有权规范)
+一样是编译器预声明能力：无需 import，与是否 import `koven.algorithms` 无关，也不向作用域引入名称 `contains`；
+用户声明的同名函数或扩展不参与解析。
+
+1. **定型**：`T` 须满足 [`Equatable`](03-types-generics.md#值语义能力)，否则报 L0161（primary 为右操作数）。
+   左侧为整数字面量时以 `T` 为 expected 定型（`1 in listOf(1L)` 合法，与 Map 键相同）；左侧须可赋给 `T`，否则报 L0084（primary 为左操作数）。右侧为上述容器的可空类型（如 `List<T>?`）时
+   不自动解包，按类型不匹配报 L0084（primary 为右操作数）。结果类型为 `Boolean`。
+2. **求值**：按源码顺序各求值一次，先左侧 `element`，再右侧 `c`；左侧求值提前退出时右侧不求值，
+   已求值的临时值遵循普通清理规则。
+3. **比较**：两侧都以 Borrow 参与，借用保持到本次判定结束，不消费左侧值或容器。按索引升序以 `==`
+   比较元素与 `element`，首个相等即为 `true` 并停止；与下文只读算法 `contains` 的合同相同，`Float`/`Double`
+   沿用 IEEE 754，`NaN` 永不被包含。`View` 只检查视图范围内的元素。`!in` 反转 `in` 的结果。
+4. 与普通方法调用 `c.contains(element)`（先 receiver 后实参）的求值顺序不同；二者结果相同。
+
+本节只定义二元表达式形态；`when` 分支条件中的 `in` / `!in` 仍按 [`when` 条件](06-blocks-control-flow.md#when-条件覆盖域与重复)只在整数 Range / Map 合同内检查。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 
@@ -218,7 +239,10 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
    - `MutableMap<K, V>` 是支持条目插入、覆盖与删除的可变独占 owning 容器；
    - 容器自身唯一拥有其底层哈希表与条目存储，因此不满足 `Copyable`；
    - 两者均预声明只读属性 `size: Int`；
-   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`。
+   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`，以及非空形式 `mapOf(p1, ..., pn)`、`mutableMapOf(p1, ..., pn)`（n ≥ 1，v0.90）：
+     - 与 `listOf` 同为编译器预声明构造，不依赖 `vararg`；每个实参的静态类型必须是[标准 `Pair<K, V>`](02-names-files-packages.md#标准-pair)，按值移入（`Copyable` 复制）。
+     - 定型：存在 expected `Map<K, V>` / `MutableMap<K, V>` 时，每个实参按 `Pair<K, V>` 检查；实参直接写成 `a to b` 时，`K`、`V` 分别作为 `a`、`b` 的 expected 类型（整数字面量可定型为 `Long`，`V` 可空时 `null` 可作值）。没有 expected 时由第一个实参的完整 `Pair` 类型确定 `K`、`V`，其余实参必须同型，不求公共父类型；首个实参的分量只有 `Nothing` / 无上下文 `null` 类型时不能定型。`K` 不满足 `Hashable` 报 L0161。
+     - 求值与插入：先从左到右求值全部实参，再按源码顺序插入，等价于对空 Map 依次 `put`。重复键时后者的键与值替换已有条目，条目位置保持首次出现处，被替换的旧键与旧值各析构一次；不做编译期重复键检测。实参中的 `?` 提前返回或 abort 时，已求值、尚未插入的 `Pair` 按普通临时值规则精确清理，尚未构造的 Map 不存在。
 3. **查询语义与借用访问 (对齐 M2B 合同)**（现行 `Map` / `MutableMap` 成员方法仅接受位置实参，不接受具名实参标签或 `&` 实参标记）：
    - 下标查询 `map[key]` 自动按 `Borrow` 模式借用 `key`，不消费调用者的键；
    - 当 `V` 满足 `Copyable` 时，返回复制的 `V?`（若键不存在则返回 `null`）；
@@ -233,6 +257,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
      对 nullable V 不以扁平 null 代替缺失，须使用上述控制流接口；
    - 包含性检查：`key in map` 与 `key !in map` 按源码顺序各求值一次，先左侧 `key`，再右侧
      `map`。左侧求值提前退出时，右侧不求值；提前退出时已求值的临时值遵循普通清理规则。
+     左侧为整数字面量时以键类型 `K` 为 expected 定型（`1 in longKeyMap` 合法）；左侧须可赋给 `K`，否则报 L0084（primary 为左操作数）。
      查询沿 Map 和键的普通共享借用规则，借用保持到本次查询结束。键存在时 `in` 为 `true`，不存在时为 `false`；`!in` 反转该结果。
      普通方法 `map.contains(key)` 遵循调用求值规则，先接收者再实参。
 4. **修改语义**：
@@ -545,9 +570,9 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 | `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
 | `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
 
-本节 N1a 扩展声明只允许可信标准库来源和本片 List/View 的 Borrow receiver；package、源码名
-或文件路径不能充当可信来源证明。未发布该证明及 canonical 选择事实前继续拒绝扩展
-语义；不开放用户扩展、任意 receiver、扩展属性、mode 重载或 inout 扩展。
+本节 N1a 扩展按[可信扩展声明](05-declarations-callables.md#可信扩展声明)的来源、receiver 与查找规则准入；
+`carrier_return` 仍只用于本节 List/View 范围。未发布可信来源证明及 canonical 选择事实前继续拒绝扩展
+语义；用户扩展、扩展属性、mode 重载与 inout 扩展不在本节范围。
 
 范围构造原语只从实际 List/View source 和受检边界创建描述符；动态边界必须满足
 `0 <= begin <= end <= source.size`，否则按 error()/Abort（`range out of bounds`）处理，不能扩大父范围。
@@ -586,6 +611,71 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   相同 K/V 的唯一 owner 与全部条目存储整体移交，源 binding 之后不可用，沿用 move 诊断。
 - 活跃借用阻止同来源 consume，沿用 loan 冲突；不 clone、不重新装填、不析构条目，
   转换后只读结果承担唯一清理义务。它不是借用视图，不改变元素能力或 nullable 表示。
-- 复制式 toMap、反向转换与非空 mapOf 参数语法仍留待后继合同。
+- 复制式 toMap 与反向转换仍留待后继合同；非空 `mapOf` 见上文工厂函数（v0.90）。
   [标准 Pair](02-names-files-packages.md#标准-pair)可独立构造。
   与插入序存储共用的布局及最终释放由内部合同保证，不得借转换引入公开只读变异。
+
+## 只读集合算法与高层基础 API
+
+v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声明](05-declarations-callables.md#可信扩展声明)
+发布下列只读成员。它们是可信标准源 `.ko` 中的普通库声明，复用既有索引、`size`、迭代与 Map 查询原语实现；
+编译器不按算法名称硬编码语义，也不因此获得隐式转换。receiver 一律以 Borrow 交付，先于其余实参求值一次，
+其余实参按源码顺序各求值一次（普通调用规则），随后才执行算法。
+
+### 顺序容器与 View
+
+下表以 `List<T>` 书写；`Array<T>`、`MutableList<T>`、`View<T>` 各自声明**同一签名**（仅 receiver 不同），
+不新增容器间转换。`map` 对四种 receiver 的结果都是新的 owned `List<R>`。
+
+| 成员 | 签名 | 合同 |
+|---|---|---|
+| `map` | `borrow fun <T, R> List<T>.map(transform: (T) -> R): List<R>` | 按索引升序对每个元素恰调用一次 `transform`，结果按同序成为新 `List<R>` 的元素，`size` 与 receiver 相同；`R` 由[lambda 结果补解](07-calls-lambdas-closures.md#范围与边界)得到，须为可存储元素类型 |
+| `fold` | `borrow fun <T, R : Copyable> List<T>.fold(own initial: R, operation: (own R, T) -> R): R` | `initial` 以 owned 交付为累加器；按索引升序对每个元素恰调用一次 `operation(累加器, 元素)`，累加器以 owned 交给 `operation`，其结果成为新累加器；返回最终累加器，空 receiver 返回 `initial` |
+| `contains` | `borrow fun <T : Equatable> List<T>.contains(element: T): Boolean` | 按索引升序以 [`==`](03-types-generics.md#值语义能力) 比较元素与 `element`，首个相等即返回 `true` 并停止；`Float`/`Double` 沿用 IEEE 754，`NaN` 永不被包含 |
+| `indexOf` | `borrow fun <T : Equatable> List<T>.indexOf(element: T): Int` | 首个与 `element` 相等（同上 `==`）元素的索引；不存在为 `-1`；`View` 上为相对视图起点的偏移 |
+| `isEmpty`、`isNotEmpty` | `borrow fun <T> List<T>.isEmpty(): Boolean`（`isNotEmpty` 同形） | 分别等价于 `size == 0`、`size != 0`；不调用回调 |
+| `forEach` | `borrow fun <T> List<T>.forEach(action: (T) -> Unit): Unit` | 按索引升序对每个元素恰调用一次 |
+| `forEachIndexed` | `borrow fun <T> List<T>.forEachIndexed(action: (Int, T) -> Unit): Unit` | 同 `forEach`，另以 Borrow 交付从 `0` 起的索引（`View` 上为相对偏移） |
+| `any`、`all`、`none` | `borrow fun <T> List<T>.any(predicate: (T) -> Boolean): Boolean`（`all`、`none` 同形） | 按索引升序调用，结果一经确定即停止：`any` 遇首个 `true` 返回 `true`，`all` 遇首个 `false` 返回 `false`，`none` 遇首个 `true` 返回 `false`；空 receiver 依次为 `false`、`true`、`true` |
+| `count` | `borrow fun <T> List<T>.count(predicate: (T) -> Boolean): Int` | 对每个元素恰调用一次，返回结果为 `true` 的次数 |
+
+- `contains`/`indexOf` 的 `element` 是 Borrow 实参，不消费调用者的值；比较两侧均以 Borrow 读取。
+- `fold` 的累加器沿 owned 交接（`own initial`、`(own R, T) -> R`），本版另限 `R : Copyable`；
+  日后支持 `MoveOnly` 累加器只放宽该上界，签名形状不变（用户 2026-12-15 裁定）。
+- `contains`/`indexOf` 对 `Float`/`Double` 按 IEEE 754 `==`，与 Kotlin（`equals`，`NaN` 可被包含）不同；
+  这是有意偏离，保持与 Koven `==` 一致（用户 2026-12-15 裁定）。
+
+### Map 与 MutableMap
+
+下表以 `Map<K, V>` 书写；`MutableMap<K, V>` 各自声明同一签名。
+
+| 成员 | 签名 | 合同 |
+|---|---|---|
+| `isEmpty`、`isNotEmpty` | `borrow fun <K : Hashable, V> Map<K, V>.isEmpty(): Boolean`（`isNotEmpty` 同形） | 分别等价于 `size == 0`、`size != 0` |
+| `forEach` | `borrow fun <K : Hashable, V> Map<K, V>.forEach(action: (K, V) -> Unit): Unit` | 按[插入顺序](#整数-range-与-map-的独立迭代合同)对每个条目恰调用一次，键与值都以 Borrow 交付（与 `for ((key, value) in map)` 的分量借用相同）；nullable `V` 交付槽内可为 `null` 的值 |
+| `containsKey` | `borrow fun <K : Hashable, V> Map<K, V>.containsKey(key: K): Boolean` | 仅为既有 `map.contains(key)` 的别名，结果与借用效果完全相同 |
+
+### 回调合同
+
+本节全部回调形参（含今后同包只读算法）遵守：
+
+1. 回调形参是无标记、因而为 Borrow 的函数类型形参：调用同步完成，算法不保存、不返回、不跨线程交付该回调。
+   实参可为无捕获 lambda、[borrowed closure、mutating closure](07-calls-lambdas-closures.md#mutating-closure)
+   或 `move` 闭包，不要求 `move`。
+2. 回调参数（元素、Map 的键与值、`forEachIndexed` 的索引）都以 Borrow 交付。`Copyable` 值可普通读取复制；
+   `MoveOnly` 值不能移出，回调不得经返回、字段、`Value` 交付或 move 闭包捕获使其借用逃逸，沿用既有
+   Borrow binding 与闭包逃逸诊断。
+3. 顺序容器按索引升序、Map 按插入顺序，每个元素至多调用一次；除 `any`/`all`/`none` 在结果确定后停止外，
+   其余回调对每个元素恰调用一次。
+4. 算法执行期间 receiver 保持共享借用：回调内移动、析构、修改或独占借用同一容器，与该借用冲突（L0135）；
+   共享读取（含嵌套只读算法）允许。
+5. 回调内裸 `return` 与 `return value` 按 [return 边界](06-blocks-control-flow.md#return-边界)只结束本次回调调用；
+   回调不能 `break`/`continue` 外层循环，也不存在非局部返回或 `return@label`。这与 Kotlin `inline` 函数的
+   非局部 return 不同。
+6. 回调内 Abort 按现行 Abort 合同不展开、不保证后续清理；`map` 尚未完成的结果不可观察。
+
+### 非目标
+
+`filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`、`swap`）、
+借用结果的 `first`/`last`、`MoveOnly` 累加器的 `fold`、
+`String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。

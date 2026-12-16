@@ -1,9 +1,10 @@
 //! Shared admission receipts for the supported Elvis shapes.
 #[cfg(test)]
 mod cleanup_work;
+mod position;
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
-    ast::{ExpressionId, StatementId},
+    ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart, VariableKind},
@@ -12,6 +13,7 @@ use lang_frontend::{
         ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
+use position::top_level_value;
 
 /// A checked bottom-nullable has no non-null payload to store.
 pub(super) fn is_null_only(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
@@ -721,9 +723,7 @@ pub(super) fn named_owned_parameter_join(
     if !owned_parameter() && !owned_local_val(inputs, left, symbol, nullable) {
         return None;
     }
-    if fallback_reads_other_nullable(inputs, right, Some(symbol))
-        || !branch_exits_drop_only(inputs, expression, Some(symbol))
-    {
+    if !branch_exits_balanced(inputs, expression, right, Some(symbol)) {
         return None;
     }
     owned_join_payload(inputs, payload).then_some((symbol, payload))
@@ -758,7 +758,9 @@ pub(super) fn owned_call_temporary_join(
     };
     let positioned = match inputs.body {
         RefineBody::Block(body) => top_level_value(inputs, body, expression),
-        RefineBody::Expression(body) => ungroup(body) == Some(expression),
+        RefineBody::Expression(body) => {
+            ungroup(body) == Some(expression) || position::call_argument(inputs, body, expression)
+        }
         RefineBody::Lambda(_) => false,
     };
     let source = ungroup(left)?;
@@ -793,143 +795,82 @@ pub(super) fn owned_call_temporary_join(
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
         && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
         && unplanned
-        && branch_exits_drop_only(inputs, expression, None)
-        && !fallback_reads_other_nullable(inputs, right, None)
-        && !fallback_reads_move_only(inputs, right)
+        && branch_exits_balanced(inputs, expression, right, None)
+        && !fallback_moves_place(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
 
-/// SPEC-0922 review: the join requires each edge to leave the entry views unchanged.
-/// When the Elvis sits on a path that later returns, the frontend may plan the drop of
-/// another binding (for example a narrowed owned nullable local that other paths still
-/// use) on the Elvis branch exits, which would end that binding's view on one edge.
-/// Besides the operand's own retirement, only bindings that can never carry a view
-/// (non-nullable String or plain class values) may be dropped there.
-fn branch_exits_drop_only(
+/// SPEC-0922/0964: the builder requires both edges to reach the join with the same
+/// active views. A binding dropped on one Elvis branch exit must therefore end on the
+/// other edge too: on the other branch exit, or (for the present edge) at its last use
+/// inside the fallback. Only the operand's own retirement and bindings that can never
+/// carry a view (non-nullable String or plain class values) are exempt. Any other drop
+/// target on these exits is refused.
+fn branch_exits_balanced(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
-    operand: Option<UnitSymbolId>,
-) -> bool {
-    let control = UnitExpressionId::new(inputs.source_unit, expression);
-    inputs.owned.drops().iter().all(|drop| match drop.point() {
-        UnitDropPoint::BranchExit { control: at, .. } if at == control => {
-            let UnitDropTarget::Named(dropped) = drop.target() else {
-                return false;
-            };
-            operand == Some(dropped)
-                || inputs
-                    .typed
-                    .symbol_type(dropped)
-                    .is_some_and(|ty| owned_join_payload(inputs, ty))
-        }
-        _ => true,
-    })
-}
-
-/// SPEC-0920/0922: the Elvis is a statement-level `val` initializer or `return` value
-/// of the block body, reached only through nested `block { }` bodies and the branches
-/// of statement-position `if`. Loop and lambda bodies are never entered, so no loop
-/// or pending loan state surrounds it; a branch's narrowed views are left unchanged
-/// by the join, which the builder checks on exit.
-fn top_level_value(inputs: &RefineInputs<'_>, body: StatementId, expression: ExpressionId) -> bool {
-    let ast = inputs.parsed.ast();
-    let elements = match ast.statements().get(body).map(|node| node.payload()) {
-        Ok(Statement::Block { elements } | Statement::ControlBody { elements }) => elements,
-        _ => return false,
-    };
-    elements
-        .iter()
-        .any(|statement| statement_value(inputs, *statement, expression))
-}
-
-/// One statement of a searched body: a `val` initializer, a `return` value, a nested
-/// `block { }`, or a statement-position `if` whose branches are searched in turn.
-fn statement_value(
-    inputs: &RefineInputs<'_>,
-    statement: StatementId,
-    expression: ExpressionId,
-) -> bool {
-    let ast = inputs.parsed.ast();
-    match ast.statements().get(statement).map(|node| node.payload()) {
-        Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
-            top_level_value(inputs, statement, expression)
-        }
-        Ok(Statement::LocalVariable { declaration }) => {
-            ast.items().get(*declaration).is_ok_and(|item| {
-                matches!(item.payload(),
-                    Item::Variable { kind: VariableKind::Val, initializer, .. }
-                        if *initializer == expression)
-            })
-        }
-        Ok(Statement::Expression {
-            expression: statement,
-        }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
-            Ok(Expression::Return {
-                value: Some(value), ..
-            }) => *value == expression,
-            Ok(Expression::If {
-                then_branch,
-                else_branch,
-                ..
-            }) => {
-                top_level_value(inputs, *then_branch, expression)
-                    || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
-            }
-            // Only a subject-less `when`: a subject may keep a loan or payload view
-            // open across the entries, which the join's entry checks refuse.
-            Ok(Expression::When {
-                subject: None,
-                entries,
-                ..
-            }) => entries
-                .iter()
-                .any(|entry| top_level_value(inputs, entry.body, expression)),
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-/// A fallback reading another nullable binding may end that binding's narrowed view
-/// on the null edge only, leaving the two edges with different active views.
-fn fallback_reads_other_nullable(
-    inputs: &RefineInputs<'_>,
     right: ExpressionId,
     operand: Option<UnitSymbolId>,
 ) -> bool {
-    let types = inputs.typed.types();
+    let control = UnitExpressionId::new(inputs.source_unit, expression);
+    let mut exits = [Vec::new(), Vec::new()];
+    for drop in inputs.owned.drops() {
+        if let UnitDropPoint::BranchExit {
+            control: at,
+            branch,
+        } = drop.point()
+            && at == control
+        {
+            let (UnitDropTarget::Named(dropped), Some(edge)) =
+                (drop.target(), exits.get_mut(branch))
+            else {
+                return false;
+            };
+            edge.push(dropped);
+        }
+    }
     let Ok(fallback) = inputs.parsed.ast().expressions().get(right) else {
-        return true;
+        return false;
     };
     let fallback = fallback.span();
-    inputs.references.iter().any(|(&(start, end), &read)| {
-        start >= fallback.start()
-            && end <= fallback.end()
-            && Some(read) != operand
-            && inputs
-                .typed
-                .symbol_type(read)
-                .is_some_and(|ty| matches!(types.get(ty), Some(UnitTypeKind::Nullable(_))))
-    })
+    let read_in_fallback = |symbol: UnitSymbolId| {
+        inputs.references.iter().any(|(&(start, end), &read)| {
+            read == symbol && start >= fallback.start() && end <= fallback.end()
+        })
+    };
+    let viewless = |symbol: UnitSymbolId| {
+        inputs
+            .typed
+            .symbol_type(symbol)
+            .is_some_and(|ty| owned_join_payload(inputs, ty))
+    };
+    let [present, absent] = &exits;
+    present
+        .iter()
+        .all(|&dropped| absent.contains(&dropped) || read_in_fallback(dropped) || viewless(dropped))
+        && absent.iter().all(|&dropped| {
+            operand == Some(dropped) || present.contains(&dropped) || viewless(dropped)
+        })
 }
 
-/// SPEC-0921: the frontend plans no branch cleanup for a falling-through call-temporary
-/// Elvis, so a fallback that moves, borrows or projects any MoveOnly binding cannot be
-/// reconciled with the present edge.
-fn fallback_reads_move_only(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
-    let Ok(fallback) = inputs.parsed.ast().expressions().get(right) else {
-        return true;
-    };
-    let fallback = fallback.span();
-    inputs.references.iter().any(|(&(start, end), &read)| {
-        start >= fallback.start()
-            && end <= fallback.end()
-            && inputs
-                .typed
-                .symbol_type(read)
-                .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::MoveOnly)
-    })
+/// SPEC-0921/0964: the frontend plans an unselected Elvis fallback as a read, so a
+/// fallback that is itself a MoveOnly place (`s() ?: loc`) would deliver a binding the
+/// planner still owns. Calls, operators and projections inside the fallback produce
+/// fresh values and are planned normally.
+fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    while let Ok(Expression::Group { expression }) =
+        ast.expressions().get(right).map(|node| node.payload())
+    {
+        right = *expression;
+    }
+    let at = UnitExpressionId::new(inputs.source_unit, right);
+    inputs.typed.expression_category(at) != Some(ExpressionCategory::Temporary)
+        || inputs
+            .typed
+            .expression_type(at)
+            .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
 /// The owned joins carry a MoveOnly, non-resource String or non-generic class payload.

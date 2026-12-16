@@ -565,6 +565,9 @@ impl Builder<'_, '_> {
                 path: *path,
                 limit: self.text_index_slot(*limit, span)?,
             },
+            (FileOperation::ProcessExit, [status]) => FileCall::ProcessExit {
+                status: self.text_index_slot(*status, span)?,
+            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }
@@ -802,5 +805,6 @@ fn math_operator(
         M::RoundHalfEven => FloatOperator::RoundHalfEven,
         M::Minimum => FloatOperator::Minimum,
         M::Maximum => FloatOperator::Maximum,
+        M::Pow => FloatOperator::Pow,
     }
 }

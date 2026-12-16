@@ -21,6 +21,7 @@ fn test_exec_uses_requested_cwd_and_an_empty_stdin() {
                 Path::new(executable),
                 Path::new("/"),
                 Duration::from_secs(5),
+                Path::new("/nonexistent-koven-exit-marker"),
             )
             .unwrap()
         else {
@@ -35,7 +36,8 @@ fn test_exec_uses_requested_cwd_and_an_empty_stdin() {
             .test_output(
                 Path::new("/does-not-exist"),
                 Path::new("/"),
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                Path::new("/nonexistent-koven-exit-marker"),
             )
             .is_err()
     );
@@ -53,6 +55,7 @@ fn dual_stream_flood_drains_past_each_prefix_without_changing_exit_status() {
         timed_out,
         stdout_truncated,
         stderr_truncated,
+        ..
     } = shell(&control, script, Duration::from_secs(5))
     else {
         panic!("expected a completed test")
@@ -87,6 +90,7 @@ fn one_byte_overflow_is_independent_and_preserves_actual_signal() {
         timed_out,
         stdout_truncated,
         stderr_truncated,
+        ..
     } = shell(
         &control,
         "dd if=/dev/zero bs=65536 count=1 2>/dev/null
@@ -150,9 +154,42 @@ fn external_interrupt_returns_cancellation_and_blocks_the_next_case() {
             .test_output(
                 Path::new("/does-not-exist"),
                 Path::new("/"),
-                Duration::from_secs(5)
+                Duration::from_secs(5),
+                Path::new("/nonexistent-koven-exit-marker"),
             )
             .unwrap(),
         TestRunOutcome::Cancelled(libc::SIGTERM)
     ));
+}
+
+/// SPEC-0969：只有子进程在私有路径上留下标记才记为主动退出；退出码 0 与非零都不影响该判定，
+/// 没有留下标记的退出 0 仍是普通完成。
+#[test]
+fn exit_marker_is_reported_independently_of_the_exit_status() {
+    use std::os::unix::fs::PermissionsExt;
+    let _serial = SIGNAL_TEST.lock().unwrap();
+    let control = RunControl::install().unwrap();
+    let directory = std::env::temp_dir().join(format!("koven-exit-marker-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let marker = directory.join("exited");
+    let script = directory.join("case.sh");
+    let variable = lang_codegen::TEST_EXIT_MARKER_VARIABLE;
+    for (body, expected_exited, expected_code) in [
+        (format!("touch \"${variable}\"; exit 0"), true, 0),
+        (format!("touch \"${variable}\"; exit 3"), true, 3),
+        ("exit 0".to_owned(), false, 0),
+    ] {
+        let _ = std::fs::remove_file(&marker);
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let TestRunOutcome::Completed { output, exited, .. } = control
+            .test_output(&script, Path::new("/"), Duration::from_secs(5), &marker)
+            .unwrap()
+        else {
+            panic!("expected a completed test")
+        };
+        assert_eq!(exited, expected_exited, "{body}");
+        assert_eq!(output.status.code(), Some(expected_code), "{body}");
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
 }
