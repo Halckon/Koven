@@ -225,22 +225,42 @@ fn other_component_shapes_stay_out_of_scope() {
 }
 
 #[test]
-fn component_moves_inside_loops_stay_out_of_scope() {
-    // 前端在循环体首轮已有诊断时不报回边移出：`while (c) { eat(x); eat(h.r) }` 前端 L0132 @66 "r"，
-    // 内核按流报回边上的 `x`（@56）。
-    for function in [
-        "fun f(own h: H, own x: R, c: Boolean) { while (c) { eat(x); eat(h.r) } }",
-        "fun f(own h: H, c: Boolean) { while (c) { eat(h.r) } }",
-        // while 条件每轮都求值：前端 L0132 @52 "r"，内核按流报回边上的 `x`。
-        "fun f(own h: H, own x: R) { while (pick(x) + pick(h.r) > 0) { } }",
-        "fun f(own x: R, own h: H) { while (pick(x) > 0 && pick(h.r) > 0) { } }",
+fn component_moves_inside_loops_are_reported_in_the_first_round() {
+    // SPEC-1009：分量移出可达即在首轮被拒绝。前端首轮已有诊断时不报回边上的移出，内核的循环报告
+    // 次序（SPEC-0978）首轮有拒绝时同样取首轮：只报分量（L0132），不报回边上的 `x`。
+    for (function, expected) in [
+        (
+            "fun f(own h: H, own x: R, c: Boolean) { while (c) { eat(x); eat(h.r) } }",
+            Some(("MOVE_COMPONENT", 66)),
+        ),
+        (
+            "fun f(own h: H, c: Boolean) { while (c) { eat(h.r) } }",
+            Some(("MOVE_COMPONENT", 48)),
+        ),
+        // while 条件每轮都求值。
+        (
+            "fun f(own h: H, own x: R) { while (pick(x) + pick(h.r) > 0) { } }",
+            Some(("MOVE_COMPONENT", 52)),
+        ),
+        (
+            "fun f(own x: R, own h: H) { while (pick(x) > 0 && pick(h.r) > 0) { } }",
+            Some(("MOVE_COMPONENT", 57)),
+        ),
+        // 回边上的移出与分量移出在不同分支。
+        (
+            "fun f(own h: H, own x: R, c: Boolean) { while (c) { if (c) { eat(x) } else { eat(h.r) } } }",
+            Some(("MOVE_COMPONENT", 83)),
+        ),
     ] {
         let source = format!("{PRE}{function}\n");
-        assert_eq!(
-            project(&source, "f").err().as_deref(),
-            Some("general: moves a component inside a loop"),
-            "{function}"
-        );
+        let base = source.rfind("fun f").expect("测试函数");
+        let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+        let verdict = match projection.check() {
+            Ok(()) => None,
+            Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+            Err(other) => panic!("{function}: {other:?}"),
+        };
+        assert_eq!(verdict, expected, "{function}");
     }
 }
 

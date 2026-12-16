@@ -21,11 +21,8 @@ impl Builder<'_> {
         if !self.component(current)? {
             return Ok(false);
         }
-        // 前端在循环体首轮已有诊断时不再报回边上的移出，内核总按流报区间更靠前者；分量移出可达即
-        // 拒绝，二者在循环内的主区间可能不同。
-        if self.within_loop() {
-            return Err("general: moves a component inside a loop".into());
-        }
+        // 循环内同样投影（SPEC-1009）：分量移出可达即在首轮被拒绝，内核的循环报告次序（SPEC-0978）
+        // 首轮有拒绝时取首轮，与前端“首轮已有诊断时不报回边”一致。
         let Some((place, element)) = self.component_place(current)? else {
             return Err("general: moves a component of a value".into());
         };

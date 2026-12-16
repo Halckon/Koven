@@ -144,24 +144,24 @@ fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
     let walk = |name: &str| {
         format!(
-            "fun {name}(head: Node?): Int {{\n    var total = 0\n    var cur = head\n    \
-             while (cur != null) {{ total = total + cur.v; cur = cur.next }}\n    return total\n}}\n"
+            "fun {name}(c: Boolean, x: R) {{\n    \
+             while (c) {{ borrow val y = x; look(y) }}\n}}\n"
         )
     };
     let text = format!(
-        "class Node(val v: Int, val next: Node?)\n{}{}fun main(): Unit {{}}\n",
+        "class R(val id: Int)\nfun look(r: R) {{}}\n{}{}fun main(): Unit {{}}\n",
         walk("zeta"),
         walk("alpha")
     );
     let (off, on) = check_both(&text);
-    // 前端拒绝这两处循环内的组件移动；投影不能证明，只报告范围外，不计为分歧。
+    // 前端对这两处循环体内的借用局部报告 L0164；投影不能证明，只报告范围外，不计为分歧。
     assert!(!off.status.success());
     let report = assert_only_report_added(&off, &on);
-    let reason = "out-of-scope general: moves a component inside a loop";
+    let reason = "out-of-scope general: borrow local inside a loop";
     let expected = format!(
-        "ownership-shadow: functions=3 agree=1 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
-         ownership-shadow: {path}:2:1 zeta {reason}\n\
-         ownership-shadow: {path}:8:1 alpha {reason}\n",
+        "ownership-shadow: functions=4 agree=2 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
+         ownership-shadow: {path}:3:1 zeta {reason}\n\
+         ownership-shadow: {path}:6:1 alpha {reason}\n",
         path = "main.ko"
     );
     // 报告带临时目录的绝对路径；只比较文件名之后的部分。

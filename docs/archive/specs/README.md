@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1009](1009-ownership-shadow-component-move-in-loop.md)：循环内的分量移出不再报告范围外。
+
 - [SPEC-1008](1008-ownership-shadow-borrow-local-element-move.md)：以移动专属元素下标为初值的借用局部按普通 `val` 的元素移出投影。
 
 - [SPEC-1007](1007-ownership-shadow-move-only-field-writes.md)：移动专属一级字段的写入照常投影，右值先移入字段。
