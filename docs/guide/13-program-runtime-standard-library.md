@@ -648,7 +648,7 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 **数据报发送。** `sendTo` 成功表示整个数组已作为一个数据报交给宿主；宿主报告少于数组长度的计数时返回 Err
 （Other），不补发尾部。空数组是合法的零长度数据报，会调用宿主并真的发出，这与 TCP 的空写不同。成功不表示
 对端收到：UDP 可能丢失、重复或乱序，接收方缓冲区满时宿主静默丢弃；需要确认、重传或顺序时由应用协议负责。
-本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput。上限随宿主与地址族不同，可移植
+本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput（描述为 `datagram too large`）。上限随宿主与地址族不同，可移植
 程序应使用远小于 65507 字节的报文。未连接模式不报告目标不可达：发往无人监听的端口通常仍返回 Ok。
 
 **数据报接收。** 每次成功的 `receiveFrom` 恰好取走一个数据报，报文边界保留：两次发送对应两次接收，不合并、
@@ -679,8 +679,8 @@ ConnectionRefused 表示目标端点拒绝连接，ConnectionReset 表示对端�
 `writeAll`）；`endpoint` 在 bind 与 connect 失败时为请求地址，在 `UdpSocket.sendTo` 失败时为目标地址，其余接口为
 null。UDP 不新增 case：端点已被占用为 AddressInUse，非本机地址为 AddressNotAvailable，目标端口 0、地址族不一致、
 数据报超过宿主上限与空接收数组为 InvalidInput，宿主拒绝权限为 PermissionDenied，无法表示的来源为 Unsupported，
-其余为 Other。ConnectionRefused、ConnectionReset 与 BrokenPipe 描述连接状态，未连接 UDP 不以它们报告对端状态；
-宿主若仍报告这类错误，按上述公共分类返回。原始 errno 与描述文本不是
+其余为 Other。未连接 UDP 不以 ConnectionRefused、ConnectionReset 或 BrokenPipe 报告对端状态；宿主若仍在发送或
+接收时报告连接拒绝、重置或断管，分别归为这三个 case，调用方不能据此判断对端是否存在。原始 errno 与描述文本不是
 分支合同；后续版本按两宿主证据可能追加 case，对 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
 
 ## 用户项目测试

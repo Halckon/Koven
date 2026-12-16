@@ -249,3 +249,11 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 | Ubuntu 26.04：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | 同一 run；该 run 另有 `single_unit_cli` 的 `fresh_conditional_resource_retires_each_iteration_before_its_actual_backedge` 失败，main 253ed33be 的 push 与定时 CI 同样失败，与本分支无关 |
 | IPv6 `net_udp_ipv6` | 2 passed（macOS、Ubuntu CI） | 本机无 IPv6 报 environment blocked；CI run 49707600173 |
 | Kani `verify_text_primitive_signatures_exhaustive` | VERIFICATION SUCCESSFUL | CI run 49729637289 `F6 Kani (lang-frontend rest)`；同一 run 的 F6 Lean 与其余 Kani 任务均通过 |
+| 合入 main `8eb73269e`（`4c4f72f55`） | 仅 `docs/archive/specs/dependency-graph-full.svg` 冲突，以 `scripts/gen_spec_dag.py` 重新生成；`borrow_result_kernel_kani` 标签表未变（main 未新增原语，NET2 仍为 41–43） | — |
+| Guide v0.93 启用：`python3 scripts/check_docs.py`、`git diff --check` | 通过（2247 个 Markdown 文件） | v0.92 快照反向还原后与 main `8eb73269e` 的 `docs/guide/` 逐页原字节一致，摘要见启用账本 |
+| `python3 -m unittest discover -s scripts/tests` | 1288 例，9 failed、1 skipped：均为 `test_u0_sanitizer_harness` 的本机缺 clang 18 sanitizer 运行库 | 环境失败，与本分支无关 |
+| `python3 scripts/check_rust_sizes.py --base origin/main` | 通过 | — |
+| `cargo fmt --all -- --check`；`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 | 合入与启用后 |
+| `cargo test -p lang-frontend --no-fail-fast` | 4608 passed，0 failed，23 ignored | 合入与启用后 |
+| `cargo test -p lang-codegen --no-fail-fast` | 4154 passed，0 failed，76 ignored | 合入与启用后 |
+| `cargo test -p lang-cli --no-fail-fast` | 894 passed，9 failed：同上 9 例环境失败（`unreadable_*` 2、`net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2）；`single_unit_cli` 的 `fresh_conditional_resource_retires_each_iteration_before_its_actual_backedge` 本机通过 | 合入与启用后 |
