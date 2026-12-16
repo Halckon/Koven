@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="52552" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，657 份）</text>
+  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，658 份）</text>
   <rect x="52656" y="30" width="17176" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="61244" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1498,6 +1498,7 @@
   <path d="M 972 1074 C 972 1106, 708 1124, 708 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1074 C 972 1106, 972 1124, 972 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1230 C 972 1262, 972 1280, 972 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 972 1386 C 972 1418, 708 1436, 708 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5330,4 +5331,8 @@
   <text x="972" y="1335" text-anchor="middle" font-size="13">SPEC-1007</text>
   <text x="972" y="1353" text-anchor="middle" font-size="13">所有权影子中移动专属字段的写</text>
   <text x="972" y="1371" text-anchor="middle" font-size="13">入</text>
+  <rect x="588" y="1468" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="708" y="1491" text-anchor="middle" font-size="13">SPEC-1008</text>
+  <text x="708" y="1509" text-anchor="middle" font-size="13">所有权影子中以移动专属元素下</text>
+  <text x="708" y="1527" text-anchor="middle" font-size="13">标为初值的借用局部</text>
 </svg>

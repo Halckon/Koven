@@ -934,7 +934,10 @@ impl Builder<'_> {
             return Err("general: unnamed local".into());
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+        // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
+        if matches!(kind, crate::parser::VariableKind::BorrowVal(_))
+            && !self.borrows_a_move_only_element(symbol, *initializer)?
+        {
             return self.declare_borrow(symbol, *initializer, span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);

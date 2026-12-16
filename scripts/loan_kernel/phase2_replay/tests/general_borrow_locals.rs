@@ -15,7 +15,8 @@ use lang_frontend_kernel::Failure;
 const PRE: &str = "class R(val id: Int)\nclass H(val r: R)\nfun takeh(own h: H) {}\n\
 fun look(r: R) {}\nfun lookh(h: H) {}\nfun view(h: H): borrow R from h = h.r\n\
 fun both(r: R, own h: H) {}\nfun take(own r: R) {}\n\
-fun vw2(h: H, own g: H): borrow R from h = h.r\n";
+fun vw2(h: H, own g: H): borrow R from h = h.r\n\
+fun takel(own xs: MutableList<R>) {}\n";
 
 /// 首个拒绝的码与相对 `fun f` 的偏移；范围外时 panic。
 fn judged(function: &str) -> Option<(&'static str, usize)> {
@@ -369,4 +370,52 @@ fn borrow_locals_of_borrowed_parameters_are_shared_loans() {
     let projection = project(&source, "f").expect("在范围内");
     assert_eq!(projection.tracked, 1);
     assert_eq!(projection.check(), Ok(()));
+}
+
+#[test]
+fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
+    // SPEC-1008：初值是移动专属元素的下标时，前端按普通 `val` 处理：尝试移出元素（L0136 在下标表达式，
+    // 借用形参亦然），根不可用时先报 L0131 在根名；此后的名称是拥有值。
+    for (function, expected) in [
+        (
+            "fun f() { var xs = mutableListOf(R(1)); borrow val l = xs[0]; take(l); look(l) }",
+            Some(("MOVE_ELEMENT", 55)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf(R(1)); takel(xs); borrow val l = xs[0] }",
+            Some(("MOVE_UNAVAILABLE", 66)),
+        ),
+        (
+            "fun f(xs: MutableList<R>) { borrow val l = xs[0]; look(l) }",
+            Some(("MOVE_ELEMENT", 43)),
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); borrow val l = xs[if (c) 0 else 1]; look(l) }",
+            Some(("MOVE_ELEMENT", 65)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(R(1)); val y = R(2); take(y); borrow val l = xs[0]; look(y) }",
+            Some(("MOVE_ELEMENT", 78)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+    // Copyable 元素与元素的字段链：前端报 L0162（需要稳定来源）；循环体内：前端报 L0164。仍为范围外。
+    for (function, reason) in [
+        (
+            "fun f() { val ns = mutableListOf(1); borrow val l = ns[0] }",
+            "general: borrow local initializer",
+        ),
+        (
+            "fun f() { val hs = mutableListOf(H(R(1))); borrow val l = hs[0].r; look(l) }",
+            "general: borrow local initializer",
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
+            "general: borrow local inside a loop",
+        ),
+    ] {
+        let source = format!("{PRE}{function}\n");
+        assert_eq!(project(&source, "f").err().as_deref(), Some(reason), "{function}");
+    }
 }

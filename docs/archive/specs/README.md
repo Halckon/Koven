@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1008](1008-ownership-shadow-borrow-local-element-move.md)：以移动专属元素下标为初值的借用局部按普通 `val` 的元素移出投影。
+
 - [SPEC-1007](1007-ownership-shadow-move-only-field-writes.md)：移动专属一级字段的写入照常投影，右值先移入字段。
 
 - [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md)：条件跨多块的循环，循环之后同样见一轮循环体中的移出。
