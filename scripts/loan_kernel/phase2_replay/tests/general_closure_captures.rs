@@ -157,13 +157,16 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 #[test]
 fn unproven_captures_stay_out_of_scope() {
     // 体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
-    // （L0135）、捕获借用局部（L0164）与嵌套 lambda 报告范围外。
+    // （L0135）、捕获借用局部（L0164）与嵌套 lambda 内的赋值（经嵌套传递的捕获不可变，L0135）
+    // 报告范围外。
     for function in [
         "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
-        "fun f() { $H run({ run({ look(h) }) }); eat(h) }",
+        "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
+        // 内层给自己的局部赋值也按这一规则保守处理。
+        "fun f() { $H run({ look(h); run({ var y = 1; y = 2 }) }) }",
         // 体内对 Copyable 捕获的独占借用（L0135）、给不可变局部赋值（L0134）、move 闭包捕获借用局部
         // （L0138/L0164）。
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
@@ -172,6 +175,55 @@ fn unproven_captures_stay_out_of_scope() {
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn a_nested_lambda_is_projected_with_its_enclosing_body() {
+    // SPEC-1010：嵌套 lambda 的捕获并入外层 lambda 的捕获，外层体投影时再按 lambda 规则处理内层：
+    // 体内的捕获是借用绑定，内层移出它报 L0133，内层逃逸报 L0137。
+    judged(&[
+        ("fun f() { $H run({ run({ look(h) }) }); eat(h) }", None),
+        ("fun f() { $H run({ run({ look(h) }) }); look(h) }", None),
+        (
+            "fun f() { $H run({ run({ eat(h) }) }) }",
+            Some(("MOVE_BORROWED", 42)),
+        ),
+        (
+            "fun f() { $H run({ keep({ look(h) }) }) }",
+            Some(("CLOSURE_ESCAPE", 37)),
+        ),
+        (
+            "fun f() { $H run({ run({ look(h) }); eat(h) }) }",
+            Some(("MOVE_BORROWED", 54)),
+        ),
+        (
+            "fun f() { $H eat(h); run({ run({ look(h) }) }) }",
+            Some(("LOAN_UNAVAILABLE", 51)),
+        ),
+        // 外层体自己的局部被内层捕获。
+        (
+            "fun f() { $H run({ val u = Res(2); run({ eat(u) }); look(u) }) }",
+            Some(("MOVE_BORROWED", 58)),
+        ),
+        (
+            "fun f() { $H run({ val u = Res(2); run({ look(u) }); eat(u); look(h) }) }",
+            None,
+        ),
+        // move lambda 外层；内层读外层的 mutating 目标；外层体内的闭包局部。
+        ("fun f() { $H keep(move { run({ look(h) }) }) }", None),
+        (
+            "fun f() { $H runm(move { run({ eat(h) }) }) }",
+            Some(("MOVE_BORROWED", 48)),
+        ),
+        (
+            "fun f() { var x = 0; run({ run({ pi(x) }); x = 1 }) }",
+            None,
+        ),
+        (
+            "fun f() { $H run({ val a = { look(h) }; a() }); eat(h) }",
+            None,
+        ),
+    ]);
 }
 
 #[test]

@@ -110,6 +110,8 @@ impl Builder<'_> {
         let span = self.src.expression(lambda)?.span();
         let mut captures: Vec<Capture> = Vec::new();
         let mut targets = Vec::new();
+        // 嵌套 lambda 的区间：其中的赋值报告范围外（见下）。
+        let mut nested = Vec::new();
         // 首次引用按源码区间取，与前端的捕获候选排序一致（只影响主区间）。
         let mut nodes: Vec<_> = self.src.ast.expressions().iter().collect();
         nodes.sort_by_key(|(_, node)| (node.span().start(), node.span().end()));
@@ -119,10 +121,18 @@ impl Builder<'_> {
                 continue;
             }
             match node.payload() {
-                Expression::Lambda { .. } => {
-                    return Err("general: nested lambda in a lambda".into());
-                }
+                // 嵌套 lambda 的捕获已在上面一并收集，其体由外层体的投影再按 lambda 规则处理（SPEC-1010）。
+                Expression::Lambda { .. } => nested.push((inner.start(), inner.end())),
                 Expression::This => return Err("general: lambda captures this".into()),
+                // 前端把经嵌套 lambda 传递的捕获视为不可变（L0135），体的投影看不到这一层，
+                // 嵌套 lambda 内的赋值报告范围外。
+                Expression::Assignment { .. }
+                    if nested
+                        .iter()
+                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) =>
+                {
+                    return Err("general: assignment in a nested lambda".into());
+                }
                 Expression::Assignment { target, .. } => targets.push(*target),
                 Expression::Name => {
                     let Some(value) = self.name(id)? else {

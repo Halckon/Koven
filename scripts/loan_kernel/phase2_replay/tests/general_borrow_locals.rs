@@ -416,6 +416,10 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
         ),
     ] {
         let source = format!("{PRE}{function}\n");
-        assert_eq!(project(&source, "f").err().as_deref(), Some(reason), "{function}");
+        assert_eq!(
+            project(&source, "f").err().as_deref(),
+            Some(reason),
+            "{function}"
+        );
     }
 }
