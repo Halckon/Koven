@@ -37,3 +37,12 @@
 
 | 验收项 / 命令 | 结果 | 说明 |
 |---|---|---|
+| `cargo test -p lang-frontend-kernel` | 227 passed | 1004+1005+1006 合流顶端，已合 main |
+| `cargo test`（`scripts/loan_kernel/phase2_replay`） | 547 passed | 修复前新测试失败 |
+| `cargo test -p lang-frontend --lib ownership_checking` | 963 passed | — |
+| `cargo test -p lang-cli --test ownership_shadow_cli` | 8 passed | — |
+| `cargo clippy -p lang-frontend-kernel -p lang-frontend -p lang-cli --all-targets -D warnings`、`cargo fmt --check` | 通过 | — |
+| 全仓门禁 `check_ownership_shadow.py --jobs 4` | files=789、functions=2274、agree=2262、out_of_scope=12、divergences=0 | 单次 `kovenc check` 峰值 RSS ≤ 58 MB |
+| 随机差分种子 0–5999 | failures=0 | — |
+| 变异测试 | `touches_shared_only` 恒为 false 时负例失败 | — |
+| 新上下文复审 | 无静默丢失或内核更严；按建议补绑定、替换、独占借用负例 | 写入在调用实参内另有闸门，不可达 |
