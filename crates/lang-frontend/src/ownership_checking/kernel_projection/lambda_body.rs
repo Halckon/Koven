@@ -12,7 +12,7 @@ use super::{Builder, Lambda, Source};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
-    parser::{Expression, Statement},
+    parser::{Expression, ParameterModeMarker, Statement},
     source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
@@ -194,6 +194,21 @@ impl Builder<'_> {
                 }
             }
         }
+        // 以移动专属共享捕获为根（名称或字段链）的 `&` 实参：体内的根是不可变的 Shared 根，独占借用
+        // 由内核拒绝（前端 L0135 在 `&`）（SPEC-1013）。Copyable 捕获在体内不跟踪，用户方法的 Inout
+        // receiver 仍报告范围外。
+        for argument in self.inout_arguments(span)? {
+            let root = match self.symbol_of(argument)? {
+                Some(symbol) => Some(symbol),
+                None => self.field_chain_root(argument)?,
+            };
+            if let Some(root) = root
+                && captures.contains(&(root, Binding::Shared))
+                && self.move_only(root)?.is_some()
+            {
+                field_writes.push(argument);
+            }
+        }
         let exclusive = self.exclusive_places((span.start(), span.end()))?;
         for &place in assigned.iter().chain(&exclusive) {
             if field_writes.contains(&place) {
@@ -211,6 +226,30 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 区间内带 `&` 的调用实参。
+    fn inout_arguments(&self, span: SourceSpan) -> Result<Vec<ExpressionId>, String> {
+        let mut arguments = Vec::new();
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if inner.start() < span.start() || span.end() < inner.end() {
+                continue;
+            }
+            if let Expression::Call {
+                arguments: list, ..
+            } = node.payload()
+            {
+                arguments.extend(
+                    list.iter()
+                        .filter(|argument| {
+                            matches!(argument.mode_marker, Some(ParameterModeMarker::Inout(_)))
+                        })
+                        .map(|argument| argument.value),
+                );
+            }
+        }
+        Ok(arguments)
     }
 
     /// 符号的声明是否在区间内。

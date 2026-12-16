@@ -160,7 +160,6 @@ fn unproven_captures_stay_out_of_scope() {
     // （L0135）、捕获借用局部（L0164）与嵌套 lambda 内的赋值（经嵌套传递的捕获不可变，L0135）
     // 报告范围外。
     for function in [
-        "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
         "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
@@ -269,6 +268,46 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
         "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
         "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1013：体内以移动专属共享捕获为根（名称或字段链）的 `&` 实参，体内的根是不可变的 Shared
+    // 根，独占借用由内核拒绝；前端 L0135 在 `&`（`val` 来源与借用形参为 L0134）。体内先移出时只报移出。
+    judged(&[
+        (
+            "fun f() { var h = Res(1); run({ bump(&h) }) }",
+            Some(("LOAN_IMMUTABLE", 37)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ bump(&b.a) }) }",
+            Some(("LOAN_IMMUTABLE", 46)),
+        ),
+        (
+            "fun f() { var h = Res(1); val g = Res(2); run({ withi({ look(g) }, &h) }) }",
+            Some(("LOAN_IMMUTABLE", 67)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ look(h); bump(&h) }); eat(h) }",
+            Some(("LOAN_IMMUTABLE", 46)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ eat(h); bump(&h) }) }",
+            Some(("MOVE_BORROWED", 36)),
+        ),
+        (
+            "fun f(r: Res) { run({ bump(&r) }) }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+    ]);
+    // Copyable 捕获（体内不跟踪）、move lambda 的捕获与下标目标仍为范围外。
+    for function in [
+        "fun f() { var x = 0; run({ bumpi(&x) }) }",
+        "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
+        "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
