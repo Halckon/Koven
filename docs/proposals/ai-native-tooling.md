@@ -6,7 +6,7 @@
 
 ## v0.2 评审与修订
 
-输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 Guide v0.79。同步 [d64cd737f](https://github.com/Halckon/Koven/commit/d64cd737f062806d5a932bb386b8e128a7b99272) 后，按 Guide v0.80 补入项目测试入口。Guide v0.81 扩充了测试断言，[现行 Guide](../guide/README.md) 的测试事件合同保持不变。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
+输入为《Koven 借鉴 MoonBit 的 AI Native 工具链提案》v0.2（2026-12-05）。其[固定提交](https://github.com/Halckon/Koven/commit/52e0ff1edaf440456c257fc5b4d05f2bae73019f)使用 Guide v0.47。初次在 [2e2f0219](https://github.com/Halckon/Koven/commit/2e2f02196b294d6320e14efc1285523d7315e70d)、Guide v0.75 重做试点。双文件校准基于 [5034c770e](https://github.com/Halckon/Koven/commit/5034c770e2608dfb5cdaea9f186006a81da8ed3f) 和 Guide v0.79。同步 [d64cd737f](https://github.com/Halckon/Koven/commit/d64cd737f062806d5a932bb386b8e128a7b99272) 后，按 Guide v0.80 补入项目测试入口。Guide v0.81 扩充了测试断言，[现行 Guide](../guide/README.md) 从 v0.90 起在 v1 测试事件中增加了 `exited`。借鉴 MoonBit 让脚本能定位语义对象与查询规则的用法，Koven 每个答案仍由对应的前端、LSP 或执行入口产生。[MoonBit Agent IDE](https://docs.moonbitlang.com/en/stable/toolchain/moonide/index.html)
 
 | 影响判断的发现 | 本版修订 |
 |---|---|
@@ -42,7 +42,7 @@
 )
 ```
 
-校验器退出 0 只证明所列名称与本次成功事件一一对应，退出 1 表示证据不足。只校验判定所需的字段，不验证位置、耗时、捕获文本或项目版本。调用方仍需将日志和源码版本关联。即使输出里含有形似事件的文字，也只读顶层 JSONL。筛选后的单项通过可以证明该项，不能证明整个示例。用[项目回放](../../scripts/check_agent_project_tests.py)在临时副本分别验证列举、空选集、单项、全量、断言失败和选择前的语言诊断。中断与不完整事件由[单元测试](../../scripts/tests/test_agent_test.py)覆盖。
+校验器退出 0 只证明所列名称与本次成功事件一一对应，退出 1 表示证据不足。只校验判定所需的字段，不验证位置、耗时、捕获文本或项目版本。调用方仍需将日志和源码版本关联。即使输出里含有形似事件的文字，也只读顶层 JSONL。筛选后的单项通过可以证明该项，不能证明整个示例。用[项目回放](../../scripts/check_agent_project_tests.py)在临时副本分别验证列举、空选集、单项、全量、断言失败和选择前的语言诊断。另在临时副本把两个测试改为主动退出，验证 `exitProcess(0)` 和 Result 测试中的 `exitProcess(1)` 均记作 `exited`，套件退出 1。中断与不完整事件由[单元测试](../../scripts/tests/test_agent_test.py)覆盖。
 
 需要定位失败时，在上述校验命令加 `--json`。退出规则不变。先读 `mode` 和 `status`，核对 `passed` 数量，再按完整测试名查看 `failures` 中的 `outcome`、退出码、信号和超时秒数。只保留顶层事件的进程证据，用户程序的捕获输出不进入报告。`aborted` 表示进程中止，不能单凭信号认定是断言失败。`crashed` 与 `timeout` 分开，超时以监督器报告为准。
 

@@ -95,6 +95,18 @@ class ProjectEvidenceTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.report(dict(case, **change), failed, code=1)
 
+    def test_explicit_exit_never_proves_normal_return(self):
+        failed = dict(self.summary, status="failed", passed=0, failed=1)
+        for code in (0, 1, 255):
+            case = dict(self.case, outcome="exited", exit_code=code)
+            failure = self.report(case, failed, code=1)["failures"][0]
+            self.assertEqual((failure["outcome"], failure["exit_code"]), ("exited", code))
+            with self.assertRaises(ValueError):
+                self.check(case, self.summary)
+        for change in (dict(exit_code=None, signal=9), dict(timeout_seconds=1)):
+            with self.assertRaises(ValueError):
+                self.report(dict(case, **change), failed, code=1)
+
     def test_interrupted_listing_does_not_imply_execution(self):
         partial = dict(self.summary, status="interrupted", not_run=1)
         listing = self.report(event("listed", name=self.names[0]),

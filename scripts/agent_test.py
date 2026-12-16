@@ -30,6 +30,7 @@ def check_outcome(row):
             return
     elif limit is None:
         if ((outcome == "passed" and code == 0)
+                or (outcome == "exited" and code is not None)
                 or (outcome == "returned-error" and code == 1)
                 or (outcome == "aborted" and sig == signal.SIGABRT)
                 or (outcome == "crashed" and code != 0 and sig != signal.SIGABRT)):

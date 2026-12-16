@@ -16,7 +16,7 @@ FIXTURE = ROOT / "crates/lang-cli/tests/fixtures/kovenc-test"
 EXPECTED = ("audit.testEmptyLog", "audit.testLogFile")
 
 
-def decision(raw, code, names, status):
+def decision(raw, code, names, status, failures=()):
     accepted = status == "passed"
     command = [sys.executable, ROOT / "scripts/agent_test.py", "--exit-code", str(code), *names]
     result = subprocess.run(command, input=raw, capture_output=True, timeout=COMMAND_TIMEOUT)
@@ -27,9 +27,8 @@ def decision(raw, code, names, status):
     report = json.loads(result.stdout)
     if result.returncode != int(not accepted) or report.get("status") != status:
         raise ValueError(f"unexpected structured decision for {names}: {result!r}")
-    if status == "failed" and [(f["name"], f["outcome"]) for f in report["failures"]] != [
-            (EXPECTED[1], "aborted")]:
-        raise ValueError(f"missing aborted case: {report!r}")
+    if status == "failed" and [(f["name"], f["outcome"]) for f in report["failures"]] != failures:
+        raise ValueError(f"unexpected failures: {report!r}")
     if status == "selection-mismatch" and report["missing"] != [EXPECTED[0]]:
         raise ValueError(f"missing filtered case: {report!r}")
 
@@ -42,10 +41,11 @@ def calibrate(cli, root):
         raw, errors = invoke([*command, *options], root, code)
         events = [json.loads(line) for line in raw.splitlines()]
         listed = status == "listed"
+        failures = [(name, outcome) for name, outcome in cases if outcome not in (None, "passed")]
         summary = dict(event="summary", mode="list" if listed else "run", status=status,
                        selected=len(cases), filtered_out=len(EXPECTED) - len(cases),
                        passed=sum(outcome == "passed" for _, outcome in cases),
-                       failed=int(status == "failed"), not_run=len(cases) if listed else 0)
+                       failed=len(failures), not_run=len(cases) if listed else 0)
         if errors or len(events) != len(cases) + 1 or any(
                 row.get("schema") != "koven.test-event" or type(row.get("version")) is not int
                 or row["version"] != 1 for row in events):
@@ -57,9 +57,12 @@ def calibrate(cli, root):
             if (row.get("event"), row.get("name"), row.get("outcome")) != (
                     "listed" if listed else "test", name, outcome):
                 raise ValueError(f"unexpected case for {status}: {row!r}")
+            if outcome == "exited" and row.get("exit_code") != EXPECTED.index(name):
+                raise ValueError(f"unexpected explicit exit: {row!r}")
             if outcome == "aborted" and "assertion failed:" not in row.get("stderr", ""):
                 raise ValueError("expected the deliberately failed assertion")
-        decision(raw, code, EXPECTED, "selection-mismatch" if status == "passed" and options else status)
+        decision(raw, code, EXPECTED, "selection-mismatch" if status == "passed" and options else status,
+                 failures)
         return raw
 
     empty, log = EXPECTED
@@ -72,6 +75,15 @@ def calibrate(cli, root):
     # Keep both tests intact while changing the observed result of just one.
     (project / "data/server.txt").write_text("", encoding="utf-8")
     replay("failed", 1, [(empty, "passed"), (log, "aborted")])
+    # The two cases exit with their respective indices in EXPECTED.
+    (project / "tests/audit/count_test.ko").write_text(
+        """package audit
+import koven.system.exitProcess
+
+fun testEmptyLog(): Unit { exitProcess(0) }
+fun testLogFile(): Result<Unit, String> { exitProcess(1) }
+""", encoding="utf-8")
+    replay("failed", 1, [(empty, "exited"), (log, "exited")])
     (project / "src/audit/count.ko").write_text("package audit\nfun broken(\n", encoding="utf-8")
     raw, errors = invoke(command, root, 1)
     if raw or not any(json.loads(line).get("schema") == "koven.diagnostic"
@@ -86,7 +98,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="koven-agent-tests-") as directory:
         calibrate(args.cli.resolve(), Path(directory))
-    print("Agent project test calibration passed: list, no-tests, filtered, full, failure, diagnostic.")
+    print("Agent project test calibration passed: list, no-tests, filtered, full, failure, explicit exits, diagnostic.")
 
 
 if __name__ == "__main__":
