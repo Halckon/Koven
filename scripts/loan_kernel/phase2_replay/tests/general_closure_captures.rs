@@ -162,7 +162,6 @@ fn unproven_captures_stay_out_of_scope() {
     for function in [
         "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
-        "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
         "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
         // 内层给自己的局部赋值也按这一规则保守处理。
@@ -224,6 +223,55 @@ fn a_nested_lambda_is_projected_with_its_enclosing_body() {
             None,
         ),
     ]);
+}
+
+#[test]
+fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1011：以跟踪槽捕获为根的字段链赋值，捕获保持共享，体内的根是不可变的 Shared 根，写入
+    // 由内核拒绝；前端 L0135 在赋值目标（借用形参的捕获为 L0134）。右值先出错时只报右值。
+    judged(&[
+        (
+            "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
+            Some(("LOAN_IMMUTABLE", 41)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ b.a = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 41)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); val a = { b.n = 3 }; a() }",
+            Some(("LOAN_IMMUTABLE", 45)),
+        ),
+        (
+            "fun f(b: Box2) { run({ b.n = 3 }) }",
+            Some(("LOAN_IMMUTABLE", 23)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); val r = Res(3); run({ b.a = r }) }",
+            Some(("MOVE_BORROWED", 63)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ b.n = 3; eat(b.a) }) }",
+            Some(("LOAN_IMMUTABLE", 41)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); eat(b.a); run({ b.n = 3 }) }",
+            Some(("MOVE_COMPONENT", 41)),
+        ),
+        // lambda 外的字段写不受影响。
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ look(b.a) }); b.n = 4 }",
+            None,
+        ),
+    ]);
+    // move lambda 的捕获、多级字段链、体内自己局部的字段与下标目标仍为范围外。
+    for function in [
+        "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }",
+        "fun f() { var b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
+        "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
 }
 
 #[test]

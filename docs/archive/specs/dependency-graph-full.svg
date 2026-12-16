@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="52552" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，660 份）</text>
+  <text x="26316" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，661 份）</text>
   <rect x="52656" y="30" width="17176" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="61244" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1502,6 +1502,7 @@
   <path d="M 972 1386 C 972 1418, 708 1436, 708 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 1542 C 708 1574, 972 1592, 972 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1680 C 972 1712, 708 1748, 708 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 708 1854 C 708 1886, 2028 1904, 2028 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5345,4 +5346,8 @@
   <text x="708" y="1803" text-anchor="middle" font-size="13">SPEC-1010</text>
   <text x="708" y="1821" text-anchor="middle" font-size="13">所有权影子中的嵌套 lamb</text>
   <text x="708" y="1839" text-anchor="middle" font-size="13">da</text>
+  <rect x="1908" y="1936" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="1959" text-anchor="middle" font-size="13">SPEC-1011</text>
+  <text x="2028" y="1977" text-anchor="middle" font-size="13">所有权影子中 lambda </text>
+  <text x="2028" y="1995" text-anchor="middle" font-size="13">体内经共享捕获的字段写入</text>
 </svg>

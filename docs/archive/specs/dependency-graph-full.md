@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，660 份）"]
+subgraph Garchive["已完成（archive，661 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -669,6 +669,7 @@ subgraph Garchive["已完成（archive，660 份）"]
   S1008["S1008<br/>所有权影子中以移动专属元素下标为初值的借用局部"]
   S1009["S1009<br/>所有权影子中循环内的分量移出"]
   S1010["S1010<br/>所有权影子中的嵌套 lambda"]
+  S1011["S1011<br/>所有权影子中 lambda 体内经共享捕获的字段写入"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2387,6 +2388,7 @@ S1006 --> S1007
 S1007 --> S1008
 S1008 --> S1009
 S1009 --> S1010
+S1010 --> S1011
 ```
 
 ## 节点链接
@@ -3053,6 +3055,7 @@ S1009 --> S1010
 | SPEC-1008 | archive | [1008-ownership-shadow-borrow-local-element-move.md](1008-ownership-shadow-borrow-local-element-move.md) |
 | SPEC-1009 | archive | [1009-ownership-shadow-component-move-in-loop.md](1009-ownership-shadow-component-move-in-loop.md) |
 | SPEC-1010 | archive | [1010-ownership-shadow-nested-lambdas.md](1010-ownership-shadow-nested-lambdas.md) |
+| SPEC-1011 | archive | [1011-ownership-shadow-captured-field-writes.md](1011-ownership-shadow-captured-field-writes.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

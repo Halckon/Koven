@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1011](1011-ownership-shadow-captured-field-writes.md)：lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝。
+
 - [SPEC-1010](1010-ownership-shadow-nested-lambdas.md)：嵌套 lambda 随外层体投影；嵌套 lambda 内的赋值仍为范围外。
 
 - [SPEC-1009](1009-ownership-shadow-component-move-in-loop.md)：循环内的分量移出不再报告范围外。
