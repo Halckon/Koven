@@ -19,6 +19,8 @@ struct Body {
     return_type: UnitTypeId,
     span: Span,
     worker: Option<DirectCaptureWorker>,
+    /// The worker instance's own type substitutions; the caller-owned thunk has none.
+    substitutions: BTreeMap<UnitSymbolId, UnitTypeId>,
 }
 
 impl Declaration {
@@ -42,18 +44,22 @@ impl Declaration {
             plan.instance.key().target(),
         )
         .ok_or_else(missing)?;
+        // A trusted or range extension lowers its receiver as a leading shared formal.
+        let extension = signature.extension_receiver_symbol().filter(|_| {
+            signature.trusted_extension().is_some() || signature.range_extension().is_some()
+        });
         if plan.instance.key() != &proof.worker
             || self.layout.worker != proof.worker
             || plan.id == worker.worker
             || plan.receiver.is_some()
-            || !plan.instance.substitutions().is_empty()
-            || plan.instance.key().is_specialized()
+            || !plan.instance.key().callable_arguments().is_empty()
+            || plan.instance.key().static_self().is_some()
             || signature.return_type() != plan.return_type
-            || signature.parameters().iter().map(|p| p.symbol()).ne(plan
-                .parameter_symbols
-                .iter()
-                .copied()
-                .map(Some))
+            || extension
+                .into_iter()
+                .map(Some)
+                .chain(signature.parameters().iter().map(|p| p.symbol()))
+                .ne(plan.parameter_symbols.iter().copied().map(Some))
             || context.partial_resource.is_some()
             || context.loop_resource.is_some()
             || context
@@ -80,10 +86,15 @@ impl Declaration {
             function_item: Some(plan.function_item),
             body: worker_body,
             parameters: plan.parameter_symbols.clone(),
-            modes: signature.parameters().iter().map(|p| p.mode()).collect(),
+            modes: extension
+                .map(|_| ParameterMode::Borrow)
+                .into_iter()
+                .chain(signature.parameters().iter().map(|p| p.mode()))
+                .collect(),
             return_type: plan.return_type,
             span: plan.instance.span(),
             worker: Some(worker),
+            substitutions: plan.instance.substitutions().clone(),
         }
         .emit(context, module, types)?;
 
@@ -98,6 +109,7 @@ impl Declaration {
             return_type: self.layout.return_type,
             span: self.layout.span,
             worker: None,
+            substitutions: BTreeMap::new(),
         }
         .emit(context, module, types)
     }
@@ -159,7 +171,7 @@ impl Body {
             parameters: self.parameters,
             modes: self.modes,
             span: self.span,
-            substitutions: &BTreeMap::new(),
+            substitutions: &self.substitutions,
             static_self: None,
             callables: &BTreeMap::new(),
             guarded_captures: None,

@@ -227,13 +227,22 @@ impl CallablePlanner<'_> {
             return None;
         };
         let unit = self.typed.types().builtin(BuiltinType::Unit)?;
+        let template = self.templates.get(*self.by_target.get(&worker.target())?)?;
+        let signature = unit_callable_signature(self.typed, worker.target())?;
+        // A trusted or range extension takes its receiver as an ordinary leading shared
+        // formal, so the callback's entity slot follows it; methods keep a real receiver.
+        let extension =
+            signature.trusted_extension().is_some() || signature.range_extension().is_some();
+        let receiver_ok = match call.receiver() {
+            None => signature.receiver().is_none(),
+            Some(receiver) => extension && receiver.mode() == ParameterMode::Borrow,
+        };
         if call.target() != UnitCallTarget::Declaration(target)
             || !route.delegation().is_empty()
-            || worker.is_specialized()
+            || !worker.callable_arguments().is_empty()
             || worker.deinit_owner().is_some()
             || worker.static_self().is_some()
-            || !worker.type_arguments().is_empty()
-            || call.receiver().is_some()
+            || !receiver_ok
             || call.borrow_return().is_some()
             || call.aborts()
             || call.return_type() != unit
@@ -241,16 +250,12 @@ impl CallablePlanner<'_> {
         {
             return None;
         }
-        let template = self.templates.get(*self.by_target.get(&worker.target())?)?;
-        let signature = unit_callable_signature(self.typed, worker.target())?;
-        if template.owner.is_some()
-            || !signature.has_body()
-            || signature.receiver().is_some()
-            || !signature.type_parameters().is_empty()
-            || signature.return_type() != unit
-        {
+        if template.owner.is_some() || !signature.has_body() || signature.return_type() != unit {
             return None;
         }
+        // Generic callees are monomorphized per instance: compare against the formal's
+        // concrete type under this worker's own substitutions.
+        let worker_substitutions = self.substitutions(worker, template.span).ok()?;
 
         let parsed_caller = self.parsed.get(site.source_unit().index())?;
         let expressions = parsed_caller.ast().expressions();
@@ -306,13 +311,29 @@ impl CallablePlanner<'_> {
             }
             let parameter = signature.parameters().get(parameter_index)?;
             let formal = parameter.symbol()?;
+            let expected = resolve_concrete_type(
+                self.typed,
+                parameter.ty(),
+                &worker_substitutions,
+                None,
+                parameter.span(),
+            )
+            .ok()?;
+            let mapped = resolve_concrete_type(
+                self.typed,
+                mapping.parameter_type(),
+                &BTreeMap::new(),
+                None,
+                parameter.span(),
+            )
+            .ok()?;
             if proof.is_some()
                 || formal.source_unit() != template.source_unit
                 || parameter.mode() != ParameterMode::Borrow
                 || mapping.mode() != ParameterMode::Borrow
-                || mapping.parameter_type() != parameter.ty()
-                || self.typed.expression_type(formation) != Some(parameter.ty())
-                || !matches!(self.typed.types().get(parameter.ty()), Some(UnitTypeKind::Function {
+                || mapped != expected
+                || self.typed.expression_type(formation) != Some(expected)
+                || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, ..
                 }) if *return_type == unit)
                 || !matches!(
@@ -339,7 +360,8 @@ impl CallablePlanner<'_> {
                 formation,
                 callable,
                 argument_index,
-                parameter_index,
+                // Entity slot of the callback formal in the lowered worker.
+                parameter_index: parameter_index + usize::from(extension),
                 worker: worker.clone(),
                 formal,
                 invokes: invokes.clone(),

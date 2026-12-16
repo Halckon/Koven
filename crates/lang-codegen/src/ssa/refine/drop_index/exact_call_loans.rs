@@ -199,7 +199,13 @@ impl super::super::RefineInputs<'_> {
             || proof.argument_index.checked_add(1) != Some(arguments.len())
             || arguments.last()?.value != operand.expression()
             || call.source_unit() != self.source_unit
-            || typed.receiver().is_some()
+            || typed.receiver().is_some_and(|receiver| {
+                receiver.mode() != ParameterMode::Borrow
+                    || !matches!(
+                        receiver.origin(),
+                        lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(_)
+                    )
+            })
             || typed.aborts()
             || typed.prints_line()
             || typed.text_primitive().is_some()
