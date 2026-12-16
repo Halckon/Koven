@@ -56,7 +56,7 @@ pub(super) fn discover_graph(
         identities.sort();
         reject_logical_root_overlap(&identities)?;
         for identity in identities {
-            if mode == super::ProjectMode::Production
+            if (mode == super::ProjectMode::Production || manifest.name != graph.root_name)
                 && manifest.test_roots.binary_search(identity).is_ok()
             {
                 continue;

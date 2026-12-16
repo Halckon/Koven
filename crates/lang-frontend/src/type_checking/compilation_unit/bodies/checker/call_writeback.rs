@@ -86,9 +86,9 @@ impl PendingCallableReturns {
 
 impl<'a> BodyChecker<'a> {
     pub(super) fn check_bodies_to_fixed_point(mut self) -> Result<Self, CompilationUnitTypeError> {
-        // Clean units check once. Preserve the input only if a loop or an inout
-        // call can consume facts discovered later during body checking.
-        let baseline = self
+        // 主体检查只向签名类型表追加 intern 项。重放时丢弃本轮后缀，
+        // 声明和类型前缀沿用签名阶段的身份，试探回滚仍由各自的事务负责。
+        let type_checkpoint = self
             .files
             .iter()
             .any(|file| {
@@ -105,15 +105,17 @@ impl<'a> BodyChecker<'a> {
                     )))
                 })
             })
-            .then(|| self.signatures.clone());
+            .then_some(self.signatures.types().len());
         loop {
+            #[cfg(test)]
+            replay_cost::PASSES.set(replay_cost::PASSES.get() + 1);
             self.check_source_bodies()?;
             let needs_loop_replay = !self.discovered_loop_heads.is_empty();
             let mut writebacks = std::mem::take(&mut self.call_writebacks);
             let previous_count = writebacks.len();
             // The discovery sweep of a new loop may not have reached its
             // local fixed point. Publish callable facts only after replay.
-            if !needs_loop_replay && baseline.is_some() {
+            if !needs_loop_replay && type_checkpoint.is_some() {
                 writebacks.append(&mut self.discovered_call_writebacks);
             }
             if !needs_loop_replay && writebacks.len() == previous_count {
@@ -122,20 +124,24 @@ impl<'a> BodyChecker<'a> {
             }
             let mut sites = std::mem::take(&mut self.loop_replay_sites);
             sites.append(&mut self.discovered_loop_heads);
-            let signatures = baseline
-                .as_ref()
-                .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?
-                .clone();
-            self = Self::new(
-                self.sources,
-                self.files,
-                self.names,
-                self.environment,
-                signatures,
-            );
+            let checkpoint =
+                type_checkpoint.ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
+            self = self.restart_from_type_checkpoint(checkpoint);
             self.loop_replay_sites = sites;
             self.call_writebacks = writebacks;
         }
+    }
+
+    fn restart_from_type_checkpoint(mut self, checkpoint: usize) -> Self {
+        self.signatures.types_mut().discard_after(checkpoint);
+        Self::start_pass(
+            self.sources,
+            self.files,
+            self.names,
+            self.environment,
+            self.signatures,
+            self.indexes,
+        )
     }
 
     pub(super) fn record_pending_callable_return(&mut self) {
@@ -268,4 +274,64 @@ impl<'a> BodyChecker<'a> {
             }
         }
     }
+}
+
+#[test]
+fn pending_writeback_replays_without_copying_declarations() {
+    use crate::{
+        lexer::lex,
+        name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
+        parser::parse_file,
+        type_checking::standard_environments,
+    };
+
+    let mut sources = SourceMap::new();
+    let source = sources
+        .add_source(
+            "replay.ko",
+            "fun update(inout row: List<Int>, p: List<Int>): Unit {
+        row = if (outside()) p else p
+    }
+    fun run(p: List<Int>): Unit {
+        var row = p
+        update(&row, p)
+        for (value in row) {}
+    }",
+        )
+        .unwrap();
+    let file = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+    let inputs = [SourceUnitInput::memory_document(source, &file)];
+    let (mut environment, types) = standard_environments();
+    environment.declare_function("outside").unwrap();
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let prepared = collect_signatures_with_files(&sources, &inputs, names.names(), &types).unwrap();
+    let mut checker = BodyChecker::new(
+        &sources,
+        prepared.files,
+        names.names(),
+        &types,
+        prepared.signatures,
+    );
+    let declarations = checker.signatures.declarations().as_ptr();
+    // 模拟第一轮独有的临时类型，验证顺序表和反向索引都回到签名前缀。
+    let original = checker.signatures.clone();
+    let checkpoint = original.types().len();
+    let provisional = UnitTypeKind::Nullable(checker.builtin(BuiltinType::Int));
+    assert_eq!(
+        checker.signatures.types_mut().intern(provisional).index(),
+        checkpoint
+    );
+    let checker = checker.restart_from_type_checkpoint(checkpoint);
+    assert_eq!(checker.signatures, original);
+
+    let checked = checker.check_bodies_to_fixed_point().unwrap();
+    assert_eq!(checked.call_writebacks.len(), 1);
+    // 只有下一轮调用点消费写回后，row 才会成为待定迭代源。
+    assert_eq!(checked.parts.storage_recovery.pending_iterations.len(), 1);
+    assert!(checked.parts.iterations.is_empty());
+    assert_eq!(checked.signatures.declarations().as_ptr(), declarations);
 }

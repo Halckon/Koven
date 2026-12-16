@@ -192,6 +192,7 @@ pub(super) fn analyze_inner_with_policy(
     // These named cleanup routes require their own ordinary post-product gates.
     // The bounded resource retry may not adopt their potentially partitioned residue.
     if alternate_cleanup_selected || !owned.nested_ranges.is_empty() {
+        owned.when_observation = None;
         owned.prepared_partial_resources.clear();
         owned.prepared_loop_resources.clear();
     }

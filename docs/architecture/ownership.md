@@ -7,7 +7,7 @@ D10 feature 的同次 source 账本保留原 planner root/visited-lambda 的规�
 单文件入口为 `ownership_checking::check_ownership`；`check_compilation_unit_ownership` 消费 validated typed unit，返回 source-qualified
 `CompilationUnitOwnership`。两条路径使用各自产物的 ID，不能混用；旧 Single 对非已证 Copyable 的 Value receiver 报 L0170，不发布成功所有权计划，完整 owning receiver 由 Unit 提供；范围见 [SPEC-0392](../specs/active/0392-compiler-layered-review.md)。[receiver 借用](receiver-borrows.md)记录预留/激活与 Shared Return 前缀结束的有界合同；[root 原子置换](root-ownership-primitives.md)记录 replace / swap 的提交与边界。[一级字段 replace](direct-field-replace.md)使用独立 field facts 与交换操作，已有有界本地和双平台验收。
 
-Single checker初始化/运行与事实发布位于 `checker/lifecycle.rs`，声明检查归于现有 `checker/declaration.rs`，共享State/Flows与表达式遍历留根。公开 unit 入口委托私有 `compilation_unit/analysis.rs`。数据流在逐源根规划和本轮发布条件间复用同一不可变类型产物的有效性检查结果，各点独立检查诊断与延迟事实。Single/Unit drop表达式完整遍历分别在 `checker/drop_planner/expression.rs` 与 `compilation_unit/dataflow/drop_planner/expression.rs`，Unit place消费/访问检查在 `dataflow/place_access.rs`，共享state/helper留根且两套实现不合并；产物构造/筛选/查询/验证实现位于私有 `compilation_unit/product.rs`，结构字段与wrapper留根；contracts/capture/dataflow 与错误
+Single checker初始化/运行与事实发布位于 `checker/lifecycle.rs`，声明检查归于现有 `checker/declaration.rs`，共享State/Flows与表达式遍历留根。公开 unit 入口委托私有 `compilation_unit/analysis.rs`。数据流按规范源编号二分定位引用、实参契约和接收者契约，保留源内原序。数据流在逐源根规划和本轮发布条件间复用同一不可变类型产物的有效性检查结果，各点独立检查诊断与延迟事实。Single/Unit drop表达式完整遍历分别在 `checker/drop_planner/expression.rs` 与 `compilation_unit/dataflow/drop_planner/expression.rs`，Unit place消费/访问检查在 `dataflow/place_access.rs`，共享state/helper留根且两套实现不合并；产物构造/筛选/查询/验证实现位于私有 `compilation_unit/product.rs`，结构字段与wrapper留根；contracts/capture/dataflow 与错误
 清理顺序不变。独立 `check_compilation_unit_constant_ownership` 消费 `ConstEnabledTypedUnit`，
 返回 `CompilationUnitConstantOwnership`；其 `validate` 仅在完整物化与短路事实存在时产生
 `ConstEnabledOwnedUnit`。`is_compatible_with` 核对 typed 分析的 Arc 身份，等值重新分析不兼容。 [0357](../specs/active/0357-string-when-ownership-facts.md)新增 String when literal 首核的比较后清理事实，其他形状deferred；codegen尚未消费，仍明确拒绝。
@@ -132,7 +132,7 @@ element、constructor root 和 closure environment。独占捕获入口按已验
 branch/loop/control transfer、return 和 callable 退出；复合 owner 按逆构造顺序析构。
 
 两入口的 `when` 条件沿未匹配路径检查；`WhenAlternativeMatch` 在真实匹配边清理独有 owner，
-不以 body 状态交集丢弃析构义务。Unit 的 `UnitNullableWhenOwnershipPlan` 连接同轮 typed descriptor、
+不以 body 状态交集丢弃析构义务。[函数尾 Unit when](../specs/active/0935-enum-payload-consume.md#函数尾资源分支补充) 的具名资源 subject 若仅在部分显式继续边存活且应最先析构，可在这些边以 `BranchExit` 清理；非尾合流不据此提前析构。[非尾直线后续](../specs/active/0935-enum-payload-consume.md#非尾资源分支的直线后续)复用 C1 静态输出证明逐句登记，仍由唯一词法退出点按原逆序清理。多个事先独立构造的资源沿两边保持原身份，Refine 比对完整析构序列及互异槽位后再释放唯一条件 owner。Unit 的 `UnitNullableWhenOwnershipPlan` 连接同轮 typed descriptor、
 entry body、真实 use witness 与已完成 call-argument contract，不复制 move/loan 状态机或伪造 owner。
 source-qualified reference/generation 与实际 assignment 身份约束 view、Borrow/Consume 和 drop 关联；
 替换后的新根不能沿旧 witness 取得提取资格。失败与回滚清除相应计划，未消费 temporary 仍由真实 drop facts 清理。

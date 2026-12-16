@@ -1,4 +1,4 @@
-# Koven
+# Koven 系统编程语言
 
 [![CI](https://github.com/Halckon/koven/actions/workflows/ci.yml/badge.svg)](https://github.com/Halckon/koven/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
@@ -6,9 +6,11 @@
 
 [English](README.md) | [简体中文](README_CN.md) | [官网](https://koven-lang.github.io/koven-site/)
 
+[编译第一个程序](https://koven-lang.github.io/koven-site/tour/practice/hello/) · [共享借用教程](https://koven-lang.github.io/koven-site/tour/practice/borrowing/) · [语言规范](https://koven-lang.github.io/koven-site/spec/) · [教程 API](https://koven-lang.github.io/koven-site/api/) · [路线图](https://koven-lang.github.io/koven-site/roadmap/)
+
 **Koven** 是一门编译型系统编程语言，采用 Kotlin 风格语法、无垃圾回收（No-GC）的显式所有权模型与 LLVM 原生代码生成。编译器通过调用期借用检查器（borrow checker）验证所有权与借用，无需手动标注生命周期，直接编译为 AArch64 macOS 与 x86_64 Linux 本机可执行文件。
 
-当前规范为 [Guide v0.83](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
+当前规范为 [Guide v0.90](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
 
 运行时不使用追踪式垃圾回收。内存与资源按已验证的所有权事实确定性清理：纯内存类型使用 ASAP，资源类型采用词法作用域清理。当前实现和原生支持是有界的，不将语言设计目标视为全部功能或内存安全已完成验证。性能/成本验收仍延期，不作比较性能承诺。
 
@@ -154,6 +156,8 @@ kovenc test --project project.toml --list
 kovenc test --project project.toml
 kovenc test --project project.toml --filter Addition
 ```
+
+要测试工作区中名为 `report` 的成员，运行 `kovenc test --workspace project.toml --member report`。两种入口都只加载本地依赖的生产源。
 
 参见[日志审计示例](crates/lang-cli/tests/fixtures/kovenc-test/project.toml)和[测试发现规则与退出码](docs/guide/13-program-runtime-standard-library.md#用户项目测试)。
 

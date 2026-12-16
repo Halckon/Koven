@@ -6,7 +6,7 @@ mod host;
 mod multi;
 mod reborrow_input;
 
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     field_reborrow::{Outcome, Rejection, Root, check_with_bindings, diagnostics},
     input::{Mode, Span, TypeClass},
 };

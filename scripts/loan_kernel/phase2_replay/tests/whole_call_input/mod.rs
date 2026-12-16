@@ -1,11 +1,6 @@
 //! 从两个直接构造的根投影调用前移交或调用后赋值、同步二元调用及返回消费。赋值后可再次调用同一字段函数。
 //! 单个 Boolean 形参可把唯一一次字段调用放进省略 else 的 if 臂。
 use crate::host::{bytes, function, message, type_class, with_source};
-use koven_offline_kernel::input::{
-    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root as PlaceRoot, Span,
-    Statement as Step, TypeClass, ValueParameter,
-};
-use koven_offline_kernel::{Failure, ownership::check_flow};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
@@ -18,6 +13,11 @@ use lang_frontend::{
         UnitAggregateProjectionReceiver, UnitCallTarget, UnitConstructionTarget, UnitTypeId,
     },
 };
+use lang_frontend_kernel::input::{
+    Argument, Block, Edge, Field, Input, Local, Mode, Op, Parameter, Root as PlaceRoot, Span,
+    Statement as Step, TypeClass, ValueParameter,
+};
+use lang_frontend_kernel::{Failure, ownership::check_flow};
 
 mod locations;
 mod moves;
@@ -374,6 +374,7 @@ impl<'a> Source<'a> {
                     span: bytes(rhs.span()),
                     field: None,
                     receiver: false,
+                    name: None,
                 },
                 to: slot,
             }
@@ -539,6 +540,7 @@ impl<'a> Source<'a> {
                 span,
                 field: None,
                 receiver: false,
+                name: None,
             };
             Ok((
                 argument,

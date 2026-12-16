@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val n: Int)\n\
 class H(val r: R, var s: R)\n\
@@ -241,5 +241,38 @@ fn component_moves_inside_loops_stay_out_of_scope() {
             Some("general: moves a component inside a loop"),
             "{function}"
         );
+    }
+}
+
+#[test]
+fn enum_variants_are_values_not_components() {
+    // `E.A` 是非 Copyable 枚举的无参变体：成员语法引用的是一个新值，不是某个根的分量。消费它
+    // 不构成部分移动，函数应交给内核判定（前端接受前三例；第四例前端 L0131 @30 第二个 `r`）。
+    for (function, expected) in [
+        ("fun f(own r: R) { val e = E.A; eat(r) }", None),
+        ("fun f(own r: R): E { eat(r); return E.A }", None),
+        ("fun f(own r: R) { eate(E.A); eat(r) }", None),
+        (
+            "fun f(own r: R) { eat(r); eat(r); eate(E.A) }",
+            Some(("MOVE_UNAVAILABLE", 30)),
+        ),
+        // 字段名恰与变体同名：`h.A` 解析到字段而不是变体，仍是分量（前端 L0132 @26 "A"）。
+        (
+            "fun f(own h: HA) { eate(h.A) }",
+            Some(("MOVE_COMPONENT", 26)),
+        ),
+    ] {
+        let source = format!(
+            "{PRE}enum class E {{ A, B(r: R) }}\nclass HA(val A: E)\nfun eate(own e: E) {{}}\n{function}\n"
+        );
+        let base = source.rfind("fun f").expect("测试函数");
+        let projection = project(&source, "f").unwrap_or_else(|e| panic!("{function}: {e}"));
+        assert!(projection.tracked > 0, "{function}");
+        let judged = match projection.check() {
+            Ok(()) => None,
+            Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
+            Err(other) => panic!("{function}: {other:?}"),
+        };
+        assert_eq!(judged, expected, "{function}");
     }
 }

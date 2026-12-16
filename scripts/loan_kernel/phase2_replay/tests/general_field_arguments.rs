@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(val id: Int) { fun peek(inout o: Res) {} }\n\
 class Holder(var left: Res, var right: Res, val fixed: Res, var n: Int)\n\
@@ -106,17 +106,17 @@ fn distinct_fields_do_not_overlap_and_a_field_overlaps_itself_and_its_root() {
 }
 
 #[test]
-fn an_unavailable_root_under_an_exclusive_field_is_reported_at_the_marker() {
-    // 双方都拒绝；前端把 L0131 放在字段名（`right` @62、`left` @72），内核与整根 `&r` 的现有约定
-    // 相同，放在 `&`。主区间差异在对照中可见。
+fn an_unavailable_root_under_an_exclusive_field_is_reported_at_the_field_name() {
+    // 前端先在实参名称处判定可用性（L0131 放在字段名 `right` @62、`left` @72），再在 `&` 处判定
+    // 可变性与冲突；投影在实参求值处放置可用性检查点（SPEC-0976）。
     for (function, expected) in [
         (
             "fun f() { $H pp(h, &h.right) }",
-            Some(("LOAN_UNAVAILABLE", 59)),
+            Some(("LOAN_UNAVAILABLE", 62)),
         ),
         (
             "fun f() { $H val g = h; both(&h.left, &h.right) }",
-            Some(("LOAN_UNAVAILABLE", 69)),
+            Some(("LOAN_UNAVAILABLE", 72)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

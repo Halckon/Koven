@@ -1,7 +1,7 @@
 //! 重放 loop-resource-handoffs.ko 的资源操作。手写 CFG 使用单字节合成区间。
-use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::cleanup::trace::{Disposition, Replay};
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::cleanup::ResourceId;
+use lang_frontend_kernel::cleanup::trace::{Disposition, Replay};
+use lang_frontend_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 
@@ -51,6 +51,7 @@ fn observe_cfg() -> Input {
                             span: SITE,
                             field: None,
                             receiver: false,
+                            name: None,
                         }],
                     },
                 ],

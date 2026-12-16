@@ -10,7 +10,7 @@ mod output_host;
 
 use general_input::{project, project_with_standard};
 use host::standard::SOURCES;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 use std::{fs, path::Path};
 
 const PRE: &str = "import koven.io.Path\n\
@@ -85,7 +85,12 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) {
 
 /// 首个拒绝的码与相对 `fun f` 的偏移。
 fn judged(function: &str) -> Option<(&'static str, usize)> {
-    let source = format!("{PRE}{function}\n");
+    judged_after(PRE, function)
+}
+
+/// 同 `judged`，前置声明由调用方给出。
+fn judged_after(pre: &str, function: &str) -> Option<(&'static str, usize)> {
+    let source = format!("{pre}{function}\n");
     let base = source.rfind("fun f").expect("测试函数");
     // 单文件分析在名称阶段失败：这些例子只有带标准源码才可对照。
     assert!(project(&source, "f").is_err(), "{function}");
@@ -146,4 +151,31 @@ fn standard_source_functions_are_projected_in_their_own_unit() {
         1
     );
     assert_eq!(unit.snapshot.parsed_files().len(), SOURCES.len() + 1);
+}
+
+#[test]
+fn thread_join_consumes_its_receiver() {
+    // Guide 13：`join()` 是 own receiver，消费 handle 并交付 body 结果；其后再用 handle 前端报 L0131。
+    const CONCURRENT: &str = "import koven.concurrent.*\n\
+class R(val id: Int)\n\
+fun take(own r: R) {}\n\
+class Ht(val t: Thread<Int>)\n";
+    for (function, expected) in [
+        (
+            "fun f(own h: R) { val t: Thread<Int> = thread(move { return 2 }); val c = t.join(); take(h) }",
+            None,
+        ),
+        // L0131 第二个 "t" @92。
+        (
+            "fun f(own h: R) { val t: Thread<Int> = thread(move { return 2 }); val c = t.join(); val d = t.join() }",
+            Some(("MOVE_UNAVAILABLE", 92)),
+        ),
+        // 字段 receiver 的 join 是分量移出（前端 L0132 @29 "t"）。
+        (
+            "fun f(own h: Ht) { val c = h.t.join() }",
+            Some(("MOVE_COMPONENT", 29)),
+        ),
+    ] {
+        assert_eq!(judged_after(CONCURRENT, function), expected, "{function}");
+    }
 }

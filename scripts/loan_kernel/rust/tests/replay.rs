@@ -4,10 +4,10 @@ mod prior_move;
 #[path = "support/python_replay.rs"]
 mod python_replay;
 
-use koven_offline_kernel::input::{
+use lang_frontend_kernel::input::{
     Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
-use koven_offline_kernel::{Failure, cleanup, graph, ownership};
+use lang_frontend_kernel::{Failure, cleanup, graph, ownership};
 
 fn block(ops: &[(Op, usize)], edge: Edge) -> Block {
     let statements = ops
@@ -148,6 +148,7 @@ fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed()
                 },
                 field: None,
                 receiver: false,
+                name: None,
             })
             .collect();
         let mut body = vec![(
@@ -324,6 +325,7 @@ fn synchronous_calls_match_borrow_origins_and_normal_return_lifetimes() {
                     },
                     field: None,
                     receiver: false,
+                    name: None,
                 }
             })
             .collect();
@@ -491,6 +493,7 @@ fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
             span: site,
             field: None,
             receiver: false,
+            name: None,
         }],
     };
     for edge in [Edge::Branch(1, 2), Edge::Branch(2, 1)] {
@@ -552,6 +555,7 @@ fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
                     span: site(context, arg),
                     field: None,
                     receiver: false,
+                    name: None,
                 }],
             },
             span: site(context, call),

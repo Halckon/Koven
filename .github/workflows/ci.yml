@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
+      docs_only: ${{ steps.host.outputs.reason == 'documentation-only' && 'true' || 'false' }}
       rust: ${{ steps.filter.outputs.rust }}
       editors: ${{ steps.filter.outputs.editors }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -167,7 +168,7 @@ jobs:
           FRONTEND: ${{ steps.paths.outputs.frontend }}
           CODEGEN: ${{ steps.paths.outputs.codegen }}
           PREVIEW: ${{ steps.paths.outputs.preview }}
-          MACOS_REQUIRED: ${{ steps.host.outputs.macos_required }}
+          HOST_REASON: ${{ steps.host.outputs.reason }}
         run: |
           set -euo pipefail
           for key in docs rust editors frontend codegen preview; do
@@ -175,8 +176,8 @@ jobs:
             value=${!upper}
             if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
               value=true
-            elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$MACOS_REQUIRED" == true && ( "$key" == rust || "$key" == preview ) ]]; then
-              # Unknown/risky file types or ci:macos cannot disappear behind a path skip.
+            elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$HOST_REASON" != documentation-only && ( "$key" == rust || "$key" == preview ) ]]; then
+              # A partial path list must not hide code mixed into a large documentation PR.
               value=true
             fi
             [[ "$value" == true || "$value" == false ]]
@@ -252,7 +253,7 @@ jobs:
     # Keep physical job names/matrices aligned with the pr_ci_reuse.py contract tests.
     name: Editor lexical contracts
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.editors == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -277,7 +278,7 @@ jobs:
   fmt:
     name: Rust Code Formatting
     needs: changes
-    if: needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -292,7 +293,7 @@ jobs:
     name: Workspace Check & Clippy (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -347,7 +348,7 @@ jobs:
     name: Targeted Tests (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -454,6 +455,11 @@ jobs:
           if-no-files-found: error
       - name: Known limitations still reproduce (SPEC-0944)
         run: python3 scripts/check_known_limitations.py
+      # 影子对照只依赖前端与内核的纯判定，与宿主平台无关，只在 Linux 跑一次（SPEC-0977）。
+      - name: Ownership shadow comparison has no divergence (SPEC-0977)
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: python3 scripts/check_ownership_shadow.py
       - name: Public-entry conformance oracle and regression gate
         timeout-minutes: 15
         run: |
@@ -473,42 +479,11 @@ jobs:
         run: python3 scripts/check_native_sanitizers.py --linux --artifacts "$RUNNER_TEMP/koven-sanitizers"
       - name: Linux V1 run_ok probe sanitizers
         if: runner.os == 'Linux'
-        timeout-minutes: 35
+        timeout-minutes: 45
+        # SPEC-0953：按 conformance oracle 全集选择，新增 run_ok probe 自动进入门禁。
         run: |
           python3 scripts/check_v1_run_ok_probe_sanitizers.py --require-user-asan \
-            --artifacts "$RUNNER_TEMP/koven-sanitizers/run-ok-probes" \
-            e02_enum_when_stmt_println e03_enum_when_bool_val \
-            p02_interp p07_while_var p08_when_int p09_enum_payload p10_generic_fn p12_class_inout \
-            p12b_class_field_assign p12c_inout_param p13_value_class_copy p14_nullable \
-            p14b_nullable_simple p15_elvis p16_result_q p16b_result_string p17_lambda \
-            p17b_lambda_nocapture p18_move_closure p19_mutablelist p20_map p22_rc p24_recursion \
-            p26_borrow_return p28_companion p29_default_super p33_range_in p34_for_range p35_value_eq \
-            p36_conversion p37_is_generic_case p39_removeAt p40_nested_generic_class p41_when_string \
-            p44_method_on_value p44b_method_on_class p46_string_field_class p47_list_index_string \
-            p49_when_enum_no_payload p50_enum_method q01_lambda_local q02_lambda_arg_inline \
-            q05_nullable_param q06_nullable_return_bang q07_result_when_int q09_inout_class_param \
-            q10_var_reassign_string q11_while_list_index q15_borrow_param_string_list \
-            t01_vmethod_bare_field t02_vmethod_bool t03_vmethod_generic t04_vmethod_compute_param \
-            t05_map_loop_continue t06_list_loop_return t08_vmethod_string t09_vmethod_calls_method \
-            t10_map_nested_if_break u01_enum_case_borrow_arg u02_list_add_loop_string \
-            u03_list_of_class_add u04_enum_payload_arg_unit v03_join_nullable v10_range_value \
-            v14_map_consume v15_map_for v16_when_in_range v18_while_nullable_class v20_range_in_list \
-            v21_for_range_return v22_range_with_map w01_map_for_sum w02_map_for_order \
-            w03_map_overwrite_remove w04_map_for_break w05_map_for_return w07_map_nested \
-            w08_map_string_values w09_map_temp_source w10_map_for_continue_count w11_word_count w12 w13 \
-            w14 w15 w16 w17 w18 w19 x01_nullable_class_retest x02_string_nullable_return \
-            x03_if_call_borrow_arg z08_interface_delegation \
-            e01_enum_when_bool_return e04_enum_when_int_return p03_long_uint p05_double \
-            p06_char p11_interface_bound p14c_nullable_int p30_runtime_array \
-            p31_string_ops p32_deinit p38_list_of_strings p48_nested_loops_break \
-            q04_rc_simple q12_companion_const q13_if_expr_value q14_when_subjectless \
-            q16_interface_static q18_value_class_generic q19_deep_return_cleanup q20_replace_field \
-            s01_result_builtin t07_short_circuit_plain v01_assign_unit_value v05_range_in \
-            v06_for_range_sum v07_range_max v08_long_range v09_reverse_empty \
-            v11_convert_ok v13_while_nullable_int v17_convert_in_loop v19_stmt_when_mixed \
-            v23_nested_range_break y01_import_take_for_sum y03_method_take_for y04_take_for_println \
-            y05_take_borrow_val_call y06_take_borrow_val_for z06_text_lines_split z09_named_destructure \
-            z10_main_result_ok
+            --artifacts "$RUNNER_TEMP/koven-sanitizers/run-ok-probes" --all-run-ok
       - name: Linux V1 expected-abort sanitizer contracts
         if: runner.os == 'Linux'
         timeout-minutes: 20
@@ -535,7 +510,7 @@ jobs:
     name: Targeted Tests D10 & Receipts (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -644,7 +619,7 @@ jobs:
     name: Targeted Tests E2 (${{ matrix.os }})
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (needs.changes.outputs.rust == 'true' || needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     strategy:
@@ -705,7 +680,7 @@ jobs:
     name: Targeted Tests D10 & E2 (macos-15)
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       needs.changes.outputs.macos == 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: macos-15
@@ -874,7 +849,7 @@ jobs:
     name: Preview Producer (macos-15)
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' && needs.changes.outputs.macos == 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' && needs.changes.outputs.macos == 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: macos-15
@@ -1003,7 +978,7 @@ jobs:
       KOVEN_PREVIEW_CI_SYNC_GLIBC: '1'
     needs: [changes, docs, fmt]
     if: |
-      needs.changes.outputs.reuse != 'true' &&
+      needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.reuse != 'true' &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (needs.changes.outputs.preview == 'true' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04

@@ -149,6 +149,9 @@ impl DropPlanner<'_, '_> {
             .then(|| state.closures.get(&symbol).copied())
             .flatten();
         let value = state.take(symbol);
+        if let Some(arm) = &mut self.partial_resource.when_arm {
+            arm.observe_take(expression, symbol, value.as_ref());
+        }
         if let Some(active) = &mut self.mixed_break_active {
             active.taken(expression, value.as_ref());
         }
@@ -183,6 +186,15 @@ impl DropPlanner<'_, '_> {
             })
         }) {
             self.defer_resource(expression);
+        }
+        self.merge_observed_values(states)
+    }
+
+    // Also observe Elvis and short-circuit joins before the owner intersection.
+    // This changes neither their resource admission nor the merged state.
+    pub(super) fn merge_observed_values(&mut self, states: Vec<ValueState>) -> ValueState {
+        if let Some(arm) = &mut self.partial_resource.when_arm {
+            arm.observe_join(&states);
         }
         merge_value_states(states)
     }

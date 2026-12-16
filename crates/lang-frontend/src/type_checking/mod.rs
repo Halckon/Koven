@@ -123,6 +123,9 @@ mod rc;
 mod resource;
 mod string;
 mod string_length;
+// SPEC-0966：按函数名登记的 String 白名单只剩历史单文件 oracle 与 F6 证明使用；
+// 生产准入改由可信扩展声明统一绑定（trusted_extension）。
+#[cfg_attr(not(any(test, kani)), allow(dead_code))]
 mod text_extension;
 mod text_primitive;
 pub use text_extension::{BoundTextExtensionKind as TextExtensionKind, TextExtensionBinding};
@@ -182,8 +185,10 @@ mod display;
 pub use display::ProcessResultDisplay;
 mod range_extension;
 pub use range_extension::RangeExtensionBinding;
+mod trusted_extension;
 pub use string::*;
 pub use string_length::MAX_STRING_BYTE_LENGTH;
+pub use trusted_extension::TrustedExtensionBinding;
 
 /// 构造一组共享身份、包含全部编译器内建类型的标准分析环境。
 ///
@@ -311,10 +316,15 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     // SPEC-0915：koven.concurrent 的隐藏类型与 spawn 原语继续追加在末尾。
     let concurrent = names.register_concurrent_names();
     // SPEC-0926：koven.io.File 的宿主原语继续追加在末尾，按授权 file 源准入。
-    // SPEC-0942 的 ReadLine 在 net 之后登记，见下文。
+    // SPEC-0942 的 ReadLine 与 SPEC-0965 的 DirectoryLoad 在 net 之后登记，见下文。
     let mut file_primitives = FileOperation::ALL
         .into_iter()
-        .filter(|operation| *operation != FileOperation::ReadLine)
+        .filter(|operation| {
+            !matches!(
+                operation,
+                FileOperation::ReadLine | FileOperation::DirectoryLoad | FileOperation::ProcessExit
+            )
+        })
         .map(|operation| {
             let symbol = names
                 .declare_function(operation.primitive_name())
@@ -327,14 +337,21 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .collect::<Vec<_>>();
     // SPEC-0927：koven.net 的 release token 与 socket 原语继续追加在末尾。
     let net = names.register_net_names();
-    // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变。
-    let read_line = names
-        .declare_function(FileOperation::ReadLine.primitive_name())
-        .expect("file primitive names must remain unique");
-    file_primitives.push((
-        read_line,
-        IntrinsicCallable::Primitive(StandardPrimitiveKind::File(FileOperation::ReadLine)),
-    ));
+    // SPEC-0942：stdinReadLine 继续追加在末尾，保持 net 符号编号不变；
+    // SPEC-0965：directoryLoad 接在其后；SPEC-0969：processExit 再接其后。
+    for operation in [
+        FileOperation::ReadLine,
+        FileOperation::DirectoryLoad,
+        FileOperation::ProcessExit,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("file primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -364,6 +381,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.adopt, StandardPrimitiveKind::NetAdopt),
         (net.local_addr, StandardPrimitiveKind::NetLocalAddr),
         (net.close, StandardPrimitiveKind::NetClose),
+        (net.tcp_connect, StandardPrimitiveKind::NetTcpConnect),
+        (net.accept, StandardPrimitiveKind::NetAccept),
+        (net.read, StandardPrimitiveKind::NetRead),
+        (net.write, StandardPrimitiveKind::NetWrite),
+        (net.shutdown_write, StandardPrimitiveKind::NetShutdownWrite),
+        (net.peer_addr, StandardPrimitiveKind::NetPeerAddr),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -565,7 +588,15 @@ mod tests {
             "netAdopt",
             "netLocalAddr",
             "netClose",
+            "netTcpConnect",
+            "netAccept",
+            "netRead",
+            "netWrite",
+            "netShutdownWrite",
+            "netPeerAddr",
             "stdinReadLine",
+            "directoryLoad",
+            "processExit",
         ]);
         let actual = first_names
             .symbols()
@@ -670,6 +701,14 @@ mod tests {
                 "fileWrite",
                 super::StandardPrimitiveKind::File(super::FileOperation::Write),
             ),
+            (
+                "directoryLoad",
+                super::StandardPrimitiveKind::File(super::FileOperation::DirectoryLoad),
+            ),
+            (
+                "processExit",
+                super::StandardPrimitiveKind::File(super::FileOperation::ProcessExit),
+            ),
         ] {
             assert_eq!(
                 binding(name),
@@ -691,6 +730,15 @@ mod tests {
             ("netAdopt", super::StandardPrimitiveKind::NetAdopt),
             ("netLocalAddr", super::StandardPrimitiveKind::NetLocalAddr),
             ("netClose", super::StandardPrimitiveKind::NetClose),
+            ("netTcpConnect", super::StandardPrimitiveKind::NetTcpConnect),
+            ("netAccept", super::StandardPrimitiveKind::NetAccept),
+            ("netRead", super::StandardPrimitiveKind::NetRead),
+            ("netWrite", super::StandardPrimitiveKind::NetWrite),
+            (
+                "netShutdownWrite",
+                super::StandardPrimitiveKind::NetShutdownWrite,
+            ),
+            ("netPeerAddr", super::StandardPrimitiveKind::NetPeerAddr),
         ] {
             assert_eq!(
                 binding(name),

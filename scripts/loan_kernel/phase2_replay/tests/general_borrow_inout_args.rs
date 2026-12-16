@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "fun view(source: String, inout other: String): borrow String from source = source\n\
 fun view2(inout other: String, source: String): borrow String from source = source\n\
@@ -66,7 +66,31 @@ fn a_non_source_inout_argument_is_released_when_the_call_returns() {
         ),
         (
             "fun f() { val source = \"kept\".clone(); var other = \"other\".clone(); consume(other); borrow val item = view(source, &other); println(item) }",
-            Some(("LOAN_UNAVAILABLE", 115)),
+            Some(("LOAN_UNAVAILABLE", 116)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_moved_root_passed_inout_is_reported_at_its_name() {
+    // 前端在实参名称处先报 L0131，不可变（L0134）与冲突（L0135）才标在 `&`。随机差分（SPEC-0976）
+    // 发现最简单的 `consume(s); &s` 此前主区间不同。
+    for (function, expected) in [
+        (
+            "fun f() { var s = \"kept\".clone(); consume(s); val o = \"o\".clone(); borrow val item = view(o, &s); println(item) }",
+            Some(("LOAN_UNAVAILABLE", 94)),
+        ),
+        // 不可变且已移出：前端仍先报 L0131（名称处）。
+        (
+            "fun f() { val s = \"kept\".clone(); consume(s); val o = \"o\".clone(); borrow val item = view(o, &s); println(item) }",
+            Some(("LOAN_UNAVAILABLE", 94)),
+        ),
+        // 可用但不可变：L0134 仍在 `&`（@81）。
+        (
+            "fun f() { val s = \"kept\".clone(); val o = \"o\".clone(); borrow val item = view(o, &s); println(item) }",
+            Some(("LOAN_IMMUTABLE", 81)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

@@ -35,11 +35,12 @@ MARKDOWN_LABEL_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 HTML_TAG_RE = re.compile(
     r"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][^>]*)?\s*/?>"
 )
-CURRENT_GUIDE_VERSION = "v0.83"
+CURRENT_GUIDE_VERSION = "v0.90"
 CURRENT_GUIDE_RE = re.compile(r"<!--\s*current-guide:\s*(v[\d.]+)\s*-->")
 CURRENT_COMPILER_CONTRACTS_RE = re.compile(r"<!--\s*current-compiler-contracts\s*-->")
 SCOPED_AGENT_DIRS = (
     "lang-frontend",
+    "lang-frontend-kernel",
     "lang-codegen",
     "lang-codegen-kernel",
     "lang-cli",
@@ -57,7 +58,7 @@ EXPECTED_DRAFT_SPEC_IDS = {
     "v0.46": frozenset(),
 }
 EXPECTED_ACCEPTED_ADR_IDS = frozenset(
-    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047"}
+    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048"}
 )
 EXPECTED_PROPOSED_ADR_IDS: frozenset[str] = frozenset({"0025", "0036", "0039"})
 EXPECTED_ARCHIVED_ADR_IDS: frozenset[str] = frozenset()

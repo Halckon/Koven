@@ -1,6 +1,6 @@
 //! 完整 caller 源码经 Phase 2 提供语句和调用事实，再由独立内核检查最后使用。
 use super::{LAST_USE, LIVE_SOURCE, at, origin_input::with_straight_caller};
-use koven_offline_kernel::return_origin::caller::{self, Outcome, Rejection};
+use lang_frontend_kernel::return_origin::caller::{self, Outcome, Rejection};
 
 // 这些单文件样例只有被选中的调用方可能出错。投影失败时没有可供对照的结论。
 fn replay_all(source: &str) -> Result<(Outcome, Vec<Rejection>), String> {

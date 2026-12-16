@@ -4,10 +4,14 @@
 mod bounded_iteration_run;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/elvis_value_delivery.rs"]
+mod elvis_value_delivery;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
 mod nullable_elvis;
+#[path = "native_cli/nullable_subject_join.rs"]
+mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 #[path = "native_cli/safe_member.rs"]
@@ -35,6 +39,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/lambda_result_inference.rs"]
+mod lambda_result_inference;
 #[path = "native_cli/lambda_tail_inference.rs"]
 mod lambda_tail_inference;
 #[path = "native_cli/loop_stack_slots.rs"]
@@ -73,6 +79,8 @@ mod readonly_methods;
 #[path = "native_cli/recursive_class_refine.rs"]
 mod recursive_class_refine;
 
+#[path = "native_cli/non_empty_map_of.rs"]
+mod non_empty_map_of;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
@@ -91,16 +99,22 @@ mod text_bytes;
 
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/comparable_scalar_text.rs"]
+mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_place_internal_errors.rs"]
+mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
+#[path = "native_cli/io_directory.rs"]
+mod io_directory;
 #[path = "native_cli/io_file.rs"]
 mod io_file;
 #[path = "native_cli/io_path.rs"]
@@ -121,6 +135,15 @@ mod nested_field_assignment;
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
+#[path = "native_cli/net_stream.rs"]
+mod net_stream;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_stream_faults.rs"]
+mod net_stream_faults;
+#[path = "native_cli/net_stream_io.rs"]
+mod net_stream_io;
+#[path = "native_cli/net_stream_ipv6.rs"]
+mod net_stream_ipv6;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
 #[path = "native_cli/propagation_operands.rs"]
@@ -156,6 +179,9 @@ mod nullable_result_propagation;
 #[path = "native_cli/result_payload_composition.rs"]
 mod result_payload_composition;
 
+#[path = "native_cli/result_nullable_string_payload.rs"]
+mod result_nullable_string_payload;
+
 #[path = "native_cli/sequence_result_propagation.rs"]
 mod sequence_result_propagation;
 
@@ -179,6 +205,8 @@ mod channel_native;
 mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
+#[path = "native_cli/process_exit.rs"]
+mod process_exit;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]
@@ -657,6 +685,17 @@ fn assert_both_native_entries(source_text: &str, stdout: &[u8]) {
 
 /// 单文件与项目两个入口都以 0 退出，stdout 与 stderr 各自逐字节相等。
 fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
+    assert_both_native_streams_with_child_timeout(source_text, stdout, stderr, None);
+}
+
+fn assert_both_native_streams_with_child_timeout(
+    source_text: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    child_timeout: Option<std::time::Duration>,
+) {
+    use std::process::Stdio;
+
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -694,7 +733,15 @@ fn assert_both_native_streams(source_text: &str, stdout: &[u8], stderr: &[u8]) {
             "{built:?}"
         );
 
-        let launched = bounded_iteration_run::run(&executable);
+        let launched = match child_timeout {
+            None => bounded_iteration_run::run(&executable),
+            Some(timeout) => bounded_iteration_run::run_with_streams_and_timeout(
+                &executable,
+                Stdio::piped(),
+                Stdio::piped(),
+                timeout,
+            ),
+        };
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
         assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");

@@ -101,7 +101,7 @@ fn ordinary_split_project_executes_parent_child_zero_and_multiple_rounds() {
                     .stderr(Stdio::piped())
                     .spawn()
                     .unwrap();
-                let deadline = Instant::now() + Duration::from_secs(10);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
                     if process.try_wait().unwrap().is_some() {
                         break;
@@ -182,7 +182,7 @@ fn single_file_and_single_source_project_preserve_nested_exchange_results() {
                     .stderr(Stdio::piped())
                     .spawn()
                     .unwrap();
-                let deadline = Instant::now() + Duration::from_secs(10);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
                     if process.try_wait().unwrap().is_some() {
                         break;

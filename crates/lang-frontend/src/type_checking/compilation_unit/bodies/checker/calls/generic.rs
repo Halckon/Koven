@@ -68,9 +68,13 @@ pub(super) struct PrecheckedArguments {
     pub(super) postponed: BTreeMap<usize, ArgumentFlow>,
 }
 
+#[derive(Clone)]
 pub(super) struct ArgumentFlow {
     pub(super) facts: FlowFacts,
     pub(super) versions: FlowVersions,
+    /// SPEC-0967：推迟位置之前的操作数是否都可正常落空、是否仍有待定出口。
+    pub(super) ordinary: bool,
+    pub(super) pending: bool,
 }
 
 impl BodyChecker<'_> {
@@ -101,6 +105,8 @@ impl BodyChecker<'_> {
                     ArgumentFlow {
                         facts: self.flow_facts.clone(),
                         versions: self.flow_versions.clone(),
+                        ordinary: flow.falls_through(),
+                        pending: flow.has_pending_exit(),
                     },
                 );
                 result.types.push(None);
@@ -288,7 +294,9 @@ impl BodyChecker<'_> {
                 );
             }
         }
-        if let Some((template, actual)) = self.range_extension_receiver_types(&candidate)
+        if let Some((template, actual)) = self
+            .range_extension_receiver_types(&candidate)
+            .or_else(|| self.trusted_extension_receiver_types(&candidate))
             && let Err(parameter) = self.infer_unit_type_arguments_tracking(
                 template,
                 actual,
@@ -353,7 +361,14 @@ impl BodyChecker<'_> {
                 if pending_templates.iter().any(|&template| {
                     self.first_contained_unit_parameter(template, &requested, &mut BTreeSet::new())
                         .is_some()
-                }) {
+                }) || self.lambda_result_pending(
+                    source,
+                    &candidate,
+                    mapping,
+                    arguments,
+                    inference_types,
+                    parameter,
+                ) {
                     pending_parameters.insert(parameter);
                 } else {
                     return Ok(Err(UnitInstantiationFailure::Inference {
@@ -664,7 +679,7 @@ impl BodyChecker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn infer_unit_type_arguments_tracking(
+    pub(super) fn infer_unit_type_arguments_tracking(
         &self,
         template: UnitTypeId,
         actual: UnitTypeId,
@@ -863,7 +878,7 @@ impl BodyChecker<'_> {
         Ok(())
     }
 
-    fn first_contained_unit_parameter(
+    pub(super) fn first_contained_unit_parameter(
         &self,
         ty: UnitTypeId,
         parameters: &BTreeSet<UnitSymbolId>,

@@ -368,11 +368,22 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if !self.expression(left, DropExpressionUse::Read, state)? {
                     return Ok(false);
                 }
-                let mut continuing = vec![state.clone()];
+                // SPEC-0964: an owned call-temporary Elvis ends bindings that are dead
+                // after the join on each edge, so a fallback's last use cannot leave the
+                // other edge without its cleanup.
+                let branch_cleanup = self.checker.owned_call_elvis(id, left)?;
+                let mut present = state.clone();
+                if branch_cleanup {
+                    self.drop_branch_exit(id, 0, &mut present);
+                }
+                let mut continuing = vec![present];
                 if self.expression(right, DropExpressionUse::Read, state)? {
+                    if branch_cleanup {
+                        self.drop_branch_exit(id, 1, state);
+                    }
                     continuing.push(std::mem::take(state));
                 }
-                *state = super::model::merge_value_states(continuing);
+                *state = self.merge_observed_values(continuing);
                 Ok(true)
             }
             Expression::Binary {

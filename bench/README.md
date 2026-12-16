@@ -95,4 +95,30 @@ python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --rounds 3 \
 
 默认依次生成 1、10、50、100 例的临时项目，每个规模跑一轮。可重复指定不同的 `--size`。每例断言同一个 internal 生产函数的返回值。每轮串行测量列举（`list`）、筛选（`filter`）和全量执行（`full`）。筛选使用完整限定名 `sample.testCase001`，固定三位编号使子串匹配只选中第一例。
 
+加 `--workspace-member` 可测量带直接依赖的成员测试。脚本生成包含 `app` 和 `lib` 的工作区，通过 `test --workspace <project.toml> --member app` 运行。每例将 `lib` 导出的 `expected()` 与 `app` 内部的 `count()` 比较。报告增加 `"workspace_member": "app"`，输入摘要覆盖工作区和两个成员的清单及全部源码。事件位置仍相对于 `app`，额外的导入使首例位于 `tests/sample/cases.ko` 第 4 行第 5 列。
+
 `koven-test-bench/1` 记录宿主系统、内核版本、架构、编译器及各输入文件的 SHA-256、参数和轮数。每个项目的 `wall_ns` 按轮次记录从发起命令到进程结束并收完输出的墙钟纳秒数，包含执行模式下的逐例编译、链接和运行。无预热，文件缓存不受控。计时后核验退出码、空 stderr、JSON Lines 事件顺序、声明位置、执行结果和末尾计数。任一失败即非零退出，整批不输出报告。大规模采样仅供手动观察，不设耗时门槛。
+
+要区分前端检查、发射、链接和运行成本，使用开发特性 `test-timings` 构建，再显式加 `--timings`。例如在同一宿主用相同构建配置和输入各采三轮。
+
+```sh
+cargo build --locked --release -p lang-cli --bin kovenc --features test-timings
+python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --timings \
+  --size 1 --size 10 --rounds 3
+python3 bench/kovenc_test_bench.py --compiler target/release/kovenc --timings \
+  --workspace-member --size 1 --size 10 --rounds 3
+```
+
+此模式为编译器进程设置 `KOVENC_TEST_TIMINGS=1`，要求 stderr 恰有一行 `koven.test-timings/1` JSON。报告增加与 `wall_ns` 轮次和模式一一对应的 `stages`，例如 `projects[0].stages[0].full.recheck` 包含该次调用的次数 `count` 和累计纳秒 `ns`。准备（`prepare`）和发现（`discover`）各一次，入口复核（`entry`）、发射（`emit`）、链接（`link`）和运行（`run`）各按实际执行例数计，列举时均为零。基础复查（`recheck`）允许每例一次或复用后为零。零次阶段耗时必须为零，所有阶段耗时之和不得超过该次墙钟耗时。报告、临时目录管理等开销仅计入墙钟。
+
+## 大型主体固定点重放
+
+从仓库根目录运行以下命令。小规模回归默认随前端库测试执行，大负载只在显式指定时运行。
+
+```sh
+cargo test --release -p lang-frontend --lib large_body_replay -- --ignored --nocapture
+```
+
+[负载生成器](../crates/lang-frontend/src/type_checking/compilation_unit/bodies/checker/replay_cost.rs)构造 512 个带隐式参数的转换函数、6 层 inout 写回链和一个先迭代再调用的循环。对照使用已知布尔值，重放组只在名称环境注册外部函数，令写回类型待定。这是前端恢复路径的合成程序，不依赖生产 CLI 接受未完成的程序。
+
+输出的 `passes` 统计全单元主体检查轮数。对照为 1，重放组为 8，最后一轮还要消费循环回边。测试核对写回集合、循环位置、最终迭代源和转换函数的类型事实。`body_ns` 包括主体检查器构造和重放，不含解析、名称解析、签名收集和后续准入。比较相同输入的两个版本时各预热一次，交替先后顺序，取多轮中位数。此数值与上面的 CLI check 计时分开报告。

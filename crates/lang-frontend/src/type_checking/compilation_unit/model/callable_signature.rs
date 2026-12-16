@@ -19,23 +19,26 @@ pub struct UnitCallableSignature {
     extension_receiver_symbol: Option<UnitSymbolId>,
     range_extension:
         Option<crate::type_checking::RangeExtensionBinding<UnitCallableTarget, UnitTypeId>>,
-    text_extension:
-        Option<crate::type_checking::TextExtensionBinding<UnitCallableTarget, UnitTypeId>>,
+    trusted_extension:
+        Option<crate::type_checking::TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>>,
 }
 
 impl UnitCallableSignature {
-    /// 返回经宿主来源及精确签名验证的文本扩展身份。
-    pub const fn text_extension(
+    /// SPEC-0966：可信扩展声明身份（来源授权 + receiver 集合 + Borrow + owned 结果）。
+    /// N1a carrier 扩展另由 [`Self::range_extension`] 表达，二者互斥。
+    pub const fn trusted_extension(
         &self,
-    ) -> Option<crate::type_checking::TextExtensionBinding<UnitCallableTarget, UnitTypeId>> {
-        self.text_extension
+    ) -> Option<crate::type_checking::TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>> {
+        self.trusted_extension
     }
 
-    pub(crate) fn with_text_extension(
+    pub(crate) fn with_trusted_extension(
         mut self,
-        binding: Option<crate::type_checking::TextExtensionBinding<UnitCallableTarget, UnitTypeId>>,
+        binding: Option<
+            crate::type_checking::TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>,
+        >,
     ) -> Self {
-        self.text_extension = binding;
+        self.trusted_extension = binding;
         self
     }
     /// 同一 SourceUnit 中锚定到可信扩展 receiver 的合成参数身份。
@@ -104,7 +107,7 @@ impl UnitCallableSignature {
             visibility,
             has_body,
             range_extension: None,
-            text_extension: None,
+            trusted_extension: None,
             extension_receiver_symbol: None,
         }
     }

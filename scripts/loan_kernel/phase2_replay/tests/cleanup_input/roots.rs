@@ -4,14 +4,14 @@ mod factory;
 use super::output::Outputs;
 use super::{Block, Input, Mode, Op, Parameter, Source, Span, Step};
 use crate::host::{bytes, message, type_class};
-use koven_offline_kernel::cleanup::ResourceId;
-use koven_offline_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
 use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
     type_checking::{ExpressionCategory, ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeRefId},
 };
+use lang_frontend_kernel::cleanup::ResourceId;
+use lang_frontend_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
 
 #[derive(PartialEq)]
 enum SlotKey {
@@ -170,6 +170,7 @@ impl Source<'_> {
                     span: bytes(init.span()),
                     field: None,
                     receiver: false,
+                    name: None,
                 }),
             )
         } else {
@@ -232,6 +233,7 @@ impl Source<'_> {
             span: bytes(self.expression(value)?.span()),
             field: None,
             receiver: false,
+            name: None,
         })
     }
 
@@ -309,6 +311,7 @@ impl Source<'_> {
                         span: bytes(self.expression(value)?.span()),
                         field: None,
                         receiver: false,
+                        name: None,
                     }],
                 }))
             }

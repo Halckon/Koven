@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 class H(val r: R, val q: R)\n\
@@ -123,4 +123,32 @@ fn moving_a_field_of_an_inout_parameter_is_rejected() {
         judged("fun f(inout h: H) { take(h.r) }"),
         Some(("MOVE_BORROWED", 27))
     );
+}
+
+#[test]
+fn a_moved_root_passed_inout_is_reported_at_its_name_before_writability() {
+    // SPEC-0976：带 `&` 的实参，前端先在名称处判定可用（L0131 @49 `r`），之后才判可写（L0134 在 `&`）。
+    for (function, expected) in [
+        (
+            "fun f(c: Boolean) { val r = R(1); take(r); poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 49)),
+        ),
+        (
+            "fun f(c: Boolean) { var r = R(1); take(r); poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 49)),
+        ),
+        // 循环体首轮根仍可用：前端先报不可变（L0134 @51 `&`），回边上的移出不再报告。
+        (
+            "fun f(c: Boolean) { val r = R(1); while (c) { poke(&r); take(r) } }",
+            Some(("LOAN_IMMUTABLE", 51)),
+        ),
+        // 已知差异：分支合流后的可能移出，前端报 L0131 @60 `r`；内核的合流状态与循环回边不可区分，
+        // 沿用原有次序报不可变 @59 `&`。
+        (
+            "fun f(c: Boolean) { val r = R(1); if (c) { take(r) }; poke(&r) }",
+            Some(("LOAN_IMMUTABLE", 59)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
 }

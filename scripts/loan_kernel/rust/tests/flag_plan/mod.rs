@@ -1,12 +1,12 @@
 use super::python_replay::verify_flags;
 use super::{block, fixture};
-use koven_offline_kernel::Failure;
-use koven_offline_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
-use koven_offline_kernel::cleanup::{
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::cleanup::trace::{Disposition, Event, Instance, all_returns};
+use lang_frontend_kernel::cleanup::{
     FlagWrite, FlowFlagPlan, OwnerResources, ResourceId, ReturnFlagPlan, dag_flags, return_flags,
 };
-use koven_offline_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span, TypeClass};
-use koven_offline_kernel::{graph, ownership};
+use lang_frontend_kernel::input::{Argument, Edge, Input, Mode, Op, Parameter, Span, TypeClass};
+use lang_frontend_kernel::{graph, ownership};
 
 fn generate(input: &Input) -> ReturnFlagPlan {
     let checked = ownership::analyze(graph::validate(input.clone()).unwrap()).unwrap();
@@ -24,12 +24,14 @@ fn a_conditional_replacement_needs_both_the_call_clear_and_the_new_init_write() 
                 span: Span { start: 10, end: 11 },
                 field: None,
                 receiver: false,
+                name: None,
             },
             Argument {
                 local: 0,
                 span: Span { start: 11, end: 12 },
                 field: None,
                 receiver: false,
+                name: None,
             },
         ],
     };
@@ -82,6 +84,7 @@ fn a_conditional_drop_after_the_final_call_skips_the_uninitialized_arm() {
             span: Span { start: 30, end: 32 },
             field: None,
             receiver: false,
+            name: None,
         }],
     };
     let mut input = fixture(vec![
@@ -145,6 +148,7 @@ fn joined_calls_distinguish_which_owner_was_delivered_and_in_what_order() {
                     span,
                     field: None,
                     receiver: false,
+                    name: None,
                 }],
             },
             start,

@@ -35,6 +35,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
   - [之十一：失败模型、通用接口清单、编译单元依赖](evolution-11-failure-interfaces-units.md)
   - [之十二：标准库清单与平台适配](evolution-12-stdlib-platform.md)
   - [之十三：实施路线——从当前到 v1，从 v1 到之后](evolution-13-implementation-roadmap.md)
+- [v1 未定义表面的统一提案](v1-undefined-surfaces.md)：N09、L6（exitProcess 与显式流）、L6b、S2、S3、S6、S7、L16 的候选条文、启用批次与用户裁定清单
 - [v1 冻结前的兼容性约束（Z1–Z11）](v1-freeze-decisions.md)：可并入 v1 条目 Spec 的条款，已登记为路线图决策 D16
 - [unsafe 别名、失败安全与外部边界合同（U0 + FF0）](unsafe-aliasing-contract-outline.md)：完整候选合同（AL1–AL8、FS1–FS8、MM1–MM7、UB1–UB11、TR1–TR4、FFI1–FFI5 与检测矩阵）
 - [U0 迁入前硬门槛证据账本（AL1/AL2 与 UB1–UB11）](u0-ub-harness-evidence.md)：AL1/AL2 向路线 L 参考检查器的附加前提映射、预 U1 ASan/UBSan/TSan 代理反例实测记录与 UB1/UB5/W13 剩余阻塞清单

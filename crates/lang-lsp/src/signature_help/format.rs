@@ -23,6 +23,7 @@ use crate::ide_features::{
 pub(super) struct SignatureEntry {
     pub(super) info: SignatureInformation,
     pub(super) param_names: Vec<String>,
+    pub(super) doc_target: Option<lang_frontend::source::Span>,
 }
 
 pub(super) fn fields_constructor_signature_entry_with_substitutions(
@@ -65,6 +66,7 @@ pub(super) fn fields_constructor_signature_entry_with_substitutions(
             active_parameter: None,
         },
         param_names,
+        doc_target: None,
     }
 }
 
@@ -147,6 +149,7 @@ pub(super) fn callable_signature_entry_with_substitutions(
             active_parameter: None,
         },
         param_names,
+        doc_target: Some(callable.name_span()),
     }
 }
 
@@ -181,6 +184,7 @@ pub(super) fn intrinsic_signature_entry(
             active_parameter: None,
         },
         param_names,
+        doc_target: None,
     }
 }
 
@@ -238,6 +242,7 @@ pub(super) fn function_type_signature_entry(
                         active_parameter: None,
                     },
                     param_names,
+                    doc_target: None,
                 });
             }
             _ => return None,
@@ -863,14 +868,16 @@ pub(super) fn push_nominal_static_signatures(
     for case in nominal.enum_cases() {
         if case.name() == callee_name && !case.payloads().is_empty() {
             let text_subst = nominal_text_substitutions(nominal, explicit_type_args);
-            entries.push(fields_constructor_signature_entry_with_substitutions(
+            let mut entry = fields_constructor_signature_entry_with_substitutions(
                 case.name(),
                 case.payloads(),
                 typed,
                 names,
                 &[],
                 &text_subst,
-            ));
+            );
+            entry.doc_target = Some(case.name_span());
+            entries.push(entry);
         }
     }
 }

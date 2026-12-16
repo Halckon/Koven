@@ -12,10 +12,11 @@
 | `crates/lang-frontend/` | Source/Span、Lexer、AST/Parser、名称/类型/所有权、格式化、诊断；不依赖 LLVM |
 | `crates/lang-codegen/` | typed SSA、verifier、LLVM、目标文件与 native runtime 边界；不重推语言语义 |
 | `crates/lang-cli/` | 流水线编排、项目发现、诊断渲染、链接与进程退出；不承载核心算法 |
+| `crates/lang-frontend-kernel/` | 所有权纯判定内核（零依赖），由 `lang-frontend` 投影调用；当前以影子模式对照 |
 | `crates/lang-cli-kernel/` | `lang-cli` 零外部/零 LLVM 依赖的纯算法共享内核，供 CLI 与 F6 证明共用 |
 | `crates/lang-lsp/` | LSP 协议、位置适配、复用 frontend 诊断；不复制检查器 |
 | `crates/lang-std/` | `koven/**/*.ko` 标准库实现真源；Rust target 只承载 Cargo 边界 |
-| `docs/guide/` | 现行语言语义与强制 Phase 规范；唯一真源，当前 v0.83 |
+| `docs/guide/` | 现行语言语义与强制 Phase 规范；唯一真源，当前 v0.90 |
 | `docs/compiler-specs/` | 现行编译器内部表示、算法与资源合同；不改写 Guide |
 | `docs/architecture/` | 当前实现事实快照 |
 | `docs/development/` | 开发、验证与交付规则 |
@@ -32,7 +33,7 @@
 
 1. 用户当前要求决定本次授权范围。
 2. 本文件及作用域更近的 `AGENTS.md` 规定工作方式。
-3. [现行 Koven v0.83 规范](docs/guide/README.md)规定语言语义与强制 Phase 边界。
+3. [现行 Koven v0.90 规范](docs/guide/README.md)规定语言语义与强制 Phase 边界。
 4. [Compiler Contracts](docs/compiler-specs/README.md) 规定内部工程合同，不改变 Guide 的语言与 Phase 权威。
 5. 已批准 Spec 规定一次交付；accepted ADR 记录 guide 留白处的长期架构决定。
 6. 代码、测试和 [Architecture](docs/architecture/README.md)证明当前实现事实。
@@ -44,6 +45,7 @@
 | Lexer、Parser、类型或所有权 | [lang-frontend](crates/lang-frontend/AGENTS.md) |
 | SSA、LLVM、native 或 runtime | [lang-codegen](crates/lang-codegen/AGENTS.md) |
 | CLI / project | [lang-cli](crates/lang-cli/AGENTS.md) |
+| 所有权纯内核 | [lang-frontend-kernel](crates/lang-frontend-kernel/AGENTS.md) |
 | CLI 纯内核 | [lang-cli-kernel](crates/lang-cli-kernel/AGENTS.md) |
 | LSP | [lang-lsp](crates/lang-lsp/AGENTS.md) |
 | 标准库 | [lang-std](crates/lang-std/AGENTS.md) |
@@ -73,7 +75,7 @@
      → typed SSA → LLVM IR → 目标文件 → 本机可执行文件
 ```
 
-- workspace 固定为 `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-cli-kernel`、`lang-lsp`、`lang-std`；新增 member
+- workspace 固定为 `lang-frontend`、`lang-frontend-kernel`、`lang-codegen`、`lang-cli`、`lang-cli-kernel`、`lang-lsp`、`lang-std`；新增 member
   需要独立架构决策。
 - AST、阶段产物与诊断保留可追溯 `Span`；阶段通过明确输入/产物通信，不使用隐式全局状态。
 - LLVM 细节只存在于 `lang-codegen`；语言语义真源在 guide，不在任何实现层。

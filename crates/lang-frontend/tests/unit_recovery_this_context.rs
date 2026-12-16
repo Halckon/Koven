@@ -111,7 +111,7 @@ fn rejected_extension_context_does_not_suppress_l0166_in_the_next_top_level_func
     );
     assert!(snapshot.names().diagnostics().is_empty());
     assert!(snapshot.validated_names().is_some());
-    let extension_dot = span_in(&snapshot, "List<Int>.probe", ".");
+    let extension_receiver = span_in(&snapshot, "List<Int>.probe", "List<Int>");
     let extension_this = span_in(&snapshot, "probe(): Unit { this }", "this");
     let broken_this = span_in(&snapshot, "broken(): Unit { this }", "this");
     let expressions = two_this_expressions(&snapshot, [extension_this, broken_this]);
@@ -120,12 +120,12 @@ fn rejected_extension_context_does_not_suppress_l0166_in_the_next_top_level_func
         .expect("both ordinary source errors recover without an internal failure");
     assert_diagnostics(
         typed.signatures().diagnostics(),
-        &[("L0164", extension_dot)],
+        &[("L0176", extension_receiver)],
     );
     assert_diagnostics(typed.body_diagnostics(), &[("L0166", broken_this)]);
     assert_diagnostics(
         typed.diagnostics(),
-        &[("L0164", extension_dot), ("L0166", broken_this)],
+        &[("L0176", extension_receiver), ("L0166", broken_this)],
     );
     let callables = typed
         .signatures()

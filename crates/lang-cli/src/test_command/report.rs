@@ -65,6 +65,7 @@ impl<'a> Reporter<'a> {
             timed_out,
             stdout_truncated,
             stderr_truncated,
+            exited,
         } = outcome
         else {
             return Err(io::Error::other(
@@ -73,8 +74,12 @@ impl<'a> Reporter<'a> {
         };
         let code = output.status.code();
         let signal = output.status.signal();
+        // SPEC-0969：主动退出先于退出码判定，`exitProcess(0)` 不记 passed，
+        // `exitProcess(1)` 也不冒充 returned-error；被信号终止的进程不会留下标记。
         let label = if timed_out {
             "timeout"
+        } else if exited {
+            "exited"
         } else if output.status.success() {
             "passed"
         } else if test.returns_result && code == Some(1) {

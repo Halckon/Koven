@@ -133,9 +133,24 @@ fn unauthorized_net_package_resolves_nothing() {
 fn user_source_cannot_name_token_or_primitives() {
     let user = "import koven.net.*\n\
 fun keep(h: NetHandle): Unit {}\n\
-fun main(): Unit {\n    val fd = netTcpOpen(0L, 0L, 262144)\n    val status = netClose(netAdopt(fd))\n}\n";
+fun main(): Unit {\n    val fd = netTcpOpen(0L, 0L, 262144)\n    val status = netClose(netAdopt(fd))\n\
+    val peer = netTcpConnect(0L, 2130706433L, 262144)\n}\n\
+fun serve(h: NetHandle): Long = netAccept(h)\n\
+fun io(h: NetHandle, inout b: Array<UByte>): Long = netRead(h, &b) + netWrite(h, b, 0)\n\
+fun ends(h: NetHandle, inout b: Array<UByte>): Int = netShutdownWrite(h) + netPeerAddr(h, &b)\n";
     let (codes, _) = unit(user, NET_FIXTURE, true);
-    for name in ["NetHandle", "netTcpOpen", "netClose", "netAdopt"] {
+    for name in [
+        "NetHandle",
+        "netTcpOpen",
+        "netClose",
+        "netAdopt",
+        "netTcpConnect",
+        "netAccept",
+        "netRead",
+        "netWrite",
+        "netShutdownWrite",
+        "netPeerAddr",
+    ] {
         assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
     }
 }
@@ -152,6 +167,30 @@ fn token_is_move_only_and_not_constructible() {
     let forged = format!("{NET_FIXTURE}\nfun forge(): NetHandle {{\n    return NetHandle()\n}}\n");
     let (codes, _) = unit("fun main(): Unit {}\n", &forged, true);
     assert!(!codes.is_empty(), "constructing NetHandle must be rejected");
+}
+
+/// NET1：`netAccept` 只共享借用监听 token，可连续 accept 后再关闭；关闭后再 accept 是
+/// use-after-move。`netTcpConnect` 只收标量，返回的描述符要经 `netAdopt` 才成为 owner。
+#[test]
+fn accept_borrows_the_listener_token_and_connect_takes_scalars() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun serve(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netAccept(h)\n    val b = netAccept(h)\n    val s = netClose(h)\n    val peer = netAdopt(netTcpConnect(0L, 2130706433L, 262144))\n    val t = netClose(peer)\n    return a + b\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    let late = format!(
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    return netAccept(h)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
+    assert!(has(&codes, "L0131", "h"), "{codes:?}");
+
+    let raw = format!("{NET_FIXTURE}\nfun raw(fd: Long): Long = netAccept(fd)\n");
+    let (codes, _) = unit("fun main(): Unit {}\n", &raw, true);
+    assert!(
+        !codes.is_empty(),
+        "netAccept must not take a raw descriptor"
+    );
 }
 
 /// C8：`netLocalAddr` 共享借用 token、独占借用地址数组；子借用在调用结束时归还，父 owner

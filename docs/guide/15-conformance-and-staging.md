@@ -1,12 +1,12 @@
-# Koven v0.83：一致性、Phase 与实施边界
+# Koven v0.90：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.83） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.90） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.83 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.90 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
-真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和扩展函数一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
+真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和用户源码中的扩展函数（Phase 2 报 L0176；可信标准源的扩展见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
 
 ## 动态分发与匿名对象边界
 
@@ -465,3 +465,40 @@ Phase 2 覆盖标准源授权，Phase 4/5 覆盖无库缓冲的逐行读取。`D
 
 本版启用[项目可见性](02-names-files-packages.md#跨文件可见性)和[本地项目模式](13-program-runtime-standard-library.md)。
 Phase 2 消费显式依赖边与源码归属，Phase 3–5 沿用一次 validated unit 到单 object 的流程。
+
+## v0.84 启用边界
+
+v0.84 继承 v0.83。Phase 6 将[用户项目测试](13-program-runtime-standard-library.md#用户项目测试)扩展到带本地依赖的项目和工作区指定的单个成员。
+沿用项目可见性、测试名称与位置、筛选、逐例进程隔离和 JSON Lines v1 报告合同。未启用工作区聚合测试。
+
+## v0.87 启用边界
+
+v0.87 继承 v0.84，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+同步 TCP 流：`TcpStream` 的 connect、read、write、writeAll、shutdownWrite、localAddr、peerAddr、close 与
+`TcpListener.accept`，并在 `NetErrorKind` 公开 ConnectionRefused、ConnectionReset 与 BrokenPipe。socket 系统调用
+仍只经 runtime 平台适配层，不开放用户 FFI。UDP、主机名解析、IPv6 zone/scope、超时与取消、读半关闭和带范围
+的写入重载不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。
+
+## v0.88 启用边界
+
+v0.88 继承 v0.87，补齐 `koven.io.Directory.list` 的条目类型与错误归类，见[标准流与便利文件](13-program-runtime-standard-library.md#标准流与便利文件)：
+新增公开 `DirectoryEntryKind`（File／Directory／Symlink／Other），`DirectoryEntry` 构造器公开；NUL 路径与负上限为
+InvalidInput 且不访问宿主，宿主错误沿用便利文件的分类表（ENOTDIR 为 NotFound），超限为 LimitExceeded，非法 UTF-8
+名字为 InvalidEncoding；`operation` 为 `Directory.list`、`path` 为调用者传入的目录。不新增语法与诊断码。
+Phase 2 覆盖标准源授权，Phase 4/5 覆盖 native 目录枚举。
+
+## v0.89 启用边界
+
+v0.89 继承 v0.88：现有 N1a 范围扩展与 String 扩展统一为[可信扩展声明](05-declarations-callables.md#可信扩展声明)
+（只限可信标准源；receiver 为标量、`String`、`Array`/`List`/`MutableList`/`View`；`borrow` receiver；owned 结果或 N1a carrier；
+成员优先、显式 import 可见、receiver 结构精确匹配），用户源码声明扩展新增 L0176；唯一候选调用省略类型实参时，
+lambda 结果按[两段式、源码顺序、不回溯](07-calls-lambdas-closures.md#范围与边界)补解类型实参。不新增语法；本版不发布新的
+标准库扩展成员，扩展属性、`inout` receiver 与借用结果扩展不在本版。Phase 2 覆盖扩展准入、查找与推导，Phase 4/5 复用既有调用 lowering。
+
+## v0.90 启用边界
+
+v0.90 继承 v0.89：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)
+（预声明构造；expected 流入直接写出的 `a to b`，否则首个完整 `Pair` 定型；先全部求值再按序插入，重复键替换键与值、位置不变、旧键值各析构一次）
+与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
+（不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
+Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，本版前端定型已交付，native 暂报 UnsupportedNode（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md) 与[已知限制页](../tutorials/known-limitations.md#非空-mapof--mutablemapof)）。

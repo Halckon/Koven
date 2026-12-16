@@ -3,13 +3,6 @@ mod branches;
 use super::{Callee, Source, initializer::Binding, type_index, with_origin};
 use crate::host::{bytes, function, message, type_class};
 pub(crate) use branches::{ArmLocalPaths, arm_local_paths, branch_outcomes};
-use koven_offline_kernel::{
-    input::{Argument, Mode, Span, TypeClass},
-    return_origin::{
-        self,
-        caller::{self, ArgumentOrder, Event, Outcome, ValueParameter},
-    },
-};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},
@@ -19,6 +12,13 @@ use lang_frontend::{
         BuiltinType, CallableResultSource, ParameterMode, UnitAggregateProjectionReceiver,
         UnitCallArgumentDescriptor, UnitCallDescriptor, UnitCallTarget, UnitConstructionTarget,
         UnitExpressionId, UnitTypeId,
+    },
+};
+use lang_frontend_kernel::{
+    input::{Argument, Mode, Span, TypeClass},
+    return_origin::{
+        self,
+        caller::{self, ArgumentOrder, Event, Outcome, ValueParameter},
     },
 };
 
@@ -272,6 +272,7 @@ impl Source<'_> {
                 span: bytes(span),
                 field: None,
                 receiver: false,
+                name: None,
             })
         };
         let initializer = bytes(
@@ -341,6 +342,7 @@ impl Source<'_> {
                 span: operand,
                 field: None,
                 receiver: false,
+                name: None,
             },
             parameter,
             statement,
@@ -475,7 +477,7 @@ pub(crate) fn with_straight_caller<T>(
         &return_origin::Proof<'_>,
         &caller::Input,
         ArgumentOrder,
-    ) -> Result<T, koven_offline_kernel::Failure>,
+    ) -> Result<T, lang_frontend_kernel::Failure>,
 ) -> Result<T, String> {
     with_caller(
         source,

@@ -950,7 +950,7 @@ impl Checker<'_, '_> {
             | BinaryOperator::LessEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterEqual => {
-                char_operand || float_operand || self.integer_type(operand)
+                char_operand || float_operand || self.integer_type(operand) || self.string(operand)
             }
             BinaryOperator::Equal | BinaryOperator::NotEqual => {
                 char_operand || float_operand || self.scalar(operand) || self.string(operand)

@@ -5,7 +5,10 @@ use crate::{
         entry::NativeEntryPlan, render_verified_program_with_debug,
         render_verified_program_with_entry_plan,
     },
-    native::{NativeObjectError, const_owned_unit_process_program, owned_unit_process_program},
+    native::{
+        NativeObjectError, ResourceEntry, const_owned_unit_process_program,
+        owned_unit_process_program, prepared_resource_unit_program,
+    },
     native_tests::TestDirectory,
     ssa::{
         LoweringError,
@@ -30,6 +33,8 @@ use lang_frontend::{
 };
 use std::path::Path;
 
+mod net_stream;
+
 const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT: &str = include_str!("../../../lang-std/koven/core/result.ko");
 const RANGES_PATH: &str = "koven/algorithms/ranges.ko";
@@ -42,6 +47,8 @@ const STDERR_PATH: &str = "koven/io/stderr.ko";
 const STDERR: &str = include_str!("../../../lang-std/koven/io/stderr.ko");
 const MATH_PATH: &str = "koven/math/math.ko";
 const MATH: &str = include_str!("../../../lang-std/koven/math/math.ko");
+const PAIR_PATH: &str = "koven/core/pair.ko";
+const PAIR: &str = include_str!("../../../lang-std/koven/core/pair.ko");
 const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT: &str = include_str!("../../../lang-std/koven/concurrent/concurrent.ko");
 const NET_PATH: &str = "koven/net/net.ko";
@@ -57,6 +64,10 @@ enum ExportKind {
     Stderr,
     /// SPEC-0884：`koven.math`。
     Math,
+    /// SPEC-0953：独立 `import koven.io.Path`（只需 `koven/io/path.ko`）。
+    Path,
+    /// SPEC-0953：内建 `Pair` 与 `to`（`koven/core/pair.ko`，仅名称授权）。
+    Pair,
     /// SPEC-0925：`koven.concurrent`（Thread / Channel）。
     Concurrent,
     /// SPEC-0927：`koven.net`（NetHandle 与 TcpListener）。
@@ -157,6 +168,8 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
             "z06_text_lines_split" => ExportKind::Text,
             "z12_stderr_write" => ExportKind::Stderr,
             "z13_math_basics" => ExportKind::Math,
+            "z07_io_path_join" => ExportKind::Path,
+            "s02_pair_builtin" | "s03_to_pair" => ExportKind::Pair,
             _ => ExportKind::Ordinary,
         };
         for (mode, root, path, text) in [
@@ -309,6 +322,8 @@ fn export_unit_ir(
             (STDERR_PATH, STDERR, "stderr.ko"),
         ],
         ExportKind::Math => &[(MATH_PATH, MATH, "math.ko")],
+        ExportKind::Path => &[(IO_PATH_PATH, IO_PATH, "path.ko")],
+        ExportKind::Pair => &[(PAIR_PATH, PAIR, "pair.ko")],
         ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
         ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
         ExportKind::Ordinary | ExportKind::Abort => &[],
@@ -324,7 +339,7 @@ fn export_unit_ir(
                     .authorize_range_extension_source(&sources, source)
                     .unwrap();
             }
-            (ExportKind::Stderr, IO_PATH_PATH) => {
+            (ExportKind::Stderr | ExportKind::Path, IO_PATH_PATH) => {
                 names.authorize_path_text_source(&sources, source).unwrap();
                 types.authorize_text_source(&sources, source).unwrap();
             }
@@ -333,6 +348,7 @@ fn export_unit_ir(
                 types.authorize_stderr_source(&sources, source).unwrap();
             }
             (ExportKind::Math, _) => types.authorize_math_source(&sources, source).unwrap(),
+            (ExportKind::Pair, _) => names.authorize_pair_source(&sources, source).unwrap(),
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
@@ -388,15 +404,32 @@ fn export_unit_ir(
                 "{label}: {:?}",
                 owned.diagnostics()
             );
-            let owned = owned.validate().unwrap_or_else(|owned| {
-                panic!("{label}: deferred ownership: {:?}", owned.deferred())
-            });
-            let view = owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned)
-                .unwrap();
-            if with_abort_location {
-                render_abort(lower_owned_unit_with_entry(&view, declaration))
-            } else {
-                render_process(owned_unit_process_program(&view, declaration.into()))
+            match owned.validate() {
+                Ok(owned) => {
+                    let view = owned_compilation_unit_view(
+                        sources, &inputs, names, &types, &typed, &owned,
+                    )
+                    .unwrap();
+                    if with_abort_location {
+                        render_abort(lower_owned_unit_with_entry(&view, declaration))
+                    } else {
+                        render_process(owned_unit_process_program(&view, declaration.into()))
+                    }
+                }
+                // 单文件入口下 kovenc 对 deferred 资源生命周期先走 prepared-resource 重试
+                // （SPEC-0971 条件关闭）；与生产共用同一程序。项目入口的准入另有条件，不在此猜测。
+                Err(owned) if root == "single" && matches!(kind, ExportKind::Net) => {
+                    render_process(prepared_resource_unit_program(
+                        sources,
+                        &inputs,
+                        names,
+                        &types,
+                        &typed,
+                        &owned,
+                        ResourceEntry::Process(declaration.into()),
+                    ))
+                }
+                Err(owned) => panic!("{label}: deferred ownership: {:?}", owned.deferred()),
             }
         }
         Err(typed) => {

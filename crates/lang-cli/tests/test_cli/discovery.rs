@@ -76,14 +76,14 @@ private fun testPrivate(): Unit {}
         );
     }
 
-    // User-defined extensions have no trusted canonical binding. This is a
-    // language diagnostic even if its name would match the test convention.
+    // User-defined extensions are rejected by source (SPEC-0966, L0176). This is
+    // a language diagnostic even if its name would match the test convention.
     p.write("src/Extension.ko", "fun Int.testExtension(): Unit {}\n");
     let rejected = p.run(&["--list", "--filter", "ignored"]);
     assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
     assert!(rejected.stdout.is_empty());
     let diagnostic: Value = serde_json::from_slice(&rejected.stderr).unwrap();
-    assert_eq!(diagnostic["code"], "L0164");
+    assert_eq!(diagnostic["code"], "L0176");
 }
 
 #[test]
@@ -99,10 +99,19 @@ fn selected_result_entry_completes_its_nominal_display_before_lowering() {
     deinit() { println("drop") }
 }
 fun testReturn(): Result<Unit, Trace> = Err(Trace("detail".clone()))
+class Other(val code: Int) : Display {
+    override fun toString(): String = "other"
+}
+fun testSecond(): Result<Unit, Other> = Err(Other(2))
+fun testUnit(): Unit { println("done") }
 "#,
     );
     let rows = events(&p.run(&[]), 1);
     assert_eq!(rows[0]["outcome"], "returned-error");
     assert_eq!(rows[0]["stderr"], "error: detail\n");
     assert_eq!(rows[0]["stdout"], "format\ndrop\n");
+    assert_eq!(rows[1]["outcome"], "returned-error");
+    assert_eq!(rows[1]["stderr"], "error: other\n");
+    assert_eq!(rows[2]["outcome"], "passed");
+    assert_eq!(rows[2]["stdout"], "done\n");
 }

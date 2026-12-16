@@ -164,3 +164,55 @@ pub(super) fn collect(
     }
     Ok((receivers, arguments))
 }
+
+/// SPEC-0968：非空 `mapOf(p1, ..., pn)` 的每个 `Pair<K, V>` 实参以 Value 移入构造调用，
+/// 与 list-form 容器构造的元素合同相同；空构造没有实参合同。
+pub(super) fn collect_constructions(
+    inputs: &[SourceUnitInput<'_>],
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    seen_calls: &mut BTreeSet<UnitExpressionId>,
+    contracts: &mut Vec<UnitCallArgumentOwnershipContract>,
+) -> Result<(), OwnershipCheckingError> {
+    for descriptor in typed.map_constructions() {
+        let Some(entry_type) = descriptor.entry_type() else {
+            continue;
+        };
+        let call = descriptor.expression();
+        if !seen_calls.insert(call) {
+            return Err(invalid_unit_call(call));
+        }
+        let parsed = parsed_for_call(inputs, names, call)?;
+        let call_node = parsed.ast().expressions().get(call.expression())?;
+        let Expression::Call { arguments, .. } = call_node.payload() else {
+            return Err(invalid_unit_call(call));
+        };
+        if arguments.is_empty() {
+            return Err(invalid_unit_call(call));
+        }
+        for (parameter_index, argument) in arguments.iter().enumerate() {
+            let argument_id = UnitExpressionId::new(call.source_unit(), argument.value);
+            let Some(category) = typed.expression_category(argument_id) else {
+                return Err(invalid_unit_call(call));
+            };
+            if argument.named_prefix.is_some() || argument.mode_marker.is_some() {
+                return Err(invalid_unit_call(call));
+            }
+            let argument_span = parsed.ast().expressions().get(argument.value)?.span();
+            contracts.push(UnitCallArgumentOwnershipContract {
+                call,
+                argument: argument_id,
+                parameter_index,
+                parameter_type: entry_type,
+                category,
+                kind: ownership_kind(ParameterMode::Value),
+                crosses_thread: false,
+                argument_span,
+                call_span: call_node.span(),
+                parameter_span: None,
+                loan_begin_span: argument_span,
+            });
+        }
+    }
+    Ok(())
+}

@@ -168,7 +168,9 @@ impl Checker<'_, '_> {
         let Some((key_ty, value_ty)) = self.map_kv(map_ty) else {
             return false;
         };
-        let ok = descriptor.expression() == id
+        // SPEC-0968：非空 mapOf 需要拆 Pair 后逐个插入，Refine 尚未接通，不准入。
+        let ok = descriptor.entry_type().is_none()
+            && descriptor.expression() == id
             && self.expression_type(expression) == Some(map_ty)
             && self.c(descriptor.key_type()) == key_ty
             && self.c(descriptor.value_type()) == value_ty;

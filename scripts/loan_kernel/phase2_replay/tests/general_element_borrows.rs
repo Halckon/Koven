@@ -11,7 +11,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(var n: Int)\n\
 fun eatl(own l: MutableList<Res>): Unit {}\n\
@@ -65,10 +65,15 @@ fn element_borrows_take_the_container_exclusively() {
             "fun f() { var xs = mutableListOf(Res(1)); for (y in xs) { mut(&xs[0]) } }",
             Some(("LOAN_CONFLICT", 62)),
         ),
-        // 前端 L0131 标在 `xs`（@60）；内核报在 `&`，与整根 `&x` 的既有主区间差异相同。
+        // 前端 L0131 标在 `xs`（@60），可用性检查点放在实参名称处（SPEC-0976）。
         (
             "fun f() { var xs = mutableListOf(Res(1)); val ys = xs; mut(&xs[0]) }",
-            Some(("LOAN_UNAVAILABLE", 59)),
+            Some(("LOAN_UNAVAILABLE", 60)),
+        ),
+        // 括号包住的根：L0131 标在括号内的根名 `xs`（@61），不是 `(`（复审 SPEC-0976）。
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); val ys = xs; mut(&(xs)[0]) }",
+            Some(("LOAN_UNAVAILABLE", 61)),
         ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");

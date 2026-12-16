@@ -12,6 +12,7 @@ mod format;
 mod linker;
 mod machine_diagnostic_renderer;
 mod native_command;
+mod ownership_shadow;
 mod project;
 mod project_build;
 mod project_command;
@@ -41,6 +42,7 @@ commands:
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
   kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]
+  kovenc test --workspace <project.toml> --member <name> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc test --project <project.toml> [--filter <text>] [--list] [--test-timeout <seconds>]
   kovenc doc <path>
   kovenc source-set --project <project.toml> [--graph]
@@ -96,9 +98,11 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     let route = lang_cli_kernel::subcommand_dispatch::classify_subcommand(
         arguments.first().and_then(|command| command.to_str()),
     );
-    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{Build, Check, Run, SourceSet};
+    use lang_cli_kernel::subcommand_dispatch::SubcommandRoute::{
+        Build, Check, Run, SourceSet, Test,
+    };
     let selected;
-    let rest = if matches!(route, Check | Build | Run | SourceSet)
+    let rest = if matches!(route, Check | Build | Run | SourceSet | Test)
         && rest.first().is_some_and(|s| s == "--workspace")
     {
         match workspace_command::select(route, rest, message_format, stderr) {

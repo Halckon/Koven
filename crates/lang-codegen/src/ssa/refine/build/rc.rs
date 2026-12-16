@@ -123,7 +123,7 @@ pub(in crate::ssa::refine::build) mod receiver {
                     let mut loans = Vec::new();
                     let mut operand = if let OwnerRef::Expression(expression) = owner
                         && self.move_only(self.c(receiver.ty()))
-                        && fact.is_some_and(|fact| {
+                        && (fact.is_some_and(|fact| {
                             self.inputs
                                 .shared_result_display_field(descriptor, fact)
                                 .is_some()
@@ -131,7 +131,8 @@ pub(in crate::ssa::refine::build) mod receiver {
                                     .inputs
                                     .shared_value_field_display_receiver(descriptor, fact)
                                     .is_some()
-                        }) {
+                        }) || self.is_class_field_receiver(expression, receiver.ty())?)
+                    {
                         let (loan, created, reads) = self
                             .borrowed_string_field_loan(
                                 expression,

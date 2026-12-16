@@ -552,6 +552,14 @@ impl Builder<'_, '_> {
     /// Consumes every drop fact published at `point`, in publication order.
     fn drops(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {
         self.end_result_bindings(point)?;
+        if let Some((proof, _)) = self.inputs.when_resource
+            && point == proof.preceding().point()
+        {
+            if !self.maybe_finish_partial_resource(point, proof.original())? {
+                return Err(error(LoweringErrorKind::InvalidModel, proof.original()));
+            }
+            return Ok(());
+        }
         self.drops_after_result_bindings(point)
     }
 

@@ -133,21 +133,12 @@ impl SignatureCollector<'_> {
         let range_extension = receiver
             .filter(|_| receiver_owner.is_none())
             .and_then(|r| self.bind_range_extension(source, target, r, return_type, result_source));
-        let text_extension = receiver.filter(|_| receiver_owner.is_none()).and_then(|r| {
-            self.bind_text_extension(
-                source,
-                target,
-                name_span,
-                !type_parameters.is_empty(),
-                r,
-                &parameters,
-                return_type,
-                result_source,
-            )
-        });
+        let trusted_extension = receiver
+            .filter(|_| receiver_owner.is_none() && range_extension.is_none())
+            .and_then(|r| self.bind_trusted_extension(source, target, r, result_source));
         let extension_receiver_symbol = range_extension
             .map(|binding| binding.receiver_span())
-            .or_else(|| text_extension.map(|binding| binding.receiver_span()))
+            .or_else(|| trusted_extension.map(|binding| binding.receiver_span()))
             .and_then(|span| {
                 self.names.source_units()[source.index()]
                     .resolution()
@@ -161,13 +152,22 @@ impl SignatureCollector<'_> {
         }
         if let Some(extension) = extension_receiver
             && range_extension.is_none()
-            && text_extension.is_none()
+            && trusted_extension.is_none()
         {
-            self.emit(
-                codes::UNSUPPORTED_BORROW_FLOW,
-                "extension receiver lacks a trusted canonical standard Borrow binding",
-                extension.dot_span,
-            )?;
+            // 先按语法建树，再按来源拒绝：用户源码一律 L0176；可信源超出集合仍 L0164。
+            if self.is_trusted_extension_unit(source) {
+                self.emit(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "extension receiver lacks a trusted canonical standard Borrow binding",
+                    extension.dot_span,
+                )?;
+            } else {
+                self.emit(
+                    codes::USER_SOURCE_EXTENSION,
+                    "extension declarations are only available in trusted standard sources",
+                    receiver.map_or(extension.dot_span, |r| r.declaration_span()),
+                )?;
+            }
         }
         Ok(UnitCallableSignature::new(
             target,
@@ -189,7 +189,7 @@ impl SignatureCollector<'_> {
         )
         .with_result_source(result_source)
         .with_range_extension(range_extension)
-        .with_text_extension(text_extension)
+        .with_trusted_extension(trusted_extension)
         .with_extension_receiver_symbol(extension_receiver_symbol))
     }
 

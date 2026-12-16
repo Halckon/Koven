@@ -1,5 +1,5 @@
 use super::{block, fixture, site};
-use koven_offline_kernel::{
+use lang_frontend_kernel::{
     Failure,
     input::{Argument, Edge, Field, Mode, Op::*, Parameter, Span, TypeClass},
     ownership::{check_flow, linear_diagnostics, unique_prior_move},
@@ -14,6 +14,7 @@ fn arg(local: usize, start: usize) -> Argument {
         },
         field: None,
         receiver: false,
+        name: None,
     }
 }
 

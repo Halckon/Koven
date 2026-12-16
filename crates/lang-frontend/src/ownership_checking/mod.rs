@@ -26,10 +26,14 @@ mod cleanup_condition_kernel_kani;
 #[cfg(test)]
 mod cleanup_condition_kernel_tests;
 mod compilation_unit;
+/// 所有权内核 `lang-frontend-kernel` 的投影：把已通过名称与类型检查的函数投影为内核输入
+/// （ADR-0048，SPEC-0960）。只读阶段产物，不改变前端判定。
+pub mod kernel_projection;
 
 pub use compilation_unit::{
     IndexedBorrowPreparation, PreparedLoopResource, PreparedPartialResource,
-    PreparedResourceColumn, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    PreparedResourceColumn, PreparedWhenResource, UnitBoxSharedArgumentFact,
+    UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;

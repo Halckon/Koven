@@ -7,7 +7,6 @@ use super::error::{ProjectLoadError, SourceRootError};
 #[derive(Debug)]
 pub(super) struct ManifestFile {
     pub(super) project: Option<ProjectManifest>,
-    pub(super) dependencies_declared: bool,
     pub(super) members: Option<Vec<String>>,
 }
 
@@ -101,7 +100,6 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
         }
         return Ok(ManifestFile {
             project: None,
-            dependencies_declared: false,
             members,
         });
     }
@@ -139,8 +137,7 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
     };
 
     let mut dependencies = BTreeMap::new();
-    let dependencies_declared = table.contains_key("dependencies");
-    if dependencies_declared {
+    if table.contains_key("dependencies") {
         for (key, value) in take_table(&mut table, "dependencies", "dependencies")? {
             if !valid_project_name(&key) {
                 return Err(ProjectLoadError::Graph(format!(
@@ -178,7 +175,6 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
             language_version_declared,
         }),
         members,
-        dependencies_declared,
     })
 }
 

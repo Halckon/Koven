@@ -46,6 +46,43 @@ impl Checker<'_> {
         Ok(MemberPlaceRoute::Unrooted)
     }
 
+    /// Whether `expression` is a field projection chain whose receivers reach a
+    /// sequential-container element place (`list[i].f`, `(list[i].a).b`). No
+    /// named place represents a field after an index.
+    pub(super) fn is_element_field_projection(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let mut current = expression;
+        let mut projected = false;
+        loop {
+            match self.parsed.ast().expressions().get(current)?.payload() {
+                Expression::Group { expression } => current = *expression,
+                Expression::Member { .. } => {
+                    let Some(projection) = self
+                        .typed
+                        .aggregate_projection(self.unit_expression(current))
+                    else {
+                        return Ok(false);
+                    };
+                    let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
+                        projection.receiver()
+                    else {
+                        return Ok(false);
+                    };
+                    if projection.kind() != UnitAggregateProjectionKind::Field
+                        || receiver.source_unit() != self.source_unit
+                    {
+                        return Ok(false);
+                    }
+                    projected = true;
+                    current = receiver.expression();
+                }
+                _ => return Ok(projected && self.element_place_descriptor(current)?.is_some()),
+            }
+        }
+    }
+
     pub(super) fn is_move_only_variable(&self, symbol: UnitSymbolId) -> bool {
         if !matches!(
             self.symbol_kind(symbol),
@@ -280,6 +317,33 @@ impl Checker<'_> {
             }
         }
         let Some(place) = self.place(expression)? else {
+            if self.is_element_field_projection(expression)? {
+                // SPEC-0961: no named place represents a field after an index.
+                // A MoveOnly field would leave a hole in the element (Guide 12);
+                // a Copyable field read has no proven element loan yet.
+                let (code, message) = if kind == UnitValueDeliveryKind::Move {
+                    (
+                        self.codes.container_element_move,
+                        "cannot move a non-Copyable field out of a sequential container element",
+                    )
+                } else {
+                    (
+                        crate::diagnostic::codes::catalog()?
+                            .resolve(crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW)?,
+                        "passing a field of a container element by value is not yet supported",
+                    )
+                };
+                let mut diagnostic = Diagnostic::new(
+                    self.sources,
+                    Severity::Error,
+                    code,
+                    message,
+                    contract.argument_span(),
+                )?;
+                add_parameter_label(self.sources, &mut diagnostic, contract.parameter_span())?;
+                self.diagnostics.push(diagnostic);
+                return Ok(None);
+            }
             return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
                 source_unit: self.source_unit.index(),
                 expression: expression.index(),

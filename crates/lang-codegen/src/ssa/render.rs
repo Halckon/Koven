@@ -342,6 +342,8 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 FileCall::Release { .. } => "file.release ",
                 FileCall::Write { .. } => "file.write ",
                 FileCall::ReadLine { .. } => "file.read_line ",
+                FileCall::DirectoryLoad { .. } => "file.directory_load ",
+                FileCall::ProcessExit { .. } => "file.process_exit ",
             })?;
             write_entity_ids(output, &operation.entities())
         }
@@ -352,6 +354,12 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 NetCall::Adopt { .. } => "net.adopt ",
                 NetCall::LocalAddr { .. } => "net.local_addr ",
                 NetCall::Close { .. } => "net.close ",
+                NetCall::TcpConnect { .. } => "net.tcp_connect ",
+                NetCall::Accept { .. } => "net.accept ",
+                NetCall::Read { .. } => "net.read ",
+                NetCall::Write { .. } => "net.write ",
+                NetCall::ShutdownWrite { .. } => "net.shutdown_write ",
+                NetCall::PeerAddr { .. } => "net.peer_addr ",
             })?;
             write_entity_ids(output, &operation.entities())
         }
@@ -379,6 +387,16 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
         }
         Operation::StringEqual { left, right } => {
             output.write_str("string.equal ")?;
+            write_entity_id(output, *left)?;
+            output.write_str(", ")?;
+            write_entity_id(output, *right)
+        }
+        Operation::StringCompare {
+            operator,
+            left,
+            right,
+        } => {
+            write!(output, "string.cmp.{} ", comparison_name(*operator))?;
             write_entity_id(output, *left)?;
             output.write_str(", ")?;
             write_entity_id(output, *right)

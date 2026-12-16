@@ -10,7 +10,7 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use koven_offline_kernel::Failure;
+use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class R(val id: Int)\n\
 class H(val r: R, val l: List<R>)\n\
@@ -296,13 +296,13 @@ fn element_uses_the_kernel_cannot_check_stay_out_of_scope() {
 }
 
 #[test]
-fn a_move_after_a_read_in_a_loop_is_reported_at_the_earlier_read() {
-    // 已知主区间差异（主干已有，不限于 `for`）：第二轮中，前端把 L0131 标在再次移动处（@78），
-    // 内核按区间取首错，标在更早的 source 读取处。结论相同。
+fn a_move_after_a_read_in_a_loop_is_reported_where_it_moves() {
+    // 首轮无错，第二轮的 source 读取失败：前端把 L0131 标在循环体内的移动处（@78），内核按前端的
+    // 循环报告次序同样报在这里（SPEC-0978；此前按区间取首错报在更早的读取处 @58）。
     assert_eq!(
         judged(
             "fun f(own l: List<R>, c: Boolean) { while (c) { for (r in l) { break }; takel(l) } }"
         ),
-        Some(("LOAN_UNAVAILABLE", 58))
+        Some(("LOAN_UNAVAILABLE", 78))
     );
 }
