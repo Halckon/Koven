@@ -81,6 +81,10 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        // SPEC-0974：可信扩展没有 nominal receiver，`this` 是合成 Borrow 形参，按具名形参读取。
+        if self.inputs.receiver.is_none() {
+            return self.owner_name(expression, span);
+        }
         let ty = self.expression_type(expression)?;
         self.this_value_of(ty, span)
     }
