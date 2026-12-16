@@ -2,6 +2,27 @@
 use super::*;
 
 impl CompilationUnitOwnership {
+    pub(in crate::ownership_checking::compilation_unit::product) fn take_covered_loop_markers(
+        successful: bool,
+        dataflow: &mut dataflow::Analysis,
+    ) -> Vec<UnitOwnershipDeferredFact> {
+        if successful
+            && dataflow.prepared_partial_resources.is_empty()
+            && !dataflow.prepared_loop_resources.is_empty()
+            && dataflow.deferred.len() == dataflow.prepared_loop_resources.len()
+            && dataflow.deferred.iter().all(|marker| {
+                dataflow
+                    .prepared_loop_resources
+                    .get(&marker.expression())
+                    .is_some_and(|row| row.marker == *marker)
+            })
+        {
+            std::mem::take(&mut dataflow.deferred)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// 查询一个 unit-global 类型的结构化跨线程转移能力。
     #[must_use]
     pub fn transferability(&self, ty: UnitTypeId) -> Option<Transferability> {

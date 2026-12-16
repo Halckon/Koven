@@ -48,6 +48,8 @@ STANDARD_PROBE_INPUTS = {
     "math.ko": ("crates/lang-std/koven/math/math.ko", frozenset({"z13_math_basics"})),
     # SPEC-0953：内建 Pair 的标准源，与 CLI 授权的同一份源码。
     "pair.ko": ("crates/lang-std/koven/core/pair.ko", frozenset({"s02_pair_builtin", "s03_to_pair"})),
+    # SPEC-0963：p27_thread 显式 import koven.concurrent.*，需随导出核对同一份标准源。
+    "concurrent.ko": ("crates/lang-std/koven/concurrent/concurrent.ko", frozenset({"p27_thread"})),
 }
 STANDARD_INPUT_SOURCES = tuple(path for path, _ in STANDARD_PROBE_INPUTS.values())
 FIXED_STACK_PROBES = frozenset({
