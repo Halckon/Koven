@@ -105,11 +105,14 @@ impl Builder<'_> {
 
     /// 捕获集合（Guide 07 Capture 身份）：体内解析到外层跟踪槽、借用形参或借用局部的名称，按符号
     /// 去重，取首次引用。体内直接赋值的捕获为 mutating；只接受本函数 Copyable 可变局部（前端对
-    /// `inout` 形参报 L0135，移动专属捕获的写入另有存储条件），其余赋值目标报告范围外。
+    /// `inout` 形参报 L0135，移动专属捕获的写入另有存储条件）；以跟踪槽捕获为根的字段链目标
+    /// 保持共享捕获（SPEC-1011），其余赋值目标报告范围外。
     fn captures(&self, lambda: ExpressionId) -> Result<Vec<Capture>, String> {
         let span = self.src.expression(lambda)?.span();
         let mut captures: Vec<Capture> = Vec::new();
         let mut targets = Vec::new();
+        // 嵌套 lambda 的区间：其中的赋值报告范围外（见下）。
+        let mut nested = Vec::new();
         // 首次引用按源码区间取，与前端的捕获候选排序一致（只影响主区间）。
         let mut nodes: Vec<_> = self.src.ast.expressions().iter().collect();
         nodes.sort_by_key(|(_, node)| (node.span().start(), node.span().end()));
@@ -119,10 +122,18 @@ impl Builder<'_> {
                 continue;
             }
             match node.payload() {
-                Expression::Lambda { .. } => {
-                    return Err("general: nested lambda in a lambda".into());
-                }
+                // 嵌套 lambda 的捕获已在上面一并收集，其体由外层体的投影再按 lambda 规则处理（SPEC-1010）。
+                Expression::Lambda { .. } => nested.push((inner.start(), inner.end())),
                 Expression::This => return Err("general: lambda captures this".into()),
+                // 前端把经嵌套 lambda 传递的捕获视为不可变（L0135），体的投影看不到这一层，
+                // 嵌套 lambda 内的赋值报告范围外。
+                Expression::Assignment { .. }
+                    if nested
+                        .iter()
+                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) =>
+                {
+                    return Err("general: assignment in a nested lambda".into());
+                }
                 Expression::Assignment { target, .. } => targets.push(*target),
                 Expression::Name => {
                     let Some(value) = self.name(id)? else {
@@ -151,8 +162,16 @@ impl Builder<'_> {
                 .iter_mut()
                 .find(|capture| Some(capture.symbol) == symbol)
             else {
-                // 体内自己的局部的赋值由体内检查处理；字段、下标等目标报告范围外。
+                // 体内自己的局部的赋值由体内检查处理。
                 if matches!(self.src.expression(target)?.payload(), Expression::Name) {
+                    continue;
+                }
+                // 以跟踪槽捕获为根的字段链：捕获保持共享，体内按不可变的 Shared 根投影写入，由内核拒绝
+                // （前端 L0135 在赋值目标）（SPEC-1011）。下标等其余目标报告范围外。
+                let root = self.field_chain_root(target)?;
+                if captures.iter().any(|capture| {
+                    Some(capture.symbol) == root && matches!(capture.value, Val::Place(..))
+                }) {
                     continue;
                 }
                 return Err("general: lambda writes a captured place".into());
@@ -170,6 +189,17 @@ impl Builder<'_> {
             capture.exclusive = true;
         }
         Ok(captures)
+    }
+
+    /// 字段链（至少一级字段）的根名称所解析的符号；不是以名称为根的字段链时为 `None`。
+    pub(super) fn field_chain_root(
+        &self,
+        target: ExpressionId,
+    ) -> Result<Option<UnitSymbolId>, String> {
+        match self.chain_root(target)? {
+            Some(root) if root != self.ungroup(target)? => self.symbol_of(root),
+            _ => Ok(None),
+        }
     }
 
     /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable

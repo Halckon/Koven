@@ -11,7 +11,8 @@ use std::collections::VecDeque;
 
 /// 不动点首错 `first` 存在时，返回前端会报告的位置：首轮（循环头与循环体忽略回边，循环之后见一轮
 /// 循环体中的移出，SPEC-1004）有拒绝时取其中区间最前者；
-/// 否则拒绝只来自回边，取被拒绝的值在循环体内的移出处，找不到时保留 `first`。
+/// 否则拒绝只来自回边，取被拒绝的值在循环体内的移出处，找不到时保留 `first`。另返回所选拒绝是否
+/// 来自首轮（没有循环时为 true，SPEC-1012）。
 ///
 /// `quiet` 是体内另有输入（其中形成的 lambda 的体）报告了拒绝的循环的头：前端的循环体有错误时不做
 /// 该循环的回边检查（SPEC-0996），只经由这些循环造成的不可用不报，除非其中体内无错的内层循环在
@@ -21,13 +22,13 @@ pub(super) fn reorder(
     first: Option<Rejection>,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
-) -> Result<Option<Rejection>, Failure> {
+) -> Result<(Option<Rejection>, bool), Failure> {
     let Some(first) = first else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let back = back_edges(input);
     if back.is_empty() {
-        return Ok(Some(first));
+        return Ok((Some(first), true));
     }
     let predecessors = predecessors(input);
     let loops: Vec<(BlockId, Vec<bool>)> = back
@@ -65,7 +66,7 @@ pub(super) fn reorder(
         )?;
     }
     if round.is_some() {
-        return Ok(round);
+        return Ok((round, true));
     }
     // 不动点中的拒绝连同所在块；与 check_flow 共用同一不动点与转移。
     let mut rejected = Vec::new();
@@ -152,13 +153,13 @@ pub(super) fn reorder(
         .min_by_key(|&(site, at, _)| (site, at))
         .map(|(.., rejection)| rejection);
     if moved.is_some() {
-        return Ok(moved);
+        return Ok((moved, false));
     }
     // 没有丢弃时与原先相同，保留不动点首错；有丢弃时取余下拒绝中区间最前者。
     if !dropped {
-        return Ok(Some(first));
+        return Ok((Some(first), false));
     }
-    Ok(kept.into_iter().min())
+    Ok((kept.into_iter().min(), false))
 }
 
 /// 前端视角的首轮入口（SPEC-1004）：循环头与循环体按忽略回边的状态；回边不回到循环头，而把回边源的
@@ -287,7 +288,7 @@ fn natural_loop(predecessors: &[Vec<BlockId>], source: BlockId, header: BlockId)
 
 #[cfg(test)]
 mod tests {
-    use super::super::{check_flow, check_flow_in_loop_order};
+    use super::super::{check_flow, check_flow_in_loop_order, check_flow_in_loop_order_with_round};
     use crate::Failure;
     use crate::input::{
         Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
@@ -438,6 +439,20 @@ mod tests {
         // 每轮重新初始化：双方接受。
         let input = looped(&[Read, Take, Step::Init], &[]);
         assert_eq!(rejected_at(check_flow_in_loop_order(input, &[], &[])), None);
+    }
+
+    #[test]
+    fn the_round_flag_tells_first_round_rejections_from_back_edge_ones() {
+        use Step::{Read, Take};
+        // SPEC-1012：首轮已失败（`take@20; read@30`）为 true；只经回边失败、改报在移出处（`read@20;
+        // take@30`）为 false；没有拒绝时为 false。判定与 check_flow_in_loop_order 相同。
+        let round = |input: Input| {
+            let (verdict, first_round) = check_flow_in_loop_order_with_round(input, &[], &[]);
+            (rejected_at(verdict), first_round)
+        };
+        assert_eq!(round(looped(&[Take, Read], &[])), (Some(31), true));
+        assert_eq!(round(looped(&[Read, Take], &[])), (Some(31), false));
+        assert_eq!(round(looped(&[Read, Take, Step::Init], &[])), (None, false));
     }
 
     #[test]
