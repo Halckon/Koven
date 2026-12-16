@@ -181,9 +181,44 @@ impl UnitCallablePlan {
         let dispatch = self.call_site(caller, call)?.dispatch_key()?;
         (receipt.formation == formation
             && &receipt.worker == dispatch
-            && !receipt.invokes.is_empty()
+            && (!receipt.invokes.is_empty() || !receipt.forwards.is_empty())
             && self.borrowed_argument(caller, formation) == Some(receipt.callable))
         .then_some(receipt)
+    }
+
+    /// Every private helper hop of a direct-capture worker, parents first: the
+    /// forwarding call, its concrete helper instance and the hop's evidence.
+    pub(in crate::ssa) fn direct_capture_hops<'a>(
+        &self,
+        receipt: &'a BorrowedCallbackCustody,
+    ) -> Option<Vec<(UnitFunctionInstanceKey, &'a BorrowedForward)>> {
+        fn walk<'a>(
+            plan: &UnitCallablePlan,
+            parent: &UnitFunctionInstanceKey,
+            hops: &'a [BorrowedForward],
+            out: &mut Vec<(UnitFunctionInstanceKey, &'a BorrowedForward)>,
+        ) -> Option<()> {
+            let token = plan.arena.existing_source(parent)?;
+            for hop in hops {
+                let route = plan.call_site(token, hop.call)?;
+                let key = route.dispatch_key()?;
+                if !route.delegation().is_empty()
+                    || key.target() != hop.target
+                    || !key.callable_arguments().is_empty()
+                    || key.static_self().is_some()
+                    || out.iter().any(|(_, seen)| seen.call == hop.call)
+                {
+                    return None;
+                }
+                let key = key.clone();
+                out.push((key.clone(), hop));
+                walk(plan, &key, &hop.forwards, out)?;
+            }
+            Some(())
+        }
+        let mut out = Vec::new();
+        walk(self, &receipt.worker, &receipt.forwards, &mut out)?;
+        Some(out)
     }
 
     pub(in crate::ssa) fn direct_capture_formation(

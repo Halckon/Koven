@@ -218,7 +218,10 @@ pub(super) fn build_inner<'a>(
     if builder
         .direct_capture_worker
         .as_ref()
-        .is_some_and(|worker| worker.invokes != worker.emitted)
+        .is_some_and(|worker| {
+            worker.invokes != worker.emitted
+                || worker.forwards.keys().ne(worker.forwarded.iter())
+        })
     {
         return Err(error(LoweringErrorKind::MissingFact, inputs.span));
     }

@@ -27,7 +27,7 @@ impl Declaration {
     pub(in crate::ssa::unit_lower) fn emit_pair(
         &self,
         site: Site,
-        plan: &FunctionPlan,
+        plans_by_key: &BTreeMap<&UnitFunctionInstanceKey, &FunctionPlan>,
         context: &PlannedBodyContext<'_>,
         module: &mut Module,
         types: &mut UnitTypeLowering,
@@ -39,6 +39,44 @@ impl Declaration {
             .source_plan
             .direct_capture_custody(caller, call, self.layout.thunk.expression)
             .ok_or_else(missing)?;
+        let plan = plans_by_key.get(&proof.worker).ok_or_else(missing)?;
+        if self.layout.worker != proof.worker {
+            return Err(missing());
+        }
+        self.variant_body(plan, context, worker)?
+            .emit(context, module, types)?;
+        for hop in &self.hops {
+            let plan = plans_by_key.get(&hop.key).ok_or_else(missing)?;
+            let route = self.hop_route(site, hop.call).ok_or_else(missing)?;
+            self.variant_body(plan, context, route)?
+                .emit(context, module, types)?;
+        }
+
+        Body {
+            id: self.thunk,
+            source: self.layout.thunk.expression.source_unit(),
+            token: caller,
+            function_item: None,
+            body: RefineBody::Lambda(self.layout.thunk.clone()),
+            parameters: self.layout.param_symbols.clone(),
+            modes: self.layout.param_modes.clone(),
+            return_type: self.layout.return_type,
+            span: self.layout.span,
+            worker: None,
+            substitutions: BTreeMap::new(),
+        }
+        .emit(context, module, types)
+    }
+
+    /// The private body of one ordinary function instance (the worker or a helper
+    /// hop) whose callback formal is replaced by the capture loans.
+    fn variant_body(
+        &self,
+        plan: &FunctionPlan,
+        context: &PlannedBodyContext<'_>,
+        route: DirectCaptureWorker,
+    ) -> Result<Body, LoweringError> {
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, self.layout.span);
         let signature = crate::ssa::unit_plan::unit_callable_signature(
             context.typed,
             plan.instance.key().target(),
@@ -48,9 +86,7 @@ impl Declaration {
         let extension = signature.extension_receiver_symbol().filter(|_| {
             signature.trusted_extension().is_some() || signature.range_extension().is_some()
         });
-        if plan.instance.key() != &proof.worker
-            || self.layout.worker != proof.worker
-            || plan.id == worker.worker
+        if plan.id == route.worker
             || plan.receiver.is_some()
             || !plan.instance.key().callable_arguments().is_empty()
             || plan.instance.key().static_self().is_some()
@@ -83,16 +119,16 @@ impl Declaration {
         {
             return Err(missing());
         }
-        let worker_body = match &plan.body {
+        let body = match &plan.body {
             FunctionPlanBody::Expression(body) => RefineBody::Expression(*body),
             FunctionPlanBody::Block(body) => RefineBody::Block(*body),
         };
-        Body {
-            id: self.worker,
+        Ok(Body {
+            id: route.worker,
             source: plan.instance.source_unit(),
             token: plan.instance.source_token(),
             function_item: Some(plan.function_item),
-            body: worker_body,
+            body,
             parameters: plan.parameter_symbols.clone(),
             modes: extension
                 .map(|_| ParameterMode::Borrow)
@@ -101,25 +137,9 @@ impl Declaration {
                 .collect(),
             return_type: plan.return_type,
             span: plan.instance.span(),
-            worker: Some(worker),
+            worker: Some(route),
             substitutions: plan.instance.substitutions().clone(),
-        }
-        .emit(context, module, types)?;
-
-        Body {
-            id: self.thunk,
-            source: self.layout.thunk.expression.source_unit(),
-            token: caller,
-            function_item: None,
-            body: RefineBody::Lambda(self.layout.thunk.clone()),
-            parameters: self.layout.param_symbols.clone(),
-            modes: self.layout.param_modes.clone(),
-            return_type: self.layout.return_type,
-            span: self.layout.span,
-            worker: None,
-            substitutions: BTreeMap::new(),
-        }
-        .emit(context, module, types)
+        })
     }
 }
 

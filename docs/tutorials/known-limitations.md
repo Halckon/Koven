@@ -27,23 +27,6 @@ fun main() { val xs = listOf(1, 2, 3); val ys = xs.map { it * 2 }; println("${ys
 fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size) { index -> xs[index] * 2 }; println("${ys[2]}") }
 ```
 
-## 向 `koven.algorithms` 回调传可变捕获闭包
-
-修改外层局部 `var` 的回调交给返回 `Unit` 的泛型函数或扩展（如 `forEach`、`forEachIndexed`）已能原生运行；
-但回调有返回值、回调前还有其他实参，或被调方再把回调转交给内部函数时（如在 `fold` 回调里计数），
-原生后端还没有对应的可变捕获 ABI，构建以 `UnsupportedNode` 失败。
-
-```koven limit-collection-mutating-callback
-import koven.algorithms.fold
-fun main() { var calls = 0; val total = listOf(1, 2).fold(0) { acc, x -> calls = calls + 1; acc + x }; println("${total} ${calls}") }
-```
-
-绕行：先把容器绑定到局部 `val`，再改用 `for` 循环。
-
-```koven fix-collection-mutating-callback
-fun main() { val xs = listOf(1, 2); var calls = 0; var total = 0; for (x in xs) { calls = calls + 1; total = total + x }; println("${total} ${calls}") }
-```
-
 ## 内层 lambda 捕获外层 lambda 的形参
 
 回调里再写一个捕获外层回调形参的 lambda（例如在 `forEach` 回调内调用 `count { y -> y <= x }`）时，

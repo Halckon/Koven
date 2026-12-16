@@ -23,7 +23,39 @@ pub(crate) struct BorrowedCallbackCustody {
     pub(in crate::ssa) invokes: BTreeSet<UnitExpressionId>,
     pub(in crate::ssa) captures: BTreeMap<UnitSymbolId, LoanKind>,
     pub(in crate::ssa) capture_order: Vec<UnitSymbolId>,
+    /// Direct calls inside the worker that pass the callback formal itself on to a
+    /// helper's borrowed callback formal; each helper gets its own private variant.
+    pub(in crate::ssa) forwards: Vec<BorrowedForward>,
 }
+
+/// One hop of a borrowed callback formal handed, unchanged, to a helper declaration.
+/// The helper's formal obeys the same direct-only discipline as the worker's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BorrowedForward {
+    pub(in crate::ssa) call: UnitExpressionId,
+    pub(in crate::ssa) argument_index: usize,
+    pub(in crate::ssa) target: UnitCallableTarget,
+    pub(in crate::ssa) parameter_index: usize,
+    pub(in crate::ssa) formal: UnitSymbolId,
+    pub(in crate::ssa) invokes: BTreeSet<UnitExpressionId>,
+    pub(in crate::ssa) forwards: Vec<BorrowedForward>,
+}
+
+impl BorrowedCallbackCustody {
+    /// The hop whose private variant serves `call`, searched through every level.
+    pub(in crate::ssa) fn forward(&self, call: UnitExpressionId) -> Option<&BorrowedForward> {
+        fn find(hops: &[BorrowedForward], call: UnitExpressionId) -> Option<&BorrowedForward> {
+            hops.iter()
+                .find_map(|hop| (hop.call == call).then_some(hop).or_else(|| find(&hop.forwards, call)))
+        }
+        find(&self.forwards, call)
+    }
+}
+
+/// Maximum chain of helper hops a callback formal may be forwarded through.
+const MAX_FORWARD_DEPTH: usize = 4;
+
+type FormalUses = (BTreeSet<UnitExpressionId>, Vec<(UnitExpressionId, usize)>);
 
 type Offsets = (usize, usize);
 type CapturedSlots = (BTreeMap<UnitSymbolId, LoanKind>, Vec<UnitSymbolId>);
@@ -33,12 +65,14 @@ pub(super) struct Evidence {
     captures: OnceCell<BTreeMap<UnitExpressionId, Vec<usize>>>,
     refs: OnceCell<BTreeMap<UnitSymbolId, Vec<(SourceUnitId, Span)>>>,
     syntax: BTreeMap<SourceUnitId, SourceUses>,
-    invocations: BTreeMap<UnitSymbolId, Option<BTreeSet<UnitExpressionId>>>,
+    invocations: BTreeMap<UnitSymbolId, Option<FormalUses>>,
 }
 
 #[derive(Default)]
 struct SourceUses {
     direct: BTreeMap<Offsets, Option<(UnitExpressionId, Span)>>,
+    // Plain unnamed name arguments: the enclosing call, argument index and call span.
+    forwarded: BTreeMap<Offsets, Option<(UnitExpressionId, usize, Span)>>,
     // Prefix max of nested lambda end offsets. Any such enclosing lambda
     // would retain or reenter the callback outside a direct worker use.
     lambdas: Vec<(usize, usize)>,
@@ -55,7 +89,28 @@ impl SourceUses {
         for (id, node) in expressions.iter() {
             match node.payload() {
                 Expression::Lambda { .. } => result.lambdas.push(offsets(node.span())),
-                Expression::Call { callee, .. } => {
+                Expression::Call {
+                    callee, arguments, ..
+                } => {
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let Ok(value) = expressions.get(argument.value) else {
+                            continue;
+                        };
+                        if argument.named_prefix.is_none()
+                            && argument.mode_marker.is_none()
+                            && matches!(value.payload(), Expression::Name)
+                        {
+                            result
+                                .forwarded
+                                .entry(offsets(value.span()))
+                                .and_modify(|existing| *existing = None)
+                                .or_insert(Some((
+                                    UnitExpressionId::new(source, id),
+                                    index,
+                                    node.span(),
+                                )));
+                        }
+                    }
                     let Ok(callee) = expressions.get(*callee) else {
                         continue;
                     };
@@ -130,15 +185,19 @@ impl Evidence {
         Some(Some((captures, order)))
     }
 
-    fn direct_invocations(
+    /// Every use of `formal` inside its worker: direct invocations, and plain
+    /// arguments handed to another call (resolved and checked by the planner).
+    #[allow(clippy::too_many_arguments)]
+    fn formal_uses(
         &mut self,
         names: &ValidatedCompilationUnitNames,
         parsed: &ParsedFile,
         typed: &CompilationUnitTypes,
         owned: &dyn UnitLoweringFacts,
-        worker: &UnitFunctionTemplate,
+        worker_source: SourceUnitId,
+        worker_span: Span,
         formal: UnitSymbolId,
-    ) -> Option<&BTreeSet<UnitExpressionId>> {
+    ) -> Option<&FormalUses> {
         let refs = self.refs.get_or_init(|| {
             let mut index = BTreeMap::<_, Vec<_>>::new();
             for reference in names.names().references() {
@@ -157,33 +216,45 @@ impl Evidence {
         });
         let calls = self
             .syntax
-            .entry(worker.source_unit)
-            .or_insert_with(|| SourceUses::index(parsed, worker.source_unit));
+            .entry(worker_source)
+            .or_insert_with(|| SourceUses::index(parsed, worker_source));
         self.invocations
             .entry(formal)
             .or_insert_with(|| {
                 let mut invokes = BTreeSet::new();
+                let mut forwards = Vec::new();
                 for &(source, span) in refs.get(&formal)? {
-                    if source != worker.source_unit || !span_contains(worker.span, span) {
+                    if source != worker_source || !span_contains(worker_span, span) {
                         return None;
                     }
-                    let (id, call_span) = (*calls.direct.get(&offsets(span))?)?;
-                    let invocation = typed.call(id)?;
-                    if !span_contains(worker.span, call_span)
-                        || calls.nested_in_lambda(call_span)
-                        || invocation.target() != UnitCallTarget::FunctionValue
+                    if let Some(direct) = calls.direct.get(&offsets(span)) {
+                        let (id, call_span) = (*direct)?;
+                        let invocation = typed.call(id)?;
                         // Generic templates type the invocation by the formal's own
                         // return parameter; lowering checks the concrete thunk return.
-                        || invocation.receiver().is_some()
-                        || invocation.borrow_return().is_some()
-                        || invocation.aborts()
-                        || owned.call_may_dispatch(id) != Some(true)
-                        || !invokes.insert(id)
+                        if !span_contains(worker_span, call_span)
+                            || calls.nested_in_lambda(call_span)
+                            || invocation.target() != UnitCallTarget::FunctionValue
+                            || invocation.receiver().is_some()
+                            || invocation.borrow_return().is_some()
+                            || invocation.aborts()
+                            || owned.call_may_dispatch(id) != Some(true)
+                            || !invokes.insert(id)
+                        {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let (id, argument_index, call_span) = (*calls.forwarded.get(&offsets(span))?)?;
+                    if !span_contains(worker_span, call_span)
+                        || calls.nested_in_lambda(call_span)
+                        || forwards.iter().any(|&(call, _)| call == id)
                     {
                         return None;
                     }
+                    forwards.push((id, argument_index));
                 }
-                (!invokes.is_empty()).then_some(invokes)
+                (!invokes.is_empty() || !forwards.is_empty()).then_some((invokes, forwards))
             })
             .as_ref()
     }
@@ -222,7 +293,8 @@ impl CallablePlanner<'_> {
     ) -> Option<BorrowedCallbackCustody> {
         let site = call.expression();
         let route = self.plan.call_site(caller, site)?;
-        let worker = route.dispatch_key()?;
+        let worker = route.dispatch_key()?.clone();
+        let worker = &worker;
         let UnitCallableTarget::Declaration(target) = worker.target() else {
             return None;
         };
@@ -360,14 +432,10 @@ impl CallablePlanner<'_> {
             {
                 return None;
             }
-            let invokes = self.scoped_borrowed_evidence.direct_invocations(
-                self.names,
-                self.parsed.get(template.source_unit.index())?,
-                self.typed,
-                self.owned,
-                template,
-                formal,
-            )?;
+            let (source_unit, span) = (template.source_unit, template.span);
+            let mut visited = BTreeSet::from([worker.target()]);
+            let (invokes, forwards) =
+                self.formal_tree(source_unit, span, formal, 0, &mut visited)?;
             proof = Some(BorrowedCallbackCustody {
                 formation,
                 callable,
@@ -376,12 +444,95 @@ impl CallablePlanner<'_> {
                 parameter_index: parameter_index + usize::from(extension),
                 worker: worker.clone(),
                 formal,
-                invokes: invokes.clone(),
+                invokes,
                 captures,
                 capture_order,
+                forwards,
             });
         }
         proof
+    }
+
+    /// Resolve a formal's direct invocations and, recursively, every helper it is
+    /// forwarded to. Each helper must be a plain body-carrying declaration taking the
+    /// callback as its last, borrowed argument; recursion through a cycle is refused.
+    fn formal_tree(
+        &mut self,
+        source_unit: SourceUnitId,
+        span: Span,
+        formal: UnitSymbolId,
+        depth: usize,
+        visited: &mut BTreeSet<UnitCallableTarget>,
+    ) -> Option<(BTreeSet<UnitExpressionId>, Vec<BorrowedForward>)> {
+        let (invokes, forward_uses) = self
+            .scoped_borrowed_evidence
+            .formal_uses(
+                self.names,
+                self.parsed.get(source_unit.index())?,
+                self.typed,
+                self.owned,
+                source_unit,
+                span,
+                formal,
+            )?
+            .clone();
+        let mut forwards = Vec::with_capacity(forward_uses.len());
+        for (call_id, argument_index) in forward_uses {
+            if depth >= MAX_FORWARD_DEPTH {
+                return None;
+            }
+            let call = self.typed.call(call_id)?;
+            let UnitCallTarget::Declaration(declaration) = call.target() else {
+                return None;
+            };
+            let target = UnitCallableTarget::Declaration(declaration);
+            if call.receiver().is_some()
+                || call.borrow_return().is_some()
+                || call.aborts()
+                || self.owned.call_may_dispatch(call_id) != Some(true)
+                || argument_index.checked_add(1) != Some(call.arguments().len())
+                || !visited.insert(target)
+            {
+                return None;
+            }
+            let mapping = call
+                .arguments()
+                .iter()
+                .find(|mapping| mapping.argument_index() == argument_index)?;
+            let signature = unit_callable_signature(self.typed, target)?;
+            let helper = self.templates.get(*self.by_target.get(&target)?)?;
+            let (helper_source, helper_span) = (helper.source_unit, helper.span);
+            let parameter = signature.parameters().get(mapping.parameter_index())?;
+            let helper_formal = parameter.symbol()?;
+            if helper.owner.is_some()
+                || !signature.has_body()
+                || signature.receiver().is_some()
+                || signature.extension_receiver_symbol().is_some()
+                || mapping.mode() != ParameterMode::Borrow
+                || parameter.mode() != ParameterMode::Borrow
+                || helper_formal.source_unit() != helper_source
+                || !matches!(
+                    self.typed.types().get(parameter.ty()),
+                    Some(UnitTypeKind::Function { move_only: false, .. })
+                )
+            {
+                return None;
+            }
+            let (helper_invokes, helper_forwards) =
+                self.formal_tree(helper_source, helper_span, helper_formal, depth + 1, visited)?;
+            // A helper stays visited: each appears once in the whole tree, so every
+            // forwarding call names exactly one private variant.
+            forwards.push(BorrowedForward {
+                call: call_id,
+                argument_index,
+                target,
+                parameter_index: mapping.parameter_index(),
+                formal: helper_formal,
+                invokes: helper_invokes,
+                forwards: helper_forwards,
+            });
+        }
+        Some((invokes, forwards))
     }
 
     fn scalar_or_unit(&self, ty: UnitTypeId, unit: UnitTypeId) -> bool {

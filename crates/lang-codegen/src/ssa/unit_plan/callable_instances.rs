@@ -6,7 +6,7 @@ use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
 mod scoped_borrowed;
 mod scoped_calls;
-pub(in crate::ssa) use scoped_borrowed::BorrowedCallbackCustody;
+pub(in crate::ssa) use scoped_borrowed::{BorrowedCallbackCustody, BorrowedForward};
 
 use runtime_callback_scope::RuntimeCallbackScope;
 

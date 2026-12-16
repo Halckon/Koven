@@ -174,7 +174,7 @@ impl super::super::RefineInputs<'_> {
         parameter: usize,
     ) -> Option<super::super::DirectCaptureWorker> {
         use lang_frontend::{parser::Expression, type_checking::ParameterMode};
-        let route = *self.direct_capture_calls?.get(&call)?;
+        let route = self.direct_capture_calls?.get(&call)?.clone();
         let proof = self
             .source_plan
             .direct_capture_custody(self.source_token, call, operand)?;
