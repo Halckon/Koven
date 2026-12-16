@@ -66,6 +66,21 @@ pub enum StandardPrimitiveKind {
     /// NET2: `netReceiveFrom(handle, &buffer, &raw)`：取走一个数据报写入 `buffer` 前缀，来源端点按
     /// `NetLocalAddr` 的编码写入 `raw[0..19)`、截断标志写入 `raw[19]`；两个数组都独占借用。
     NetReceiveFrom,
+    /// SPEC-1031（NET3）: `netWriteRange(handle, bytes, start, end)`：同 `NetWrite`，只发送半开区间
+    /// `bytes[start, end)`；区间越界返回 InvalidInput、空区间返回 0，均不调用宿主。
+    NetWriteRange,
+    /// NET3: `netReadRange(handle, &buffer, start, end)`：同 `NetRead`，只写 `buffer[start, end)`；
+    /// 区间越界返回 InvalidInput、空区间返回 0，均不调用宿主。
+    NetReadRange,
+    /// NET3: `netSendToRange(handle, bytes, start, end, high, low, familyPort)`：同 `NetSendTo`，把
+    /// `bytes[start, end)` 作为一个数据报发出。
+    NetSendToRange,
+    /// NET3: `netUdpConnect(high, low, familyPort)`：数据报 socket + 选项 + 一次 connect（同时完成本地
+    /// 绑定与设定对端）；编码与返回同 `NetTcpOpen`。
+    NetUdpConnect,
+    /// NET3: `netSend(handle, bytes, start, end)`：已连接数据报 socket 上一次 send，把
+    /// `bytes[start, end)` 作为一个数据报发往对端；返回发送计数或负状态码。
+    NetSend,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -235,6 +250,14 @@ impl StandardPrimitiveKind {
             Self::NetUdpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
             Self::NetSendTo => (&[NetHandle, Bytes, B(Long), B(Long), B(Int)], B(Long)),
             Self::NetReceiveFrom => (&[NetHandle, Bytes, Bytes], B(Long)),
+            Self::NetWriteRange | Self::NetReadRange | Self::NetSend => {
+                (&[NetHandle, Bytes, B(Int), B(Int)], B(Long))
+            }
+            Self::NetSendToRange => (
+                &[NetHandle, Bytes, B(Int), B(Int), B(Long), B(Long), B(Int)],
+                B(Long),
+            ),
+            Self::NetUdpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
         }
     }
 
@@ -243,11 +266,13 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead` 的数组是，以及
-    /// `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead`／`NetReadRange` 的数组是，
+    /// 以及 `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
         match self {
-            Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead => index == 1,
+            Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead | Self::NetReadRange => {
+                index == 1
+            }
             Self::NetReceiveFrom => index == 1 || index == 2,
             _ => false,
         }
@@ -278,7 +303,12 @@ impl StandardPrimitiveKind {
             | Self::NetPeerAddr
             | Self::NetUdpOpen
             | Self::NetSendTo
-            | Self::NetReceiveFrom => environment.primitive_sources.net == Some(source),
+            | Self::NetReceiveFrom
+            | Self::NetWriteRange
+            | Self::NetReadRange
+            | Self::NetSendToRange
+            | Self::NetUdpConnect
+            | Self::NetSend => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

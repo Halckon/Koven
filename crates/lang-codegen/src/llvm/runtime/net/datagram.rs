@@ -17,7 +17,13 @@
 //!   不足为 Other，地址族不是 IPv4/IPv6 或 IPv6 scope 非零为 Unsupported：这两种情况报文已被取走，
 //!   `data` 前缀可能已被覆盖（Guide 13 数据报接收的明文例外）。不使用 `recv(..., MSG_TRUNC)` 的 Linux 扩展。
 //!
-//! 两个 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
+//! - SPEC-1031（NET3）`i64 koven.net.send_to_range(i64 fd, ptr data, i64 length, i32 start, i32 end,
+//!   i64 high, i64 low, i32 family_port)`：先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，
+//!   不调用宿主），再把 `data[start, end)` 按 `send_to` 的规则整报发出（空区间发零长度数据报）。
+//!
+//! 这些 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
+
+use inkwell::types::BasicMetadataTypeEnum;
 
 use super::*;
 
@@ -33,35 +39,43 @@ const fn field_bits<T>(_: fn(&libc::msghdr) -> &T) -> u32 {
 }
 
 impl<'ctx> Natives<'ctx> {
-    /// `i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`。
+    /// `i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`，或
+    /// NET3 的 `i64 koven.net.send_to_range(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 high,
+    /// i64 low, i32 family_port)`：区间形态先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，
+    /// 不调用宿主），再把 `data[start, end)` 当作整个数组发送。
     pub(super) fn define_send_to(
         &self,
         llvm: &LlvmModule<'ctx>,
+        ranged: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
+        let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
+            vec![long.into(), pointer.into(), long.into()];
+        if ranged {
+            parameters.push(int.into());
+            parameters.push(int.into());
+        }
+        parameters.push(long.into());
+        parameters.push(long.into());
+        parameters.push(int.into());
         let function = self.function(
             llvm,
-            "koven.net.send_to",
-            long.fn_type(
-                &[
-                    long.into(),
-                    pointer.into(),
-                    long.into(),
-                    long.into(),
-                    long.into(),
-                    int.into(),
-                ],
-                false,
-            ),
+            if ranged {
+                "koven.net.send_to_range"
+            } else {
+                "koven.net.send_to"
+            },
+            long.fn_type(&parameters, false),
         );
         let param = |index: u32| function.get_nth_param(index).expect("send_to parameter");
+        let address = if ranged { 5 } else { 3 };
         let descriptor = param(0).into_int_value();
         let data = param(1).into_pointer_value();
         let length = param(2).into_int_value();
-        let high = param(3).into_int_value();
-        let low = param(4).into_int_value();
-        let family_port = param(5).into_int_value();
+        let high = param(address).into_int_value();
+        let low = param(address + 1).into_int_value();
+        let family_port = param(address + 2).into_int_value();
         let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let Endpoint {
@@ -70,6 +84,21 @@ impl<'ctx> Natives<'ctx> {
             length: address_length,
             ..
         } = self.encode_endpoint(b, function, high, low, family_port)?;
+        // 区间形态：越界在任何系统调用之前返回；之后 `data`／`length` 指区间本身。
+        let (data, length) = if ranged {
+            let (start, end) = self.check_range(
+                b,
+                function,
+                length,
+                param(3).into_int_value(),
+                param(4).into_int_value(),
+            )?;
+            // SAFETY: check_range proved 0 <= start <= end <= length.
+            let base = unsafe { b.build_in_bounds_gep(self.byte, data, &[start], "range_base")? };
+            (base, b.build_int_sub(end, start, "range_length")?)
+        } else {
+            (data, length)
+        };
         let local = entry_alloca(b, self.storage, "local_sockaddr")?;
         let local_size = entry_alloca(b, int, "local_sockaddr_length")?;
         let query_failed = block("query_failed");

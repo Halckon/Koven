@@ -12,7 +12,9 @@ use crate::ssa::model::{
 /// `ShutdownWrite` 只借 token。结果：`TcpOpen`/`TcpConnect`/`Accept`/`Read`/`Write` 为 Long，
 /// `Adopt` 为 `NetHandle`，`LocalAddr`/`PeerAddr`/`Close`/`ShutdownWrite` 为 Int 状态码。NET2：
 /// `UdpOpen` 同 `TcpOpen`；`SendTo` 共享借用 token 与数组并取地址标量；`ReceiveFrom` 共享借用 token、
-/// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。
+/// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。NET3：
+/// `UdpConnect` 同 `TcpOpen`；`WriteRange`/`Send` 共享借用、`ReadRange` 独占借用数组，三者取两个 Int
+/// 区间端点；`SendToRange` 在 `SendTo` 的操作数上多取两个 Int 区间端点；结果均为 Long。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -46,6 +48,11 @@ pub(super) fn net_call_contract(
             family_port,
         }
         | NetCall::UdpOpen {
+            high,
+            low,
+            family_port,
+        }
+        | NetCall::UdpConnect {
             high,
             low,
             family_port,
@@ -117,6 +124,60 @@ pub(super) fn net_call_contract(
                 && loan_is(function, handle, LoanKind::Shared, &is_handle)
                 && loan_is(function, buffer, LoanKind::Exclusive, &bytes)
                 && loan_is(function, raw, LoanKind::Exclusive, &bytes)
+                && result.is_some_and(is_long)
+        }
+        NetCall::WriteRange {
+            handle,
+            bytes: array,
+            start,
+            end,
+        }
+        | NetCall::Send {
+            handle,
+            bytes: array,
+            start,
+            end,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, array, LoanKind::Shared, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(start, &int)
+                && value(end, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::ReadRange {
+            handle,
+            buffer,
+            start,
+            end,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, buffer, LoanKind::Exclusive, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(start, &int)
+                && value(end, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::SendToRange {
+            handle,
+            bytes,
+            start,
+            end,
+            high,
+            low,
+            family_port,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, bytes, LoanKind::Shared, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(start, &int)
+                && value(end, &int)
+                && value(high, &is_long)
+                && value(low, &is_long)
+                && value(family_port, &int)
                 && result.is_some_and(is_long)
         }
     }

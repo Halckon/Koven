@@ -109,19 +109,31 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetUdpOpen,
         StandardPrimitiveKind::NetSendTo,
         StandardPrimitiveKind::NetReceiveFrom,
+        StandardPrimitiveKind::NetWriteRange,
+        StandardPrimitiveKind::NetReadRange,
+        StandardPrimitiveKind::NetSendToRange,
+        StandardPrimitiveKind::NetUdpConnect,
+        StandardPrimitiveKind::NetSend,
     ] {
         let (params, result) = kind.signature();
-        // NET2 的 `netSendTo` 取 token、数组与三个地址标量。
-        assert!(!params.is_empty() && params.len() <= 5);
+        // NET3 的 `netSendToRange` 取 token、数组、两个区间端点与三个地址标量。
+        assert!(!params.is_empty() && params.len() <= 7);
         let local_addr = matches!(
             kind,
             StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr
         );
-        let read = kind == StandardPrimitiveKind::NetRead;
+        let read = matches!(
+            kind,
+            StandardPrimitiveKind::NetRead | StandardPrimitiveKind::NetReadRange
+        );
         let receive = kind == StandardPrimitiveKind::NetReceiveFrom;
         let send = matches!(
             kind,
-            StandardPrimitiveKind::NetWrite | StandardPrimitiveKind::NetSendTo
+            StandardPrimitiveKind::NetWrite
+                | StandardPrimitiveKind::NetSendTo
+                | StandardPrimitiveKind::NetWriteRange
+                | StandardPrimitiveKind::NetSendToRange
+                | StandardPrimitiveKind::NetSend
         );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
@@ -131,7 +143,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         // 只有 NET2 的接收原语有第二个独占数组。
         assert_eq!(kind.exclusive_operand(2), receive);
         assert!(!kind.exclusive_operand(0));
-        assert!(!(3..6).any(|index| kind.exclusive_operand(index)));
+        assert!(!(3..8).any(|index| kind.exclusive_operand(index)));
         let takes_token = params.iter().any(|param| matches!(param, NetHandle));
         assert_eq!(
             takes_token,
@@ -146,6 +158,10 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                     | StandardPrimitiveKind::NetPeerAddr
                     | StandardPrimitiveKind::NetSendTo
                     | StandardPrimitiveKind::NetReceiveFrom
+                    | StandardPrimitiveKind::NetWriteRange
+                    | StandardPrimitiveKind::NetReadRange
+                    | StandardPrimitiveKind::NetSendToRange
+                    | StandardPrimitiveKind::NetSend
             )
         );
         assert_eq!(

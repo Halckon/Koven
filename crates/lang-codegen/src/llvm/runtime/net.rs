@@ -14,6 +14,9 @@
 //!   `shutdown_write` 见 [`io`]；`koven.net.peer_addr` 与 `local_addr` 同一编码，改用 getpeername。
 //!
 //! - SPEC-0992（NET2）的 `koven.net.udp_open`、`send_to` 与 `receive_from` 见 [`datagram`]。
+//! - SPEC-1031（NET3）：`koven.net.udp_connect` 由 `define_open` 生成（同 `udp_open`，bind 换成一次
+//!   connect）；区间形态 `write_range`、`read_range` 见 [`io`]，`send_to_range` 见 [`datagram`]，已连接
+//!   发送 `send` 见 [`connected`]。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
@@ -29,6 +32,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 use crate::llvm::stack_slot::entry_alloca;
 
+mod connected;
 mod datagram;
 mod io;
 mod stream;
@@ -75,6 +79,17 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) send_to: FunctionValue<'ctx>,
     /// NET2：`i64 koven.net.receive_from(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length)`。
     pub(in crate::llvm) receive_from: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.write_range(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
+    pub(in crate::llvm) write_range: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.read_range(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
+    pub(in crate::llvm) read_range: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.send_to_range(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 high,
+    /// i64 low, i32 family_port)`。
+    pub(in crate::llvm) send_to_range: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.udp_connect(i64 high, i64 low, i32 family_port)`。
+    pub(in crate::llvm) udp_connect: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.send(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
+    pub(in crate::llvm) send: FunctionValue<'ctx>,
 }
 
 /// `define_open` 生成的 socket 种类。
@@ -84,6 +99,8 @@ enum SocketKind {
     Listener,
     /// NET2 UDP socket：只 bind，不设地址复用。
     Datagram,
+    /// NET3 已连接 UDP socket：选项同 `Datagram`，以一次 connect 代替 bind（宿主同时分配本地端点）。
+    ConnectedDatagram,
 }
 
 /// 已写入 `sockaddr` 的目标端点；`encode_endpoint` 返回时 builder 位于其后的公共块。
@@ -250,7 +267,10 @@ impl<'ctx> NetRuntime<'ctx> {
         Ok(Self {
             tcp_open: natives.define_open(llvm, SocketKind::Listener)?,
             udp_open: natives.define_open(llvm, SocketKind::Datagram)?,
-            send_to: natives.define_send_to(llvm)?,
+            udp_connect: natives.define_open(llvm, SocketKind::ConnectedDatagram)?,
+            send_to: natives.define_send_to(llvm, false)?,
+            send_to_range: natives.define_send_to(llvm, true)?,
+            send: natives.define_send(llvm)?,
             receive_from: natives.define_receive_from(llvm)?,
             local_addr: natives.define_address_query(
                 llvm,
@@ -262,8 +282,10 @@ impl<'ctx> NetRuntime<'ctx> {
                 "koven.net.peer_addr",
                 natives.getpeername,
             )?,
-            read: natives.define_read(llvm)?,
-            write: natives.define_write(llvm)?,
+            read: natives.define_read(llvm, false)?,
+            read_range: natives.define_read(llvm, true)?,
+            write: natives.define_write(llvm, false)?,
+            write_range: natives.define_write(llvm, true)?,
             shutdown_write: natives.define_shutdown_write(llvm)?,
             close: natives.define_close(llvm)?,
             tcp_connect: natives.define_tcp_connect(llvm)?,
@@ -551,20 +573,21 @@ impl<'ctx> Natives<'ctx> {
 
     /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`，或 NET2 的
     /// `i64 koven.net.udp_open(...)`：数据报 socket 不设 `SO_REUSEADDR`（两个都设该选项的 UDP socket
-    /// 可绑定同一端点），也不 listen；其余步骤与失败清理相同。
+    /// 可绑定同一端点），也不 listen；其余步骤与失败清理相同。NET3 的 `koven.net.udp_connect(...)`
+    /// 与 `udp_open` 相同，只把 bind 换成一次 connect（EINTR 也按失败关闭描述符，不重连）。
     fn define_open(
         &self,
         llvm: &LlvmModule<'ctx>,
         kind: SocketKind,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
-        let datagram = kind == SocketKind::Datagram;
+        let datagram = kind != SocketKind::Listener;
         let function = self.function(
             llvm,
-            if datagram {
-                "koven.net.udp_open"
-            } else {
-                "koven.net.tcp_open"
+            match kind {
+                SocketKind::Listener => "koven.net.tcp_open",
+                SocketKind::Datagram => "koven.net.udp_open",
+                SocketKind::ConnectedDatagram => "koven.net.udp_connect",
             },
             long.fn_type(&[long.into(), long.into(), int.into()], false),
         );
@@ -702,16 +725,21 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(error, failed, do_bind)?;
 
         b.position_at_end(do_bind);
+        let attach = if kind == SocketKind::ConnectedDatagram {
+            self.connect
+        } else {
+            self.bind
+        };
         let bound = self.call(
             b,
-            self.bind,
+            attach,
             &[descriptor.into(), storage.into(), length.into()],
             "bound",
         )?;
         let error =
             b.build_int_compare(IntPredicate::SLT, bound, self.constant(0), "bind_error")?;
         if datagram {
-            // 数据报 socket 只 bind，不 listen。
+            // 数据报 socket 只 bind（或 connect），不 listen。
             b.build_conditional_branch(error, failed, listening)?;
         } else {
             let do_listen = block("listen");

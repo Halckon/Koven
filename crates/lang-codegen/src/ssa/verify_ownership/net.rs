@@ -1,6 +1,6 @@
 //! SPEC-0927：`Operation::Net` 的所有权效果——`Close` 消费句柄，`LocalAddr` 的两个 loan 与 NET1
-//! 各原语（`Accept`、`Read`、`Write`、`ShutdownWrite`、`PeerAddr`）与 NET2（`SendTo`、`ReceiveFrom`）
-//! 的 loan 在调用时必须活跃，
+//! 各原语（`Accept`、`Read`、`Write`、`ShutdownWrite`、`PeerAddr`）、NET2（`SendTo`、`ReceiveFrom`）
+//! 与 NET3（`WriteRange`、`ReadRange`、`SendToRange`、`Send`）的 loan 在调用时必须活跃，
 //! 其余操作数是标量。
 use super::*;
 use crate::ssa::model::Instruction;

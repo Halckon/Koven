@@ -137,6 +137,72 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 let extra = [address.into(), address_length.into()];
                 self.call_with_bytes(helper, handle, buffer, &extra, &name)?
             }
+            // NET3：区间端点以 i32 交付，helper 先按数组真实长度复查区间（纵深防御）。
+            NetCall::WriteRange {
+                handle,
+                bytes,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.write_range;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::ReadRange {
+                handle,
+                buffer,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.read_range;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, buffer, &extra, &name)?
+            }
+            NetCall::SendToRange {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send_to_range;
+                let extra = [
+                    self.int_value(start)?.into(),
+                    self.int_value(end)?.into(),
+                    self.int_value(high)?.into(),
+                    self.int_value(low)?.into(),
+                    self.int_value(family_port)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::UdpConnect {
+                high,
+                low,
+                family_port,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.udp_connect,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            NetCall::Send {
+                handle,
+                bytes,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
         };
         self.values.insert(*result, value.into());
         Ok(())

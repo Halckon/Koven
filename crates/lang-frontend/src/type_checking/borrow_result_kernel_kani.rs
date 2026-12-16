@@ -16,11 +16,12 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 44 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 49 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
-/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`，以及 SPEC-1031（NET3）的
+/// `netWriteRange`、`netReadRange`、`netSendToRange`、`netUdpConnect`、`netSend`（标签 44–48）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -51,6 +52,11 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         41 => StandardPrimitiveKind::NetUdpOpen,
         42 => StandardPrimitiveKind::NetSendTo,
         43 => StandardPrimitiveKind::NetReceiveFrom,
+        44 => StandardPrimitiveKind::NetWriteRange,
+        45 => StandardPrimitiveKind::NetReadRange,
+        46 => StandardPrimitiveKind::NetSendToRange,
+        47 => StandardPrimitiveKind::NetUdpConnect,
+        48 => StandardPrimitiveKind::NetSend,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -131,16 +137,16 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 }
 
 #[kani::proof]
-// 参数切片至多 5 项（NET2 的 `netSendTo`），Math 臂的 `iter().all` 与 File 臂的 `iter().any`
+// 参数切片至多 7 项（NET3 的 `netSendToRange`），Math 臂的 `iter().all` 与 File 臂的 `iter().any`
 // 需要显式展开界，否则 CBMC 无界展开。
-#[kani::unwind(6)]
+#[kani::unwind(8)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 44);
+    kani::assume(tag < 49);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
-    assert!(!params.is_empty() && params.len() <= 5);
+    assert!(!params.is_empty() && params.len() <= 7);
     assert!(!matches!(result, PrimitiveOperandType::Bytes));
 
     match kind {
@@ -238,7 +244,8 @@ fn verify_text_primitive_signatures_exhaustive() {
         }
         StandardPrimitiveKind::NetTcpOpen
         | StandardPrimitiveKind::NetTcpConnect
-        | StandardPrimitiveKind::NetUdpOpen => {
+        | StandardPrimitiveKind::NetUdpOpen
+        | StandardPrimitiveKind::NetUdpConnect => {
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
@@ -357,6 +364,64 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0));
             assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
+        }
+        // NET3：区间形态在 token 与数组之后取两个 Int 区间端点；只有读区间独占借用数组。
+        StandardPrimitiveKind::NetWriteRange
+        | StandardPrimitiveKind::NetReadRange
+        | StandardPrimitiveKind::NetSend => {
+            assert_eq!(params.len(), 4);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert_eq!(
+                kind.exclusive_operand(1),
+                kind == StandardPrimitiveKind::NetReadRange
+            );
+            assert!(!kind.exclusive_operand(2) && !kind.exclusive_operand(3));
+        }
+        StandardPrimitiveKind::NetSendToRange => {
+            assert_eq!(params.len(), 7);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[4],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[5],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[6],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
         }
     }
 }

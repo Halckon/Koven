@@ -322,3 +322,56 @@ fn udp_primitives_borrow_the_token_and_receive_takes_two_disjoint_arrays() {
         "netSendTo must not take a raw descriptor"
     );
 }
+
+/// SPEC-1031（NET3）：用户源不能命名区间读写与已连接 UDP 原语，`import koven.net.*` 也不带出它们。
+#[test]
+fn user_source_cannot_name_net3_primitives() {
+    let user = "import koven.net.*\n\
+fun main(): Unit {\n    val fd = netUdpConnect(0L, 2130706433L, 262153)\n}\n\
+fun write(h: NetHandle, b: Array<UByte>): Long = netWriteRange(h, b, 0, 1)\n\
+fun read(h: NetHandle, inout b: Array<UByte>): Long = netReadRange(h, &b, 0, 1)\n\
+fun sendTo(h: NetHandle, b: Array<UByte>): Long = netSendToRange(h, b, 0, 1, 0L, 2130706433L, 262153)\n\
+fun send(h: NetHandle, b: Array<UByte>): Long = netSend(h, b, 0, 1)\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    for name in [
+        "netUdpConnect",
+        "netWriteRange",
+        "netReadRange",
+        "netSendToRange",
+        "netSend",
+    ] {
+        assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
+    }
+}
+
+/// NET3：区间写与两种区间发送共享借用 token 与数组，区间读独占借用数组（缺 `&` 报 L0122）；
+/// `netUdpConnect` 只收标量；关闭后的 token 不能再借给区间原语。
+#[test]
+fn net3_primitives_borrow_the_token_and_only_range_read_takes_the_array_exclusively() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpConnect(0L, 2130706433L, 262153))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val a = netWriteRange(h, bytes, 0, 2)\n    val b = netSendToRange(h, bytes, 1, 3, 0L, 2130706433L, 262153)\n    val c = netSend(h, bytes, 0, 3)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    val d = netReadRange(h, &buffer, 2, 6)\n    val e = netReadRange(h, &buffer, 0, 8)\n    val s = netClose(h)\n    return a + b + c + d + e\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    let missing = format!(
+        "{NET_FIXTURE}\nfun bad(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val buffer = Array<UByte>(8, {{ index -> 0u }})\n    val n = netReadRange(h, buffer, 0, 8)\n    val s = netClose(h)\n    return n\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &missing, true);
+    assert!(has(&codes, "L0122", "buffer"), "{codes:?}");
+
+    let late = format!(
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSend(h, bytes, 0, 1)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
+    assert!(has(&codes, "L0131", "h"), "{codes:?}");
+
+    let raw = format!(
+        "{NET_FIXTURE}\nfun raw(fd: Long): Long {{\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netWriteRange(fd, bytes, 0, 1)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &raw, true);
+    assert!(
+        !codes.is_empty(),
+        "netWriteRange must not take a raw descriptor"
+    );
+}

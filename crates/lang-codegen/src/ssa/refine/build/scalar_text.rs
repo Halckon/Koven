@@ -534,6 +534,50 @@ impl Builder<'_, '_> {
                     raw: *raw,
                 })
             }
+            // NET3：区间端点与地址标量读出为值；token 与数组以 loan 交付（区间读的数组为独占 loan）。
+            (StandardPrimitiveKind::NetWriteRange, [handle, bytes, start, end]) => {
+                ROp::Net(NetCall::WriteRange {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReadRange, [handle, buffer, start, end]) => {
+                ROp::Net(NetCall::ReadRange {
+                    handle: *handle,
+                    buffer: *buffer,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
+            (
+                StandardPrimitiveKind::NetSendToRange,
+                [handle, bytes, start, end, high, low, family_port],
+            ) => ROp::Net(NetCall::SendToRange {
+                handle: *handle,
+                bytes: *bytes,
+                start: self.text_index_slot(*start, span)?,
+                end: self.text_index_slot(*end, span)?,
+                high: self.text_index_slot(*high, span)?,
+                low: self.text_index_slot(*low, span)?,
+                family_port: self.text_index_slot(*family_port, span)?,
+            }),
+            (StandardPrimitiveKind::NetUdpConnect, [high, low, family_port]) => {
+                ROp::Net(NetCall::UdpConnect {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetSend, [handle, bytes, start, end]) => {
+                ROp::Net(NetCall::Send {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

@@ -3,7 +3,8 @@
 //! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端口编码与描述符是 Koven
 //! `Long`/`Int` 标量；`NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan
 //! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
-//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。
+//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。SPEC-1031（NET3）追加带
+//! 半开区间 `[start, end)` 的 `WriteRange`、`ReadRange`、`SendToRange`、`Send` 与 `UdpConnect`。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,42 @@ pub(crate) enum NetCall<L, V> {
     /// NET2 `netReceiveFrom(handle, &buffer, &raw)`：共享借用 token，独占借用调用方数组与地址
     /// 数组（两个互不别名的 loan）；取走一个数据报，返回写入计数或负状态码。
     ReceiveFrom { handle: L, buffer: L, raw: L },
+    /// NET3 `netWriteRange(handle, bytes, start, end)`：同 `Write`，只发送 `bytes[start, end)`。
+    WriteRange {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+    },
+    /// NET3 `netReadRange(handle, &buffer, start, end)`：同 `Read`，只写 `buffer[start, end)`。
+    ReadRange {
+        handle: L,
+        buffer: L,
+        start: V,
+        end: V,
+    },
+    /// NET3 `netSendToRange(handle, bytes, start, end, high, low, familyPort)`：同 `SendTo`，把
+    /// `bytes[start, end)` 作为一个数据报发出。
+    SendToRange {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+        high: V,
+        low: V,
+        family_port: V,
+    },
+    /// NET3 `netUdpConnect(high, low, familyPort)`：数据报 socket、选项、一次 connect；返回描述符或
+    /// 负状态码，失败时描述符已关闭。
+    UdpConnect { high: V, low: V, family_port: V },
+    /// NET3 `netSend(handle, bytes, start, end)`：已连接数据报 socket 上把 `bytes[start, end)` 作为
+    /// 一个数据报发往对端；返回发送计数或负状态码。
+    Send {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+    },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -141,6 +178,65 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 buffer: loan(buffer)?,
                 raw: loan(raw)?,
             },
+            Self::WriteRange {
+                handle,
+                bytes,
+                start,
+                end,
+            } => NetCall::WriteRange {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
+            Self::ReadRange {
+                handle,
+                buffer,
+                start,
+                end,
+            } => NetCall::ReadRange {
+                handle: loan(handle)?,
+                buffer: loan(buffer)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
+            Self::SendToRange {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+            } => NetCall::SendToRange {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::UdpConnect {
+                high,
+                low,
+                family_port,
+            } => NetCall::UdpConnect {
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::Send {
+                handle,
+                bytes,
+                start,
+                end,
+            } => NetCall::Send {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
         })
     }
 
@@ -170,6 +266,11 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 low,
                 family_port,
             }
+            | Self::UdpConnect {
+                high,
+                low,
+                family_port,
+            }
             | Self::SendTo {
                 high,
                 low,
@@ -179,6 +280,17 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
             Self::Write { offset, .. } => vec![offset],
+            Self::WriteRange { start, end, .. }
+            | Self::ReadRange { start, end, .. }
+            | Self::Send { start, end, .. } => vec![start, end],
+            Self::SendToRange {
+                start,
+                end,
+                high,
+                low,
+                family_port,
+                ..
+            } => vec![start, end, high, low, family_port],
             Self::LocalAddr { .. }
             | Self::Accept { .. }
             | Self::Read { .. }
@@ -188,16 +300,19 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
         }
     }
 
-    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 共享，其余独占；
-    /// `ReceiveFrom` 先调用方数组、后地址数组）。
+    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 与 NET3 的
+    /// `WriteRange`/`SendToRange`/`Send` 共享，其余独占；`ReceiveFrom` 先调用方数组、后地址数组）。
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
             Self::LocalAddr { handle, raw }
             | Self::Read { handle, raw }
             | Self::PeerAddr { handle, raw } => vec![handle, raw],
-            Self::Write { handle, bytes, .. } | Self::SendTo { handle, bytes, .. } => {
-                vec![handle, bytes]
-            }
+            Self::Write { handle, bytes, .. }
+            | Self::SendTo { handle, bytes, .. }
+            | Self::WriteRange { handle, bytes, .. }
+            | Self::SendToRange { handle, bytes, .. }
+            | Self::Send { handle, bytes, .. } => vec![handle, bytes],
+            Self::ReadRange { handle, buffer, .. } => vec![handle, buffer],
             Self::ReceiveFrom {
                 handle,
                 buffer,
@@ -227,6 +342,11 @@ impl<L, V> NetCall<L, V> {
             Self::UdpOpen { .. } => "net.udp_open ",
             Self::SendTo { .. } => "net.send_to ",
             Self::ReceiveFrom { .. } => "net.receive_from ",
+            Self::WriteRange { .. } => "net.write_range ",
+            Self::ReadRange { .. } => "net.read_range ",
+            Self::SendToRange { .. } => "net.send_to_range ",
+            Self::UdpConnect { .. } => "net.udp_connect ",
+            Self::Send { .. } => "net.send ",
         }
     }
 }

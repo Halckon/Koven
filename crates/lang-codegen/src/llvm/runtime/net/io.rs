@@ -8,6 +8,12 @@
 //!   Linux 带 `MSG_NOSIGNAL`（macOS 已在描述符上设 `SO_NOSIGPIPE`）。宿主报告零进度或超过后缀长度的
 //!   进度时返回 Other。
 //! - `i32 koven.net.shutdown_write(i64 fd)`：一次 `shutdown(fd, SHUT_WR)`，成功 0，失败负状态码。
+//! - SPEC-1031（NET3）`i64 koven.net.read_range(i64 fd, ptr data, i64 length, i32 start, i32 end)` 与
+//!   `i64 koven.net.write_range(...)`：先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，不调用
+//!   宿主、不触碰数组；`net.ko` 已先检查一次，这里是纵深防御），再对 `data[start, end)` 执行与
+//!   `read`／`write` 相同的规则（空区间返回 0、不调用宿主）。区间外的元素不读不写。
+
+use inkwell::types::BasicMetadataTypeEnum;
 
 use super::*;
 
@@ -54,17 +60,59 @@ impl<'ctx> Natives<'ctx> {
         self.return_status(b, status)
     }
 
-    /// `i64 koven.net.read(i64 fd, ptr data, i64 length)`。
+    /// NET3：在当前块检查半开区间 `0 ≤ start ≤ end ≤ length`（`start`/`end` 为 i32，`length` 为 i64）；
+    /// 越界时返回 InvalidInput，不调用宿主、不触碰数组。返回符号扩展后的 `(start, end)`，builder 位于
+    /// 通过检查的块。
+    pub(super) fn check_range(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        length: IntValue<'ctx>,
+        start: IntValue<'ctx>,
+        end: IntValue<'ctx>,
+    ) -> Result<(IntValue<'ctx>, IntValue<'ctx>), LlvmAdapterError> {
+        let long = self.long;
+        let invalid = self.context.append_basic_block(function, "invalid_range");
+        let in_range = self.context.append_basic_block(function, "in_range");
+        let start = b.build_int_s_extend(start, long, "range_start")?;
+        let end = b.build_int_s_extend(end, long, "range_end")?;
+        let below =
+            b.build_int_compare(IntPredicate::SLT, start, long.const_zero(), "start_below")?;
+        let crossed = b.build_int_compare(IntPredicate::SGT, start, end, "start_after_end")?;
+        let beyond = b.build_int_compare(IntPredicate::SGT, end, length, "end_beyond")?;
+        let bad = b.build_or(below, crossed, "range_bad")?;
+        let bad = b.build_or(bad, beyond, "range_invalid")?;
+        b.build_conditional_branch(bad, invalid, in_range)?;
+        b.position_at_end(invalid);
+        self.return_status(b, self.constant(INVALID_INPUT))?;
+        b.position_at_end(in_range);
+        Ok((start, end))
+    }
+
+    /// `i64 koven.net.read(i64 fd, ptr data, i64 length)`，或 NET3 的
+    /// `i64 koven.net.read_range(i64 fd, ptr data, i64 length, i32 start, i32 end)`：先检查区间，
+    /// 再对 `data[start, end)` 做与 `read` 相同的一次 recv。
     pub(super) fn define_read(
         &self,
         llvm: &LlvmModule<'ctx>,
+        ranged: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
+        let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
+            vec![long.into(), pointer.into(), long.into()];
+        if ranged {
+            parameters.push(int.into());
+            parameters.push(int.into());
+        }
         let function = self.function(
             llvm,
-            "koven.net.read",
-            long.fn_type(&[long.into(), pointer.into(), long.into()], false),
+            if ranged {
+                "koven.net.read_range"
+            } else {
+                "koven.net.read"
+            },
+            long.fn_type(&parameters, false),
         );
         let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
         let data = function
@@ -84,6 +132,18 @@ impl<'ctx> Natives<'ctx> {
 
         b.position_at_end(entry);
         let fd = b.build_int_truncate(descriptor, int, "fd")?;
+        // 区间形态把请求收窄到 `data[start, end)`；非区间形态即整个数组。
+        let (base, length) = if ranged {
+            let start = function.get_nth_param(3).expect("start").into_int_value();
+            let end = function.get_nth_param(4).expect("end").into_int_value();
+            let (start, end) = self.check_range(b, function, length, start, end)?;
+            // SAFETY: check_range proved 0 <= start <= end <= length, so the offset stays inside
+            // (or one past) the caller array.
+            let base = unsafe { b.build_in_bounds_gep(self.byte, data, &[start], "range_base")? };
+            (base, b.build_int_sub(end, start, "range_length")?)
+        } else {
+            (data, length)
+        };
         let nothing = b.build_int_compare(
             IntPredicate::SLE,
             length,
@@ -101,7 +161,7 @@ impl<'ctx> Natives<'ctx> {
             self.recv,
             &[
                 fd.into(),
-                data.into(),
+                base.into(),
                 length.into(),
                 self.constant(0).into(),
             ],
@@ -126,20 +186,29 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
-    /// `i64 koven.net.write(i64 fd, ptr data, i64 length, i32 offset)`。
+    /// `i64 koven.net.write(i64 fd, ptr data, i64 length, i32 offset)`，或 NET3 的
+    /// `i64 koven.net.write_range(i64 fd, ptr data, i64 length, i32 start, i32 end)`：前者发送
+    /// `data[offset..length]`，后者发送 `data[start, end)`；其余同一次 send 的规则。
     pub(super) fn define_write(
         &self,
         llvm: &LlvmModule<'ctx>,
+        ranged: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
+        let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
+            vec![long.into(), pointer.into(), long.into(), int.into()];
+        if ranged {
+            parameters.push(int.into());
+        }
         let function = self.function(
             llvm,
-            "koven.net.write",
-            long.fn_type(
-                &[long.into(), pointer.into(), long.into(), int.into()],
-                false,
-            ),
+            if ranged {
+                "koven.net.write_range"
+            } else {
+                "koven.net.write"
+            },
+            long.fn_type(&parameters, false),
         );
         let descriptor = function.get_nth_param(0).expect("fd").into_int_value();
         let data = function
@@ -151,8 +220,6 @@ impl<'ctx> Natives<'ctx> {
         let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
-        let invalid = block("invalid_offset");
-        let in_range = block("in_range");
         let empty = block("empty");
         let attempt = block("attempt");
         let refused = block("send_failed");
@@ -162,18 +229,24 @@ impl<'ctx> Natives<'ctx> {
 
         b.position_at_end(entry);
         let fd = b.build_int_truncate(descriptor, int, "fd")?;
-        let start = b.build_int_s_extend(offset, long, "start")?;
-        let below =
-            b.build_int_compare(IntPredicate::SLT, start, long.const_zero(), "offset_below")?;
-        let above = b.build_int_compare(IntPredicate::SGT, start, length, "offset_above")?;
-        let out_of_range = b.build_or(below, above, "offset_invalid")?;
-        b.build_conditional_branch(out_of_range, invalid, in_range)?;
-
-        b.position_at_end(invalid);
-        self.return_status(b, self.constant(INVALID_INPUT))?;
-
-        b.position_at_end(in_range);
-        let remaining = b.build_int_sub(length, start, "remaining")?;
+        let (start, limit) = if ranged {
+            let end = function.get_nth_param(4).expect("end").into_int_value();
+            self.check_range(b, function, length, offset, end)?
+        } else {
+            let invalid = block("invalid_offset");
+            let in_range = block("in_range");
+            let start = b.build_int_s_extend(offset, long, "start")?;
+            let below =
+                b.build_int_compare(IntPredicate::SLT, start, long.const_zero(), "offset_below")?;
+            let above = b.build_int_compare(IntPredicate::SGT, start, length, "offset_above")?;
+            let out_of_range = b.build_or(below, above, "offset_invalid")?;
+            b.build_conditional_branch(out_of_range, invalid, in_range)?;
+            b.position_at_end(invalid);
+            self.return_status(b, self.constant(INVALID_INPUT))?;
+            b.position_at_end(in_range);
+            (start, length)
+        };
+        let remaining = b.build_int_sub(limit, start, "remaining")?;
         let nothing = b.build_int_compare(
             IntPredicate::EQ,
             remaining,
