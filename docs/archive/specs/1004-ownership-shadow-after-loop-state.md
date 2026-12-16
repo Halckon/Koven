@@ -27,7 +27,7 @@ SPEC-0978 的首轮忽略全部回边：循环之后的代码也只见到循环�
 
 - 不改前端。前端出口状态只并一轮循环体；内核循环之后不再迭代，与之一致。
 - SPEC-0996 第 3 节的已知剩余不变。
-- 条件跨多块的 `while`（`while (c && d)`、`while (c || d)`、`while (if (c) d else false)`）：条件为假的出口不是循环头的直接后继，循环之后仍只见首轮状态，`poke(&r)` 报不可变在 `&` 而前端先报名称处不可用（span-differs）。本切片之前即如此；修正需要内核知道条件块的范围，另立切片。
+- 条件跨多块的 `while`（`while (c && d)`、`while (c || d)`、`while (if (c) d else false)`）：条件为假的出口不是循环头的直接后继，循环之后仍只见首轮状态，`poke(&r)` 报不可变在 `&` 而前端先报名称处不可用（span-differs）。本切片之前即如此；修正需要内核知道条件块的范围，由 [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md) 解决。
 
 ## 4. 验收
 

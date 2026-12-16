@@ -117,6 +117,7 @@ impl Builder<'_> {
                 formed,
                 loops: loops.clone(),
                 input: projection.input,
+                bodies: projection.bodies,
             },
         ));
         // 嵌套 lambda 的体出错同样属于这些循环的体。

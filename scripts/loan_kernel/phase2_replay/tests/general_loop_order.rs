@@ -180,3 +180,25 @@ fn a_loop_statement_exits_only_through_break() {
         assert_eq!(judged(function), expected, "{function}");
     }
 }
+
+#[test]
+fn code_after_a_loop_sees_moves_through_a_multi_block_condition() {
+    // SPEC-1006：条件跨多块时，条件为假的出口不是循环头的直接后继。前端的出口状态仍并上一轮循环体，
+    // 循环之后的 `&r` 先在名称处报不可用（L0131）；只经循环头一块时内核先报不可变在 `&`（L0134）。
+    for (function, expected) in [
+        (
+            "fun f(c: Boolean, d: Boolean) { val r = R(1); while (c && d) { if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 91)),
+        ),
+        (
+            "fun f(c: Boolean, d: Boolean) { val r = R(1); while (c || d) { if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 91)),
+        ),
+        (
+            "fun f(c: Boolean, d: Boolean) { val r = R(1); while (if (c) d else false) { if (c) { take(r) } }; poke(&r) }",
+            Some(("LOAN_UNAVAILABLE", 104)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}

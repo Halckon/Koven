@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md)：条件跨多块的循环，循环之后同样见一轮循环体中的移出。
+
 - [SPEC-1005](1005-ownership-shadow-folded-member-shared-uses.md)：同一调用中经成员折算的保留根，后续操作数只作共享使用时照常投影。
 
 - [SPEC-1004](1004-ownership-shadow-after-loop-state.md)：循环之后的代码见一轮循环体中的移出，与前端的循环出口状态一致。

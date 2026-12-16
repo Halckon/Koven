@@ -53,6 +53,8 @@ pub struct Projection {
     input: Input,
     /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
+    /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
+    bodies: Vec<(BlockId, BlockId)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -83,7 +85,7 @@ impl Projection {
         let bodies: Vec<_> = self
             .lambdas
             .iter()
-            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[]))
+            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[], &lambda.bodies))
             .collect();
         let quiet: Vec<BlockId> = self
             .lambdas
@@ -92,7 +94,7 @@ impl Projection {
             .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
             .flat_map(|(lambda, _)| lambda.loops.iter().copied())
             .collect();
-        let outer = check_flow_in_loop_order(self.input.clone(), &quiet);
+        let outer = check_flow_in_loop_order(self.input.clone(), &quiet, &self.bodies);
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
                 if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
@@ -153,6 +155,8 @@ struct Lambda {
     /// 形成处词法外层的循环头（外层输入中的块），由内向外。
     loops: Vec<BlockId>,
     input: Input,
+    /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
+    bodies: Vec<(BlockId, BlockId)>,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -213,6 +217,8 @@ struct Builder<'a> {
     lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
+    /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
+    loop_bodies: Vec<(BlockId, BlockId)>,
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
@@ -365,6 +371,7 @@ impl<'a> Builder<'a> {
             loans: Vec::new(),
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
+            loop_bodies: Vec::new(),
             shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
@@ -460,6 +467,7 @@ impl<'a> Builder<'a> {
                 blocks: self.blocks,
             },
             lambdas,
+            bodies: self.loop_bodies,
             tracked,
         })
     }
@@ -803,6 +811,7 @@ impl Builder<'_> {
                 let entry = self.block();
                 self.finish(Edge::Goto(entry));
                 self.current = entry;
+                self.loop_bodies.push((header, entry));
                 self.loops.push(Loop {
                     header,
                     exit,
@@ -857,6 +866,7 @@ impl Builder<'_> {
         };
         self.finish(Edge::Branch(entry, done));
         self.current = entry;
+        self.loop_bodies.push((header, entry));
         self.loops.push(Loop {
             header,
             exit,
