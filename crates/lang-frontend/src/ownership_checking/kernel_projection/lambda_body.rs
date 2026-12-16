@@ -7,7 +7,7 @@
 //! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
 //! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
 use super::source::bytes;
-use super::{Builder, Source};
+use super::{Builder, Lambda, Source};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -15,7 +15,7 @@ use crate::{
     source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
-use lang_frontend_kernel::input::{Edge, Op, Root};
+use lang_frontend_kernel::input::{BlockId, Edge, Op, Root};
 
 /// 捕获在 lambda 体内的绑定（闭包捕获 L3b）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -109,13 +109,27 @@ impl Builder<'_> {
         let block = self.current;
         // 循环内形成的 lambda 不参与捕获检查的合并规则（SPEC-0990，见 `Projection::check`）。
         let formed = (!self.within_loop()).then(|| bytes(span));
-        self.lambdas.push((block, formed, projection.input));
-        self.lambdas.extend(
-            projection
-                .lambdas
-                .into_iter()
-                .map(|(at, input)| (block, at, input)),
-        );
+        // 词法外层循环头：体被拒绝时这些循环在前端不做回边检查（SPEC-0996）。
+        let loops: Vec<BlockId> = self.loops.iter().rev().map(|l| l.header).collect();
+        self.lambdas.push((
+            block,
+            Lambda {
+                formed,
+                loops: loops.clone(),
+                input: projection.input,
+            },
+        ));
+        // 嵌套 lambda 的体出错同样属于这些循环的体。
+        self.lambdas
+            .extend(projection.lambdas.into_iter().map(|lambda| {
+                (
+                    block,
+                    Lambda {
+                        loops: loops.clone(),
+                        ..lambda
+                    },
+                )
+            }));
         Ok(())
     }
 
