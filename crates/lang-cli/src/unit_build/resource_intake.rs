@@ -22,18 +22,51 @@ impl ResourceIntake<'_> {
             else {
                 return false;
             };
-            let index = view.names().names().index();
-            return view.callers().is_empty()
-                && project.users.as_slice() == [row.original().source_id()]
-                && index.declarations().iter().any(|decl| {
-                    decl.id() == *declaration && decl.source_unit() == row.callable().source_unit()
-                });
+            let names = view.names().names();
+            let index = names.index();
+            let caller = row.callable().source_unit();
+            let user = row.original().source_id();
+            if !view.callers().is_empty()
+                || project.users.as_slice() != [user]
+                || index
+                    .source_units()
+                    .get(caller.index())
+                    .is_none_or(|unit| unit.id() != caller || unit.source_id() != user)
+            {
+                return false;
+            }
+            let Some(owner) = index
+                .declarations()
+                .get(declaration.index())
+                .filter(|decl| decl.id() == *declaration)
+            else {
+                return false;
+            };
+            if owner.source_unit() == caller {
+                // Existing same-user enum rule.
+                return true;
+            }
+            // Cross-source only for the bounded local Result receipt and
+            // the exact host-authorized declaration AND its registry SourceId.
+            // Logical path/name spellings, even identical ones, grant nothing.
+            let owner_unit = owner.source_unit();
+            return (row.result_test().is_some() || row.bound_test().is_some())
+                && row.ordered_preceding().next().is_none()
+                && names.builtin_result_declaration() == Some(*declaration)
+                && index
+                    .source_units()
+                    .get(owner_unit.index())
+                    .is_some_and(|unit| {
+                        unit.id() == owner_unit
+                            && Some(unit.source_id()) == project.builtin_result
+                            && owner.name_span().source_id() == unit.source_id()
+                    });
         }
         let mut callers = view.callers().iter();
         let Some((caller, proof)) = callers.next() else {
             return false;
         };
-        if callers.next().is_some() || proof.additional_column().is_some() {
+        if callers.next().is_some() {
             return false;
         }
         let index = view.names().names().index();
@@ -70,6 +103,90 @@ impl ResourceIntake<'_> {
         ) else {
             return false;
         };
+        if let Some(column) = proof.additional_column() {
+            // Distinct from SPEC-0612's single-column route; never pass a
+            // two-column receipt to its kernel as if it had one column.
+            // The validated view already checked both acquisition and
+            // transfer rows against actual drops. Recheck host provenance.
+            use lang_frontend::type_checking::{ParameterMode, UnitCallableTarget};
+            let (Some((second, 0)), Some(a), Some(b), UnitCallableTarget::Symbol(member)) = (
+                column.separate_split(),
+                proof.propagation(),
+                column.propagation(),
+                column.callee(),
+            ) else {
+                return false;
+            };
+            let unit = caller.source_unit();
+            let controls = [proof.control(), second];
+            let markers = view.ownership().deferred();
+            let Some(nominal) = view
+                .types()
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|item| item.nominal())
+            else {
+                return false;
+            };
+            let mut definitions = nominal
+                .members()
+                .iter()
+                .filter(|m| m.target() == proof.callee());
+            let Some(method) = definitions.next() else {
+                return false;
+            };
+            return project.users.contains(&body)
+                && owner != body
+                && (project.standard.contains(&owner)
+                    || project
+                        .user_pair
+                        .is_some_and(|pair| pair.contains(&owner) && pair.contains(&body)))
+                && callee == owner
+                && source(member.source_unit()) == Some(owner)
+                && proof.callee() == column.callee()
+                && definitions.next().is_none()
+                && method.has_body()
+                && method.parameters().is_empty()
+                && method.receiver().is_some_and(|r| {
+                    r.ty() == proof.resource() && r.mode() == ParameterMode::Value
+                })
+                && column.resource() == proof.resource()
+                && column.origin().source_id() == body
+                && proof.root() != column.root()
+                && proof.root().source_unit() == unit
+                && column.root().source_unit() == unit
+                && proof.absent_arm() == 0
+                && column.rank() == 0
+                && match (proof.ordinary(), proof.second_close_error_drop()) {
+                    (None, None) => false,
+                    (Some(normal), Some(error)) => {
+                        use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+                        matches!(normal.target(), UnitDropTarget::Named(peer)
+                            if peer.source_unit() == unit && peer != proof.root()
+                                && peer != column.root())
+                            && normal.point() == UnitDropPoint::ControlTransfer(proof.returned())
+                            && error.point() == UnitDropPoint::ControlTransfer(b)
+                            && normal.target() == error.target()
+                            && normal.value_origin() == error.value_origin()
+                            && normal.value_origin().source_id() == body
+                            && !normal.is_conditional_temporary()
+                            && !error.is_conditional_temporary()
+                    }
+                    _ => false,
+                }
+                && proof.early_exit().is_none()
+                && proof.nested_reinit().is_none()
+                && a != b
+                && proof.call() != column.call()
+                && controls[0] != controls[1]
+                && [proof.call(), column.call(), a, b, proof.returned()]
+                    .iter()
+                    .all(|id| id.source_unit() == unit)
+                && markers.len() == 2
+                && controls.into_iter().all(|id| {
+                    id.source_unit() == unit && markers.iter().any(|row| row.expression() == id)
+                });
+        }
         if project.standard.contains(&owner) {
             // A standard resource can cross the user boundary only through
             // the exact consuming member on its own validated declaration.

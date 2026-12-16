@@ -12,6 +12,9 @@ use crate::ssa::{
 };
 
 use super::Builder;
+
+mod cleanup;
+mod sequential_close;
 use optional_owner::OwnerPredecessors;
 
 pub(super) mod optional_owner;
@@ -156,7 +159,39 @@ impl Builder<'_, '_> {
         let Some(mut carrier) = self.partial_resource_carrier else {
             return Ok(false);
         };
+        if let UnitDropPoint::ControlTransfer(id) = point
+            && self
+                .inputs
+                .partial_resource
+                .and_then(|proof| proof.late_peer_errors)
+                .is_some_and(|rows| rows.iter().any(|(at, _)| *at == id))
+        {
+            // Result propagation emits the verified flat rows first, then a
+            // drop of this carrier on Err only. Keep the carrier on the Ok edge.
+            return Ok(false);
+        }
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if let Some(input) = self.inputs.partial_resource
+            && input
+                .suffix_errors
+                .is_some_and(|points| points.contains(&point))
+        {
+            if !input.carrier_first
+                || self.partial_resource_consumed
+                || carrier.point != input.edge.point
+                || carrier.first_drop.is_some()
+            {
+                return Err(invalid());
+            }
+            // Emit these exact Err paths without consuming the state used by
+            // the corresponding successful continuation.
+            carrier.point = point;
+            self.finish_partial_resource_carrier(carrier, point, span)?;
+            return Ok(true);
+        }
+        if self.finish_second_close_error(carrier, point, span)? {
+            return Ok(true);
+        }
         if let Some(input) = self.inputs.partial_resource.and_then(|proof| proof.early) {
             let block = self.current(span)?;
             let flow = self.partial_resource_early.as_mut().ok_or_else(invalid)?;
@@ -306,65 +341,32 @@ impl Builder<'_, '_> {
 
     /// Replace only the exact normal-return drop sequence: ordinary owner first,
     /// then the sealed resource carrier. No exit, failure or Abort is synthesized.
-    pub(super) fn finish_partial_resource_carrier(
-        &mut self,
-        carrier: PartialResourceCarrier,
+    pub(super) fn late_peer_error_carrier(
+        &self,
         point: UnitDropPoint,
         span: Span,
-    ) -> Result<(), LoweringError> {
+    ) -> Result<Slot, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
-        if carrier.point != point
-            || self
-                .inputs
-                .partial_resource
-                .is_some_and(|proof| proof.additional.is_some())
-                != carrier.first_drop.is_some()
+        let proof = self.inputs.partial_resource.ok_or_else(invalid)?;
+        let carrier = self.partial_resource_carrier.ok_or_else(invalid)?;
+        let UnitDropPoint::ControlTransfer(at) = point else {
+            return Err(invalid());
+        };
+        if self.partial_resource_consumed
+            || carrier.first_drop.is_some()
+            || carrier.ordinary.is_some()
+            || carrier.point == point
+            || proof.additional.is_some()
+            || proof.early.is_some()
+            || proof.edge.inline_carrier.is_none()
+            || self.inputs.when_resource.is_some()
+            || !proof
+                .late_peer_errors
+                .is_some_and(|rows| rows.iter().any(|(id, _)| *id == at))
         {
             return Err(invalid());
         }
-        let facts = self.collect_drops(point);
-        match (self.inputs.when_resource, carrier.ordinary) {
-            (Some((proof, _)), _) if proof.ordered_preceding().nth(1).is_some() => {
-                self.finish_when_prior_drops(carrier, proof, &facts, span)?;
-            }
-            (_, Some((ordinary, ordinary_origin))) => {
-                if !matches!(
-                    facts.as_slice(),
-                    [(_, UnitDropTarget::Named(owner), origin)]
-                        if *owner == ordinary && *origin == ordinary_origin
-                ) {
-                    return Err(invalid());
-                }
-                if let Some(owner) = carrier.first_drop {
-                    self.push(ROp::Drop { owner }, Vec::new(), span)?;
-                }
-                let block = self.current(span)?;
-                let start = self.body.blocks[block.0].statements.len();
-                let Some(&ordinary_slot) = self.bindings.get(&ordinary) else {
-                    return Err(invalid());
-                };
-                self.drops_after_result_bindings(point)?;
-                let suffix = &self.body.blocks[block.0].statements[start..];
-                if !suffix.iter().any(|stmt| {
-                    matches!(stmt.op, ROp::Drop { owner } if owner == ordinary_slot)
-                        && stmt.span == ordinary_origin
-                }) {
-                    return Err(invalid());
-                }
-            }
-            (_, None) => {
-                if !facts.is_empty() || carrier.first_drop.is_some() {
-                    return Err(invalid());
-                }
-            }
-        }
-        self.push(
-            ROp::Drop {
-                owner: carrier.slot,
-            },
-            Vec::new(),
-            span,
-        )
+        Ok(carrier.slot)
     }
 }
 #[derive(Clone, Copy)]
