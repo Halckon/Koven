@@ -87,16 +87,16 @@
 | `SPEC-0364` | [0364-refine-closures.md](../docs/archive/specs/0364-refine-closures.md) | `archived` | 4 | `run_ok`: 4 | `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `q02_lambda_arg_inline` |
 | `SPEC-0368` | [0368-text-byte-foundation.md](../docs/specs/active/0368-text-byte-foundation.md) | `active` | 1 | `run_ok`: 1 | `p16b_result_string` |
 | `SPEC-0392` | [0392-compiler-layered-review.md](../docs/specs/active/0392-compiler-layered-review.md) | `active` | 5 | `run_ok`: 5 | `p02_interp`, `p05_double`, `p06_char`, `p11_interface_bound`, `p42_lambda_mutate` |
-| `SPEC-0719` | [0719-inout-mutable-list-field-append.md](../docs/specs/active/0719-inout-mutable-list-field-append.md) | `active` | 1 | `run_ok`: 1 | `p40_nested_generic_class` |
-| `SPEC-0814` | [0814-copyable-value-class-equality.md](../docs/specs/active/0814-copyable-value-class-equality.md) | `active` | 1 | `run_ok`: 1 | `p35_value_eq` |
-| `SPEC-0818` | [0818-static-companion-native.md](../docs/specs/active/0818-static-companion-native.md) | `active` | 1 | `run_ok`: 1 | `p28_companion` |
-| `SPEC-0832` | [0832-standard-pair-to.md](../docs/specs/active/0832-standard-pair-to.md) | `active` | 2 | `run_ok`: 2 | `s02_pair_builtin`, `s03_to_pair` |
-| `SPEC-0837` | [0837-unbound-top-level-function-reference.md](../docs/specs/active/0837-unbound-top-level-function-reference.md) | `active` | 1 | `run_ok`: 1 | `q03_fn_ref` |
-| `SPEC-0862` | [0862-result-propagation-native.md](../docs/specs/active/0862-result-propagation-native.md) | `active` | 1 | `run_ok`: 1 | `p16_result_q` |
-| `SPEC-0885` | [0885-literal-operand-typing.md](../docs/specs/active/0885-literal-operand-typing.md) | `active` | 1 | `run_ok`: 1 | `p03b_byte_literal_cmp` |
-| `SPEC-0891` | [0891-copyable-parameter-elvis.md](../docs/specs/active/0891-copyable-parameter-elvis.md) | `active` | 1 | `run_ok`: 1 | `p15_elvis` |
+| `SPEC-0719` | [0719-inout-mutable-list-field-append.md](../docs/archive/specs/0719-inout-mutable-list-field-append.md) | `archived` | 1 | `run_ok`: 1 | `p40_nested_generic_class` |
+| `SPEC-0814` | [0814-copyable-value-class-equality.md](../docs/archive/specs/0814-copyable-value-class-equality.md) | `archived` | 1 | `run_ok`: 1 | `p35_value_eq` |
+| `SPEC-0818` | [0818-static-companion-native.md](../docs/archive/specs/0818-static-companion-native.md) | `archived` | 1 | `run_ok`: 1 | `p28_companion` |
+| `SPEC-0832` | [0832-standard-pair-to.md](../docs/archive/specs/0832-standard-pair-to.md) | `archived` | 2 | `run_ok`: 2 | `s02_pair_builtin`, `s03_to_pair` |
+| `SPEC-0837` | [0837-unbound-top-level-function-reference.md](../docs/archive/specs/0837-unbound-top-level-function-reference.md) | `archived` | 1 | `run_ok`: 1 | `q03_fn_ref` |
+| `SPEC-0862` | [0862-result-propagation-native.md](../docs/archive/specs/0862-result-propagation-native.md) | `archived` | 1 | `run_ok`: 1 | `p16_result_q` |
+| `SPEC-0885` | [0885-literal-operand-typing.md](../docs/archive/specs/0885-literal-operand-typing.md) | `archived` | 1 | `run_ok`: 1 | `p03b_byte_literal_cmp` |
+| `SPEC-0891` | [0891-copyable-parameter-elvis.md](../docs/archive/specs/0891-copyable-parameter-elvis.md) | `archived` | 1 | `run_ok`: 1 | `p15_elvis` |
 | `SPEC-0915` | [0915-thread-frontend.md](../docs/archive/specs/0915-thread-frontend.md) | `archived` | 1 | `run_ok`: 1 | `p27_thread` |
-| `SPEC-0963` | [0963-l11-p27-reconcile.md](../docs/specs/active/0963-l11-p27-reconcile.md) | `active` | 1 | `run_ok`: 1 | `p27_thread` |
+| `SPEC-0963` | [0963-l11-p27-reconcile.md](../docs/archive/specs/0963-l11-p27-reconcile.md) | `archived` | 1 | `run_ok`: 1 | `p27_thread` |
 
 ### 1.4 强 Oracle 溯源分类矩阵（`oracle_origin` Taxonomy，182 Probes + 10 Programs）
 

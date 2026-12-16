@@ -23,7 +23,7 @@ D16 Z9 有三个迁移待项。已知未实现移到矩阵外的运行登记，�
 历史和临时 `BE:*` 仅在基线、兼容比较及实现侧诊断记录中使用；目标诊断记录公开编号和源码位置，
 内部诊断符号映射留给检查器。切换时验证既有目标输出、源码哈希、负向诊断和历史防回归口径，
 并证明一个已登记缺口真正能运行时仍触发复审。当前首片保持 v1 证据格式及旧期望兼容；
-矩阵与运行登记的分离是 V2 后续交付。[SPEC-0820](0820-conformance-primary-diagnostic-ranges.md)
+矩阵与运行登记的分离是 V2 后续交付。[SPEC-0820](../../archive/specs/0820-conformance-primary-diagnostic-ranges.md)
 对生产前端拒例补齐公开主诊断位置，剩余两项迁移待验。
 
 ## 基点实测与归属
@@ -84,7 +84,7 @@ GitHub 报告原始 artifact 保留至 2026-12-03 10:18 SGT。本片不将原始
 绑定同一主干提交。Linux 实测 148/164 探针、2/10 完整程序。
 `raii_state_machine` 和 `varint_codec` 的两种入口逐字节匹配原 oracle。
 `word_count` 的两种入口均报 `L0165`。核对时同次 macOS 作业仍在排队。
-相同原始程序的 Linux sanitizer 见 [SPEC-0812](0812-linux-program-sanitizer-evidence.md)。
+相同原始程序的 Linux sanitizer 见 [SPEC-0812](../../archive/specs/0812-linux-program-sanitizer-evidence.md)。
 
 ## T1 定向观察值复算
 
@@ -98,7 +98,7 @@ T1 公开签名待核定：[Guide 07](../../guide/07-calls-lambdas-closures.md#c
 [九个独立夹具及其计划判定](../../../scripts/tests/fixtures/t1_acceptance/contract.json)
 源于旧合流候选 `0cf1321b`。显式和隐式 join、最终发送端关闭使用同一资源身份的实际等待见证；
 克隆发送端排空和失败 send 分别检查消息完整性及被拒绝的载荷析构。worker abort 核对原始
-SIGABRT 与 stderr，三项所有权拒例按 [SPEC-0820](0820-conformance-primary-diagnostic-ranges.md)
+SIGABRT 与 stderr，三项所有权拒例按 [SPEC-0820](../../archive/specs/0820-conformance-primary-diagnostic-ranges.md)
 读取唯一主诊断及路径、行列，检查范围与目标表达式相交。
 
 用 `python3 scripts/t1_acceptance_contract.py <receipt.json>` 复算一个夹具的两种布局。

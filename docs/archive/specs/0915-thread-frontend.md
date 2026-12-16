@@ -10,7 +10,7 @@
 | 语言规范 | [Guide 13 受限线程](../../guide/13-program-runtime-standard-library.md#线程channel-与-move-closure)、[Guide 07 Transferable 与跨线程 Effect](../../guide/07-calls-lambdas-closures.md#transferable-与跨线程-effect) |
 | 架构决策 | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md) 实施切片 1 的线程部分 |
 | 路线图 | T1 |
-| 前置 Spec | [SPEC-0914](../../specs/active/0914-lambda-tail-inference.md)（无参 lambda 尾值推导） |
+| 前置 Spec | [SPEC-0914](0914-lambda-tail-inference.md)（无参 lambda 尾值推导） |
 
 ## 目标
 
