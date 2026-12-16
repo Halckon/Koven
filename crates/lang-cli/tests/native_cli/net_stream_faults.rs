@@ -1,6 +1,6 @@
 //! NET1 第 2 步：`TcpStream` 读写在受控宿主故障下的行为（Guide v0.87，SPEC-0971 §5）。
 //!
-//! 测试时用 `cc` 把 LD_PRELOAD 垫片编译进临时目录。垫片只包装 Koven 程序实际链接的 `send`／`recv`
+//! 测试时用 `cc` 把 LD_PRELOAD 垫片编译进临时目录（`preload_shim`）。垫片只包装 Koven 程序实际链接的 `send`／`recv`
 //! （动态链接 libc，`nm -D` 只见这两个收发符号），并只对 socket 描述符按环境变量注入故障：
 //!
 //! - `SHIM_SEND_MAX=n`：每次 send 最多交给宿主 n 字节（短写）。
@@ -19,13 +19,10 @@ use std::{
     io::{Read, Write},
     net::TcpListener as HostListener,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
-use super::{TestDirectory, run};
+use super::{TestDirectory, preload_shim::Shim, run};
 
 const SHIM_SOURCE: &str = r#"
 #define _GNU_SOURCE
@@ -169,85 +166,6 @@ fun main(): Unit {
 const BLOCK: usize = 1000;
 const NOSIGNAL: libc::c_int = libc::MSG_NOSIGNAL;
 
-static NEXT_SHIM: AtomicU64 = AtomicU64::new(0);
-
-/// 编译好的垫片；所在目录路径不含空格或冒号（LD_PRELOAD 以二者分隔条目）。
-struct Shim {
-    directory: PathBuf,
-    library: PathBuf,
-}
-
-impl Shim {
-    /// `cc` 不可用时返回 None（调用方跳过）；可用但编译失败则断言失败。
-    fn compile() -> Option<Self> {
-        if Command::new("cc").arg("--version").output().is_err() {
-            eprintln!("skipping: `cc` is unavailable, cannot build the LD_PRELOAD shim");
-            return None;
-        }
-        let directory = std::env::temp_dir().join(format!(
-            "koven-net-fault-shim-{}-{}",
-            std::process::id(),
-            NEXT_SHIM.fetch_add(1, Ordering::Relaxed)
-        ));
-        let text = directory.to_str().expect("temp path must be UTF-8");
-        assert!(!text.contains([' ', ':']), "LD_PRELOAD cannot name {text}");
-        fs::create_dir(&directory).expect("shim directory must be creatable");
-        let source = directory.join("shim.c");
-        fs::write(&source, SHIM_SOURCE).unwrap();
-        let library = directory.join("shim.so");
-        let compiled = Command::new("cc")
-            .args(["-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-o"])
-            .arg(&library)
-            .arg(&source)
-            .arg("-ldl")
-            .output()
-            .expect("cc must start");
-        assert!(compiled.status.success(), "{compiled:?}");
-        Some(Self { directory, library })
-    }
-
-    /// 以垫片运行程序，返回输出与垫片日志行；超时即杀掉子进程并失败（防止空转挂住测试）。
-    fn run(&self, executable: &Path, settings: &[(&str, &str)]) -> (Output, Vec<String>) {
-        let log = self.directory.join(format!(
-            "calls-{}.log",
-            NEXT_SHIM.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut command = Command::new(executable);
-        command
-            .env("LD_PRELOAD", &self.library)
-            .env("SHIM_LOG", &log)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (name, value) in settings {
-            command.env(name, value);
-        }
-        let mut child = command.spawn().expect("program must start");
-        let timeout = Duration::from_secs(60);
-        let start = Instant::now();
-        while child.try_wait().expect("child status").is_none() {
-            if start.elapsed() >= timeout {
-                child.kill().expect("stop only this timed out child");
-                let output = child.wait_with_output().expect("reap timed out child");
-                panic!("{} exceeded {timeout:?}: {output:?}", executable.display());
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let output = child.wait_with_output().expect("reap program");
-        let calls = fs::read_to_string(&log)
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        (output, calls)
-    }
-}
-
-impl Drop for Shim {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.directory).expect("owned shim directory must be removable");
-    }
-}
-
 /// 构建单文件程序；返回的目录须活到运行结束。
 fn build(source_text: &str) -> (TestDirectory, PathBuf) {
     let directory = TestDirectory::create();
@@ -316,7 +234,9 @@ fn run_writer(
 fn short_writes_report_the_host_count_and_write_all_resubmits_each_remaining_suffix() {
     // 宿主每次最多接受 7 字节：write 返回宿主报告的 7；writeAll 每次只提交剩余后缀（1000、993、…、6），
     // 持续推进到全部送达。宿主按序收到 block[..7] 与完整 block，每次 send 带 MSG_NOSIGNAL。
-    let Some(shim) = Shim::compile() else { return };
+    let Some(shim) = Shim::compile("net-fault", SHIM_SOURCE) else {
+        return;
+    };
     let (host, _directory, executable) = writer();
     let (stdout, calls, received) =
         run_writer(&shim, &host, &executable, &[("SHIM_SEND_MAX", "7")]);
@@ -338,7 +258,9 @@ fn short_writes_report_the_host_count_and_write_all_resubmits_each_remaining_suf
 #[test]
 fn zero_progress_from_the_host_fails_write_and_write_all_without_retrying() {
     // 宿主 send 返回 0：write 与 writeAll 各调用一次宿主后得到 Err(Other)，不空转；没有字节送达。
-    let Some(shim) = Shim::compile() else { return };
+    let Some(shim) = Shim::compile("net-fault", SHIM_SOURCE) else {
+        return;
+    };
     let (host, _directory, executable) = writer();
     let (stdout, calls, received) =
         run_writer(&shim, &host, &executable, &[("SHIM_SEND_BUDGET", "0")]);
@@ -370,7 +292,9 @@ fn zero_progress_from_the_host_fails_write_and_write_all_without_retrying() {
 fn an_error_after_partial_progress_fails_write_all_with_the_host_kind() {
     // 宿主每次接受 4 字节、累计 10 字节后以 errno 失败：write 短写 4；writeAll 推进 4、2 字节后
     // 得到对应种类的 Err，operation 为 TcpStream.writeAll；失败后不再调用宿主，已交出的前缀恰好送达。
-    let Some(shim) = Shim::compile() else { return };
+    let Some(shim) = Shim::compile("net-fault", SHIM_SOURCE) else {
+        return;
+    };
     let (host, _directory, executable) = writer();
     let block = block();
     for (errno, kind) in [
@@ -416,7 +340,9 @@ fn an_error_after_partial_progress_fails_write_all_with_the_host_kind() {
 fn a_failed_read_leaves_every_element_of_the_buffer_unchanged() {
     // 16 元素数组先填互不相同的哨兵；第一次 read 照常读到宿主发来的前 n（1..=4）字节；第二次 recv
     // 被注入失败：read 得到对应种类的 Err，数组仍与第一次读后完全一致（前 n 个为数据，其余为哨兵）。
-    let Some(shim) = Shim::compile() else { return };
+    let Some(shim) = Shim::compile("net-fault", SHIM_SOURCE) else {
+        return;
+    };
     let host = HostListener::bind("127.0.0.1:0").expect("host loopback must be available");
     let port = host.local_addr().unwrap().port();
     let source = format!(
