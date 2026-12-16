@@ -1,0 +1,190 @@
+package koven.algorithms
+
+// SPEC-0972（Guide 12 v0.91）：只读高层基础成员。四种顺序 receiver 各声明同一签名；
+// 回调形参为 Borrow 函数类型，同步调用、不保存；receiver 在整个算法期间保持共享借用。
+
+// ---- Array<T> ----
+borrow fun <T> Array<T>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <T> Array<T>.isNotEmpty(): Boolean = this.size != 0
+
+borrow fun <T> Array<T>.forEach(action: (T) -> Unit): Unit {
+    for (element in this) { action(element) }
+}
+
+// 索引自 0 自计；View 上即相对视图起点的偏移。
+borrow fun <T> Array<T>.forEachIndexed(action: (Int, T) -> Unit): Unit {
+    var index = 0
+    for (element in this) {
+        action(index, element)
+        index += 1
+    }
+}
+
+// any/all/none 结果一经确定即返回，后续元素不再调用回调。
+borrow fun <T> Array<T>.any(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return true } }
+    return false
+}
+
+borrow fun <T> Array<T>.all(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (!predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> Array<T>.none(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> Array<T>.count(predicate: (T) -> Boolean): Int {
+    var matched = 0
+    for (element in this) { if (predicate(element)) { matched += 1 } }
+    return matched
+}
+
+// ---- List<T> ----
+borrow fun <T> List<T>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <T> List<T>.isNotEmpty(): Boolean = this.size != 0
+
+borrow fun <T> List<T>.forEach(action: (T) -> Unit): Unit {
+    for (element in this) { action(element) }
+}
+
+// 索引自 0 自计；View 上即相对视图起点的偏移。
+borrow fun <T> List<T>.forEachIndexed(action: (Int, T) -> Unit): Unit {
+    var index = 0
+    for (element in this) {
+        action(index, element)
+        index += 1
+    }
+}
+
+// any/all/none 结果一经确定即返回，后续元素不再调用回调。
+borrow fun <T> List<T>.any(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return true } }
+    return false
+}
+
+borrow fun <T> List<T>.all(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (!predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> List<T>.none(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> List<T>.count(predicate: (T) -> Boolean): Int {
+    var matched = 0
+    for (element in this) { if (predicate(element)) { matched += 1 } }
+    return matched
+}
+
+// ---- MutableList<T> ----
+borrow fun <T> MutableList<T>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <T> MutableList<T>.isNotEmpty(): Boolean = this.size != 0
+
+borrow fun <T> MutableList<T>.forEach(action: (T) -> Unit): Unit {
+    for (element in this) { action(element) }
+}
+
+// 索引自 0 自计；View 上即相对视图起点的偏移。
+borrow fun <T> MutableList<T>.forEachIndexed(action: (Int, T) -> Unit): Unit {
+    var index = 0
+    for (element in this) {
+        action(index, element)
+        index += 1
+    }
+}
+
+// any/all/none 结果一经确定即返回，后续元素不再调用回调。
+borrow fun <T> MutableList<T>.any(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return true } }
+    return false
+}
+
+borrow fun <T> MutableList<T>.all(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (!predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> MutableList<T>.none(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> MutableList<T>.count(predicate: (T) -> Boolean): Int {
+    var matched = 0
+    for (element in this) { if (predicate(element)) { matched += 1 } }
+    return matched
+}
+
+// ---- View<T> ----
+borrow fun <T> View<T>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <T> View<T>.isNotEmpty(): Boolean = this.size != 0
+
+borrow fun <T> View<T>.forEach(action: (T) -> Unit): Unit {
+    for (element in this) { action(element) }
+}
+
+// 索引自 0 自计；View 上即相对视图起点的偏移。
+borrow fun <T> View<T>.forEachIndexed(action: (Int, T) -> Unit): Unit {
+    var index = 0
+    for (element in this) {
+        action(index, element)
+        index += 1
+    }
+}
+
+// any/all/none 结果一经确定即返回，后续元素不再调用回调。
+borrow fun <T> View<T>.any(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return true } }
+    return false
+}
+
+borrow fun <T> View<T>.all(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (!predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> View<T>.none(predicate: (T) -> Boolean): Boolean {
+    for (element in this) { if (predicate(element)) { return false } }
+    return true
+}
+
+borrow fun <T> View<T>.count(predicate: (T) -> Boolean): Int {
+    var matched = 0
+    for (element in this) { if (predicate(element)) { matched += 1 } }
+    return matched
+}
+
+// ---- Map<K, V> ----
+borrow fun <K : Hashable, V> Map<K, V>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <K : Hashable, V> Map<K, V>.isNotEmpty(): Boolean = this.size != 0
+
+// 按插入序交付 Borrow 键值，与 `for ((key, value) in map)` 的分量借用相同。
+borrow fun <K : Hashable, V> Map<K, V>.forEach(action: (K, V) -> Unit): Unit {
+    for ((key, value) in this) { action(key, value) }
+}
+
+// 仅为内建 `contains` 的别名。
+borrow fun <K : Hashable, V> Map<K, V>.containsKey(key: K): Boolean = this.contains(key)
+
+// ---- MutableMap<K, V> ----
+borrow fun <K : Hashable, V> MutableMap<K, V>.isEmpty(): Boolean = this.size == 0
+
+borrow fun <K : Hashable, V> MutableMap<K, V>.isNotEmpty(): Boolean = this.size != 0
+
+// 按插入序交付 Borrow 键值，与 `for ((key, value) in map)` 的分量借用相同。
+borrow fun <K : Hashable, V> MutableMap<K, V>.forEach(action: (K, V) -> Unit): Unit {
+    for ((key, value) in this) { action(key, value) }
+}
+
+// 仅为内建 `contains` 的别名。
+borrow fun <K : Hashable, V> MutableMap<K, V>.containsKey(key: K): Boolean = this.contains(key)

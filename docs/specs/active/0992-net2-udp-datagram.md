@@ -149,7 +149,7 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 - [ ] IPv6：`[::1]` 双向收发、`[::]` 绑定收不到 IPv4 报文（v6-only）、v6 socket 发往 IPv4 为 `InvalidInput`——待 CI。测试为
       `net_udp_ipv6::udp_sockets_exchange_datagrams_over_ipv6_loopback_on_both_entries` 与
       `net_udp_ipv6::a_v6_only_wildcard_socket_never_receives_ipv4_datagrams`；每个先跑 IPv4 正对照（本机通过），再过宿主 `[::1]` 门禁。
-- [ ] `borrow_result_kernel_kani` 签名证明扩到 42 个原语（标签 39–41 为 NET2）——本机无 Kani，待 CI。
+- [ ] `borrow_result_kernel_kani` 签名证明扩到 44 个原语（标签 41–43 为 NET2；合入 main 后 39–40 为 SPEC-0974 的 Pow）——本机无 Kani，待 CI。
 - [ ] macOS 独立泄漏证据——未做。
 
 ## 6. 技术方案与边界

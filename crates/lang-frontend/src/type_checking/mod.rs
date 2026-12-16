@@ -286,11 +286,13 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         )
     });
     // SPEC-0879：浮点数学原语与文本原语同样全局声明、按授权源身份准入。
-    let math_primitives = [true, false]
+    // SPEC-0974 的 Pow 在 processExit 之后登记，保持既有标准符号编号不变。
+    let mut math_primitives = [true, false]
         .into_iter()
         .flat_map(|double| {
             MathOperation::ALL
                 .into_iter()
+                .filter(|operation| *operation != MathOperation::Pow)
                 .map(move |operation| StandardPrimitiveKind::Math { operation, double })
         })
         .map(|kind| {
@@ -350,6 +352,19 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         file_primitives.push((
             symbol,
             IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
+    // SPEC-0974：mathDoublePow / mathFloatPow 接在 processExit 之后。
+    for double in [true, false] {
+        let symbol = names
+            .declare_function(MathOperation::Pow.primitive_name(double))
+            .expect("math primitive names must remain unique");
+        math_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::Math {
+                operation: MathOperation::Pow,
+                double,
+            }),
         ));
     }
     let mut types = TypeEnvironment::new(&names);
@@ -603,6 +618,8 @@ mod tests {
             "stdinReadLine",
             "directoryLoad",
             "processExit",
+            "mathDoublePow",
+            "mathFloatPow",
         ]);
         let actual = first_names
             .symbols()
@@ -714,6 +731,20 @@ mod tests {
             (
                 "processExit",
                 super::StandardPrimitiveKind::File(super::FileOperation::ProcessExit),
+            ),
+            (
+                "mathDoublePow",
+                super::StandardPrimitiveKind::Math {
+                    operation: super::MathOperation::Pow,
+                    double: true,
+                },
+            ),
+            (
+                "mathFloatPow",
+                super::StandardPrimitiveKind::Math {
+                    operation: super::MathOperation::Pow,
+                    double: false,
+                },
             ),
         ] {
             assert_eq!(

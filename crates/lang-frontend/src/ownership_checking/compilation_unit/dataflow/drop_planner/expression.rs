@@ -356,7 +356,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
                 self.plan_elvis(id, left, right, selection, state)
             }
-            Expression::Binary { left, right, .. } if self.checker.is_infix_map_membership(id) => {
+            // SPEC-0973：顺序容器 `in` 与 Map 中缀同为两侧 Borrow 的查询，析构点同在 CallReturn。
+            Expression::Binary { left, right, .. }
+                if self.checker.is_infix_map_membership(id)
+                    || self.checker.sequential_membership_arguments(id).is_some() =>
+            {
                 self.map_query(id, [left, right], state)
             }
             Expression::Binary {

@@ -204,7 +204,11 @@ mod tests {
             assert!(check(unary, left, None, f32));
             assert!(!check(unary, left, Some(left), f32));
         }
-        for binary in [FloatOperator::Minimum, FloatOperator::Maximum] {
+        for binary in [
+            FloatOperator::Minimum,
+            FloatOperator::Maximum,
+            FloatOperator::Pow,
+        ] {
             assert!(check(binary, left, Some(left), f32));
             assert!(!check(binary, left, None, f32));
             assert!(!check(binary, left, Some(wide), f32));

@@ -1,8 +1,8 @@
-# Koven v0.90：声明与 Callable
+# Koven v0.92：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.90） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.90 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -131,7 +131,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 维度 | 允许集合 |
 |---|---|
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
-| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`；集合的元素类型可为具体类型或该扩展自身的类型参数 |
+| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`，以及 `Map<K, V>`、`MutableMap<K, V>`（v0.91）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
 | receiver mode | 只允许 `borrow`，位于 `fun` 前；receiver 以 Borrow 交付 |
 | 结果 | 普通 owned 值；或仅对 N1a 范围使用的 `carrier_return`（`from this`） |
 
@@ -150,7 +150,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 2. **可见性**：扩展只在其所在 package 按现行规则显式 import 后可见；未 import 时与不存在相同。
 3. **receiver 匹配**：receiver 的规范化静态类型与声明的 receiver 类型做结构匹配（集合元素位置可解出扩展自身的
    类型参数，规则同[泛型实例化](07-calls-lambdas-closures.md#候选实例化与-bound)）；不做隐式转换、数值 widening、
-   子类型匹配或可空解包，`List<T>` 扩展不匹配 `MutableList<T>` receiver，反之亦然。
+   子类型匹配或可空解包，`List<T>` 扩展不匹配 `MutableList<T>` receiver，`Map<K, V>` 扩展不匹配 `MutableMap<K, V>` receiver，反之亦然。
 4. **候选选择**：匹配后的同名扩展与普通 overload 同样按实参映射、mode、类型实参和 lambda 规则过滤；
    全部淘汰报 L0123，多个成功报 L0124。
 

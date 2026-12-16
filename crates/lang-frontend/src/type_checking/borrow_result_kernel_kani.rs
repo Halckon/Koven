@@ -16,11 +16,11 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 42 个原语：7 个文本/流原语，`MathOperation::ALL` 的 Double/Float 各 7 个，
+/// 覆盖全部 44 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
-/// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit` 与 SPEC-0992（NET2）的
-/// `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+/// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
+/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -44,9 +44,13 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         36 => StandardPrimitiveKind::NetPeerAddr,
         37 => StandardPrimitiveKind::File(FileOperation::DirectoryLoad),
         38 => StandardPrimitiveKind::File(FileOperation::ProcessExit),
-        39 => StandardPrimitiveKind::NetUdpOpen,
-        40 => StandardPrimitiveKind::NetSendTo,
-        41 => StandardPrimitiveKind::NetReceiveFrom,
+        39 | 40 => StandardPrimitiveKind::Math {
+            operation: MathOperation::Pow,
+            double: tag == 39,
+        },
+        41 => StandardPrimitiveKind::NetUdpOpen,
+        42 => StandardPrimitiveKind::NetSendTo,
+        43 => StandardPrimitiveKind::NetReceiveFrom,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -132,7 +136,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(6)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 42);
+    kani::assume(tag < 44);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
