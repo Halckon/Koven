@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，653 份）"]
+subgraph Garchive["已完成（archive，654 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -662,6 +662,7 @@ subgraph Garchive["已完成（archive，653 份）"]
   S0996["S0996<br/>所有权影子中循环体内 lambda 体出错时不报回边"]
   S1003["S1003<br/>所有权影子中可能移出的 &amp; 实参先报不可用"]
   S1004["S1004<br/>所有权影子中循环之后的代码见一轮循环体的移出"]
+  S1005["S1005<br/>所有权影子中经成员折算的保留根被后续操作数共享使用"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2325,6 +2326,7 @@ S0960 --> S0975
 S0960 --> S0977
 S0970 --> S0991
 S0975 --> S0976
+S0975 --> S1005
 S0976 --> S0978
 S0976 --> S1003
 S0977 --> S0976
@@ -2335,6 +2337,7 @@ S0978 --> S1004
 S0990 --> S0996
 S0996 --> S1004
 S1003 --> S1004
+S1004 --> S1005
 ```
 
 ## 节点链接
@@ -2994,6 +2997,7 @@ S1003 --> S1004
 | SPEC-0996 | archive | [0996-ownership-shadow-loop-body-lambda-errors.md](0996-ownership-shadow-loop-body-lambda-errors.md) |
 | SPEC-1003 | archive | [1003-ownership-shadow-possibly-moved-inout-name.md](1003-ownership-shadow-possibly-moved-inout-name.md) |
 | SPEC-1004 | archive | [1004-ownership-shadow-after-loop-state.md](1004-ownership-shadow-after-loop-state.md) |
+| SPEC-1005 | archive | [1005-ownership-shadow-folded-member-shared-uses.md](1005-ownership-shadow-folded-member-shared-uses.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

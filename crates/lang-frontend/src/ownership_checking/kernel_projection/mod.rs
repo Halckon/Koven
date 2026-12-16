@@ -213,6 +213,9 @@ struct Builder<'a> {
     lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
+    /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
+    /// 只能共享使用，其余使用记为范围外（见 `push`）。
+    shared_only: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
     /// （见 `abandon_pending`）。
     pending: Vec<PendingCall>,
@@ -362,6 +365,7 @@ impl<'a> Builder<'a> {
             loans: Vec::new(),
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
+            shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
@@ -518,7 +522,42 @@ impl Builder<'_> {
         {
             self.fault = Some("general: lambda moves out of an owned capture");
         }
+        if self.touches_shared_only(&op) {
+            self.fault = Some("general: operand touches a root reserved by the same call");
+        }
         self.blocks[self.current].statements.push(Step { op, span });
+    }
+
+    /// `op` 是否以共享使用之外的方式触及 `shared_only` 中的根：只有 Shared 实参、按值复制的字段实参
+    /// 与非独占借用算共享使用（SPEC-1005）。
+    fn touches_shared_only(&self, op: &Op) -> bool {
+        let guarded = |local: &LocalId| self.shared_only.contains(local);
+        match op {
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .any(|(argument, parameter)| {
+                    guarded(&argument.local)
+                        && !(parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own && argument.field.is_some())
+                }),
+            Op::BorrowOpen {
+                source, exclusive, ..
+            } => *exclusive && guarded(&source.local),
+            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
+                false
+            }
+            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
+            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
+            Op::CallSharedFieldOwn { arguments, .. } => {
+                arguments.iter().any(|argument| guarded(&argument.local))
+            }
+            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
+            Op::MoveComponent { place, .. } => guarded(&place.local),
+        }
     }
 
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
