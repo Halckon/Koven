@@ -372,6 +372,8 @@ pub(crate) enum FloatOperator {
     /// IEEE 754-2019 minimum/maximum：NaN 传播，`-0.0 < 0.0`。
     Minimum,
     Maximum,
+    /// SPEC-0974：C11 附录 F `pow`（宿主 libm `pow`/`powf`），同位宽二元运算。
+    Pow,
 }
 
 impl FloatOperator {

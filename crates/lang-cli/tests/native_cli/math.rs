@@ -13,6 +13,31 @@ fn math_overloads_match_kotlin_math_on_both_entries() {
     );
 }
 
+/// SPEC-0974：`pow` 可信扩展须显式 import，标量字面量与局部 receiver 均可调用；特殊值按 C11 附录 F
+/// （`1.0.pow(NaN)` 与 `(-1.0).pow(±∞)` 为 1，不同于 JVM），不 abort。`Float.pow(Int)` 经 `Double` 计算，
+/// `(-1.0f).pow(16777217)` 保留奇指数的负号（若把 `n` 先转为 `Float` 会变成偶数 16777216）。
+#[test]
+fn pow_extensions_follow_c_annex_f_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+import koven.math.pow
+
+fun main(): Unit {
+    val zero = 0.0
+    val nan = zero / zero
+    val inf = 1.0 / zero
+    val x = 4.0
+    val f = 4.0f
+    println("${2.0.pow(10)} ${2.0f.pow(3)} ${x.pow(0.5)} ${f.pow(0.5f)}")
+    println("${nan.pow(0)} ${1.0.pow(nan)} ${(-1.0).pow(inf)} ${(-1.0).pow(-inf)}")
+    println("${(-8.0).pow(1.0 / 3.0)} ${0.0.pow(-1)} ${(-0.0).pow(-1)} ${(-2.0).pow(3)}")
+    println("${(-1.0f).pow(16777217)} ${(-2.0f).pow(3)} ${nan.toFloat().pow(0)} ${2.0.pow(-1074)}")
+}
+"#,
+        b"1024.0 8.0 2.0 2.0\n1.0 1.0 1.0 1.0\nNaN Infinity -Infinity -8.0\n-1.0 -8.0 1.0 4.9E-324\n",
+    );
+}
+
 /// 整数 `abs(MIN_VALUE)` 沿 Guide 04 溢出规则 abort（不同于 Kotlin 的环绕），不 abort 的入口是 `checkedAbs`。
 /// SPEC-0881：Float/Double 常量按位物化；`-0.0` 保留符号，常量间引用与对象内常量同样可用。
 #[test]
@@ -54,6 +79,53 @@ fn integer_abs_of_min_value_aborts() {
             String::from_utf8_lossy(&executed.stderr).starts_with("abort: "),
             "{name}: {executed:?}"
         );
+    }
+}
+
+/// SPEC-0974：`pow` 的负例诊断。未 import 时扩展不存在（L0165）；`Int` receiver 没有 `pow`（L0080）；
+/// 不做 widening（L0123）；用户同名顶层 `pow` 与 exact import 冲突（L0150），同普通函数。
+#[test]
+fn pow_extension_negative_cases_report_stable_codes() {
+    let directory = TestDirectory::create();
+    for (name, text, code) in [
+        (
+            "hidden",
+            "fun main(): Unit { val v = 2.0.pow(2.0) }\n",
+            "L0165",
+        ),
+        (
+            "integer",
+            "import koven.math.*\nfun main(): Unit { val v = 2.pow(3) }\n",
+            "L0080",
+        ),
+        (
+            "mixed",
+            "import koven.math.pow\nfun main(): Unit { val v: Float = 2.0f.pow(2.0) }\n",
+            "L0123",
+        ),
+        (
+            "exact",
+            "import koven.math.pow\nfun pow(a: Int, b: Int): Int = a * b\nfun main(): Unit { val v = pow(2, 3) }\n",
+            "L0150",
+        ),
+    ] {
+        let source = directory.join(&format!("{name}.ko"));
+        fs::write(&source, text).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+            .args([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                source.as_os_str(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let errors = String::from_utf8(output.stderr).unwrap();
+        let codes = errors
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["code"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, [code], "{name}: {errors}");
     }
 }
 

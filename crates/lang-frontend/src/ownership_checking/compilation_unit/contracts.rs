@@ -262,7 +262,7 @@ pub(super) fn collect_call_argument_contracts(
         }
         let parsed = parsed_for_call(inputs, names, call_id)?;
         let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let Expression::Call { arguments, .. } = call_node.payload() else {
+        let Some(arguments) = call.source_arguments(parsed) else {
             return Err(invalid_unit_call(call_id));
         };
         if arguments.len() != call.arguments().len() {

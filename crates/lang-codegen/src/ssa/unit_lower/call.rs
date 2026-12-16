@@ -72,7 +72,6 @@ impl UnitExpressionLowerer<'_> {
     pub(super) fn lower_call(
         &mut self,
         expression: ExpressionId,
-        _callee_expression: ExpressionId,
         arguments: &[lang_frontend::parser::CallArgument],
         span: Span,
     ) -> Result<LoweredValue, LoweringError> {

@@ -131,11 +131,13 @@ pub enum MathOperation {
     Minimum,
     /// NaN 传播、`-0.0 < 0.0` 的较大值。
     Maximum,
+    /// SPEC-0974：C11 附录 F `pow`，同位宽二元运算。
+    Pow,
 }
 
 impl MathOperation {
     /// 全部运算，按原语注册顺序。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Abs,
         Self::Sqrt,
         Self::Floor,
@@ -143,11 +145,12 @@ impl MathOperation {
         Self::RoundHalfEven,
         Self::Minimum,
         Self::Maximum,
+        Self::Pow,
     ];
 
-    /// `min`/`max` 取两个同位宽操作数，其余为一元运算。
+    /// `min`/`max`/`pow` 取两个同位宽操作数，其余为一元运算。
     pub const fn is_binary(self) -> bool {
-        matches!(self, Self::Minimum | Self::Maximum)
+        matches!(self, Self::Minimum | Self::Maximum | Self::Pow)
     }
 
     /// 宿主原语名，例如 `mathDoubleSqrt`；只在授权的 math 源内可调用。
@@ -167,6 +170,8 @@ impl MathOperation {
             (Self::Minimum, false) => "mathFloatMin",
             (Self::Maximum, true) => "mathDoubleMax",
             (Self::Maximum, false) => "mathFloatMax",
+            (Self::Pow, true) => "mathDoublePow",
+            (Self::Pow, false) => "mathFloatPow",
         }
     }
 }

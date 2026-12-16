@@ -379,9 +379,7 @@ impl UnitExpressionLowerer<'_> {
             Expression::TypeTest { .. } => {
                 Err(lowering_error(LoweringErrorKind::UnsupportedNode, span))
             }
-            Expression::Call {
-                callee, arguments, ..
-            } => self.lower_call(expression, *callee, arguments, span),
+            Expression::Call { arguments, .. } => self.lower_call(expression, arguments, span),
             Expression::Lambda { .. } => self.lower_callable_literal(expression, span),
             Expression::Prefix {
                 operator, operand, ..

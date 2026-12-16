@@ -1,0 +1,140 @@
+package koven.algorithms
+
+// SPEC-0980（Guide 12 只读集合算法）：Array/List/MutableList/View 各自声明同一签名，不新增容器间转换。
+// 只复用既有索引、size 与 for 迭代原语；编译器不按算法名称识别语义。
+// fold/contains/indexOf 的循环体写在私有顶层函数中，扩展只把 receiver 作为普通 Borrow 实参转发
+// （与 ranges.ko 的 take/drop 同一形状）。
+
+// map：按索引升序经预声明 List(size, initializer) 逐个调用 transform。
+borrow fun <T, R> Array<T>.map(transform: (T) -> R): List<R> =
+    List<R>(this.size) { index -> transform(this[index]) }
+
+borrow fun <T, R> List<T>.map(transform: (T) -> R): List<R> =
+    List<R>(this.size) { index -> transform(this[index]) }
+
+borrow fun <T, R> MutableList<T>.map(transform: (T) -> R): List<R> =
+    List<R>(this.size) { index -> transform(this[index]) }
+
+// View 没有索引读取原语：以同包 drop 取得从 index 起的子视图，交付其首元素。
+borrow fun <T, R> View<T>.map(transform: (T) -> R): List<R> =
+    List<R>(this.size) { index ->
+        for (element in drop(this, index)) {
+            return transform(element)
+        }
+        error("map index out of view")
+    }
+
+// fold：累加器沿 owned 交接；本版限 R : Copyable（MoveOnly 累加器延后）。
+private fun <T, R : Copyable> foldElements(source: Array<T>, own initial: R, operation: (own R, T) -> R): R {
+    var accumulator = initial
+    for (element in source) {
+        accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}
+
+borrow fun <T, R : Copyable> Array<T>.fold(own initial: R, operation: (own R, T) -> R): R =
+    foldElements(this, initial, operation)
+
+private fun <T, R : Copyable> foldElements(source: List<T>, own initial: R, operation: (own R, T) -> R): R {
+    var accumulator = initial
+    for (element in source) {
+        accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}
+
+borrow fun <T, R : Copyable> List<T>.fold(own initial: R, operation: (own R, T) -> R): R =
+    foldElements(this, initial, operation)
+
+private fun <T, R : Copyable> foldElements(source: MutableList<T>, own initial: R, operation: (own R, T) -> R): R {
+    var accumulator = initial
+    for (element in source) {
+        accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}
+
+borrow fun <T, R : Copyable> MutableList<T>.fold(own initial: R, operation: (own R, T) -> R): R =
+    foldElements(this, initial, operation)
+
+private fun <T, R : Copyable> foldElements(source: View<T>, own initial: R, operation: (own R, T) -> R): R {
+    var accumulator = initial
+    for (element in source) {
+        accumulator = operation(accumulator, element)
+    }
+    return accumulator
+}
+
+borrow fun <T, R : Copyable> View<T>.fold(own initial: R, operation: (own R, T) -> R): R =
+    foldElements(this, initial, operation)
+
+// contains/indexOf：按索引升序以 == 比较，首个相等即返回；未找到时 indexOf 为 -1（View 为相对偏移）。
+private fun <T : Equatable> indexOfElement(source: Array<T>, element: T): Int {
+    var index = 0
+    for (candidate in source) {
+        if (candidate == element) {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+borrow fun <T : Equatable> Array<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+// SPEC-0973：`element in c` 的编译器绑定目标；非扩展签名使实参按源码顺序先左后右求值。
+private fun <T : Equatable> containsElement(source: Array<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
+borrow fun <T : Equatable> Array<T>.indexOf(element: T): Int = indexOfElement(this, element)
+
+private fun <T : Equatable> indexOfElement(source: List<T>, element: T): Int {
+    var index = 0
+    for (candidate in source) {
+        if (candidate == element) {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+borrow fun <T : Equatable> List<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+private fun <T : Equatable> containsElement(source: List<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
+borrow fun <T : Equatable> List<T>.indexOf(element: T): Int = indexOfElement(this, element)
+
+private fun <T : Equatable> indexOfElement(source: MutableList<T>, element: T): Int {
+    var index = 0
+    for (candidate in source) {
+        if (candidate == element) {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+borrow fun <T : Equatable> MutableList<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+private fun <T : Equatable> containsElement(source: MutableList<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
+borrow fun <T : Equatable> MutableList<T>.indexOf(element: T): Int = indexOfElement(this, element)
+
+private fun <T : Equatable> indexOfElement(source: View<T>, element: T): Int {
+    var index = 0
+    for (candidate in source) {
+        if (candidate == element) {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+borrow fun <T : Equatable> View<T>.contains(element: T): Boolean = indexOfElement(this, element) >= 0
+
+private fun <T : Equatable> containsElement(source: View<T>, element: T): Boolean = indexOfElement(source, element) >= 0
+
+borrow fun <T : Equatable> View<T>.indexOf(element: T): Int = indexOfElement(this, element)

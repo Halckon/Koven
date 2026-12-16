@@ -644,7 +644,8 @@ impl BodyChecker<'_> {
                 let right_result = self.check_expression(source, right, None, None, return_type)?;
                 // An integer literal has no writes or exits. Select its width from the other side.
                 let expected = if contextual_map_key {
-                    self.map_parts(right_result.ty).map(|(_, key, _)| key)
+                    // SPEC-0973：顺序容器与 Map 键同规则，整数字面量以元素类型定型。
+                    self.membership_element(right_result.ty)
                 } else if left_literal_only {
                     self.literal_operand_expected(source, left, right_result.ty)?
                 } else {

@@ -675,6 +675,25 @@ v2 的 interface 值、`Shareable`，v3 协程。
 | X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动 |
 
 首批启用为 Guide v0.89（[启用账本](../archive/migrations/v0.89-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
+集合算法 map/fold/contains/indexOf 与 L16 高层 API（不含 first/last、顺序容器 `in`）由 Guide v0.91 启用（[启用账本](../archive/migrations/v0.91-enablement.md)），实现见 SPEC-0980 与 SPEC-0972。
+
+2026-12-15 补充裁定（用户）：`fold` 采用 `own initial`、`(own R, T) -> R`，v1 暂限 `R : Copyable`，日后只放宽上界；浮点 `contains`/`indexOf` 按 IEEE `==`，有意偏离 Kotlin；顺序容器 `x in list`/`x !in list`（F7）为无需 import 的预声明能力，另开增量启用。
+
+2026-12-15 第二次补充裁定（用户）：
+
+- **F7**：`x in c` / `x !in c` 作用于 `Array`/`List`/`MutableList`/`View`，无需 import，`T : Equatable`，左先右后各求值一次，
+  按 `contains` 合同比较（IEEE `==`），`!in` 取反；不接受可空容器，按类型不匹配报 L0084；诊断沿用 L0084/L0161。
+  右侧不是可 `in` 类型时现报 L0165，本批不改，记为后续项。
+- **E8（部分）**：`Double.pow(Double)`、`Double.pow(Int)`、`Float.pow(Float)`、`Float.pow(Int)` 作为 `koven.math` 可信扩展函数，
+  须显式 import；语义取 Kotlin 对应函数，NaN、∞ 与特殊值按 IEEE/C `pow`；Guide 已有的 Float/Double 数学合同沿用。
+- **`koven.time` 整体推迟**，原因：Duration 的构造入口（`Int.seconds` 等）、`inWholeX`、`absoluteValue`、`sign` 都是扩展属性，
+  而扩展属性的表面语法门禁（§10.3）尚未放行；不以 `toDuration(unit)` 函数形式替代，待扩展属性开放后按属性提供。
+  届时 `measureTime` 保留，可变捕获回调的 native 缺口（与 `forEach` 相同的既有闭包限制）记为已知限制；
+  `Instant` 不支持相减（墙钟不得产生用于超时的 `Duration`）。math 的 `absoluteValue`、`sign` 同样随扩展属性启用。
+
+同日定稿细则（用户）：`in` 左侧整数字面量随元素/键类型定型（Map 一并补写）；`when` 分支条件中的顺序容器 `in` 另开增量；诊断 primary 沿用 SPEC-0973 的位置；`Float.pow(Float)` 用 `powf`，`Float.pow(Int)` 经 `Double` 计算后收窄（Float 不经 Double 中转的例外）；`pow` 特殊值按 C，与 Kotlin/JVM 不同。
+
+F7 与 `pow` 由 Guide v0.92 启用（[启用账本](../archive/migrations/v0.92-enablement.md)），实现见 SPEC-0973 与 SPEC-0974。
 
 ## 10. 扩展属性（Q-A2）的表面语法门禁
 
