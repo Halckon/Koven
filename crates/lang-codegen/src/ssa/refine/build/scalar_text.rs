@@ -510,6 +510,30 @@ impl Builder<'_, '_> {
                 handle: *handle,
                 raw: *raw,
             }),
+            // NET2：地址标量读出为值；token 与数组以 loan 交付（receive 的两个数组均为独占 loan）。
+            (StandardPrimitiveKind::NetUdpOpen, [high, low, family_port]) => {
+                ROp::Net(NetCall::UdpOpen {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetSendTo, [handle, bytes, high, low, family_port]) => {
+                ROp::Net(NetCall::SendTo {
+                    handle: *handle,
+                    bytes: *bytes,
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReceiveFrom, [handle, buffer, raw]) => {
+                ROp::Net(NetCall::ReceiveFrom {
+                    handle: *handle,
+                    buffer: *buffer,
+                    raw: *raw,
+                })
+            }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

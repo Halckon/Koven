@@ -556,7 +556,15 @@ pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
 ///
 /// `quiet` 是体内另有输入报告了拒绝的循环的头（如其中形成的 lambda 的体被拒绝）：前端不做这些循环
 /// 的回边检查（SPEC-0996），此时可能接受。为空时判定与 `check_flow` 相同。
-pub fn check_flow_in_loop_order(input: Input, quiet: &[BlockId]) -> Result<(), Failure> {
+///
+/// `bodies` 是（循环头，循环体入口）对：循环头到循环体入口之间的块是循环条件（SPEC-1006）。首轮中
+/// 循环之后的代码见一轮循环体中的移出，回边状态经整个条件送往循环出口；没有登记的循环只经循环头
+/// 一块。只影响拒绝位置，不改变判定。
+pub fn check_flow_in_loop_order(
+    input: Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+) -> Result<(), Failure> {
     validate_locals(&input, true)?;
     let mut first = None;
     let needs_witness = inspect_flow(&input, |block, state| {
@@ -565,7 +573,7 @@ pub fn check_flow_in_loop_order(input: Input, quiet: &[BlockId]) -> Result<(), F
     if needs_witness {
         return checked_verdict(&input, first, needs_witness);
     }
-    verdict(loop_order::reorder(&input, first, quiet)?)
+    verdict(loop_order::reorder(&input, first, quiet, bodies)?)
 }
 
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。
