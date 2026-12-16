@@ -244,4 +244,5 @@ DNS、地址族自动切换、IPv4-mapped 连接与 IPv6 zone/scope；超时、d
 | Linux ASan／LSan | 11 个程序 × 单文件／项目，均无报告 | `native_sanitizer_tests::conformance::net_stream_programs_export_verified_sanitizer_ir` 导出 IR；另手动跑 RST 重置与 4 MiB 全写程序亦无报告 |
 | `[::1]` 连通 `net_stream_ipv6` | 2 passed（macOS、Ubuntu CI） | 本机无 IPv6 报 environment blocked；PR #889 CI |
 | macOS 独立泄漏：`native_cli net_stream_leaks` | 3 passed（macOS arm64） | 11 个程序 × 单文件／项目入口在 `leaks --atExit` 下均 0 泄漏；`leaks` 无法检查进程时测试以 environment blocked 失败而非通过；CI run 49587092227 `Targeted Tests (macos-15)`（workflow_dispatch） |
+| 合入 main 后：`net_stream_leaks` 改用共用的 `macos_leaks` 模块 | 待 PR CI（macOS） | 报告切分、判定与 `leaks` 运行逻辑移到 `native_cli/macos_leaks.rs`（NET2 `net_udp_leaks` 同用），`net_stream_leaks` 只保留程序集与同名 macOS 测试 `net_stream_programs_report_zero_leaks_under_macos_leaks_on_both_entries`（11 个程序 × 两个入口、条件关闭只走单文件入口，语义不变）及一个全平台程序集自检；解析器自检改由 `macos_leaks` 的 2 个测试承担。上一行 CI run 49587092227 是重构前的版本，本 PR 的 macOS CI 重新运行 |
 | 第 3 步：`ConnectionRefused`／`ConnectionReset`／`BrokenPipe` 两宿主映射 | 通过（Linux、macOS） | 部分进度后 EPIPE／ECONNRESET 的分类另由 `net_stream_faults` 覆盖 |
