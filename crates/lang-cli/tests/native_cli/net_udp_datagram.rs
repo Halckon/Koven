@@ -1,5 +1,5 @@
 //! SPEC-0992（NET2）第 2 步：`UdpSocket.sendTo`／`receiveFrom` 在真实回环上的数据报矩阵、发送边界与
-//! 目标校验（Guide 未启用，合同见 NET2 候选稿 §2–§4）。
+//! 目标校验（Guide v0.93，SPEC-0992）。
 //!
 //! 每个程序在同一进程里用两个 socket 收发，接收前对应报文已发出（回环同步入队），不靠时序；
 //! 阻塞接收由测试运行器的子进程期限兜底。数组用哨兵值 99 预填，核对未写后缀保持不变。
@@ -53,7 +53,7 @@ fun endpointOf(r: Result<Unit, NetError>, addr: SocketAddr): String = when (r) {
 
 #[test]
 fn the_datagram_matrix_holds_on_both_entries() {
-    // 候选稿 §3：空报文、短于数组、恰好填满、截断后下一报文完整、空数组拒绝且不取走报文。
+    // Guide 13 数据报接收：空报文、短于数组、恰好填满、截断后下一报文完整、空数组拒绝且不取走报文。
     assert_both_native_entries(
         &format!(
             "{PRELUDE}{}",

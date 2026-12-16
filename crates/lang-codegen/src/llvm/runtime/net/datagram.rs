@@ -1,4 +1,4 @@
-//! SPEC-0992（NET2）：`UdpSocket` 的数据报收发 helper（未连接、阻塞；Guide 未启用）。
+//! SPEC-0992（NET2）：`UdpSocket` 的数据报收发 helper（未连接、阻塞；Guide v0.93）。
 //!
 //! 平台无关的合同（Linux 与 macOS 共用；宿主差异只在 `msghdr` 布局与 socket 创建，由编译期 cfg 与
 //! `libc` 的结构体偏移决定）：
@@ -15,7 +15,7 @@
 //!   未写数组。成功先验证 `0 ≤ n ≤ length`（越界为 Other），再把 `msg_flags & MSG_TRUNC` 写入
 //!   `raw[19]`（1 为截断），来源端点按 `local_addr` 的编码写入 `raw[0..19)` 并返回 n。来源地址长度
 //!   不足为 Other，地址族不是 IPv4/IPv6 或 IPv6 scope 非零为 Unsupported：这两种情况报文已被取走，
-//!   `data` 前缀可能已被覆盖（候选稿 §3 的明文例外）。不使用 `recv(..., MSG_TRUNC)` 的 Linux 扩展。
+//!   `data` 前缀可能已被覆盖（Guide 13 数据报接收的明文例外）。不使用 `recv(..., MSG_TRUNC)` 的 Linux 扩展。
 //!
 //! 两个 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
 

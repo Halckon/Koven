@@ -7,15 +7,15 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET2` |
 | 所属 Phase | 2–5 |
-| 语言规范 | Guide 尚未启用 NET2；候选条文为项目文件 `koven/proposals/2026-12-15-net2-udp-guide-draft.md` §1–§5（审阅基线 main `389c4a5f8`，Guide v0.90）。现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet) 仍写「不定义 UDP」 |
-| 批准依据 | 用户 2026-12-16「按建议来」：采用候选稿 §6 五项推荐（只做未连接 UDP；`receiveFrom(&buf): Result<Datagram, NetError>` 与 `sendTo` 返回 `Result<Unit, NetError>`；截断只报 `truncated`、空数组 `InvalidInput` 不取走报文、来源不可表示时数组可能已被覆盖；不新增公开 `NetErrorKind` case；IO2 例外扩展到 udp_open、sendTo、receiveFrom，无超时先交付，E3 五类形状不作门禁）。Guide 版本号启用时取 main 的下一个空号，启用等用户另行确认 |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93 启用 NET2，见 [v0.93 启用账本](../../archive/migrations/v0.93-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-15-net2-udp-guide-draft.md` §1–§5（审阅基线 main `389c4a5f8`，Guide v0.90） |
+| 批准依据 | 用户 2026-12-16「按建议来」：采用候选稿 §6 五项推荐（只做未连接 UDP；`receiveFrom(&buf): Result<Datagram, NetError>` 与 `sendTo` 返回 `Result<Unit, NetError>`；截断只报 `truncated`、空数组 `InvalidInput` 不取走报文、来源不可表示时数组可能已被覆盖；不新增公开 `NetErrorKind` case；IO2 例外扩展到 udp_open、sendTo、receiveFrom，无超时先交付，E3 五类形状不作门禁）。Guide 版本号启用时取 main 的下一个空号。2026-12-16 用户确认「启用并合入」，启用时 main 为 v0.92，取 v0.93 |
 | 前置 Spec | SPEC-0927、SPEC-0971 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | Guide 启用（等用户）；§5 未勾项 |
+| 阻塞项 | 无 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
-| 语言语义变更 | 是（Guide 启用时） |
-| 开发分支 | `feature/net2-udp`（第 1、2 步，尚未开 PR） |
+| 语言语义变更 | 是（Guide v0.93） |
+| 开发分支 | `feature/net2-udp`（第 1、2 步与 Guide v0.93 启用，尚未开 PR） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流：借用 token 的原语形态、独占缓冲区借用、错误分类表）。
@@ -40,11 +40,11 @@ NET2 不新增编译路径与语法、不新增诊断码：沿用普通 Unit →
 ## 3. 范围与需求
 
 分两步在 `feature/net2-udp` 上交付（候选稿 §5.5 第 1、2 步）；第 3 步（两宿主错误分类证据与 Guide 启用）
-等 CI 与用户。
+已完成：两宿主证据见 §5，Guide v0.93 启用。
 
 ### 3.1 第 1 步（已实施）：`UdpSocket` 资源本体
 
-- **公开表面**（`net.ko`，Guide 未启用）：
+- **公开表面**（`net.ko`，Guide v0.93）：
   - `UdpSocket`：只持有私有 `NetHandle` 字段的 value class，与 `TcpListener`、`TcpStream` 同为 MoveOnly
     资源，复用同一 drop glue 与 `netClose`；用户不能构造、解构或命名 token。
   - `UdpSocket.bind(addr: SocketAddr): Result<UdpSocket, NetError>`（companion）：失败时 operation 为
@@ -111,7 +111,7 @@ verifier 的通用借用冲突规则已拒绝同一数组的第二个独占借�
 连接式 UDP（`connect`／`send`／`receive`／`peerAddr`）；组播、广播（不设 `SO_BROADCAST`）、IPv6 zone/scope；
 DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Duration`／Z2）；`SO_REUSEADDR`／`SO_REUSEPORT`
 等平台选项与缓冲区大小调节；带偏移或范围的发送重载；批量收发；跨线程转移 socket；报告原报文长度；
-把描述符暴露给用户或用户 FFI；Windows；在本 Spec 内启用 Guide 或决定 Guide 版本号；修复 §9 所列条件
+把描述符暴露给用户或用户 FFI；Windows；修复 §9 所列条件
 资源形状边界。
 
 ## 5. 验收标准
@@ -186,25 +186,26 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 3. [x] 第 2 步：`Datagram`、`sendTo`／`receiveFrom`、`netSendTo`／`netReceiveFrom`、`koven.net.send_to`／
    `receive_from` → 验证：`native_cli net_udp_datagram`、sanitizer 导出
 4. [x] 两宿主证据（macOS、IPv6、Kani）→ 验证：CI run 49721839084、49729637289、49732498986
-5. [ ] 第 3 步：错误分类两宿主证据、同步 Architecture、Guide 启用（等用户确认版本号与启用）
+5. [x] 第 3 步：错误分类两宿主证据、同步 Architecture、Guide 启用 → Guide v0.93（[启用账本](../../archive/migrations/v0.93-enablement.md)），
+   Architecture 见 `docs/architecture/ssa-codegen-runtime.md`
 
 ## 8. 提交计划
 
 | 顺序 | 提交边界 | 建议提交信息 |
 |---|---|---|
 | 1 | Spec 与第 1、2 步实现、测试 | `feat(net): NET2 同步未连接 UDP：UdpSocket、sendTo、receiveFrom (SPEC-0992)` |
-| 2 | CI 证据回填与 Guide 启用（等用户） | 待定 |
+| 2 | CI 证据回填与 Guide 启用 | `docs: Guide v0.93 启用 NET2 同步未连接 UDP (SPEC-0992)` |
 
 ## 9. 未决问题
 
-- Guide 版本号与启用：等用户确认；启用时 Guide 13 改开头「不定义 UDP」一句、网络表与 `endpoint` 一句（加入
-  sendTo），Guide 15 新增启用边界。
+- ~~Guide 版本号与启用~~：已于 v0.93 启用（2026-12-16 用户「启用并合入」）；Guide 13 已改开头「不定义 UDP」一句、
+  网络表与 `endpoint` 一句（加入 sendTo），Guide 15 新增 v0.93 启用边界。
 - 地址族不一致的判断用每次发送一次 getsockname（§3.3）；若以后要省掉这次系统调用，需先在两宿主取证
   IPv6 socket 发往 IPv4 的 errno。
 - 候选稿 §3 只把「非零 IPv6 scope → `Unsupported`」列为 Err 时数组可能已被覆盖的唯一例外；实现（§3.3）在宿主已取走
   报文后还有三种 Err：来源族不是 IPv4/IPv6（`Unsupported`）、来源地址长度不足（`Other`）、计数超过请求长度
-  （`Other`），受控故障证实这三种同样覆盖数组前缀并丢失报文。后两种只在宿主违约时出现。Guide 启用时 §3 的例外
-  条文需改为涵盖这些情况（或改称「来源不可表示或宿主结果无效」），语义本身不变。
+  （`Other`），受控故障证实这三种同样覆盖数组前缀并丢失报文。后两种只在宿主违约时出现。已解决：Guide v0.93 的「数据报接收」
+  把例外写为宿主已取走报文后结果无法交付的四种情况（两种 Unsupported、两种仅宿主违约时出现的 Other）。
 
 ### 已知边界（依赖其他 Spec，不是 NET2 缺陷）
 

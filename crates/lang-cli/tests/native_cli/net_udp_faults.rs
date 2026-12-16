@@ -1,4 +1,4 @@
-//! NET2：`UdpSocket.sendTo`／`receiveFrom` 在受控宿主故障下的行为（Guide 未启用，SPEC-0992 §5；候选稿 §2–§4）。
+//! NET2：`UdpSocket.sendTo`／`receiveFrom` 在受控宿主故障下的行为（Guide v0.93，SPEC-0992 §5）。
 //!
 //! 测试时用 `cc` 把 LD_PRELOAD 垫片编译进临时目录（`preload_shim`）。Koven 程序动态链接的收发符号里，
 //! NET2 只用 `sendto` 与 `recvmsg`（`nm -D` 无 `recvfrom`；`getsockname` 照常调用宿主，不包装）。垫片只对

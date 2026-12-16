@@ -1,7 +1,7 @@
 //! SPEC-0992（NET2）第 1 步：`UdpSocket.bind`、`localAddr` 与 `close` 在真实宿主 socket 上的绑定、
-//! 失败分类与描述符释放（Guide 未启用，合同见 NET2 候选稿 §1、§2、§4）。
+//! 失败分类与描述符释放（Guide v0.93，SPEC-0992）。
 //!
-//! 程序只用候选稿 §5.3 已能构建的写法：`?` 取出 owner，显式 close 或由作用域结束关闭。描述符泄漏用
+//! 程序只用已能构建的写法（见 SPEC-0992 §9 已知边界）：`?` 取出 owner，显式 close 或由作用域结束关闭。描述符泄漏用
 //! 低 `RLIMIT_NOFILE` 观察：若 drop 或 bind 失败路径漏关描述符，循环会在几十次内遇到 EMFILE。
 use std::{
     ffi::OsStr,

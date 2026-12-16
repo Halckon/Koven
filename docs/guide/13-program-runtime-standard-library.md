@@ -1,8 +1,8 @@
-# Koven v0.92：程序入口、Runtime 与标准库
+# Koven v0.93：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -53,8 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner 与 TCP 流](#网络-owner-与-kovennet)，
-不定义 UDP、主机名解析、超时、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner、TCP 流与未连接 UDP](#网络-owner-与-kovennet)，
+不定义连接式 UDP、组播与广播、主机名解析、超时、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -588,7 +588,7 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 #### 网络 owner 与 `koven.net`
 
 `koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版启用下列表面；
-UDP、主机名解析、超时与取消随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+连接式 UDP、组播与广播、主机名解析、超时与取消随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -605,8 +605,14 @@ UDP、主机名解析、超时与取消随后续版本另行启用。网络调�
 | `TcpStream.shutdownWrite(): Result<Unit, NetError>` | 借用流；只关闭写方向，不消费 owner，不代替 close |
 | `TcpStream.localAddr()`、`TcpStream.peerAddr()`：`Result<SocketAddr, NetError>` | 借用流；读取宿主报告的本端与对端端点，scope 规则同 `TcpListener.localAddr` |
 | `TcpStream.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+| `UdpSocket.bind(addr: SocketAddr): Result<UdpSocket, NetError>` | companion 函数；创建未连接的数据报 socket 并绑定数字地址；端口 0 由宿主分配；IPv6 显式设为仅 IPv6；不设地址复用，端点已被占用时报 AddressInUse；失败时不留下描述符 |
+| `UdpSocket.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口，scope 规则同 `TcpListener.localAddr` |
+| `UdpSocket.sendTo(bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError>` | 借用 socket 并共享借用数组；把整个数组作为一个数据报交给宿主，不短发、不分片续发；空数组发出零长度数据报 |
+| `UdpSocket.receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError>` | 借用 socket；调用写 `socket.receiveFrom(&buffer)`，`buffer` 须是可独占借用的已初始化可变位置；阻塞到取走一个数据报；只写元素，不移动、替换或改变数组长度 |
+| `value class Datagram(val count: Int, val source: SocketAddr, val truncated: Boolean)` | 接收结果：`count` 为写入数组的字节数，`source` 为发送方端点，`truncated` 表示原报文比数组长、超出部分已丢弃；自动满足 `Equatable`，不实现 `Display`；构造器公开，用户构造的值不受上述约束 |
+| `UdpSocket.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 
-`TcpListener` 与 `TcpStream` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合
+`TcpListener`、`TcpStream` 与 `UdpSocket` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合
 规则清理，不采用最后使用点关闭。用户源码不能构造、复制或解构它们，也取不到底层描述符；标准库以编译器
 内建、不可伪造的释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
 
@@ -615,7 +621,7 @@ UDP、主机名解析、超时与取消随后续版本另行启用。网络调�
   关闭流只关闭本端 owner，不承诺对端收到全部数据，也不等于应用层确认。
 - 未显式 close 的 owner 在作用域结束时尽力关闭并丢弃错误，不 abort、不输出。字段、可空值与容器中的
   owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
-- 创建、连接或接收过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
+- 创建、绑定、连接或接受连接过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
 
 **地址。** 不做 DNS，不自动切换地址族，不自动建立 IPv4-mapped 连接；传入的数字地址决定地址族。端口 0
 只用于绑定时分配本地端口；连接应使用 `localAddr()` 返回的实际端口。
@@ -634,13 +640,47 @@ UDP、主机名解析、超时与取消随后续版本另行启用。网络调�
 **半关闭。** `shutdownWrite()` 成功后流仍可读；之后发送非空数据返回 Err，不会重新开启写方向。已交给宿主的
 字节不由本调用回滚，对端读尽已有数据后才观察到有序 EOF。本版不保证重复调用 `shutdownWrite()` 返回 Ok。
 
+**UDP 地址与目标。** `UdpSocket` 只做未连接模式：每次 `sendTo` 显式给出目标，`receiveFrom` 接收发往本端点的
+任意来源。`sendTo` 的目标地址族必须与 socket 的绑定地址族一致，不一致返回 InvalidInput，不调用宿主；目标端口 0
+同样返回 InvalidInput，不调用宿主。仅 IPv6 的 socket 收不到 IPv4 报文，`source` 也不会是 IPv4-mapped 形式。
+本版不定义发往组播地址、广播地址、未指定地址（`0.0.0.0`、`::`）或 IPv4-mapped 地址的结果，也不保证两宿主一致。
+
+**数据报发送。** `sendTo` 成功表示整个数组已作为一个数据报交给宿主；宿主报告少于数组长度的计数时返回 Err
+（Other），不补发尾部。空数组是合法的零长度数据报，会调用宿主并真的发出，这与 TCP 的空写不同。成功不表示
+对端收到：UDP 可能丢失、重复或乱序，接收方缓冲区满时宿主静默丢弃；需要确认、重传或顺序时由应用协议负责。
+本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput。上限随宿主与地址族不同，可移植
+程序应使用远小于 65507 字节的报文。未连接模式不报告目标不可达：发往无人监听的端口通常仍返回 Ok。
+
+**数据报接收。** 每次成功的 `receiveFrom` 恰好取走一个数据报，报文边界保留：两次发送对应两次接收，不合并、
+不拆分。没有 EOF 概念，对端关闭不可观察。对于非空数组，`Ok(d)` 满足 `0 ≤ d.count ≤ buffer.size`，只覆盖前
+`d.count` 个元素，其余元素不变：
+
+- 报文长度不超过数组长度时，`count` 为报文长度，`truncated` 为 false；恰好填满不是截断。
+- 报文长度超过数组长度时，`count` 为 `buffer.size`，`truncated` 为 true，超出部分已丢弃、不能再读到；下一次
+  接收得到下一个完整报文。本版不报告原报文长度。
+- 零长度报文得到 `Ok(Datagram(0, source, false))`；`count == 0` 只表示收到空报文，不是 EOF。
+
+空数组上的 `receiveFrom` 返回 InvalidInput，不调用宿主，也不取走任何报文，之后用非空数组仍能收到原报文；这与
+TCP 空读返回 `Ok(0)` 有意不同。`source` 是宿主在同一次调用中报告的发送方端点，不另做地址查询，也不校验来源
+是否可信：UDP 来源可被伪造，需要认证时由协议负责。
+
+Err 时调用方数组不变，唯一例外是宿主已取走报文、但结果无法交付的情况：来源为带非零 scope 的 IPv6 地址或
+不是 IPv4／IPv6 地址族时返回 Unsupported；宿主报告的来源地址长度不足或计数超过数组长度时返回 Other（后两种
+只在宿主行为异常时出现）。此时该报文已丢失、不能放回队列，数组前缀可能已被覆盖。`receiveFrom` 在没有报文
+到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；本版没有超时、取消或非阻塞模式，适合本机回环、
+受控局域网与测试工具。
+
 `koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开九个 case：InvalidInput、AddressInUse、
 AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset 与 BrokenPipe。
 ConnectionRefused 表示目标端点拒绝连接，ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭
 （本端 `shutdownWrite` 或对端断开）的连接发送数据。中止、未连接、主机或网络不可达及系统超时等未归类的宿主错误为 Other。普通 MoveOnly class
 `NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
 普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败也归到
-`writeAll`）；`endpoint` 在 bind 与 connect 失败时为请求地址，其余接口为 null。原始 errno 与描述文本不是
+`writeAll`）；`endpoint` 在 bind 与 connect 失败时为请求地址，在 `UdpSocket.sendTo` 失败时为目标地址，其余接口为
+null。UDP 不新增 case：端点已被占用为 AddressInUse，非本机地址为 AddressNotAvailable，目标端口 0、地址族不一致、
+数据报超过宿主上限与空接收数组为 InvalidInput，宿主拒绝权限为 PermissionDenied，无法表示的来源为 Unsupported，
+其余为 Other。ConnectionRefused、ConnectionReset 与 BrokenPipe 描述连接状态，未连接 UDP 不以它们报告对端状态；
+宿主若仍报告这类错误，按上述公共分类返回。原始 errno 与描述文本不是
 分支合同；后续版本按两宿主证据可能追加 case，对 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
 
 ## 用户项目测试

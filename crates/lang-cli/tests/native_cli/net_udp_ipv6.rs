@@ -1,5 +1,5 @@
 //! SPEC-0992（NET2）IPv6：`UdpSocket` 在 `[::1]` 上收发、地址族不一致为 `InvalidInput`，`[::]` 绑定为
-//! 仅 IPv6（收不到 IPv4 报文）。Guide 未启用，合同见 NET2 候选稿 §2、§5.4。
+//! 仅 IPv6（收不到 IPv4 报文）。Guide v0.93，SPEC-0992 §5。
 //!
 //! 与 `net_stream_ipv6` 相同的约定：宿主缺 IPv6（无法 bind 或回环收发 `[::1]`）时测试失败，并以
 //! `environment blocked:` 开头说明原因。这是环境阻塞，不是通过，不跳过，也不降级为 IPv4-only。
