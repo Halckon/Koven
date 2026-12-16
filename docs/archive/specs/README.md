@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1003](1003-ownership-shadow-possibly-moved-inout-name.md)：可能移出的 `&` 实参同样先在名称处报不可用。
+
+- [SPEC-0996](0996-ownership-shadow-loop-body-lambda-errors.md)：循环体内 lambda 体出错时不报该循环的回边，与前端的报告一致。
+
 - [SPEC-0991](0991-body-replay-cost.md)：大型主体重放基线、跨轮索引复用和隐式参数查询。
 
 - [SPEC-0990](0990-ownership-shadow-capture-check-order.md)：捕获不可用的 lambda 不检查其体，与前端的报告一致。
