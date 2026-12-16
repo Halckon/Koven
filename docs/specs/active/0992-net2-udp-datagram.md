@@ -145,13 +145,26 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 - [x] 新原语的类型破坏有 verifier 单测（`open-int-result`、`send-int-high`、`send-exclusive-bytes`、
       `send-int-result`、`receive-shared-buffer`、`receive-shared-raw`、`receive-same-loan`、`receive-int-result`）。
 - [x] Linux ASan／LSan：6 个程序 × 单文件／项目导出 IR，均无报告（§10）。
-- [ ] 受控故障（LD_PRELOAD 注入短发送、EINTR、接收失败、伪造带 scope 来源）——未做。
+- [x] 受控故障（`native_cli net_udp_faults`，6 例，Linux；LD_PRELOAD 垫片只包装 `sendto`／`recvmsg`，`nm -D` 无
+      `recvfrom`；每例单文件／项目两个入口）：短发送（宿主只接受 7 或 0 字节）为 `Other`，宿主只调用一次、不补发，
+      对端收到的就是那 7／0 字节报文；`sendto` EINTR 1 次与连续 3 次后重试，整报到达一次；ENOBUFS、ENETUNREACH 为
+      `Other`，EMSGSIZE 为 `InvalidInput`（`datagram too large`），EAFNOSUPPORT 为 `InvalidInput`，EACCES 为
+      `PermissionDenied`，均不重试；`recvmsg` 失败（ECONNREFUSED 走公共表为 `ConnectionRefused`，EIO 为 `Other`）时
+      8 元素哨兵数组逐元素不变、报文仍在队列；`recvmsg` EINTR 1／3 次后重试取得原报文；宿主取走报文后伪造来源：
+      非零 scope 的 IPv6 与 `AF_UNIX` 族为 `Unsupported`，来源长度 2 为 `Other`，计数超过数组长度为 `Other`——四者
+      数组前缀均已被该报文覆盖、报文丢失（下一次接收得到后一个报文），与 §3.3 一致；scope 0 的伪造 IPv6 来源照常
+      解码为 `[::1]:9`（对照）。
 - [x] macOS：`net_udp_datagram` 5 例全过，含零长度 `sendto`、未连接发往关闭端口与 65507 字节上限（默认发送缓冲下曾得 EMSGSIZE，设 `SO_SNDBUF` 后通过；CI run 49721839084）。
 - [x] IPv6：`[::1]` 双向收发、`[::]` 绑定收不到 IPv4 报文（v6-only）、v6 socket 发往 IPv4 为 `InvalidInput`（CI run 49707600173，macOS 与 Ubuntu）。测试为
       `net_udp_ipv6::udp_sockets_exchange_datagrams_over_ipv6_loopback_on_both_entries` 与
       `net_udp_ipv6::a_v6_only_wildcard_socket_never_receives_ipv4_datagrams`；每个先跑 IPv4 正对照（本机通过），再过宿主 `[::1]` 门禁。
 - [ ] `borrow_result_kernel_kani` 签名证明扩到 44 个原语（标签 41–43 为 NET2；合入 main 后 39–40 为 SPEC-0974 的 Pow）——本机无 Kani，待 CI。
-- [ ] macOS 独立泄漏证据——未做。
+- [ ] macOS 独立泄漏证据——测试已写，待 CI：`native_cli net_udp_leaks` 在 macOS 上把 sanitizer 导出的 6 个程序
+      （程序文本移到共用夹具 `crates/lang-codegen/tests/fixtures/net_udp_programs.rs`）× 单文件／项目各先直接运行、
+      再在 `/usr/bin/leaks --atExit` 下运行，要求恰一行汇总 `0 leaks for 0 total leaked bytes` 且退出 0；`leaks`
+      缺失、无法检查进程或超时以 `environment blocked:` 失败；发现泄漏时以 `MallocStackLogging=1` 重跑附栈。切分
+      与判定逻辑在 `native_cli/macos_leaks.rs`（取自 SPEC-0971 未合入的 `net_stream_leaks`，供以后共用），其
+      自检在所有平台运行。
 
 ## 6. 技术方案与边界
 
@@ -188,6 +201,10 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
   sendTo），Guide 15 新增启用边界。
 - 地址族不一致的判断用每次发送一次 getsockname（§3.3）；若以后要省掉这次系统调用，需先在两宿主取证
   IPv6 socket 发往 IPv4 的 errno。
+- 候选稿 §3 只把「非零 IPv6 scope → `Unsupported`」列为 Err 时数组可能已被覆盖的唯一例外；实现（§3.3）在宿主已取走
+  报文后还有三种 Err：来源族不是 IPv4/IPv6（`Unsupported`）、来源地址长度不足（`Other`）、计数超过请求长度
+  （`Other`），受控故障证实这三种同样覆盖数组前缀并丢失报文。后两种只在宿主违约时出现。Guide 启用时 §3 的例外
+  条文需改为涵盖这些情况（或改称「来源不可表示或宿主结果无效」），语义本身不变。
 
 ### 已知边界（依赖其他 Spec，不是 NET2 缺陷）
 
@@ -221,6 +238,11 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 | `cargo test -p lang-frontend --no-fail-fast` | 4590 passed，0 failed，23 ignored | — |
 | `cargo test -p lang-codegen --no-fail-fast` | 4152 passed，0 failed，76 ignored | — |
 | `cargo test -p lang-cli --no-fail-fast` | 865 passed，9 failed：均为环境失败——`project::tests` 的 2 例 `unreadable_*`（以 root 运行）、`net_ipv6_preflight` 3 例、`net_stream_ipv6` 2 例、`net_udp_ipv6` 2 例（本机无 IPv6，`environment blocked:`） | 提交 `591b730a9` 上运行 |
+| `cargo test -p lang-cli --test native_cli net_udp_faults` | 6 passed（受控故障，每例单文件／项目两个入口，共 36 次注入运行） | Linux x86_64，需 `cc`；模块仅在 Linux 编译 |
+| `cargo test -p lang-cli --test native_cli net_` | 50 passed，7 failed：均为本机无 IPv6 的 `environment blocked:`（`net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2）；含 `net_udp_faults` 6、`net_udp_leaks` 程序集自检 1、`net_stream_faults` 4（垫片编译与运行抽到共用的 `preload_shim`） | 受控故障提交上运行 |
+| `cargo test -p lang-cli --test native_cli macos_leaks` | 2 passed（`leaks` 报告切分与判定自检，所有平台） | — |
+| `cargo test -p lang-codegen --lib net_udp_programs` | 1 passed（程序移到共用夹具后文本逐字节不变，12 例导出） | 夹具移动不改程序，ASan／LSan 未重跑，沿用上方结果 |
+| macOS arm64：`native_cli net_udp_leaks`（`leaks --atExit`，6 程序 × 2 入口） | 待 CI | 本机为 Linux；测试只在 macOS 编译为测试 |
 | `scripts/check_native_sanitizers.py` 自带 python unittest | 未重跑 | 本机已知 9 例 harness 环境失败，与本分支无关 |
 | macOS arm64：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | CI run 49721839084 `Targeted Tests (macos-15)`（bbfdd04db）；此前 run 49707600173 上 65507 字节上限一例得 EMSGSIZE，设 `SO_SNDBUF = 65535` 后通过 |
 | Ubuntu 26.04：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | 同一 run；该 run 另有 `single_unit_cli` 的 `fresh_conditional_resource_retires_each_iteration_before_its_actual_backedge` 失败，main 253ed33be 的 push 与定时 CI 同样失败，与本分支无关 |
