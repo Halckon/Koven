@@ -881,7 +881,7 @@ impl Builder<'_> {
             return self.effects(*initializer);
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
-            && self.move_case_initializer(*initializer, class.0)?)
+            && self.project_case_initializer(*initializer, class.0)?)
             || self.reject_component_move(*initializer)?
         {
             Val::Other

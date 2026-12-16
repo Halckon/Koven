@@ -4,7 +4,7 @@ use super::source::bytes;
 use super::{Builder, Val};
 use crate::{
     ast::ExpressionId,
-    name_resolution::{SymbolKind, UnitReferenceTarget},
+    name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::Expression,
     source::Span as SourceSpan,
     type_checking::{
@@ -12,17 +12,66 @@ use crate::{
         UnitTypeId, UnitTypeKind,
     },
 };
-use lang_frontend_kernel::input::{Argument, FieldPlace, Op, Root, TypeClass};
+use lang_frontend_kernel::input::{Argument, FieldPlace, LocalId, Op, Root, TypeClass};
 
 impl Builder<'_> {
-    /// SPEC-0935: taking the active, direct MoveOnly case payload consumes its
-    /// entire owned carrier. Only exact `val` initializers outside loops use
-    /// this path; the caller initializes the destination normally.
-    pub(super) fn move_case_initializer(
+    /// Exact `val` initializers outside loops. SPEC-0935 consumes an owned
+    /// carrier only for a direct active case payload. The two invalid forms
+    /// below stay component rejections and do not consume the carrier.
+    pub(super) fn project_case_initializer(
         &mut self,
         expr: ExpressionId,
         destination: UnitTypeId,
     ) -> Result<bool, String> {
+        if self.within_loop() {
+            return Ok(false);
+        }
+        let Some((receiver, name_span, field)) = self.move_only_field(expr, destination)? else {
+            return Ok(false);
+        };
+        if let Some(local) = self.active_case_payload(receiver, field)? {
+            if self.locals[local].root == Root::Owned {
+                self.push(Op::Move(local), bytes(name_span));
+                return Ok(true);
+            }
+            // A Shared/Borrow or Exclusive/Inout root cannot be consumed.
+            return self.reject_proven_case_component(expr, local, name_span);
+        }
+
+        // A field *of* the active payload of an owned case is not the case's
+        // own payload slot. Restrict this to exactly one ordinary class field.
+        let typed = self.src.typed;
+        let Some(payload_ty) = typed.expression_type(self.src.id(receiver)) else {
+            return Ok(false);
+        };
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(payload_ty) else {
+            return Ok(false);
+        };
+        if !typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+        {
+            return Ok(false);
+        }
+        let Some((root, _, payload)) = self.move_only_field(receiver, payload_ty)? else {
+            return Ok(false);
+        };
+        let Some(local) = self.active_case_payload(root, payload)? else {
+            return Ok(false);
+        };
+        if self.locals[local].root != Root::Owned {
+            return Ok(false);
+        }
+        self.reject_proven_case_component(expr, local, name_span)
+    }
+
+    fn move_only_field(
+        &self,
+        expr: ExpressionId,
+        destination: UnitTypeId,
+    ) -> Result<Option<(ExpressionId, SourceSpan, UnitSymbolId)>, String> {
         let Expression::Member {
             receiver,
             name_span,
@@ -30,66 +79,88 @@ impl Builder<'_> {
             ..
         } = *self.src.expression(expr)?.payload()
         else {
-            return Ok(false);
-        };
-        if self.within_loop()
-            || !matches!(self.src.expression(receiver)?.payload(), Expression::Name)
-        {
-            return Ok(false);
-        }
-        let Some(Val::Place(local, _)) = self.name(receiver)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let typed = self.src.typed;
-        let slot = &self.locals[local];
         let expression = self.src.id(expr);
-        let receiver = self.src.id(receiver);
         let Some(projection) = typed.aggregate_projection(expression) else {
-            return Ok(false);
+            return Ok(None);
         };
-        if slot.root != Root::Owned
-            || projection.kind() != UnitAggregateProjectionKind::Field
-            || projection.expression() != expression
-            || projection.receiver() != UnitAggregateProjectionReceiver::Expression(receiver)
-            || projection.ty() != destination
-            || typed.expression_type(expression) != Some(destination)
-            || typed.copyability(destination) != Copyability::MoveOnly
-        {
-            return Ok(false);
+        Ok((projection.kind() == UnitAggregateProjectionKind::Field
+            && projection.expression() == expression
+            && projection.receiver()
+                == UnitAggregateProjectionReceiver::Expression(self.src.id(receiver))
+            && projection.ty() == destination
+            && typed.expression_type(expression) == Some(destination)
+            && typed.copyability(destination) == Copyability::MoveOnly)
+            .then_some((receiver, name_span, projection.field())))
+    }
+
+    fn active_case_payload(
+        &self,
+        receiver: ExpressionId,
+        field: UnitSymbolId,
+    ) -> Result<Option<LocalId>, String> {
+        if !matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
+            return Ok(None);
         }
+        let Some(Val::Place(local, _)) = self.name(receiver)? else {
+            return Ok(None);
+        };
+        let typed = self.src.typed;
         let Some(UnitTypeKind::EnumCase { root, case }) = typed
-            .expression_type(receiver)
+            .expression_type(self.src.id(receiver))
             .and_then(|ty| typed.types().get(ty))
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        if *root != self.type_ids[slot.ty] || typed.copyability(*root) != Copyability::MoveOnly {
-            return Ok(false);
+        if *root != self.type_ids[self.locals[local].ty]
+            || typed.copyability(*root) != Copyability::MoveOnly
+        {
+            return Ok(None);
         }
         let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(*root) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(nominal) = typed
             .signatures()
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        if nominal.kind() != NominalKind::EnumClass
-            || !nominal.enum_cases().iter().any(|variant| {
+        Ok((nominal.kind() == NominalKind::EnumClass
+            && nominal.enum_cases().iter().any(|variant| {
                 variant.type_symbol() == *case
                     && variant
                         .payloads()
                         .iter()
-                        .any(|field| field.symbol() == projection.field())
-            })
-        {
-            return Ok(false);
-        }
-        // The shadow checks the carrier's whole-root availability and loans;
-        // its CFG already places the operation on the initializer's edge.
-        self.push(Op::Move(local), bytes(name_span));
+                        .any(|payload| payload.symbol() == field)
+            }))
+        .then_some(local))
+    }
+
+    fn reject_proven_case_component(
+        &mut self,
+        expr: ExpressionId,
+        local: LocalId,
+        name_span: SourceSpan,
+    ) -> Result<bool, String> {
+        let span = bytes(name_span);
+        let place = Argument {
+            local,
+            span,
+            field: self.first_field(expr)?,
+            receiver: false,
+            name: None,
+        };
+        self.push(
+            Op::MoveComponent {
+                place,
+                element: false,
+            },
+            span,
+        );
         Ok(true)
     }
 
@@ -211,7 +282,7 @@ impl Builder<'_> {
     }
 
     /// `SPEC-0935` 消费式 `when` 允许在变体分支内移出 `MoveOnly` 枚举的 payload 字段；
-    /// 影子内核尚未建模该规则，遇到枚举或变体精化 receiver 的成员移出直接划为范围外。
+    /// 专用初值投影之外的枚举成员移出保持原范围外边界；同一调用的共享保留仍由 `push` 检查。
     fn is_enum_receiver(&self, expr: ExpressionId) -> bool {
         let typed = self.src.typed;
         let Some(ty) = typed.expression_type(self.src.id(expr)) else {
