@@ -1,8 +1,8 @@
 //! macOS `leaks --atExit` 检查的共用部分：报告切分与判定、在 `leaks` 下运行、两个入口的构建与逐程序检查。
 //!
 //! 使用方给出程序集（名称、程序体、期望 stdout）与共用前缀；入口与 CLI 测试相同：单文件与项目两个
-//! 入口，`single_entry_only` 中的程序只走单文件入口。现由 NET2 的 `net_udp_leaks`（SPEC-0992）使用；
-//! 逻辑取自 NET1 `net_stream_leaks`（SPEC-0971，分支 `feature/spec-0971-macos-leaks`），合入后两者可共用。
+//! 入口，`single_entry_only` 中的程序只走单文件入口。由 NET1 的 `net_stream_leaks`（SPEC-0971）与
+//! NET2 的 `net_udp_leaks`（SPEC-0992）共用；逻辑最初写在 `net_stream_leaks` 中，后移到这里。
 //!
 //! 每个程序、每个入口分两步：
 //! 1. 直接运行：退出码 0，stdout 逐字节等于期望，stderr 为空。程序自身的输出在这里判定，
