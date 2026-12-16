@@ -77,6 +77,14 @@ class CompositionContracts(unittest.TestCase):
     python_steps = ("check_tutorial", "check_kovenlings", "check_api_examples", "check_agent_pilot",
                     "check_agent_navigation", "check_agent_project_tests")
 
+    def python_command(self, step):
+        command = f"python3 scripts/{step}.py"
+        if step.startswith("check_agent_"):
+            command += " --cli fixture-target/debug/kovenc"
+        if step == "check_agent_navigation":
+            command += " --lsp fixture-target/debug/lang-lsp"
+        return command
+
     def invoke(self, fail=""):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)
@@ -145,7 +153,7 @@ class CompositionContracts(unittest.TestCase):
                        "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error"):
             self.assertEqual(1, targets.count(target))
         self.assertEqual(26, len(cargo))
-        self.assertEqual([self.graph_step] + [f"python3 scripts/{step}.py" for step in self.python_steps],
+        self.assertEqual([self.graph_step] + [self.python_command(step) for step in self.python_steps],
                          [line for line in calls if line.startswith("python3 ")])
 
     def test_each_phase_propagates_failure_and_stops_following_phases(self):
@@ -168,7 +176,7 @@ class CompositionContracts(unittest.TestCase):
                     ], calls)
                 count = self.python_steps.index(fail) + 1 if fail in self.python_steps else 0
                 prefix = [] if fail in core else [self.graph_step]
-                self.assertEqual(prefix + [f"python3 scripts/{step}.py" for step in self.python_steps[:count]],
+                self.assertEqual(prefix + [self.python_command(step) for step in self.python_steps[:count]],
                                  [line for line in calls if line.startswith("python3 ")])
 
 
