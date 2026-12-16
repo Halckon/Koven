@@ -81,6 +81,7 @@ impl Builder<'_> {
         let mut current = expr;
         // 元素链上任一层带括号时，前端把 L0131 标在根名、L0136 标在整个下标表达式，起点不同。
         let mut grouped_root = false;
+        let mut enum_receiver = false;
         loop {
             current = match self.src.expression(current)?.payload() {
                 Expression::Member { receiver, .. }
@@ -91,9 +92,7 @@ impl Builder<'_> {
                             .aggregate_projection(self.src.id(current))
                             .is_some_and(|p| p.kind() == UnitAggregateProjectionKind::Field) =>
                 {
-                    if self.is_enum_receiver(*receiver) {
-                        return Ok(None);
-                    }
+                    enum_receiver |= self.is_enum_receiver(*receiver);
                     self.ungroup(*receiver)?
                 }
                 Expression::Index { receiver, index }
@@ -113,6 +112,9 @@ impl Builder<'_> {
         let Some(Val::Place(local, _)) = self.name(current)? else {
             return Ok(None);
         };
+        if enum_receiver && !self.shared_only.contains(&local) {
+            return Ok(None);
+        }
         let field: Option<FieldPlace> = if element {
             None
         } else {
