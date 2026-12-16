@@ -217,6 +217,10 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 | strace：作用域结束关闭 100 轮 × 2 socket | 200 个 `socket(SOCK_DGRAM\|SOCK_CLOEXEC)`、202 次 close（200 + 运行时 2），均返回 0 | 手动；IPv4 无 setsockopt |
 | strace：重复 bind、端口 0、族不一致、65508 字节 | EADDRINUSE 后立即 close 未发布描述符；端口 0 与族不一致无 sendto；65508 为 EMSGSIZE | 手动 |
 | Linux ASan／LSan | 6 个程序 × 单文件／项目 = 12 例，ASan 与 LSan 均退出 0、stdout 逐字节等于 expected、stderr 为空 | `KOVEN_SANITIZER_NET_UDP_ARTIFACTS=… cargo test -p lang-codegen --lib net_udp_programs` 导出，按 `check_native_sanitizers.py` 的 `check_clean_llvm` 步骤手动编译运行 |
+| `cargo test -p lang-frontend --no-fail-fast` | 4590 passed，0 failed，23 ignored | — |
+| `cargo test -p lang-codegen --no-fail-fast` | 4152 passed，0 failed，76 ignored | — |
+| `cargo test -p lang-cli --no-fail-fast` | 865 passed，9 failed：均为环境失败——`project::tests` 的 2 例 `unreadable_*`（以 root 运行）、`net_ipv6_preflight` 3 例、`net_stream_ipv6` 2 例、`net_udp_ipv6` 2 例（本机无 IPv6，`environment blocked:`） | 提交 `591b730a9` 上运行 |
+| `scripts/check_native_sanitizers.py` 自带 python unittest | 未重跑 | 本机已知 9 例 harness 环境失败，与本分支无关 |
 | macOS arm64 | 未运行 | 待 CI |
 | IPv6 | 环境阻塞（`net_udp_ipv6` 2 例） | 本机无 IPv6，待 CI |
 | Kani `verify_text_primitive_signatures_exhaustive` | 未运行 | 本机无 Kani，待 CI |
