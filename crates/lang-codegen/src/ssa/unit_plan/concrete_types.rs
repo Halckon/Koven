@@ -623,8 +623,9 @@ pub(in crate::ssa::unit_plan) mod deinit {
             }
             return Ok(());
         }
-        // SPEC-0919：没有自身 deinit 的泛型 value class（如 `Channel<T>`）只需调度其具体字段。
-        if nominal.kind() == NominalKind::ValueClass
+        // SPEC-0919：没有自身 deinit 的泛型 value class（如 `Channel<T>`）只需调度其具体字段；
+        // 没有自身 deinit 的泛型 class（如 `Holder<R>`）的堆 owner 同样只经具体字段析构。
+        if matches!(nominal.kind(), NominalKind::ValueClass | NominalKind::Class)
             && !arguments.is_empty()
             && nominal.deinit().is_none()
         {

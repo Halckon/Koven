@@ -88,6 +88,8 @@ mod recursive_class_refine;
 mod generic_map_params;
 #[path = "native_cli/generic_mutating_callback.rs"]
 mod generic_mutating_callback;
+#[path = "native_cli/generic_resource_class.rs"]
+mod generic_resource_class;
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
 #[path = "native_cli/non_empty_map_of_native.rs"]

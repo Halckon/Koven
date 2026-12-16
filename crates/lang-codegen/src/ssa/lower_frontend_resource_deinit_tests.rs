@@ -517,33 +517,16 @@ fn single_resource_deinit_rejects_unsupported_resource_wrappers() {
     assert_eq!(origin.source_id(), source);
     assert!(!unit.sources().slice(origin).unwrap().is_empty());
 
-    // This original generic wrapper has the same complete rejection on both routes.
+    // A generic wrapper without its own deinit drops through its concrete fields (L11).
     let source = "class Resource { deinit() {} }\nclass Holder<T>(val value: T)\nfun run(): Unit { val wrapped = Holder(Resource()) }";
     let unit = UnitSource::analyze("lowering.ko", source)
         .expect("the original resource wrapper passes strict Unit frontend admission");
     unit.assert_frontend_clean();
     assert!(unit.ownership().deferred().is_empty());
-    assert_eq!(unit.parsed().roots().len(), 3);
-    let source_id = unit.parsed().source_id();
-    assert_eq!(unit.sources().source_name(source_id), Ok("lowering.ko"));
-    assert_eq!(unit.sources().source_text(source_id), Ok(source));
     let run = unit.declaration("run", SymbolKind::Function);
-    assert_eq!(
-        unit.sources().slice(unit.declaration_span(run)),
-        Ok("fun run(): Unit { val wrapped = Holder(Resource()) }")
-    );
-    let failure = unit
-        .lower_entry(run)
-        .err()
-        .expect("the unsupported generic resource wrapper cannot produce a Program");
-    let span = unit.sources().span(source_id, 93, 111).unwrap();
-    assert_eq!(unit.sources().slice(span), Ok("Holder(Resource())"));
-    assert_eq!(
-        failure,
-        crate::ssa::LoweringError {
-            kind: LoweringErrorKind::UnsupportedNode,
-            span: Some(span)
-        }
+    assert!(
+        unit.lower_entry(run).is_ok(),
+        "a generic class holding a resource lowers through its concrete field recipe"
     );
 }
 
