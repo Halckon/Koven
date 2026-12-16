@@ -221,6 +221,10 @@ pub(crate) fn append_project_standard_sources(
     types
         .authorize_net_source(sources, net)
         .map_err(UnitBuildError::StandardSource)?;
+    // SPEC-1032：NET3 主机名校验按字节读取 String，同 koven.io.File 授予文本原语。
+    types
+        .authorize_text_source(sources, net)
+        .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, NET_PATH, net));
     // SPEC-0969：koven.system 追加在末尾，既有标准 descriptor 位置不变；只有该实际源可调用
     // 进程退出原语。

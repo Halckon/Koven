@@ -534,6 +534,11 @@ impl Builder<'_, '_> {
                     raw: *raw,
                 })
             }
+            // NET3：主机名与地址数组都以 loan 交付（String 共享、数组独占）。
+            (StandardPrimitiveKind::NetResolve, [host, raw]) => ROp::Net(NetCall::Resolve {
+                host: *host,
+                raw: *raw,
+            }),
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

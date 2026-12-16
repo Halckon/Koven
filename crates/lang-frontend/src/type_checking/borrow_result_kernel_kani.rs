@@ -16,11 +16,12 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 44 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 45 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
-/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`，以及 SPEC-1032（NET3）的
+/// `netResolve`（标签 50；44–49 留给并行分支，未占用前落入下方 Math 分支，只是重复覆盖 Float 运算）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -51,6 +52,7 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         41 => StandardPrimitiveKind::NetUdpOpen,
         42 => StandardPrimitiveKind::NetSendTo,
         43 => StandardPrimitiveKind::NetReceiveFrom,
+        50 => StandardPrimitiveKind::NetResolve,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -136,7 +138,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(6)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 44);
+    kani::assume(tag < 51);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -357,6 +359,22 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0));
             assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
+        }
+        // NET3：主机名为共享借用 String，地址数组独占借用；不取 token。
+        StandardPrimitiveKind::NetResolve => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::String)
+            ));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1));
         }
     }
 }

@@ -1,6 +1,7 @@
 //! SPEC-0927：`koven.net` 的 release token 与 socket 原语名。全部是源私有符号：
 //! 不进入全局查找，也不经授权源所在 package 的 import 导出，只在授权源内按名解析。
-//! SPEC-0992（NET2）追加 UDP 的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+//! SPEC-0992（NET2）追加 UDP 的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`；SPEC-1032（NET3）追加
+//! 主机名解析的 `netResolve`。
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
@@ -21,6 +22,7 @@ pub(crate) struct NetSymbols {
     pub(crate) udp_open: ExternalSymbolId,
     pub(crate) send_to: ExternalSymbolId,
     pub(crate) receive_from: ExternalSymbolId,
+    pub(crate) resolve: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -42,6 +44,7 @@ impl NameEnvironment {
             udp_open: self.register_hidden("netUdpOpen", ExternalSymbolKind::Function),
             send_to: self.register_hidden("netSendTo", ExternalSymbolKind::Function),
             receive_from: self.register_hidden("netReceiveFrom", ExternalSymbolKind::Function),
+            resolve: self.register_hidden("netResolve", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -58,6 +61,7 @@ impl NameEnvironment {
             symbols.udp_open,
             symbols.send_to,
             symbols.receive_from,
+            symbols.resolve,
         ]);
         symbols
     }

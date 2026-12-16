@@ -3,7 +3,8 @@
 //! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端口编码与描述符是 Koven
 //! `Long`/`Int` 标量；`NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan
 //! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
-//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。
+//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。SPEC-1032（NET3）追加不取
+//! token 的 `Resolve`：主机名为 String 共享 loan，地址数组为独占 loan。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,9 @@ pub(crate) enum NetCall<L, V> {
     /// NET2 `netReceiveFrom(handle, &buffer, &raw)`：共享借用 token，独占借用调用方数组与地址
     /// 数组（两个互不别名的 loan）；取走一个数据报，返回写入计数或负状态码。
     ReceiveFrom { handle: L, buffer: L, raw: L },
+    /// NET3 `netResolve(host, &raw)`：共享借用 String 主机名、独占借用地址数组，一次 getaddrinfo 把
+    /// 去重后的地址逐条写入数组；返回条数或负状态码。不保留任一 loan。
+    Resolve { host: L, raw: L },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -141,6 +145,10 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 buffer: loan(buffer)?,
                 raw: loan(raw)?,
             },
+            Self::Resolve { host, raw } => NetCall::Resolve {
+                host: loan(host)?,
+                raw: loan(raw)?,
+            },
         })
     }
 
@@ -184,17 +192,19 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             | Self::Read { .. }
             | Self::ShutdownWrite { .. }
             | Self::PeerAddr { .. }
-            | Self::ReceiveFrom { .. } => Vec::new(),
+            | Self::ReceiveFrom { .. }
+            | Self::Resolve { .. } => Vec::new(),
         }
     }
 
     /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 共享，其余独占；
-    /// `ReceiveFrom` 先调用方数组、后地址数组）。
+    /// `ReceiveFrom` 先调用方数组、后地址数组；`Resolve` 先 String 主机名、后地址数组）。
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
             Self::LocalAddr { handle, raw }
             | Self::Read { handle, raw }
-            | Self::PeerAddr { handle, raw } => vec![handle, raw],
+            | Self::PeerAddr { handle, raw }
+            | Self::Resolve { host: handle, raw } => vec![handle, raw],
             Self::Write { handle, bytes, .. } | Self::SendTo { handle, bytes, .. } => {
                 vec![handle, bytes]
             }
@@ -227,6 +237,7 @@ impl<L, V> NetCall<L, V> {
             Self::UdpOpen { .. } => "net.udp_open ",
             Self::SendTo { .. } => "net.send_to ",
             Self::ReceiveFrom { .. } => "net.receive_from ",
+            Self::Resolve { .. } => "net.resolve ",
         }
     }
 }

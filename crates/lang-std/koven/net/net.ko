@@ -5,6 +5,8 @@ package koven.net
 // localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。
 // SPEC-0992：Guide v0.93 启用的未连接同步 UDP（NET2）：UdpSocket（bind/localAddr/sendTo/receiveFrom/close）
 // 与 Datagram；同步阻塞，不新增 NetErrorKind case。
+// SPEC-1032：NET3 主机名解析（Guide 候选，未启用）：SocketAddr.resolve、TcpStream.connectHost 与
+// NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞，无超时。
 
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
@@ -14,6 +16,13 @@ public enum class IpAddr : Display {
 }
 
 public value class SocketAddr(public val ip: IpAddr, public val port: UShort) : Display {
+    companion {
+        // 同步阻塞地向宿主解析器查询（NET3）；成功时至少一个地址，宿主顺序，两族都可能出现，重复只保留
+        // 第一次出现，最多 64 个，每个都带上 port。主机名不合法时返回 InvalidInput，不调用宿主。
+        public fun resolve(host: String, port: UShort): Result<Array<SocketAddr>, NetError> =
+            netResolveAll(host, port, "SocketAddr.resolve")
+    }
+
     override fun toString(): String = netSocketText(this)
 }
 
@@ -27,7 +36,9 @@ public enum class NetErrorKind {
     // Guide v0.87（NET1）追加；后续仍可能按两宿主证据追加，穷尽 when 应保留 else。
     ConnectionRefused,
     ConnectionReset,
-    BrokenPipe
+    BrokenPipe,
+    // NET3（SPEC-1032）追加：宿主明确答复没有这个名字或没有可用地址；不承诺名字真的不存在。
+    HostNotFound
 }
 
 public class NetError(
@@ -131,6 +142,7 @@ private fun formatIpv6(groups: Array<Int>): String {
 // 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
 // -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
 // -10 数据报过大（NET2 内部状态，公开为 InvalidInput），其余 Other。原始 errno 与描述文本不是分支合同。
+// NET3 的解析状态（-12 HostNotFound、-13..-16）只由 netResolve 产生，见 netResolveError。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
@@ -162,6 +174,84 @@ private fun netStatusError(status: Int, own operation: String, endpoint: SocketA
     return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
 }
 
+// NET3 主机名校验，不调用宿主：返回拒绝原因，空串表示可以交给宿主。宿主会把这几类输入报成「找不到
+// 名字」，先拦下以免误报 HostNotFound（方括号只用于 SocketAddr 的显示形式；IDN 须由调用方转为 xn--）。
+private fun netHostRejection(host: String): String {
+    val length = textByteLength(host)
+    if (length == 0) {
+        return "host name is empty"
+    }
+    val dot: UByte = 46u
+    var limit = 253
+    if (textByteAt(host, length - 1) == dot) {
+        limit = 254
+    }
+    if (length > limit) {
+        return "host name is longer than 253 bytes"
+    }
+    val bracket: UByte = 91u
+    if (textByteAt(host, 0) == bracket) {
+        return "host name starts with a bracket"
+    }
+    val nul: UByte = 0u
+    val ascii: UByte = 128u
+    var index = 0
+    while (index < length) {
+        val byte = textByteAt(host, index)
+        if (byte == nul) {
+            return "host name contains NUL"
+        }
+        if (byte >= ascii) {
+            return "host name is not ASCII"
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+// 解析失败的状态码（与 runtime/net/resolve.rs 一致）：-12 HostNotFound；-13 暂时失败、-14 名字服务器
+// 失败、-15 内存不足、-16 系统错误均为 Other；-5 结果全部被跳过（只有带 scope 的 IPv6）为 Unsupported；
+// -1 InvalidInput；其余 Other。描述附上主机名只为便于阅读，不是分支合同。
+private fun netResolveError(status: Int, own operation: String, host: String): NetError {
+    if (status == -12) {
+        return NetError(NetErrorKind.HostNotFound, operation, null, "host not found: " + host)
+    }
+    if (status == -13) {
+        return NetError(NetErrorKind.Other, operation, null, "temporary failure in name resolution: " + host)
+    }
+    if (status == -14) {
+        return NetError(NetErrorKind.Other, operation, null, "name server failure: " + host)
+    }
+    if (status == -15) {
+        return NetError(NetErrorKind.Other, operation, null, "out of memory: " + host)
+    }
+    if (status == -16) {
+        return NetError(NetErrorKind.Other, operation, null, "system error: " + host)
+    }
+    if (status == -5) {
+        return NetError(NetErrorKind.Unsupported, operation, null, "only scoped addresses: " + host)
+    }
+    if (status == -1) {
+        return NetError(NetErrorKind.InvalidInput, operation, null, "invalid argument")
+    }
+    return NetError(NetErrorKind.Other, operation, null, "name resolution failed: " + host)
+}
+
+// 受信任入口：共享借用主机名、独占借用 64 × 19 字节的地址数组，一次宿主解析；宿主已去重并截到 64 条，
+// 每条同 netLocalAddr 编码（端口位为 0），这里填入调用方端口。
+private fun netResolveAll(host: String, port: UShort, own operation: String): Result<Array<SocketAddr>, NetError> {
+    val rejection = netHostRejection(host)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, operation, null, rejection))
+    }
+    var raw = Array<UByte>(1216, { index -> 0u })
+    val count = netResolve(host, &raw)
+    if (count < 0L) {
+        return Err(netResolveError(count.toInt(), operation, host))
+    }
+    return Ok(Array<SocketAddr>(count.toInt(), { index -> netDecodeAt(raw, index * 19, port) }))
+}
+
 // 地址按两个 64 位字交给宿主：IPv4 只用低字的低 32 位，IPv6 为高、低各 4 组。
 private fun netHighWord(ip: IpAddr): Long = when (ip) {
     is IpAddr.V4 -> 0L
@@ -181,6 +271,18 @@ private fun netFamily(ip: IpAddr): Int = when (ip) {
 // netLocalAddr 地址数组：[0] 为 4 或 6，[1..3) 为网络序端口，其后为网络序地址（SPEC-0927 §3）。
 private fun netPair(raw: Array<UByte>, at: Int): UShort =
     ((raw[at].toLong() shl 8L) or raw[at + 1].toLong()).toUShort()
+
+// 解析结果第 at 字节起的一条地址，端口取调用方给出的 port。
+private fun netDecodeAt(raw: Array<UByte>, at: Int, port: UShort): SocketAddr {
+    if (raw[at] == 4u) {
+        return SocketAddr(IpAddr.V4(raw[at + 3], raw[at + 4], raw[at + 5], raw[at + 6]), port)
+    }
+    val ip = IpAddr.V6(
+        netPair(raw, at + 3), netPair(raw, at + 5), netPair(raw, at + 7), netPair(raw, at + 9),
+        netPair(raw, at + 11), netPair(raw, at + 13), netPair(raw, at + 15), netPair(raw, at + 17)
+    )
+    return SocketAddr(ip, port)
+}
 
 private fun netDecodeAddr(raw: Array<UByte>): SocketAddr {
     val port = netPair(raw, 1)
@@ -311,6 +413,30 @@ public value class TcpStream(private val handle: NetHandle) {
             val fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "TcpStream.connect", addr))
+            }
+            return Ok(TcpStream(netAdopt(fd)))
+        }
+
+        // NET3：先按 resolve 解析，再按返回顺序逐个做一次阻塞 connect；第一个成功的连接交付唯一流 owner，
+        // 之后的地址不再尝试，失败的尝试不留下描述符。全部失败时返回最后一次尝试的错误，endpoint 为该地址
+        // （不做 Happy Eyeballs）。循环只携带标量；描述符在循环之后才收进 token，与 connect 同一形状。
+        public fun connectHost(host: String, port: UShort): Result<TcpStream, NetError> {
+            val addrs = netResolveAll(host, port, "TcpStream.connectHost")?
+            var fd = -6L
+            var last = 0
+            var index = 0
+            while (index < addrs.size) {
+                val addr = addrs[index]
+                val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
+                fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+                last = index
+                index = index + 1
+                if (fd >= 0L) {
+                    index = addrs.size
+                }
+            }
+            if (fd < 0L) {
+                return Err(netStatusError(fd.toInt(), "TcpStream.connectHost", addrs[last]))
             }
             return Ok(TcpStream(netAdopt(fd)))
         }

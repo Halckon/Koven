@@ -12,7 +12,8 @@ use crate::ssa::model::{
 /// `ShutdownWrite` 只借 token。结果：`TcpOpen`/`TcpConnect`/`Accept`/`Read`/`Write` 为 Long，
 /// `Adopt` 为 `NetHandle`，`LocalAddr`/`PeerAddr`/`Close`/`ShutdownWrite` 为 Int 状态码。NET2：
 /// `UdpOpen` 同 `TcpOpen`；`SendTo` 共享借用 token 与数组并取地址标量；`ReceiveFrom` 共享借用 token、
-/// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。
+/// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。NET3：
+/// `Resolve` 共享借用 String、独占借用字节数组，结果为 Long。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -117,6 +118,13 @@ pub(super) fn net_call_contract(
                 && loan_is(function, handle, LoanKind::Shared, &is_handle)
                 && loan_is(function, buffer, LoanKind::Exclusive, &bytes)
                 && loan_is(function, raw, LoanKind::Exclusive, &bytes)
+                && result.is_some_and(is_long)
+        }
+        NetCall::Resolve { host, raw } => {
+            super::shared_string_loan_type(module, function, host).is_some()
+                && loan_is(function, raw, LoanKind::Exclusive, &|ty| {
+                    is_byte_array(module, ty)
+                })
                 && result.is_some_and(is_long)
         }
     }

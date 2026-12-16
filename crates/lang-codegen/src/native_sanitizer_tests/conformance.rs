@@ -33,6 +33,7 @@ use lang_frontend::{
 };
 use std::path::Path;
 
+mod net_resolve;
 mod net_stream;
 mod net_udp;
 
@@ -364,6 +365,8 @@ fn export_unit_ir(
             (ExportKind::Net, _) => {
                 names.authorize_net_source(&sources, source).unwrap();
                 types.authorize_net_source(&sources, source).unwrap();
+                // SPEC-1032：与宿主一致，net 源另取文本原语（主机名校验）。
+                types.authorize_text_source(&sources, source).unwrap();
             }
             _ => types.authorize_text_source(&sources, source).unwrap(),
         }
