@@ -25,6 +25,18 @@
 - 投影：`captures` 不再因为出现嵌套 lambda 而报告范围外，只记录嵌套 lambda 的区间。区间内的赋值报告范围外（`general: assignment in a nested lambda`），内层给自己的局部赋值也保守地归入这一类。
 - 测试：`general_closure_captures::a_nested_lambda_is_projected_with_its_enclosing_body`（12 例），以及 `unproven_captures_stay_out_of_scope` 中的嵌套赋值两例（替换原来的嵌套 lambda 一例）。
 
+### 复查补充（PR #903 期间）
+
+SPEC-1013 的随机差分暴露了一个由本切片引入的 span-differs。外层 lambda 的捕获不可用时，前端不检查它的体，其中嵌套的 lambda 也不检查（SPEC-0990）。但合并判定只忽略区间包含失败位置的那个 lambda，嵌套 lambda 的体内拒绝仍被合并：
+
+```
+val t = y; run({ run({ eat(v) }); look(y) })
+```
+
+修复：`Projection::check` 先收集不查体的 lambda 的区间，区间内嵌套的 lambda 一并忽略。测试见 `general_lambda_bodies::a_lambda_with_an_unavailable_capture_is_not_checked` 的嵌套两例。
+
+同时，PR #903 的物理行护栏指出 `kernel_projection/mod.rs` 超过 1000 行（998→1006）。合并判定（`impl Projection` 的 `single`/`check`）按职责移入新模块 `kernel_projection/verdict.rs`，`mod.rs` 降为 926 行。
+
 ## 3. 非目标
 
 - 不改内核与前端。嵌套 lambda 内的赋值留待以后区分内层自身的局部与传递捕获。
@@ -45,3 +57,4 @@
 | 全仓门禁 `check_ownership_shadow.py --jobs 4` | functions=2274、agree=2263、out_of_scope=11、divergences=0 | — |
 | 随机差分种子 0–5999 | failures=0；范围外 2676→2558，对照函数 2965→3083 | 新原因 `assignment in a nested lambda` 46 个；原嵌套 lambda 的其余部分转入其他 lambda 写入闸门 |
 | 新上下文复审 | 70 个探针全部一致或范围外 | 两层与三层嵌套、并列 lambda、闭包局部与逃逸、move lambda、捕获来源、嵌套赋值闸门未被绕过 |
+| 复查补充（嵌套不查体 + `verdict.rs` 拆分）：phase2_replay 552、frontend 963、shadow CLI 8、clippy/fmt、门禁 0 分歧、随机差分 0–5999 failures=0、尺寸护栏通过 | 通过 | 新上下文复审 20 个探针全部一致，move-aware 核对除修复外逐字一致 |

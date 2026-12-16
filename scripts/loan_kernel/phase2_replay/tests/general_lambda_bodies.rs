@@ -369,6 +369,15 @@ fn a_lambda_with_an_unavailable_capture_is_not_checked() {
             "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { run({ eat(y); look(b) }); eat(b) } }",
             Some(("MOVE_BORROWED", 70)),
         ),
+        // 前端不查的体包括其中嵌套的 lambda（SPEC-1010 复查）：内层 `eat(v)` 的 L0133 不报。
+        (
+            "fun f() { val v = Res(1); val y = Res(2); val t = y; run({ run({ eat(v) }); look(y) }) }",
+            Some(("LOAN_UNAVAILABLE", 81)),
+        ),
+        (
+            "fun f() { val v = Res(1); val y = Res(2); val t = y; run({ look(y); run({ eat(v) }) }) }",
+            Some(("LOAN_UNAVAILABLE", 64)),
+        ),
         // 对照：失败的捕获属于后一个 lambda，前一个 lambda 的体照常报 L0133（@54）。
         (
             "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b) }); run({ look(y) }) }",
