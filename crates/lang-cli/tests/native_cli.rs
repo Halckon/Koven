@@ -2,12 +2,18 @@
 
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
+#[path = "native_cli/collection_iteration.rs"]
+mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/elvis_value_delivery.rs"]
+mod elvis_value_delivery;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
 mod nullable_elvis;
+#[path = "native_cli/nullable_subject_join.rs"]
+mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 #[path = "native_cli/safe_member.rs"]
@@ -43,8 +49,11 @@ mod lambda_tail_inference;
 mod loop_stack_slots;
 #[path = "native_cli/map_membership.rs"]
 mod map_membership;
+// SPEC-0973：顺序容器包含性 `in` / `!in`。
 #[path = "native_cli/numeric_iteration.rs"]
 mod numeric_iteration;
+#[path = "native_cli/sequential_membership.rs"]
+mod sequential_membership;
 #[path = "native_cli/string_builder.rs"]
 mod string_builder;
 #[path = "native_cli/structural_map_keys.rs"]
@@ -77,6 +86,9 @@ mod recursive_class_refine;
 
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
+// SPEC-0980：koven.algorithms 只读集合算法批次 A。
+#[path = "native_cli/collection_algorithms.rs"]
+mod collection_algorithms;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
@@ -95,10 +107,14 @@ mod text_bytes;
 
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/comparable_scalar_text.rs"]
+mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_place_internal_errors.rs"]
+mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
 #[path = "native_cli/float_conversion.rs"]
@@ -119,6 +135,8 @@ mod io_stdin;
 mod io_stdout;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
+#[path = "native_cli/macos_leaks.rs"]
+mod macos_leaks;
 #[path = "native_cli/math.rs"]
 mod math;
 #[path = "native_cli/nested_field_assignment.rs"]
@@ -138,8 +156,22 @@ mod net_stream_io;
 mod net_stream_ipv6;
 #[path = "native_cli/net_stream_leaks.rs"]
 mod net_stream_leaks;
+#[path = "native_cli/net_udp.rs"]
+mod net_udp;
+#[path = "native_cli/net_udp_datagram.rs"]
+mod net_udp_datagram;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_udp_faults.rs"]
+mod net_udp_faults;
+#[path = "native_cli/net_udp_ipv6.rs"]
+mod net_udp_ipv6;
+#[path = "native_cli/net_udp_leaks.rs"]
+mod net_udp_leaks;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/preload_shim.rs"]
+mod preload_shim;
 #[path = "native_cli/propagation_operands.rs"]
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
@@ -172,6 +204,9 @@ mod nullable_result_propagation;
 
 #[path = "native_cli/result_payload_composition.rs"]
 mod result_payload_composition;
+
+#[path = "native_cli/result_nullable_string_payload.rs"]
+mod result_nullable_string_payload;
 
 #[path = "native_cli/sequence_result_propagation.rs"]
 mod sequence_result_propagation;

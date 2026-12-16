@@ -5,7 +5,8 @@ impl Checker<'_> {
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn check_call_inner(
         &mut self,
         id: ExpressionId,
-        callee: ExpressionId,
+        // SPEC-0973：顺序容器 `in` 的二元节点没有 callee，操作数即按源码顺序的实参。
+        callee: Option<ExpressionId>,
         arguments: &[crate::parser::CallArgument],
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
@@ -45,7 +46,10 @@ impl Checker<'_> {
             });
         }
         let prior_callback = self.begin_callback_prefix(call, arguments);
-        let prior_named = self.begin_named_callable_prefix(call, callee, arguments, &state);
+        let prior_named = match callee {
+            Some(callee) => self.begin_named_callable_prefix(call, callee, arguments, &state),
+            None => self.named_callable_prefix.take(),
+        };
         let mut receiver_expression = None;
         let consume = self.typed.map_consume(call).is_some();
         let mut receiver_admitted = true;
@@ -117,13 +121,17 @@ impl Checker<'_> {
                 crate::type_checking::UnitCallReceiverOrigin::ImplicitThis(_) => Flows::next(state),
             }
         } else {
-            let site = arguments
-                .is_empty()
-                .then(|| self.computed_call_site(call, callee))
-                .flatten();
-            let (flows, site) = self.check_computed_callee(site, callee, state)?;
-            computed = site;
-            flows
+            if let Some(callee) = callee {
+                let site = arguments
+                    .is_empty()
+                    .then(|| self.computed_call_site(call, callee))
+                    .flatten();
+                let (flows, site) = self.check_computed_callee(site, callee, state)?;
+                computed = site;
+                flows
+            } else {
+                Flows::next(state)
+            }
         };
         let mut normal_member = None;
         if receiver_admitted
@@ -134,7 +142,8 @@ impl Checker<'_> {
             self.apply_receiver_contract(contract, next)?;
             normal_member = self.normal_member_receiver(id, arguments, first_receiver, next);
         }
-        if let Some(operand) = receiver_expression.or(receiver_contract.is_none().then_some(callee))
+        if let Some(operand) =
+            receiver_expression.or(callee.filter(|_| receiver_contract.is_none()))
         {
             self.hold_call_closure(call, operand, receiver_contract.is_none(), &mut flows)?;
         }
@@ -508,7 +517,7 @@ impl Checker<'_> {
         let no_carry_return = self.no_carry_released(no_carry_return, &flows);
         for expression in receiver_expression
             .into_iter()
-            .chain(receiver_contract.is_none().then_some(callee))
+            .chain(callee.filter(|_| receiver_contract.is_none()))
             .chain(arguments.iter().map(|argument| argument.value))
         {
             self.release_last_closure_use(expression, &mut flows)?;

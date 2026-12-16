@@ -152,6 +152,8 @@ impl Checker<'_> {
             } => {
                 if self.is_infix_map_membership(id) {
                     self.check_map_membership(id, left, right, state)
+                } else if let Some(arguments) = self.sequential_membership_arguments(id) {
+                    self.check_call(id, None, &arguments, state)
                 } else if self.uses_string_binary_operands(left, operator, right) {
                     self.check_binary_read(id, left, right, state)
                 } else {
@@ -194,7 +196,7 @@ impl Checker<'_> {
             } => self.check_member_expression(id, receiver, name_span, state, usage),
             Expression::Call {
                 callee, arguments, ..
-            } => self.check_call(id, callee, &arguments, state),
+            } => self.check_call(id, Some(callee), &arguments, state),
             Expression::Index { receiver, index } => {
                 if self.element_place_descriptor(id)?.is_some() {
                     return self.check_element_expression(id, state, usage);

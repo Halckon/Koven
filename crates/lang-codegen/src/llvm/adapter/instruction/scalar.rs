@@ -107,6 +107,8 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 FloatOperator::Maximum => {
                     self.float_intrinsic("llvm.maximum", &[left, right], &name)?
                 }
+                // SPEC-0974：按位宽降为 libm `pow`/`powf`；Linux 链接已带 `-lm`。
+                FloatOperator::Pow => self.float_intrinsic("llvm.pow", &[left, right], &name)?,
                 unary => {
                     return Err(unsupported(&format!(
                         "floating {unary:?} has extra operand"

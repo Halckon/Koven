@@ -1,5 +1,8 @@
 //! Storage planning excludes only the non-value expressions of selected static calls.
-use lang_frontend::{ast::ExpressionId, parser::Expression};
+use lang_frontend::{
+    ast::ExpressionId,
+    parser::{BinaryOperator, Expression},
+};
 
 use super::*;
 
@@ -55,8 +58,14 @@ pub(in crate::ssa::unit_plan) fn static_call_callees_within(
         if !span_contains(span, node.span()) {
             continue;
         }
-        let Expression::Call { callee, .. } = node.payload() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, node.span()));
+        let callee = match node.payload() {
+            Expression::Call { callee, .. } => callee,
+            // SPEC-0973：顺序容器 `in` 登记的调用没有 callee 表达式。
+            Expression::Binary {
+                operator: BinaryOperator::In | BinaryOperator::NotIn,
+                ..
+            } => continue,
+            _ => return Err(lowering_error(LoweringErrorKind::MissingFact, node.span())),
         };
         if let Some(symbol) = companion {
             let Some(qualifier) = companion_qualifier(parsed, typed, expression, *callee, symbol)?

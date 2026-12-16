@@ -47,6 +47,12 @@ def select_probes(names):
     return selected
 
 
+def select_all_run_ok():
+    """SPEC-0953：按 oracle 全集选择，新增 run_ok probe 自动进入门禁。"""
+    probes = load_expectations(ROOT / "conformance" / "expectations.json")["probes"]
+    return select_probes(sorted(name for name, spec in probes.items() if spec["kind"] == "run_ok"))
+
+
 def verify_exports(export, probes):
     labels = {f"{name}-{mode}" for name in probes for mode in ("single", "project")}
     if {path.name for path in export.iterdir()} != labels:
@@ -166,10 +172,14 @@ def main():
     parser.add_argument("--exporter", type=Path, help="reuse a lang-codegen library test binary built from this checkout")
     parser.add_argument("--require-user-asan", action="store_true",
                         help="require a user ASan insertion witness in every selected layout")
-    parser.add_argument("probes", nargs="+", metavar="PROBE")
+    parser.add_argument("--all-run-ok", action="store_true",
+                        help="select every original probe whose conformance oracle is run_ok")
+    parser.add_argument("probes", nargs="*", metavar="PROBE")
     args = parser.parse_args()
+    if args.all_run_ok == bool(args.probes):
+        parser.error("pass either --all-run-ok or an explicit probe list")
     try:
-        probes = select_probes(args.probes)
+        probes = select_all_run_ok() if args.all_run_ok else select_probes(args.probes)
         identities = check_batch(args.artifacts.resolve(), probes, args.exporter.resolve() if args.exporter else None)
         if args.require_user_asan:
             missing = sorted(row["case"] for row in identities if row["asan_witness"] is None)

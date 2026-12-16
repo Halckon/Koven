@@ -356,7 +356,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             } if let Some(selection) = self.checker.elvis_selection(id, left)? => {
                 self.plan_elvis(id, left, right, selection, state)
             }
-            Expression::Binary { left, right, .. } if self.checker.is_infix_map_membership(id) => {
+            // SPEC-0973：顺序容器 `in` 与 Map 中缀同为两侧 Borrow 的查询，析构点同在 CallReturn。
+            Expression::Binary { left, right, .. }
+                if self.checker.is_infix_map_membership(id)
+                    || self.checker.sequential_membership_arguments(id).is_some() =>
+            {
                 self.map_query(id, [left, right], state)
             }
             Expression::Binary {
@@ -368,8 +372,19 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 if !self.expression(left, DropExpressionUse::Read, state)? {
                     return Ok(false);
                 }
-                let mut continuing = vec![state.clone()];
+                // SPEC-0964: an owned call-temporary Elvis ends bindings that are dead
+                // after the join on each edge, so a fallback's last use cannot leave the
+                // other edge without its cleanup.
+                let branch_cleanup = self.checker.owned_call_elvis(id, left)?;
+                let mut present = state.clone();
+                if branch_cleanup {
+                    self.drop_branch_exit(id, 0, &mut present);
+                }
+                let mut continuing = vec![present];
                 if self.expression(right, DropExpressionUse::Read, state)? {
+                    if branch_cleanup {
+                        self.drop_branch_exit(id, 1, state);
+                    }
                     continuing.push(std::mem::take(state));
                 }
                 *state = self.merge_observed_values(continuing);

@@ -30,10 +30,10 @@ impl BuiltinType {
             || matches!(self, Self::Float | Self::Double | Self::Unit)
     }
 
-    /// SPEC-0900：当前原生可排序的内建 Comparable 类型（整数、`Char`、浮点）。
-    /// Guide 03 中 `String` 也满足 Comparable，但字符串排序尚未接通，暂不计入。
+    /// SPEC-0900/0962：Guide 03 中可排序的内建 Comparable 类型（整数、`Char`、浮点、`String`）。
     pub(in crate::type_checking) fn has_comparable_implementation(self) -> bool {
-        is_integer_builtin(self) || matches!(self, Self::Char | Self::Float | Self::Double)
+        is_integer_builtin(self)
+            || matches!(self, Self::Char | Self::Float | Self::Double | Self::String)
     }
 }
 
@@ -358,7 +358,7 @@ pub(super) fn is_hashable_type<'a>(
     true
 }
 
-/// SPEC-0900：Guide 03 Comparable 的当前原生子集——内建整数、`Char`、浮点，以及带
+/// SPEC-0900/0962：Guide 03 Comparable——内建整数、`Char`、浮点、`String`，以及带
 /// `Comparable` 上界的类型参数。
 pub(super) fn is_comparable_type(
     types: &UnitTypeTable,

@@ -54,7 +54,10 @@ impl CompilationUnitOwnership {
                     && dataflow.prepared_loop_resources.is_empty()
             })
             .and_then(|_| dataflow.deferred.pop());
-        let raw_complete = dataflow.deferred.is_empty() && when_observation.is_none();
+        let covered_loop_markers = Self::take_covered_loop_markers(successful, &mut dataflow);
+        let raw_complete = dataflow.deferred.is_empty()
+            && when_observation.is_none()
+            && covered_loop_markers.is_empty();
         let mut capture = capture;
         capture.filter_unvisited(&dataflow.visited_lambdas, dataflow.short_circuits.is_some());
         let captures = if successful {
@@ -543,6 +546,7 @@ impl CompilationUnitOwnership {
             deferred: {
                 let mut deferred = dataflow.deferred;
                 deferred.extend(covered_resource_markers);
+                deferred.extend(covered_loop_markers);
                 deferred.extend(covered_when);
                 deferred
             },

@@ -80,6 +80,24 @@ pub(super) fn string_binary_contract(
     )
 }
 
+/// SPEC-0962：String 排序只接受同型非空 String view 与 `<`/`<=`/`>`/`>=`，结果为 Boolean。
+pub(super) fn string_order_contract(
+    module: &Module,
+    function: &Function,
+    operator: ComparisonOperator,
+    left: EntityId,
+    right: EntityId,
+    results: &[EntityType],
+) -> bool {
+    let left_ty = string_view_type(module, function, left, false);
+    !matches!(
+        operator,
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual
+    ) && left_ty.is_some()
+        && string_view_type(module, function, right, false) == left_ty
+        && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
+}
+
 fn string_view_type(
     module: &Module,
     function: &Function,

@@ -1,5 +1,6 @@
 //! SPEC-0927：`koven.net` 的 release token 与 socket 原语名。全部是源私有符号：
 //! 不进入全局查找，也不经授权源所在 package 的 import 导出，只在授权源内按名解析。
+//! SPEC-0992（NET2）追加 UDP 的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
@@ -17,6 +18,9 @@ pub(crate) struct NetSymbols {
     pub(crate) write: ExternalSymbolId,
     pub(crate) shutdown_write: ExternalSymbolId,
     pub(crate) peer_addr: ExternalSymbolId,
+    pub(crate) udp_open: ExternalSymbolId,
+    pub(crate) send_to: ExternalSymbolId,
+    pub(crate) receive_from: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -35,6 +39,9 @@ impl NameEnvironment {
             write: self.register_hidden("netWrite", ExternalSymbolKind::Function),
             shutdown_write: self.register_hidden("netShutdownWrite", ExternalSymbolKind::Function),
             peer_addr: self.register_hidden("netPeerAddr", ExternalSymbolKind::Function),
+            udp_open: self.register_hidden("netUdpOpen", ExternalSymbolKind::Function),
+            send_to: self.register_hidden("netSendTo", ExternalSymbolKind::Function),
+            receive_from: self.register_hidden("netReceiveFrom", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -48,6 +55,9 @@ impl NameEnvironment {
             symbols.write,
             symbols.shutdown_write,
             symbols.peer_addr,
+            symbols.udp_open,
+            symbols.send_to,
+            symbols.receive_from,
         ]);
         symbols
     }

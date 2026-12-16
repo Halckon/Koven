@@ -291,6 +291,16 @@ impl Checker<'_> {
                                 self.temporary_projection_owner(contract.argument().expression())?
                             {
                                 UnitLoanTarget::Temporary(owner)
+                            } else if self
+                                .is_element_field_projection(contract.argument().expression())?
+                            {
+                                // The place model has no field step after an index, so
+                                // this loan has no proven origin yet (SPEC-0961).
+                                return self.emit_borrow_binding_diagnostic(
+                                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                                    "borrowing a field of a container element is not yet supported",
+                                    contract.argument_span(),
+                                );
                             } else {
                                 return Err(OwnershipCheckingError::InvalidUnitArgumentPlace {
                                     source_unit: contract.argument().source_unit().index(),

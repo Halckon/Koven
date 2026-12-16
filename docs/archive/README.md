@@ -76,3 +76,6 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.88 目录枚举启用账本](migrations/v0.88-enablement.md)
 - [v0.89 可信标准扩展与 lambda 结果参与泛型推导启用账本](migrations/v0.89-enablement.md)
 - [v0.90 非空 mapOf 与 exitProcess 启用账本](migrations/v0.90-enablement.md)
+- [v0.91 只读集合算法与高层基础 API 启用账本](migrations/v0.91-enablement.md)
+- [v0.92 顺序容器包含性与 pow 扩展启用账本](migrations/v0.92-enablement.md)
+- [v0.93 koven.net 同步未连接 UDP 启用账本](migrations/v0.93-enablement.md)

@@ -70,6 +70,7 @@ mod research_zero;
 mod resource_state;
 pub(super) mod rotation_candidate;
 mod scope_escape;
+mod sequential_membership;
 use receiver::ReceiverContext;
 pub(super) mod conditional_break;
 pub(super) mod finite_mode;
@@ -532,9 +533,11 @@ pub(super) fn analyze(
     let conditional_break_pending = conditional_break_pending.and_then(|pending| {
         pending.veto_or_keep(&mut diagnostics, deferred.is_empty() && type_facts_valid)
     });
-    // Once all sources have contributed, a sole sealed when obligation
-    // must not erase unrelated ordinary facts. Keep the original marker
-    // visible to every alternate intake and to raw analysis consumers.
+    // Once all sources have contributed, a sole sealed when obligation or
+    // covered prepared loop resource markers must not erase unrelated ordinary
+    // facts (such as standard library range_uses required by iterations_are_valid).
+    // Keep the original markers visible to every alternate intake and to raw
+    // analysis consumers.
     let when_observation = when_observation.filter(|row| {
         diagnostics.is_empty()
             && type_facts_valid
@@ -542,7 +545,17 @@ pub(super) fn analyze(
             && prepared_loop_resources.is_empty()
             && deferred.as_slice() == [row.marker]
     });
-    let ordinary_deferred = if when_observation.is_some() {
+    let covered_loop_resources = diagnostics.is_empty()
+        && type_facts_valid
+        && prepared_partial_resources.is_empty()
+        && !prepared_loop_resources.is_empty()
+        && deferred.len() == prepared_loop_resources.len()
+        && deferred.iter().all(|marker| {
+            prepared_loop_resources
+                .get(&marker.expression())
+                .is_some_and(|row| row.marker == *marker)
+        });
+    let ordinary_deferred = if when_observation.is_some() || covered_loop_resources {
         &[][..]
     } else {
         deferred.as_slice()

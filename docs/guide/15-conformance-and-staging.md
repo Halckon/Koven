@@ -1,8 +1,8 @@
-# Koven v0.90：一致性、Phase 与实施边界
+# Koven v0.93：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.90） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.90 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -502,3 +502,34 @@ v0.90 继承 v0.89：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](1
 与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
 （不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
 Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，本版前端定型已交付，native 暂报 UnsupportedNode（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md) 与[已知限制页](../tutorials/known-limitations.md#非空-mapof--mutablemapof)）。
+
+## v0.91 启用边界
+
+v0.91 继承 v0.90：[可信扩展声明](05-declarations-callables.md#可信扩展声明)的 receiver 集合增加 `Map<K, V>`、`MutableMap<K, V>`；
+`koven.algorithms` 发布[只读集合算法与高层基础 API](12-collections-destructuring.md#只读集合算法与高层基础-api)：
+`Array`/`List`/`MutableList`/`View` 同签名的 `map`、`fold`（owned 交接，累加器暂限 `Copyable`）、`contains`、`indexOf`、`isEmpty`、`isNotEmpty`、
+`forEach`、`forEachIndexed`、`any`、`all`、`none`、`count`，以及 `Map`/`MutableMap` 的 `isEmpty`、`isNotEmpty`、`forEach`、
+`containsKey`（`contains` 的别名），并统一回调合同（Borrow 回调与元素、升序或插入序、短路、receiver 共享借用、回调内
+`return` 只结束本次回调、Abort 不展开）。不新增语法与诊断码。顺序容器 `in`/`!in`、`MoveOnly` 累加器 `fold`、原地算法与
+`first`/`last` 不在本版。Phase 2 覆盖 Map receiver 准入与标准源成员定型，Phase 3 覆盖回调与 receiver 借用，Phase 4/5 复用既有调用、
+闭包与迭代 lowering。
+
+## v0.92 启用边界
+
+v0.92 继承 v0.91：顺序容器（`Array`/`List`/`MutableList`/`View`）新增编译器预声明的[包含性 `in`/`!in`](12-collections-destructuring.md#顺序容器包含性)
+（无需 import；`T : Equatable`；左侧整数字面量随元素类型定型，Map `in` 的同一规则一并写明；先左后右各求值一次；按 `contains` 合同以 `==` 比较，浮点沿用 IEEE 754；可空容器不解包，报 L0084）；
+`koven.math` 发布 `Double`/`Float` 的可信扩展 [`pow`](13-program-runtime-standard-library.md#基础数学-kovenmath)（浮点与 `Int` 指数各一重载，
+特殊值按 C11 附录 F、与 Kotlin/JVM 不同，不 abort；`Float.pow(Int)` 经 `Double` 计算后收窄）。不新增语法与诊断码。`when` 分支条件中的顺序容器 `in`、扩展属性（`absoluteValue`、`sign`）与
+`koven.time` 不在本版。Phase 2 覆盖包含性定型与 `pow` 的标准源授权，Phase 3 覆盖两侧借用，Phase 4/5 复用既有调用 lowering 并新增 `pow` runtime 入口。
+
+## v0.93 启用边界
+
+v0.93 继承 v0.92，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+同步未连接 UDP：`UdpSocket` 的 bind、localAddr、sendTo、receiveFrom、close 与接收结果 `Datagram`（count、source、
+truncated）。整报发送、空数组发出零长度数据报、截断只报 `truncated`、空接收数组为 InvalidInput 且不取走报文、
+宿主已取走报文后来源不可表示时数组前缀可能已被覆盖。`NetErrorKind` 不追加 case。socket 系统调用（含数据报
+socket 的创建与绑定、sendTo、receiveFrom）仍只经 runtime 平台适配层，不开放用户 FFI。连接式 UDP（connect、send、
+receive、peerAddr）、组播与广播、IPv6 zone/scope、主机名解析、超时与取消、非阻塞与异步、地址复用等平台选项、
+缓冲区大小调节、原报文长度、带范围的发送重载、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的
+owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。Phase 2 覆盖标准源授权与新增隐藏原语的签名，
+Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增数据报 socket 的 runtime 入口。

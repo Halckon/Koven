@@ -78,6 +78,7 @@ mod receiver_recovery;
 #[cfg(test)]
 mod replay_cost;
 mod safe_member;
+mod sequential_membership;
 mod string;
 mod thread;
 mod top_level;

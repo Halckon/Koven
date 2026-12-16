@@ -82,10 +82,10 @@ pub(super) fn check_call(
         let immutable = mode == Mode::Inout && !writable(&locals[local], field, receiver);
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
         let borrowed = mode == Mode::Own && !copy && locals[local].root != Root::Owned;
-        // 带 `&` 的实参：前端先在名称处判定可用（L0131），之后才判不可变（SPEC-0976）。只在确定
-        // 移出时提前：循环回边带来的可能移出，前端按首轮（根仍可用）先报不可变；内核的合流状态
-        // 区分不了回边与分支合流，分支合流后的可能移出仍按原有次序（已知差异，见 SPEC-0976）。
-        let marked_unavailable = name.is_some() && slots[local] == Availability::Empty;
+        // 带 `&` 的实参：前端先在名称处判定可用（L0131），之后才判不可变（SPEC-0976）。可能移出同样
+        // 提前（SPEC-1003）：投影按循环次序检查，首轮忽略回边，首轮的可能移出只来自分支合流；首轮
+        // 根仍可用的实参已在首轮报不可变，回边带来的可能移出不会越过它。
+        let marked_unavailable = name.is_some() && !available;
         let rejection = if borrowed {
             Some(("MOVE_BORROWED", None))
         } else if immutable && (!linear || available) && !marked_unavailable {

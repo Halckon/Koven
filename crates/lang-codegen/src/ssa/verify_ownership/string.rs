@@ -37,7 +37,9 @@ pub(super) fn apply(
                 errors,
             );
         }
-        Operation::StringConcat { left, right } | Operation::StringEqual { left, right } => {
+        Operation::StringConcat { left, right }
+        | Operation::StringEqual { left, right }
+        | Operation::StringCompare { left, right, .. } => {
             require_string_view(
                 module,
                 function,

@@ -19,7 +19,7 @@ use lang_frontend::{
 const ROOT: &str = "koven-std";
 
 /// CLI 追加的标准源码（`display` 由前端 `append_builtin_display` 在 text 之后追加）。
-pub(crate) const SOURCES: [(&str, &str); 12] = [
+pub(crate) const SOURCES: [(&str, &str); 14] = [
     (
         "koven/algorithms/ranges.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/ranges.ko"),
@@ -67,6 +67,14 @@ pub(crate) const SOURCES: [(&str, &str); 12] = [
     (
         "koven/system/system.ko",
         include_str!("../../../../../crates/lang-std/koven/system/system.ko"),
+    ),
+    (
+        "koven/algorithms/transforms.ko",
+        include_str!("../../../../../crates/lang-std/koven/algorithms/transforms.ko"),
+    ),
+    (
+        "koven/algorithms/iteration.ko",
+        include_str!("../../../../../crates/lang-std/koven/algorithms/iteration.ko"),
     ),
 ];
 
@@ -180,7 +188,13 @@ fn authorize(
                 .map_err(message)?;
             types.authorize_stderr_source(sources, id).map_err(message)
         }
-        "koven/math/math.ko" => types.authorize_math_source(sources, id).map_err(message),
+        // SPEC-0974：与 CLI 一致，math 源另取可信扩展身份以声明 `pow`。
+        "koven/math/math.ko" => {
+            types.authorize_math_source(sources, id).map_err(message)?;
+            types
+                .authorize_range_extension_source(sources, id)
+                .map_err(message)
+        }
         "koven/concurrent/concurrent.ko" => {
             names
                 .authorize_concurrent_source(sources, id)
@@ -201,6 +215,10 @@ fn authorize(
         }
         // SPEC-0969：与 CLI 一致，system 源独占进程退出原语。
         "koven/system/system.ko" => types.authorize_system_source(sources, id).map_err(message),
+        // SPEC-0980 / SPEC-0972：与 CLI 一致，只授予范围扩展身份（可信扩展来源）。
+        "koven/algorithms/transforms.ko" | "koven/algorithms/iteration.ko" => types
+            .authorize_range_extension_source(sources, id)
+            .map_err(message),
         other => Err(format!("unknown standard source {other}")),
     }
 }
