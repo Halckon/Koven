@@ -206,3 +206,7 @@ A（已连接 UDP）：
 | macOS arm64：`native_cli net_range`、`net_udp_connected*`、`net_udp_connected_leaks` | 未运行 | **待 macOS CI** |
 | IPv6：`net_udp_connected_ipv6` | 本机 environment blocked | 待 CI |
 | `python3 scripts/check_rust_sizes.py --base origin/main`、`python3 scripts/check_docs.py`、`cargo fmt --all -- --check` | 通过（2252 个 Markdown 文件） | — |
+| `cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 | — |
+| `cargo test -p lang-codegen --lib --no-fail-fast` | 4152 passed，0 failed，76 ignored | — |
+| `cargo test -p lang-frontend --lib` | 1275 passed，0 failed，15 ignored | — |
+| `cargo test -p lang-cli --bins --no-fail-fast` | 100 passed，2 failed：`project::tests` 的 2 例 `unreadable_*`（以 root 运行），环境失败 | — |
