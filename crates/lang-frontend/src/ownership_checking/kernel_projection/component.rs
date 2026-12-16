@@ -81,6 +81,7 @@ impl Builder<'_> {
         let mut current = expr;
         // 元素链上任一层带括号时，前端把 L0131 标在根名、L0136 标在整个下标表达式，起点不同。
         let mut grouped_root = false;
+        let mut enum_receiver = false;
         loop {
             current = match self.src.expression(current)?.payload() {
                 Expression::Member { receiver, .. }
@@ -91,9 +92,7 @@ impl Builder<'_> {
                             .aggregate_projection(self.src.id(current))
                             .is_some_and(|p| p.kind() == UnitAggregateProjectionKind::Field) =>
                 {
-                    if self.is_enum_receiver(*receiver) {
-                        return Ok(None);
-                    }
+                    enum_receiver |= self.is_enum_receiver(*receiver);
                     self.ungroup(*receiver)?
                 }
                 Expression::Index { receiver, index }
@@ -113,6 +112,9 @@ impl Builder<'_> {
         let Some(Val::Place(local, _)) = self.name(current)? else {
             return Ok(None);
         };
+        if enum_receiver && !self.shared_only.contains(&local) {
+            return Ok(None);
+        }
         let field: Option<FieldPlace> = if element {
             None
         } else {
@@ -131,19 +133,20 @@ impl Builder<'_> {
     }
 
     /// `SPEC-0935` 消费式 `when` 允许在变体分支内移出 `MoveOnly` 枚举的 payload 字段；
-    /// 影子内核尚未建模该规则，遇到枚举 receiver 的成员移出直接划为范围外。
+    /// 影子内核尚未建模该规则，遇到枚举或变体精化 receiver 的成员移出直接划为范围外。
     fn is_enum_receiver(&self, expr: ExpressionId) -> bool {
         let typed = self.src.typed;
         let Some(ty) = typed.expression_type(self.src.id(expr)) else {
             return false;
         };
-        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(ty) else {
-            return false;
-        };
-        typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|signature| signature.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass)
+        match typed.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { .. }) => true,
+            Some(UnitTypeKind::Nominal { declaration, .. }) => typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass),
+            _ => false,
+        }
     }
 }

@@ -1,0 +1,42 @@
+class Lease(val name: String) {
+    deinit() { println("drop " + this.name) }
+}
+
+class Stats(var count: Int)
+class Tracker(var stats: Stats)
+
+value class Token(val code: Int)
+
+enum class Job {
+    Pair2(primary: Lease, backup: Lease),
+    Single(only: Lease)
+}
+
+fun consumeLease(own l: Lease): Unit {
+    println("run " + l.name)
+}
+
+fun dispatch(own job: Job): Unit {
+    val guard = Lease("guard")
+    when (job) {
+        is Job.Pair2 -> {
+            val p = job.primary
+            consumeLease(p)
+        }
+        is Job.Single -> println("single")
+    }
+    println("after")
+}
+
+fun main(): Unit {
+    var tracker = Tracker(Stats(0))
+    val tok = Box(Token(7)).unbox()
+    val items = listOf(1, 2)
+    for (item in items) {
+        println("${item}")
+    }
+    dispatch(Job.Pair2(Lease("p1"), Lease("b1")))
+    tracker.stats.count = tracker.stats.count + 1
+    dispatch(Job.Single(Lease("s1")))
+    println("count=${tracker.stats.count},tok=${tok.code}")
+}

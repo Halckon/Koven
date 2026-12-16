@@ -112,6 +112,9 @@ fn v1_programs_export_verified_sanitizer_ir() {
         (program!("query_pipeline"), ExportKind::Ordinary),
         (program!("dag_refcount"), ExportKind::Ordinary),
         (program!("worker_pipeline"), ExportKind::Concurrent),
+        (program!("text_pipeline_v2"), ExportKind::Text),
+        (program!("enum_resource_custody"), ExportKind::Ordinary),
+        (program!("net_listener_lifecycle"), ExportKind::Net),
     ] {
         let project = format!("package app\n{source}");
         for (mode, root, path, text) in [
@@ -167,12 +170,16 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
             | "y04_take_for_println"
             | "y05_take_borrow_val_call"
             | "y06_take_borrow_val_for" => ExportKind::Ranges,
-            "z06_text_lines_split" => ExportKind::Text,
+            "z06_text_lines_split"
+            | "z31_text_search_trim"
+            | "z32_build_string"
+            | "z41_std_error_display" => ExportKind::Text,
             "z12_stderr_write" => ExportKind::Stderr,
             "z13_math_basics" => ExportKind::Math,
             "z07_io_path_join" => ExportKind::Path,
             "s02_pair_builtin" | "s03_to_pair" => ExportKind::Pair,
             "p27_thread" => ExportKind::Concurrent,
+            "z42_net_listener_loopback" | "z44_net_borrowed_addr_before_close" => ExportKind::Net,
             _ => ExportKind::Ordinary,
         };
         for (mode, root, path, text) in [
@@ -425,9 +432,9 @@ fn export_unit_ir(
                         render_process(owned_unit_process_program(&view, declaration.into()))
                     }
                 }
-                // 单文件入口下 kovenc 对 deferred 资源生命周期先走 prepared-resource 重试
-                // （SPEC-0971 条件关闭）；与生产共用同一程序。项目入口的准入另有条件，不在此猜测。
-                Err(owned) if root == "single" && matches!(kind, ExportKind::Net) => {
+                // 与 kovenc 生产路径一致：deferred 资源生命周期走 prepared-resource 重试，
+                // 与生产共用同一程序（覆盖 SPEC-0935/SPEC-0971/SPEC-0997 的单文件与项目入口）。
+                Err(owned) if !with_abort_location => {
                     render_process(prepared_resource_unit_program(
                         sources,
                         &inputs,

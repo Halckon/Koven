@@ -1,0 +1,12 @@
+class Boxed<T>(val value: T) {
+    companion {
+        fun <T> of(own v: T): Boxed<T> = Boxed<T>(v)
+    }
+}
+
+fun main(): Unit {
+    val b = Boxed.of<Int>(11)
+    if (b.value == 11) {
+        println("gen-companion")
+    }
+}

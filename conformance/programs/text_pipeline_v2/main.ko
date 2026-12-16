@@ -1,0 +1,58 @@
+import koven.text.*
+
+value class Metric(val count: Int, val sum: Int)
+
+fun <T : Equatable> matchesTag(actual: T, expected: T): Boolean = actual == expected
+
+fun parseLineValue(line: String): Result<Int, ParseError> {
+    val idx = line.indexOfBytes("=")
+    val key = line.sliceBytes(0, idx)
+    val keyStr = when (key) {
+        is Ok -> key.success.trim()
+        is Err -> return Ok(0)
+    }
+    if (!matchesTag(keyStr, "item")) {
+        return Ok(0)
+    }
+    val valSlice = line.sliceBytes(idx + 1, line.byteLength())
+    return when (valSlice) {
+        is Ok -> parseInt(valSlice.success.trim())
+        is Err -> Ok(0)
+    }
+}
+
+fun formatSummary(raw: String): Result<String, ParseError> {
+    var totalCount = 0
+    var totalSum = 0
+    val lines = raw.lines()
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i].trim()
+        if (!line.startsWith("#") && line.contains("=")) {
+            val v = parseLineValue(line)?
+            if (v > 0) {
+                totalCount = totalCount + 1
+                totalSum = totalSum + v
+            }
+        }
+        i = i + 1
+    }
+    val (sum, count) = Metric(totalCount, totalSum)
+    val out = buildString({ sb ->
+        sb.append("count=")
+        sb.append(count)
+        sb.append(",sum=")
+        sb.append(sum)
+    })
+    return Ok(out)
+}
+
+fun main(): Result<Unit, ParseError> {
+    val input = "  # header \n item = 10 \n skip = 99 \n item = 32 \n"
+    val summary = formatSummary(input)?
+    val chars = "ok!".toCharArray()
+    if (summary.endsWith("sum=42") && chars.size == 3) {
+        return Ok(println(summary))
+    }
+    return Ok(println("bad"))
+}
