@@ -355,7 +355,7 @@ impl PreparedPartialResource {
                 self.propagation_drops.as_slice(),
                 ordinary,
             ) {
-                (Some(id), [err], Some(normal)) => expected_at_close(id, err, &normal),
+                (Some(id), [err], Some(normal)) => expected_at_close(id, err, normal),
                 (Some(id), [b, a], None) if three => {
                     expected_at_close(id, b, &self.ordinary[0])
                         && expected_at_close(id, a, &self.ordinary[1])

@@ -9,6 +9,46 @@ pub(super) enum ResourceIntake<'a> {
 }
 
 impl ResourceIntake<'_> {
+    pub(super) fn allows_loop(
+        self,
+        view: &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
+    ) -> bool {
+        let Self::Project(project) = self else {
+            return matches!(self, Self::Single);
+        };
+        let Some(production_roots) = &project.production_loop_roots else {
+            return false;
+        };
+        // Only the exact one-row ordinary loop receipt may cross this host
+        // boundary. Keep owner and consuming helper in the loop's own root
+        // source; the selected production entry may call it from another file.
+        let mut callers = view.callers().values();
+        let Some(proof) = callers.next() else {
+            return false;
+        };
+        let source = proof.original().source_id();
+        if callers.next().is_some() || !production_roots.contains(&source) {
+            return false;
+        }
+        let index = view.names().names().index();
+        let unit = proof.callable().source_unit();
+        let Some(UnitTypeKind::Nominal { declaration, .. }) =
+            view.types().types().get(proof.resource())
+        else {
+            return false;
+        };
+        index
+            .source_units()
+            .get(unit.index())
+            .is_some_and(|row| row.id() == unit && row.source_id() == source)
+            && [*declaration, proof.callee()].into_iter().all(|id| {
+                index
+                    .declarations()
+                    .iter()
+                    .any(|row| row.id() == id && row.source_unit() == unit)
+            })
+    }
+
     pub(super) fn allows(
         self,
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,

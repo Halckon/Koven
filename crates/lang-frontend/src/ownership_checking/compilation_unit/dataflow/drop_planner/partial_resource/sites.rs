@@ -581,53 +581,55 @@ fn result_site(
     // acquisition's exact request operand, not just one of the same type.
     let mut between = None;
     let mut third_statement = None;
-    if derived.is_none() && (!ordinary || suffix_compare.is_some()) && observation.is_none() {
-        if let Some((a, middle, b, acquired)) = match locals {
+    if derived.is_none()
+        && (!ordinary || suffix_compare.is_some())
+        && observation.is_none()
+        && let Some((a, middle, b, acquired)) = match locals {
             [a, b] => Some((*a, None, *b, None)),
             [a, middle, b] => Some((*a, Some(*middle), *b, None)),
             [a, middle, b, acquired] => Some((*a, Some(*middle), *b, Some(*acquired))),
             _ => None,
-        } {
-            let shared = match middle {
-                Some(stmt) => {
-                    let Statement::LocalVariable { declaration } =
-                        ast.statements().get(stmt).ok()?.payload()
-                    else {
-                        return None;
-                    };
-                    let Item::Variable {
-                        kind: VariableKind::Val,
-                        name,
-                        ..
-                    } = ast.items().get(*declaration).ok()?.payload()
-                    else {
-                        return None;
-                    };
-                    Some(*checker.marker_symbol(*name)?)
-                }
-                None => None,
-            };
-            if let (Some(first), Some(next)) = (
-                result_root(checker, &[a], parameters, (requests, None)),
-                result_root(checker, &[b], parameters, (requests, shared)),
-            ) && first.companion
-                && next.companion
-                && first.root != next.root
-                && first.factory != next.factory
-                && first.acquisition != next.acquisition
-                && first.return_carrier == next.return_carrier
-            {
-                if let Some(shared) = shared {
-                    let place = checker.place(next.argument.expression()).ok()??;
-                    if !place.is_root() || place.root() != shared {
-                        return None;
-                    }
-                }
-                between = middle;
-                third_statement = acquired;
-                derived = Some(first);
-                second = Some(next);
+        }
+    {
+        let shared = match middle {
+            Some(stmt) => {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(stmt).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    kind: VariableKind::Val,
+                    name,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                Some(*checker.marker_symbol(*name)?)
             }
+            None => None,
+        };
+        if let (Some(first), Some(next)) = (
+            result_root(checker, &[a], parameters, (requests, None)),
+            result_root(checker, &[b], parameters, (requests, shared)),
+        ) && first.companion
+            && next.companion
+            && first.root != next.root
+            && first.factory != next.factory
+            && first.acquisition != next.acquisition
+            && first.return_carrier == next.return_carrier
+        {
+            if let Some(shared) = shared {
+                let place = checker.place(next.argument.expression()).ok()??;
+                if !place.is_root() || place.root() != shared {
+                    return None;
+                }
+            }
+            between = middle;
+            third_statement = acquired;
+            derived = Some(first);
+            second = Some(next);
         }
     }
     let mut member_statement = between;

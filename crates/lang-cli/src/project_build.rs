@@ -94,6 +94,8 @@ pub(crate) struct ProjectResourceSources {
     pub(crate) user_pair: Option<[SourceId; 2]>,
     pub(crate) users: Vec<SourceId>,
     pub(crate) standard: Vec<SourceId>,
+    // Host-issued root source IDs for production only; test discovery never gets this capability.
+    pub(crate) production_loop_roots: Option<Vec<SourceId>>,
     /// Exact embedded builtin Result source authorized during registry setup.
     pub(crate) builtin_result: Option<SourceId>,
 }
@@ -229,6 +231,7 @@ fn prepare_unit(
             user_pair,
             users,
             standard,
+            production_loop_roots: (mode == ProjectMode::Production).then(|| root_sources.clone()),
             builtin_result,
         }
     });

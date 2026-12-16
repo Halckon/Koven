@@ -710,8 +710,7 @@ impl Preparation {
         let (call, inner) = if let Some(result) = site.result {
             if !matches!(incoming.values.len(), 1..=3)
                 || reinit.is_some()
-                || result.comparison_tail
-                    && !result.second.is_some_and(|second| second.root == root)
+                || result.comparison_tail && result.second.is_none_or(|second| second.root != root)
                 || !arms[absent].is_some_and(|arm| {
                     continuation::matches_transfer(
                         checker,

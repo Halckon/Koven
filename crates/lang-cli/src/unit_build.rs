@@ -529,7 +529,7 @@ fn finish_checked_unit<'a>(
                     products: CheckedProducts::PreparedResource { typed, owned },
                 }));
             }
-            if matches!(intake, ResourceIntake::Single)
+            if !matches!(intake, ResourceIntake::Disabled)
                 && prepared_loop_resource_refine_view(
                     sources,
                     inputs,
@@ -538,7 +538,7 @@ fn finish_checked_unit<'a>(
                     &typed,
                     &owned,
                 )
-                .is_ok_and(|view| view.is_some())
+                .is_ok_and(|view| view.is_some_and(|view| intake.allows_loop(&view)))
             {
                 return Ok(CheckedAttempt::Continue(CheckedUnit {
                     names,
