@@ -171,6 +171,7 @@ fn v1_run_ok_probe_batch_exports_verified_ir() {
             "z13_math_basics" => ExportKind::Math,
             "z07_io_path_join" => ExportKind::Path,
             "s02_pair_builtin" | "s03_to_pair" => ExportKind::Pair,
+            "p27_thread" => ExportKind::Concurrent,
             _ => ExportKind::Ordinary,
         };
         for (mode, root, path, text) in [
@@ -355,6 +356,7 @@ fn export_unit_ir(
                     .authorize_range_extension_source(&sources, source)
                     .unwrap();
             }
+            (ExportKind::Pair, _) => names.authorize_pair_source(&sources, source).unwrap(),
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
