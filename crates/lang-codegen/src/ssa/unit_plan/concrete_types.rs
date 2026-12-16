@@ -144,19 +144,30 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::Array
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
+                | IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>
         {
-            // Only replace a direct element argument; frontend owns canonical type publication.
-            let [argument] = arguments.as_slice() else {
-                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            // Only replace direct element (or key/value) arguments; frontend owns canonical
+            // type publication.
+            let arity = match constructor {
+                IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => 2,
+                _ => 1,
             };
-            let argument =
-                resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)?;
+            if arguments.len() != arity {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             typed
                 .types()
                 .find(&UnitTypeKind::Intrinsic {
                     constructor: *constructor,
-                    arguments: vec![argument],
+                    arguments,
                 })
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))
         }

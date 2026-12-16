@@ -2,11 +2,6 @@
   "version": 1,
   "limitations": [
     {
-      "id": "non-empty-map-of",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "1\n"
-    },
-    {
       "id": "collection-map",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "6\n"
@@ -15,11 +10,6 @@
       "id": "collection-mutating-callback",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "3 2\n"
-    },
-    {
-      "id": "map-algorithms",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "a\n"
     },
     {
       "id": "generic-mutating-closure",

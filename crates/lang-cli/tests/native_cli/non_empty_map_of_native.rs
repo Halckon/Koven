@@ -1,8 +1,6 @@
 //! SPEC-0968 非空 `mapOf(p1, ..., pn)` / `mutableMapOf(...)` 的原生运行期语义（E3 Refine 层）。
 //! 每例都经单文件与项目两个入口构建运行，逐字节断言实际的求值、插入与析构顺序，而不只比较最终 Map 内容。
-use std::{ffi::OsStr, fs};
-
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 /// 实参全部从左到右求值后才插入：第三个实参的 `make 3` 先于重复键替换造成的 `drop 1`；
 /// 重复键替换值、保留首次插入位置（`a` 仍排第一），旧值析构恰一次，Map 结束时其余值各析构一次。
@@ -129,33 +127,18 @@ fn nullable_values_are_stored() {
     );
 }
 
-/// 拒绝对照：泛型函数里构造 Map 属于“泛型 Map 实例”缺口（空 `mapOf<K, V>()` 同样拒绝），
-/// 构建必须结构化失败，不能把实参当作空 Map 静默丢弃。
+/// 泛型被调方里的非空构造：`K`、`V` 在实例规划中替换为具体类型后按同一路径插入。
 #[test]
-fn generic_callee_construction_is_still_rejected_structurally() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    fs::write(
-        &source,
+fn generic_callee_builds_a_non_empty_map() {
+    assert_both_native_entries(
         r#"fun <K : Hashable, V> single(own k: K, own v: V): Map<K, V> {
     return mapOf(k to v)
 }
 fun main(): Unit {
     val s = single("a", 1)
-    println("${s.size}")
+    println("single ${s.size}")
 }
 "#,
-    )
-    .expect("source write");
-    let output = directory.join("out");
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
+        b"single 1\n",
+    );
 }

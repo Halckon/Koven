@@ -8,20 +8,8 @@
 
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
-带实参的 `mapOf("a" to 1, ...)` 在普通函数里已能原生构建；但写在泛型函数里（`K`、`V` 是类型形参）时，原生后端
-还不能为泛型 Map 实例生成代码（空 `mapOf<K, V>()` 同样如此），构建以 `UnsupportedNode` 失败。
-
-```koven limit-non-empty-map-of
-fun <K : Hashable, V> single(own k: K, own v: V): Map<K, V> { return mapOf(k to v) }
-fun main() { val m = single("a", 1); println("${m.size}") }
-```
-
-绕行：在用到具体类型的非泛型函数里直接构造。
-
-```koven fix-non-empty-map-of
-fun single(own k: String, own v: Int): Map<String, Int> { return mapOf(k to v) }
-fun main() { val m = single("a", 1); println("${m.size}") }
-```
+已解除：带实参的 `mapOf("a" to 1, ...)`／`mutableMapOf(...)` 在普通函数和泛型函数里都能原生构建运行
+（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）。本节只保留供旧链接定位，不再有限制条目。
 
 ## `koven.algorithms` 的 `map`
 
@@ -53,23 +41,6 @@ fun main() { var calls = 0; val total = listOf(1, 2).fold(0) { acc, x -> calls =
 
 ```koven fix-collection-mutating-callback
 fun main() { val xs = listOf(1, 2); var calls = 0; var total = 0; for (x in xs) { calls = calls + 1; total = total + x }; println("${total} ${calls}") }
-```
-
-## `Map`/`MutableMap` 上的 `koven.algorithms` 成员
-
-`isEmpty`、`isNotEmpty`、`forEach`、`containsKey` 对 `Map`/`MutableMap` receiver 符合 Guide v0.91、
-`kovenc check` 通过，但它们是泛型 `Map<K, V>` 形参的函数，原生后端尚不能降级泛型 Map 形参，构建以
-`UnsupportedNode` 失败。
-
-```koven limit-map-algorithms
-import koven.algorithms.*
-fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.forEach { k, v -> println(k) } }
-```
-
-绕行：直接用内建 `size`、`contains` 与 `for ((key, value) in map)`。
-
-```koven fix-map-algorithms
-fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); for ((k, v) in m) { println(k) } }
 ```
 
 ## 把 mutating closure 交给泛型函数
