@@ -9,8 +9,8 @@ use crate::{
 };
 
 impl BodyChecker<'_> {
-    /// 右操作数是 Map 时检查键类型并登记 contains 描述符；否则返回 `None`，
-    /// 交回普通的二元运算检查。
+    /// 右操作数是 Map 时检查键类型并登记 contains 描述符；顺序容器交给 SPEC-0973 的检查；
+    /// 否则返回 `None`，交回普通的二元运算检查。
     pub(super) fn check_map_membership(
         &mut self,
         source: SourceUnitId,
@@ -23,7 +23,12 @@ impl BodyChecker<'_> {
             return Ok(None);
         }
         let Some((_, key_type, _)) = self.map_parts(right_result.ty) else {
-            return Ok(None);
+            return self.check_sequential_membership(
+                source,
+                expression,
+                (left, left_result),
+                (right, right_result),
+            );
         };
         if !self.is_error(left_result.ty)
             && !self.is_error(key_type)

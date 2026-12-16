@@ -445,15 +445,9 @@ impl<'a> CallablePlanner<'a> {
             .parsed
             .get(call.expression().source_unit().index())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let Expression::Call { arguments, .. } = parsed
-            .ast()
-            .expressions()
-            .get(call.expression().expression())
-            .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?
-            .payload()
-        else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        };
+        let arguments = call
+            .source_arguments(parsed)
+            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
         let signature = unit_callable_signature(self.typed, resolved.key().target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
         let target_substitutions = self.substitutions(resolved.key(), span)?;

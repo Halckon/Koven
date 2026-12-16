@@ -434,7 +434,7 @@ impl Checker<'_> {
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn check_call(
         &mut self,
         id: ExpressionId,
-        callee: ExpressionId,
+        callee: Option<ExpressionId>,
         arguments: &[crate::parser::CallArgument],
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {

@@ -184,6 +184,11 @@ pub(crate) fn append_project_standard_sources(
     types
         .authorize_math_source(sources, math)
         .map_err(UnitBuildError::StandardSource)?;
+    // SPEC-0974：math 源另取可信扩展身份以声明 `pow` 扩展；复用范围扩展身份，不新增授权种类，
+    // 也不授予 N1a producer 原语。
+    types
+        .authorize_range_extension_source(sources, math)
+        .map_err(UnitBuildError::StandardSource)?;
     descriptors.push(UnitSourceDescriptor::new(&root, MATH_PATH, math));
     // SPEC-0915：koven.concurrent 追加在末尾，既有标准 descriptor 位置不变。
     let concurrent = register(sources, descriptors.len(), CONCURRENT_PATH, CONCURRENT_TEXT)?;

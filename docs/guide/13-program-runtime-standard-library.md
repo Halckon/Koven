@@ -1,8 +1,8 @@
-# Koven v0.91：程序入口、Runtime 与标准库
+# Koven v0.92：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.91） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.91 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -514,9 +514,9 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 
 #### 基础数学 `koven.math`
 
-`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下表；`pow` 与其他
-以扩展形式出现的成员（如 `absoluteValue`、`sign`）随标量 receiver 的扩展声明另行启用。三角、指数与
-对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
+`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下面两表；v0.92 起 `pow` 以
+[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，其他以扩展属性形式出现的成员（如 `absoluteValue`、`sign`）
+随扩展属性另行启用。三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
 
 | 声明 | 类型 | 合同 |
 |---|---|---|
@@ -527,8 +527,26 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 | `floor(x)` / `ceil(x)` | `Float`、`Double` | 向负/正无穷取整，结果仍为浮点；NaN、无穷与 `±0.0` 原样返回 |
 | `round(x)` | `Float`、`Double` | 取最近整数，恰在两整数中间时取偶数（同 Kotlin `round`）；结果仍为浮点 |
 
-`Float` 重载按 `Float` 位宽计算与舍入，不经 `Double` 中转改变结果。除上表外，`koven.math` 不向未导入的
-文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
+`Float` 重载按 `Float` 位宽计算与舍入，不经 `Double` 中转改变结果。
+
+`pow` 扩展（v0.92，同样须 import `koven.math`）：
+
+| 声明 | 合同 |
+|---|---|
+| `borrow fun Double.pow(x: Double): Double`、`borrow fun Float.pow(x: Float): Float` | `this` 的 `x` 次幂 |
+| `borrow fun Double.pow(n: Int): Double`、`borrow fun Float.pow(n: Int): Float` | `this` 的 `n` 次幂；`n` 按其精确整数值参与，奇偶性与特殊值判定不因数值转换改变 |
+
+- 特殊值按 C11 附录 F 的 `pow`（IEEE 754-2008）：`y` 为 `±0` 时结果为 `1`（含 `this` 为 NaN）；`this` 为 `1` 时结果为 `1`
+  （含 `y` 为 NaN）；其余含 NaN 的情形为 NaN；有限负底数与有限非整数指数为 NaN；`(-1).pow(±∞)` 为 `1`；`±0`、`±∞` 底数
+  与 `±∞` 指数按该附录给出 `±0` 或 `±∞`，负底数的符号由整数指数的奇偶性决定。溢出得 `±∞`，下溢得 `±0` 或次正规数。
+  不 abort。`1.0.pow(NaN)` 与 `(-1.0).pow(±∞)` 为 `1`，与 Kotlin/JVM（`Math.pow` 为 NaN）不同。
+- 普通值的结果不保证正确舍入，也不保证跨平台逐位一致。
+- `Float.pow(x: Float)` 按 `Float` 位宽计算（`powf`）；`Float.pow(n: Int)` 是上文“`Float` 重载不经 `Double` 中转”的例外：
+  先把 `this` 与 `n` 精确转为 `Double` 计算，再按就近舍入收窄为 `Float`，以保持 `n` 的奇偶性（同 Kotlin/JVM）。
+
+除上述声明外，`koven.math` 不向未导入的文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
+`Double`/`Float` 没有同名成员 `pow`，按[查找规则](05-declarations-callables.md#可信扩展声明)直接选择扩展；
+`2.0.pow(3)` 选 `Int` 重载，`2.0.pow(3.0)` 选 `Double` 重载。
 
 #### 标准流与便利文件
 

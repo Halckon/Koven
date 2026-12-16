@@ -86,3 +86,14 @@ fun ceil(x: Double): Double = mathDoubleCeil(x)
 fun round(x: Float): Float = mathFloatRound(x)
 
 fun round(x: Double): Double = mathDoubleRound(x)
+
+// SPEC-0974：pow 可信扩展，须显式 import；特殊值按 C11 附录 F，见 Guide 13。
+borrow fun Double.pow(x: Double): Double = mathDoublePow(this, x)
+
+// Int 到 Double 精确，指数的奇偶性不因转换改变。
+borrow fun Double.pow(n: Int): Double = mathDoublePow(this, n.toDouble())
+
+borrow fun Float.pow(x: Float): Float = mathFloatPow(this, x)
+
+// Guide 13 的例外：经 Double 计算再就近收窄，保持 n 的奇偶性（n 先转 Float 会丢失奇偶）。
+borrow fun Float.pow(n: Int): Float = mathDoublePow(this.toDouble(), n.toDouble()).toFloat()

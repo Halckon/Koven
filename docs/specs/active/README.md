@@ -96,6 +96,10 @@
 [SPEC-0968：非空 mapOf / mutableMapOf（S6）](0968-non-empty-map-of.md)。
 [SPEC-0969：koven.system.exitProcess](0969-exit-process.md)。
 [SPEC-0980：owned 集合算法 S3 批次 A](0980-collection-algorithms-batch-a.md)。
+
+[SPEC-0973：顺序容器包含性 in / !in（F7）](0973-sequential-container-membership.md)。
+
+[SPEC-0974：koven.math 的 pow 可信扩展](0974-math-pow-extensions.md)。
 [SPEC-0972：forEach 与集合高层基础 API（L16）](0972-foreach-high-level-api.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
