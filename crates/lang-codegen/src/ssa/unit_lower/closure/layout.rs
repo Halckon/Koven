@@ -5,6 +5,7 @@ use super::*;
 use lang_frontend::parser::Statement;
 
 mod mutable_pointer_facts;
+mod nested_formal;
 use mutable_pointer_facts::MutablePointerLayoutFacts;
 
 #[allow(clippy::too_many_arguments)]
@@ -28,6 +29,7 @@ pub(in crate::ssa) fn declare(
     let mut local_initializers = BTreeMap::new();
     let mut iteration_elements = None;
     let mut mutable_layout = None;
+    let mut callback_arguments = None;
     for (ordinal, instance) in instances.iter().enumerate() {
         let item =
             lang_frontend::type_checking::UnitItemId::new(instance.source_unit(), instance.item());
@@ -95,7 +97,15 @@ pub(in crate::ssa) fn declare(
                         nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
                             .map(|shape| (parent_span, shape));
                 }
-                if parents.next().is_some() || (thin_parent.is_none() && !list) {
+                if parents.next().is_some()
+                    || (thin_parent.is_none()
+                        && !list
+                        && !callback_arguments
+                            .get_or_insert_with(|| {
+                                nested_formal::Arguments::index(parsed_by_source, typed, owned)
+                            })
+                            .admits(parsed, names, typed, owned, id, parent))
+                {
                     return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
                 }
                 Some(parent)
@@ -684,8 +694,29 @@ pub(in crate::ssa) fn declare(
                     checked,
                     Some(capture_layout::CapturedLayout::FactoryPointer)
                 );
-                let (ty, callable_view) =
-                    capture_layout::lower(module, types, typed, concrete, capture_span, checked)?;
+                // Reborrow the existing callable view as a shared reference. In particular,
+                // there is no owned callable to reopen or release in the capturing body.
+                let (ty, callable_view) = if enclosing.is_none()
+                    && checked.is_none()
+                    && crate::ssa::unit_plan::is_borrow_view_capture(
+                        typed,
+                        instance.key(),
+                        *capture,
+                        concrete,
+                    ) {
+                    (
+                        crate::ssa::unit_lower::callable_abi::view_type(
+                            module,
+                            typed,
+                            types,
+                            concrete,
+                            capture_span,
+                        )?,
+                        None,
+                    )
+                } else {
+                    capture_layout::lower(module, types, typed, concrete, capture_span, checked)?
+                };
                 factory_fields.record(factory, enclosing, (symbol, concrete, ty), capture)?;
                 let (ty, callable_view, concrete_view_source) = if capture.mode()
                     == ClosureCaptureMode::Shared
@@ -703,6 +734,26 @@ pub(in crate::ssa) fn declare(
                         capture_layout::shared_capture_storage(module, ty, span)?,
                     ),
                 };
+                // Range metadata never lives in a closure environment, owned or shared:
+                // refuse the capture here instead of failing the final type verifier.
+                let range = |id| {
+                    matches!(
+                        module.type_kind(id),
+                        Some(crate::ssa::model::SsaTypeKind::RangeView { .. })
+                    )
+                };
+                if range(ty)
+                    || matches!(
+                        module.type_kind(storage),
+                        Some(crate::ssa::model::SsaTypeKind::SharedReference { target })
+                            if range(*target)
+                    )
+                {
+                    return Err(lowering_error(
+                        LoweringErrorKind::UnsupportedNode,
+                        capture_span,
+                    ));
+                }
                 environment_fields.push(storage);
                 capture_types.push(ClosureCaptureType { mode, ty });
                 captures.push(CapturePlan {

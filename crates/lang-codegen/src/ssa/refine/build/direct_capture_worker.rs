@@ -76,7 +76,9 @@ impl Builder<'_, '_> {
                 .function_ids
                 .get(expected)
                 .is_none_or(|&ordinary| ordinary == input.worker)
-            || forwards.values().any(|&(_, function)| function == input.worker)
+            || forwards
+                .values()
+                .any(|&(_, function)| function == input.worker)
             || self.inputs.parameters.get(index) != Some(&formal)
             || self.inputs.modes.get(index) != Some(&ParameterMode::Borrow)
             || input.worker == input.thunk

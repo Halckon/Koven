@@ -695,12 +695,12 @@ impl<'a> CallablePlanner<'a> {
                 self.owned
                     .closure(lambda)
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-                let static_self = self
+                let source = self
                     .plan
                     .source(caller)
-                    .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?
-                    .static_self();
-                // A selected callback origin does not supply an ABI for captured Functions.
+                    .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+                let static_self = source.static_self();
+                // A captured Borrow formal reborrows the existing source ABI.
                 for capture in self.owned.captures_of(lambda) {
                     let ty = resolve_concrete_type(
                         self.typed,
@@ -709,7 +709,11 @@ impl<'a> CallablePlanner<'a> {
                         static_self,
                         capture.reference_span(),
                     )?;
-                    if contains_function(self.typed, ty) {
+                    if contains_function(self.typed, ty)
+                        && !super::borrow_view_capture::is_borrow_view_capture(
+                            self.typed, source, *capture, ty,
+                        )
+                    {
                         return Err(lowering_error(
                             LoweringErrorKind::UnsupportedNode,
                             capture.reference_span(),

@@ -121,8 +121,8 @@ pub(crate) fn resolve_concrete_type(
         }) => {
             let arguments = arguments
                 .iter()
-                .map(|argument| {
-                    resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)
+                .map(|&argument| {
+                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             typed
@@ -148,8 +148,8 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>
         {
-            // Only replace direct element (or key/value) arguments; frontend owns canonical
-            // type publication.
+            // Only direct arguments, in declaration order. A Map key and value are
+            // independent; neither may authorize substituting a nested template.
             let arity = match constructor {
                 IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => 2,
                 _ => 1,
@@ -159,8 +159,8 @@ pub(crate) fn resolve_concrete_type(
             }
             let arguments = arguments
                 .iter()
-                .map(|argument| {
-                    resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)
+                .map(|&argument| {
+                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             typed

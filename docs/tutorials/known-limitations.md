@@ -11,35 +11,18 @@
 已解除：带实参的 `mapOf("a" to 1, ...)`／`mutableMapOf(...)` 在普通函数和泛型函数里都能原生构建运行
 （见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）。本节只保留供旧链接定位，不再有限制条目。
 
-## `koven.algorithms` 的 `map`
+## `View` 上的 `koven.algorithms` 的 `map`
 
-`xs.map { ... }`（四种 receiver）符合 Guide v0.91，但其标准库实现要在 `List(size) { ... }` 的初始化闭包里调用
-`transform`，原生后端还没有“闭包捕获函数值”的 ABI，构建以 `UnsupportedNode` 失败。
+`List`／`Array`／`MutableList` 上的 `xs.map { ... }` 已能原生运行；`View` receiver 的标准库实现要把视图 `this`
+捕获进 `List(size) { ... }` 的初始化闭包，而原生后端不允许把视图存进闭包环境，构建以 `UnsupportedNode` 失败。
 
 ```koven limit-collection-map
-import koven.algorithms.map
-fun main() { val xs = listOf(1, 2, 3); val ys = xs.map { it * 2 }; println("${ys[2]}") }
+import koven.algorithms.*
+fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; println("${ys[1]}") }
 ```
 
 绕行：直接用 `List(size) { index -> ... }` 按索引构造。
 
 ```koven fix-collection-map
-fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size) { index -> xs[index] * 2 }; println("${ys[2]}") }
-```
-
-## 内层 lambda 捕获外层 lambda 的形参
-
-回调里再写一个捕获外层回调形参的 lambda（例如在 `forEach` 回调内调用 `count { y -> y <= x }`）时，
-原生后端尚不能降级，构建以 `UnsupportedNode` 失败。
-
-```koven limit-nested-capturing-lambda
-import koven.algorithms.*
-fun main() { val xs = listOf(1, 2); xs.forEach { x -> println("${xs.count { y -> y <= x }}") } }
-```
-
-绕行：外层改用 `for` 循环，只保留一层 lambda。
-
-```koven fix-nested-capturing-lambda
-import koven.algorithms.*
-fun main() { val xs = listOf(1, 2); for (x in xs) { println("${xs.count { y -> y <= x }}") } }
+fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size - 1) { index -> xs[index + 1] * 2 }; println("${ys[1]}") }
 ```

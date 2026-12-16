@@ -111,7 +111,7 @@ exclusive loan 在调用点激活。payload 为标量或普通 class 的 `Rc<T>`
 `for` 遍历（`Discard`/`Name`/`Destructure`，按 `iteration_cleanup_at` 消费退出序列）。`Box<T>`、递归装箱枚举与
 `Map` 核心操作（SPEC-0377）：支持 `Box(payload)` 构造（`HeapAllocate`）、`Box<T>?` 窄化与 `!!` 解包、含 `Box<T>`
 负载的递归/MoveOnly `enum class` case 构造（`TaggedConstruct`）与参数/返回传递，以及 `Map<K, V>` /
-`MutableMap<K, V>` 的空 `mapOf()`/`mutableMapOf()`（`MapConstruct`；v0.90 非空形式不准入，见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）、`.size`（`MapSize`）、`containsKey`（`MapContains`）
+`MutableMap<K, V>` 的空与非空 `mapOf()`/`mutableMapOf()`（`MapConstruct`；非空形式先求值全部 `Pair` 再逐个 `MapPut`，见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）、`.size`（`MapSize`）、`containsKey`（`MapContains`）
 与 `put`（`MapPut`）。[SPEC-0764](../specs/active/0764-recursive-class-refine-storage.md) 允许非泛型普通类的直接可空自引用字段，复用 Unit 已定义的可空堆句柄。复合 `class` 字段、通用 `Rc<T>` 负载与智能窄化接收者（SPEC-0378）：支持任意非递归 `storage_type`
 的 `class` 字段读取/替换与 `SharedHeapFieldLoan` 借用实参、任意非递归 `storage_type` 的 `Rc<T>` 负载与 `Rc<T>?` 证明视图、
 非条件位置的 MoveOnly 空值比较、智能窄化 `class` 接收者的成员调用以及完备双分支布尔字面量 `when`。MoveOnly 局部可变重赋值与

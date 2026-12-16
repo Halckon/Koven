@@ -1,7 +1,9 @@
 //! SPEC-0199 compilation-unit 可达 callable 与具体实例的确定性计划。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
+mod borrow_view_capture;
 mod call_routes;
+pub(in crate::ssa) use borrow_view_capture::is_borrow_view_capture;
 mod call_scope_index;
 mod callable_instances;
 mod concrete_types;

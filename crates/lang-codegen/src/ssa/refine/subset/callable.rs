@@ -32,6 +32,9 @@ impl Checker<'_, '_> {
         thunk.captures.iter().all(|capture| {
             capture.captured_view
                 || capture.callable_view.is_some()
+                || (capture.mode == ClosureCaptureMode::Shared
+                    && capture.borrow_kind == Some(LoanKind::Shared)
+                    && self.inputs.views.get(&capture.ty) == Some(&capture.target))
                 || self.storage_type(capture.ty)
         }) && self.statement(thunk.body)
     }

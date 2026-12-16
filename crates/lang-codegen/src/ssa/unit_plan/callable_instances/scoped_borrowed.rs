@@ -17,7 +17,9 @@ pub(crate) struct BorrowedCallbackCustody {
     pub(in crate::ssa) formation: UnitExpressionId,
     pub(in crate::ssa) callable: CallableToken,
     pub(in crate::ssa) argument_index: usize,
+    // Physical worker slot, including a trusted extension receiver when present.
     pub(in crate::ssa) parameter_index: usize,
+    pub(in crate::ssa) extension: Option<UnitSymbolId>,
     pub(in crate::ssa) worker: UnitFunctionInstanceKey,
     pub(in crate::ssa) formal: UnitSymbolId,
     pub(in crate::ssa) invokes: BTreeSet<UnitExpressionId>,
@@ -45,8 +47,11 @@ impl BorrowedCallbackCustody {
     /// The hop whose private variant serves `call`, searched through every level.
     pub(in crate::ssa) fn forward(&self, call: UnitExpressionId) -> Option<&BorrowedForward> {
         fn find(hops: &[BorrowedForward], call: UnitExpressionId) -> Option<&BorrowedForward> {
-            hops.iter()
-                .find_map(|hop| (hop.call == call).then_some(hop).or_else(|| find(&hop.forwards, call)))
+            hops.iter().find_map(|hop| {
+                (hop.call == call)
+                    .then_some(hop)
+                    .or_else(|| find(&hop.forwards, call))
+            })
         }
         find(&self.forwards, call)
     }
@@ -245,7 +250,8 @@ impl Evidence {
                         }
                         continue;
                     }
-                    let (id, argument_index, call_span) = (*calls.forwarded.get(&offsets(span))?)?;
+                    let (id, argument_index, call_span) =
+                        (*calls.forwarded.get(&offsets(span))?)?;
                     if !span_contains(worker_span, call_span)
                         || calls.nested_in_lambda(call_span)
                         || forwards.iter().any(|&(call, _)| call == id)
@@ -442,6 +448,9 @@ impl CallablePlanner<'_> {
                 argument_index,
                 // Entity slot of the callback formal in the lowered worker.
                 parameter_index: parameter_index + usize::from(extension),
+                extension: signature
+                    .extension_receiver_symbol()
+                    .filter(|_| extension && call.receiver().is_some()),
                 worker: worker.clone(),
                 formal,
                 invokes,
@@ -513,13 +522,21 @@ impl CallablePlanner<'_> {
                 || helper_formal.source_unit() != helper_source
                 || !matches!(
                     self.typed.types().get(parameter.ty()),
-                    Some(UnitTypeKind::Function { move_only: false, .. })
+                    Some(UnitTypeKind::Function {
+                        move_only: false,
+                        ..
+                    })
                 )
             {
                 return None;
             }
-            let (helper_invokes, helper_forwards) =
-                self.formal_tree(helper_source, helper_span, helper_formal, depth + 1, visited)?;
+            let (helper_invokes, helper_forwards) = self.formal_tree(
+                helper_source,
+                helper_span,
+                helper_formal,
+                depth + 1,
+                visited,
+            )?;
             // A helper stays visited: each appears once in the whole tree, so every
             // forwarding call names exactly one private variant.
             forwards.push(BorrowedForward {

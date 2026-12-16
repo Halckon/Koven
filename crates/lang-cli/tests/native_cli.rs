@@ -84,6 +84,8 @@ mod readonly_methods;
 #[path = "native_cli/recursive_class_refine.rs"]
 mod recursive_class_refine;
 
+#[path = "native_cli/e3_four_cases.rs"]
+mod e3_four_cases;
 #[path = "native_cli/generic_map_params.rs"]
 mod generic_map_params;
 #[path = "native_cli/generic_mutating_callback.rs"]

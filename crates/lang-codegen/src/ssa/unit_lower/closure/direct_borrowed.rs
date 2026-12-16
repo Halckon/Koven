@@ -65,11 +65,17 @@ impl Declaration {
         let variants = std::iter::once(self.worker)
             .chain(self.hops.iter().map(|hop| hop.function))
             .collect::<Vec<_>>();
-        let reached = |to| variants.iter().any(|&from| from != to && calls_exact(from, to));
+        let reached = |to| {
+            variants
+                .iter()
+                .any(|&from| from != to && calls_exact(from, to))
+        };
         if self.worker_route(site).is_none()
             || caller == self.worker
             || self.worker == self.thunk
-            || !variants.iter().all(|&id| complete(id) && id != caller && id != self.thunk)
+            || !variants
+                .iter()
+                .all(|&id| complete(id) && id != caller && id != self.thunk)
             || !complete(self.thunk)
             || !calls_exact(caller, self.worker)
             || !reached(self.thunk)
@@ -136,7 +142,11 @@ impl Declaration {
                 worker: self.worker,
                 thunk: self.thunk,
                 hop: None,
-                hops: self.hops.iter().map(|hop| (hop.call, hop.function)).collect(),
+                hops: self
+                    .hops
+                    .iter()
+                    .map(|hop| (hop.call, hop.function))
+                    .collect(),
             },
         )
     }
@@ -343,21 +353,22 @@ pub(in crate::ssa::unit_lower) fn declare(
             .ok_or_else(missing)?;
         let mut thunk_parameters = layout.capture_entry.clone();
         thunk_parameters.extend_from_slice(&layout.lambda_entry);
-        let register = |module: &mut Module, suffix: &str, parameter_types, return_types: Vec<_>| {
-            let result_builtin = return_types.is_empty().then_some(BuiltinType::Unit);
-            super::super::planned_declarations::register_checked_function_signature(
-                module,
-                super::super::planned_declarations::CheckedFunctionSignature {
-                    name: format!("{}.{suffix}", layout.name),
-                    receiver: None,
-                    return_types,
-                    parameter_types,
-                    result_builtin,
-                    borrow_return: None,
-                    span: layout.span,
-                },
-            )
-        };
+        let register =
+            |module: &mut Module, suffix: &str, parameter_types, return_types: Vec<_>| {
+                let result_builtin = return_types.is_empty().then_some(BuiltinType::Unit);
+                super::super::planned_declarations::register_checked_function_signature(
+                    module,
+                    super::super::planned_declarations::CheckedFunctionSignature {
+                        name: format!("{}.{suffix}", layout.name),
+                        receiver: None,
+                        return_types,
+                        parameter_types,
+                        result_builtin,
+                        borrow_return: None,
+                        span: layout.span,
+                    },
+                )
+            };
         let worker = register(module, "worker", parameters, worker_returns)?;
         let thunk = register(module, "thunk", thunk_parameters, thunk_returns.clone())?;
         let mut hops = Vec::new();

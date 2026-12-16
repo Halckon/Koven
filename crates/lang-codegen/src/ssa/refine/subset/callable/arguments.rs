@@ -110,8 +110,7 @@ impl Checker<'_, '_> {
                         .direct_capture_argument(
                             self.id(call),
                             self.id(value),
-                            // The builder numbers formals after an extension's receiver slot.
-                            parameter_index + usize::from(is_extension && index.is_some()),
+                            parameter_index + usize::from(is_extension),
                         )
                         .is_some()
                     {

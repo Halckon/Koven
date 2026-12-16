@@ -648,7 +648,11 @@ impl Builder<'_, '_> {
         let spliced = direct_capture
             .as_ref()
             .map(|capture| (capture.parameter, capture.slots.as_slice()))
-            .or_else(|| forward.as_ref().map(|(slot, _, slots)| (*slot, slots.as_slice())));
+            .or_else(|| {
+                forward
+                    .as_ref()
+                    .map(|(slot, _, slots)| (*slot, slots.as_slice()))
+            });
         let lowered = if let Some((parameter, slots)) = spliced {
             let mut lowered = Vec::new();
             for (index, slot) in lowered_slots.into_iter().enumerate() {

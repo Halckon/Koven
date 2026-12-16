@@ -34,15 +34,15 @@ H1–H4 是：预声明构造、不依赖 `vararg`；expected 流入直接写出
 
 | 项 | 证据 | 结果 |
 |---|---|---|
-| `mapOf("a" to 1, "b" to 2)` 定型 `Map<String, Int>`，按插入序遍历 | native_cli `non_empty_map_of::first_pair_types_the_map_without_context`（check） | 定型通过；遍历顺序需原生，未验（E3） |
+| `mapOf("a" to 1, "b" to 2)` 定型 `Map<String, Int>`，按插入序遍历 | native_cli `non_empty_map_of::first_pair_types_the_map_without_context`（check）；native_cli `non_empty_map_of_native::evaluates_every_pair_before_inserting_and_replaces_duplicates_in_place`（双入口遍历） | 通过（E3 原生） |
 | expected `Map<String, Long>` 使 `"a" to 1` 的 1 定型为 Long；expected `V?` 时 `null` 可作值 | `expected_map_type_flows_into_each_pair`、`explicit_type_arguments_and_generic_context_are_accepted`（check） | 通过 |
 | 无 expected 时第二个实参类型不同 → 类型错误（不求公共父类型）；`K` 非 Hashable → L0161 | `later_pairs_must_match_the_first_pair_type`（L0084）、`non_hashable_key_is_rejected`、`non_pair_and_untyped_null_first_pair_are_rejected`（非 Pair L0084；无上下文 null 由操作数报 L0083，不级联 L0126） | 通过 |
-| `mutableMapOf` 非空形式可继续 put/remove | `expected_map_type_flows_into_each_pair`（check 中 put） | 定型通过；原生未验（E3） |
-| 重复键：后者替换键与值、位置不变，旧键值各析构一次（用带 deinit 的 MoveOnly 值观察） | — | 未验：需原生（E3） |
-| 实参全部先求值再插入（带打印的实参观察顺序） | — | 未验：需原生（E3） |
-| 后一个实参 `?` 提前返回时前面已形成的 `Pair` 精确清理、Map 未构造 | `question_mark_in_a_later_entry_is_accepted`（check：所有权规划接受） | 前端通过；运行期清理未验（E3） |
+| `mutableMapOf` 非空形式可继续 put/remove | `expected_map_type_flows_into_each_pair`（check 中 put）；native_cli `non_empty_map_of_native::mutable_non_empty_map_supports_put_and_remove`（双入口） | 通过（E3 原生） |
+| 重复键：后者替换键与值、位置不变，旧键值各析构一次（用带 deinit 的 MoveOnly 值观察） | native_cli `non_empty_map_of_native::evaluates_every_pair_before_inserting_and_replaces_duplicates_in_place`（双入口逐行断言实际析构顺序） | 通过（E3 原生） |
+| 实参全部先求值再插入（带打印的实参观察顺序） | 同上（先打印全部 `key`/`make`，再 `built`） | 通过（E3 原生） |
+| 后一个实参 `?` 提前返回时前面已形成的 `Pair` 精确清理、Map 未构造 | `question_mark_in_a_later_entry_is_accepted`（check）；native_cli `non_empty_map_of_native::question_mark_cleans_only_formed_pairs_and_builds_no_map`（双入口：只析构已形成的 Pair，不出现 `built`） | 通过（E3 原生） |
 | Pair 实参按值移入，之后再用报移动后使用 | `pair_arguments_are_moved_into_the_map` | 通过 |
-| 原生构建结构化拒绝，不静默丢弃实参 | `native_build_reports_unsupported_instead_of_dropping_entries`（退出码 2、UnsupportedNode、无 InvalidModel）；`scripts/check_known_limitations.py` 复现 `non-empty-map-of` | 通过 |
+| 原生构建（E3 起取代原“结构化拒绝”项） | native_cli `non_empty_map_of_native::*` 8 项双入口运行；已知限制 `non-empty-map-of` 已删除 | 通过 |
 | 回归 | 见下 | 见下 |
 
 回归（2026-12-15，macOS arm64，本工作树独立 target，`-j 4` 顺序执行）：
@@ -54,7 +54,7 @@ H1–H4 是：预声明构造、不依赖 `vararg`；expected 流入直接写出
 
 ## 剩余不确定性
 
-- 原生交付依赖 Refine 层新增“非空 Map 构造：逐个拆 Pair 并 MapPut”，属于 E3，本片未做；运行期语义（插入序、
-  重复键替换与析构次数、实参先全部求值、`?` 时 Pair 清理）都没有原生证据。
+- 原生交付已由 E3 候选补齐（Refine 层先求值全部 Pair 再逐个 MapPut，复用既有 Pair 布局与 put 路径），
+  证据见上表 E3 行；仍待合入 main。
 - 旧的文件级 Phase 2 oracle（`type_checking/checker/map.rs`，仅测试用）未同步，仍拒绝带实参的构造。
 
