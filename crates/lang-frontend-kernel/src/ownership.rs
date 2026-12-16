@@ -5,6 +5,7 @@ use crate::graph::Validated;
 use crate::input::{
     Argument, Block, BlockId, Edge, Input, LocalId, Op, Root, Span, Statement, TypeClass,
 };
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 
 pub(crate) mod borrows;
@@ -156,11 +157,29 @@ fn visit_block(
     let checking = pass != FlowPass::Propagate;
 
     let mut needs_witness = false;
+    // 本块中已报告拒绝的语句（见下方写入的右值规则）。
+    let rejected = RefCell::new(Vec::new());
     for (index, stmt) in block.statements.iter().enumerate() {
-        let mut emit = |event| observe(index, event);
+        let mut emit = |event| {
+            if matches!(event, Rejected(_)) {
+                rejected.borrow_mut().push(index);
+            }
+            observe(index, event)
+        };
         if checking {
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
+        }
+        // 右值求值中已有拒绝的赋值，前端不再检查其目标（`finish_assignment`）：右值的操作在写入之前、
+        // 位于赋值语句区间之内，同块中这样的语句被拒绝时跳过这次写入；写入不改变状态（SPEC-1007）。
+        // 右值跨块（`if` 表达式）时不追溯。
+        if let Op::Write(_) = stmt.op
+            && rejected.borrow().iter().any(|&earlier| {
+                let inner = block.statements[earlier].span;
+                stmt.span.start <= inner.start && inner.end <= stmt.span.end
+            })
+        {
+            continue;
         }
         // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
         if let Op::Write(place) = stmt.op

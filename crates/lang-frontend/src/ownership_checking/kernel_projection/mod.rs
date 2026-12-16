@@ -222,8 +222,7 @@ struct Builder<'a> {
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
-    /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
-    /// （见 `abandon_pending`）。
+    /// 正在求值实参的调用（由外向内）；跳转时已求值的操作数仍交内核检查（见 `abandon_pending`）。
     pending: Vec<PendingCall>,
 }
 
