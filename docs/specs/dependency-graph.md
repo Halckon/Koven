@@ -219,6 +219,10 @@ subgraph Gactive["现行 active"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S0969["S0969<br/>koven.system.exitProcess"]
   S0971["S0971<br/>NET1 同步 TCP 流"]
+  S0972["S0972<br/>forEach 与集合高层基础 API（L16，不含 first/last）"]
+  S0973["S0973<br/>顺序容器包含性 in / !in（F7）"]
+  S0974["S0974<br/>koven.math 的 pow 可信扩展（E8 部分）"]
+  S0980["S0980<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -686,6 +690,10 @@ ARCH --> S0964
 | SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
 | SPEC-0969 | active | [0969-exit-process.md](active/0969-exit-process.md) |
 | SPEC-0971 | active | [0971-net1-tcp-stream.md](active/0971-net1-tcp-stream.md) |
+| SPEC-0972 | active | [0972-foreach-high-level-api.md](active/0972-foreach-high-level-api.md) |
+| SPEC-0973 | active | [0973-sequential-container-membership.md](active/0973-sequential-container-membership.md) |
+| SPEC-0974 | active | [0974-math-pow-extensions.md](active/0974-math-pow-extensions.md) |
+| SPEC-0980 | active | [0980-collection-algorithms-batch-a.md](active/0980-collection-algorithms-batch-a.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

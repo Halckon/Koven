@@ -354,8 +354,13 @@ fn export_unit_ir(
                 names.authorize_stderr_source(&sources, source).unwrap();
                 types.authorize_stderr_source(&sources, source).unwrap();
             }
-            (ExportKind::Math, _) => types.authorize_math_source(&sources, source).unwrap(),
-            (ExportKind::Pair, _) => names.authorize_pair_source(&sources, source).unwrap(),
+            // SPEC-0974：与宿主一致，math 源另取可信扩展身份以声明 `pow`。
+            (ExportKind::Math, _) => {
+                types.authorize_math_source(&sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(&sources, source)
+                    .unwrap();
+            }
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();

@@ -16,6 +16,13 @@
     "crates/lang-frontend/tests/type_checking.rs": 2251
   },
   "exceptions": {
+    "crates/lang-codegen/src/ssa/model.rs": {
+      "max_lines": 1002,
+      "reason": "SPEC-0974 只在 FloatOperator 增加 `Pow` 变体及其一行说明（1000→1002）；该枚举是 SSA 模型的封闭运算符集合，单独搬出一个变体会割裂同一类型。",
+      "owner": "lang-codegen SSA model",
+      "split_plan": "后续把 BinaryOperator/IntegerBitwiseOperator/FloatOperator/CheckedArithmeticOperator/ComparisonOperator 等运算符枚举整体迁到独立 `model/operator.rs`，按职责完整搬迁。",
+      "review": "SPEC-0974 自审核对新增两行仅为 `Pow` 变体与说明，无新职责；不声称独立评审。超过 1002 行或新增职责前重新审阅。"
+    },
     "crates/lang-codegen/src/ssa/unit_lower.rs": {
       "max_lines": 1336,
       "reason": "SPEC-0279 source ABI：planner首片1272已含原6行接线；本source ABI再净增53行，为layout/signature前置接线、具体Fn参数返回查询、source实例名称及lowerer状态/cleanup。算法位于callable_abi/layout/borrow/runtime/shared独立子模块。 SPEC-0288 第二轮：签名前置 Map result 类型规划、只读元数据交接和 Copyable promotion 接线；Map 算法在独立子模块。 SPEC-0288 第三轮：Map nullable promotion 按 Copyable/MoveOnly 路由，owned 路径复用 NullableWrap。",
