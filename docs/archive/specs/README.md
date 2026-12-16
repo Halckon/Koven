@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1007](1007-ownership-shadow-move-only-field-writes.md)：移动专属一级字段的写入照常投影，右值先移入字段。
+
 - [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md)：条件跨多块的循环，循环之后同样见一轮循环体中的移出。
 
 - [SPEC-1005](1005-ownership-shadow-folded-member-shared-uses.md)：同一调用中经成员折算的保留根，后续操作数只作共享使用时照常投影。

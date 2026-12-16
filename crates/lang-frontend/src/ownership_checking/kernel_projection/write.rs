@@ -3,8 +3,12 @@
 //! （L0135）和根的可用性（L0131）。右值先求值；它与 Copyable place 同类型，也是复制：跟踪槽初始化后
 //! 始终可用，复制也不是独占访问，不发操作。
 //!
-//! 范围外：移动专属字段的写入（须回收旧值）；出现在调用实参求值之中的写入（内核的调用内活跃借用表
-//! 看不到它）。持有中的借用局部按字段判定重叠。
+//! 移动专属的一级字段（SPEC-1007）：右值先移入字段（跟踪槽 `Op::Move`，从 Borrow 形参移出由内核报
+//! L0133），再同样投影为 `Op::Write`。分量从不单独移出（L0132），字段不会单独不可用，旧值的回收不影响
+//! 判定。
+//!
+//! 范围外：出现在调用实参求值之中的写入（内核的调用内活跃借用表看不到它）；移动专属字段的右值是
+//! 借用值，或右值跨块、形成 lambda。持有中的借用局部按字段判定重叠。
 use super::source::bytes;
 use super::{Builder, Val};
 use crate::ast::ExpressionId;
@@ -16,16 +20,37 @@ impl Builder<'_> {
         &mut self,
         target: ExpressionId,
         rhs: Val,
+        branched: bool,
         span: Span,
     ) -> Result<bool, String> {
         let Some((local, place, _)) = self.field_argument(target)? else {
             return Ok(false);
         };
-        if self.types[place.field.ty] != TypeClass::Copyable {
-            return Err("general: writes a move-only field".into());
-        }
+        let rhs = if self.types[place.field.ty] == TypeClass::Copyable {
+            rhs
+        } else {
+            // 前端在右值有诊断时不检查目标；内核只在同块中识别右值的拒绝（SPEC-1007），右值跨块或
+            // 形成 lambda 时目标与右值都出错会区间不同，报告范围外。
+            if branched {
+                return Err("general: move-only field write with a branching value".into());
+            }
+            self.move_into_field(rhs)?
+        };
         self.write(target, local, Some(place), rhs, span)?;
         Ok(true)
+    }
+
+    /// 移动专属字段写入的右值：跟踪槽被移入字段；新值、其余不跟踪的值不发操作。
+    fn move_into_field(&mut self, rhs: Val) -> Result<Val, String> {
+        match rhs {
+            Val::Place(local, at) => {
+                self.push(Op::Move(local), at);
+                Ok(Val::Other)
+            }
+            Val::Borrowed => Err("general: stores a borrowed value into a field".into()),
+            // 借用局部由 `write` 报告范围外。
+            Val::Loan(..) | Val::Other => Ok(rhs),
+        }
     }
 
     /// 对 Copyable 跟踪槽 `to` 的整值写入。
