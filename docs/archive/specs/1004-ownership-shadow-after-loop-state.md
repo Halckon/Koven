@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 所属 Phase | Phase 2（所有权检查）；只改内核循环报告次序入口的首轮状态，不改 `check_flow` 与前端判定 |
+| 所属 Phase | Phase 2（所有权检查）；只改内核循环报告次序入口的首轮状态与投影中 `loop` 的块结构，不改 `check_flow` 与前端判定 |
 | 语言规范 | 不改变 Guide |
 | 批准依据 | 2026-12-14 用户同意门禁之后依次收敛范围外与已知内核更严、区间差异 |
 | 前置 Spec | [SPEC-0978](0978-ownership-shadow-loop-report-order.md)、[SPEC-0996](0996-ownership-shadow-loop-body-lambda-errors.md)、[SPEC-1003](1003-ownership-shadow-possibly-moved-inout-name.md) |
@@ -21,16 +21,19 @@ SPEC-0978 的首轮忽略全部回边：循环之后的代码也只见到循环�
 - `ownership::loop_order` 以 `round_entries` 取代 `graph::first_round_entries`：回边不回到循环头，而把回边源的出状态经循环头的转移送往循环头在循环区域（同一循环头的全部自然循环）之外的后继，即循环出口。循环头与循环体的入口仍是首轮状态；`break` 分支在循环体内按首轮状态；嵌套循环逐层组合，随后的循环看到前一个循环的出口状态。
 - 首轮有拒绝时照常取区间最前者，循环之后的不可用拒绝因此报在使用处（前端在回边移出处与循环之后的使用处都报，两者都在前端诊断中）。
 - `graph::first_round_entries` 不再使用，删去；`check_flow`、离线 oracle 与 `flow_entries` 不变。
+- 投影中 `loop` 的循环头单独成块、只通往循环体（复审发现）：`loop` 没有条件出口，前端的出口状态只有首轮的 `break` 状态；原先循环体开头的 `if (c) { break }` 落在循环头块中，其 `break` 分支被当成循环头的出口而见到回边状态。空块不改变判定。
 
 ## 3. 非目标与已知剩余
 
 - 不改前端。前端出口状态只并一轮循环体；内核循环之后不再迭代，与之一致。
 - SPEC-0996 第 3 节的已知剩余不变。
+- 条件跨多块的 `while`（`while (c && d)`、`while (c || d)`、`while (if (c) d else false)`）：条件为假的出口不是循环头的直接后继，循环之后仍只见首轮状态，`poke(&r)` 报不可变在 `&` 而前端先报名称处不可用（span-differs）。本切片之前即如此；修正需要内核知道条件块的范围，另立切片。
 
 ## 4. 验收
 
 - [x] 先写失败测试：`general_loop_order::code_after_a_loop_sees_the_moves_of_one_iteration`，修复前第一例失败（报 `LOAN_IMMUTABLE` @82 而非 `LOAN_UNAVAILABLE` @83）。用例：回边移出后循环之后的 `&r`（三种形态）、外层循环体内内层循环之后的 `&r`；对照：`break` 分支、同块重新赋值、另一个值的不可变在先。期望位置逐例用 `kovenc check` 的前端诊断核对。
 - [x] SPEC-1003 记下的已知差异改为前端位置；`general_loop_order`、`general_control_jumps` 三例由回边移出处改为循环之后的使用处（前端两处都报，逐例核对）。
+- [x] 复审发现 `loop { if (c) { break }; take(r) }; look(r)` 在本切片后由一致变为 span-differs（内核报循环之后的 `look(r)`，前端只报回边移出处）。补失败测试 `general_loop_order::a_loop_statement_exits_only_through_break`（修复前第一例报 `LOAN_UNAVAILABLE` @75），修复投影中 `loop` 的块结构。
 - [x] 全仓门禁零分歧；随机差分不新增失败。
 
 ## 5. 验证记录

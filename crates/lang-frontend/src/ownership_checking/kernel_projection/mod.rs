@@ -759,6 +759,11 @@ impl Builder<'_> {
                 self.finish(Edge::Goto(header));
                 self.current = header;
                 let exit = self.block();
+                // `loop` 没有条件出口：循环头单独成块、只通往循环体，循环体开头的 `break` 分支因此
+                // 不是循环头的出口（内核循环报告次序把回边状态只送往循环头的出口，SPEC-1004）。
+                let entry = self.block();
+                self.finish(Edge::Goto(entry));
+                self.current = entry;
                 self.loops.push(Loop {
                     header,
                     exit,

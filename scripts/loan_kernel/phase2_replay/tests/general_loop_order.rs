@@ -150,3 +150,33 @@ fn code_after_a_loop_sees_the_moves_of_one_iteration() {
         assert_eq!(judged(function), expected, "{function}");
     }
 }
+
+#[test]
+fn a_loop_statement_exits_only_through_break() {
+    // SPEC-1004：`loop` 没有条件出口，前端的出口状态只有首轮的 `break` 状态，不并上一轮循环体。
+    // 循环体开头的 `if (c) { break }` 不是循环头的条件出口：`break` 分支与循环之后都不见回边上的移出，
+    // 移出照常报在移出处（L0131）。
+    for (function, expected) in [
+        (
+            "fun f(c: Boolean) { var r = R(1); loop { if (c) { break }; take(r) }; look(r) }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
+        (
+            "fun f(c: Boolean) { val r = R(1); loop { if (c) { break }; take(r) }; poke(&r) }",
+            // 循环之后 `r` 仍可用，首轮先报不可变在 `&`（前端同样报 L0134 @75）。
+            Some(("LOAN_IMMUTABLE", 75)),
+        ),
+        (
+            "fun f(c: Boolean) { val r = R(1); loop { if (c) { look(r); break }; take(r) }; poke(&r) }",
+            // `break` 分支里的 `look(r)` 按首轮可用；随后同上报不可变在 `&`（前端 L0134 @84）。
+            Some(("LOAN_IMMUTABLE", 84)),
+        ),
+        // 对照：`break` 在移出之后，循环之后经 `break` 见到移出，报在使用处（前端在移出处与此处都报）。
+        (
+            "fun f(c: Boolean) { var r = R(1); loop { take(r); if (c) { break } }; look(r) }",
+            Some(("LOAN_UNAVAILABLE", 75)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
