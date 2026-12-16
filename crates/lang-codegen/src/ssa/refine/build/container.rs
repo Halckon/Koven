@@ -929,6 +929,17 @@ impl Builder<'_, '_> {
             let (payload, node_span) = self.node(expression)?;
             match payload {
                 Expression::Name => return self.reference(node_span),
+                // SPEC-0972：可信扩展没有 nominal receiver，`this` 解析为合成的 Borrow 形参，
+                // 与普通具名 Borrow 形参同样作为容器根；nominal 方法的 `this` 仍不支持。
+                Expression::This
+                    if self.inputs.receiver.is_none()
+                        && self
+                            .inputs
+                            .references
+                            .contains_key(&(node_span.start(), node_span.end())) =>
+                {
+                    return self.reference(node_span);
+                }
                 Expression::Group { expression: inner } => expression = inner,
                 _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
             }
