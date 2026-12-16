@@ -35,6 +35,7 @@ use std::path::Path;
 
 mod net_stream;
 mod net_udp;
+mod net_udp_connected;
 
 const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT: &str = include_str!("../../../lang-std/koven/core/result.ko");

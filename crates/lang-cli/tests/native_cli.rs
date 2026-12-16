@@ -145,6 +145,8 @@ mod nested_field_assignment;
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
+#[path = "native_cli/net_range.rs"]
+mod net_range;
 #[path = "native_cli/net_stream.rs"]
 mod net_stream;
 #[cfg(target_os = "linux")]
@@ -158,6 +160,15 @@ mod net_stream_ipv6;
 mod net_stream_leaks;
 #[path = "native_cli/net_udp.rs"]
 mod net_udp;
+#[path = "native_cli/net_udp_connected.rs"]
+mod net_udp_connected;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_udp_connected_faults.rs"]
+mod net_udp_connected_faults;
+#[path = "native_cli/net_udp_connected_ipv6.rs"]
+mod net_udp_connected_ipv6;
+#[path = "native_cli/net_udp_connected_leaks.rs"]
+mod net_udp_connected_leaks;
 #[path = "native_cli/net_udp_datagram.rs"]
 mod net_udp_datagram;
 #[cfg(target_os = "linux")]
