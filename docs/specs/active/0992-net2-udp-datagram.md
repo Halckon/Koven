@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-0927、SPEC-0971 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | macOS 65507 字节上限复核（需 CI）；Guide 启用（等用户）；§5 未勾项 |
+| 阻塞项 | Guide 启用（等用户）；§5 未勾项 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide 启用时） |
 | 开发分支 | `feature/net2-udp`（第 1、2 步，尚未开 PR） |
@@ -146,7 +146,7 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
       `send-int-result`、`receive-shared-buffer`、`receive-shared-raw`、`receive-same-loan`、`receive-int-result`）。
 - [x] Linux ASan／LSan：6 个程序 × 单文件／项目导出 IR，均无报告（§10）。
 - [ ] 受控故障（LD_PRELOAD 注入短发送、EINTR、接收失败、伪造带 scope 来源）——未做。
-- [ ] macOS：`net_udp_datagram` 5 例中 4 例与零长度 `sendto`、未连接发往关闭端口已过（CI run 49707600173）；65507 字节上限一例在默认发送缓冲下得 EMSGSIZE，已改为设 `SO_SNDBUF`（§3），待 CI 复核。
+- [x] macOS：`net_udp_datagram` 5 例全过，含零长度 `sendto`、未连接发往关闭端口与 65507 字节上限（默认发送缓冲下曾得 EMSGSIZE，设 `SO_SNDBUF` 后通过；CI run 49721839084）。
 - [x] IPv6：`[::1]` 双向收发、`[::]` 绑定收不到 IPv4 报文（v6-only）、v6 socket 发往 IPv4 为 `InvalidInput`（CI run 49707600173，macOS 与 Ubuntu）。测试为
       `net_udp_ipv6::udp_sockets_exchange_datagrams_over_ipv6_loopback_on_both_entries` 与
       `net_udp_ipv6::a_v6_only_wildcard_socket_never_receives_ipv4_datagrams`；每个先跑 IPv4 正对照（本机通过），再过宿主 `[::1]` 门禁。
@@ -222,7 +222,7 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 | `cargo test -p lang-codegen --no-fail-fast` | 4152 passed，0 failed，76 ignored | — |
 | `cargo test -p lang-cli --no-fail-fast` | 865 passed，9 failed：均为环境失败——`project::tests` 的 2 例 `unreadable_*`（以 root 运行）、`net_ipv6_preflight` 3 例、`net_stream_ipv6` 2 例、`net_udp_ipv6` 2 例（本机无 IPv6，`environment blocked:`） | 提交 `591b730a9` 上运行 |
 | `scripts/check_native_sanitizers.py` 自带 python unittest | 未重跑 | 本机已知 9 例 harness 环境失败，与本分支无关 |
-| macOS arm64：`native_cli net_udp*` 与 sanitizer 导出 | 13 passed，1 failed（65507 字节上限，EMSGSIZE） | CI run 49707600173 `Targeted Tests (macos-15)`；随后设 `SO_SNDBUF = 65535`，待复核 |
+| macOS arm64：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | CI run 49721839084 `Targeted Tests (macos-15)`（bbfdd04db）；此前 run 49707600173 上 65507 字节上限一例得 EMSGSIZE，设 `SO_SNDBUF = 65535` 后通过 |
 | Ubuntu 26.04：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | 同一 run；该 run 另有 `single_unit_cli` 的 `fresh_conditional_resource_retires_each_iteration_before_its_actual_backedge` 失败，main 253ed33be 的 push 与定时 CI 同样失败，与本分支无关 |
 | IPv6 `net_udp_ipv6` | 2 passed（macOS、Ubuntu CI） | 本机无 IPv6 报 environment blocked；CI run 49707600173 |
 | Kani `verify_text_primitive_signatures_exhaustive` | 未运行 | 本机无 Kani，待 CI |
