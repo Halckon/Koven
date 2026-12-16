@@ -13,9 +13,12 @@
 //! - NET1 的 `koven.net.tcp_connect` 与 `koven.net.accept` 见 [`stream`]；`read`、`write`、
 //!   `shutdown_write` 见 [`io`]；`koven.net.peer_addr` 与 `local_addr` 同一编码，改用 getpeername。
 //!
+//! - SPEC-0992（NET2）的 `koven.net.udp_open`、`send_to` 与 `receive_from` 见 [`datagram`]。
+//!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
 //! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
+//! NET2 追加内部状态 -10（数据报过大，EMSGSIZE），`net.ko` 映射为 InvalidInput，不新增公开 case。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -26,6 +29,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 use crate::llvm::stack_slot::entry_alloca;
 
+mod datagram;
 mod io;
 mod stream;
 
@@ -38,6 +42,8 @@ const OTHER: i32 = -6;
 const CONNECTION_REFUSED: i32 = -7;
 const CONNECTION_RESET: i32 = -8;
 const BROKEN_PIPE: i32 = -9;
+/// NET2 内部状态：数据报超过宿主上限（EMSGSIZE）；公开分类为 InvalidInput。
+const DATAGRAM_TOO_LARGE: i32 = -10;
 
 /// `sockaddr_storage` 的大小；两宿主均为 128 字节，足以容纳 `sockaddr_in6`。
 const STORAGE_SIZE: u32 = 128;
@@ -63,6 +69,21 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) shutdown_write: FunctionValue<'ctx>,
     /// NET1：`i32 koven.net.peer_addr(i64 fd, ptr raw, i64 length)`。
     pub(in crate::llvm) peer_addr: FunctionValue<'ctx>,
+    /// NET2：`i64 koven.net.udp_open(i64 high, i64 low, i32 family_port)`。
+    pub(in crate::llvm) udp_open: FunctionValue<'ctx>,
+    /// NET2：`i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`。
+    pub(in crate::llvm) send_to: FunctionValue<'ctx>,
+    /// NET2：`i64 koven.net.receive_from(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length)`。
+    pub(in crate::llvm) receive_from: FunctionValue<'ctx>,
+}
+
+/// `define_open` 生成的 socket 种类。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SocketKind {
+    /// NET0 TCP 监听器：`SO_REUSEADDR`、bind、listen。
+    Listener,
+    /// NET2 UDP socket：只 bind，不设地址复用。
+    Datagram,
 }
 
 /// 已写入 `sockaddr` 的目标端点；`encode_endpoint` 返回时 builder 位于其后的公共块。
@@ -87,6 +108,9 @@ struct Natives<'ctx> {
     getpeername: FunctionValue<'ctx>,
     recv: FunctionValue<'ctx>,
     send: FunctionValue<'ctx>,
+    /// NET2：`sendto` 与 `recvmsg`（取 `MSG_TRUNC` 截断标志）。
+    sendto: FunctionValue<'ctx>,
+    recvmsg: FunctionValue<'ctx>,
     shutdown: FunctionValue<'ctx>,
     close: FunctionValue<'ctx>,
     connect: FunctionValue<'ctx>,
@@ -172,6 +196,26 @@ impl<'ctx> NetRuntime<'ctx> {
                     false,
                 ),
             )?,
+            sendto: declare(
+                llvm,
+                "sendto",
+                long.fn_type(
+                    &[
+                        int.into(),
+                        pointer.into(),
+                        long.into(),
+                        int.into(),
+                        pointer.into(),
+                        int.into(),
+                    ],
+                    false,
+                ),
+            )?,
+            recvmsg: declare(
+                llvm,
+                "recvmsg",
+                long.fn_type(&[int.into(), pointer.into(), int.into()], false),
+            )?,
             shutdown: declare(
                 llvm,
                 "shutdown",
@@ -204,7 +248,10 @@ impl<'ctx> NetRuntime<'ctx> {
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
         };
         Ok(Self {
-            tcp_open: natives.define_tcp_open(llvm)?,
+            tcp_open: natives.define_open(llvm, SocketKind::Listener)?,
+            udp_open: natives.define_open(llvm, SocketKind::Datagram)?,
+            send_to: natives.define_send_to(llvm)?,
+            receive_from: natives.define_receive_from(llvm)?,
             local_addr: natives.define_address_query(
                 llvm,
                 "koven.net.local_addr",
@@ -259,6 +306,16 @@ impl<'ctx> Natives<'ctx> {
 
     /// 读取 errno 并映射为负状态码。
     fn status_from_errno(&self, b: &Builder<'ctx>) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        self.status_from_errno_with(b, &[])
+    }
+
+    /// 同 `status_from_errno`，`overrides` 中的 `(errno, status)` 在公共表之后生效（只用于单个
+    /// helper 的局部分类，例如 NET2 发送把 EAFNOSUPPORT 归为 InvalidInput）。
+    fn status_from_errno_with(
+        &self,
+        b: &Builder<'ctx>,
+        overrides: &[(i32, i32)],
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
         let address = match b
             .build_call(self.errno, &[], "errno_address")?
             .try_as_basic_value()
@@ -286,7 +343,10 @@ impl<'ctx> Natives<'ctx> {
             (&[libc::EPIPE], BROKEN_PIPE),
         ];
         let mut status = self.constant(OTHER);
-        for (codes, kind) in table {
+        let local = overrides
+            .iter()
+            .map(|(code, kind)| (std::slice::from_ref(code), *kind));
+        for (codes, kind) in table.into_iter().chain(local) {
             for code in codes {
                 let hit =
                     b.build_int_compare(IntPredicate::EQ, errno, self.constant(*code), "errno_is")?;
@@ -489,15 +549,23 @@ impl<'ctx> Natives<'ctx> {
         })
     }
 
-    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`。
-    fn define_tcp_open(
+    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`，或 NET2 的
+    /// `i64 koven.net.udp_open(...)`：数据报 socket 不设 `SO_REUSEADDR`（两个都设该选项的 UDP socket
+    /// 可绑定同一端点），也不 listen；其余步骤与失败清理相同。
+    fn define_open(
         &self,
         llvm: &LlvmModule<'ctx>,
+        kind: SocketKind,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
+        let datagram = kind == SocketKind::Datagram;
         let function = self.function(
             llvm,
-            "koven.net.tcp_open",
+            if datagram {
+                "koven.net.udp_open"
+            } else {
+                "koven.net.tcp_open"
+            },
             long.fn_type(&[long.into(), long.into(), int.into()], false),
         );
         let high = function.get_nth_param(0).expect("high").into_int_value();
@@ -521,13 +589,17 @@ impl<'ctx> Natives<'ctx> {
         let failed = block("failed_close");
         let v6only = block("v6only");
         let do_bind = block("bind");
-        let do_listen = block("listen");
         let listening = block("listening");
 
+        let base_type = if datagram {
+            libc::SOCK_DGRAM
+        } else {
+            libc::SOCK_STREAM
+        };
         #[cfg(target_os = "linux")]
-        let socket_type = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        let socket_type = base_type | libc::SOCK_CLOEXEC;
         #[cfg(target_os = "macos")]
-        let socket_type = libc::SOCK_STREAM;
+        let socket_type = base_type;
         let descriptor = self.call(
             b,
             self.socket,
@@ -574,20 +646,45 @@ impl<'ctx> Natives<'ctx> {
                 b.build_int_compare(IntPredicate::SLT, set, self.constant(0), "fcntl_error")?;
             b.build_conditional_branch(error, failed, cloexec_ok)?;
             b.position_at_end(cloexec_ok);
+            if datagram {
+                // macOS 的 UDP 发送缓冲默认只有 `net.inet.udp.maxdgram`（通常 9216 字节），超出即 EMSGSIZE；
+                // 抬到 65535，使 IPv4 上限 65507 字节的数据报与 Linux 一样能整报发出。
+                let size = entry_alloca(b, int, "sndbuf_size")?;
+                b.build_store(size, self.constant(65535))?;
+                let sized = self.set_option(
+                    b,
+                    descriptor,
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    size,
+                    "sndbuf",
+                )?;
+                let sndbuf_ok = block("sndbuf_ok");
+                let error = b.build_int_compare(
+                    IntPredicate::SLT,
+                    sized,
+                    self.constant(0),
+                    "sndbuf_error",
+                )?;
+                b.build_conditional_branch(error, failed, sndbuf_ok)?;
+                b.position_at_end(sndbuf_ok);
+            }
         }
-        let reuse = self.set_option(
-            b,
-            descriptor,
-            libc::SOL_SOCKET,
-            libc::SO_REUSEADDR,
-            flag,
-            "reuseaddr",
-        )?;
-        let reuse_ok = block("reuse_ok");
-        let error =
-            b.build_int_compare(IntPredicate::SLT, reuse, self.constant(0), "reuse_error")?;
-        b.build_conditional_branch(error, failed, reuse_ok)?;
-        b.position_at_end(reuse_ok);
+        if !datagram {
+            let reuse = self.set_option(
+                b,
+                descriptor,
+                libc::SOL_SOCKET,
+                libc::SO_REUSEADDR,
+                flag,
+                "reuseaddr",
+            )?;
+            let reuse_ok = block("reuse_ok");
+            let error =
+                b.build_int_compare(IntPredicate::SLT, reuse, self.constant(0), "reuse_error")?;
+            b.build_conditional_branch(error, failed, reuse_ok)?;
+            b.position_at_end(reuse_ok);
+        }
         b.build_conditional_branch(is_v6, v6only, do_bind)?;
 
         // IPv6 监听显式设为仅 IPv6，不依赖宿主默认。
@@ -613,22 +710,27 @@ impl<'ctx> Natives<'ctx> {
         )?;
         let error =
             b.build_int_compare(IntPredicate::SLT, bound, self.constant(0), "bind_error")?;
-        b.build_conditional_branch(error, failed, do_listen)?;
-
-        b.position_at_end(do_listen);
-        let listened = self.call(
-            b,
-            self.listen,
-            &[descriptor.into(), self.constant(libc::SOMAXCONN).into()],
-            "listened",
-        )?;
-        let error = b.build_int_compare(
-            IntPredicate::SLT,
-            listened,
-            self.constant(0),
-            "listen_error",
-        )?;
-        b.build_conditional_branch(error, failed, listening)?;
+        if datagram {
+            // 数据报 socket 只 bind，不 listen。
+            b.build_conditional_branch(error, failed, listening)?;
+        } else {
+            let do_listen = block("listen");
+            b.build_conditional_branch(error, failed, do_listen)?;
+            b.position_at_end(do_listen);
+            let listened = self.call(
+                b,
+                self.listen,
+                &[descriptor.into(), self.constant(libc::SOMAXCONN).into()],
+                "listened",
+            )?;
+            let error = b.build_int_compare(
+                IntPredicate::SLT,
+                listened,
+                self.constant(0),
+                "listen_error",
+            )?;
+            b.build_conditional_branch(error, failed, listening)?;
+        }
 
         b.position_at_end(listening);
         b.build_return(Some(&b.build_int_s_extend(descriptor, long, "fd")?))?;
@@ -661,10 +763,6 @@ impl<'ctx> Natives<'ctx> {
         let short = block("short");
         let failed = block("failed");
         let named = block("named");
-        let v4 = block("ipv4");
-        let not_v4 = block("not_v4");
-        let v6 = block("ipv6");
-        let unscoped = block("unscoped");
         let unsupported = block("unsupported");
 
         // 数组不足 LOCAL_ADDR_SIZE 时不做系统调用、不写数组。
@@ -702,6 +800,28 @@ impl<'ctx> Natives<'ctx> {
         b.build_return(Some(&self.constant(UNSUPPORTED)))?;
 
         b.position_at_end(named);
+        self.emit_raw_address(b, function, storage, raw, self.constant(0), unsupported)?;
+        Ok(function)
+    }
+
+    /// 从当前块起把 `storage` 中宿主给出的地址按 `netLocalAddr` 编码写入 `raw[0..19)` 并返回 `ok`：
+    /// `raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，其后为网络序地址。地址族不是 IPv4/IPv6，或 IPv6
+    /// 带非零 scope id 时跳到 `unsupported`，不写数组。调用方已确认 `raw` 至少 19 字节。
+    fn emit_raw_address(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        storage: PointerValue<'ctx>,
+        raw: PointerValue<'ctx>,
+        ok: IntValue<'ctx>,
+        unsupported: inkwell::basic_block::BasicBlock<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let block = |name| self.context.append_basic_block(function, name);
+        let v4 = block("ipv4");
+        let not_v4 = block("not_v4");
+        let v6 = block("ipv6");
+        let unscoped = block("unscoped");
         let family = self.load_family(b, storage)?;
         let is_v4 = b.build_int_compare(
             IntPredicate::EQ,
@@ -739,7 +859,7 @@ impl<'ctx> Natives<'ctx> {
                 1,
                 long.const_int(bytes, false),
             )?;
-            b.build_return(Some(&self.constant(0)))?;
+            b.build_return(Some(&ok))?;
             Ok::<_, LlvmAdapterError>(())
         };
 
@@ -754,8 +874,7 @@ impl<'ctx> Natives<'ctx> {
             b.build_int_compare(IntPredicate::NE, scope, self.constant(0), "has_scope")?;
         b.build_conditional_branch(has_scope, unsupported, unscoped)?;
         b.position_at_end(unscoped);
-        fill(b, 6, 8, 16)?;
-        Ok(function)
+        fill(b, 6, 8, 16)
     }
 
     /// `i32 koven.net.close(i64 fd)`：恰好一次 close；失败按 errno 分类，不重试。
