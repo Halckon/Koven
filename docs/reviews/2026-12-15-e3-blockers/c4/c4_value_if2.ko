@@ -1,0 +1,6 @@
+value class P(val n: Int)
+fun mk(): Result<P, String> = Ok(P(5))
+fun main(): Unit {
+    val r = mk()
+    if (r is Ok) { println("n ${r.success.n}") }
+}

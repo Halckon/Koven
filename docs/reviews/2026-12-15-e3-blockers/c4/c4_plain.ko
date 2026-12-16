@@ -1,0 +1,6 @@
+class E(val code: Int)
+fun mk(): Result<Int, E> = Err(E(7))
+fun main(): Unit {
+    val r = mk()
+    when (r) { is Ok -> println("ok"); is Err -> println("err ${r.error.code}") }
+}

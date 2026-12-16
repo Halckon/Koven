@@ -14,6 +14,13 @@ error: native build failed: ownership analysis contains deferred codegen facts
 - `c1-shapes/`：NET1 第 1 步时整理的形状（d0–d2、s1–s8、t1–t4）。
 - `pr855-recheck/`：复查 #855（C1 标准库资源条件关闭）时的 v8、v11、a2_when 与 a4_cond_close。
 - `pr879-check/`：复查 #879（`when` 形式的 a2）时的 x1–x4w、y1 与 a2_when。
+- `c4/`：给 E2/E3 线 C4 用的四份原始探针，取自 2026-12-13 NET0 验收（项目文件
+  `koven/reviews/net0-acceptance-2026-12-13/`），未改动，都不用网络。`c4_value_if.ko`、`c4_value_if2.ko`、
+  `c4_value_when.ko` 是要修的三份：窄化后读成功侧 value class 的字段 `r.success.n`（分别在 `if (r is Ok)` 里
+  比较后插值、直接插值、以及 `when (r) { is Ok -> … }` 里插值）。`c4_plain.ko` 是对照：错误侧 class 字段
+  `r.error.code`。运行：`target/debug/kovenc build docs/reviews/2026-12-15-e3-blockers/c4/<名>.ko -o /tmp/<名> && /tmp/<名>`。
+  修好后预期：c4_value_if 打印 `n true`，c4_value_if2 与 c4_value_when 打印 `n 5`，c4_plain 保持打印 `err 7`。
+  在 main 8eb73269e 上：c4_plain 通过（`err 7`）；其余三份报 `frontend lowering failed with UnsupportedNode`。
 - `c9/`：给 E2/E3 线 C9 用的两份原始探针，取自 2026-12-13 NET0 验收（项目文件
   `koven/reviews/net0-acceptance-2026-12-13/`），未改动。`c9_plain.ko` 不用网络：对 `if (r is Ok)` 里的
   `r.success.ip` 做 `when` 匹配（值类里的 enum 字段）；`a8_c9.ko` 是网络版：重复 bind 后在 `if (second is Err)`
