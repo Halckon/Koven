@@ -646,6 +646,29 @@ impl<'ctx> Natives<'ctx> {
                 b.build_int_compare(IntPredicate::SLT, set, self.constant(0), "fcntl_error")?;
             b.build_conditional_branch(error, failed, cloexec_ok)?;
             b.position_at_end(cloexec_ok);
+            if datagram {
+                // macOS 的 UDP 发送缓冲默认只有 `net.inet.udp.maxdgram`（通常 9216 字节），超出即 EMSGSIZE；
+                // 抬到 65535，使 IPv4 上限 65507 字节的数据报与 Linux 一样能整报发出。
+                let size = entry_alloca(b, int, "sndbuf_size")?;
+                b.build_store(size, self.constant(65535))?;
+                let sized = self.set_option(
+                    b,
+                    descriptor,
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    size,
+                    "sndbuf",
+                )?;
+                let sndbuf_ok = block("sndbuf_ok");
+                let error = b.build_int_compare(
+                    IntPredicate::SLT,
+                    sized,
+                    self.constant(0),
+                    "sndbuf_error",
+                )?;
+                b.build_conditional_branch(error, failed, sndbuf_ok)?;
+                b.position_at_end(sndbuf_ok);
+            }
         }
         if !datagram {
             let reuse = self.set_option(
