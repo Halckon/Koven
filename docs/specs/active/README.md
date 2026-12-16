@@ -86,6 +86,7 @@
 [SPEC-0927：NET0 socket owner、release token 与平台适配层](0927-net0-socket-owner-adapter.md)。
 [SPEC-0971：NET1 同步 TCP 流](0971-net1-tcp-stream.md)。
 [SPEC-0992：NET2 同步未连接 UDP](0992-net2-udp-datagram.md)。
+[SPEC-1031：NET3 已连接 UDP 与区间读写](1031-net3-udp-connect-range-write.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
