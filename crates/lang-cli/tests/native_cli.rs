@@ -135,6 +135,8 @@ mod io_stdin;
 mod io_stdout;
 #[path = "native_cli/literal_operand.rs"]
 mod literal_operand;
+#[path = "native_cli/macos_leaks.rs"]
+mod macos_leaks;
 #[path = "native_cli/math.rs"]
 mod math;
 #[path = "native_cli/nested_field_assignment.rs"]
@@ -152,8 +154,22 @@ mod net_stream_faults;
 mod net_stream_io;
 #[path = "native_cli/net_stream_ipv6.rs"]
 mod net_stream_ipv6;
+#[path = "native_cli/net_udp.rs"]
+mod net_udp;
+#[path = "native_cli/net_udp_datagram.rs"]
+mod net_udp_datagram;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_udp_faults.rs"]
+mod net_udp_faults;
+#[path = "native_cli/net_udp_ipv6.rs"]
+mod net_udp_ipv6;
+#[path = "native_cli/net_udp_leaks.rs"]
+mod net_udp_leaks;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/preload_shim.rs"]
+mod preload_shim;
 #[path = "native_cli/propagation_operands.rs"]
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]

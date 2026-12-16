@@ -402,6 +402,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.write, StandardPrimitiveKind::NetWrite),
         (net.shutdown_write, StandardPrimitiveKind::NetShutdownWrite),
         (net.peer_addr, StandardPrimitiveKind::NetPeerAddr),
+        (net.udp_open, StandardPrimitiveKind::NetUdpOpen),
+        (net.send_to, StandardPrimitiveKind::NetSendTo),
+        (net.receive_from, StandardPrimitiveKind::NetReceiveFrom),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -609,6 +612,9 @@ mod tests {
             "netWrite",
             "netShutdownWrite",
             "netPeerAddr",
+            "netUdpOpen",
+            "netSendTo",
+            "netReceiveFrom",
             "stdinReadLine",
             "directoryLoad",
             "processExit",
@@ -770,6 +776,12 @@ mod tests {
                 super::StandardPrimitiveKind::NetShutdownWrite,
             ),
             ("netPeerAddr", super::StandardPrimitiveKind::NetPeerAddr),
+            ("netUdpOpen", super::StandardPrimitiveKind::NetUdpOpen),
+            ("netSendTo", super::StandardPrimitiveKind::NetSendTo),
+            (
+                "netReceiveFrom",
+                super::StandardPrimitiveKind::NetReceiveFrom,
+            ),
         ] {
             assert_eq!(
                 binding(name),

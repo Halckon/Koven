@@ -106,20 +106,32 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetWrite,
         StandardPrimitiveKind::NetShutdownWrite,
         StandardPrimitiveKind::NetPeerAddr,
+        StandardPrimitiveKind::NetUdpOpen,
+        StandardPrimitiveKind::NetSendTo,
+        StandardPrimitiveKind::NetReceiveFrom,
     ] {
         let (params, result) = kind.signature();
-        assert!(!params.is_empty() && params.len() <= 3);
+        // NET2 的 `netSendTo` 取 token、数组与三个地址标量。
+        assert!(!params.is_empty() && params.len() <= 5);
         let local_addr = matches!(
             kind,
             StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr
         );
         let read = kind == StandardPrimitiveKind::NetRead;
+        let receive = kind == StandardPrimitiveKind::NetReceiveFrom;
+        let send = matches!(
+            kind,
+            StandardPrimitiveKind::NetWrite | StandardPrimitiveKind::NetSendTo
+        );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
-            local_addr || read || kind == StandardPrimitiveKind::NetWrite
+            local_addr || read || receive || send
         );
-        assert_eq!(kind.exclusive_operand(1), local_addr || read);
+        assert_eq!(kind.exclusive_operand(1), local_addr || read || receive);
+        // 只有 NET2 的接收原语有第二个独占数组。
+        assert_eq!(kind.exclusive_operand(2), receive);
         assert!(!kind.exclusive_operand(0));
+        assert!(!(3..6).any(|index| kind.exclusive_operand(index)));
         let takes_token = params.iter().any(|param| matches!(param, NetHandle));
         assert_eq!(
             takes_token,
@@ -132,6 +144,8 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                     | StandardPrimitiveKind::NetWrite
                     | StandardPrimitiveKind::NetShutdownWrite
                     | StandardPrimitiveKind::NetPeerAddr
+                    | StandardPrimitiveKind::NetSendTo
+                    | StandardPrimitiveKind::NetReceiveFrom
             )
         );
         assert_eq!(

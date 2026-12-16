@@ -1,8 +1,8 @@
-# Koven v0.92：一致性、Phase 与实施边界
+# Koven v0.93：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.92） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.92 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -521,3 +521,15 @@ v0.92 继承 v0.91：顺序容器（`Array`/`List`/`MutableList`/`View`）新增
 `koven.math` 发布 `Double`/`Float` 的可信扩展 [`pow`](13-program-runtime-standard-library.md#基础数学-kovenmath)（浮点与 `Int` 指数各一重载，
 特殊值按 C11 附录 F、与 Kotlin/JVM 不同，不 abort；`Float.pow(Int)` 经 `Double` 计算后收窄）。不新增语法与诊断码。`when` 分支条件中的顺序容器 `in`、扩展属性（`absoluteValue`、`sign`）与
 `koven.time` 不在本版。Phase 2 覆盖包含性定型与 `pow` 的标准源授权，Phase 3 覆盖两侧借用，Phase 4/5 复用既有调用 lowering 并新增 `pow` runtime 入口。
+
+## v0.93 启用边界
+
+v0.93 继承 v0.92，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+同步未连接 UDP：`UdpSocket` 的 bind、localAddr、sendTo、receiveFrom、close 与接收结果 `Datagram`（count、source、
+truncated）。整报发送、空数组发出零长度数据报、截断只报 `truncated`、空接收数组为 InvalidInput 且不取走报文、
+宿主已取走报文后来源不可表示时数组前缀可能已被覆盖。`NetErrorKind` 不追加 case。socket 系统调用（含数据报
+socket 的创建与绑定、sendTo、receiveFrom）仍只经 runtime 平台适配层，不开放用户 FFI。连接式 UDP（connect、send、
+receive、peerAddr）、组播与广播、IPv6 zone/scope、主机名解析、超时与取消、非阻塞与异步、地址复用等平台选项、
+缓冲区大小调节、原报文长度、带范围的发送重载、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的
+owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。Phase 2 覆盖标准源授权与新增隐藏原语的签名，
+Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增数据报 socket 的 runtime 入口。

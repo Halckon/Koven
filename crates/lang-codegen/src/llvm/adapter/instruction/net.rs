@@ -89,6 +89,54 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 let descriptor = self.loaned_descriptor(handle, &name)?;
                 self.call_integer(helper, &[descriptor.into()], &name)?
             }
+            // NET2：数据报 socket 的创建同 tcp_open 的标量编码。
+            NetCall::UdpOpen {
+                high,
+                low,
+                family_port,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.udp_open,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            NetCall::SendTo {
+                handle,
+                bytes,
+                high,
+                low,
+                family_port,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send_to;
+                let extra = [
+                    self.int_value(high)?.into(),
+                    self.int_value(low)?.into(),
+                    self.int_value(family_port)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            // 两个独占数组都按原存储的数据指针与 i64 长度交付；helper 不保留任何指针。
+            NetCall::ReceiveFrom {
+                handle,
+                buffer,
+                raw,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.receive_from;
+                let (address, address_length) = self.byte_array_parts(raw, &name)?;
+                let address_length = self.builder.build_int_s_extend_or_bit_cast(
+                    address_length,
+                    self.context.i64_type(),
+                    &format!("{name}.raw_length"),
+                )?;
+                let extra = [address.into(), address_length.into()];
+                self.call_with_bytes(helper, handle, buffer, &extra, &name)?
+            }
         };
         self.values.insert(*result, value.into());
         Ok(())
