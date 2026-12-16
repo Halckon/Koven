@@ -131,19 +131,20 @@ impl Builder<'_> {
     }
 
     /// `SPEC-0935` 消费式 `when` 允许在变体分支内移出 `MoveOnly` 枚举的 payload 字段；
-    /// 影子内核尚未建模该规则，遇到枚举 receiver 的成员移出直接划为范围外。
+    /// 影子内核尚未建模该规则，遇到枚举或变体精化 receiver 的成员移出直接划为范围外。
     fn is_enum_receiver(&self, expr: ExpressionId) -> bool {
         let typed = self.src.typed;
         let Some(ty) = typed.expression_type(self.src.id(expr)) else {
             return false;
         };
-        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(ty) else {
-            return false;
-        };
-        typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|signature| signature.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass)
+        match typed.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { .. }) => true,
+            Some(UnitTypeKind::Nominal { declaration, .. }) => typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass),
+            _ => false,
+        }
     }
 }

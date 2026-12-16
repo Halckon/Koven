@@ -53,6 +53,8 @@ pub struct Projection {
     input: Input,
     /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
+    /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
+    bodies: Vec<(BlockId, BlockId)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -83,7 +85,7 @@ impl Projection {
         let bodies: Vec<_> = self
             .lambdas
             .iter()
-            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[]))
+            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[], &lambda.bodies))
             .collect();
         let quiet: Vec<BlockId> = self
             .lambdas
@@ -92,7 +94,7 @@ impl Projection {
             .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
             .flat_map(|(lambda, _)| lambda.loops.iter().copied())
             .collect();
-        let outer = check_flow_in_loop_order(self.input.clone(), &quiet);
+        let outer = check_flow_in_loop_order(self.input.clone(), &quiet, &self.bodies);
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
                 if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
@@ -153,6 +155,8 @@ struct Lambda {
     /// 形成处词法外层的循环头（外层输入中的块），由内向外。
     loops: Vec<BlockId>,
     input: Input,
+    /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
+    bodies: Vec<(BlockId, BlockId)>,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -213,6 +217,11 @@ struct Builder<'a> {
     lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
+    /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
+    loop_bodies: Vec<(BlockId, BlockId)>,
+    /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
+    /// 只能共享使用，其余使用记为范围外（见 `push`）。
+    shared_only: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
     /// （见 `abandon_pending`）。
     pending: Vec<PendingCall>,
@@ -362,6 +371,8 @@ impl<'a> Builder<'a> {
             loans: Vec::new(),
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
+            loop_bodies: Vec::new(),
+            shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
@@ -456,6 +467,7 @@ impl<'a> Builder<'a> {
                 blocks: self.blocks,
             },
             lambdas,
+            bodies: self.loop_bodies,
             tracked,
         })
     }
@@ -518,7 +530,42 @@ impl Builder<'_> {
         {
             self.fault = Some("general: lambda moves out of an owned capture");
         }
+        if self.touches_shared_only(&op) {
+            self.fault = Some("general: operand touches a root reserved by the same call");
+        }
         self.blocks[self.current].statements.push(Step { op, span });
+    }
+
+    /// `op` 是否以共享使用之外的方式触及 `shared_only` 中的根：只有 Shared 实参、按值复制的字段实参
+    /// 与非独占借用算共享使用（SPEC-1005）。
+    fn touches_shared_only(&self, op: &Op) -> bool {
+        let guarded = |local: &LocalId| self.shared_only.contains(local);
+        match op {
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .any(|(argument, parameter)| {
+                    guarded(&argument.local)
+                        && !(parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own && argument.field.is_some())
+                }),
+            Op::BorrowOpen {
+                source, exclusive, ..
+            } => *exclusive && guarded(&source.local),
+            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
+                false
+            }
+            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
+            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
+            Op::CallSharedFieldOwn { arguments, .. } => {
+                arguments.iter().any(|argument| guarded(&argument.local))
+            }
+            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
+            Op::MoveComponent { place, .. } => guarded(&place.local),
+        }
     }
 
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
@@ -759,6 +806,12 @@ impl Builder<'_> {
                 self.finish(Edge::Goto(header));
                 self.current = header;
                 let exit = self.block();
+                // `loop` 没有条件出口：循环头单独成块、只通往循环体，循环体开头的 `break` 分支因此
+                // 不是循环头的出口（内核循环报告次序把回边状态只送往循环头的出口，SPEC-1004）。
+                let entry = self.block();
+                self.finish(Edge::Goto(entry));
+                self.current = entry;
+                self.loop_bodies.push((header, entry));
                 self.loops.push(Loop {
                     header,
                     exit,
@@ -813,6 +866,7 @@ impl Builder<'_> {
         };
         self.finish(Edge::Branch(entry, done));
         self.current = entry;
+        self.loop_bodies.push((header, entry));
         self.loops.push(Loop {
             header,
             exit,

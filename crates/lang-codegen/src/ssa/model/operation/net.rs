@@ -2,7 +2,8 @@
 //!
 //! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端口编码与描述符是 Koven
 //! `Long`/`Int` 标量；`NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan
-//! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。
+//! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
+//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,21 @@ pub(crate) enum NetCall<L, V> {
     ShutdownWrite { handle: L },
     /// NET1 `netPeerAddr(handle, &raw)`：同 `LocalAddr`，读对端地址。
     PeerAddr { handle: L, raw: L },
+    /// NET2 `netUdpOpen(high, low, familyPort)`：数据报 socket、选项、bind；返回描述符或负状态码，
+    /// 失败时描述符已关闭。
+    UdpOpen { high: V, low: V, family_port: V },
+    /// NET2 `netSendTo(handle, bytes, high, low, familyPort)`：共享借用 token 与字节数组，把整个
+    /// 数组作为一个数据报发往目标；返回发送计数或负状态码。
+    SendTo {
+        handle: L,
+        bytes: L,
+        high: V,
+        low: V,
+        family_port: V,
+    },
+    /// NET2 `netReceiveFrom(handle, &buffer, &raw)`：共享借用 token，独占借用调用方数组与地址
+    /// 数组（两个互不别名的 loan）；取走一个数据报，返回写入计数或负状态码。
+    ReceiveFrom { handle: L, buffer: L, raw: L },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -94,6 +110,37 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 handle: loan(handle)?,
                 raw: loan(raw)?,
             },
+            Self::UdpOpen {
+                high,
+                low,
+                family_port,
+            } => NetCall::UdpOpen {
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::SendTo {
+                handle,
+                bytes,
+                high,
+                low,
+                family_port,
+            } => NetCall::SendTo {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::ReceiveFrom {
+                handle,
+                buffer,
+                raw,
+            } => NetCall::ReceiveFrom {
+                handle: loan(handle)?,
+                buffer: loan(buffer)?,
+                raw: loan(raw)?,
+            },
         })
     }
 
@@ -117,6 +164,17 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 high,
                 low,
                 family_port,
+            }
+            | Self::UdpOpen {
+                high,
+                low,
+                family_port,
+            }
+            | Self::SendTo {
+                high,
+                low,
+                family_port,
+                ..
             } => vec![high, low, family_port],
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
@@ -125,19 +183,50 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             | Self::Accept { .. }
             | Self::Read { .. }
             | Self::ShutdownWrite { .. }
-            | Self::PeerAddr { .. } => Vec::new(),
+            | Self::PeerAddr { .. }
+            | Self::ReceiveFrom { .. } => Vec::new(),
         }
     }
 
-    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write` 共享，其余独占）。
+    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 共享，其余独占；
+    /// `ReceiveFrom` 先调用方数组、后地址数组）。
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
             Self::LocalAddr { handle, raw }
             | Self::Read { handle, raw }
             | Self::PeerAddr { handle, raw } => vec![handle, raw],
-            Self::Write { handle, bytes, .. } => vec![handle, bytes],
+            Self::Write { handle, bytes, .. } | Self::SendTo { handle, bytes, .. } => {
+                vec![handle, bytes]
+            }
+            Self::ReceiveFrom {
+                handle,
+                buffer,
+                raw,
+            } => vec![handle, buffer, raw],
             Self::Accept { handle } | Self::ShutdownWrite { handle } => vec![handle],
             _ => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<L, V> NetCall<L, V> {
+    /// SSA 文本渲染的操作名（含尾随空格），实体随后按 loan、值的顺序渲染。
+    pub(crate) const fn render_name(&self) -> &'static str {
+        match self {
+            Self::TcpOpen { .. } => "net.tcp_open ",
+            Self::Adopt { .. } => "net.adopt ",
+            Self::LocalAddr { .. } => "net.local_addr ",
+            Self::Close { .. } => "net.close ",
+            Self::TcpConnect { .. } => "net.tcp_connect ",
+            Self::Accept { .. } => "net.accept ",
+            Self::Read { .. } => "net.read ",
+            Self::Write { .. } => "net.write ",
+            Self::ShutdownWrite { .. } => "net.shutdown_write ",
+            Self::PeerAddr { .. } => "net.peer_addr ",
+            Self::UdpOpen { .. } => "net.udp_open ",
+            Self::SendTo { .. } => "net.send_to ",
+            Self::ReceiveFrom { .. } => "net.receive_from ",
         }
     }
 }

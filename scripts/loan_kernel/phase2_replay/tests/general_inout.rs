@@ -171,12 +171,11 @@ fn a_possibly_moved_root_passed_inout_is_reported_at_its_name_before_writability
             "fun f(c: Boolean) { val r = R(1); while (c) { if (c) { take(r); break }; poke(&r) } }",
             Some(("LOAN_IMMUTABLE", 78)),
         ),
-        // 已知差异：回边带来的可能移出在循环之后的 `&r`，前端报移出处 @69 与名称 @83；内核首轮
-        // 对循环之后的代码也忽略回边，根仍可用，先报不可变 @82 `&`（SPEC-0978 的首轮模型，改动前
-        // 同样不同，见 SPEC-1003 第 3 节）。
+        // 回边带来的可能移出在循环之后的 `&r`：前端报移出处 @69 与名称 @83；循环之后的代码看到一轮
+        // 循环体中的移出，先在名称处报不可用（SPEC-1004）。
         (
             "fun f(c: Boolean) { val r = R(1); while (c) { look(r); if (c) { take(r) } }; poke(&r) }",
-            Some(("LOAN_IMMUTABLE", 82)),
+            Some(("LOAN_UNAVAILABLE", 83)),
         ),
         // 不可写字段：前端 L0131 标在字段名 `q` @72。
         (

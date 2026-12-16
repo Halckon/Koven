@@ -13,7 +13,7 @@ use super::*;
 
 impl<'ctx> Natives<'ctx> {
     /// 返回负 i32 状态码（符号扩展为 i64）。
-    fn return_status(
+    pub(super) fn return_status(
         &self,
         b: &Builder<'ctx>,
         status: IntValue<'ctx>,
@@ -23,11 +23,22 @@ impl<'ctx> Natives<'ctx> {
     }
 
     /// 宿主调用返回负值后：EINTR 跳回 `retry`，否则返回分类后的状态码。
-    fn retry_on_interrupt(
+    pub(super) fn retry_on_interrupt(
         &self,
         b: &Builder<'ctx>,
         function: FunctionValue<'ctx>,
         retry: inkwell::basic_block::BasicBlock<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        self.retry_on_interrupt_with(b, function, retry, &[])
+    }
+
+    /// 同 `retry_on_interrupt`，非 EINTR 的 errno 按 `status_from_errno_with(overrides)` 分类。
+    pub(super) fn retry_on_interrupt_with(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        retry: inkwell::basic_block::BasicBlock<'ctx>,
+        overrides: &[(i32, i32)],
     ) -> Result<(), LlvmAdapterError> {
         let give_up = self.context.append_basic_block(function, "give_up");
         let errno = self.errno_value(b)?;
@@ -39,7 +50,7 @@ impl<'ctx> Natives<'ctx> {
         )?;
         b.build_conditional_branch(interrupted, retry, give_up)?;
         b.position_at_end(give_up);
-        let status = self.status_from_errno(b)?;
+        let status = self.status_from_errno_with(b, overrides)?;
         self.return_status(b, status)
     }
 
