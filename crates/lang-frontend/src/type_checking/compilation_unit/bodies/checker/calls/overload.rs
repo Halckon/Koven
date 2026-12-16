@@ -124,6 +124,48 @@ impl CallSite<'_> {
         result
     }
 
+    /// SPEC-0967：试探时把只能由 lambda 结果补解的类型参数视为待定，不据此淘汰候选。
+    fn probe_lambda_results(
+        &self,
+        checker: &mut BodyChecker<'_>,
+        candidate: &MappedCandidate,
+        inference_types: &[Option<UnitTypeId>],
+        actuals: Option<&[Option<UnitTypeId>]>,
+    ) -> Result<Applicability, CompilationUnitTypeError> {
+        let previous = std::mem::replace(&mut checker.lambda_results.probing, true);
+        let result = self.probe(checker, candidate, inference_types, actuals);
+        checker.lambda_results.probing = previous;
+        result
+    }
+
+    /// SPEC-0967：非 lambda 信息过滤后恰剩一个候选时，先补解 lambda 结果再完成实例化。
+    fn finish_with_lambda_results(
+        &self,
+        checker: &mut BodyChecker<'_>,
+        (template, mapping): MappedCandidate,
+        inference_types: &[Option<UnitTypeId>],
+        prechecked: Option<&PrecheckedArguments>,
+    ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let refined = match prechecked {
+            Some(base) => checker.infer_lambda_results(
+                self.source,
+                self.return_type,
+                &template,
+                &mapping,
+                self.arguments,
+                self.callee_span,
+                base,
+            )?,
+            None => None,
+        };
+        match &refined {
+            Some(refined) => {
+                self.finish_selected(checker, (template, mapping), &refined.types, Some(refined))
+            }
+            None => self.finish_selected(checker, (template, mapping), inference_types, prechecked),
+        }
+    }
+
     fn finish(
         &self,
         checker: &mut BodyChecker<'_>,
@@ -189,7 +231,7 @@ impl BodyChecker<'_> {
             && mapped
                 .iter()
                 .any(|(candidate, _)| !candidate.type_parameters.is_empty());
-        let inference = if needs_inference {
+        let mut inference = if needs_inference {
             let tail_inferred = match mapped.as_slice() {
                 [(candidate, mapping)] if initial_candidate_count == 1 => self
                     .tail_inferred_lambda_arguments(
@@ -213,6 +255,21 @@ impl BodyChecker<'_> {
                 ..Default::default()
             }
         };
+        // SPEC-0967：映射后只剩一个候选时，先由 lambda 结果补解（第二段）。
+        if needs_inference
+            && let [(candidate, mapping)] = mapped.as_slice()
+            && let Some(refined) = self.infer_lambda_results(
+                site.source,
+                site.return_type,
+                candidate,
+                mapping,
+                site.arguments,
+                site.callee_span,
+                &inference,
+            )?
+        {
+            inference = refined;
+        }
         let inference_types = inference.types.as_slice();
         let prechecked = needs_inference.then_some(&inference);
         if initial_candidate_count > 1
@@ -263,7 +320,9 @@ impl BodyChecker<'_> {
 
         let mut eligible = Vec::with_capacity(mapped.len());
         for candidate in mapped {
-            if site.probe(self, &candidate, inference_types, None)? != Applicability::Rejected {
+            if site.probe_lambda_results(self, &candidate, inference_types, None)?
+                != Applicability::Rejected
+            {
                 eligible.push(candidate);
             }
         }
@@ -271,7 +330,12 @@ impl BodyChecker<'_> {
             0 => return self.reject_overload_before_context(&site),
             1 => {
                 let candidate = eligible.pop().expect("one eligible candidate");
-                return site.finish_selected(self, candidate, inference_types, prechecked);
+                return site.finish_with_lambda_results(
+                    self,
+                    candidate,
+                    inference_types,
+                    prechecked,
+                );
             }
             _ => {}
         }
@@ -302,7 +366,12 @@ impl BodyChecker<'_> {
         let mut applicable = Vec::new();
         let mut pending = false;
         for candidate in eligible {
-            match site.probe(self, &candidate, inference_types, Some(argument_types))? {
+            match site.probe_lambda_results(
+                self,
+                &candidate,
+                inference_types,
+                Some(argument_types),
+            )? {
                 Applicability::Applicable => applicable.push(candidate),
                 Applicability::Pending => {
                     pending = true;
@@ -315,7 +384,7 @@ impl BodyChecker<'_> {
             0 => self.reject_overload_before_context(&site),
             1 => {
                 let candidate = applicable.pop().expect("one applicable candidate");
-                site.finish_selected(self, candidate, inference_types, Some(checked))
+                site.finish_with_lambda_results(self, candidate, inference_types, Some(checked))
             }
             _ if pending && argument_types.iter().all(Option::is_some) => {
                 Ok(self.unresolved_call())

@@ -104,7 +104,7 @@ impl Checker<'_, '_> {
             .signatures()
             .declaration(declaration)?
             .callable()?
-            .text_extension()?;
+            .trusted_extension()?;
         let receiver = descriptor.receiver()?;
         let source = UnitCallReceiverOrigin::Expression(operand);
         let fact = self.inputs.owned.receiver_fact(call)?;

@@ -197,6 +197,33 @@ pub fn emit_native_prepared_resource_unit_object(
     entry: impl Into<ResourceEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    let (program, plan) = prepared_resource_unit_program(
+        sources,
+        inputs,
+        names,
+        environment,
+        typed,
+        owned,
+        entry.into(),
+    )?;
+    let temporary = SiblingObject::reserve(output)?;
+    llvm::emit_verified_object(&program, sources, plan, temporary.path())
+        .map_err(|error| map_backend_error(sources, &program, error))?;
+    temporary.commit(output)
+}
+
+/// 生产 object 与 sanitizer 导出共用的 prepared-resource 程序；语义同
+/// [`owned_unit_process_program`]，保证 sanitizer 检查的 IR 与 `kovenc` 实际生成的一致。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepared_resource_unit_program(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    entry: ResourceEntry,
+) -> Result<(crate::ssa::model::Program, NativeEntryPlan), NativeObjectError> {
     lang_frontend::type_checking::complete_compilation_unit_types(
         sources,
         inputs,
@@ -224,7 +251,7 @@ pub fn emit_native_prepared_resource_unit_object(
             span: None,
         })
     })?;
-    let (entry, test) = match entry.into() {
+    let (entry, test) = match entry {
         ResourceEntry::Process(entry) => (entry, false),
         ResourceEntry::Test(id) => (NativeUnitEntry::NoArguments(id), true),
     };
@@ -247,10 +274,7 @@ pub fn emit_native_prepared_resource_unit_object(
     )
     .map_err(map_lowering_error)?;
     let plan = process_entry::plan(&program, entry, function, returned, formatter)?;
-    let temporary = SiblingObject::reserve(output)?;
-    llvm::emit_verified_object(&program, sources, plan, temporary.path())
-        .map_err(|error| map_backend_error(sources, &program, error))?;
-    temporary.commit(output)
+    Ok((program, plan))
 }
 
 /// Build from a separately sealed normal loop body resource receipt.

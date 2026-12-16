@@ -15,6 +15,7 @@ mod channel;
 mod file;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::llvm) use file::ALLOCATION_FAILED as FILE_ALLOCATION_FAILED;
+pub(crate) use file::EXIT_MARKER_VARIABLE;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod net;
 pub(crate) mod string;

@@ -1,8 +1,8 @@
-# Koven v0.84：集合、索引与解构
+# Koven v0.90：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.84） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.90） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.84 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.90 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -218,7 +218,10 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
    - `MutableMap<K, V>` 是支持条目插入、覆盖与删除的可变独占 owning 容器；
    - 容器自身唯一拥有其底层哈希表与条目存储，因此不满足 `Copyable`；
    - 两者均预声明只读属性 `size: Int`；
-   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`。
+   - 预声明工厂函数：`mapOf()`、`mutableMapOf()`，以及非空形式 `mapOf(p1, ..., pn)`、`mutableMapOf(p1, ..., pn)`（n ≥ 1，v0.90）：
+     - 与 `listOf` 同为编译器预声明构造，不依赖 `vararg`；每个实参的静态类型必须是[标准 `Pair<K, V>`](02-names-files-packages.md#标准-pair)，按值移入（`Copyable` 复制）。
+     - 定型：存在 expected `Map<K, V>` / `MutableMap<K, V>` 时，每个实参按 `Pair<K, V>` 检查；实参直接写成 `a to b` 时，`K`、`V` 分别作为 `a`、`b` 的 expected 类型（整数字面量可定型为 `Long`，`V` 可空时 `null` 可作值）。没有 expected 时由第一个实参的完整 `Pair` 类型确定 `K`、`V`，其余实参必须同型，不求公共父类型；首个实参的分量只有 `Nothing` / 无上下文 `null` 类型时不能定型。`K` 不满足 `Hashable` 报 L0161。
+     - 求值与插入：先从左到右求值全部实参，再按源码顺序插入，等价于对空 Map 依次 `put`。重复键时后者的键与值替换已有条目，条目位置保持首次出现处，被替换的旧键与旧值各析构一次；不做编译期重复键检测。实参中的 `?` 提前返回或 abort 时，已求值、尚未插入的 `Pair` 按普通临时值规则精确清理，尚未构造的 Map 不存在。
 3. **查询语义与借用访问 (对齐 M2B 合同)**（现行 `Map` / `MutableMap` 成员方法仅接受位置实参，不接受具名实参标签或 `&` 实参标记）：
    - 下标查询 `map[key]` 自动按 `Borrow` 模式借用 `key`，不消费调用者的键；
    - 当 `V` 满足 `Copyable` 时，返回复制的 `V?`（若键不存在则返回 `null`）；
@@ -545,9 +548,9 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 | `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
 | `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
 
-本节 N1a 扩展声明只允许可信标准库来源和本片 List/View 的 Borrow receiver；package、源码名
-或文件路径不能充当可信来源证明。未发布该证明及 canonical 选择事实前继续拒绝扩展
-语义；不开放用户扩展、任意 receiver、扩展属性、mode 重载或 inout 扩展。
+本节 N1a 扩展按[可信扩展声明](05-declarations-callables.md#可信扩展声明)的来源、receiver 与查找规则准入；
+`carrier_return` 仍只用于本节 List/View 范围。未发布可信来源证明及 canonical 选择事实前继续拒绝扩展
+语义；用户扩展、扩展属性、mode 重载与 inout 扩展不在本节范围。
 
 范围构造原语只从实际 List/View source 和受检边界创建描述符；动态边界必须满足
 `0 <= begin <= end <= source.size`，否则按 error()/Abort（`range out of bounds`）处理，不能扩大父范围。
@@ -586,6 +589,6 @@ caller root-loan continuation、绑定及 end facts；Phase 4 必须再由 SSA/v
   相同 K/V 的唯一 owner 与全部条目存储整体移交，源 binding 之后不可用，沿用 move 诊断。
 - 活跃借用阻止同来源 consume，沿用 loan 冲突；不 clone、不重新装填、不析构条目，
   转换后只读结果承担唯一清理义务。它不是借用视图，不改变元素能力或 nullable 表示。
-- 复制式 toMap、反向转换与非空 mapOf 参数语法仍留待后继合同。
+- 复制式 toMap 与反向转换仍留待后继合同；非空 `mapOf` 见上文工厂函数（v0.90）。
   [标准 Pair](02-names-files-packages.md#标准-pair)可独立构造。
   与插入序存储共用的布局及最终释放由内部合同保证，不得借转换引入公开只读变异。

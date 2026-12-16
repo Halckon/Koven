@@ -1,22 +1,13 @@
 import koven.net.*
 
-fun probeListener(): Unit {
-    val r = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))
-    when (r) {
-        is Ok -> {
-            val addr = r.success.localAddr()
-            if (addr is Ok) {
-                println("bound")
-            }
-            val closed = r.success.close()
-            if (closed is Ok) {
-                println("closed")
-            }
-        }
-        is Err -> println("${r.error}")
+fun probeListener(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u))?
+    val addr = listener.localAddr()?
+    if ("${addr.ip}" == "127.0.0.1") {
+        println("bound")
     }
+    listener.close()?
+    return Ok(println("closed"))
 }
 
-fun main(): Unit {
-    probeListener()
-}
+fun main(): Result<Unit, NetError> = probeListener()

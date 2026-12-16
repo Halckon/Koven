@@ -208,3 +208,139 @@ fn user_sources_cannot_call_file_primitives() {
     let stderr = String::from_utf8(checked.stderr).unwrap();
     assert_eq!(stderr.matches("error[L0164]").count(), 2, "{stderr}");
 }
+
+/// SPEC-0947：`File.*` 这类 object 成员调用结果直接作 `?` 操作数。
+/// 成功边继续执行；错误边把原 `IoError` 原样交给调用方的 `is Err` 分支。
+const TRY_ON_FILE_CALLS: &str = r#"
+fun done(): Unit {}
+
+fun copyText(from: String, to: String): Result<Unit, IoError> {
+    val text = File.readText(from, 64)?
+    File.writeText(to, text + "!")?
+    println("copied")
+    return Ok(done())
+}
+
+fun report(from: String, to: String): Unit {
+    val result = copyText(from, to)
+    when (result) {
+        is Ok -> println(readText(to, 64))
+        is Err -> println("err " + describe(result.error, from))
+    }
+}
+
+fun main(): Unit {
+    val source = ROOT + "/source.txt"
+    println(writeText(source, "hi"))
+    report(source, ROOT + "/copy.txt")
+    report(ROOT + "/missing.txt", ROOT + "/never.txt")
+    val written = copyText(source, ROOT + "/missing-dir/x.txt")
+    when (written) {
+        is Ok -> println("unexpected")
+        is Err -> println("err " + describe(written.error, ROOT + "/missing-dir/x.txt"))
+    }
+}
+"#;
+
+const TRY_ON_FILE_CALLS_OUTPUT: &str = concat!(
+    "written\n",
+    "copied\n",
+    "ok[hi!]\n",
+    "err NotFound File.readText path=true\n",
+    "err NotFound File.writeText path=true\n",
+);
+
+#[test]
+fn try_on_file_calls_propagates_io_errors_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = program(&directory, TRY_ON_FILE_CALLS);
+    assert_both_native_streams(&source, TRY_ON_FILE_CALLS_OUTPUT.as_bytes(), b"");
+}
+
+/// 同一程序放进 `package app` 项目，以 `app.main` 入口构建运行，输出不变。
+#[test]
+fn try_on_file_calls_propagates_io_errors_in_a_packaged_project() {
+    let directory = TestDirectory::create();
+    let source = program(&directory, TRY_ON_FILE_CALLS);
+    let root = directory.join("project");
+    std::fs::create_dir_all(root.join("src/app")).unwrap();
+    std::fs::write(
+        root.join("src/app/Main.ko"),
+        format!("package app\n{source}"),
+    )
+    .unwrap();
+    let manifest = root.join("project.toml");
+    std::fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"try-file\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let executed = run([
+        std::ffi::OsStr::new("run"),
+        std::ffi::OsStr::new("--project"),
+        manifest.as_os_str(),
+        std::ffi::OsStr::new("--entry"),
+        std::ffi::OsStr::new("app.main"),
+    ]);
+    assert_eq!(executed.status.code(), Some(0), "{executed:?}");
+    assert!(executed.stderr.is_empty(), "{executed:?}");
+    assert_eq!(
+        String::from_utf8(executed.stdout).unwrap(),
+        TRY_ON_FILE_CALLS_OUTPUT
+    );
+}
+
+/// 路径字面量每轮都要借用。即使每轮只累积 16 字节，2 万次也会耗尽 256 KiB 栈。
+#[cfg(unix)]
+#[test]
+fn file_read_text_in_a_loop_does_not_grow_the_stack() {
+    use std::{
+        ffi::OsStr,
+        fs,
+        process::{Command, Stdio},
+    };
+
+    let directory = TestDirectory::create();
+    let source = directory.join("loop.ko");
+    fs::write(directory.join("project.toml"), "ready").unwrap();
+    fs::write(
+        &source,
+        r#"import koven.io.File
+
+fun main(): Unit {
+    var i = 0
+    while (i < 20000) {
+        val manifest = File.readText("project.toml", 4096)
+        when (manifest) {
+            is Ok -> {
+                if (manifest.success != "ready") { return }
+            }
+            is Err -> return
+        }
+        i = i + 1
+    }
+    println("done")
+}
+"#,
+    )
+    .unwrap();
+    let executable = directory.join("loop");
+    let built = run([
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("-o"),
+        executable.as_os_str(),
+    ]);
+    assert!(built.status.success(), "{built:?}");
+    let executed = super::bounded_iteration_run::run_command(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -s 256 && exec \"$0\""])
+            .arg(&executable)
+            .current_dir(&directory.0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(executed.stdout, b"done\n");
+    assert!(executed.stderr.is_empty(), "{executed:?}");
+}

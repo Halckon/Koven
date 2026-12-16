@@ -364,6 +364,13 @@ impl UnitExpressionLowerer<'_> {
             Expression::Literal(literal) => self.lower_literal(*literal, expression, span),
             Expression::String { .. } => self.lower_string_literal(expression, span),
             Expression::Name => self.lower_name(expression, span),
+            // 可信扩展（SPEC-0966）没有 nominal receiver：`this` 是合成的 Borrow 参数，按名字读取。
+            Expression::This
+                if self.current_receiver.is_none()
+                    && self.references.contains_key(&span_key(span)) =>
+            {
+                self.lower_name(expression, span)
+            }
             Expression::This => self.lower_this(expression, span),
             Expression::Group { expression } => self.lower(*expression),
             Expression::NonNullAssert { operand, .. } => {

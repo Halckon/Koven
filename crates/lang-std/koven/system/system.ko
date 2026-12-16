@@ -1,0 +1,10 @@
+package koven.system
+
+// SPEC-0969：命名对齐 kotlin.system.exitProcess；语义见 Guide 13 进程退出。
+
+// 立即以 status 结束整个进程：不运行析构、不 join 线程、不额外刷新输出。
+// 宿主原语从不返回；其后的 error 只把本函数的结果接到 Nothing，运行时不可达。
+fun exitProcess(status: Int): Nothing {
+    processExit(status)
+    error("exitProcess returned")
+}

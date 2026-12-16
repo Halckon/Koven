@@ -19,7 +19,8 @@ class V1FreezeAuditTests(unittest.TestCase):
         """Z9 验收第一步：只读核对真实 conformance/expectations.json 并检出内部产物引用与内嵌 known_unimplemented。"""
         live = Z.audit_conformance_expectations(REPO_ROOT / "conformance" / "expectations.json")
         self.assertGreater(live.total_entries, 50)
-        self.assertGreater(len(live.known_unimplemented_ids), 0)
+        # 仅保留 SPEC-0946/N03 阻塞的 z37_nullable_scalar_field 为 known_unimplemented；Z9 仍因内部标记不清洁。
+        self.assertEqual(list(live.known_unimplemented_ids), ["probes/z37_nullable_scalar_field"])
         self.assertGreater(len(live.internal_marker_ids), 0)
         self.assertGreater(len(live.diagnostic_symbol_ids), 0)
         self.assertFalse(live.is_z9_clean)

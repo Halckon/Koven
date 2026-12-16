@@ -339,7 +339,6 @@ PROGRAM_GUIDE_CHAPTERS: dict[str, str] = {
 
 # Explicit mapping from all known_unimplemented probes to blocking item IDs in docs/roadmap/v1.json.
 UNIMPLEMENTED_ROADMAP_BLOCKERS: dict[str, list[str]] = {
-    "p27_thread": ["T1", "N04"],
     **POST_BASELINE_ROADMAP_BLOCKERS,
 }
 
@@ -357,7 +356,7 @@ PROGRAM_ROADMAP_BLOCKERS: dict[str, list[str]] = {
     "worker_pipeline": [],
     "text_pipeline_v2": [],
     "enum_resource_custody": [],
-    "net_listener_lifecycle": ["L6"],
+    "net_listener_lifecycle": [],
 }
 
 # Strict per-program marker allowlist: a different marker means the failure stage moved
@@ -378,7 +377,7 @@ PROGRAM_ALLOWED_MARKERS: dict[str, list[str]] = {
     "worker_pipeline": [],
     "text_pipeline_v2": [],
     "enum_resource_custody": [],
-    "net_listener_lifecycle": ["BE:UnsupportedNode"],
+    "net_listener_lifecycle": [],
 }
 
 PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {
@@ -394,7 +393,7 @@ PROGRAM_ORACLE_DERIVATIONS: dict[str, str] = {
     "worker_pipeline": "runs restricted concurrency via thread(move { }), channel<String>() named destructuring, Sender.clone(), Transferable String ownership transfer, join(), and implicit scope join",
     "text_pipeline_v2": "combines koven.text trim/contains/startsWith/endsWith/indexOf/substring and StringBuilder/buildString with Equatable<T> bound checks and main(): Result",
     "enum_resource_custody": "exercises enum payload consumption via when, inout lambda mutations, nested member assignment, generic companion factory, and deterministic deinit custody across branches",
-    "net_listener_lifecycle": "binds a loopback TcpListener via koven.net.bindLoopback, borrows localAddr before explicit close, and validates Result/NetError lifecycle (blocked by L6)",
+    "net_listener_lifecycle": "binds a loopback TcpListener via TcpListener.bind, borrows localAddr before explicit close, and validates Result/NetError lifecycle",
 }
 
 SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
@@ -416,7 +415,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "p21_box_enum": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box'",
     "p22_rc": "Rc(Data(4)).share().value.n == 4 holds and prints 'rc'",
     "p25b_linked_recursive": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list'",
-    "p27_thread": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
+    "p27_thread": "thread(move { println('thread') }).join() runs the worker closure once and prints 'thread'",
     "p28_companion": "P.origin() constructs a Point through its anonymous companion, then the program prints 'companion'",
     "p35_value_eq": "structural equality Point(1, 2) == Point(1, 2) holds and prints 'veq'",
     "p40_nested_generic_class": "Stack<Int>.push(1) mutates generic field items; size == 1 prints 'stack'",
@@ -670,7 +669,7 @@ PROGRAM_README_CATALOG: dict[str, tuple[str, str]] = {
     "worker_pipeline": ("受限并发管道", "`thread(move { })`、`channel<T>()` 按名解构、`Sender.clone()`、`Transferable` 转移、`join()` 与隐式 join"),
     "text_pipeline_v2": ("文本搜索与构造", "`koven.text` `trim`/`contains`/`startsWith`/`endsWith`/`indexOf`/`substring`、`StringBuilder`/`buildString`、`Equatable<T>` bound、`TextError`/`Display`"),
     "enum_resource_custody": ("Enum 消费与分支托管", "`when` 消费 enum payload、`inout` lambda、嵌套成员赋值、泛型 companion 工厂、`deinit` 分支托管"),
-    "net_listener_lifecycle": ("网络监听生命周期", "`koven.net.bindLoopback`、关闭前借用 `localAddr`、显式 `close()` 与 `NetError` 生命周期（blocked by L6）"),
+    "net_listener_lifecycle": ("网络监听生命周期", "`koven.net.TcpListener.bind`、关闭前借用 `localAddr`、显式 `close()` 与 `NetError` 生命周期"),
 }
 
 GUIDE_SYNTAX_INDEX_DOMAINS: dict[str, tuple[int, list[str], str]] = {

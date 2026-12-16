@@ -42,7 +42,7 @@
       "reason": "SPEC-0265 注册独立iteration模块、传入statement identity及错误原子清空；算法未放入父checker。SPEC-0291 unit nullable-when仅增加私有flow版本字段/初始化并替换既有inout失效接线，算法留在flow/when子模块。 SPEC-0331 本轮：仅在既有完成点接入独立 Map 迭代表的错误原子清空与确定性排序；producer 与验证算法保留在专用子模块。",
       "owner": "lang-frontend compilation-unit iteration",
       "split_plan": "保留原baseline欠账；未来新增职责前按producer或planner自然边界独立评审，不为此次有限接线机械切片。",
-      "review": "SPEC-0265 fresh review核本次有界增长。SPEC-0291独立审阅核对两行私有flow状态接线及12消费者成对恢复；max/baseline不升，超过精确上限或职责扩展前重新审阅。 SPEC-0331 本轮复查对象为上述 Map 接线及实际增长 1151→1156 行（+5）；原 max_lines=1226、baseline、owner 与拆分计划不变，再次增长或扩展职责前重新审阅。 SPEC-0916 复查对象为 lambda return 收集器字段声明、初始化与 `lambda_return` 模块声明（1004→1008，+4）；收集与汇合逻辑位于独立的 `checker/lambda_return.rs`，本文件不承担新职责；max_lines、baseline、owner 与拆分计划不变。"
+      "review": "SPEC-0265 fresh review核本次有界增长。SPEC-0291独立审阅核对两行私有flow状态接线及12消费者成对恢复；max/baseline不升，超过精确上限或职责扩展前重新审阅。 SPEC-0331 本轮复查对象为上述 Map 接线及实际增长 1151→1156 行（+5）；原 max_lines=1226、baseline、owner 与拆分计划不变，再次增长或扩展职责前重新审阅。 SPEC-0916 复查对象为 lambda return 收集器字段声明、初始化与 `lambda_return` 模块声明（1004→1008，+4）；收集与汇合逻辑位于独立的 `checker/lambda_return.rs`，本文件不承担新职责；max_lines、baseline、owner 与拆分计划不变。 SPEC-0967 复查对象为 lambda 结果补解状态字段声明与初始化（1002→1004，+2）；两段式推导位于独立的 `checker/calls/lambda_result.rs`，本文件不承担新职责；max_lines、baseline、owner 与拆分计划不变。"
     },
     "crates/lang-codegen/src/ssa/unit_lower/control.rs": {
       "max_lines": 1079,
@@ -72,12 +72,19 @@
       "split_plan": "后续按成员候选收集与调用匹配的完整职责边界独立拆分，保留 canonical 身份与既有回归。",
       "review": "SPEC-0368 独立审查核对 1001→1010 的九行接线，并确认其他超限文件仅模块或模型字段增长。超过 1010 行或新增算法职责前重新审阅。"
     },
+    "crates/lang-codegen/src/ssa/render.rs": {
+      "max_lines": 1008,
+      "reason": "SPEC-0962 为 `Operation::StringCompare` 增加文本渲染分支（`string.cmp.<op> left, right`），rustfmt 将结构模式展开为多行；渲染需与 SSA 操作穷尽匹配，不为一个分支机械切片。",
+      "owner": "lang-codegen SSA render",
+      "split_plan": "后续按操作家族（标量、String、容器、资源）把渲染分支拆到 render/ 子模块，保持渲染文本与既有快照逐字节一致。",
+      "review": "SPEC-0962 合流复查核对 998→1008 只增加 StringCompare 一个渲染分支；超过 1008 行或新增职责前重新审阅。"
+    },
     "crates/lang-codegen/src/ssa/verify_ownership/operation.rs": {
-      "max_lines": 1010,
+      "max_lines": 1011,
       "reason": "SPEC-0918 把 ThreadSpawn/ThreadJoin 并入既有按值消费分支（Consume/BoxUnbox 同一 consume_value 合同），rustfmt 将一行模式展开为四行；类型合同位于独立 verify_operation/thread.rs，不为三行接线机械切片。 SPEC-0919 再加一个四模式分支把 channel 操作整体转交独立的 verify_ownership/channel.rs（规则不留在本文件）；保留穷尽匹配，不改用守卫分支。 SPEC-0926 在既有 String 借用分支追加 `Operation::File(_)` 一个模式，文件原语的路径与字节借用规则位于 verify_ownership/string.rs。 SPEC-0927 加一行 `Operation::Net(_)` 分派分支，句柄消费规则位于独立的 verify_ownership/net.rs。",
       "owner": "lang-codegen ownership verifier",
       "split_plan": "后续按操作家族（消费、借用、容器、交换）拆分单指令所有权效果，保留 verifier 错误种类与既有回归。",
-      "review": "SPEC-0918 审查核对 999→1002 只增加两个按值消费的线程操作模式；SPEC-0919 核对 1002→1008 只增加转交 channel 子模块的分派分支；SPEC-0926 核对 1008→1009 只增加一个转交 String 借用子模块的模式。SPEC-0927 核对 1009→1010 只增加一行转交 net 子模块的分派分支。超过 1010 行或新增算法职责前重新审阅。"
+      "review": "SPEC-0918 审查核对 999→1002 只增加两个按值消费的线程操作模式；SPEC-0919 核对 1002→1008 只增加转交 channel 子模块的分派分支；SPEC-0926 核对 1008→1009 只增加一个转交 String 借用子模块的模式。SPEC-0927 核对 1009→1010 只增加一行转交 net 子模块的分派分支。SPEC-0962 核对 1010→1011 只在既有 String 借用分支增加一个模式。超过 1011 行或新增算法职责前重新审阅。"
     }
   },
   "generated": {}

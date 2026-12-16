@@ -12,6 +12,30 @@ fn native_borrow_direct_alias_single_preserves_real_storage_and_owner_cleanup() 
 }
 
 #[test]
+fn loop_borrow_allocates_root_place_once_but_refreshes_it_each_iteration() {
+    let source = r#"
+fun show(value: Int): Unit { println("${value}") }
+fun entry(): Unit {
+    var i = 0
+    while (i < 3) {
+        show(i)
+        i = i + 1
+    }
+}
+"#;
+    let path = "loop-borrow.ko";
+    let ir = super::boxed_enum_tests::lower_to_llvm(path, source);
+    let (_, body) = ir.split_once(".entry.").expect("entry function");
+    let (body, _) = body.split_once("\n}").unwrap();
+    let (entry, rest) = body.split_once("bb1:").expect("loop header");
+    assert!(entry.contains(" = alloca i32"), "{body}");
+    assert!(!rest.contains(" = alloca "), "{body}");
+    assert!(rest.contains("store i32 "), "{body}");
+    let run = emit_link_and_run(path, source, "entry");
+    super::boxed_enum_tests::assert_success(&run, b"0\n1\n2\n");
+}
+
+#[test]
 fn native_borrow_stable_place_single_preserves_storage_and_cleanup() {
     check_normal_cases(crate::native_borrow_place_cases::cases());
 }

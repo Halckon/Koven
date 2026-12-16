@@ -44,7 +44,8 @@ impl Checker<'_, '_> {
             if !matches!(mode, ParameterMode::Value | ParameterMode::Borrow) {
                 return false;
             }
-            if self.scalar(ty) {
+            // SPEC-0962：Char 与浮点和整数一样是按 copy 读取的内建标量。
+            if self.nullable_scalar_inner(ty) {
                 continue;
             }
             // The shared entry-drop emitter retires one unused pure owner

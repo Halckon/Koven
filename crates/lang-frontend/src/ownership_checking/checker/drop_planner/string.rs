@@ -16,9 +16,16 @@ impl DropPlanner<'_, '_> {
         operator: BinaryOperator,
         right: ExpressionId,
     ) -> bool {
+        // SPEC-0962：String 排序与 `==`/`+` 一样只读取两侧 String，不移动。
         if !matches!(
             operator,
-            BinaryOperator::Add | BinaryOperator::Equal | BinaryOperator::NotEqual
+            BinaryOperator::Add
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual
         ) || !self.is_string_expression(left)
         {
             return false;

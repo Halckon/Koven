@@ -655,24 +655,21 @@
       "expected_bytes": 9
     },
     "p27_thread": {
-      "kind": "known_unimplemented",
-      "source_sha256": "8956c8e5921d6b0e9b91ab2d63bc0f1a8597cd3c90aca8d906cb8e2b7ea76d99",
+      "kind": "run_ok",
+      "stdout": "thread\n",
+      "v046_baseline_exempt": true,
+      "note": "SPEC-0963: since SPEC-0915 koven.concurrent needs an explicit import; with `import koven.concurrent.*` both public entry modes print thread",
+      "source_sha256": "a1dca05bd6b79ac9c4a431018d51ed96bfc8345009582c49d29649382f6340a7",
       "guide_chapter": "13-program-runtime-standard-library.md",
       "baseline_marker": "FE:L0080",
-      "allowed_markers": [
-        "FE:L0080",
-        "BE:UnsupportedNode",
-        "BE:MissingFact"
+      "oracle_origin": "v046_spec_contract",
+      "spec_refs": [
+        "SPEC-0963",
+        "SPEC-0915"
       ],
-      "oracle_origin": "baseline_unimplemented_audited",
-      "roadmap_blockers": [
-        "T1",
-        "N04"
-      ],
-      "target_stdout": "thread\n",
-      "oracle_derivation": "thread(move { println('thread') }).join() runs worker closure and prints 'thread' (blocked by T1/N04)",
-      "source_lines": 1,
-      "source_bytes": 63,
+      "oracle_derivation": "thread(move { println('thread') }).join() runs the worker closure once and prints 'thread'",
+      "source_lines": 2,
+      "source_bytes": 89,
       "expected_lines": 1,
       "expected_bytes": 7
     },
@@ -3073,24 +3070,18 @@
       "expected_bytes": 12
     },
     "z42_net_listener_loopback": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "L6"
-      ],
-      "target_stdout": "net-bound\n",
+      "kind": "run_ok",
+      "stdout": "net-bound\n",
       "guide_chapter": "13-program-runtime-standard-library.md",
       "spec_refs": [
         "SPEC-0927"
       ],
-      "oracle_derivation": "Guide 13 / SPEC-0927 (net worktree): koven.net TcpListener.bind/close surface currently hits BE:UnsupportedNode on main",
+      "oracle_derivation": "Guide 13 / SPEC-0927: koven.net TcpListener.bind on 127.0.0.1:0 followed by explicit close() prints 'net-bound'",
       "oracle_origin": "post_baseline_audited",
-      "source_sha256": "9e079e06228f44e64a2862229e7c5fee50d77abca9f19faaeef2dbbea43e14a0",
+      "source_sha256": "40cba2700952901b0ec4efd85b6c187158ab94a19c4c47d14a812ff4899004f2",
       "baseline_marker": "POST_BASELINE",
-      "source_lines": 14,
-      "source_bytes": 329,
+      "source_lines": 7,
+      "source_bytes": 199,
       "expected_lines": 1,
       "expected_bytes": 10
     },
@@ -3111,25 +3102,19 @@
       "expected_bytes": 96
     },
     "z44_net_borrowed_addr_before_close": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "L6"
-      ],
-      "target_stdout": "net-custody\n",
+      "kind": "run_ok",
+      "stdout": "net-custody\n",
       "guide_chapter": "13-program-runtime-standard-library.md",
       "spec_refs": [
         "SPEC-0927",
         "SPEC-0943"
       ],
-      "oracle_derivation": "Guide 13 / SPEC-0927+0943 (net worktree): TcpListener.localAddr() before close() currently hits BE:UnsupportedNode on main",
+      "oracle_derivation": "Guide 13 / SPEC-0927+0943: borrowing TcpListener.localAddr() before explicit close() observes loopback 127.0.0.1 and prints 'net-custody'",
       "oracle_origin": "post_baseline_audited",
-      "source_sha256": "9b147dc6d48b2a77fa0203fff615e2c6ac0cab2edb0c0f8da2ce6da05d02998a",
+      "source_sha256": "b7b556b2cf7863c32690ca5b6510467c37b8f00a1e20a1d012a8ef58a7710524",
       "baseline_marker": "POST_BASELINE",
-      "source_lines": 18,
-      "source_bytes": 465,
+      "source_lines": 11,
+      "source_bytes": 324,
       "expected_lines": 1,
       "expected_bytes": 12
     },
@@ -3222,23 +3207,17 @@
       "oracle_derivation": "pushes and pops owned Node? linked stack with replace splicing and Box<Cons> snapshot, printing elements and depth"
     },
     "net_listener_lifecycle": {
-      "kind": "known_unimplemented",
-      "source_sha256": "d35b2ade2eda849d343565c4ba38f01363ddea5983e2a82489982177022748eb",
-      "source_lines": 22,
-      "source_bytes": 501,
+      "kind": "run_ok",
+      "source_sha256": "d8667b3ca068536ff694360f885dfcd0e7084c814ca8057910a9a8fc3286300f",
+      "source_lines": 13,
+      "source_bytes": 366,
       "guide_chapter": "13-program-runtime-standard-library.md",
       "expected_file": "programs/net_listener_lifecycle/expected.txt",
       "expected_sha256": "3b2cb07647b1e2f7a02f83141b6358c931c9edc022cd8ccf8cb51a6006fcff5f",
       "expected_lines": 2,
       "expected_bytes": 13,
       "oracle_origin": "expected_txt_file",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "L6"
-      ],
-      "oracle_derivation": "binds a loopback TcpListener via koven.net.bindLoopback, borrows localAddr before explicit close, and validates Result/NetError lifecycle (blocked by L6)"
+      "oracle_derivation": "binds a loopback TcpListener via TcpListener.bind, borrows localAddr before explicit close, and validates Result/NetError lifecycle"
     },
     "query_pipeline": {
       "kind": "run_ok",

@@ -6,60 +6,16 @@
 `kovenc build`／`run` 以退出码 2 失败。每条给出可运行的绕行写法。`scripts/check_known_limitations.py`
 逐条实测：限制不再复现或绕行写法输出不符时检查失败，本页随之删改，不会过期。
 
-## 直接对标准库调用使用 `?`
+## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
-对 `File.readText(...)`、`stdin.readLine(...)` 等标准库调用的结果直接写后缀 `?` 无法原生编译。
+带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.90，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
 
-```koven limit-try-on-library-call
-import koven.io.File
-import koven.io.IoError
-fun done(): Unit {}
-fun show(): Result<Unit, IoError> { val text = File.readText("/nonexistent/x", 64)?; println(text); return Ok(done()) }
-fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
+```koven limit-non-empty-map-of
+fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
 ```
 
-绕行：用普通函数原样返回库调用结果，再对该函数调用使用 `?`。
+绕行：从空 `mutableMapOf` 开始逐个 `put`。
 
-```koven fix-try-on-library-call
-import koven.io.File
-import koven.io.IoError
-fun done(): Unit {}
-fun load(path: String): Result<String, IoError> = File.readText(path, 64)
-fun show(): Result<Unit, IoError> { val text = load("/nonexistent/x")?; println(text); return Ok(done()) }
-fun main() { val r = show(); when (r) { is Ok -> println("ok"); is Err -> println("err") } }
-```
-
-## Elvis 作为调用实参
-
-`?:` 表达式直接作为函数实参无法原生编译。
-
-```koven limit-elvis-call-argument
-fun find(k: Int): String? { if (k == 0) { return null }; return "found" }
-fun main() { println(find(0) ?: "missing") }
-```
-
-绕行：先绑定到局部 `val`。
-
-```koven fix-elvis-call-argument
-fun find(k: Int): String? { if (k == 0) { return null }; return "found" }
-fun main() { val s = find(0) ?: "missing"; println(s) }
-```
-
-## 在分支内直接判空 `Result<String?, E>` 的载荷
-
-`is Ok` 分支里直接写 `r.success == null` 时后端报内部模型错误（`InvalidModel`／`MissingFact`）。
-同样写法对 `Int?` 载荷可以运行。
-
-```koven limit-nullable-string-payload-test
-class Err1(val msg: String)
-fun line(k: Int): Result<String?, Err1> { if (k == 0) { return Ok(null) }; return Ok("x") }
-fun main() { val l = line(0); when (l) { is Ok -> { if (l.success == null) { println("eof") } else { println("line") } }; is Err -> println("err") } }
-```
-
-绕行：先把载荷绑定到局部 `val` 再判空。
-
-```koven fix-nullable-string-payload-test
-class Err1(val msg: String)
-fun line(k: Int): Result<String?, Err1> { if (k == 0) { return Ok(null) }; return Ok("x") }
-fun main() { val l = line(0); when (l) { is Ok -> { val s = l.success; if (s == null) { println("eof") } else { println(s) } }; is Err -> println("err") } }
+```koven fix-non-empty-map-of
+fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); println("${m.size}") }
 ```

@@ -275,13 +275,11 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 09/13 v0.78 / SPEC-0938: ParseError implements Display so main(): Result<Unit, ParseError> compiles and prints 'err-display'",
     },
     "z42_net_listener_loopback": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["BE:UnsupportedNode"],
-        "roadmap_blockers": ["L6"],
-        "target_stdout": "net-bound\n",
+        "kind": "run_ok",
+        "stdout": "net-bound\n",
         "guide_chapter": "13-program-runtime-standard-library.md",
         "spec_refs": ["SPEC-0927"],
-        "oracle_derivation": "Guide 13 / SPEC-0927 (net worktree): koven.net TcpListener.bind/close surface currently hits BE:UnsupportedNode on main",
+        "oracle_derivation": "Guide 13 / SPEC-0927: koven.net TcpListener.bind on 127.0.0.1:0 followed by explicit close() prints 'net-bound'",
     },
     "z43_when_resource_custody": {
         "kind": "run_ok",
@@ -291,13 +289,11 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 10 / SPEC-0935: joined resource when custody preserves reverse lexical cleanup of tail after 'after when' alongside sibling List loop",
     },
     "z44_net_borrowed_addr_before_close": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["BE:UnsupportedNode"],
-        "roadmap_blockers": ["L6"],
-        "target_stdout": "net-custody\n",
+        "kind": "run_ok",
+        "stdout": "net-custody\n",
         "guide_chapter": "13-program-runtime-standard-library.md",
         "spec_refs": ["SPEC-0927", "SPEC-0943"],
-        "oracle_derivation": "Guide 13 / SPEC-0927+0943 (net worktree): TcpListener.localAddr() before close() currently hits BE:UnsupportedNode on main",
+        "oracle_derivation": "Guide 13 / SPEC-0927+0943: borrowing TcpListener.localAddr() before explicit close() observes loopback 127.0.0.1 and prints 'net-custody'",
     },
     "z45_neg_loop_lambda_error_order": {
         "kind": "compile_fail",

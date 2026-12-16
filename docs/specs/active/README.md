@@ -1,18 +1,32 @@
 # Active Specs
 
+> **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
+
+[SPEC-0963：L11 泛型资源轨道核对与 p27_thread 语料勘误](0963-l11-p27-reconcile.md)。
+
+[SPEC-0964：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退](0964-elvis-value-delivery.md)。
+
+[SPEC-0961：字段投影 receiver 与元素字段实参的内部错误](0961-element-place-internal-errors.md)。
+
+[SPEC-0962：Comparable 的 Char、浮点实例与 String 排序](0962-comparable-char-float-string.md)。
+
+[SPEC-0953：Linux ASan/LSan 覆盖全部 run_ok probe](0953-sanitizer-all-run-ok.md)。
+
+[SPEC-0954：可空标量主体的 when 与调用临时值的 `?.` 接收者](0954-nullable-when-and-temporary-safe-member.md)。
+
 [SPEC-0951：泛型 class 的 companion 泛型工厂原生构建](0951-generic-companion-factory.md)。
+
+[SPEC-0945：Result 活动 String? 载荷的直接判空](0945-result-nullable-string-payload-test.md)。
 
 [SPEC-0943：可失败资源观察后的条件消费](0943-conditional-resource-observation.md)。
 
 [SPEC-0946：普通类的可空标量字段布局](0946-nullable-scalar-class-field.md)。
-> **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
 [SPEC-0940：普通借用接收者与具名 Result 清理的 Refine 路由](0940-ordinary-receiver-and-result-cleanup-refine.md)。
 
 [SPEC-0934：普通 class 的字段返回清理与 String 插值借用](0934-ordinary-class-return-and-string-interpolation.md)。
 
 [SPEC-0933：条件分支消费资源接收者及 Result 错误退出](0933-conditional-resource-result-propagation.md)。
-
 
 [SPEC-0932：MoveOnly Result 传播与借用 class 字段实参的 Refine 支持](0932-refine-result-class-and-field-reborrow.md)。
 
@@ -67,14 +81,20 @@
 [SPEC-0913：koven.text StringBuilder 与 buildString](0913-string-builder.md)。
 [SPEC-0941：借入数组写入与活动 Result 字段的 Refine 支持](0941-refine-array-write-result-field.md)。
 [SPEC-0952：多层成员路径字段赋值的 Refine 支持](0952-nested-field-assignment.md)。
+[SPEC-0947：object 成员调用与后缀 `?` 同处一个函数的 Refine 支持](0947-try-on-object-member-call.md)。
 [SPEC-0914：无参 lambda 尾值参与泛型推导](0914-lambda-tail-inference.md)。
 [SPEC-0927：NET0 socket owner、release token 与平台适配层](0927-net0-socket-owner-adapter.md)。
+[SPEC-0971：NET1 同步 TCP 流](0971-net1-tcp-stream.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。
 [SPEC-0938：标准错误类型实现 Display](0938-std-errors-display.md)。
 [SPEC-0944：可实测的已知限制页](0944-known-limitations.md)。
 [SPEC-0942：koven.io.stdin.readLine](0942-stdin-read-line.md)。
+[SPEC-0966：可信扩展声明统一基底](0966-trusted-extensions.md)。
+[SPEC-0967：lambda 结果参与泛型推导（S2）](0967-lambda-result-inference.md)。
+[SPEC-0968：非空 mapOf / mutableMapOf（S6）](0968-non-empty-map-of.md)。
+[SPEC-0969：koven.system.exitProcess](0969-exit-process.md)。
 [SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐](0894-f6-codegen-kernel-refresh-alignment.md)。
 [SPEC-0892：普通泛型 class 的 MutableList 字段布局](0892-generic-mutable-list-field-layout.md)。
 [SPEC-0893：Char 主体的 when 原生等值匹配](0893-char-when.md)。

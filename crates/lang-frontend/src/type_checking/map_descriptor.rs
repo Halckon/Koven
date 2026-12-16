@@ -35,6 +35,12 @@ impl MapConstructionDescriptor {
         self.expression
     }
 
+    /// 文件级旧 oracle 不支持 v0.90 非空构造，恒为 `None`（与 compilation-unit 描述符同名接口）。
+    #[must_use]
+    pub const fn entry_type(self) -> Option<TypeId> {
+        None
+    }
+
     /// 返回内建调用目标 (`MapOf` 或 `MutableMapOf`)。
     #[must_use]
     pub const fn callable(self) -> IntrinsicCallable {

@@ -25,11 +25,12 @@ use super::pending_constraints::PendingConstraints;
 use super::while_flow::PendingControlSite;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
 mod generic;
+mod lambda_result;
 mod member;
 mod overload;
 mod range_extension;
-mod text_extension;
 mod text_primitive;
+mod trusted_extension;
 
 #[derive(Clone, Copy)]
 pub(super) struct ArgumentCheckStart {

@@ -81,6 +81,13 @@ pub(crate) enum Operation {
         left: EntityId,
         right: EntityId,
     },
+    /// SPEC-0962：按 UTF-8 字节序列字典序比较两个非空 String view（Guide 03），只承载
+    /// `<`/`<=`/`>`/`>=`，结果为 Boolean。
+    StringCompare {
+        operator: ComparisonOperator,
+        left: EntityId,
+        right: EntityId,
+    },
     /// 读取 active shared loan，输出全部 String bytes 后追加换行。
     PrintString {
         value: LoanId,
@@ -589,7 +596,9 @@ impl Operation {
             }
             Self::StringFromScalar { scalar } => vec![EntityId::Value(*scalar)],
             Self::StringAppend { owner, fragment } => vec![EntityId::Value(*owner), *fragment],
-            Self::StringConcat { left, right } | Self::StringEqual { left, right } => {
+            Self::StringConcat { left, right }
+            | Self::StringEqual { left, right }
+            | Self::StringCompare { left, right, .. } => {
                 vec![*left, *right]
             }
             Self::StringCopySlice { source, start, end } => vec![

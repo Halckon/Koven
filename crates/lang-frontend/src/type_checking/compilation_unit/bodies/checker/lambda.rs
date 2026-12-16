@@ -12,6 +12,15 @@ use crate::{
 use super::call_writeback::PendingCallableReturns;
 use super::{BodyChecker, CompilationUnitTypeError, ExpressionCheck, ExpressionExpected};
 
+/// SPEC-0967：lambda 结果补解（Guide v0.89）的检查状态。
+#[derive(Default)]
+pub(super) struct LambdaResultState {
+    /// 候选适用性试探期间，只能由 lambda 结果补解的类型参数按待定处理，不淘汰候选。
+    pub(super) probing: bool,
+    /// 以“只给参数类型”的 Function 检查、需由 body 定型结果类型的 lambda 及该 Function。
+    pub(super) target: Option<(UnitExpressionId, UnitTypeId)>,
+}
+
 pub(super) enum PartialLambdaContext {
     Unresolved,
     WrongHeader(Span),
@@ -71,16 +80,17 @@ impl BodyChecker<'_> {
                     arrow_span,
                     ..
                 } => {
-                    let implicit = if arrow_span.is_none() {
-                        self.symbol_at(source, *opener_span, Namespace::Value)
-                    } else {
-                        None
-                    };
                     return if lambda_structure_matches(
                         move_span.is_some(),
                         arrow_span.is_some(),
                         actual.len(),
-                        self.implicit_lambda_parameter_used(implicit),
+                        || {
+                            self.implicit_lambda_parameter_used(self.symbol_at(
+                                source,
+                                *opener_span,
+                                Namespace::Value,
+                            ))
+                        },
                         *move_only,
                         parameters.len(),
                     ) {
@@ -98,7 +108,9 @@ impl BodyChecker<'_> {
 
     fn implicit_lambda_parameter_used(&self, symbol: Option<UnitSymbolId>) -> bool {
         symbol.is_some_and(|symbol| {
-            self.references.values().any(
+            #[cfg(test)]
+            super::replay_cost::IT_SCANS.set(super::replay_cost::IT_SCANS.get() + 1);
+            self.indexes.references.values().any(
                 |target| matches!(target, UnitReferenceTarget::Symbol(candidate) if *candidate == symbol),
             )
         })
@@ -152,12 +164,20 @@ impl BodyChecker<'_> {
         expected_span: Option<Span>,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
+        // SPEC-0967：结果补解的 lambda 只从状态取得参数已定的 Function，结果类型由 body 定型。
+        let infer_result = match self.lambda_results.target {
+            Some((target, function)) if target == expression && expected.is_none() => {
+                self.lambda_results.target = None;
+                Some(function)
+            }
+            _ => None,
+        };
+        let expected = expected.or(infer_result.map(ExpressionExpected::Canonical));
         let writeback_origin = move_span.is_none().then_some(expression);
         let implicit_symbol = arrow_span
             .is_none()
             .then(|| self.symbol_at(source, opener_span, Namespace::Value))
             .flatten();
-        let implicit_used = self.implicit_lambda_parameter_used(implicit_symbol);
         let expected_function = expected.and_then(|expectation| {
             let UnitTypeKind::Function {
                 move_only,
@@ -174,7 +194,7 @@ impl BodyChecker<'_> {
                 move_span.is_some(),
                 arrow_span.is_some(),
                 parameter_spans.len(),
-                implicit_used,
+                || self.implicit_lambda_parameter_used(implicit_symbol),
                 move_only,
                 arity,
             );
@@ -191,7 +211,12 @@ impl BodyChecker<'_> {
                     self.set_span_symbol(source, parameter_span, error);
                 }
                 // No parameter gets a contextual type when the shape is invalid.
-                let return_type = expectation.child(return_type).resolve(self)?;
+                let return_type = if infer_result.is_some() {
+                    // SPEC-0967：补解中的结果类型仍含未解类型参数，不能作为 body 的 expected。
+                    self.error_type()
+                } else {
+                    expectation.child(return_type).resolve(self)?
+                };
                 self.check_lambda_body(
                     source,
                     body,
@@ -209,9 +234,9 @@ impl BodyChecker<'_> {
             }
             let function = expectation.resolve(self)?;
             let Some(UnitTypeKind::Function {
+                move_only,
                 parameters,
                 return_type,
-                ..
             }) = self.signatures.types().get(function).cloned()
             else {
                 return Err(CompilationUnitTypeError::MissingDeclarationSymbol);
@@ -231,6 +256,33 @@ impl BodyChecker<'_> {
                     inout_parameters.push((symbol, parameter.ty()));
                 }
             }
+            if infer_result.is_some() {
+                // SPEC-0967：参数类型已定、结果待补解；结果类型按无 expected 的 join 定型（同 v0.72）。
+                let pending = self.deferred_type(DeferredReason::ControlJoin);
+                let body = self.check_lambda_body(
+                    source,
+                    body,
+                    pending,
+                    None,
+                    None,
+                    &inout_parameters,
+                    writeback_origin,
+                    true,
+                )?;
+                let ty = if self.is_error(body.ty) || self.is_deferred(body.ty) {
+                    body.ty
+                } else {
+                    self.signatures.types_mut().intern(UnitTypeKind::Function {
+                        move_only,
+                        parameters,
+                        return_type: body.ty,
+                    })
+                };
+                return Ok(ExpressionCheck {
+                    ty,
+                    falls_through: true,
+                });
+            }
             self.check_lambda_body(
                 source,
                 body,
@@ -247,7 +299,7 @@ impl BodyChecker<'_> {
                 falls_through: true,
             });
         }
-        if arrow_span.is_none() && implicit_used {
+        if self.implicit_lambda_parameter_used(implicit_symbol) {
             self.emit(
                 codes::CANNOT_INFER_TYPE,
                 "implicit it requires a unary expected function type",
@@ -368,7 +420,7 @@ fn lambda_structure_matches(
     has_move: bool,
     has_arrow: bool,
     parameter_count: usize,
-    implicit_used: bool,
+    implicit_used: impl FnOnce() -> bool,
     move_only: bool,
     arity: usize,
 ) -> bool {
@@ -377,6 +429,7 @@ fn lambda_structure_matches(
         && if has_arrow {
             arity == parameter_count
         } else {
-            arity == 1 || (arity == 0 && !implicit_used)
+            // 只有零参期望需要排除对隐式 it 的引用。一元期望直接绑定形参。
+            arity == 1 || (arity == 0 && !implicit_used())
         }
 }
