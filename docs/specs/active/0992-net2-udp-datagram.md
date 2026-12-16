@@ -158,8 +158,8 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 - [x] IPv6：`[::1]` 双向收发、`[::]` 绑定收不到 IPv4 报文（v6-only）、v6 socket 发往 IPv4 为 `InvalidInput`（CI run 49707600173，macOS 与 Ubuntu）。测试为
       `net_udp_ipv6::udp_sockets_exchange_datagrams_over_ipv6_loopback_on_both_entries` 与
       `net_udp_ipv6::a_v6_only_wildcard_socket_never_receives_ipv4_datagrams`；每个先跑 IPv4 正对照（本机通过），再过宿主 `[::1]` 门禁。
-- [ ] `borrow_result_kernel_kani` 签名证明扩到 44 个原语（标签 41–43 为 NET2；合入 main 后 39–40 为 SPEC-0974 的 Pow）——本机无 Kani，待 CI。
-- [ ] macOS 独立泄漏证据——测试已写，待 CI：`native_cli net_udp_leaks` 在 macOS 上把 sanitizer 导出的 6 个程序
+- [x] `borrow_result_kernel_kani` 签名证明扩到 44 个原语（标签 41–43 为 NET2；合入 main 后 39–40 为 SPEC-0974 的 Pow）：CI run 49729637289 `F6 Kani (lang-frontend rest)` VERIFICATION SUCCESSFUL（ac8fd83c4，workflow_dispatch）。
+- [x] macOS 独立泄漏证据（CI run 49732498986 `Targeted Tests (macos-15)` 通过，96982a0c7）：`native_cli net_udp_leaks` 在 macOS 上把 sanitizer 导出的 6 个程序
       （程序文本移到共用夹具 `crates/lang-codegen/tests/fixtures/net_udp_programs.rs`）× 单文件／项目各先直接运行、
       再在 `/usr/bin/leaks --atExit` 下运行，要求恰一行汇总 `0 leaks for 0 total leaked bytes` 且退出 0；`leaks`
       缺失、无法检查进程或超时以 `environment blocked:` 失败；发现泄漏时以 `MallocStackLogging=1` 重跑附栈。切分
@@ -185,7 +185,7 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 2. [x] 第 2 步前置：双独占借用探针 → 结论见 §3.2
 3. [x] 第 2 步：`Datagram`、`sendTo`／`receiveFrom`、`netSendTo`／`netReceiveFrom`、`koven.net.send_to`／
    `receive_from` → 验证：`native_cli net_udp_datagram`、sanitizer 导出
-4. [ ] 两宿主证据（macOS、IPv6、Kani）→ 验证：CI
+4. [x] 两宿主证据（macOS、IPv6、Kani）→ 验证：CI run 49721839084、49729637289、49732498986
 5. [ ] 第 3 步：错误分类两宿主证据、同步 Architecture、Guide 启用（等用户确认版本号与启用）
 
 ## 8. 提交计划
@@ -242,9 +242,9 @@ DNS 与地址族自动切换；超时、deadline、取消（待 `koven.time.Dura
 | `cargo test -p lang-cli --test native_cli net_` | 50 passed，7 failed：均为本机无 IPv6 的 `environment blocked:`（`net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2）；含 `net_udp_faults` 6、`net_udp_leaks` 程序集自检 1、`net_stream_faults` 4（垫片编译与运行抽到共用的 `preload_shim`） | 受控故障提交上运行 |
 | `cargo test -p lang-cli --test native_cli macos_leaks` | 2 passed（`leaks` 报告切分与判定自检，所有平台） | — |
 | `cargo test -p lang-codegen --lib net_udp_programs` | 1 passed（程序移到共用夹具后文本逐字节不变，12 例导出） | 夹具移动不改程序，ASan／LSan 未重跑，沿用上方结果 |
-| macOS arm64：`native_cli net_udp_leaks`（`leaks --atExit`，6 程序 × 2 入口） | 待 CI | 本机为 Linux；测试只在 macOS 编译为测试 |
+| macOS arm64：`native_cli net_udp_leaks`（`leaks --atExit`，6 程序 × 2 入口） | 通过，0 泄漏 | CI run 49732498986 `Targeted Tests (macos-15)`；`leaks` 无法检查进程时测试以 environment blocked 失败而非通过 |
 | `scripts/check_native_sanitizers.py` 自带 python unittest | 未重跑 | 本机已知 9 例 harness 环境失败，与本分支无关 |
 | macOS arm64：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | CI run 49721839084 `Targeted Tests (macos-15)`（bbfdd04db）；此前 run 49707600173 上 65507 字节上限一例得 EMSGSIZE，设 `SO_SNDBUF = 65535` 后通过 |
 | Ubuntu 26.04：`native_cli net_udp*` 与 sanitizer 导出 | 14 passed | 同一 run；该 run 另有 `single_unit_cli` 的 `fresh_conditional_resource_retires_each_iteration_before_its_actual_backedge` 失败，main 253ed33be 的 push 与定时 CI 同样失败，与本分支无关 |
 | IPv6 `net_udp_ipv6` | 2 passed（macOS、Ubuntu CI） | 本机无 IPv6 报 environment blocked；CI run 49707600173 |
-| Kani `verify_text_primitive_signatures_exhaustive` | 未运行 | 本机无 Kani，待 CI |
+| Kani `verify_text_primitive_signatures_exhaustive` | VERIFICATION SUCCESSFUL | CI run 49729637289 `F6 Kani (lang-frontend rest)`；同一 run 的 F6 Lean 与其余 Kani 任务均通过 |
