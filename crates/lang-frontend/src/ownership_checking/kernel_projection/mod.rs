@@ -43,7 +43,9 @@ use lang_frontend_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
-use lang_frontend_kernel::ownership::check_flow_in_loop_order;
+use lang_frontend_kernel::ownership::{
+    check_flow_in_loop_order, check_flow_in_loop_order_with_round,
+};
 use source::{Source, bytes, type_class};
 
 /// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
@@ -75,9 +77,9 @@ impl Projection {
     ///
     /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
     /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
-    /// 其范围外等非拒绝失败依旧优先。嵌套 lambda 报告范围外，只需考虑外层直接形成的 lambda。循环内
-    /// 形成的 lambda 不适用：区间内的拒绝可能来自上一轮（如 move 捕获在形成处的移出），前端首轮照常
-    /// 检查体。
+    /// 其范围外等非拒绝失败依旧优先。循环内形成的 lambda 只在外层的拒绝来自首轮时适用（SPEC-1012）：
+    /// 那时捕获首轮已不可用，前端同样不查体；只经回边造成的不可用（如 move 捕获在形成处的移出到下一轮）
+    /// 前端首轮照常检查体。
     ///
     /// 前端的循环体（含其中 lambda 的体）有错误时不做该循环的回边检查（SPEC-0996）：lambda 的体被
     /// 拒绝时，把形成处词法外层的循环头交给外层检查。
@@ -94,7 +96,8 @@ impl Projection {
             .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
             .flat_map(|(lambda, _)| lambda.loops.iter().copied())
             .collect();
-        let outer = check_flow_in_loop_order(self.input.clone(), &quiet, &self.bodies);
+        let (outer, first_round) =
+            check_flow_in_loop_order_with_round(self.input.clone(), &quiet, &self.bodies);
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
                 if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
@@ -105,10 +108,10 @@ impl Projection {
         };
         let mut first: Option<Failure> = None;
         let lambdas = self.lambdas.iter().zip(bodies).map(|(lambda, body)| {
-            let unchecked = lambda
-                .formed
-                .zip(failed_capture)
-                .is_some_and(|(lambda, at)| lambda.start <= at.start && at.end <= lambda.end);
+            let formed = lambda.formed;
+            let unchecked = failed_capture.is_some_and(|at| {
+                formed.start <= at.start && at.end <= formed.end && (!lambda.looped || first_round)
+            });
             (body, unchecked)
         });
         for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
@@ -150,8 +153,10 @@ enum Val {
 
 /// 一个 lambda 体的内核输入，及它在外层中的形成信息。
 struct Lambda {
-    /// lambda 表达式的源码区间；在循环内形成时为 None（见 [`Projection::check`]）。
-    formed: Option<Span>,
+    /// lambda 表达式的源码区间。
+    formed: Span,
+    /// 是否在循环内形成（见 [`Projection::check`]）。
+    looped: bool,
     /// 形成处词法外层的循环头（外层输入中的块），由内向外。
     loops: Vec<BlockId>,
     input: Input,

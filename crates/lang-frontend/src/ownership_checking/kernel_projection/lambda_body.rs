@@ -108,14 +108,16 @@ impl Builder<'_> {
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
         let block = self.current;
-        // 循环内形成的 lambda 不参与捕获检查的合并规则（SPEC-0990，见 `Projection::check`）。
-        let formed = (!self.within_loop()).then(|| bytes(span));
+        // 循环内形成的 lambda 只在外层首轮的拒绝上参与捕获检查的合并规则（SPEC-0990/1012，见
+        // `Projection::check`）。
+        let looped = self.within_loop();
         // 词法外层循环头：体被拒绝时这些循环在前端不做回边检查（SPEC-0996）。
         let loops: Vec<BlockId> = self.loops.iter().rev().map(|l| l.header).collect();
         self.lambdas.push((
             block,
             Lambda {
-                formed,
+                formed: bytes(span),
+                looped,
                 loops: loops.clone(),
                 input: projection.input,
                 bodies: projection.bodies,

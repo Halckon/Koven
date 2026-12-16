@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1012](1012-ownership-shadow-loop-lambda-unavailable-capture.md)：循环内形成的 lambda 的捕获首轮已不可用时忽略其体的拒绝；内核报告拒绝是否来自首轮。
+
 - [SPEC-1011](1011-ownership-shadow-captured-field-writes.md)：lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝。
 
 - [SPEC-1010](1010-ownership-shadow-nested-lambdas.md)：嵌套 lambda 随外层体投影；嵌套 lambda 内的赋值仍为范围外。
