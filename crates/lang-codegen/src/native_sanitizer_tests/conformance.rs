@@ -355,6 +355,7 @@ fn export_unit_ir(
                     .authorize_range_extension_source(&sources, source)
                     .unwrap();
             }
+            (ExportKind::Pair, _) => names.authorize_pair_source(&sources, source).unwrap(),
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
