@@ -47,17 +47,6 @@ pub(crate) fn flow_entries<S: Clone>(
     entries_along(input, entry, transfer, merge, &[])
 }
 
-/// 忽略给定回边的入口状态（SPEC-0978）：每个循环头只接收循环前的状态，即前端检查循环体首轮的状态。
-pub(crate) fn first_round_entries<S: Clone>(
-    input: &Input,
-    entry: S,
-    transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
-    merge: impl FnMut(&mut Option<S>, &S) -> bool,
-    back_edges: &[(BlockId, BlockId)],
-) -> Result<Vec<Option<S>>, Failure> {
-    entries_along(input, entry, transfer, merge, back_edges)
-}
-
 fn entries_along<S: Clone>(
     input: &Input,
     entry: S,
