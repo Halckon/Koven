@@ -8,16 +8,19 @@
 
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
-带实参的 `mapOf("a" to 1, ...)` 符合 Guide v0.90，但原生后端还不能把 `Pair` 拆成键值逐个插入，构建以 `UnsupportedNode` 失败。
+带实参的 `mapOf("a" to 1, ...)` 在普通函数里已能原生构建；但写在泛型函数里（`K`、`V` 是类型形参）时，原生后端
+还不能为泛型 Map 实例生成代码（空 `mapOf<K, V>()` 同样如此），构建以 `UnsupportedNode` 失败。
 
 ```koven limit-non-empty-map-of
-fun main() { val m = mapOf("a" to 1, "b" to 2); println("${m.size}") }
+fun <K : Hashable, V> single(own k: K, own v: V): Map<K, V> { return mapOf(k to v) }
+fun main() { val m = single("a", 1); println("${m.size}") }
 ```
 
-绕行：从空 `mutableMapOf` 开始逐个 `put`。
+绕行：在用到具体类型的非泛型函数里直接构造。
 
 ```koven fix-non-empty-map-of
-fun main() { var m = mutableMapOf<String, Int>(); m.put("a", 1); m.put("b", 2); println("${m.size}") }
+fun single(own k: String, own v: Int): Map<String, Int> { return mapOf(k to v) }
+fun main() { val m = single("a", 1); println("${m.size}") }
 ```
 
 ## `koven.algorithms` 的 `map`

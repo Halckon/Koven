@@ -86,6 +86,8 @@ mod recursive_class_refine;
 
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
+#[path = "native_cli/non_empty_map_of_native.rs"]
+mod non_empty_map_of_native;
 // SPEC-0980：koven.algorithms 只读集合算法批次 A。
 #[path = "native_cli/collection_algorithms.rs"]
 mod collection_algorithms;
