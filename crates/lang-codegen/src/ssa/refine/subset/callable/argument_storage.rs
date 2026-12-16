@@ -47,7 +47,7 @@ impl Checker<'_, '_> {
                 .declaration(id)
                 .and_then(|signature| signature.callable())
                 .is_some_and(|callable| {
-                    callable.range_extension().is_some() || callable.text_extension().is_some()
+                    callable.range_extension().is_some() || callable.trusted_extension().is_some()
                 }),
             _ => false,
         }

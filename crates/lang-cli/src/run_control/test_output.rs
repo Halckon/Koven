@@ -12,13 +12,24 @@ use std::{
 };
 
 impl RunControl {
+    /// `exit_marker` 位于该测试的私有临时目录且事先不存在；子进程只有经 `exitProcess`
+    /// 结束时才会创建它（SPEC-0969），据此判定 exited，不读用户输出、不看退出码。
     pub(crate) fn test_output(
         &self,
         executable: &Path,
         cwd: &Path,
         timeout: Duration,
+        exit_marker: &Path,
     ) -> io::Result<TestRunOutcome> {
-        self.capture_test(Command::new(executable).current_dir(cwd), timeout)
+        let mut command = Command::new(executable);
+        command
+            .current_dir(cwd)
+            .env(lang_codegen::TEST_EXIT_MARKER_VARIABLE, exit_marker);
+        let mut outcome = self.capture_test(&mut command, timeout)?;
+        if let TestRunOutcome::Completed { exited, .. } = &mut outcome {
+            *exited = exit_marker.try_exists()?;
+        }
+        Ok(outcome)
     }
 
     pub(super) fn capture_test(
@@ -56,6 +67,7 @@ impl RunControl {
             timed_out,
             stdout_truncated: pipes.stdout.truncated,
             stderr_truncated: pipes.stderr.truncated,
+            exited: false,
             output: Output {
                 status,
                 stdout: pipes.stdout.bytes,

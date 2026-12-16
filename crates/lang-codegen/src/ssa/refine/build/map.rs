@@ -79,6 +79,15 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
+        // SPEC-0968：非空构造不在已迁移子集内；即使被路由到这里也不得丢弃实参。
+        if self
+            .inputs
+            .typed
+            .map_construction(id)
+            .is_some_and(|descriptor| descriptor.entry_type().is_some())
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let map_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let slot = self.value(
             ROp::MapConstruct { map_type },

@@ -23,7 +23,10 @@ use storage::{
 };
 
 use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
-use text::{string_binary_contract, string_from_scalar_contract, string_literal_contract};
+use text::{
+    string_binary_contract, string_from_scalar_contract, string_literal_contract,
+    string_order_contract,
+};
 
 use super::borrow_result_support::verify_range as range;
 use super::verify_ownership::root_exchange::integer;
@@ -173,6 +176,11 @@ pub(super) fn verify_operation(
         Operation::StringEqual { left, right } => {
             string_binary_contract(module, function, *left, *right, &results, true)
         }
+        Operation::StringCompare {
+            operator,
+            left,
+            right,
+        } => string_order_contract(module, function, *operator, *left, *right, &results),
         Operation::PrintString { value } => {
             results.is_empty() && shared_string_loan_type(module, function, *value).is_some()
         }
@@ -877,6 +885,7 @@ fn file_call_contract(
         FileCall::Load { limit, .. }
         | FileCall::ReadLine { limit }
         | FileCall::DirectoryLoad { limit, .. } => value_is(limit, false),
+        FileCall::ProcessExit { status } => value_is(status, false),
         FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
         FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
         FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),

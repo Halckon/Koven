@@ -52,6 +52,8 @@ pub(super) enum TestRunOutcome {
         timed_out: bool,
         stdout_truncated: bool,
         stderr_truncated: bool,
+        /// SPEC-0969：测试经 `exitProcess` 主动退出（标记文件存在），与退出码无关。
+        exited: bool,
     },
 }
 

@@ -107,7 +107,7 @@ Conditional-leaf iteration测试的实例/selector/phi回放器位于私有 `con
 
 `test --workspace <project.toml> --member <name>` 复用 build/run 的成员选择，将成员 manifest 交给 `test --project`，子进程在该成员目录运行。两种入口均装入依赖闭包的生产根，只有被测项目枚举测试根。按项目归属及根身份标记测试文件。跨项目诊断显示项目名，测试事件从声明所属输入读取根与逻辑路径，保留原限定名和 JSON v1。
 
-`kovenc test` 按 manifest 的测试根给用户源记录 SourceId，仅为测试快照追加 `koven.test`。发现阶段保存整单元基础检查产物和每例的 DeclarationId、名称 Span。所有用例借用同一快照与检查产物，逐例复核声明身份与返回形状。选中入口需要 Display 补全时，对替代产物重新检查，仅供该例发射使用。逐例生成对象、链接与运行，命令结束后不保留检查产物。监督器按进程组处理取消和超时，两条流持续排空，各保留 64 KiB。人类报告与 JSON Lines 共用终态计数。[公开合同](../guide/13-program-runtime-standard-library.md#用户项目测试) · [可运行的日志测试项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)
+`kovenc test` 按 manifest 的测试根给用户源记录 SourceId，仅为测试快照追加 `koven.test`。发现阶段保存整单元基础检查产物和每例的 DeclarationId、名称 Span。所有用例借用同一快照与检查产物，逐例复核声明身份与返回形状。选中入口需要 Display 补全时，对替代产物重新检查，仅供该例发射使用。逐例生成对象、链接与运行，命令结束后不保留检查产物。监督器按进程组处理取消和超时，两条流持续排空，各保留 64 KiB。每例的私有临时目录内另有一个标记路径，经环境变量 `KOVEN_TEST_EXIT_MARKER` 交给子进程；只有 `exitProcess` 的宿主 helper 在 `_exit` 前创建它，监督器据此记 `exited`，不读用户输出、不看退出码（SPEC-0969）。人类报告与 JSON Lines 共用终态计数。[公开合同](../guide/13-program-runtime-standard-library.md#用户项目测试) · [可运行的日志测试项目](../../crates/lang-cli/tests/fixtures/kovenc-test/project.toml)
 
 恰有两个用户输入时沿用原跨文件资源准入。额外测试文件存在时，只从生产源取得恰好两个 SourceId，在完整快照中核对资源声明、唯一调用方和被调方。测试入口编译时把已认证的顶层调用方也纳入 SSA 规划，保证每份证明有唯一消费者；进程只调用选中的测试。额外生产源或不支持的用户 Display 插值仍可导致 deferred ownership。
 

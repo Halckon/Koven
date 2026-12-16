@@ -66,10 +66,20 @@ impl Checker<'_> {
                     return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
                 }
                 if let Some(extension) = extension_receiver {
+                    let receiver_span = self
+                        .parsed
+                        .ast()
+                        .type_refs()
+                        .get(extension.type_ref)?
+                        .span();
+                    // 可信源为 dot 上的 L0164；用户源码为 receiver 类型上的 L0176（SPEC-0966）。
                     if self.typed.diagnostics().iter().any(|diagnostic| {
                         diagnostic.severity() == Severity::Error
-                            && diagnostic.primary_span() == extension.dot_span
-                            && diagnostic.code().to_string() == codes::UNSUPPORTED_BORROW_FLOW
+                            && ((diagnostic.primary_span() == extension.dot_span
+                                && diagnostic.code().to_string() == codes::UNSUPPORTED_BORROW_FLOW)
+                                || (diagnostic.primary_span() == receiver_span
+                                    && diagnostic.code().to_string()
+                                        == codes::USER_SOURCE_EXTENSION))
                     }) {
                         return Ok(None);
                     }

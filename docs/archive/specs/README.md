@@ -23,6 +23,8 @@
 - [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 
+- [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
+
 - [SPEC-0957：工作区与本地源码模块](0957-workspace-local-modules.md)。
 - [SPEC-0928：编辑器消费本地模块源码图](0928-lsp-project-source-graph.md)。
 - [SPEC-0936：磁盘工作区发现、热重载与成员切换](0936-workspace-discovery.md)。

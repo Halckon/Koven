@@ -200,6 +200,8 @@ pub mod codes {
 
     pub(crate) const PROJECT_PACKAGE_CONFLICT: &str = "L0173";
     pub(crate) const INDIRECT_PROJECT_REFERENCE: &str = "L0174";
+    /// SPEC-0966（Guide v0.89）：非可信标准源声明扩展。
+    pub(crate) const USER_SOURCE_EXTENSION: &str = "L0176";
 
     /// 已发布的生产错误码。
     pub const ALL: &[&str] = &[
@@ -378,6 +380,7 @@ pub mod codes {
         PROJECT_PACKAGE_CONFLICT,
         INDIRECT_PROJECT_REFERENCE,
         SAFE_MEMBER_MOVE_ONLY_FIELD,
+        USER_SOURCE_EXTENSION,
     ];
 
     /// 由集中定义创建生产错误码目录。

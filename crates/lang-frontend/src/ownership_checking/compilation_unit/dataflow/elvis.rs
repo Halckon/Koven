@@ -141,6 +141,38 @@ impl Checker<'_> {
             }) || self.is_explicit_receiver_field_replace(call.expression())?))
     }
 
+    /// SPEC-0964: an unselected Elvis whose left operand is a direct call temporary of
+    /// a MoveOnly nullable type. The backend retires the wrapper itself; the planner
+    /// still gives each edge its branch-exit cleanup of the bindings it leaves dead.
+    pub(super) fn owned_call_elvis(
+        &self,
+        expression: ExpressionId,
+        mut left: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let Some(result) = self.typed.expression_type(self.unit_expression(expression)) else {
+            return Ok(false);
+        };
+        if self.typed.copyability(result) != Copyability::MoveOnly
+            || self
+                .typed
+                .expression_type(self.unit_expression(left))
+                .and_then(|ty| self.typed.types().get(ty))
+                != Some(&UnitTypeKind::Nullable(result))
+        {
+            return Ok(false);
+        }
+        while let Expression::Group { expression } =
+            self.parsed.ast().expressions().get(left)?.payload()
+        {
+            left = *expression;
+        }
+        Ok(matches!(
+            self.parsed.ast().expressions().get(left)?.payload(),
+            Expression::Call { .. }
+        ) && self.typed.expression_category(self.unit_expression(left))
+            == Some(ExpressionCategory::Temporary))
+    }
+
     /// Classify only operands whose selection and owner cleanup are known.
     pub(super) fn elvis_selection(
         &self,

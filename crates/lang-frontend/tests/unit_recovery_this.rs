@@ -219,7 +219,7 @@ fn companion_constant_same_token_l0153_does_not_gain_l0166() {
 }
 
 #[test]
-fn rejected_real_extension_receiver_keeps_l0164_without_false_l0166() {
+fn rejected_real_extension_receiver_keeps_l0176_without_false_l0166() {
     let (snapshot, environment) = memory("borrow fun List<Int>.probe(): Unit { this }");
     assert!(snapshot.names().diagnostics().is_empty());
     assert!(snapshot.validated_names().is_some());
@@ -227,7 +227,7 @@ fn rejected_real_extension_receiver_keeps_l0164_without_false_l0166() {
         .expect("already diagnosed real extension is ordinary Error recovery");
     assert_diagnostics(
         typed.diagnostics(),
-        &[("L0164", unique_span(&snapshot, "."))],
+        &[("L0176", unique_span(&snapshot, "List<Int>"))],
     );
     assert_eq!(typed.signatures().diagnostics(), typed.diagnostics());
     assert!(typed.body_diagnostics().is_empty());

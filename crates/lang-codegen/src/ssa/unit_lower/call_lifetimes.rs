@@ -77,7 +77,7 @@ impl UnitExpressionLowerer<'_> {
                     .signatures()
                     .declaration(target)
                     .and_then(|declaration| declaration.callable())
-                    .and_then(|callable| callable.text_extension())
+                    .and_then(|callable| callable.trusted_extension())
                     .is_some_and(|binding| {
                         binding.callable() == UnitCallableTarget::Declaration(target)
                             && binding.receiver_type() == receiver.ty()

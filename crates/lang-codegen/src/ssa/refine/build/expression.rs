@@ -811,7 +811,7 @@ impl Builder<'_, '_> {
                     BinaryOperator::Equal | BinaryOperator::NotEqual => {
                         ROp::StringEqual { left, right }
                     }
-                    _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
+                    _ => ROp::string_order(operator, left, right, span)?,
                 };
                 self.typed_value(op, expression)?
             };

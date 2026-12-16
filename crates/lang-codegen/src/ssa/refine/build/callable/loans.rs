@@ -316,7 +316,12 @@ impl Builder<'_, '_> {
             return Ok((loan, vec![loan], reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection) {
+        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection)
+            || self
+                .inputs
+                .owned_local_result_nullable_string_payload(id, field_type)
+                == Some(projection)
+        {
             return self
                 .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));
@@ -469,6 +474,29 @@ impl Builder<'_, '_> {
         )?;
         created.push(field_loan);
         Ok((field_loan, created, drops))
+    }
+
+    /// A Borrow member receiver spelled as a checked field projection
+    /// (`owner.field.method()`, `r.error.method()`). The receiver must lend
+    /// the field in place; evaluating it as a value would copy a MoveOnly
+    /// field out of its owner (SPEC-0961).
+    pub(in crate::ssa::refine::build) fn is_class_field_receiver(
+        &self,
+        expression: ExpressionId,
+        receiver: UnitTypeId,
+    ) -> Result<bool, LoweringError> {
+        let mut root = expression;
+        while let (Expression::Group { expression: inner }, _) = self.node(root)? {
+            root = inner;
+        }
+        Ok(self
+            .inputs
+            .typed
+            .aggregate_projection(self.unit(root))
+            .is_some_and(|projection| {
+                projection.kind() == UnitAggregateProjectionKind::Field
+                    && self.c(projection.ty()) == self.c(receiver)
+            }))
     }
 
     pub(in crate::ssa::refine::build) fn is_class(&self, ty: UnitTypeId) -> bool {

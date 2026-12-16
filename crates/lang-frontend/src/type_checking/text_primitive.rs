@@ -81,11 +81,14 @@ pub enum FileOperation {
     /// SPEC-0965：`directoryLoad(path, maxEntries)` 枚举目录到与 `Load` 相同布局的句柄
     /// （打包记录 + 偏移表），失败返回负码。
     DirectoryLoad,
+    /// SPEC-0969：`processExit(status)` 立即以 status 结束整个进程，不返回；
+    /// 宿主 IO 原语共用本枚举的调用管线，但只授权给 `koven/system/system.ko`。
+    ProcessExit,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -93,6 +96,7 @@ impl FileOperation {
         Self::Write,
         Self::ReadLine,
         Self::DirectoryLoad,
+        Self::ProcessExit,
     ];
 
     /// 宿主原语名；只在授权的 file 源内可调用。
@@ -105,6 +109,7 @@ impl FileOperation {
             Self::Write => "fileWrite",
             Self::ReadLine => "stdinReadLine",
             Self::DirectoryLoad => "directoryLoad",
+            Self::ProcessExit => "processExit",
         }
     }
 }
@@ -196,6 +201,8 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
             Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
+            // 名义结果 Int 从不产生；`exitProcess` 在 Koven 侧把调用接到 `Nothing`。
+            Self::File(FileOperation::ProcessExit) => (&[B(Int)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
@@ -233,6 +240,9 @@ impl StandardPrimitiveKind {
             Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
             Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
+            Self::File(FileOperation::ProcessExit) => {
+                environment.primitive_sources.system == Some(source)
+            }
             Self::File(_) => environment.primitive_sources.file == Some(source),
             Self::NetTcpOpen
             | Self::NetAdopt
