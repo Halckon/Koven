@@ -14,6 +14,13 @@ error: native build failed: ownership analysis contains deferred codegen facts
 - `c1-shapes/`：NET1 第 1 步时整理的形状（d0–d2、s1–s8、t1–t4）。
 - `pr855-recheck/`：复查 #855（C1 标准库资源条件关闭）时的 v8、v11、a2_when 与 a4_cond_close。
 - `pr879-check/`：复查 #879（`when` 形式的 a2）时的 x1–x4w、y1 与 a2_when。
+- `c9/`：给 E2/E3 线 C9 用的两份原始探针，取自 2026-12-13 NET0 验收（项目文件
+  `koven/reviews/net0-acceptance-2026-12-13/`），未改动。`c9_plain.ko` 不用网络：对 `if (r is Ok)` 里的
+  `r.success.ip` 做 `when` 匹配（值类里的 enum 字段）；`a8_c9.ko` 是网络版：重复 bind 后在 `if (second is Err)`
+  里读 `second.error.kind`。运行：`target/debug/kovenc build docs/reviews/2026-12-15-e3-blockers/c9/<名>.ko -o /tmp/<名> && /tmp/<名>`，
+  也可用下面的 `tools/run.sh`。修好后预期：c9_plain 打印 `v4`；a8_c9 打印 `in-use`，两个监听 socket 各关闭一次。
+  在 main 389c4a5f8 上仍失败：c9_plain 报 `frontend lowering failed with UnsupportedNode`，a8_c9 报
+  `frontend lowering failed with InvalidModel`。
 - `tools/run.sh`、`tools/fdcheck.py`：构建、在 strace 下运行并核对 close 次数。
 
 用到 `TcpStream` 的探针（c1-shapes 下除 t2、t3 外的全部，以及 pr879-check/y1）需要 NET1 代码，
