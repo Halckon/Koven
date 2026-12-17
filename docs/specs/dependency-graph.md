@@ -8,10 +8,9 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 872 份"))
+ARCH(("已完成<br/>archive 874 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0357["S0357<br/>String subject when 的 Unit 清理事实"]
   S0360["S0360<br/>String when 清理事实的 refinement 消费"]
@@ -21,7 +20,6 @@ subgraph Gactive["现行 active"]
   S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
-  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -37,7 +35,6 @@ subgraph Gdrafts_v044["v0.44（draft）"]
 end
 S0567 --> S0805
 ARCH --> S0292
-ARCH --> S0333
 ARCH --> S0334
 ARCH --> S0335
 ARCH --> S0336
@@ -55,7 +52,6 @@ ARCH --> S0805
 | 节点 | 分区 | 文档 |
 |---|---|---|
 | SPEC-0291 | active | [0291-readonly-map-construction.md](active/0291-readonly-map-construction.md) |
-| SPEC-0333 | active | [0333-static-map-callers.md](active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](active/0357-string-when-ownership-facts.md) |
 | SPEC-0360 | active | [0360-string-when-refinement.md](active/0360-string-when-refinement.md) |
@@ -65,7 +61,6 @@ ARCH --> S0805
 | SPEC-0805 | active | [0805-preview-offline-verification.md](active/0805-preview-offline-verification.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
-| SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -74,4 +69,4 @@ ARCH --> S0805
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（872 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（874 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

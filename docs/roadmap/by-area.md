@@ -17,7 +17,7 @@
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
-| 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
+| 集合与迭代 | 7 | 0 | 0 | 2 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
 | 标准库与运行时 | 5 | 2 | 0 | 0 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
@@ -114,7 +114,7 @@
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) |
 | ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 需新增 | 2,3,4,5 | [0972](../archive/specs/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 需新增 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) |
+| ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../archive/specs/0968-non-empty-map-of.md) |
 | ⏸ 延后 | X04 | N1b、filter 视图、consume 链；step/downTo 与反向迭代 | X v1 之外 | v1.x | 需新增 | 2,3,4 | [0292](../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 
 ## 文本与 IO

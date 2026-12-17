@@ -24,7 +24,7 @@
 | 原合同 | 本次处理 | 生态关联 |
 |---|---|---|
 | [0291](../../specs/active/0291-readonly-map-construction.md) | 保留原 active 与验收；不因新 API 规划另建重复 Map 合同 | M1 集合及示范程序的相关能力前置，按实际调用判断 |
-| [0333](../../specs/active/0333-static-map-callers.md) | 已认领静态 Map 调用缺口，保持原责任 | M1 使用成员／companion 的场景前置 |
+| [0333](../../archive/specs/0333-static-map-callers.md) | 已认领静态 Map 调用缺口，保持原责任 | M1 使用成员／companion 的场景前置 |
 | [0341](../../specs/active/0341-shared-lowering-core.md) | 有多个实现切片仍不能推断整份合同完成 | M1 单文件／project 一致性前置 |
 | [0292](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) | 保留 draft，不为做示范程序自动启用消费序列 | 不列首片必需 API |
 | [0334–0340](../../specs/drafts/v0.44/README.md) | 保留七份已认领 ABI／调用／控制流草案；需要时依原合同重基 | 按用例触发，不能全部视为本路线图新增任务 |

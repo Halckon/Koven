@@ -16,7 +16,7 @@
 | P0 止血 | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
-| P3 语言增量 | 17 | 5 | 0 | 4 | 0 | 0 | 26 |
+| P3 语言增量 | 18 | 4 | 0 | 4 | 0 | 0 | 26 |
 | P4 文本与 IO | 1 | 4 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 2 | 3 | 1 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
@@ -162,7 +162,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | v1 建议 | 类型、泛型与声明 | 需新增 | 2 | — | map/fold 的前置。 |
 | ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | v1 建议 | 集合与迭代 | 需新增 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | SPEC-0896 先交付 Equatable 上界；contains/indexOf 的接收者写法需新的可信 List/View 普通值扩展机制。Guide v0.91 启用批次 A 的 map/fold（累加器限 Copyable）/contains/indexOf，SPEC-0980 实施；原地算法（批次 B）仍待启用。 |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | v1 建议 | 类型、泛型与声明 | 已定义 | 2 | [0885](../archive/specs/0885-literal-operand-typing.md) | Guide v0.61 启用：算术、比较与相等运算中单侧整数字面量对称采用对侧同族整数类型（SPEC-0885）；二元表达式整体的 expected type 传播不在范围内。 |
-| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | v1 建议 | 集合与迭代 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) | 依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to，SPEC-0832 首片验收；非空 mapOf 参数推导、重复键和清理待后继合同。 |
+| ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | v1 建议 | 集合与迭代 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../archive/specs/0968-non-empty-map-of.md) | 依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已随 PR #908 合入主干，双入口原生 8 项验收通过并移除已知限制）。 |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | v1 建议 | 所有权、借用与析构 | 需新增 | 2,3 | — | — |
 
 ## P4 文本与 IO

@@ -784,6 +784,7 @@
 - [SPEC-0331](0331-map-borrowed-iteration.md)：Map双分量借用遍历按固定H完整普通/双宿主CI与三产物独审有界归档；74原正目标与G2–G10闭合，独立调用/ABI前置、历史失败与Mac partial保留，归档头CI/main交付另验。
 
 - [SPEC-0332](0332-rc-nullable-while-regression.md)：Rc nullable while表示分派回归；三历史双入口对照与PR118实现CI双host71项有界验收，额外payload/体内返回欠账独立承接；归档head CI/main待验。
+- [SPEC-0333](0333-static-map-callers.md)：静态 Map 返回调用的双入口闭合（PR #910 已合入主干）。
 - [SPEC-0342](0342-companion-block-syntax.md)：Parser 落实 Guide v0.46 的 `companion { }`，`companion object` 以 L0077 拒绝并恢复；仓内测试、fixture 与 tree-sitter 同步迁移。
 - [SPEC-0343](0343-top-level-const-only.md)：compilation-unit 类型检查对顶层运行时 `val`/`var` 报 L0167 并保留 initializer 恢复；依赖顶层值的测试改为期望 L0167 或改写夹具。
 
@@ -1071,6 +1072,7 @@
 - [SPEC-0964](0964-elvis-value-delivery.md)：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退
 - [SPEC-0966](0966-trusted-extensions.md)：可信扩展声明统一基底
 - [SPEC-0967](0967-lambda-result-inference.md)：lambda 结果参与泛型推导（S2）
+- [SPEC-0968](0968-non-empty-map-of.md)：非空 mapOf / mutableMapOf（S6，PR #908 已合入主干）。
 - [SPEC-0969](0969-exit-process.md)：koven.system.exitProcess
 - [SPEC-0971](0971-net1-tcp-stream.md)：NET1 同步 TCP 流
 - [SPEC-0972](0972-foreach-high-level-api.md)：forEach 与集合高层基础 API（L16，不含 first/last）

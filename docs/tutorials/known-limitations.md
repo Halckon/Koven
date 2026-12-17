@@ -9,7 +9,7 @@
 ## 非空 `mapOf(...)` / `mutableMapOf(...)`
 
 已解除：带实参的 `mapOf("a" to 1, ...)`／`mutableMapOf(...)` 在普通函数和泛型函数里都能原生构建运行
-（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）。本节只保留供旧链接定位，不再有限制条目。
+（见 [SPEC-0968](../archive/specs/0968-non-empty-map-of.md)）。本节只保留供旧链接定位，不再有限制条目。
 
 ## `View` 上的 `koven.algorithms` 的 `map`
 
