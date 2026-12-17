@@ -826,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.expectations.parent.resolve() == args.corpus.resolve()
                 or runtime_registry["probes"]
                 or runtime_registry["programs"]
+                or reg_path.exists()
             ):
                 reg_path.write_text(
                     json.dumps(runtime_registry, ensure_ascii=True, indent=2) + "\n",

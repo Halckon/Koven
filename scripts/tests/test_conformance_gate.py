@@ -1216,6 +1216,119 @@ sys.exit(1)
             with self.assertRaisesRegex(ValueError, err_re):
                 gate.load_expectations(v2_exp, corpus_root=self.corpus)
 
+    def test_18_v1_expectations_ignores_sibling_v2_registry(self) -> None:
+        v1_exp = self.root / "legacy_v1_expectations.json"
+        v2_reg = self.root / gate.KNOWN_UNIMPLEMENTED_FILENAME
+        v1_doc = {
+            "schema": gate.SCHEMA_EXPECTATIONS_V1,
+            "probes": {
+                "p01_ok": {"kind": "run_ok", "source_sha256": _sha256(self.probe_ok_src), "stdout": "hello\n"},
+                "p02_diag": {"kind": "compile_fail", "source_sha256": _sha256(self.probe_diag_src), "diagnostic": "L0084"},
+                "p03_abort": {"kind": "runtime_abort", "source_sha256": _sha256(self.probe_abort_src), "abort_message": "boom"},
+                "p04_unimpl": {
+                    "kind": "known_unimplemented",
+                    "source_sha256": _sha256(self.probe_unimpl_src),
+                    "allowed_markers": ["BE:UnsupportedNode"],
+                },
+            },
+            "programs": {
+                "word_count": {
+                    "kind": "run_ok",
+                    "source_sha256": _sha256(self.prog_src),
+                    "expected_file": "programs/word_count/expected.txt",
+                    "expected_sha256": _sha256(self.prog_expected),
+                }
+            },
+        }
+        v1_exp.write_text(json.dumps(v1_doc, indent=2), encoding="utf-8")
+        v2_reg.write_text(
+            json.dumps(
+                {
+                    "schema": gate.SCHEMA_KNOWN_UNIMPLEMENTED,
+                    "probes": {
+                        "p04_unimpl": {
+                            "allowed_markers": ["BE:UnsupportedNode"],
+                            "roadmap_blockers": ["N03"],
+                        }
+                    },
+                    "programs": {},
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        loaded = gate.load_expectations(v1_exp, corpus_root=self.corpus)
+        self.assertEqual(loaded["schema"], gate.SCHEMA_EXPECTATIONS_V1)
+        self.assertEqual(loaded["probes"]["p04_unimpl"]["kind"], "known_unimplemented")
+
+    def test_19_init_expectations_overwrites_stale_registry_when_cleared(self) -> None:
+        out_dir = self.root / "custom_out"
+        out_dir.mkdir()
+        out_exp = out_dir / "expectations.json"
+        out_reg = out_dir / gate.KNOWN_UNIMPLEMENTED_FILENAME
+        out_reg.write_text(
+            json.dumps(
+                {
+                    "schema": gate.SCHEMA_KNOWN_UNIMPLEMENTED,
+                    "probes": {
+                        "p04_unimpl": {
+                            "allowed_markers": ["BE:UnsupportedNode"],
+                            "roadmap_blockers": ["N03"],
+                        }
+                    },
+                    "programs": {},
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        orig_baseline = self.baseline_path.read_text(encoding="utf-8")
+        self.baseline_path.write_text(
+            orig_baseline.replace(
+                "p04_unimpl\tBE:UnsupportedNode\tBE:UnsupportedNode",
+                "p04_unimpl\tOK\tOK",
+            ),
+            encoding="utf-8",
+        )
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = gate.main(
+                    [
+                        "--init-expectations",
+                        "--corpus",
+                        str(self.corpus),
+                        "--baseline",
+                        str(self.baseline_path),
+                        "--expectations",
+                        str(out_exp),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            refreshed = json.loads(out_reg.read_text(encoding="utf-8"))
+            self.assertEqual(refreshed["probes"], {})
+            self.assertEqual(refreshed["programs"], {})
+            loaded = gate.load_expectations(out_exp, corpus_root=self.corpus)
+            self.assertEqual(loaded["probes"]["p04_unimpl"]["kind"], "run_ok")
+        finally:
+            self.baseline_path.write_text(orig_baseline, encoding="utf-8")
+
+    def test_20_split_z9_expectations_rejects_unimplemented_probe_without_target_stdout(self) -> None:
+        from conformance_registry import split_z9_expectations
+
+        raw_derived = {
+            "probes": {
+                "p04_unimpl": {
+                    "kind": "known_unimplemented",
+                    "source_sha256": _sha256(self.probe_unimpl_src),
+                    "allowed_markers": ["FE:L0165"],
+                    "roadmap_blockers": ["N03"],
+                }
+            },
+            "programs": {},
+        }
+        with self.assertRaisesRegex(ValueError, "missing non-empty target_stdout/stdout"):
+            split_z9_expectations(raw_derived)
+
 
 if __name__ == "__main__":
     unittest.main()

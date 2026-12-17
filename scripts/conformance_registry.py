@@ -153,8 +153,15 @@ def split_z9_expectations(raw_derived: dict[str, Any]) -> tuple[dict[str, Any], 
                 reg_sections[section][name] = reg_entry
 
                 spec["kind"] = "run_ok"
-                if section == "probes" and "target_stdout" in spec:
-                    spec["stdout"] = spec.pop("target_stdout")
+                if section == "probes":
+                    target_stdout = spec.pop("target_stdout", None)
+                    if isinstance(target_stdout, str) and target_stdout:
+                        spec["stdout"] = target_stdout
+                    elif not isinstance(spec.get("stdout"), str) or not spec["stdout"]:
+                        raise ValueError(
+                            f"cannot convert known_unimplemented probes.{name} to v2 run_ok expectation: "
+                            "missing non-empty target_stdout/stdout; record the target stdout before splitting"
+                        )
             clean_sections[section][name] = spec
 
     clean_expectations = {

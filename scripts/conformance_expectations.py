@@ -528,7 +528,7 @@ def load_expectations(
                     spec["target_stdout"] = exp_text
 
     reg_path = runtime_registry_path
-    if reg_path is None:
+    if reg_path is None and data.get("schema") == SCHEMA_EXPECTATIONS:
         candidate_reg = path.parent / KNOWN_UNIMPLEMENTED_FILENAME
         if candidate_reg.is_file():
             reg_path = candidate_reg
