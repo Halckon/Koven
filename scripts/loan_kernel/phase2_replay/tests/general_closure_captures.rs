@@ -263,11 +263,10 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
             None,
         ),
     ]);
-    // move lambda 的捕获、多级字段链、体内自己局部的字段与下标目标仍为范围外。
+    // move lambda 的捕获、体内自己局部的字段目标仍为范围外（下标目标见 SPEC-1014）。
     for function in [
         "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
-        "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
@@ -308,6 +307,41 @@ fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
         "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
         "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn an_element_write_through_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1014：直接下标赋值，下标与右值都不提到局部或形参时，捕获保持共享，体内由内核按 Shared
+    // 根拒绝；前端 L0135 在整个下标目标（借用形参为 L0134）。
+    judged(&[
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 48)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); xs[0] = Res(2) }); look(xs[0]) }",
+            Some(("LOAN_IMMUTABLE", 61)),
+        ),
+        (
+            "fun f(xs: MutableList<Res>) { run({ xs[0] = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 36)),
+        ),
+        (
+            "fun f() { val ns = mutableListOf(1); run({ ns[0] = 2 }) }",
+            Some(("LOAN_IMMUTABLE", 43)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); val a = { xs[0] = Res(2) }; a() }",
+            Some(("LOAN_IMMUTABLE", 52)),
+        ),
+    ]);
+    // 右值或下标提到局部：前端先求右值、右值出错时不报目标，元素赋值的投影先查 receiver，仍为范围外。
+    for function in [
+        "fun f() { val xs = mutableListOf(Res(1)); val v = Res(3); run({ xs[0] = v }) }",
+        "fun f() { val xs = mutableListOf(Res(1)); val i = 0; run({ xs[i] = Res(2) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }

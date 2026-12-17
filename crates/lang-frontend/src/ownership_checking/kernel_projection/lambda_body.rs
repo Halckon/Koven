@@ -169,23 +169,39 @@ impl Builder<'_> {
         captures: &[(UnitSymbolId, Binding)],
     ) -> Result<(), String> {
         let mut assigned = Vec::new();
+        // 下标与右值都不提到局部或形参的直接下标赋值（SPEC-1014）：前端对捕获的元素赋值先求右值、
+        // 右值出错时不再报目标，而元素赋值的投影先检查 receiver；两者都不可能被拒绝时次序无关。
+        let mut plain_elements = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
             if span.start() <= inner.start()
                 && inner.end() <= span.end()
                 && id != lambda
-                && let Expression::Assignment { target, .. } = node.payload()
+                && let Expression::Assignment { target, value, .. } = node.payload()
             {
                 assigned.push(*target);
+                if let Expression::Index { index, .. } =
+                    self.src.expression(self.ungroup(*target)?)?.payload()
+                    && !self.mentions_local(*index)?
+                    && !self.mentions_local(*value)?
+                {
+                    plain_elements.push(*target);
+                }
             }
         }
-        // 以共享捕获为根的字段链赋值：体内的根是不可变的 Shared 根，写入由内核拒绝（前端 L0135 在
-        // 赋值目标）（SPEC-1011）。目标与它的直接 receiver（`exclusive_places` 一并列出）都放行。
+        // 以共享捕获为根的字段链（SPEC-1011）或直接下标（SPEC-1014）赋值：体内的根是不可变的 Shared
+        // 根，写入由内核拒绝（前端 L0135 在赋值目标）。目标与它的直接 receiver（`exclusive_places`
+        // 一并列出）都放行。
         let mut field_writes = Vec::new();
         for &target in &assigned {
-            if self
-                .field_chain_root(target)?
-                .is_some_and(|root| captures.contains(&(root, Binding::Shared)))
+            let element = matches!(
+                self.src.expression(self.ungroup(target)?)?.payload(),
+                Expression::Index { .. }
+            );
+            if (!element || plain_elements.contains(&target))
+                && self
+                    .written_root(target)?
+                    .is_some_and(|root| captures.contains(&(root, Binding::Shared)))
             {
                 field_writes.push(target);
                 if let Expression::Member { receiver, .. } = self.src.expression(target)?.payload()
@@ -226,6 +242,22 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// 表达式内是否提到局部或形参。
+    fn mentions_local(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Name)
+                && self.local_name(id)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// 区间内带 `&` 的调用实参。
