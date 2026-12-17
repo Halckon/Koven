@@ -27,7 +27,7 @@ CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核�
 | Source、Lexer、Parser | 确定性词法、完整文件组合、表达式/声明/block/lambda/class-family 与恢复路径已接入 |
 | 名称与类型 | 单文件及 compilation-unit package/import、名义/泛型/interface、call/member/container 等事实已接入 |
 | 所有权 | move/loan/drop/capture、结构移动、容器 element place、跨文件所有权与 validated gate 已接入 |
-| SSA / LLVM | owner-aware typed SSA、标量/聚合/容器/closure/String/Rc/nullable/receiver、[安全调用 `?.`](../specs/active/0931-safe-member.md) 首片与多文件 native 路径已接入；[普通借用接收者及具名 Result 清理](../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md)复用现有 Unit 证明和 Refine 发射；宿主支持 AArch64 macOS 和 x86_64 Linux + glibc |
+| SSA / LLVM | owner-aware typed SSA、标量/聚合/容器/closure/String/Rc/nullable/receiver、[安全调用 `?.`](../archive/specs/0931-safe-member.md) 首片与多文件 native 路径已接入；[普通借用接收者及具名 Result 清理](../archive/specs/0940-ordinary-receiver-and-result-cleanup-refine.md)复用现有 Unit 证明和 Refine 发射；宿主支持 AArch64 macOS 和 x86_64 Linux + glibc |
 | 标准库 | Koven prelude、`error`、`println(String)`、`Pair`、内建 `Result`/`Ok`/`Err`（`koven/core/result.ko`）、String 与 Rc 核心路径、[`koven.io.File`](../archive/specs/0926-file-io.md) 便利读写已接入；[范围 carrier](range-carrier.md) 的 List/View 顶层及可信 receiver take/drop/dropLast 已接通 |
 | 工具 | 单文件/本地 project build/run、JSON Lines 诊断、LSP、formatter、TextMate 与 Tree-sitter 已接入 |
 
@@ -93,14 +93,14 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | Diagnostic、fixture、矩阵与压力测试 | [诊断与测试](diagnostics-and-tests.md) |
 | CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md) |
 
-`preview_manager.py` 将带原文件名的快照放入独立暂存目录，供 checksum 及解包对账，见 [SPEC-0766](../specs/active/0766-preview-archive-snapshot-path.md)。
-`preview_manager.py` 在管理锁内先移出卸载版本，再清理残余文件。清理失败的成功回执保留残留路径，见 [SPEC-0722](../specs/active/0722-preview-uninstall-consistency.md)。
-管理器 CLI 为损坏归档和非对象已安装清单提供稳定诊断，见 [SPEC-0770](../specs/active/0770-preview-malformed-package-diagnostics.md)。
+`preview_manager.py` 将带原文件名的快照放入独立暂存目录，供 checksum 及解包对账，见 [SPEC-0766](../archive/specs/0766-preview-archive-snapshot-path.md)。
+`preview_manager.py` 在管理锁内先移出卸载版本，再清理残余文件。清理失败的成功回执保留残留路径，见 [SPEC-0722](../archive/specs/0722-preview-uninstall-consistency.md)。
+管理器 CLI 为损坏归档和非对象已安装清单提供稳定诊断，见 [SPEC-0770](../archive/specs/0770-preview-malformed-package-diagnostics.md)。
 
 `check_release_evidence.py` 核对 Preview、双宿主 Conformance 与 Linux sanitizer 的本地候选身份。
-完整能力模式从候选 Git blob 读取语料，用已锁定的双宿主账本字节复算原始行为。严格程序模式按 [SPEC-0812](../specs/active/0812-linux-program-sanitizer-evidence.md) 复核 Linux ASan/LSan 的原始布局与 ZIP。
-使用方式和退出条件见 [正式候选离线证据门禁](../specs/active/0811-offline-release-evidence.md)。
-`check_release_actions.py` 将离线回执与同一个 GitHub run attempt 的成功步骤及七份原始归档对账，见 [SPEC-0813](../specs/active/0813-actions-release-provenance.md)。
+完整能力模式从候选 Git blob 读取语料，用已锁定的双宿主账本字节复算原始行为。严格程序模式按 [SPEC-0812](../archive/specs/0812-linux-program-sanitizer-evidence.md) 复核 Linux ASan/LSan 的原始布局与 ZIP。
+使用方式和退出条件见 [正式候选离线证据门禁](../archive/specs/0811-offline-release-evidence.md)。
+`check_release_actions.py` 将离线回执与同一个 GitHub run attempt 的成功步骤及七份原始归档对账，见 [SPEC-0813](../archive/specs/0813-actions-release-provenance.md)。
 
 - [Unit 根替换后 Break](unit-replace-break-owner.md)、[共同出口 Replace 返回](unit-replace-return-owner.md)：真实替换的双 catalog、独立出口与严格 B 尾句 carrier，不提供一般 phi
 - [开放 loop owner 终止端](unit-open-loop-owner.md)：统一 Break/live 与 Return/delivered 产品，独立 P/Q Return 与旧接口投影

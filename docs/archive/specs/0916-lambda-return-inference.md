@@ -9,7 +9,7 @@
 | 启用账本 | [v0.72](../migrations/v0.72-enablement.md) |
 | 语言规范 | [Guide 03 lambda 定型](../../guide/03-types-generics.md)、[Guide 07 泛型推导](../../guide/07-calls-lambdas-closures.md#泛型-callable-实例化与-overload-lambda-隔离) |
 | 路线图 | T1、N04 |
-| 前置 Spec | [SPEC-0914](../../specs/active/0914-lambda-tail-inference.md)、[SPEC-0915](0915-thread-frontend.md) |
+| 前置 Spec | [SPEC-0914](0914-lambda-tail-inference.md)、[SPEC-0915](0915-thread-frontend.md) |
 
 ## 问题
 

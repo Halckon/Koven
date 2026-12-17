@@ -64,9 +64,9 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 
 ### NET1 使用方的活动 Result 分支跟进
 
-对应 [SPEC-0971 §9](0971-net1-tcp-stream.md#9-未决问题) 的两项 A2 形状：对确切活动 `Result.Ok` 使用 `if/else` 取出资源，以及从具名局部 owned Result 的非尾 `when` 取出资源后继续执行已证明的后续。必须核对实际 subject、活动 tag、消费边与保留边。消费边不再析构已交付载荷；保留边按确切借用结束和词法清理次序释放；不能因为出现后续语句就在合流处提前析构。仍拒绝未证明的后续、非活动载荷、部分移动和非法复用；不推广到任意分支、循环或容器。
+对应 [SPEC-0971 §9](../../archive/specs/0971-net1-tcp-stream.md#9-未决问题) 的两项 A2 形状：对确切活动 `Result.Ok` 使用 `if/else` 取出资源，以及从具名局部 owned Result 的非尾 `when` 取出资源后继续执行已证明的后续。必须核对实际 subject、活动 tag、消费边与保留边。消费边不再析构已交付载荷；保留边按确切借用结束和词法清理次序释放；不能因为出现后续语句就在合流处提前析构。仍拒绝未证明的后续、非活动载荷、部分移动和非法复用；不推广到任意分支、循环或容器。
 
-验收计划：同一候选在单文件和项目入口重跑固定语料中的两个 `a2_when` 路径（同字节别名不重复执行）、`x2`、`x4`、`x4w`、`y1` 及其原有对照，并核对输出、失败边、析构次序及现有拒绝对照；固定语料及 Linux fd 证据口径见 [SPEC-0943](0943-conditional-resource-observation.md#net1-使用方的条件资源编译跟进)。不改 Socket API、运行时、Guide 或 C4/C9；候选证据未齐前不将此项标作已完成。
+验收计划：同一候选在单文件和项目入口重跑固定语料中的两个 `a2_when` 路径（同字节别名不重复执行）、`x2`、`x4`、`x4w`、`y1` 及其原有对照，并核对输出、失败边、析构次序及现有拒绝对照；固定语料及 Linux fd 证据口径见 [SPEC-0943](../../archive/specs/0943-conditional-resource-observation.md#net1-使用方的条件资源编译跟进)。不改 Socket API、运行时、Guide 或 C4/C9；候选证据未齐前不将此项标作已完成。
 
 ## 已知边界（不在本切片）
 

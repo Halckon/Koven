@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，662 份）"]
+subgraph Garchive["已完成（archive，836 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -488,6 +488,7 @@ subgraph Garchive["已完成（archive，662 份）"]
   S0508["S0508<br/>F6 第六片 Stops / TypeStops / DeclarationStops 边界传播格与硬分隔符不屏蔽双轨证明"]
   S0509["S0509<br/>F6 第七片 LambdaHeaderIndex 单遍流式 DFA 等价性与线性步数双轨证明"]
   S0510["S0510<br/>F6 第十一片 LexicalRecoveryIndex 词法 owner 栈健全性与 verified_events 构造双轨证明"]
+  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
   S0512["S0512<br/>F6 第十二片 WhenEntryBody / SelectorScanState 换行新选择器与 if/else 平衡双轨证明"]
   S0513["S0513<br/>F6 第十三片 supertypes 委托边界、deinit 后缀决策与 Lambda 尾扫描双轨证明"]
   S0514["S0514<br/>F6 第十四片 block 块语句分隔符、换行边界、显式 block { 与缺失块根扫描双轨证明"]
@@ -626,88 +627,6 @@ subgraph Garchive["已完成（archive，662 份）"]
   S0652["S0652<br/>F6 lang-codegen-kernel/ssa_aggregate_union_gate SSA 聚合与标签联合所有权推导双轨证明"]
   S0653["S0653<br/>F6 lang-codegen-kernel/range_view_admission RangeView 嵌入槽位禁用与源列表准入双轨证明"]
   S0654["S0654<br/>F6 lang-codegen-kernel/string_ownership_operand String 视图操作数可用性与独占借用冲突双轨证明"]
-  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
-  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
-  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
-  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
-  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
-  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
-  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
-  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
-  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
-  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
-  S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
-  S0926["S0926<br/>koven.io.File 便利文件读写"]
-  S0928["S0928<br/>编辑器消费本地模块源码图"]
-  S0929["S0929<br/>用户程序性能基线首片"]
-  S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
-  S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
-  S0948["S0948<br/>隔离 Linux 运行峰值采样并定位计时噪声"]
-  S0949["S0949<br/>性能采样证据转存与离线核验"]
-  S0950["S0950<br/>单独采样单文件 check"]
-  S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
-  S0956["S0956<br/>用户项目测试兼容性与验收基线"]
-  S0957["S0957<br/>工作区与本地源码模块"]
-  S0958["S0958<br/>项目测试阶段计时与前端复用"]
-  S0959["S0959<br/>循环中根位置的栈空间复用"]
-  S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
-  S0965["S0965<br/>koven.io.Directory.list"]
-  S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
-  S0975["S0975<br/>所有权影子对照范围外收敛（第一批）"]
-  S0976["S0976<br/>所有权影子随机差分与带 &amp; 实参的名称区间"]
-  S0977["S0977<br/>所有权影子对照的 CI 零分歧门禁"]
-  S0978["S0978<br/>所有权影子在循环中的报告次序"]
-  S0979["S0979<br/>成员测试与多模块运行成本"]
-  S0990["S0990<br/>所有权影子中捕获不可用的 lambda 不检查其体"]
-  S0991["S0991<br/>大型程序的主体检查与固定点重放成本"]
-  S0996["S0996<br/>所有权影子中循环体内 lambda 体出错时不报回边"]
-  S1003["S1003<br/>所有权影子中可能移出的 &amp; 实参先报不可用"]
-  S1004["S1004<br/>所有权影子中循环之后的代码见一轮循环体的移出"]
-  S1005["S1005<br/>所有权影子中经成员折算的保留根被后续操作数共享使用"]
-  S1006["S1006<br/>所有权影子中经多块循环条件的循环出口"]
-  S1007["S1007<br/>所有权影子中移动专属字段的写入"]
-  S1008["S1008<br/>所有权影子中以移动专属元素下标为初值的借用局部"]
-  S1009["S1009<br/>所有权影子中循环内的分量移出"]
-  S1010["S1010<br/>所有权影子中的嵌套 lambda"]
-  S1011["S1011<br/>所有权影子中 lambda 体内经共享捕获的字段写入"]
-  S1012["S1012<br/>所有权影子中循环内 lambda 的首轮不可用捕获"]
-end
-subgraph Gactive["现行 active"]
-  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
-  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
-  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
-  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
-  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
-  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
-  S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0511["S0511<br/>lang-lsp 显式工作区 manifest 加载与诊断源码片段上下文"]
-  S0567["S0567<br/>v1 双宿主验收证据首片"]
-  S0655["S0655<br/>F6 lang-codegen-kernel/direct_field_disjoint 直接字段/元素不相交性与常量取反折叠双轨证明"]
-  S0656["S0656<br/>F6 lang-codegen-kernel/reborrow_end_gate 借用结束优先级裁决与唯一来源等价性双轨证明"]
-  S0657["S0657<br/>F6 lang-codegen-kernel/element_swap_gate 元素投影提供者、借用冲突与 ProjectedSwap 准入双轨证明"]
-  S0658["S0658<br/>F6 lang-codegen-kernel/receiver_field_gate 接收者字段读取、堆字段借用预检与交换来源双轨证明"]
-  S0659["S0659<br/>F6 lang-codegen-kernel/root_exchange_gate 根交换精确来源、字段交换冲突与操作数不相交双轨证明"]
-  S0660["S0660<br/>F6 lang-codegen-kernel/closure_root_take_gate 闭包 RootPlaceTake 就绪优先级与共享捕获准入双轨证明"]
-  S0661["S0661<br/>F6 lang-codegen-kernel/borrow_return_gate BorrowReturn 预检优先级与借用调用参数门禁双轨证明"]
-  S0662["S0662<br/>F6 lang-codegen-kernel/scoped_worker_gate 作用域可调用包打包形态与 Worker 签名头准入双轨证明"]
-  S0663["S0663<br/>F6 lang-codegen-kernel/runtime_drop_glue_gate LLVM 运行时析构胶水类型分类与 free 依赖双轨证明"]
-  S0664["S0664<br/>F6 lang-codegen-kernel/scalar_op_contract 浮点、比较、二元与检查算术操作契约双轨证明"]
-  S0665["S0665<br/>F6 lang-codegen-kernel/storage_op_contract 存储交换、元素交换与可空借用存在性契约双轨证明"]
-  S0666["S0666<br/>F6 lang-codegen-kernel/text_op_contract 字符串字面量、标量转串与字符串二元视图契约双轨证明"]
-  S0667["S0667<br/>F6 lang-codegen-kernel/abi_boundary_binding KovenNative 返回终结符与调用参数角色绑定双轨证明"]
-  S0668["S0668<br/>F6 lang-codegen-kernel/function_header_gate 函数头、非返回约束与非空边证明封闭性门禁双轨证明"]
-  S0669["S0669<br/>F6 lang-codegen-kernel/provider_lease_gate Map 游标租约校验、入口定义可用性与不动点预算双轨证明"]
-  S0670["S0670<br/>F6 lang-codegen-kernel/invariant_loop_phase 不变游标循环四块拓扑与退役阶段状态机双轨证明"]
-  S0671["S0671<br/>F6 lang-codegen-kernel/nested_carrier_gate 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明"]
-  S0672["S0672<br/>F6 lang-codegen-kernel/rhs_join_gate RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明"]
-  S0673["S0673<br/>F6 lang-codegen-kernel/ownership_consume_gate 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明"]
-  S0674["S0674<br/>F6 lang-codegen-kernel/exclusive_loan_conflict 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明"]
-  S0675["S0675<br/>F6 lang-codegen-kernel/closure_escape_gate 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明"]
-  S0676["S0676<br/>F6 lang-codegen-kernel/integer_fits_bound 整数位宽适配无溢出边界、位运算宽度与 Int 规范宽度双轨证明"]
-  S0677["S0677<br/>F6 lang-codegen-kernel/container_access_contract 顺序容器长度、元素投影独占限制与可变替换契约双轨证明"]
-  S0678["S0678<br/>F6 lang-codegen-kernel/loan_mutation_contract LoanMutate/LoanReplace 互斥、SharedReborrow 字符串 Niche 与 Consume/Drop 契约双轨证明"]
   S0681["S0681<br/>Box.value 的只读前端投影"]
   S0682["S0682<br/>借用容器字段的 Copyable getOrNull"]
   S0685["S0685<br/>自有 Box 的原生只读载荷"]
@@ -730,7 +649,6 @@ subgraph Gactive["现行 active"]
   S0746["S0746<br/>活动 Result 字符串字段的显式复制"]
   S0747["S0747<br/>内建 Boolean 和 Char 的可空等值"]
   S0749["S0749<br/>直接读取 Result 传播后的值类字段"]
-  S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
   S0751["S0751<br/>活动 Result 错误载荷的名义 Display 插值"]
   S0752["S0752<br/>Copyable 值类的 Float 与 Double 字段投影"]
   S0756["S0756<br/>Result 后缀传播的非泛型 Copyable 枚举成功值"]
@@ -747,7 +665,6 @@ subgraph Gactive["现行 active"]
   S0788["S0788<br/>浮点局部变量的复合赋值"]
   S0789["S0789<br/>可空 String 的 Result 传播沿用既有错误准入"]
   S0797["S0797<br/>复制 Result 的可空 Unit 成功值"]
-  S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0807["S0807<br/>Conformance 离线回执绑定入口命令"]
   S0808["S0808<br/>Conformance 离线回执重建项目变换"]
   S0809["S0809<br/>在 Conformance 主干核验预期 Abort 输出"]
@@ -832,7 +749,6 @@ subgraph Gactive["现行 active"]
   S0891["S0891<br/>Copyable 可空标量参数的 Elvis 原生交付"]
   S0892["S0892<br/>普通泛型 class 的 MutableList 字段布局"]
   S0893["S0893<br/>Char 主体的 when 原生等值匹配"]
-  S0894["S0894<br/>F6 codegen 内核与 v1 刷新分支语义对齐"]
   S0895["S0895<br/>受限线程 API 归入 koven.concurrent"]
   S0896["S0896<br/>Equatable 泛型上界"]
   S0897["S0897<br/>相等运算的 Equatable 准入"]
@@ -853,12 +769,26 @@ subgraph Gactive["现行 active"]
   S0912["S0912<br/>lambda 与 callable view 的 inout 参数"]
   S0913["S0913<br/>koven.text StringBuilder 与 buildString"]
   S0914["S0914<br/>无参 lambda 尾值参与泛型推导"]
-  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
+  S0915["S0915<br/>受限线程前端（koven.concurrent 的 thread 与 join）"]
+  S0916["S0916<br/>无参 lambda 的 return 参与定型与推导"]
+  S0917["S0917<br/>受限线程 channel 前端（Channel、Sender、Receiver）"]
+  S0918["S0918<br/>受限线程 lowering（thread、join 与隐式 join）"]
+  S0919["S0919<br/>受限 channel lowering（channel、send、clone、receive 与端点析构）"]
+  S0920["S0920<br/>具名 owned 可空 MoveOnly 局部的 Elvis 汇合"]
+  S0921["S0921<br/>调用临时值作 Elvis 左侧的汇合"]
+  S0922["S0922<br/>分支与嵌套块内的 owned Elvis 汇合"]
+  S0923["S0923<br/>解构 Nothing 源类型的 L0172 与声明终止性锁定（E1b）"]
+  S0924["S0924<br/>无分量解构源类型统一报 L0172"]
+  S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
+  S0926["S0926<br/>koven.io.File 便利文件读写"]
+  S0928["S0928<br/>编辑器消费本地模块源码图"]
+  S0929["S0929<br/>用户程序性能基线首片"]
+  S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
   S0931["S0931<br/>安全调用 ?.（Copyable 结果切片）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
   S0934["S0934<br/>普通 class 的字段返回清理与 String 插值借用"]
-  S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
+  S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
   S0940["S0940<br/>普通借用接收者与具名 Result 清理的 Refine 路由"]
@@ -869,24 +799,94 @@ subgraph Gactive["现行 active"]
   S0945["S0945<br/>Result 活动 String? 载荷的直接判空"]
   S0946["S0946<br/>普通类的可空标量字段布局"]
   S0947["S0947<br/>object 成员调用与后缀 ? 同处一个函数的 Refine 支持"]
+  S0948["S0948<br/>隔离 Linux 运行峰值采样并定位计时噪声"]
+  S0949["S0949<br/>性能采样证据转存与离线核验"]
+  S0950["S0950<br/>单独采样单文件 check"]
   S0951["S0951<br/>泛型 class 的 companion 泛型工厂原生构建"]
   S0952["S0952<br/>多层成员路径字段赋值的 Refine 支持"]
   S0953["S0953<br/>Linux ASan/LSan 覆盖全部 run_ok probe"]
   S0954["S0954<br/>可空标量主体的 when 与调用临时值的 ?. 接收者"]
+  S0955["S0955<br/>消除单次前端检查中的重复校验与复制"]
+  S0956["S0956<br/>用户项目测试兼容性与验收基线"]
+  S0957["S0957<br/>工作区与本地源码模块"]
+  S0958["S0958<br/>项目测试阶段计时与前端复用"]
+  S0959["S0959<br/>循环中根位置的栈空间复用"]
+  S0960["S0960<br/>所有权内核迁入 lang-frontend-kernel 并以影子模式接入"]
   S0961["S0961<br/>字段投影 receiver 与元素字段实参的内部错误"]
   S0962["S0962<br/>Comparable 的 Char、浮点实例与 String 排序"]
   S0963["S0963<br/>L11 泛型资源轨道核对与 p27_thread 语料勘误"]
   S0964["S0964<br/>owned Elvis 作调用实参、在循环体内与读取收窄局部的回退"]
+  S0965["S0965<br/>koven.io.Directory.list"]
   S0966["S0966<br/>可信扩展声明统一基底"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
-  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S0969["S0969<br/>koven.system.exitProcess"]
+  S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
   S0971["S0971<br/>NET1 同步 TCP 流"]
   S0972["S0972<br/>forEach 与集合高层基础 API（L16，不含 first/last）"]
   S0973["S0973<br/>顺序容器包含性 in / !in（F7）"]
   S0974["S0974<br/>koven.math 的 pow 可信扩展（E8 部分）"]
+  S0975["S0975<br/>所有权影子对照范围外收敛（第一批）"]
+  S0976["S0976<br/>所有权影子随机差分与带 &amp; 实参的名称区间"]
+  S0977["S0977<br/>所有权影子对照的 CI 零分歧门禁"]
+  S0978["S0978<br/>所有权影子在循环中的报告次序"]
+  S0979["S0979<br/>成员测试与多模块运行成本"]
   S0980["S0980<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
+  S0990["S0990<br/>所有权影子中捕获不可用的 lambda 不检查其体"]
+  S0991["S0991<br/>大型程序的主体检查与固定点重放成本"]
   S0992["S0992<br/>NET2 同步未连接 UDP"]
+  S0996["S0996<br/>所有权影子中循环体内 lambda 体出错时不报回边"]
+  S1003["S1003<br/>所有权影子中可能移出的 &amp; 实参先报不可用"]
+  S1004["S1004<br/>所有权影子中循环之后的代码见一轮循环体的移出"]
+  S1005["S1005<br/>所有权影子中经成员折算的保留根被后续操作数共享使用"]
+  S1006["S1006<br/>所有权影子中经多块循环条件的循环出口"]
+  S1007["S1007<br/>所有权影子中移动专属字段的写入"]
+  S1008["S1008<br/>所有权影子中以移动专属元素下标为初值的借用局部"]
+  S1009["S1009<br/>所有权影子中循环内的分量移出"]
+  S1010["S1010<br/>所有权影子中的嵌套 lambda"]
+  S1011["S1011<br/>所有权影子中 lambda 体内经共享捕获的字段写入"]
+  S1012["S1012<br/>所有权影子中循环内 lambda 的首轮不可用捕获"]
+end
+subgraph Gactive["现行 active"]
+  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
+  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
+  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
+  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
+  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
+  S0368["S0368<br/>可信文本扩展与 UTF-8 字节往返"]
+  S0390["S0390<br/>预置 Linux CI 工具链镜像"]
+  S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
+  S0392["S0392<br/>编译器分层复审与前端合同修复"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
+  S0655["S0655<br/>F6 lang-codegen-kernel/direct_field_disjoint 直接字段/元素不相交性与常量取反折叠双轨证明"]
+  S0656["S0656<br/>F6 lang-codegen-kernel/reborrow_end_gate 借用结束优先级裁决与唯一来源等价性双轨证明"]
+  S0657["S0657<br/>F6 lang-codegen-kernel/element_swap_gate 元素投影提供者、借用冲突与 ProjectedSwap 准入双轨证明"]
+  S0658["S0658<br/>F6 lang-codegen-kernel/receiver_field_gate 接收者字段读取、堆字段借用预检与交换来源双轨证明"]
+  S0659["S0659<br/>F6 lang-codegen-kernel/root_exchange_gate 根交换精确来源、字段交换冲突与操作数不相交双轨证明"]
+  S0660["S0660<br/>F6 lang-codegen-kernel/closure_root_take_gate 闭包 RootPlaceTake 就绪优先级与共享捕获准入双轨证明"]
+  S0661["S0661<br/>F6 lang-codegen-kernel/borrow_return_gate BorrowReturn 预检优先级与借用调用参数门禁双轨证明"]
+  S0662["S0662<br/>F6 lang-codegen-kernel/scoped_worker_gate 作用域可调用包打包形态与 Worker 签名头准入双轨证明"]
+  S0663["S0663<br/>F6 lang-codegen-kernel/runtime_drop_glue_gate LLVM 运行时析构胶水类型分类与 free 依赖双轨证明"]
+  S0664["S0664<br/>F6 lang-codegen-kernel/scalar_op_contract 浮点、比较、二元与检查算术操作契约双轨证明"]
+  S0665["S0665<br/>F6 lang-codegen-kernel/storage_op_contract 存储交换、元素交换与可空借用存在性契约双轨证明"]
+  S0666["S0666<br/>F6 lang-codegen-kernel/text_op_contract 字符串字面量、标量转串与字符串二元视图契约双轨证明"]
+  S0667["S0667<br/>F6 lang-codegen-kernel/abi_boundary_binding KovenNative 返回终结符与调用参数角色绑定双轨证明"]
+  S0668["S0668<br/>F6 lang-codegen-kernel/function_header_gate 函数头、非返回约束与非空边证明封闭性门禁双轨证明"]
+  S0669["S0669<br/>F6 lang-codegen-kernel/provider_lease_gate Map 游标租约校验、入口定义可用性与不动点预算双轨证明"]
+  S0670["S0670<br/>F6 lang-codegen-kernel/invariant_loop_phase 不变游标循环四块拓扑与退役阶段状态机双轨证明"]
+  S0671["S0671<br/>F6 lang-codegen-kernel/nested_carrier_gate 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明"]
+  S0672["S0672<br/>F6 lang-codegen-kernel/rhs_join_gate RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明"]
+  S0673["S0673<br/>F6 lang-codegen-kernel/ownership_consume_gate 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明"]
+  S0674["S0674<br/>F6 lang-codegen-kernel/exclusive_loan_conflict 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明"]
+  S0675["S0675<br/>F6 lang-codegen-kernel/closure_escape_gate 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明"]
+  S0676["S0676<br/>F6 lang-codegen-kernel/integer_fits_bound 整数位宽适配无溢出边界、位运算宽度与 Int 规范宽度双轨证明"]
+  S0677["S0677<br/>F6 lang-codegen-kernel/container_access_contract 顺序容器长度、元素投影独占限制与可变替换契约双轨证明"]
+  S0678["S0678<br/>F6 lang-codegen-kernel/loan_mutation_contract LoanMutate/LoanReplace 互斥、SharedReborrow 字符串 Niche 与 Consume/Drop 契约双轨证明"]
+  S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
+  S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
+  S0894["S0894<br/>F6 codegen 内核与 v1 刷新分支语义对齐"]
+  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
+  S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
+  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2878,6 +2878,7 @@ S1011 --> S1012
 | SPEC-0508 | archive | [0508-f6-stops-lattice-machine-proof.md](0508-f6-stops-lattice-machine-proof.md) |
 | SPEC-0509 | archive | [0509-f6-lambda-trial-machine-proof.md](0509-f6-lambda-trial-machine-proof.md) |
 | SPEC-0510 | archive | [0510-f6-lexical-owner-events-machine-proof.md](0510-f6-lexical-owner-events-machine-proof.md) |
+| SPEC-0511 | archive | [0511-lsp-workspace-manifest-and-diagnostic-context.md](0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0512 | archive | [0512-f6-when-boundary-machine-proof.md](0512-f6-when-boundary-machine-proof.md) |
 | SPEC-0513 | archive | [0513-f6-supertypes-boundary-machine-proof.md](0513-f6-supertypes-boundary-machine-proof.md) |
 | SPEC-0514 | archive | [0514-f6-block-boundary-machine-proof.md](0514-f6-block-boundary-machine-proof.md) |
@@ -3016,6 +3017,148 @@ S1011 --> S1012
 | SPEC-0652 | archive | [0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md](0652-f6-codegen-ssa-aggregate-union-gate-machine-proof.md) |
 | SPEC-0653 | archive | [0653-f6-codegen-range-view-admission-machine-proof.md](0653-f6-codegen-range-view-admission-machine-proof.md) |
 | SPEC-0654 | archive | [0654-f6-codegen-string-ownership-operand-machine-proof.md](0654-f6-codegen-string-ownership-operand-machine-proof.md) |
+| SPEC-0681 | archive | [0681-box-value-place.md](0681-box-value-place.md) |
+| SPEC-0682 | archive | [0682-projected-copyable-get-or-null.md](0682-projected-copyable-get-or-null.md) |
+| SPEC-0685 | archive | [0685-box-native-payload.md](0685-box-native-payload.md) |
+| SPEC-0689 | archive | [0689-box-unbox-ownership.md](0689-box-unbox-ownership.md) |
+| SPEC-0691 | archive | [0691-box-payload-tour.md](0691-box-payload-tour.md) |
+| SPEC-0693 | archive | [0693-rc-inline-payload-projection.md](0693-rc-inline-payload-projection.md) |
+| SPEC-0700 | archive | [0700-parse-setting-tour.md](0700-parse-setting-tour.md) |
+| SPEC-0701 | archive | [0701-box-unbox-ssa.md](0701-box-unbox-ssa.md) |
+| SPEC-0719 | archive | [0719-inout-mutable-list-field-append.md](0719-inout-mutable-list-field-append.md) |
+| SPEC-0722 | archive | [0722-preview-uninstall-consistency.md](0722-preview-uninstall-consistency.md) |
+| SPEC-0727 | archive | [0727-result-sequence-success.md](0727-result-sequence-success.md) |
+| SPEC-0731 | archive | [0731-public-text-segmentation.md](0731-public-text-segmentation.md) |
+| SPEC-0732 | archive | [0732-result-entry-oracle-unit.md](0732-result-entry-oracle-unit.md) |
+| SPEC-0733 | archive | [0733-preview-manager-initialization.md](0733-preview-manager-initialization.md) |
+| SPEC-0737 | archive | [0737-text-records-tour.md](0737-text-records-tour.md) |
+| SPEC-0740 | archive | [0740-copyable-value-class-result-success.md](0740-copyable-value-class-result-success.md) |
+| SPEC-0741 | archive | [0741-result-must-use-tour.md](0741-result-must-use-tour.md) |
+| SPEC-0742 | archive | [0742-inline-nullable-value-class-result-field.md](0742-inline-nullable-value-class-result-field.md) |
+| SPEC-0745 | archive | [0745-preview-management-lifecycle-evidence.md](0745-preview-management-lifecycle-evidence.md) |
+| SPEC-0746 | archive | [0746-active-result-string-clone.md](0746-active-result-string-clone.md) |
+| SPEC-0747 | archive | [0747-inline-nullable-boolean-char-equality.md](0747-inline-nullable-boolean-char-equality.md) |
+| SPEC-0749 | archive | [0749-direct-result-value-field-projection.md](0749-direct-result-value-field-projection.md) |
+| SPEC-0751 | archive | [0751-active-nominal-payload-display.md](0751-active-nominal-payload-display.md) |
+| SPEC-0752 | archive | [0752-refined-floating-value-field-projection.md](0752-refined-floating-value-field-projection.md) |
+| SPEC-0756 | archive | [0756-copyable-enum-result-success.md](0756-copyable-enum-result-success.md) |
+| SPEC-0758 | archive | [0758-named-nullable-scalar-elvis.md](0758-named-nullable-scalar-elvis.md) |
+| SPEC-0760 | archive | [0760-copyable-map-lookup-elvis.md](0760-copyable-map-lookup-elvis.md) |
+| SPEC-0764 | archive | [0764-recursive-class-refine-storage.md](0764-recursive-class-refine-storage.md) |
+| SPEC-0766 | archive | [0766-preview-archive-snapshot-path.md](0766-preview-archive-snapshot-path.md) |
+| SPEC-0770 | archive | [0770-preview-malformed-package-diagnostics.md](0770-preview-malformed-package-diagnostics.md) |
+| SPEC-0778 | archive | [0778-unit-nullable-storage.md](0778-unit-nullable-storage.md) |
+| SPEC-0779 | archive | [0779-borrowed-nullable-class-argument.md](0779-borrowed-nullable-class-argument.md) |
+| SPEC-0781 | archive | [0781-nullable-unit-result-success.md](0781-nullable-unit-result-success.md) |
+| SPEC-0784 | archive | [0784-result-nullable-unit-construction.md](0784-result-nullable-unit-construction.md) |
+| SPEC-0785 | archive | [0785-nullable-string-result-success.md](0785-nullable-string-result-success.md) |
+| SPEC-0788 | archive | [0788-floating-local-compound-assignment.md](0788-floating-local-compound-assignment.md) |
+| SPEC-0789 | archive | [0789-nullable-string-result-error-identity.md](0789-nullable-string-result-error-identity.md) |
+| SPEC-0797 | archive | [0797-copyable-nullable-unit-result.md](0797-copyable-nullable-unit-result.md) |
+| SPEC-0807 | archive | [0807-conformance-entry-command-evidence.md](0807-conformance-entry-command-evidence.md) |
+| SPEC-0808 | archive | [0808-conformance-project-transform-evidence.md](0808-conformance-project-transform-evidence.md) |
+| SPEC-0809 | archive | [0809-conformance-abort-oracle.md](0809-conformance-abort-oracle.md) |
+| SPEC-0811 | archive | [0811-offline-release-evidence.md](0811-offline-release-evidence.md) |
+| SPEC-0812 | archive | [0812-linux-program-sanitizer-evidence.md](0812-linux-program-sanitizer-evidence.md) |
+| SPEC-0813 | archive | [0813-actions-release-provenance.md](0813-actions-release-provenance.md) |
+| SPEC-0814 | archive | [0814-copyable-value-class-equality.md](0814-copyable-value-class-equality.md) |
+| SPEC-0815 | archive | [0815-inline-nullable-integer-equality.md](0815-inline-nullable-integer-equality.md) |
+| SPEC-0816 | archive | [0816-result-propagation-tour.md](0816-result-propagation-tour.md) |
+| SPEC-0817 | archive | [0817-integer-convert-or-null.md](0817-integer-convert-or-null.md) |
+| SPEC-0818 | archive | [0818-static-companion-native.md](0818-static-companion-native.md) |
+| SPEC-0819 | archive | [0819-checked-integer-arithmetic.md](0819-checked-integer-arithmetic.md) |
+| SPEC-0820 | archive | [0820-conformance-primary-diagnostic-ranges.md](0820-conformance-primary-diagnostic-ranges.md) |
+| SPEC-0821 | archive | [0821-copyable-enum-map-keys.md](0821-copyable-enum-map-keys.md) |
+| SPEC-0822 | archive | [0822-nested-and-concrete-enum-result.md](0822-nested-and-concrete-enum-result.md) |
+| SPEC-0823 | archive | [0823-string-enum-map-keys.md](0823-string-enum-map-keys.md) |
+| SPEC-0824 | archive | [0824-result-payload-display-interpolation.md](0824-result-payload-display-interpolation.md) |
+| SPEC-0825 | archive | [0825-active-result-carrier-return.md](0825-active-result-carrier-return.md) |
+| SPEC-0826 | archive | [0826-enum-value-display-interpolation.md](0826-enum-value-display-interpolation.md) |
+| SPEC-0827 | archive | [0827-move-only-enum-value-map-keys.md](0827-move-only-enum-value-map-keys.md) |
+| SPEC-0828 | archive | [0828-copyable-enum-value-class-field.md](0828-copyable-enum-value-class-field.md) |
+| SPEC-0829 | archive | [0829-copyable-enum-inline-value-map-keys.md](0829-copyable-enum-inline-value-map-keys.md) |
+| SPEC-0830 | archive | [0830-active-result-error-display.md](0830-active-result-error-display.md) |
+| SPEC-0831 | archive | [0831-path-join.md](0831-path-join.md) |
+| SPEC-0832 | archive | [0832-standard-pair-to.md](0832-standard-pair-to.md) |
+| SPEC-0833 | archive | [0833-value-class-enum-map-keys.md](0833-value-class-enum-map-keys.md) |
+| SPEC-0834 | archive | [0834-copyable-enum-value-equality.md](0834-copyable-enum-value-equality.md) |
+| SPEC-0836 | archive | [0836-inline-value-payload-equality.md](0836-inline-value-payload-equality.md) |
+| SPEC-0837 | archive | [0837-unbound-top-level-function-reference.md](0837-unbound-top-level-function-reference.md) |
+| SPEC-0838 | archive | [0838-result-success-sequential-iteration.md](0838-result-success-sequential-iteration.md) |
+| SPEC-0839 | archive | [0839-owned-nullable-string-continuation.md](0839-owned-nullable-string-continuation.md) |
+| SPEC-0840 | archive | [0840-sequential-element-string-field-borrow.md](0840-sequential-element-string-field-borrow.md) |
+| SPEC-0841 | archive | [0841-aggregate-get-or-null-elvis.md](0841-aggregate-get-or-null-elvis.md) |
+| SPEC-0842 | archive | [0842-unbuffered-stdout.md](0842-unbuffered-stdout.md) |
+| SPEC-0843 | archive | [0843-map-range-elvis.md](0843-map-range-elvis.md) |
+| SPEC-0844 | archive | [0844-concrete-generic-value-map-key.md](0844-concrete-generic-value-map-key.md) |
+| SPEC-0845 | archive | [0845-map-nominal-elvis.md](0845-map-nominal-elvis.md) |
+| SPEC-0846 | archive | [0846-scalar-result-process-entry.md](0846-scalar-result-process-entry.md) |
+| SPEC-0847 | archive | [0847-composed-generic-value-map-key.md](0847-composed-generic-value-map-key.md) |
+| SPEC-0848 | archive | [0848-concrete-generic-enum-map-key.md](0848-concrete-generic-enum-map-key.md) |
+| SPEC-0850 | archive | [0850-program-sanitizer-witness-layout.md](0850-program-sanitizer-witness-layout.md) |
+| SPEC-0851 | archive | [0851-preview-archive-file-parent.md](0851-preview-archive-file-parent.md) |
+| SPEC-0852 | archive | [0852-concrete-list-field-call-borrow.md](0852-concrete-list-field-call-borrow.md) |
+| SPEC-0853 | archive | [0853-preview-command-environment-evidence.md](0853-preview-command-environment-evidence.md) |
+| SPEC-0854 | archive | [0854-program-sanitizer-export-command.md](0854-program-sanitizer-export-command.md) |
+| SPEC-0855 | archive | [0855-value-class-field-direct-display.md](0855-value-class-field-direct-display.md) |
+| SPEC-0856 | archive | [0856-preview-bootstrap-platform-admission.md](0856-preview-bootstrap-platform-admission.md) |
+| SPEC-0857 | archive | [0857-map-membership.md](0857-map-membership.md) |
+| SPEC-0858 | archive | [0858-unit-result-carrier.md](0858-unit-result-carrier.md) |
+| SPEC-0859 | archive | [0859-result-process-entry.md](0859-result-process-entry.md) |
+| SPEC-0860 | archive | [0860-nested-enum-equality.md](0860-nested-enum-equality.md) |
+| SPEC-0861 | archive | [0861-nominal-result-display.md](0861-nominal-result-display.md) |
+| SPEC-0862 | archive | [0862-result-propagation-native.md](0862-result-propagation-native.md) |
+| SPEC-0863 | archive | [0863-integer-map-keys.md](0863-integer-map-keys.md) |
+| SPEC-0864 | archive | [0864-run-child-exit-forwarding.md](0864-run-child-exit-forwarding.md) |
+| SPEC-0865 | archive | [0865-structural-map-keys.md](0865-structural-map-keys.md) |
+| SPEC-0866 | archive | [0866-copyable-nominal-result-error.md](0866-copyable-nominal-result-error.md) |
+| SPEC-0867 | archive | [0867-result-propagation-payloads.md](0867-result-propagation-payloads.md) |
+| SPEC-0868 | archive | [0868-integer-range-map-keys.md](0868-integer-range-map-keys.md) |
+| SPEC-0869 | archive | [0869-floating-container-storage.md](0869-floating-container-storage.md) |
+| SPEC-0870 | archive | [0870-nullable-scalar-map-values.md](0870-nullable-scalar-map-values.md) |
+| SPEC-0871 | archive | [0871-v3-expected-abort-sanitizers.md](0871-v3-expected-abort-sanitizers.md) |
+| SPEC-0872 | archive | [0872-v1-run-ok-probe-batches.md](0872-v1-run-ok-probe-batches.md) |
+| SPEC-0873 | archive | [0873-copyable-container-get-or-null.md](0873-copyable-container-get-or-null.md) |
+| SPEC-0874 | archive | [0874-copyable-get-or-null-unit-enum.md](0874-copyable-get-or-null-unit-enum.md) |
+| SPEC-0875 | archive | [0875-v1-run-ok-release-evidence.md](0875-v1-run-ok-release-evidence.md) |
+| SPEC-0876 | archive | [0876-result-propagation-in-container-index.md](0876-result-propagation-in-container-index.md) |
+| SPEC-0877 | archive | [0877-float-display.md](0877-float-display.md) |
+| SPEC-0878 | archive | [0878-unbuffered-stderr.md](0878-unbuffered-stderr.md) |
+| SPEC-0879 | archive | [0879-basic-math.md](0879-basic-math.md) |
+| SPEC-0880 | archive | [0880-construction-expected-first.md](0880-construction-expected-first.md) |
+| SPEC-0881 | archive | [0881-float-constants.md](0881-float-constants.md) |
+| SPEC-0882 | archive | [0882-float-integer-conversions.md](0882-float-integer-conversions.md) |
+| SPEC-0883 | archive | [0883-char-code-points.md](0883-char-code-points.md) |
+| SPEC-0884 | archive | [0884-v2-feature-probes.md](0884-v2-feature-probes.md) |
+| SPEC-0885 | archive | [0885-literal-operand-typing.md](0885-literal-operand-typing.md) |
+| SPEC-0886 | archive | [0886-text-queries.md](0886-text-queries.md) |
+| SPEC-0887 | archive | [0887-guide-box-case-sync.md](0887-guide-box-case-sync.md) |
+| SPEC-0888 | archive | [0888-tour-numbers-text.md](0888-tour-numbers-text.md) |
+| SPEC-0889 | archive | [0889-thread-result-type.md](0889-thread-result-type.md) |
+| SPEC-0890 | archive | [0890-deferred-member-diagnostic.md](0890-deferred-member-diagnostic.md) |
+| SPEC-0891 | archive | [0891-copyable-parameter-elvis.md](0891-copyable-parameter-elvis.md) |
+| SPEC-0892 | archive | [0892-generic-mutable-list-field-layout.md](0892-generic-mutable-list-field-layout.md) |
+| SPEC-0893 | archive | [0893-char-when.md](0893-char-when.md) |
+| SPEC-0895 | archive | [0895-koven-concurrent-package.md](0895-koven-concurrent-package.md) |
+| SPEC-0896 | archive | [0896-equatable-bound.md](0896-equatable-bound.md) |
+| SPEC-0897 | archive | [0897-equality-capability.md](0897-equality-capability.md) |
+| SPEC-0898 | archive | [0898-project-language-version.md](0898-project-language-version.md) |
+| SPEC-0899 | archive | [0899-tour-equatable-bound.md](0899-tour-equatable-bound.md) |
+| SPEC-0900 | archive | [0900-comparable-bound.md](0900-comparable-bound.md) |
+| SPEC-0901 | archive | [0901-fresh-publication-witness.md](0901-fresh-publication-witness.md) |
+| SPEC-0902 | archive | [0902-range-tour-cli-import.md](0902-range-tour-cli-import.md) |
+| SPEC-0903 | archive | [0903-text-checked-plus-collision.md](0903-text-checked-plus-collision.md) |
+| SPEC-0904 | archive | [0904-copyable-get-or-null-elvis.md](0904-copyable-get-or-null-elvis.md) |
+| SPEC-0905 | archive | [0905-nullable-result-success.md](0905-nullable-result-success.md) |
+| SPEC-0906 | archive | [0906-text-trim.md](0906-text-trim.md) |
+| SPEC-0907 | archive | [0907-text-to-char-array.md](0907-text-to-char-array.md) |
+| SPEC-0908 | archive | [0908-rc-payload-string-operand.md](0908-rc-payload-string-operand.md) |
+| SPEC-0909 | archive | [0909-propagation-pending-call-loans-and-views.md](0909-propagation-pending-call-loans-and-views.md) |
+| SPEC-0910 | archive | [0910-v1-program-source-alignment.md](0910-v1-program-source-alignment.md) |
+| SPEC-0911 | archive | [0911-compiler-thread-stack.md](0911-compiler-thread-stack.md) |
+| SPEC-0912 | archive | [0912-inout-lambda-parameters.md](0912-inout-lambda-parameters.md) |
+| SPEC-0913 | archive | [0913-string-builder.md](0913-string-builder.md) |
+| SPEC-0914 | archive | [0914-lambda-tail-inference.md](0914-lambda-tail-inference.md) |
 | SPEC-0915 | archive | [0915-thread-frontend.md](0915-thread-frontend.md) |
 | SPEC-0916 | archive | [0916-lambda-return-inference.md](0916-lambda-return-inference.md) |
 | SPEC-0917 | archive | [0917-channel-frontend.md](0917-channel-frontend.md) |
@@ -3031,25 +3174,56 @@ S1011 --> S1012
 | SPEC-0928 | archive | [0928-lsp-project-source-graph.md](0928-lsp-project-source-graph.md) |
 | SPEC-0929 | archive | [0929-program-performance-baseline.md](0929-program-performance-baseline.md) |
 | SPEC-0930 | archive | [0930-kovenc-test.md](0930-kovenc-test.md) |
+| SPEC-0931 | archive | [0931-safe-member.md](0931-safe-member.md) |
+| SPEC-0932 | archive | [0932-refine-result-class-and-field-reborrow.md](0932-refine-result-class-and-field-reborrow.md) |
+| SPEC-0933 | archive | [0933-conditional-resource-result-propagation.md](0933-conditional-resource-result-propagation.md) |
+| SPEC-0934 | archive | [0934-ordinary-class-return-and-string-interpolation.md](0934-ordinary-class-return-and-string-interpolation.md) |
 | SPEC-0936 | archive | [0936-workspace-discovery.md](0936-workspace-discovery.md) |
+| SPEC-0937 | archive | [0937-tour-refresh.md](0937-tour-refresh.md) |
+| SPEC-0938 | archive | [0938-std-errors-display.md](0938-std-errors-display.md) |
+| SPEC-0940 | archive | [0940-ordinary-receiver-and-result-cleanup-refine.md](0940-ordinary-receiver-and-result-cleanup-refine.md) |
+| SPEC-0941 | archive | [0941-refine-array-write-result-field.md](0941-refine-array-write-result-field.md) |
+| SPEC-0942 | archive | [0942-stdin-read-line.md](0942-stdin-read-line.md) |
+| SPEC-0943 | archive | [0943-conditional-resource-observation.md](0943-conditional-resource-observation.md) |
+| SPEC-0944 | archive | [0944-known-limitations.md](0944-known-limitations.md) |
+| SPEC-0945 | archive | [0945-result-nullable-string-payload-test.md](0945-result-nullable-string-payload-test.md) |
+| SPEC-0946 | archive | [0946-nullable-scalar-class-field.md](0946-nullable-scalar-class-field.md) |
+| SPEC-0947 | archive | [0947-try-on-object-member-call.md](0947-try-on-object-member-call.md) |
 | SPEC-0948 | archive | [0948-bench-measurement.md](0948-bench-measurement.md) |
 | SPEC-0949 | archive | [0949-bench-evidence.md](0949-bench-evidence.md) |
 | SPEC-0950 | archive | [0950-check-only.md](0950-check-only.md) |
+| SPEC-0951 | archive | [0951-generic-companion-factory.md](0951-generic-companion-factory.md) |
+| SPEC-0952 | archive | [0952-nested-field-assignment.md](0952-nested-field-assignment.md) |
+| SPEC-0953 | archive | [0953-sanitizer-all-run-ok.md](0953-sanitizer-all-run-ok.md) |
+| SPEC-0954 | archive | [0954-nullable-when-and-temporary-safe-member.md](0954-nullable-when-and-temporary-safe-member.md) |
 | SPEC-0955 | archive | [0955-frontend-check.md](0955-frontend-check.md) |
 | SPEC-0956 | archive | [0956-project-test-compatibility.md](0956-project-test-compatibility.md) |
 | SPEC-0957 | archive | [0957-workspace-local-modules.md](0957-workspace-local-modules.md) |
 | SPEC-0958 | archive | [0958-test-frontend-reuse.md](0958-test-frontend-reuse.md) |
 | SPEC-0959 | archive | [0959-loop-root-stack.md](0959-loop-root-stack.md) |
 | SPEC-0960 | archive | [0960-ownership-kernel-shadow.md](0960-ownership-kernel-shadow.md) |
+| SPEC-0961 | archive | [0961-element-place-internal-errors.md](0961-element-place-internal-errors.md) |
+| SPEC-0962 | archive | [0962-comparable-char-float-string.md](0962-comparable-char-float-string.md) |
+| SPEC-0963 | archive | [0963-l11-p27-reconcile.md](0963-l11-p27-reconcile.md) |
+| SPEC-0964 | archive | [0964-elvis-value-delivery.md](0964-elvis-value-delivery.md) |
 | SPEC-0965 | archive | [0965-directory-list.md](0965-directory-list.md) |
+| SPEC-0966 | archive | [0966-trusted-extensions.md](0966-trusted-extensions.md) |
+| SPEC-0967 | archive | [0967-lambda-result-inference.md](0967-lambda-result-inference.md) |
+| SPEC-0969 | archive | [0969-exit-process.md](0969-exit-process.md) |
 | SPEC-0970 | archive | [0970-frontend-replay.md](0970-frontend-replay.md) |
+| SPEC-0971 | archive | [0971-net1-tcp-stream.md](0971-net1-tcp-stream.md) |
+| SPEC-0972 | archive | [0972-foreach-high-level-api.md](0972-foreach-high-level-api.md) |
+| SPEC-0973 | archive | [0973-sequential-container-membership.md](0973-sequential-container-membership.md) |
+| SPEC-0974 | archive | [0974-math-pow-extensions.md](0974-math-pow-extensions.md) |
 | SPEC-0975 | archive | [0975-ownership-shadow-scope-batch1.md](0975-ownership-shadow-scope-batch1.md) |
 | SPEC-0976 | archive | [0976-ownership-shadow-fuzz-and-argument-names.md](0976-ownership-shadow-fuzz-and-argument-names.md) |
 | SPEC-0977 | archive | [0977-ownership-shadow-ci-gate.md](0977-ownership-shadow-ci-gate.md) |
 | SPEC-0978 | archive | [0978-ownership-shadow-loop-report-order.md](0978-ownership-shadow-loop-report-order.md) |
 | SPEC-0979 | archive | [0979-member-tests.md](0979-member-tests.md) |
+| SPEC-0980 | archive | [0980-collection-algorithms-batch-a.md](0980-collection-algorithms-batch-a.md) |
 | SPEC-0990 | archive | [0990-ownership-shadow-capture-check-order.md](0990-ownership-shadow-capture-check-order.md) |
 | SPEC-0991 | archive | [0991-body-replay-cost.md](0991-body-replay-cost.md) |
+| SPEC-0992 | archive | [0992-net2-udp-datagram.md](0992-net2-udp-datagram.md) |
 | SPEC-0996 | archive | [0996-ownership-shadow-loop-body-lambda-errors.md](0996-ownership-shadow-loop-body-lambda-errors.md) |
 | SPEC-1003 | archive | [1003-ownership-shadow-possibly-moved-inout-name.md](1003-ownership-shadow-possibly-moved-inout-name.md) |
 | SPEC-1004 | archive | [1004-ownership-shadow-after-loop-state.md](1004-ownership-shadow-after-loop-state.md) |
@@ -3070,7 +3244,6 @@ S1011 --> S1012
 | SPEC-0390 | active | [0390-prebuilt-ci-toolchain.md](../../specs/active/0390-prebuilt-ci-toolchain.md) |
 | SPEC-0391 | active | [0391-codegen-test-diagnostics.md](../../specs/active/0391-codegen-test-diagnostics.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
-| SPEC-0511 | active | [0511-lsp-workspace-manifest-and-diagnostic-context.md](../../specs/active/0511-lsp-workspace-manifest-and-diagnostic-context.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
 | SPEC-0655 | active | [0655-f6-codegen-direct-field-disjoint-machine-proof.md](../../specs/active/0655-f6-codegen-direct-field-disjoint-machine-proof.md) |
 | SPEC-0656 | active | [0656-f6-codegen-reborrow-end-gate-machine-proof.md](../../specs/active/0656-f6-codegen-reborrow-end-gate-machine-proof.md) |
@@ -3096,185 +3269,12 @@ S1011 --> S1012
 | SPEC-0676 | active | [0676-f6-codegen-integer-fits-bound-machine-proof.md](../../specs/active/0676-f6-codegen-integer-fits-bound-machine-proof.md) |
 | SPEC-0677 | active | [0677-f6-codegen-container-access-contract-machine-proof.md](../../specs/active/0677-f6-codegen-container-access-contract-machine-proof.md) |
 | SPEC-0678 | active | [0678-f6-codegen-loan-mutation-contract-machine-proof.md](../../specs/active/0678-f6-codegen-loan-mutation-contract-machine-proof.md) |
-| SPEC-0681 | active | [0681-box-value-place.md](../../specs/active/0681-box-value-place.md) |
-| SPEC-0682 | active | [0682-projected-copyable-get-or-null.md](../../specs/active/0682-projected-copyable-get-or-null.md) |
-| SPEC-0685 | active | [0685-box-native-payload.md](../../specs/active/0685-box-native-payload.md) |
-| SPEC-0689 | active | [0689-box-unbox-ownership.md](../../specs/active/0689-box-unbox-ownership.md) |
-| SPEC-0691 | active | [0691-box-payload-tour.md](../../specs/active/0691-box-payload-tour.md) |
-| SPEC-0693 | active | [0693-rc-inline-payload-projection.md](../../specs/active/0693-rc-inline-payload-projection.md) |
-| SPEC-0700 | active | [0700-parse-setting-tour.md](../../specs/active/0700-parse-setting-tour.md) |
-| SPEC-0701 | active | [0701-box-unbox-ssa.md](../../specs/active/0701-box-unbox-ssa.md) |
-| SPEC-0719 | active | [0719-inout-mutable-list-field-append.md](../../specs/active/0719-inout-mutable-list-field-append.md) |
-| SPEC-0722 | active | [0722-preview-uninstall-consistency.md](../../specs/active/0722-preview-uninstall-consistency.md) |
-| SPEC-0727 | active | [0727-result-sequence-success.md](../../specs/active/0727-result-sequence-success.md) |
-| SPEC-0731 | active | [0731-public-text-segmentation.md](../../specs/active/0731-public-text-segmentation.md) |
-| SPEC-0732 | active | [0732-result-entry-oracle-unit.md](../../specs/active/0732-result-entry-oracle-unit.md) |
-| SPEC-0733 | active | [0733-preview-manager-initialization.md](../../specs/active/0733-preview-manager-initialization.md) |
-| SPEC-0737 | active | [0737-text-records-tour.md](../../specs/active/0737-text-records-tour.md) |
-| SPEC-0740 | active | [0740-copyable-value-class-result-success.md](../../specs/active/0740-copyable-value-class-result-success.md) |
-| SPEC-0741 | active | [0741-result-must-use-tour.md](../../specs/active/0741-result-must-use-tour.md) |
-| SPEC-0742 | active | [0742-inline-nullable-value-class-result-field.md](../../specs/active/0742-inline-nullable-value-class-result-field.md) |
-| SPEC-0745 | active | [0745-preview-management-lifecycle-evidence.md](../../specs/active/0745-preview-management-lifecycle-evidence.md) |
-| SPEC-0746 | active | [0746-active-result-string-clone.md](../../specs/active/0746-active-result-string-clone.md) |
-| SPEC-0747 | active | [0747-inline-nullable-boolean-char-equality.md](../../specs/active/0747-inline-nullable-boolean-char-equality.md) |
-| SPEC-0749 | active | [0749-direct-result-value-field-projection.md](../../specs/active/0749-direct-result-value-field-projection.md) |
 | SPEC-0750 | active | [0750-formal-release-lifecycle-gate.md](../../specs/active/0750-formal-release-lifecycle-gate.md) |
-| SPEC-0751 | active | [0751-active-nominal-payload-display.md](../../specs/active/0751-active-nominal-payload-display.md) |
-| SPEC-0752 | active | [0752-refined-floating-value-field-projection.md](../../specs/active/0752-refined-floating-value-field-projection.md) |
-| SPEC-0756 | active | [0756-copyable-enum-result-success.md](../../specs/active/0756-copyable-enum-result-success.md) |
-| SPEC-0758 | active | [0758-named-nullable-scalar-elvis.md](../../specs/active/0758-named-nullable-scalar-elvis.md) |
-| SPEC-0760 | active | [0760-copyable-map-lookup-elvis.md](../../specs/active/0760-copyable-map-lookup-elvis.md) |
-| SPEC-0764 | active | [0764-recursive-class-refine-storage.md](../../specs/active/0764-recursive-class-refine-storage.md) |
-| SPEC-0766 | active | [0766-preview-archive-snapshot-path.md](../../specs/active/0766-preview-archive-snapshot-path.md) |
-| SPEC-0770 | active | [0770-preview-malformed-package-diagnostics.md](../../specs/active/0770-preview-malformed-package-diagnostics.md) |
-| SPEC-0778 | active | [0778-unit-nullable-storage.md](../../specs/active/0778-unit-nullable-storage.md) |
-| SPEC-0779 | active | [0779-borrowed-nullable-class-argument.md](../../specs/active/0779-borrowed-nullable-class-argument.md) |
-| SPEC-0781 | active | [0781-nullable-unit-result-success.md](../../specs/active/0781-nullable-unit-result-success.md) |
-| SPEC-0784 | active | [0784-result-nullable-unit-construction.md](../../specs/active/0784-result-nullable-unit-construction.md) |
-| SPEC-0785 | active | [0785-nullable-string-result-success.md](../../specs/active/0785-nullable-string-result-success.md) |
-| SPEC-0788 | active | [0788-floating-local-compound-assignment.md](../../specs/active/0788-floating-local-compound-assignment.md) |
-| SPEC-0789 | active | [0789-nullable-string-result-error-identity.md](../../specs/active/0789-nullable-string-result-error-identity.md) |
-| SPEC-0797 | active | [0797-copyable-nullable-unit-result.md](../../specs/active/0797-copyable-nullable-unit-result.md) |
 | SPEC-0805 | active | [0805-preview-offline-verification.md](../../specs/active/0805-preview-offline-verification.md) |
-| SPEC-0807 | active | [0807-conformance-entry-command-evidence.md](../../specs/active/0807-conformance-entry-command-evidence.md) |
-| SPEC-0808 | active | [0808-conformance-project-transform-evidence.md](../../specs/active/0808-conformance-project-transform-evidence.md) |
-| SPEC-0809 | active | [0809-conformance-abort-oracle.md](../../specs/active/0809-conformance-abort-oracle.md) |
-| SPEC-0811 | active | [0811-offline-release-evidence.md](../../specs/active/0811-offline-release-evidence.md) |
-| SPEC-0812 | active | [0812-linux-program-sanitizer-evidence.md](../../specs/active/0812-linux-program-sanitizer-evidence.md) |
-| SPEC-0813 | active | [0813-actions-release-provenance.md](../../specs/active/0813-actions-release-provenance.md) |
-| SPEC-0814 | active | [0814-copyable-value-class-equality.md](../../specs/active/0814-copyable-value-class-equality.md) |
-| SPEC-0815 | active | [0815-inline-nullable-integer-equality.md](../../specs/active/0815-inline-nullable-integer-equality.md) |
-| SPEC-0816 | active | [0816-result-propagation-tour.md](../../specs/active/0816-result-propagation-tour.md) |
-| SPEC-0817 | active | [0817-integer-convert-or-null.md](../../specs/active/0817-integer-convert-or-null.md) |
-| SPEC-0818 | active | [0818-static-companion-native.md](../../specs/active/0818-static-companion-native.md) |
-| SPEC-0819 | active | [0819-checked-integer-arithmetic.md](../../specs/active/0819-checked-integer-arithmetic.md) |
-| SPEC-0820 | active | [0820-conformance-primary-diagnostic-ranges.md](../../specs/active/0820-conformance-primary-diagnostic-ranges.md) |
-| SPEC-0821 | active | [0821-copyable-enum-map-keys.md](../../specs/active/0821-copyable-enum-map-keys.md) |
-| SPEC-0822 | active | [0822-nested-and-concrete-enum-result.md](../../specs/active/0822-nested-and-concrete-enum-result.md) |
-| SPEC-0823 | active | [0823-string-enum-map-keys.md](../../specs/active/0823-string-enum-map-keys.md) |
-| SPEC-0824 | active | [0824-result-payload-display-interpolation.md](../../specs/active/0824-result-payload-display-interpolation.md) |
-| SPEC-0825 | active | [0825-active-result-carrier-return.md](../../specs/active/0825-active-result-carrier-return.md) |
-| SPEC-0826 | active | [0826-enum-value-display-interpolation.md](../../specs/active/0826-enum-value-display-interpolation.md) |
-| SPEC-0827 | active | [0827-move-only-enum-value-map-keys.md](../../specs/active/0827-move-only-enum-value-map-keys.md) |
-| SPEC-0828 | active | [0828-copyable-enum-value-class-field.md](../../specs/active/0828-copyable-enum-value-class-field.md) |
-| SPEC-0829 | active | [0829-copyable-enum-inline-value-map-keys.md](../../specs/active/0829-copyable-enum-inline-value-map-keys.md) |
-| SPEC-0830 | active | [0830-active-result-error-display.md](../../specs/active/0830-active-result-error-display.md) |
-| SPEC-0831 | active | [0831-path-join.md](../../specs/active/0831-path-join.md) |
-| SPEC-0832 | active | [0832-standard-pair-to.md](../../specs/active/0832-standard-pair-to.md) |
-| SPEC-0833 | active | [0833-value-class-enum-map-keys.md](../../specs/active/0833-value-class-enum-map-keys.md) |
-| SPEC-0834 | active | [0834-copyable-enum-value-equality.md](../../specs/active/0834-copyable-enum-value-equality.md) |
-| SPEC-0836 | active | [0836-inline-value-payload-equality.md](../../specs/active/0836-inline-value-payload-equality.md) |
-| SPEC-0837 | active | [0837-unbound-top-level-function-reference.md](../../specs/active/0837-unbound-top-level-function-reference.md) |
-| SPEC-0838 | active | [0838-result-success-sequential-iteration.md](../../specs/active/0838-result-success-sequential-iteration.md) |
-| SPEC-0839 | active | [0839-owned-nullable-string-continuation.md](../../specs/active/0839-owned-nullable-string-continuation.md) |
-| SPEC-0840 | active | [0840-sequential-element-string-field-borrow.md](../../specs/active/0840-sequential-element-string-field-borrow.md) |
-| SPEC-0841 | active | [0841-aggregate-get-or-null-elvis.md](../../specs/active/0841-aggregate-get-or-null-elvis.md) |
-| SPEC-0842 | active | [0842-unbuffered-stdout.md](../../specs/active/0842-unbuffered-stdout.md) |
-| SPEC-0843 | active | [0843-map-range-elvis.md](../../specs/active/0843-map-range-elvis.md) |
-| SPEC-0844 | active | [0844-concrete-generic-value-map-key.md](../../specs/active/0844-concrete-generic-value-map-key.md) |
-| SPEC-0845 | active | [0845-map-nominal-elvis.md](../../specs/active/0845-map-nominal-elvis.md) |
-| SPEC-0846 | active | [0846-scalar-result-process-entry.md](../../specs/active/0846-scalar-result-process-entry.md) |
-| SPEC-0847 | active | [0847-composed-generic-value-map-key.md](../../specs/active/0847-composed-generic-value-map-key.md) |
-| SPEC-0848 | active | [0848-concrete-generic-enum-map-key.md](../../specs/active/0848-concrete-generic-enum-map-key.md) |
-| SPEC-0850 | active | [0850-program-sanitizer-witness-layout.md](../../specs/active/0850-program-sanitizer-witness-layout.md) |
-| SPEC-0851 | active | [0851-preview-archive-file-parent.md](../../specs/active/0851-preview-archive-file-parent.md) |
-| SPEC-0852 | active | [0852-concrete-list-field-call-borrow.md](../../specs/active/0852-concrete-list-field-call-borrow.md) |
-| SPEC-0853 | active | [0853-preview-command-environment-evidence.md](../../specs/active/0853-preview-command-environment-evidence.md) |
-| SPEC-0854 | active | [0854-program-sanitizer-export-command.md](../../specs/active/0854-program-sanitizer-export-command.md) |
-| SPEC-0855 | active | [0855-value-class-field-direct-display.md](../../specs/active/0855-value-class-field-direct-display.md) |
-| SPEC-0856 | active | [0856-preview-bootstrap-platform-admission.md](../../specs/active/0856-preview-bootstrap-platform-admission.md) |
-| SPEC-0857 | active | [0857-map-membership.md](../../specs/active/0857-map-membership.md) |
-| SPEC-0858 | active | [0858-unit-result-carrier.md](../../specs/active/0858-unit-result-carrier.md) |
-| SPEC-0859 | active | [0859-result-process-entry.md](../../specs/active/0859-result-process-entry.md) |
-| SPEC-0860 | active | [0860-nested-enum-equality.md](../../specs/active/0860-nested-enum-equality.md) |
-| SPEC-0861 | active | [0861-nominal-result-display.md](../../specs/active/0861-nominal-result-display.md) |
-| SPEC-0862 | active | [0862-result-propagation-native.md](../../specs/active/0862-result-propagation-native.md) |
-| SPEC-0863 | active | [0863-integer-map-keys.md](../../specs/active/0863-integer-map-keys.md) |
-| SPEC-0864 | active | [0864-run-child-exit-forwarding.md](../../specs/active/0864-run-child-exit-forwarding.md) |
-| SPEC-0865 | active | [0865-structural-map-keys.md](../../specs/active/0865-structural-map-keys.md) |
-| SPEC-0866 | active | [0866-copyable-nominal-result-error.md](../../specs/active/0866-copyable-nominal-result-error.md) |
-| SPEC-0867 | active | [0867-result-propagation-payloads.md](../../specs/active/0867-result-propagation-payloads.md) |
-| SPEC-0868 | active | [0868-integer-range-map-keys.md](../../specs/active/0868-integer-range-map-keys.md) |
-| SPEC-0869 | active | [0869-floating-container-storage.md](../../specs/active/0869-floating-container-storage.md) |
-| SPEC-0870 | active | [0870-nullable-scalar-map-values.md](../../specs/active/0870-nullable-scalar-map-values.md) |
-| SPEC-0871 | active | [0871-v3-expected-abort-sanitizers.md](../../specs/active/0871-v3-expected-abort-sanitizers.md) |
-| SPEC-0872 | active | [0872-v1-run-ok-probe-batches.md](../../specs/active/0872-v1-run-ok-probe-batches.md) |
-| SPEC-0873 | active | [0873-copyable-container-get-or-null.md](../../specs/active/0873-copyable-container-get-or-null.md) |
-| SPEC-0874 | active | [0874-copyable-get-or-null-unit-enum.md](../../specs/active/0874-copyable-get-or-null-unit-enum.md) |
-| SPEC-0875 | active | [0875-v1-run-ok-release-evidence.md](../../specs/active/0875-v1-run-ok-release-evidence.md) |
-| SPEC-0876 | active | [0876-result-propagation-in-container-index.md](../../specs/active/0876-result-propagation-in-container-index.md) |
-| SPEC-0877 | active | [0877-float-display.md](../../specs/active/0877-float-display.md) |
-| SPEC-0878 | active | [0878-unbuffered-stderr.md](../../specs/active/0878-unbuffered-stderr.md) |
-| SPEC-0879 | active | [0879-basic-math.md](../../specs/active/0879-basic-math.md) |
-| SPEC-0880 | active | [0880-construction-expected-first.md](../../specs/active/0880-construction-expected-first.md) |
-| SPEC-0881 | active | [0881-float-constants.md](../../specs/active/0881-float-constants.md) |
-| SPEC-0882 | active | [0882-float-integer-conversions.md](../../specs/active/0882-float-integer-conversions.md) |
-| SPEC-0883 | active | [0883-char-code-points.md](../../specs/active/0883-char-code-points.md) |
-| SPEC-0884 | active | [0884-v2-feature-probes.md](../../specs/active/0884-v2-feature-probes.md) |
-| SPEC-0885 | active | [0885-literal-operand-typing.md](../../specs/active/0885-literal-operand-typing.md) |
-| SPEC-0886 | active | [0886-text-queries.md](../../specs/active/0886-text-queries.md) |
-| SPEC-0887 | active | [0887-guide-box-case-sync.md](../../specs/active/0887-guide-box-case-sync.md) |
-| SPEC-0888 | active | [0888-tour-numbers-text.md](../../specs/active/0888-tour-numbers-text.md) |
-| SPEC-0889 | active | [0889-thread-result-type.md](../../specs/active/0889-thread-result-type.md) |
-| SPEC-0890 | active | [0890-deferred-member-diagnostic.md](../../specs/active/0890-deferred-member-diagnostic.md) |
-| SPEC-0891 | active | [0891-copyable-parameter-elvis.md](../../specs/active/0891-copyable-parameter-elvis.md) |
-| SPEC-0892 | active | [0892-generic-mutable-list-field-layout.md](../../specs/active/0892-generic-mutable-list-field-layout.md) |
-| SPEC-0893 | active | [0893-char-when.md](../../specs/active/0893-char-when.md) |
 | SPEC-0894 | active | [0894-f6-codegen-kernel-refresh-alignment.md](../../specs/active/0894-f6-codegen-kernel-refresh-alignment.md) |
-| SPEC-0895 | active | [0895-koven-concurrent-package.md](../../specs/active/0895-koven-concurrent-package.md) |
-| SPEC-0896 | active | [0896-equatable-bound.md](../../specs/active/0896-equatable-bound.md) |
-| SPEC-0897 | active | [0897-equality-capability.md](../../specs/active/0897-equality-capability.md) |
-| SPEC-0898 | active | [0898-project-language-version.md](../../specs/active/0898-project-language-version.md) |
-| SPEC-0899 | active | [0899-tour-equatable-bound.md](../../specs/active/0899-tour-equatable-bound.md) |
-| SPEC-0900 | active | [0900-comparable-bound.md](../../specs/active/0900-comparable-bound.md) |
-| SPEC-0901 | active | [0901-fresh-publication-witness.md](../../specs/active/0901-fresh-publication-witness.md) |
-| SPEC-0902 | active | [0902-range-tour-cli-import.md](../../specs/active/0902-range-tour-cli-import.md) |
-| SPEC-0903 | active | [0903-text-checked-plus-collision.md](../../specs/active/0903-text-checked-plus-collision.md) |
-| SPEC-0904 | active | [0904-copyable-get-or-null-elvis.md](../../specs/active/0904-copyable-get-or-null-elvis.md) |
-| SPEC-0905 | active | [0905-nullable-result-success.md](../../specs/active/0905-nullable-result-success.md) |
-| SPEC-0906 | active | [0906-text-trim.md](../../specs/active/0906-text-trim.md) |
-| SPEC-0907 | active | [0907-text-to-char-array.md](../../specs/active/0907-text-to-char-array.md) |
-| SPEC-0908 | active | [0908-rc-payload-string-operand.md](../../specs/active/0908-rc-payload-string-operand.md) |
-| SPEC-0909 | active | [0909-propagation-pending-call-loans-and-views.md](../../specs/active/0909-propagation-pending-call-loans-and-views.md) |
-| SPEC-0910 | active | [0910-v1-program-source-alignment.md](../../specs/active/0910-v1-program-source-alignment.md) |
-| SPEC-0911 | active | [0911-compiler-thread-stack.md](../../specs/active/0911-compiler-thread-stack.md) |
-| SPEC-0912 | active | [0912-inout-lambda-parameters.md](../../specs/active/0912-inout-lambda-parameters.md) |
-| SPEC-0913 | active | [0913-string-builder.md](../../specs/active/0913-string-builder.md) |
-| SPEC-0914 | active | [0914-lambda-tail-inference.md](../../specs/active/0914-lambda-tail-inference.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
-| SPEC-0931 | active | [0931-safe-member.md](../../specs/active/0931-safe-member.md) |
-| SPEC-0932 | active | [0932-refine-result-class-and-field-reborrow.md](../../specs/active/0932-refine-result-class-and-field-reborrow.md) |
-| SPEC-0933 | active | [0933-conditional-resource-result-propagation.md](../../specs/active/0933-conditional-resource-result-propagation.md) |
-| SPEC-0934 | active | [0934-ordinary-class-return-and-string-interpolation.md](../../specs/active/0934-ordinary-class-return-and-string-interpolation.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
-| SPEC-0937 | active | [0937-tour-refresh.md](../../specs/active/0937-tour-refresh.md) |
-| SPEC-0938 | active | [0938-std-errors-display.md](../../specs/active/0938-std-errors-display.md) |
-| SPEC-0940 | active | [0940-ordinary-receiver-and-result-cleanup-refine.md](../../specs/active/0940-ordinary-receiver-and-result-cleanup-refine.md) |
-| SPEC-0941 | active | [0941-refine-array-write-result-field.md](../../specs/active/0941-refine-array-write-result-field.md) |
-| SPEC-0942 | active | [0942-stdin-read-line.md](../../specs/active/0942-stdin-read-line.md) |
-| SPEC-0943 | active | [0943-conditional-resource-observation.md](../../specs/active/0943-conditional-resource-observation.md) |
-| SPEC-0944 | active | [0944-known-limitations.md](../../specs/active/0944-known-limitations.md) |
-| SPEC-0945 | active | [0945-result-nullable-string-payload-test.md](../../specs/active/0945-result-nullable-string-payload-test.md) |
-| SPEC-0946 | active | [0946-nullable-scalar-class-field.md](../../specs/active/0946-nullable-scalar-class-field.md) |
-| SPEC-0947 | active | [0947-try-on-object-member-call.md](../../specs/active/0947-try-on-object-member-call.md) |
-| SPEC-0951 | active | [0951-generic-companion-factory.md](../../specs/active/0951-generic-companion-factory.md) |
-| SPEC-0952 | active | [0952-nested-field-assignment.md](../../specs/active/0952-nested-field-assignment.md) |
-| SPEC-0953 | active | [0953-sanitizer-all-run-ok.md](../../specs/active/0953-sanitizer-all-run-ok.md) |
-| SPEC-0954 | active | [0954-nullable-when-and-temporary-safe-member.md](../../specs/active/0954-nullable-when-and-temporary-safe-member.md) |
-| SPEC-0961 | active | [0961-element-place-internal-errors.md](../../specs/active/0961-element-place-internal-errors.md) |
-| SPEC-0962 | active | [0962-comparable-char-float-string.md](../../specs/active/0962-comparable-char-float-string.md) |
-| SPEC-0963 | active | [0963-l11-p27-reconcile.md](../../specs/active/0963-l11-p27-reconcile.md) |
-| SPEC-0964 | active | [0964-elvis-value-delivery.md](../../specs/active/0964-elvis-value-delivery.md) |
-| SPEC-0966 | active | [0966-trusted-extensions.md](../../specs/active/0966-trusted-extensions.md) |
-| SPEC-0967 | active | [0967-lambda-result-inference.md](../../specs/active/0967-lambda-result-inference.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
-| SPEC-0969 | active | [0969-exit-process.md](../../specs/active/0969-exit-process.md) |
-| SPEC-0971 | active | [0971-net1-tcp-stream.md](../../specs/active/0971-net1-tcp-stream.md) |
-| SPEC-0972 | active | [0972-foreach-high-level-api.md](../../specs/active/0972-foreach-high-level-api.md) |
-| SPEC-0973 | active | [0973-sequential-container-membership.md](../../specs/active/0973-sequential-container-membership.md) |
-| SPEC-0974 | active | [0974-math-pow-extensions.md](../../specs/active/0974-math-pow-extensions.md) |
-| SPEC-0980 | active | [0980-collection-algorithms-batch-a.md](../../specs/active/0980-collection-algorithms-batch-a.md) |
-| SPEC-0992 | active | [0992-net2-udp-datagram.md](../../specs/active/0992-net2-udp-datagram.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

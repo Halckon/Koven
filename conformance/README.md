@@ -16,7 +16,7 @@ domd-id: 38c41dc4-31cc-42c1-b4c8-fe9fd3be15c1
 V1 验收程序补充了 Guide v0.46/v0.47（`koven.text` / `koven.io`、`by` 委托、按名解构、`main(): Result`、
 泛型/闭包/借用、`Rc<T>` 与受限并发）及 V2 全章节负向覆盖；z11–z19 覆盖 Guide v0.54–v0.60 新启用的浮点
 Display、stderr、`koven.math`、构造 expected-first、浮点常量、浮点与整数转换及 Char 码点
-（[SPEC-0884](../docs/specs/active/0884-v2-feature-probes.md)），且不改写历史基线文件。
+（[SPEC-0884](../docs/archive/specs/0884-v2-feature-probes.md)），且不改写历史基线文件。
 
 ## 布局
 

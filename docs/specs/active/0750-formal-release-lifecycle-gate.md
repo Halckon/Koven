@@ -8,7 +8,7 @@
 | 所属 Phase | 6 |
 | 当前验收 | `5cb2db629e392bb2886f794bbc9abf2a135da45d`，接续 SPEC-0745 |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0813](0813-actions-release-provenance.md)、[SPEC-0745](0745-preview-management-lifecycle-evidence.md) |
+| 前置 Spec | [SPEC-0813](../../archive/specs/0813-actions-release-provenance.md)、[SPEC-0745](../../archive/specs/0745-preview-management-lifecycle-evidence.md) |
 
 ## 合同
 
