@@ -374,7 +374,7 @@ jobs:
             -e HOME=/tmp/koven-home -e CARGO_HOME=/tmp/koven-home/.cargo -e CARGO_TERM_COLOR=always -e RUST_BACKTRACE=1 \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" "$IMAGE" \
             bash -c 'mkdir -p "$CARGO_HOME" && bash scripts/verify_ci_toolchain_image.sh && cat /proc/net/if_inet6 &&
-              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6:: -- --ignored'
+              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored'
 
   test:
     name: Targeted Tests (${{ matrix.os }})
@@ -436,7 +436,7 @@ jobs:
         run: bash scripts/check_integration.sh
       - name: Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)
         if: runner.os == 'macOS'
-        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6:: -- --ignored
+        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored
       - name: Parser block differential and fault contracts (SPEC-0478)
         timeout-minutes: 10
         run: |
