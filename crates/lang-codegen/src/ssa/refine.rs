@@ -185,7 +185,20 @@ pub(in crate::ssa) struct WhileScopes(
 /// Crate-internal lowering input; it must be derived from a signed frontend
 /// receipt at an explicit Refine-only intake, never reconstructed from the AST.
 #[derive(Clone, Copy)]
-pub(in crate::ssa) struct PartialResourceInput {
+pub(in crate::ssa) struct PartialResourceInput<'a> {
+    pub(in crate::ssa) second_close_error_drop:
+        Option<lang_frontend::ownership_checking::UnitDropFact>,
+    pub(in crate::ssa) suffix_errors: Option<[lang_frontend::ownership_checking::UnitDropPoint; 2]>,
+    pub(in crate::ssa) three_owner_normal_drops:
+        Option<[lang_frontend::ownership_checking::UnitDropFact; 2]>,
+    pub(in crate::ssa) propagation_drops: &'a [lang_frontend::ownership_checking::UnitDropFact],
+    pub(in crate::ssa) late_peer_errors: Option<
+        [(
+            lang_frontend::type_checking::UnitExpressionId,
+            Option<lang_frontend::ownership_checking::UnitDropFact>,
+        ); 2],
+    >,
+    pub(in crate::ssa) carrier_first: bool,
     pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) resource: UnitTypeId,
     pub(in crate::ssa) edge: build::partial_resource::PartialResourceEdgeContract,
@@ -200,13 +213,18 @@ pub(in crate::ssa) struct PartialResourceInput {
 
 /// This private worker has no callable-view parameter at the selected
 /// formal. Its physical replacement is the direct-thunk loan prefix.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::ssa) struct DirectCaptureWorker {
     pub(in crate::ssa) caller: SourceToken,
     pub(in crate::ssa) outer_call: UnitExpressionId,
     pub(in crate::ssa) formation: UnitExpressionId,
     pub(in crate::ssa) worker: FunctionId,
     pub(in crate::ssa) thunk: FunctionId,
+    /// `None` for the outer worker; otherwise the forwarding call whose private
+    /// helper variant this body is.
+    pub(in crate::ssa) hop: Option<UnitExpressionId>,
+    /// Every forwarding call of this site's tree and its private helper variant.
+    pub(in crate::ssa) hops: BTreeMap<UnitExpressionId, FunctionId>,
 }
 
 pub(in crate::ssa) type DirectCaptureCalls =
@@ -220,7 +238,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
         &'a lang_frontend::ownership_checking::PreparedWhenResource,
         SsaTypeId,
     )>,
-    pub(in crate::ssa) partial_resource: Option<PartialResourceInput>,
+    pub(in crate::ssa) partial_resource: Option<PartialResourceInput<'a>>,
     pub(in crate::ssa) loop_resource: Option<build::partial_resource::LoopResourceInput>,
     pub(in crate::ssa) parsed: &'a ParsedFile,
     pub(in crate::ssa) while_scopes: &'a WhileScopes,
@@ -433,6 +451,7 @@ pub(in crate::ssa) fn lower_routed(
         || inputs.direct_capture_worker.is_some())
         && (inputs
             .direct_capture_worker
+            .as_ref()
             .is_some_and(|variant| variant.worker != function.id())
             || function
                 .block(entry)

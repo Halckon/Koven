@@ -77,9 +77,6 @@ impl Builder<'_, '_> {
         let (op, consumed_callee) = match prepared {
             PreparedCallee::DirectCaptureWorker => {
                 let id = self.unit(expression);
-                if !self.is_unit(return_type) {
-                    return Err(error(LoweringErrorKind::InvalidModel, span));
-                }
                 let worker = self
                     .direct_capture_worker
                     .as_mut()

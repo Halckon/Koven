@@ -18,8 +18,8 @@
 | 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1034 一起合入集成分支 `feature/net3`，合流后 SPEC-1034 的 `netTcpConnectTimed` 同样取 Long 端点字（共七个端点原语），`netReceiveFromTimed` 沿用 24 字节来源数组 |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
-[SPEC-0971](0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、
-[SPEC-0992](0992-net2-udp-datagram.md)（NET2 `send_to`、`receive_from` 与数组覆盖例外）、
+[SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、
+[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `send_to`、`receive_from` 与数组覆盖例外）、
 [SPEC-1031](1031-net3-udp-connect-range-write.md)（NET3 `udp_connect`、`send_to_range`）、
 [SPEC-1032](1032-net3-host-resolution.md)（NET3 `resolve` 跳过带 scope 的结果、`connectHost`）。
 

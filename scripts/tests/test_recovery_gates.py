@@ -73,6 +73,18 @@ class DependencyContracts(unittest.TestCase):
 
 
 class CompositionContracts(unittest.TestCase):
+    graph_step = "python3 scripts/check_lsp_source_graph.py fixture-target/debug/kovenc fixture-target/debug/lang-lsp"
+    python_steps = ("check_tutorial", "check_kovenlings", "check_api_examples", "check_agent_pilot",
+                    "check_agent_navigation", "check_agent_project_tests")
+
+    def python_command(self, step):
+        command = f"python3 scripts/{step}.py"
+        if step.startswith("check_agent_"):
+            command += " --cli fixture-target/debug/kovenc"
+        if step == "check_agent_navigation":
+            command += " --lsp fixture-target/debug/lang-lsp"
+        return command
+
     def invoke(self, fail=""):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)
@@ -141,30 +153,31 @@ class CompositionContracts(unittest.TestCase):
                        "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error"):
             self.assertEqual(1, targets.count(target))
         self.assertEqual(26, len(cargo))
-        self.assertEqual(["python3 scripts/check_lsp_source_graph.py fixture-target/debug/kovenc fixture-target/debug/lang-lsp",
-                          "python3 scripts/check_tutorial.py",
-                          "python3 scripts/check_kovenlings.py",
-                          "python3 scripts/check_api_examples.py"],
+        self.assertEqual([self.graph_step] + [self.python_command(step) for step in self.python_steps],
                          [line for line in calls if line.startswith("python3 ")])
 
     def test_each_phase_propagates_failure_and_stops_following_phases(self):
-        # Failure stubs are CI-only; local authoring inspects this contract as text.
-        for fail in ("--lib", "lang-codegen", "lang-cli", "check_lsp_source_graph", "ownership_iteration", "numeric_literals", "parser_class_family", "parser_prefix_truncation_matrix", "parser_long_invalid_number_boundaries", "parser_token_inventory", "guide_litmus", "check_tutorial", "check_kovenlings", "check_api_examples"):
+        # The source graph probe follows core and precedes the remaining Cargo phases.
+        core = ("--lib", "lang-codegen", "lang-cli", "lang-lsp", "lang-std")
+        for fail in (*core, "check_lsp_source_graph", "ownership_iteration", "numeric_literals",
+                     "parser_class_family", "parser_prefix_truncation_matrix",
+                     "parser_long_invalid_number_boundaries", "parser_token_inventory",
+                     "guide_litmus", *self.python_steps):
             with self.subTest(fail=fail):
                 status, calls = self.invoke(fail)
                 self.assertEqual(37, status)
+                if fail == "check_lsp_source_graph":
+                    self.assertEqual(self.graph_step, calls[-1])
                 if fail == "lang-cli":
                     self.assertEqual([
                         "cargo test --locked -p lang-frontend --lib",
                         "cargo test --locked -p lang-codegen --features loan-observation-test-support",
                         "cargo test --locked -p lang-cli --no-fail-fast",
                     ], calls)
-                if fail != "check_api_examples":
-                    self.assertFalse(any("check_api_examples.py" in line for line in calls))
-                if fail not in ("check_kovenlings", "check_api_examples"):
-                    self.assertFalse(any("check_kovenlings.py" in line for line in calls))
-                if fail not in ("check_tutorial", "check_kovenlings", "check_api_examples"):
-                    self.assertFalse(any("check_tutorial.py" in line for line in calls))
+                count = self.python_steps.index(fail) + 1 if fail in self.python_steps else 0
+                prefix = [] if fail in core else [self.graph_step]
+                self.assertEqual(prefix + [self.python_command(step) for step in self.python_steps[:count]],
+                                 [line for line in calls if line.startswith("python3 ")])
 
 
 

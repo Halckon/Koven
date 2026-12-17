@@ -144,6 +144,7 @@ impl Builder<'_, '_> {
             .source_plan
             .scoped_site(self.inputs.source_token, call);
         let mut direct_capture = None;
+        let mut forward = None;
         let mut scoped_payloads = [None; 2];
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
@@ -174,6 +175,23 @@ impl Builder<'_, '_> {
                     self.unreachable_drop_scopes.push(self.span(skipped));
                 }
                 return Ok(Lowered::Diverged);
+            }
+            if let Some((target, slots)) =
+                self.direct_forward(call, value_expression, param_slot)?
+            {
+                // The callback formal goes on, unchanged, to a helper's private
+                // variant: its capture loans stand in for the view argument.
+                if forward.is_some()
+                    || call_args.len() != 0
+                    || !reserved_inout.is_empty()
+                    || !deferred_null_values.is_empty()
+                    || mode != ParameterMode::Borrow
+                    || scoped_site.is_some()
+                {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, call_arg_span));
+                }
+                forward = Some((param_slot, target, slots));
+                continue;
             }
             if let Some(route) =
                 self.inputs
@@ -627,11 +645,19 @@ impl Builder<'_, '_> {
                 span,
             )?);
         }
-        let lowered = if let Some(capture) = &direct_capture {
+        let spliced = direct_capture
+            .as_ref()
+            .map(|capture| (capture.parameter, capture.slots.as_slice()))
+            .or_else(|| {
+                forward
+                    .as_ref()
+                    .map(|(slot, _, slots)| (*slot, slots.as_slice()))
+            });
+        let lowered = if let Some((parameter, slots)) = spliced {
             let mut lowered = Vec::new();
             for (index, slot) in lowered_slots.into_iter().enumerate() {
-                if index == capture.parameter && slot.is_none() {
-                    lowered.extend_from_slice(&capture.slots);
+                if index == parameter && slot.is_none() {
+                    lowered.extend_from_slice(slots);
                 } else {
                     lowered.push(slot.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?);
                 }
@@ -697,6 +723,7 @@ impl Builder<'_, '_> {
             let callee = direct_capture
                 .as_ref()
                 .map_or(callee, |capture| capture.route.worker);
+            let callee = forward.as_ref().map_or(callee, |(_, target, _)| *target);
             let (receiver, r_loans) = match receiver {
                 Some(receiver) => {
                     let (operand, r_loans, r_wb) = self.receiver_at_call(receiver, span)?;

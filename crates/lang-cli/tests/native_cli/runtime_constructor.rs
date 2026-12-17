@@ -41,3 +41,23 @@ fn runtime_constructor_public_single_build_and_run_reuse_named_callbacks() {
         }
     }
 }
+
+#[test]
+fn runtime_initializer_reborrows_the_actual_function_parameter() {
+    assert_both_native_entries(
+        r#"
+fun <R> generate(transform: (Int) -> R): List<R> = List<R>(3, { index -> transform(index) })
+fun main(): Unit {
+    val offset = 7
+    val plus: (Int) -> Int = { n -> n + offset }
+    val a = generate<Int>(plus)
+    val b = generate<Int>({ n -> n * 2 })
+    val c = generate<Int>(plus)
+    println("${a[2]}")
+    println("${b[2]}")
+    println("${c[0]}")
+}
+"#,
+        b"9\n4\n7\n",
+    );
+}

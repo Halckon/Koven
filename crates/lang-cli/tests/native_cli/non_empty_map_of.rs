@@ -1,6 +1,5 @@
 //! SPEC-0968：非空 `mapOf(p1, ..., pn)` / `mutableMapOf(...)`（Guide v0.90）的 Phase 2 定型与所有权准入。
-//! 原生 lowering 需要 Refine 层把 `Pair` 拆为键值并逐个插入（E3 范围），本片只交付前端；
-//! 构建必须以 UnsupportedNode 结构化失败，不能把实参当作空 Map 静默丢弃。
+//! 原生运行期语义（插入序、求值顺序、重复键、`?` 清理）见 `non_empty_map_of_native`。
 use std::{ffi::OsStr, fs};
 
 use super::{TestDirectory, run};
@@ -130,33 +129,6 @@ fn non_pair_and_untyped_null_first_pair_are_rejected() {
 "#,
     );
     assert!(!stderr.contains("L0126"), "{stderr}");
-}
-
-/// 原生构建尚未接通：必须结构化拒绝，不得当作空 Map 静默丢弃实参。
-#[test]
-fn native_build_reports_unsupported_instead_of_dropping_entries() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    fs::write(
-        &source,
-        r#"fun main(): Unit {
-    val m = mapOf("a" to 1)
-    println("${m.size}")
-}
-"#,
-    )
-    .expect("source write");
-    let output = directory.join("out");
-    let built = run([
-        OsStr::new("build"),
-        source.as_os_str(),
-        OsStr::new("-o"),
-        output.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
 }
 
 /// 显式类型实参与泛型上下文：`own` 形参按值移入 Pair，再移入 Map。

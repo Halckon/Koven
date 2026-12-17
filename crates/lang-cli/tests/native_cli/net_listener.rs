@@ -419,6 +419,57 @@ fun main(): Unit {
 }
 
 #[test]
+fn conditional_resource_nominal_display_is_local_to_its_own_call() {
+    // No extra declaration around the join. A sibling's formatter must neither
+    // block cleanup nor execute when that sibling is not called.
+    for (call, sibling, prints_address) in [
+        (
+            "",
+            r#"fun show(addr: SocketAddr): Unit = println("${addr}")"#,
+            false,
+        ),
+        (
+            "show(addr)",
+            r#"fun show(addr: SocketAddr): Unit = println("${addr}")"#,
+            true,
+        ),
+        (
+            "",
+            r#"fun describe(r: Result<Unit, NetError>): Unit {
+    if (r is Err) { println("${r.error}") }
+}"#,
+            false,
+        ),
+    ] {
+        let port = free_port();
+        let source = r#"
+import koven.net.*
+fun work(addr: SocketAddr, closeNow: Boolean): Result<Unit, NetError> {
+    val listener = TcpListener.bind(addr)?
+    if (closeNow) { listener.close()? }
+    return Ok(println("join"))
+}
+fun main(): Unit {
+    val addr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), PORT)
+    val a = work(addr, true)
+    val b = work(addr, false)
+    val c = work(addr, true)
+    CALL
+}
+SIBLING
+"#
+        .replace("PORT", &format!("{port}u"))
+        .replace("CALL", call)
+        .replace("SIBLING", sibling);
+        let mut expected = String::from("join\njoin\njoin\n");
+        if prints_address {
+            expected.push_str(&format!("127.0.0.1:{port}\n"));
+        }
+        assert_standard_resource_runs(&source, expected.as_bytes());
+    }
+}
+
+#[test]
 fn conditional_resource_runs_ordinary_statements_before_and_after_the_join() {
     // The false arm keeps the listener through the continuation. Each call must
     // still release its bind before the next call reuses the same port.

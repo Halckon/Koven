@@ -461,3 +461,21 @@ value class Layer0(val resource: Trace)
     .unwrap();
     assert_both_native_entries(&source, "終é\ndrop 終é\n".as_bytes());
 }
+
+#[test]
+fn nested_callback_formal_follows_each_invocation_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun visit(xs: List<Int>, action: (Int) -> Unit) { for (element in xs) { action(element) } }
+fun countMatching(xs: List<Int>, predicate: (Int) -> Boolean): Int {
+    var n = 0
+    for (element in xs) { if (predicate(element)) { n += 1 } }
+    return n
+}
+fun main() {
+    val xs = listOf(3, 1, 2)
+    visit(xs, { x -> println("${countMatching(xs, { y -> y <= x })}") })
+}
+"#,
+        b"3\n1\n2\n",
+    );
+}

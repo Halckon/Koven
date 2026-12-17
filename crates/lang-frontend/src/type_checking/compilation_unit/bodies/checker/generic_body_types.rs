@@ -143,6 +143,7 @@ impl BodyChecker<'_> {
             .values()
             .flat_map(|template| template.display_reads.iter().map(|read| read.operand))
             .collect::<BTreeSet<_>>();
+        let mut completed_root_displays = BTreeMap::new();
         for read in display_reads {
             if contextual_displays.contains(&read.operand) {
                 continue;
@@ -166,6 +167,13 @@ impl BodyChecker<'_> {
                     .map_err(TypeCheckingError::from)?
                     .span();
                 seeds.entry(instance).or_insert(span);
+            } else if direct_formatter_has_checked_body(
+                &mut self.signatures,
+                &dispatch,
+                read.requirement,
+                read.receiver,
+            )? {
+                completed_root_displays.insert(read.operand, read.requirement);
             }
         }
         if let Some((receiver, requirement, span)) =
@@ -242,7 +250,9 @@ impl BodyChecker<'_> {
                 planned.insert(key);
             }
         }
-        dispatch.publish(&mut self.signatures, limit)
+        dispatch.publish(&mut self.signatures, limit)?;
+        self.parts.completed_root_displays = completed_root_displays;
+        Ok(())
     }
 
     fn materialize_body_instance(
@@ -706,6 +716,51 @@ fn body_call_instance(
         }
     }
     Ok(body_instance(templates, target, arguments, receiver))
+}
+
+// Ordinary concrete formatter bodies are checked in the initial body pass,
+// not through the generic recipe templates. Do not certify generic or
+// inherited bodies here: those need their own final body-instance proof.
+fn direct_formatter_has_checked_body(
+    signatures: &mut CompilationUnitSignatures,
+    dispatch: &StaticDispatchOwners,
+    requirement: UnitCallableTarget,
+    receiver: UnitTypeId,
+) -> Result<bool, CompilationUnitTypeError> {
+    let Some(UnitTypeKind::Nominal { declaration, .. }) = signatures.types().get(receiver) else {
+        return Ok(false);
+    };
+    let declaration = *declaration;
+    let Some(route) = dispatch.body_route(signatures, receiver, requirement, Vec::new(), false)?
+    else {
+        return Ok(false);
+    };
+    let UnitCallTarget::Symbol(target) = route.target else {
+        return Ok(false);
+    };
+    Ok(route.receiver == receiver
+        && route.arguments.is_empty()
+        && signatures
+            .declaration(declaration)
+            .and_then(|declaration| declaration.nominal())
+            .is_some_and(|nominal| {
+                nominal.type_parameters().is_empty()
+                    && nominal.members().iter().any(|member| {
+                        member.target() == UnitCallableTarget::Symbol(target)
+                            && member.has_body()
+                            && member.type_parameters().is_empty()
+                            && member.parameters().is_empty()
+                            && member.receiver().is_some_and(|param| {
+                                param.ty() == receiver && param.mode() == ParameterMode::Borrow
+                            })
+                            && member.result_source()
+                                == crate::type_checking::CallableResultSource::Owned
+                            && matches!(
+                                signatures.types().get(member.return_type()),
+                                Some(UnitTypeKind::Builtin(BuiltinType::String))
+                            )
+                    })
+            }))
 }
 
 fn display_body_instance(

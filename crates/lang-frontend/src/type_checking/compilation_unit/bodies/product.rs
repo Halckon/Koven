@@ -97,6 +97,7 @@ impl CompilationUnitTypes {
             deferred_box_shared_calls: parts.deferred_box_shared_calls,
             string_operations: parts.string_operations,
             interpolation_plans: parts.interpolation_plans,
+            completed_root_displays: parts.completed_root_displays,
             integer_operations: parts.integer_operations,
             integer_range_operations: parts.integer_range_operations,
             container_constructions: parts.container_constructions,
@@ -149,6 +150,14 @@ impl CompilationUnitTypes {
             &self.provenance.analysis_owner,
             &other.provenance.analysis_owner,
         )
+    }
+
+    /// Exact non-contextual formatter roots elaborated on this typed product.
+    pub(crate) fn completed_root_display(
+        &self,
+        operand: UnitExpressionId,
+    ) -> Option<UnitCallableTarget> {
+        self.completed_root_displays.get(&operand).copied()
     }
 
     pub(crate) const fn analysis_owner(&self) -> &Arc<()> {

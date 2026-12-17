@@ -7,12 +7,16 @@
 //! L0133），再同样投影为 `Op::Write`。分量从不单独移出（L0132），字段不会单独不可用，旧值的回收不影响
 //! 判定。
 //!
+//! 多级字段链（SPEC-1015）在链的有效可写规则与一级字段自身的规则相同时，投影为对一级字段的写入。
+//!
 //! 范围外：出现在调用实参求值之中的写入（内核的调用内活跃借用表看不到它）；移动专属字段的右值是
 //! 借用值，或右值跨块、形成 lambda。持有中的借用局部按字段判定重叠。
 use super::source::bytes;
 use super::{Builder, Val};
-use crate::ast::ExpressionId;
-use lang_frontend_kernel::input::{Argument, FieldPlace, LocalId, Op, Span, TypeClass};
+use crate::{ast::ExpressionId, parser::Expression};
+use lang_frontend_kernel::input::{
+    Argument, FieldAccess, FieldPlace, LocalId, Op, Span, TypeClass,
+};
 
 impl Builder<'_> {
     /// `target` 为跟踪槽的一级字段时投影这次写入并返回 true；其余形状返回 false，由调用方沿用原有处理。
@@ -37,6 +41,88 @@ impl Builder<'_> {
             self.move_into_field(rhs)?
         };
         self.write(target, local, Some(place), rhs, span)?;
+        Ok(true)
+    }
+
+    /// 多级字段链 `r.f1…fn = v`（SPEC-1015）。前端的可写性（`is_mutable_place`）自末级向上：字段须为
+    /// `var`，容器为普通 class 时只要求根不是 Shared，否则容器本身须可写，直到一级字段 `r.f1`，其可写性
+    /// 即 `f1` 自身的规则。内核以字段身份判定可写规则（同一声明只有一种），所以只在链的有效规则与
+    /// `f1` 的规则相同时投影为对 `f1` 的写入，冲突与可用性同样按 `f1` 判定；规则不同报告范围外。
+    /// 不是这种形状时返回 false。
+    pub(super) fn write_nested_field(
+        &mut self,
+        target: ExpressionId,
+        rhs: Val,
+        branched: bool,
+        span: Span,
+    ) -> Result<bool, String> {
+        // 自目标向下收集一级字段之外的成员，直到 receiver 是名称的一级字段 `r.f1`。
+        let mut inner = Vec::new();
+        let mut member = self.ungroup(target)?;
+        loop {
+            let Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            } = self.src.expression(member)?.payload()
+            else {
+                return Ok(false);
+            };
+            let receiver = *receiver;
+            if matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
+                break;
+            }
+            inner.push((member, receiver));
+            member = self.ungroup(receiver)?;
+        }
+        if inner.is_empty() {
+            return Ok(false);
+        }
+        let Some((local, first, _)) = self.field_argument(member)? else {
+            return Ok(false);
+        };
+        let mut access = first.access;
+        for &(member, receiver) in &inner {
+            match self.member_field_access(member, receiver)? {
+                None => return Ok(false),
+                Some(FieldAccess::ReadOnly) => {
+                    access = FieldAccess::ReadOnly;
+                    break;
+                }
+                Some(_) if self.class_handle(receiver)? => {
+                    access = FieldAccess::Payload;
+                    break;
+                }
+                Some(_) => {}
+            }
+        }
+        if access != first.access {
+            return Err("general: nested field write with a different writability".into());
+        }
+        // 前端按完整路径判定重叠（`h.c.r` 与 `h.c.n` 不重叠），内核的粒度是一级字段。
+        if self
+            .loans
+            .iter()
+            .any(|loan| loan.open && loan.root == local && loan.deep)
+        {
+            return Err("general: nested field write under a deeper borrow".into());
+        }
+        let ty = self
+            .src
+            .typed
+            .aggregate_projection(self.src.id(target))
+            .ok_or("general: unresolved nested field type")?
+            .ty();
+        let rhs = if self.class_of(ty)? == TypeClass::Copyable {
+            rhs
+        } else {
+            // 同一级移动专属字段（SPEC-1007）。
+            if branched {
+                return Err("general: move-only field write with a branching value".into());
+            }
+            self.move_into_field(rhs)?
+        };
+        self.write(target, local, Some(first), rhs, span)?;
         Ok(true)
     }
 

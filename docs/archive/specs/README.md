@@ -1,5 +1,31 @@
 # 完成 Specs
 
+- [SPEC-1020](1020-ownership-shadow-move-only-var-capture-replacement.md)：lambda 体内整值替换移动专属的 `var` 捕获，体内按独占槽投影。
+
+- [SPEC-1019](1019-ownership-shadow-element-borrow-of-shared-capture.md)：lambda 体内以共享捕获为根的直接下标 `&` 实参由内核拒绝。
+
+- [SPEC-1018](1018-ownership-shadow-loop-borrow-local-unsupported.md)：循环内借用局部在前端报 L0164 时计为前端不支持；随机差分少生成这类样本。
+
+- [SPEC-1017](1017-ownership-shadow-conflicting-capture-unchecked-body.md)：lambda 捕获在形成处与持有中的借用冲突时忽略其体的拒绝。
+
+- [SPEC-1016](1016-ownership-shadow-body-rooted-lambda-writes.md)：lambda 体内根在 lambda 内声明的字段写、元素写与 `&` 实参由体的投影判定。
+
+- [SPEC-1015](1015-ownership-shadow-nested-field-writes.md)：多级字段链的赋值在链的可写规则与一级字段相同时按一级字段投影为写入。
+
+- [SPEC-1014](1014-ownership-shadow-captured-element-writes.md)：lambda 体内对共享捕获的直接下标赋值（下标与右值不提到局部）由内核按 Shared 根拒绝。
+
+- [SPEC-1013](1013-ownership-shadow-captured-exclusive-borrows.md)：lambda 体内以移动专属共享捕获为根的 `&` 实参由内核按 Shared 根拒绝。
+
+- [SPEC-1012](1012-ownership-shadow-loop-lambda-unavailable-capture.md)：循环内形成的 lambda 的捕获首轮已不可用时忽略其体的拒绝；内核报告拒绝是否来自首轮。
+
+- [SPEC-1011](1011-ownership-shadow-captured-field-writes.md)：lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝。
+
+- [SPEC-1010](1010-ownership-shadow-nested-lambdas.md)：嵌套 lambda 随外层体投影；嵌套 lambda 内的赋值仍为范围外。
+
+- [SPEC-1009](1009-ownership-shadow-component-move-in-loop.md)：循环内的分量移出不再报告范围外。
+
+- [SPEC-1008](1008-ownership-shadow-borrow-local-element-move.md)：以移动专属元素下标为初值的借用局部按普通 `val` 的元素移出投影。
+
 - [SPEC-1007](1007-ownership-shadow-move-only-field-writes.md)：移动专属一级字段的写入照常投影，右值先移入字段。
 
 - [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md)：条件跨多块的循环，循环之后同样见一轮循环体中的移出。
@@ -875,3 +901,208 @@
 - [0463 ownership-operation-and-lowering-domains](0463-ownership-operation-and-lowering-domains.md)
 - [0456 runtime-buffer-responsibility-and-size-debt](0456-runtime-buffer-responsibility-and-size-debt.md)
 - [0460 verifier-borrowed-call-and-place-tests](0460-verifier-borrowed-call-and-place-tests.md)
+
+## 2026-12-16 批量收尾归档（已合入 main 的闭环切片）
+
+- [SPEC-0511](0511-lsp-workspace-manifest-and-diagnostic-context.md)：`lang-lsp` 显式工作区 manifest 加载与诊断源码片段上下文
+- [SPEC-0681](0681-box-value-place.md)：Box.value 的只读前端投影
+- [SPEC-0682](0682-projected-copyable-get-or-null.md)：借用容器字段的 Copyable getOrNull
+- [SPEC-0685](0685-box-native-payload.md)：自有 Box 的原生只读载荷
+- [SPEC-0689](0689-box-unbox-ownership.md)：Box 拆箱调用的前端所有权交接
+- [SPEC-0691](0691-box-payload-tour.md)：Box 载荷读取与共享借用教程
+- [SPEC-0693](0693-rc-inline-payload-projection.md)：Rc 内联资源载荷的共享字段读取
+- [SPEC-0700](0700-parse-setting-tour.md)：包装具体错误值的可执行教程
+- [SPEC-0701](0701-box-unbox-ssa.md)：Box 拆箱的原生所有权转移
+- [SPEC-0719](0719-inout-mutable-list-field-append.md)：Inout 接收者的 MutableList 字段追加
+- [SPEC-0722](0722-preview-uninstall-consistency.md)：Preview 卸载失败后的版本一致性
+- [SPEC-0727](0727-result-sequence-success.md)：Result 后缀传播的顺序容器成功值
+- [SPEC-0731](0731-public-text-segmentation.md)：公开 String 文本分段与十进制解析
+- [SPEC-0732](0732-result-entry-oracle-unit.md)：校正 Result 入口探针的 Unit 值
+- [SPEC-0733](0733-preview-manager-initialization.md)：Preview 管理根首次初始化失败后可重试
+- [SPEC-0737](0737-text-records-tour.md)：公开文本分段与数字记录教程
+- [SPEC-0740](0740-copyable-value-class-result-success.md)：Result 后缀传播的 Copyable 值类成功值
+- [SPEC-0741](0741-result-must-use-tour.md)：标准库 Result 丢弃诊断教程
+- [SPEC-0742](0742-inline-nullable-value-class-result-field.md)：Result 组合中的内联可空值类字段
+- [SPEC-0745](0745-preview-management-lifecycle-evidence.md)：Preview 本地版本管理生命周期证据
+- [SPEC-0746](0746-active-result-string-clone.md)：活动 Result 字符串字段的显式复制
+- [SPEC-0747](0747-inline-nullable-boolean-char-equality.md)：内建 Boolean 和 Char 的可空等值
+- [SPEC-0749](0749-direct-result-value-field-projection.md)：直接读取 Result 传播后的值类字段
+- [SPEC-0751](0751-active-nominal-payload-display.md)：活动 Result 错误载荷的名义 Display 插值
+- [SPEC-0752](0752-refined-floating-value-field-projection.md)：Copyable 值类的 Float 与 Double 字段投影
+- [SPEC-0756](0756-copyable-enum-result-success.md)：Result 后缀传播的非泛型 Copyable 枚举成功值
+- [SPEC-0758](0758-named-nullable-scalar-elvis.md)：具名可空标量的 Elvis 与插值
+- [SPEC-0760](0760-copyable-map-lookup-elvis.md)：Map 标量查询直接接 Elvis
+- [SPEC-0764](0764-recursive-class-refine-storage.md)：Refine 复用普通类的可空自引用字段布局
+- [SPEC-0766](0766-preview-archive-snapshot-path.md)：Preview 安装的归档快照路径
+- [SPEC-0770](0770-preview-malformed-package-diagnostics.md)：损坏 Preview 包及 manifest 的管理器诊断
+- [SPEC-0778](0778-unit-nullable-storage.md)：Unit 的可空存储交付
+- [SPEC-0779](0779-borrowed-nullable-class-argument.md)：具名普通类所有者的可空借用实参
+- [SPEC-0781](0781-nullable-unit-result-success.md)：Result 可空 Unit 成功值的传播
+- [SPEC-0784](0784-result-nullable-unit-construction.md)：Result 构造成功字段接收裸 Unit
+- [SPEC-0785](0785-nullable-string-result-success.md)：Result 可空 String 成功值的传播
+- [SPEC-0788](0788-floating-local-compound-assignment.md)：浮点局部变量的复合赋值
+- [SPEC-0789](0789-nullable-string-result-error-identity.md)：可空 String 的 Result 传播沿用既有错误准入
+- [SPEC-0797](0797-copyable-nullable-unit-result.md)：复制 Result 的可空 Unit 成功值
+- [SPEC-0807](0807-conformance-entry-command-evidence.md)：Conformance 离线回执绑定入口命令
+- [SPEC-0808](0808-conformance-project-transform-evidence.md)：Conformance 离线回执重建项目变换
+- [SPEC-0809](0809-conformance-abort-oracle.md)：在 Conformance 主干核验预期 Abort 输出
+- [SPEC-0811](0811-offline-release-evidence.md)：接通正式候选离线证据门禁
+- [SPEC-0812](0812-linux-program-sanitizer-evidence.md)：核对 Linux ASan/LSan 的 V1 程序归档
+- [SPEC-0813](0813-actions-release-provenance.md)：核对同一次 GitHub Actions 的候选归档来源
+- [SPEC-0814](0814-copyable-value-class-equality.md)：Copyable value class 结构等值
+- [SPEC-0815](0815-inline-nullable-integer-equality.md)：内联可空整数等值
+- [SPEC-0816](0816-result-propagation-tour.md)：Result 的异成功类型传播教程
+- [SPEC-0817](0817-integer-convert-or-null.md)：八种整数的不终止转换
+- [SPEC-0818](0818-static-companion-native.md)：静态 companion 函数的原生调用
+- [SPEC-0819](0819-checked-integer-arithmetic.md)：八种整数的 checked 运算
+- [SPEC-0820](0820-conformance-primary-diagnostic-ranges.md)：Conformance 核对前端主诊断位置
+- [SPEC-0821](0821-copyable-enum-map-keys.md)：Copyable 枚举的 Map 键
+- [SPEC-0822](0822-nested-and-concrete-enum-result.md)：Result 的一层嵌套与具体泛型枚举
+- [SPEC-0823](0823-string-enum-map-keys.md)：含 String 载荷的枚举 Map 键
+- [SPEC-0824](0824-result-payload-display-interpolation.md)：活动 Result 字段的 Display 插值
+- [SPEC-0825](0825-active-result-carrier-return.md)：活动 Result 分支返回原载体
+- [SPEC-0826](0826-enum-value-display-interpolation.md)：枚举活动值类字段的 Display 插值
+- [SPEC-0827](0827-move-only-enum-value-map-keys.md)：含结构值类的 MoveOnly 枚举 Map 键
+- [SPEC-0828](0828-copyable-enum-value-class-field.md)：读取值类中的 Copyable 枚举字段
+- [SPEC-0829](0829-copyable-enum-inline-value-map-keys.md)：含值类的 Copyable 枚举 Map 键
+- [SPEC-0830](0830-active-result-error-display.md)：格式化活动 Result 的原错误字段
+- [SPEC-0831](0831-path-join.md)：标准 Path.join 词法拼接
+- [SPEC-0832](0832-standard-pair-to.md)：标准 Pair 与中缀构造
+- [SPEC-0833](0833-value-class-enum-map-keys.md)：含 Copyable 枚举字段的值类 Map 键
+- [SPEC-0834](0834-copyable-enum-value-equality.md)：Copyable 枚举与含枚举字段值类的普通等值
+- [SPEC-0836](0836-inline-value-payload-equality.md)：含内联值类载荷的 Copyable 枚举等值
+- [SPEC-0837](0837-unbound-top-level-function-reference.md)：无接收者的顶层普通函数引用
+- [SPEC-0838](0838-result-success-sequential-iteration.md)：活动 Result.Ok 字段的顺序借用迭代
+- [SPEC-0839](0839-owned-nullable-string-continuation.md)：自有可空 String 经判空早退后的继续读取
+- [SPEC-0840](0840-sequential-element-string-field-borrow.md)：顺序迭代元素直接 String 字段的同步共享实参
+- [SPEC-0841](0841-aggregate-get-or-null-elvis.md)：顺序容器 Copyable 聚合的 Elvis 回退
+- [SPEC-0842](0842-unbuffered-stdout.md)：无库缓冲的 stdout 写入与刷新
+- [SPEC-0843](0843-map-range-elvis.md)：Map 整数 Range 查询接 Elvis
+- [SPEC-0844](0844-concrete-generic-value-map-key.md)：闭合 Copyable 泛型值类作 Map 键
+- [SPEC-0845](0845-map-nominal-elvis.md)：Map 的 Copyable 值类和枚举查询接 Elvis
+- [SPEC-0846](0846-scalar-result-process-entry.md)：进程入口显示内建标量错误
+- [SPEC-0847](0847-composed-generic-value-map-key.md)：含闭合泛型字段的非泛型 Map 键
+- [SPEC-0848](0848-concrete-generic-enum-map-key.md)：闭合泛型 Copyable 枚举 Map 键
+- [SPEC-0850](0850-program-sanitizer-witness-layout.md)：V1 程序 sanitizer 见证绑定入口布局
+- [SPEC-0851](0851-preview-archive-file-parent.md)：Preview 归档拒绝文件与父目录冲突
+- [SPEC-0852](0852-concrete-list-field-call-borrow.md)：具名泛型类的列表字段作为共享调用实参
+- [SPEC-0853](0853-preview-command-environment-evidence.md)：Preview 验收命令记录实际环境
+- [SPEC-0854](0854-program-sanitizer-export-command.md)：Linux 程序证据核对导出测试命令
+- [SPEC-0855](0855-value-class-field-direct-display.md)：值类字段的直接 Display 调用
+- [SPEC-0856](0856-preview-bootstrap-platform-admission.md)：Preview 依赖安装先核对支持的 Ubuntu 版本
+- [SPEC-0857](0857-map-membership.md)：Map 中缀包含性检查
+- [SPEC-0858](0858-unit-result-carrier.md)：L21 的 Unit 结果载荷
+- [SPEC-0859](0859-result-process-entry.md)：L21 的 String 错误 Result 进程入口
+- [SPEC-0860](0860-nested-enum-equality.md)：嵌套 Copyable 枚举的结构等值
+- [SPEC-0861](0861-nominal-result-display.md)：L21 的直接名义 Display 进程入口
+- [SPEC-0862](0862-result-propagation-native.md)：N08 的 Result 后缀传播
+- [SPEC-0863](0863-integer-map-keys.md)：八种整数的 Map 键
+- [SPEC-0864](0864-run-child-exit-forwarding.md)：`kovenc run` 转发失败时保留子进程退出状态
+- [SPEC-0865](0865-structural-map-keys.md)：结构化 value class 的 Map 键
+- [SPEC-0866](0866-copyable-nominal-result-error.md)：Result 传播 Copyable 名义错误值
+- [SPEC-0867](0867-result-propagation-payloads.md)：Result 后缀传播的标量和拥有型枚举错误
+- [SPEC-0868](0868-integer-range-map-keys.md)：整数 Range 的 Map 键
+- [SPEC-0869](0869-floating-container-storage.md)：浮点顺序容器与 Map 值的原生存储
+- [SPEC-0870](0870-nullable-scalar-map-values.md)：Map 可空标量的非终止访问
+- [SPEC-0871](0871-v3-expected-abort-sanitizers.md)：V3 原始预期 Abort 探针的 sanitizer 验收
+- [SPEC-0872](0872-v1-run-ok-probe-batches.md)：V3 原始正常返回探针的批量 sanitizer 验收
+- [SPEC-0873](0873-copyable-container-get-or-null.md)：Copyable 顺序容器的 getOrNull
+- [SPEC-0874](0874-copyable-get-or-null-unit-enum.md)：顺序容器 getOrNull 的 Unit 与 Copyable 枚举
+- [SPEC-0875](0875-v1-run-ok-release-evidence.md)：v1 正常返回探针批次的发布证据
+- [SPEC-0876](0876-result-propagation-in-container-index.md)：顺序容器 getOrNull 下标中的 Result 传播
+- [SPEC-0877](0877-float-display.md)：Float 与 Double 的 Display 文本
+- [SPEC-0878](0878-unbuffered-stderr.md)：无库缓冲的 stderr 写入与刷新
+- [SPEC-0879](0879-basic-math.md)：基础数学 koven.math
+- [SPEC-0880](0880-construction-expected-first.md)：constructor 类型实参先读 expected type
+- [SPEC-0881](0881-float-constants.md)：Float 与 Double 常量
+- [SPEC-0882](0882-float-integer-conversions.md)：浮点与整数的显式转换
+- [SPEC-0883](0883-char-code-points.md)：Char 码点
+- [SPEC-0884](0884-v2-feature-probes.md)：Guide v0.54–v0.60 新能力的 conformance 探针
+- [SPEC-0885](0885-literal-operand-typing.md)：二元运算中整数字面量随对侧定型
+- [SPEC-0886](0886-text-queries.md)：koven.text 字节级查询与 parseInt
+- [SPEC-0887](0887-guide-box-case-sync.md)：Box 访问面与 case 类型测试措辞同步
+- [SPEC-0888](0888-tour-numbers-text.md)：tour 数值与文本示例及 README 实测校正
+- [SPEC-0889](0889-thread-result-type.md)：thread 结果类型统一为 T
+- [SPEC-0890](0890-deferred-member-diagnostic.md)：已有主体诊断时保留 deferred 成员根因
+- [SPEC-0891](0891-copyable-parameter-elvis.md)：Copyable 可空标量参数的 Elvis 原生交付
+- [SPEC-0892](0892-generic-mutable-list-field-layout.md)：普通泛型 class 的 MutableList 字段布局
+- [SPEC-0893](0893-char-when.md)：Char 主体的 when 原生等值匹配
+- [SPEC-0895](0895-koven-concurrent-package.md)：受限线程 API 归入 koven.concurrent
+- [SPEC-0896](0896-equatable-bound.md)：Equatable 泛型上界
+- [SPEC-0897](0897-equality-capability.md)：相等运算的 Equatable 准入
+- [SPEC-0898](0898-project-language-version.md)：project manifest 语言版本字段
+- [SPEC-0899](0899-tour-equatable-bound.md)：教程补充 Equatable 上界与语言版本字段
+- [SPEC-0900](0900-comparable-bound.md)：Comparable 泛型上界
+- [SPEC-0901](0901-fresh-publication-witness.md)：更新 fresh publication 回滚测试的不支持见证
+- [SPEC-0902](0902-range-tour-cli-import.md)：范围算法教程对齐双入口标准库加载
+- [SPEC-0903](0903-text-checked-plus-collision.md)：String 与整数 checkedPlus 的同名分派
+- [SPEC-0904](0904-copyable-get-or-null-elvis.md)：顺序容器 Copyable 标量的 Elvis 回退
+- [SPEC-0905](0905-nullable-result-success.md)：Result 可空标量成功值的传播
+- [SPEC-0906](0906-text-trim.md)：koven.text trim 系列
+- [SPEC-0907](0907-text-to-char-array.md)：koven.text toCharArray
+- [SPEC-0908](0908-rc-payload-string-operand.md)：Rc 载荷 String 字段作为拼接操作数
+- [SPEC-0909](0909-propagation-pending-call-loans-and-views.md)：`?` 失败边结束待定调用借用与活动视图
+- [SPEC-0910](0910-v1-program-source-alignment.md)：V1 验收程序源对齐现行 Guide
+- [SPEC-0911](0911-compiler-thread-stack.md)：编译管线运行在固定大栈线程
+- [SPEC-0912](0912-inout-lambda-parameters.md)：lambda 与 callable view 的 inout 参数
+- [SPEC-0913](0913-string-builder.md)：koven.text StringBuilder 与 buildString
+- [SPEC-0914](0914-lambda-tail-inference.md)：无参 lambda 尾值参与泛型推导
+- [SPEC-0931](0931-safe-member.md)：安全调用 `?.`（Copyable 结果切片）
+- [SPEC-0932](0932-refine-result-class-and-field-reborrow.md)：MoveOnly Result 传播与借用 class 字段实参的 Refine 支持
+- [SPEC-0933](0933-conditional-resource-result-propagation.md)：条件分支消费资源接收者及 Result 错误退出
+- [SPEC-0934](0934-ordinary-class-return-and-string-interpolation.md)：普通 class 的字段返回清理与 String 插值借用
+- [SPEC-0937](0937-tour-refresh.md)：tour 补齐安全调用、文件读写与线程 channel
+- [SPEC-0938](0938-std-errors-display.md)：标准错误类型实现 Display
+- [SPEC-0940](0940-ordinary-receiver-and-result-cleanup-refine.md)：普通借用接收者与具名 Result 清理的 Refine 路由
+- [SPEC-0941](0941-refine-array-write-result-field.md)：借入数组写入与活动 Result 字段的 Refine 支持
+- [SPEC-0942](0942-stdin-read-line.md)：koven.io.stdin.readLine
+- [SPEC-0943](0943-conditional-resource-observation.md)：条件消费前的资源获取与可失败借用观察
+- [SPEC-0944](0944-known-limitations.md)：可实测的已知限制页
+- [SPEC-0945](0945-result-nullable-string-payload-test.md)：Result 活动 String? 载荷的直接判空
+- [SPEC-0946](0946-nullable-scalar-class-field.md)：普通类的可空标量字段布局
+- [SPEC-0947](0947-try-on-object-member-call.md)：object 成员调用与后缀 `?` 同处一个函数的 Refine 支持
+- [SPEC-0951](0951-generic-companion-factory.md)：泛型 class 的 companion 泛型工厂原生构建
+- [SPEC-0952](0952-nested-field-assignment.md)：多层成员路径字段赋值的 Refine 支持
+- [SPEC-0953](0953-sanitizer-all-run-ok.md)：Linux ASan/LSan 覆盖全部 run_ok probe
+- [SPEC-0954](0954-nullable-when-and-temporary-safe-member.md)：可空标量主体的 when 与调用临时值的 `?.` 接收者
+- [SPEC-0961](0961-element-place-internal-errors.md)：字段投影 receiver 与元素字段实参的内部错误
+- [SPEC-0962](0962-comparable-char-float-string.md)：Comparable 的 Char、浮点实例与 String 排序
+- [SPEC-0963](0963-l11-p27-reconcile.md)：L11 泛型资源轨道核对与 p27_thread 语料勘误
+- [SPEC-0964](0964-elvis-value-delivery.md)：owned Elvis 作调用实参、在循环体内与读取收窄局部的回退
+- [SPEC-0966](0966-trusted-extensions.md)：可信扩展声明统一基底
+- [SPEC-0967](0967-lambda-result-inference.md)：lambda 结果参与泛型推导（S2）
+- [SPEC-0969](0969-exit-process.md)：koven.system.exitProcess
+- [SPEC-0971](0971-net1-tcp-stream.md)：NET1 同步 TCP 流
+- [SPEC-0972](0972-foreach-high-level-api.md)：forEach 与集合高层基础 API（L16，不含 first/last）
+- [SPEC-0973](0973-sequential-container-membership.md)：顺序容器包含性 `in` / `!in`（F7）
+- [SPEC-0974](0974-math-pow-extensions.md)：koven.math 的 pow 可信扩展（E8 部分）
+- [SPEC-0980](0980-collection-algorithms-batch-a.md)：owned 集合算法 S3 批次 A（map / fold / contains / indexOf）
+- [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
+- [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
+- [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
+- [SPEC-0894](0894-f6-codegen-kernel-refresh-alignment.md)：F6 codegen 内核与 v1 刷新分支语义对齐
+- [SPEC-0655](0655-f6-codegen-direct-field-disjoint-machine-proof.md)：F6 `lang-codegen-kernel/direct_field_disjoint` 直接字段/元素不相交性与常量取反折叠双轨证明
+- [SPEC-0656](0656-f6-codegen-reborrow-end-gate-machine-proof.md)：F6 `lang-codegen-kernel/reborrow_end_gate` 借用结束优先级裁决与唯一来源等价性双轨证明
+- [SPEC-0657](0657-f6-codegen-element-swap-gate-machine-proof.md)：F6 `lang-codegen-kernel/element_swap_gate` 元素投影提供者、借用冲突与 `ProjectedSwap` 准入双轨证明
+- [SPEC-0658](0658-f6-codegen-receiver-field-gate-machine-proof.md)：F6 `lang-codegen-kernel/receiver_field_gate` 接收者字段读取、堆字段借用预检与交换来源双轨证明
+- [SPEC-0659](0659-f6-codegen-root-exchange-gate-machine-proof.md)：F6 `lang-codegen-kernel/root_exchange_gate` 根交换精确来源、字段交换冲突与操作数不相交双轨证明
+- [SPEC-0660](0660-f6-codegen-closure-root-take-machine-proof.md)：F6 `lang-codegen-kernel/closure_root_take_gate` 闭包 `RootPlaceTake` 就绪优先级与共享捕获准入双轨证明
+- [SPEC-0661](0661-f6-codegen-borrow-return-gate-machine-proof.md)：F6 `lang-codegen-kernel/borrow_return_gate` `BorrowReturn` 预检优先级与借用调用参数门禁双轨证明
+- [SPEC-0662](0662-f6-codegen-scoped-worker-gate-machine-proof.md)：F6 `lang-codegen-kernel/scoped_worker_gate` 作用域可调用包打包形态与 Worker 签名头准入双轨证明
+- [SPEC-0663](0663-f6-codegen-runtime-drop-glue-machine-proof.md)：F6 `lang-codegen-kernel/runtime_drop_glue_gate` LLVM 运行时析构胶水类型分类与 `free` 依赖双轨证明
+- [SPEC-0664](0664-f6-codegen-scalar-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/scalar_op_contract` 浮点、比较、二元与检查算术操作契约双轨证明
+- [SPEC-0665](0665-f6-codegen-storage-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/storage_op_contract` 存储交换、元素交换与可空借用存在性契约双轨证明
+- [SPEC-0666](0666-f6-codegen-text-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/text_op_contract` 字符串字面量、标量转串与字符串二元视图契约双轨证明
+- [SPEC-0667](0667-f6-codegen-abi-boundary-binding-machine-proof.md)：F6 `lang-codegen-kernel/abi_boundary_binding` KovenNative 返回终结符与调用参数角色绑定双轨证明
+- [SPEC-0668](0668-f6-codegen-function-header-gate-machine-proof.md)：F6 `lang-codegen-kernel/function_header_gate` 函数头、非返回约束与非空边证明封闭性门禁双轨证明
+- [SPEC-0669](0669-f6-codegen-provider-lease-gate-machine-proof.md)：F6 `lang-codegen-kernel/provider_lease_gate` Map 游标租约校验、入口定义可用性与不动点预算双轨证明
+- [SPEC-0670](0670-f6-codegen-invariant-loop-phase-machine-proof.md)：F6 `lang-codegen-kernel/invariant_loop_phase` 不变游标循环四块拓扑与退役阶段状态机双轨证明
+- [SPEC-0671](0671-f6-codegen-nested-carrier-gate-machine-proof.md)：F6 `lang-codegen-kernel/nested_carrier_gate` 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明
+- [SPEC-0672](0672-f6-codegen-rhs-join-gate-machine-proof.md)：F6 `lang-codegen-kernel/rhs_join_gate` RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明
+- [SPEC-0673](0673-f6-codegen-ownership-consume-gate-machine-proof.md)：F6 `lang-codegen-kernel/ownership_consume_gate` 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明
+- [SPEC-0674](0674-f6-codegen-exclusive-loan-conflict-machine-proof.md)：F6 `lang-codegen-kernel/exclusive_loan_conflict` 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明
+- [SPEC-0675](0675-f6-codegen-closure-escape-gate-machine-proof.md)：F6 `lang-codegen-kernel/closure_escape_gate` 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明
+- [SPEC-0676](0676-f6-codegen-integer-fits-bound-machine-proof.md)：F6 `lang-codegen-kernel/integer_fits_bound` 整数位宽适配无溢出边界、位运算宽度与 `Int` 规范宽度双轨证明
+- [SPEC-0677](0677-f6-codegen-container-access-contract-machine-proof.md)：F6 `lang-codegen-kernel/container_access_contract` 顺序容器长度、元素投影独占限制与可变替换契约双轨证明
+- [SPEC-0678](0678-f6-codegen-loan-mutation-contract-machine-proof.md)：F6 `lang-codegen-kernel/loan_mutation_contract` `LoanMutate`/`LoanReplace` 互斥、`SharedReborrow` 字符串 Niche 与 `Consume`/`Drop` 契约双轨证明
+- [SPEC-0368](0368-text-byte-foundation.md)：可信文本扩展与 UTF-8 字节往返

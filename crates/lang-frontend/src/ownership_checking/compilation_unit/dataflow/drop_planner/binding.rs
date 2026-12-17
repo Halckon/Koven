@@ -136,6 +136,12 @@ impl DropPlanner<'_, '_> {
             self.bind_normal_header(initializer, symbol, state);
             if kind == crate::parser::VariableKind::Val {
                 self.record_selected_nested_local_birth(symbol, initializer, state);
+                self.partial_resource.record_member_acquisition_binding(
+                    self.checker,
+                    self.checker.unit_expression(initializer),
+                    symbol,
+                    state,
+                );
             }
             self.inserted_owner(symbol, initializer);
             self.observe_alias_insert(id, symbol, state);
@@ -148,6 +154,7 @@ impl DropPlanner<'_, '_> {
             inherited_shared_site::record_binding(state, initializer, symbol);
             self.alias_cleanup.previous_pick.insert(id, symbol, state);
             self.comma_when.binding_installed(id, symbol, state);
+            self.partial_resource.observe_suffix_binding(id, state);
             if !self.liveness.statement_after[id.index()].contains(&symbol) {
                 self.drop_named_asap(PlannerDropPoint::AfterStatement(id), symbol, state);
             }

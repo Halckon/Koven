@@ -29,7 +29,12 @@ fun lookr(r: IntRange) {}\n\
 class G(val r: R, var s: R)\n\
 fun lookrr(r: R) {}\n\
 fun bumprr(inout r: R) {}\n\
-fun eat(own r: R): Int = 1\n";
+fun eat(own r: R): Int = 1\n\
+class HW(var v: V, val k: V)\n\
+value class W(var v: V, var c: C)\n\
+class H3(var h: H)\n\
+fun lookh(h: H) {}\n\
+class HL(var l: L)\n";
 
 const C: &str = "val c = C(1, 2, R(1));";
 
@@ -238,10 +243,23 @@ fn unprojectable_writes_stay_out_of_scope() {
             "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
             "consumes a borrow local",
         ),
-        // 前端接受：多级字段。
+        // 多级字段链的可写规则与一级字段自身的规则不同（SPEC-1015）：L0134 `h.c.k`、前端接受。
         (
-            "fun f() { val h = H(C(1, 2, R(1))); h.c.n = 5 }",
-            "writes into an untracked place",
+            "fun f() { val h = H(C(1, 2, R(1))); h.c.k = 5 }",
+            "nested field write with a different writability",
+        ),
+        (
+            "fun f() { val x = W(V(1, 2), C(1, 2, R(1))); x.c.n = 5 }",
+            "nested field write with a different writability",
+        ),
+        // 前端接受：持有中的借用来源比一级字段更深，前端按完整路径判定不重叠（SPEC-1015）。
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); borrow val y = h.c.r; h.c.n = 5; lookrr(y) }",
+            "nested field write under a deeper borrow",
+        ),
+        (
+            "fun f() { val h = HL(L(mutableListOf(1), 0)); for (x in h.l.xs) { h.l.n = x } }",
+            "nested field write under a deeper borrow",
         ),
     ] {
         let error = projected(function).expect_err(function);
@@ -352,11 +370,80 @@ fn a_rejected_right_hand_side_skips_the_target_check() {
             "fun f(c: C, own x: R) { eat(x); c.n = eat(x) }",
             Some(("MOVE_UNAVAILABLE", 42)),
         ),
-        ("fun f(c: C, own x: R) { eat(x); c.r = x }", Some(("MOVE_UNAVAILABLE", 38))),
+        (
+            "fun f(c: C, own x: R) { eat(x); c.r = x }",
+            Some(("MOVE_UNAVAILABLE", 38)),
+        ),
         ("fun f(c: C, x: R) { c.r = x }", Some(("MOVE_BORROWED", 26))),
         (
             "fun f(own x: R) { $C borrow val y = c.r; eat(x); c.r = x; lookrr(y) }",
             Some(("MOVE_UNAVAILABLE", 75)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_nested_field_write_is_judged_on_its_first_level_field() {
+    // SPEC-1015：多级字段链 `r.f1…fn = v` 的可写性（前端 `is_mutable_place`）在链的有效规则与一级字段
+    // `f1` 自身的规则相同时，投影为对 `f1` 的写入；冲突与可用性同样按 `f1` 判定。
+    for (function, expected) in [
+        // 容器为普通 class：只要求根不是 Shared。
+        ("fun f() { val h = H(C(1, 2, R(1))); h.c.n = 5 }", None),
+        ("fun f(inout h: H) { h.c.n = 5 }", None),
+        (
+            "fun f() { val t = H3(H(C(1, 2, R(1)))); t.h.c.n = 5 }",
+            None,
+        ),
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); h.c.n = h.c.n + 1 }",
+            None,
+        ),
+        ("fun f() { val h = H(C(1, 2, R(1))); (h.c).n = 5 }", None),
+        (
+            "fun f(b: Boolean) { val h = H(C(1, 2, R(1))); if (b) { h.c.n = 5 }; lookh(h) }",
+            None,
+        ),
+        ("fun f(h: H) { h.c.n = 5 }", Some(("LOAN_IMMUTABLE", 14))),
+        // 内联 value 容器：沿链向上直到 class 容器或根。
+        ("fun f() { val w = HW(V(1, 2), V(3, 4)); w.v.a = 3 }", None),
+        ("fun f(w: HW) { w.v.a = 3 }", Some(("LOAN_IMMUTABLE", 15))),
+        (
+            "fun f() { val w = HW(V(1, 2), V(3, 4)); w.k.a = 3 }",
+            Some(("LOAN_IMMUTABLE", 40)),
+        ),
+        (
+            "fun f() { var x = W(V(1, 2), C(1, 2, R(1))); x.v.a = 3 }",
+            None,
+        ),
+        (
+            "fun f() { val x = W(V(1, 2), C(1, 2, R(1))); x.v.a = 3 }",
+            Some(("LOAN_IMMUTABLE", 45)),
+        ),
+        // L0135：与根或一级字段上持有中的借用局部冲突；L0131：根已移出。
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); borrow val y = h; h.c.n = 5; lookh(y) }",
+            Some(("LOAN_CONFLICT", 54)),
+        ),
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); borrow val y = h.c; h.c.n = 5; look(y) }",
+            Some(("LOAN_CONFLICT", 56)),
+        ),
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); val g = h; h.c.n = 5 }",
+            Some(("LOAN_UNAVAILABLE", 47)),
+        ),
+        // 更深来源的借用已关闭。
+        (
+            "fun f() { val h = H(C(1, 2, R(1))); borrow val y = h.c.r; lookrr(y); h.c.n = 5 }",
+            None,
+        ),
+        // 移动专属的末级字段：右值被移入。
+        ("fun f() { val h = H(C(1, 2, R(1))); h.c.r = R(2) }", None),
+        (
+            "fun f(own x: R) { val h = H(C(1, 2, R(1))); h.c.r = x; lookrr(x) }",
+            Some(("LOAN_UNAVAILABLE", 62)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

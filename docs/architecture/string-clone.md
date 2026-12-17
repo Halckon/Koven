@@ -62,7 +62,7 @@ capacity，不分配。literal 来源仍深拷贝，drop 复用原 String proven
 已覆盖 owned / Borrow String、静态与动态临时源、owned / Borrow 顺序容器元素、临时容器元素、
 具名 class/value-class 字段和 owned Rc 的 String payload。字段路径生成 SharedFieldLoan /
 SharedHeapFieldLoan，不按值读出 MoveOnly 字段；投影实参的表达式局部 drop 在调用 loan 结束后执行。
-[SPEC-0746](../specs/active/0746-active-result-string-clone.md) 核对活动枚举字段的声明身份，从其原存储建立共享
+[SPEC-0746](../archive/specs/0746-active-result-string-clone.md) 核对活动枚举字段的声明身份，从其原存储建立共享
 借用并在 StringClone 后结束；原载体与复制结果由各自的所有权路径清理。
 
 Borrow 参数 `Rc<String>` 的 payload clone 仍返回确定性的 UnsupportedNode：既有 Rc nullable

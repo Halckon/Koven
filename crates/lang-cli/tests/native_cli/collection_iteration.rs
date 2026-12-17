@@ -140,15 +140,15 @@ fun main(): Unit {
 }
 
 /// 前端接受、原生后端尚未覆盖的形状：`check` 通过，`build` 以退出码 2 显式失败而不是误编译。
-/// 三者都不是本片新引入的缺口（同形的普通泛型函数同样失败），见 known-limitations
-/// `map-algorithms`、`generic-mutating-closure`、`nested-capturing-lambda`。
+/// 不是本片新引入的缺口；嵌套捕获与可变捕获回调已原生支持，见
+/// `native_cli/e3_four_cases.rs` 与 `native_cli/generic_mutating_callback.rs`。
 #[test]
 fn shapes_outside_native_coverage_check_cleanly_and_fail_build_explicitly() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
-    for text in [
+    {
         // Map/MutableMap：插入序 forEach、nullable V、containsKey 与 contains 一致（泛型 Map 形参）。
-        r#"
+        let text = r#"
 import koven.algorithms.*
 fun main(): Unit {
     var table = mutableMapOf<String, String?>()
@@ -161,12 +161,7 @@ fun main(): Unit {
     if (frozen.isEmpty() || !frozen.containsKey("zeta")) { error("frozen") }
     frozen.forEach { k, v -> println(k) }
 }
-"#,
-        // forEach 以 mutating closure 累加局部 var（mutating closure 交给泛型函数）。
-        "import koven.algorithms.*\nfun main(): Unit { var sum = 0; listOf(1, 2, 3).forEach { x -> sum = sum + x }; println(\"${sum}\") }\n",
-        // 回调内嵌套只读算法且内层 lambda 捕获外层回调形参。
-        "import koven.algorithms.*\nfun main(): Unit { val xs = listOf(1, 2); xs.forEach { x -> println(\"${xs.count { y -> y <= x }}\") } }\n",
-    ] {
+"#;
         fs::write(&source, text).unwrap();
         let checked = run([OsStr::new("check"), source.as_os_str()]);
         assert_eq!(

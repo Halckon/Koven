@@ -310,6 +310,22 @@ const ENVIRONMENTS: &str = "val scale = 7\n\
     val owned: (Int)->Int = move { index -> index + scale }";
 
 #[test]
+fn unit_callable_plan_shared_function_formal_capture_uses_the_incoming_view() {
+    let fixture = Fixture::new(
+        "package q\nfun build(transform: (Int)->Int): List<Int> = List<Int>(2, { index -> transform(index) })",
+        "package p\nimport q.build\nfun entry(): Unit { val offset = 7\n\
+         val a = build({ n -> n + offset })\nval b = build({ n -> n }) }",
+    );
+    let plan = fixture.plan();
+    assert_eq!(fixture.counts(&plan, &["build"]), [1]);
+    let source = plan
+        .iter()
+        .find(|instance| instance.key().target() == fixture.target("build"))
+        .unwrap();
+    assert!(source.key().callable_arguments().is_empty());
+}
+
+#[test]
 fn unit_callable_plan_function_valued_capture_has_no_selected_environment_layout() {
     let fixture = Fixture::new(
         "package q\nfun accept(f: (Int)->Int): Unit {}",

@@ -515,3 +515,34 @@ fn ordinary_sources_do_not_increase_unit_fact_checks() {
         "extra sources must not rescan unit type facts"
     );
 }
+
+#[test]
+fn extension_this_is_one_shared_parameter_capture_not_a_second_nominal_this() {
+    use crate::ownership_checking::{LoanKind, UnitClosureCaptureSource};
+    let source = "borrow fun <T> List<T>.prefix(count: Int): View<T> from this {
+        val sizes = List<Int>(this.size) { i -> this.size + this.size }
+        return rangeView(this, 0, count)
+    }";
+    for rooted in [false, true] {
+        let f = Fixture::range_receiver_source("captured-extension.ko", source, rooted);
+        let facts = capture::analyze(&f.inputs(), f.names.names(), f.typed.types()).unwrap();
+        let [field] = facts.captures.as_slice() else {
+            panic!("one receiver capture, got {:?}", facts.captures)
+        };
+        assert_eq!(
+            field.source(),
+            UnitClosureCaptureSource::Symbol(f.symbol(0, "this"))
+        );
+        assert_eq!(field.borrow_kind(), Some(LoanKind::Shared));
+    }
+
+    let f = Fixture::new(&[(
+        "nominal.ko",
+        "class Counter(val n: Int) {
+        borrow fun sizes(): List<Int> = List<Int>(1) { i -> this.n + i }
+    }",
+    )]);
+    let facts = capture::analyze(&f.inputs(), f.names.names(), f.typed.types()).unwrap();
+    assert_eq!(facts.captures.len(), 1);
+    assert_eq!(facts.captures[0].source(), UnitClosureCaptureSource::This);
+}

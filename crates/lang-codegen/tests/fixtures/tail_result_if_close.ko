@@ -1,0 +1,24 @@
+class Guard(val label: String) {
+    own fun close(): Result<Unit, Int> {
+        return Ok(println("close"))
+    }
+    deinit() { println("drop " + this.label) }
+}
+fun make(ok: Boolean): Result<Guard, Guard> {
+    if (ok) { return Ok(Guard("success")) }
+    return Err(Guard("failure"))
+}
+fun work(ok: Boolean): Unit {
+    val earlier = Guard("earlier")
+    val r = make(ok)
+    if (r is Ok) {
+        val taken = r.success
+        val closed = taken.close()
+    }
+}
+fun main(): Unit {
+    work(true)
+    println("between")
+    work(false)
+    println("done")
+}

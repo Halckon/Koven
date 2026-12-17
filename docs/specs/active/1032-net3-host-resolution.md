@@ -18,8 +18,8 @@
 | 开发分支 | `feature/net3-dns`（第 1–4 步，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1031 本地合流验证） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
-[SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流与 `netTcpConnect`）、
-[SPEC-0992](0992-net2-udp-datagram.md)（NET2 UDP：多 loan 原语形态、内部状态码 -10 的先例、共用垫片与 `leaks` 检查）。
+[SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流与 `netTcpConnect`）、
+[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 UDP：多 loan 原语形态、内部状态码 -10 的先例、共用垫片与 `leaks` 检查）。
 
 ## 1. Goal
 

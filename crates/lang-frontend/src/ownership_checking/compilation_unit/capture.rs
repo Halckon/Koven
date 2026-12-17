@@ -211,6 +211,19 @@ pub(super) fn analyze(
         .map(UnitTypeId::new)
         .map(|ty| transferability(typed.transferability(ty)))
         .collect::<Vec<_>>();
+    // Extension receivers are real Borrow parameters. Index once per Unit, not per lambda.
+    let receiver_parameters: BTreeMap<_, _> = typed
+        .signatures()
+        .declarations()
+        .iter()
+        .filter_map(|declaration| {
+            let callable = declaration.callable()?;
+            let symbol = callable.extension_receiver_symbol()?;
+            let receiver = callable.receiver()?;
+            (receiver.mode() == crate::type_checking::ParameterMode::Borrow)
+                .then_some((symbol, receiver.ty()))
+        })
+        .collect();
     let mut captures = Vec::new();
     let mut closures = Vec::new();
     let mut assignments_by_source = BTreeMap::<_, Vec<_>>::new();
@@ -235,7 +248,27 @@ pub(super) fn analyze(
         );
         for lambda in lambdas {
             let mut candidates = symbol_candidates(lambda, source_unit, resolution, typed)?;
-            candidates.extend(this_candidates(lambda, source_unit, parsed, typed)?);
+            // The resolver already supplied one Symbol candidate per explicit extension
+            // `this`. Suppress only its exact duplicate, never a nominal/implicit receiver,
+            // sibling expression or move-capture diagnostic.
+            let mut receiver_uses = BTreeMap::new();
+            if !lambda.move_owned && !receiver_parameters.is_empty() {
+                for candidate in &candidates {
+                    if let UnitClosureCaptureSource::Symbol(symbol) = candidate.source
+                        && receiver_parameters.get(&symbol) == Some(&candidate.ty)
+                    {
+                        receiver_uses
+                            .insert((candidate.span.start(), candidate.span.end()), candidate.ty);
+                    }
+                }
+            }
+            candidates.extend(this_candidates(
+                lambda,
+                source_unit,
+                parsed,
+                typed,
+                &receiver_uses,
+            )?);
             candidates.sort_by_key(|candidate| {
                 (
                     candidate.span.start(),
@@ -410,6 +443,7 @@ fn this_candidates(
     source_unit: SourceUnitId,
     parsed: &ParsedFile,
     typed: &CompilationUnitTypes,
+    receiver_uses: &BTreeMap<(usize, usize), UnitTypeId>,
 ) -> Result<Vec<Candidate>, OwnershipCheckingError> {
     let mut candidates = Vec::new();
     for (expression, node) in parsed.ast().expressions().iter() {
@@ -417,6 +451,9 @@ fn this_candidates(
             let ty = typed
                 .expression_type(UnitExpressionId::new(source_unit, expression))
                 .ok_or_else(|| invalid_capture(source_unit, lambda.expression))?;
+            if receiver_uses.get(&(node.span().start(), node.span().end())) == Some(&ty) {
+                continue;
+            }
             candidates.push(Candidate {
                 source: UnitClosureCaptureSource::This,
                 ty,

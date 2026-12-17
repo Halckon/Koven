@@ -1,7 +1,7 @@
 //! Internal prepared resource proof. Not exposed through lowering facts until consumed.
 use super::{
-    CompilationUnitTypes, DeclarationId, Span, UnitDropFact, UnitDropPoint, UnitDropTarget,
-    UnitExpressionId, UnitItemId, UnitOwnershipDeferredFact, UnitSymbolId, UnitTypeId,
+    CompilationUnitTypes, Span, UnitDropFact, UnitDropPoint, UnitDropTarget, UnitExpressionId,
+    UnitItemId, UnitOwnershipDeferredFact, UnitSymbolId, UnitTypeId,
 };
 use crate::{
     ownership_checking::OwnershipDeferredReason,
@@ -29,7 +29,9 @@ pub struct PreparedResourceColumn {
     pub(crate) resource: UnitTypeId,
     pub(crate) call: UnitExpressionId,
     pub(crate) argument: UnitExpressionId,
-    pub(crate) callee: DeclarationId,
+    pub(crate) callee: UnitCallableTarget,
+    pub(crate) propagation: Option<UnitExpressionId>,
+    pub(crate) error_drop: Option<UnitDropFact>,
     pub(crate) rank: usize,
     pub(crate) split: Option<(UnitOwnershipDeferredFact, usize)>,
 }
@@ -48,8 +50,16 @@ impl PreparedResourceColumn {
         self.call
     }
     /// Resolved consuming declaration.
-    pub fn callee(&self) -> DeclarationId {
+    pub fn callee(&self) -> UnitCallableTarget {
         self.callee
+    }
+    /// Second consuming receiver's exact Err edge, if fallible.
+    pub fn propagation(&self) -> Option<UnitExpressionId> {
+        self.propagation
+    }
+    /// Second generation released if the first transfer fails.
+    pub fn origin(&self) -> Span {
+        self.original
     }
     /// Separate actual split and polarity, or use the enclosing primary split.
     pub fn separate_split(&self) -> Option<(UnitExpressionId, usize)> {
@@ -61,6 +71,16 @@ impl PreparedResourceColumn {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LatePeerClose {
+    pub(super) at: UnitExpressionId,
+    pub(super) root: UnitSymbolId,
+    pub(super) origin: Span,
+    pub(super) call: UnitExpressionId,
+    pub(super) argument: UnitExpressionId,
+    pub(super) error: Option<UnitDropFact>,
+}
+
 /// Receipt for a conditionally retained owner at a verified normal exit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPartialResource {
@@ -70,7 +90,12 @@ pub struct PreparedPartialResource {
     pub(super) reinit: Option<PreparedResourceReinit>,
     pub(super) returned: UnitExpressionId,
     pub(super) propagation: Option<UnitExpressionId>,
-    pub(super) propagation_drop: Option<UnitDropFact>,
+    pub(super) propagation_drops: Vec<UnitDropFact>,
+    pub(super) late_peer_closes: Option<[LatePeerClose; 2]>,
+    pub(super) third_acquisition: Option<[UnitDropFact; 2]>,
+    pub(super) acquisitions: Option<(UnitExpressionId, UnitDropFact)>,
+    pub(super) inter_acquisition_drop: Option<UnitDropFact>,
+    pub(super) suffix_errors: Option<[UnitDropFact; 2]>,
     pub(super) early: Option<(UnitExpressionId, UnitDropFact)>,
     pub(super) absent_arm: usize,
     pub(super) additional: Option<PreparedResourceColumn>,
@@ -133,20 +158,63 @@ impl PreparedPartialResource {
         self.ordinary
             .iter()
             .chain(self.early.iter().map(|(_, row)| row))
-            .chain(self.propagation_drop.iter())
+            .chain(&self.propagation_drops)
+            .chain(self.third_acquisition.iter().flatten())
+            .chain(
+                self.late_peer_closes
+                    .iter()
+                    .flatten()
+                    .filter_map(|row| row.error.as_ref()),
+            )
+            .chain(self.acquisitions.iter().map(|(_, row)| row))
+            .chain(self.inter_acquisition_drop.iter())
+            .chain(self.suffix_errors.iter().flatten())
+            .chain(self.second_close_error_drop())
     }
+    /// The retained second acquisition closes before its ordinary peer.
+    pub fn carrier_before_ordinary(&self) -> bool {
+        self.acquisitions.is_some() && self.preceding == 0 && self.late_peer_closes.is_none()
+    }
+
+    /// Two exact post-join Err edges: acquisition and consuming close.
+    pub fn suffix_errors(&self) -> Option<[UnitDropFact; 2]> {
+        self.suffix_errors
+    }
+    /// Exact ordinary cleanup on the second close's Err successor.
+    pub fn second_close_error_drop(&self) -> Option<&UnitDropFact> {
+        self.additional.as_ref()?.error_drop.as_ref()
+    }
+
     /// Second independently authenticated resource, when present.
     pub fn additional_column(&self) -> Option<PreparedResourceColumn> {
         self.additional
     }
-    /// First ordinary drop row in the checked exit order, when present.
+    /// One ordinary exit peer. Multi-peer exits use their ordered slice.
     pub fn ordinary(&self) -> Option<UnitDropFact> {
-        self.ordinary.first().copied()
+        let [peer] = self.ordinary.as_slice() else {
+            return None;
+        };
+        // A paired close exposes its single validated ordinary peer; the
+        // two-ordinary and late-peer routes use their own explicit contracts.
+        (self.third_acquisition.is_none() || self.second_close_error_drop().is_some())
+            .then_some(*peer)
     }
 
     /// Exact postfix Result expression causing the consuming arm's early Err edge.
     pub fn propagation(&self) -> Option<UnitExpressionId> {
         self.propagation
+    }
+
+    /// Reverse lexical cleanup order for the two ordinary peers of a third
+    /// acquisition; this bounded route always releases the nullable slot first.
+    pub fn three_owner_normal_drops(&self) -> Option<[UnitDropFact; 2]> {
+        self.third_acquisition?;
+        self.ordinary.as_slice().try_into().ok()
+    }
+
+    /// Ordered ordinary cleanup rows on the consuming call's Err successor.
+    pub fn propagation_drops(&self) -> &[UnitDropFact] {
+        &self.propagation_drops
     }
 
     pub(super) fn markers(&self) -> impl Iterator<Item = UnitOwnershipDeferredFact> + '_ {
@@ -158,8 +226,108 @@ impl PreparedPartialResource {
             )
     }
 
+    fn validates_three(&self, key: UnitExpressionId, typed: &CompilationUnitTypes) -> bool {
+        let (
+            Some([third_b, third_a]),
+            [normal_b, normal_a],
+            Some((first, second_err)),
+            Some(close),
+            Some(observation),
+        ) = (
+            self.third_acquisition,
+            self.ordinary.as_slice(),
+            self.acquisitions,
+            self.propagation,
+            self.inter_acquisition_drop,
+        )
+        else {
+            return false;
+        };
+        let (
+            UnitDropPoint::ControlTransfer(second),
+            UnitDropPoint::ControlTransfer(third),
+            UnitDropTarget::Named(a),
+            UnitDropTarget::Named(b),
+        ) = (
+            second_err.point(),
+            third_a.point(),
+            normal_a.target(),
+            normal_b.target(),
+        )
+        else {
+            return false;
+        };
+        let same_owner = |l: UnitDropFact, r: UnitDropFact| {
+            !l.is_conditional_temporary()
+                && !r.is_conditional_temporary()
+                && l.target() == r.target()
+                && l.value_origin() == r.value_origin()
+        };
+        let Some(carrier) = typed
+            .result_propagation(close)
+            .map(|row| row.return_carrier())
+        else {
+            return false;
+        };
+        let acquired = |id, ty: Option<UnitTypeId>| {
+            ty.is_some_and(|ty| {
+                typed.is_resource_type(ty) == Some(true)
+                    && typed.result_propagation(id).is_some_and(|row| {
+                        row.success_type() == ty && row.return_carrier() == carrier
+                    })
+            })
+        };
+        self.preceding == 0
+            && self.absent_arm == 0
+            && self.additional.is_none()
+            && self.reinit.is_none()
+            && self.early.is_none()
+            && [a, b, self.root]
+                .iter()
+                .all(|id| id.source_unit() == key.source_unit())
+            && a != b
+            && a != self.root
+            && b != self.root
+            && normal_a.value_origin() != normal_b.value_origin()
+            && [normal_a, normal_b].iter().all(|row| {
+                row.point() == UnitDropPoint::ControlTransfer(self.returned)
+                    && row.value_origin() != self.original
+            })
+            && [first, second, third].into_iter().all(|id| {
+                id.source_unit() == key.source_unit()
+                    && ![key, close, self.returned, self.call].contains(&id)
+            })
+            && first != second
+            && second != third
+            && first != third
+            && third_a.point() == third_b.point()
+            && third_a.point() != observation.point()
+            && same_owner(third_b, *normal_b)
+            && same_owner(third_a, *normal_a)
+            && same_owner(second_err, *normal_a)
+            && acquired(first, typed.symbol_type(a))
+            && acquired(second, typed.symbol_type(b))
+            && acquired(third, Some(self.resource))
+    }
+
     pub(super) fn validates(&self, key: UnitExpressionId, typed: &CompilationUnitTypes) -> bool {
         let source = key.source_unit();
+        let three = self.third_acquisition.is_some();
+        let paired = self
+            .additional
+            .is_some_and(|column| column.propagation.is_some());
+        let late = self.late_peer_closes.is_some();
+        if (paired
+            && (late
+                || !three
+                || !self
+                    .additional
+                    .is_some_and(|column| self.validates_next_close(column, typed))))
+            || (late && !self.validates_late_peers(key, typed))
+            || (three && !paired && !late && !self.validates_three(key, typed))
+        {
+            return false;
+        }
         let ordinary = match (self.ordinary.as_slice(), self.propagation) {
             ([ordinary], _) => {
                 let UnitDropTarget::Named(other) = ordinary.target() else {
@@ -171,20 +339,154 @@ impl PreparedPartialResource {
                 Some(ordinary)
             }
             ([], Some(_)) => None,
+            ([_, _], Some(_)) if three => None,
             _ => return false,
         };
-        if !match (self.propagation, self.propagation_drop, ordinary) {
-            (Some(id), Some(err), Some(normal)) => {
-                err.point() == UnitDropPoint::ControlTransfer(id)
-                    && !err.is_conditional_temporary()
-                    && err.target() == normal.target()
-                    && err.value_origin() == normal.value_origin()
+        let expected_at_close = |id, err: &UnitDropFact, normal: &UnitDropFact| {
+            err.point() == UnitDropPoint::ControlTransfer(id)
+                && !err.is_conditional_temporary()
+                && err.target() == normal.target()
+                && err.value_origin() == normal.value_origin()
+        };
+        if !paired
+            && !late
+            && !match (
+                self.propagation,
+                self.propagation_drops.as_slice(),
+                ordinary,
+            ) {
+                (Some(id), [err], Some(normal)) => expected_at_close(id, err, normal),
+                (Some(id), [b, a], None) if three => {
+                    expected_at_close(id, b, &self.ordinary[0])
+                        && expected_at_close(id, a, &self.ordinary[1])
+                }
+                (Some(_), [], None) | (None, [], _) => !three,
+                _ => false,
             }
-            (Some(_), None, None) | (None, None, _) => true,
-            _ => false,
-        } {
+        {
             return false;
         }
+        if !three && let Some((first, drop)) = self.acquisitions {
+            let (Some(normal), Some(close), UnitDropPoint::ControlTransfer(second)) =
+                (ordinary, self.propagation, drop.point())
+            else {
+                return false;
+            };
+            let Some(close_row) = typed.result_propagation(close) else {
+                return false;
+            };
+            let UnitDropTarget::Named(peer) = normal.target() else {
+                return false;
+            };
+            let Some(peer_ty) = typed.symbol_type(peer) else {
+                return false;
+            };
+            // preceding counts drops before the conditional carrier in reverse
+            // lexical order. Match each successful acquisition to its actual
+            // binding; the ordinary peer need not use the carrier's layout.
+            let acquired = [peer_ty, self.resource];
+            if self.additional.is_some()
+                || self.preceding != 0
+                || self.reinit.is_some()
+                || self.early.is_some()
+                || self.absent_arm != 0
+                || first == second
+                || drop.is_conditional_temporary()
+                || normal.value_origin() == self.original
+                || typed.is_resource_type(peer_ty) != Some(true)
+                || ![first, second].into_iter().zip(acquired).all(|(id, ty)| {
+                    id.source_unit() == source
+                        && ![key, close, self.returned, self.call].contains(&id)
+                        && typed.result_propagation(id).is_some_and(|row| {
+                            row.success_type() == ty
+                                && typed.expression_type(id) == Some(ty)
+                                && row.return_carrier() == close_row.return_carrier()
+                        })
+                })
+                || drop.target() != normal.target()
+                || drop.value_origin() != normal.value_origin()
+            {
+                return false;
+            }
+        }
+        if let Some(observation) = self.inter_acquisition_drop {
+            let (Some((first, second_drop)), Some(close), UnitDropPoint::ControlTransfer(middle)) =
+                (self.acquisitions, self.propagation, observation.point())
+            else {
+                return false;
+            };
+            if middle.source_unit() != source
+                || [first, close, self.returned, key, self.call].contains(&middle)
+                || observation.point() == second_drop.point()
+                || observation.is_conditional_temporary()
+                || observation.target() != second_drop.target()
+                || observation.value_origin() != second_drop.value_origin()
+                || !typed.result_propagation(middle).is_some_and(|row| {
+                    typed
+                        .result_propagation(close)
+                        .is_some_and(|close_row| row.return_carrier() == close_row.return_carrier())
+                        && typed.copyability(row.success_type())
+                            == crate::type_checking::Copyability::Copyable
+                        && typed.is_resource_type(row.success_type()) == Some(false)
+                })
+            {
+                return false;
+            }
+        }
+        if let Some([acquire, close]) = self.suffix_errors {
+            let (
+                Some(normal),
+                Some(first),
+                UnitDropPoint::ControlTransfer(a),
+                UnitDropPoint::ControlTransfer(c),
+            ) = (ordinary, self.propagation, acquire.point(), close.point())
+            else {
+                return false;
+            };
+            if self.preceding != 0
+                || self.absent_arm != 0
+                || self.acquisitions.is_none()
+                || self.inter_acquisition_drop.is_none()
+                || self.additional.is_some()
+                || self.early.is_some()
+                || self.reinit.is_some()
+                || a == c
+                || ![acquire, close].into_iter().zip([a, c]).all(|(row, id)| {
+                    id.source_unit() == source
+                        && ![key, first, self.returned, self.call].contains(&id)
+                        && self
+                            .acquisitions
+                            .is_none_or(|(init, err)| id != init && row.point() != err.point())
+                        && self
+                            .inter_acquisition_drop
+                            .is_none_or(|err| row.point() != err.point())
+                        && !row.is_conditional_temporary()
+                        && row.target() == normal.target()
+                        && row.value_origin() == normal.value_origin()
+                })
+            {
+                return false;
+            }
+            let (Some(a), Some(c), Some(first)) = (
+                typed.result_propagation(a),
+                typed.result_propagation(c),
+                typed.result_propagation(first),
+            ) else {
+                return false;
+            };
+            if c.return_carrier() != first.return_carrier()
+                || a.return_carrier() != c.return_carrier()
+                || c.operand_carrier() != c.return_carrier()
+                || typed.is_resource_type(a.success_type()) != Some(true)
+                || Some(c.success_type()) != typed.types().builtin(BuiltinType::Unit)
+            {
+                return false;
+            }
+        }
+        // The two-acquisition and three-owner variants above already verified
+        // their exact peer roots and control-transfer rows. A flat peer alone
+        // is not authority to admit this ValueClass or its ordinary Err ABI.
+        let exact_peer_ledger = ordinary.is_none() || self.acquisitions.is_some();
         let other = ordinary.map(|row| row.target());
         let Some(descriptor) = typed.call(self.call) else {
             return false;
@@ -205,7 +507,10 @@ impl PreparedPartialResource {
             && self.root.source_unit() == source
             && self.absent_arm < 2
             && match self.additional {
-                None => self.preceding == usize::from(ordinary.is_some()),
+                None => {
+                    self.preceding == usize::from(ordinary.is_some() && self.acquisitions.is_none())
+                }
+                Some(_) if paired => true,
                 Some(column) => {
                     let nominal = match typed.types().get(column.resource) {
                         Some(UnitTypeKind::Nominal {
@@ -234,7 +539,7 @@ impl PreparedPartialResource {
                         && typed.is_resource_type(column.resource) == Some(true)
                         && nominal.is_some_and(|row| row.kind() == NominalKind::Class)
                         && typed.call(column.call).is_some_and(|row|
-                            row.target() == UnitCallTarget::Declaration(column.callee)
+                            matches!(column.callee, UnitCallableTarget::Declaration(target) if row.target()==UnitCallTarget::Declaration(target))
                                 && row.receiver().is_none() && !row.aborts()
                                 && matches!(row.arguments(), [parameter] if parameter.mode() == ParameterMode::Value
                                     && parameter.parameter_type() == column.resource))
@@ -254,9 +559,9 @@ impl PreparedPartialResource {
                 nominal.kind() == NominalKind::Class
                     || (nominal.kind() == NominalKind::ValueClass
                         && nominal.type_parameters().is_empty()
-                        && ordinary.is_none()
+                        && exact_peer_ledger
                         && self.reinit.is_none()
-                        && self.additional.is_none()
+                        && (self.additional.is_none() || paired)
                         && self.early.is_none()
                         && matches!(self.callee, UnitCallableTarget::Symbol(_))
                         && self
@@ -278,7 +583,7 @@ impl PreparedPartialResource {
                                 && parameter.parameter_type() == self.resource)
                 }
                 UnitCallableTarget::Symbol(member) => {
-                    self.additional.is_none()
+                    (self.additional.is_none() || paired)
                         && self.early.is_none()
                         && self.reinit.is_none()
                         && descriptor.target() == UnitCallTarget::Symbol(member)
@@ -302,7 +607,7 @@ impl PreparedPartialResource {
                                             && (valid_result_receiver_error(
                                                 typed,
                                                 propagation.error_type(),
-                                            ) || (ordinary.is_none()
+                                            ) || (exact_peer_ledger
                                                 && ordinary_move_only_result_error(
                                                     typed,
                                                     propagation.error_type(),
@@ -441,3 +746,84 @@ pub(super) fn valid_result_receiver_argument(
         _ => false,
     }
 }
+
+impl PreparedPartialResource {
+    fn validates_next_close(
+        &self,
+        column: PreparedResourceColumn,
+        typed: &CompilationUnitTypes,
+    ) -> bool {
+        let (
+            Some((marker, 0)),
+            Some(prop),
+            Some(first),
+            Some((acquire, drop)),
+            UnitCallableTarget::Symbol(member),
+        ) = (
+            column.split,
+            column.propagation,
+            self.propagation,
+            self.acquisitions,
+            column.callee,
+        )
+        else {
+            return false;
+        };
+        let (Some(desc), Some(row), Some(initial)) = (
+            typed.call(column.call),
+            typed.result_propagation(prop),
+            typed.result_propagation(first),
+        ) else {
+            return false;
+        };
+        let source = self.control.source_unit();
+        let ids = [marker.expression(), column.call, column.argument, prop];
+        self.validates_paired_three(column, typed)
+            && self.preceding == 1
+            && column.rank == 0
+            && self.early.is_none()
+            && self.reinit.is_none()
+            && self.absent_arm == 0
+            && marker.reason() == OwnershipDeferredReason::ResourceLifetime
+            && ids.iter().enumerate().all(|(i, &id)| {
+                id.source_unit() == source
+                    && !ids[..i].contains(&id)
+                    && ![
+                        self.control,
+                        self.returned,
+                        self.call,
+                        self.argument,
+                        first,
+                        acquire,
+                    ]
+                    .contains(&id)
+                    && UnitDropPoint::ControlTransfer(id) != drop.point()
+            })
+            && column.original != self.original
+            && column.original.source_id() == self.original.source_id()
+            && column.root.source_unit() == source
+            && column.root != self.root
+            && column.resource == self.resource
+            && typed.symbol_type(column.root) == Some(self.resource)
+            && typed.expression_type(column.argument) == Some(self.resource)
+            && desc.target() == UnitCallTarget::Symbol(member)
+            && !desc.aborts()
+            && desc.arguments().is_empty()
+            && typed
+                .call(self.call)
+                .is_some_and(|call| call.arguments().is_empty())
+            && desc.receiver().is_some_and(|r| {
+                r.origin() == UnitCallReceiverOrigin::Expression(column.argument)
+                    && r.mode() == ParameterMode::Value
+                    && !r.is_qualified_super()
+                    && r.ty() == self.resource
+            })
+            && row.operand() == column.call
+            && row.operand_carrier() == desc.return_type()
+            && row.return_carrier() == initial.return_carrier()
+            && row.operand_carrier() == row.return_carrier()
+            && Some(row.success_type()) == typed.types().builtin(BuiltinType::Unit)
+    }
+}
+
+mod paired_routes;

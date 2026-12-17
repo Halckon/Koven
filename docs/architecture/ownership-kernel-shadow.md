@@ -8,10 +8,10 @@
 
 | 位置 | 内容 |
 |---|---|
-| `crates/lang-frontend-kernel` | 零依赖所有权判定内核；投影用 `ownership::check_flow_in_loop_order`：判定同 `check_flow`，循环中的拒绝按前端的报告次序取位置（SPEC-0978），循环之后的代码见一轮循环体中的移出（SPEC-1004），回边状态经投影登记的整个循环条件送往出口（SPEC-1006）；`quiet` 循环头不报回边（SPEC-0996）；带 `&` 的实参根不确定可用时先在名称处报不可用（SPEC-0976、SPEC-1003） |
-| `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤；`Projection::check` 合并外层与各 lambda 体的判定，捕获不可用的 lambda 忽略其体的拒绝（SPEC-0990）；体被拒绝的 lambda 把其词法外层循环头交给外层，这些循环不报回边（SPEC-0996）；同一调用中经成员折算为整根共享保留的根，后续操作数只作共享使用时照常投影，其余使用为范围外（SPEC-1005）；移动专属一级字段的写入先移入右值再投影为 `Op::Write`（SPEC-1007） |
+| `crates/lang-frontend-kernel` | 零依赖所有权判定内核；投影用 `ownership::check_flow_in_loop_order`：判定同 `check_flow`，循环中的拒绝按前端的报告次序取位置（SPEC-0978），循环之后的代码见一轮循环体中的移出（SPEC-1004），回边状态经投影登记的整个循环条件送往出口（SPEC-1006）；外层改用 `check_flow_in_loop_order_with_round`，另得所选拒绝是否来自首轮（SPEC-1012）；`quiet` 循环头不报回边（SPEC-0996）；带 `&` 的实参根不确定可用时先在名称处报不可用（SPEC-0976、SPEC-1003） |
+| `crates/lang-frontend/src/ownership_checking/kernel_projection/` | 投影（`project_function`）与 `shadow` 对照；`shadow/tests.rs` 判定表与 compare 过滤；`Projection::check`（`verdict.rs`）合并外层与各 lambda 体的判定，捕获不可用或与持有中的借用冲突的 lambda 忽略其体的拒绝（SPEC-0990、SPEC-1017）；体被拒绝的 lambda 把其词法外层循环头交给外层，这些循环不报回边（SPEC-0996）；同一调用中经成员折算为整根共享保留的根，后续操作数只作共享使用时照常投影，其余使用为范围外（SPEC-1005）；移动专属一级字段的写入先移入右值再投影为 `Op::Write`（SPEC-1007）；多级字段链的赋值在链的有效可写规则与一级字段相同、且同一根上没有来源更深的持有中借用时，按一级字段投影为 `Op::Write`（SPEC-1015）；以移动专属元素下标为初值的 `borrow val` 按普通 `val` 的元素移出投影（SPEC-1008）；循环内的分量移出同样投影（SPEC-1009）；嵌套 lambda 的捕获并入外层 lambda，外层体投影时再按 lambda 规则处理内层，嵌套 lambda 内的赋值报告范围外（SPEC-1010）；lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝（SPEC-1011），以移动专属共享捕获为根的 `&` 实参（名称、字段链为 SPEC-1013，直接下标为 SPEC-1019）与下标、右值不提到局部的直接下标赋值（SPEC-1014）同样；根在 lambda 内声明（体内局部、lambda 形参）的写入由体的投影照普通函数判定（SPEC-1016）；移动专属的 `var` 捕获在体内被直接赋值时外层按独占捕获，体内为 Inout 式独占槽（SPEC-1020）；循环内形成的 lambda 在外层首轮因捕获不可用被拒绝时同样忽略其体的拒绝（SPEC-1012）；投影因循环内借用局部放弃而前端报告 L0164 时，对照计为前端不支持（SPEC-1018） |
 | `crates/lang-cli/src/ownership_shadow.rs`、`unit_build.rs` | 开关、报告渲染与接线；`standard_sources::user_source_ids` 识别用户源码 |
 | `crates/lang-cli/tests/ownership_shadow_cli.rs` | 开关真实进程验收 |
 | `scripts/loan_kernel/phase2_replay` | 离线宿主测试与语料对照，复用生产投影 |
 | `scripts/check_ownership_shadow.py` | CI 门禁（SPEC-0977）：Linux 定向测试作业对全部 git 跟踪的用户 `.ko` 开启开关运行 `kovenc check`，任何分歧、崩溃、报告格式不符或未对照到任何函数即失败 |
-| `scripts/ownership_shadow_fuzz.py` | 随机差分（SPEC-0976，不进 CI）：按种子生成所有权形状组合的函数并对照，失败源码留存复现，范围外按原因计数 |
+| `scripts/ownership_shadow_fuzz.py` | 随机差分（SPEC-0976，不进 CI）：按种子生成所有权形状组合的函数并对照，失败源码留存复现，范围外按原因计数；循环体内的借用局部只少量生成，被测函数前端不支持时单独计数（SPEC-1018） |
