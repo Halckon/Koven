@@ -10,6 +10,7 @@ use crate::{
     },
     parser::{Expression, NameMarker, Statement},
     source::Span,
+    type_checking::{IterationProvider, SequentialIterationBinding},
 };
 
 impl Checker<'_> {
@@ -40,7 +41,8 @@ impl Checker<'_> {
         marker: Span,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        // 循环动态实例运输尚未有普通结果证明；不把静态绑定 identity 当作循环实例。
+        // 循环体内的借用局部按 R-loop 判定（Guide v0.94，SPEC-1021）；来源为循环 binding 时只接受
+        // 顺序容器的单名称 element。
         let no_carry_allowed = self
             .marker_symbol(name)
             .is_some_and(|binding| self.no_carry_allows(binding, initializer, marker));
@@ -52,10 +54,11 @@ impl Checker<'_> {
                 ) && node.span().start() <= marker.start()
                     && marker.end() <= node.span().end()
             })
+            && !self.loop_borrow_source_supported(initializer, &state)?
         {
             self.emit_borrow_binding_diagnostic(
                 codes::UNSUPPORTED_BORROW_FLOW,
-                "borrow result loop continuation is not yet proven",
+                "borrow result loop source is not yet proven",
                 marker,
             )?;
             return Ok(Flows::next(state));
@@ -427,5 +430,47 @@ impl Checker<'_> {
                 .range_uses
                 .iter()
                 .any(|fact| fact.source_loan() == source)
+    }
+
+    /// 循环体内借用局部的来源是否在首批范围内（Guide v0.94 R-loop，SPEC-1021）：来源不是循环
+    /// binding，或是顺序容器单名称 element binding 本身；与编译单元检查器的同名判定一致。
+    fn loop_borrow_source_supported(
+        &self,
+        initializer: ExpressionId,
+        state: &State,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let Some(actual) = origin_expression(self.parsed, initializer, |call| {
+            self.borrowed_call_source(call)
+        })?
+        else {
+            return Ok(true);
+        };
+        let Some(place) = self.place(actual)? else {
+            return Ok(true);
+        };
+        let place = self.canonical_borrow_place(&place, state);
+        let root = place.root();
+        let binds = |binding: &SequentialIterationBinding| match binding {
+            SequentialIterationBinding::Discard => false,
+            SequentialIterationBinding::Name(symbol) => *symbol == root,
+            SequentialIterationBinding::Destructure(parts) => {
+                parts.iter().any(|part| part.symbol() == Some(root))
+            }
+        };
+        if let Some(row) = self
+            .typed
+            .sequential_iterations()
+            .iter()
+            .find(|row| binds(row.binding()))
+        {
+            return Ok(matches!(row.provider(), IterationProvider::Sequential(_))
+                && matches!(row.binding(), SequentialIterationBinding::Name(_))
+                && place.is_root());
+        }
+        Ok(!self
+            .typed
+            .map_iterations()
+            .iter()
+            .any(|row| row.bindings().contains(&root)))
     }
 }

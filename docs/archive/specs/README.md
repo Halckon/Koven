@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1021](1021-loop-borrow-locals-r-loop.md)：启用 Guide v0.94 循环体内的借用局部（R-loop）；前端按来源范围放开 L0164，影子恢复对照。
+
 - [SPEC-1020](1020-ownership-shadow-move-only-var-capture-replacement.md)：lambda 体内整值替换移动专属的 `var` 捕获，体内按独占槽投影。
 
 - [SPEC-1019](1019-ownership-shadow-element-borrow-of-shared-capture.md)：lambda 体内以共享捕获为根的直接下标 `&` 实参由内核拒绝。

@@ -3,7 +3,6 @@
 //!
 //! 对照口径与离线语料对照（`phase2_replay` 的 `projection_coverage`）一致：前端一侧取函数区间内
 //! 主区间落在该源文件的 Error 诊断起点；内核拒绝时只比较主区间起点是否与其中一条重合。
-use super::borrow_local::LOOP_BORROW_LOCAL;
 use super::{Projection, project_function};
 use crate::{
     diagnostic::{Diagnostic, Severity},
@@ -227,14 +226,6 @@ fn outcome(kernel: Kernel, inside: &[(usize, bool)]) -> ShadowOutcome {
         .collect();
     let frontend_unsupported = !inside.is_empty() && rejects.is_empty();
     match kernel {
-        // 投影因循环内借用局部放弃、前端报告了自身不支持的写法（L0164）：前端本身不支持这个函数
-        // （SPEC-1018）。
-        Kernel::OutOfScope(reason)
-            if reason == LOOP_BORROW_LOCAL
-                && inside.iter().any(|(_, unsupported)| *unsupported) =>
-        {
-            ShadowOutcome::FrontendUnsupported
-        }
         Kernel::OutOfScope(reason) => ShadowOutcome::OutOfScope { reason },
         _ if frontend_unsupported => ShadowOutcome::FrontendUnsupported,
         Kernel::Failed(reason) => ShadowOutcome::KernelFailed { reason },

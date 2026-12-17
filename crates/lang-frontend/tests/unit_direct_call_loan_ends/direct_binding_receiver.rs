@@ -585,30 +585,20 @@ fn direct_binding_does_not_gain_exclusive_receiver_access() {
 }
 
 #[test]
-fn direct_binding_of_a_provider_element_keeps_the_loop_continuation_boundary() {
+fn direct_binding_of_a_provider_element_is_a_child_borrow() {
+    // Guide v0.94 R-loop（SPEC-1021）：单名称顺序容器 element 作来源的借用局部是本轮 element loan
+    // 的子借用，各退出边先结束它；v0.93 对此报 L0164。
     for next in ["0", "return", "break", "continue"] {
         let observed = observe(&format!(
             "{NODE}fun run(nodes: List<Node>): Unit {{ for (node in nodes) {{ borrow val borrowed = node; borrowed.touch(\"provider\", {next}) }} }}"
         ));
         for unit in &observed.units {
-            let codes: Vec<_> = unit
-                .diagnostics()
-                .iter()
-                .map(|d| d.code().to_string())
-                .collect();
-            assert_eq!(codes, ["L0164"]);
-            let diagnostic = &unit.diagnostics()[0];
-            assert_eq!(
-                diagnostic.message(),
-                "borrow result loop continuation is not yet proven"
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{next}: {:?}",
+                unit.diagnostics()
             );
-            assert_eq!(
-                observed.sources.slice(diagnostic.primary_span()).unwrap(),
-                "borrow"
-            );
-            assert!(unit.borrow_results().bindings().is_empty());
-            assert!(unit.receiver_call_return_ends().is_empty());
-            assert!(unit.receiver_call_prefix_ends().is_empty());
+            assert!(unit.clone().validate().is_ok(), "{next}");
         }
     }
 }

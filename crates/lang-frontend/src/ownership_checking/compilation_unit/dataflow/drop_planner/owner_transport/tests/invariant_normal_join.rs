@@ -420,7 +420,7 @@ fn normal_join_sources_and_failures_keep_capabilities_separate() {
     compare(&fixture, &fixture.parts(&owned));
     for body in [
         "val local = held",
-        "borrow val alias = held",
+        "borrow val alias = if (flag) held else held",
         r#"var root = "inner"; val old = replace(&root, held)"#,
     ] {
         let text = source(&format!("{body}; {TAIL}"));
