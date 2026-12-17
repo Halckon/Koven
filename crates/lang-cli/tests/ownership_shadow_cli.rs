@@ -142,26 +142,21 @@ fn only_the_exact_value_one_enables_the_shadow() {
 #[test]
 fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
-    let walk = |name: &str| {
-        format!(
-            "fun {name}(c: Boolean, x: R) {{\n    \
-             while (c) {{ borrow val y = x; look(y) }}\n}}\n"
-        )
-    };
+    let walk = |name: &str| format!("fun {name}(a: R, b: R): borrow R from a = b\n");
     let text = format!(
         "class R(val id: Int)\nfun look(r: R) {{}}\n{}{}fun main(): Unit {{}}\n",
         walk("zeta"),
         walk("alpha")
     );
     let (off, on) = check_both(&text);
-    // 前端对这两处循环体内的借用局部报告 L0164；投影不能证明，只报告范围外，不计为分歧。
+    // 前端对两处借用返回报告 L0162；投影不证明借用返回的来源，只报告范围外，不计为分歧。
     assert!(!off.status.success());
     let report = assert_only_report_added(&off, &on);
-    let reason = "out-of-scope general: borrow local inside a loop";
+    let reason = "out-of-scope general: borrowed result without a proven source";
     let expected = format!(
         "ownership-shadow: functions=4 agree=2 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
          ownership-shadow: {path}:3:1 zeta {reason}\n\
-         ownership-shadow: {path}:6:1 alpha {reason}\n",
+         ownership-shadow: {path}:4:1 alpha {reason}\n",
         path = "main.ko"
     );
     // 报告带临时目录的绝对路径；只比较文件名之后的部分。
@@ -181,6 +176,22 @@ fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     assert_eq!(
         normalize(&assert_only_report_added(&off_again, &on_again)),
         expected
+    );
+}
+
+#[test]
+fn a_loop_borrow_local_counts_as_frontend_unsupported() {
+    // SPEC-1018：前端对循环体内的借用局部报告 L0164（受限借用路径尚无终止证明），投影同样放弃；
+    // 计为前端不支持而非范围外，报告不列出它。
+    let text = "class R(val id: Int)\nfun look(r: R) {}\n\
+                fun walk(c: Boolean, x: R) {\n    while (c) { borrow val y = x; look(y) }\n}\n\
+                fun main(): Unit {}\n";
+    let (off, on) = check_both(text);
+    assert!(!off.status.success());
+    let report = assert_only_report_added(&off, &on);
+    assert_eq!(
+        report,
+        "ownership-shadow: functions=3 agree=2 divergences=0 out_of_scope=0 frontend_unsupported=1\n"
     );
 }
 

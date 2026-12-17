@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1018](1018-ownership-shadow-loop-borrow-local-unsupported.md)：循环内借用局部在前端报 L0164 时计为前端不支持；随机差分少生成这类样本。
+
 - [SPEC-1017](1017-ownership-shadow-conflicting-capture-unchecked-body.md)：lambda 捕获在形成处与持有中的借用冲突时忽略其体的拒绝。
 
 - [SPEC-1016](1016-ownership-shadow-body-rooted-lambda-writes.md)：lambda 体内根在 lambda 内声明的字段写、元素写与 `&` 实参由体的投影判定。

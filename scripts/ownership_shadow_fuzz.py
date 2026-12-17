@@ -44,8 +44,15 @@ VAL_LOCALS = ("y",)
 VALUES = PARAMETERS + VAR_LOCALS + VAL_LOCALS
 
 
-def statement(rng, depth, borrows):
-    """生成一条语句；`borrows` 是当前块内可用的借用局部名，按块复制以保持作用域。"""
+# 借用局部的生成概率。循环体内（含其中的 lambda）的借用局部前端报 L0164、不作对照（SPEC-1018），
+# 只保留少量样本覆盖这道闸门。
+BORROW_LOCAL = 0.15
+LOOP_BORROW_LOCAL = 0.015
+
+
+def statement(rng, depth, borrows, looped=False):
+    """生成一条语句；`borrows` 是当前块内可用的借用局部名，按块复制以保持作用域；`looped` 表示
+    词法上位于循环体内。"""
     v, w = rng.choice(VALUES), rng.choice(VALUES)
     k = rng.randint(1, 9)
     simple = [
@@ -76,7 +83,7 @@ def statement(rng, depth, borrows):
         name = rng.choice(borrows)
         simple += [f"look({name})", f"eat({name})", f"bump(&{name})"]
     if depth >= 2 or rng.random() < 0.7:
-        if rng.random() < 0.15:
+        if rng.random() < (LOOP_BORROW_LOCAL if looped else BORROW_LOCAL):
             name = f"l{len(borrows)}"
             source = rng.choice([f"view({v})", "viewh(h)", "xs[0]"])
             borrows.append(name)
@@ -84,18 +91,19 @@ def statement(rng, depth, borrows):
         return rng.choice(simple)
     shape = rng.randrange(4)
     if shape == 0:
-        return f"if (pick(c)) {{ {block(rng, depth + 1, borrows)} }} else {{ {block(rng, depth + 1, borrows)} }}"
+        return (f"if (pick(c)) {{ {block(rng, depth + 1, borrows, looped)} }} "
+                f"else {{ {block(rng, depth + 1, borrows, looped)} }}")
     if shape == 1:
         tail = "; break" if rng.random() < 0.5 else ""
-        return f"while (pick(c)) {{ {block(rng, depth + 1, borrows)}{tail} }}"
+        return f"while (pick(c)) {{ {block(rng, depth + 1, borrows, True)}{tail} }}"
     if shape == 2:
-        return f"for (item in xs) {{ look(item); {block(rng, depth + 1, borrows)} }}"
-    return f"run({{ {block(rng, depth + 1, borrows)} }})"
+        return f"for (item in xs) {{ look(item); {block(rng, depth + 1, borrows, True)} }}"
+    return f"run({{ {block(rng, depth + 1, borrows, looped)} }})"
 
 
-def block(rng, depth, borrows):
+def block(rng, depth, borrows, looped=False):
     inner = list(borrows)
-    return "; ".join(statement(rng, depth, inner) for _ in range(rng.randint(1, 3)))
+    return "; ".join(statement(rng, depth, inner, looped) for _ in range(rng.randint(1, 3)))
 
 
 def program(seed):
@@ -155,9 +163,13 @@ def fuzz(cli, seeds, jobs, keep):
             else:
                 stats["agree"] += value.agree
                 stats["out_of_scope"] += value.out_of_scope
+                stats["frontend_unsupported"] += value.frontend_unsupported
                 reasons.update(reason for _, reason in value.scoped)
-                # 前置声明的函数总能对照；只有被测函数 `f` 本身进入对照才说明生成与开关有效。
-                if all(function != "f" for function, _ in value.scoped):
+                # 前置声明的函数总能对照；只有被测函数 `f` 本身进入对照才说明生成与开关有效。前置函数
+                # 不含前端不支持的写法，前端不支持只来自 `f`（SPEC-1018）。
+                if value.frontend_unsupported == 0 and all(
+                    function != "f" for function, _ in value.scoped
+                ):
                     stats["compared_f"] += 1
     return stats, reasons, failures
 
@@ -183,7 +195,8 @@ if __name__ == "__main__":
                                     arguments.keep)
     failures = verdict(stats, failures)
     print("ownership shadow fuzz: " + " ".join(f"{key}={stats[key]}" for key in
-          ("programs", "compared_f", "agree", "out_of_scope", "not_compared", "no_report")) +
+          ("programs", "compared_f", "agree", "out_of_scope", "frontend_unsupported",
+           "not_compared", "no_report")) +
           f" failures={len(failures)}")
     for reason, count in reasons.most_common(arguments.reasons):
         print(f"  {count}\t{reason}")

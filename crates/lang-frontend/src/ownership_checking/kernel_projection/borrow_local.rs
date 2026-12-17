@@ -14,6 +14,10 @@ use crate::{
 };
 use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
 
+/// 循环体内的借用局部：前端报 L0164（受限借用路径尚无终止证明），投影同样放弃。影子对照在前端
+/// 报告了自身不支持的写法时计为前端不支持（SPEC-1018）。
+pub(super) const LOOP_BORROW_LOCAL: &str = "general: borrow local inside a loop";
+
 /// 一个以跟踪槽为根的借用局部。
 pub(super) struct Loan {
     /// 借用局部的符号；`for` 的隐藏 source 借用没有符号。
@@ -75,7 +79,7 @@ impl Builder<'_> {
     ) -> Result<(), String> {
         // 前端对循环体内的借用局部报告 L0164。
         if self.within_loop() {
-            return Err("general: borrow local inside a loop".into());
+            return Err(LOOP_BORROW_LOCAL.into());
         }
         let typed = self.src.typed;
         if typed.expression_type(self.src.id(initializer)) != typed.symbol_type(symbol) {
