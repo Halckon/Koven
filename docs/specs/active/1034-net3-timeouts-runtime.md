@@ -109,7 +109,7 @@
       与计数垫片链接运行：超时报告的 operation、超时后数组为哨兵、流与 socket 照常可用、writeAll 共用截止时间超时、
       空数组规则先于时限、已连接 UDP 共用接收入口、总耗时不少于各时限之和；非正时长不读时钟、socket 只有 4 个、
       `poll` 只有无时限 accept 的 1 次、无 `recv`／`send`／`recvmsg`（`native_sanitizer_tests::conformance::net_timed` 2 例）。
-- [x] 现有 NET 原生测试在非阻塞监听器下通过（`native_cli net_`，见 §10）。
+- [x] 现有 NET 原生测试在非阻塞监听器下通过（`native_cli net_` IPv4 74 例，见 §10）。
 - [ ] Kani `verify_text_primitive_signatures_exhaustive` 扩到 56 个原语（标签 55–60 为本 Spec；50–54 留给并行的 scope
       分支）：待 CI（F6 Kani）。
 - [ ] macOS arm64：runtime 层测试（connect 超时一例在非 Linux 上跳过，见 §9）、accept 描述符清除继承的 `O_NONBLOCK`、
@@ -175,8 +175,10 @@
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
 | `cargo test -p lang-codegen --lib runtime::net::deadline` | 6 passed | Linux x86_64；需 `cc` |
-| `cargo test -p lang-codegen --lib net` | 30 passed（新增 `net_timed_operation_tests` 3、`conformance::net_timed` 2、`runtime::net::deadline::tests` 6；既有 net sanitizer 导出与 SSA 测试照常通过） | — |
+| `cargo test -p lang-codegen --lib --no-fail-fast` | 4168 passed，0 failed，76 ignored（新增 `net_timed_operation_tests` 3、`conformance::net_timed` 2、`runtime::net::deadline::tests` 6；既有 net sanitizer 导出与 SSA 测试照常通过） | — |
+| `cargo test -p lang-cli --tests --no-fail-fast` | 918 passed，11 failed：`kovenc` bins 的 2 例 `project::tests` `unreadable_*`（以 root 运行）与 `native_cli` 的 9 例本机无 IPv6 的 `environment blocked:`（`net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2、`net_udp_connected_ipv6` 2），均为既有环境失败；`native_cli` 580 passed，其中 `net_` IPv4 测试 74 例在非阻塞监听器下全部通过 | Linux x86_64 |
 | `cargo test -p lang-frontend --test net_frontend_types` | 16 passed（新增 2） | — |
 | `cargo test -p lang-frontend --lib` | 1275 passed，0 failed，15 ignored（含 `borrow_result_kernel` 的原语集合与签名表） | — |
 | Kani `verify_text_primitive_signatures_exhaustive`（标签 55–60） | 未运行 | 本机无 `cargo kani`；待 CI（F6 Kani） |
 | macOS arm64 | 未运行 | **待 macOS CI** |
+| `cargo fmt --all -- --check`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings`、`python3 scripts/check_docs.py`、`python3 scripts/check_rust_sizes.py --base origin/main` | 通过 | — |
