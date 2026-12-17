@@ -124,7 +124,7 @@
 - [ ] macOS arm64：runtime 层测试（connect 超时一例在非 Linux 上跳过，见 §9）、accept 描述符清除继承的 `O_NONBLOCK`、
       connect 被拒时 revents 与 `SO_ERROR`、`fcntl` 两宿主声明：CI 49993000826 上 7 例通过，带时限 write 的 2 例
       （`timed_write_reports_progress_then_times_out_without_progress`、`net_timed_private_entries_time_out_and_keep_state`）
-      因 XNU 的 send 不理会 `MSG_DONTWAIT` 而挂死；已按 §3.2 改为临时 `O_NONBLOCK`：**待 macOS CI 重跑**。
+      因 XNU 的 send 不理会 `MSG_DONTWAIT` 而挂死；已按 §3.2 改为临时 `O_NONBLOCK`：macOS CI 运行 50012923921（`619a56f6c`）9 项超时测试全部通过。
 - [x] 防挂死：两个测试入口以 60 秒看门狗运行子进程（`test_support::output_within`，超时杀掉子进程并带已收集的
       输出失败），C 驱动与垫片另设 `alarm(90)` 兜底，测试进程被外部杀掉时不留孤儿进程。
 
@@ -198,7 +198,7 @@
 | `cargo test -p lang-frontend --lib` | 1275 passed，0 failed，15 ignored（含 `borrow_result_kernel` 的原语集合与签名表） | — |
 | Kani `verify_text_primitive_signatures_exhaustive`（集成后标签 50–55） | 未运行 | 本机无 `cargo kani`；待 CI（F6 Kani） |
 | macOS arm64（CI 49993000826，`feature/net3` `669559824`） | 带时限 runtime／标准源测试 9 例中 7 例通过；`timed_write_reports_progress_then_times_out_without_progress` 与 `net_timed_private_entries_time_out_and_keep_state` 挂死约 60 分钟后取消（孤儿进程 `timed`、`net-timed`） | 原因见 §3.2（XNU `sosend` 不理会 `MSG_DONTWAIT`）；同一驱动的 `poll`／`recv` 钩子在 macOS 上生效（读侧虚假就绪一例通过），排除钩子问题 |
-| macOS arm64（修复后） | 未运行 | **待 macOS CI 重跑** |
+| macOS arm64（修复后） | Targeted Tests (macos-15) 通过：9 项超时测试全过，lang-codegen lib 4255、native_cli 575 全过 | CI 运行 50012923921，`619a56f6c` |
 | macOS 修复后本机复验（Linux x86_64）：`cargo test -p lang-codegen --lib --no-fail-fast` | 4169 passed，0 failed，76 ignored；`runtime::net::deadline` 7 例与 `conformance::net_timed` 2 例全过。临时撤掉 `O_NONBLOCK` 切换时 write 例由 `send` 钩子报 `timed=1 blocking=1` 失败；临时加一个 `pause()` 的模式时看门狗在 60 秒杀掉子进程并失败（两处临时改动均已撤回） | Linux 上 `MSG_DONTWAIT` 本身生效，钩子核对把 macOS 的合同带到 Linux |
 | `cargo test -p lang-cli --test native_cli net_ --no-fail-fast` | 81 passed，10 failed，均为本机无 IPv6／无 link-local 的既有环境失败（`net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2、`net_udp_connected_ipv6` 2、`net_scope_ipv6` 1） | Linux x86_64 |
 | `cargo fmt --all -- --check`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings`、`python3 scripts/check_docs.py`、`python3 scripts/check_rust_sizes.py --base origin/main` | 通过 | — |

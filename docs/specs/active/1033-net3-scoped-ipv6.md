@@ -176,8 +176,10 @@ Linux 本机（无 IPv6）：
 
 - 候选稿 §4 的「各加一个 `i32 scope` 参数」改为加宽既有端点字（§3.4），不影响公开表面；启用时 Guide 不涉及。
 - 链路本地判定用 `fe80::/10`（候选稿原文），不是 RFC 4291 更严格的 `fe80::/64`；`fe80:1::1%2` 被接受、交给宿主。
-- Linux CI 的 `lo` 没有链路本地地址；`net_scope_ipv6` 依赖 `eth0` 等接口自带的地址。若 CI 容器没有，测试会以
-  `environment blocked:` 失败，需要改为 `ip link add dummy0 type dummy`（需特权）或接受该环境阻塞。
+- Linux CI 的 `lo` 没有链路本地地址；`net_scope_ipv6` 依赖 `eth0` 等接口自带的地址。CI 运行 49993000826 证实 Linux
+  测试容器没有（Docker 在只有 IPv4 的网络上关闭容器网卡的 IPv6），测试以 `environment blocked:` 失败。用户于
+  2026-12-17 决定改 CI：`.github/workflows/ci.yml` 的 Targeted Tests 容器加 `--sysctl net.ipv6.conf.{all,default,eth0}.disable_ipv6=0`，
+  让内核给 `eth0` 自动分配 `fe80::` 地址，并在测试前打印 `/proc/net/if_inet6`；Linux 端到端以此为门禁（待 CI 确认）。
 
 ## 10. 验证记录
 
