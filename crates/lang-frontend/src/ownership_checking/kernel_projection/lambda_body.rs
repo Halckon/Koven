@@ -152,6 +152,12 @@ impl Builder<'_> {
         if binding == Binding::Shared {
             self.locals[local].root = Root::Shared;
         }
+        // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换与独占再借，不能移出（前端 L0133）
+        // （SPEC-1020）。
+        if binding == Binding::Mutating && copyable.is_none() {
+            self.locals[local].root = Root::Exclusive;
+            self.exclusive.push(local);
+        }
         self.push(Op::Init(local), span);
         if binding == Binding::Moved && copyable.is_none() {
             self.owned_captures.push(local);
