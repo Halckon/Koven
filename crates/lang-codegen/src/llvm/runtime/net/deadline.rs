@@ -27,6 +27,11 @@ const TV_NSEC_OFFSET: u64 = std::mem::offset_of!(libc::timespec, tv_nsec) as u64
 const POLLFD_SIZE: u32 = std::mem::size_of::<libc::pollfd>() as u32;
 const POLLFD_EVENTS_OFFSET: u64 = std::mem::offset_of!(libc::pollfd, events) as u64;
 const POLLFD_REVENTS_OFFSET: u64 = std::mem::offset_of!(libc::pollfd, revents) as u64;
+// `clockid_t` is `i32` on Linux and `u32` on macOS; both CLOCK_MONOTONIC values fit in i32.
+#[cfg(target_os = "macos")]
+const CLOCK_MONOTONIC_ID: i32 = libc::CLOCK_MONOTONIC as i32;
+#[cfg(not(target_os = "macos"))]
+const CLOCK_MONOTONIC_ID: i32 = libc::CLOCK_MONOTONIC;
 
 // 两宿主（Linux x86_64/aarch64、macOS arm64）的 `time_t` 与 `long` 都是 64 位，`pollfd` 为
 // `{ int, short, short }`；不满足时拒绝编译，而不是生成错误布局。
@@ -97,7 +102,7 @@ impl<'ctx> Natives<'ctx> {
         let result = self.call(
             b,
             self.timing.clock_gettime,
-            &[self.constant(libc::CLOCK_MONOTONIC).into(), spec.into()],
+            &[self.constant(CLOCK_MONOTONIC_ID).into(), spec.into()],
             "clock",
         )?;
         let ok = self.context.append_basic_block(function, "clock_ok");
