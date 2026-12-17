@@ -1,0 +1,200 @@
+# SPEC-1033：NET3 带 scope 的 IPv6 地址
+
+> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `IpAddr.V6Scoped`、`koven.net` 的端点字与地址数组编码、scope 输入检查或其平台适配时 · **唯一真源**：本实施切片
+
+| 字段 | 值 |
+|---|---|
+| 状态 | in-progress |
+| Goal ID | `KOV-P5-NET3` |
+| 所属 Phase | 2–5 |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93，NET3 **未启用**；现行条文仍写「宿主给出带 scope 的 IPv6 地址时报 Unsupported」）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §C、§4「C 的编码」、§5.2（审阅基线 main `26e4e1904`，Guide v0.93） |
+| 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐。本 Spec 实施 C（决定 7：scope 放在新 case `IpAddr.V6Scoped`；决定 8：只用数字编号，Display `fe80::1%2`；决定 9：标准库拒绝 scope 为 0、非链路本地地址带 scope、链路本地地址不带 scope）及决定 10 的 (a)(b)(c)(d)；SPEC-1032 决定「resolve 跳过带 scope 的结果」保持不变 |
+| 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031、SPEC-1032 |
+| 前置 ADR | 无 |
+| 关联 ADR | 无 |
+| 阻塞项 | Guide 启用由用户另行决定；真实链路本地地址上的收发（Linux CI 的 `eth0` 地址、macOS 的 `fe80::1%lo0`）、宿主对缺失接口的 errno、macOS 的 KAME 嵌入 scope 是否已清除均待 CI；Kani 签名证明待 CI |
+| 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`（测试）、`lang-std` |
+| 语言语义变更 | 是（待 Guide 启用；本分支不改 Guide） |
+| 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR） |
+
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
+[SPEC-0971](0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、
+[SPEC-0992](0992-net2-udp-datagram.md)（NET2 `send_to`、`receive_from` 与数组覆盖例外）、
+[SPEC-1031](1031-net3-udp-connect-range-write.md)（NET3 `udp_connect`、`send_to_range`）、
+[SPEC-1032](1032-net3-host-resolution.md)（NET3 `resolve` 跳过带 scope 的结果、`connectHost`）。
+
+## 1. Goal
+
+完成后，`import koven.net.*` 的程序可以用 `IpAddr.V6Scoped(s0, …, s7, scope)` 表示带区域编号（RFC 4007 zone
+index，即宿主 `sin6_scope_id`）的链路本地 IPv6 地址：bind、connect、`sendTo` 接受它，`localAddr`、`peerAddr`、
+`receiveFrom` 与 `ConnectedUdpSocket.receive` 在宿主报告非零 scope 时返回它而不是 `Unsupported`；scope 放错或缺失
+在标准库内统一为 `InvalidInput`，不调用宿主。
+
+## 2. 背景
+
+NET0–NET2 只能表示不带 scope 的 IPv6 地址：输入端无法指定接口，输出端遇到带 scope 的地址报 `Unsupported`，
+`receiveFrom` 因此在报文已被取走后失败（Guide 13 数据报接收的明文例外之一）。候选稿 §C 选择在 `IpAddr` 上追加
+case 而不是给 `SocketAddr` 加字段：v1 没有默认参数值与二级构造器，追加 case 只影响对 `IpAddr` 的穷尽 `when`。
+
+## 3. 范围与需求
+
+### 3.1 公开表面（`koven/net/net.ko`）
+
+- `IpAddr` 追加第三个 case
+  `V6Scoped(s0: UShort, …, s7: UShort, scope: UInt)`；注释声明以后仍可能追加 case，穷尽 `when` 应保留 `else`。
+- **相等与哈希**：按 enum 规则自动派生。`V6(fe80::1)`、`V6Scoped(fe80::1, 1)`、`V6Scoped(fe80::1, 2)` 两两不相等，
+  作为 Map 键是三个不同的键。不保存接口名。
+- **Display**：`V6Scoped` 写作 `<RFC 5952 文本>%<十进制 scope>`（`fe80::1%2`、`fe80::%4294967295`），`SocketAddr`
+  写作 `[fe80::1%2]:80`；不用 URI 的 `%25` 转义。`NetError` 的 Display 经 `netSocketText` 同样带 scope。
+- **地址族**：`V6Scoped` 属于 IPv6 族（`netFamily` 为 6），与 `V6` 绑定的 socket 收发互不视为地址族不一致。
+- flowinfo 发送时一律为 0，接收时忽略。
+
+### 3.2 输入检查（不调用宿主）
+
+`netScopeRejection(ip)` 返回拒绝原因（空串为通过），在调用宿主原语之前检查；`InvalidInput`、`endpoint` 为输入地址：
+
+| 输入 | 描述 |
+|---|---|
+| `V6Scoped` 且 `scope == 0` | `scope is 0` |
+| `V6Scoped` 且首组不在 `fe80::/10`（`s0 & 0xffc0 != 0xfe80`） | `scope on a non-link-local address` |
+| `V6` 且首组在 `fe80::/10` | `link-local address requires a scope` |
+
+- 覆盖 `TcpListener.bind`、`TcpStream.connect`、`UdpSocket.bind`、`ConnectedUdpSocket.connect`、`UdpSocket.sendTo`
+  的整数组与区间重载。`sendTo` 的顺序为区间检查 → 目标端口 0 → scope；`ConnectedUdpSocket.connect` 为端口 0 → scope。
+- `TcpStream.connectHost`：`resolve` 不返回带 scope 的地址，但可能返回不带 scope 的链路本地 IPv6；该地址按上表
+  记为一次失败尝试（内部状态 -1，公开 `InvalidInput`「invalid argument」），不调用 `connect`，其后的地址照常尝试；
+  它是最后一个地址时错误为 `InvalidInput`，`endpoint` 为该地址。
+- 组播地址的 scope 不在范围（候选稿 §7）；`ff02::1%2` 按「非链路本地地址带 scope」拒绝。
+
+### 3.3 输出
+
+- `netDecodeAddr` 读地址数组 `[19..23)` 的网络序 scope：非零为 `V6Scoped`，零为 `V6`。标准库如实反映宿主，
+  不对非链路本地地址上的 scope 做改写（垫片伪造的 `[::1%7]:9` 原样返回）。
+- `localAddr`、`peerAddr`（`TcpListener`、`TcpStream`、`UdpSocket`、`ConnectedUdpSocket`）、`UdpSocket.receiveFrom`
+  与 `ConnectedUdpSocket.receive` 的 `source` 都经此解码。
+- `receiveFrom`／`receive` 的「报文已取走、数组前缀可能已被覆盖」例外只剩：来源不是 IPv4/IPv6 地址族
+  （`Unsupported`）、来源地址长度不足或计数越界（`Other`），三者只在宿主行为异常时出现。
+- `SocketAddr.resolve` 不变：带 scope 的结果仍被跳过，只剩被跳过条目时为 `Unsupported`；`netDecodeAt` 读 19 字节条目。
+
+### 3.4 宿主编码（不新增原语）
+
+- **端点字**：六个端点原语 `netTcpOpen`、`netTcpConnect`、`netUdpOpen`、`netUdpConnect`、`netSendTo`、`netSendToRange`
+  的末位标量由 `Int familyPort`（`family << 16 | port`）改为 `Long`：位 0..16 为端口、位 16..32 为 family（4 或 6）、
+  位 32..64 为 scope id（IPv4 与无 scope 为 0）。标准源 `netEndpointWord(addr)` 统一构造。候选稿 §4 设想给五个
+  helper 各加一个 `i32 scope` 参数；改为加宽既有端点字，形参个数不变（`netSendToRange` 仍为 7，Kani unwind 8 沿用）。
+- **runtime `encode_endpoint`**：family = `(word >> 16) & 0xffff`，port = `word & 0xffff`，scope = `word >> 32`
+  截为 i32；family 不是 4/6、或 IPv4 带非零 scope 时返回 InvalidInput（纵深防御）；IPv6 把 scope 按宿主字节序写入
+  `sockaddr_in6` 偏移 24（`sin6_scope_id`），flowinfo 保持 0。偏移与 `sockaddr_in6` 大小由编译期 `offset_of!`／
+  `size_of!` 断言对 `libc` 结构体核对（两宿主相同）。scope 的合法性只在 `net.ko` 检查。
+- **地址数组**：`netLocalAddr`／`netPeerAddr` 的数组由 19 扩为 23 字节（`LOCAL_ADDR_SIZE = ENDPOINT_SIZE + 4`），
+  `[19..23)` 为网络序 scope（IPv4 写 0）；短于 23 字节不调用宿主、返回 InvalidInput。`receive_from` 的数组由 20 扩为
+  24 字节，截断标志移到 `[23]`。`emit_raw_address` 不再在 scope 非零时跳到 Unsupported。`resolve` 的条目仍为 19 字节
+  （`ENDPOINT_SIZE`），带 scope 的结果仍跳过。
+- **errno**：公共表把 ENODEV（Linux bind 到不存在的接口）与 ENXIO 并入 AddressNotAvailable（候选稿 §4 建议；
+  实际 errno 待 CI）。
+- SSA 合同（`verify_operation/net.rs`）要求端点字为有符号 64 位；`NetCall` 形态与 LLVM 下降不变，helper 的 LLVM
+  签名随之为 `i64 family_port`。
+
+### 3.5 兼容性
+
+追加 enum case 使用户代码中对 `IpAddr` 的穷尽 `when` 编不过；仓库内四处测试程序（`net_stream_ipv6`、`net_udp_ipv6`、
+`net_udp_connected_ipv6`、`net_resolve_faults`）已补 `is IpAddr.V6Scoped` 分支，`net.ko` 的五个 `when`（`netIpText`、
+`netSocketText`、`netHighWord`、`netLowWord`、`netFamily`）与新增 `netScope`、`netScopeRejection` 均已覆盖。Guide、
+教程与 API 示例中没有对 `IpAddr` 的穷尽 `when`。构造 `V4`／`V6`、`SocketAddr(ip, port)` 的代码不受影响。启用账本需写明
+迁移（补分支或 `else`）。
+
+## 4. 非目标
+
+候选稿 §7 的排除项：组播与组播地址的 scope、`IPV6_MULTICAST_IF`、广播；flowinfo；地址文本解析与接口名查询
+（`if_nametoindex`／`if_indextoname`）；`resolve` 返回带 scope 的结果；Guide 文本修改（启用时按候选稿 §C「需要同步改的
+现行条文」改第 591、598、606、609、667 行）。
+
+## 5. 验收标准
+
+Linux 本机（无 IPv6）：
+
+- [x] 原语签名：六个端点原语末位为 Long，以 Long 传入通过、以 Int 值传入被拒绝（`net_frontend_types`
+      `endpoint_words_are_long_and_carry_the_scope`）；既有签名单测与 Kani 证明的断言改为 Long。
+- [x] SSA 合同：Int 端点字被 verifier 拒绝（`open-int-port`、`send-int-port`、`connect-int-port`）。
+- [x] 值语义（单文件／项目，`native_cli net_scope`）：Display、`when` 读 scope、相等、Map 键、`NetError` 显示。
+- [x] 输入检查（单文件／项目，`net_scope`）：三类拒绝 × 六个入口，含 `fe80::/10` 边界（`febf::` 拒绝缺 scope，
+      `fec0::` 拒绝多余 scope）与端口 0 先于 scope。
+- [x] 不调用宿主与编码（LD_PRELOAD 垫片，`net_scope_faults`）：被拒绝的输入之前没有 `socket` 调用；伪 IPv6 描述符上
+      bind／connect／sendto（两种）的 `sockaddr_in6` 端口、地址、scope（含 4294967295）、flowinfo 0、长度 28 逐项正确；
+      getsockname／getpeername 的 scope 解码为 `V6Scoped`，与同值构造的地址相等。
+- [x] errno（垫片）：ENODEV、ENXIO 为 `AddressNotAvailable`，EINVAL 仍为 `InvalidInput`，描述符由 helper 关闭。
+- [x] 接收（垫片伪造 `recvmsg` 来源）：`receiveFrom` 与 `ConnectedUdpSocket.receive` 成功返回 `V6Scoped`，地址与 scope 按
+      网络序往返（`fe80::1234:5678:9abc:def0%4294967295`），非链路本地地址上的 scope 原样返回；`net_udp_faults` 的
+      `scope` 伪造来源由 `Unsupported` 改为成功。
+- [x] connectHost（`net_resolve_faults` 垫片）：不带 scope 的链路本地解析结果不调用 `connect`，其后地址照常连接；
+      它是最后一个地址时为 `InvalidInput`、`endpoint` 为该地址。
+
+两宿主与启用（未完成）：
+
+- [ ] Ubuntu CI：`native_cli net_scope_ipv6`（`getifaddrs` 找到的链路本地地址上 UDP、已连接 UDP、TCP 往返；找不到时
+      `environment blocked:`）——待 CI。
+- [ ] macOS：同一测试在 `fe80::1%lo0` 上（`getsockname`／`recvmsg` 返回的地址内部嵌入 scope 已清除、`sin6_scope_id`
+      已填）——待 macOS CI。
+- [ ] 宿主对不存在接口的 errno（Linux 预期 bind 为 ENODEV；connect、macOS 未知）——待 CI 补探针。
+- [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long）——待 CI。
+- [ ] Guide 启用：两宿主证据齐全后由用户确认。
+
+## 6. 技术方案与边界
+
+- frontend：`type_checking/text_primitive.rs`（签名）、`borrow_result_kernel_kani.rs`（断言）。名称、授权与原语表不变。
+- codegen：`ssa/verify_operation/net.rs`（端点字为 Long）、`ssa/model/operation/net.rs`（注释）；
+  `llvm/runtime/net.rs`（`encode_endpoint`、`emit_raw_address`、`ENDPOINT_SIZE`／`LOCAL_ADDR_SIZE`／`SCOPE_OFFSET`、
+  errno 表）、`runtime/net/{stream,datagram,resolve}.rs`（helper 签名与常量）。LLVM 适配层不变。
+- std：`koven/net/net.ko`。
+- 测试：`lang-frontend/tests/net_frontend_types.rs`；`lang-codegen/src/ssa/net_{operation,datagram_operation,range_operation}_tests.rs`；
+  `lang-cli/tests/native_cli/net_scope.rs`、`net_scope_faults.rs`（仅 Linux，复用 `preload_shim`）、`net_scope_ipv6.rs`，
+  以及 `net_udp_faults.rs`、`net_resolve_faults.rs` 与三个 `*_ipv6.rs` 的调整。
+
+### 已知边界（E3，不是 NET3 缺陷）
+
+`net.ko` 的 scope 检查不用 `when` 分支里的 `if … else` 表达式（E3 第 4 类），改为辅助函数内的语句 `if`；
+`connectHost` 循环里不新增 String `val`，只携带标量（`fd = -1L` 后条件调用）。本 Spec 的测试程序在辅助函数里用 `?`
+取值、外层只对 `Result<Unit, NetError>` 做 `when`（同 SPEC-1032 §6）。`"${addr}"` 插值在这些程序里通过。未改编译器。
+
+## 7. 实施计划
+
+1. [x] 端点字加宽与 runtime scope 编码、地址数组扩展 → 验证：`net_scope_faults`
+2. [x] `V6Scoped`、Display、输入检查、解码 → 验证：`net_scope`、`net_scope_faults`、`net_udp_faults`
+3. [x] connectHost 与 resolve 的配合 → 验证：`net_resolve_faults`
+4. [ ] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：CI
+5. [ ] Guide 启用与 Architecture 启用后事实同步（Architecture 已记实现事实）
+
+## 8. 提交计划
+
+| 顺序 | 提交边界 | 建议提交信息 |
+|---|---|---|
+| 1 | 实现与既有测试调整 | `feat(net): NET3 带 scope 的 IPv6：IpAddr.V6Scoped (SPEC-1033)` |
+| 2 | 新增测试 | `test(net): NET3 scope 的值语义、垫片往返与链路本地端到端 (SPEC-1033)` |
+| 3 | Spec、索引、依赖图与 Architecture | `docs(spec): SPEC-1033 NET3 带 scope 的 IPv6` |
+
+## 9. 未决问题
+
+- 候选稿 §4 的「各加一个 `i32 scope` 参数」改为加宽既有端点字（§3.4），不影响公开表面；启用时 Guide 不涉及。
+- 链路本地判定用 `fe80::/10`（候选稿原文），不是 RFC 4291 更严格的 `fe80::/64`；`fe80:1::1%2` 被接受、交给宿主。
+- Linux CI 的 `lo` 没有链路本地地址；`net_scope_ipv6` 依赖 `eth0` 等接口自带的地址。若 CI 容器没有，测试会以
+  `environment blocked:` 失败，需要改为 `ip link add dummy0 type dummy`（需特权）或接受该环境阻塞。
+
+## 10. 验证记录
+
+本机：Linux x86_64，glibc 2.39，无 IPv6（`socket(AF_INET6)` 报 EAFNOSUPPORT）；分支基于 `feature/net3` `ea5b184b8`。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| `cargo test -p lang-frontend --test net_frontend_types` | 15 passed（新增 `endpoint_words_are_long_and_carry_the_scope`：六个端点原语接受 Long、拒绝 Int） | — |
+| `cargo test -p lang-codegen --lib net` | 19 passed（SSA 形状改为默认 Long、`*-int-port` 进入拒绝列表） | — |
+| `cargo test -p lang-cli --test native_cli -- net_scope net_udp_faults net_resolve_faults net_values` | 20 passed，1 failed：`net_scope_ipv6` 为 `environment blocked: no configured link-local IPv6 address` | 实现中的定向运行 |
+| `cargo test -p lang-frontend --lib --no-fail-fast` | 1275 passed，0 failed，15 ignored | — |
+| `cargo test -p lang-codegen --lib --no-fail-fast` | 4157 passed，0 failed，76 ignored | — |
+| `cargo test -p lang-cli --tests --no-fail-fast` | 925 passed，12 failed，均为环境失败：`project::tests` 的 `unreadable_*` 2 例（以 root 运行）；无 IPv6 的 `net_ipv6_preflight` 3、`net_stream_ipv6` 2、`net_udp_ipv6` 2、`net_udp_connected_ipv6` 2；`net_scope_ipv6` 1（无链路本地地址，`environment blocked:`）。其中 `native_cli` 587 passed／10 failed，`net_*` 81 passed；新增 `net_scope` 3、`net_scope_faults` 3 与 `net_resolve_faults` 新增 1 例全过；`single_unit_cli` 全过 | 在提交 `6f5f1a348` 上运行 |
+| `kovenc build` 直接构建并在 LD_PRELOAD 垫片下手动运行 | 显示／比较、六个入口的拒绝、垫片往返（伪 IPv6 描述符）、ENODEV→AddressNotAvailable、`recvmsg` 伪造宽 scope 的输出与垫片日志均符合期望 | 实现中排查 E3 形状用 |
+| `cargo fmt --all -- --check`；`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 | — |
+| `python3 scripts/check_rust_sizes.py --base ea5b184b8`；`git diff --check` | 通过（`runtime/net.rs` 967 行，新增与修改文件均 ≤ 1000 行） | — |
+| `python3 scripts/check_docs.py` | 通过 | — |
+| Kani `verify_text_primitive_signatures_exhaustive` | 未运行（未新增标签，只把六个端点参数断言改为 Long） | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
+| 真实链路本地往返 `net_scope_ipv6`（UDP、已连接 UDP、TCP） | 未运行（本机无 IPv6） | 待 Ubuntu CI（需要带 scope 的 fe80:: 地址）与 macOS CI（`fe80::1%lo0`，KAME 内嵌 scope 由内核处理） |
+| macOS arm64：`net_scope`、`net_scope_ipv6`、主机对不存在接口的 errno | 未运行 | 待 macOS CI；`net_scope_faults` 只在 Linux 运行 |

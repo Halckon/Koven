@@ -1458,6 +1458,7 @@
   <path d="M 65996 156 C 65996 188, 52796 7676, 52796 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 65996 156 C 65996 188, 52796 7988, 52796 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1486,6 +1487,7 @@
   <path d="M 52796 7608 C 52796 7640, 52796 7676, 52796 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7608 C 52796 7640, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7608 C 52796 7640, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52796 7608 C 52796 7640, 52796 7988, 52796 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 294 C 5988 326, 4140 344, 4140 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 294 C 5988 326, 708 1124, 708 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 450 C 4140 482, 2292 500, 2292 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1498,12 +1500,15 @@
   <path d="M 2028 762 C 2028 794, 1236 812, 1236 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7764 C 52796 7796, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7764 C 52796 7796, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52796 7764 C 52796 7796, 52796 7988, 52796 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 918 C 1236 950, 972 968, 972 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 918 C 1236 950, 972 1124, 972 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2292 762 C 2292 794, 972 968, 972 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1074 C 972 1106, 708 1124, 708 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1074 C 972 1106, 972 1124, 972 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1230 C 972 1262, 972 1280, 972 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52796 7938 C 52796 7970, 52796 7988, 52796 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 53060 7920 C 53060 7952, 52796 7988, 52796 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5343,4 +5348,8 @@
   <rect x="52940" y="7864" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="53060" y="7887" text-anchor="middle" font-size="13" font-weight="600">SPEC-1032</text>
   <text x="53060" y="7905" text-anchor="middle" font-size="13">NET3 主机名解析</text>
+  <rect x="52676" y="8020" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="52796" y="8043" text-anchor="middle" font-size="13" font-weight="600">SPEC-1033</text>
+  <text x="52796" y="8061" text-anchor="middle" font-size="13">NET3 带 scope 的</text>
+  <text x="52796" y="8079" text-anchor="middle" font-size="13"> IPv6 地址</text>
 </svg>

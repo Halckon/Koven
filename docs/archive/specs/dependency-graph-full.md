@@ -884,6 +884,7 @@ subgraph Gactive["现行 active"]
   S0992["S0992<br/>NET2 同步未连接 UDP"]
   S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
   S1032["S1032<br/>NET3 主机名解析"]
+  S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2342,6 +2343,7 @@ S0927 --> S0971
 S0927 --> S0992
 S0927 --> S1031
 S0927 --> S1032
+S0927 --> S1033
 S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
@@ -2370,6 +2372,7 @@ S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
 S0971 --> S1032
+S0971 --> S1033
 S0975 --> S0976
 S0975 --> S1005
 S0976 --> S0978
@@ -2382,12 +2385,15 @@ S0978 --> S1004
 S0990 --> S0996
 S0992 --> S1031
 S0992 --> S1032
+S0992 --> S1033
 S0996 --> S1004
 S0996 --> S1006
 S1003 --> S1004
 S1004 --> S1005
 S1004 --> S1006
 S1006 --> S1007
+S1031 --> S1033
+S1032 --> S1033
 ```
 
 ## 节点链接
@@ -3267,6 +3273,7 @@ S1006 --> S1007
 | SPEC-0992 | active | [0992-net2-udp-datagram.md](../../specs/active/0992-net2-udp-datagram.md) |
 | SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](../../specs/active/1031-net3-udp-connect-range-write.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
+| SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
