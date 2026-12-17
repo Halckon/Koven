@@ -144,7 +144,7 @@ A（已连接 UDP）：
 - [x] 受控故障（Linux，单文件／项目）：`send` EINTR 1／3 次后整报到达一次；短发送（7／0 字节）为 Other 且不补发；
       ECONNREFUSED → `ConnectionRefused`、EMSGSIZE → `InvalidInput`「datagram too large」、ENOBUFS → Other，均不重试；
       `recvmsg` ECONNREFUSED／EIO 时数组不变、报文仍在队列，EINTR 1／3 次后重试取得原报文。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3）：待 CI（F6 Kani）。
+- [ ] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3；集成分支 `feature/net3` 与 SPEC-1032 合流后共 50 个，`NetResolve` 为标签 49）：待 CI（F6 Kani）。
 - [x] Linux ASan／LSan：sanitizer 导出 6 个程序 × 单文件／项目（`net_udp_connected_programs`）。
 - [ ] macOS arm64：`native_cli net_range`、`net_udp_connected*` 通过，含 ICMP 不可达在 `receive` 上报告、已连接 socket 的
       `recvmsg` 填写来源端点、macOS `connect` 路径的 `FD_CLOEXEC` 与 `SO_SNDBUF`：**待 macOS CI**。

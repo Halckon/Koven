@@ -121,8 +121,9 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - codegen：`NetCall::Resolve { host, raw }`（两个 loan：String 共享、数组独占，不取 token）；refine 在
   `scalar_text.rs` 接入；操作合同要求共享 String loan、独占字节数组 loan、结果 Long；所有权效果为 loan 在调用
   时活跃；渲染名 `net.resolve`。LLVM 下降以 String view 的字节指针与长度、数组指针与长度调用 helper。
-- Kani：`borrow_result_kernel_kani` 的签名证明加入 `NetResolve`，**标签 50**（main 现有标签到 43；44–49 留给
-  并行分支，合并时对齐），`tag < 51`；44–49 未占用前落入 Math 分支，只是重复覆盖 Float 运算。
+- Kani：`borrow_result_kernel_kani` 的签名证明加入 `NetResolve`。本分支原用标签 50（`tag < 51`）；在集成
+  分支 `feature/net3` 与 SPEC-1031（标签 44–48）合流后改为**标签 49**、`tag < 50`，共 50 个原语，形参上界
+  7、unwind 8 沿用 SPEC-1031。
 
 ## 4. 非目标
 
@@ -165,7 +166,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - [ ] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正）——待 macOS CI。
 - [ ] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序）——待 macOS CI。
 - [ ] macOS：`native_cli net_resolve_leaks`（`leaks --atExit`，5 程序 × 2 入口，含 100 轮重复解析）——待 macOS CI。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签 50）——待 CI（`F6 Kani (lang-frontend rest)`）。
+- [ ] Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49）——待 CI（`F6 Kani (lang-frontend rest)`）。
 - [ ] Ubuntu CI：同一组 `net_resolve*` 与 sanitizer 导出（含 systemd-resolved 是否启用的观察）——待 CI。
 - [ ] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
       命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。
@@ -240,5 +241,5 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 | `cargo fmt --all -- --check`；`cargo clippy -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings` | 通过 | — |
 | `python3 scripts/check_rust_sizes.py --base 936652a9d`；`git diff --check` | 通过（新增与修改文件均 ≤ 1000 行） | — |
 | `python3 scripts/check_docs.py` | 通过 | — |
-| Kani `verify_text_primitive_signatures_exhaustive`（标签 50） | 未运行 | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
+| Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49） | 未运行 | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
 | macOS arm64：`resolve_tests`、`native_cli net_resolve*`、`net_resolve_leaks` | 未运行 | 待 macOS CI |
