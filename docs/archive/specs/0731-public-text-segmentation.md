@@ -8,7 +8,7 @@
 | 所属 Phase | 2、4 |
 | 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` |
 | 路线图 | [L5](../../roadmap/by-stage.md#p4-文本与-io)、[V2](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0368](../../specs/active/0368-text-byte-foundation.md)、[SPEC-0556](0556-f6-extension-binding-machine-proof.md) |
+| 前置 Spec | [SPEC-0368](0368-text-byte-foundation.md)、[SPEC-0556](0556-f6-extension-binding-machine-proof.md) |
 
 `koven.text.lines` 和 `split` 复用宿主对可信标准源码的现有授权。精确匹配 Borrow String 接收者、
 拥有型 `Array<String>`，并在 `split` 上绑定真实的内建 Result 和标准 TextError。原有四个操作继续

@@ -1,15 +1,15 @@
 # SPEC-0368: 可信文本扩展与 UTF-8 字节往返
 
-> **性质**：实现合同 · **状态**：in-progress · **读取时机**：实现或验收文本字节基础时 · **唯一真源**：本 Spec 的交付边界；语言语义以 Guide 为准
+> **性质**：实现合同 · **状态**：done · **读取时机**：实现或验收文本字节基础时 · **唯一真源**：本 Spec 的交付边界；语言语义以 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P4-0368` |
 | 所属 Phase | Phase 2、3、4、5 |
 | 主里程碑 | CORE-V1-M1 / ECO-V1-M1，M1-S1 基础实现 |
 | 语言规范 | [Guide v0.47 文本合同](../../guide/13-program-runtime-standard-library.md#文本字节与严格解析)、[受限标准扩展](../../guide/05-declarations-callables.md) |
-| 前置 Spec | [0367 String 长度不变量](../../archive/specs/0367-string-length-invariant.md)、[0349 Result](../../archive/specs/0349-builtin-result-and-check.md) |
+| 前置 Spec | [0367 String 长度不变量](0367-string-length-invariant.md)、[0349 Result](0349-builtin-result-and-check.md) |
 | 批准依据 | [生态持续实施授权](../../development/ecosystem/governance.md#立项与依赖)，现行 Guide 已启用本片表面 |
 | 关联 ADR | [0018 String ABI](../../adr/accepted/0018-string-owner-runtime-abi.md) |
 | 语言语义变更 | 否 |
@@ -733,3 +733,7 @@ field swap／read／clone 拒绝断言保留。独立 full-pass 两轮核对来�
 `--test native_cli`。codegen／CLI `--all-targets -- -D warnings` 严格 Clippy、Rustfmt、
 821篇文档结构、diff与尺寸门禁通过；2026个Rust文件中39项历史超限，未新增例外。
 本机使用LLVM21；官方最终 head CI 尚待完成，旧raw入口合同仍待决定，不归档。
+
+## 归档裁决（2026-12-17）
+
+- 用户明确确认以 Guide 02 与 accepted ADR-0031（生产单文件与 project 统一走 compilation-unit 管线）关闭第 2 节关于旧 raw 前端 API 的跨源合同待决项；公开 CLI 与 Unit 验收证据已完成，本 Spec 归档为 `done`。

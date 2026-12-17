@@ -7,7 +7,7 @@
 | 状态 | done |
 | 所属 Phase | 4（Unit → typed SSA Refine） |
 | 语言规范 | [Guide 所有权](../../guide/10-ownership-borrowing-drop.md)、[Guide 表达式](../../guide/04-expressions-operators.md) |
-| 前置 Spec | [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)、[SPEC-0368](../../specs/active/0368-text-byte-foundation.md) |
+| 前置 Spec | [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)、[SPEC-0368](0368-text-byte-foundation.md) |
 | 语言语义变更 | 否 |
 
 ## 范围
