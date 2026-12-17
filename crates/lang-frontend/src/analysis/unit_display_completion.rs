@@ -26,6 +26,36 @@ pub fn complete_unit_display_types(
     complete_display_types(sources, inputs, names.names(), environment, typed, owned)
 }
 
+/// Prepare a replacement typed unit, never a lowering view. The replacement
+/// still needs ordinary type admission, new ownership and checked resource intake.
+pub fn complete_partial_resource_display_types(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &crate::type_checking::ValidatedCompilationUnitTypes,
+    owned: &CompilationUnitOwnership,
+) -> Result<Option<CompilationUnitTypes>, CompilationUnitTypeError> {
+    let raw = typed.types();
+    if !raw.is_compatible_with_raw(sources, inputs, names.names(), environment)
+        || !owned.matches_raw_types(raw)
+    {
+        return Err(CompilationUnitTypeError::MismatchedSignatures);
+    }
+    if !owned.can_complete_partial_resource_display(typed) {
+        return Ok(None);
+    }
+    recheck_display_roots(
+        sources,
+        inputs,
+        names.names(),
+        environment,
+        raw,
+        owned,
+        None,
+    )
+}
+
 /// Recheck with the selected process signature's concrete formatter as an implicit body root.
 /// The receiver type id belongs to a top-level signature, established before body completion.
 pub fn complete_process_display_types(

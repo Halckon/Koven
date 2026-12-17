@@ -15,7 +15,11 @@ pub(super) fn accepts(
     call: &UnitCallDescriptor,
     parameter: UnitCallArgumentDescriptor,
     request: UnitExpressionId,
-    formals: &[ValueParameter],
+    (formals, requests, observation_binding): (
+        &[ValueParameter],
+        &mut BTreeMap<UnitExpressionId, bool>,
+        Option<UnitSymbolId>,
+    ),
 ) -> Option<()> {
     let typed = checker.typed;
     let ast = checker.parsed.ast().expressions();
@@ -100,15 +104,93 @@ pub(super) fn accepts(
             let root = place.root();
             return (place.is_root()
                 && typed.symbol_type(root) == Some(ty)
-                && formals.iter().any(|formal| {
-                    formal.mode_marker.is_none()
-                        && checker.marker_symbol(formal.name) == Some(&root)
-                }))
+                && (observation_binding == Some(root)
+                    || formals.iter().any(|formal| {
+                        formal.mode_marker.is_none()
+                            && checker.marker_symbol(formal.name) == Some(&root)
+                    })))
             .then_some(());
         }
         ExpressionCategory::Temporary => {}
     }
+    if typed.construction(request).is_none() {
+        let FunctionBody::Expression { expression, .. } = direct_body(checker, request)? else {
+            return None;
+        };
+        let body = checker.unit_expression(*expression);
+        // Cache only inert shape eligibility, never a value or call effect.
+        // Different invocations keep their own factory/argument/owner IDs.
+        if typed.expression_type(body) != Some(ty) {
+            return None;
+        }
+        return requests
+            .entry(body)
+            .or_insert_with(|| checked_request_tree(checker, body, &[]).is_some())
+            .then_some(());
+    }
     checked_request_tree(checker, request, formals)
+}
+
+// Only a direct, same-source, uninstantiated free function with no inputs.
+// Helpers are not inlined or evaluated here. The caller still executes them.
+fn direct_body<'a>(checker: &'a Checker<'_>, id: UnitExpressionId) -> Option<&'a FunctionBody> {
+    let call = checker.typed.call(id)?;
+    let UnitCallTarget::Declaration(target) = call.target() else {
+        return None;
+    };
+    let decl = checker.names.index().declarations().get(target.index())?;
+    let ast = checker.parsed.ast();
+    let Expression::Call {
+        callee,
+        arguments,
+        type_arguments,
+        ..
+    } = ast.expressions().get(id.expression()).ok()?.payload()
+    else {
+        return None;
+    };
+    if decl.id() != target
+        || decl.source_unit() != checker.source_unit
+        || id.source_unit() != checker.source_unit
+        || call.expression() != id
+        || !matches!(
+            ast.expressions().get(*callee).ok()?.payload(),
+            Expression::Name
+        )
+        || !arguments.is_empty()
+        || !type_arguments.is_empty()
+        || !call.arguments().is_empty()
+        || !call.instance().type_arguments().is_empty()
+        || call.receiver().is_some()
+        || call.aborts()
+        || call.result_source() != CallableResultSource::Owned
+        || checker.typed.expression_type(id) != Some(call.return_type())
+        || checker.typed.expression_falls_through(id) != Some(true)
+    {
+        return None;
+    }
+    let Item::Function {
+        form: FunctionForm::Explicit { body, .. },
+        extension_receiver: None,
+        parameters,
+        type_parameters,
+        ..
+    } = ast.items().get(decl.root()).ok()?.payload()
+    else {
+        return None;
+    };
+    (parameters.is_empty() && type_parameters.is_empty()).then_some(body)
+}
+
+pub(super) fn empty_unit_call(checker: &Checker<'_>, call: ExpressionId) -> bool {
+    let id = checker.unit_expression(call);
+    let Some(FunctionBody::Block(block)) = direct_body(checker, id) else {
+        return false;
+    };
+    checker.typed.expression_type(id) == checker.typed.types().builtin(BuiltinType::Unit)
+        && checker.parsed.ast().statements().get(*block).is_ok_and(
+            |row| matches!(row.payload(), Statement::Block { elements } if elements.is_empty()),
+        )
 }
 
 // Unit construction validation already checks the mapping from source operands

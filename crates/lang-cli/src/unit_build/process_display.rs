@@ -81,3 +81,41 @@ pub(super) fn complete_selected<'a>(
     }
     Ok((None, entry))
 }
+
+pub(super) type CheckedAttempt<'a> =
+    std::ops::ControlFlow<Box<CompilationUnitTypes>, CheckedUnit<'a>>;
+
+// The first pass can only request new types. Always rerun ownership and the
+// host-specific gate, and never reuse the provisional shadow verdict.
+pub(super) fn check_typed_unit<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    names: &'a ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: CompilationUnitTypes,
+    intake: ResourceIntake<'_>,
+    mut shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    match check_typed_unit_once(
+        snapshot,
+        names,
+        environment,
+        typed,
+        intake,
+        shadow.as_deref_mut(),
+        true,
+    )? {
+        CheckedAttempt::Continue(checked) => Ok(checked),
+        CheckedAttempt::Break(completed) => match check_typed_unit_once(
+            snapshot,
+            names,
+            environment,
+            *completed,
+            intake,
+            shadow,
+            false,
+        )? {
+            CheckedAttempt::Continue(checked) => Ok(checked),
+            CheckedAttempt::Break(_) => Err(UnitBuildError::IncompleteOwnership),
+        },
+    }
+}

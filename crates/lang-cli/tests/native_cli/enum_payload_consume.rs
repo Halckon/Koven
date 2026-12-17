@@ -311,3 +311,175 @@ fn joined_resource_when_cannot_revive_moved_subject() {
         assert!(!stderr.contains("deferred codegen facts"), "{stderr}");
     }
 }
+
+#[test]
+fn joined_local_result_nested_observation_preserves_both_outer_exits() {
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/joined_local_result.ko");
+    let (prefix, rest) = fixture.split_once("    when (r)").unwrap();
+    let (_, suffix) = rest.split_once("    println(\"joined\")").unwrap();
+    let take = r#"{ val taken = r.success; val closed = taken.close()
+        if (closed is Ok) { println("yes") } else { println("no") }
+    }"#;
+    for split in [
+        format!(r#"if (r is Ok) {take} else {{ println("failed") }}"#),
+        format!("when (r) {{\n is Ok -> {take}\n is Err -> println(\"failed\")\n }}"),
+    ] {
+        let source = format!("{prefix}    {split}\n    println(\"joined\"){suffix}");
+        for (program, observation) in [
+            (source.clone(), "close\ndrop success\nyes"),
+            (
+                source.replace(r#"return Ok(println("close"))"#, "return Err(1)"),
+                "drop success\nno",
+            ),
+        ] {
+            let expected =
+                format!("{observation}\njoined\nbetween\nfailed\njoined\ndrop failure\ndone\n");
+            super::assert_both_native_streams_with_child_timeout(
+                &program,
+                expected.as_bytes(),
+                b"",
+                cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+            );
+        }
+    }
+}
+
+#[test]
+fn joined_result_if_does_not_authenticate_the_wrong_case_or_owner() {
+    use super::{OsStr, TestDirectory, fs, run};
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/joined_local_result.ko");
+    let (prefix, rest) = fixture.split_once("    when (r)").unwrap();
+    let (_, suffix) = rest.split_once("    println(\"joined\")").unwrap();
+    // The two cases have the same Guard type. Selecting Err's real payload
+    // is intentionally not accepted by this bounded success-edge proof.
+    let wrong_case = r#"if (r is Err) {
+        val taken = r.error
+        val closed = taken.close()
+        if (closed is Ok) { println("yes") } else { println("no") }
+    } else { println("matched success") }"#;
+    // Still a well-typed observation of the genuine taken local, but the
+    // consuming call uses an independently formed owner instead.
+    let wrong_owner = r#"if (r is Ok) {
+        val taken = r.success
+        val other = Guard("wrong owner")
+        val closed = other.close()
+        if (closed is Ok) { println("yes") } else { println("no") }
+    } else { println("failed") }"#;
+    let dir = TestDirectory::create();
+    let path = dir.join("main.ko");
+    for control in [wrong_case, wrong_owner] {
+        let source = format!("{prefix}    {control}\n    println(\"joined\"){suffix}");
+        fs::write(&path, source).unwrap();
+        let result = run([OsStr::new("check"), path.as_os_str()]);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("deferred codegen facts"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn joined_local_result_project_requires_the_host_result_source() {
+    use super::{OsStr, TestDirectory, fs, run};
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/joined_local_result.ko");
+    let (prefix, rest) = fixture.split_once("    when (r)").unwrap();
+    let (_, suffix) = rest.split_once("    println(\"joined\")").unwrap();
+    let active = r#"if (r is Ok) {
+        val taken = r.success
+        val closed = taken.close()
+        if (closed is Ok) { println("yes") } else { println("no") }
+    } else { println("failed") }"#;
+    let program = format!("{prefix}    {active}\n    println(\"joined\"){suffix}");
+    let dir = TestDirectory::create();
+    fs::create_dir_all(dir.join("src/koven/core")).unwrap();
+    let file = dir.join("src/koven/core/result.ko");
+    let manifest = dir.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"result-intake\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    fs::write(&file, format!("package koven.core\n{program}")).unwrap();
+    let check = || {
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ])
+    };
+    let genuine = check();
+    assert_eq!(genuine.status.code(), Some(0), "{genuine:?}");
+    fs::write(
+        &file,
+        format!("package koven.core\nenum class Result<T, E> {{ Ok(success: T), Err(error: E) }}\n{program}"),
+    )
+    .unwrap();
+    let forged = check();
+    assert_eq!(forged.status.code(), Some(1), "{forged:?}");
+    assert!(
+        String::from_utf8_lossy(&forged.stderr).contains("L0150"),
+        "{forged:?}"
+    );
+}
+
+#[test]
+fn terminal_result_if_cleans_the_real_retained_edge_in_both_entries() {
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/tail_result_if_close.ko");
+    let bound = "val closed = taken.close()";
+    for (body, otherwise, observation, retained_output) in [
+        (bound, "", "close\ndrop success\n", ""),
+        (
+            r#"val closed = taken.close()
+        if (closed is Ok) { println("closed") } else { println("close failed") }"#,
+            r#" else { println("factory failed") }"#,
+            "close\ndrop success\nclosed\n",
+            "factory failed\n",
+        ),
+        (
+            r#"println("kept until scope exit")"#,
+            r#" else { println("factory failed") }"#,
+            "kept until scope exit\ndrop success\n",
+            "factory failed\n",
+        ),
+    ] {
+        let source = fixture.replace(
+            &format!("{bound}\n    }}"),
+            &format!("{body}\n    }}{otherwise}"),
+        );
+        let output = format!(
+            "{observation}drop earlier\nbetween\n{retained_output}drop failure\ndrop earlier\ndone\n"
+        );
+        super::assert_both_native_streams_with_child_timeout(
+            &source,
+            output.as_bytes(),
+            b"",
+            cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+        );
+    }
+}
+
+#[test]
+fn terminal_result_if_cannot_certify_the_other_variant_or_a_later_effect() {
+    use super::{OsStr, TestDirectory, fs, run};
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/tail_result_if_close.ko");
+    let dir = TestDirectory::create();
+    let path = dir.join("main.ko");
+    for source in [
+        fixture
+            .replace("r is Ok", "r is Err")
+            .replace("r.success", "r.error"),
+        fixture.replace(
+            "val closed = taken.close()\n    }",
+            "val closed = taken.close()\n    }\n    println(\"after split\")",
+        ),
+    ] {
+        fs::write(&path, source).unwrap();
+        let checked = run([OsStr::new("check"), path.as_os_str()]);
+        assert_eq!(checked.status.code(), Some(2), "{checked:?}");
+        assert!(
+            String::from_utf8_lossy(&checked.stderr).contains("deferred codegen facts"),
+            "{checked:?}"
+        );
+    }
+}

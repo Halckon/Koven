@@ -7,11 +7,92 @@ use crate::{
     name_resolution::{SymbolKind, UnitReferenceTarget},
     parser::Expression,
     source::Span as SourceSpan,
-    type_checking::{NominalKind, UnitAggregateProjectionKind, UnitTypeKind},
+    type_checking::{
+        Copyability, NominalKind, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitTypeId, UnitTypeKind,
+    },
 };
-use lang_frontend_kernel::input::{Argument, FieldPlace, Op, TypeClass};
+use lang_frontend_kernel::input::{Argument, FieldPlace, Op, Root, TypeClass};
 
 impl Builder<'_> {
+    /// SPEC-0935: taking the active, direct MoveOnly case payload consumes its
+    /// entire owned carrier. Only exact `val` initializers outside loops use
+    /// this path; the caller initializes the destination normally.
+    pub(super) fn move_case_initializer(
+        &mut self,
+        expr: ExpressionId,
+        destination: UnitTypeId,
+    ) -> Result<bool, String> {
+        let Expression::Member {
+            receiver,
+            name_span,
+            safe: false,
+            ..
+        } = *self.src.expression(expr)?.payload()
+        else {
+            return Ok(false);
+        };
+        if self.within_loop()
+            || !matches!(self.src.expression(receiver)?.payload(), Expression::Name)
+        {
+            return Ok(false);
+        }
+        let Some(Val::Place(local, _)) = self.name(receiver)? else {
+            return Ok(false);
+        };
+        let typed = self.src.typed;
+        let slot = &self.locals[local];
+        let expression = self.src.id(expr);
+        let receiver = self.src.id(receiver);
+        let Some(projection) = typed.aggregate_projection(expression) else {
+            return Ok(false);
+        };
+        if slot.root != Root::Owned
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || projection.expression() != expression
+            || projection.receiver() != UnitAggregateProjectionReceiver::Expression(receiver)
+            || projection.ty() != destination
+            || typed.expression_type(expression) != Some(destination)
+            || typed.copyability(destination) != Copyability::MoveOnly
+        {
+            return Ok(false);
+        }
+        let Some(UnitTypeKind::EnumCase { root, case }) = typed
+            .expression_type(receiver)
+            .and_then(|ty| typed.types().get(ty))
+        else {
+            return Ok(false);
+        };
+        if *root != self.type_ids[slot.ty] || typed.copyability(*root) != Copyability::MoveOnly {
+            return Ok(false);
+        }
+        let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(*root) else {
+            return Ok(false);
+        };
+        let Some(nominal) = typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+        else {
+            return Ok(false);
+        };
+        if nominal.kind() != NominalKind::EnumClass
+            || !nominal.enum_cases().iter().any(|variant| {
+                variant.type_symbol() == *case
+                    && variant
+                        .payloads()
+                        .iter()
+                        .any(|field| field.symbol() == projection.field())
+            })
+        {
+            return Ok(false);
+        }
+        // The shadow checks the carrier's whole-root availability and loans;
+        // its CFG already places the operation on the initializer's edge.
+        self.push(Op::Move(local), bytes(name_span));
+        Ok(true)
+    }
+
     /// 被消费的表达式（括号透明）若是移动专属的成员或元素，即部分移出：根为跟踪槽的纯字段链或纯
     /// 元素链投影为一次被拒绝的分量移出；其余形状（临时值根、借用形参与借用局部根、字段与元素
     /// 混合的链、读取跟踪值或含 Nothing 的下标）属于范围外。返回是否投影了分量移出：被拒绝的
