@@ -174,19 +174,12 @@ pub(crate) fn ordinary_route_controls() -> Vec<(String, String, String)> {
         .collect()
 }
 
-// The original 24 observations failed before these tests were narrowed: Single
-// member/override/delegation fail even without For; companion fails in both
-// pipelines without For. Preserve those inputs, without treating rejection as
-// acceptance or extending the ABI here (the shared G3/G10 prerequisites remain).
+// SPEC-0333 closes all 12 original ordinary static routes (member, companion,
+// override, Borrow-only delegation) across both MemoryDocument and rooted Unit.
 fn supported_cases(provider: bool) -> Vec<RouteCase> {
     let all = cases(provider);
     assert_eq!(all.len(), if provider { 8 } else { 4 });
-    let selected = all
-        .into_iter()
-        .filter(|case| case.callee != "Tools.other")
-        .collect::<Vec<_>>();
-    assert_eq!(selected.len(), if provider { 6 } else { 3 });
-    selected
+    all
 }
 
 pub(crate) fn ordinary_route_all_sources() -> Vec<(String, String, String)> {
@@ -204,11 +197,16 @@ pub(crate) fn ordinary_route_all_controls() -> Vec<(String, String, String)> {
 }
 
 #[derive(Debug)]
+pub(super) struct ReceiverProof {
+    pub(super) field: Option<usize>,
+    pub(super) begin: Span,
+    pub(super) end: Span,
+}
+
+#[derive(Debug)]
 struct RouteProof {
     implementation: Span,
-    field: Option<usize>,
-    begin: Span,
-    end: Span,
+    receiver: Option<ReceiverProof>,
 }
 
 fn symbol_span(names: &ValidatedCompilationUnitNames, id: UnitSymbolId) -> Result<Span, Failure> {
@@ -253,7 +251,7 @@ fn unit_route(
         parsed.ast().expressions().get(id).unwrap().span(),
     )
     .map_err(|e| failure("ordinary original Call route resolution", e))?;
-    let (implementation, name) = graph::implementation(sources, parsed)?;
+    let (implementation, name) = graph::implementation(case, sources, parsed)?;
     let UnitCallableTarget::Symbol(selected) = resolved.key().target() else {
         return Err(failure(
             "ordinary actual member implementation Symbol",
@@ -266,76 +264,90 @@ fn unit_route(
         "ordinary Call resolves its exact implementation and route length",
         (selected, resolved.delegation()),
     )?;
-    let field = if case.delegated {
-        let [route] = resolved.delegation() else {
-            unreachable!()
+    let receiver = if case.receiver {
+        let field = if case.delegated {
+            let [route] = resolved.delegation() else {
+                unreachable!()
+            };
+            need(
+                target != resolved.key().target(),
+                "delegation actually changes the selected target",
+                target,
+            )?;
+            let nominal = |ty| match typed.types().get(ty) {
+                Some(UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                }) if arguments.is_empty() => typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|d| d.nominal()),
+                _ => None,
+            };
+            let outer = nominal(route.outer_receiver())
+                .ok_or_else(|| failure("ordinary actual delegation outer type", route))?;
+            let delegate = nominal(route.delegate_receiver())
+                .ok_or_else(|| failure("ordinary actual delegation inner type", route))?;
+            need(
+                call.receiver()
+                    .is_some_and(|r| r.ty() == route.outer_receiver())
+                    && sources.slice(symbol_span(names, outer.symbol())?) == Ok("Host")
+                    && sources.slice(symbol_span(names, delegate.symbol())?) == Ok("Factory"),
+                "actual Call delegates from Host to Factory",
+                route,
+            )?;
+            let slot = one(
+                outer
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, field)| {
+                        (field.symbol() == route.field()).then_some((index, field))
+                    }),
+                "actual resolved delegate field",
+            )?;
+            need(
+                slot.1.name() == "delegate"
+                    && slot.1.ty() == route.delegate_receiver()
+                    && sources.slice(symbol_span(names, route.field())?) == Ok("delegate"),
+                "resolved route is the original typed delegate field",
+                slot,
+            )?;
+            Some(slot.0)
+        } else {
+            need(
+                target == resolved.key().target(),
+                "ordinary static override example requires no target remapping",
+                target,
+            )?;
+            None
         };
+        let receiver = owned
+            .receiver_fact(call.expression())
+            .ok_or_else(|| failure("ordinary original receiver ownership fact", call))?;
         need(
-            target != resolved.key().target(),
-            "delegation actually changes the selected target",
-            target,
+            receiver.kind() == UnitReceiverOwnershipKind::SharedLoan,
+            "ordinary receiver original shared ownership contract",
+            receiver,
         )?;
-        let nominal = |ty| match typed.types().get(ty) {
-            Some(UnitTypeKind::Nominal {
-                declaration,
-                arguments,
-            }) if arguments.is_empty() => typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|d| d.nominal()),
-            _ => None,
-        };
-        let outer = nominal(route.outer_receiver())
-            .ok_or_else(|| failure("ordinary actual delegation outer type", route))?;
-        let delegate = nominal(route.delegate_receiver())
-            .ok_or_else(|| failure("ordinary actual delegation inner type", route))?;
-        need(
-            call.receiver()
-                .is_some_and(|r| r.ty() == route.outer_receiver())
-                && sources.slice(symbol_span(names, outer.symbol())?) == Ok("Host")
-                && sources.slice(symbol_span(names, delegate.symbol())?) == Ok("Factory"),
-            "actual Call delegates from Host to Factory",
-            route,
-        )?;
-        let slot = one(
-            outer
-                .fields()
-                .iter()
-                .enumerate()
-                .filter_map(|(index, field)| {
-                    (field.symbol() == route.field()).then_some((index, field))
-                }),
-            "actual resolved delegate field",
-        )?;
-        need(
-            slot.1.name() == "delegate"
-                && slot.1.ty() == route.delegate_receiver()
-                && sources.slice(symbol_span(names, route.field())?) == Ok("delegate"),
-            "resolved route is the original typed delegate field",
-            slot,
-        )?;
-        Some(slot.0)
+        Some(ReceiverProof {
+            field,
+            begin: receiver.begin_span(),
+            end: receiver.end_span(),
+        })
     } else {
         need(
-            target == resolved.key().target(),
-            "ordinary static override example requires no target remapping",
-            target,
+            target == resolved.key().target()
+                && call.receiver().is_none()
+                && owned.receiver_fact(call.expression()).is_none(),
+            "ordinary companion keeps receiver-free static namespace contract",
+            (target, call.receiver()),
         )?;
         None
     };
-    let receiver = owned
-        .receiver_fact(call.expression())
-        .ok_or_else(|| failure("ordinary original receiver ownership fact", call))?;
-    need(
-        receiver.kind() == UnitReceiverOwnershipKind::SharedLoan,
-        "ordinary receiver original shared ownership contract",
-        receiver,
-    )?;
     Ok(RouteProof {
         implementation,
-        field,
-        begin: receiver.begin_span(),
-        end: receiver.end_span(),
+        receiver,
     })
 }
 
@@ -398,11 +410,12 @@ fn observe(case: &RouteCase, unit: bool) -> Result<(), Failure> {
     let mut resolved_route = None;
     report.query("ordinary original AST route and argument", &actual_call);
     // Queries only record failures. They cannot replace or prevent actual lowering.
-    let lowered = pipeline::unit_observed(
+    let lowered = pipeline::unit_input_observed(
         &sources,
         &parsed,
         "provider.ko",
         &mut report,
+        unit,
         |names, typed, owned, report| {
             source_forms::facts::unit(&sources, &parsed, names, typed, owned, report);
             let proof = unit_route(case, &sources, &parsed, names, typed, owned);
@@ -460,13 +473,10 @@ fn observe(case: &RouteCase, unit: bool) -> Result<(), Failure> {
         lowered.as_ref().map(|(_, entry)| entry)
     );
     let (program, _) = lowered?;
-    if unit {
-        let proof =
-            resolved_route.unwrap_or_else(|| Err(failure("ordinary route observer", "not called")));
-        let checked =
-            proof.and_then(|proof| graph::check(case, &sources, &parsed, &program, &proof));
-        report.query("ordinary independent SSA route and epoch owners", &checked);
-    }
+    let proof =
+        resolved_route.unwrap_or_else(|| Err(failure("ordinary route observer", "not called")));
+    let checked = proof.and_then(|proof| graph::check(case, &sources, &parsed, &program, &proof));
+    report.query("ordinary independent SSA route and epoch owners", &checked);
     let verified =
         crate::ssa::verify::verify_program(&program).map_err(|e| failure("SSA verifier", e));
     report.query("ordinary actual SSA verifier", &verified);
@@ -493,8 +503,7 @@ fn check_cases(provider: bool) {
     assert_eq!(retained.len(), if provider { 8 } else { 4 });
     let mut observations = Vec::new();
     for case in supported_cases(provider) {
-        {
-            let unit = true;
+        for unit in [false, true] {
             let result = observe(&case, unit);
             diagnostic!(
                 "ORDINARY ROUTE CASE {} unit={unit} result={result:?}",
@@ -503,7 +512,7 @@ fn check_cases(provider: bool) {
             observations.push((case.label.clone(), unit, result));
         }
     }
-    assert_eq!(observations.len(), if provider { 6 } else { 3 });
+    assert_eq!(observations.len(), if provider { 16 } else { 8 });
     assert_diagnostic!(
         observations.iter().all(|(_, _, result)| result.is_ok()),
         "{observations:#?}"

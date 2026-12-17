@@ -197,6 +197,80 @@ fn unused_companion_preserves_top_level_and_instance_native_calls() {
     // This control emits an object only; it never links or launches a program.
 }
 
+#[test]
+fn generic_class_companion_does_not_capture_enclosing_type_parameters() {
+    for (text, expected_call, expected_type_args) in [
+        (
+            "class Box<T>(val item: T) {\n\
+                 companion { fun other(number: Int): Int = number }\n\
+             }\n\
+             fun main(): Unit { if (Box.other(7) == 7) { println(\"ok\") } }",
+            "Box.other(7)",
+            0usize,
+        ),
+        (
+            "class Box<T>(val item: T) {\n\
+                 companion { fun <U> identity(own value: U): U = value }\n\
+             }\n\
+             fun main(): Unit { if (Box.identity<Int>(7) == 7) { println(\"ok\") } }",
+            "Box.identity<Int>(7)",
+            1usize,
+        ),
+    ] {
+        let fixture = Fixture::new(text);
+        let inputs = fixture.inputs();
+        let call = fixture
+            .typed
+            .types()
+            .calls()
+            .iter()
+            .find(|call| {
+                fixture
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(call.expression().expression())
+                    .is_ok_and(|node| fixture.sources.slice(node.span()) == Ok(expected_call))
+            })
+            .expect("real selected companion call on generic class");
+        let UnitCallTarget::Symbol(symbol) = call.target() else {
+            panic!("companion call has an actual selected Symbol");
+        };
+        assert!(call.receiver().is_none());
+        assert_eq!(call.instance().type_arguments().len(), expected_type_args);
+        let callable = fixture
+            .typed
+            .types()
+            .signatures()
+            .declarations()
+            .iter()
+            .filter_map(|signature| signature.nominal())
+            .flat_map(|nominal| nominal.companion_members())
+            .find(|callable| {
+                callable.target()
+                    == lang_frontend::type_checking::UnitCallableTarget::Symbol(symbol)
+            })
+            .expect("selected companion signature");
+        assert!(callable.receiver().is_none());
+        assert_eq!(callable.type_parameters().len(), expected_type_args);
+        let directory = TestDirectory::create();
+        let object = directory.join("program.o");
+        emit_native_unit_object(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            &fixture.owned,
+            fixture.entry(),
+            &object,
+        )
+        .expect("companion on generic class lowers without capturing enclosing T");
+        crate::test_support::assert_native_object(&fs::read(&object).expect("real native object"));
+        assert_no_sibling_temporary(&directory.0);
+    }
+}
+
 fn directory_bytes(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
     let mut entries = fs::read_dir(directory)
         .expect("owned directory")

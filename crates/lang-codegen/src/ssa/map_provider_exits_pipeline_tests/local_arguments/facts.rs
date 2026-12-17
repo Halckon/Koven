@@ -33,7 +33,7 @@ mod route {
         typed: &CompilationUnitTypes,
         owned: &CompilationUnitOwnership,
         call: &UnitCallDescriptor,
-    ) -> Result<Receiver, Failure> {
+    ) -> Result<Option<Receiver>, Failure> {
         let UnitCallTarget::Symbol(selected) = call.target() else {
             return Err(failure(
                 "local argument member original Symbol target",
@@ -59,10 +59,19 @@ mod route {
         need(
             symbol_span(names, implementation)? == input.factory.name
                 && resolved.delegation().len() == usize::from(case.delegated)
-                && call.receiver().is_some(),
-            "local argument exact selected Factory.other implementation",
+                && call.receiver().is_some() == case.receiver,
+            "local argument exact selected route other implementation",
             (call, resolved.key()),
         )?;
+        if !case.receiver {
+            need(
+                target == resolved.key().target()
+                    && owned.receiver_fact(call.expression()).is_none(),
+                "local argument companion keeps receiver-free static contract",
+                target,
+            )?;
+            return Ok(None);
+        }
         let field = if case.delegated {
             let [route] = resolved.delegation() else {
                 unreachable!()
@@ -119,11 +128,11 @@ mod route {
             "local argument member shared receiver contract",
             receiver,
         )?;
-        Ok(Receiver {
+        Ok(Some(Receiver {
             field,
             begin: receiver.begin_span(),
             end: receiver.end_span(),
-        })
+        }))
     }
 }
 use super::super::{
@@ -211,9 +220,7 @@ pub(super) fn unit(
         .call(expression(input.call))
         .ok_or_else(|| failure("local argument qualified actual Call", input.call))?;
     let receiver = if case.route {
-        Some(route::check(
-            case, sources, parsed, input, names, typed, owned, call,
-        )?)
+        route::check(case, sources, parsed, input, names, typed, owned, call)?
     } else {
         None
     };
