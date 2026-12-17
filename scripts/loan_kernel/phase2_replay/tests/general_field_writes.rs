@@ -25,7 +25,11 @@ fun takev(own v: V) {}\n\
 fun lookv(v: V) {}\n\
 class L(var xs: MutableList<Int>, var n: Int)\n\
 fun bumpr(inout r: IntRange) {}\n\
-fun lookr(r: IntRange) {}\n";
+fun lookr(r: IntRange) {}\n\
+class G(val r: R, var s: R)\n\
+fun lookrr(r: R) {}\n\
+fun bumprr(inout r: R) {}\n\
+fun eat(own r: R): Int = 1\n";
 
 const C: &str = "val c = C(1, 2, R(1));";
 
@@ -201,8 +205,16 @@ fn a_write_conflicts_with_a_whole_root_borrow_local() {
 #[test]
 fn unprojectable_writes_stay_out_of_scope() {
     for (function, reason) in [
-        // 前端接受：移动专属字段的写入须回收旧值。
-        ("fun f() { $C c.r = R(2) }", "writes a move-only field"),
+        // 移动专属字段的右值跨块或形成 lambda（SPEC-1007）：右值与目标都出错时前端只报右值，内核只在
+        // 同块中识别右值的拒绝。
+        (
+            "fun f(b: Boolean, own x: R) { $C c.r = if (b) { x } else { R(1) } }",
+            "move-only field write with a branching value",
+        ),
+        (
+            "fun f() { $C c.r = { R(1) }() }",
+            "move-only field write with a branching value",
+        ),
         // 前端接受：调用实参求值之中的写入。
         (
             "fun f() { $C lookn(if (true) { c.n = 1; 0 } else { 0 }) }",
@@ -278,5 +290,78 @@ fn copies_of_a_written_copyable_local_stay_in_scope() {
         "fun f() { var n: Int? = 1; lookn(n!!); n = 2 }",
     ] {
         assert_eq!(judged(function), None, "{function}");
+    }
+}
+
+#[test]
+fn a_move_only_field_write_consumes_its_value() {
+    // SPEC-1007：移动专属字段的写入与 Copyable 字段相同（可写、无借用冲突、根可用，不改变可用性）：
+    // 分量从不单独移出（L0132），字段不会单独不可用，旧值的回收不影响所有权判定。右值先被移入字段。
+    for (function, expected) in [
+        ("fun f() { $C c.r = R(2) }", None),
+        ("fun f() { $C c.r = R(2); look(c) }", None),
+        ("fun f(own c: C) { c.r = R(2); take(c) }", None),
+        ("fun f(inout c: C) { c.r = R(2) }", None),
+        ("fun f() { $C bumprr(&c.r); c.r = R(3) }", None),
+        // L0134：Borrow 形参的字段、`val` 字段。
+        ("fun f(c: C) { c.r = R(2) }", Some(("LOAN_IMMUTABLE", 14))),
+        (
+            "fun f() { val g = G(R(1), R(2)); g.r = R(3) }",
+            Some(("LOAN_IMMUTABLE", 33)),
+        ),
+        // L0131 `c.r`：根已移出（含只在一个分支中移出）。
+        (
+            "fun f() { $C take(c); c.r = R(2) }",
+            Some(("LOAN_UNAVAILABLE", 42)),
+        ),
+        (
+            "fun f(c: Boolean) { val d = C(1, 2, R(1)); if (c) { take(d) }; d.r = R(2) }",
+            Some(("LOAN_UNAVAILABLE", 63)),
+        ),
+        // L0131 `r`：右值被移入字段。
+        (
+            "fun f() { $C val r = R(5); c.r = r; lookrr(r) }",
+            Some(("LOAN_UNAVAILABLE", 63)),
+        ),
+        (
+            "fun f() { $C val r = R(5); c.r = r; c.r = r }",
+            Some(("MOVE_UNAVAILABLE", 62)),
+        ),
+        (
+            "fun f(own r: R) { $C c.r = r; lookrr(r) }",
+            Some(("LOAN_UNAVAILABLE", 57)),
+        ),
+        // L0133 `r`：从 Borrow 形参移出。
+        ("fun f(r: R) { $C c.r = r }", Some(("MOVE_BORROWED", 43))),
+        // L0135 `c.r`：借用局部持有期间写入同一字段。
+        (
+            "fun f() { $C borrow val y = c.r; c.r = R(3); lookrr(y) }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_rejected_right_hand_side_skips_the_target_check() {
+    // SPEC-1007：右值求值中已有诊断的赋值，前端不再检查其目标（`finish_assignment`），只报右值；目标
+    // 不可写（L0134）或与借用局部冲突（L0135）不报。Copyable 字段写入原先即为区间不同。
+    for (function, expected) in [
+        (
+            "fun f(c: C, own x: R) { eat(x); c.n = eat(x) }",
+            Some(("MOVE_UNAVAILABLE", 42)),
+        ),
+        (
+            "fun f(c: C, own x: R) { eat(x); c.r = x }",
+            Some(("MOVE_UNAVAILABLE", 38)),
+        ),
+        ("fun f(c: C, x: R) { c.r = x }", Some(("MOVE_BORROWED", 26))),
+        (
+            "fun f(own x: R) { $C borrow val y = c.r; eat(x); c.r = x; lookrr(y) }",
+            Some(("MOVE_UNAVAILABLE", 75)),
+        ),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
     }
 }

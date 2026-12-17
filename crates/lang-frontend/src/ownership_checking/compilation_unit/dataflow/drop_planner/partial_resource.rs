@@ -11,8 +11,9 @@ use early_exit::{EarlySite, OutputSite, early_exit};
 pub(super) mod fresh_loop;
 mod multi;
 mod observation;
+mod peer_exit;
 use observation::MemberObservationSite;
-mod receiver_move;
+pub(super) mod receiver_move;
 use receiver_move::observe_normal_resource_receiver_move;
 mod reinit;
 use reinit::{PartialResourceReinitEdge, observe_partial_reinit_edge};
@@ -26,7 +27,7 @@ use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::DeclarationId,
     ownership_checking::{UnitCallArgumentOwnershipKind, UnitValueDeliveryKind},
-    parser::{Expression, Statement, StringPart},
+    parser::{Expression, Statement},
     type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitCallableTarget},
 };
 
@@ -237,42 +238,8 @@ fn partial_edges_with_implicit(
     })
 }
 
-pub(super) fn static_output(
-    checker: &Checker<'_>,
-    expression: ExpressionId,
-) -> Option<ExpressionId> {
-    let call_id = checker.unit_expression(expression);
-    let call = checker.typed.call(call_id)?;
-    if !call.prints_line()
-        || call.aborts()
-        || call.receiver().is_some()
-        || call.result_source() != crate::type_checking::CallableResultSource::Owned
-        || Some(call.return_type()) != checker.typed.types().builtin(BuiltinType::Unit)
-        || checker.call_dispatch.get(&call_id) != Some(&true)
-    {
-        return None;
-    }
-    let ast = checker.parsed.ast().expressions();
-    let Ok(node) = ast.get(expression) else {
-        return None;
-    };
-    let Expression::Call { arguments, .. } = node.payload() else {
-        return None;
-    };
-    let [argument] = arguments.as_slice() else {
-        return None;
-    };
-    let value = ast.get(argument.value).ok()?;
-    let operand = checker.unit_expression(argument.value);
-    (argument.named_prefix.is_none()
-        && argument.mode_marker.is_none()
-        && checker.completed_arguments.contains(&operand)
-        && checker.typed.expression_type(operand)
-            == checker.typed.types().builtin(BuiltinType::String)
-        && matches!(value.payload(), Expression::String { parts, .. }
-            if parts.iter().all(|part| matches!(part, StringPart::Text(_)))))
-    .then_some(argument.value)
-}
+mod output;
+pub(super) use output::static_output;
 
 fn sole_common_exit(
     checker: &Checker<'_>,
@@ -328,10 +295,17 @@ use std::{cell::OnceCell, collections::BTreeMap};
 struct ResultSite {
     propagation: UnitExpressionId,
     derived: Option<ResultRootSite>,
+    second: Option<ResultRootSite>,
+    third: Option<(UnitSymbolId, MemberObservationSite)>,
+    next_close: Option<UnitExpressionId>,
+    late_peers: Option<[UnitExpressionId; 2]>,
+    suffix: Option<observation::suffix_receipt::Site>,
     call: UnitExpressionId,
     output: Option<OutputSite>,
     observation: Option<UnitExpressionId>,
     member_observation: Option<MemberObservationSite>,
+    tail_output: Option<UnitExpressionId>,
+    comparison_tail: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -409,9 +383,12 @@ pub(super) struct Preparation {
     pub(super) loop_receipts:
         BTreeMap<UnitExpressionId, crate::ownership_checking::PreparedLoopResource>,
     pending: Option<ReturnCandidate>,
+    late_peer_rows: [Option<peer_exit::PeerExit>; 2],
+    suffix_binding: Option<ValueState>,
+    suffix_finished: Option<observation::suffix_receipt::ObservedSuffix>,
     observations: BTreeMap<UnitExpressionId, Option<OwnedValue>>,
-    member_returns: BTreeMap<UnitExpressionId, Option<OwnedValue>>,
-    member_error_exits: BTreeMap<UnitExpressionId, Option<(UnitExpressionId, OwnedValue)>>,
+    member_returns: BTreeMap<UnitExpressionId, Option<observation::MemberReturn>>,
+    member_error_exits: BTreeMap<UnitExpressionId, Option<observation::MemberErrorExit>>,
     reinit: Option<Box<ReinitWatch>>,
     completed: BTreeMap<UnitExpressionId, super::super::super::PreparedPartialResource>,
 }
@@ -421,7 +398,7 @@ pub(super) struct ReturnCandidate {
     edge: PartialResourceEdges,
     frontier: usize,
     early_drop: Option<PlannerDropFact>,
-    propagation_drop: Option<PlannerDropFact>,
+    propagation_drops: Vec<PlannerDropFact>,
 }
 
 impl Preparation {
@@ -560,7 +537,7 @@ impl Preparation {
         let control = checker.unit_expression(id);
         let explicit = match arms {
             [Some(then), Some(otherwise)] => Some([then, otherwise]),
-            [Some(_), None] if incoming.values.len() == 1 => None,
+            [Some(_), None] if matches!(incoming.values.len(), 1..=3) => None,
             _ => return,
         };
         if let Some(arms) = explicit
@@ -600,6 +577,7 @@ impl Preparation {
                 .get_or_insert_with(|| sites(checker))
                 .get(&control)
                 .copied()
+            && site.result.is_none()
             && let Some([first, second]) = site.sequential
         {
             self.observe_sequential_columns(
@@ -618,7 +596,68 @@ impl Preparation {
         if !matches!(incoming.values.len(), 1..=3) {
             return;
         }
-        let root = earlier.symbol;
+        let candidate = self
+            .sites
+            .get_or_insert_with(|| sites(checker))
+            .get(&control)
+            .copied();
+        if let Some(site) = candidate
+            && let Some([_, second]) = site.sequential
+            && control == second
+            && site.result.is_some()
+        {
+            self.observe_second_close(
+                checker,
+                control,
+                (arms, incoming, states),
+                (facts_written, branch_facts, receiver_index),
+            );
+            return;
+        }
+        let result = candidate.and_then(|site| site.result);
+        let root = if let Some((root, member)) = result.and_then(|site| site.third) {
+            let [a, b, c] = incoming.values.as_slice() else {
+                return;
+            };
+            let Some((first, second)) = result.and_then(|site| site.derived.zip(site.second))
+            else {
+                return;
+            };
+            let conditional = if result.is_some_and(|site| site.late_peers.is_some()) {
+                a.symbol
+            } else if candidate.is_some_and(|site| site.sequential.is_some()) {
+                b.symbol
+            } else {
+                root
+            };
+            if a.symbol != first.root
+                || b.symbol != second.root
+                || c.symbol != root
+                || then.position(conditional).is_some()
+                || !checker.entered_calls.contains(&second.factory)
+                || checker.call_dispatch.get(&second.factory) != Some(&true)
+                || !checker.completed_arguments.contains(&second.argument)
+                || !checker.entered_calls.contains(&member.call)
+            {
+                return;
+            }
+            conditional
+        } else if let Some(second) = result.and_then(|site| site.second) {
+            let [first, actual] = incoming.values.as_slice() else {
+                return;
+            };
+            if actual.symbol != second.root
+                || first.origin == actual.origin
+                || !checker.entered_calls.contains(&second.factory)
+                || checker.call_dispatch.get(&second.factory) != Some(&true)
+                || !checker.completed_arguments.contains(&second.argument)
+            {
+                return;
+            }
+            actual.symbol
+        } else {
+            earlier.symbol
+        };
         let absent = match (
             then.position(root).is_none(),
             otherwise.position(root).is_none(),
@@ -646,6 +685,8 @@ impl Preparation {
         {
             return;
         }
+        self.suffix_binding = None;
+        self.suffix_finished = None;
         if self.pending.take().is_some() {
             return;
         }
@@ -662,13 +703,14 @@ impl Preparation {
                 edge,
                 frontier: facts_written,
                 early_drop: None,
-                propagation_drop: None,
+                propagation_drops: Vec::new(),
             });
             return;
         }
         let (call, inner) = if let Some(result) = site.result {
-            if !matches!(incoming.values.len(), 1 | 2)
+            if !matches!(incoming.values.len(), 1..=3)
                 || reinit.is_some()
+                || result.comparison_tail && result.second.is_none_or(|second| second.root != root)
                 || !arms[absent].is_some_and(|arm| {
                     continuation::matches_transfer(
                         checker,
@@ -681,8 +723,10 @@ impl Preparation {
                     // Successful propagation installs exactly the payload binding;
                     // the original carrier is no longer live. The acquisition Err
                     // already exits through ordinary Result cleanup, before this split.
-                    incoming.values.len() != 1
-                        || root != derived.root
+                    incoming.values.len()
+                        != 1 + usize::from(result.second.is_some())
+                            + usize::from(result.third.is_some())
+                        || earlier.symbol != derived.root
                         || matches!(derived.carrier, ResultRootCarrier::Named(carrier)
                             if incoming.position(carrier).is_some())
                         || !checker.entered_calls.contains(&derived.factory)
@@ -697,7 +741,7 @@ impl Preparation {
                     incoming.values.len() != 1
                         || self.observations.get(&call).and_then(Option::as_ref) != Some(earlier)
                 })
-                || self.refuses_member_observation(result.member_observation, incoming, earlier)
+                || self.refuses_member_observation(result.member_observation, earlier)
             {
                 return;
             }
@@ -744,250 +788,36 @@ impl Preparation {
         ) else {
             return;
         };
-        let propagation_drop = if let Some(result) = site.result {
+        let propagation_drops = if let Some(result) = site.result {
             let point = PlannerDropPoint::ControlTransfer(result.propagation.expression());
-            let mut observed = branch_facts
+            let observed = branch_facts
                 .iter()
                 .copied()
-                .filter(|fact| fact.point() == point);
-            let expected = edge.unaffected.first().map(|value| {
-                PlannerDropFact::new(point, PlannerDropTarget::Named(value.symbol), value.origin)
-            });
-            let row = observed.next();
-            if row != expected || observed.next().is_some() {
+                .filter(|row| row.point() == point)
+                .collect::<Vec<_>>();
+            if edge.unaffected.len() > 1 + usize::from(result.third.is_some())
+                || !exit_order::matches_ordinary_rows(
+                    point,
+                    &edge.unaffected,
+                    observed.iter().copied(),
+                )
+            {
                 return;
             }
-            row
+            observed
         } else {
-            None
+            Vec::new()
         };
+        if site.result.is_some_and(|row| row.late_peers.is_some()) {
+            self.late_peer_rows = [None, None];
+        }
         self.pending = Some(ReturnCandidate {
             site,
             edge,
             frontier: facts_written,
             early_drop: None,
-            propagation_drop,
+            propagation_drops,
         });
-    }
-
-    pub(super) fn take_return(
-        &mut self,
-        checker: &Checker<'_>,
-        id: ExpressionId,
-        state: &ValueState,
-        prior_facts: &[PlannerDropFact],
-    ) -> Option<ReturnCandidate> {
-        let returned = checker.unit_expression(id);
-        let candidate = self.pending.take()?;
-        let ReturnCandidate {
-            site,
-            edge,
-            frontier,
-            early_drop,
-            ..
-        } = &candidate;
-        if !checker.diagnostics.is_empty() || state.values != edge.unaffected || !settled(state) {
-            return None;
-        }
-        if let Some([first, second]) = site.sequential
-            && (edge.control != first
-                || edge
-                    .additional
-                    .as_ref()
-                    .and_then(|column| column.split)
-                    .map(|(control, _)| control)
-                    != Some(second))
-        {
-            return None;
-        }
-        if site.returned == returned && site.result.is_some_and(|row| row.output.is_none()) {
-            // The source index ruled out any additional exit. Ordinary lowering
-            // still owns its temporary cleanup; it may not drop a named owner
-            // or discharge anything at a different control transfer here.
-            return continuation::ordinary_tail_facts(prior_facts.get(*frontier..)?)
-                .then_some(candidate);
-        }
-        let (output, preceding) = match (site.early, *early_drop) {
-            (Some(early), None) if early.returned == returned => (early.early_output, None),
-            (Some(early), Some(drop)) if site.returned == returned => {
-                (early.late_output, Some((early.early_output, drop)))
-            }
-            (None, None) if site.returned == returned && site.result.is_some() => {
-                (site.result?.output?, None)
-            }
-            (None, None) if site.returned == returned => (
-                sole_common_exit(
-                    checker,
-                    site.sequential.map_or(edge.control, |[_, second]| second),
-                    returned,
-                )?,
-                None,
-            ),
-            _ => return None,
-        };
-        let is_output = |fact: &PlannerDropFact, (statement, call, literal): OutputSite| {
-            fact.target() == PlannerDropTarget::Temporary(literal)
-                && [
-                    PlannerDropPoint::AfterStatement(statement),
-                    PlannerDropPoint::AfterExpression(call),
-                    PlannerDropPoint::AfterExpression(literal),
-                    PlannerDropPoint::CallReturn(call),
-                ]
-                .contains(&fact.point())
-        };
-        let tail = prior_facts.get(*frontier..)?;
-        if preceding.is_some_and(|(_, row)| tail.iter().filter(|fact| **fact == row).count() != 1)
-            || tail.iter().any(|fact| {
-                !is_output(fact, output)
-                    && !preceding
-                        .is_some_and(|(prefix, row)| *fact == row || is_output(fact, prefix))
-            })
-        {
-            return None;
-        }
-        Some(candidate)
-    }
-
-    pub(super) fn seal_return(
-        &mut self,
-        checker: &Checker<'_>,
-        id: ExpressionId,
-        candidate: ReturnCandidate,
-        actual: &[PlannerDropFact],
-    ) {
-        let ReturnCandidate {
-            site,
-            edge,
-            frontier,
-            early_drop,
-            propagation_drop,
-        } = candidate;
-        let (preceding, additional_rank) = {
-            let primary = (edge.original_rank, &edge.retained);
-            let mut ranked = [primary; 2];
-            let count = if let Some(additional) = &edge.additional {
-                ranked[1] = (additional.rank, &additional.retained);
-                2
-            } else {
-                1
-            };
-            let Some(order) =
-                exit_order::checked_exit_order(id, &edge.unaffected, &ranked[..count], actual)
-            else {
-                return;
-            };
-            let mut preceding = None;
-            let mut added = None;
-            for (rank, lane) in order.enumerate() {
-                if lane == exit_order::ExitLane::Conditional(edge.retained.symbol) {
-                    preceding = Some(rank);
-                }
-                if edge.additional.as_ref().is_some_and(|column| {
-                    lane == exit_order::ExitLane::Conditional(column.retained.symbol)
-                }) {
-                    added = Some(rank);
-                }
-            }
-            let Some(preceding) = preceding else {
-                return;
-            };
-            (preceding, added)
-        };
-        let returned = checker.unit_expression(id);
-        if site.early.is_some_and(|early| early.returned == returned) {
-            let [row] = actual else {
-                return;
-            };
-            if early_drop.is_none() {
-                self.pending = Some(ReturnCandidate {
-                    site,
-                    edge,
-                    frontier,
-                    early_drop: Some(*row),
-                    propagation_drop,
-                });
-            }
-            return;
-        }
-        if site.returned != returned {
-            return;
-        }
-        let early = match (site.early, early_drop) {
-            (Some(site), Some(drop)) => Some((site.control, drop.into_unit(checker.source_unit))),
-            (None, None) => None,
-            _ => return,
-        };
-        let root = edge.retained.symbol;
-        let Some(resource) = checker.typed.symbol_type(root) else {
-            return;
-        };
-        let additional = match (additional_rank, edge.additional) {
-            (Some(rank), Some(column)) => {
-                let Some(callee) = column.transfer.free_declaration() else {
-                    return;
-                };
-                Some(super::super::super::PreparedResourceColumn {
-                    root: column.retained.symbol,
-                    original: column.retained.origin,
-                    resource: column.resource,
-                    call: column.transfer.call,
-                    argument: column.transfer.argument,
-                    callee,
-                    rank,
-                    split: column.split.map(|(control, arm)| {
-                        (
-                            UnitOwnershipDeferredFact::new(
-                                control,
-                                OwnershipDeferredReason::ResourceLifetime,
-                            ),
-                            arm,
-                        )
-                    }),
-                })
-            }
-            (None, None) => None,
-            _ => return,
-        };
-        self.completed.insert(
-            edge.control,
-            super::super::super::PreparedPartialResource {
-                callable: site.callable,
-                control: edge.control,
-                marker: UnitOwnershipDeferredFact::new(
-                    edge.control,
-                    OwnershipDeferredReason::ResourceLifetime,
-                ),
-                reinit: edge
-                    .reinit
-                    .map(|inner| super::super::super::PreparedResourceReinit {
-                        marker: UnitOwnershipDeferredFact::new(
-                            inner.control,
-                            OwnershipDeferredReason::ResourceLifetime,
-                        ),
-                        replacement_arm: inner.replacement_arm,
-                        assignment: inner.assignment,
-                        formation: inner.formation,
-                        replacement: inner.replacement.origin,
-                    }),
-                additional,
-                returned: site.returned,
-                propagation: site.result.map(|row| row.propagation),
-                propagation_drop: propagation_drop.map(|row| row.into_unit(checker.source_unit)),
-                early,
-                absent_arm: edge.absent_arm,
-                root,
-                original: edge.retained.origin,
-                resource,
-                call: edge.transferred.call,
-                argument: edge.transferred.argument,
-                callee: edge.transferred.target,
-                preceding,
-                ordinary: actual
-                    .iter()
-                    .map(|fact| fact.into_unit(checker.source_unit))
-                    .collect(),
-            },
-        );
     }
 
     pub(super) fn into_receipts(

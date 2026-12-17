@@ -5,9 +5,10 @@
 //! 捕获按绑定建槽（L3b）：共享捕获为不可变的 `Root::Shared`（体内移出即 L0133），mutating 捕获为
 //! 可变局部，move 捕获为体拥有的不可变局部。move closure 体内移出移动专属捕获 Guide 未作规定
 //! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
-//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
+//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）；以共享捕获为根
+//! 的字段链赋值例外，由内核按 Shared 根拒绝（SPEC-1011）。
 use super::source::bytes;
-use super::{Builder, Source};
+use super::{Builder, Lambda, Source};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -15,7 +16,7 @@ use crate::{
     source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
-use lang_frontend_kernel::input::{Edge, Op, Root};
+use lang_frontend_kernel::input::{BlockId, Edge, Op, Root};
 
 /// 捕获在 lambda 体内的绑定（闭包捕获 L3b）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,15 +108,32 @@ impl Builder<'_> {
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
         let block = self.current;
-        // 循环内形成的 lambda 不参与捕获检查的合并规则（SPEC-0990，见 `Projection::check`）。
-        let formed = (!self.within_loop()).then(|| bytes(span));
-        self.lambdas.push((block, formed, projection.input));
-        self.lambdas.extend(
-            projection
-                .lambdas
-                .into_iter()
-                .map(|(at, input)| (block, at, input)),
-        );
+        // 循环内形成的 lambda 只在外层首轮的拒绝上参与捕获检查的合并规则（SPEC-0990/1012，见
+        // `Projection::check`）。
+        let looped = self.within_loop();
+        // 词法外层循环头：体被拒绝时这些循环在前端不做回边检查（SPEC-0996）。
+        let loops: Vec<BlockId> = self.loops.iter().rev().map(|l| l.header).collect();
+        self.lambdas.push((
+            block,
+            Lambda {
+                formed: bytes(span),
+                looped,
+                loops: loops.clone(),
+                input: projection.input,
+                bodies: projection.bodies,
+            },
+        ));
+        // 嵌套 lambda 的体出错同样属于这些循环的体。
+        self.lambdas
+            .extend(projection.lambdas.into_iter().map(|lambda| {
+                (
+                    block,
+                    Lambda {
+                        loops: loops.clone(),
+                        ..lambda
+                    },
+                )
+            }));
         Ok(())
     }
 
@@ -161,8 +179,26 @@ impl Builder<'_> {
                 assigned.push(*target);
             }
         }
+        // 以共享捕获为根的字段链赋值：体内的根是不可变的 Shared 根，写入由内核拒绝（前端 L0135 在
+        // 赋值目标）（SPEC-1011）。目标与它的直接 receiver（`exclusive_places` 一并列出）都放行。
+        let mut field_writes = Vec::new();
+        for &target in &assigned {
+            if self
+                .field_chain_root(target)?
+                .is_some_and(|root| captures.contains(&(root, Binding::Shared)))
+            {
+                field_writes.push(target);
+                if let Expression::Member { receiver, .. } = self.src.expression(target)?.payload()
+                {
+                    field_writes.push(*receiver);
+                }
+            }
+        }
         let exclusive = self.exclusive_places((span.start(), span.end()))?;
         for &place in assigned.iter().chain(&exclusive) {
+            if field_writes.contains(&place) {
+                continue;
+            }
             let allowed = match self.symbol_of(place)? {
                 Some(symbol) if self.declared_within(symbol, span)? => true,
                 Some(symbol) => {

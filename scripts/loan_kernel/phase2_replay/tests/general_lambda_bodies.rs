@@ -350,10 +350,93 @@ fn a_lambda_with_an_unavailable_capture_is_not_checked() {
             "fun f(c: Boolean) { val y = Res(1); while (c) { val g = move { val z = Res(2); eat(z); look(z); look(y) }; keepm(g) } }",
             Some(("LOAN_UNAVAILABLE", 92)),
         ),
+        // SPEC-1012：循环中形成的 lambda，捕获的先前移出在 lambda 之前（循环前、同轮更早处或分支
+        // 中）时首轮已不可用，前端同样不查体（体内 `eat(y)` 的 L0133 不报），报 `b` 的首次引用。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); eat(b); while (c) { run({ eat(y); look(b) }) } }",
+            Some(("LOAN_UNAVAILABLE", 87)),
+        ),
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); run({ eat(y); look(b) }) } }",
+            Some(("LOAN_UNAVAILABLE", 87)),
+        ),
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { if (c) { eat(b) } else { pi(1) }; run({ eat(y); look(b) }) } }",
+            Some(("LOAN_UNAVAILABLE", 113)),
+        ),
+        // 对照：移出在 lambda 之后，只经回边不可用；前端首轮照常检查体，报 L0133（@70）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { run({ eat(y); look(b) }); eat(b) } }",
+            Some(("MOVE_BORROWED", 70)),
+        ),
+        // 前端不查的体包括其中嵌套的 lambda（SPEC-1010 复查）：内层 `eat(v)` 的 L0133 不报。
+        (
+            "fun f() { val v = Res(1); val y = Res(2); val t = y; run({ run({ eat(v) }); look(y) }) }",
+            Some(("LOAN_UNAVAILABLE", 81)),
+        ),
+        (
+            "fun f() { val v = Res(1); val y = Res(2); val t = y; run({ look(y); run({ eat(v) }) }) }",
+            Some(("LOAN_UNAVAILABLE", 64)),
+        ),
         // 对照：失败的捕获属于后一个 lambda，前一个 lambda 的体照常报 L0133（@54）。
         (
             "fun f(own b: Res) { val y = Res(1); eat(y); run({ eat(b) }); run({ look(y) }) }",
             Some(("MOVE_BORROWED", 54)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_loop_whose_lambda_body_fails_skips_the_back_edge_check() {
+    // SPEC-0996：循环体（含其中形成的 lambda 的体）有错误时，前端不再报回边造成的不可用。循环内
+    // lambda 体移出共享捕获（L0133 @78）时，`eat(b)` 的下一轮再次移出不报。
+    judged(&[
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); run({ eat(y) }) } }",
+            Some(("MOVE_BORROWED", 78)),
+        ),
+        // 对照：lambda 体无错时照常报回边（L0131 @64，移出处）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); run({ look(y) }) } }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
+        // 出错的 lambda 在内层循环：内外两层循环体都有错误，外层的回边同样不报。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); while (c) { run({ eat(y) }) } } }",
+            Some(("MOVE_BORROWED", 90)),
+        ),
+        // 出错的 lambda 在另一个循环：前一个循环的回边照常报（L0131 @64）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b) }; while (c) { run({ eat(y) }) } }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
+        // 体内无错的内层循环照常做回边检查，并报此前在外层移出的值（前端 L0131 @64、@87）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); run({ eat(y) }); while (c) { } } }",
+            Some(("MOVE_UNAVAILABLE", 64)),
+        ),
+        (
+            "fun f(own d: Res, c: Boolean) { val y = Res(1); while (c) { while (c) { look(d) }; eat(d); run({ eat(y) }); while (c) { } } }",
+            Some(("LOAN_UNAVAILABLE", 87)),
+        ),
+        // 移出前的内层循环里的读取只经外层回边被拒绝，前端不报（只报 L0133 @101）。
+        (
+            "fun f(own d: Res, c: Boolean) { val y = Res(1); while (c) { while (c) { look(d) }; eat(d); run({ eat(y) }) } }",
+            Some(("MOVE_BORROWED", 101)),
+        ),
+        // 出错的 lambda 在 break 分支、或循环有 continue：按词法所在循环判定（前端只报 L0133）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); if (c) { run({ eat(y) }); break } } }",
+            Some(("MOVE_BORROWED", 87)),
+        ),
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { eat(b); if (c) { continue }; run({ eat(y) }) } }",
+            Some(("MOVE_BORROWED", 99)),
+        ),
+        // 移出在体内无错的内层循环中：内层照常报（L0131 @76）。
+        (
+            "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { while (c) { eat(b) }; run({ eat(y) }) } }",
+            Some(("MOVE_UNAVAILABLE", 76)),
         ),
     ]);
 }

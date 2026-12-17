@@ -23,6 +23,9 @@ pub(super) struct WhenArm {
     symbol: UnitSymbolId,
     entry: usize,
     take: Option<(ExpressionId, OwnedValue)>,
+    // A function-tail Result test must preserve all earlier owner generations
+    // through nested joins, before value-state compression.
+    tail_prior_len: usize,
     invalid: bool,
 }
 
@@ -37,6 +40,8 @@ struct WhenEdge {
     custody: Custody,
 }
 
+mod tail_result;
+
 impl WhenArm {
     fn exact(current: &OwnedValue, incoming: &OwnedValue) -> bool {
         current.indexed_generation.is_none()
@@ -50,6 +55,7 @@ impl WhenArm {
             symbol,
             entry,
             take: None,
+            tail_prior_len: 0,
             invalid: state
                 .position(symbol)
                 .is_none_or(|i| !Self::exact(&state.values[i], incoming)),
@@ -70,6 +76,17 @@ impl WhenArm {
 
     pub(super) fn observe_join(&mut self, states: &[ValueState]) {
         if states.len() > 1 {
+            if self.tail_prior_len != 0 {
+                let Some(prefix) = states[0].values.get(..self.tail_prior_len) else {
+                    self.invalid = true;
+                    return;
+                };
+                self.invalid |= states[1..].iter().any(|edge| {
+                    edge.values.get(..self.tail_prior_len).is_none_or(|prior| {
+                        !prior.iter().zip(prefix).all(|(a, b)| Self::exact(a, b))
+                    })
+                });
+            }
             let first = states[0].position(self.symbol).is_some();
             self.invalid |= states[1..]
                 .iter()
@@ -504,6 +521,7 @@ impl DropPlanner<'_, '_> {
         {
             self.partial_resource.when_join = super::when_resource::Candidate::observe(
                 self.checker,
+                &self.loan_region_index,
                 id,
                 (consumed, retained, take),
                 incoming,

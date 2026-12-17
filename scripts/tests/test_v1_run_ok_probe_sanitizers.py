@@ -435,6 +435,66 @@ access:
             with self.subTest(changed=original), self.assertRaises(ValueError):
                 release.rooted_result_entry(llvm.replace(original, changed, 1), "app.main", instrumented=True)
 
+    def test_result_wrapper_accepts_display_error_formatter(self):
+        name = "f3.koven.main.d37"
+        display = "f4.koven.koven.text.ParseError.toString.s121"
+        base = (
+            "%koven.string.t0 = type { ptr, i64, i64 }\n"
+            "%koven.enum.t16 = type { i32, [2 x i32] }\n"
+            "define %koven.string.t0 @" + display + "(ptr %self) {\n"
+            "entry:\n"
+            "  ret %koven.string.t0 zeroinitializer\n"
+            "}\n"
+            "define %koven.enum.t16 @" + name + "() {\n"
+            "entry:\n"
+            "  ret %koven.enum.t16 zeroinitializer\n"
+            "}\n"
+            "define i32 @main() {\n"
+            "entry:\n"
+            "  %result.payload.owner = alloca %koven.enum.t16, align 8\n"
+            "  %result = call %koven.enum.t16 @" + name + "()\n"
+            "  %result.tag = extractvalue %koven.enum.t16 %result, 0\n"
+            "  %result.is_err = icmp eq i32 %result.tag, 1\n"
+            "  br i1 %result.is_err, label %result.err, label %result.cleanup\n"
+            "result.err:\n"
+            "  store %koven.enum.t16 %result, ptr %result.payload.owner, align 4\n"
+            "  %result.payload = getelementptr inbounds nuw %koven.enum.t16, ptr %result.payload.owner, i32 0, i32 1\n"
+            "  %result.error = getelementptr inbounds nuw %koven.t15, ptr %result.payload, i32 0, i32 0\n"
+            "  %result.formatted = call %koven.string.t0 @" + display + "(ptr %result.error)\n"
+            "  %result.text.bytes = extractvalue %koven.string.t0 %result.formatted, 0\n"
+            "  %result.text.length = extractvalue %koven.string.t0 %result.formatted, 1\n"
+            "  %entry.sigpipe.previous = call ptr @signal(i32 13, ptr inttoptr (i64 1 to ptr))\n"
+            "  %entry.sigpipe.address = ptrtoint ptr %entry.sigpipe.previous to i64\n"
+            "  %entry.sigpipe.failed = icmp eq i64 %entry.sigpipe.address, -1\n"
+            "  br i1 %entry.sigpipe.failed, label %entry.error.done, label %entry.error.write\n"
+            "result.cleanup:\n"
+            "  %result.status = zext i1 %result.is_err to i32\n"
+            "  ret i32 %result.status\n"
+            "entry.error.write:\n"
+            "  call void @koven.abort.write(ptr @entry.error.prefix, i64 7)\n"
+            "  call void @koven.abort.write(ptr %result.text.bytes, i64 %result.text.length)\n"
+            "  call void @koven.abort.write(ptr @entry.error.newline, i64 1)\n"
+            "  %0 = call ptr @signal(i32 13, ptr %entry.sigpipe.previous)\n"
+            "  br label %entry.error.done\n"
+            "entry.error.done:\n"
+            "  call void @koven.drop.t0(%koven.string.t0 %result.formatted)\n"
+            "  br label %result.cleanup\n"
+            "}\n"
+        )
+        self.assertEqual(release.rooted_result_entry(base, "main"), name)
+        with_drop = base.replace(
+            "result.cleanup:\n",
+            "result.cleanup:\n  call void @koven.drop.t16(%koven.enum.t16 %result)\n",
+        )
+        self.assertEqual(release.rooted_result_entry(with_drop, "main"), name)
+        for original, changed in (
+            (f"@{display}(ptr %result.error)", f"@{display}(ptr null)"),
+            ("  call void @koven.drop.t0(%koven.string.t0 %result.formatted)\n", ""),
+            ("toString.s121", "format.s121"),
+        ):
+            with self.subTest(changed=original), self.assertRaises(ValueError):
+                release.rooted_result_entry(base.replace(original, changed), "main")
+
     def test_result_asan_guard_rejects_unrelated_shadow_or_report_address(self):
         blocks = {
             "result.err": (
@@ -470,6 +530,6 @@ access:
         with TemporaryDirectory() as temporary:
             report = release.verify_v1_probe_sanitizers(Path(temporary), producer.ROOT / "conformance")
             self.assertEqual((report["probes_passed"], report["layouts_passed"]), (0, 0))
-            self.assertEqual((report["probes_total"], report["layouts_total"]), (157, 314))
-            with self.assertRaisesRegex(release.ProbeSanitizerGap, "probes_passed=0/157 layouts_passed=0/314"):
+            self.assertEqual((report["probes_total"], report["layouts_total"]), (170, 340))
+            with self.assertRaisesRegex(release.ProbeSanitizerGap, "probes_passed=0/170 layouts_passed=0/340"):
                 release.require_v1_probe_sanitizers(report)

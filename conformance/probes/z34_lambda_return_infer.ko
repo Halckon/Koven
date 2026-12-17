@@ -1,0 +1,11 @@
+fun run(f: () -> Int): Int = f()
+
+fun main(): Unit {
+    val v = run({
+        if (true) { return 7 }
+        return 0
+    })
+    if (v == 7) {
+        println("lambda-ret")
+    }
+}

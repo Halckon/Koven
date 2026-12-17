@@ -241,6 +241,22 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                     declaration, value, prefix, reference = interpolation.groups()
                     self.assertEqual(declaration, reference)
                     self.assertEqual(spec["stdout"], prefix + value + "\n")
+                elif name == "z39_move_enum_consume":
+                    for ln in expected_lines:
+                        self.assertTrue(
+                            ln in all_string_literals
+                            or any(ln.startswith(lit) and ln[len(lit) :] in all_string_literals for lit in all_string_literals),
+                            f"probe {name} oracle line {ln!r} not backed by source string literals {all_string_literals}",
+                        )
+                elif name == "z43_when_resource_custody":
+                    int_literals = re.findall(r"\b[0-9]+\b", src_text)
+                    for ln in expected_lines:
+                        self.assertTrue(
+                            ln in all_string_literals
+                            or ln in int_literals
+                            or any(ln.startswith(lit) and ln[len(lit) :] in all_string_literals for lit in all_string_literals),
+                            f"probe {name} oracle line {ln!r} not backed by source literals",
+                        )
                 else:
                     for ln in expected_lines:
                         self.assertTrue(
@@ -351,7 +367,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                 f"DIAGNOSTIC_SYMBOL_CATALOG mismatch for {code} -> {sym}",
             )
         neg_catalog = gate.summarize_negative_oracle_catalog(loaded)
-        self.assertEqual(len(neg_catalog["diagnostics"]), 18)
+        self.assertEqual(len(neg_catalog["diagnostics"]), 20)
         self.assertEqual(len(neg_catalog["runtime_aborts"]), 4)
         for name, spec in loaded["probes"].items():
             if spec["kind"] == "compile_fail":
@@ -415,7 +431,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(len(base_evo["upgraded_to_compile_fail"]), 1)
         self.assertEqual(len(base_evo["baseline_compile_fail_preserved"]), 11)
         self.assertEqual(len(base_evo["remaining_known_unimplemented"]), 0)
-        self.assertEqual(len(base_evo["post_baseline_added"]), 28)
+        self.assertEqual(len(base_evo["post_baseline_added"]), 45)
         self.assertEqual(
             sum(len(v) for v in base_evo.values()),
             len(loaded["probes"]),
@@ -459,14 +475,14 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(origin_stats["v046_spec_contract"]["probes"], 55)
         self.assertEqual(origin_stats["baseline_diagnostic_audited"]["probes"], 11)
         self.assertEqual(origin_stats["baseline_unimplemented_audited"]["probes"], 0)
-        self.assertEqual(origin_stats["post_baseline_audited"]["probes"], 28)
-        self.assertEqual(origin_stats["expected_txt_file"]["programs"], 10)
+        self.assertEqual(origin_stats["post_baseline_audited"]["probes"], 45)
+        self.assertEqual(origin_stats["expected_txt_file"]["programs"], 13)
 
         # 13. Verify expected_lines/expected_bytes across all output-bearing probes and summarize_output_shape_distribution
         shape_stats = gate.summarize_output_shape_distribution(loaded)
-        self.assertEqual(len(shape_stats["single_line_probes"]), 137)
-        self.assertEqual(len(shape_stats["multi_line_probes"]), 20)
-        self.assertEqual(len(shape_stats["zero_stdout_probes"]), 25)
+        self.assertEqual(len(shape_stats["single_line_probes"]), 148)
+        self.assertEqual(len(shape_stats["multi_line_probes"]), 22)
+        self.assertEqual(len(shape_stats["zero_stdout_probes"]), 29)
         self.assertEqual(
             len(shape_stats["single_line_probes"])
             + len(shape_stats["multi_line_probes"])
@@ -498,7 +514,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(batch_stats["w"]["total"], 19)
         self.assertEqual(batch_stats["x"]["total"], 3)
         self.assertEqual(batch_stats["y"]["total"], 6)
-        self.assertEqual(batch_stats["z"]["total"], 28)
+        self.assertEqual(batch_stats["z"]["total"], 45)
         self.assertEqual(batch_stats["e"]["total"], 4)
         for full_batch in ("r", "t", "u", "v", "w", "x", "y", "e"):
             self.assertEqual(batch_stats[full_batch]["batch_status"], "all_passed")
@@ -522,7 +538,6 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(marker_stats["FE:L0080"]["baseline_count"], 0)
         self.assertEqual(len(marker_stats["BE:UnsupportedSource"]["probes"]), 0)
         prog_blockers = gate.summarize_program_roadmap_blockers(loaded, roadmap_items)
-        # SPEC-0920：worker_pipeline 原样通过后，10 个验收程序都没有路线图阻塞项。
         self.assertEqual(set(prog_blockers.keys()), set())
         self.assertNotIn("L3b", prog_blockers)
         self.assertNotIn("N02", prog_blockers)
@@ -550,7 +565,6 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                 "06-blocks-control-flow.md",
                 "07-calls-lambdas-closures.md",
                 "08-class-family-members.md",
-                "09-nullability-errors.md",
                 "10-ownership-borrowing-drop.md",
                 "11-copyability-layout-construction.md",
                 "12-collections-destructuring.md",
@@ -559,30 +573,29 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         )
         self.assertEqual(
             len([ch for ch, r in v2_ready.items() if r["v2_status"] == "blocked_by_roadmap"]),
-            0,
+            1,
         )
         self.assertEqual(
             [ch for ch, r in v2_ready.items() if r["v2_status"] == "needs_negative_and_roadmap"],
             [],
         )
         impact = gate.summarize_blocker_unlock_impact(loaded, roadmap_items)
-        # SPEC-0931：z27_safe_call 晋级 run_ok 后不再有独占阻塞的探针。
-        self.assertEqual(sum(len(v["sole_probes"]) for v in impact.values()), 0)
+        self.assertEqual(sum(len(v["sole_probes"]) for v in impact.values()), 1)
         self.assertNotIn("N05", impact)
         self.assertNotIn("L7", impact)
         self.assertNotIn("L3b", impact)
         stage_prog = gate.summarize_stage_progression(loaded, roadmap_items)
         self.assertEqual([r["stage"] for r in stage_prog], ["P2", "P3", "P4"])
-        self.assertEqual([r["projected_probe_cap"] for r in stage_prog], [182, 182, 182])
+        self.assertEqual([r["projected_probe_cap"] for r in stage_prog], [199, 199, 199])
         self.assertEqual([r["projected_group_a_runnable"] for r in stage_prog], [73, 73, 73])
-        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [10, 10, 10])
+        self.assertEqual([r["projected_programs_ready"] for r in stage_prog], [13, 13, 13])
         self.assertEqual(stage_prog[0]["newly_unlocked_programs"], [])
         area_impact = gate.summarize_roadmap_area_impact(loaded, roadmap_items)
         self.assertEqual(set(area_impact.keys()), set(gate.ROADMAP_AREA_CATALOG.keys()))
         self.assertEqual(area_impact["collections"]["probes"], [])
         self.assertEqual(area_impact["stdlib"]["probes"], [])
         promo_rows = gate.summarize_unimplemented_promotion_contracts(loaded)
-        self.assertEqual(len(promo_rows), 0)
+        self.assertEqual(len(promo_rows), 1)
         self.assertEqual(
             [r["name"] for r in promo_rows if r["foundational_group"] == "C"],
             [],
@@ -595,10 +608,10 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         phase_mat = gate.summarize_compiler_phase_matrix(loaded, roadmap_items)
         self.assertEqual(set(phase_mat.keys()), {1, 2, 3, 4, 5})
         self.assertEqual(len(phase_mat[1]["active_negative_probes"]), 2)
-        self.assertEqual(len(phase_mat[2]["active_negative_probes"]), 15)
-        self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 4)
+        self.assertEqual(len(phase_mat[2]["active_negative_probes"]), 18)
+        self.assertEqual(len(phase_mat[3]["active_negative_probes"]), 5)
         self.assertEqual(len(phase_mat[4]["active_negative_probes"]), 4)
-        self.assertEqual(len(phase_mat[4]["blocked_probes"]), 0)
+        self.assertEqual(len(phase_mat[4]["blocked_probes"]), 1)
         self.assertEqual(len(phase_mat[4]["blocked_programs"]), 0)
         litmus_align = gate.summarize_guide_litmus_alignment(loaded)
         self.assertEqual(list(litmus_align.keys()), list(range(1, 13)))
@@ -627,14 +640,14 @@ class ConformanceAuditSelfTests(unittest.TestCase):
             [],
         )
         src_scale = gate.summarize_corpus_source_scale(loaded)
-        self.assertEqual(src_scale["total_probe_count"], 182)
-        self.assertEqual(src_scale["total_probe_source_lines"], 590)
-        self.assertEqual(src_scale["total_probe_source_bytes"], 27729)
-        self.assertEqual(src_scale["total_program_count"], 10)
-        self.assertEqual(src_scale["total_program_source_lines"], 871)
-        self.assertEqual(src_scale["total_program_source_bytes"], 26644)
-        self.assertEqual(src_scale["total_corpus_source_lines"], 1461)
-        self.assertEqual(src_scale["total_corpus_source_bytes"], 54373)
+        self.assertEqual(src_scale["total_probe_count"], 199)
+        self.assertEqual(src_scale["total_probe_source_lines"], 803)
+        self.assertEqual(src_scale["total_probe_source_bytes"], 32358)
+        self.assertEqual(src_scale["total_program_count"], 13)
+        self.assertEqual(src_scale["total_program_source_lines"], 984)
+        self.assertEqual(src_scale["total_program_source_bytes"], 29615)
+        self.assertEqual(src_scale["total_corpus_source_lines"], 1787)
+        self.assertEqual(src_scale["total_corpus_source_bytes"], 61973)
         v3_cov = gate.summarize_v3_sanitizer_coverage(loaded)
         self.assertEqual(
             list(v3_cov.keys()),
@@ -672,8 +685,8 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         pt_contracts = gate.summarize_project_transform_contracts(loaded, repo_corpus)
         self.assertEqual(pt_contracts["header_utf8"], "package app")
         self.assertEqual(pt_contracts["entry_selector"], "app.main")
-        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["count"], 172)
-        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["cap_passed"], 172)
+        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["count"], 184)
+        self.assertEqual(pt_contracts["cohorts"]["probes_default_prelude"]["cap_passed"], 183)
         self.assertEqual(
             pt_contracts["cohorts"]["probes_explicit_import"]["probes"],
             [
@@ -687,10 +700,15 @@ class ConformanceAuditSelfTests(unittest.TestCase):
                 "z07_io_path_join",
                 "z12_stderr_write",
                 "z13_math_basics",
+                "z31_text_search_trim",
+                "z32_build_string",
+                "z41_std_error_display",
+                "z42_net_listener_loopback",
+                "z44_net_borrowed_addr_before_close",
             ],
         )
-        self.assertEqual(pt_contracts["cohorts"]["probes_explicit_import"]["cap_passed"], 10)
-        self.assertEqual(pt_contracts["cohorts"]["acceptance_programs"]["count"], 10)
+        self.assertEqual(pt_contracts["cohorts"]["probes_explicit_import"]["cap_passed"], 15)
+        self.assertEqual(pt_contracts["cohorts"]["acceptance_programs"]["count"], 13)
 
         # Verify LF trailing-newline source hygiene and source_lines / source_bytes checks
         p01_path = self.corpus / "probes" / "p01_ok.ko"

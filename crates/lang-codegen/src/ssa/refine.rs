@@ -185,7 +185,20 @@ pub(in crate::ssa) struct WhileScopes(
 /// Crate-internal lowering input; it must be derived from a signed frontend
 /// receipt at an explicit Refine-only intake, never reconstructed from the AST.
 #[derive(Clone, Copy)]
-pub(in crate::ssa) struct PartialResourceInput {
+pub(in crate::ssa) struct PartialResourceInput<'a> {
+    pub(in crate::ssa) second_close_error_drop:
+        Option<lang_frontend::ownership_checking::UnitDropFact>,
+    pub(in crate::ssa) suffix_errors: Option<[lang_frontend::ownership_checking::UnitDropPoint; 2]>,
+    pub(in crate::ssa) three_owner_normal_drops:
+        Option<[lang_frontend::ownership_checking::UnitDropFact; 2]>,
+    pub(in crate::ssa) propagation_drops: &'a [lang_frontend::ownership_checking::UnitDropFact],
+    pub(in crate::ssa) late_peer_errors: Option<
+        [(
+            lang_frontend::type_checking::UnitExpressionId,
+            Option<lang_frontend::ownership_checking::UnitDropFact>,
+        ); 2],
+    >,
+    pub(in crate::ssa) carrier_first: bool,
     pub(in crate::ssa) control: lang_frontend::type_checking::UnitExpressionId,
     pub(in crate::ssa) resource: UnitTypeId,
     pub(in crate::ssa) edge: build::partial_resource::PartialResourceEdgeContract,
@@ -220,7 +233,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
         &'a lang_frontend::ownership_checking::PreparedWhenResource,
         SsaTypeId,
     )>,
-    pub(in crate::ssa) partial_resource: Option<PartialResourceInput>,
+    pub(in crate::ssa) partial_resource: Option<PartialResourceInput<'a>>,
     pub(in crate::ssa) loop_resource: Option<build::partial_resource::LoopResourceInput>,
     pub(in crate::ssa) parsed: &'a ParsedFile,
     pub(in crate::ssa) while_scopes: &'a WhileScopes,

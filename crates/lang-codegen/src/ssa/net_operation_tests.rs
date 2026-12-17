@@ -13,7 +13,7 @@ use super::{
 };
 use crate::test_support::diagnostics::assert_diagnostic;
 
-fn origin() -> Origin {
+pub(super) fn origin() -> Origin {
     let mut sources = SourceMap::default();
     let source = sources
         .add_source("net.ko", "fun main(): Unit")
@@ -21,7 +21,7 @@ fn origin() -> Origin {
     Origin::Source(sources.span(source, 0, 3).expect("span"))
 }
 
-fn append(
+pub(super) fn append(
     function: &mut Function,
     block: BlockId,
     operation: Operation,
@@ -34,7 +34,7 @@ fn append(
         .1
 }
 
-fn value(entity: EntityId) -> ValueId {
+pub(super) fn value(entity: EntityId) -> ValueId {
     let EntityId::Value(value) = entity else {
         panic!("expected value")
     };
@@ -42,7 +42,7 @@ fn value(entity: EntityId) -> ValueId {
 }
 
 /// 借出 `owner` 的根位置；`ended` 时随即归还。
-fn borrow(
+pub(super) fn borrow(
     function: &mut Function,
     block: BlockId,
     owner: ValueId,
@@ -70,7 +70,7 @@ fn borrow(
     loan
 }
 
-fn end(function: &mut Function, block: BlockId, loan: LoanId, origin: &Origin) {
+pub(super) fn end(function: &mut Function, block: BlockId, loan: LoanId, origin: &Origin) {
     append(
         function,
         block,

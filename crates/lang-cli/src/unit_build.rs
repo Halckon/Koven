@@ -10,7 +10,8 @@ use lang_codegen::{
 use lang_frontend::{
     analysis::{
         BasicOwnershipOutcome, UnitNameAnalysisError, UnitNameSnapshot,
-        analyze_final_basic_unit_ownership, complete_unit_display_types,
+        analyze_final_basic_unit_ownership, complete_partial_resource_display_types,
+        complete_unit_display_types,
     },
     ast::AstError,
     diagnostic::Diagnostic,
@@ -379,14 +380,17 @@ fn check_unit_frontend_with<'a>(
     Ok(checked)
 }
 
-fn check_typed_unit<'a>(
+use process_display::{CheckedAttempt, check_typed_unit};
+
+fn check_typed_unit_once<'a>(
     snapshot: &'a UnitNameSnapshot,
     names: &'a ValidatedCompilationUnitNames,
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
     intake: ResourceIntake<'_>,
     shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
-) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    retry_display: bool,
+) -> Result<CheckedAttempt<'a>, UnitBuildError> {
     // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
     // 未对照，而不是沿用已被替换的结果。
     let shadow = shadow.map(|slot| {
@@ -463,6 +467,7 @@ fn check_typed_unit<'a>(
         final_types,
         outcome,
         intake,
+        retry_display,
         shadow,
     )
 }
@@ -480,17 +485,19 @@ fn finish_checked_unit<'a>(
     final_types: UnitFinalTypeReceipt,
     outcome: (BasicOwnershipOutcome, Option<MixedLoopCleanupProof>),
     intake: ResourceIntake<'_>,
+    retry_display: bool,
     shadow: Option<(
         lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts,
         &mut crate::ownership_shadow::ShadowSlot,
     )>,
-) -> Result<CheckedUnit<'a>, UnitBuildError> {
+) -> Result<CheckedAttempt<'a>, UnitBuildError> {
     let (outcome, mixed_loop) = outcome;
     let (typed, owned) = match outcome.into_result() {
         Ok(products) => products,
         // 常量单元走独立的常量所有权检查，不作对照（报告为未对照）。
         Err(typed) => {
-            return check_constant_typed_unit(sources, inputs, names, type_environment, *typed);
+            return check_constant_typed_unit(sources, inputs, names, type_environment, *typed)
+                .map(CheckedAttempt::Continue);
         }
     };
     if let Some((verdicts, slot)) = shadow {
@@ -517,12 +524,12 @@ fn finish_checked_unit<'a>(
                 )
                 .is_ok_and(|view| view.is_some_and(|view| intake.allows(&view)))
             {
-                return Ok(CheckedUnit {
+                return Ok(CheckedAttempt::Continue(CheckedUnit {
                     names,
                     products: CheckedProducts::PreparedResource { typed, owned },
-                });
+                }));
             }
-            if matches!(intake, ResourceIntake::Single)
+            if !matches!(intake, ResourceIntake::Disabled)
                 && prepared_loop_resource_refine_view(
                     sources,
                     inputs,
@@ -531,17 +538,17 @@ fn finish_checked_unit<'a>(
                     &typed,
                     &owned,
                 )
-                .is_ok_and(|view| view.is_some())
+                .is_ok_and(|view| view.is_some_and(|view| intake.allows_loop(&view)))
             {
-                return Ok(CheckedUnit {
+                return Ok(CheckedAttempt::Continue(CheckedUnit {
                     names,
                     products: CheckedProducts::PreparedLoopResource { typed, owned },
-                });
+                }));
             }
             if let Some(proof) = mixed_loop
                 && proof.validated_plan(&typed, &final_types, &owned).is_some()
             {
-                return Ok(CheckedUnit {
+                return Ok(CheckedAttempt::Continue(CheckedUnit {
                     names,
                     products: CheckedProducts::PreparedMixedLoop {
                         final_types,
@@ -549,19 +556,33 @@ fn finish_checked_unit<'a>(
                         owned,
                         proof: Box::new(proof),
                     },
-                });
+                }));
+            }
+            if retry_display
+                && !matches!(intake, ResourceIntake::Disabled)
+                && let Some(completed) = complete_partial_resource_display_types(
+                    sources,
+                    inputs,
+                    names,
+                    type_environment,
+                    &typed,
+                    &owned,
+                )
+                .map_err(UnitBuildError::Type)?
+            {
+                return Ok(CheckedAttempt::Break(Box::new(completed)));
             }
             return Err(UnitBuildError::IncompleteOwnership);
         }
     };
-    Ok(CheckedUnit {
+    Ok(CheckedAttempt::Continue(CheckedUnit {
         names,
         products: CheckedProducts::Basic {
             final_types,
             typed,
             owned,
         },
-    })
+    }))
 }
 
 // Keep the constant-only alternatives off the ordinary admission path.

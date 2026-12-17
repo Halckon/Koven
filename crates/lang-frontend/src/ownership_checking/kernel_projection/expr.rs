@@ -400,11 +400,15 @@ impl Builder<'_> {
         if self.carries_borrow(value)? || self.hides_borrowed_closure(value)? {
             return Err("general: assigns a borrowed closure".into());
         }
+        // 右值求值前的块与 lambda 数：右值跨块或形成 lambda 时，其中的拒绝不在写入所在的块（见
+        // `write_field`）。
+        let before = (self.current, self.lambdas.len());
         let rhs = if self.reject_component_move(value)? {
             Val::Other
         } else {
             self.value(value)?
         };
+        let branched = before != (self.current, self.lambdas.len());
         match self.name(target)? {
             // Copyable 跟踪槽的赋值与复合赋值都是一次整值写入（K5），可写性由内核判定。
             Some(Val::Place(to, _)) if self.types[self.locals[to].ty] == TypeClass::Copyable => {
@@ -451,7 +455,7 @@ impl Builder<'_> {
             Some(Val::Loan(..)) => return Err("general: assigns to a borrow local".into()),
             _ => {
                 // 跟踪槽的一级字段写入（K5）。
-                if self.write_field(target, rhs, span)? {
+                if self.write_field(target, rhs, branched, span)? {
                     return Ok(());
                 }
                 // 其余目标（多级字段、元素、移动专属值的成员等）需要的可写性与独占访问检查未建模，
@@ -589,8 +593,11 @@ impl Builder<'_> {
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
         let mut reserved_receiver = false;
+        // 本帧加入 `shared_only` 的根只在当前操作数求值期间生效；嵌套调用继承外层的约束。
+        let guarded = self.shared_only.len();
         for (index, operand) in operands.into_iter().enumerate() {
             self.release_reserved(std::mem::take(&mut held));
+            self.shared_only.truncate(guarded);
             // 本操作数中的跳转离开时，此前已求值的操作数仍须检查（前端逐个实参求值即检查）。
             if let Some(frame) = self.pending.last_mut() {
                 if index == 1 && frame.late_receiver {
@@ -733,12 +740,14 @@ impl Builder<'_> {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0)
-                        || folded_at.contains(&index)
-                    {
+                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
+                    }
+                    // 经成员折算的共享保留按整根持有：本操作数对该根只能共享使用（SPEC-1005）。
+                    if folded_at.contains(&index) {
+                        self.shared_only.push(argument.local);
                     }
                     // 同一根的重复保留各开一笔共享借用，互不冲突。
                     reserved.push(*argument);
@@ -824,6 +833,7 @@ impl Builder<'_> {
             }
         }
         self.release_reserved(held);
+        self.shared_only.truncate(guarded);
         if folded.iter().any(|root| exclusive_fields.contains(root)) {
             return Err("general: folded member and exclusive field on one root".into());
         }

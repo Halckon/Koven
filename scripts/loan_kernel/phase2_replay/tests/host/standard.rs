@@ -215,7 +215,7 @@ fn authorize(
         }
         // SPEC-0969：与 CLI 一致，system 源独占进程退出原语。
         "koven/system/system.ko" => types.authorize_system_source(sources, id).map_err(message),
-        // 与 CLI 一致，集合算法只取得可信扩展身份。
+        // SPEC-0980 / SPEC-0972：与 CLI 一致，只授予范围扩展身份（可信扩展来源）。
         "koven/algorithms/transforms.ko" | "koven/algorithms/iteration.ko" => types
             .authorize_range_extension_source(sources, id)
             .map_err(message),

@@ -1,0 +1,12 @@
+1
+2
+drop b1
+run p1
+drop p1
+after
+drop guard
+single
+after
+drop guard
+drop s1
+count=1,tok=7

@@ -28,6 +28,14 @@ fn linked_stack_v1_default_routes_owned_node_transitions_through_refine() {
     verify_routes(&v1_refine_sources::stack_source(), &["pop", "reverse"]);
 }
 
+#[test]
+fn tail_result_if_closes_through_ordinary_refine() {
+    verify_routes(
+        include_str!("../../../../tests/fixtures/tail_result_if_close.ko"),
+        &["work"],
+    );
+}
+
 fn verify_routes(text: &str, required: &[&str]) {
     // Same source bytes as the CLI tests, represented by two rooted Unit
     // layouts. The CLI tests separately exercise actual file/project loading.

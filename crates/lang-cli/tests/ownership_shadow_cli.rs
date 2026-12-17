@@ -144,24 +144,24 @@ fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
     let walk = |name: &str| {
         format!(
-            "fun {name}(head: Node?): Int {{\n    var total = 0\n    var cur = head\n    \
-             while (cur != null) {{ total = total + cur.v; cur = cur.next }}\n    return total\n}}\n"
+            "fun {name}(c: Boolean, x: R) {{\n    \
+             while (c) {{ borrow val y = x; look(y) }}\n}}\n"
         )
     };
     let text = format!(
-        "class Node(val v: Int, val next: Node?)\n{}{}fun main(): Unit {{}}\n",
+        "class R(val id: Int)\nfun look(r: R) {{}}\n{}{}fun main(): Unit {{}}\n",
         walk("zeta"),
         walk("alpha")
     );
     let (off, on) = check_both(&text);
-    // 前端拒绝这两处循环内的组件移动；投影不能证明，只报告范围外，不计为分歧。
+    // 前端对这两处循环体内的借用局部报告 L0164；投影不能证明，只报告范围外，不计为分歧。
     assert!(!off.status.success());
     let report = assert_only_report_added(&off, &on);
-    let reason = "out-of-scope general: moves a component inside a loop";
+    let reason = "out-of-scope general: borrow local inside a loop";
     let expected = format!(
-        "ownership-shadow: functions=3 agree=1 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
-         ownership-shadow: {path}:2:1 zeta {reason}\n\
-         ownership-shadow: {path}:8:1 alpha {reason}\n",
+        "ownership-shadow: functions=4 agree=2 divergences=0 out_of_scope=2 frontend_unsupported=0\n\
+         ownership-shadow: {path}:3:1 zeta {reason}\n\
+         ownership-shadow: {path}:6:1 alpha {reason}\n",
         path = "main.ko"
     );
     // 报告带临时目录的绝对路径；只比较文件名之后的部分。
@@ -294,5 +294,131 @@ fn compare_user_copy_of_the_assertion_library(root: &str) {
     assert!(
         report.starts_with("ownership-shadow: functions=15 "),
         "{root}: {report}"
+    );
+}
+
+/// The real CI-source fixtures must stay covered, not merely become out of
+/// scope. The report lists only non-agreements; neither `work` may appear.
+#[test]
+fn direct_active_result_initializer_agrees_in_if_and_when() {
+    for fixture in [
+        include_str!("../../lang-codegen/tests/fixtures/joined_local_result.ko"),
+        include_str!("../../lang-codegen/tests/fixtures/tail_result_if_close.ko"),
+    ] {
+        let (off, on) = check_both(fixture);
+        assert!(off.status.success(), "{}", stderr(&off));
+        let report = assert_only_report_added(&off, &on);
+        let summary = report.lines().next().expect("shadow summary");
+        assert!(
+            summary.starts_with("ownership-shadow: functions=3 ")
+                && summary.contains(" divergences=0 ")
+                && summary.ends_with(" frontend_unsupported=0"),
+            "{report}"
+        );
+        // The three top-level functions are make/work/main. The renderer
+        // lists every out-of-scope function (but not FrontendUnsupported).
+        assert!(
+            !report.lines().skip(1).any(|line| line.contains(" work ")),
+            "{report}"
+        );
+    }
+}
+
+const ENUM_CASE_PREAMBLE: &str = "
+class R(val n: Int)
+class Holder(val item: R)
+enum class Msg { Duo(a: R, b: R, count: Int), Nested(h: Holder), Empty }
+fun observe(x: R): Unit {}
+fun observeMsg(x: Msg): Unit {}
+fun main(): Unit {}
+";
+
+/// Verify the projected function agrees, including the diagnostic's primary
+/// position where applicable. A quiet unsupported or out-of-scope result is
+/// not enough for these cases.
+fn assert_case_initializer_agrees(body: &str, error: Option<&str>) {
+    let source = format!("{ENUM_CASE_PREAMBLE}{body}");
+    let (off, on) = check_both(&source);
+    let ordinary = stderr(&off);
+    match error {
+        Some(code) => {
+            assert_eq!(off.status.code(), Some(1), "{body}\n{ordinary}");
+            assert!(ordinary.contains(code), "{body}\n{ordinary}");
+        }
+        None => assert!(off.status.success(), "{body}\n{ordinary}"),
+    }
+    let report = assert_only_report_added(&off, &on);
+    assert_eq!(
+        report,
+        "ownership-shadow: functions=4 agree=4 divergences=0 out_of_scope=0 frontend_unsupported=0\n",
+        "{body}"
+    );
+}
+
+#[test]
+fn active_case_initializer_moves_the_carrier_and_checks_peer_loans() {
+    for (body, code) in [
+        (
+            "fun probe(own m: Msg): Unit {
+                if (m is Msg.Duo) { val first = m.a; val again = m.b }
+            }",
+            "L0131",
+        ),
+        (
+            "fun probe(own m: Msg): Unit {
+                if (m is Msg.Duo) { val first = m.a }
+                observeMsg(m)
+            }",
+            "L0131",
+        ),
+        (
+            "fun probe(own m: Msg): Unit {
+                if (m is Msg.Duo) {
+                    borrow val peer: R = m.b
+                    val taken = m.a
+                    observe(peer)
+                }
+            }",
+            "L0135",
+        ),
+    ] {
+        assert_case_initializer_agrees(body, Some(code));
+    }
+}
+
+#[test]
+fn active_case_initializers_do_not_authorize_other_place_moves() {
+    for (body, code) in [
+        (
+            "fun probe(own h: Holder): Unit { val item = h.item }",
+            "L0132",
+        ),
+        (
+            "fun probe(own m: Msg): Unit {
+                if (m is Msg.Nested) { val item = m.h.item }
+            }",
+            "L0132",
+        ),
+        (
+            "fun probe(m: Msg): Unit {
+                if (m is Msg.Duo) { val item = m.a }
+            }",
+            "L0133",
+        ),
+        (
+            "fun probe(inout m: Msg): Unit {
+                if (m is Msg.Duo) { val item = m.a }
+            }",
+            "L0133",
+        ),
+    ] {
+        assert_case_initializer_agrees(body, Some(code));
+    }
+    assert_case_initializer_agrees(
+        "fun probe(own m: Msg): Unit {
+            if (m is Msg.Duo) { val count = m.count }
+            observeMsg(m)
+        }",
+        None,
     );
 }

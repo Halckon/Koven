@@ -199,10 +199,14 @@ fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
 fn writes_are_well_formed() {
     let root = (Root::Owned, true);
     let invalid = |input: Input| matches!(check_flow(input), Err(Failure::Invalid(_)));
-    // 移动专属字段的写入须回收旧值，整值写入移动专属根走 ReplaceFresh/ReplaceFrom。
+    // 移动专属字段的写入与 Copyable 字段相同（SPEC-1007，分量不单独移出）：可写的根上接受。整值
+    // 写入移动专属根仍无效，走 ReplaceFresh/ReplaceFrom。
     let mut moved_field = place(FieldAccess::Payload);
     moved_field.field.ty = 0;
-    assert!(invalid(input(root, 0, vec![write(Some(moved_field), 11)])));
+    assert_eq!(
+        check_flow(input(root, 0, vec![write(Some(moved_field), 11)])),
+        Ok(())
+    );
     assert!(invalid(input(root, 0, vec![write(None, 11)])));
     // 字段须属于根的类型。
     assert!(invalid(input(

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，651 份）"]
+subgraph Garchive["已完成（archive，662 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -660,6 +660,17 @@ subgraph Garchive["已完成（archive，651 份）"]
   S0979["S0979<br/>成员测试与多模块运行成本"]
   S0990["S0990<br/>所有权影子中捕获不可用的 lambda 不检查其体"]
   S0991["S0991<br/>大型程序的主体检查与固定点重放成本"]
+  S0996["S0996<br/>所有权影子中循环体内 lambda 体出错时不报回边"]
+  S1003["S1003<br/>所有权影子中可能移出的 &amp; 实参先报不可用"]
+  S1004["S1004<br/>所有权影子中循环之后的代码见一轮循环体的移出"]
+  S1005["S1005<br/>所有权影子中经成员折算的保留根被后续操作数共享使用"]
+  S1006["S1006<br/>所有权影子中经多块循环条件的循环出口"]
+  S1007["S1007<br/>所有权影子中移动专属字段的写入"]
+  S1008["S1008<br/>所有权影子中以移动专属元素下标为初值的借用局部"]
+  S1009["S1009<br/>所有权影子中循环内的分量移出"]
+  S1010["S1010<br/>所有权影子中的嵌套 lambda"]
+  S1011["S1011<br/>所有权影子中 lambda 体内经共享捕获的字段写入"]
+  S1012["S1012<br/>所有权影子中循环内 lambda 的首轮不可用捕获"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -875,6 +886,7 @@ subgraph Gactive["现行 active"]
   S0973["S0973<br/>顺序容器包含性 in / !in（F7）"]
   S0974["S0974<br/>koven.math 的 pow 可信扩展（E8 部分）"]
   S0980["S0980<br/>owned 集合算法 S3 批次 A（map / fold / contains / indexOf）"]
+  S0992["S0992<br/>NET2 同步未连接 UDP"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2330,6 +2342,7 @@ S0925 --> S0953
 S0926 --> S0947
 S0926 --> S0959
 S0927 --> S0971
+S0927 --> S0992
 S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
@@ -2355,10 +2368,31 @@ S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
 S0970 --> S0991
+S0971 --> S0992
 S0975 --> S0976
+S0975 --> S1005
 S0976 --> S0978
+S0976 --> S1003
 S0977 --> S0976
 S0978 --> S0990
+S0978 --> S0996
+S0978 --> S1003
+S0978 --> S1004
+S0978 --> S1009
+S0978 --> S1012
+S0990 --> S0996
+S0990 --> S1012
+S0996 --> S1004
+S0996 --> S1006
+S1003 --> S1004
+S1004 --> S1005
+S1004 --> S1006
+S1006 --> S1007
+S1007 --> S1008
+S1008 --> S1009
+S1009 --> S1010
+S1010 --> S1011
+S1011 --> S1012
 ```
 
 ## 节点链接
@@ -3016,6 +3050,17 @@ S0978 --> S0990
 | SPEC-0979 | archive | [0979-member-tests.md](0979-member-tests.md) |
 | SPEC-0990 | archive | [0990-ownership-shadow-capture-check-order.md](0990-ownership-shadow-capture-check-order.md) |
 | SPEC-0991 | archive | [0991-body-replay-cost.md](0991-body-replay-cost.md) |
+| SPEC-0996 | archive | [0996-ownership-shadow-loop-body-lambda-errors.md](0996-ownership-shadow-loop-body-lambda-errors.md) |
+| SPEC-1003 | archive | [1003-ownership-shadow-possibly-moved-inout-name.md](1003-ownership-shadow-possibly-moved-inout-name.md) |
+| SPEC-1004 | archive | [1004-ownership-shadow-after-loop-state.md](1004-ownership-shadow-after-loop-state.md) |
+| SPEC-1005 | archive | [1005-ownership-shadow-folded-member-shared-uses.md](1005-ownership-shadow-folded-member-shared-uses.md) |
+| SPEC-1006 | archive | [1006-ownership-shadow-multi-block-loop-condition.md](1006-ownership-shadow-multi-block-loop-condition.md) |
+| SPEC-1007 | archive | [1007-ownership-shadow-move-only-field-writes.md](1007-ownership-shadow-move-only-field-writes.md) |
+| SPEC-1008 | archive | [1008-ownership-shadow-borrow-local-element-move.md](1008-ownership-shadow-borrow-local-element-move.md) |
+| SPEC-1009 | archive | [1009-ownership-shadow-component-move-in-loop.md](1009-ownership-shadow-component-move-in-loop.md) |
+| SPEC-1010 | archive | [1010-ownership-shadow-nested-lambdas.md](1010-ownership-shadow-nested-lambdas.md) |
+| SPEC-1011 | archive | [1011-ownership-shadow-captured-field-writes.md](1011-ownership-shadow-captured-field-writes.md) |
+| SPEC-1012 | archive | [1012-ownership-shadow-loop-lambda-unavailable-capture.md](1012-ownership-shadow-loop-lambda-unavailable-capture.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
@@ -3229,6 +3274,7 @@ S0978 --> S0990
 | SPEC-0973 | active | [0973-sequential-container-membership.md](../../specs/active/0973-sequential-container-membership.md) |
 | SPEC-0974 | active | [0974-math-pow-extensions.md](../../specs/active/0974-math-pow-extensions.md) |
 | SPEC-0980 | active | [0980-collection-algorithms-batch-a.md](../../specs/active/0980-collection-algorithms-batch-a.md) |
+| SPEC-0992 | active | [0992-net2-udp-datagram.md](../../specs/active/0992-net2-udp-datagram.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -21,6 +21,7 @@ mod lambda_body;
 mod producer;
 mod reservation;
 mod unselected;
+mod verdict;
 mod write;
 
 pub mod shadow;
@@ -38,12 +39,10 @@ use crate::{
         UnitDestructuringComponent, UnitStatementId, UnitTypeId,
     },
 };
-use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
     Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
-use lang_frontend_kernel::ownership::check_flow_in_loop_order;
 use source::{Source, bytes, type_class};
 
 /// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
@@ -51,70 +50,12 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝。
 pub struct Projection {
     input: Input,
-    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间；在循环内形成的 lambda 为 None（见 `check`）。
-    lambdas: Vec<(Option<Span>, Input)>,
+    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
+    lambdas: Vec<Lambda>,
+    /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
+    bodies: Vec<(BlockId, BlockId)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
-}
-
-impl Projection {
-    /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
-    /// 轨迹的测试使用。
-    pub fn single(&self) -> Result<&Input, String> {
-        if self.lambdas.is_empty() {
-            Ok(&self.input)
-        } else {
-            Err("general: projection has lambda bodies; use the combined verdict".into())
-        }
-    }
-
-    /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
-    /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
-    ///
-    /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
-    /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
-    /// 其范围外等非拒绝失败依旧优先。嵌套 lambda 报告范围外，只需考虑外层直接形成的 lambda。循环内
-    /// 形成的 lambda 不适用：区间内的拒绝可能来自上一轮（如 move 捕获在形成处的移出），前端首轮照常
-    /// 检查体。
-    pub fn check(&self) -> Result<(), Failure> {
-        let outer = check_flow_in_loop_order(self.input.clone());
-        let failed_capture = match &outer {
-            Err(Failure::Reject { code, span, .. })
-                if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
-            {
-                Some(*span)
-            }
-            _ => None,
-        };
-        let mut first: Option<Failure> = None;
-        let lambdas = self.lambdas.iter().map(|(lambda, input)| {
-            let unchecked = lambda
-                .zip(failed_capture)
-                .is_some_and(|(lambda, at)| lambda.start <= at.start && at.end <= lambda.end);
-            (check_flow_in_loop_order(input.clone()), unchecked)
-        });
-        for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
-            // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
-            match verdict {
-                Ok(()) => {}
-                Err(Failure::Reject { .. }) if unchecked => {}
-                Err(reject @ Failure::Reject { .. }) => {
-                    let earlier = match (&first, &reject) {
-                        (None, _) => true,
-                        (Some(Failure::Reject { span: old, .. }), Failure::Reject { span, .. }) => {
-                            span.start < old.start
-                        }
-                        _ => false,
-                    };
-                    if earlier {
-                        first = Some(reject);
-                    }
-                }
-                Err(other) => return Err(other),
-            }
-        }
-        first.map_or(Ok(()), Err)
-    }
 }
 
 /// 名称解析到的值来源。
@@ -128,6 +69,19 @@ enum Val {
     Loan(lang_frontend_kernel::input::BorrowId, Span),
     /// 不涉及跟踪槽的值。
     Other,
+}
+
+/// 一个 lambda 体的内核输入，及它在外层中的形成信息。
+struct Lambda {
+    /// lambda 表达式的源码区间。
+    formed: Span,
+    /// 是否在循环内形成（见 [`Projection::check`]）。
+    looped: bool,
+    /// 形成处词法外层的循环头（外层输入中的块），由内向外。
+    loops: Vec<BlockId>,
+    input: Input,
+    /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
+    bodies: Vec<(BlockId, BlockId)>,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -185,11 +139,15 @@ struct Builder<'a> {
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
     /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
-    lambdas: Vec<(BlockId, Option<Span>, Input)>,
+    lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
-    /// 正在求值实参的调用（由外向内）。实参中的跳转离开时，已求值的操作数照常交给内核检查
-    /// （见 `abandon_pending`）。
+    /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
+    loop_bodies: Vec<(BlockId, BlockId)>,
+    /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
+    /// 只能共享使用，其余使用记为范围外（见 `push`）。
+    shared_only: Vec<LocalId>,
+    /// 正在求值实参的调用（由外向内）；跳转时已求值的操作数仍交内核检查（见 `abandon_pending`）。
     pending: Vec<PendingCall>,
 }
 
@@ -337,6 +295,8 @@ impl<'a> Builder<'a> {
             loans: Vec::new(),
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
+            loop_bodies: Vec::new(),
+            shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function()?;
         builder.exclusive_copyables = builder.exclusive_names()?;
@@ -413,15 +373,14 @@ impl<'a> Builder<'a> {
         }
         // 形成处不可达的 lambda 不会被创建，前端也不检查它的体。
         let reachable = reachable_blocks(&self.blocks);
-        let lambdas: Vec<(Option<Span>, Input)> = self
+        let lambdas: Vec<Lambda> = self
             .lambdas
             .into_iter()
-            .filter(|(block, ..)| reachable[*block])
-            .map(|(_, span, input)| (span, input))
+            .filter_map(|(block, lambda)| reachable[block].then_some(lambda))
             .collect();
         // lambda 体的槽同样是本函数的所有权效果。
         let tracked =
-            self.locals.len() + lambdas.iter().map(|(_, i)| i.locals.len()).sum::<usize>();
+            self.locals.len() + lambdas.iter().map(|l| l.input.locals.len()).sum::<usize>();
         Ok(Projection {
             input: Input {
                 source_len: self.text.len(),
@@ -432,6 +391,7 @@ impl<'a> Builder<'a> {
                 blocks: self.blocks,
             },
             lambdas,
+            bodies: self.loop_bodies,
             tracked,
         })
     }
@@ -494,7 +454,42 @@ impl Builder<'_> {
         {
             self.fault = Some("general: lambda moves out of an owned capture");
         }
+        if self.touches_shared_only(&op) {
+            self.fault = Some("general: operand touches a root reserved by the same call");
+        }
         self.blocks[self.current].statements.push(Step { op, span });
+    }
+
+    /// `op` 是否以共享使用之外的方式触及 `shared_only` 中的根：只有 Shared 实参、按值复制的字段实参
+    /// 与非独占借用算共享使用（SPEC-1005）。
+    fn touches_shared_only(&self, op: &Op) -> bool {
+        let guarded = |local: &LocalId| self.shared_only.contains(local);
+        match op {
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .any(|(argument, parameter)| {
+                    guarded(&argument.local)
+                        && !(parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own && argument.field.is_some())
+                }),
+            Op::BorrowOpen {
+                source, exclusive, ..
+            } => *exclusive && guarded(&source.local),
+            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
+                false
+            }
+            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
+            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
+            Op::CallSharedFieldOwn { arguments, .. } => {
+                arguments.iter().any(|argument| guarded(&argument.local))
+            }
+            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
+            Op::MoveComponent { place, .. } => guarded(&place.local),
+        }
     }
 
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
@@ -735,6 +730,12 @@ impl Builder<'_> {
                 self.finish(Edge::Goto(header));
                 self.current = header;
                 let exit = self.block();
+                // `loop` 没有条件出口：循环头单独成块、只通往循环体，循环体开头的 `break` 分支因此
+                // 不是循环头的出口（内核循环报告次序把回边状态只送往循环头的出口，SPEC-1004）。
+                let entry = self.block();
+                self.finish(Edge::Goto(entry));
+                self.current = entry;
+                self.loop_bodies.push((header, entry));
                 self.loops.push(Loop {
                     header,
                     exit,
@@ -789,6 +790,7 @@ impl Builder<'_> {
         };
         self.finish(Edge::Branch(entry, done));
         self.current = entry;
+        self.loop_bodies.push((header, entry));
         self.loops.push(Loop {
             header,
             exit,
@@ -856,7 +858,10 @@ impl Builder<'_> {
             return Err("general: unnamed local".into());
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+        // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
+        if matches!(kind, crate::parser::VariableKind::BorrowVal(_))
+            && !self.borrows_a_move_only_element(symbol, *initializer)?
+        {
             return self.declare_borrow(symbol, *initializer, span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
@@ -875,7 +880,10 @@ impl Builder<'_> {
         let Some(class) = self.move_only(symbol)?.or(self.tracked_copyable(symbol)?) else {
             return self.effects(*initializer);
         };
-        let mut value = if self.reject_component_move(*initializer)? {
+        let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
+            && self.project_case_initializer(*initializer, class.0)?)
+            || self.reject_component_move(*initializer)?
+        {
             Val::Other
         } else {
             self.value(*initializer)?

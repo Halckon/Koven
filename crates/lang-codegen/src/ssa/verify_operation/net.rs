@@ -10,7 +10,9 @@ use crate::ssa::model::{
 /// 独占借用 `Array<UByte>`，`Accept` 共享借用 `NetHandle`，`Close` 按值取得 `NetHandle`。NET1：
 /// `PeerAddr` 同 `LocalAddr`；`Read` 独占借用数组，`Write` 共享借用数组并取 Int 偏移，
 /// `ShutdownWrite` 只借 token。结果：`TcpOpen`/`TcpConnect`/`Accept`/`Read`/`Write` 为 Long，
-/// `Adopt` 为 `NetHandle`，`LocalAddr`/`PeerAddr`/`Close`/`ShutdownWrite` 为 Int 状态码。
+/// `Adopt` 为 `NetHandle`，`LocalAddr`/`PeerAddr`/`Close`/`ShutdownWrite` 为 Int 状态码。NET2：
+/// `UdpOpen` 同 `TcpOpen`；`SendTo` 共享借用 token 与数组并取地址标量；`ReceiveFrom` 共享借用 token、
+/// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -39,6 +41,11 @@ pub(super) fn net_call_contract(
             family_port,
         }
         | NetCall::TcpConnect {
+            high,
+            low,
+            family_port,
+        }
+        | NetCall::UdpOpen {
             high,
             low,
             family_port,
@@ -83,6 +90,34 @@ pub(super) fn net_call_contract(
         }
         NetCall::ShutdownWrite { handle } => {
             loan_is(function, handle, LoanKind::Shared, &is_handle) && result.is_some_and(int)
+        }
+        NetCall::SendTo {
+            handle,
+            bytes,
+            high,
+            low,
+            family_port,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, bytes, LoanKind::Shared, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(high, &is_long)
+                && value(low, &is_long)
+                && value(family_port, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::ReceiveFrom {
+            handle,
+            buffer,
+            raw,
+        } => {
+            let bytes = |ty| is_byte_array(module, ty);
+            buffer != raw
+                && loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, buffer, LoanKind::Exclusive, &bytes)
+                && loan_is(function, raw, LoanKind::Exclusive, &bytes)
+                && result.is_some_and(is_long)
         }
     }
 }

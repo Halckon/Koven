@@ -1,0 +1,323 @@
+//! SPEC-0992（NET2）：`UdpSocket` 的数据报收发 helper（未连接、阻塞；Guide v0.93）。
+//!
+//! 平台无关的合同（Linux 与 macOS 共用；宿主差异只在 `msghdr` 布局与 socket 创建，由编译期 cfg 与
+//! `libc` 的结构体偏移决定）：
+//! - `i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`：
+//!   目标端点编码同 `tcp_open`（family 不是 4 或 6 返回 InvalidInput）。先 getsockname 读本端地址族，
+//!   与目标族不同即返回 InvalidInput，不调用 sendto（各宿主对族不一致的 errno 不同：Linux 的 IPv4
+//!   socket 报 EAFNOSUPPORT，仅 IPv6 socket 发往 IPv4 报 ENETUNREACH）。然后一次 sendto 发送整个
+//!   数组，只在 EINTR（宿主未发送）时重试；长度 0 也调用宿主并传一个有效的非空指针，发出零长度
+//!   数据报。返回值等于 length 时成功并返回该计数；其他非负计数返回 Other，不补发。EMSGSIZE 返回
+//!   内部状态 -10（`net.ko` 归 InvalidInput），EAFNOSUPPORT 归 InvalidInput，其余同公共表。
+//! - `i64 koven.net.receive_from(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length)`：length ≤ 0
+//!   或 raw_length < 20 时不调用宿主、不写任何数组，返回 InvalidInput（空数组若交给宿主会取走并
+//!   丢弃整个报文）。否则一次 recvmsg 取走一个数据报写入 `data` 前缀，只在 EINTR 时重试；失败时宿主
+//!   未写数组。成功先验证 `0 ≤ n ≤ length`（越界为 Other），再把 `msg_flags & MSG_TRUNC` 写入
+//!   `raw[19]`（1 为截断），来源端点按 `local_addr` 的编码写入 `raw[0..19)` 并返回 n。来源地址长度
+//!   不足为 Other，地址族不是 IPv4/IPv6 或 IPv6 scope 非零为 Unsupported：这两种情况报文已被取走，
+//!   `data` 前缀可能已被覆盖（Guide 13 数据报接收的明文例外）。不使用 `recv(..., MSG_TRUNC)` 的 Linux 扩展。
+//!
+//! 两个 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
+
+use super::*;
+
+/// `raw` 的长度：19 字节端点编码加 1 字节截断标志。
+const RECEIVE_RAW_SIZE: u64 = LOCAL_ADDR_SIZE + 1;
+/// `struct iovec` 的大小与 `iov_len` 偏移；两宿主均为 `{ void *, size_t }`。
+const IOVEC_SIZE: u32 = std::mem::size_of::<libc::iovec>() as u32;
+const IOVEC_LENGTH_OFFSET: u64 = std::mem::offset_of!(libc::iovec, iov_len) as u64;
+
+/// 结构体字段的位宽（`msg_iovlen` 在 Linux 为 `size_t`，macOS 为 `int`）。
+const fn field_bits<T>(_: fn(&libc::msghdr) -> &T) -> u32 {
+    (std::mem::size_of::<T>() * 8) as u32
+}
+
+impl<'ctx> Natives<'ctx> {
+    /// `i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`。
+    pub(super) fn define_send_to(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let function = self.function(
+            llvm,
+            "koven.net.send_to",
+            long.fn_type(
+                &[
+                    long.into(),
+                    pointer.into(),
+                    long.into(),
+                    long.into(),
+                    long.into(),
+                    int.into(),
+                ],
+                false,
+            ),
+        );
+        let param = |index: u32| function.get_nth_param(index).expect("send_to parameter");
+        let descriptor = param(0).into_int_value();
+        let data = param(1).into_pointer_value();
+        let length = param(2).into_int_value();
+        let high = param(3).into_int_value();
+        let low = param(4).into_int_value();
+        let family_port = param(5).into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let Endpoint {
+            storage,
+            domain,
+            length: address_length,
+            ..
+        } = self.encode_endpoint(b, function, high, low, family_port)?;
+        let local = entry_alloca(b, self.storage, "local_sockaddr")?;
+        let local_size = entry_alloca(b, int, "local_sockaddr_length")?;
+        let query_failed = block("query_failed");
+        let queried = block("queried");
+        let mismatch = block("family_mismatch");
+        let attempt = block("attempt");
+        let refused = block("sendto_failed");
+        let returned = block("returned");
+        let short = block("short_send");
+        let sent = block("sent");
+
+        let fd = b.build_int_truncate(descriptor, int, "fd")?;
+        b.build_store(local, self.storage.const_zero())?;
+        b.build_store(local_size, int.const_int(STORAGE_SIZE as u64, false))?;
+        let named = self.call(
+            b,
+            self.getsockname,
+            &[fd.into(), local.into(), local_size.into()],
+            "local_named",
+        )?;
+        let error =
+            b.build_int_compare(IntPredicate::SLT, named, self.constant(0), "query_error")?;
+        b.build_conditional_branch(error, query_failed, queried)?;
+
+        b.position_at_end(query_failed);
+        let status = self.status_from_errno(b)?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(queried);
+        let local_family = self.load_family(b, local)?;
+        let same = b.build_int_compare(IntPredicate::EQ, local_family, domain, "same_family")?;
+        // 零长度报文也交给宿主；数组存储可能为空指针，改传目标地址的有效存储。
+        let empty = b.build_int_compare(IntPredicate::EQ, length, long.const_zero(), "empty")?;
+        let payload = b
+            .build_select(empty, storage, data, "payload")?
+            .into_pointer_value();
+        b.build_conditional_branch(same, attempt, mismatch)?;
+
+        b.position_at_end(mismatch);
+        self.return_status(b, self.constant(INVALID_INPUT))?;
+
+        b.position_at_end(attempt);
+        let count = self.call(
+            b,
+            self.sendto,
+            &[
+                fd.into(),
+                payload.into(),
+                length.into(),
+                self.constant(0).into(),
+                storage.into(),
+                address_length.into(),
+            ],
+            "count",
+        )?;
+        let error =
+            b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "sendto_error")?;
+        b.build_conditional_branch(error, refused, returned)?;
+
+        b.position_at_end(refused);
+        self.retry_on_interrupt_with(
+            b,
+            function,
+            attempt,
+            &[
+                (libc::EAFNOSUPPORT, INVALID_INPUT),
+                (libc::EMSGSIZE, DATAGRAM_TOO_LARGE),
+            ],
+        )?;
+
+        // 整报语义：宿主计数必须等于数组长度，否则不补发、报 Other。
+        b.position_at_end(returned);
+        let whole = b.build_int_compare(IntPredicate::EQ, count, length, "whole_datagram")?;
+        b.build_conditional_branch(whole, sent, short)?;
+
+        b.position_at_end(short);
+        self.return_status(b, self.constant(OTHER))?;
+
+        b.position_at_end(sent);
+        b.build_return(Some(&count))?;
+        Ok(function)
+    }
+
+    /// `i64 koven.net.receive_from(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length)`。
+    pub(super) fn define_receive_from(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long) = (self.int, self.long);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let function = self.function(
+            llvm,
+            "koven.net.receive_from",
+            long.fn_type(
+                &[
+                    long.into(),
+                    pointer.into(),
+                    long.into(),
+                    pointer.into(),
+                    long.into(),
+                ],
+                false,
+            ),
+        );
+        let param = |index: u32| {
+            function
+                .get_nth_param(index)
+                .expect("receive_from parameter")
+        };
+        let descriptor = param(0).into_int_value();
+        let data = param(1).into_pointer_value();
+        let length = param(2).into_int_value();
+        let raw = param(3).into_pointer_value();
+        let raw_length = param(4).into_int_value();
+        let b = &self.context.create_builder();
+        let block = |name| self.context.append_basic_block(function, name);
+        let entry = block("entry");
+        let invalid = block("invalid");
+        let prepare = block("prepare");
+        let attempt = block("attempt");
+        let refused = block("recvmsg_failed");
+        let received = block("received");
+        let overrun = block("overrun");
+        let accepted = block("accepted");
+        let short_name = block("short_name");
+        let named = block("named");
+        let unsupported = block("unsupported");
+
+        // 空数组或地址数组过短：不调用宿主，不取走报文，不写数组。
+        b.position_at_end(entry);
+        let empty = b.build_int_compare(IntPredicate::SLE, length, long.const_zero(), "empty")?;
+        let raw_short = b.build_int_compare(
+            IntPredicate::SLT,
+            raw_length,
+            long.const_int(RECEIVE_RAW_SIZE, false),
+            "raw_short",
+        )?;
+        let rejected = b.build_or(empty, raw_short, "rejected")?;
+        b.build_conditional_branch(rejected, invalid, prepare)?;
+
+        b.position_at_end(invalid);
+        self.return_status(b, self.constant(INVALID_INPUT))?;
+
+        // msghdr：来源写入 sockaddr_storage，单个 iovec 指向调用方数组；无控制消息。
+        b.position_at_end(prepare);
+        let fd = b.build_int_truncate(descriptor, int, "fd")?;
+        let storage = entry_alloca(b, self.storage, "source_sockaddr")?;
+        let iovec_type = self.byte.array_type(IOVEC_SIZE);
+        let iovec = entry_alloca(b, iovec_type, "iovec")?;
+        let header_type = self
+            .byte
+            .array_type(std::mem::size_of::<libc::msghdr>() as u32);
+        let header = entry_alloca(b, header_type, "msghdr")?;
+        b.build_store(iovec, iovec_type.const_zero())?;
+        b.build_store(iovec, data)?;
+        b.build_store(self.byte_slot(b, iovec, IOVEC_LENGTH_OFFSET)?, length)?;
+        b.build_unconditional_branch(attempt)?;
+
+        // 每次尝试重置 msghdr（宿主会改写 msg_namelen 与 msg_flags）。
+        b.position_at_end(attempt);
+        b.build_store(storage, self.storage.const_zero())?;
+        b.build_store(header, header_type.const_zero())?;
+        let field = |offset: usize| self.byte_slot(b, header, offset as u64);
+        b.build_store(
+            field(std::mem::offset_of!(libc::msghdr, msg_name))?,
+            storage,
+        )?;
+        b.build_store(
+            field(std::mem::offset_of!(libc::msghdr, msg_namelen))?,
+            int.const_int(STORAGE_SIZE as u64, false),
+        )?;
+        b.build_store(field(std::mem::offset_of!(libc::msghdr, msg_iov))?, iovec)?;
+        let iovlen_type = match field_bits(|header| &header.msg_iovlen) {
+            32 => int,
+            _ => long,
+        };
+        b.build_store(
+            field(std::mem::offset_of!(libc::msghdr, msg_iovlen))?,
+            iovlen_type.const_int(1, false),
+        )?;
+        let count = self.call(
+            b,
+            self.recvmsg,
+            &[fd.into(), header.into(), self.constant(0).into()],
+            "count",
+        )?;
+        let error =
+            b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "recvmsg_error")?;
+        b.build_conditional_branch(error, refused, received)?;
+
+        b.position_at_end(refused);
+        self.retry_on_interrupt(b, function, attempt)?;
+
+        b.position_at_end(received);
+        let beyond = b.build_int_compare(IntPredicate::SGT, count, length, "beyond_request")?;
+        b.build_conditional_branch(beyond, overrun, accepted)?;
+
+        b.position_at_end(overrun);
+        self.return_status(b, self.constant(OTHER))?;
+
+        // 截断标志与来源长度都取自同一次 recvmsg。
+        b.position_at_end(accepted);
+        let flags = b
+            .build_load(
+                int,
+                field(std::mem::offset_of!(libc::msghdr, msg_flags))?,
+                "msg_flags",
+            )?
+            .into_int_value();
+        let truncated = b.build_and(flags, self.constant(libc::MSG_TRUNC), "trunc_bit")?;
+        let truncated =
+            b.build_int_compare(IntPredicate::NE, truncated, self.constant(0), "truncated")?;
+        let flag = b.build_int_z_extend(truncated, self.byte, "truncated_byte")?;
+        b.build_store(self.byte_slot(b, raw, LOCAL_ADDR_SIZE)?, flag)?;
+        let name_length = b
+            .build_load(
+                int,
+                field(std::mem::offset_of!(libc::msghdr, msg_namelen))?,
+                "msg_namelen",
+            )?
+            .into_int_value();
+        let family = self.load_family(b, storage)?;
+        let is_v6 = b.build_int_compare(
+            IntPredicate::EQ,
+            family,
+            self.constant(libc::AF_INET6),
+            "source_is_v6",
+        )?;
+        let needed = b
+            .build_select(
+                is_v6,
+                int.const_int(IPV6_SIZE, false),
+                int.const_int(IPV4_SIZE, false),
+                "needed_name",
+            )?
+            .into_int_value();
+        let too_short =
+            b.build_int_compare(IntPredicate::ULT, name_length, needed, "name_too_short")?;
+        b.build_conditional_branch(too_short, short_name, named)?;
+
+        b.position_at_end(short_name);
+        self.return_status(b, self.constant(OTHER))?;
+
+        b.position_at_end(unsupported);
+        self.return_status(b, self.constant(UNSUPPORTED))?;
+
+        b.position_at_end(named);
+        self.emit_raw_address(b, function, storage, raw, count, unsupported)?;
+        Ok(function)
+    }
+}

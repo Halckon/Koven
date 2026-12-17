@@ -16,7 +16,7 @@ from release_program_sanitizers import (
 )
 
 FROZEN_BASELINE_SHA256 = "b75deee477fca8b27f26b361753311c9be1dec00fbc707feeb7bf2af43bd15d0"
-FROZEN_PROBE_CLASSIFICATION_SHA256 = "457fdd357f440a4e7bd820077f8dee0b8acca514c4f62ad309e2802fa87df480"
+FROZEN_PROBE_CLASSIFICATION_SHA256 = "01e375ab4eb447b854c24d7c9af949d318ec9cd909c3ef1974bf3e2b1a021f25"
 RUN_OK_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_run_ok_probe_batch_exports_verified_ir"
 RUN_OK_BATCH = "run-ok-probes"
 BUILD_RUN_OK_EXPORTER = (
@@ -41,13 +41,28 @@ RANGE_PROBES = frozenset({
 TEXT_SEGMENTATION_PROBE = "z06_text_lines_split"
 STANDARD_PROBE_INPUTS = {
     "ranges.ko": (RANGE_SOURCE, RANGE_PROBES),
-    "text.ko": (TEXT_SOURCE, frozenset({TEXT_SEGMENTATION_PROBE})),
+    "text.ko": (
+        TEXT_SOURCE,
+        frozenset({
+            TEXT_SEGMENTATION_PROBE,
+            "z31_text_search_trim",
+            "z32_build_string",
+            "z41_std_error_display",
+        }),
+    ),
     # SPEC-0884：v0.55/v0.56 标准库探针，输入与 CLI 授权的同一份源码。
     "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z07_io_path_join", "z12_stderr_write"})),
     "stderr.ko": ("crates/lang-std/koven/io/stderr.ko", frozenset({"z12_stderr_write"})),
     "math.ko": ("crates/lang-std/koven/math/math.ko", frozenset({"z13_math_basics"})),
     # SPEC-0953：内建 Pair 的标准源，与 CLI 授权的同一份源码。
     "pair.ko": ("crates/lang-std/koven/core/pair.ko", frozenset({"s02_pair_builtin", "s03_to_pair"})),
+    # SPEC-0963：p27_thread 显式 import koven.concurrent.*，需随导出核对同一份标准源。
+    "concurrent.ko": ("crates/lang-std/koven/concurrent/concurrent.ko", frozenset({"p27_thread"})),
+    # SPEC-0997：koven.net 探针，输入与 CLI 授权的同一份源码。
+    "net.ko": (
+        "crates/lang-std/koven/net/net.ko",
+        frozenset({"z42_net_listener_loopback", "z44_net_borrowed_addr_before_close"}),
+    ),
 }
 STANDARD_INPUT_SOURCES = tuple(path for path, _ in STANDARD_PROBE_INPUTS.values())
 FIXED_STACK_PROBES = frozenset({
@@ -118,7 +133,16 @@ TEXT_SEGMENTATION_CALL = re.compile(
     r'(lines|split|parseLong)\.d\d+)(?P=quote)\(', re.M,
 )
 RESULT_RETURN_TYPE = r"%koven\.enum\.t[0-9]+"
-RESULT_ENTRY_LAYOUTS = frozenset({"z10_main_result_ok-single", "z10_main_result_ok-project"})
+RESULT_ENTRY_LAYOUTS = frozenset({
+    "z10_main_result_ok-single",
+    "z10_main_result_ok-project",
+    "z41_std_error_display-single",
+    "z41_std_error_display-project",
+    "z42_net_listener_loopback-single",
+    "z42_net_listener_loopback-project",
+    "z44_net_borrowed_addr_before_close-single",
+    "z44_net_borrowed_addr_before_close-project",
+})
 RESULT_ASAN_NUMBER = r"%[0-9]+"
 RESULT_ASAN_SHADOW = re.compile(
     rf"^  (?P<address>{RESULT_ASAN_NUMBER}) = ptrtoint ptr (?P<pointer>{LOCAL_VALUE}) to i64\n"
@@ -129,14 +153,17 @@ RESULT_ASAN_SHADOW = re.compile(
     rf"  (?P<test>{RESULT_ASAN_NUMBER}) = icmp ne i8 (?P=shadow), 0\Z",
     re.M,
 )
-RESULT_ERROR_TAIL = re.compile(
-    r"  %result.error.value = load (?P<string>%koven\.string\.t[0-9]+), ptr %result.error, align 8\n"
-    r"  %result.text.bytes = extractvalue (?P=string) %result.error.value, 0\n"
-    r"  %result.text.length = extractvalue (?P=string) %result.error.value, 1\n"
+RESULT_SIGPIPE_TAIL = (
     r"  %entry.sigpipe.previous = call ptr @signal\(i32 13, ptr inttoptr \(i64 1 to ptr\)\)\n"
     r"  %entry.sigpipe.address = ptrtoint ptr %entry.sigpipe.previous to i64\n"
     r"  %entry.sigpipe.failed = icmp eq i64 %entry.sigpipe.address, -1\n"
     r"  br i1 %entry.sigpipe.failed, label %entry.error.done, label %entry.error.write"
+)
+RESULT_ERROR_TAIL = re.compile(
+    r"  %result.error.value = load (?P<string>%koven\.string\.t[0-9]+), ptr %result.error, align 8\n"
+    r"  %result.text.bytes = extractvalue (?P=string) %result.error.value, 0\n"
+    r"  %result.text.length = extractvalue (?P=string) %result.error.value, 1\n"
+    + RESULT_SIGPIPE_TAIL
 )
 
 
@@ -148,7 +175,7 @@ def rooted_result_entry(llvm, entry, *, instrumented=False):
         raise ValueError(str(error)) from error
     wrapper = function_body(llvm, "main")
     calls = list(ROOTED_ENTRY_CALL.finditer(wrapper))
-    if len(calls) != 1:
+    if len(calls) not in (1, 2):
         raise ValueError(f"LLVM wrapper does not invoke the expected {entry} entry")
     name = calls[0]["callee"]
     if not re.fullmatch(rf"f[0-9]+\.koven\.{re.escape(entry)}\.d[0-9]+", name):
@@ -161,6 +188,21 @@ def rooted_result_entry(llvm, entry, *, instrumented=False):
     )
     if call is None:
         raise ValueError(f"LLVM wrapper does not invoke the expected {entry} entry")
+    display = None
+    if len(calls) == 2:
+        display_name = calls[1]["callee"]
+        if not re.fullmatch(r"f[0-9]+\.koven\.[-A-Za-z0-9_.$]+\.toString\.[sd][0-9]+", display_name):
+            raise ValueError(f"LLVM wrapper does not invoke the expected {entry} entry")
+        display_symbol = f'{calls[1]["quote"]}{re.escape(display_name)}{calls[1]["quote"]}'
+        display_call = re.fullmatch(
+            rf"  %result\.formatted = call (?P<string>%koven\.string\.t[0-9]+) @{display_symbol}"
+            r"\(ptr %result\.error\)(?: #[0-9]+)?(?:, !dbg ![0-9]+)?",
+            wrapper[calls[1].start():].splitlines()[0],
+        )
+        if display_call is None:
+            raise ValueError(f"LLVM wrapper does not invoke the expected {entry} entry")
+        function_body(llvm, display_name)
+        display = (display_call[0], display_call["string"])
     body = function_body(llvm, name)
     carrier = call["carrier"]
     return_type = re.escape(carrier)
@@ -170,17 +212,18 @@ def rooted_result_entry(llvm, entry, *, instrumented=False):
         llvm, re.M,
     )
     returns = re.findall(r"^  ret ([^ \n]+)", body, re.M)
-    types = re.findall(rf"^{return_type} = type \{{ i32, \[3 x i64\] \}}$", llvm, re.M)
+    payload_type = r"\[[0-9]+ x i(?:8|16|32|64)\]" if display is not None else r"\[3 x i64\]"
+    types = re.findall(rf"^{return_type} = type \{{ i32, {payload_type} \}}$", llvm, re.M)
     if ([ty for ty, _ in signatures] != [carrier] or len(types) != 1
             or not returns or any(ty != carrier for ty in returns)):
         raise ValueError(f"LLVM Result entry {entry} does not define and return {carrier}")
-    if not result_entry_flow(wrapper, call[0], carrier, instrumented=instrumented):
+    if not result_entry_flow(wrapper, call[0], carrier, instrumented=instrumented, display=display):
         raise ValueError(f"LLVM Result entry {entry} does not consume its returned tag and status")
     return name
 
 
-def result_entry_flow(wrapper, call, carrier, *, instrumented):
-    # z10 uses the normal String Err wrapper, with the Ok/Err tags fixed by the trusted Result.
+def result_entry_flow(wrapper, call, carrier, *, instrumented, display=None):
+    # Support both String Err wrappers (z10) and Display.toString() Err wrappers (z41/z42/z44).
     prefix, *labeled = STACK_ASAN_BLOCK.split(wrapper)
     blocks = dict(zip(labeled[::2], labeled[1::2], strict=True))
     named_blocks = {"entry", "result.err", "result.cleanup", "entry.error.write", "entry.error.done"}
@@ -219,16 +262,28 @@ def result_entry_flow(wrapper, call, carrier, *, instrumented):
         r"  %[0-9]+ = call ptr @signal\(i32 13, ptr %entry.sigpipe.previous\)\n"
         r"  br label %entry.error.done"
     )
+    expected_done = "  br label %result.cleanup"
+    if display is not None:
+        string_type = display[1]
+        expected_done = (
+            f"  call void @koven.drop.{string_type.removeprefix('%koven.string.')}"
+            f"({string_type} %result.formatted)\n"
+            + expected_done
+        )
     if (not re.fullmatch(error_write, blocks["entry.error.write"].rstrip())
-            or blocks["entry.error.done"].rstrip() != "  br label %result.cleanup"):
+            or blocks["entry.error.done"].rstrip() != expected_done):
         return False
 
-    cleanup_prefix = (f"  call void @koven.drop.{carrier.removeprefix('%koven.enum.')}({carrier} %result)\n"
-                      "  %result.status = zext i1 %result.is_err to i32\n")
+    drop_line = f"  call void @koven.drop.{carrier.removeprefix('%koven.enum.')}({carrier} %result)\n"
+    status_line = "  %result.status = zext i1 %result.is_err to i32\n"
     cleanup = blocks["result.cleanup"].rstrip()
+    if cleanup.startswith(drop_line + status_line):
+        cleanup_prefix = drop_line + status_line
+    elif display is not None and cleanup.startswith(status_line):
+        cleanup_prefix = status_line
+    else:
+        return False
     if frame:
-        if not cleanup.startswith(cleanup_prefix):
-            return False
         epilogue = result_asan_frame_exit(blocks, cleanup.removeprefix(cleanup_prefix), frame)
         if epilogue is None:
             return False
@@ -247,7 +302,7 @@ def result_entry_flow(wrapper, call, carrier, *, instrumented):
     error_blocks = {name: blocks[name].rstrip() for name in error_names}
     hoisted = frame is not None or entry_flow["owner"] is not None
     return result_error_flow(error_blocks, carrier, hoisted=hoisted,
-                             slot=frame["slot"] if frame else None)
+                             slot=frame["slot"] if frame else None, display=display)
 
 
 def result_asan_frame(blocks):
@@ -424,18 +479,30 @@ def result_asan_access(blocks, name, direction, size, seen):
     return (pointer, access) if re.search(end_address, blocks[name], re.M) else None
 
 
-def result_error_flow(blocks, carrier, *, hoisted=False, slot=None):
+def result_error_flow(blocks, carrier, *, hoisted=False, slot=None, display=None):
     def payload(pointer):
         ptr = re.escape(pointer)
+        align = r"(?:1|2|4|8)" if display is not None else "8"
         return (
-            rf"  store {re.escape(carrier)} %result, ptr {ptr}, align 8\n"
+            rf"  store {re.escape(carrier)} %result, ptr {ptr}, align {align}\n"
             rf"  %result.payload = getelementptr inbounds nuw {re.escape(carrier)}, ptr {ptr}, i32 0, i32 1\n"
             r"  %result.error = getelementptr inbounds nuw %koven\.t[0-9]+, ptr %result.payload, i32 0, i32 0\n"
         )
 
+    if display is None:
+        tail = RESULT_ERROR_TAIL
+    else:
+        display_call, string_type = display
+        tail = re.compile(
+            re.escape(display_call) + "\n"
+            + rf"  %result\.text\.bytes = extractvalue {re.escape(string_type)} %result\.formatted, 0\n"
+            + rf"  %result\.text\.length = extractvalue {re.escape(string_type)} %result\.formatted, 1\n"
+            + RESULT_SIGPIPE_TAIL
+        )
+
     if len(blocks) == 1:
         original = "" if hoisted else rf"  %result.payload.owner = alloca {re.escape(carrier)}, align 8\n"
-        return re.fullmatch(original + payload("%result.payload.owner") + RESULT_ERROR_TAIL.pattern,
+        return re.fullmatch(original + payload("%result.payload.owner") + tail.pattern,
                             blocks["result.err"]) is not None
 
     seen = set()
@@ -450,7 +517,7 @@ def result_error_flow(blocks, carrier, *, hoisted=False, slot=None):
         return False
     pointer, load_block = load
     return (pointer == "%result.error" and seen | {load_block} == blocks.keys()
-            and RESULT_ERROR_TAIL.fullmatch(blocks[load_block]) is not None)
+            and tail.fullmatch(blocks[load_block]) is not None)
 
 
 def fixed_stack_accesses(body, operations):

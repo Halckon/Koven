@@ -1,0 +1,11 @@
+import koven.text.*
+
+fun check(): Result<Unit, ParseError> {
+    val n = parseInt("12")?
+    if (n == 12) {
+        return Ok(println("err-display"))
+    }
+    return Ok(println("unexpected"))
+}
+
+fun main(): Result<Unit, ParseError> = check()
