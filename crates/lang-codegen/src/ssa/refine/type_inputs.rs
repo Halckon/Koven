@@ -10,6 +10,7 @@ pub(in crate::ssa) fn prepare_types(
     for ty in subset::type_demands(inputs) {
         types.intern(module, inputs.typed, ty, inputs.span)?;
     }
+    intern_non_empty_map_builders(inputs, types, module)?;
     if let Some(proof) = inputs.partial_resource {
         for ty in std::iter::once(proof.resource).chain(
             proof
@@ -63,6 +64,52 @@ pub(in crate::ssa) fn prepare_types(
                 inputs.span,
             )
         })?;
+    }
+    Ok(())
+}
+
+/// SPEC-0968：非空 `mapOf` 先在 `MutableMap<K, V>` 上逐个插入再交付只读 Map，
+/// 该存储类型不一定以源码类型出现，这里按 Map 的键值登记。
+fn intern_non_empty_map_builders(
+    inputs: &RefineInputs<'_>,
+    types: &mut crate::ssa::unit_lower::type_lower::UnitTypeLowering,
+    module: &mut crate::ssa::model::Module,
+) -> Result<(), LoweringError> {
+    let invalid = || {
+        crate::ssa::lowering_support::error(
+            crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
+            inputs.span,
+        )
+    };
+    let Some(item) = inputs.scope_span() else {
+        return Ok(());
+    };
+    for descriptor in inputs.typed.map_constructions() {
+        let inside = inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(descriptor.expression().expression())
+            .is_ok_and(|node| {
+                item.start() <= node.span().start() && node.span().end() <= item.end()
+            });
+        if descriptor.entry_type().is_none()
+            || descriptor.expression().source_unit() != inputs.source_unit
+            || !inside
+        {
+            continue;
+        }
+        let Some(map_ty) = inputs.concrete(descriptor.map_type()) else {
+            continue;
+        };
+        let storage = types.intern(module, inputs.typed, map_ty, inputs.span)?;
+        if let Some((crate::ssa::model::MapContainerKind::Map, key, value)) =
+            module.map_container(storage)
+        {
+            module
+                .add_map_container_type(crate::ssa::model::MapContainerKind::MutableMap, key, value)
+                .map_err(|_| invalid())?;
+        }
     }
     Ok(())
 }

@@ -570,18 +570,36 @@ pub(crate) mod local_reassignment {
     }
 
     #[test]
+    fn single_ordinary_epoch_routes_preserve_replacement_order() {
+        let cases = crate::ssa::map_provider_exits_pipeline_tests::local_ordinary_route_sources();
+        assert_eq!(cases.len(), 8);
+        for (label, source, golden) in cases {
+            let run = emit_link_and_run("provider.ko", &source, "entry");
+            assert_result(&label, "single", &run, &golden);
+        }
+    }
+    #[test]
     fn unit_ordinary_epoch_routes_preserve_replacement_order() {
         let cases = crate::ssa::map_provider_exits_pipeline_tests::local_ordinary_route_sources();
-        assert_eq!(cases.len(), 6);
+        assert_eq!(cases.len(), 8);
         for (label, source, golden) in cases {
             let run = run_unit(&label, &source);
             assert_result(&label, "unit", &run, &golden);
         }
     }
     #[test]
+    fn single_ordinary_route_controls_preserve_existing_delivery() {
+        let cases = crate::ssa::map_provider_exits_pipeline_tests::local_ordinary_route_controls();
+        assert_eq!(cases.len(), 4);
+        for (label, source, golden) in cases {
+            let run = emit_link_and_run("provider.ko", &source, "entry");
+            assert_result(&label, "single", &run, &golden);
+        }
+    }
+    #[test]
     fn unit_ordinary_route_controls_preserve_existing_delivery() {
         let cases = crate::ssa::map_provider_exits_pipeline_tests::local_ordinary_route_controls();
-        assert_eq!(cases.len(), 3);
+        assert_eq!(cases.len(), 4);
         for (label, source, golden) in cases {
             let run = run_unit(&label, &source);
             assert_result(&label, "unit", &run, &golden);
@@ -605,6 +623,48 @@ pub(crate) mod local_reassignment {
             let run = run_unit(&case.label, &case.source);
             assert_result(&case.label, "unit", &run, &case.golden);
         }
+    }
+}
+
+pub(crate) mod scope_member_parameter {
+    //! The unchanged P24 single and Unit entries retain their complete original goldens.
+    use super::super::{assert_result, run_unit};
+    use crate::{
+        native_tests::emit_link_and_run,
+        ssa::map_provider_exits_pipeline_tests::scope_member_parameter_sources,
+    };
+    fn run(label: &str, unit: bool) {
+        let c = scope_member_parameter_sources()
+            .into_iter()
+            .find(|c| c.label == label)
+            .expect("one original P24 source");
+        let output = if unit {
+            run_unit(c.label, c.source)
+        } else {
+            emit_link_and_run("provider.ko", c.source, "entry")
+        };
+        assert_result(
+            c.label,
+            if unit { "unit" } else { "single" },
+            &output,
+            c.golden,
+        );
+    }
+    #[test]
+    fn single_original_member_parameter_for_keeps_full_golden() {
+        run("P24-for", false);
+    }
+    #[test]
+    fn single_original_member_parameter_control_keeps_full_golden() {
+        run("P24-control", false);
+    }
+    #[test]
+    fn unit_original_member_parameter_for_keeps_full_golden() {
+        run("P24-for", true);
+    }
+    #[test]
+    fn unit_original_member_parameter_control_keeps_full_golden() {
+        run("P24-control", true);
     }
 }
 

@@ -42,7 +42,7 @@ API及sanitizer，记录既有主线失败；不得删除旧合同或改变E3来
 
 ## 预置工具链与核心 job
 
-[SPEC-0390](../specs/active/0390-prebuilt-ci-toolchain.md)先独立构建并验收 Ubuntu26/Rust1.96/LLVM21.1.8
+[SPEC-0390](../archive/specs/0390-prebuilt-ci-toolchain.md)先独立构建并验收 Ubuntu26/Rust1.96/LLVM21.1.8
 工具链镜像。已完成可信 main 发布，Linux Clippy/Targeted Tests 固定到
 `ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e`；
 [发布验收](https://github.com/Halckon/Koven/actions/runs/42153917943/job/127696200046)已通过，
@@ -138,7 +138,7 @@ libtest 只捕获一次文件路径，失败聚合断言另输出最多240字符
 当前不新增上传机制。专用 PR120 stdout 导出协议、native/sanitizer 产物路径和简短状态输出
 保持；不是全局 panic/unwrap 截断。运行全量时仍应将 stdout/stderr 重定向到文件，避免终端
 重放未迁移或专用导出信息；不要把完整日志再用 tee 回传给 agent。
-实际范围与验证见 [SPEC-0391](../specs/active/0391-codegen-test-diagnostics.md)。
+实际范围与验证见 [SPEC-0391](../archive/specs/0391-codegen-test-diagnostics.md)。
 
 ## 规范示例的分阶段门禁
 

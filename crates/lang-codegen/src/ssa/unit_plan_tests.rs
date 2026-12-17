@@ -578,6 +578,8 @@ mod entry_identity {
 #[allow(unused_imports)]
 pub(in crate::ssa) use generic_containers::error_order;
 pub(in crate::ssa) mod generic_containers;
+mod generic_map_containers;
+mod generic_maps;
 mod instances {
     use super::*;
 

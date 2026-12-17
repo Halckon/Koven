@@ -174,7 +174,7 @@ impl super::super::RefineInputs<'_> {
         parameter: usize,
     ) -> Option<super::super::DirectCaptureWorker> {
         use lang_frontend::{parser::Expression, type_checking::ParameterMode};
-        let route = *self.direct_capture_calls?.get(&call)?;
+        let route = self.direct_capture_calls?.get(&call)?.clone();
         let proof = self
             .source_plan
             .direct_capture_custody(self.source_token, call, operand)?;
@@ -199,7 +199,7 @@ impl super::super::RefineInputs<'_> {
             || proof.argument_index.checked_add(1) != Some(arguments.len())
             || arguments.last()?.value != operand.expression()
             || call.source_unit() != self.source_unit
-            || typed.receiver().is_some()
+            || typed.receiver().is_some() != proof.extension.is_some()
             || typed.aborts()
             || typed.prints_line()
             || typed.text_primitive().is_some()

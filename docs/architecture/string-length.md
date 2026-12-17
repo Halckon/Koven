@@ -33,4 +33,4 @@ unit lowering 消费五种 typed primitive 事实，分别生成字节读取、�
 `toBytes` 的同步生成器通过私有 Borrow 参数 helper 捕获普通 symbol；现有 closure lowering
 尚不接受直接 This capture。公共 Result 错误分类与 checkedPlus 长度策略留在 Koven 源码。
 这些接线已存在于当前分支，完整公共 CLI 与 Result<String, TextError> 的 native 验收仍待
-[SPEC-0368](../specs/active/0368-text-byte-foundation.md)闭合；不据静态实现宣称接口交付完成。
+[SPEC-0368](../archive/specs/0368-text-byte-foundation.md)闭合；不据静态实现宣称接口交付完成。

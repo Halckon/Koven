@@ -335,7 +335,6 @@ impl Builder<'_, '_> {
             || thunk.enclosing.is_some()
             || self.inputs.function_item.is_some()
             || self.inputs.receiver.is_some()
-            || !self.is_unit(self.inputs.return_type)
             || thunk.expression.source_unit() != self.inputs.source_unit
             || thunk.captures.len() != receipt.capture_order.len()
             || entities.len() != thunk.captures.len() + self.inputs.parameters.len()

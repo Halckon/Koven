@@ -1078,3 +1078,31 @@
 - [SPEC-0974](0974-math-pow-extensions.md)：koven.math 的 pow 可信扩展（E8 部分）
 - [SPEC-0980](0980-collection-algorithms-batch-a.md)：owned 集合算法 S3 批次 A（map / fold / contains / indexOf）
 - [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
+- [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
+- [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
+- [SPEC-0894](0894-f6-codegen-kernel-refresh-alignment.md)：F6 codegen 内核与 v1 刷新分支语义对齐
+- [SPEC-0655](0655-f6-codegen-direct-field-disjoint-machine-proof.md)：F6 `lang-codegen-kernel/direct_field_disjoint` 直接字段/元素不相交性与常量取反折叠双轨证明
+- [SPEC-0656](0656-f6-codegen-reborrow-end-gate-machine-proof.md)：F6 `lang-codegen-kernel/reborrow_end_gate` 借用结束优先级裁决与唯一来源等价性双轨证明
+- [SPEC-0657](0657-f6-codegen-element-swap-gate-machine-proof.md)：F6 `lang-codegen-kernel/element_swap_gate` 元素投影提供者、借用冲突与 `ProjectedSwap` 准入双轨证明
+- [SPEC-0658](0658-f6-codegen-receiver-field-gate-machine-proof.md)：F6 `lang-codegen-kernel/receiver_field_gate` 接收者字段读取、堆字段借用预检与交换来源双轨证明
+- [SPEC-0659](0659-f6-codegen-root-exchange-gate-machine-proof.md)：F6 `lang-codegen-kernel/root_exchange_gate` 根交换精确来源、字段交换冲突与操作数不相交双轨证明
+- [SPEC-0660](0660-f6-codegen-closure-root-take-machine-proof.md)：F6 `lang-codegen-kernel/closure_root_take_gate` 闭包 `RootPlaceTake` 就绪优先级与共享捕获准入双轨证明
+- [SPEC-0661](0661-f6-codegen-borrow-return-gate-machine-proof.md)：F6 `lang-codegen-kernel/borrow_return_gate` `BorrowReturn` 预检优先级与借用调用参数门禁双轨证明
+- [SPEC-0662](0662-f6-codegen-scoped-worker-gate-machine-proof.md)：F6 `lang-codegen-kernel/scoped_worker_gate` 作用域可调用包打包形态与 Worker 签名头准入双轨证明
+- [SPEC-0663](0663-f6-codegen-runtime-drop-glue-machine-proof.md)：F6 `lang-codegen-kernel/runtime_drop_glue_gate` LLVM 运行时析构胶水类型分类与 `free` 依赖双轨证明
+- [SPEC-0664](0664-f6-codegen-scalar-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/scalar_op_contract` 浮点、比较、二元与检查算术操作契约双轨证明
+- [SPEC-0665](0665-f6-codegen-storage-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/storage_op_contract` 存储交换、元素交换与可空借用存在性契约双轨证明
+- [SPEC-0666](0666-f6-codegen-text-op-contract-machine-proof.md)：F6 `lang-codegen-kernel/text_op_contract` 字符串字面量、标量转串与字符串二元视图契约双轨证明
+- [SPEC-0667](0667-f6-codegen-abi-boundary-binding-machine-proof.md)：F6 `lang-codegen-kernel/abi_boundary_binding` KovenNative 返回终结符与调用参数角色绑定双轨证明
+- [SPEC-0668](0668-f6-codegen-function-header-gate-machine-proof.md)：F6 `lang-codegen-kernel/function_header_gate` 函数头、非返回约束与非空边证明封闭性门禁双轨证明
+- [SPEC-0669](0669-f6-codegen-provider-lease-gate-machine-proof.md)：F6 `lang-codegen-kernel/provider_lease_gate` Map 游标租约校验、入口定义可用性与不动点预算双轨证明
+- [SPEC-0670](0670-f6-codegen-invariant-loop-phase-machine-proof.md)：F6 `lang-codegen-kernel/invariant_loop_phase` 不变游标循环四块拓扑与退役阶段状态机双轨证明
+- [SPEC-0671](0671-f6-codegen-nested-carrier-gate-machine-proof.md)：F6 `lang-codegen-kernel/nested_carrier_gate` 嵌套封闭载体签名、调用洁净度与三分支完备门禁双轨证明
+- [SPEC-0672](0672-f6-codegen-rhs-join-gate-machine-proof.md)：F6 `lang-codegen-kernel/rhs_join_gate` RHS 局部所有权汇合签名、菱形拓扑与终结序列双轨证明
+- [SPEC-0673](0673-f6-codegen-ownership-consume-gate-machine-proof.md)：F6 `lang-codegen-kernel/ownership_consume_gate` 值消费错误优先级、线性跨块 live-in 支配与退出借用保留双轨证明
+- [SPEC-0674](0674-f6-codegen-exclusive-loan-conflict-machine-proof.md)：F6 `lang-codegen-kernel/exclusive_loan_conflict` 独占 Place 借用冲突、可空借用分支优先级与回写守卫双轨证明
+- [SPEC-0675](0675-f6-codegen-closure-escape-gate-machine-proof.md)：F6 `lang-codegen-kernel/closure_escape_gate` 闭包逃逸写入覆写/单调性、结果类型上界与投影 Place 门禁双轨证明
+- [SPEC-0676](0676-f6-codegen-integer-fits-bound-machine-proof.md)：F6 `lang-codegen-kernel/integer_fits_bound` 整数位宽适配无溢出边界、位运算宽度与 `Int` 规范宽度双轨证明
+- [SPEC-0677](0677-f6-codegen-container-access-contract-machine-proof.md)：F6 `lang-codegen-kernel/container_access_contract` 顺序容器长度、元素投影独占限制与可变替换契约双轨证明
+- [SPEC-0678](0678-f6-codegen-loan-mutation-contract-machine-proof.md)：F6 `lang-codegen-kernel/loan_mutation_contract` `LoanMutate`/`LoanReplace` 互斥、`SharedReborrow` 字符串 Niche 与 `Consume`/`Drop` 契约双轨证明
+- [SPEC-0368](0368-text-byte-foundation.md)：可信文本扩展与 UTF-8 字节往返

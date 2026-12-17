@@ -73,6 +73,7 @@ G3 有条件是、放批次 C（`first`/`last` 不在本片）；F1 a（`koven.a
   1. Map/MutableMap 成员：泛型 `Map<K, V>` 形参在 `resolve_concrete_type` 不能降级（`map-algorithms`）；
   2. mutating closure 交给泛型函数，含 `forEach { x -> sum = sum + x }`（`generic-mutating-closure`）；
   3. 回调内的 lambda 捕获外层回调形参，如 `forEach { x -> xs.count { y -> y <= x } }`（`nested-capturing-lambda`）。
+  后续（E3 标准库调用与泛型布局候选）：三条均已原生交付，对应已知限制条目已删除。
 
 ## 验收（先写失败测试）
 

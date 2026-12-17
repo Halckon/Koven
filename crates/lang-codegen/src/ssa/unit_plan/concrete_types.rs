@@ -121,8 +121,8 @@ pub(crate) fn resolve_concrete_type(
         }) => {
             let arguments = arguments
                 .iter()
-                .map(|argument| {
-                    resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)
+                .map(|&argument| {
+                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             typed
@@ -144,19 +144,30 @@ pub(crate) fn resolve_concrete_type(
                 | IntrinsicTypeConstructor::Array
                 | IntrinsicTypeConstructor::List
                 | IntrinsicTypeConstructor::MutableList
+                | IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
         ) && contains_type_parameter(typed, kind) =>
         {
-            // Only replace a direct element argument; frontend owns canonical type publication.
-            let [argument] = arguments.as_slice() else {
-                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            // Only direct arguments, in declaration order. A Map key and value are
+            // independent; neither may authorize substituting a nested template.
+            let arity = match constructor {
+                IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => 2,
+                _ => 1,
             };
-            let argument =
-                resolve_direct_type_argument(typed, *argument, substitutions, static_self, span)?;
+            if arguments.len() != arity {
+                return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+            }
+            let arguments = arguments
+                .iter()
+                .map(|&argument| {
+                    resolve_direct_type_argument(typed, argument, substitutions, static_self, span)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             typed
                 .types()
                 .find(&UnitTypeKind::Intrinsic {
                     constructor: *constructor,
-                    arguments: vec![argument],
+                    arguments,
                 })
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))
         }
@@ -612,8 +623,9 @@ pub(in crate::ssa::unit_plan) mod deinit {
             }
             return Ok(());
         }
-        // SPEC-0919：没有自身 deinit 的泛型 value class（如 `Channel<T>`）只需调度其具体字段。
-        if nominal.kind() == NominalKind::ValueClass
+        // SPEC-0919：没有自身 deinit 的泛型 value class（如 `Channel<T>`）只需调度其具体字段；
+        // 没有自身 deinit 的泛型 class（如 `Holder<R>`）的堆 owner 同样只经具体字段析构。
+        if matches!(nominal.kind(), NominalKind::ValueClass | NominalKind::Class)
             && !arguments.is_empty()
             && nominal.deinit().is_none()
         {

@@ -36,6 +36,11 @@ impl Checker<'_, '_> {
                     | (ClosureCaptureMode::Shared, ClosureCaptureEffect::Borrow)
             ) && self.callable_ssa_types.get(&symbol) == Some(&capture.ty);
         }
+        if self.view_parameter(symbol) && self.inputs.parameters.contains(&symbol) {
+            return capture.mode == ClosureCaptureMode::Shared
+                && capture.effect == ClosureCaptureEffect::Borrow
+                && self.inputs.views.get(&ty) == Some(&capture.ty);
+        }
         if !self.storage_type(ty) {
             return false;
         }

@@ -168,14 +168,39 @@ impl Checker<'_, '_> {
         let Some((key_ty, value_ty)) = self.map_kv(map_ty) else {
             return false;
         };
-        // SPEC-0968：非空 mapOf 需要拆 Pair 后逐个插入，Refine 尚未接通，不准入。
-        let ok = descriptor.entry_type().is_none()
-            && descriptor.expression() == id
+        let ok = descriptor.expression() == id
             && self.expression_type(expression) == Some(map_ty)
             && self.c(descriptor.key_type()) == key_ty
-            && self.c(descriptor.value_type()) == value_ty;
+            && self.c(descriptor.value_type()) == value_ty
+            && descriptor
+                .entry_type()
+                .is_none_or(|entry| self.map_construction_entries(expression, self.c(entry)));
         self.migrated |= ok;
         ok
+    }
+
+    /// SPEC-0968：非空构造的每个实参都是按值交付、可拆为键值的标准 `Pair<K, V>`。
+    fn map_construction_entries(&mut self, expression: ExpressionId, entry: UnitTypeId) -> bool {
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
+            return false;
+        };
+        let Expression::Call { arguments, .. } = node.payload() else {
+            return false;
+        };
+        if arguments.is_empty()
+            || !(self.value_class(entry) || self.move_value_class(entry))
+            || self
+                .value_fields(entry)
+                .is_none_or(|fields| fields.len() != 2)
+        {
+            return false;
+        }
+        arguments.clone().iter().all(|argument| {
+            argument.named_prefix.is_none()
+                && argument.mode_marker.is_none()
+                && self.expression_type(argument.value) == Some(entry)
+                && self.expression(argument.value)
+        })
     }
 
     fn map_size(&mut self, expression: ExpressionId) -> bool {

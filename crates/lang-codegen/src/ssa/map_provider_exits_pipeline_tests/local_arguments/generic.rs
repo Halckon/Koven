@@ -855,6 +855,7 @@ fn concrete_return_generic_wrapper_keeps_all_three_shapes() {
                 unit_only: false,
                 direct: false,
                 route: false,
+                receiver: false,
                 delegated: false,
             };
             let r = super::observe(&local, unit);

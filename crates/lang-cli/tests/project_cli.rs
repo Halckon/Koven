@@ -8,7 +8,8 @@ mod build_outputs;
 
 #[path = "project_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
-
+#[path = "project_cli/generic_mutating_callback.rs"]
+mod generic_mutating_callback;
 #[path = "project_cli/result_error_field.rs"]
 mod result_error_field;
 
@@ -16,7 +17,6 @@ mod result_error_field;
 mod checked_integer_conversion;
 #[path = "project_cli/inout_array_actual.rs"]
 mod inout_array_actual;
-
 #[path = "project_cli/inout_array_replace.rs"]
 mod inout_array_replace;
 

@@ -32,7 +32,15 @@ pub(in crate::ssa) struct Layout {
 pub(in crate::ssa::unit_lower) struct Declaration {
     worker: FunctionId,
     thunk: FunctionId,
+    /// Private helper variants, one per forwarding call, parents first.
+    hops: Vec<Hop>,
     layout: Layout,
+}
+
+struct Hop {
+    call: UnitExpressionId,
+    key: UnitFunctionInstanceKey,
+    function: FunctionId,
 }
 
 impl Declaration {
@@ -52,13 +60,26 @@ impl Declaration {
                 matches!(row.operation, Operation::DirectCall { callee, receiver: None, .. } if callee == to)
             }))
         };
+        // Every private variant is reached from the worker or an earlier hop, and the
+        // thunk from at least one of them.
+        let variants = std::iter::once(self.worker)
+            .chain(self.hops.iter().map(|hop| hop.function))
+            .collect::<Vec<_>>();
+        let reached = |to| {
+            variants
+                .iter()
+                .any(|&from| from != to && calls_exact(from, to))
+        };
         if self.worker_route(site).is_none()
             || caller == self.worker
             || self.worker == self.thunk
-            || !complete(self.worker)
+            || !variants
+                .iter()
+                .all(|&id| complete(id) && id != caller && id != self.thunk)
             || !complete(self.thunk)
             || !calls_exact(caller, self.worker)
-            || !calls_exact(self.worker, self.thunk)
+            || !reached(self.thunk)
+            || !self.hops.iter().all(|hop| reached(hop.function))
         {
             return Err(lowering_error(
                 LoweringErrorKind::InvalidModel,
@@ -96,6 +117,19 @@ impl Declaration {
             self.layout.span,
         )
     }
+    /// The route of the private helper variant serving the forwarding call `hop`.
+    pub(in crate::ssa::unit_lower) fn hop_route(
+        &self,
+        site: Site,
+        hop: UnitExpressionId,
+    ) -> Option<crate::ssa::refine::DirectCaptureWorker> {
+        let function = self.hops.iter().find(|row| row.call == hop)?.function;
+        let mut route = self.worker_route(site)?;
+        route.worker = function;
+        route.hop = Some(hop);
+        Some(route)
+    }
+
     pub(in crate::ssa::unit_lower) fn worker_route(
         &self,
         (caller, outer_call): Site,
@@ -107,6 +141,12 @@ impl Declaration {
                 formation: self.layout.thunk.expression,
                 worker: self.worker,
                 thunk: self.thunk,
+                hop: None,
+                hops: self
+                    .hops
+                    .iter()
+                    .map(|hop| (hop.call, hop.function))
+                    .collect(),
             },
         )
     }
@@ -122,6 +162,7 @@ pub(super) fn prepare(
     captures: &[&UnitClosureCaptureDescriptor],
     caller_ordinal: usize,
     lambda_body: StatementId,
+    result_expression: Option<ExpressionId>,
     return_type: UnitTypeId,
     lambda_entry: Vec<EntityType>,
     param_symbols: Vec<UnitSymbolId>,
@@ -130,7 +171,24 @@ pub(super) fn prepare(
 ) -> Result<Layout, LoweringError> {
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
     if captures.len() != receipt.capture_order.len()
-        || builtin_type(typed, return_type) != Some(BuiltinType::Unit)
+        || !matches!(
+            builtin_type(typed, return_type),
+            Some(
+                BuiltinType::Unit
+                    | BuiltinType::Boolean
+                    | BuiltinType::Char
+                    | BuiltinType::Byte
+                    | BuiltinType::Short
+                    | BuiltinType::Int
+                    | BuiltinType::Long
+                    | BuiltinType::UByte
+                    | BuiltinType::UShort
+                    | BuiltinType::UInt
+                    | BuiltinType::ULong
+                    | BuiltinType::Float
+                    | BuiltinType::Double
+            )
+        )
         || lambda_entry.len() != param_symbols.len()
         || lambda_entry.len() != param_modes.len()
         || call.source_unit() != receipt.formation.source_unit()
@@ -195,7 +253,7 @@ pub(super) fn prepare(
         thunk: RefineThunk {
             expression: receipt.formation,
             enclosing: None,
-            result: None,
+            result: result_expression,
             body: lambda_body,
             environment: None,
             direct_capture_call: Some(call),
@@ -206,79 +264,139 @@ pub(super) fn prepare(
     })
 }
 
+/// Entry parameters, the variant's own results and the callback view's results.
+type VariantSignature = (Vec<EntityType>, Vec<SsaTypeId>, Vec<SsaTypeId>);
+
+/// The physical entry and results of one private variant of `ordinary`: its callback
+/// view formal at `index` is replaced by the capture loans, everything else kept.
+fn variant_signature(
+    module: &Module,
+    ordinary_id: FunctionId,
+    index: usize,
+    layout: &Layout,
+) -> Result<VariantSignature, LoweringError> {
+    let missing = || lowering_error(LoweringErrorKind::MissingFact, layout.span);
+    let ordinary = module.function(ordinary_id).ok_or_else(missing)?;
+    let mut parameters = ordinary
+        .blocks
+        .first()
+        .ok_or_else(missing)?
+        .parameters
+        .iter()
+        .map(|&entity| {
+            ordinary
+                .entity(entity)
+                .map(|row| row.ty)
+                .ok_or_else(missing)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(&EntityType::Loan {
+        kind: LoanKind::Shared,
+        target: view,
+    }) = parameters.get(index)
+    else {
+        return Err(missing());
+    };
+    let Some(SsaTypeKind::CallableView { signature }) = module.type_kind(view) else {
+        return Err(missing());
+    };
+    // Both results stay plain scalars (or Unit): the private variant returns exactly
+    // the ordinary function's values and the thunk exactly the callback view's.
+    let scalar = |types: &[SsaTypeId]| {
+        types.len() <= 1
+            && types.iter().all(|&ty| {
+                matches!(
+                    module.type_kind(ty),
+                    Some(
+                        SsaTypeKind::Boolean
+                            | SsaTypeKind::Char
+                            | SsaTypeKind::Integer { .. }
+                            | SsaTypeKind::Float32
+                            | SsaTypeKind::Float64
+                    )
+                )
+            })
+    };
+    let returns = ordinary.return_types.clone();
+    let thunk_returns = signature.returns.clone();
+    if ordinary.receiver.is_some()
+        || ordinary.never_returns
+        || !scalar(&returns)
+        || ordinary.borrow_return.is_some()
+        || ordinary.carrier_return.is_some()
+        || signature.parameters != layout.lambda_entry
+        || !scalar(&thunk_returns)
+        || signature.never_returns
+    {
+        return Err(missing());
+    }
+    // Replace only the private variant's callback formal; the ordinary
+    // signature and the relative order of other formals are unchanged.
+    parameters.splice(index..=index, layout.capture_entry.iter().copied());
+    Ok((parameters, returns, thunk_returns))
+}
+
 pub(in crate::ssa::unit_lower) fn declare(
     module: &mut Module,
     ordinary_functions: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
+    source_plan: &crate::ssa::unit_plan::UnitCallablePlan,
     layouts: Layouts,
 ) -> Result<Declarations, LoweringError> {
     let mut declarations = Declarations::new();
     for (site, layout) in layouts {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, layout.span);
         let ordinary_id = *ordinary_functions.get(&layout.worker).ok_or_else(missing)?;
-        let ordinary = module.function(ordinary_id).ok_or_else(missing)?;
-        let mut parameters = ordinary
-            .blocks
-            .first()
-            .ok_or_else(missing)?
-            .parameters
-            .iter()
-            .map(|&entity| {
-                ordinary
-                    .entity(entity)
-                    .map(|row| row.ty)
-                    .ok_or_else(missing)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let Some(&EntityType::Loan {
-            kind: LoanKind::Shared,
-            target: view,
-        }) = parameters.get(layout.parameter_index)
-        else {
-            return Err(missing());
-        };
-        let Some(SsaTypeKind::CallableView { signature }) = module.type_kind(view) else {
-            return Err(missing());
-        };
-        if ordinary.receiver.is_some()
-            || ordinary.never_returns
-            || !ordinary.return_types.is_empty()
-            || ordinary.borrow_return.is_some()
-            || ordinary.carrier_return.is_some()
-            || signature.parameters != layout.lambda_entry
-            || !signature.returns.is_empty()
-            || signature.never_returns
-        {
-            return Err(missing());
-        }
-        // Replace only the private variant's callback formal; the ordinary
-        // signature and the relative order of other formals are unchanged.
-        parameters.splice(
-            layout.parameter_index..=layout.parameter_index,
-            layout.capture_entry.iter().copied(),
-        );
+        let (parameters, worker_returns, thunk_returns) =
+            variant_signature(module, ordinary_id, layout.parameter_index, &layout)?;
+        let receipt = source_plan
+            .direct_capture_custody(site.0, site.1, layout.thunk.expression)
+            .ok_or_else(missing)?;
         let mut thunk_parameters = layout.capture_entry.clone();
         thunk_parameters.extend_from_slice(&layout.lambda_entry);
-        let register = |module: &mut Module, suffix, parameter_types| {
-            super::super::planned_declarations::register_checked_function_signature(
-                module,
-                super::super::planned_declarations::CheckedFunctionSignature {
-                    name: format!("{}.{suffix}", layout.name),
-                    receiver: None,
-                    return_types: Vec::new(),
-                    parameter_types,
-                    result_builtin: Some(BuiltinType::Unit),
-                    borrow_return: None,
-                    span: layout.span,
-                },
-            )
-        };
-        let worker = register(module, "worker", parameters)?;
-        let thunk = register(module, "thunk", thunk_parameters)?;
+        let register =
+            |module: &mut Module, suffix: &str, parameter_types, return_types: Vec<_>| {
+                let result_builtin = return_types.is_empty().then_some(BuiltinType::Unit);
+                super::super::planned_declarations::register_checked_function_signature(
+                    module,
+                    super::super::planned_declarations::CheckedFunctionSignature {
+                        name: format!("{}.{suffix}", layout.name),
+                        receiver: None,
+                        return_types,
+                        parameter_types,
+                        result_builtin,
+                        borrow_return: None,
+                        span: layout.span,
+                    },
+                )
+            };
+        let worker = register(module, "worker", parameters, worker_returns)?;
+        let thunk = register(module, "thunk", thunk_parameters, thunk_returns.clone())?;
+        let mut hops = Vec::new();
+        for (ordinal, (key, hop)) in source_plan
+            .direct_capture_hops(receipt)
+            .ok_or_else(missing)?
+            .into_iter()
+            .enumerate()
+        {
+            let helper = *ordinary_functions.get(&key).ok_or_else(missing)?;
+            let (parameters, returns, view_returns) =
+                variant_signature(module, helper, hop.parameter_index, &layout)?;
+            if view_returns != thunk_returns || helper == ordinary_id {
+                return Err(missing());
+            }
+            let function = register(module, &format!("hop{ordinal}"), parameters, returns)?;
+            hops.push(Hop {
+                call: hop.call,
+                key,
+                function,
+            });
+        }
         declarations.insert(
             site,
             Declaration {
                 worker,
                 thunk,
+                hops,
                 layout,
             },
         );

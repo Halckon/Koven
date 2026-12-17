@@ -213,13 +213,18 @@ pub(in crate::ssa) struct PartialResourceInput<'a> {
 
 /// This private worker has no callable-view parameter at the selected
 /// formal. Its physical replacement is the direct-thunk loan prefix.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::ssa) struct DirectCaptureWorker {
     pub(in crate::ssa) caller: SourceToken,
     pub(in crate::ssa) outer_call: UnitExpressionId,
     pub(in crate::ssa) formation: UnitExpressionId,
     pub(in crate::ssa) worker: FunctionId,
     pub(in crate::ssa) thunk: FunctionId,
+    /// `None` for the outer worker; otherwise the forwarding call whose private
+    /// helper variant this body is.
+    pub(in crate::ssa) hop: Option<UnitExpressionId>,
+    /// Every forwarding call of this site's tree and its private helper variant.
+    pub(in crate::ssa) hops: BTreeMap<UnitExpressionId, FunctionId>,
 }
 
 pub(in crate::ssa) type DirectCaptureCalls =
@@ -446,6 +451,7 @@ pub(in crate::ssa) fn lower_routed(
         || inputs.direct_capture_worker.is_some())
         && (inputs
             .direct_capture_worker
+            .as_ref()
             .is_some_and(|variant| variant.worker != function.id())
             || function
                 .block(entry)
