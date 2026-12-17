@@ -1,13 +1,13 @@
 # SPEC-0894：F6 codegen 内核与 v1 刷新分支语义对齐
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `lang-codegen-kernel` 的 Map 键、内联可空 niche 与 deinit 门 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `lang-codegen-kernel` 的 Map 键、内联可空 niche 与 deinit 门 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 4、F6 |
 | 语言规范 | 不改 |
-| 相关 Spec | [SPEC-0634](../../archive/specs/0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0638](../../archive/specs/0638-f6-codegen-verify-type-rules-machine-proof.md)、[SPEC-0642](../../archive/specs/0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
+| 相关 Spec | [SPEC-0634](0634-f6-codegen-inline-nullable-machine-proof.md)、[SPEC-0638](0638-f6-codegen-verify-type-rules-machine-proof.md)、[SPEC-0642](0642-f6-codegen-deinit-signature-gate-machine-proof.md) |
 
 ## 背景
 

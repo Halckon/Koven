@@ -1,19 +1,19 @@
 # SPEC-0655：F6 `lang-codegen-kernel/direct_field_disjoint` 直接字段/元素不相交性与常量取反折叠双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第二十二片） |
-| 前置 Spec | [SPEC-0654](../../archive/specs/0654-f6-codegen-string-ownership-operand-machine-proof.md) |
+| 前置 Spec | [SPEC-0654](0654-f6-codegen-string-ownership-operand-machine-proof.md) |
 | 关联设计 | [F6 局部机器证明前置设计](../../proposals/parser-formal-verification/f6-machine-proof-design.md) |
 | 关联验证合同 | [Parser 验证与证据合同](../../proposals/parser-formal-verification/contracts/validation.md) |
 
 ## 1. Goal
 
-沿 [SPEC-0654](../../archive/specs/0654-f6-codegen-string-ownership-operand-machine-proof.md) 推进轨道 D Batch 8，将 `crates/lang-codegen/src/ssa/verify_ownership/aliases.rs` 中的直接字段与顺序容器元素不相交判定（`DirectFields::disjoint`、`disjoint_elements_only`、`disjoint_from_receiver_field`）及 `constant_index` 的 `i32::MIN` 溢出取反折叠抽离至 `crates/lang-codegen-kernel/src/direct_field_disjoint.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。
+沿 [SPEC-0654](0654-f6-codegen-string-ownership-operand-machine-proof.md) 推进轨道 D Batch 8，将 `crates/lang-codegen/src/ssa/verify_ownership/aliases.rs` 中的直接字段与顺序容器元素不相交判定（`DirectFields::disjoint`、`disjoint_elements_only`、`disjoint_from_receiver_field`）及 `constant_index` 的 `i32::MIN` 溢出取反折叠抽离至 `crates/lang-codegen-kernel/src/direct_field_disjoint.rs`，补齐 Lean 4 + Kani 双轨机器证明（新增 6 条 Lean 4 定理 + 3 个 Kani harness）。
 
 ### 1.1 Lean 4 定理清单（`formal/parser/f6_codegen_direct_field_disjoint/F6CodegenDirectFieldDisjoint.lean`）
 

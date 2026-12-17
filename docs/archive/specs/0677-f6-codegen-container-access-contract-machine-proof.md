@@ -1,10 +1,10 @@
 # SPEC-0677：F6 `lang-codegen-kernel/container_access_contract` 顺序容器长度、元素投影独占限制与可变替换契约双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第四十四片） |
 | 前置 Spec | [SPEC-0676](0676-f6-codegen-integer-fits-bound-machine-proof.md) |

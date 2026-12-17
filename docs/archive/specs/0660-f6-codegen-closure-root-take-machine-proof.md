@@ -1,10 +1,10 @@
 # SPEC-0660：F6 `lang-codegen-kernel/closure_root_take_gate` 闭包 `RootPlaceTake` 就绪优先级与共享捕获准入双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第二十七片） |
 | 前置 Spec | [SPEC-0659](0659-f6-codegen-root-exchange-gate-machine-proof.md) |

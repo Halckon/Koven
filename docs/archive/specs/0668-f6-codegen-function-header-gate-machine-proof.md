@@ -1,10 +1,10 @@
 # SPEC-0668：F6 `lang-codegen-kernel/function_header_gate` 函数头、非返回约束与非空边证明封闭性门禁双轨证明
 
-> **性质**：交付合同 · **状态**：in-progress · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
+> **性质**：交付合同 · **状态**：done · **读取时机**：实施或验收本切片局部机器证明与双轨 CI 时 · **唯一真源**：本页验收账本
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 目标版本 | Guide v0.47 |
 | 所属阶段 | Phase 6 / `lang-codegen-kernel` 形式化验证（轨道 D 第三十五片） |
 | 前置 Spec | [SPEC-0667](0667-f6-codegen-abi-boundary-binding-machine-proof.md) |
