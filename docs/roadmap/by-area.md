@@ -11,13 +11,13 @@
 | 领域（仅 v1 范围） | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 词法与语法 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| 类型、泛型与声明 | 8 | 3 | 0 | 1 | 0 | 0 | 12 |
+| 类型、泛型与声明 | 9 | 3 | 0 | 0 | 0 | 0 | 12 |
 | 控制流 | 4 | 1 | 0 | 0 | 0 | 0 | 5 |
 | 类、接口与成员 | 2 | 1 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | 所有权、借用与析构 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
-| 集合与迭代 | 6 | 1 | 0 | 2 | 0 | 0 | 9 |
+| 集合与迭代 | 6 | 3 | 0 | 0 | 0 | 0 | 9 |
 | 文本与 IO | 2 | 4 | 0 | 0 | 0 | 0 | 6 |
 | 标准库与运行时 | 5 | 2 | 0 | 0 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
@@ -45,7 +45,7 @@
 | ✅ 已交付 | L9b | 简单变量普通赋值的类型、Unit 结果与收窄事实失效 | P3 语言增量 | v1 必做 | 已定义 | 2 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) |
 | ✅ 已交付 | L9c | is E.Case 从 subject 推断类型实参与期望类型诊断对齐 | P3 语言增量 | v1 建议 | 需新增 | 2 | [0349](../archive/specs/0349-builtin-result-and-check.md) [0887](../archive/specs/0887-guide-box-case-sync.md) |
 | ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 语言增量 | v1 必做 | 已定义 | 1,2 | [0392](../specs/active/0392-compiler-layered-review.md) [12-collections-destructuring](../guide/12-collections-destructuring.md#解构与-componentn) |
-| ☐ 未开始 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 语言增量 | v1 建议 | 需新增 | 2 | — |
+| ✅ 已交付 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 语言增量 | v1 建议 | 已定义 | 2 | [0967](../archive/specs/0967-lambda-result-inference.md) |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 语言增量 | v1 建议 | 已定义 | 2 | [0885](../archive/specs/0885-literal-operand-typing.md) |
 | ⏸ 延后 | X06 | 静态不可变存储（顶层 static val，G2） | X v1 之外 | v1.x | 需新增 | 2,3,4 | [global-and-static-state](../proposals/global-and-static-state.md) |
 | ⏸ 延后 | X11 | 泛型多 bound、where、associated type、扩展函数；const 泛型；默认参数/vararg/data class | X v1 之外 | v2 | 需新增 | 1,2 | [restricted-extension-functions](../proposals/restricted-extension-functions.md) |
@@ -112,9 +112,9 @@
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0328](../archive/specs/0328-integer-range-values.md) [0329](../archive/specs/0329-integer-range-iteration.md) |
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0331](../archive/specs/0331-map-borrowed-iteration.md) |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | P3 语言增量 | v1 必做 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) |
-| ☐ 未开始 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 需新增 | 2,3,4,5 | [0972](../archive/specs/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ☐ 未开始 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 需新增 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) |
+| ◐ 部分 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | P3 语言增量 | v1 必做 | 已定义 | 2,3,4,5 | [0972](../archive/specs/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 语言增量 | v1 建议 | 已定义 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [0973](../archive/specs/0973-sequential-container-membership.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 语言增量 | v1 建议 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../specs/active/0968-non-empty-map-of.md) |
 | ⏸ 延后 | X04 | N1b、filter 视图、consume 链；step/downTo 与反向迭代 | X v1 之外 | v1.x | 需新增 | 2,3,4 | [0292](../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 
 ## 文本与 IO
@@ -138,7 +138,7 @@
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) [0681](../archive/specs/0681-box-value-place.md) [0685](../archive/specs/0685-box-native-payload.md) [0689](../archive/specs/0689-box-unbox-ownership.md) [0693](../archive/specs/0693-rc-inline-payload-projection.md) [0701](../archive/specs/0701-box-unbox-ssa.md) |
 | ✅ 已交付 | L8 | Box 访问面措辞修正：box.value 为只读 projection place、unbox(): T | P3 语言增量 | v1 必做 | 需新增 | 2 | [0681](../archive/specs/0681-box-value-place.md) [0685](../archive/specs/0685-box-native-payload.md) [0887](../archive/specs/0887-guide-box-case-sync.md) |
 | ✅ 已交付 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 文本与 IO | v1 必做 | 已定义 | 2,3,4,5 | [0915](../archive/specs/0915-thread-frontend.md) [0917](../archive/specs/0917-channel-frontend.md) [0918](../archive/specs/0918-thread-lowering.md) [0919](../archive/specs/0919-channel-lowering.md) [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
-| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 文本与 IO | v1 必做 | 需新增 | 2,4,5 | [0879](../archive/specs/0879-basic-math.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 文本与 IO | v1 必做 | 需新增 | 2,4,5 | [0879](../archive/specs/0879-basic-math.md) [0974](../archive/specs/0974-math-pow-extensions.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 | ⏸ 延后 | X05 | Weak<T> 与 Rc 环处理；Copyable 显式 opt-in/opt-out | X v1 之外 | v1.x | 需新增 | 2,5 | — |
 | ⏸ 延后 | X09 | Shareable、Arc/Mutex/原子、scoped threads；Lazy 与共享可变全局（G3/G4） | X v1 之外 | v2 | 需新增 | 2,3,4,5 | [global-and-static-state](../proposals/global-and-static-state.md) |
 | ⏸ 延后 | X10 | unsafe、RawPtr、extern "C"、标准库自写（D6） | X v1 之外 | v2 | 需新增 | 1,2,4,5 | — |
