@@ -12,7 +12,10 @@ use lang_frontend::{
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
+    model::{
+        ComparisonOperator, EntityType, LoanKind, MapContainerKind, ScalarConstant, SsaTypeId,
+        SsaTypeKind,
+    },
     refine::body::{ROp, Slot},
 };
 
@@ -79,16 +82,15 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
-        // SPEC-0968：非空构造不在已迁移子集内；即使被路由到这里也不得丢弃实参。
+        let map_type = self.ssa_type(self.expression_type(expression)?, span)?;
         if self
             .inputs
             .typed
             .map_construction(id)
             .is_some_and(|descriptor| descriptor.entry_type().is_some())
         {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            return self.non_empty_map_construction(expression, map_type, span);
         }
-        let map_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let slot = self.value(
             ROp::MapConstruct { map_type },
             EntityType::Value(map_type),
@@ -96,6 +98,91 @@ impl Builder<'_, '_> {
         )?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(slot))
+    }
+
+    /// SPEC-0968：先从左到右求值全部 `Pair` 实参，再在新的 `MutableMap` 上按序拆键值并
+    /// `MapPut`（重复键沿用 put 的替换语义）；`mapOf` 最后经 `MapConsume` 交付只读 Map。
+    /// 实参求值中途离开时，已形成的 `Pair` 仍是待清理临时值，Map 尚未构造。
+    fn non_empty_map_construction(
+        &mut self,
+        expression: ExpressionId,
+        map_type: SsaTypeId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let id = self.unit(expression);
+        let Expression::Call { arguments, .. } = self.node(expression)?.0 else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let mut entries = Vec::with_capacity(arguments.len());
+        for argument in &arguments {
+            let Some(slot) = self.required(argument.value)? else {
+                return Ok(Lowered::Diverged);
+            };
+            entries.push((argument.value, slot));
+        }
+        let Some(&SsaTypeKind::MapContainer { kind, key, value }) =
+            self.types.ssa_types.get(map_type.index)
+        else {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        };
+        let mutable = match kind {
+            MapContainerKind::MutableMap => map_type,
+            MapContainerKind::Map => self
+                .types
+                .ssa_types
+                .iter()
+                .position(|candidate| {
+                    *candidate
+                        == SsaTypeKind::MapContainer {
+                            kind: MapContainerKind::MutableMap,
+                            key,
+                            value,
+                        }
+                })
+                .map(|index| SsaTypeId {
+                    module: map_type.module,
+                    index,
+                })
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+        };
+        for (argument, _) in &entries {
+            self.deliver(*argument);
+        }
+        let owner = self.value(
+            ROp::MapConstruct { map_type: mutable },
+            EntityType::Value(mutable),
+            span,
+        )?;
+        for (argument, pair) in entries {
+            let key_slot = self.body.slot(EntityType::Value(key));
+            let value_slot = self.body.slot(EntityType::Value(value));
+            let explode = if self.move_only(self.expression_type(argument)?) {
+                ROp::AggregateExplode { aggregate: pair }
+            } else {
+                ROp::AggregateCopyExplode { aggregate: pair }
+            };
+            self.push(explode, vec![key_slot, value_slot], span)?;
+            self.push(
+                ROp::MapPut {
+                    owner,
+                    key: key_slot,
+                    value: value_slot,
+                },
+                vec![owner],
+                span,
+            )?;
+        }
+        let result = if kind == MapContainerKind::Map {
+            self.value(
+                ROp::MapConsume { owner, map_type },
+                EntityType::Value(map_type),
+                span,
+            )?
+        } else {
+            owner
+        };
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Value(result))
     }
 
     fn map_size(&mut self, expression: ExpressionId, span: Span) -> Result<Lowered, LoweringError> {

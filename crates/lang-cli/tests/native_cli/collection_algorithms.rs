@@ -169,30 +169,30 @@ fun main(): Unit {
     );
 }
 
-/// 已知限制：`map` 需要闭包捕获 Borrow 函数形参 `transform`，泛型被调方的可变捕获回调需要
-/// direct-borrowed 泛型 ABI；两者前端合法，native 以 UnsupportedNode 结构化失败。
+/// `map`（`List<String>` 元素经标准库初始化闭包）与可变捕获 `fold` 都已原生运行；
+/// `View.map` 要把视图捕获进闭包环境，仍以 UnsupportedNode 结构化拒绝（已知限制 `collection-map`）。
 #[test]
-fn map_and_mutating_callbacks_are_structurally_unsupported_on_native() {
-    assert_checked_but_native_unsupported(
+fn map_and_mutating_fold_run_natively_but_view_map_is_refused() {
+    assert_both_native_entries(
         r#"import koven.algorithms.map
+import koven.algorithms.fold
 import koven.text.byteLength
 fun main(): Unit {
     val s = listOf("a".clone(), "bc".clone())
     val sizes: List<Int> = s.map { it.byteLength() }
-    println("${sizes.size}")
-}
-"#,
-    );
-    assert_checked_but_native_unsupported(
-        r#"import koven.algorithms.fold
-fun main(): Unit {
     var calls = 0
     val total = listOf(1, 2).fold(0) { acc, x ->
         calls = calls + 1
         acc + x
     }
-    println("${total} ${calls}")
+    println("${sizes.size} ${sizes[1]} ${total} ${calls}")
 }
+"#,
+        b"2 2 3 2\n",
+    );
+    assert_checked_but_native_unsupported(
+        r#"import koven.algorithms.*
+fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; println("${ys[1]}") }
 "#,
     );
 }

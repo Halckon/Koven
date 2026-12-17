@@ -107,7 +107,11 @@ impl Checker<'_, '_> {
                 if mode == ParameterMode::Borrow && self.view_function(parameter) {
                     if self
                         .inputs
-                        .direct_capture_argument(self.id(call), self.id(value), parameter_index)
+                        .direct_capture_argument(
+                            self.id(call),
+                            self.id(value),
+                            parameter_index + usize::from(is_extension),
+                        )
                         .is_some()
                     {
                         return true;

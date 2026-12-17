@@ -84,8 +84,18 @@ mod readonly_methods;
 #[path = "native_cli/recursive_class_refine.rs"]
 mod recursive_class_refine;
 
+#[path = "native_cli/e3_four_cases.rs"]
+mod e3_four_cases;
+#[path = "native_cli/generic_map_params.rs"]
+mod generic_map_params;
+#[path = "native_cli/generic_mutating_callback.rs"]
+mod generic_mutating_callback;
+#[path = "native_cli/generic_resource_class.rs"]
+mod generic_resource_class;
 #[path = "native_cli/non_empty_map_of.rs"]
 mod non_empty_map_of;
+#[path = "native_cli/non_empty_map_of_native.rs"]
+mod non_empty_map_of_native;
 // SPEC-0980：koven.algorithms 只读集合算法批次 A。
 #[path = "native_cli/collection_algorithms.rs"]
 mod collection_algorithms;

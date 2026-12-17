@@ -138,3 +138,28 @@ fn word_count_original_uses_infix_membership_in_both_entries() {
         include_bytes!("../../../../conformance/programs/word_count/expected.txt"),
     );
 }
+
+#[test]
+fn generic_map_borrowed_queries_keep_both_types_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun <K : Hashable, V> has(items: Map<K, V>, key: K): Boolean = items.contains(key)
+fun <K : Hashable, V> count(items: MutableMap<K, V>): Int = items.size
+fun main() {
+    var a = mutableMapOf<String, Int>()
+    if (count(a) != 0) { error("empty") }
+    a.put("key", 5)
+    if (count(a) != 1) { error("one") }
+    val b = a.consume()
+    if (!has(b, "key") || has(b, "other")) { error("string key") }
+    var x = mutableMapOf<Int, String>()
+    x.put(42, "value")
+    if (count(x) != 1) { error("int count") }
+    val y = x.consume()
+    if (!has(y, 42) || has(y, 0)) { error("int key") }
+    println("done")
+}
+"#,
+        b"done\n",
+    );
+}

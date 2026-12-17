@@ -605,19 +605,8 @@ fn lower_unit_roots_with_display(
             .iter()
             .map(|plan| (plan.instance.key(), plan))
             .collect::<BTreeMap<_, _>>();
-        for (&(caller, call), declaration) in &direct_borrowed {
-            let key = source_plan
-                .call_site(caller, call)
-                .and_then(|route| route.dispatch_key())
-                .ok_or(LoweringError {
-                    kind: LoweringErrorKind::MissingFact,
-                    span: None,
-                })?;
-            let plan = plans_by_key.get(key).ok_or(LoweringError {
-                kind: LoweringErrorKind::MissingFact,
-                span: None,
-            })?;
-            declaration.emit_pair((caller, call), plan, &body_context, module, &mut types)?;
+        for (&site, declaration) in &direct_borrowed {
+            declaration.emit_pair(site, &plans_by_key, &body_context, module, &mut types)?;
         }
     }
     for plan in plans {
