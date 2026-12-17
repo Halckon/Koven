@@ -1,8 +1,8 @@
-# Koven v0.93：一致性、Phase 与实施边界
+# Koven v0.94：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -533,3 +533,13 @@ receive、peerAddr）、组播与广播、IPv6 zone/scope、主机名解析、�
 缓冲区大小调节、原报文长度、带范围的发送重载、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的
 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。Phase 2 覆盖标准源授权与新增隐藏原语的签名，
 Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增数据报 socket 的 runtime 入口。
+
+## v0.94 启用边界
+
+v0.94 继承 v0.93，放开[循环体内的借用局部](10-ownership-borrowing-drop.md#循环体内的借用局部)：每轮在声明处
+建立，按受限 last-use 或所在词法 scope 退出结束，各真实退出边（落尾、`continue`、`break`、`return`）先结束本轮
+借用及其子 loan，本轮新建的借用不跨过所属循环的下一轮入口。`for` 循环 binding 作来源时首批只接受顺序容器的单名称
+element binding 本身，新借用是本轮 element loan 的子 loan，source loan 保留到 provider 结束。条件建立、被闭包捕获、
+可重绑定、来源不能证明，以及 Map 解构、value class 解构分量、element 投影与其他 provider 的 binding 作来源，继续
+以 L0164 拒绝。不新增语法与诊断码；本版只改变 Phase 3 所有权检查对 L0164 的适用范围；Phase 4 当前只为既有
+直线 no-carry 形状接线，其余循环借用局部的 native 构建暂报 UnsupportedNode（见 [SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md) 与[已知限制页](../tutorials/known-limitations.md#循环体内的借用局部)）。

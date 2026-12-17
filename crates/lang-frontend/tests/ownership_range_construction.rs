@@ -507,19 +507,14 @@ fn completed_range_prefix_still_protects_live_source() {
 }
 
 #[test]
-fn interrupted_range_binding_keeps_existing_loop_boundary() {
+fn interrupted_range_binding_in_a_loop_follows_its_exit_edge() {
+    // Guide v0.94 R-loop（SPEC-1021）：实参中的 `break` 在区间借用建立前离开循环，循环后 source
+    // 可以移出；v0.93 对此报 L0164。
     let (_, document, rooted) = checked(
         "fun run(own source: List<String>): Unit { loop { borrow val part = rangeView(source, break, 1); observe(part); break }; consume(source) }",
     );
     for owned in [&document, &rooted] {
-        assert!(
-            owned
-                .diagnostics()
-                .iter()
-                .any(|d| d.code().to_string() == "L0164"),
-            "{:?}",
-            owned.diagnostics()
-        );
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     }
 }
 

@@ -1,8 +1,8 @@
-# Koven v0.93：所有权、借用与析构
+# Koven v0.94：所有权、借用与析构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Transferable`
 
@@ -132,6 +132,21 @@ caller 在 call 返回时结束无关实参 loan，并延续唯一来源及结�
 任何存活结果都阻止重叠 owner 的 move、drop、变异及 exclusive 借用。
 受限 last-use 只在全部别名、投影和子 loan 的未来使用可证明时结束；不将完整 CFG/NLL
 作为已实现前提，复杂尚未支持路径用结构化诊断拒绝，不能猜测来源或提前结束 loan。
+
+#### 循环体内的借用局部
+
+`while`、`for`、`loop` 体内（含其中的块）声明的借用局部每轮在声明处建立新的 loan，来源须在本轮
+可用。终止沿用上述受限 last-use：全部别名、投影和子 loan 的未来使用可证明时在最后使用后结束，
+否则持有到所在词法 scope 退出；正常落尾、`continue`、`break` 与 `return` 各在其真实退出边上先结束
+本轮的借用及其子 loan。本轮新建的借用不得跨过其所属循环的下一轮入口；外层 scope 的借用可以跨过
+内层循环的回边，`for` 的 source loan 按[借用式迭代](12-collections-destructuring.md#source-loan退出清理与冲突)
+覆盖整个 provider 生命周期。本轮移出来源且下一轮可达时，下一轮使用该来源报 L0131；本轮内的冲突、
+替换与移出照常判定。
+
+来源为 `for` 循环 binding 时，只接受顺序容器的单名称 element binding 本身：新借用是本轮 element
+loan 的子 loan，在本轮 cleanup 中先于 element loan 结束；容器的 source loan 不因此释放，循环体内仍
+不得改写容器。Map 解构 binding、value class 解构分量、element 的投影或其他 provider 的 binding 作
+来源，以及条件建立、被闭包捕获或来源不能证明的循环借用局部，继续以 L0164 拒绝。
 
 | 诊断 | 合同 |
 |---|---|

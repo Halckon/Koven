@@ -1,8 +1,8 @@
-# Koven v0.93：集合、索引与解构
+# Koven v0.94：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -488,6 +488,9 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
   shared read 与嵌套 shared iteration 合法。`&binding` 不是可变 place，继续使用 L0134。
 - 正常 body fallthrough 与 `continue` 都先逆序析构本轮 body-local owner，再结束 element-derived
   binding/loan，然后推进 cursor 并回到 `HasNext`；source loan 与 temporary source 保持。
+- body 内以单名称 element binding 为来源的[借用局部](10-ownership-borrowing-drop.md#循环体内的借用局部)
+  是本轮 element loan 的子 loan：它及其子 loan 先结束，element loan 后结束；source loan 仍保留到
+  provider 结束，子 loan 已结束也不允许在 body 内改写 source。
 - `break` 与 exhaustion 在本轮 body cleanup 后依次执行 `FinishProvider`、结束 source loan、
   析构 temporary source，再进入最近 loop exit。嵌套 loop 只清理最近词法 provider。
 - `return expression` 先求值并形成返回交付，再依次逆序析构本轮 body-local owner/结束其派生

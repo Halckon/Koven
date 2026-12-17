@@ -1,6 +1,6 @@
 //! 对照结论的判定表：分歧方向决定严重度，必须与离线语料对照的口径一致，否则真实项目上的影子
 //! 报告无法与离线证据比较。
-use super::{Kernel, LOOP_BORROW_LOCAL, ShadowOutcome, outcome};
+use super::{Kernel, ShadowOutcome, outcome};
 
 fn reject(at: usize) -> Kernel {
     Kernel::Reject {
@@ -78,28 +78,6 @@ fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
         outcome(Kernel::OutOfScope("general: x".into()), &[(1, false)]),
         ShadowOutcome::OutOfScope {
             reason: "general: x".into()
-        }
-    );
-}
-
-#[test]
-fn a_loop_borrow_local_the_frontend_does_not_support_is_not_out_of_scope() {
-    // SPEC-1018：投影因循环内借用局部放弃，而前端在函数内报告了自身不支持的写法（L0164）：前端
-    // 本身不支持这个函数，计为前端不支持，即使前端另有语义拒绝。
-    let gate = || Kernel::OutOfScope(LOOP_BORROW_LOCAL.into());
-    assert_eq!(
-        outcome(gate(), &[(4, true)]),
-        ShadowOutcome::FrontendUnsupported
-    );
-    assert_eq!(
-        outcome(gate(), &[(2, false), (4, true)]),
-        ShadowOutcome::FrontendUnsupported
-    );
-    // 前端没有报告不支持（如所在 lambda 的体未被检查）时仍为范围外。
-    assert_eq!(
-        outcome(gate(), &[(2, false)]),
-        ShadowOutcome::OutOfScope {
-            reason: LOOP_BORROW_LOCAL.into()
         }
     );
 }

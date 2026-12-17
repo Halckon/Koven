@@ -324,11 +324,16 @@ fn temporary_borrow_source_is_rejected_in_ownership() {
 }
 
 #[test]
-fn loop_borrow_binding_remains_closed_in_ownership() {
-    assert_ownership_rejects(
-        "fun run() { val source = \"kept\"; loop { borrow val item = view(source); println(item); break } }",
-        "L0164",
-    );
+fn loop_borrow_binding_is_established_per_iteration() {
+    // Guide v0.94 R-loop（SPEC-1021）：循环体内的借用局部每轮建立，`break` 的退出边结束本轮借用。
+    for rooted in [false, true] {
+        let (_, unit) = checked_entry(
+            "fun run() { val source = \"kept\"; loop { borrow val item = view(source); println(item); break } }",
+            rooted,
+        );
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert_eq!(unit.borrow_results().bindings().len(), 1);
+    }
 }
 
 #[test]

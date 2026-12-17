@@ -351,7 +351,7 @@ fn break_exit_catalogs_keep_source_analysis_and_error_identity() {
     }
     for body in [
         r#"val local = held; break"#,
-        r#"borrow val alias = held; break"#,
+        r#"borrow val alias = if (flag) held else held; break"#,
         r#"var root = "inner"; val old = replace(&root, held); break"#,
     ] {
         let text = format!(

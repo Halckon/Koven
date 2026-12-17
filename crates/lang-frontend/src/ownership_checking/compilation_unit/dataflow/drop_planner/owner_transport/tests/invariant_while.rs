@@ -305,7 +305,7 @@ fn invariant_loop_sources_and_analyses_do_not_share_owner_tokens() {
     assert!(failed.owner_observations().is_empty());
     for body in [
         r#"val local = held"#,
-        r#"borrow val alias = held"#,
+        r#"borrow val alias = if (flag) held else held"#,
         r#"var root = "inner"; val old = replace(&root, held)"#,
     ] {
         let text = format!(
