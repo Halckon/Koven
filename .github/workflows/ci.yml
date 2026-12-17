@@ -359,9 +359,9 @@ jobs:
           - os: ubuntu-26.04
             container:
               image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
-              # SPEC-1033: enable IPv6 on the container's eth0 so the kernel assigns a fe80:: link-local address
+              # SPEC-1033: re-enable IPv6 in the container (writing `all` also clears eth0) so the kernel assigns a fe80:: link-local address
               # (Docker disables IPv6 on interfaces of IPv4-only networks); net_scope_ipv6 needs one.
-              options: --user 1001:1001 --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0 --sysctl net.ipv6.conf.eth0.disable_ipv6=0
+              options: --user 1001:1001 --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.default.disable_ipv6=0
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container || '' }}
     defaults:
