@@ -1,5 +1,5 @@
 //! SPEC-1031（NET3）IPv6：`ConnectedUdpSocket` 在 `[::1]` 上连接、收发与不可达报告，区间 `sendTo` 的地址族
-//! 不一致仍为 `InvalidInput`（Guide 未启用，候选稿 §A.1、§B.1）。
+//! 不一致仍为 `InvalidInput`（Guide v0.94，SPEC-1031）。
 //!
 //! 与 `net_udp_ipv6` 相同的约定：宿主缺 IPv6（无法 bind 或回环收发 `[::1]`）时测试失败，并以
 //! `environment blocked:` 开头说明原因。每个测试先用同一程序在 IPv4 上跑正对照，阻塞不掩盖程序错误。

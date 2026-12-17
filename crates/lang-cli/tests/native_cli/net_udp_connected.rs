@@ -1,5 +1,5 @@
 //! SPEC-1031（NET3）A 部分：`ConnectedUdpSocket` 在真实回环上的连接、收发、过滤、截断、不可达报告与
-//! 描述符释放（Guide 未启用，候选稿 §A.1）。
+//! 描述符释放（Guide v0.94，SPEC-1031）。
 //!
 //! 对端是同一进程里的 `UdpSocket`（不靠时序：接收前对应报文已在回环同步入队）。ICMP 不可达报告依赖宿主
 //! 行为（Linux 实测见候选稿 §5.1；macOS 待 CI），该例带子进程期限，宿主不报告时以超时失败而不是挂住。
@@ -202,7 +202,7 @@ ok\n",
 fn a_refused_peer_surfaces_connection_refused_once_and_the_socket_stays_usable_on_both_entries() {
     // 对端端口已关闭：send 成功（不表示对端存在），随后阻塞的 receive 被 ICMP 端口不可达唤醒，返回
     // ConnectionRefused，数组不变。之后同一端口重新有人监听，同一 socket 的 send 照常到达。
-    // 宿主不保证报告（Guide 候选稿 §A.1），本例只作 Linux 与 macOS 的宿主证据；子进程期限 20 秒。
+    // 宿主不保证报告（Guide 13 已连接 UDP），本例只作 Linux 与 macOS 的宿主证据；子进程期限 20 秒。
     assert_both_native_streams_with_child_timeout(
         &format!(
             "{PRELUDE}{}",

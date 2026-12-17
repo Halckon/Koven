@@ -1,5 +1,5 @@
 //! SPEC-1031（NET3）B 部分：`TcpStream.write`／`writeAll`／`read` 与 `UdpSocket.sendTo` 的半开区间
-//! `[start, end)` 重载在真实回环上的行为（Guide 未启用，候选稿 §B.1）。
+//! `[start, end)` 重载在真实回环上的行为（Guide v0.94，SPEC-1031）。
 //!
 //! 每个程序在同一进程里建立 TCP 连接（监听、connect、accept）或两个 UDP socket，不靠宿主对端。数组用
 //! 哨兵值 99 预填，核对区间外元素不变；越界的三种形状（`start < 0`、`start > end`、`end > size`）都必须

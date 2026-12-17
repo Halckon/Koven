@@ -5,12 +5,12 @@ package koven.net
 // localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。
 // SPEC-0992：Guide v0.93 启用的未连接同步 UDP（NET2）：UdpSocket（bind/localAddr/sendTo/receiveFrom/close）
 // 与 Datagram；同步阻塞，不新增 NetErrorKind case。
-// SPEC-1031（NET3，Guide 未启用）：半开区间 [start, end) 的读写重载（TcpStream.write/writeAll/read、
+// SPEC-1031：Guide v0.94 启用的 NET3 半开区间 [start, end) 读写重载（TcpStream.write/writeAll/read、
 // UdpSocket.sendTo、ConnectedUdpSocket.send）与已连接 UDP 资源 ConnectedUdpSocket（connect/send/receive/
 // peerAddr/localAddr/close）；越界为 InvalidInput「invalid byte range」，不调用宿主。
-// SPEC-1032：NET3 主机名解析（Guide 候选，未启用）：SocketAddr.resolve、TcpStream.connectHost 与
+// SPEC-1032：Guide v0.94 启用的 NET3 主机名解析：SocketAddr.resolve、TcpStream.connectHost 与
 // NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞，无超时。
-// SPEC-1033：NET3 带 scope 的 IPv6（Guide 候选，未启用）：IpAddr.V6Scoped（数字 zone index）；输入端只接受
+// SPEC-1033：Guide v0.94 启用的 NET3 带 scope 的 IPv6：IpAddr.V6Scoped（数字 zone index）；输入端只接受
 // 链路本地地址带非零 scope，其余为 InvalidInput、不调用宿主；地址查询与接收如实返回宿主给出的 scope。
 // SPEC-1034：NET3 超时的运行时与私有入口（公开接口未启用：Duration 等待扩展属性放行）。文件末尾的
 // netTimed* 私有函数接收纳秒时长；没有公开调用方，内部状态 -11 暂按 Other「timed out」映射。

@@ -1,8 +1,8 @@
-# Koven v0.93：一致性、Phase 与实施边界
+# Koven v0.94：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -533,3 +533,21 @@ receive、peerAddr）、组播与广播、IPv6 zone/scope、主机名解析、�
 缓冲区大小调节、原报文长度、带范围的发送重载、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的
 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。Phase 2 覆盖标准源授权与新增隐藏原语的签名，
 Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增数据报 socket 的 runtime 入口。
+
+## v0.94 启用边界
+
+v0.94 继承 v0.93，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+NET3 的四项扩展：已连接 UDP `ConnectedUdpSocket`（connect、send、receive、peerAddr、localAddr、close；一次宿主
+连接同时绑定与设定对端，对端拒绝以至多一次的 ConnectionRefused 提示报告）；`TcpStream.read`／`write`／`writeAll`、
+`UdpSocket.sendTo` 与 `ConnectedUdpSocket.send` 的半开区间 `[start, end)` 重载（越界为 InvalidInput 且不调用宿主）；
+主机名解析 `SocketAddr.resolve` 与 `TcpStream.connectHost`（宿主解析器、宿主顺序、去重、至多 64 个），
+`NetErrorKind` 追加 HostNotFound；带 scope 的链路本地 IPv6 地址 `IpAddr.V6Scoped`（数字 scope，Display
+`fe80::1%2`；scope 为 0、非链路本地地址带 scope 与链路本地地址不带 scope 均为 InvalidInput；地址查询与接收如实
+返回宿主给出的 scope）。`IpAddr` 追加 case 使对它的穷尽 `when` 需要补 `is IpAddr.V6Scoped` 分支或 `else`。
+socket 与解析器的系统调用（含已连接数据报 socket 的创建、已连接发送、区间读写与区间发送、主机名解析）仍只经
+runtime 平台适配层，不开放用户 FFI。超时与取消（运行时已有私有入口，公开接口待 `koven.time.Duration`）、
+非阻塞与异步、组播与广播、组播地址的 scope、flowinfo、地址文本解析与接口名查询、已连接 UDP 的断开、改连与
+先绑定后连接、UDP 接收区间、反向解析与其他记录类型、服务名、Happy Eyeballs、解析缓存、按名字的 bind 与
+sendTo、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。
+不新增语法与诊断码。Phase 2 覆盖标准源授权、成员重载与新增隐藏原语的签名，Phase 3 覆盖 socket 借用与数组的
+共享／独占借用，Phase 4/5 新增已连接数据报 socket、区间收发、解析与 scope 编码的 runtime 入口。

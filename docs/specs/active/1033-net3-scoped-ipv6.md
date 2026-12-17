@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93，NET3 **未启用**；现行条文仍写「宿主给出带 scope 的 IPv6 地址时报 Unsupported」）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §C、§4「C 的编码」、§5.2（审阅基线 main `26e4e1904`，Guide v0.93） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `IpAddr.V6Scoped` 与 scope 规则，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §C、§4「C 的编码」、§5.2（审阅基线 main `26e4e1904`，Guide v0.93） |
 | 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐。本 Spec 实施 C（决定 7：scope 放在新 case `IpAddr.V6Scoped`；决定 8：只用数字编号，Display `fe80::1%2`；决定 9：标准库拒绝 scope 为 0、非链路本地地址带 scope、链路本地地址不带 scope）及决定 10 的 (a)(b)(c)(d)；SPEC-1032 决定「resolve 跳过带 scope 的结果」保持不变 |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031、SPEC-1032 |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | Guide 启用由用户另行决定；真实链路本地地址上的收发（Linux CI 的 `eth0` 地址、macOS 的 `fe80::1%lo0`）、宿主对缺失接口的 errno、macOS 的 KAME 嵌入 scope 是否已清除均待 CI；Kani 签名证明待 CI |
+| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的两宿主证据项（链路本地往返、宿主对缺失接口的 errno、Kani）待按 `feature/net3` 的 CI 运行回填；errno 未取证前 Guide 只写「接口不存在一类的宿主错误归 AddressNotAvailable，不保证两宿主同一 kind」 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`（测试）、`lang-std` |
-| 语言语义变更 | 是（待 Guide 启用；本分支不改 Guide） |
+| 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1034 一起合入集成分支 `feature/net3`，合流后 SPEC-1034 的 `netTcpConnectTimed` 同样取 Long 端点字（共七个端点原语），`netReceiveFromTimed` 沿用 24 字节来源数组 |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
@@ -106,8 +106,7 @@ case 而不是给 `SocketAddr` 加字段：v1 没有默认参数值与二级构�
 ## 4. 非目标
 
 候选稿 §7 的排除项：组播与组播地址的 scope、`IPV6_MULTICAST_IF`、广播；flowinfo；地址文本解析与接口名查询
-（`if_nametoindex`／`if_indextoname`）；`resolve` 返回带 scope 的结果；Guide 文本修改（启用时按候选稿 §C「需要同步改的
-现行条文」改第 591、598、606、609、667 行）。
+（`if_nametoindex`／`if_indextoname`）；`resolve` 返回带 scope 的结果。Guide 文本已在 v0.94 按候选稿 §C「需要同步改的现行条文」修改。
 
 ## 5. 验收标准
 
@@ -129,7 +128,7 @@ Linux 本机（无 IPv6）：
 - [x] connectHost（`net_resolve_faults` 垫片）：不带 scope 的链路本地解析结果不调用 `connect`，其后地址照常连接；
       它是最后一个地址时为 `InvalidInput`、`endpoint` 为该地址。
 
-两宿主与启用（未完成）：
+两宿主证据（待回填）与启用（已完成）：
 
 - [ ] Ubuntu CI：`native_cli net_scope_ipv6`（`getifaddrs` 找到的链路本地地址上 UDP、已连接 UDP、TCP 往返；找不到时
       `environment blocked:`）——待 CI。
@@ -137,7 +136,8 @@ Linux 本机（无 IPv6）：
       已填）——待 macOS CI。
 - [ ] 宿主对不存在接口的 errno（Linux 预期 bind 为 ENODEV；connect、macOS 未知）——待 CI 补探针。
 - [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long）——待 CI。
-- [ ] Guide 启用：两宿主证据齐全后由用户确认。
+- [x] Guide 启用：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；Guide 13 的 scope 输出规则改为返回 `V6Scoped`，
+      数据报接收的覆盖例外删去「来源带非零 scope」，Guide 15 新增 v0.94 启用边界。
 
 ## 6. 技术方案与边界
 
@@ -162,7 +162,7 @@ Linux 本机（无 IPv6）：
 2. [x] `V6Scoped`、Display、输入检查、解码 → 验证：`net_scope`、`net_scope_faults`、`net_udp_faults`
 3. [x] connectHost 与 resolve 的配合 → 验证：`net_resolve_faults`
 4. [ ] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：CI
-5. [ ] Guide 启用与 Architecture 启用后事实同步（Architecture 已记实现事实）
+5. [x] Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
 

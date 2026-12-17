@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93，NET3 **未启用**）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `ConnectedUdpSocket` 与区间读写，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
 | 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐（见候选稿 §6 题注）。本 Spec 只实施 A（已连接 UDP，决定 1–3）与 B（区间读写，决定 4–6）及决定 10 的 (a)(b)(c)(d)；C（带 scope 的 IPv6，决定 7–9）另开分支，不在本 Spec |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | Guide 启用由用户另行决定；macOS 证据（ICMP 不可达报告、已连接 `recvmsg` 来源、leaks）与 IPv6 证据待 CI |
+| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的 macOS、IPv6 与 Kani 证据项待按 `feature/net3` 的 CI 运行回填 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
-| 语言语义变更 | 是（待 Guide 启用；本分支不改 Guide） |
+| 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
@@ -108,7 +108,7 @@ NET3 不新增语法与诊断码、不追加 `NetErrorKind` case：沿用普通 
 C 部分（`IpAddr.V6Scoped`、带 scope 的 IPv6 输入输出）；已连接 UDP 的断开（`connect(AF_UNSPEC)`）、改连与
 「先 bind 后 connect」或指定本地端点的形状；UDP 接收区间；组播、广播、对端为未指定／IPv4-mapped 地址的结果；
 `IP_RECVERR` 等扩展错误队列；超时、deadline、非阻塞、取消；批量收发；DNS；跨线程转移 socket；Windows；
-修改 Guide（启用是后续步骤）；修复 §9 所列条件资源形状边界。
+修复 §9 所列条件资源形状边界。
 
 ## 5. 验收标准
 
@@ -171,7 +171,7 @@ A（已连接 UDP）：
 2. [x] A：`ConnectedUdpSocket`、`netUdpConnect`／`netSend`、`koven.net.udp_connect`／`send` → 验证：`native_cli net_udp_connected`
 3. [x] 受控故障、IPv6 测试、leaks／sanitizer 程序集 → 验证：`net_udp_connected_faults`、sanitizer 导出
 4. [ ] 两宿主证据（macOS、IPv6、Kani）→ 待 CI
-5. [ ] Guide 13 启用（由用户决定）
+5. [x] Guide 13 启用 → Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 15 新增 v0.94 启用边界
 
 ## 8. 提交计划
 
@@ -184,7 +184,8 @@ A（已连接 UDP）：
 
 ## 9. 未决问题与已知边界
 
-- Guide 启用：候选稿 §A.1、§B.1 的条文与 §B.1 末「本版不公开偏移或范围重载」一句的删除，由用户决定启用时机。
+- ~~Guide 启用~~：已于 v0.94 启用（2026-12-18 用户「启用并合入」）；Guide 13 写入候选稿 §A.1、§B.1 的条文（已连接 UDP、
+  区间读写），删去「本版不公开偏移或范围重载」一句，ConnectionRefused 的说明扩到已连接 UDP。
 - macOS 上 ICMP 不可达的报告位置（下一次 `send` 还是 `receive`）只由 BSD 源码推断；`net_udp_connected` 的不可达
   一例在 macOS 上若改由 `send` 报告，需按 CI 结果调整测试顺序（合同本身允许二者之一）。
 - 候选稿 §5.3 的 E3 形状：本分支测试只用已支持的写法。实测另见：`when (r) { is Ok -> "${r.success.count}" … }` 一类

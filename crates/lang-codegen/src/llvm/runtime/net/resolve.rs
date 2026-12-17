@@ -1,4 +1,4 @@
-//! SPEC-1032（NET3）：主机名解析 helper（同步阻塞，宿主 `getaddrinfo`；Guide 13 候选）。
+//! SPEC-1032（NET3）：主机名解析 helper（同步阻塞，宿主 `getaddrinfo`；Guide v0.94）。
 //!
 //! `i64 koven.net.resolve(ptr host, i64 host_len, ptr raw, i64 raw_len)`：
 //! - `raw_len < 19`、`host_len ≤ 0` 或 `host_len > 254` 时不调用宿主，返回 InvalidInput（`net.ko` 已先

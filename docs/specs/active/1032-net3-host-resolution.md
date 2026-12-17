@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93，仍不定义主机名解析）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-dns-draft.md` §1–§5（审阅基线 main `26e4e1904`，Guide v0.93）。**Guide 未启用**：本 Spec 交付的是 Guide 13 候选表面 |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用主机名解析与 `HostNotFound`，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-dns-draft.md` §1–§5（审阅基线 main `26e4e1904`，Guide v0.93） |
 | 批准依据 | 用户 2026-12-16「按建议来」：采用候选稿 §6 八项推荐（宿主 `getaddrinfo`；公开 `SocketAddr.resolve` 与 `TcpStream.connectHost`；结果为宿主顺序、两族、去重保留首次、最多 64 个、Ok 不为空的 `Array<SocketAddr>`；新增 `HostNotFound`（EAI_NONAME／NODATA／ADDRFAMILY），EAI_AGAIN 等归 `Other`；标准库拒绝空串、NUL、超长、非 ASCII 与 `[` 开头，数字字符串交给宿主；带 scope 的 IPv6 结果跳过，全部被跳过为 `Unsupported`；connectHost 逐个尝试、全部失败报最后一次，不做 Happy Eyeballs；IO2 例外扩展到 `getaddrinfo`／`freeaddrinfo`，无超时先交付，E3 五类形状不作门禁）。Guide 版本号启用时取 main 的下一个空号 |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md)（Linux x86_64 + glibc 动态链接，决定可直接用系统解析器） |
-| 阻塞项 | Guide 启用：macOS 行为（`struct addrinfo` 布局、EAI 常量、`localhost` 与数字字符串正例、`leaks`）待 macOS CI；Kani 签名证明待 CI；启用待用户确认 |
+| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的 macOS、Kani 与 Ubuntu CI 证据项待按 `feature/net3` 的 CI 运行回填 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
-| 语言语义变更 | 是（Guide 13 候选，未启用） |
+| 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-dns`（第 1–4 步，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1031 本地合流验证） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
@@ -40,7 +40,7 @@ NET3 不新增编译路径、语法与诊断码：沿用普通 Unit → SSA Refi
 
 ## 3. 范围与需求
 
-候选稿 §5.5 的第 1–4 步在 `feature/net3-dns` 上交付；第 5 步（两宿主证据齐全后 Guide 启用）未做。
+候选稿 §5.5 的第 1–4 步在 `feature/net3-dns` 上交付；第 5 步（Guide 启用）已随 v0.94 完成。
 
 ### 3.1 第 1 步前置探针（已完成，直接采用）
 
@@ -130,7 +130,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 候选稿 §0 的明确排除项：反向解析、规范名、SRV/MX/TXT 等记录、服务名到端口、Happy Eyeballs 与并行连接、
 解析超时与取消（NET3 超时草案）、异步解析、IDN 转换、自定义解析器、DoH、resolv.conf 读写、结果缓存、
 `bind`／`sendTo` 的按名字版本、`UdpSocket` 的按名字便捷函数、mDNS 行为保证；带 scope 的 IPv6（scoped IPv6
-草案）；严格数字地址解析（以后的 `IpAddr` 文本接口）；Guide 文本修改（第 5 步，待启用）。
+草案）；严格数字地址解析（以后的 `IpAddr` 文本接口）。
 
 ## 5. 验收标准
 
@@ -161,7 +161,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - [x] Linux ASan／LSan：5 个程序 × 单文件／项目导出 IR（`net_resolve_programs_export_verified_sanitizer_ir`）
       后编译运行，10 例均无报告（§10）。
 
-两宿主与启用（未完成）：
+两宿主证据（待回填）与启用（已完成）：
 
 - [ ] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正）——待 macOS CI。
 - [ ] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序）——待 macOS CI。
@@ -170,7 +170,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - [ ] Ubuntu CI：同一组 `net_resolve*` 与 sanitizer 导出（含 systemd-resolved 是否启用的观察）——待 CI。
 - [ ] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
       命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。
-- [ ] Guide 启用（第 5 步）：两宿主证据齐全后由用户确认，Guide 13 按候选稿 §5.5 第 5 步修改，Guide 15 新增启用边界。
+- [x] Guide 启用（第 5 步）：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 13 按候选稿 §1–§4 写入，Guide 15 新增 v0.94 启用边界。
 
 ## 6. 技术方案与边界
 
@@ -201,7 +201,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 3. [x] 第 3 步：`HostNotFound`、输入校验、`SocketAddr.resolve`、状态码映射 → 验证：`net_resolve`、`net_resolve_faults`
 4. [x] 第 4 步：`TcpStream.connectHost` → 验证：`net_resolve_faults::connect_host_tries_each_address_once_in_order_on_both_entries`
 5. [ ] 两宿主证据（macOS、Kani、Ubuntu CI）→ 验证：CI
-6. [ ] 第 5 步：Guide 启用与 Architecture 启用后事实同步（Architecture 已记实现事实）
+6. [x] 第 5 步：Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
 
@@ -209,14 +209,14 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 |---|---|---|
 | 1 | 第 1–4 步实现与测试 | `feat(net): NET3 主机名解析：SocketAddr.resolve、TcpStream.connectHost (SPEC-1032)` |
 | 2 | Spec、索引、依赖图与 Architecture | `docs(spec): SPEC-1032 NET3 主机名解析` |
-| 3 | CI 证据回填与 Guide 启用 | 待定 |
+| 3 | CI 证据回填与 Guide 启用 | `docs: Guide v0.94 启用 NET3 已连接 UDP、区间读写、主机名解析与带 scope 的 IPv6` |
 
 ## 9. 未决问题
 
-- Guide 版本号与启用：待两宿主证据与用户确认。
+- ~~Guide 版本号与启用~~：已于 v0.94 启用（2026-12-18 用户「启用并合入」，启用时 main 为 v0.93）。
 - 候选稿 §3 只把「只剩带 scope 的地址」列为 `Unsupported`；实现把非 IP 族与地址长度不足的条目同样视为跳过，
-  只剩这些条目时同为 `Unsupported`（后两者只在宿主违约或 nsswitch 模块返回非 IP 族时出现）。启用时 Guide 宜写为
-  「没有可表示的地址」。
+  只剩这些条目时同为 `Unsupported`（后两者只在宿主违约或 nsswitch 模块返回非 IP 族时出现）。已解决：Guide v0.94
+  写为「带非零 scope 的结果与不可表示条目被跳过，一个也不剩时为 Unsupported」。
 - 候选稿 §5.4 的「阻塞」一行（假 DNS 不应答约 1 s 返回 `Other`）只在候选稿 §5.2 的 C 探针上实测，未做 Koven
   自动测试；与超时草案一起处理。
 

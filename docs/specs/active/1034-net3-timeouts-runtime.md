@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.93，仍不定义超时）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-timeouts-draft.md` §2、§3、§5（审阅基线 main `26e4e1904`，Guide v0.93）。**无公开表面**：本 Spec 只交付候选稿 §5.5 第 1 步（运行时、隐藏原语与私有入口），Guide 与用户可见接口不变 |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94，仍不定义超时；同版启用的 SPEC-1031／1032／1033 见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-timeouts-draft.md` §2、§3、§5（审阅基线 main `26e4e1904`，Guide v0.93）。**无公开表面**：本 Spec 只交付候选稿 §5.5 第 1 步（运行时、隐藏原语与私有入口），Guide 与用户可见接口不变 |
 | 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐。本 Spec 实施决定 3（非正时长立即超时、不调用宿主）、决定 5（connect／accept／read／write／writeAll／receiveFrom 六个操作）、决定 6 的运行时部分（内部状态 -11 只表示调用方时限到期，宿主 ETIMEDOUT 仍归 Other）与决定 7 (a)(b)(c)（IO2 例外扩展到 `poll`／`fcntl`／`clock_gettime`；E3 形状不作门禁；扩展属性放行前先做第 0、1 步）。决定 1、2、4 与 `TimedOut` case 属于公开步骤，不在本 Spec |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031 |
 | 前置 ADR | 无 |
