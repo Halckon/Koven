@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="66544" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，839 份）</text>
+  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，840 份）</text>
   <rect x="66648" y="30" width="3184" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68240" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1495,6 +1495,7 @@
   <path d="M 4140 588 C 4140 620, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 762 C 3348 794, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 762 C 3348 794, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 762 C 3348 794, 2820 2216, 2820 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 918 C 3348 950, 3084 968, 3084 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 918 C 3348 950, 3348 1124, 3348 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 762 C 3612 794, 3084 968, 3084 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1509,6 +1510,7 @@
   <path d="M 2028 2010 C 2028 2042, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2010 C 2028 2042, 2556 2216, 2556 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2166 C 2028 2198, 2556 2216, 2556 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 2166 C 2028 2198, 2820 2216, 2820 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2556 2322 C 2556 2354, 1764 2372, 1764 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 2478 C 1764 2510, 1236 2528, 1236 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
@@ -5373,4 +5375,8 @@
   <rect x="1116" y="2560" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="1236" y="2583" text-anchor="middle" font-size="13">SPEC-1015</text>
   <text x="1236" y="2601" text-anchor="middle" font-size="13">所有权影子中的多级字段写入</text>
+  <rect x="2700" y="2248" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2820" y="2271" text-anchor="middle" font-size="13">SPEC-1017</text>
+  <text x="2820" y="2289" text-anchor="middle" font-size="13">所有权影子中捕获冲突的 la</text>
+  <text x="2820" y="2307" text-anchor="middle" font-size="13">mbda 不查体</text>
 </svg>

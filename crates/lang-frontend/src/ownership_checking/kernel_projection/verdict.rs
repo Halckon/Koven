@@ -1,5 +1,5 @@
 //! 投影的合并判定：外层与各 lambda 体的内核输入依次检查，按前端的捕获检查次序与循环报告次序
-//! 合并为一个判定（SPEC-0990、SPEC-0996、SPEC-1012）。
+//! 合并为一个判定（SPEC-0990、SPEC-0996、SPEC-1012、SPEC-1017）。
 use super::Projection;
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{BlockId, Input, Span};
@@ -22,7 +22,8 @@ impl Projection {
     /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
     ///
     /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
-    /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
+    /// （SPEC-0990）；捕获与持有中的借用冲突时同样（SPEC-1017）：外层因不可用或冲突被拒绝在某个
+    /// lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
     /// 其范围外等非拒绝失败依旧优先；其中嵌套的 lambda 的体同样忽略（SPEC-1010）。循环内形成的
     /// lambda 只在外层的拒绝来自首轮时适用（SPEC-1012）：那时捕获首轮已不可用，前端同样不查体；
     /// 只经回边造成的不可用（如 move 捕获在形成处的移出到下一轮）前端首轮照常检查体。
@@ -46,7 +47,10 @@ impl Projection {
             check_flow_in_loop_order_with_round(self.input.clone(), &quiet, &self.bodies);
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
-                if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
+                if matches!(
+                    *code,
+                    "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" | "LOAN_CONFLICT"
+                ) =>
             {
                 Some(*span)
             }
