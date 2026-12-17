@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="66544" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，842 份）</text>
+  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，843 份）</text>
   <rect x="66648" y="30" width="3184" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68240" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1515,7 +1515,9 @@
   <path d="M 2028 2166 C 2028 2198, 2556 2216, 2556 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2166 C 2028 2198, 2820 2216, 2820 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2556 2322 C 2556 2354, 1764 2372, 1764 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2556 2322 C 2556 2354, 1500 2528, 1500 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 2478 C 1764 2510, 1236 2528, 1236 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 2478 C 1764 2510, 1500 2528, 1500 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 2616 C 1236 2648, 1500 2684, 1500 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2322 C 2820 2354, 1500 2684, 1500 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
@@ -5392,4 +5394,8 @@
   <text x="1236" y="1803" text-anchor="middle" font-size="13">SPEC-1018</text>
   <text x="1236" y="1821" text-anchor="middle" font-size="13">所有权影子中循环内借用局部计</text>
   <text x="1236" y="1839" text-anchor="middle" font-size="13">为前端不支持</text>
+  <rect x="1380" y="2560" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="2583" text-anchor="middle" font-size="13">SPEC-1019</text>
+  <text x="1500" y="2601" text-anchor="middle" font-size="13">所有权影子中 lambda </text>
+  <text x="1500" y="2619" text-anchor="middle" font-size="13">体内对共享捕获元素的独占借用</text>
 </svg>

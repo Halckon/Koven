@@ -302,14 +302,59 @@ fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
             Some(("LOAN_IMMUTABLE", 27)),
         ),
     ]);
-    // Copyable 捕获（体内不跟踪）、move lambda 的捕获与下标目标仍为范围外。
+    // Copyable 捕获（体内不跟踪）与 move lambda 的捕获仍为范围外。
     for function in [
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
         "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
-        "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn an_element_borrow_of_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1019：直接下标的 `&` 实参以移动专属共享捕获为根时，与名称、字段链（SPEC-1013）相同，
+    // 体内的根是不可变的 Shared 根，独占借用由内核拒绝；前端 L0135 在 `&`（借用形参为 L0134）。
+    // 前端在 `&` 处报告，下标表达式的求值次序不影响首条诊断，下标提到体内局部同样判定。
+    judged(&[
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 53)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); bump(&xs[0]) }); look(xs[0]) }",
+            Some(("LOAN_IMMUTABLE", 66)),
+        ),
+        (
+            "fun f(i: Int) { var xs = mutableListOf(Res(1)); run({ bump(&xs[i]) }) }",
+            Some(("LOAN_IMMUTABLE", 59)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ val k = 0; bump(&xs[k]) }) }",
+            Some(("LOAN_IMMUTABLE", 64)),
+        ),
+        (
+            "fun f() { var ns = mutableListOf(1); run({ bumpi(&ns[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 49)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ run({ bump(&xs[0]) }) }) }",
+            Some(("LOAN_IMMUTABLE", 59)),
+        ),
+        (
+            "fun f(xs: MutableList<Res>) { run({ bump(&xs[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 41)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ val ys = xs; bump(&xs[0]) }) }",
+            Some(("MOVE_BORROWED", 57)),
+        ),
+        // 体内局部为根的下标照普通函数判定。
+        (
+            "fun f() { run({ var ys = mutableListOf(Res(2)); bump(&ys[0]); look(ys[0]) }) }",
+            None,
+        ),
+    ]);
 }
 
 #[test]

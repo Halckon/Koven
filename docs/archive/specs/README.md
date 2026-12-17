@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1019](1019-ownership-shadow-element-borrow-of-shared-capture.md)：lambda 体内以共享捕获为根的直接下标 `&` 实参由内核拒绝。
+
 - [SPEC-1018](1018-ownership-shadow-loop-borrow-local-unsupported.md)：循环内借用局部在前端报 L0164 时计为前端不支持；随机差分少生成这类样本。
 
 - [SPEC-1017](1017-ownership-shadow-conflicting-capture-unchecked-body.md)：lambda 捕获在形成处与持有中的借用冲突时忽略其体的拒绝。
