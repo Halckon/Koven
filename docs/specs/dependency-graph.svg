@@ -208,6 +208,7 @@
   <path d="M 13724 156 C 13724 188, 2372 968, 2372 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13724 156 C 13724 188, 2636 968, 2636 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13724 156 C 13724 188, 1052 1124, 1052 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13724 156 C 13724 188, 1316 1124, 1316 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13988 138 C 13988 170, 10820 188, 10820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7916 468 C 7916 500, 4748 500, 4748 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7916 468 C 7916 500, 2108 968, 2108 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -222,10 +223,13 @@
   <path d="M 4484 744 C 4484 776, 2372 968, 2372 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4484 744 C 4484 776, 2636 968, 2636 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4484 744 C 4484 776, 1052 1124, 1052 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4484 744 C 4484 776, 1316 1124, 1316 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2636 900 C 2636 932, 2372 968, 2372 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2636 900 C 2636 932, 2636 968, 2636 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2636 900 C 2636 932, 1052 1124, 1052 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2636 900 C 2636 932, 1316 1124, 1316 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 1074 C 2372 1106, 1052 1124, 1052 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2372 1074 C 2372 1106, 1316 1124, 1316 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2636 1056 C 2636 1088, 1052 1124, 1052 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 8972 92, 8972 257, 17644 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 257, 404 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1197,6 +1201,10 @@
   <text x="1052" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-1033</text>
   <text x="1052" y="1197" text-anchor="middle" font-size="13">NET3 带 scope 的</text>
   <text x="1052" y="1215" text-anchor="middle" font-size="13"> IPv6 地址</text>
+  <rect x="1196" y="1156" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1316" y="1179" text-anchor="middle" font-size="13" font-weight="600">SPEC-1034</text>
+  <text x="1316" y="1197" text-anchor="middle" font-size="13">NET3 socket 超时</text>
+  <text x="1316" y="1215" text-anchor="middle" font-size="13">运行时</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，657 份</text>

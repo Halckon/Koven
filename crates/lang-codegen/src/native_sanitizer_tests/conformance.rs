@@ -35,6 +35,7 @@ use std::path::Path;
 
 mod net_resolve;
 mod net_stream;
+mod net_timed;
 mod net_udp;
 mod net_udp_connected;
 
@@ -75,6 +76,8 @@ enum ExportKind {
     Concurrent,
     /// SPEC-0927：`koven.net`（NetHandle 与 TcpListener）。
     Net,
+    /// SPEC-1034：测试专用的 `koven/net/net.ko` 变体（原文加上转调私有入口的测试成员），授权同 `Net`。
+    NetFixture(&'static str),
 }
 
 macro_rules! program {
@@ -325,6 +328,7 @@ fn export_unit_ir(
     ];
     let (mut names, mut types) = standard_environments();
     // 与 CLI 标准源一致的授权；每份输入同时写出 artifact 供发布证据逐字节核对。
+    let net_fixture;
     let standard: &[(&str, &str, &str)] = match kind {
         ExportKind::Ranges => &[(RANGES_PATH, RANGES, "ranges.ko")],
         ExportKind::Text => &[(TEXT_PATH, TEXT, "text.ko")],
@@ -337,6 +341,10 @@ fn export_unit_ir(
         ExportKind::Pair => &[(PAIR_PATH, PAIR, "pair.ko")],
         ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
         ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
+        ExportKind::NetFixture(text) => {
+            net_fixture = [(NET_PATH, text, "net.ko")];
+            &net_fixture
+        }
         ExportKind::Ordinary | ExportKind::Abort => &[],
     };
     for &(path, text, artifact) in standard {
@@ -370,7 +378,7 @@ fn export_unit_ir(
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
             }
-            (ExportKind::Net, _) => {
+            (ExportKind::Net | ExportKind::NetFixture(_), _) => {
                 names.authorize_net_source(&sources, source).unwrap();
                 types.authorize_net_source(&sources, source).unwrap();
                 // SPEC-1032：与宿主一致，net 源另取文本原语（主机名校验）。

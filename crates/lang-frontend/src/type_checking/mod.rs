@@ -411,6 +411,18 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.udp_connect, StandardPrimitiveKind::NetUdpConnect),
         (net.send, StandardPrimitiveKind::NetSend),
         (net.resolve, StandardPrimitiveKind::NetResolve),
+        (net.deadline, StandardPrimitiveKind::NetDeadline),
+        (
+            net.tcp_connect_timed,
+            StandardPrimitiveKind::NetTcpConnectTimed,
+        ),
+        (net.accept_timed, StandardPrimitiveKind::NetAcceptTimed),
+        (net.read_timed, StandardPrimitiveKind::NetReadTimed),
+        (net.write_timed, StandardPrimitiveKind::NetWriteTimed),
+        (
+            net.receive_from_timed,
+            StandardPrimitiveKind::NetReceiveFromTimed,
+        ),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -627,6 +639,12 @@ mod tests {
             "netUdpConnect",
             "netSend",
             "netResolve",
+            "netDeadline",
+            "netTcpConnectTimed",
+            "netAcceptTimed",
+            "netReadTimed",
+            "netWriteTimed",
+            "netReceiveFromTimed",
             "stdinReadLine",
             "directoryLoad",
             "processExit",
@@ -803,6 +821,21 @@ mod tests {
             ("netUdpConnect", super::StandardPrimitiveKind::NetUdpConnect),
             ("netSend", super::StandardPrimitiveKind::NetSend),
             ("netResolve", super::StandardPrimitiveKind::NetResolve),
+            ("netDeadline", super::StandardPrimitiveKind::NetDeadline),
+            (
+                "netTcpConnectTimed",
+                super::StandardPrimitiveKind::NetTcpConnectTimed,
+            ),
+            (
+                "netAcceptTimed",
+                super::StandardPrimitiveKind::NetAcceptTimed,
+            ),
+            ("netReadTimed", super::StandardPrimitiveKind::NetReadTimed),
+            ("netWriteTimed", super::StandardPrimitiveKind::NetWriteTimed),
+            (
+                "netReceiveFromTimed",
+                super::StandardPrimitiveKind::NetReceiveFromTimed,
+            ),
         ] {
             assert_eq!(
                 binding(name),

@@ -15,7 +15,7 @@
 | 阻塞项 | Guide 启用由用户另行决定；真实链路本地地址上的收发（Linux CI 的 `eth0` 地址、macOS 的 `fe80::1%lo0`）、宿主对缺失接口的 errno、macOS 的 KAME 嵌入 scope 是否已清除均待 CI；Kani 签名证明待 CI |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`（测试）、`lang-std` |
 | 语言语义变更 | 是（待 Guide 启用；本分支不改 Guide） |
-| 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR） |
+| 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1034 一起合入集成分支 `feature/net3`，合流后 SPEC-1034 的 `netTcpConnectTimed` 同样取 Long 端点字（共七个端点原语），`netReceiveFromTimed` 沿用 24 字节来源数组 |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
 [SPEC-0971](0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、

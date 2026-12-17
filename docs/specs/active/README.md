@@ -89,6 +89,7 @@
 [SPEC-1031：NET3 已连接 UDP 与区间读写](1031-net3-udp-connect-range-write.md)。
 [SPEC-1032：NET3 主机名解析](1032-net3-host-resolution.md)。
 [SPEC-1033：NET3 带 scope 的 IPv6 地址](1033-net3-scoped-ipv6.md)。
+[SPEC-1034：NET3 socket 超时运行时](1034-net3-timeouts-runtime.md)。
 [SPEC-0931：安全调用 `?.`（Copyable 结果切片）](0931-safe-member.md)。
 [SPEC-0935：MoveOnly enum 的消费式匹配](0935-enum-payload-consume.md)。
 [SPEC-0937：tour 补齐安全调用、文件读写与线程 channel](0937-tour-refresh.md)。

@@ -12,6 +12,11 @@
 //!   `i64 koven.net.write_range(...)`：先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，不调用
 //!   宿主、不触碰数组；`net.ko` 已先检查一次，这里是纵深防御），再对 `data[start, end)` 执行与
 //!   `read`／`write` 相同的规则（空区间返回 0、不调用宿主）。区间外的元素不读不写。
+//! - SPEC-1034 `i64 koven.net.read_timed(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 deadline)`
+//!   与 `koven.net.write_timed(...)`：区间检查与空区间规则先于时限；之后进入等待循环（POLLIN／POLLOUT），
+//!   截止时间已过时不调用 `poll`／`recv`／`send`，直接返回 -11。就绪后一次带 `MSG_DONTWAIT` 的
+//!   recv／send（流描述符本身保持阻塞，无时限路径不变）；EAGAIN 与 EINTR 回到循环头按剩余时间继续。
+//!   读到期时数组不变；写一旦有进度即返回该计数（短写），到期且无进度返回 -11。
 
 use inkwell::types::BasicMetadataTypeEnum;
 
@@ -96,7 +101,9 @@ impl<'ctx> Natives<'ctx> {
         &self,
         llvm: &LlvmModule<'ctx>,
         ranged: bool,
+        timed: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        debug_assert!(ranged || !timed, "timed reads are ranged");
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
         let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
@@ -105,12 +112,15 @@ impl<'ctx> Natives<'ctx> {
             parameters.push(int.into());
             parameters.push(int.into());
         }
+        if timed {
+            parameters.push(long.into());
+        }
         let function = self.function(
             llvm,
-            if ranged {
-                "koven.net.read_range"
-            } else {
-                "koven.net.read"
+            match (ranged, timed) {
+                (_, true) => "koven.net.read_timed",
+                (true, false) => "koven.net.read_range",
+                (false, false) => "koven.net.read",
             },
             long.fn_type(&parameters, false),
         );
@@ -155,7 +165,11 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(empty);
         b.build_return(Some(&long.const_zero()))?;
 
-        b.position_at_end(attempt);
+        // SPEC-1034：带时限形态先等可读，再做一次不阻塞的 recv；EAGAIN／EINTR 回到等待。
+        let (call_block, retry) =
+            self.timed_prelude(b, function, attempt, fd, libc::POLLIN, timed.then_some(5))?;
+        b.position_at_end(call_block);
+        let flags = if timed { libc::MSG_DONTWAIT } else { 0 };
         let count = self.call(
             b,
             self.recv,
@@ -163,7 +177,7 @@ impl<'ctx> Natives<'ctx> {
                 fd.into(),
                 base.into(),
                 length.into(),
-                self.constant(0).into(),
+                self.constant(flags).into(),
             ],
             "count",
         )?;
@@ -172,7 +186,10 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(error, refused, received)?;
 
         b.position_at_end(refused);
-        self.retry_on_interrupt(b, function, attempt)?;
+        match retry {
+            Some(head) => self.retry_on_would_block(b, function, head, &[])?,
+            None => self.retry_on_interrupt(b, function, attempt)?,
+        }
 
         b.position_at_end(received);
         let beyond = b.build_int_compare(IntPredicate::SGT, count, length, "beyond_request")?;
@@ -193,7 +210,9 @@ impl<'ctx> Natives<'ctx> {
         &self,
         llvm: &LlvmModule<'ctx>,
         ranged: bool,
+        timed: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        debug_assert!(ranged || !timed, "timed writes are ranged");
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
         let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
@@ -201,12 +220,15 @@ impl<'ctx> Natives<'ctx> {
         if ranged {
             parameters.push(int.into());
         }
+        if timed {
+            parameters.push(long.into());
+        }
         let function = self.function(
             llvm,
-            if ranged {
-                "koven.net.write_range"
-            } else {
-                "koven.net.write"
+            match (ranged, timed) {
+                (_, true) => "koven.net.write_timed",
+                (true, false) => "koven.net.write_range",
+                (false, false) => "koven.net.write",
             },
             long.fn_type(&parameters, false),
         );
@@ -260,11 +282,15 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(empty);
         b.build_return(Some(&long.const_zero()))?;
 
-        b.position_at_end(attempt);
+        // SPEC-1034：带时限形态先等可写，再做一次不阻塞的 send（可能短写）。
+        let (call_block, retry) =
+            self.timed_prelude(b, function, attempt, fd, libc::POLLOUT, timed.then_some(5))?;
+        b.position_at_end(call_block);
         #[cfg(target_os = "linux")]
         let flags = libc::MSG_NOSIGNAL;
         #[cfg(target_os = "macos")]
         let flags = 0;
+        let flags = flags | if timed { libc::MSG_DONTWAIT } else { 0 };
         let count = self.call(
             b,
             self.send,
@@ -281,7 +307,10 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(error, refused, returned)?;
 
         b.position_at_end(refused);
-        self.retry_on_interrupt(b, function, attempt)?;
+        match retry {
+            Some(head) => self.retry_on_would_block(b, function, head, &[])?,
+            None => self.retry_on_interrupt(b, function, attempt)?,
+        }
 
         b.position_at_end(returned);
         let zero =

@@ -583,6 +583,50 @@ impl Builder<'_, '_> {
                 host: *host,
                 raw: *raw,
             }),
+            // SPEC-1034：时长与截止时间读出为 Long 值；loan 同各自的无时限形态。
+            (StandardPrimitiveKind::NetDeadline, [timeout]) => ROp::Net(NetCall::Deadline {
+                timeout: self.text_index_slot(*timeout, span)?,
+            }),
+            (StandardPrimitiveKind::NetTcpConnectTimed, [high, low, family_port, deadline]) => {
+                ROp::Net(NetCall::TcpConnectTimed {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAcceptTimed, [handle, deadline]) => {
+                ROp::Net(NetCall::AcceptTimed {
+                    handle: *handle,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReadTimed, [handle, buffer, start, end, deadline]) => {
+                ROp::Net(NetCall::ReadTimed {
+                    handle: *handle,
+                    buffer: *buffer,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetWriteTimed, [handle, bytes, start, end, deadline]) => {
+                ROp::Net(NetCall::WriteTimed {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReceiveFromTimed, [handle, buffer, raw, deadline]) => {
+                ROp::Net(NetCall::ReceiveFromTimed {
+                    handle: *handle,
+                    buffer: *buffer,
+                    raw: *raw,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

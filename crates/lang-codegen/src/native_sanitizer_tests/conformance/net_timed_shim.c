@@ -1,0 +1,69 @@
+/* SPEC-1034：NET3 超时端到端测试的计数垫片（由 net_timed.rs 与导出的 IR 一起链接）。
+ * 定义 clock_gettime、socket、poll、recv、send、recvmsg：计数后经 dlsym(RTLD_NEXT) 转给宿主，
+ * 进程退出时把计数写到 stderr。不注入故障。 */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+static int calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_recvmsg;
+
+static void *next_symbol(const char *name) {
+    void *symbol = dlsym(RTLD_NEXT, name);
+    if (symbol == NULL) {
+        fprintf(stderr, "missing host symbol %s\n", name);
+        _exit(2);
+    }
+    return symbol;
+}
+
+int clock_gettime(clockid_t clock, struct timespec *spec) {
+    static int (*real)(clockid_t, struct timespec *);
+    if (real == NULL) real = (int (*)(clockid_t, struct timespec *))next_symbol("clock_gettime");
+    calls_clock++;
+    return real(clock, spec);
+}
+
+int socket(int domain, int type, int protocol) {
+    static int (*real)(int, int, int);
+    if (real == NULL) real = (int (*)(int, int, int))next_symbol("socket");
+    calls_socket++;
+    return real(domain, type, protocol);
+}
+
+int poll(struct pollfd *fds, nfds_t count, int timeout) {
+    static int (*real)(struct pollfd *, nfds_t, int);
+    if (real == NULL) real = (int (*)(struct pollfd *, nfds_t, int))next_symbol("poll");
+    calls_poll++;
+    return real(fds, count, timeout);
+}
+
+ssize_t recv(int fd, void *data, size_t length, int flags) {
+    static ssize_t (*real)(int, void *, size_t, int);
+    if (real == NULL) real = (ssize_t (*)(int, void *, size_t, int))next_symbol("recv");
+    calls_recv++;
+    return real(fd, data, length, flags);
+}
+
+ssize_t send(int fd, const void *data, size_t length, int flags) {
+    static ssize_t (*real)(int, const void *, size_t, int);
+    if (real == NULL) real = (ssize_t (*)(int, const void *, size_t, int))next_symbol("send");
+    calls_send++;
+    return real(fd, data, length, flags);
+}
+
+ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
+    static ssize_t (*real)(int, struct msghdr *, int);
+    if (real == NULL) real = (ssize_t (*)(int, struct msghdr *, int))next_symbol("recvmsg");
+    calls_recvmsg++;
+    return real(fd, message, flags);
+}
+
+__attribute__((destructor)) static void report(void) {
+    fprintf(stderr, "trace clock=%d socket=%d poll=%d recv=%d send=%d recvmsg=%d\n", calls_clock,
+            calls_socket, calls_poll, calls_recv, calls_send, calls_recvmsg);
+}

@@ -20,14 +20,18 @@
 //!   connect）；区间形态 `write_range`、`read_range` 见 [`io`]，`send_to_range` 见 [`datagram`]，已连接
 //!   发送 `send` 见 [`connected`]。
 //! - SPEC-1032（NET3）的 `koven.net.resolve`（`getaddrinfo`／`freeaddrinfo`）见 [`resolve`]。
+//! - SPEC-1034（NET3 超时运行时）：`koven.net.deadline` 与 `poll` 等待循环见 [`deadline`]；带时限的
+//!   `tcp_connect_timed`、`accept_timed`、`read_timed`、`write_timed`、`receive_from_timed` 与无时限形态
+//!   由同一生成函数产出。监听器创建时即设 `O_NONBLOCK`，无时限 accept 走无截止时间的同一等待循环。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
 //! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
 //! NET2 追加内部状态 -10（数据报过大，EMSGSIZE），`net.ko` 映射为 InvalidInput，不新增公开 case。
 //! NET3 追加 -12 HostNotFound 与只由 `resolve` 产生的内部状态 -13..-16（解析暂时失败、名字服务器失败、
-//! 内存不足、系统错误，`net.ko` 均公开为 Other）；-11 留给并行的超时工作。SPEC-1033 把 ENODEV 与 ENXIO
-//! （scope id 指向不存在的接口）归入 AddressNotAvailable。
+//! 内存不足、系统错误，`net.ko` 均公开为 Other）。SPEC-1034 追加内部状态 -11（调用方给定的截止时间
+//! 已到）；宿主自己报告的 ETIMEDOUT 仍为 Other。SPEC-1033 把 ENODEV 与 ENXIO（scope id 指向不存在的
+//! 接口）归入 AddressNotAvailable。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -40,6 +44,7 @@ use crate::llvm::stack_slot::entry_alloca;
 
 mod connected;
 mod datagram;
+mod deadline;
 mod io;
 mod resolve;
 mod stream;
@@ -55,6 +60,8 @@ const CONNECTION_RESET: i32 = -8;
 const BROKEN_PIPE: i32 = -9;
 /// NET2 内部状态：数据报超过宿主上限（EMSGSIZE）；公开分类为 InvalidInput。
 const DATAGRAM_TOO_LARGE: i32 = -10;
+/// SPEC-1034 内部状态：调用方给定的截止时间已到（公开 `TimedOut` 随公开接口启用）。
+const TIMED_OUT: i32 = -11;
 
 /// `sockaddr_storage` 的大小；两宿主均为 128 字节，足以容纳 `sockaddr_in6`。
 const STORAGE_SIZE: u32 = 128;
@@ -106,6 +113,19 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) send: FunctionValue<'ctx>,
     /// NET3：`i64 koven.net.resolve(ptr host, i64 host_len, ptr raw, i64 raw_len)`。
     pub(in crate::llvm) resolve: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.deadline(i64 timeout_ns)`。
+    pub(in crate::llvm) deadline: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.tcp_connect_timed(i64 high, i64 low, i64 family_port, i64 deadline)`。
+    pub(in crate::llvm) tcp_connect_timed: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.accept_timed(i64 fd, i64 deadline)`。
+    pub(in crate::llvm) accept_timed: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.read_timed(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 deadline)`。
+    pub(in crate::llvm) read_timed: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.write_timed(...)`，形参同 `read_timed`。
+    pub(in crate::llvm) write_timed: FunctionValue<'ctx>,
+    /// SPEC-1034：`i64 koven.net.receive_from_timed(i64 fd, ptr data, i64 length, ptr raw,
+    /// i64 raw_length, i64 deadline)`。
+    pub(in crate::llvm) receive_from_timed: FunctionValue<'ctx>,
 }
 
 /// `define_open` 生成的 socket 种类。
@@ -149,9 +169,10 @@ struct Natives<'ctx> {
     connect: FunctionValue<'ctx>,
     /// Linux 为 `accept4`（原子 CLOEXEC），macOS 为 `accept`。
     accept: FunctionValue<'ctx>,
-    #[cfg(target_os = "macos")]
+    /// macOS 补 `FD_CLOEXEC`；两宿主切换 `O_NONBLOCK`（SPEC-1034）。
     fcntl: FunctionValue<'ctx>,
     errno: FunctionValue<'ctx>,
+    timing: deadline::Timing<'ctx>,
 }
 
 impl<'ctx> NetRuntime<'ctx> {
@@ -276,9 +297,9 @@ impl<'ctx> NetRuntime<'ctx> {
                 int.fn_type(&[int.into(), pointer.into(), pointer.into()], false),
             )?,
             // fcntl 是变参函数；macOS 没有 SOCK_CLOEXEC，创建后再设置 FD_CLOEXEC。
-            #[cfg(target_os = "macos")]
             fcntl: declare(llvm, "fcntl", int.fn_type(&[int.into(), int.into()], true))?,
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
+            timing: deadline::Timing::declare(context, llvm)?,
         };
         Ok(Self {
             tcp_open: natives.define_open(llvm, SocketKind::Listener)?,
@@ -287,7 +308,9 @@ impl<'ctx> NetRuntime<'ctx> {
             send_to: natives.define_send_to(llvm, false)?,
             send_to_range: natives.define_send_to(llvm, true)?,
             send: natives.define_send(llvm)?,
-            receive_from: natives.define_receive_from(llvm)?,
+            receive_from: natives.define_receive_from(llvm, false)?,
+            receive_from_timed: natives.define_receive_from(llvm, true)?,
+            deadline: natives.define_deadline(llvm)?,
             resolve: natives.define_resolve(llvm)?,
             local_addr: natives.define_address_query(
                 llvm,
@@ -299,14 +322,18 @@ impl<'ctx> NetRuntime<'ctx> {
                 "koven.net.peer_addr",
                 natives.getpeername,
             )?,
-            read: natives.define_read(llvm, false)?,
-            read_range: natives.define_read(llvm, true)?,
-            write: natives.define_write(llvm, false)?,
-            write_range: natives.define_write(llvm, true)?,
+            read: natives.define_read(llvm, false, false)?,
+            read_range: natives.define_read(llvm, true, false)?,
+            read_timed: natives.define_read(llvm, true, true)?,
+            write: natives.define_write(llvm, false, false)?,
+            write_range: natives.define_write(llvm, true, false)?,
+            write_timed: natives.define_write(llvm, true, true)?,
             shutdown_write: natives.define_shutdown_write(llvm)?,
             close: natives.define_close(llvm)?,
-            tcp_connect: natives.define_tcp_connect(llvm)?,
-            accept: natives.define_accept(llvm)?,
+            tcp_connect: natives.define_tcp_connect(llvm, false)?,
+            tcp_connect_timed: natives.define_tcp_connect(llvm, true)?,
+            accept: natives.define_accept(llvm, false)?,
+            accept_timed: natives.define_accept(llvm, true)?,
         })
     }
 }
@@ -355,18 +382,17 @@ impl<'ctx> Natives<'ctx> {
         b: &Builder<'ctx>,
         overrides: &[(i32, i32)],
     ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
-        let address = match b
-            .build_call(self.errno, &[], "errno_address")?
-            .try_as_basic_value()
-        {
-            ValueKind::Basic(value) => value.into_pointer_value(),
-            _ => {
-                return Err(LlvmAdapterError::Build(
-                    "errno accessor returned no value".into(),
-                ));
-            }
-        };
-        let errno = b.build_load(self.int, address, "errno")?.into_int_value();
+        let errno = self.errno_value(b)?;
+        self.status_from_code_with(b, errno, overrides)
+    }
+
+    /// 把给定的 errno 值（如 SPEC-1034 读出的 `SO_ERROR`）按公共表与 `overrides` 映射为负状态码。
+    fn status_from_code_with(
+        &self,
+        b: &Builder<'ctx>,
+        errno: IntValue<'ctx>,
+        overrides: &[(i32, i32)],
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
         // 后列的分类覆盖先列的；每个 errno 至多属于一类。
         let table: [(&[i32], i32); 8] = [
             (&[libc::EINVAL], INVALID_INPUT),
@@ -794,6 +820,11 @@ impl<'ctx> Natives<'ctx> {
         }
 
         b.position_at_end(listening);
+        if kind == SocketKind::Listener {
+            // SPEC-1034：监听器非阻塞，accept 只在 poll 报告可读后调用；连接在其间被重置时 BSD 系的
+            // accept 可能阻塞（候选稿 §5.1），非阻塞时改为 EAGAIN 并回到等待。
+            self.set_nonblocking(b, function, descriptor, true, failed)?;
+        }
         b.build_return(Some(&b.build_int_s_extend(descriptor, long, "fd")?))?;
         Ok(function)
     }

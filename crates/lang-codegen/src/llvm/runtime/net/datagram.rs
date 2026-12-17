@@ -22,6 +22,11 @@
 //!   i64 high, i64 low, i64 family_port)`：先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，
 //!   不调用宿主），再把 `data[start, end)` 按 `send_to` 的规则整报发出（空区间发零长度数据报）。
 //!
+//! - SPEC-1034 `i64 koven.net.receive_from_timed(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length,
+//!   i64 deadline)`：空数组与地址数组检查先于时限；之后等 POLLIN（截止时间已过时不调用 `poll`／
+//!   `recvmsg`，直接返回 -11），就绪后一次带 `MSG_DONTWAIT` 的 recvmsg，EAGAIN 与 EINTR 回到等待。到期时
+//!   不取走报文、两个数组都不写。已连接 UDP 的接收复用同一 helper。
+//!
 //! 这些 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
 
 use inkwell::types::BasicMetadataTypeEnum;
@@ -187,22 +192,28 @@ impl<'ctx> Natives<'ctx> {
     pub(super) fn define_receive_from(
         &self,
         llvm: &LlvmModule<'ctx>,
+        timed: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
+        let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> = vec![
+            long.into(),
+            pointer.into(),
+            long.into(),
+            pointer.into(),
+            long.into(),
+        ];
+        if timed {
+            parameters.push(long.into());
+        }
         let function = self.function(
             llvm,
-            "koven.net.receive_from",
-            long.fn_type(
-                &[
-                    long.into(),
-                    pointer.into(),
-                    long.into(),
-                    pointer.into(),
-                    long.into(),
-                ],
-                false,
-            ),
+            if timed {
+                "koven.net.receive_from_timed"
+            } else {
+                "koven.net.receive_from"
+            },
+            long.fn_type(&parameters, false),
         );
         let param = |index: u32| {
             function
@@ -258,8 +269,10 @@ impl<'ctx> Natives<'ctx> {
         b.build_store(self.byte_slot(b, iovec, IOVEC_LENGTH_OFFSET)?, length)?;
         b.build_unconditional_branch(attempt)?;
 
-        // 每次尝试重置 msghdr（宿主会改写 msg_namelen 与 msg_flags）。
-        b.position_at_end(attempt);
+        // SPEC-1034：带时限形态先等可读；每次尝试重置 msghdr（宿主会改写 msg_namelen 与 msg_flags）。
+        let (call_block, retry) =
+            self.timed_prelude(b, function, attempt, fd, libc::POLLIN, timed.then_some(5))?;
+        b.position_at_end(call_block);
         b.build_store(storage, self.storage.const_zero())?;
         b.build_store(header, header_type.const_zero())?;
         let field = |offset: usize| self.byte_slot(b, header, offset as u64);
@@ -283,7 +296,12 @@ impl<'ctx> Natives<'ctx> {
         let count = self.call(
             b,
             self.recvmsg,
-            &[fd.into(), header.into(), self.constant(0).into()],
+            &[
+                fd.into(),
+                header.into(),
+                self.constant(if timed { libc::MSG_DONTWAIT } else { 0 })
+                    .into(),
+            ],
             "count",
         )?;
         let error =
@@ -291,7 +309,10 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(error, refused, received)?;
 
         b.position_at_end(refused);
-        self.retry_on_interrupt(b, function, attempt)?;
+        match retry {
+            Some(head) => self.retry_on_would_block(b, function, head, &[])?,
+            None => self.retry_on_interrupt(b, function, attempt)?,
+        }
 
         b.position_at_end(received);
         let beyond = b.build_int_compare(IntPredicate::SGT, count, length, "beyond_request")?;
