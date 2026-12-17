@@ -598,8 +598,10 @@ V3_SANITIZER_RESOURCE_CATALOG: dict[str, dict[str, Any]] = {
         "probes": [
             "p32_deinit",
             "q19_deep_return_cleanup",
+            "z39_move_enum_consume",
+            "z43_when_resource_custody",
         ],
-        "programs": ["raii_state_machine"],
+        "programs": ["raii_state_machine", "enum_resource_custody"],
     },
     "heap_class_rc_and_box": {
         "title": "堆分配 `class`、`Rc<T>` 共享引用计数、`Box<T>` 递归枚举与 `replace`",
@@ -631,8 +633,10 @@ V3_SANITIZER_RESOURCE_CATALOG: dict[str, dict[str, Any]] = {
             "q08_enum_string_payload",
             "q10_var_reassign_string",
             "x02_string_nullable_return",
+            "z31_text_search_trim",
+            "z32_build_string",
         ],
-        "programs": ["config_parse", "text_log_summary"],
+        "programs": ["config_parse", "text_log_summary", "text_pipeline_v2", "net_listener_lifecycle"],
     },
     "collection_list_and_map_provider": {
         "title": "`List` / `MutableList` / `Map` / `MutableMap` 扩容、覆盖、删除与遍历析构",
@@ -807,7 +811,7 @@ def render_readme_chapter_table(expectations: dict[str, Any]) -> str:
 
     chapter_stats = summarize_chapter_polarity(expectations)
     lines = [
-        "| Guide v0.92 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
+        "| Guide v0.93 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     tot_all = tot_ok = tot_cf = tot_ab = tot_ku = tot_cap = 0

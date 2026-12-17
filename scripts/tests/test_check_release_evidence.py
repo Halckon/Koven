@@ -444,8 +444,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
         checkout_worker.write_bytes(worker_source)
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(result.stdout)["program_sanitizers"]
-        self.assertEqual(receipt["layouts_passed"], 20)
-        self.assertEqual(receipt["programs_passed"], 10)
+        self.assertEqual(receipt["layouts_passed"], 26)
+        self.assertEqual(receipt["programs_passed"], 13)
         self.assertEqual(receipt["artifact_zip_sha256"], digest)
         self.assertEqual(receipt["lsan_worker_sha256"], hashlib.sha256(worker_source).hexdigest())
 

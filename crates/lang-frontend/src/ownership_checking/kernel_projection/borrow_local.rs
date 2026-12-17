@@ -14,6 +14,10 @@ use crate::{
 };
 use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
 
+/// 循环体内的借用局部：前端报 L0164（受限借用路径尚无终止证明），投影同样放弃。影子对照在前端
+/// 报告了自身不支持的写法时计为前端不支持（SPEC-1018）。
+pub(super) const LOOP_BORROW_LOCAL: &str = "general: borrow local inside a loop";
+
 /// 一个以跟踪槽为根的借用局部。
 pub(super) struct Loan {
     /// 借用局部的符号；`for` 的隐藏 source 借用没有符号。
@@ -27,6 +31,9 @@ pub(super) struct Loan {
     /// 所借的根的一级字段（字段链取第一级，借用调用取来源实参的链，派生借用沿用父借用）；`None`
     /// 为整根，无法按字段投影的链也按整根。内核按字段判定与其他字段访问的重叠。
     pub(super) field: Option<FieldPlace>,
+    /// 来源比 `field` 记录的粒度更深（如 `h.c.r` 记为一级字段 `c`）：多级字段写入按一级字段判定会与它
+    /// 误冲突（SPEC-1015）。
+    pub(super) deep: bool,
     /// 闭包局部的持有（闭包捕获 L2）：按 ASAP 在最后一次提到它的语句之后关闭，不要求直线块。
     pub(super) closure: Option<ClosureHold>,
 }
@@ -46,6 +53,23 @@ impl Builder<'_> {
             .position(|loan| loan.symbol == Some(*symbol))
     }
 
+    /// `borrow val` 的初值是否为移动专属元素的下标：前端不建借用局部，而按普通 `val` 尝试移出元素
+    /// （根不可用 L0131、否则 L0136）（SPEC-1008）。Copyable 元素与元素的字段链前端报 L0162，循环体内
+    /// 前端报 L0164，均不在此列。
+    pub(super) fn borrows_a_move_only_element(
+        &self,
+        symbol: UnitSymbolId,
+        initializer: ExpressionId,
+    ) -> Result<bool, String> {
+        let inner = self.ungroup(initializer)?;
+        Ok(!self.within_loop()
+            && matches!(
+                self.src.expression(inner)?.payload(),
+                Expression::Index { .. }
+            )
+            && self.move_only(symbol)?.is_some())
+    }
+
     /// 投影 `borrow val` 声明。
     pub(super) fn declare_borrow(
         &mut self,
@@ -55,7 +79,7 @@ impl Builder<'_> {
     ) -> Result<(), String> {
         // 前端对循环体内的借用局部报告 L0164。
         if self.within_loop() {
-            return Err("general: borrow local inside a loop".into());
+            return Err(LOOP_BORROW_LOCAL.into());
         }
         let typed = self.src.typed;
         if typed.expression_type(self.src.id(initializer)) != typed.symbol_type(symbol) {
@@ -112,9 +136,12 @@ impl Builder<'_> {
             _ => return Err("general: borrow local of an untracked value".into()),
         };
         // 借用调用的结果按来源实参的 place 持有（`pickr(h.left)` 之后 `&h.right` 前端接受）。
-        let field = match parent {
-            Some(parent) => self.loans[parent].field,
-            None => self.first_field(chain)?,
+        let (field, deep) = match parent {
+            Some(parent) => (self.loans[parent].field, self.loans[parent].deep),
+            None => {
+                let field = self.first_field(chain)?;
+                (field, self.folds_deeper(chain, field)?)
+            }
         };
         let borrow = self.loans.len();
         self.loans.push(Loan {
@@ -124,6 +151,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
+            deep,
             closure: None,
         });
         let source = Argument {
@@ -142,6 +170,25 @@ impl Builder<'_> {
             span,
         );
         Ok(())
+    }
+
+    /// 来源链是否比所记粒度更深（SPEC-1015）：链不是根名称本身，也不是按字段记录的一级字段 `r.f`。
+    pub(super) fn folds_deeper(
+        &self,
+        chain: ExpressionId,
+        field: Option<FieldPlace>,
+    ) -> Result<bool, String> {
+        Ok(match self.src.expression(self.ungroup(chain)?)?.payload() {
+            Expression::Name => false,
+            Expression::Member { receiver, .. } => {
+                field.is_none()
+                    || !matches!(
+                        self.src.expression(self.ungroup(*receiver)?)?.payload(),
+                        Expression::Name
+                    )
+            }
+            _ => true,
+        })
     }
 
     /// 根为跟踪槽的字段链所在的一级字段：内核的访问粒度是一级字段，`h.left.id` 与 `h.left` 重叠的

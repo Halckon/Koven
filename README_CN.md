@@ -10,7 +10,7 @@
 
 **Koven** 是一门编译型系统编程语言，采用 Kotlin 风格语法、无垃圾回收（No-GC）的显式所有权模型与 LLVM 原生代码生成。编译器通过调用期借用检查器（borrow checker）验证所有权与借用，无需手动标注生命周期，直接编译为 AArch64 macOS 与 x86_64 Linux 本机可执行文件。
 
-当前规范为 [Guide v0.92](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
+当前规范为 [Guide v0.93](docs/guide/README.md)，可执行入门示例见[当前教程](docs/tutorials/README.md)。当前原生子集包括顺序集合、Map 查询/更新/删除及有界借用遍历、普通借用返回，以及带有界局部控制流的 List/View 范围借用。这些是具体组合的支持，不代表任意集合 API 或控制流均已实现；使用方式和限制见[tour 当前能力说明](docs/tutorials/koven-tour.md#collections-and-borrow-results)、[Spec索引](docs/specs/README.md)与[架构快照](docs/architecture/README.md)。
 
 运行时不使用追踪式垃圾回收。内存与资源按已验证的所有权事实确定性清理：纯内存类型使用 ASAP，资源类型采用词法作用域清理。当前实现和原生支持是有界的，不将语言设计目标视为全部功能或内存安全已完成验证。性能/成本验收仍延期，不作比较性能承诺。
 
@@ -172,11 +172,14 @@ kovenc format --check path/to/file.ko
 
 ### 5. IDE 与机器诊断输出
 
-输出机器可读的结构化 JSON Lines 诊断，方便编辑器集成：
+编辑源码后，可以用 `check` 运行名称、类型和所有权检查。退出 0 表示通过，1 表示有前端诊断，2 表示用法或运行故障。JSON Lines 诊断写入 stderr，每条记录给出源文件名、主位置和关联标签的 UTF-8 半开字节区间。
 
 ```bash
-kovenc --message-format=json build main.ko -o my_app
+kovenc --message-format=json check main.ko
+kovenc --message-format=json check --project project.toml
 ```
+
+`kovenc doc main.ko` 可查看顶层函数的语法签名。跨文件查询定义与引用时，把 `kovenc source-set --project project.toml` 输出的 JSON 对象放入 `lang-lsp` 标准输入输出会话的 `initializationOptions.koven.sourceSet`。依赖编辑后，即使调用文件版本没变，也要重新查询定义与引用，并用新发布的诊断替换旧结果。空列表表示应清除该文件的旧诊断。[机器诊断协议](docs/adr/accepted/0014-versioned-machine-diagnostics.md) · [LSP 源文件集协议](docs/adr/accepted/0021-lsp-explicit-source-set-protocol.md)
 
 ---
 

@@ -9,7 +9,7 @@
 | 语言规范 | [Guide 13 便利文件读写](../../guide/13-program-runtime-standard-library.md#便利文件读写)（v0.75） |
 | 启用账本 | [v0.75](../migrations/v0.75-enablement.md) |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
-| 前置 | [SPEC-0842](../../specs/active/0842-unbuffered-stdout.md)、[SPEC-0878](../../specs/active/0878-unbuffered-stderr.md) |
+| 前置 | [SPEC-0842](0842-unbuffered-stdout.md)、[SPEC-0878](0878-unbuffered-stderr.md) |
 
 ## 背景
 

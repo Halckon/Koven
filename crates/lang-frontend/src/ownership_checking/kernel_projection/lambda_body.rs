@@ -5,13 +5,14 @@
 //! 捕获按绑定建槽（L3b）：共享捕获为不可变的 `Root::Shared`（体内移出即 L0133），mutating 捕获为
 //! 可变局部，move 捕获为体拥有的不可变局部。move closure 体内移出移动专属捕获 Guide 未作规定
 //! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
-//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）。
+//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）；以共享捕获为根
+//! 的字段链赋值例外，由内核按 Shared 根拒绝（SPEC-1011）。
 use super::source::bytes;
 use super::{Builder, Lambda, Source};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
-    parser::{Expression, Statement},
+    parser::{Expression, ParameterModeMarker, Statement},
     source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
@@ -107,16 +108,19 @@ impl Builder<'_> {
         inner.finish(Edge::Return);
         let projection = inner.into_projection()?;
         let block = self.current;
-        // 循环内形成的 lambda 不参与捕获检查的合并规则（SPEC-0990，见 `Projection::check`）。
-        let formed = (!self.within_loop()).then(|| bytes(span));
+        // 循环内形成的 lambda 只在外层首轮的拒绝上参与捕获检查的合并规则（SPEC-0990/1012，见
+        // `Projection::check`）。
+        let looped = self.within_loop();
         // 词法外层循环头：体被拒绝时这些循环在前端不做回边检查（SPEC-0996）。
         let loops: Vec<BlockId> = self.loops.iter().rev().map(|l| l.header).collect();
         self.lambdas.push((
             block,
             Lambda {
-                formed,
+                formed: bytes(span),
+                looped,
                 loops: loops.clone(),
                 input: projection.input,
+                bodies: projection.bodies,
             },
         ));
         // 嵌套 lambda 的体出错同样属于这些循环的体。
@@ -148,6 +152,12 @@ impl Builder<'_> {
         if binding == Binding::Shared {
             self.locals[local].root = Root::Shared;
         }
+        // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换与独占再借，不能移出（前端 L0133）
+        // （SPEC-1020）。
+        if binding == Binding::Mutating && copyable.is_none() {
+            self.locals[local].root = Root::Exclusive;
+            self.exclusive.push(local);
+        }
         self.push(Op::Init(local), span);
         if binding == Binding::Moved && copyable.is_none() {
             self.owned_captures.push(local);
@@ -165,24 +175,81 @@ impl Builder<'_> {
         captures: &[(UnitSymbolId, Binding)],
     ) -> Result<(), String> {
         let mut assigned = Vec::new();
+        // 下标与右值都不提到局部或形参的直接下标赋值（SPEC-1014）：前端对捕获的元素赋值先求右值、
+        // 右值出错时不再报目标，而元素赋值的投影先检查 receiver；两者都不可能被拒绝时次序无关。
+        let mut plain_elements = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
             if span.start() <= inner.start()
                 && inner.end() <= span.end()
                 && id != lambda
-                && let Expression::Assignment { target, .. } = node.payload()
+                && let Expression::Assignment { target, value, .. } = node.payload()
             {
                 assigned.push(*target);
+                if let Expression::Index { index, .. } =
+                    self.src.expression(self.ungroup(*target)?)?.payload()
+                    && !self.mentions_local(*index)?
+                    && !self.mentions_local(*value)?
+                {
+                    plain_elements.push(*target);
+                }
+            }
+        }
+        // 以共享捕获为根的字段链（SPEC-1011）或直接下标（SPEC-1014）赋值：体内的根是不可变的 Shared
+        // 根，写入由内核拒绝（前端 L0135 在赋值目标）。目标与它的直接 receiver（`exclusive_places`
+        // 一并列出）都放行。
+        let mut field_writes = Vec::new();
+        for &target in &assigned {
+            let element = matches!(
+                self.src.expression(self.ungroup(target)?)?.payload(),
+                Expression::Index { .. }
+            );
+            if (!element || plain_elements.contains(&target))
+                && self
+                    .written_root(target)?
+                    .is_some_and(|root| captures.contains(&(root, Binding::Shared)))
+            {
+                field_writes.push(target);
+                if let Expression::Member { receiver, .. } = self.src.expression(target)?.payload()
+                {
+                    field_writes.push(*receiver);
+                }
+            }
+        }
+        // 以移动专属共享捕获为根（名称、字段链或直接下标）的 `&` 实参：体内的根是不可变的 Shared
+        // 根，独占借用由内核拒绝（前端 L0135 在 `&`）（SPEC-1013、SPEC-1019）。Copyable 捕获在体内不跟踪，用户方法的 Inout
+        // receiver 仍报告范围外。
+        for argument in self.inout_arguments(span)? {
+            let root = match self.symbol_of(argument)? {
+                Some(symbol) => Some(symbol),
+                None => self.written_root(argument)?,
+            };
+            if let Some(root) = root
+                && captures.contains(&(root, Binding::Shared))
+                && self.move_only(root)?.is_some()
+            {
+                field_writes.push(argument);
             }
         }
         let exclusive = self.exclusive_places((span.start(), span.end()))?;
         for &place in assigned.iter().chain(&exclusive) {
+            if field_writes.contains(&place) {
+                continue;
+            }
             let allowed = match self.symbol_of(place)? {
                 Some(symbol) if self.declared_within(symbol, span)? => true,
                 Some(symbol) => {
                     assigned.contains(&place) && captures.contains(&(symbol, Binding::Mutating))
                 }
-                None => false,
+                // 根在包含它的最内层 lambda 内声明的字段链、直接下标（体内局部、lambda 形参）由体的
+                // 投影照普通函数判定（SPEC-1016）。根在外层 lambda 声明、写在嵌套 lambda 中的仍报告
+                // 范围外：嵌套 lambda 的体随外层体投影，外层的输入分不出内层的捕获失败。
+                None => match self.written_root(place)? {
+                    Some(root) => {
+                        self.declared_within(root, self.innermost_lambda(place, span)?)?
+                    }
+                    None => false,
+                },
             };
             if !allowed {
                 return Err("general: lambda writes outside its body".into());
@@ -191,8 +258,71 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// 区间 `span` 内包含 `expr` 的最内层 lambda 的区间；没有嵌套 lambda 包含它时为 `span`。
+    fn innermost_lambda(&self, expr: ExpressionId, span: SourceSpan) -> Result<SourceSpan, String> {
+        let at = self.src.expression(expr)?.span();
+        let mut innermost = span;
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if matches!(node.payload(), Expression::Lambda { .. })
+                && innermost.start() <= inner.start()
+                && inner.end() <= innermost.end()
+                && inner != innermost
+                && inner.start() <= at.start()
+                && at.end() <= inner.end()
+            {
+                innermost = inner;
+            }
+        }
+        Ok(innermost)
+    }
+
+    /// 表达式内是否提到局部或形参。
+    fn mentions_local(&self, expr: ExpressionId) -> Result<bool, String> {
+        let span = self.src.expression(expr)?.span();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if span.start() <= inner.start()
+                && inner.end() <= span.end()
+                && matches!(node.payload(), Expression::Name)
+                && self.local_name(id)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// 区间内带 `&` 的调用实参。
+    fn inout_arguments(&self, span: SourceSpan) -> Result<Vec<ExpressionId>, String> {
+        let mut arguments = Vec::new();
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if inner.start() < span.start() || span.end() < inner.end() {
+                continue;
+            }
+            if let Expression::Call {
+                arguments: list, ..
+            } = node.payload()
+            {
+                arguments.extend(
+                    list.iter()
+                        .filter(|argument| {
+                            matches!(argument.mode_marker, Some(ParameterModeMarker::Inout(_)))
+                        })
+                        .map(|argument| argument.value),
+                );
+            }
+        }
+        Ok(arguments)
+    }
+
     /// 符号的声明是否在区间内。
-    fn declared_within(&self, symbol: UnitSymbolId, span: SourceSpan) -> Result<bool, String> {
+    pub(super) fn declared_within(
+        &self,
+        symbol: UnitSymbolId,
+        span: SourceSpan,
+    ) -> Result<bool, String> {
         if symbol.source_unit() != self.src.unit {
             return Ok(false);
         }

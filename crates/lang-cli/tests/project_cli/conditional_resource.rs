@@ -1,6 +1,9 @@
 //! The ordinary project host lowers one source-qualified conditional resource transfer.
 use super::*;
 
+#[path = "fresh_loop_project.rs"]
+mod fresh_loop_project;
+
 #[test]
 fn project_conditional_resource_crosses_the_real_class_and_own_call_source() {
     let project = TestProject::create("resource-cross-source");

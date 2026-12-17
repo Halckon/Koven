@@ -5,6 +5,7 @@ use crate::graph::Validated;
 use crate::input::{
     Argument, Block, BlockId, Edge, Input, LocalId, Op, Root, Span, Statement, TypeClass,
 };
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 
 pub(crate) mod borrows;
@@ -156,11 +157,29 @@ fn visit_block(
     let checking = pass != FlowPass::Propagate;
 
     let mut needs_witness = false;
+    // 本块中已报告拒绝的语句（见下方写入的右值规则）。
+    let rejected = RefCell::new(Vec::new());
     for (index, stmt) in block.statements.iter().enumerate() {
-        let mut emit = |event| observe(index, event);
+        let mut emit = |event| {
+            if matches!(event, Rejected(_)) {
+                rejected.borrow_mut().push(index);
+            }
+            observe(index, event)
+        };
         if checking {
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
+        }
+        // 右值求值中已有拒绝的赋值，前端不再检查其目标（`finish_assignment`）：右值的操作在写入之前、
+        // 位于赋值语句区间之内，同块中这样的语句被拒绝时跳过这次写入；写入不改变状态（SPEC-1007）。
+        // 右值跨块（`if` 表达式）时不追溯。
+        if let Op::Write(_) = stmt.op
+            && rejected.borrow().iter().any(|&earlier| {
+                let inner = block.statements[earlier].span;
+                stmt.span.start <= inner.start && inner.end <= stmt.span.end
+            })
+        {
+            continue;
         }
         // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
         if let Op::Write(place) = stmt.op
@@ -556,16 +575,42 @@ pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
 ///
 /// `quiet` 是体内另有输入报告了拒绝的循环的头（如其中形成的 lambda 的体被拒绝）：前端不做这些循环
 /// 的回边检查（SPEC-0996），此时可能接受。为空时判定与 `check_flow` 相同。
-pub fn check_flow_in_loop_order(input: Input, quiet: &[BlockId]) -> Result<(), Failure> {
-    validate_locals(&input, true)?;
-    let mut first = None;
-    let needs_witness = inspect_flow(&input, |block, state| {
-        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
-    })?;
-    if needs_witness {
-        return checked_verdict(&input, first, needs_witness);
+///
+/// `bodies` 是（循环头，循环体入口）对：循环头到循环体入口之间的块是循环条件（SPEC-1006）。首轮中
+/// 循环之后的代码见一轮循环体中的移出，回边状态经整个条件送往循环出口；没有登记的循环只经循环头
+/// 一块。只影响拒绝位置，不改变判定。
+pub fn check_flow_in_loop_order(
+    input: Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+) -> Result<(), Failure> {
+    check_flow_in_loop_order_with_round(input, quiet, bodies).0
+}
+
+/// 同 [`check_flow_in_loop_order`]，另报告所选拒绝是否来自前端视角的首轮（循环体按循环前状态检查
+/// 的一轮；没有循环时总是首轮）。只经回边造成的拒绝与需要见证的判定为 false（SPEC-1012）。
+pub fn check_flow_in_loop_order_with_round(
+    input: Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+) -> (Result<(), Failure>, bool) {
+    if let Err(failure) = validate_locals(&input, true) {
+        return (Err(failure), false);
     }
-    verdict(loop_order::reorder(&input, first, quiet)?)
+    let mut first = None;
+    let needs_witness = match inspect_flow(&input, |block, state| {
+        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
+    }) {
+        Ok(needs_witness) => needs_witness,
+        Err(failure) => return (Err(failure), false),
+    };
+    if needs_witness {
+        return (checked_verdict(&input, first, needs_witness), false);
+    }
+    match loop_order::reorder(&input, first, quiet, bodies) {
+        Ok((rejection, first_round)) => (verdict(rejection), first_round),
+        Err(failure) => (Err(failure), false),
+    }
 }
 
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。

@@ -1,0 +1,10 @@
+class Inner(var count: Int)
+class Outer(var inner: Inner)
+
+fun main(): Unit {
+    var o = Outer(Inner(1))
+    o.inner.count = 9
+    if (o.inner.count == 9) {
+        println("nested-assign")
+    }
+}

@@ -8,7 +8,7 @@
 | 所属 Phase | 2（标准源授权）、4/5（native 目录枚举） |
 | 语言规范 | [Guide 13 同步 IO 与资源责任](../../guide/13-program-runtime-standard-library.md#同步-io-与资源责任)；v0.88 补齐 DirectoryEntryKind 与错误归类（[启用账本](../migrations/v0.88-enablement.md)） |
 | 路线图 | [L6](../../roadmap/by-stage.md#p4-文本与-io) |
-| 前置 | [SPEC-0926](0926-file-io.md)、[SPEC-0942](../../specs/active/0942-stdin-read-line.md)、[SPEC-0946](../../specs/active/0946-nullable-scalar-class-field.md) |
+| 前置 | [SPEC-0926](0926-file-io.md)、[SPEC-0942](0942-stdin-read-line.md)、[SPEC-0946](0946-nullable-scalar-class-field.md) |
 
 ## 背景
 

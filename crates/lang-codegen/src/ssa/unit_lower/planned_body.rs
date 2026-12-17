@@ -305,12 +305,17 @@ impl PlannedBodyContext<'_> {
                         .map_err(|_| fail())?.span();
                     let ordinary = proof.ordinary();
                     let inner = types.intern(module, typed, proof.resource(), call_span)?;
+                    // Peers must come from the verified acquisition/reverse
+                    // order contract, not merely from a compatible owner layout.
+                    let paired_peer = proof.second_close_error_drop().is_some();
+                    let single_peer = ordinary.is_some() && proof.carrier_before_ordinary();
                     let inline_carrier = match module.type_kind(inner) {
                         Some(crate::ssa::model::SsaTypeKind::HeapOwner { .. }) => None,
                         Some(crate::ssa::model::SsaTypeKind::Aggregate {
                             ownership: crate::ssa::model::Ownership::MoveOnly, ..
                         }) if proof.propagation().is_some()
-                            && ordinary.is_none() && proof.additional_column().is_none()
+                            && (ordinary.is_none() || single_peer || paired_peer)
+                            && (proof.additional_column().is_none() || paired_peer)
                             && proof.nested_reinit().is_none() && proof.early_exit().is_none()
                             && matches!(proof.callee(), UnitCallableTarget::Symbol(_)) =>
                         {
@@ -353,12 +358,20 @@ impl PlannedBodyContext<'_> {
                     }).transpose()?;
                     let additional_control = proof.additional_column().and_then(|column| column.separate_split().map(|(control, _)| control));
                     let additional = proof.additional_column().map(|column| {
-                        let ordinary = ordinary.ok_or_else(fail)?;
+                        let propagation = column.propagation().map(|id| {
+                            if id.source_unit()!=item.source_unit() || additional_control.is_none()
+                                || ordinary.is_some() != proof.second_close_error_drop().is_some()
+                                || column.resource()!=proof.resource() || inline_carrier.is_none() { return Err(fail()); }
+                            Ok((id,parsed.ast().expressions().get(id.expression()).map_err(|_| fail())?.span()))
+                        }).transpose()?;
+                        let point = if propagation.is_some() {
+                            lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned())
+                        } else { ordinary.ok_or_else(fail)?.point() };
                         let key = source_plan.call_site(plan.instance.source_token(), column.call())
                             .and_then(|row| row.dispatch_key()).ok_or_else(fail)?;
                         if column.rank() != 0 || column.root() == proof.root()
                             || column.call().source_unit() != item.source_unit()
-                            || key.target() != UnitCallableTarget::Declaration(column.callee()) {
+                            || key.target() != column.callee() {
                             return Err(fail());
                         }
                         let callee = function_ids.get(key).copied().ok_or_else(fail)?;
@@ -366,12 +379,17 @@ impl PlannedBodyContext<'_> {
                             .map_err(|_| fail())?.span();
                         Ok((column.resource(), crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
                             root: column.root(), absent_arm: column.separate_split().map_or(proof.absent_arm(), |(_, arm)| arm), callee, call_span,
-                            consumes_receiver: false,
-                            propagation: None,
-                            point: ordinary.point(), inline_carrier: None, ordinary: named_ordinary,
+                            consumes_receiver: propagation.is_some(),
+                            propagation, point, inline_carrier, ordinary: named_ordinary,
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
+                        late_peer_errors: proof.late_peer_errors(),
+                        three_owner_normal_drops: proof.three_owner_normal_drops(),
+                        propagation_drops: proof.propagation_drops(),
+                        carrier_first: proof.carrier_before_ordinary(),
+                        second_close_error_drop: proof.second_close_error_drop().copied(),
+                        suffix_errors: proof.suffix_errors().map(|rows| rows.map(|row| row.point())),
                         control: proof.control(), additional, additional_control,
                         resource: proof.resource(),
                             reinit,

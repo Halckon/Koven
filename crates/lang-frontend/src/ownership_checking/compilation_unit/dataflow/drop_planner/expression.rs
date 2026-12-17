@@ -320,11 +320,20 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .typed
                     .result_propagation(self.checker.unit_expression(id))
                     .is_some();
+                let propagation = self.checker.unit_expression(id);
+                let peer_before = self
+                    .partial_resource
+                    .is_late_peer(propagation)
+                    .then(|| state.clone());
                 let usage = if propagates {
                     DropExpressionUse::Consume
                 } else {
                     DropExpressionUse::Read
                 };
+                let suffix_before = self
+                    .partial_resource
+                    .expects_suffix_close(self.checker.unit_expression(id))
+                    .then(|| state.clone());
                 if !self.expression(value, usage, state)? {
                     return Ok(false);
                 }
@@ -334,12 +343,30 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     self.finish_return_iterations(id, &mut exiting);
                     let before = self.facts.len();
                     self.drop_all(PlannerDropPoint::ControlTransfer(id), &mut exiting);
+                    if let Some(before_peer) = peer_before.as_ref() {
+                        self.partial_resource.observe_late_peer(
+                            self.checker,
+                            &self.loan_region_index,
+                            propagation,
+                            (before_peer, state, &self.facts[before..]),
+                        );
+                    }
                     let _ = self.partial_resource.record_member_error_exit(
                         self.checker,
                         id,
                         state,
                         &self.facts[before..],
                     );
+                    if let Some(before_operand) = suffix_before {
+                        self.partial_resource.observe_suffix_close(
+                            self.checker,
+                            self.checker.unit_expression(id),
+                            &before_operand,
+                            state,
+                            &self.facts[before..],
+                            &self.loan_region_index,
+                        );
+                    }
                 }
                 let completes = self
                     .checker

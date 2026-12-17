@@ -71,31 +71,79 @@ impl CompilationUnitOwnership {
         &self,
         typed: &ValidatedCompilationUnitTypes,
     ) -> Option<std::collections::BTreeMap<UnitItemId, &PreparedPartialResource>> {
+        // Provisional formatter requirements cannot authorize lowering.
+        if self.has_incomplete_nominal_display(typed) {
+            return None;
+        }
+        self.validate_partial_resource_callers(typed)
+    }
+
+    fn has_incomplete_nominal_display(&self, typed: &ValidatedCompilationUnitTypes) -> bool {
+        self.interpolation_evaluations().iter().any(|evaluation| {
+            evaluation.completes()
+                && evaluation.requirement().is_some_and(|requirement| {
+                    typed.types().completed_root_display(evaluation.operand()) != Some(requirement)
+                })
+        })
+    }
+
+    // Only use the relaxed shape to derive implicit call types. No AST/product
+    // view exposing provisional lowering facts is returned to callers.
+    pub(crate) fn can_complete_partial_resource_display(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> bool {
+        self.has_incomplete_nominal_display(typed)
+            && self.validate_partial_resource_callers(typed).is_some()
+    }
+
+    fn validate_partial_resource_callers(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> Option<std::collections::BTreeMap<UnitItemId, &PreparedPartialResource>> {
         if !self.is_compatible_with(typed)
             || !self.has_ordinary_ownership_core()
             || self.prepared_partial_resources.is_empty()
             || !self.prepared_loop_resources.is_empty()
-            // The ordinary Display re-elaboration intentionally never consumes
-            // deferred ownership. Do not lower a provisionally typed method here.
-            || self.interpolation_evaluations().iter().any(|evaluation|
-                evaluation.completes() && evaluation.requirement().is_some())
         {
             return None;
         }
         let mut controls = std::collections::BTreeMap::new();
         let mut callers = std::collections::BTreeMap::new();
         let mut ordered = std::collections::HashMap::new();
+        let mut empty_exits = std::collections::HashSet::new();
         for (&key, proof) in &self.prepared_partial_resources {
+            if let Some((first, _)) = proof.acquisitions
+                && !empty_exits.insert(UnitDropPoint::ControlTransfer(first))
+            {
+                return None;
+            }
+            if let Some(errors) = proof.late_peer_errors() {
+                if !empty_exits.insert(UnitDropPoint::ControlTransfer(proof.returned())) {
+                    return None;
+                }
+                for (at, row) in errors {
+                    if row.is_none() && !empty_exits.insert(UnitDropPoint::ControlTransfer(at)) {
+                        return None;
+                    }
+                }
+            }
             if !proof.validates(key, typed.types())
                 || !proof
                     .markers()
                     .all(|marker| controls.insert(marker.expression(), marker).is_none())
                 || callers.insert(proof.callable, proof).is_some()
-                || !proof
-                    .exit_rows()
-                    .all(|row| ordered.insert(row.point(), (row, false)).is_none())
             {
                 return None;
+            }
+            for row in proof.exit_rows() {
+                let (caller, queue) = ordered
+                    .entry(row.point())
+                    .or_insert_with(|| (proof.callable, std::collections::VecDeque::new()));
+                if *caller != proof.callable || queue.iter().any(|existing| *existing == row) {
+                    return None;
+                }
+                queue.push_back(row);
             }
         }
         if controls.len() != self.deferred.len()
@@ -107,14 +155,19 @@ impl CompilationUnitOwnership {
             return None;
         }
         for drop in &self.drops {
-            if let Some((expected, seen)) = ordered.get_mut(&drop.point()) {
-                if *seen || *expected != drop {
-                    return None;
-                }
-                *seen = true;
+            if empty_exits.contains(&drop.point()) {
+                return None;
+            }
+            if let Some((_, queue)) = ordered.get_mut(&drop.point())
+                && queue.pop_front() != Some(drop)
+            {
+                return None;
             }
         }
-        ordered.values().all(|(_, seen)| *seen).then_some(callers)
+        ordered
+            .values()
+            .all(|(_, queue)| queue.is_empty())
+            .then_some(callers)
     }
     pub(in crate::ownership_checking) fn checked_loop_resource_callers(
         &self,
@@ -178,10 +231,7 @@ impl CompilationUnitOwnership {
                 _ => None,
             })
             .collect::<std::collections::BTreeSet<_>>();
-        let at_exit = self
-            .drops
-            .iter()
-            .filter(|drop| drop.point() == row.preceding().point());
+        let at_exit = self.drops.iter().filter(|drop| drop.point() == row.exit());
         (self.has_ordinary_ownership_core()
             && !self
                 .interpolation_evaluations()
@@ -191,7 +241,7 @@ impl CompilationUnitOwnership {
             && !self.drops.iter().any(|drop| {
                 matches!(drop.target(), crate::ownership_checking::UnitDropTarget::Named(symbol)
                     if symbol == row.root() || (prior_symbols.contains(&symbol)
-                        && drop.point() != row.preceding().point()))
+                        && drop.point() != row.exit()))
             }))
         .then_some(row)
     }
@@ -212,7 +262,16 @@ impl CompilationUnitOwnership {
             && self.prepared_loop_resources.is_empty()
             && self.deferred.as_slice() == [row.marker]
             && typed.types().symbol_type(row.root()) == Some(row.resource())
-            && typed.types().when_closed_after(row.control()) == Some(2)
+            && match row.result_test() {
+                Some(test) => {
+                    test.source_unit() == row.control().source_unit()
+                        && typed.types().expression_type(test).is_some()
+                        && row.consumed_entry() == 0
+                        && row.retained_entry() == 1
+                        && row.ordered_preceding().next().is_none()
+                }
+                None => typed.types().when_closed_after(row.control()) == Some(2),
+            }
             && typed.types().aggregate_projection(row.payload()).is_some())
         .then_some(row)
     }

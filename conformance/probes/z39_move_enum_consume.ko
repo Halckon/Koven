@@ -1,0 +1,23 @@
+class Res(val tag: String) {
+    deinit() { println("drop " + this.tag) }
+}
+
+enum class Packet {
+    Pair2(a: Res, b: Res),
+    Empty
+}
+
+fun takeA(own p: Packet): Unit {
+    when (p) {
+        is Packet.Pair2 -> {
+            val a = p.a
+            println("took " + a.tag)
+        }
+        is Packet.Empty -> println("empty")
+    }
+}
+
+fun main(): Unit {
+    takeA(Packet.Pair2(Res("x"), Res("y")))
+    println("done")
+}

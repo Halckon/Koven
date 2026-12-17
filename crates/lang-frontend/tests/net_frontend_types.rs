@@ -256,3 +256,69 @@ fn borrowed_token_cannot_become_owned() {
     let (codes, _) = unit("fun main(): Unit {}\n", &field, true);
     assert!(has(&codes, "L0132", "handle"), "{codes:?}");
 }
+
+/// SPEC-0992（NET2）：用户源不能命名 UDP 原语，`import koven.net.*` 也不带出它们。
+#[test]
+fn user_source_cannot_name_udp_primitives() {
+    let user = "import koven.net.*\n\
+fun main(): Unit {\n    val fd = netUdpOpen(0L, 2130706433L, 262144)\n}\n\
+fun send(h: NetHandle, b: Array<UByte>): Long = netSendTo(h, b, 0L, 2130706433L, 262145)\n\
+fun receive(h: NetHandle, inout b: Array<UByte>, inout raw: Array<UByte>): Long = netReceiveFrom(h, &b, &raw)\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    for name in ["netUdpOpen", "netSendTo", "netReceiveFrom"] {
+        assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
+    }
+}
+
+/// NET2：`netUdpOpen` 只收标量；`netSendTo` 共享借用 token 与数组；`netReceiveFrom` 共享借用 token，
+/// 两个数组各自独占借用。两个独占实参不能是同一数组，也不能省略 `&`。
+#[test]
+fn udp_primitives_borrow_the_token_and_receive_takes_two_disjoint_arrays() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpOpen(0L, 2130706433L, 262144))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val sent = netSendTo(h, bytes, 0L, 2130706433L, 262145)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    var raw = Array<UByte>(20, {{ index -> 0u }})\n    val count = netReceiveFrom(h, &buffer, &raw)\n    val again = netReceiveFrom(h, &buffer, &raw)\n    val s = netClose(h)\n    return sent + count + again\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    for (code, text, body) in [
+        // 同一数组同时作为两个独占实参：第二次独占借用与活动借用冲突。
+        (
+            "L0135",
+            "&",
+            "    var buffer = Array<UByte>(20, { index -> 0u })\n    val n = netReceiveFrom(h, &buffer, &buffer)",
+        ),
+        // 调用方数组缺少 `&`。
+        (
+            "L0122",
+            "buffer",
+            "    val buffer = Array<UByte>(8, { index -> 0u })\n    var raw = Array<UByte>(20, { index -> 0u })\n    val n = netReceiveFrom(h, buffer, &raw)",
+        ),
+        // 地址数组缺少 `&`。
+        (
+            "L0122",
+            "raw",
+            "    var buffer = Array<UByte>(8, { index -> 0u })\n    val raw = Array<UByte>(20, { index -> 0u })\n    val n = netReceiveFrom(h, &buffer, raw)",
+        ),
+    ] {
+        let source = format!(
+            "{NET_FIXTURE}\nfun bad(fd: Long): Long {{\n    val h = netAdopt(fd)\n{body}\n    val s = netClose(h)\n    return n\n}}\n"
+        );
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(has(&codes, code, text), "{body}: {codes:?}");
+    }
+
+    let late = format!(
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(h, bytes, 0L, 2130706433L, 262145)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
+    assert!(has(&codes, "L0131", "h"), "{codes:?}");
+
+    let raw = format!(
+        "{NET_FIXTURE}\nfun raw(fd: Long): Long {{\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(fd, bytes, 0L, 2130706433L, 262145)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &raw, true);
+    assert!(
+        !codes.is_empty(),
+        "netSendTo must not take a raw descriptor"
+    );
+}

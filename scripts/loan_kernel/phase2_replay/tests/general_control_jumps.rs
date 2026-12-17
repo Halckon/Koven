@@ -194,15 +194,16 @@ fn a_jump_takes_the_owned_operands_already_evaluated() {
             "fun f(own k: R, c: Boolean, d: Boolean) { var m = k; while (c) { val s = \"${m.id}${if (d) { break } else { 1 }}\"; take(m); m = R(1) } }",
             None,
         ),
-        // L0131 "m" @77
+        // L0131 "m" @77（回边）与 @139（循环之后，出口状态含 continue 路径的移出）；内核报循环之后
+        // 的使用（SPEC-1004）。
         (
             "fun f(own k: R, c: Boolean, d: Boolean) { var m = k; while (c) { val y = mk2(m, if (d) { continue } else { 1 }); take(y); m = R(1) }; take(m) }",
-            Some(("MOVE_UNAVAILABLE", 77)),
+            Some(("MOVE_UNAVAILABLE", 139)),
         ),
-        // L0131 "m" @73
+        // L0131 "m" @73（回边）与 @116（循环之后）；内核报循环之后的使用（SPEC-1004）。
         (
             "fun f(own k: R, c: Boolean, d: Boolean) { var m = k; while (c) { m = mk2(m, if (d) { continue } else { 1 }) }; take(m) }",
-            Some(("MOVE_UNAVAILABLE", 73)),
+            Some(("MOVE_UNAVAILABLE", 116)),
         ),
         (
             "fun f(own k: R, d: Boolean) { val y = mk2(k, if (d) { return } else { 1 }); take(y) }",

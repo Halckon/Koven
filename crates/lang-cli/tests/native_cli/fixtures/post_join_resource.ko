@@ -1,0 +1,66 @@
+class Failure(val code: Int)
+class Mark(val label: String) { deinit() { println(this.label) } }
+value class Request(val failAt: Int)
+value class Channel(private val mark: Mark, private val failAt: Int, private val server: Boolean) {
+    companion {
+        fun acquire(request: Request): Result<Channel, Failure> {
+            if (request.failAt == 3) { return Err(Failure(3)) }
+            return Ok(Channel(Mark("drop client"), request.failAt, false))
+        }
+    }
+    own fun close(): Result<Unit, Failure> {
+        if (this.server) {
+            println("close server")
+            if (this.failAt == 6) { return Err(Failure(6)) }
+        } else {
+            println("close client")
+            if (this.failAt == 4) { return Err(Failure(4)) }
+        }
+        return Ok(println("close ok"))
+    }
+}
+value class Gate(private val mark: Mark, private val failAt: Int) {
+    companion {
+        fun acquire(request: Request): Result<Gate, Failure> {
+            if (request.failAt == 1) { return Err(Failure(1)) }
+            return Ok(Gate(Mark("drop gate"), request.failAt))
+        }
+    }
+    fun inspect(): Result<Request, Failure> {
+        if (this.failAt == 2) { return Err(Failure(2)) }
+        return Ok(Request(this.failAt))
+    }
+    fun acquireNext(): Result<Channel, Failure> {
+        println("acquire next")
+        if (this.failAt == 5) { return Err(Failure(5)) }
+        return Ok(Channel(Mark("drop server"), this.failAt, true))
+    }
+}
+fun work(request: Request, move: Boolean): Result<Unit, Failure> {
+    val gate = Gate.acquire(request)?
+    val request2 = gate.inspect()?
+    val client = Channel.acquire(request2)?
+    if (move) { client.close()? }
+    val server = gate.acquireNext()?
+    server.close()?
+    return Ok(done())
+}
+fun done(): Unit {}
+fun show(outcome: Result<Unit, Failure>): Unit {
+    when (outcome) {
+        is Ok -> println("ok")
+        is Err -> println("err ${outcome.error.code}")
+    }
+}
+fun main(): Unit {
+    show(work(Request(0), false))
+    show(work(Request(0), true))
+    show(work(Request(1), false))
+    show(work(Request(2), false))
+    show(work(Request(3), false))
+    show(work(Request(4), true))
+    show(work(Request(5), false))
+    show(work(Request(5), true))
+    show(work(Request(6), false))
+    show(work(Request(6), true))
+}

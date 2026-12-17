@@ -47,17 +47,6 @@ pub(crate) fn flow_entries<S: Clone>(
     entries_along(input, entry, transfer, merge, &[])
 }
 
-/// 忽略给定回边的入口状态（SPEC-0978）：每个循环头只接收循环前的状态，即前端检查循环体首轮的状态。
-pub(crate) fn first_round_entries<S: Clone>(
-    input: &Input,
-    entry: S,
-    transfer: impl FnMut(BlockId, &mut S) -> Result<(), Failure>,
-    merge: impl FnMut(&mut Option<S>, &S) -> bool,
-    back_edges: &[(BlockId, BlockId)],
-) -> Result<Vec<Option<S>>, Failure> {
-    entries_along(input, entry, transfer, merge, back_edges)
-}
-
 fn entries_along<S: Clone>(
     input: &Input,
     entry: S,
@@ -192,17 +181,21 @@ fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Fail
         .locals
         .get(place.local)
         .ok_or(Failure::Invalid("invalid write local"))?;
-    let ty = match place.field {
+    // 字段可以是移动专属类型（SPEC-1007）：分量从不单独移出，字段不会单独不可用；整值写入只用于
+    // Copyable 根，移动专属根的赋值走替换操作。
+    match place.field {
         Some(FieldPlace { field, .. }) if field.owner != local.ty => {
             return Err(Failure::Invalid(
                 "written field belongs to a different owner type",
             ));
         }
-        Some(FieldPlace { field, .. }) => field.ty,
-        None => local.ty,
-    };
-    if input.types.get(ty) != Some(&TypeClass::Copyable) {
-        return Err(Failure::Invalid("a write targets a Copyable place"));
+        Some(_) => {}
+        None if input.types.get(local.ty) != Some(&TypeClass::Copyable) => {
+            return Err(Failure::Invalid(
+                "a whole-value write targets a Copyable root",
+            ));
+        }
+        None => {}
     }
     if place.receiver
         || place.span.start < span.start
