@@ -27,6 +27,9 @@ pub(super) struct Loan {
     /// 所借的根的一级字段（字段链取第一级，借用调用取来源实参的链，派生借用沿用父借用）；`None`
     /// 为整根，无法按字段投影的链也按整根。内核按字段判定与其他字段访问的重叠。
     pub(super) field: Option<FieldPlace>,
+    /// 来源比 `field` 记录的粒度更深（如 `h.c.r` 记为一级字段 `c`）：多级字段写入按一级字段判定会与它
+    /// 误冲突（SPEC-1015）。
+    pub(super) deep: bool,
     /// 闭包局部的持有（闭包捕获 L2）：按 ASAP 在最后一次提到它的语句之后关闭，不要求直线块。
     pub(super) closure: Option<ClosureHold>,
 }
@@ -129,9 +132,12 @@ impl Builder<'_> {
             _ => return Err("general: borrow local of an untracked value".into()),
         };
         // 借用调用的结果按来源实参的 place 持有（`pickr(h.left)` 之后 `&h.right` 前端接受）。
-        let field = match parent {
-            Some(parent) => self.loans[parent].field,
-            None => self.first_field(chain)?,
+        let (field, deep) = match parent {
+            Some(parent) => (self.loans[parent].field, self.loans[parent].deep),
+            None => {
+                let field = self.first_field(chain)?;
+                (field, self.folds_deeper(chain, field)?)
+            }
         };
         let borrow = self.loans.len();
         self.loans.push(Loan {
@@ -141,6 +147,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
+            deep,
             closure: None,
         });
         let source = Argument {
@@ -159,6 +166,25 @@ impl Builder<'_> {
             span,
         );
         Ok(())
+    }
+
+    /// 来源链是否比所记粒度更深（SPEC-1015）：链不是根名称本身，也不是按字段记录的一级字段 `r.f`。
+    pub(super) fn folds_deeper(
+        &self,
+        chain: ExpressionId,
+        field: Option<FieldPlace>,
+    ) -> Result<bool, String> {
+        Ok(match self.src.expression(self.ungroup(chain)?)?.payload() {
+            Expression::Name => false,
+            Expression::Member { receiver, .. } => {
+                field.is_none()
+                    || !matches!(
+                        self.src.expression(self.ungroup(*receiver)?)?.payload(),
+                        Expression::Name
+                    )
+            }
+            _ => true,
+        })
     }
 
     /// 根为跟踪槽的字段链所在的一级字段：内核的访问粒度是一级字段，`h.left.id` 与 `h.left` 重叠的

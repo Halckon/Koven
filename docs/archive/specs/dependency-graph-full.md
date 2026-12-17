@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，838 份）"]
+subgraph Garchive["已完成（archive，839 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -847,6 +847,7 @@ subgraph Garchive["已完成（archive，838 份）"]
   S1012["S1012<br/>所有权影子中循环内 lambda 的首轮不可用捕获"]
   S1013["S1013<br/>所有权影子中 lambda 体内对共享捕获的独占借用"]
   S1014["S1014<br/>所有权影子中 lambda 体内对共享捕获的元素赋值"]
+  S1015["S1015<br/>所有权影子中的多级字段写入"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2391,6 +2392,7 @@ S1004 --> S1005
 S1004 --> S1006
 S1006 --> S1007
 S1007 --> S1008
+S1007 --> S1015
 S1008 --> S1009
 S1009 --> S1010
 S1010 --> S1011
@@ -2398,6 +2400,7 @@ S1011 --> S1012
 S1011 --> S1013
 S1012 --> S1013
 S1013 --> S1014
+S1014 --> S1015
 ```
 
 ## 节点链接
@@ -3242,6 +3245,7 @@ S1013 --> S1014
 | SPEC-1012 | archive | [1012-ownership-shadow-loop-lambda-unavailable-capture.md](1012-ownership-shadow-loop-lambda-unavailable-capture.md) |
 | SPEC-1013 | archive | [1013-ownership-shadow-captured-exclusive-borrows.md](1013-ownership-shadow-captured-exclusive-borrows.md) |
 | SPEC-1014 | archive | [1014-ownership-shadow-captured-element-writes.md](1014-ownership-shadow-captured-element-writes.md) |
+| SPEC-1015 | archive | [1015-ownership-shadow-nested-field-writes.md](1015-ownership-shadow-nested-field-writes.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

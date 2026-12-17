@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1015](1015-ownership-shadow-nested-field-writes.md)：多级字段链的赋值在链的可写规则与一级字段相同时按一级字段投影为写入。
+
 - [SPEC-1014](1014-ownership-shadow-captured-element-writes.md)：lambda 体内对共享捕获的直接下标赋值（下标与右值不提到局部）由内核按 Shared 根拒绝。
 
 - [SPEC-1013](1013-ownership-shadow-captured-exclusive-borrows.md)：lambda 体内以移动专属共享捕获为根的 `&` 实参由内核按 Shared 根拒绝。

@@ -139,6 +139,7 @@ impl Builder<'_> {
         at: Span,
     ) -> Result<BorrowId, String> {
         let field = self.first_field(chain)?;
+        let deep = self.folds_deeper(chain, field)?;
         let borrow = self.loans.len();
         self.loans.push(Loan {
             symbol: None,
@@ -147,6 +148,7 @@ impl Builder<'_> {
             scope: self.scopes.len() - 1,
             open: true,
             field,
+            deep,
             closure: None,
         });
         let source = Argument {

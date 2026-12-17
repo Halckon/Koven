@@ -454,11 +454,14 @@ impl Builder<'_> {
             Some(Val::Borrowed) => return Err("general: assigns to a borrowed parameter".into()),
             Some(Val::Loan(..)) => return Err("general: assigns to a borrow local".into()),
             _ => {
-                // 跟踪槽的一级字段写入（K5）。
+                // 跟踪槽的一级字段写入（K5）与多级字段链（SPEC-1015）。
                 if self.write_field(target, rhs, branched, span)? {
                     return Ok(());
                 }
-                // 其余目标（多级字段、元素、移动专属值的成员等）需要的可写性与独占访问检查未建模，
+                if self.write_nested_field(target, rhs, branched, span)? {
+                    return Ok(());
+                }
+                // 其余目标（元素、移动专属值的成员等）需要的可写性与独占访问检查未建模，
                 // 报告范围外。名称目标都是独占位置，已建槽（K5）。
                 return Err("general: writes into an untracked place".into());
             }

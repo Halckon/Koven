@@ -379,6 +379,8 @@ impl Builder<'_> {
                         scope,
                         open: true,
                         field: None,
+                        // 捕获按整根持有，与前端相同。
+                        deep: false,
                         closure: Some(hold.clone()),
                     });
                     let source = Argument {
