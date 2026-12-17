@@ -30,7 +30,10 @@ fun apply(f: (Int) -> Unit, x: Int): Unit { f(x) }\n\
 fun two(f: () -> Unit, g: () -> Unit): Unit { f(); g() }\n\
 fun withr(f: () -> Unit, r: Res): Unit { f() }\n\
 fun withe(f: () -> Unit, own r: Res): Unit { f() }\n\
-fun withi(f: () -> Unit, inout r: Res): Unit { f() }\n";
+fun withi(f: () -> Unit, inout r: Res): Unit { f() }\n\
+fun onbb(f: (Box2) -> Unit): Unit {}\n\
+fun onbo(f: (own Box2) -> Unit): Unit {}\n\
+fun onbi(inout b: Box2, f: (inout Box2) -> Unit): Unit { f(&b) }\n";
 
 const H: &str = "val h = Res(1);";
 
@@ -263,11 +266,8 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
             None,
         ),
     ]);
-    // move lambda 的捕获、体内自己局部的字段目标仍为范围外（下标目标见 SPEC-1014）。
-    for function in [
-        "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }",
-        "fun f() { var b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
-    ] {
+    // move lambda 的捕获仍为范围外（下标目标见 SPEC-1014，体内自己局部的字段目标见 SPEC-1016）。
+    for function in ["fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }"] {
         assert!(projected(function).is_err(), "{function}");
     }
 }
@@ -473,4 +473,85 @@ fn escaping_closures_are_rejected() {
     ] {
         assert_eq!(projected(function), Ok(Some(expected)), "{function}");
     }
+}
+
+#[test]
+fn a_write_rooted_in_the_body_is_judged_by_the_body() {
+    // SPEC-1016：根在 lambda 内声明（体内局部、lambda 形参）的字段写、元素写、`&` 实参由体的投影照
+    // 普通函数判定；lambda 外的符号仍按捕获规则处理。
+    judged(&[
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); c.n = 4 }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); c.a = Res(5); look(c.a) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); bump(&c.a) }) }",
+            None,
+        ),
+        (
+            "fun f() { var b = Box2(Res(1), 2); onbi(&b, { t -> t.n = t.n + 2 }) }",
+            None,
+        ),
+        (
+            "fun f() { var b = Box2(Res(1), 2); onbi(&b, { t -> bump(&t.a) }) }",
+            None,
+        ),
+        (
+            "fun f() { var b = Box2(Res(1), 2); onbi(&b, { t -> t.a = Res(9) }) }",
+            None,
+        ),
+        ("fun f() { onbo({ t -> t.n = 3 }) }", None),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = b.n }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); borrow val y = c.a; c.n = 4; look(y) }) }",
+            None,
+        ),
+        // L0134：Borrow 形参；L0131：已移出；L0135：持有中的借用、共享捕获的字段写；L0133：移出共享捕获。
+        (
+            "fun f() { onbb({ t -> t.n = 3 }) }",
+            Some(("LOAN_IMMUTABLE", 22)),
+        ),
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); val d = c; c.n = 4 }) }",
+            Some(("LOAN_UNAVAILABLE", 52)),
+        ),
+        (
+            "fun f() { run({ val c = Box2(Res(2), 3); borrow val y = c; c.n = 4; look(y.a) }) }",
+            Some(("LOAN_CONFLICT", 59)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
+            Some(("LOAN_IMMUTABLE", 75)),
+        ),
+        (
+            "fun f() { val r = Res(1); run({ val c = Box2(Res(2), 3); c.a = r }) }",
+            Some(("MOVE_BORROWED", 63)),
+        ),
+    ]);
+    // 根在外层 lambda 声明、写在嵌套 lambda 中：嵌套 lambda 的体随外层体投影，外层输入分不出内层的
+    // 捕获失败（前端 L0135 在内层的 `c`、不查内层的体），仍为范围外。
+    for function in [
+        "fun f() { run({ var c = Box2(Res(2), 3); onbi(&c, { t -> bump(&c.a) }) }) }",
+        "fun f() { run({ val c = Box2(Res(2), 3); run({ bump(&c.a) }) }) }",
+    ] {
+        let error = projected(function).expect_err(function);
+        assert!(
+            error.contains("lambda writes outside its body"),
+            "{function}: {error}"
+        );
+    }
+    // 体内的元素赋值照普通函数的闸门（经 `val` 绑定的元素赋值为范围外）。
+    let error = projected("fun f() { run({ val xs = mutableListOf(Res(1)); xs[0] = Res(2) }) }")
+        .expect_err("范围外");
+    assert!(
+        error.contains("element assignment through an immutable binding"),
+        "{error}"
+    );
 }

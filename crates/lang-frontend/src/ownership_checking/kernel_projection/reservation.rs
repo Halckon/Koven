@@ -20,6 +20,8 @@ impl Builder<'_> {
                 scope: self.scopes.len() - 1,
                 open: true,
                 field: argument.field,
+                // 调用期间的保留：调用实参求值之中的写入报告范围外，多级写入不会与它同时发生。
+                deep: false,
                 closure: None,
             });
             self.push(

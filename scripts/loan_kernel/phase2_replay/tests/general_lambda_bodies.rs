@@ -27,7 +27,8 @@ fun applyr(f: (Res) -> Unit): Unit {}\n\
 fun applyo(f: (own Res) -> Unit): Unit {}\n\
 fun applyi(f: (inout Res) -> Unit): Unit {}\n\
 fun runr(f: () -> Res): Unit {}\n\
-fun nope(): Nothing { loop { } }\n";
+fun nope(): Nothing { loop { } }\n\
+fun ib(inout r: Res, f: () -> Unit): Unit { f() }\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -320,9 +321,9 @@ fn lambdas_inside_an_index_stay_out_of_scope() {
 
 #[test]
 fn writes_outside_the_body_stay_out_of_scope() {
-    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到；字段等其他形状的赋值目标
-    // 同样报告范围外（前端接受）。
-    let function = "fun f() { run({ val c = Box2(Res(3), 4); c.n = 5 }) }";
+    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到（前端 L0135）。根在 lambda 内
+    // 声明的字段等赋值目标由体的投影判定（SPEC-1016，见 general_closure_captures）。
+    let function = "fun f() { var n = 1; run({ bumpi(&n) }) }";
     assert!(projected(function).is_err(), "{function}");
 }
 
@@ -437,6 +438,31 @@ fn a_loop_whose_lambda_body_fails_skips_the_back_edge_check() {
         (
             "fun f(own b: Res, c: Boolean) { val y = Res(1); while (c) { while (c) { eat(b) }; run({ eat(y) }) } }",
             Some(("MOVE_UNAVAILABLE", 76)),
+        ),
+    ]);
+}
+
+#[test]
+fn a_lambda_with_a_conflicting_capture_is_not_checked() {
+    // SPEC-1017：捕获在形成处与持有中的借用冲突（前端 L0135 在体内的首次引用）时，前端同样不再检查
+    // 这个 lambda 的体：体内 `eat(q)` 的二次移出（L0131）不报，包括循环内形成与嵌套的 lambda。
+    judged(&[
+        (
+            "fun f() { var h = Res(1); ib(&h, { val q = Res(2); eat(q); eat(q); look(h) }) }",
+            Some(("LOAN_CONFLICT", 72)),
+        ),
+        (
+            "fun f() { var h = Res(1); for (i in 0..2) { ib(&h, { val q = Res(2); eat(q); eat(q); look(h) }) } }",
+            Some(("LOAN_CONFLICT", 90)),
+        ),
+        (
+            "fun f() { var h = Res(1); ib(&h, { run({ val q = Res(2); eat(q); eat(q) }); look(h) }) }",
+            Some(("LOAN_CONFLICT", 81)),
+        ),
+        // 捕获不冲突时体照常检查。
+        (
+            "fun f() { var h = Res(1); ib(&h, { val q = Res(2); eat(q); look(q) }) }",
+            Some(("LOAN_UNAVAILABLE", 64)),
         ),
     ]);
 }

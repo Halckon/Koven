@@ -235,13 +235,40 @@ impl Builder<'_> {
                 Some(symbol) => {
                     assigned.contains(&place) && captures.contains(&(symbol, Binding::Mutating))
                 }
-                None => false,
+                // 根在包含它的最内层 lambda 内声明的字段链、直接下标（体内局部、lambda 形参）由体的
+                // 投影照普通函数判定（SPEC-1016）。根在外层 lambda 声明、写在嵌套 lambda 中的仍报告
+                // 范围外：嵌套 lambda 的体随外层体投影，外层的输入分不出内层的捕获失败。
+                None => match self.written_root(place)? {
+                    Some(root) => {
+                        self.declared_within(root, self.innermost_lambda(place, span)?)?
+                    }
+                    None => false,
+                },
             };
             if !allowed {
                 return Err("general: lambda writes outside its body".into());
             }
         }
         Ok(())
+    }
+
+    /// 区间 `span` 内包含 `expr` 的最内层 lambda 的区间；没有嵌套 lambda 包含它时为 `span`。
+    fn innermost_lambda(&self, expr: ExpressionId, span: SourceSpan) -> Result<SourceSpan, String> {
+        let at = self.src.expression(expr)?.span();
+        let mut innermost = span;
+        for (_, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if matches!(node.payload(), Expression::Lambda { .. })
+                && innermost.start() <= inner.start()
+                && inner.end() <= innermost.end()
+                && inner != innermost
+                && inner.start() <= at.start()
+                && at.end() <= inner.end()
+            {
+                innermost = inner;
+            }
+        }
+        Ok(innermost)
     }
 
     /// 表达式内是否提到局部或形参。
@@ -285,7 +312,11 @@ impl Builder<'_> {
     }
 
     /// 符号的声明是否在区间内。
-    fn declared_within(&self, symbol: UnitSymbolId, span: SourceSpan) -> Result<bool, String> {
+    pub(super) fn declared_within(
+        &self,
+        symbol: UnitSymbolId,
+        span: SourceSpan,
+    ) -> Result<bool, String> {
         if symbol.source_unit() != self.src.unit {
             return Ok(false);
         }
