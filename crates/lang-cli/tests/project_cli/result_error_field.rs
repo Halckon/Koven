@@ -151,3 +151,109 @@ fn result_success_value_class_direct_and_snapshot_fields_agree_in_both_entry_mod
         assert!(stderr.contains("L0165"), "{stderr}");
     }
 }
+
+#[test]
+fn result_success_value_class_c4_formats_owned_active_ok_in_both_entries() {
+    const MIXED_TYPES: &str = r#"
+value class Payload(val code: Int)
+fun result(ok: Boolean): Result<Payload, String> {
+    if (ok) { return Ok(Payload(5)) }
+    return Err("failure")
+}
+"#;
+    const SOURCE: &str = r#"
+fun ifCompare(ok: Boolean): Unit {
+    val r = result(ok)
+    if (r is Ok) { println("n ${r.success.code > 0}") }
+}
+fun ifDirect(ok: Boolean): Unit {
+    val r = result(ok)
+    if (r is Ok) { println("n ${r.success.code}") }
+}
+fun whenDirect(ok: Boolean): Unit {
+    val r = result(ok)
+    when (r) { is Ok -> println("n ${r.success.code}"); is Err -> println("err") }
+}
+fun main(): Unit {
+    ifCompare(true)
+    ifCompare(false)
+    ifDirect(true)
+    ifDirect(false)
+    whenDirect(true)
+    whenDirect(false)
+}
+"#;
+    for output in run_both("active-result-ok-moveonly-carrier", MIXED_TYPES, SOURCE) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"n true\nn 5\nn 5\nerr\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    let inactive = SOURCE.replace(
+        "is Err -> println(\"err\")",
+        "is Err -> println(\"n ${r.success.code}\")",
+    );
+    for output in run_both(
+        "inactive-result-ok-moveonly-carrier",
+        MIXED_TYPES,
+        &inactive,
+    ) {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0165"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn result_error_field_string_is_lent_only_on_active_edges_in_both_entries() {
+    let types = r#"
+class Failure(val code: Int, val message: String)
+fun result(ok: Boolean): Result<Int, Failure> {
+    if (ok) { return Ok(17) }
+    return Err(Failure(42, "failed"))
+}
+"#;
+    let source = r#"
+fun emit(text: String): Unit { println(text) }
+fun show(ok: Boolean): Unit {
+    val r = result(ok)
+    if (r is Err) { println(r.error.message) } else { println("good") }
+    when (r) { is Err -> emit(r.error.message); is Ok -> println("ok") }
+}
+fun main(): Unit { show(false); show(true) }
+"#;
+    for output in run_both("active-result-error-string", types, source) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"failed\nfailed\ngood\nok\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+    for (name, body, code) in [
+        ("unknown", "println(r.error.message)", "L0113"),
+        (
+            "inactive",
+            "if (r is Ok) { println(r.error.message) }",
+            "L0165",
+        ),
+        (
+            "move",
+            "if (r is Err) { consume(r.error.message) }",
+            "L0132",
+        ),
+    ] {
+        let source = format!(
+            "fun consume(own text: String): Unit {{}}\nfun main(): Unit {{ val r = result(false); {body} }}"
+        );
+        for output in run_both(
+            &format!("invalid-result-error-string-{name}"),
+            types,
+            &source,
+        ) {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(code), "{name}: {stderr}");
+        }
+    }
+}

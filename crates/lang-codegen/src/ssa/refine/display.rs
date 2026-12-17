@@ -19,7 +19,7 @@ use super::RefineInputs;
 
 enum ResultCaseScope {
     Err,
-    Ok,
+    LocalValueOk,
     Both,
 }
 
@@ -306,15 +306,18 @@ impl RefineInputs<'_> {
             .map(|(projection, _)| projection)
     }
 
-    /// A Copyable Result.Ok contains one concrete inline value-class snapshot.
+    /// One concrete Copyable inline value-class snapshot from an active owned local Ok.
     pub(super) fn owned_local_result_success_value_class(
         &self,
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> bool {
-        let Some((_, symbol)) =
-            self.owned_result_payload(operand, ty, Copyability::Copyable, ResultCaseScope::Ok)
-        else {
+        let Some((_, symbol)) = self.owned_result_payload(
+            operand,
+            ty,
+            Copyability::Copyable,
+            ResultCaseScope::LocalValueOk,
+        ) else {
             return false;
         };
         let Some(UnitTypeKind::Nominal {
@@ -381,9 +384,21 @@ impl RefineInputs<'_> {
         let [success, error] = arguments.as_slice() else {
             return None;
         };
+        let carrier_copyability = self.typed.copyability(carrier);
+        // This exception authorizes only the Copyable payload of an exact
+        // active local Ok. Its unselected String makes the carrier MoveOnly;
+        // it neither authorizes copying the carrier nor general Display.
+        let inactive_string = matches!(cases, ResultCaseScope::LocalValueOk)
+            && copyability == Copyability::Copyable
+            && carrier_copyability == Copyability::MoveOnly
+            && matches!(
+                types.get(*error),
+                Some(UnitTypeKind::Builtin(BuiltinType::String))
+            );
         if Some(*declaration) != self.names.builtin_result_declaration()
             || (copyability == Copyability::Copyable
-                && self.typed.copyability(carrier) != Copyability::Copyable)
+                && carrier_copyability != Copyability::Copyable
+                && !inactive_string)
         {
             return None;
         }
@@ -396,7 +411,7 @@ impl RefineInputs<'_> {
             .iter()
             .find(|variant| variant.type_symbol() == *case)?;
         let selected = match (variant.name(), cases) {
-            ("Ok", ResultCaseScope::Ok | ResultCaseScope::Both) => *success,
+            ("Ok", ResultCaseScope::LocalValueOk | ResultCaseScope::Both) => *success,
             ("Err", ResultCaseScope::Err | ResultCaseScope::Both) => *error,
             _ => return None,
         };
@@ -418,6 +433,12 @@ impl RefineInputs<'_> {
         (field.symbol() == projection.field()
             && matches!(owner.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
+            && (!inactive_string
+                || self
+                    .owned
+                    .formed_owned_locals()
+                    .binary_search(&symbol)
+                    .is_ok())
             && (self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
                 || self
                     .owned
