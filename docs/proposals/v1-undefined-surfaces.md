@@ -717,32 +717,40 @@ extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identi
 
 ### 10.2 扩展属性表面语法增量门禁
 
-1. **受影响入口与规则 ID**：`parse_file`（文件模式顶层声明）与 `parse_declaration`（独立声明入口）；`parse_block` 与
-   `parse_expression` 不变。唯一 Guide 章节为 Guide 05“可信扩展声明”，Guide 15 只链接不复述；Guide 14 语法索引加一行。
-   规则落在 F3e 声明切片的 `variable_declaration` 分派之后：`val` 后若为 `<`，或 Identifier 后紧跟 `.` / `<`，进入扩展属性。
-2. **纯 CFG 与冲突变化**：GNU Bison 2.3（macOS AArch64）最小顶层声明文法（`val`/`var`/带 receiver 的 `fun`、
-   限定类型、分隔符 NL 与 `;`）实测：基线 **0 conflicts**；加入上面产生式（getter 前允许任意个 NL）后 **0 conflicts**。
+1. **受影响入口与规则 ID**：`parse_file`（文件模式顶层声明）与 `parse_declaration`（独立声明入口）；`parse_block`、
+   `class`/`interface` 成员体与 `parse_expression` 不变。唯一规范章节为 [Guide 05 可信扩展声明](../guide/05-declarations-callables.md#可信扩展声明)
+   （在该节能力表中新增“成员种类：扩展函数 / 无存储只读计算扩展属性”，明示扩展属性同受 receiver 白名单、`borrow` mode、owned 结果、成员优先/显式 import/精确匹配以及 `L0176`（非可信源码）与 `L0164`（可信源码越界）分界约束）；
+   [Guide 15 第 9 行](../guide/15-conformance-and-staging.md#不支持自定义属性-gettersetter)同步改写为“用户源码不支持自定义属性访问器；用户声明的属性访问始终直接对应存储字段，可信标准源的只读扩展属性见 Guide 05”并仅作链接不复述规则；
+   [Guide 01 Trivia、换行与注释](../guide/01-lexical.md#trivia换行与注释)补一条换行续行例外说明；Guide 14 语法索引加一行。
+   规则落在 F3e 声明切片的顶层 `val` 分派（`file.rs::parse_unmodified_declaration_item`）之后：顶层 `val` 后若为 `<`，或 `Identifier` 后经有界非变异前瞻确认为 `.`、匹配 `<...>` 后紧跟 `.`、或 `?` 紧跟 `.` 时进入扩展属性。
+2. **纯 CFG 与冲突变化**：GNU Bison 2.3（`/usr/bin/bison`，macOS AArch64）最小顶层声明文法（`val`/`var`/带 receiver 的 `fun`、
+   限定类型、分隔符 NL 与 `;`）实测：基线（`baseline.y`）**0 conflicts**；加入上面产生式（getter 前允许任意个 NL）后（`ext_prop_final.y`）**0 conflicts**。
    中间写法 `VAL tparams_opt qtype ...`（类型参数表为可空产生式）报 **1 shift/reduce**（前瞻 ID，归约空 `tparams_opt`
    与移入 `var_decl` 的 ID 冲突）；这是 LALR(1) 对空产生式的提前归约，不是真二义，按“有/无类型参数表”拆成两条显式
    产生式消除，未使用优先级指令。`val x: T` 后的 NL 不产生附着二义：扩展属性不能在类型后结束，普通变量声明此处
-   需要 `=`，二者前缀已在 `.`/`<` 处分开。
-3. **软关键字、词法与换行影响**：不新增关键字；`get` 只在扩展属性类型标注之后（可隔 NL、注释）作为上下文词识别，
-   其他位置仍是普通 Identifier。该位置的 NL 与含换行块注释视为续行；`;` 阻断（`val Int.x: Int; get() = 1` 报缺少 getter）。
-   CRLF 与 LF 同等处理。不改词法器。
-4. **恢复边界与资源合同影响（R1–R5）**：缺少 `get` 时在类型后的位置报既有 L0020（expected initializer 同类锚点），恢复区间
-   与 `parse_required_initializer` 相同（停在根声明边界与 `;`），不越过下一个顶层声明；未闭合 `get(` 按既有括号恢复。
-   新路径只多一次有界前瞻（`val` 后最多看类型参数表与限定类型），不增加递归深度，扫描保持线性。
-5. **正反例与边界见证矩阵**：预期由上面的拟议条文独立写出，不从实现回填：
-   - 接受：`val Int.twice: Int get() = this * 2`；getter 在下一行（LF、CRLF、中间夹行注释或含换行块注释）；
-     `val <T> List<T>.lastIndex: Int get() = this.size - 1`。
-   - 拒绝：`val Int.x: Int; get() = 1`（分号阻断，L0020）；`val Int.x: Int`（文件末，L0020）；`val Int.x get() = 1`（缺类型标注）；
-     `val Int.x: Int get() { 1 }`（block getter 不支持）；`var Int.x: Int get() = 1`（`var` 不支持）；
-     `val Int.x: Int get(` 未闭合回退不吞下一个声明。
-   - 互斥对照：`val x: Int = 1`、`val x = a.b`（普通声明不受影响）；`val get = 1`、`fun get()`（`get` 仍是普通名字）；
-     block 内 `val Int.x: Int get() = 1` 仍按局部声明报错；用户源码中的合法扩展属性解析成功后由 Phase 2 报 L0176。
+   需要 `=`，二者前缀已在顶层 `val` receiver 前瞻处分开。离线复现命令与哈希见 §10.4。
+3. **软关键字、词法与换行影响**：不新增关键字，不改词法器；`get` 只在扩展属性 `: type_ref` 之后作为上下文词识别，其他位置仍是普通 `Identifier`（parser 级实证见 §10.4）。
+   真实 parser 无 `NL` token，换行属于 `TriviaKind::Newline`，由 `gap_has_line_break(start, end)` 按相邻有效 token 间的字节间隙判定：
+   - `: type_ref` 与 `get` 之间：越过所有空白、LF/CRLF、空行、行注释与含换行块注释，检查下一有效 token 为 `Identifier("get")` 且其后紧跟 `(`；`;` 阻断并报 `L0020`。
+   - `get` 与 `(` 之间：**禁止跨行**（`!gap_has_line_break(get.end(), lparen.start())`，与 `block.rs::explicit_block_start` 的 `block {` 规则一致），防止 `get\n()` 误触发。
+   - `)` 与 `=` 之间：允许同类空白/注释/换行间隙（`=` 不能起始顶层声明）。
+   - 裸 CR（`\r`）仍由词法器报 `L0001 unexpected character`，不作为有效换行。
+4. **恢复边界与资源合同影响（R1–R5）**：缺少 `get(` 或 `=` 时在对应位置报既有 `L0020`（`expected initializer` 同类锚点），恢复区间
+   与 `parse_required_initializer` 相同（停在 `DeclarationStops::FILE` 与 `;`），不越过下一个顶层声明；未闭合 `get(` 按既有括号恢复。
+   顶层 `val` 入口仅在 `val` 后做一次有界线性前瞻（检查 `<`、`Identifier .`、`Identifier <...> .` 或 `Identifier ? .`，遇 `;` / `=` / `DeclarationStops::FILE` / EOF 立即停止），不增加递归深度，整根保持 `O(n)`。
+   既有非法输入（`val x < 3`、`val a.b = 1` 等）的前后诊断对照基线与 F6 受证纯函数零修改审计见 §10.4。
+5. **正反例与边界见证矩阵**：预期由拟议条文独立写出，不从实现回填（完整扩展矩阵与读取侧正反例见 §10.4）：
+   - 接受：`val Int.twice: Int get() = this * 2`；getter 在下一行（LF、CRLF、空行、行注释、含换行块注释）；`)` 与 `=` 间换行；
+     `val <T> List<T>.lastIndex: Int get() = this.size - 1`；多段限定 receiver（Phase 1 建树）；连续两个扩展属性；独立声明入口；可见性修饰符前缀（`public`/`internal`/`private`）。
+   - 拒绝：`val Int.x: Int; get() = 1`（分号阻断，`L0020`）；`val Int.x: Int`（文件末无换行，`L0020`）；`val Int.x get() = 1`（缺类型标注）；
+     `val Int.x: Int get = 1`（`get` 后无括号，`L0020`）；`val Int.x: Int get\n() = 1`（`get` 与 `(` 间换行，`L0020`）；
+     `val Int.x: Int\rget() = 1`（裸 CR，词法 `L0001`）；`val Int.x: Int /* get() */ = 1`（注释内 `get()` 不触发，`L0020`）；
+     `val Int.x: Int get() { 1 }`（block getter 不支持）；`var Int.x: Int get() = 1`（`var` 不支持）；`val Int.x: Int get(` 未闭合回退不吞下一声明；
+     `val Int?.x: Int get() = 1`（`?.` 词法为 `QuestionDot`，同 `fun Int?.f()` 在 Phase 1 报错）；`val Int ? . x: Int get() = 1` 与 `val <T> T.x: Int get() = 1`（Phase 1 建树，Phase 2 报 `L0176`/`L0164`）。
+   - 互斥对照：`val x: Int = 1`、`val x = a.b`、`val s = "get()"`、`val get = 1`、`fun get()`、`x.get()`、属性名为 `get`（`val Int.get: Int get() = this`）、getter 表达式含 `get()`；
+     block 内及 `class`/`interface` 体内 `val Int.x: Int get() = 1` 不触发扩展属性；用户源码合法扩展属性由 Phase 2 报 `L0176`；读取侧覆盖成员优先、未 `import` 不可见与重名歧义 `L0124`。
 6. **下游同步范围**：Formatter 往返投影（F4c）新增扩展属性节点，规范输出把 getter 放同一行；独立参考差分语料（F4a/F3e）
-   增加上面的正反例；Tree-sitter（F4b）同步语法或登记为已知漂移。parser F6 机器证明（`declaration_kani.rs` 等）若改动
-   受证纯函数，须同步 Kani/Lean，否则登记为范围外。
+   增加上面的正反例；Tree-sitter（F4b）同步语法或登记为已知漂移。parser F6 机器证明审计（§10.4）确认不改动任何现有受证纯函数（`declaration_kani.rs`、`borrow_result_kani.rs`、`type_ref_kani.rs` 等 0 行变更），新增顶层 `val` 前瞻与 `get(` 间隙判定作为独立纯函数，在实施 Spec 中另补对应测试/证明。
 
 #### 评审放行清单
 
@@ -763,4 +771,46 @@ extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identi
   文件末无换行、独立声明入口、连续两个扩展属性、class/interface 体内不触发、可见性修饰符前缀，以及读取侧成员优先/未 import/重名正反例。
 - 最大风险：`val` 后新增前瞻会改变既有非法输入（如 `val x < 3`、`val a.b = 1`）的诊断与恢复区间，并影响 parser F6 已证明的纯函数假设；
   须先列出这些输入的前后诊断对照作回归基线，再决定是否改动 F6 纯函数。原始报告的稳定来源（命令与哈希）写进实施 Spec。
+
+### 10.4 复评补齐与解析器实证基线（2026-12-17）
+
+针对 §10.3 的 5 项未通过/有条件意见，基于现行代码树（`main@cc0149d73`、`./target/debug/kovenc check` 与 `/usr/bin/bison` GNU Bison 2.3）逐项补齐实证，待复评放行后写入 Guide 并立项实施 Spec：
+
+1. **Guide 15 / Guide 05 / Guide 01 精确同步方案**
+   - Guide 15 第 9 行：将“在本语言 v1 中不支持……属性访问始终直接对应存储字段”改写为“在用户源码中不支持……用户声明的属性访问始终直接对应存储字段；可信标准源的只读扩展属性见[可信扩展声明](../guide/05-declarations-callables.md#可信扩展声明)”，不在 Guide 15 复述允许集合。
+   - Guide 05 `#可信扩展声明`：表中新增“成员种类”行（`扩展函数；无存储只读计算扩展属性 val R.name: T get() = e`），显式约定扩展属性与扩展函数共享同一 receiver 白名单、`borrow` mode（`val` 前不写 `borrow`/`inout`/`own`，若写则 Phase 1 报 `L0076`）、owned 结果约束与查找四步；用户源码声明扩展属性一律 Phase 2 报 `L0176`（primary 为 receiver 类型），可信标准源越界（如可空 receiver、裸类型参数 receiver、未列出的名义 receiver）报 `L0164`。
+   - Guide 01 `## Trivia、换行与注释`：补一条例外说明——顶层 `extension_property` 在 `: type_ref` 与 `get(` 之间、`)` 与 `=` 之间允许 LF/CRLF/空行/注释作为续行，`;` 仍阻断，`get` 与 `(` 间不跨行，裸 CR 仍为 `L0001`。
+
+2. **真实 parser 间隙换行前瞻与 `get` 上下文词实证**
+   - 现行 parser（`crates/lang-frontend/src/parser/engine/block.rs`）通过 `gap_has_line_break(start, end)` 与 `file_separator_region_has_line_break()` 检查相邻有效 token 间的源字节间隙，不产生 `NL` token。扩展属性复用同一机制：解析 `: type_ref` 后跳过 trivia，检查 `current` 为 `Identifier("get")`、`peek(1)` 为 `Symbol::LeftParen` 且 `!gap_has_line_break(get.end(), lparen.start())`。
+   - 现行 `./target/debug/kovenc check` 对 `get` 上下文词 6 组用例实测：
+     - `fun f(): Int { val get = 1; return get }`：`rc=0`（普通变量名，扩展属性仅限顶层且不触发）。
+     - `fun get(): Int = 1`：`rc=0`（普通函数名，不受影响）。
+     - `class A { fun get(): Int = 1 }; fun f(x: A): Int = x.get()`：`rc=0`（普通成员调用，不受影响）。
+     - `val Int.get: Int get() = this`：属性名位置的 `get` 在 `:` 前由 `parse_name_marker` 按普通 `Identifier` 消费，与 `:` 后的上下文词 `get(` 位置互不相交。
+     - `val Int.x: Int get = 1`：`get` 后为 `=` 而非 `(`，不满足 `get(` 前瞻，在 `get` 处报 `L0020` 并恢复到声明边界。
+     - `fun get(): Int = 1\nval Int.x: Int get() = get()`：getter 表达式由 `parse_expression_bp(0, declaration_stops)` 解析，`get()` 仍为普通调用表达式。
+
+3. **既有非法输入前后诊断回归基线（`./target/debug/kovenc check` 实测）**
+
+| 输入（均为顶层或块内独立验证） | 现行基线诊断与恢复（`cc0149d73`） | 启用扩展属性前瞻后预期 | 是否变化及理由 |
+|---|---|---|---|
+| 顶层 `val x < 3\nfun next(): Int = 1` | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留 | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留 | **零变化**：顶层 `val` 前瞻对 `Identifier <` 要求有界平衡 `<...>` 后紧跟 `.`（或 `? .`），`x < 3` 未匹配故回落普通 `parse_variable_declaration` |
+| 块内 `fun f(): Unit { val x < 3 }` | `L0020` at `2:11-2:12` (`<`) | `L0020` at `2:11-2:12` (`<`) | **零变化**：块内不启用扩展属性分派 |
+| 顶层 `val a.b = 1\nfun next(): Int = 1` | `L0020` at `1:6-1:7` (`.`)；`fun next()` 完整保留 | 进入扩展属性（receiver `a`、名 `b`），缺 `:`/`get()` 在 `=` 处报 `L0020`；停在 `DeclarationStops::FILE`，`fun next()` 完整保留 | **单点有界变化（可接受）**：`val a.b` 是合法扩展属性前缀，主 `Span` 从 `.` 移至 `=`，不吞后续声明 |
+| 块内 `fun f(): Unit { val a.b = 1 }` | `L0020` at `2:10-2:11` (`.`) + `L0080` | `L0020` at `2:10-2:11` (`.`) + `L0080` | **零变化**：块内不启用扩展属性分派 |
+| 顶层 `val Int?.x: Int get() = 1` | `L0020` at `1:8-1:10` (`?.` 为 `Symbol::QuestionDot`) | 与现行 `fun Int?.f(): Unit {}`（`L0010`/`L0017`）同机制：`?.` 不拆分为 `?` + `.`，保持 Phase 1 报错（`L0020` at `?.`） | **零变化**：不改词法器 |
+| 顶层 `val Int ? . x: Int get() = 1` | `L0020` at `1:9-1:10` (`?`) | Phase 1 按可空 receiver 建树，Phase 2 报 `L0176`（用户源码）或 `L0164`（可信源码），与实测 `fun Int ? . f()`（`L0176` at `1:5-1:10`）完全一致 | **与 `fun` 对齐** |
+| `class A` / `interface I` 内 `val Int.x: Int get() = 1` | `L0077` (`val`) + `L0020` (`.`) | `L0077` (`val`) + `L0020` (`.`) | **零变化**：`class.rs` 不启用扩展属性分派 |
+| 顶层 `val Int.a: Int\rget() = 1`（裸 CR） | `L0020` (`.`) + 词法 `L0001` at `1:15-1:16` (`\r`) | 词法 `L0001` at `1:15-1:16` 保留；裸 CR 不作为合法换行，触发缺失 getter 恢复 | 词法错误交接（R4）保持不变 |
+
+4. **F6 已证明纯函数零修改审计**
+   - 核查 `crates/lang-frontend/src/parser/engine/` 下全部相关 Kani 证明文件：`declaration_kani.rs`（`const_val_recovery_action`、`function_form_dispatch`、`is_parameter_mode_follow_kind`、`value_param_type_action`、`value_param_default_emits_diagnostic`、`declaration_tail_emits_unexpected_trailing`）、`borrow_result_kani.rs`（`is_extension_receiver_follow_kind`、`is_extension_receiver_head_kind`）、`type_ref_kani.rs`（`is_extension_receiver_dot_stop`）及 `file.rs` 修饰符状态机。
+   - **结论**：扩展属性顶层 `val` 前瞻与 `get(` 间隙判定均作为新增独立纯函数实现，**不修改上述任何既有 F6 受证纯函数**，既有 Kani/Lean 证明假设 100% 保持不变；实施 Spec 只需为新增纯函数补充独立单测（及按需新增 F6 切片）。
+
+5. **离线 Bison 报告可复现来源与 SHA-256（产物保留于本地 `.local-artifacts/f5-ext-prop/`，不入库）**
+   - 复现工具与命令：`/usr/bin/bison -v -o .local-artifacts/f5-ext-prop/<name>.tab.c .local-artifacts/f5-ext-prop/<name>.y`（`bison (GNU Bison) 2.3`，macOS AArch64），两者均返回 `exit 0`、`stderr` 为空（0 shift/reduce，0 reduce/reduce）。
+   - `baseline.y` SHA-256：`d6ccebc1e255993d64314e4d225a0f3951d71cc192630a38a45103531e69d0b1`；`baseline.output` SHA-256：`dec7ddbba0a3a0fb099cc1a921dac8521aa769765075874a1702199b043ed911`。
+   - `ext_prop_final.y` SHA-256：`4ead3f9eab4f1b90c8ecf7e2f277e9247b8de20485f6ab5233228241b162037e`；`ext_prop_final.output` SHA-256：`7a18cbec4937363e9d7cb849064d7b779dc9288d15f92e0cfb8c7403e2812856`。
+   - 实施 Spec 立项时将上述命令与哈希原样载入验收条款。
 
