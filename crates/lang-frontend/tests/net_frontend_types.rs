@@ -411,3 +411,74 @@ fn resolve_borrows_the_host_and_writes_an_exclusive_array() {
         assert!(!codes.is_empty(), "{body} must be rejected");
     }
 }
+
+/// SPEC-1034（NET3 超时）：用户源不能命名六个超时原语，`import koven.net.*` 也不带出它们；
+/// 公开的超时重载未启用，用户可见表面不变。
+#[test]
+fn user_source_cannot_name_the_timeout_primitives() {
+    let user = "import koven.net.*\n\
+fun main(): Unit {\n    val d = netDeadline(1L)\n    val fd = netTcpConnectTimed(0L, 2130706433L, 262153, d)\n}\n\
+fun accept(h: NetHandle): Long = netAcceptTimed(h, 1L)\n\
+fun read(h: NetHandle, inout b: Array<UByte>): Long = netReadTimed(h, &b, 0, 1, 1L)\n\
+fun write(h: NetHandle, b: Array<UByte>): Long = netWriteTimed(h, b, 0, 1, 1L)\n\
+fun receive(h: NetHandle, inout b: Array<UByte>, inout r: Array<UByte>): Long = netReceiveFromTimed(h, &b, &r, 1L)\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    for name in [
+        "netDeadline",
+        "netTcpConnectTimed",
+        "netAcceptTimed",
+        "netReadTimed",
+        "netWriteTimed",
+        "netReceiveFromTimed",
+    ] {
+        assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
+    }
+}
+
+/// SPEC-1034：截止时间是 `Long` 标量；超时读与超时接收独占借用数组（缺 `&` 报 L0122），超时写共享借用；
+/// 超时接收的两个数组必须互不相同；token 只能借用，不收原始描述符，关闭后不能再借。
+#[test]
+fn timeout_primitives_borrow_the_token_and_take_a_long_deadline() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val d = netDeadline(1000000L)\n    val h = netAdopt(netTcpConnectTimed(0L, 2130706433L, 262153, d))\n    val l = netAcceptTimed(h, d)\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val a = netWriteTimed(h, bytes, 0, 2, d)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    val b = netReadTimed(h, &buffer, 2, 6, d)\n    var raw = Array<UByte>(20, {{ index -> 0u }})\n    val c = netReceiveFromTimed(h, &buffer, &raw, d)\n    val s = netClose(h)\n    return l + a + b + c\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    for (body, name) in [
+        (
+            "    val buffer = Array<UByte>(8, { index -> 0u })\n    val n = netReadTimed(h, buffer, 0, 8, 1L)",
+            "buffer",
+        ),
+        (
+            "    var buffer = Array<UByte>(8, { index -> 0u })\n    val raw = Array<UByte>(20, { index -> 0u })\n    val n = netReceiveFromTimed(h, &buffer, raw, 1L)",
+            "raw",
+        ),
+    ] {
+        let source = format!(
+            "{NET_FIXTURE}\nfun bad(fd: Long): Long {{\n    val h = netAdopt(fd)\n{body}\n    val s = netClose(h)\n    return n\n}}\n"
+        );
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(has(&codes, "L0122", name), "{body}: {codes:?}");
+    }
+
+    let late = format!(
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    return netAcceptTimed(h, 1L)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
+    assert!(has(&codes, "L0131", "h"), "{codes:?}");
+
+    for body in [
+        // 原始描述符不是 token。
+        "    val bytes = Array<UByte>(1, { index -> 1u })\n    return netWriteTimed(fd, bytes, 0, 1, 1L)",
+        // 截止时间必须是 Long（整数字面量按上下文取 Long，所以用 Int 变量）。
+        "    val h = netAdopt(fd)\n    val i: Int = 1\n    val n = netAcceptTimed(h, i)\n    val s = netClose(h)\n    return n",
+        "    val i: Int = 1\n    return netDeadline(i)",
+        // 两个接收数组不能是同一个。
+        "    val h = netAdopt(fd)\n    var buffer = Array<UByte>(20, { index -> 0u })\n    val n = netReceiveFromTimed(h, &buffer, &buffer, 1L)\n    val s = netClose(h)\n    return n",
+    ] {
+        let source = format!("{NET_FIXTURE}\nfun bad(fd: Long): Long {{\n{body}\n}}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{body} must be rejected");
+    }
+}

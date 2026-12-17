@@ -22,7 +22,9 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
 /// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`，以及 SPEC-1031（NET3）的
 /// `netWriteRange`、`netReadRange`、`netSendToRange`、`netUdpConnect`、`netSend`（标签 44–48）
-/// 与 SPEC-1032（NET3）的 `netResolve`（标签 49）。
+/// 与 SPEC-1032（NET3）的 `netResolve`（标签 49），以及 SPEC-1034（NET3 超时运行时）的 `netDeadline`、
+/// `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`
+/// （标签 55–60；标签 50–54 留给并行的 scope 分支，本分支不取，合流时再对齐）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -59,6 +61,12 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         47 => StandardPrimitiveKind::NetUdpConnect,
         48 => StandardPrimitiveKind::NetSend,
         49 => StandardPrimitiveKind::NetResolve,
+        55 => StandardPrimitiveKind::NetDeadline,
+        56 => StandardPrimitiveKind::NetTcpConnectTimed,
+        57 => StandardPrimitiveKind::NetAcceptTimed,
+        58 => StandardPrimitiveKind::NetReadTimed,
+        59 => StandardPrimitiveKind::NetWriteTimed,
+        60 => StandardPrimitiveKind::NetReceiveFromTimed,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -144,7 +152,8 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(8)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 50);
+    // 标签 0–49 与 SPEC-1034 的 55–60；50–54 由并行 scope 分支占用，本分支不存在这些原语。
+    kani::assume(tag < 50 || (55..61).contains(&tag));
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -440,6 +449,104 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0));
             assert!(kind.exclusive_operand(1));
+        }
+        // SPEC-1034：带时限形态都以 Long 绝对截止时间作为最后一个标量；只有读与接收独占借用数组。
+        StandardPrimitiveKind::NetDeadline => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands() && !kind.exclusive_operand(0));
+        }
+        StandardPrimitiveKind::NetTcpConnectTimed => {
+            assert_eq!(params.len(), 4);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[1],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!(0..4).any(|index| kind.exclusive_operand(index)));
+        }
+        StandardPrimitiveKind::NetAcceptTimed => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                params[1],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetReadTimed | StandardPrimitiveKind::NetWriteTimed => {
+            assert_eq!(params.len(), 5);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[4],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert_eq!(
+                kind.exclusive_operand(1),
+                kind == StandardPrimitiveKind::NetReadTimed
+            );
+            assert!(!(2..5).any(|index| kind.exclusive_operand(index)));
+        }
+        StandardPrimitiveKind::NetReceiveFromTimed => {
+            assert_eq!(params.len(), 4);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(params[2], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
+            assert!(!kind.exclusive_operand(3));
         }
     }
 }

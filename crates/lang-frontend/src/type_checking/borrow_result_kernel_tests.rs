@@ -115,6 +115,12 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetUdpConnect,
         StandardPrimitiveKind::NetSend,
         StandardPrimitiveKind::NetResolve,
+        StandardPrimitiveKind::NetDeadline,
+        StandardPrimitiveKind::NetTcpConnectTimed,
+        StandardPrimitiveKind::NetAcceptTimed,
+        StandardPrimitiveKind::NetReadTimed,
+        StandardPrimitiveKind::NetWriteTimed,
+        StandardPrimitiveKind::NetReceiveFromTimed,
     ] {
         let (params, result) = kind.signature();
         // NET3 的 `netSendToRange` 取 token、数组、两个区间端点与三个地址标量。
@@ -125,9 +131,14 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         );
         let read = matches!(
             kind,
-            StandardPrimitiveKind::NetRead | StandardPrimitiveKind::NetReadRange
+            StandardPrimitiveKind::NetRead
+                | StandardPrimitiveKind::NetReadRange
+                | StandardPrimitiveKind::NetReadTimed
         );
-        let receive = kind == StandardPrimitiveKind::NetReceiveFrom;
+        let receive = matches!(
+            kind,
+            StandardPrimitiveKind::NetReceiveFrom | StandardPrimitiveKind::NetReceiveFromTimed
+        );
         // NET3 的 `netResolve` 是唯一借用 String 的网络原语（主机名），不取 token。
         let resolve = kind == StandardPrimitiveKind::NetResolve;
         assert_eq!(
@@ -141,6 +152,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                 | StandardPrimitiveKind::NetWriteRange
                 | StandardPrimitiveKind::NetSendToRange
                 | StandardPrimitiveKind::NetSend
+                | StandardPrimitiveKind::NetWriteTimed
         );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
@@ -150,7 +162,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             kind.exclusive_operand(1),
             local_addr || read || receive || resolve
         );
-        // 只有 NET2 的接收原语有第二个独占数组。
+        // 只有 NET2 的接收原语（及其 SPEC-1034 带时限形态）有第二个独占数组。
         assert_eq!(kind.exclusive_operand(2), receive);
         assert!(!kind.exclusive_operand(0));
         assert!(!(3..8).any(|index| kind.exclusive_operand(index)));
@@ -172,6 +184,10 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                     | StandardPrimitiveKind::NetReadRange
                     | StandardPrimitiveKind::NetSendToRange
                     | StandardPrimitiveKind::NetSend
+                    | StandardPrimitiveKind::NetAcceptTimed
+                    | StandardPrimitiveKind::NetReadTimed
+                    | StandardPrimitiveKind::NetWriteTimed
+                    | StandardPrimitiveKind::NetReceiveFromTimed
             )
         );
         assert_eq!(

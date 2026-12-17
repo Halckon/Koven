@@ -85,6 +85,23 @@ pub enum StandardPrimitiveKind {
     /// getaddrinfo 把去重后的地址按 `NetLocalAddr` 的 19 字节编码逐条写入数组（端口位为 0）；返回条数
     /// 或负状态码。不取 token。
     NetResolve,
+    /// SPEC-1034（NET3 超时运行时）: `netDeadline(timeoutNanos)`：读单调时钟，返回「现在 + timeout」的
+    /// 绝对截止时间（纳秒，饱和加法，负时长按 0）；成功恒非负，时钟读取失败返回负状态码。
+    NetDeadline,
+    /// SPEC-1034: `netTcpConnectTimed(high, low, familyPort, deadline)`：非阻塞 connect + poll +
+    /// `SO_ERROR`；截止时间已过或到期返回内部状态 -11（描述符已关闭），成功的描述符已恢复阻塞。
+    NetTcpConnectTimed,
+    /// SPEC-1034: `netAcceptTimed(handle, deadline)`：等监听器可读后 accept；到期返回 -11，不取走连接。
+    NetAcceptTimed,
+    /// SPEC-1034: `netReadTimed(handle, &buffer, start, end, deadline)`：区间规则同 `NetReadRange`；
+    /// 就绪后一次 `MSG_DONTWAIT` recv，到期返回 -11 且数组不变。
+    NetReadTimed,
+    /// SPEC-1034: `netWriteTimed(handle, bytes, start, end, deadline)`：区间规则同 `NetWriteRange`；
+    /// 就绪后一次 `MSG_DONTWAIT` send，有进度即返回计数，到期且无进度返回 -11。
+    NetWriteTimed,
+    /// SPEC-1034: `netReceiveFromTimed(handle, &buffer, &raw, deadline)`：同 `NetReceiveFrom`，就绪后
+    /// 一次 `MSG_DONTWAIT` recvmsg；到期返回 -11，不取走报文、两个数组不变。
+    NetReceiveFromTimed,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -263,6 +280,13 @@ impl StandardPrimitiveKind {
             ),
             Self::NetUdpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
             Self::NetResolve => (&[B(String), Bytes], B(Long)),
+            Self::NetDeadline => (&[B(Long)], B(Long)),
+            Self::NetTcpConnectTimed => (&[B(Long), B(Long), B(Int), B(Long)], B(Long)),
+            Self::NetAcceptTimed => (&[NetHandle, B(Long)], B(Long)),
+            Self::NetReadTimed | Self::NetWriteTimed => {
+                (&[NetHandle, Bytes, B(Int), B(Int), B(Long)], B(Long))
+            }
+            Self::NetReceiveFromTimed => (&[NetHandle, Bytes, Bytes, B(Long)], B(Long)),
         }
     }
 
@@ -271,16 +295,18 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询、`NetRead`／`NetReadRange` 与 NET3
-    /// `NetResolve` 的数组是，以及 `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询、`NetRead`／`NetReadRange`／`NetReadTimed`
+    /// 与 NET3 `NetResolve` 的数组是，以及 `NetReceiveFrom`／`NetReceiveFromTimed` 的调用方数组（下标 1）
+    /// 与地址数组（下标 2）。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
         match self {
             Self::NetLocalAddr
             | Self::NetPeerAddr
             | Self::NetRead
             | Self::NetReadRange
-            | Self::NetResolve => index == 1,
-            Self::NetReceiveFrom => index == 1 || index == 2,
+            | Self::NetResolve
+            | Self::NetReadTimed => index == 1,
+            Self::NetReceiveFrom | Self::NetReceiveFromTimed => index == 1 || index == 2,
             _ => false,
         }
     }
@@ -316,7 +342,13 @@ impl StandardPrimitiveKind {
             | Self::NetSendToRange
             | Self::NetUdpConnect
             | Self::NetSend
-            | Self::NetResolve => environment.primitive_sources.net == Some(source),
+            | Self::NetResolve
+            | Self::NetDeadline
+            | Self::NetTcpConnectTimed
+            | Self::NetAcceptTimed
+            | Self::NetReadTimed
+            | Self::NetWriteTimed
+            | Self::NetReceiveFromTimed => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }
