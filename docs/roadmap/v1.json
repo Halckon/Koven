@@ -1898,7 +1898,7 @@
       "area": "stdlib",
       "priority": "must",
       "status": "partial",
-      "guide": "needed",
+      "guide": "enabled",
       "phases": [
         2,
         4,

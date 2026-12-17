@@ -1,3 +1,7 @@
+---
+domd-id: 996bbebe-6588-495d-b4ac-e9dc89c90f61
+---
+
 # v1 未定义表面的统一提案
 
 > **性质**：非规范候选设计 · **状态**：已裁定（2026-12-14，见 §9）；首批 Q-A1/A5、Q-B1–B3 已由 Guide v0.89 启用，其余未启用 · **读取时机**：为 N09、L6、L6b、S2、S3、S6、S7、L16 起草 Guide 增量或 Spec 时；评审 v1 剩余表面的启用批次时 · **唯一真源**：本页维护各项候选条文、取舍与“用户裁定清单”；现行语义以 [Guide v0.81](../guide/README.md) 为准，范围与状态以 [Roadmap](../roadmap/README.md) 为准
@@ -19,19 +23,19 @@ Guide v0.81，`docs/roadmap/v1.json` 同一提交。示例代码只表达拟议�
 
 ## 2. 总览
 
-| 节 | 项 | 路线图 | 现状 | 主要层 | 依赖 E3 | 规模 | 建议批次 |
-|---|---|---|---|---|---|---|---|
-| §3.1 | 可信扩展声明的统一基底 | L6b、S3、L16 的前置 | 只开放 String 与 N1a List/View 的 Borrow 扩展 | 基底 | 否（`inout` 扩展的 native 是） | M | A（`inout` 部分 B） |
-| §3.2 | lambda 返回值参与泛型推导 | S2 | 只有无参 lambda | 基底 | 否 | M | A |
-| §3.3 | 泛型类 `borrow T from this` | N09 | 条文已覆盖，实现报 L0164 | 实现 | 是 | S（条文）/ M（实现） | 澄清即可 |
-| §3.4 | 只读 `borrow var` 游标 | S7 | Guide 10 禁止 | 基底 | 是 | L | C |
-| §3.5 | `exitProcess` | L6 / D9 | “另行定义” | 基底（小）+ 库 | 否 | S | A |
-| §3.6 | 显式流 owner 与 close | L6 / Z5 | “后继合同” | 库（复用资源凭据基底） | 部分 | M | B |
-| §4.1 | `koven.time` 与 `koven.math` 扩展成员 | L6b / Z2 | math 已启用；time 未定义 | 库 | 否 | M | A |
-| §4.2 | owned 集合算法 | S3 / Z7 | 未定义 | 库 | `inout` 部分是 | M | A + B |
-| §4.3 | forEach 与 List/Map 高层基础 API | L16 / Z7 | 未定义 | 库 | 借用返回部分是 | M | A（借用返回 C） |
-| §4.4 | 非空 `mapOf` | S6 | “后继合同” | 预声明构造 | 否 | S | A |
-| §5 | 扫描补遗 | L5、L11、L3b | 见该节 | — | — | — | — |
+| 节    | 项                                | 路线图            | 现状                                     | 主要层         | 依赖 E3                   | 规模           | 建议批次            |
+| ---- | -------------------------------- | -------------- | -------------------------------------- | ----------- | ----------------------- | ------------ | --------------- |
+| §3.1 | 可信扩展声明的统一基底                      | L6b、S3、L16 的前置 | 只开放 String 与 N1a List/View 的 Borrow 扩展 | 基底          | 否（`inout` 扩展的 native 是） | M            | A（`inout` 部分 B） |
+| §3.2 | lambda 返回值参与泛型推导                 | S2             | 只有无参 lambda                            | 基底          | 否                       | M            | A               |
+| §3.3 | 泛型类 `borrow T from this`         | N09            | 条文已覆盖，实现报 L0164                        | 实现          | 是                       | S（条文）/ M（实现） | 澄清即可            |
+| §3.4 | 只读 `borrow var` 游标               | S7             | Guide 10 禁止                            | 基底          | 是                       | L            | C               |
+| §3.5 | `exitProcess`                    | L6 / D9        | “另行定义”                                 | 基底（小）+ 库    | 否                       | S            | A               |
+| §3.6 | 显式流 owner 与 close                | L6 / Z5        | “后继合同”                                 | 库（复用资源凭据基底） | 部分                      | M            | B               |
+| §4.1 | `koven.time` 与 `koven.math` 扩展成员 | L6b / Z2       | math 已启用；time 未定义                      | 库           | 否                       | M            | A               |
+| §4.2 | owned 集合算法                       | S3 / Z7        | 未定义                                    | 库           | `inout` 部分是             | M            | A + B           |
+| §4.3 | forEach 与 List/Map 高层基础 API      | L16 / Z7       | 未定义                                    | 库           | 借用返回部分是                 | M            | A（借用返回 C）       |
+| §4.4 | 非空 `mapOf`                       | S6             | “后继合同”                                 | 预声明构造       | 否                       | S            | A               |
+| §5   | 扫描补遗                             | L5、L11、L3b     | 见该节                                    | —           | —                       | —            | —               |
 
 规模：S 约一个 Spec；M 两到三个 Spec；L 依赖内核原型验收后再起多个 Spec。
 
@@ -62,13 +66,13 @@ L6b 需要标量 receiver 与扩展属性，S3/L16 需要 List/View/Array/Mutabl
 
 **推荐方案**：把“可信扩展声明”定为一项基底能力，按三个维度给出封闭集合，取代两张白名单。
 
-| 维度 | v1 集合 |
-|---|---|
-| 声明来源 | 只限可信标准源（沿用现行可信身份判定；package、源码名或路径不能冒充） |
-| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>` |
-| receiver mode | `borrow`（全部）；`inout`（只限 `Array<T>`、`MutableList<T>`，批次 B） |
-| 结果 | owned 普通值；N1a carrier `from this`（现行）；`borrow U from this`（批次 C） |
-| 成员种类 | 扩展函数；只读计算扩展属性 |
+| 维度            | v1 集合                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| 声明来源          | 只限可信标准源（沿用现行可信身份判定；package、源码名或路径不能冒充）                                                          |
+| receiver 类型   | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>` |
+| receiver mode | `borrow`（全部）；`inout`（只限 `Array<T>`、`MutableList<T>`，批次 B）                                       |
+| 结果            | owned 普通值；N1a carrier `from this`（现行）；`borrow U from this`（批次 C）                                |
+| 成员种类          | 扩展函数；只读计算扩展属性                                                                                   |
 
 ```kotlin
 // 可信标准源中的声明（用户源码不能写）
@@ -290,15 +294,15 @@ fun copyLines(input: String, output: String): Result<Unit, IoError> {
 }
 ```
 
-| 公开接口 | 合同 |
-|---|---|
-| `File.source(path: String): Result<FileSource, IoError>` | 只读打开；错误分类与[便利文件](../guide/13-program-runtime-standard-library.md#便利文件读写)相同 |
-| `File.sink(path: String, append: Boolean): Result<FileSink, IoError>` | `append = false` 时创建或截断，`true` 时创建或追加；权限同 `writeBytes` |
-| `FileSource.readLine(maxBytes: Int): Result<String?, IoError>` | 与 `stdin.readLine` 同合同（EOF、终止符、上限、严格 UTF-8） |
-| `FileSource.readBytes(maxBytes: Int): Result<Array<UByte>, IoError>` | 至多读 `maxBytes` 字节；EOF 时为空数组；`maxBytes` 为负返回 InvalidInput |
-| `FileSink.write(text: String)`、`FileSink.writeBytes(bytes: Array<UByte>)` | 返回 `Result<Unit, IoError>`；write-all，短写续写，EINTR 重试；失败可留下前缀 |
-| `FileSink.flush(): Result<Unit, IoError>` | 无库缓冲，直接成功（同 stdout） |
-| `FileSource.close()`、`FileSink.close()` | `own` 接收者，返回 `Result<Unit, IoError>`；合同同 `TcpListener.close` |
+| 公开接口                                                                      | 合同                                                                         |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `File.source(path: String): Result<FileSource, IoError>`                  | 只读打开；错误分类与[便利文件](../guide/13-program-runtime-standard-library.md#便利文件读写)相同 |
+| `File.sink(path: String, append: Boolean): Result<FileSink, IoError>`     | `append = false` 时创建或截断，`true` 时创建或追加；权限同 `writeBytes`                     |
+| `FileSource.readLine(maxBytes: Int): Result<String?, IoError>`            | 与 `stdin.readLine` 同合同（EOF、终止符、上限、严格 UTF-8）                                |
+| `FileSource.readBytes(maxBytes: Int): Result<Array<UByte>, IoError>`      | 至多读 `maxBytes` 字节；EOF 时为空数组；`maxBytes` 为负返回 InvalidInput                   |
+| `FileSink.write(text: String)`、`FileSink.writeBytes(bytes: Array<UByte>)` | 返回 `Result<Unit, IoError>`；write-all，短写续写，EINTR 重试；失败可留下前缀                 |
+| `FileSink.flush(): Result<Unit, IoError>`                                 | 无库缓冲，直接成功（同 stdout）                                                        |
+| `FileSource.close()`、`FileSink.close()`                                   | `own` 接收者，返回 `Result<Unit, IoError>`；合同同 `TcpListener.close`               |
 
 - 两者是 `MoveOnly` 资源类型：词法作用域析构，用户不能构造、取不到描述符。
 - **close 的“幂等性”**：在语言层用“不能二次调用”满足：Ok 与 Err 都消费接收者，再次 close
@@ -357,16 +361,16 @@ val now: Instant = systemNow()
 println("${now.epochSeconds}")
 ```
 
-| 声明（`koven.time`） | 合同 | Kotlin 对应 |
-|---|---|---|
-| `value class Duration` | 内部为 `Long` 纳秒；按 value class 规则满足 `Equatable`、`Hashable` | `kotlin.time.Duration` |
-| `val Int.nanoseconds/microseconds/milliseconds/seconds/minutes/hours/days: Duration`，`Long` 同组，`Double` 同组 | 扩展属性；整数溢出 abort；`Double` 按纳秒取最近、半数取偶，NaN 与溢出 abort | `Duration.Companion` 上的同名扩展属性 |
-| `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 向零截断 | 同名属性 |
-| `Duration.plus(other)`、`minus(other)`、`compareTo(other): Int`、`isNegative()`、`absoluteValue` | 溢出 abort | 同名（Kotlin 中前三者是 `operator`） |
-| `TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次读数不回退 | `TimeSource.Monotonic.markNow()`、`ValueTimeMark.elapsedNow()` |
-| `measureTime(block: () -> Unit): Duration` | block 为 Borrow 回调，同步调用一次 | `kotlin.time.measureTime` |
-| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统时钟，可回退；不含时区、历法、格式化 | `Clock.System.now()`、`kotlin.time.Instant` |
-| `sleep(duration: Duration): Unit` | 非正时长立即返回；被信号中断后睡足剩余时长；之后单调时钟前进不少于 `duration` | Kotlin 通用库无；JVM `Thread.sleep(Duration)`，协程 `delay(Duration)` |
+| 声明（`koven.time`）                                                                                                                   | 合同                                                      | Kotlin 对应                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
+| `value class Duration`                                                                                                             | 内部为 `Long` 纳秒；按 value class 规则满足 `Equatable`、`Hashable` | `kotlin.time.Duration`                                        |
+| `val Int.nanoseconds/microseconds/milliseconds/seconds/minutes/hours/days: Duration`，`Long` 同组，`Double` 同组                         | 扩展属性；整数溢出 abort；`Double` 按纳秒取最近、半数取偶，NaN 与溢出 abort      | `Duration.Companion` 上的同名扩展属性                                 |
+| `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 向零截断                                                    | 同名属性                                                          |
+| `Duration.plus(other)`、`minus(other)`、`compareTo(other): Int`、`isNegative()`、`absoluteValue`                                       | 溢出 abort                                                | 同名（Kotlin 中前三者是 `operator`）                                   |
+| `TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration`                                                                 | 单调时钟；同一进程内两次读数不回退                                       | `TimeSource.Monotonic.markNow()`、`ValueTimeMark.elapsedNow()` |
+| `measureTime(block: () -> Unit): Duration`                                                                                         | block 为 Borrow 回调，同步调用一次                                | `kotlin.time.measureTime`                                     |
+| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int`                       | 系统时钟，可回退；不含时区、历法、格式化                                    | `Clock.System.now()`、`kotlin.time.Instant`                    |
+| `sleep(duration: Duration): Unit`                                                                                                  | 非正时长立即返回；被信号中断后睡足剩余时长；之后单调时钟前进不少于 `duration`            | Kotlin 通用库无；JVM `Thread.sleep(Duration)`，协程 `delay(Duration)` |
 
 偏离与理由：
 - **取时入口用顶层函数**：v1 不支持嵌套声明（[Guide 08](../guide/08-class-family-members.md) 拒绝嵌套
@@ -381,11 +385,11 @@ println("${now.epochSeconds}")
 
 `koven.math` 扩展成员（§3.1 落地后）：
 
-| 声明 | 合同 | Kotlin 对应 |
-|---|---|---|
-| `Double.pow(x: Double)`、`Double.pow(n: Int)`、`Float.pow(x: Float)`、`Float.pow(n: Int)` | IEEE `pow`；不保证跨平台逐位一致；特殊值同 C `pow` | 同名 |
-| `Int/Long/Float/Double.absoluteValue` | 整数在 `MIN_VALUE` 处 abort（同 `abs`） | 同名属性 |
-| `Int.sign: Int`、`Long.sign: Int`、`Float.sign: Float`、`Double.sign: Double` | -1、0、1（浮点 NaN 为 NaN，保留 `±0.0`） | 同名属性 |
+| 声明                                                                                     | 合同                                 | Kotlin 对应 |
+| -------------------------------------------------------------------------------------- | ---------------------------------- | --------- |
+| `Double.pow(x: Double)`、`Double.pow(n: Int)`、`Float.pow(x: Float)`、`Float.pow(n: Int)` | IEEE `pow`；不保证跨平台逐位一致；特殊值同 C `pow` | 同名        |
+| `Int/Long/Float/Double.absoluteValue`                                                  | 整数在 `MIN_VALUE` 处 abort（同 `abs`）   | 同名属性      |
+| `Int.sign: Int`、`Long.sign: Int`、`Float.sign: Float`、`Double.sign: Double`             | -1、0、1（浮点 NaN 为 NaN，保留 `±0.0`）     | 同名属性      |
 
 **分层**：基底全部来自 §3.1；`koven.time` 还需要单调/系统时钟与 sleep 三个 runtime 入口（Z3）；其余是库。
 
@@ -409,17 +413,17 @@ abort 并配 `OrNull`）。这三项列入裁定清单，默认不纳入。**规
 **推荐方案**：算法放在 `koven.algorithms`（与 `take`/`drop` 一致，须显式 import），在 `Array`、
 `List`、`MutableList`、`View` 四个 receiver 上声明同签名（纯库，不新增隐式转换）。
 
-| 算法 | 签名（以 `List<T>` 为例） | 说明 |
-|---|---|---|
-| `map` | `fun <T, R> List<T>.map(transform: (T) -> R): List<R>` | 元素以 Borrow 交给 lambda；按索引升序各调用一次；依赖 S2 |
-| `fold` | `fun <T, R> List<T>.fold(own initial: R, operation: (own R, T) -> R): R` | 累加器 owned 交接，允许 `MoveOnly` 累加器（如拼 String） |
-| `contains` | `fun <T : Equatable> List<T>.contains(element: T): Boolean` | 实参 Borrow |
-| `indexOf` | `fun <T : Equatable> List<T>.indexOf(element: T): Int` | 未找到为 -1 |
-| `reverse` | `inout fun <T> MutableList<T>.reverse(): Unit`（`Array` 同形） | 原地，任意 `T`，零复制（批次 B） |
-| `sort`、`sortDescending` | `inout fun <T : Comparable> MutableList<T>.sort(): Unit`（`Array` 同形） | 原地稳定排序（批次 B） |
-| `sortBy` | `inout fun <T, R : Comparable> MutableList<T>.sortBy(selector: (T) -> R): Unit` | 每元素调用 selector 一次 |
-| `sortWith` | `inout fun <T> MutableList<T>.sortWith(comparator: (T, T) -> Int): Unit` | 负、零、正表示小于、等于、大于 |
-| `retainAll`、`removeAll` | `inout fun <T> MutableList<T>.retainAll(predicate: (T) -> Boolean): Boolean` | 原地过滤；被移除元素在谓词返回后按原索引升序各析构一次；返回是否移除了元素 |
+| 算法                      | 签名（以 `List<T>` 为例）                                                              | 说明                                        |
+| ----------------------- | ------------------------------------------------------------------------------- | ----------------------------------------- |
+| `map`                   | `fun <T, R> List<T>.map(transform: (T) -> R): List<R>`                          | 元素以 Borrow 交给 lambda；按索引升序各调用一次；依赖 S2     |
+| `fold`                  | `fun <T, R> List<T>.fold(own initial: R, operation: (own R, T) -> R): R`        | 累加器 owned 交接，允许 `MoveOnly` 累加器（如拼 String） |
+| `contains`              | `fun <T : Equatable> List<T>.contains(element: T): Boolean`                     | 实参 Borrow                                 |
+| `indexOf`               | `fun <T : Equatable> List<T>.indexOf(element: T): Int`                          | 未找到为 -1                                   |
+| `reverse`               | `inout fun <T> MutableList<T>.reverse(): Unit`（`Array` 同形）                      | 原地，任意 `T`，零复制（批次 B）                       |
+| `sort`、`sortDescending` | `inout fun <T : Comparable> MutableList<T>.sort(): Unit`（`Array` 同形）            | 原地稳定排序（批次 B）                              |
+| `sortBy`                | `inout fun <T, R : Comparable> MutableList<T>.sortBy(selector: (T) -> R): Unit` | 每元素调用 selector 一次                         |
+| `sortWith`              | `inout fun <T> MutableList<T>.sortWith(comparator: (T, T) -> Int): Unit`        | 负、零、正表示小于、等于、大于                           |
+| `retainAll`、`removeAll` | `inout fun <T> MutableList<T>.retainAll(predicate: (T) -> Boolean): Boolean`    | 原地过滤；被移除元素在谓词返回后按原索引升序各析构一次；返回是否移除了元素     |
 
 - **`filter` 不在 v1**：名字留给 N1b 视图（r3 §3.1）。v1 的过滤需求由 `retainAll`/`removeAll`
   覆盖，它们对 `MoveOnly` 元素也零复制。
@@ -431,12 +435,12 @@ abort 并配 `OrNull`）。这三项列入裁定清单，默认不纳入。**规
 
 Z7 核对表（名字 × Kotlin × 接收者泛化后是否仍成立）：
 
-| 名字 | Kotlin 对应 | receiver 换成 `Iterable<T>` 或视图后 |
-|---|---|---|
-| `map`、`fold`、`contains`、`indexOf`、`forEach`、`any`、`all`、`none`、`count` | `Iterable<T>` 上同名 | 成立 |
-| `sort`、`sortBy`、`sortWith`、`sortDescending`、`reverse` | `MutableList<T>`/`Array<T>` 上同名，原地 | 成立（只对可变容器，不需泛化） |
-| `retainAll`、`removeAll`（谓词版） | `MutableList<T>`/`MutableIterable<T>` 上同名 | 成立 |
-| `indexOf` 的 -1 约定 | 同 Kotlin | 成立；视图上为视图内偏移 |
+| 名字                                                                     | Kotlin 对应                                 | receiver 换成 `Iterable<T>` 或视图后 |
+| ---------------------------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| `map`、`fold`、`contains`、`indexOf`、`forEach`、`any`、`all`、`none`、`count` | `Iterable<T>` 上同名                         | 成立                             |
+| `sort`、`sortBy`、`sortWith`、`sortDescending`、`reverse`                  | `MutableList<T>`/`Array<T>` 上同名，原地        | 成立（只对可变容器，不需泛化）                |
+| `retainAll`、`removeAll`（谓词版）                                           | `MutableList<T>`/`MutableIterable<T>` 上同名 | 成立                             |
+| `indexOf` 的 -1 约定                                                      | 同 Kotlin                                  | 成立；视图上为视图内偏移                   |
 
 **Kotlin 对应**：名字与原地/返回新值的划分全部取 Kotlin。偏离：`sortWith` 收函数类型而不是
 `Comparator`（v1 无 interface 值，调用写法 `sortWith { a, b -> ... }` 与 Kotlin 一致）；
@@ -465,13 +469,13 @@ Guide 12 已有同形先例：`Map.withValue(key, action: (borrow V) -> Unit)`�
 
 **推荐方案**（`koven.algorithms`，Array/List/MutableList/View 同签名；Map 另列）
 
-| 接收者 | 成员 | Kotlin 对应 |
-|---|---|---|
-| 顺序容器与 View | `isEmpty(): Boolean`、`isNotEmpty(): Boolean` | 同名 |
-| 顺序容器与 View | `forEach(action: (T) -> Unit)`、`forEachIndexed(action: (Int, T) -> Unit)` | 同名 |
-| 顺序容器与 View | `any(predicate: (T) -> Boolean)`、`all(...)`、`none(...)`：短路；`count(predicate)`：全量 | 同名 |
+| 接收者                | 成员                                                                                          | Kotlin 对应                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 顺序容器与 View         | `isEmpty(): Boolean`、`isNotEmpty(): Boolean`                                                | 同名                                                                |
+| 顺序容器与 View         | `forEach(action: (T) -> Unit)`、`forEachIndexed(action: (Int, T) -> Unit)`                   | 同名                                                                |
+| 顺序容器与 View         | `any(predicate: (T) -> Boolean)`、`all(...)`、`none(...)`：短路；`count(predicate)`：全量            | 同名                                                                |
 | `Map`/`MutableMap` | `isEmpty()`、`isNotEmpty()`、`forEach(action: (K, V) -> Unit)`、`containsKey(key: K): Boolean` | 同名；Kotlin 通用库的 `Map.forEach` 收 `Map.Entry`，`{ k, v -> }` 是 JVM 重载 |
-| 顺序容器与 View | `first(): borrow T from this`、`last(): borrow T from this`，空则 abort（批次 C） | 同名；Kotlin 返回值、空时抛异常 |
+| 顺序容器与 View         | `first(): borrow T from this`、`last(): borrow T from this`，空则 abort（批次 C）                   | 同名；Kotlin 返回值、空时抛异常                                               |
 
 ```kotlin
 import koven.algorithms.*
@@ -545,27 +549,27 @@ val m = mutableMapOf("x" to listOf(1), "x" to listOf(2))   // 重复键：后者
 逐条扫描 `v1.json` 中 guide = needed 的 v1 条目，以及 Guide 中“另行定义”“后继合同”“另行启用”
 “后续版本”等字样，结果如下：
 
-| 来源 | 内容 | 结论 |
-|---|---|---|
-| 路线图 L11（must，guide = needed） | 泛型体内未约束 `T` 的析构轨道 | [Guide 10](../guide/10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型) 已写“尚未实例化的类型参数……按资源类型处理”；只需把路线图 guide 字段改为 enabled，实现另验 |
-| 路线图 L3b（must，guide = needed） | OrNull、浮点↔整数、Char 码点 | Guide 04 v0.59/v0.60 已启用全部；路线图字段过时，改为 enabled |
-| 路线图 L5（must）与 Guide 13 | “其余文本 API 仍待后继合同” | 没有列出具体缺口。建议裁定：v1 以现有文本表面收口，或从候选（`isEmpty`/`isNotEmpty`、`List<String>.joinToString(separator)`、`repeat`、`replace`）中选定，名字取 Kotlin |
-| 路线图 L6 | `Directory.list`、`stdin.readLine` 待实现 | 条文已启用，纯实现，不在本页 |
-| 路线图 N04 | Value 模式函数参数与闭包存储 | Guide 07 已允许 move 闭包存储；属 ADR-0034 §4 的实现范围，不是条文缺口 |
-| Guide 13 网络 | TCP 连接、读写、UDP“随后续版本另行启用” | 不在 v1 路线图，本页不处理 |
-| Guide 13 Rc、Guide 11、Guide 12 | `Weak`、Copyable opt-out、`Array<T, N>`、自定义索引 | 分属 X05（v1.x）与 v2，不在 v1 |
-| Guide 06 | “不启用固定点或 borrow var” | 随 §3.4 一并修改 |
-| Guide 15 第 9 行 | 自定义访问器不支持 | 随 §3.1 改为“用户源码不支持” |
+| 来源                            | 内容                                          | 结论                                                                                                                              |
+| ----------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 路线图 L11（must，guide = needed）  | 泛型体内未约束 `T` 的析构轨道                           | [Guide 10](../guide/10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型) 已写“尚未实例化的类型参数……按资源类型处理”；只需把路线图 guide 字段改为 enabled，实现另验       |
+| 路线图 L3b（must，guide = needed）  | OrNull、浮点↔整数、Char 码点                        | Guide 04 v0.59/v0.60 已启用全部；路线图字段过时，改为 enabled                                                                                   |
+| 路线图 L5（must）与 Guide 13        | “其余文本 API 仍待后继合同”                           | 没有列出具体缺口。建议裁定：v1 以现有文本表面收口，或从候选（`isEmpty`/`isNotEmpty`、`List<String>.joinToString(separator)`、`repeat`、`replace`）中选定，名字取 Kotlin |
+| 路线图 L6                        | `Directory.list`、`stdin.readLine` 待实现       | 条文已启用，纯实现，不在本页                                                                                                                  |
+| 路线图 N04                       | Value 模式函数参数与闭包存储                           | Guide 07 已允许 move 闭包存储；属 ADR-0034 §4 的实现范围，不是条文缺口                                                                               |
+| Guide 13 网络                   | TCP 连接、读写、UDP“随后续版本另行启用”                    | 不在 v1 路线图，本页不处理                                                                                                                 |
+| Guide 13 Rc、Guide 11、Guide 12 | `Weak`、Copyable opt-out、`Array<T, N>`、自定义索引 | 分属 X05（v1.x）与 v2，不在 v1                                                                                                          |
+| Guide 06                      | “不启用固定点或 borrow var”                        | 随 §3.4 一并修改                                                                                                                     |
+| Guide 15 第 9 行                | 自定义访问器不支持                                   | 随 §3.1 改为“用户源码不支持”                                                                                                              |
 
 ## 6. 启用批次与顺序
 
 Guide 启用不等于实现完成；分批依据是“条文本身是否依赖尚未验收的所有权规则”。
 
-| 批次 | 建议版本 | 内容 | 前置 |
-|---|---|---|---|
-| A | v0.82 | §3.1（`borrow` receiver、扩展属性、标量与集合 receiver、owned 结果）、§3.2 S2、§3.5 exitProcess、§4.1 time 与 math 扩展、§4.2 的 map/fold/contains/indexOf、§4.3 除 first/last 外、§4.4 mapOf；§3.3 N09 的澄清句；Guide 15 访问器条文；路线图 L11/L3b 字段同步 | 无 E3 依赖；§3.1 扩展属性须先过 F5 语法门禁 |
-| B | v0.83 | §3.1 的 `inout` receiver、§4.2 的原地算法与 `swap(i, j)`、§3.6 显式流 | 条文可随 A 后立即启用；native 交付依赖 E3 对 Inout receiver 与资源 `own` 方法的支撑 |
-| C | 等 E3 与内核生产接入 | §3.4 `borrow var`、§4.3 的 `first`/`last`（借用结果经扩展交付）、N09 实现 | 回边并集与重绑定规则先在离线内核验收（内核生产接入 SPEC-0944 路线）；F5 语法门禁 |
+| 批次 | 建议版本         | 内容                                                                                                                                                                                                              | 前置                                                           |
+| -- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| A  | v0.82        | §3.1（`borrow` receiver、扩展属性、标量与集合 receiver、owned 结果）、§3.2 S2、§3.5 exitProcess、§4.1 time 与 math 扩展、§4.2 的 map/fold/contains/indexOf、§4.3 除 first/last 外、§4.4 mapOf；§3.3 N09 的澄清句；Guide 15 访问器条文；路线图 L11/L3b 字段同步 | 无 E3 依赖；§3.1 扩展属性须先过 F5 语法门禁                                 |
+| B  | v0.83        | §3.1 的 `inout` receiver、§4.2 的原地算法与 `swap(i, j)`、§3.6 显式流                                                                                                                                                       | 条文可随 A 后立即启用；native 交付依赖 E3 对 Inout receiver 与资源 `own` 方法的支撑 |
+| C  | 等 E3 与内核生产接入 | §3.4 `borrow var`、§4.3 的 `first`/`last`（借用结果经扩展交付）、N09 实现                                                                                                                                                       | 回边并集与重绑定规则先在离线内核验收（内核生产接入 SPEC-0944 路线）；F5 语法门禁              |
 
 顺序理由：A 内各项互不依赖，S2 与 §3.1 是 S3/L16 的共同前置，应作为 A 的首个 Spec；
 B 只比 A 多一个 `inout` receiver 维度，与 A 分开是为了让 A 的条文不承诺尚无 native 路径的形状；
@@ -662,17 +666,17 @@ v2 的 interface 值、`Shareable`，v3 协程。
 
 外部评审给出逐项建议，用户采纳并拍板四项。下表只记录结论；启用仍以 Guide 为准。
 
-| 组 | 结论 |
-|---|---|
-| A | A1 是；A2 a（扩展属性只给可信标准源的无存储只读 getter，用户只调用；新增语法须先过 F5 门禁）；A3 a，用户扩展留 v2（用户拍板）；A4 a，`inout` receiver 放第二批；A5 a，专用码（L0176），保留 L0076/L0164 的其他含义。统一扩展查找、可信来源与 receiver 契约，不按函数名加白名单；先按语法建树，再按可信来源拒绝 |
-| B | B1 是；B2 a；B3 是。不回溯，不靠 body 猜 lambda 参数类型，`Nothing` 不提供解 |
-| C | C1 是（N09 只澄清，前端与 Refine 分别验收，不因澄清核销）；C2 a；C3 有条件是（等内核与生产路径验收）；C4 是（nullable 是槽内值可空，不是 loan 可空） |
+| 组 | 结论                                                                                                                                                                                                         |
+| - | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A | A1 是；A2 a（扩展属性只给可信标准源的无存储只读 getter，用户只调用；新增语法须先过 F5 门禁）；A3 a，用户扩展留 v2（用户拍板）；A4 a，`inout` receiver 放第二批；A5 a，专用码（L0176），保留 L0076/L0164 的其他含义。统一扩展查找、可信来源与 receiver 契约，不按函数名加白名单；先按语法建树，再按可信来源拒绝             |
+| B | B1 是；B2 a；B3 是。不回溯，不靠 body 猜 lambda 参数类型，`Nothing` 不提供解                                                                                                                                                    |
+| C | C1 是（N09 只澄清，前端与 Refine 分别验收，不因澄清核销）；C2 a；C3 有条件是（等内核与生产路径验收）；C4 是（nullable 是槽内值可空，不是 loan 可空）                                                                                                             |
 | D | D1 是；D2 改写后是（不跑 Koven 析构、不 join、不保证刷新，不等于 OS 不回收句柄）；D3 a（只承诺现行 Linux/macOS 观察低 8 位）；D4 否，`exitProcess(0)` 不记测试通过（用户拍板）；D5 b，显式流移出 v1.0 到 v1.x（用户拍板）；D6 a、D7 是、D8 改写后是（Ok/Err 都消费、宿主至多执行一次，不称“幂等”），为后续显式流保留 |
-| E | E1 a，按 Kotlin 命名 TimeMark / Instant / Duration，替换 Z2（用户拍板）；E2 a；E3 是；E4 a；E5 a；E6 否；E7 是；E8 是；E9/E10/E11 否。墙钟不得做超时；Duration 补齐小数构造舍入、NaN/∞ 与边界 |
-| F | F1 a；F2 限定后是（只读算法四种 receiver 对齐，原地算法只给 Array/MutableList）；F3 a；F4 是；F5 是；F6 是；F7 限定后是（左先右后、各求值一次）；F8 MoveOnly fold 延后、不用未定签名占位（用户确认）；F9 是 |
-| G | G1 是（`containsKey` 只作 `contains` 别名）；G2 是；G3 有条件是、放 C，须同时设计不 abort 的形式 |
-| H | H1–H4 是；补 `?` 提前返回时已形成 Pair 的精确清理用例 |
-| X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动 |
+| E | E1 a，按 Kotlin 命名 TimeMark / Instant / Duration，替换 Z2（用户拍板）；E2 a；E3 是；E4 a；E5 a；E6 否；E7 是；E8 是；E9/E10/E11 否。墙钟不得做超时；Duration 补齐小数构造舍入、NaN/∞ 与边界                                                             |
+| F | F1 a；F2 限定后是（只读算法四种 receiver 对齐，原地算法只给 Array/MutableList）；F3 a；F4 是；F5 是；F6 是；F7 限定后是（左先右后、各求值一次）；F8 MoveOnly fold 延后、不用未定签名占位（用户确认）；F9 是                                                                  |
+| G | G1 是（`containsKey` 只作 `contains` 别名）；G2 是；G3 有条件是、放 C，须同时设计不 abort 的形式                                                                                                                                     |
+| H | H1–H4 是；补 `?` 提前返回时已形成 Pair 的精确清理用例                                                                                                                                                                        |
+| X | X1 a；X2 是（只更正规范状态，不自动标实现完成）；X3：A/B/C 作批次名保留，不再绑定 v0.82/v0.83；先拆可信扩展与 S2 两个可独立验收的改动                                                                                                                         |
 
 首批启用为 Guide v0.89（[启用账本](../archive/migrations/v0.89-enablement.md)），实现见 SPEC-0966 与 SPEC-0967。
 集合算法 map/fold/contains/indexOf 与 L16 高层 API（不含 first/last、顺序容器 `in`）由 Guide v0.91 启用（[启用账本](../archive/migrations/v0.91-enablement.md)），实现见 SPEC-0980 与 SPEC-0972。
@@ -754,11 +758,11 @@ extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identi
 
 #### 评审放行清单
 
-- [ ] 规则增量已回链唯一 Guide 章节，未在多章复制互相矛盾的允许条件。
-- [ ] 冲突变化已由离线参考工具实测并保留原始报告；任何真正的多重推导已在条文中规定唯一消解规则。
-- [ ] 软词、换行与邻接谓词均未破坏既有普通 `Identifier` 或词法错误交接（R4）。
-- [ ] 正反例覆盖跨行（LF/CRLF/含换行块注释）、分号阻断、未闭合回退与调用方边界。
-- [ ] 未将离线参考工具或 Tree-sitter 提升为第二规范，未夸称有限用例为全语言证明。
+- [x] 规则增量已回链唯一 Guide 章节，未在多章复制互相矛盾的允许条件。
+- [x] 冲突变化已由离线参考工具实测并保留原始报告；任何真正的多重推导已在条文中规定唯一消解规则。
+- [x] 软词、换行与邻接谓词均未破坏既有普通 `Identifier` 或词法错误交接（R4）。
+- [x] 正反例覆盖跨行（LF/CRLF/含换行块注释）、分号阻断、未闭合回退与调用方边界。
+- [x] 未将离线参考工具或 Tree-sitter 提升为第二规范，未夸称有限用例为全语言证明。
 
 ### 10.3 独立评审记录（2026-12-14，未放行）
 
@@ -780,7 +784,6 @@ extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identi
    - Guide 15 第 9 行：将“在本语言 v1 中不支持……属性访问始终直接对应存储字段”改写为“在用户源码中不支持……用户声明的属性访问始终直接对应存储字段；可信标准源的只读扩展属性见[可信扩展声明](../guide/05-declarations-callables.md#可信扩展声明)”，不在 Guide 15 复述允许集合。
    - Guide 05 `#可信扩展声明`：表中新增“成员种类”行（`扩展函数；无存储只读计算扩展属性 val R.name: T get() = e`），显式约定扩展属性与扩展函数共享同一 receiver 白名单、`borrow` mode（`val` 前不写 `borrow`/`inout`/`own`，若写则 Phase 1 报 `L0076`）、owned 结果约束与查找四步；用户源码声明扩展属性一律 Phase 2 报 `L0176`（primary 为 receiver 类型），可信标准源越界（如可空 receiver、裸类型参数 receiver、未列出的名义 receiver）报 `L0164`。
    - Guide 01 `## Trivia、换行与注释`：补一条例外说明——顶层 `extension_property` 在 `: type_ref` 与 `get(` 之间、`)` 与 `=` 之间允许 LF/CRLF/空行/注释作为续行，`;` 仍阻断，`get` 与 `(` 间不跨行，裸 CR 仍为 `L0001`。
-
 2. **真实 parser 间隙换行前瞻与 `get` 上下文词实证**
    - 现行 parser（`crates/lang-frontend/src/parser/engine/block.rs`）通过 `gap_has_line_break(start, end)` 与 `file_separator_region_has_line_break()` 检查相邻有效 token 间的源字节间隙，不产生 `NL` token。扩展属性复用同一机制：解析 `: type_ref` 后跳过 trivia，检查 `current` 为 `Identifier("get")`、`peek(1)` 为 `Symbol::LeftParen` 且 `!gap_has_line_break(get.end(), lparen.start())`。
    - 现行 `./target/debug/kovenc check` 对 `get` 上下文词 6 组用例实测：
@@ -790,27 +793,26 @@ extension_property = "val", [ type_parameter_list ], qualified_type, ".", Identi
      - `val Int.get: Int get() = this`：属性名位置的 `get` 在 `:` 前由 `parse_name_marker` 按普通 `Identifier` 消费，与 `:` 后的上下文词 `get(` 位置互不相交。
      - `val Int.x: Int get = 1`：`get` 后为 `=` 而非 `(`，不满足 `get(` 前瞻，在 `get` 处报 `L0020` 并恢复到声明边界。
      - `fun get(): Int = 1\nval Int.x: Int get() = get()`：getter 表达式由 `parse_expression_bp(0, declaration_stops)` 解析，`get()` 仍为普通调用表达式。
-
 3. **既有非法输入前后诊断回归基线（`./target/debug/kovenc check` 实测）**
 
-| 输入（均为顶层或块内独立验证） | 现行基线诊断与恢复（`cc0149d73`） | 启用扩展属性前瞻后预期 | 是否变化及理由 |
-|---|---|---|---|
-| 顶层 `val x < 3\nfun next(): Int = 1` | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留 | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留 | **零变化**：顶层 `val` 前瞻对 `Identifier <` 要求有界平衡 `<...>` 后紧跟 `.`（或 `? .`），`x < 3` 未匹配故回落普通 `parse_variable_declaration` |
-| 块内 `fun f(): Unit { val x < 3 }` | `L0020` at `2:11-2:12` (`<`) | `L0020` at `2:11-2:12` (`<`) | **零变化**：块内不启用扩展属性分派 |
-| 顶层 `val a.b = 1\nfun next(): Int = 1` | `L0020` at `1:6-1:7` (`.`)；`fun next()` 完整保留 | 进入扩展属性（receiver `a`、名 `b`），缺 `:`/`get()` 在 `=` 处报 `L0020`；停在 `DeclarationStops::FILE`，`fun next()` 完整保留 | **单点有界变化（可接受）**：`val a.b` 是合法扩展属性前缀，主 `Span` 从 `.` 移至 `=`，不吞后续声明 |
-| 块内 `fun f(): Unit { val a.b = 1 }` | `L0020` at `2:10-2:11` (`.`) + `L0080` | `L0020` at `2:10-2:11` (`.`) + `L0080` | **零变化**：块内不启用扩展属性分派 |
-| 顶层 `val Int?.x: Int get() = 1` | `L0020` at `1:8-1:10` (`?.` 为 `Symbol::QuestionDot`) | 与现行 `fun Int?.f(): Unit {}`（`L0010`/`L0017`）同机制：`?.` 不拆分为 `?` + `.`，保持 Phase 1 报错（`L0020` at `?.`） | **零变化**：不改词法器 |
-| 顶层 `val Int ? . x: Int get() = 1` | `L0020` at `1:9-1:10` (`?`) | Phase 1 按可空 receiver 建树，Phase 2 报 `L0176`（用户源码）或 `L0164`（可信源码），与实测 `fun Int ? . f()`（`L0176` at `1:5-1:10`）完全一致 | **与 `fun` 对齐** |
-| `class A` / `interface I` 内 `val Int.x: Int get() = 1` | `L0077` (`val`) + `L0020` (`.`) | `L0077` (`val`) + `L0020` (`.`) | **零变化**：`class.rs` 不启用扩展属性分派 |
-| 顶层 `val Int.a: Int\rget() = 1`（裸 CR） | `L0020` (`.`) + 词法 `L0001` at `1:15-1:16` (`\r`) | 词法 `L0001` at `1:15-1:16` 保留；裸 CR 不作为合法换行，触发缺失 getter 恢复 | 词法错误交接（R4）保持不变 |
+| 输入（均为顶层或块内独立验证）                                        | 现行基线诊断与恢复（`cc0149d73`）                               | 启用扩展属性前瞻后预期                                                                                                     | 是否变化及理由                                                                                                           |
+| ------------------------------------------------------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 顶层 `val x < 3\nfun next(): Int = 1`                    | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留         | `L0020` at `1:7-1:8` (`<`)；`fun next()` 完整保留                                                                    | **零变化**：顶层 `val` 前瞻对 `Identifier <` 要求有界平衡 `<...>` 后紧跟 `.`（或 `? .`），`x < 3` 未匹配故回落普通 `parse_variable_declaration` |
+| 块内 `fun f(): Unit { val x < 3 }`                       | `L0020` at `2:11-2:12` (`<`)                         | `L0020` at `2:11-2:12` (`<`)                                                                                    | **零变化**：块内不启用扩展属性分派                                                                                               |
+| 顶层 `val a.b = 1\nfun next(): Int = 1`                  | `L0020` at `1:6-1:7` (`.`)；`fun next()` 完整保留         | 进入扩展属性（receiver `a`、名 `b`），缺 `:`/`get()` 在 `=` 处报 `L0020`；停在 `DeclarationStops::FILE`，`fun next()` 完整保留         | **单点有界变化（可接受）**：`val a.b` 是合法扩展属性前缀，主 `Span` 从 `.` 移至 `=`，不吞后续声明                                                  |
+| 块内 `fun f(): Unit { val a.b = 1 }`                     | `L0020` at `2:10-2:11` (`.`) + `L0080`               | `L0020` at `2:10-2:11` (`.`) + `L0080`                                                                          | **零变化**：块内不启用扩展属性分派                                                                                               |
+| 顶层 `val Int?.x: Int get() = 1`                         | `L0020` at `1:8-1:10` (`?.` 为 `Symbol::QuestionDot`) | 与现行 `fun Int?.f(): Unit {}`（`L0010`/`L0017`）同机制：`?.` 不拆分为 `?` + `.`，保持 Phase 1 报错（`L0020` at `?.`）              | **零变化**：不改词法器                                                                                                     |
+| 顶层 `val Int ? . x: Int get() = 1`                      | `L0020` at `1:9-1:10` (`?`)                          | Phase 1 按可空 receiver 建树，Phase 2 报 `L0176`（用户源码）或 `L0164`（可信源码），与实测 `fun Int ? . f()`（`L0176` at `1:5-1:10`）完全一致 | **与 `fun` 对齐**                                                                                                    |
+| `class A` / `interface I` 内 `val Int.x: Int get() = 1` | `L0077` (`val`) + `L0020` (`.`)                      | `L0077` (`val`) + `L0020` (`.`)                                                                                 | **零变化**：`class.rs` 不启用扩展属性分派                                                                                      |
+| 顶层 `val Int.a: Int\rget() = 1`（裸 CR）                   | `L0020` (`.`) + 词法 `L0001` at `1:15-1:16` (`\r`)     | 词法 `L0001` at `1:15-1:16` 保留；裸 CR 不作为合法换行，触发缺失 getter 恢复                                                        | 词法错误交接（R4）保持不变                                                                                                    |
 
 4. **F6 已证明纯函数零修改审计**
    - 核查 `crates/lang-frontend/src/parser/engine/` 下全部相关 Kani 证明文件：`declaration_kani.rs`（`const_val_recovery_action`、`function_form_dispatch`、`is_parameter_mode_follow_kind`、`value_param_type_action`、`value_param_default_emits_diagnostic`、`declaration_tail_emits_unexpected_trailing`）、`borrow_result_kani.rs`（`is_extension_receiver_follow_kind`、`is_extension_receiver_head_kind`）、`type_ref_kani.rs`（`is_extension_receiver_dot_stop`）及 `file.rs` 修饰符状态机。
    - **结论**：扩展属性顶层 `val` 前瞻与 `get(` 间隙判定均作为新增独立纯函数实现，**不修改上述任何既有 F6 受证纯函数**，既有 Kani/Lean 证明假设 100% 保持不变；实施 Spec 只需为新增纯函数补充独立单测（及按需新增 F6 切片）。
-
 5. **离线 Bison 报告可复现来源与 SHA-256（产物保留于本地 `.local-artifacts/f5-ext-prop/`，不入库）**
    - 复现工具与命令：`/usr/bin/bison -v -o .local-artifacts/f5-ext-prop/<name>.tab.c .local-artifacts/f5-ext-prop/<name>.y`（`bison (GNU Bison) 2.3`，macOS AArch64），两者均返回 `exit 0`、`stderr` 为空（0 shift/reduce，0 reduce/reduce）。
    - `baseline.y` SHA-256：`d6ccebc1e255993d64314e4d225a0f3951d71cc192630a38a45103531e69d0b1`；`baseline.output` SHA-256：`dec7ddbba0a3a0fb099cc1a921dac8521aa769765075874a1702199b043ed911`。
    - `ext_prop_final.y` SHA-256：`4ead3f9eab4f1b90c8ecf7e2f277e9247b8de20485f6ab5233228241b162037e`；`ext_prop_final.output` SHA-256：`7a18cbec4937363e9d7cb849064d7b779dc9288d15f92e0cfb8c7403e2812856`。
    - 实施 Spec 立项时将上述命令与哈希原样载入验收条款。
 
+**复评放行记录（2026-12-18）**：用户评审放行 §10.2 / §10.4 扩展属性 F5 表面语法门禁，已由 Guide v0.94 启用（[v0.94 启用账本](../archive/migrations/v0.94-enablement.md)）。

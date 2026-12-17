@@ -98,7 +98,7 @@
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 已定义 |  |  | ● | ● | ● | ● |  |
-| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
+| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 | — |  |  |  |  | ● |  |  |

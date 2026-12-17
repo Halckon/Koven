@@ -1,8 +1,8 @@
-# Koven v0.93：程序入口、Runtime 与标准库
+# Koven v0.94：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -514,9 +514,9 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 
 #### 基础数学 `koven.math`
 
-`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下面两表；v0.92 起 `pow` 以
-[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，其他以扩展属性形式出现的成员（如 `absoluteValue`、`sign`）
-随扩展属性另行启用。三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
+`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节覆盖下面三表；v0.92 起 `pow` 以
+[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，v0.94 起启用 `absoluteValue` 与 `sign` 只读扩展属性。
+三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
 
 | 声明 | 类型 | 合同 |
 |---|---|---|
@@ -547,6 +547,35 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 除上述声明外，`koven.math` 不向未导入的文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
 `Double`/`Float` 没有同名成员 `pow`，按[查找规则](05-declarations-callables.md#可信扩展声明)直接选择扩展；
 `2.0.pow(3)` 选 `Int` 重载，`2.0.pow(3.0)` 选 `Double` 重载。
+
+`absoluteValue` 与 `sign` 扩展属性（v0.94，须显式 import `koven.math`）：
+
+| 声明 | 合同 |
+|---|---|
+| `val Int.absoluteValue: Int`、`val Long.absoluteValue: Long`、`val Float.absoluteValue: Float`、`val Double.absoluteValue: Double` | 与 `abs(this)` 同合同：整数在 `MIN_VALUE` 处按整数溢出规则 abort；浮点清除符号位，`NaN` 为 `NaN` |
+| `val Int.sign: Int`、`val Long.sign: Int` | 负数为 `-1`，零为 `0`，正数为 `1` |
+| `val Float.sign: Float`、`val Double.sign: Double` | 正非零为 `1.0`，负非零为 `-1.0`，`+0.0` 与 `-0.0` 保留符号返回自身，`NaN` 返回 `NaN` |
+
+#### 时间与时长 `koven.time`
+
+`koven.time`（v0.94）由显式导入的标准源提供（须 exact 或 wildcard import），命名对齐 Kotlin `kotlin.time`：
+单调时刻 `TimeMark`、日历时刻 `Instant` 与时长 `Duration`。不提供时区、历法、格式化、`Duration.INFINITE`、
+`Duration.Display` 或运算符重载（`+`/`-`/`<` 留待 `operator` 启用时纯增量补齐）。
+
+| 公开接口 | 合同 |
+|---|---|
+| `value class Duration` | 内部以有符号 `Long` 纳秒表示；按 value class 规则自动满足 `Equatable`、`Hashable`、`Copyable`、`Transferable`；构造器不向用户公开 |
+| `val Int/Long/Double.nanoseconds/microseconds/milliseconds/seconds/minutes/hours/days: Duration` | 只读扩展属性；整数溢出按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；`Double` 按纳秒就近舍入、恰在半数取偶数（ties-to-even），`NaN`、`±∞` 与溢出 `Long` 范围均 abort |
+| `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 只读属性/方法，向零截断返回整数单位值 |
+| `Duration.plus(other: Duration): Duration`、`Duration.minus(other: Duration): Duration` | 纳秒加减，溢出 `Long` 范围 abort |
+| `Duration.compareTo(other: Duration): Int` | 返回 `-1`、`0`、`1` |
+| `Duration.isNegative(): Boolean`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
+| `value class TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次 `markNow()` 读数不回退；`elapsedNow()` 返回自标记起的非负时长（差值超 `Long` 纳秒上限时 abort）；构造器不向用户公开 |
+| `measureTime(block: () -> Unit): Duration` | `block` 为 Borrow 回调，同步调用一次并返回耗时（可变捕获回调受既有闭包边界约束） |
+| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；`Instant` 不提供相减产生 `Duration`（墙钟不得用于超时）；构造器不向用户公开 |
+| `sleep(duration: Duration): Unit` | 非正时长立即返回；被宿主信号（EINTR）中断时继续睡足剩余单调时长；返回时单调时钟前进不少于 `duration` |
+
+时钟读取与 `sleep` 系统调用只经 runtime 平台适配层（不开放用户 FFI）。
 
 #### 标准流与便利文件
 

@@ -1,12 +1,12 @@
-# Koven v0.93：一致性、Phase 与实施边界
+# Koven v0.94：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
-真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和用户源码中的扩展函数（Phase 2 报 L0176；可信标准源的扩展见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
+真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在用户源码中不支持**，和用户源码中的扩展声明（Phase 2 报 L0176；可信标准源的扩展函数与无存储只读扩展属性见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：用户声明的属性访问始终直接对应存储字段，不允许拦截读写；可信标准源的只读扩展属性为无存储 getter 调用。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
 
 ## 动态分发与匿名对象边界
 
@@ -533,3 +533,16 @@ receive、peerAddr）、组播与广播、IPv6 zone/scope、主机名解析、�
 缓冲区大小调节、原报文长度、带范围的发送重载、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的
 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与诊断码。Phase 2 覆盖标准源授权与新增隐藏原语的签名，
 Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增数据报 socket 的 runtime 入口。
+
+## v0.94 启用边界
+
+v0.94 继承 v0.93：新增顶层只读[可信扩展属性](05-declarations-callables.md#可信扩展声明)语法
+`val [type_params] R.name: T get() = e`（不新增关键字、不改词法器；`get` 仅在 `: type_ref` 后同行 `get(` 位置作上下文词，
+`: type_ref` 与 `get(` 及 `)` 与 `=` 间允许 LF/CRLF/空行/注释续行、`;` 阻断；用户源码声明扩展属性一律在 Phase 2 报 `L0176`，
+可信标准源越界报 `L0164`；读取 `receiver.name` 按成员优先、显式 import 与 receiver 精确匹配解析为一次 getter 调用并返回 owned 值）；
+`koven.math` 发布 `absoluteValue` 与 `sign` 扩展属性；`koven.time` 发布 `Duration`（含 `Int`/`Long`/`Double` 单位扩展属性、
+`inWhole*`、`plus`/`minus`/`compareTo`/`isNegative`/`absoluteValue`）、`TimeMark`（`markNow`/`elapsedNow`）、`measureTime`、
+`Instant`（`systemNow`/`epochSeconds`/`nanosecondsOfSecond`）与 `sleep(Duration)`。不新增诊断码。
+用户源码自定义访问器、`var` 扩展属性、block getter、`Duration` 运算符与 `Display` 不在本版。
+Phase 1 覆盖顶层扩展属性解析与格式化，Phase 2 覆盖扩展属性准入、查找与标准源授权，Phase 4/5 覆盖扩展属性 getter lowering
+与单调时钟/系统时钟/睡眠 runtime 入口。
