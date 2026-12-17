@@ -178,8 +178,13 @@ Linux 本机（无 IPv6）：
 - 链路本地判定用 `fe80::/10`（候选稿原文），不是 RFC 4291 更严格的 `fe80::/64`；`fe80:1::1%2` 被接受、交给宿主。
 - Linux CI 的 `lo` 没有链路本地地址；`net_scope_ipv6` 依赖 `eth0` 等接口自带的地址。CI 运行 49993000826 证实 Linux
   测试容器没有（Docker 在只有 IPv4 的网络上关闭容器网卡的 IPv6），测试以 `environment blocked:` 失败。用户于
-  2026-12-17 决定改 CI：`.github/workflows/ci.yml` 的 Targeted Tests 容器加 `--sysctl net.ipv6.conf.{all,default}.disable_ipv6=0`（Docker 不接受按接口的 `eth0` sysctl；写 `all` 会同时清除已有接口的禁用位），
-  让内核给 `eth0` 自动分配 `fe80::` 地址，并在测试前打印 `/proc/net/if_inet6`；Linux 端到端以此为门禁（待 CI 确认）。
+  2026-12-17 决定改 CI。先试在 Targeted Tests 容器加 `--sysctl net.ipv6.conf.{all,default}.disable_ipv6=0`：按接口的
+  `eth0` sysctl Docker 拒绝（容器起不来），去掉后容器能起但 CI 运行 50023788086 的 `/proc/net/if_inet6` 仍只有 `lo`
+  的 `::1`——Docker 在设置之后才关掉 `eth0` 的 IPv6，而只能经网络的端点选项重开，runner 自建的作业网络 workflow 改不了。
+  用户随后选定：撤掉容器设置，`net_scope_ipv6` 按仓库 CI-only 约定加 `#[ignore]`，由 CI 显式运行——macOS 在
+  Targeted Tests 里单独一步（`fe80::1%lo0`），Linux 在新作业 `test-net-scope` 里用同一固定工具链镜像、
+  `docker run --network host` 共用 runner 本机网络运行；该作业先断言本机有 `fe80::` 地址，并列入 `ci-passed`
+  与 `scripts/check_ci_results.py` 的必需作业（待 CI 确认）。
 
 ## 10. 验证记录
 

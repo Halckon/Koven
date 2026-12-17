@@ -4,6 +4,10 @@
 //! `lo0` 默认有 `fe80::1%lo0`，Linux 的 `lo` 没有，需 `eth0` 等接口上的地址），再用宿主 socket 在其上
 //! 自发自收一个报文。找不到或收发失败时测试失败，并以 `environment blocked:` 开头说明原因：这是环境阻塞，
 //! 不是通过，不跳过，也不降级。宿主层门禁之外的失败都是程序错误。
+//!
+//! Linux CI 的作业容器接在 runner 自建的仅 IPv4 网络上，Docker 会关掉其 `eth0` 的 IPv6，因此本测试按
+//! CI-only 约定 `#[ignore]`，由 CI 显式运行：macOS 在 Targeted Tests 里单独一步，Linux 在
+//! `test-net-scope` 作业里用同一工具链镜像、共用 runner 本机网络运行。
 use std::{
     net::{Ipv6Addr, SocketAddrV6, UdpSocket as HostSocket},
     time::Duration,
@@ -134,6 +138,7 @@ fun main(): Unit {
 "#;
 
 #[test]
+#[ignore = "CI-only real link-local address; explicit SPEC-1033 steps on macOS and the Linux runner-network job"]
 fn scoped_link_local_endpoints_work_end_to_end_on_both_entries() {
     // 本端、对端与来源地址都是 V6Scoped，scope 为接口编号，与绑定时给出的地址相等；Display 为
     // `<RFC 5952>%<编号>`（与 Rust 的 Ipv6Addr 文本一致）。
