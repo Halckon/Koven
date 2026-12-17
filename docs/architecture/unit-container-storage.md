@@ -81,7 +81,7 @@ String 字段的 shared receiver 复用已有 owned 单层字段 place 校验，
 不执行 MoveOnly 字段 Read；receiver 调用帧登记父 root，并沿既有 pending loan 协议清理。
 Group receiver 和后续普通参数分支已有 native 计数；同父 sibling replacement 保持拒绝。
 后续参数直接 return 仍受原 receiver control-prefix 门禁限制，泛型／嵌套字段及 Borrow 参数
-owner 未因此开放；公开矩阵与剩余边界见[文本基础验收](../specs/active/0368-text-byte-foundation.md)。
+owner 未因此开放；公开矩阵与剩余边界见[文本基础验收](../archive/specs/0368-text-byte-foundation.md)。
 
 ## Unit 泛型函数直接容器签名
 

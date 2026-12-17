@@ -8,7 +8,7 @@
 | 基点 | `6f8e407fffc4ead97106cdf3a28508b1d9217300` 的 v1 合流候选 |
 | 所属 Phase | 2，经既有 Phase 3、4 和原生入口核验 |
 | 路线图 | [N08](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0368](../../specs/active/0368-text-byte-foundation.md)、[SPEC-0781](0781-nullable-unit-result-success.md) |
+| 前置 Spec | [SPEC-0368](0368-text-byte-foundation.md)、[SPEC-0781](0781-nullable-unit-result-success.md) |
 | 语言规范 | [Guide 09](../../guide/09-nullability-errors.md#resultt-e-与-postfix-) |
 
 ## 合同

@@ -1,10 +1,10 @@
 # SPEC-0391: Codegen 测试诊断落盘与有界失败摘要
 
-> **性质**：测试基础设施修复合同 · **状态**：in-progress · **读取时机**：维护 codegen 测试输出时 · **唯一真源**：本 Spec
+> **性质**：测试基础设施修复合同 · **状态**：done · **读取时机**：维护 codegen 测试输出时 · **唯一真源**：本 Spec
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-TEST-0391` |
 | 所属 Phase | 测试基础设施；不改变语言 Phase |
 | 语言规范 | [Guide v0.47](../../guide/README.md) |

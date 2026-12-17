@@ -131,7 +131,7 @@ continue/break/return。SSA 查询定位实际 scan 函数，检查 provider 与
 head `d84051e2` 与 main `3f88b1aa` 的组合在 [run 42133927775](https://github.com/Halckon/Koven/actions/runs/42133927775)
 完成双宿主 check/Clippy，macOS 实际通过四项 oracle 校准及七项 Abort 前驱回归；
 Ubuntu 测试因 LLVM 包下载超时尚未启动，Preview 未执行，不记作组合验收通过。
-按用户最新要求，现基于 main `c80e9e38` 将 [SPEC-0390](../../specs/active/0390-prebuilt-ci-toolchain.md) 的
+按用户最新要求，现基于 main `c80e9e38` 将 [SPEC-0390](0390-prebuilt-ci-toolchain.md) 的
 已发布固定 digest 直接整合本 PR：Linux 核心 job 使用非 root 容器，保留原测试和
 macOS/Preview 门禁。三个 owner 测试/helper 文件与 `d84051e2` 逐字一致。
 
