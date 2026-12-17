@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="66544" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，841 份）</text>
+  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，842 份）</text>
   <rect x="66648" y="30" width="3184" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68240" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1486,6 +1486,7 @@
   <path d="M 12852 294 C 12852 326, 3084 1124, 3084 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8628 450 C 8628 482, 4140 500, 4140 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8628 450 C 8628 482, 3612 656, 3612 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8628 450 C 8628 482, 1236 1748, 1236 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13116 294 C 13116 326, 8628 344, 8628 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 656, 3348 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1506,6 +1507,7 @@
   <path d="M 2292 1386 C 2292 1418, 1236 2528, 1236 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 1542 C 1500 1574, 1236 1592, 1236 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 1680 C 1236 1712, 972 1748, 972 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1236 1680 C 1236 1712, 1236 1748, 1236 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 1854 C 972 1886, 2028 1904, 2028 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2010 C 2028 2042, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2010 C 2028 2042, 2556 2216, 2556 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5386,4 +5388,8 @@
   <text x="2820" y="2271" text-anchor="middle" font-size="13">SPEC-1017</text>
   <text x="2820" y="2289" text-anchor="middle" font-size="13">所有权影子中捕获冲突的 la</text>
   <text x="2820" y="2307" text-anchor="middle" font-size="13">mbda 不查体</text>
+  <rect x="1116" y="1780" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1236" y="1803" text-anchor="middle" font-size="13">SPEC-1018</text>
+  <text x="1236" y="1821" text-anchor="middle" font-size="13">所有权影子中循环内借用局部计</text>
+  <text x="1236" y="1839" text-anchor="middle" font-size="13">为前端不支持</text>
 </svg>
