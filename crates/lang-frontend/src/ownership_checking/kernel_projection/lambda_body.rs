@@ -152,6 +152,12 @@ impl Builder<'_> {
         if binding == Binding::Shared {
             self.locals[local].root = Root::Shared;
         }
+        // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换与独占再借，不能移出（前端 L0133）
+        // （SPEC-1020）。
+        if binding == Binding::Mutating && copyable.is_none() {
+            self.locals[local].root = Root::Exclusive;
+            self.exclusive.push(local);
+        }
         self.push(Op::Init(local), span);
         if binding == Binding::Moved && copyable.is_none() {
             self.owned_captures.push(local);
@@ -210,13 +216,13 @@ impl Builder<'_> {
                 }
             }
         }
-        // 以移动专属共享捕获为根（名称或字段链）的 `&` 实参：体内的根是不可变的 Shared 根，独占借用
-        // 由内核拒绝（前端 L0135 在 `&`）（SPEC-1013）。Copyable 捕获在体内不跟踪，用户方法的 Inout
+        // 以移动专属共享捕获为根（名称、字段链或直接下标）的 `&` 实参：体内的根是不可变的 Shared
+        // 根，独占借用由内核拒绝（前端 L0135 在 `&`）（SPEC-1013、SPEC-1019）。Copyable 捕获在体内不跟踪，用户方法的 Inout
         // receiver 仍报告范围外。
         for argument in self.inout_arguments(span)? {
             let root = match self.symbol_of(argument)? {
                 Some(symbol) => Some(symbol),
-                None => self.field_chain_root(argument)?,
+                None => self.written_root(argument)?,
             };
             if let Some(root) = root
                 && captures.contains(&(root, Binding::Shared))

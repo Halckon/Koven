@@ -158,12 +158,10 @@ fn with_value_borrows_the_map_while_its_action_runs() {
             "fun f(own r: R) { $M val ok = map.withValue(1, { item -> eatr(r) }) }",
             Some(("MOVE_BORROWED", 111)),
         ),
-    ]);
-    // 前端接受给捕获的 `var` 重新赋值；lambda 体写捕获 place 沿用既有闸门，报告范围外。
-    assert_eq!(
-        projected(
-            "fun f() { $M var other = R(3); val ok = map.withValue(1, { item -> other = R(4) }) }"
+        // 前端接受给捕获的 `var` 重新赋值：移动专属的 mutating 捕获在体内按独占槽替换（SPEC-1020）。
+        (
+            "fun f() { $M var other = R(3); val ok = map.withValue(1, { item -> other = R(4) }) }",
+            None,
         ),
-        Err("general: lambda writes a captured place".into())
-    );
+    ]);
 }

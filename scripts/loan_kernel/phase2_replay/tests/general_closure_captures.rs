@@ -302,14 +302,107 @@ fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
             Some(("LOAN_IMMUTABLE", 27)),
         ),
     ]);
-    // Copyable 捕获（体内不跟踪）、move lambda 的捕获与下标目标仍为范围外。
+    // Copyable 捕获（体内不跟踪）与 move lambda 的捕获仍为范围外。
     for function in [
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
         "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
-        "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn a_move_only_var_capture_is_replaced_in_the_body() {
+    // SPEC-1020：lambda 体内直接赋值 `var` 的移动专属捕获，外层按独占捕获，体内与 Inout 形参相同：
+    // 可整值替换，捕获期间外层的借用与之冲突，替换后的值在 lambda 之后可用。
+    judged(&[
+        ("fun f() { var x = Res(1); run({ x = Res(2) }) }", None),
+        (
+            "fun f() { var x = Res(1); run({ x = Res(2) }); look(x) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(1); run({ look(x); x = Res(2) }) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(1); run({ x = Res(2) }); eat(x) }",
+            None,
+        ),
+        (
+            "fun f(c: Boolean) { var x = Res(1); while (c) { run({ x = Res(2) }) }; look(x) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(1); eat(x); run({ x = Res(2) }) }",
+            Some(("LOAN_UNAVAILABLE", 40)),
+        ),
+        (
+            "fun f() { var x = Res(1); withr({ x = Res(2) }, x) }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+        (
+            "fun f() { var x = Res(1); withi({ x = Res(2) }, &x) }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+        (
+            "fun f() { var x = Res(1); val y = Res(2); run({ x = y }); look(y) }",
+            Some(("MOVE_BORROWED", 52)),
+        ),
+    ]);
+    // 体内移出捕获（前端 L0133）与独占借用捕获（前端 L0135）仍为范围外。
+    for function in [
+        "fun f() { var x = Res(1); run({ eat(x); x = Res(2) }) }",
+        "fun f() { var x = Res(1); run({ x = Res(2); bump(&x) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn an_element_borrow_of_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1019：直接下标的 `&` 实参以移动专属共享捕获为根时，与名称、字段链（SPEC-1013）相同，
+    // 体内的根是不可变的 Shared 根，独占借用由内核拒绝；前端 L0135 在 `&`（借用形参为 L0134）。
+    // 前端在 `&` 处报告，下标表达式的求值次序不影响首条诊断，下标提到体内局部同样判定。
+    judged(&[
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 53)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); bump(&xs[0]) }); look(xs[0]) }",
+            Some(("LOAN_IMMUTABLE", 66)),
+        ),
+        (
+            "fun f(i: Int) { var xs = mutableListOf(Res(1)); run({ bump(&xs[i]) }) }",
+            Some(("LOAN_IMMUTABLE", 59)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ val k = 0; bump(&xs[k]) }) }",
+            Some(("LOAN_IMMUTABLE", 64)),
+        ),
+        (
+            "fun f() { var ns = mutableListOf(1); run({ bumpi(&ns[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 49)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ run({ bump(&xs[0]) }) }) }",
+            Some(("LOAN_IMMUTABLE", 59)),
+        ),
+        (
+            "fun f(xs: MutableList<Res>) { run({ bump(&xs[0]) }) }",
+            Some(("LOAN_IMMUTABLE", 41)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ val ys = xs; bump(&xs[0]) }) }",
+            Some(("MOVE_BORROWED", 57)),
+        ),
+        // 体内局部为根的下标照普通函数判定。
+        (
+            "fun f() { run({ var ys = mutableListOf(Res(2)); bump(&ys[0]); look(ys[0]) }) }",
+            None,
+        ),
+    ]);
 }
 
 #[test]
