@@ -1,0 +1,14 @@
+class Counter(var n: Int)
+
+fun applyTwice(inout c: Counter, step: (inout Counter) -> Unit): Unit {
+    step(&c)
+    step(&c)
+}
+
+fun main(): Unit {
+    var c = Counter(1)
+    applyTwice(&c, { target -> target.n = target.n + 2 })
+    if (c.n == 5) {
+        println("inout-lambda")
+    }
+}

@@ -32,6 +32,9 @@ CONFORMANCE_PROGRAMS = {
     "query_pipeline": "countBy",
     "dag_refcount": "Edge.describe",
     "worker_pipeline": "runImplicitJoin",
+    "text_pipeline_v2": "formatSummary",
+    "enum_resource_custody": "dispatch",
+    "net_listener_lifecycle": "probeListener",
 }
 CASES = {"clean", "user", "runtime", "drop", "leak"}
 

@@ -1,0 +1,9 @@
+value class Point(val x: Int, val y: Int)
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    if (same(3, 3) && same("ok", "ok") && same(Point(1, 2), Point(1, 2)) && !same(Point(1, 2), Point(1, 3))) {
+        println("eq-bound")
+    }
+}

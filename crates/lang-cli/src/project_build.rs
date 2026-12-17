@@ -94,6 +94,10 @@ pub(crate) struct ProjectResourceSources {
     pub(crate) user_pair: Option<[SourceId; 2]>,
     pub(crate) users: Vec<SourceId>,
     pub(crate) standard: Vec<SourceId>,
+    // Host-issued root source IDs for production only; test discovery never gets this capability.
+    pub(crate) production_loop_roots: Option<Vec<SourceId>>,
+    /// Exact embedded builtin Result source authorized during registry setup.
+    pub(crate) builtin_result: Option<SourceId>,
 }
 
 /// 加载显式 project source set，追加标准源并完成名称前缀；build/run 与 `check` 共用。
@@ -220,10 +224,15 @@ fn prepare_unit(
         } else {
             (Vec::new(), Vec::new())
         };
+        let builtin_result = name_environment
+            .builtin_source()
+            .filter(|id| standard.contains(id) && !users.contains(id));
         ProjectResourceSources {
             user_pair,
             users,
             standard,
+            production_loop_roots: (mode == ProjectMode::Production).then(|| root_sources.clone()),
+            builtin_result,
         }
     });
     let snapshot =

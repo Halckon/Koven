@@ -100,6 +100,7 @@ impl DropPlanner<'_, '_> {
         let single_plan = base.single_continuation;
         let multi_plan = base.multi_continuation;
         let mut branch_states = Vec::new();
+        let mut result_take = None;
         let mut then_terminated = false;
         let mut else_terminated = false;
         let branch_fact_start = self.facts.len();
@@ -127,7 +128,15 @@ impl DropPlanner<'_, '_> {
                 .arm(pick, 0, self.facts.len(), &then_state);
             self.lexical_replacement
                 .start_arm(0, &self.iteration_actions);
+            let tested = if reaches_else {
+                self.begin_result_test(id, &then_state)
+            } else {
+                None
+            };
             let evaluated = self.evaluate_control_body(then_branch, branch_usage, &mut then_state);
+            if tested.is_some() && evaluated.is_err() {
+                self.partial_resource.when_arm = None;
+            }
             self.leave_root_branch_arm(id, 0);
             let (then_tail, then_result) = evaluated?;
             then_terminated = !then_result.continues;
@@ -161,6 +170,9 @@ impl DropPlanner<'_, '_> {
                 &then_state,
                 &self.iteration_actions,
             );
+            result_take = tested.filter(|&initializer| {
+                self.finish_result_test(initializer, state, &then_state) && then_result.continues
+            });
             if then_result.continues {
                 branch_states.push(then_state);
             }
@@ -231,6 +243,9 @@ impl DropPlanner<'_, '_> {
                     &self.iteration_actions,
                 );
                 if else_result.continues {
+                    if result_take.is_some() && self.function_tail == Some(id) {
+                        self.drop_retained_result(id, state, &mut else_state);
+                    }
                     branch_states.push(else_state);
                 }
                 if let Some(choice) = &mut self.owner_choice {
@@ -285,6 +300,9 @@ impl DropPlanner<'_, '_> {
                     .map(|_| self.iteration_actions.finite_cleanup_checkpoint());
                 self.drop_branch_entry(id, 1, &[], &mut implicit);
                 self.drop_branch_exit(id, 1, &mut implicit);
+                if result_take.is_some() && self.function_tail == Some(id) {
+                    self.drop_retained_result(id, state, &mut implicit);
+                }
                 self.conditional_break_implicit(id, true, &implicit);
                 if let Some(start) = skipped {
                     self.observe_skipped_direct(start, &implicit);
@@ -411,6 +429,24 @@ impl DropPlanner<'_, '_> {
             &self.facts,
         );
         if reaches_then && reaches_else && !then_terminated && !else_terminated {
+            // Keep the untouched owner until the real lexical exit. Reuse the
+            // two-edge certificate only for a direct, checked payload take.
+            if self.function_tail != Some(id)
+                && let Some(take) = result_take
+                && let [incoming] = state.values.as_slice()
+                && let [taken, retained] = branch_states.as_slice()
+                && super::super::partial_resource::settled(retained)
+            {
+                self.partial_resource.when_join = super::super::when_resource::Candidate::observe(
+                    self.checker,
+                    &self.loan_region_index,
+                    id,
+                    (0, 1, take),
+                    incoming,
+                    (state, taken, retained),
+                )
+                .map(Box::new);
+            }
             self.partial_resource.observe_if(
                 self.checker,
                 id,

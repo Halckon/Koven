@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="66544" height="18238" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，831 份）</text>
+  <text x="33312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，836 份）</text>
   <rect x="66648" y="30" width="3184" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68240" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1491,13 +1491,21 @@
   <path d="M 4140 588 C 4140 620, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3612 656, 3612 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3084 968, 3084 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4140 588 C 4140 620, 1236 1592, 1236 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4140 588 C 4140 620, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 762 C 3348 794, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 762 C 3348 794, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 918 C 3348 950, 3084 968, 3084 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 918 C 3348 950, 3348 1124, 3348 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 762 C 3612 794, 3084 968, 3084 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 1074 C 3084 1106, 3084 1124, 3084 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 1074 C 3084 1106, 3348 1124, 3348 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3348 1230 C 3348 1262, 2292 1280, 2292 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 1386 C 2292 1418, 1500 1436, 1500 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 1542 C 1500 1574, 1236 1592, 1236 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1236 1680 C 1236 1712, 972 1748, 972 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 972 1854 C 972 1886, 2028 1904, 2028 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 2010 C 2028 2042, 2028 2060, 2028 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5330,4 +5338,23 @@
   <text x="2292" y="1335" text-anchor="middle" font-size="13">SPEC-1007</text>
   <text x="2292" y="1353" text-anchor="middle" font-size="13">所有权影子中移动专属字段的写</text>
   <text x="2292" y="1371" text-anchor="middle" font-size="13">入</text>
+  <rect x="1380" y="1468" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="1491" text-anchor="middle" font-size="13">SPEC-1008</text>
+  <text x="1500" y="1509" text-anchor="middle" font-size="13">所有权影子中以移动专属元素下</text>
+  <text x="1500" y="1527" text-anchor="middle" font-size="13">标为初值的借用局部</text>
+  <rect x="1116" y="1624" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1236" y="1647" text-anchor="middle" font-size="13">SPEC-1009</text>
+  <text x="1236" y="1665" text-anchor="middle" font-size="13">所有权影子中循环内的分量移出</text>
+  <rect x="852" y="1780" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="972" y="1803" text-anchor="middle" font-size="13">SPEC-1010</text>
+  <text x="972" y="1821" text-anchor="middle" font-size="13">所有权影子中的嵌套 lamb</text>
+  <text x="972" y="1839" text-anchor="middle" font-size="13">da</text>
+  <rect x="1908" y="1936" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="1959" text-anchor="middle" font-size="13">SPEC-1011</text>
+  <text x="2028" y="1977" text-anchor="middle" font-size="13">所有权影子中 lambda </text>
+  <text x="2028" y="1995" text-anchor="middle" font-size="13">体内经共享捕获的字段写入</text>
+  <rect x="1908" y="2092" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="2115" text-anchor="middle" font-size="13">SPEC-1012</text>
+  <text x="2028" y="2133" text-anchor="middle" font-size="13">所有权影子中循环内 lamb</text>
+  <text x="2028" y="2151" text-anchor="middle" font-size="13">da 的首轮不可用捕获</text>
 </svg>

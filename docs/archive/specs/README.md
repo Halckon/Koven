@@ -1,5 +1,15 @@
 # 完成 Specs
 
+- [SPEC-1012](1012-ownership-shadow-loop-lambda-unavailable-capture.md)：循环内形成的 lambda 的捕获首轮已不可用时忽略其体的拒绝；内核报告拒绝是否来自首轮。
+
+- [SPEC-1011](1011-ownership-shadow-captured-field-writes.md)：lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝。
+
+- [SPEC-1010](1010-ownership-shadow-nested-lambdas.md)：嵌套 lambda 随外层体投影；嵌套 lambda 内的赋值仍为范围外。
+
+- [SPEC-1009](1009-ownership-shadow-component-move-in-loop.md)：循环内的分量移出不再报告范围外。
+
+- [SPEC-1008](1008-ownership-shadow-borrow-local-element-move.md)：以移动专属元素下标为初值的借用局部按普通 `val` 的元素移出投影。
+
 - [SPEC-1007](1007-ownership-shadow-move-only-field-writes.md)：移动专属一级字段的写入照常投影，右值先移入字段。
 
 - [SPEC-1006](1006-ownership-shadow-multi-block-loop-condition.md)：条件跨多块的循环，循环之后同样见一轮循环体中的移出。

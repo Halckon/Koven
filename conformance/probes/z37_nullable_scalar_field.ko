@@ -1,0 +1,11 @@
+class Score(val v: Int?)
+
+fun main(): Unit {
+    val a = Score(null)
+    val b = Score(8)
+    val first = a.v ?: 3
+    val second = b.v ?: 0
+    if (first == 3 && second == 8) {
+        println("null-field")
+    }
+}

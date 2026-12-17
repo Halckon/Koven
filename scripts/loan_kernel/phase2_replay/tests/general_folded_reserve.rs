@@ -39,9 +39,18 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
 #[test]
 fn later_shared_uses_of_a_folded_member_root_are_projected() {
     for (function, expected) in [
-        ("fun f() { val h = H(R(1), R(2)); gi(h.a.id, look(h.b)) }", None),
-        ("fun f() { val h = H(R(1), R(2)); gi(h.a.id, lookh(h)) }", None),
-        ("fun f() { val h = H(R(1), R(2)); gi(h.a.id, look(h.a)) }", None),
+        (
+            "fun f() { val h = H(R(1), R(2)); gi(h.a.id, look(h.b)) }",
+            None,
+        ),
+        (
+            "fun f() { val h = H(R(1), R(2)); gi(h.a.id, lookh(h)) }",
+            None,
+        ),
+        (
+            "fun f() { val h = H(R(1), R(2)); gi(h.a.id, look(h.a)) }",
+            None,
+        ),
         ("fun f(e: H) { gi(e.a.id, look(e.b)) }", None),
         (
             "fun f(c: Boolean) { val h = H(R(1), R(2)); gi(h.a.id, if (c) { lookh(h) } else { 2 }) }",

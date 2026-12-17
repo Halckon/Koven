@@ -1,0 +1,4 @@
+fun main(): Unit {
+    val (a, b) = 42
+    println("${a}")
+}

@@ -584,15 +584,33 @@ pub fn check_flow_in_loop_order(
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> Result<(), Failure> {
-    validate_locals(&input, true)?;
-    let mut first = None;
-    let needs_witness = inspect_flow(&input, |block, state| {
-        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
-    })?;
-    if needs_witness {
-        return checked_verdict(&input, first, needs_witness);
+    check_flow_in_loop_order_with_round(input, quiet, bodies).0
+}
+
+/// 同 [`check_flow_in_loop_order`]，另报告所选拒绝是否来自前端视角的首轮（循环体按循环前状态检查
+/// 的一轮；没有循环时总是首轮）。只经回边造成的拒绝与需要见证的判定为 false（SPEC-1012）。
+pub fn check_flow_in_loop_order_with_round(
+    input: Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+) -> (Result<(), Failure>, bool) {
+    if let Err(failure) = validate_locals(&input, true) {
+        return (Err(failure), false);
     }
-    verdict(loop_order::reorder(&input, first, quiet, bodies)?)
+    let mut first = None;
+    let needs_witness = match inspect_flow(&input, |block, state| {
+        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
+    }) {
+        Ok(needs_witness) => needs_witness,
+        Err(failure) => return (Err(failure), false),
+    };
+    if needs_witness {
+        return (checked_verdict(&input, first, needs_witness), false);
+    }
+    match loop_order::reorder(&input, first, quiet, bodies) {
+        Ok((rejection, first_round)) => (verdict(rejection), first_round),
+        Err(failure) => (Err(failure), false),
+    }
 }
 
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。

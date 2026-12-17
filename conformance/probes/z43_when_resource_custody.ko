@@ -1,0 +1,21 @@
+class R(val n: String) { deinit() { println("drop " + this.n) } }
+enum class Msg { Two(a: R, b: R), Live(other: R) }
+fun keep(own r: R): Unit { println("keep " + r.n) }
+fun take(own m: Msg): Unit {
+    val tail = R("tail")
+    when (m) {
+        is Msg.Two -> { val a = m.a; keep(a) }
+        is Msg.Live -> println("live")
+    }
+    println("after when")
+}
+fun visit(items: List<Int>): Unit {
+    for (item in items) { println("${item}") }
+}
+fun main(): Unit {
+    visit(listOf(7, 8))
+    take(Msg.Two(R("a"), R("b")))
+    println("between")
+    take(Msg.Live(R("other")))
+    println("done")
+}

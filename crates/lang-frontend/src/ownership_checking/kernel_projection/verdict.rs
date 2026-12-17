@@ -1,0 +1,99 @@
+//! 投影的合并判定：外层与各 lambda 体的内核输入依次检查，按前端的捕获检查次序与循环报告次序
+//! 合并为一个判定（SPEC-0990、SPEC-0996、SPEC-1012）。
+use super::Projection;
+use lang_frontend_kernel::Failure;
+use lang_frontend_kernel::input::{BlockId, Input, Span};
+use lang_frontend_kernel::ownership::{
+    check_flow_in_loop_order, check_flow_in_loop_order_with_round,
+};
+
+impl Projection {
+    /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
+    /// 轨迹的测试使用。
+    pub fn single(&self) -> Result<&Input, String> {
+        if self.lambdas.is_empty() {
+            Ok(&self.input)
+        } else {
+            Err("general: projection has lambda bodies; use the combined verdict".into())
+        }
+    }
+
+    /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
+    /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
+    ///
+    /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
+    /// （SPEC-0990）：外层因不可用被拒绝在某个 lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
+    /// 其范围外等非拒绝失败依旧优先；其中嵌套的 lambda 的体同样忽略（SPEC-1010）。循环内形成的
+    /// lambda 只在外层的拒绝来自首轮时适用（SPEC-1012）：那时捕获首轮已不可用，前端同样不查体；
+    /// 只经回边造成的不可用（如 move 捕获在形成处的移出到下一轮）前端首轮照常检查体。
+    ///
+    /// 前端的循环体（含其中 lambda 的体）有错误时不做该循环的回边检查（SPEC-0996）：lambda 的体被
+    /// 拒绝时，把形成处词法外层的循环头交给外层检查。
+    pub fn check(&self) -> Result<(), Failure> {
+        let bodies: Vec<_> = self
+            .lambdas
+            .iter()
+            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[], &lambda.bodies))
+            .collect();
+        let quiet: Vec<BlockId> = self
+            .lambdas
+            .iter()
+            .zip(&bodies)
+            .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
+            .flat_map(|(lambda, _)| lambda.loops.iter().copied())
+            .collect();
+        let (outer, first_round) =
+            check_flow_in_loop_order_with_round(self.input.clone(), &quiet, &self.bodies);
+        let failed_capture = match &outer {
+            Err(Failure::Reject { code, span, .. })
+                if matches!(*code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") =>
+            {
+                Some(*span)
+            }
+            _ => None,
+        };
+        // 不查体的 lambda 的区间：其中嵌套的 lambda 的体同样不查（前端不进入这个体）。
+        let unchecked: Vec<Span> = self
+            .lambdas
+            .iter()
+            .filter(|lambda| {
+                let formed = lambda.formed;
+                failed_capture.is_some_and(|at| {
+                    formed.start <= at.start
+                        && at.end <= formed.end
+                        && (!lambda.looped || first_round)
+                })
+            })
+            .map(|lambda| lambda.formed)
+            .collect();
+        let mut first: Option<Failure> = None;
+        let lambdas = self.lambdas.iter().zip(bodies).map(|(lambda, body)| {
+            let formed = lambda.formed;
+            let skipped = unchecked
+                .iter()
+                .any(|outer| outer.start <= formed.start && formed.end <= outer.end);
+            (body, skipped)
+        });
+        for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
+            // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
+            match verdict {
+                Ok(()) => {}
+                Err(Failure::Reject { .. }) if unchecked => {}
+                Err(reject @ Failure::Reject { .. }) => {
+                    let earlier = match (&first, &reject) {
+                        (None, _) => true,
+                        (Some(Failure::Reject { span: old, .. }), Failure::Reject { span, .. }) => {
+                            span.start < old.start
+                        }
+                        _ => false,
+                    };
+                    if earlier {
+                        first = Some(reject);
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+}

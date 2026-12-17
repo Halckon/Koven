@@ -27,7 +27,7 @@ class BenchRunTests(unittest.TestCase):
 
     def test_inputs_are_tied_to_source_and_oracle_and_worker_is_separate(self):
         items = bench.load_programs(ROOT, [])
-        self.assertEqual(len(items), 10)
+        self.assertEqual(len(items), 13)
         self.assertFalse(items["worker_pipeline"].identity["runtime_aggregate"])
         with self.assertRaises(ValueError):
             bench.load_programs(ROOT, ["../etc"])

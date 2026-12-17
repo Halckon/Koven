@@ -352,7 +352,10 @@ fn a_rejected_right_hand_side_skips_the_target_check() {
             "fun f(c: C, own x: R) { eat(x); c.n = eat(x) }",
             Some(("MOVE_UNAVAILABLE", 42)),
         ),
-        ("fun f(c: C, own x: R) { eat(x); c.r = x }", Some(("MOVE_UNAVAILABLE", 38))),
+        (
+            "fun f(c: C, own x: R) { eat(x); c.r = x }",
+            Some(("MOVE_UNAVAILABLE", 38)),
+        ),
         ("fun f(c: C, x: R) { c.r = x }", Some(("MOVE_BORROWED", 26))),
         (
             "fun f(own x: R) { $C borrow val y = c.r; eat(x); c.r = x; lookrr(y) }",
