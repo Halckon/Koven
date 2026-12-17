@@ -167,11 +167,17 @@ impl Builder<'_> {
                     continue;
                 }
                 // 以跟踪槽捕获为根的字段链（SPEC-1011）或直接下标（SPEC-1014）：捕获保持共享，体内按
-                // 不可变的 Shared 根投影写入，由内核拒绝（前端 L0135 在赋值目标）。其余目标报告范围外。
+                // 不可变的 Shared 根投影写入，由内核拒绝（前端 L0135 在赋值目标）。根在 lambda 内声明的
+                // 目标同样由体内检查处理（SPEC-1016）。其余目标报告范围外。
                 let root = self.written_root(target)?;
                 if captures.iter().any(|capture| {
                     Some(capture.symbol) == root && matches!(capture.value, Val::Place(..))
                 }) {
+                    continue;
+                }
+                if let Some(root) = root
+                    && self.declared_within(root, span)?
+                {
                     continue;
                 }
                 return Err("general: lambda writes a captured place".into());

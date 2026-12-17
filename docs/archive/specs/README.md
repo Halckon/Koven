@@ -2,6 +2,8 @@
 
 - [SPEC-1017](1017-ownership-shadow-conflicting-capture-unchecked-body.md)：lambda 捕获在形成处与持有中的借用冲突时忽略其体的拒绝。
 
+- [SPEC-1016](1016-ownership-shadow-body-rooted-lambda-writes.md)：lambda 体内根在 lambda 内声明的字段写、元素写与 `&` 实参由体的投影判定。
+
 - [SPEC-1015](1015-ownership-shadow-nested-field-writes.md)：多级字段链的赋值在链的可写规则与一级字段相同时按一级字段投影为写入。
 
 - [SPEC-1014](1014-ownership-shadow-captured-element-writes.md)：lambda 体内对共享捕获的直接下标赋值（下标与右值不提到局部）由内核按 Shared 根拒绝。

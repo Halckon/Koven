@@ -321,9 +321,9 @@ fn lambdas_inside_an_index_stay_out_of_scope() {
 
 #[test]
 fn writes_outside_the_body_stay_out_of_scope() {
-    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到；字段等其他形状的赋值目标
-    // 同样报告范围外（前端接受）。
-    let function = "fun f() { run({ val c = Box2(Res(3), 4); c.n = 5 }) }";
+    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到（前端 L0135）。根在 lambda 内
+    // 声明的字段等赋值目标由体的投影判定（SPEC-1016，见 general_closure_captures）。
+    let function = "fun f() { var n = 1; run({ bumpi(&n) }) }";
     assert!(projected(function).is_err(), "{function}");
 }
 
