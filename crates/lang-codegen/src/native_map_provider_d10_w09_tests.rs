@@ -167,7 +167,8 @@ pub(crate) mod local_arguments {
     use crate::{
         native_tests::emit_link_and_run,
         ssa::map_provider_exits_pipeline_tests::{
-            local_argument_sources, local_generic_argument_sources,
+            local_argument_sources, local_generic_argument_prerequisite_sources,
+            local_generic_argument_sources,
         },
     };
     fn run_core(unit: bool) {
@@ -203,6 +204,21 @@ pub(crate) mod local_arguments {
             );
         }
     }
+    fn run_prerequisites(unit: bool) {
+        for (label, source, golden) in local_generic_argument_prerequisite_sources() {
+            let output = if unit {
+                run_unit(&label, &source)
+            } else {
+                emit_link_and_run("provider.ko", &source, "entry")
+            };
+            assert_result(
+                &label,
+                if unit { "unit" } else { "single" },
+                &output,
+                &golden,
+            );
+        }
+    }
     #[test]
     fn single_local_argument_sources_keep_exact_native_order_and_cleanup() {
         run_core(false);
@@ -218,6 +234,14 @@ pub(crate) mod local_arguments {
     #[test]
     fn unit_generic_wrapper_sources_keep_exact_native_order_and_cleanup() {
         run_wrapper(true);
+    }
+    #[test]
+    fn single_generic_consume_prerequisites_keep_exact_native_order_and_cleanup() {
+        run_prerequisites(false);
+    }
+    #[test]
+    fn unit_generic_consume_prerequisites_keep_exact_native_order_and_cleanup() {
+        run_prerequisites(true);
     }
 }
 
