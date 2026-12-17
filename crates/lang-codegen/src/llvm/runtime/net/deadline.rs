@@ -155,8 +155,9 @@ impl<'ctx> Natives<'ctx> {
     }
 
     /// 生成等待循环并返回循环头；调用方自己跳入循环头，EAGAIN／EINTR 时也跳回它。返回时 builder 位于
-    /// `poll` 报告就绪的块。`deadline` 为 `None` 时无限等待。到期跳到 `timed_out`；时钟或 `poll`
-    /// 失败（errno 已设）跳到 `failed`，由调用方按 errno 分类（必要时先关闭描述符）。
+    /// `poll` 报告就绪的块。`deadline` 为 `None` 时无限等待。`exits` 为 `(timed_out, failed)`：到期跳到
+    /// `timed_out`；时钟或 `poll` 失败（errno 已设）跳到 `failed`，由调用方按 errno 分类（必要时先关闭
+    /// 描述符）。
     pub(super) fn emit_wait(
         &self,
         b: &Builder<'ctx>,
@@ -164,9 +165,9 @@ impl<'ctx> Natives<'ctx> {
         descriptor: IntValue<'ctx>,
         events: i16,
         deadline: Option<IntValue<'ctx>>,
-        timed_out: BasicBlock<'ctx>,
-        failed: BasicBlock<'ctx>,
+        exits: (BasicBlock<'ctx>, BasicBlock<'ctx>),
     ) -> Result<BasicBlock<'ctx>, LlvmAdapterError> {
+        let (timed_out, failed) = exits;
         let long = self.long;
         let block = |name| self.context.append_basic_block(function, name);
         let head = block("wait");
@@ -282,8 +283,7 @@ impl<'ctx> Natives<'ctx> {
             descriptor,
             events,
             Some(deadline),
-            timed_out,
-            wait_failed,
+            (timed_out, wait_failed),
         )?;
         let ready = b.get_insert_block().expect("wait ready block");
         b.position_at_end(attempt);

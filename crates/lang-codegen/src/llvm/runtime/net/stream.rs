@@ -237,8 +237,7 @@ impl<'ctx> Natives<'ctx> {
                     descriptor,
                     libc::POLLOUT,
                     Some(deadline),
-                    timed_out,
-                    failed,
+                    (timed_out, failed),
                 )?;
                 let pending_error = self.pending_socket_error(b, function, descriptor, failed)?;
                 let clean = b.build_int_compare(
@@ -321,8 +320,7 @@ impl<'ctx> Natives<'ctx> {
             fd,
             libc::POLLIN,
             deadline,
-            timed_out,
-            wait_failed,
+            (timed_out, wait_failed),
         )?;
         let null = pointer.const_null();
         #[cfg(target_os = "linux")]
