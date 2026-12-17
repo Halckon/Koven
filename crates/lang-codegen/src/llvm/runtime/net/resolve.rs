@@ -132,7 +132,7 @@ impl<'ctx> Natives<'ctx> {
         let cursor = entry_alloca(b, pointer, "addrinfo_cursor")?;
         let count = entry_alloca(b, long, "count")?;
         let index = entry_alloca(b, long, "index")?;
-        let record_size = long.const_int(LOCAL_ADDR_SIZE, false);
+        let record_size = long.const_int(ENDPOINT_SIZE, false);
         let raw_short =
             b.build_int_compare(IntPredicate::SLT, raw_length, record_size, "raw_short")?;
         let host_empty = b.build_int_compare(
@@ -269,7 +269,7 @@ impl<'ctx> Natives<'ctx> {
                     self.byte_slot(b, record, 7)?,
                     1,
                     byte.const_zero(),
-                    long.const_int(LOCAL_ADDR_SIZE - 7, false),
+                    long.const_int(ENDPOINT_SIZE - 7, false),
                 )?;
             }
             b.build_store(index, long.const_zero())?;
@@ -352,7 +352,7 @@ impl<'ctx> Natives<'ctx> {
         name: &str,
     ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
         // SAFETY: `host_end` is at most HOST_LIMIT inside the HOST_BUFFER alloca; record offsets are
-        // below capacity * LOCAL_ADDR_SIZE ≤ raw_len, which the caller's array length bounds.
+        // below capacity * ENDPOINT_SIZE ≤ raw_len, which the caller's array length bounds.
         Ok(unsafe { b.build_in_bounds_gep(self.byte, base, &[offset], name)? })
     }
 

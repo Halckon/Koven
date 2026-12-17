@@ -32,12 +32,15 @@ pub enum StandardPrimitiveKind {
     /// SPEC-0926：`koven.io.File` 的宿主文件原语。
     File(FileOperation),
     /// SPEC-0927: `netTcpOpen(high, low, familyPort)`：socket + 选项 + bind + listen；`familyPort` 为
-    /// `family << 16 | port`。返回描述符或负状态码，失败时入口内已关闭描述符。
+    /// `family << 16 | port`，SPEC-1033（NET3）起为 Long，高 32 位携带 IPv6 scope id
+    /// （`scope << 32 | family << 16 | port`，IPv4 与无 scope 的 IPv6 为 0）。返回描述符或负状态码，
+    /// 失败时入口内已关闭描述符。
     NetTcpOpen,
     /// SPEC-0927: 把 `NetTcpOpen` 刚返回的非负描述符收为 `NetHandle` token。
     NetAdopt,
     /// SPEC-0927: `netLocalAddr(handle, &raw)`：共享借用 token、独占借用 `Array<UByte>`，一次
     /// getsockname 把完整本端地址写入数组前缀；返回 0 或负状态码，状态与地址数据分开交回。
+    /// SPEC-1033（NET3）起前缀为 23 字节，`raw[19..23)` 为网络序 IPv6 scope id（IPv4 为 0）。
     NetLocalAddr,
     /// SPEC-0927: 消费 token，恰好一次调用宿主 close 并返回状态码。
     NetClose,
@@ -64,7 +67,8 @@ pub enum StandardPrimitiveKind {
     /// token 与数组共享借用，返回发送计数或负状态码。
     NetSendTo,
     /// NET2: `netReceiveFrom(handle, &buffer, &raw)`：取走一个数据报写入 `buffer` 前缀，来源端点按
-    /// `NetLocalAddr` 的编码写入 `raw[0..19)`、截断标志写入 `raw[19]`；两个数组都独占借用。
+    /// `NetLocalAddr` 的编码写入 `raw[0..23)`、截断标志写入 `raw[23]`（SPEC-1033 前为 19／`raw[19]`）；
+    /// 两个数组都独占借用。
     NetReceiveFrom,
     /// SPEC-1031（NET3）: `netWriteRange(handle, bytes, start, end)`：同 `NetWrite`，只发送半开区间
     /// `bytes[start, end)`；区间越界返回 InvalidInput、空区间返回 0，均不调用宿主。
@@ -82,7 +86,7 @@ pub enum StandardPrimitiveKind {
     /// `bytes[start, end)` 作为一个数据报发往对端；返回发送计数或负状态码。
     NetSend,
     /// SPEC-1032（NET3）: `netResolve(host, &raw)`：共享借用主机名、独占借用 `Array<UByte>`，一次
-    /// getaddrinfo 把去重后的地址按 `NetLocalAddr` 的 19 字节编码逐条写入数组（端口位为 0）；返回条数
+    /// getaddrinfo 把去重后的地址按 `NetLocalAddr` 的前 19 字节编码（不含 scope）逐条写入数组（端口位为 0）；返回条数
     /// 或负状态码。不取 token。
     NetResolve,
 }
@@ -241,27 +245,27 @@ impl StandardPrimitiveKind {
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
-            Self::NetTcpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetTcpOpen => (&[B(Long), B(Long), B(Long)], B(Long)),
             Self::NetAdopt => (&[B(Long)], NetHandle),
             Self::NetLocalAddr => (&[NetHandle, Bytes], B(Int)),
             Self::NetClose => (&[NetHandle], B(Int)),
-            Self::NetTcpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetTcpConnect => (&[B(Long), B(Long), B(Long)], B(Long)),
             Self::NetAccept => (&[NetHandle], B(Long)),
             Self::NetRead => (&[NetHandle, Bytes], B(Long)),
             Self::NetWrite => (&[NetHandle, Bytes, B(Int)], B(Long)),
             Self::NetShutdownWrite => (&[NetHandle], B(Int)),
             Self::NetPeerAddr => (&[NetHandle, Bytes], B(Int)),
-            Self::NetUdpOpen => (&[B(Long), B(Long), B(Int)], B(Long)),
-            Self::NetSendTo => (&[NetHandle, Bytes, B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetUdpOpen => (&[B(Long), B(Long), B(Long)], B(Long)),
+            Self::NetSendTo => (&[NetHandle, Bytes, B(Long), B(Long), B(Long)], B(Long)),
             Self::NetReceiveFrom => (&[NetHandle, Bytes, Bytes], B(Long)),
             Self::NetWriteRange | Self::NetReadRange | Self::NetSend => {
                 (&[NetHandle, Bytes, B(Int), B(Int)], B(Long))
             }
             Self::NetSendToRange => (
-                &[NetHandle, Bytes, B(Int), B(Int), B(Long), B(Long), B(Int)],
+                &[NetHandle, Bytes, B(Int), B(Int), B(Long), B(Long), B(Long)],
                 B(Long),
             ),
-            Self::NetUdpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetUdpConnect => (&[B(Long), B(Long), B(Long)], B(Long)),
             Self::NetResolve => (&[B(String), Bytes], B(Long)),
         }
     }

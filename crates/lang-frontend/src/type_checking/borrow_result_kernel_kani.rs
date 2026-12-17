@@ -22,7 +22,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
 /// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`，以及 SPEC-1031（NET3）的
 /// `netWriteRange`、`netReadRange`、`netSendToRange`、`netUdpConnect`、`netSend`（标签 44–48）
-/// 与 SPEC-1032（NET3）的 `netResolve`（标签 49）。
+/// 与 SPEC-1032（NET3）的 `netResolve`（标签 49）。SPEC-1033（NET3 scope）不新增原语，只把六个
+/// 端点原语的末位标量由 Int 改为 Long（高 32 位携带 IPv6 scope id），标签不变。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -248,10 +249,11 @@ fn verify_text_primitive_signatures_exhaustive() {
         | StandardPrimitiveKind::NetTcpConnect
         | StandardPrimitiveKind::NetUdpOpen
         | StandardPrimitiveKind::NetUdpConnect => {
+            // SPEC-1033：端点标量 `scope << 32 | family << 16 | port` 为 Long。
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
-                PrimitiveOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
             ));
             assert!(matches!(
                 result,
@@ -344,7 +346,7 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(matches!(
                 params[4],
-                PrimitiveOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
             ));
             assert!(matches!(
                 result,
@@ -416,7 +418,7 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(matches!(
                 params[6],
-                PrimitiveOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
             ));
             assert!(matches!(
                 result,

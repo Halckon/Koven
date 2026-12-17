@@ -1,6 +1,6 @@
 //! NET1 第 1 步：`TcpStream` 的建立 helper（Guide v0.87 网络 owner，SPEC-0971）。
 //!
-//! - `i64 koven.net.tcp_connect(i64 high, i64 low, i32 family_port)`：地址编码同 `tcp_open`；
+//! - `i64 koven.net.tcp_connect(i64 high, i64 low, i64 family_port)`：地址编码同 `tcp_open`；
 //!   socket（Linux 原子 `SOCK_CLOEXEC`）、macOS 补 `FD_CLOEXEC` 与 `SO_NOSIGPIPE`、一次 connect。
 //!   成功返回描述符。任一步失败都先取 errno 再关闭尚未发布的描述符，返回负状态码；
 //!   connect 遇 EINTR 同样关闭并返回 Other，不重连。
@@ -86,16 +86,16 @@ impl<'ctx> Natives<'ctx> {
         Ok(())
     }
 
-    /// `i64 koven.net.tcp_connect(i64 high, i64 low, i32 family_port)`。
+    /// `i64 koven.net.tcp_connect(i64 high, i64 low, i64 family_port)`。
     pub(super) fn define_tcp_connect(
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        let (int, long) = (self.int, self.long);
+        let long = self.long;
         let function = self.function(
             llvm,
             "koven.net.tcp_connect",
-            long.fn_type(&[long.into(), long.into(), int.into()], false),
+            long.fn_type(&[long.into(), long.into(), long.into()], false),
         );
         let high = function.get_nth_param(0).expect("high").into_int_value();
         let low = function.get_nth_param(1).expect("low").into_int_value();

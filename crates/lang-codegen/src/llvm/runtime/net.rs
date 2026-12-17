@@ -1,13 +1,15 @@
 //! SPEC-0927：`koven.net` 的宿主 socket 适配层（Guide 13 网络 owner）。
 //!
 //! 按 Z3，socket 相关的系统接口只在本模块声明。三个 helper 除 `local_addr` 的借用数组外只收发标量：
-//! - `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`：family 为 4 或 6，端口取低 16 位；
-//!   socket、`SO_REUSEADDR`、IPv6 时 `IPV6_V6ONLY`、bind、`listen(SOMAXCONN)`。成功返回描述符；
-//!   任一步失败时先关闭已创建的描述符，再返回负状态码。
+//! - `i64 koven.net.tcp_open(i64 high, i64 low, i64 family_port)`：端点字 `family_port` 的位 0..16 为
+//!   端口、位 16..32 为 family（4 或 6）、位 32..64 为 IPv6 scope id（SPEC-1033，写入 `sin6_scope_id`；
+//!   IPv4 时须为 0，否则 InvalidInput）；socket、`SO_REUSEADDR`、IPv6 时 `IPV6_V6ONLY`、bind、
+//!   `listen(SOMAXCONN)`。成功返回描述符；任一步失败时先关闭已创建的描述符，再返回负状态码。
 //! - `i32 koven.net.local_addr(i64 fd, ptr raw, i64 length)`：一次 getsockname，把完整本端地址写入
-//!   调用方独占借用的字节数组：`raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，其后为网络序地址
-//!   （IPv4 4 字节、IPv6 16 字节）。成功返回 0，失败返回负状态码；数组短于 19 字节时不做系统调用
-//!   并返回 InvalidInput。宿主给出非零 IPv6 scope id 时返回 Unsupported，不静默丢弃。不保留指针。
+//!   调用方独占借用的字节数组：`raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，`raw[3..19)` 为网络序地址
+//!   （IPv4 只用前 4 字节），`raw[19..23)` 为网络序 IPv6 scope id（IPv4 与无 scope 时为 0；SPEC-1033
+//!   前带 scope 的地址报 Unsupported）。成功返回 0，失败返回负状态码；数组短于 23 字节时不做系统调用
+//!   并返回 InvalidInput。不保留指针。
 //! - `i32 koven.net.close(i64 fd)`：恰好一次宿主 close，不对 EINTR 重试（描述符数字可能已被复用）；
 //!   `NetHandle` 的 drop glue 调用它并丢弃结果。
 //! - NET1 的 `koven.net.tcp_connect` 与 `koven.net.accept` 见 [`stream`]；`read`、`write`、
@@ -24,7 +26,8 @@
 //! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
 //! NET2 追加内部状态 -10（数据报过大，EMSGSIZE），`net.ko` 映射为 InvalidInput，不新增公开 case。
 //! NET3 追加 -12 HostNotFound 与只由 `resolve` 产生的内部状态 -13..-16（解析暂时失败、名字服务器失败、
-//! 内存不足、系统错误，`net.ko` 均公开为 Other）；-11 留给并行的超时工作。
+//! 内存不足、系统错误，`net.ko` 均公开为 Other）；-11 留给并行的超时工作。SPEC-1033 把 ENODEV 与 ENXIO
+//! （scope id 指向不存在的接口）归入 AddressNotAvailable。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -57,15 +60,22 @@ const DATAGRAM_TOO_LARGE: i32 = -10;
 const STORAGE_SIZE: u32 = 128;
 const IPV4_SIZE: u64 = 16;
 const IPV6_SIZE: u64 = 28;
-/// `netLocalAddr` 地址数组的最小长度：family、2 字节端口、16 字节 IPv6 地址。
-const LOCAL_ADDR_SIZE: u64 = 19;
+/// `sockaddr_in6.sin6_scope_id` 的偏移（两宿主相同，Linux 实测）；编译期按 libc 结构体核对。
+const SCOPE_OFFSET: u64 = 24;
+const _: () =
+    assert!(std::mem::offset_of!(libc::sockaddr_in6, sin6_scope_id) == SCOPE_OFFSET as usize);
+const _: () = assert!(std::mem::size_of::<libc::sockaddr_in6>() == IPV6_SIZE as usize);
+/// 不含 scope 的端点编码长度：family、2 字节端口、16 字节 IPv6 地址；也是 `resolve` 的条目长度。
+const ENDPOINT_SIZE: u64 = 19;
+/// `netLocalAddr` 地址数组的最小长度：端点编码加 4 字节网络序 IPv6 scope id（SPEC-1033）。
+const LOCAL_ADDR_SIZE: u64 = ENDPOINT_SIZE + 4;
 
 /// 已定义的网络 helper；adapter 与 drop glue 只经由这些函数访问宿主。
 pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) tcp_open: FunctionValue<'ctx>,
     pub(in crate::llvm) local_addr: FunctionValue<'ctx>,
     pub(in crate::llvm) close: FunctionValue<'ctx>,
-    /// NET1：`i64 koven.net.tcp_connect(i64 high, i64 low, i32 family_port)`。
+    /// NET1：`i64 koven.net.tcp_connect(i64 high, i64 low, i64 family_port)`。
     pub(in crate::llvm) tcp_connect: FunctionValue<'ctx>,
     /// NET1：`i64 koven.net.accept(i64 fd)`。
     pub(in crate::llvm) accept: FunctionValue<'ctx>,
@@ -77,9 +87,9 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) shutdown_write: FunctionValue<'ctx>,
     /// NET1：`i32 koven.net.peer_addr(i64 fd, ptr raw, i64 length)`。
     pub(in crate::llvm) peer_addr: FunctionValue<'ctx>,
-    /// NET2：`i64 koven.net.udp_open(i64 high, i64 low, i32 family_port)`。
+    /// NET2：`i64 koven.net.udp_open(i64 high, i64 low, i64 family_port)`。
     pub(in crate::llvm) udp_open: FunctionValue<'ctx>,
-    /// NET2：`i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i32 family_port)`。
+    /// NET2：`i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i64 family_port)`。
     pub(in crate::llvm) send_to: FunctionValue<'ctx>,
     /// NET2：`i64 koven.net.receive_from(i64 fd, ptr data, i64 length, ptr raw, i64 raw_length)`。
     pub(in crate::llvm) receive_from: FunctionValue<'ctx>,
@@ -88,9 +98,9 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     /// NET3：`i64 koven.net.read_range(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
     pub(in crate::llvm) read_range: FunctionValue<'ctx>,
     /// NET3：`i64 koven.net.send_to_range(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 high,
-    /// i64 low, i32 family_port)`。
+    /// i64 low, i64 family_port)`。
     pub(in crate::llvm) send_to_range: FunctionValue<'ctx>,
-    /// NET3：`i64 koven.net.udp_connect(i64 high, i64 low, i32 family_port)`。
+    /// NET3：`i64 koven.net.udp_connect(i64 high, i64 low, i64 family_port)`。
     pub(in crate::llvm) udp_connect: FunctionValue<'ctx>,
     /// NET3：`i64 koven.net.send(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
     pub(in crate::llvm) send: FunctionValue<'ctx>,
@@ -361,7 +371,11 @@ impl<'ctx> Natives<'ctx> {
         let table: [(&[i32], i32); 8] = [
             (&[libc::EINVAL], INVALID_INPUT),
             (&[libc::EADDRINUSE], ADDRESS_IN_USE),
-            (&[libc::EADDRNOTAVAIL], ADDRESS_NOT_AVAILABLE),
+            // SPEC-1033：scope id 指向不存在的接口时宿主报 ENODEV（Linux bind）或 ENXIO（待 CI）。
+            (
+                &[libc::EADDRNOTAVAIL, libc::ENODEV, libc::ENXIO],
+                ADDRESS_NOT_AVAILABLE,
+            ),
             (&[libc::EACCES, libc::EPERM], PERMISSION_DENIED),
             (
                 &[libc::EAFNOSUPPORT, libc::EPROTONOSUPPORT, libc::EOPNOTSUPP],
@@ -418,7 +432,8 @@ impl<'ctx> Natives<'ctx> {
         offset: u64,
     ) -> Result<PointerValue<'ctx>, LlvmAdapterError> {
         // SAFETY: every offset used by this module is below STORAGE_SIZE, inside the alloca, or
-        // below LOCAL_ADDR_SIZE inside a caller array whose length was checked first.
+        // below LOCAL_ADDR_SIZE (RECEIVE_RAW_SIZE for the truncation flag) inside a caller array
+        // whose length was checked first.
         Ok(unsafe {
             b.build_in_bounds_gep(
                 self.byte,
@@ -510,9 +525,10 @@ impl<'ctx> Natives<'ctx> {
         )
     }
 
-    /// 在新函数的 entry 起把 `family_port`（`family << 16 | port`）与两个地址字写入零初始化的
-    /// `sockaddr_storage`。family 不是 4 或 6 时直接返回 `InvalidInput`；返回后 builder 位于
-    /// 两族汇合的块。
+    /// 在新函数的 entry 起把端点字 `family_port`（`scope << 32 | family << 16 | port`）与两个地址字
+    /// 写入零初始化的 `sockaddr_storage`。family 不是 4 或 6、或 IPv4 带非零 scope 时直接返回
+    /// `InvalidInput`；返回后 builder 位于两族汇合的块。scope 的合法性（非零、只用于链路本地地址）
+    /// 由 `net.ko` 在调用前检查，这里只照写 `sin6_scope_id`。
     fn encode_endpoint(
         &self,
         b: &Builder<'ctx>,
@@ -532,12 +548,19 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(entry);
         let storage = b.build_alloca(self.storage, "sockaddr")?;
         b.build_store(storage, self.storage.const_zero())?;
-        let family = b.build_right_shift(family_port, self.constant(16), false, "family")?;
-        let port = b.build_and(family_port, self.constant(0xffff), "port")?;
-        let is_v4 = b.build_int_compare(IntPredicate::EQ, family, self.constant(4), "is_v4")?;
-        let is_v6 = b.build_int_compare(IntPredicate::EQ, family, self.constant(6), "is_v6")?;
+        let word = |value: u64| long.const_int(value, false);
+        let shifted = b.build_right_shift(family_port, word(16), false, "family_bits")?;
+        let family = b.build_and(shifted, word(0xffff), "family")?;
+        let port = b.build_and(family_port, word(0xffff), "port")?;
+        let scope_bits = b.build_right_shift(family_port, word(32), false, "scope_bits")?;
+        let scope = b.build_int_truncate(scope_bits, int, "scope")?;
+        let unscoped =
+            b.build_int_compare(IntPredicate::EQ, scope, self.constant(0), "unscoped")?;
+        let is_v4 = b.build_int_compare(IntPredicate::EQ, family, word(4), "is_v4")?;
+        let is_v6 = b.build_int_compare(IntPredicate::EQ, family, word(6), "is_v6")?;
+        let plain_v4 = b.build_and(is_v4, unscoped, "plain_v4")?;
         let not_v4 = block("not_v4");
-        b.build_conditional_branch(is_v4, v4, not_v4)?;
+        b.build_conditional_branch(plain_v4, v4, not_v4)?;
         b.position_at_end(not_v4);
         b.build_conditional_branch(is_v6, v6, invalid)?;
 
@@ -551,12 +574,15 @@ impl<'ctx> Natives<'ctx> {
         self.store_big_endian(b, storage, 4, low, 4)?;
         b.build_unconditional_branch(create)?;
 
-        // sockaddr_in6：端口在偏移 2，地址在偏移 8；flowinfo 与 scope id 保持 0。
+        // sockaddr_in6：端口在偏移 2，地址在偏移 8，scope id 在偏移 24（宿主字节序）；flowinfo 保持 0。
         b.position_at_end(v6);
         self.store_family(b, storage, libc::AF_INET6, IPV6_SIZE)?;
         self.store_big_endian(b, storage, 2, port, 2)?;
         self.store_big_endian(b, storage, 8, high, 8)?;
         self.store_big_endian(b, storage, 16, low, 8)?;
+        b.build_store(self.byte_slot(b, storage, SCOPE_OFFSET)?, scope)?
+            .set_alignment(1)
+            .map_err(|error| LlvmAdapterError::Build(error.to_string()))?;
         b.build_unconditional_branch(create)?;
 
         b.position_at_end(create);
@@ -578,7 +604,7 @@ impl<'ctx> Natives<'ctx> {
         })
     }
 
-    /// `i64 koven.net.tcp_open(i64 high, i64 low, i32 family_port)`，或 NET2 的
+    /// `i64 koven.net.tcp_open(i64 high, i64 low, i64 family_port)`，或 NET2 的
     /// `i64 koven.net.udp_open(...)`：数据报 socket 不设 `SO_REUSEADDR`（两个都设该选项的 UDP socket
     /// 可绑定同一端点），也不 listen；其余步骤与失败清理相同。NET3 的 `koven.net.udp_connect(...)`
     /// 与 `udp_open` 相同，只把 bind 换成一次 connect（EINTR 也按失败关闭描述符，不重连）。
@@ -596,7 +622,7 @@ impl<'ctx> Natives<'ctx> {
                 SocketKind::Datagram => "koven.net.udp_open",
                 SocketKind::ConnectedDatagram => "koven.net.udp_connect",
             },
-            long.fn_type(&[long.into(), long.into(), int.into()], false),
+            long.fn_type(&[long.into(), long.into(), long.into()], false),
         );
         let high = function.get_nth_param(0).expect("high").into_int_value();
         let low = function.get_nth_param(1).expect("low").into_int_value();
@@ -839,9 +865,11 @@ impl<'ctx> Natives<'ctx> {
         Ok(function)
     }
 
-    /// 从当前块起把 `storage` 中宿主给出的地址按 `netLocalAddr` 编码写入 `raw[0..19)` 并返回 `ok`：
-    /// `raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，其后为网络序地址。地址族不是 IPv4/IPv6，或 IPv6
-    /// 带非零 scope id 时跳到 `unsupported`，不写数组。调用方已确认 `raw` 至少 19 字节。
+    /// 从当前块起把 `storage` 中宿主给出的地址按 `netLocalAddr` 编码写入 `raw[0..23)` 并返回 `ok`：
+    /// `raw[0]` 为 4 或 6，`raw[1..3]` 为网络序端口，`raw[3..19)` 为网络序地址（IPv4 只写前 4 字节），
+    /// `raw[19..23)` 为网络序 scope id（IPv4 写 0）。地址族不是 IPv4/IPv6 时跳到 `unsupported`，不写数组。
+    /// SPEC-1033：IPv6 的非零 scope id 如实写出，不再报 Unsupported；不检查是否为链路本地地址。
+    /// 调用方已确认 `raw` 至少 23 字节。
     fn emit_raw_address(
         &self,
         b: &Builder<'ctx>,
@@ -856,7 +884,6 @@ impl<'ctx> Natives<'ctx> {
         let v4 = block("ipv4");
         let not_v4 = block("not_v4");
         let v6 = block("ipv6");
-        let unscoped = block("unscoped");
         let family = self.load_family(b, storage)?;
         let is_v4 = b.build_int_compare(
             IntPredicate::EQ,
@@ -874,9 +901,9 @@ impl<'ctx> Natives<'ctx> {
         )?;
         b.build_conditional_branch(is_v6, v6, unsupported)?;
 
-        // raw[0] 为 4 或 6，raw[1..3] 为网络序端口，raw[3..] 为网络序地址；sockaddr 的端口在
-        // 偏移 2，IPv4 地址在偏移 4，IPv6 地址在偏移 8。
-        let fill = |b: &Builder<'ctx>, version: u64, from: u64, bytes: u64| {
+        // raw[0] 为 4 或 6，raw[1..3] 为网络序端口，raw[3..] 为网络序地址，raw[19..23) 为网络序 scope；
+        // sockaddr 的端口在偏移 2，IPv4 地址在偏移 4，IPv6 地址在偏移 8。
+        let fill = |b: &Builder<'ctx>, version: u64, from: u64, bytes: u64, scope| {
             b.build_store(raw, self.byte.const_int(version, false))?;
             let port = self.byte_slot(b, raw, 1)?;
             b.build_memcpy(
@@ -894,22 +921,22 @@ impl<'ctx> Natives<'ctx> {
                 1,
                 long.const_int(bytes, false),
             )?;
+            self.store_big_endian(b, raw, ENDPOINT_SIZE, scope, 4)?;
             b.build_return(Some(&ok))?;
             Ok::<_, LlvmAdapterError>(())
         };
 
         b.position_at_end(v4);
-        fill(b, 4, 4, 4)?;
+        fill(b, 4, 4, 4, self.constant(0))?;
 
-        // sockaddr_in6 的 scope id 在偏移 24，按宿主字节序存放；非零即带 scope。
+        // sockaddr_in6 的 scope id 在偏移 24，按宿主字节序存放。
         b.position_at_end(v6);
-        let scope_slot = self.byte_slot(b, storage, 24)?;
-        let scope = b.build_load(int, scope_slot, "scope")?.into_int_value();
-        let has_scope =
-            b.build_int_compare(IntPredicate::NE, scope, self.constant(0), "has_scope")?;
-        b.build_conditional_branch(has_scope, unsupported, unscoped)?;
-        b.position_at_end(unscoped);
-        fill(b, 6, 8, 16)
+        let scope = b.build_load(int, self.byte_slot(b, storage, SCOPE_OFFSET)?, "scope")?;
+        inkwell::values::BasicValue::as_instruction_value(&scope)
+            .expect("load")
+            .set_alignment(1)
+            .map_err(|error| LlvmAdapterError::Build(error.to_string()))?;
+        fill(b, 6, 8, 16, scope.into_int_value())
     }
 
     /// `i32 koven.net.close(i64 fd)`：恰好一次 close；失败按 errno 分类，不重试。

@@ -10,10 +10,16 @@ package koven.net
 // peerAddr/localAddr/close）；越界为 InvalidInput「invalid byte range」，不调用宿主。
 // SPEC-1032：NET3 主机名解析（Guide 候选，未启用）：SocketAddr.resolve、TcpStream.connectHost 与
 // NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞，无超时。
+// SPEC-1033：NET3 带 scope 的 IPv6（Guide 候选，未启用）：IpAddr.V6Scoped（数字 zone index）；输入端只接受
+// 链路本地地址带非零 scope，其余为 InvalidInput、不调用宿主；地址查询与接收如实返回宿主给出的 scope。
 
+// 以后仍可能追加 case，穷尽 when 应保留 else。
 public enum class IpAddr : Display {
     V4(a: UByte, b: UByte, c: UByte, d: UByte),
-    V6(s0: UShort, s1: UShort, s2: UShort, s3: UShort, s4: UShort, s5: UShort, s6: UShort, s7: UShort);
+    V6(s0: UShort, s1: UShort, s2: UShort, s3: UShort, s4: UShort, s5: UShort, s6: UShort, s7: UShort),
+    // NET3（SPEC-1033）：带区域编号（RFC 4007 zone index，即宿主 sin6_scope_id）的 IPv6 地址；与 V6 是不同
+    // 的值。作为 bind／connect／sendTo 的输入只接受链路本地单播地址 fe80::/10 且 scope 非零。
+    V6Scoped(s0: UShort, s1: UShort, s2: UShort, s3: UShort, s4: UShort, s5: UShort, s6: UShort, s7: UShort, scope: UInt);
 
     override fun toString(): String = netIpText(this)
 }
@@ -64,14 +70,17 @@ public class NetError(
 }
 
 // 地址文本由私有函数拼出；Display 实现只转调它们（见 NetError 上方的说明）。
+// V6Scoped 写作 `<RFC 5952 文本>%<十进制 scope>`（不用 URI 的 %25 转义）。
 private fun netIpText(ip: IpAddr): String = when (ip) {
     is IpAddr.V4 -> "${ip.a}.${ip.b}.${ip.c}.${ip.d}"
     is IpAddr.V6 -> formatIpv6(arrayOf(ip.s0.toInt(), ip.s1.toInt(), ip.s2.toInt(), ip.s3.toInt(), ip.s4.toInt(), ip.s5.toInt(), ip.s6.toInt(), ip.s7.toInt()))
+    is IpAddr.V6Scoped -> formatIpv6(arrayOf(ip.s0.toInt(), ip.s1.toInt(), ip.s2.toInt(), ip.s3.toInt(), ip.s4.toInt(), ip.s5.toInt(), ip.s6.toInt(), ip.s7.toInt())) + "%" + "${ip.scope}"
 }
 
 private fun netSocketText(addr: SocketAddr): String = when (addr.ip) {
     is IpAddr.V4 -> netIpText(addr.ip) + ":" + "${addr.port}"
     is IpAddr.V6 -> "[" + netIpText(addr.ip) + "]:" + "${addr.port}"
+    is IpAddr.V6Scoped -> "[" + netIpText(addr.ip) + "]:" + "${addr.port}"
 }
 
 private fun hexDigit(d: Int): String = when (d) {
@@ -259,19 +268,61 @@ private fun netResolveAll(host: String, port: UShort, own operation: String): Re
 private fun netHighWord(ip: IpAddr): Long = when (ip) {
     is IpAddr.V4 -> 0L
     is IpAddr.V6 -> (ip.s0.toLong() shl 48L) or (ip.s1.toLong() shl 32L) or (ip.s2.toLong() shl 16L) or ip.s3.toLong()
+    is IpAddr.V6Scoped -> (ip.s0.toLong() shl 48L) or (ip.s1.toLong() shl 32L) or (ip.s2.toLong() shl 16L) or ip.s3.toLong()
 }
 
 private fun netLowWord(ip: IpAddr): Long = when (ip) {
     is IpAddr.V4 -> (ip.a.toLong() shl 24L) or (ip.b.toLong() shl 16L) or (ip.c.toLong() shl 8L) or ip.d.toLong()
     is IpAddr.V6 -> (ip.s4.toLong() shl 48L) or (ip.s5.toLong() shl 32L) or (ip.s6.toLong() shl 16L) or ip.s7.toLong()
+    is IpAddr.V6Scoped -> (ip.s4.toLong() shl 48L) or (ip.s5.toLong() shl 32L) or (ip.s6.toLong() shl 16L) or ip.s7.toLong()
 }
 
 private fun netFamily(ip: IpAddr): Int = when (ip) {
     is IpAddr.V4 -> 4
     is IpAddr.V6 -> 6
+    is IpAddr.V6Scoped -> 6
 }
 
-// netLocalAddr 地址数组：[0] 为 4 或 6，[1..3) 为网络序端口，其后为网络序地址（SPEC-0927 §3）。
+private fun netScope(ip: IpAddr): Long = when (ip) {
+    is IpAddr.V4 -> 0L
+    is IpAddr.V6 -> 0L
+    is IpAddr.V6Scoped -> ip.scope.toLong()
+}
+
+// 端点字（SPEC-1033）：位 0..16 为端口，位 16..32 为 4 或 6，位 32..64 为 IPv6 scope id（无 scope 为 0）。
+private fun netEndpointWord(addr: SocketAddr): Long =
+    (netScope(addr.ip) shl 32L) or (netFamily(addr.ip).toLong() shl 16L) or addr.port.toLong()
+
+// 链路本地单播前缀 fe80::/10：首组高 10 位为 1111111010。
+private fun netLinkLocal(s0: UShort): Boolean = (s0.toInt() and 65472) == 65152
+
+// NET3 输入端的 scope 检查，不调用宿主：返回拒绝原因，空串表示可以交给宿主。宿主对缺失或多余的 scope
+// 行为不一（Linux 对非链路本地地址上的 scope 静默忽略），在此统一为 InvalidInput。
+private fun netScopeRejection(ip: IpAddr): String = when (ip) {
+    is IpAddr.V4 -> ""
+    is IpAddr.V6 -> netUnscopedRejection(ip.s0)
+    is IpAddr.V6Scoped -> netScopedRejection(ip.s0, ip.scope)
+}
+
+private fun netUnscopedRejection(s0: UShort): String {
+    if (netLinkLocal(s0)) {
+        return "link-local address requires a scope"
+    }
+    return ""
+}
+
+private fun netScopedRejection(s0: UShort, scope: UInt): String {
+    if (scope == 0u) {
+        return "scope is 0"
+    }
+    if (!netLinkLocal(s0)) {
+        return "scope on a non-link-local address"
+    }
+    return ""
+}
+
+// netLocalAddr 地址数组：[0] 为 4 或 6，[1..3) 为网络序端口，[3..19) 为网络序地址（SPEC-0927 §3），
+// [19..23) 为网络序 IPv6 scope id（SPEC-1033）。解析结果的条目只有前 19 字节（resolve 跳过带 scope 的地址）。
 private fun netPair(raw: Array<UByte>, at: Int): UShort =
     ((raw[at].toLong() shl 8L) or raw[at + 1].toLong()).toUShort()
 
@@ -287,10 +338,19 @@ private fun netDecodeAt(raw: Array<UByte>, at: Int, port: UShort): SocketAddr {
     return SocketAddr(ip, port)
 }
 
+// netLocalAddr 编码的 [19..23) 为网络序 scope id（SPEC-1033）；非零时解码为 V6Scoped，零时为 V6。
 private fun netDecodeAddr(raw: Array<UByte>): SocketAddr {
     val port = netPair(raw, 1)
     if (raw[0] == 4u) {
         return SocketAddr(IpAddr.V4(raw[3], raw[4], raw[5], raw[6]), port)
+    }
+    val scope = ((raw[19].toLong() shl 24L) or (raw[20].toLong() shl 16L) or (raw[21].toLong() shl 8L) or raw[22].toLong()).toUInt()
+    if (scope != 0u) {
+        val scoped = IpAddr.V6Scoped(
+            netPair(raw, 3), netPair(raw, 5), netPair(raw, 7), netPair(raw, 9),
+            netPair(raw, 11), netPair(raw, 13), netPair(raw, 15), netPair(raw, 17), scope
+        )
+        return SocketAddr(scoped, port)
     }
     val ip = IpAddr.V6(
         netPair(raw, 3), netPair(raw, 5), netPair(raw, 7), netPair(raw, 9),
@@ -299,10 +359,10 @@ private fun netDecodeAddr(raw: Array<UByte>): SocketAddr {
     return SocketAddr(ip, port)
 }
 
-// 受信任入口：共享借用 token，一次读取完整本端地址；状态码与地址数据分开返回。借用只活到
+// 受信任入口：共享借用 token，一次读取完整本端地址（含 scope）；状态码与地址数据分开返回。借用只活到
 // netLocalAddr 调用结束，本函数不能关闭或转移 token（SPEC-0927 §3）。
 private fun netReadLocalAddr(handle: NetHandle, own operation: String): Result<SocketAddr, NetError> {
-    var raw = Array<UByte>(19, { index -> 0u })
+    var raw = Array<UByte>(23, { index -> 0u })
     val status = netLocalAddr(handle, &raw)
     if (status < 0) {
         return Err(netStatusError(status, operation, null))
@@ -312,7 +372,7 @@ private fun netReadLocalAddr(handle: NetHandle, own operation: String): Result<S
 
 // 同 netReadLocalAddr，改读对端地址（NET1；NET3 的 ConnectedUdpSocket 共用）。
 private fun netReadPeerAddr(handle: NetHandle, own operation: String): Result<SocketAddr, NetError> {
-    var raw = Array<UByte>(19, { index -> 0u })
+    var raw = Array<UByte>(23, { index -> 0u })
     val status = netPeerAddr(handle, &raw)
     if (status < 0) {
         return Err(netStatusError(status, operation, null))
@@ -429,8 +489,11 @@ private fun netAcceptStream(handle: NetHandle): Result<TcpStream, NetError> {
 public value class TcpListener(private val handle: NetHandle) {
     companion {
         public fun bind(addr: SocketAddr): Result<TcpListener, NetError> {
-            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-            val fd = netTcpOpen(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            val rejection = netScopeRejection(addr.ip)
+            if (rejection != "") {
+                return Err(NetError(NetErrorKind.InvalidInput, "TcpListener.bind", addr, rejection))
+            }
+            val fd = netTcpOpen(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "TcpListener.bind", addr))
             }
@@ -460,8 +523,11 @@ public value class TcpStream(private val handle: NetHandle) {
     companion {
         // 一次 connect；被中断或失败都关闭未发布的描述符并返回 Err，不重连。
         public fun connect(addr: SocketAddr): Result<TcpStream, NetError> {
-            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-            val fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            val rejection = netScopeRejection(addr.ip)
+            if (rejection != "") {
+                return Err(NetError(NetErrorKind.InvalidInput, "TcpStream.connect", addr, rejection))
+            }
+            val fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "TcpStream.connect", addr))
             }
@@ -478,8 +544,12 @@ public value class TcpStream(private val handle: NetHandle) {
             var index = 0
             while (index < addrs.size) {
                 val addr = addrs[index]
-                val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-                fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+                // SPEC-1033：resolve 不返回带 scope 的地址；不带 scope 的链路本地结果按 connect 的输入规则
+                // 记为一次 InvalidInput 尝试，不调用宿主。
+                fd = -1L
+                if (netScopeRejection(addr.ip) == "") {
+                    fd = netTcpConnect(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
+                }
                 last = index
                 index = index + 1
                 if (fd >= 0L) {
@@ -543,8 +613,11 @@ private fun netSendDatagram(handle: NetHandle, bytes: Array<UByte>, addr: Socket
     if (addr.port.toInt() == 0) {
         return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
     }
-    val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-    val count = netSendTo(handle, bytes, netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+    val rejection = netScopeRejection(addr.ip)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
+    }
+    val count = netSendTo(handle, bytes, netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "UdpSocket.sendTo", addr))
     }
@@ -560,8 +633,11 @@ private fun netSendDatagramRange(handle: NetHandle, bytes: Array<UByte>, start: 
     if (addr.port.toInt() == 0) {
         return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
     }
-    val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-    val count = netSendToRange(handle, bytes, start, end, netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+    val rejection = netScopeRejection(addr.ip)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
+    }
+    val count = netSendToRange(handle, bytes, start, end, netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "UdpSocket.sendTo", addr))
     }
@@ -569,18 +645,18 @@ private fun netSendDatagramRange(handle: NetHandle, bytes: Array<UByte>, start: 
 }
 
 // 受信任入口：共享借用 token、独占借用调用方数组与地址数组，一次宿主调用取走一个数据报。空数组在此
-// 拒绝、不调用宿主、不取走报文。raw[0..19) 为来源端点（同 netLocalAddr 编码），raw[19] 为截断标志。
+// 拒绝、不调用宿主、不取走报文。raw[0..23) 为来源端点（同 netLocalAddr 编码，含 scope），raw[23] 为截断标志。
 // NET3 的 ConnectedUdpSocket.receive 共用本函数，只换 operation。
 private fun netReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>, own operation: String): Result<Datagram, NetError> {
     if (buffer.size == 0) {
         return Err(NetError(NetErrorKind.InvalidInput, operation, null, "receive buffer is empty"))
     }
-    var raw = Array<UByte>(20, { index -> 0u })
+    var raw = Array<UByte>(24, { index -> 0u })
     val count = netReceiveFrom(handle, &buffer, &raw)
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), operation, null))
     }
-    return Ok(Datagram(count.toInt(), netDecodeAddr(raw), raw[19] == 1u))
+    return Ok(Datagram(count.toInt(), netDecodeAddr(raw), raw[23] == 1u))
 }
 
 // 未连接 UDP owner（NET2）。与 TcpListener 相同：关闭权只由私有 release token 持有，显式 close 与析构
@@ -588,8 +664,11 @@ private fun netReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>, ow
 public value class UdpSocket(private val handle: NetHandle) {
     companion {
         public fun bind(addr: SocketAddr): Result<UdpSocket, NetError> {
-            val familyPort = (netFamily(addr.ip) shl 16) or addr.port.toInt()
-            val fd = netUdpOpen(netHighWord(addr.ip), netLowWord(addr.ip), familyPort)
+            val rejection = netScopeRejection(addr.ip)
+            if (rejection != "") {
+                return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.bind", addr, rejection))
+            }
+            val fd = netUdpOpen(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr))
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "UdpSocket.bind", addr))
             }
@@ -647,8 +726,11 @@ public value class ConnectedUdpSocket(private val handle: NetHandle) {
             if (peer.port.toInt() == 0) {
                 return Err(NetError(NetErrorKind.InvalidInput, "ConnectedUdpSocket.connect", peer, "peer port is 0"))
             }
-            val familyPort = (netFamily(peer.ip) shl 16) or peer.port.toInt()
-            val fd = netUdpConnect(netHighWord(peer.ip), netLowWord(peer.ip), familyPort)
+            val rejection = netScopeRejection(peer.ip)
+            if (rejection != "") {
+                return Err(NetError(NetErrorKind.InvalidInput, "ConnectedUdpSocket.connect", peer, rejection))
+            }
+            val fd = netUdpConnect(netHighWord(peer.ip), netLowWord(peer.ip), netEndpointWord(peer))
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "ConnectedUdpSocket.connect", peer))
             }

@@ -57,7 +57,11 @@ fn range_program(shape: &str) -> Program {
     };
     let high = constant(function, pick(shape, "connect-int-high", int, long), 0);
     let low = constant(function, long, 0x7f00_0001);
-    let family_port = constant(function, int, (4 << 16) | 9);
+    let family_port = constant(
+        function,
+        pick(shape, "connect-int-port", int, long),
+        (4 << 16) | 9,
+    );
     let start = constant(function, pick(shape, "long-start", long, int), 0);
     let stop = constant(function, pick(shape, "long-end", long, int), 1);
     let fd = value(
@@ -222,6 +226,7 @@ fn range_and_connected_operations_verify_and_render_deterministically() {
 fn range_contract_rejects_wrong_scalars_loans_and_results() {
     for shape in [
         "connect-int-high",
+        "connect-int-port",
         "connect-int-result",
         "long-start",
         "long-end",

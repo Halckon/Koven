@@ -1,8 +1,8 @@
 //! SPEC-0927：`koven.net` 宿主原语在 SSA 中的操作数形态。
 //!
-//! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端口编码与描述符是 Koven
-//! `Long`/`Int` 标量；`NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan
-//! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
+//! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端点字与描述符是 Koven `Long`
+//! 标量（端点字 `family_port` 自 SPEC-1033 起为 `scope << 32 | family << 16 | port`）；
+//! `NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
 //! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。SPEC-1031（NET3）追加带
 //! 半开区间 `[start, end)` 的 `WriteRange`、`ReadRange`、`SendToRange`、`Send` 与 `UdpConnect`；
 //! SPEC-1032（NET3）追加不取 token 的 `Resolve`：主机名为 String 共享 loan，地址数组为独占 loan。

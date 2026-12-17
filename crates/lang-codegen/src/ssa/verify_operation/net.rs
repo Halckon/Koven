@@ -6,7 +6,7 @@ use crate::ssa::model::{
     SsaTypeId, SsaTypeKind, ValueId,
 };
 
-/// 地址字与描述符为有符号 64 位，端口编码为 Koven Int；`LocalAddr` 共享借用 `NetHandle`、
+/// 地址字、端点字（SPEC-1033 起 `scope << 32 | family << 16 | port`）与描述符为有符号 64 位；`LocalAddr` 共享借用 `NetHandle`、
 /// 独占借用 `Array<UByte>`，`Accept` 共享借用 `NetHandle`，`Close` 按值取得 `NetHandle`。NET1：
 /// `PeerAddr` 同 `LocalAddr`；`Read` 独占借用数组，`Write` 共享借用数组并取 Int 偏移，
 /// `ShutdownWrite` 只借 token。结果：`TcpOpen`/`TcpConnect`/`Accept`/`Read`/`Write` 为 Long，
@@ -60,7 +60,7 @@ pub(super) fn net_call_contract(
         } => {
             value(high, &is_long)
                 && value(low, &is_long)
-                && value(family_port, &int)
+                && value(family_port, &is_long)
                 && result.is_some_and(is_long)
         }
         NetCall::Adopt { descriptor } => {
@@ -112,7 +112,7 @@ pub(super) fn net_call_contract(
                 })
                 && value(high, &is_long)
                 && value(low, &is_long)
-                && value(family_port, &int)
+                && value(family_port, &is_long)
                 && result.is_some_and(is_long)
         }
         NetCall::ReceiveFrom {
@@ -178,7 +178,7 @@ pub(super) fn net_call_contract(
                 && value(end, &int)
                 && value(high, &is_long)
                 && value(low, &is_long)
-                && value(family_port, &int)
+                && value(family_port, &is_long)
                 && result.is_some_and(is_long)
         }
         NetCall::Resolve { host, raw } => {

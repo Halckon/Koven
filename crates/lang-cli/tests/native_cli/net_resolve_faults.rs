@@ -239,6 +239,7 @@ const CONNECTOR: &str = r#"
 fun ipText(ip: IpAddr): String = when (ip) {
     is IpAddr.V4 -> "${ip.a}.${ip.b}.${ip.c}.${ip.d}"
     is IpAddr.V6 -> "v6"
+    is IpAddr.V6Scoped -> "v6-scoped"
 }
 
 fun netText(addr: SocketAddr): String = ipText(addr.ip) + ":" + "${addr.port}"
@@ -545,5 +546,58 @@ fn connect_host_tries_each_address_once_in_order_on_both_entries() {
             "{entry}: {calls:?}"
         );
         assert_eq!(calls, [lookup("example.test")], "{entry}");
+    }
+}
+
+#[test]
+fn connect_host_skips_an_unscoped_link_local_result_without_calling_the_host_on_both_entries() {
+    // SPEC-1033：resolve 不返回带 scope 的地址，但可能返回不带 scope 的链路本地 IPv6。connectHost 对它按
+    // connect 的输入规则记一次 InvalidInput 尝试，不调用宿主 connect：其后的地址照常尝试；它是最后一个
+    // 地址时错误为 InvalidInput，endpoint 为该地址。
+    let Some(shim) = Shim::compile("net-resolve-fault", SHIM_SOURCE) else {
+        return;
+    };
+    let host = HostListener::bind("127.0.0.1:0").expect("host loopback must be available");
+    let port = host.local_addr().unwrap().port();
+    let (_directory, entries) =
+        build_entries(&format!("{PRELUDE}{CONNECTOR}").replace("PORT", &port.to_string()));
+    for (entry, executable) in &entries {
+        let (stdout, calls) = run_shimmed(
+            &shim,
+            executable,
+            &[("SHIM_GAI", "list:6:fe80::1,4:127.0.0.1")],
+        );
+        assert_eq!(stdout, "connected true\nok\n", "{entry}: {calls:?}");
+        assert_eq!(
+            calls,
+            [
+                lookup("example.test"),
+                "freeaddrinfo 1".to_owned(),
+                format!("connect 127.0.0.1 {port} 0"),
+            ],
+            "{entry}"
+        );
+        let (mut accepted, _) = host.accept().expect("the IPv4 attempt must connect");
+        let _ = std::io::Read::read(&mut accepted, &mut [0u8; 1]);
+
+        let (stdout, calls) = run_shimmed(
+            &shim,
+            executable,
+            &[("SHIM_GAI", "list:4:127.0.0.2,6:fe80::1")],
+        );
+        assert_eq!(
+            stdout,
+            format!("invalid TcpStream.connectHost v6:{port} invalid argument\n"),
+            "{entry}: {calls:?}"
+        );
+        assert_eq!(
+            calls,
+            [
+                lookup("example.test"),
+                "freeaddrinfo 1".to_owned(),
+                format!("connect 127.0.0.2 {port} -1"),
+            ],
+            "{entry}"
+        );
     }
 }

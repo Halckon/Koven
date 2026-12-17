@@ -46,6 +46,7 @@ fun done(): Unit {}
 fun family(ip: IpAddr): String = when (ip) {
     is IpAddr.V4 -> "v4"
     is IpAddr.V6 -> "v6"
+    is IpAddr.V6Scoped -> "v6-scoped"
 }
 
 fun kindName(error: NetError): String = when (error.kind) {

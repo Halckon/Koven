@@ -19,7 +19,7 @@ public value class Listener(private val handle: NetHandle) {\n\
     public fun port(): Int = readStatus(this.handle)\n\
     public own fun close(): Int {\n        val (handle) = this\n        return netClose(handle)\n    }\n\
 }\n\
-public fun openFd(): Long {\n    return netTcpOpen(0L, 2130706433L, 262144)\n}\n\
+public fun openFd(): Long {\n    return netTcpOpen(0L, 2130706433L, 262144L)\n}\n\
 public fun adopt(fd: Long): Listener {\n    return Listener(netAdopt(fd))\n}\n";
 
 const USER_OK: &str = "import koven.net.*\n\
@@ -133,8 +133,8 @@ fn unauthorized_net_package_resolves_nothing() {
 fn user_source_cannot_name_token_or_primitives() {
     let user = "import koven.net.*\n\
 fun keep(h: NetHandle): Unit {}\n\
-fun main(): Unit {\n    val fd = netTcpOpen(0L, 0L, 262144)\n    val status = netClose(netAdopt(fd))\n\
-    val peer = netTcpConnect(0L, 2130706433L, 262144)\n}\n\
+fun main(): Unit {\n    val fd = netTcpOpen(0L, 0L, 262144L)\n    val status = netClose(netAdopt(fd))\n\
+    val peer = netTcpConnect(0L, 2130706433L, 262144L)\n}\n\
 fun serve(h: NetHandle): Long = netAccept(h)\n\
 fun io(h: NetHandle, inout b: Array<UByte>): Long = netRead(h, &b) + netWrite(h, b, 0)\n\
 fun ends(h: NetHandle, inout b: Array<UByte>): Int = netShutdownWrite(h) + netPeerAddr(h, &b)\n";
@@ -174,7 +174,7 @@ fn token_is_move_only_and_not_constructible() {
 #[test]
 fn accept_borrows_the_listener_token_and_connect_takes_scalars() {
     let ok = format!(
-        "{NET_FIXTURE}\nfun serve(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netAccept(h)\n    val b = netAccept(h)\n    val s = netClose(h)\n    val peer = netAdopt(netTcpConnect(0L, 2130706433L, 262144))\n    val t = netClose(peer)\n    return a + b\n}}\n"
+        "{NET_FIXTURE}\nfun serve(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val a = netAccept(h)\n    val b = netAccept(h)\n    val s = netClose(h)\n    val peer = netAdopt(netTcpConnect(0L, 2130706433L, 262144L))\n    val t = netClose(peer)\n    return a + b\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
     assert!(codes.is_empty(), "{codes:?}");
@@ -261,8 +261,8 @@ fn borrowed_token_cannot_become_owned() {
 #[test]
 fn user_source_cannot_name_udp_primitives() {
     let user = "import koven.net.*\n\
-fun main(): Unit {\n    val fd = netUdpOpen(0L, 2130706433L, 262144)\n}\n\
-fun send(h: NetHandle, b: Array<UByte>): Long = netSendTo(h, b, 0L, 2130706433L, 262145)\n\
+fun main(): Unit {\n    val fd = netUdpOpen(0L, 2130706433L, 262144L)\n}\n\
+fun send(h: NetHandle, b: Array<UByte>): Long = netSendTo(h, b, 0L, 2130706433L, 262145L)\n\
 fun receive(h: NetHandle, inout b: Array<UByte>, inout raw: Array<UByte>): Long = netReceiveFrom(h, &b, &raw)\n";
     let (codes, _) = unit(user, NET_FIXTURE, true);
     for name in ["netUdpOpen", "netSendTo", "netReceiveFrom"] {
@@ -275,7 +275,7 @@ fun receive(h: NetHandle, inout b: Array<UByte>, inout raw: Array<UByte>): Long 
 #[test]
 fn udp_primitives_borrow_the_token_and_receive_takes_two_disjoint_arrays() {
     let ok = format!(
-        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpOpen(0L, 2130706433L, 262144))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val sent = netSendTo(h, bytes, 0L, 2130706433L, 262145)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    var raw = Array<UByte>(20, {{ index -> 0u }})\n    val count = netReceiveFrom(h, &buffer, &raw)\n    val again = netReceiveFrom(h, &buffer, &raw)\n    val s = netClose(h)\n    return sent + count + again\n}}\n"
+        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpOpen(0L, 2130706433L, 262144L))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val sent = netSendTo(h, bytes, 0L, 2130706433L, 262145L)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    var raw = Array<UByte>(20, {{ index -> 0u }})\n    val count = netReceiveFrom(h, &buffer, &raw)\n    val again = netReceiveFrom(h, &buffer, &raw)\n    val s = netClose(h)\n    return sent + count + again\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
     assert!(codes.is_empty(), "{codes:?}");
@@ -308,13 +308,13 @@ fn udp_primitives_borrow_the_token_and_receive_takes_two_disjoint_arrays() {
     }
 
     let late = format!(
-        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(h, bytes, 0L, 2130706433L, 262145)\n}}\n"
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(h, bytes, 0L, 2130706433L, 262145L)\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
     assert!(has(&codes, "L0131", "h"), "{codes:?}");
 
     let raw = format!(
-        "{NET_FIXTURE}\nfun raw(fd: Long): Long {{\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(fd, bytes, 0L, 2130706433L, 262145)\n}}\n"
+        "{NET_FIXTURE}\nfun raw(fd: Long): Long {{\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTo(fd, bytes, 0L, 2130706433L, 262145L)\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &raw, true);
     assert!(
@@ -327,10 +327,10 @@ fn udp_primitives_borrow_the_token_and_receive_takes_two_disjoint_arrays() {
 #[test]
 fn user_source_cannot_name_net3_primitives() {
     let user = "import koven.net.*\n\
-fun main(): Unit {\n    val fd = netUdpConnect(0L, 2130706433L, 262153)\n}\n\
+fun main(): Unit {\n    val fd = netUdpConnect(0L, 2130706433L, 262153L)\n}\n\
 fun write(h: NetHandle, b: Array<UByte>): Long = netWriteRange(h, b, 0, 1)\n\
 fun read(h: NetHandle, inout b: Array<UByte>): Long = netReadRange(h, &b, 0, 1)\n\
-fun sendTo(h: NetHandle, b: Array<UByte>): Long = netSendToRange(h, b, 0, 1, 0L, 2130706433L, 262153)\n\
+fun sendTo(h: NetHandle, b: Array<UByte>): Long = netSendToRange(h, b, 0, 1, 0L, 2130706433L, 262153L)\n\
 fun send(h: NetHandle, b: Array<UByte>): Long = netSend(h, b, 0, 1)\n";
     let (codes, _) = unit(user, NET_FIXTURE, true);
     for name in [
@@ -349,7 +349,7 @@ fun send(h: NetHandle, b: Array<UByte>): Long = netSend(h, b, 0, 1)\n";
 #[test]
 fn net3_primitives_borrow_the_token_and_only_range_read_takes_the_array_exclusively() {
     let ok = format!(
-        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpConnect(0L, 2130706433L, 262153))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val a = netWriteRange(h, bytes, 0, 2)\n    val b = netSendToRange(h, bytes, 1, 3, 0L, 2130706433L, 262153)\n    val c = netSend(h, bytes, 0, 3)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    val d = netReadRange(h, &buffer, 2, 6)\n    val e = netReadRange(h, &buffer, 0, 8)\n    val s = netClose(h)\n    return a + b + c + d + e\n}}\n"
+        "{NET_FIXTURE}\nfun roundTrip(): Long {{\n    val h = netAdopt(netUdpConnect(0L, 2130706433L, 262153L))\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val a = netWriteRange(h, bytes, 0, 2)\n    val b = netSendToRange(h, bytes, 1, 3, 0L, 2130706433L, 262153L)\n    val c = netSend(h, bytes, 0, 3)\n    var buffer = Array<UByte>(8, {{ index -> 0u }})\n    val d = netReadRange(h, &buffer, 2, 6)\n    val e = netReadRange(h, &buffer, 0, 8)\n    val s = netClose(h)\n    return a + b + c + d + e\n}}\n"
     );
     let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
     assert!(codes.is_empty(), "{codes:?}");
@@ -409,5 +409,30 @@ fn resolve_borrows_the_host_and_writes_an_exclusive_array() {
         let source = format!("{NET_FIXTURE}\nfun bad(host: String): Long {{\n{body}\n}}\n");
         let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
         assert!(!codes.is_empty(), "{body} must be rejected");
+    }
+}
+
+/// SPEC-1033（NET3 scope）：六个端点原语的末位端点字为 Long（`scope << 32 | family << 16 | port`），
+/// 以 Long 传入通过；仍按旧形状传 Int 值被拒绝，不静默截断 scope（整数字面量按 Long 推断，不算 Int）。
+#[test]
+fn endpoint_words_are_long_and_carry_the_scope() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun endpoints(h: NetHandle, b: Array<UByte>): Long {{\n    val word = (7L shl 32L) or 393216L\n    val a = netTcpOpen(-36028797018963968L, 1L, word)\n    val c = netTcpConnect(-36028797018963968L, 1L, word)\n    val d = netUdpOpen(-36028797018963968L, 1L, word)\n    val e = netUdpConnect(-36028797018963968L, 1L, word)\n    val f = netSendTo(h, b, -36028797018963968L, 1L, word)\n    val g = netSendToRange(h, b, 0, 1, -36028797018963968L, 1L, word)\n    return a + c + d + e + f + g\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+    for call in [
+        "netTcpOpen(0L, 1L, word)",
+        "netTcpConnect(0L, 1L, word)",
+        "netUdpOpen(0L, 1L, word)",
+        "netUdpConnect(0L, 1L, word)",
+        "netSendTo(h, b, 0L, 1L, word)",
+        "netSendToRange(h, b, 0, 1, 0L, 1L, word)",
+    ] {
+        let source = format!(
+            "{NET_FIXTURE}\nfun bad(h: NetHandle, b: Array<UByte>, word: Int): Long = {call}\n"
+        );
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{call} must be rejected");
     }
 }
