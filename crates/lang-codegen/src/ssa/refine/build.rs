@@ -553,7 +553,7 @@ impl Builder<'_, '_> {
     fn drops(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {
         self.end_result_bindings(point)?;
         if let Some((proof, _)) = self.inputs.when_resource
-            && point == proof.preceding().point()
+            && point == proof.exit()
         {
             if !self.maybe_finish_partial_resource(point, proof.original())? {
                 return Err(error(LoweringErrorKind::InvalidModel, proof.original()));

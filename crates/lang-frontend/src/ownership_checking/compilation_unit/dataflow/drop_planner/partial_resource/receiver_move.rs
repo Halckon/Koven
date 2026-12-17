@@ -20,6 +20,44 @@ pub(super) fn observe_normal_resource_receiver_move(
     root: UnitSymbolId,
     propagation: Option<UnitExpressionId>,
 ) -> Option<NormalResourceMove> {
+    checked_receiver_move(
+        checker,
+        receiver_index,
+        call,
+        root,
+        propagation.map_or(ReceiverExit::Unit, ReceiverExit::Propagate),
+    )
+}
+
+enum ReceiverExit {
+    Unit,
+    Propagate(UnitExpressionId),
+    BoundResult,
+}
+
+/// Binding, not propagating: the ordinary declaration owns the complete Result.
+pub(in super::super) fn observe_bound_receiver_move(
+    checker: &Checker<'_>,
+    receiver_index: &OnceCell<AdmissionIndex>,
+    call: UnitExpressionId,
+    root: UnitSymbolId,
+) -> Option<NormalResourceMove> {
+    checked_receiver_move(
+        checker,
+        receiver_index,
+        call,
+        root,
+        ReceiverExit::BoundResult,
+    )
+}
+
+fn checked_receiver_move(
+    checker: &Checker<'_>,
+    receiver_index: &OnceCell<AdmissionIndex>,
+    call: UnitExpressionId,
+    root: UnitSymbolId,
+    exit: ReceiverExit,
+) -> Option<NormalResourceMove> {
     if !checker.diagnostics.is_empty()
         || call.source_unit() != checker.source_unit
         || root.source_unit() != checker.source_unit
@@ -37,13 +75,25 @@ pub(super) fn observe_normal_resource_receiver_move(
     let UnitCallReceiverOrigin::Expression(argument) = receiver.origin() else {
         return None;
     };
-    let result_contract = match propagation {
-        Some(id) => typed.result_propagation(id).is_some_and(|row| {
+    let result_contract = match exit {
+        ReceiverExit::BoundResult => {
+            let crate::type_checking::UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } = typed.types().get(descriptor.return_type())?
+            else {
+                return None;
+            };
+            descriptor.arguments().is_empty()
+                && *declaration == checker.names.builtin_result_declaration()?
+                && matches!(arguments.as_slice(), [ok, _] if Some(*ok) == typed.types().builtin(BuiltinType::Unit))
+        }
+        ReceiverExit::Propagate(id) => typed.result_propagation(id).is_some_and(|row| {
             row.operand() == call
                 && descriptor.return_type() == row.operand_carrier()
                 && valid_result_receiver_argument(typed, descriptor)
         }),
-        None => {
+        ReceiverExit::Unit => {
             descriptor.arguments().is_empty()
                 && Some(descriptor.return_type()) == typed.types().builtin(BuiltinType::Unit)
         }

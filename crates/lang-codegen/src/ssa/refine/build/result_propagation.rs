@@ -44,27 +44,70 @@ impl Builder<'_, '_> {
         // Both successors consume the moved carrier, independently of their exit cleanup.
         self.deliver(operand.expression());
         let exit = UnitDropPoint::ControlTransfer(id);
-        let mut checked_drop = None;
+        let mut checked_drops = Vec::new();
         if let Some(proof) = self.inputs.partial_resource.filter(|proof| {
             proof
                 .edge
                 .propagation
                 .is_some_and(|(propagation, _)| propagation == id)
         }) {
-            match (proof.edge.ordinary, self.collect_drops(exit).as_slice()) {
-                (None, []) => {}
-                (Some((symbol, origin)), [(_, UnitDropTarget::Named(target), actual_origin)])
-                    if symbol == *target && origin == *actual_origin =>
+            let actual = self.collect_drops(exit);
+            if !checked_drops.is_empty() || actual.len() != proof.propagation_drops.len() {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            for (expected, (_, target, origin)) in proof.propagation_drops.iter().zip(actual) {
+                let UnitDropTarget::Named(symbol) = target else {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                };
+                if expected.point() != exit
+                    || expected.is_conditional_temporary()
+                    || expected.target() != target
+                    || expected.value_origin() != origin
                 {
-                    let slot = *self
-                        .bindings
-                        .get(&symbol)
-                        .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
-                    checked_drop = Some((slot, origin));
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
                 }
-                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+                let slot = *self
+                    .bindings
+                    .get(&symbol)
+                    .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                checked_drops.push((slot, origin));
             }
         }
+        let late_carrier = if let Some((_, expected)) = self
+            .inputs
+            .partial_resource
+            .and_then(|proof| proof.late_peer_errors)
+            .and_then(|rows| rows.into_iter().find(|(at, _)| *at == id))
+        {
+            let invalid = || error(LoweringErrorKind::InvalidModel, span);
+            let slot = self.late_peer_error_carrier(exit, span)?;
+            let actual = self.collect_drops(exit);
+            if !checked_drops.is_empty() || actual.len() != usize::from(expected.is_some()) {
+                return Err(invalid());
+            }
+            if let Some(row) = expected {
+                let [(_, UnitDropTarget::Named(symbol), origin)] = actual.as_slice() else {
+                    return Err(invalid());
+                };
+                let peer = *self.bindings.get(symbol).ok_or_else(invalid)?;
+                if peer == slot
+                    || peer == owner
+                    || row.is_conditional_temporary()
+                    || row.point() != exit
+                    || row.target() != UnitDropTarget::Named(*symbol)
+                    || row.value_origin() != *origin
+                {
+                    return Err(invalid());
+                }
+                checked_drops.push((peer, *origin));
+            }
+            if owner == slot {
+                return Err(invalid());
+            }
+            Some(slot)
+        } else {
+            None
+        };
         let pending_receiver_state =
             !self.temporaries.is_empty() || !self.index_receiver_loans.is_empty();
         if self
@@ -103,14 +146,21 @@ impl Builder<'_, '_> {
         self.end_enclosing_index_receiver_loans(span)?;
         let drop_start = self.body.blocks[failure.0].statements.len();
         self.finish_return_drops(exit, span)?;
-        if let Some((slot, origin)) = checked_drop {
-            let mut drops = self.body.blocks[failure.0].statements[drop_start..]
+        if let Some(slot) = late_carrier {
+            self.push(ROp::Drop { owner: slot }, Vec::new(), span)?;
+            checked_drops.push((slot, span));
+        }
+        if !checked_drops.is_empty() {
+            if self.current(span)? != failure {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let drops = self.body.blocks[failure.0].statements[drop_start..]
                 .iter()
-                .filter(|stmt| matches!(stmt.op, ROp::Drop { .. }));
-            if !drops.next().is_some_and(|stmt| {
-                matches!(stmt.op, ROp::Drop { owner } if owner == slot) && stmt.span == origin
-            }) || drops.next().is_some()
-            {
+                .filter_map(|stmt| match stmt.op {
+                    ROp::Drop { owner } => Some((owner, stmt.span)),
+                    _ => None,
+                });
+            if !drops.eq(checked_drops) {
                 return Err(error(LoweringErrorKind::InvalidModel, span));
             }
         }

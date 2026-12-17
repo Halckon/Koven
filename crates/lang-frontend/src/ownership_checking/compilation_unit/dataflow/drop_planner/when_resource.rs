@@ -14,6 +14,8 @@ use crate::{
 pub struct PreparedWhenResource {
     pub(in crate::ownership_checking::compilation_unit) marker: UnitOwnershipDeferredFact,
     callable: UnitItemId,
+    result_test: Option<UnitExpressionId>,
+    bound_test: Option<UnitExpressionId>,
     root: UnitSymbolId,
     original: Span,
     resource: UnitTypeId,
@@ -22,8 +24,8 @@ pub struct PreparedWhenResource {
     payload: UnitExpressionId,
     continuation: UnitExpressionId,
     following_outputs: Box<[UnitExpressionId]>,
-    preceding: UnitDropFact,
-    remaining: Box<[UnitDropFact]>,
+    exit: UnitDropPoint,
+    prior: Box<[UnitDropFact]>,
 }
 
 impl PreparedWhenResource {
@@ -31,11 +33,19 @@ impl PreparedWhenResource {
     pub fn callable(&self) -> UnitItemId {
         self.callable
     }
-    /// Source-qualified when, never a synthetic if or call.
+    /// Actual positive Result condition for an if, never a synthetic selector.
+    pub fn result_test(&self) -> Option<UnitExpressionId> {
+        self.result_test
+    }
+    /// Optional observation of the consuming call's bound Result, after the take.
+    pub fn bound_test(&self) -> Option<UnitExpressionId> {
+        self.bound_test
+    }
+    /// Source-qualified control expression, without rewriting either form.
     pub fn control(&self) -> UnitExpressionId {
         self.marker.expression()
     }
-    /// Immutable incoming parameter.
+    /// Immutable incoming parameter or sole local Result owner.
     pub fn root(&self) -> UnitSymbolId {
         self.root
     }
@@ -67,18 +77,20 @@ impl PreparedWhenResource {
     pub fn following_outputs(&self) -> &[UnitExpressionId] {
         &self.following_outputs
     }
-    /// First real prior cleanup, anchoring the optional owner's lexical exit.
-    pub fn preceding(&self) -> UnitDropFact {
-        self.preceding
+    /// Real lexical exit even when no ordinary owner precedes the optional drop.
+    pub fn exit(&self) -> UnitDropPoint {
+        self.exit
     }
     /// Exact ordinary facts in emission order, before the conditional owner.
     pub fn ordered_preceding(&self) -> impl Iterator<Item = UnitDropFact> + '_ {
-        std::iter::once(self.preceding).chain(self.remaining.iter().copied())
+        self.prior.iter().copied()
     }
 }
 
 pub(super) struct Candidate {
     control: ExpressionId,
+    result_test: Option<UnitExpressionId>,
+    bound_test: Option<UnitExpressionId>,
     consumed: usize,
     retained: usize,
     take: ExpressionId,
@@ -90,6 +102,7 @@ pub(super) struct Candidate {
 impl Candidate {
     pub(super) fn observe(
         checker: &Checker<'_>,
+        receiver_index: &std::cell::OnceCell<loan_region::AdmissionIndex>,
         control: ExpressionId,
         (consumed, retained, take): (usize, usize, ExpressionId),
         incoming: &OwnedValue,
@@ -102,8 +115,7 @@ impl Candidate {
         if checker.constant_control
             || !checker.diagnostics.is_empty()
             || root != incoming
-            || root.scope_depth != 0
-            || later.is_empty()
+            || !matches!((root.scope_depth, later.is_empty()), (0, false) | (1, true))
             || live.values != before.values
             || missing.values.as_slice() != later
             || live
@@ -123,10 +135,6 @@ impl Candidate {
                         != Some(true)
             })
             || !matches!((consumed, retained), (0, 1) | (1, 0))
-            || checker
-                .typed
-                .when_closed_after(checker.unit_expression(control))
-                != Some(2)
         {
             return None;
         }
@@ -142,28 +150,53 @@ impl Candidate {
             return None;
         }
         let ast = checker.parsed.ast();
-        let Expression::When { entries, .. } = ast.expressions().get(control).ok()?.payload()
-        else {
-            return None;
-        };
-        if entries.len() != 2
-            || !entries.iter().all(|entry| {
-                matches!(
-                    entry.conditions.as_slice(),
-                    [WhenCondition::TypeTest { negated: false, .. }]
-                )
-            })
-        {
-            return None;
-        }
+        let (take_body, retained_body, result_test) =
+            match ast.expressions().get(control).ok()?.payload() {
+                Expression::When { entries, .. }
+                    if entries.len() == 2
+                        && checker
+                            .typed
+                            .when_closed_after(checker.unit_expression(control))
+                            == Some(2)
+                        && entries.iter().all(|entry| {
+                            matches!(
+                                entry.conditions.as_slice(),
+                                [WhenCondition::TypeTest { negated: false, .. }]
+                            )
+                        }) =>
+                {
+                    (entries[consumed].body, Some(entries[retained].body), None)
+                }
+                // begin_result_test authenticated the declared case and field,
+                // finish_result_test observed the exact original transfer.
+                Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(else_branch),
+                    ..
+                } if later.is_empty()
+                    && (consumed, retained) == (0, 1)
+                    && matches!(
+                        ast.expressions().get(*condition).ok()?.payload(),
+                        Expression::TypeTest { negated: false, .. }
+                    ) =>
+                {
+                    (
+                        *then_branch,
+                        Some(*else_branch),
+                        Some(checker.unit_expression(*condition)),
+                    )
+                }
+                _ => return None,
+            };
         // Exclude nested, conditional takes. The direct initializer itself took
         // this owner; a later call using its result is not the transfer site.
         let (Statement::Block { elements } | Statement::ControlBody { elements }) =
-            ast.statements().get(entries[consumed].body).ok()?.payload()
+            ast.statements().get(take_body).ok()?.payload()
         else {
             return None;
         };
-        let [binding, use_site] = elements.as_slice() else {
+        let [binding, use_site, observation @ ..] = elements.as_slice() else {
             return None;
         };
         let Statement::LocalVariable { declaration } =
@@ -191,25 +224,97 @@ impl Candidate {
             Some(*expression)
         };
         // This later delivery is of the extracted local, never a fabricated
-        // consuming call on the enum itself. Neither arm may split again.
-        partial_resource::observe_normal_resource_move(
-            checker,
-            checker.unit_expression(expression(*use_site)?),
-            *checker.marker_symbol(*name)?,
-        )?;
-        let body = entries[retained].body;
-        let output = match ast.statements().get(body).ok()?.payload() {
-            Statement::ControlBody { elements } | Statement::Block { elements } => {
-                let [single] = elements.as_slice() else {
-                    return None;
-                };
-                expression(*single)?
+        // consuming call on the enum itself. Only its bound Result may be tested below.
+        let extracted = *checker.marker_symbol(*name)?;
+        let mut bound_test = None;
+        if later.is_empty() {
+            // No ordinary drops at the join or before the lexical exit. A
+            // nested arm or a different subject must never supply this take.
+            let typed = checker.typed;
+            let ty = typed.symbol_type(root.symbol)?;
+            let UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } = typed.types().get(ty)?
+            else {
+                return None;
+            };
+            let [ok, _] = arguments.as_slice() else {
+                return None;
+            };
+            let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+            let [first, _] = nominal.type_parameters() else {
+                return None;
+            };
+            let field = typed
+                .aggregate_projection(checker.unit_expression(take))?
+                .field();
+            if *declaration != checker.names.builtin_result_declaration()?
+                || Some(*ok) != typed.symbol_type(extracted)
+                || !nominal.enum_cases().iter().any(|case| {
+                    matches!(case.payloads(), [p] if p.symbol() == field
+                        && matches!(typed.types().get(p.ty()), Some(UnitTypeKind::TypeParameter(param)) if param == first))
+                })
+            {
+                return None;
             }
-            _ => expression(body)?,
-        };
-        partial_resource::static_output(checker, output)?;
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(*use_site).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                initializer,
+                name,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            partial_resource::receiver_move::observe_bound_receiver_move(
+                checker,
+                receiver_index,
+                checker.unit_expression(*initializer),
+                extracted,
+            )?;
+            if !observation.is_empty() {
+                let [test] = observation else { return None };
+                bound_test = Some(bound_result::bound_result_test(
+                    checker,
+                    expression(*test)?,
+                    *checker.marker_symbol(*name)?,
+                    typed
+                        .call(checker.unit_expression(*initializer))?
+                        .return_type(),
+                )?);
+            }
+        } else {
+            if !observation.is_empty() {
+                return None;
+            }
+            partial_resource::observe_normal_resource_move(
+                checker,
+                checker.unit_expression(expression(*use_site)?),
+                extracted,
+            )?;
+        }
+        if let Some(body) = retained_body {
+            let output = match ast.statements().get(body).ok()?.payload() {
+                Statement::ControlBody { elements } | Statement::Block { elements } => {
+                    let [single] = elements.as_slice() else {
+                        return None;
+                    };
+                    expression(*single)?
+                }
+                _ => expression(body)?,
+            };
+            partial_resource::static_output(checker, output)?;
+        }
         Some(Self {
             control,
+            result_test,
+            bound_test,
             consumed,
             retained,
             take,
@@ -249,9 +354,7 @@ impl Candidate {
             let [parameter] = parameters.as_slice() else {
                 return None;
             };
-            if checker.marker_symbol(parameter.name) != Some(&self.root)
-                || checker.receiver_context(*name).is_some()
-            {
+            if checker.receiver_context(*name).is_some() {
                 return None;
             }
             let body = match form {
@@ -262,6 +365,49 @@ impl Candidate {
                 } => *body,
                 _ => return None,
             };
+            if self.later.is_empty() {
+                let Statement::Block { elements } = statements.get(body).ok()?.payload() else {
+                    return None;
+                };
+                let [local, _, _] = elements.as_slice() else {
+                    return None;
+                };
+                let Statement::LocalVariable { declaration } =
+                    statements.get(*local).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    kind: VariableKind::Val,
+                    name,
+                    initializer,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                let typed = checker.typed;
+                if checker.marker_symbol(*name) != Some(&self.root)
+                    || marker_span(*name) != self.original
+                    || typed
+                        .copyability(typed.symbol_type(*checker.marker_symbol(parameter.name)?)?)
+                        != Copyability::Copyable
+                {
+                    return None;
+                }
+                let call = checker.unit_expression(*initializer);
+                let desc = typed.call(call)?;
+                if desc.aborts()
+                    || desc.receiver().is_some()
+                    || desc.return_type() != typed.symbol_type(self.root)?
+                    || checker.call_dispatch.get(&call) != Some(&true)
+                    || !checker.entered_calls.contains(&call)
+                {
+                    return None;
+                }
+            } else if checker.marker_symbol(parameter.name) != Some(&self.root) {
+                return None;
+            }
             Some((id, body))
         });
         let (item, body) = functions.next()?;
@@ -271,7 +417,7 @@ impl Candidate {
         let Statement::Block { elements } = statements.get(body).ok()?.payload() else {
             return None;
         };
-        let (locals, tail) = elements.split_at_checked(self.later.len())?;
+        let (locals, tail) = elements.split_at_checked(self.later.len().max(1))?;
         let [statement, first, rest @ ..] = tail else {
             return None;
         };
@@ -300,9 +446,7 @@ impl Candidate {
         {
             return None;
         }
-        // Bind every intervening effect in order. The C1 check requires a
-        // completed, non-aborting, literal output with no owner operand.
-        // No skipped statement, extra binding or transfer may intervene.
+        // The original policy still requires the complete literal output suffix.
         let checked_output = |&statement: &StatementId| {
             let Statement::Expression { expression } = statements.get(statement).ok()?.payload()
             else {
@@ -318,7 +462,7 @@ impl Candidate {
             .collect::<Option<Box<[_]>>>()?;
         let point = PlannerDropPoint::AfterStatement(body);
         let mut prior = facts.iter().filter(|fact| fact.point() == point);
-        let mut checked = self.later.iter().rev().map(|&(symbol, origin)| {
+        let checked = self.later.iter().rev().map(|&(symbol, origin)| {
             let fact = prior.next()?.into_unit(checker.source_unit);
             (fact
                 == UnitDropFact::new(
@@ -328,8 +472,7 @@ impl Candidate {
                 ))
             .then_some(fact)
         });
-        let preceding = checked.next()??;
-        let remaining = checked.collect::<Option<Box<[_]>>>()?;
+        let ordered = checked.collect::<Option<Box<[_]>>>()?;
         let locals = self
             .later
             .iter()
@@ -345,6 +488,8 @@ impl Candidate {
         }
         Some(PreparedWhenResource {
             marker: *marker,
+            result_test: self.result_test,
+            bound_test: self.bound_test,
             callable: UnitItemId::new(checker.source_unit, item),
             root: self.root,
             original: self.original,
@@ -354,11 +499,13 @@ impl Candidate {
             payload: checker.unit_expression(self.take),
             continuation,
             following_outputs,
-            preceding,
-            remaining,
+            exit: UnitDropPoint::AfterStatement(UnitStatementId::new(checker.source_unit, body)),
+            prior: ordered,
         })
     }
 }
+
+mod bound_result;
 
 /// Multiple live locals must already be independently formed. No helper,
 /// borrowed input, control flow or owner transfer is added to the prefix.
@@ -439,13 +586,10 @@ fun take(own m: Msg): Unit {
                 )
             );
             assert_eq!(
-                row.preceding().target(),
+                row.ordered_preceding().next().unwrap().target(),
                 UnitDropTarget::Named(fixture.local(0, "tail"))
             );
-            assert!(matches!(
-                row.preceding().point(),
-                UnitDropPoint::AfterStatement(_)
-            ));
+            assert!(matches!(row.exit(), UnitDropPoint::AfterStatement(_)));
             assert_eq!(fixture.sources.slice(row.original()), Ok("m"));
             let foreign = Fixture::standard_source("when.ko", text, false);
             assert!(owned.deferred_when_resource(&foreign.typed).is_none());
@@ -541,7 +685,7 @@ fun visit(items: List<Int>): Unit {
             &[call(r#"println("again")"#), call(r#"println("last")"#)]
         );
         assert_eq!(
-            row.preceding().target(),
+            row.ordered_preceding().next().unwrap().target(),
             UnitDropTarget::Named(fixture.local(0, "tail"))
         );
         assert_eq!(owned.deferred(), &[row.marker]);
@@ -565,7 +709,7 @@ fun visit(items: List<Int>): Unit {
                 .eq(["tail", "two", "one"]
                     .map(|name| UnitDropTarget::Named(fixture.local(0, name))))
         );
-        let point = row.preceding().point();
+        let point = row.exit();
         for damage in 0..6 {
             let parts = fixture.prepublication_parts();
             let mut flow = fixture.dataflow(&parts);
