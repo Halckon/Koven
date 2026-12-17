@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1014](1014-ownership-shadow-captured-element-writes.md)：lambda 体内对共享捕获的直接下标赋值（下标与右值不提到局部）由内核按 Shared 根拒绝。
+
+- [SPEC-1013](1013-ownership-shadow-captured-exclusive-borrows.md)：lambda 体内以移动专属共享捕获为根的 `&` 实参由内核按 Shared 根拒绝。
+
 - [SPEC-1012](1012-ownership-shadow-loop-lambda-unavailable-capture.md)：循环内形成的 lambda 的捕获首轮已不可用时忽略其体的拒绝；内核报告拒绝是否来自首轮。
 
 - [SPEC-1011](1011-ownership-shadow-captured-field-writes.md)：lambda 体内以共享捕获为根的字段链赋值由内核按 Shared 根拒绝。

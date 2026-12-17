@@ -160,7 +160,6 @@ fn unproven_captures_stay_out_of_scope() {
     // （L0135）、捕获借用局部（L0164）与嵌套 lambda 内的赋值（经嵌套传递的捕获不可变，L0135）
     // 报告范围外。
     for function in [
-        "fun f() { var h = Res(1); run({ bump(&h) }) }",
         "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
         "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
@@ -264,11 +263,85 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
             None,
         ),
     ]);
-    // move lambda 的捕获、多级字段链、体内自己局部的字段与下标目标仍为范围外。
+    // move lambda 的捕获、体内自己局部的字段目标仍为范围外（下标目标见 SPEC-1014）。
     for function in [
         "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }",
         "fun f() { var b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
-        "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1013：体内以移动专属共享捕获为根（名称或字段链）的 `&` 实参，体内的根是不可变的 Shared
+    // 根，独占借用由内核拒绝；前端 L0135 在 `&`（`val` 来源与借用形参为 L0134）。体内先移出时只报移出。
+    judged(&[
+        (
+            "fun f() { var h = Res(1); run({ bump(&h) }) }",
+            Some(("LOAN_IMMUTABLE", 37)),
+        ),
+        (
+            "fun f() { val b = Box2(Res(1), 2); run({ bump(&b.a) }) }",
+            Some(("LOAN_IMMUTABLE", 46)),
+        ),
+        (
+            "fun f() { var h = Res(1); val g = Res(2); run({ withi({ look(g) }, &h) }) }",
+            Some(("LOAN_IMMUTABLE", 67)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ look(h); bump(&h) }); eat(h) }",
+            Some(("LOAN_IMMUTABLE", 46)),
+        ),
+        (
+            "fun f() { val h = Res(1); run({ eat(h); bump(&h) }) }",
+            Some(("MOVE_BORROWED", 36)),
+        ),
+        (
+            "fun f(r: Res) { run({ bump(&r) }) }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+    ]);
+    // Copyable 捕获（体内不跟踪）、move lambda 的捕获与下标目标仍为范围外。
+    for function in [
+        "fun f() { var x = 0; run({ bumpi(&x) }) }",
+        "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
+        "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn an_element_write_through_a_shared_capture_is_rejected_in_the_body() {
+    // SPEC-1014：直接下标赋值，下标与右值都不提到局部或形参时，捕获保持共享，体内由内核按 Shared
+    // 根拒绝；前端 L0135 在整个下标目标（借用形参为 L0134）。
+    judged(&[
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 48)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); xs[0] = Res(2) }); look(xs[0]) }",
+            Some(("LOAN_IMMUTABLE", 61)),
+        ),
+        (
+            "fun f(xs: MutableList<Res>) { run({ xs[0] = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 36)),
+        ),
+        (
+            "fun f() { val ns = mutableListOf(1); run({ ns[0] = 2 }) }",
+            Some(("LOAN_IMMUTABLE", 43)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(Res(1)); val a = { xs[0] = Res(2) }; a() }",
+            Some(("LOAN_IMMUTABLE", 52)),
+        ),
+    ]);
+    // 右值或下标提到局部：前端先求右值、右值出错时不报目标，元素赋值的投影先查 receiver，仍为范围外。
+    for function in [
+        "fun f() { val xs = mutableListOf(Res(1)); val v = Res(3); run({ xs[0] = v }) }",
+        "fun f() { val xs = mutableListOf(Res(1)); val i = 0; run({ xs[i] = Res(2) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }

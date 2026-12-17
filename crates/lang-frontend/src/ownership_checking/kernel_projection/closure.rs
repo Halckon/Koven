@@ -166,9 +166,9 @@ impl Builder<'_> {
                 if matches!(self.src.expression(target)?.payload(), Expression::Name) {
                     continue;
                 }
-                // 以跟踪槽捕获为根的字段链：捕获保持共享，体内按不可变的 Shared 根投影写入，由内核拒绝
-                // （前端 L0135 在赋值目标）（SPEC-1011）。下标等其余目标报告范围外。
-                let root = self.field_chain_root(target)?;
+                // 以跟踪槽捕获为根的字段链（SPEC-1011）或直接下标（SPEC-1014）：捕获保持共享，体内按
+                // 不可变的 Shared 根投影写入，由内核拒绝（前端 L0135 在赋值目标）。其余目标报告范围外。
+                let root = self.written_root(target)?;
                 if captures.iter().any(|capture| {
                     Some(capture.symbol) == root && matches!(capture.value, Val::Place(..))
                 }) {
@@ -200,6 +200,19 @@ impl Builder<'_> {
             Some(root) if root != self.ungroup(target)? => self.symbol_of(root),
             _ => Ok(None),
         }
+    }
+
+    /// 赋值目标所写的根：名称直接取下标的 `name[..]` 为该名称的符号（SPEC-1014），否则为字段链的根。
+    pub(super) fn written_root(
+        &self,
+        target: ExpressionId,
+    ) -> Result<Option<UnitSymbolId>, String> {
+        if let Expression::Index { receiver, .. } =
+            self.src.expression(self.ungroup(target)?)?.payload()
+        {
+            return self.symbol_of(self.ungroup(*receiver)?);
+        }
+        self.field_chain_root(target)
     }
 
     /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable
