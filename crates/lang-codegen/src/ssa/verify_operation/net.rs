@@ -14,7 +14,8 @@ use crate::ssa::model::{
 /// `UdpOpen` 同 `TcpOpen`；`SendTo` 共享借用 token 与数组并取地址标量；`ReceiveFrom` 共享借用 token、
 /// 独占借用两个字节数组（互不别名由所有权 verifier 的借用冲突规则保证），三者结果均为 Long。NET3：
 /// `UdpConnect` 同 `TcpOpen`；`WriteRange`/`Send` 共享借用、`ReadRange` 独占借用数组，三者取两个 Int
-/// 区间端点；`SendToRange` 在 `SendTo` 的操作数上多取两个 Int 区间端点；结果均为 Long。
+/// 区间端点；`SendToRange` 在 `SendTo` 的操作数上多取两个 Int 区间端点；`Resolve` 共享借用 String、
+/// 独占借用字节数组；结果均为 Long。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -178,6 +179,13 @@ pub(super) fn net_call_contract(
                 && value(high, &is_long)
                 && value(low, &is_long)
                 && value(family_port, &int)
+                && result.is_some_and(is_long)
+        }
+        NetCall::Resolve { host, raw } => {
+            super::shared_string_loan_type(module, function, host).is_some()
+                && loan_is(function, raw, LoanKind::Exclusive, &|ty| {
+                    is_byte_array(module, ty)
+                })
                 && result.is_some_and(is_long)
         }
     }

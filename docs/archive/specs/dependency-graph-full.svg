@@ -1457,6 +1457,7 @@
   <path d="M 65996 156 C 65996 188, 52796 7520, 52796 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7676, 52796 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 65996 156 C 65996 188, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 65996 156 C 65996 188, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 276 C 4668 308, 3348 344, 3348 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 4932 188, 4932 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 51396 120 C 51396 152, 5196 188, 5196 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1484,6 +1485,7 @@
   <path d="M 1764 762 C 1764 794, 972 812, 972 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7608 C 52796 7640, 52796 7676, 52796 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7608 C 52796 7640, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52796 7608 C 52796 7640, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 294 C 5988 326, 4140 344, 4140 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 294 C 5988 326, 708 1124, 708 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 450 C 4140 482, 2292 500, 2292 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1495,6 +1497,7 @@
   <path d="M 2292 588 C 2292 620, 972 968, 972 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 762 C 2028 794, 1236 812, 1236 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 52796 7764 C 52796 7796, 52796 7832, 52796 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 52796 7764 C 52796 7796, 53060 7832, 53060 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 918 C 1236 950, 972 968, 972 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 918 C 1236 950, 972 1124, 972 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2292 762 C 2292 794, 972 968, 972 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5337,4 +5340,7 @@
   <text x="52796" y="7887" text-anchor="middle" font-size="13" font-weight="600">SPEC-1031</text>
   <text x="52796" y="7905" text-anchor="middle" font-size="13">NET3 已连接 UDP 与</text>
   <text x="52796" y="7923" text-anchor="middle" font-size="13">区间读写</text>
+  <rect x="52940" y="7864" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="53060" y="7887" text-anchor="middle" font-size="13" font-weight="600">SPEC-1032</text>
+  <text x="53060" y="7905" text-anchor="middle" font-size="13">NET3 主机名解析</text>
 </svg>

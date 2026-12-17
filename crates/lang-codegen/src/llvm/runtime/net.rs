@@ -17,11 +17,14 @@
 //! - SPEC-1031（NET3）：`koven.net.udp_connect` 由 `define_open` 生成（同 `udp_open`，bind 换成一次
 //!   connect）；区间形态 `write_range`、`read_range` 见 [`io`]，`send_to_range` 见 [`datagram`]，已连接
 //!   发送 `send` 见 [`connected`]。
+//! - SPEC-1032（NET3）的 `koven.net.resolve`（`getaddrinfo`／`freeaddrinfo`）见 [`resolve`]。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
 //! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
 //! NET2 追加内部状态 -10（数据报过大，EMSGSIZE），`net.ko` 映射为 InvalidInput，不新增公开 case。
+//! NET3 追加 -12 HostNotFound 与只由 `resolve` 产生的内部状态 -13..-16（解析暂时失败、名字服务器失败、
+//! 内存不足、系统错误，`net.ko` 均公开为 Other）；-11 留给并行的超时工作。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -35,6 +38,7 @@ use crate::llvm::stack_slot::entry_alloca;
 mod connected;
 mod datagram;
 mod io;
+mod resolve;
 mod stream;
 
 const INVALID_INPUT: i32 = -1;
@@ -90,6 +94,8 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     pub(in crate::llvm) udp_connect: FunctionValue<'ctx>,
     /// NET3：`i64 koven.net.send(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
     pub(in crate::llvm) send: FunctionValue<'ctx>,
+    /// NET3：`i64 koven.net.resolve(ptr host, i64 host_len, ptr raw, i64 raw_len)`。
+    pub(in crate::llvm) resolve: FunctionValue<'ctx>,
 }
 
 /// `define_open` 生成的 socket 种类。
@@ -272,6 +278,7 @@ impl<'ctx> NetRuntime<'ctx> {
             send_to_range: natives.define_send_to(llvm, true)?,
             send: natives.define_send(llvm)?,
             receive_from: natives.define_receive_from(llvm)?,
+            resolve: natives.define_resolve(llvm)?,
             local_addr: natives.define_address_query(
                 llvm,
                 "koven.net.local_addr",

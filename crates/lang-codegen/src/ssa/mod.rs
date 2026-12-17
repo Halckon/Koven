@@ -227,6 +227,8 @@ mod net_operation_tests;
 #[cfg(test)]
 mod net_range_operation_tests;
 #[cfg(test)]
+mod net_resolve_operation_tests;
+#[cfg(test)]
 mod string_operation_tests;
 
 #[cfg(test)]

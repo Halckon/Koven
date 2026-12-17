@@ -375,3 +375,39 @@ fn net3_primitives_borrow_the_token_and_only_range_read_takes_the_array_exclusiv
         "netWriteRange must not take a raw descriptor"
     );
 }
+
+/// SPEC-1032（NET3）：用户源不能命名 `netResolve`，`import koven.net.*` 也不带出它。
+#[test]
+fn user_source_cannot_name_the_resolve_primitive() {
+    let user = "import koven.net.*\n\
+fun resolve(host: String, inout raw: Array<UByte>): Long = netResolve(host, &raw)\n\
+fun main(): Unit {}\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    assert!(has(&codes, "L0080", "netResolve"), "{codes:?}");
+}
+
+/// NET3：`netResolve` 共享借用 String 主机名、独占借用地址数组，不取 token；缺少 `&`、主机名不是
+/// String 或数组元素不是 UByte 都被拒绝。
+#[test]
+fn resolve_borrows_the_host_and_writes_an_exclusive_array() {
+    let ok = format!(
+        "{NET_FIXTURE}\nfun lookup(host: String): Long {{\n    var raw = Array<UByte>(1216, {{ index -> 0u }})\n    val first = netResolve(host, &raw)\n    val again = netResolve(\"localhost\", &raw)\n    return first + again + raw[0].toLong()\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    // 地址数组缺少 `&`。
+    let missing = format!(
+        "{NET_FIXTURE}\nfun bad(host: String): Long {{\n    val raw = Array<UByte>(19, {{ index -> 0u }})\n    return netResolve(host, raw)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &missing, true);
+    assert!(has(&codes, "L0122", "raw"), "{codes:?}");
+    for body in [
+        "    var raw = Array<UByte>(19, { index -> 0u })\n    return netResolve(7, &raw)",
+        "    var raw = Array<Int>(19, { index -> 0 })\n    return netResolve(host, &raw)",
+    ] {
+        let source = format!("{NET_FIXTURE}\nfun bad(host: String): Long {{\n{body}\n}}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{body} must be rejected");
+    }
+}

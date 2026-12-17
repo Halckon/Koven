@@ -147,6 +147,13 @@ mod net_ipv6_preflight;
 mod net_listener;
 #[path = "native_cli/net_range.rs"]
 mod net_range;
+#[path = "native_cli/net_resolve.rs"]
+mod net_resolve;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_resolve_faults.rs"]
+mod net_resolve_faults;
+#[path = "native_cli/net_resolve_leaks.rs"]
+mod net_resolve_leaks;
 #[path = "native_cli/net_stream.rs"]
 mod net_stream;
 #[cfg(target_os = "linux")]

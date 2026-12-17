@@ -193,6 +193,33 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &name,
                 )?
             }
+            // NET3：主机名按 String view 的字节指针与长度交付，地址数组同 `LocalAddr`；helper 不保留
+            // 任何指针。
+            NetCall::Resolve { host, raw } => {
+                let helper = self.dependencies.runtime.nets()?.resolve;
+                let view = self.string_view(EntityId::Loan(host))?;
+                let (address, address_length) = self.byte_array_parts(raw, &name)?;
+                let address_length = self.builder.build_int_s_extend_or_bit_cast(
+                    address_length,
+                    self.context.i64_type(),
+                    &format!("{name}.raw_length"),
+                )?;
+                let host_length = self.builder.build_int_s_extend_or_bit_cast(
+                    view.length(),
+                    self.context.i64_type(),
+                    &format!("{name}.host_length"),
+                )?;
+                self.call_integer(
+                    helper,
+                    &[
+                        view.bytes().into(),
+                        host_length.into(),
+                        address.into(),
+                        address_length.into(),
+                    ],
+                    &name,
+                )?
+            }
             NetCall::Send {
                 handle,
                 bytes,

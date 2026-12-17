@@ -93,7 +93,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
 /// 地址数组，只返回状态码；`netAccept` 共享借用监听 token，只返回描述符或状态码。
 #[test]
 fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
-    use super::BuiltinType::{Int, Long};
+    use super::BuiltinType::{Int, Long, String};
     use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
     for kind in [
         StandardPrimitiveKind::NetTcpOpen,
@@ -114,6 +114,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetSendToRange,
         StandardPrimitiveKind::NetUdpConnect,
         StandardPrimitiveKind::NetSend,
+        StandardPrimitiveKind::NetResolve,
     ] {
         let (params, result) = kind.signature();
         // NET3 的 `netSendToRange` 取 token、数组、两个区间端点与三个地址标量。
@@ -127,6 +128,12 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             StandardPrimitiveKind::NetRead | StandardPrimitiveKind::NetReadRange
         );
         let receive = kind == StandardPrimitiveKind::NetReceiveFrom;
+        // NET3 的 `netResolve` 是唯一借用 String 的网络原语（主机名），不取 token。
+        let resolve = kind == StandardPrimitiveKind::NetResolve;
+        assert_eq!(
+            params.iter().any(|param| matches!(param, B(String))),
+            resolve
+        );
         let send = matches!(
             kind,
             StandardPrimitiveKind::NetWrite
@@ -137,9 +144,12 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
-            local_addr || read || receive || send
+            local_addr || read || receive || send || resolve
         );
-        assert_eq!(kind.exclusive_operand(1), local_addr || read || receive);
+        assert_eq!(
+            kind.exclusive_operand(1),
+            local_addr || read || receive || resolve
+        );
         // 只有 NET2 的接收原语有第二个独占数组。
         assert_eq!(kind.exclusive_operand(2), receive);
         assert!(!kind.exclusive_operand(0));

@@ -2,7 +2,7 @@
 //! 不进入全局查找，也不经授权源所在 package 的 import 导出，只在授权源内按名解析。
 //! SPEC-0992（NET2）追加 UDP 的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
 //! SPEC-1031（NET3）追加区间读写 `netWriteRange`、`netReadRange`、`netSendToRange` 与已连接 UDP 的
-//! `netUdpConnect`、`netSend`。
+//! `netUdpConnect`、`netSend`；SPEC-1032（NET3）追加主机名解析的 `netResolve`。
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
@@ -28,6 +28,7 @@ pub(crate) struct NetSymbols {
     pub(crate) send_to_range: ExternalSymbolId,
     pub(crate) udp_connect: ExternalSymbolId,
     pub(crate) send: ExternalSymbolId,
+    pub(crate) resolve: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -54,6 +55,7 @@ impl NameEnvironment {
             send_to_range: self.register_hidden("netSendToRange", ExternalSymbolKind::Function),
             udp_connect: self.register_hidden("netUdpConnect", ExternalSymbolKind::Function),
             send: self.register_hidden("netSend", ExternalSymbolKind::Function),
+            resolve: self.register_hidden("netResolve", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -75,6 +77,7 @@ impl NameEnvironment {
             symbols.send_to_range,
             symbols.udp_connect,
             symbols.send,
+            symbols.resolve,
         ]);
         symbols
     }

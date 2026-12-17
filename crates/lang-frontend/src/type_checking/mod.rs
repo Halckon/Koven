@@ -410,6 +410,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.send_to_range, StandardPrimitiveKind::NetSendToRange),
         (net.udp_connect, StandardPrimitiveKind::NetUdpConnect),
         (net.send, StandardPrimitiveKind::NetSend),
+        (net.resolve, StandardPrimitiveKind::NetResolve),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -625,6 +626,7 @@ mod tests {
             "netSendToRange",
             "netUdpConnect",
             "netSend",
+            "netResolve",
             "stdinReadLine",
             "directoryLoad",
             "processExit",
@@ -800,6 +802,7 @@ mod tests {
             ),
             ("netUdpConnect", super::StandardPrimitiveKind::NetUdpConnect),
             ("netSend", super::StandardPrimitiveKind::NetSend),
+            ("netResolve", super::StandardPrimitiveKind::NetResolve),
         ] {
             assert_eq!(
                 binding(name),

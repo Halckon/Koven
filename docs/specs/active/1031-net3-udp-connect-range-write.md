@@ -15,7 +15,7 @@
 | 阻塞项 | Guide 启用由用户另行决定；macOS 证据（ICMP 不可达报告、已连接 `recvmsg` 来源、leaks）与 IPv6 证据待 CI |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（待 Guide 启用；本分支不改 Guide） |
-| 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试，尚未开 PR） |
+| 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证） |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、

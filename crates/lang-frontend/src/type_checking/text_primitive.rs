@@ -81,6 +81,10 @@ pub enum StandardPrimitiveKind {
     /// NET3: `netSend(handle, bytes, start, end)`：已连接数据报 socket 上一次 send，把
     /// `bytes[start, end)` 作为一个数据报发往对端；返回发送计数或负状态码。
     NetSend,
+    /// SPEC-1032（NET3）: `netResolve(host, &raw)`：共享借用主机名、独占借用 `Array<UByte>`，一次
+    /// getaddrinfo 把去重后的地址按 `NetLocalAddr` 的 19 字节编码逐条写入数组（端口位为 0）；返回条数
+    /// 或负状态码。不取 token。
+    NetResolve,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -258,6 +262,7 @@ impl StandardPrimitiveKind {
                 B(Long),
             ),
             Self::NetUdpConnect => (&[B(Long), B(Long), B(Int)], B(Long)),
+            Self::NetResolve => (&[B(String), Bytes], B(Long)),
         }
     }
 
@@ -266,13 +271,15 @@ impl StandardPrimitiveKind {
         matches!(self, Self::NetClose)
     }
 
-    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询与 `NetRead`／`NetReadRange` 的数组是，
-    /// 以及 `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
+    /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询、`NetRead`／`NetReadRange` 与 NET3
+    /// `NetResolve` 的数组是，以及 `NetReceiveFrom` 的调用方数组（下标 1）与地址数组（下标 2）。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
         match self {
-            Self::NetLocalAddr | Self::NetPeerAddr | Self::NetRead | Self::NetReadRange => {
-                index == 1
-            }
+            Self::NetLocalAddr
+            | Self::NetPeerAddr
+            | Self::NetRead
+            | Self::NetReadRange
+            | Self::NetResolve => index == 1,
             Self::NetReceiveFrom => index == 1 || index == 2,
             _ => false,
         }
@@ -308,7 +315,8 @@ impl StandardPrimitiveKind {
             | Self::NetReadRange
             | Self::NetSendToRange
             | Self::NetUdpConnect
-            | Self::NetSend => environment.primitive_sources.net == Some(source),
+            | Self::NetSend
+            | Self::NetResolve => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }
