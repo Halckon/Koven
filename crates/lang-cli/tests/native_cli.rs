@@ -154,6 +154,13 @@ mod net_resolve;
 mod net_resolve_faults;
 #[path = "native_cli/net_resolve_leaks.rs"]
 mod net_resolve_leaks;
+#[path = "native_cli/net_scope.rs"]
+mod net_scope;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_scope_faults.rs"]
+mod net_scope_faults;
+#[path = "native_cli/net_scope_ipv6.rs"]
+mod net_scope_ipv6;
 #[path = "native_cli/net_stream.rs"]
 mod net_stream;
 #[cfg(target_os = "linux")]
