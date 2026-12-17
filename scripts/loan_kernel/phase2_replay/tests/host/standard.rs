@@ -208,10 +208,12 @@ fn authorize(
             types.authorize_text_source(sources, id).map_err(message)?;
             types.authorize_file_source(sources, id).map_err(message)
         }
-        // SPEC-0927：与 CLI 一致，net 源独占 NetHandle 与 socket 原语。
+        // SPEC-0927：与 CLI 一致，net 源独占 NetHandle 与 socket 原语；
+        // SPEC-1032：与 CLI 一致，net 源另取文本原语（主机名校验按字节读取 String）。
         "koven/net/net.ko" => {
             names.authorize_net_source(sources, id).map_err(message)?;
-            types.authorize_net_source(sources, id).map_err(message)
+            types.authorize_net_source(sources, id).map_err(message)?;
+            types.authorize_text_source(sources, id).map_err(message)
         }
         // SPEC-0969：与 CLI 一致，system 源独占进程退出原语。
         "koven/system/system.ko" => types.authorize_system_source(sources, id).map_err(message),

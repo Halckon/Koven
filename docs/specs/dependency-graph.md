@@ -22,6 +22,10 @@ subgraph Gactive["现行 active"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
+  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
+  S1032["S1032<br/>NET3 主机名解析"]
+  S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
+  S1034["S1034<br/>NET3 socket 超时运行时"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -36,6 +40,13 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
 S0567 --> S0805
+S0927 --> S1031
+S0927 --> S1032
+S0927 --> S1033
+S0927 --> S1034
+S1031 --> S1033
+S1031 --> S1034
+S1032 --> S1033
 ARCH --> S0292
 ARCH --> S0333
 ARCH --> S0334
@@ -48,6 +59,10 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S0750
 ARCH --> S0805
+ARCH --> S1031
+ARCH --> S1032
+ARCH --> S1033
+ARCH --> S1034
 ```
 
 ## 节点链接
@@ -66,6 +81,10 @@ ARCH --> S0805
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](active/0968-non-empty-map-of.md) |
+| SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](active/1031-net3-udp-connect-range-write.md) |
+| SPEC-1032 | active | [1032-net3-host-resolution.md](active/1032-net3-host-resolution.md) |
+| SPEC-1033 | active | [1033-net3-scoped-ipv6.md](active/1033-net3-scoped-ipv6.md) |
+| SPEC-1034 | active | [1034-net3-timeouts-runtime.md](active/1034-net3-timeouts-runtime.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
