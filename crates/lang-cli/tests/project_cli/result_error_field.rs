@@ -257,3 +257,59 @@ fun main(): Unit { show(false); show(true) }
         }
     }
 }
+
+#[test]
+fn result_success_value_class_enum_field_is_read_only_on_active_ok_edge() {
+    const SOURCE: &str = include_str!("fixtures/c9_plain.ko");
+    let (types, main) = SOURCE.split_once("fun main").expect("probe entry");
+    let entry = format!("fun main{main}");
+    let copyable_carrier = types.replace("Result<Addr, String>", "Result<Addr, Int>");
+    let snapshot = entry.replace(
+        "println(show(r.success.ip))",
+        "val active = r.success; println(show(active.ip))",
+    );
+    let repeated = entry.replace(
+        "println(show(r.success.ip))",
+        "println(show(r.success.ip)); println(show(r.success.ip))",
+    );
+    for (fixture, types, source, expected) in [
+        (
+            "result-value-class-enum-field",
+            types,
+            entry.as_str(),
+            "v4\n",
+        ),
+        (
+            "result-value-class-enum-copyable-carrier",
+            copyable_carrier.as_str(),
+            entry.as_str(),
+            "v4\n",
+        ),
+        (
+            "result-value-class-enum-snapshot",
+            types,
+            snapshot.as_str(),
+            "v4\n",
+        ),
+        (
+            "result-value-class-enum-repeated",
+            types,
+            repeated.as_str(),
+            "v4\nv4\n",
+        ),
+    ] {
+        for output in run_both(fixture, types, source) {
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert_eq!(output.stdout, expected.as_bytes());
+            assert!(output.stderr.is_empty(), "{output:?}");
+        }
+    }
+
+    let inactive = entry.replace("if (r is Ok)", "if (r is Err)");
+    for output in run_both("result-value-class-enum-inactive", types, &inactive) {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("L0165"), "{stderr}");
+    }
+}

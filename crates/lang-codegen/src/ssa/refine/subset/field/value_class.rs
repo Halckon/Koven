@@ -31,6 +31,27 @@ impl Checker<'_, '_> {
         (nominal.kind() == NominalKind::ValueClass).then(|| (nominal, arguments.clone()))
     }
 
+    /// Use the ordinary active enum-payload read before projecting its
+    /// inline field. A Copyable enum field needs only a Copyable active
+    /// payload, not a Copyable Result carrier.
+    pub(super) fn selected_result_value_field(
+        &mut self,
+        inner: ExpressionId,
+        owner_type: UnitTypeId,
+        field_type: UnitTypeId,
+    ) -> bool {
+        let id = self.id(inner);
+        ((self.scalar(field_type)
+            && self
+                .inputs
+                .owned_local_result_success_value_class(id, owner_type))
+            || (self.enum_type(field_type)
+                && self
+                    .inputs
+                    .owned_local_result_success_value_class_payload_read(id, owner_type)))
+            && self.enum_projection(inner)
+    }
+
     /// Concrete field types of a value class, in declaration order.
     pub(in crate::ssa::refine::subset) fn value_fields(
         &self,
