@@ -105,7 +105,7 @@ class ConformanceGateSelfTests(unittest.TestCase):
         if extra_probe:
             probes.update(extra_probe)
         data = {
-            "schema": gate.SCHEMA_EXPECTATIONS,
+            "schema": gate.SCHEMA_EXPECTATIONS_V1,
             "probes": probes,
             "programs": {
                 "word_count": {
@@ -771,8 +771,10 @@ sys.exit(0)
         self.assertEqual(len(loaded["programs"]), 13)
 
         raw_checked_in = json.loads(repo_exp_path.read_text(encoding="utf-8"))
-        derived = gate.derive_static_expectations(repo_corpus, repo_base_path)
+        raw_registry = json.loads((repo_corpus / gate.KNOWN_UNIMPLEMENTED_FILENAME).read_text(encoding="utf-8"))
+        derived, derived_registry = gate.derive_static_expectations_split(repo_corpus, repo_base_path)
         self.assertEqual(derived, raw_checked_in)
+        self.assertEqual(derived_registry, raw_registry)
 
         probe_dir = self.root / "mini_probes"
         probe_dir.mkdir(parents=True)
@@ -1133,6 +1135,86 @@ sys.exit(1)
         for mode in ("single", "project"):
             st = json.loads((ev_kill / "raw" / f"p01_sigterm.{mode}.status.json").read_text(encoding="utf-8"))
             self.assertEqual(st, {"exit": 137, "timed_out": False})
+
+
+    def test_17_z9_v2_matrix_separation_and_external_registry_unexpected_pass(self) -> None:
+        v2_exp = self.root / "z9_expectations.json"
+        v2_reg = self.root / gate.KNOWN_UNIMPLEMENTED_FILENAME
+        clean_v2 = {
+            "schema": gate.SCHEMA_EXPECTATIONS,
+            "probes": {
+                "p01_ok": {"kind": "run_ok", "source_sha256": _sha256(self.probe_ok_src), "stdout": "hello\n"},
+                "p02_diag": {"kind": "compile_fail", "source_sha256": _sha256(self.probe_diag_src), "diagnostic": "L0084"},
+                "p03_abort": {"kind": "runtime_abort", "source_sha256": _sha256(self.probe_abort_src), "abort_message": "boom"},
+                "p04_unimpl": {"kind": "run_ok", "source_sha256": _sha256(self.probe_unimpl_src), "stdout": "3.0\n"},
+            },
+            "programs": {
+                "word_count": {
+                    "kind": "run_ok",
+                    "source_sha256": _sha256(self.prog_src),
+                    "expected_file": "programs/word_count/expected.txt",
+                    "expected_sha256": _sha256(self.prog_expected),
+                }
+            },
+        }
+        v2_exp.write_text(json.dumps(clean_v2, indent=2), encoding="utf-8")
+        v2_reg.write_text(
+            json.dumps(
+                {
+                    "schema": gate.SCHEMA_KNOWN_UNIMPLEMENTED,
+                    "probes": {
+                        "p04_unimpl": {
+                            "allowed_markers": ["BE:UnsupportedNode"],
+                            "roadmap_blockers": ["N03"],
+                        }
+                    },
+                    "programs": {},
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        loaded = gate.load_expectations(v2_exp, corpus_root=self.corpus)
+        self.assertEqual(loaded["probes"]["p04_unimpl"]["kind"], "known_unimplemented")
+        self.assertEqual(loaded["probes"]["p04_unimpl"]["target_stdout"], "3.0\n")
+
+        kovenc_unimpl = _make_mock_compiler(
+            self.root / "kovenc_z9_unimpl",
+            'sys.stderr.buffer.write(b"lowering failed with UnsupportedNode\\n"); sys.exit(1)\n',
+        )
+        ledger_u = gate.evaluate_suite(
+            kovenc=kovenc_unimpl,
+            corpus_root=self.corpus,
+            expectations_path=v2_exp,
+            selected_probes=["p04_unimpl"],
+            include_programs=False,
+        )
+        self.assertTrue(ledger_u["summary"]["gate_passed"])
+        self.assertEqual(ledger_u["probes"][0]["comparison"]["status"], "known_unimplemented")
+
+        kovenc_pass = _make_mock_compiler(
+            self.root / "kovenc_z9_pass",
+            'sys.stdout.buffer.write(b"3.0\\n"); sys.exit(0)\n',
+        )
+        ledger_p = gate.evaluate_suite(
+            kovenc=kovenc_pass,
+            corpus_root=self.corpus,
+            expectations_path=v2_exp,
+            selected_probes=["p04_unimpl"],
+            include_programs=False,
+        )
+        self.assertFalse(ledger_p["summary"]["gate_passed"])
+        self.assertEqual(ledger_p["probes"][0]["comparison"]["status"], "unexpected_pass")
+
+        for bad_patch, err_re in (
+            ({"p04_unimpl": {**clean_v2["probes"]["p04_unimpl"], "kind": "known_unimplemented"}}, "must not embed kind='known_unimplemented'"),
+            ({"p02_diag": {**clean_v2["probes"]["p02_diag"], "diagnostic_symbol": "TYPE_MISMATCH"}}, "Z9-forbidden"),
+            ({"p01_ok": {**clean_v2["probes"]["p01_ok"], "baseline_marker": "BE:UnsupportedNode"}}, "Z9-forbidden"),
+        ):
+            bad_doc = {**clean_v2, "probes": {**clean_v2["probes"], **bad_patch}}
+            v2_exp.write_text(json.dumps(bad_doc), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, err_re):
+                gate.load_expectations(v2_exp, corpus_root=self.corpus)
 
 
 if __name__ == "__main__":

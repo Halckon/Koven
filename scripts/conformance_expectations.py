@@ -15,6 +15,7 @@ from conformance_catalogs import (
     EXPECTED_MULTI_DIAGNOSTICS,
     GUIDE_CHAPTER_DOMAINS,
     GUIDE_SYNTAX_INDEX_DOMAINS,
+    KNOWN_UNIMPLEMENTED_FILENAME,
     MAIN_ENTRY_RE,
     PACKAGE_DIRECTIVE_RE,
     POST_BASELINE_PROBES,
@@ -32,6 +33,7 @@ from conformance_catalogs import (
     UNIMPLEMENTED_ROADMAP_BLOCKERS,
     V046_PROBE_OVERRIDES,
     VALID_EXPECTATION_KINDS,
+    VALID_EXPECTATIONS_SCHEMAS,
     VALID_GUIDE_CHAPTERS,
     VALID_ORACLE_ORIGINS,
     VALID_UNIMPLEMENTED_MARKERS,
@@ -44,6 +46,13 @@ from conformance_diagnostics import (
     ranges_fit_source,
     validate_diagnostic_ranges,
     verify_probe_range_catalog,
+)
+from conformance_registry import (
+    hydrate_baseline_markers,
+    load_known_unimplemented_registry,
+    overlay_known_unimplemented_registry,
+    split_z9_expectations,
+    validate_z9_clean_expectations,
 )
 
 
@@ -203,11 +212,17 @@ GUIDE_VERSION_BOUNDARY_CATALOG: dict[str, dict[str, Any]] = {
     },
 }
 
-def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, Any]:
+def load_expectations(
+    path: Path,
+    corpus_root: Path | None = None,
+    runtime_registry_path: Path | None = None,
+) -> dict[str, Any]:
     """Load and validate machine-readable conformance expectations."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA_EXPECTATIONS:
+    if not isinstance(data, dict) or data.get("schema") not in VALID_EXPECTATIONS_SCHEMAS:
         raise ValueError(f"invalid expectations schema in {path}")
+    if data.get("schema") == SCHEMA_EXPECTATIONS:
+        validate_z9_clean_expectations(data, path)
     for section in ("probes", "programs"):
         items = data.get(section)
         if not isinstance(items, dict) or not items:
@@ -512,6 +527,16 @@ def load_expectations(path: Path, corpus_root: Path | None = None) -> dict[str, 
                     spec["stdout"] = exp_text
                     spec["target_stdout"] = exp_text
 
+    reg_path = runtime_registry_path
+    if reg_path is None:
+        candidate_reg = path.parent / KNOWN_UNIMPLEMENTED_FILENAME
+        if candidate_reg.is_file():
+            reg_path = candidate_reg
+    if reg_path is not None:
+        registry = load_known_unimplemented_registry(reg_path)
+        overlay_known_unimplemented_registry(data, registry, reg_path)
+    hydrate_baseline_markers(data, corpus_root or path.parent, parse_tsv_matrix)
+
     if corpus_root is not None:
         actual_probes = {p.stem for p in (corpus_root / "probes").glob("*.ko")}
         expected_probes = set(data["probes"].keys())
@@ -733,12 +758,12 @@ def parse_tsv_matrix(
     return rows
 
 
-def derive_static_expectations(
+def derive_static_expectations_split(
     corpus_root: Path,
     baseline_path: Path,
     use_confirmed_oracles: bool = True,
-) -> dict[str, Any]:
-    """Build machine-readable expectations from source analysis + baseline without running compiler."""
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build Z9-clean expectations.json and external known_unimplemented.json without running compiler."""
     baseline = parse_tsv_matrix(baseline_path.read_text(encoding="utf-8"))
     probes_dir = corpus_root / "probes"
     programs_dir = corpus_root / "programs"
@@ -983,8 +1008,22 @@ def derive_static_expectations(
             prog_entry["oracle_derivation"] = PROGRAM_ORACLE_DERIVATIONS[prog_dir.name]
         programs_out[prog_dir.name] = prog_entry
 
-    return {
-        "schema": SCHEMA_EXPECTATIONS,
-        "probes": probes_out,
-        "programs": programs_out,
-    }
+    return split_z9_expectations(
+        {
+            "schema": SCHEMA_EXPECTATIONS,
+            "probes": probes_out,
+            "programs": programs_out,
+        }
+    )
+
+
+def derive_static_expectations(
+    corpus_root: Path,
+    baseline_path: Path,
+    use_confirmed_oracles: bool = True,
+) -> dict[str, Any]:
+    """Build Z9-clean expectations from source analysis + baseline without running compiler."""
+    clean_expectations, _ = derive_static_expectations_split(
+        corpus_root, baseline_path, use_confirmed_oracles=use_confirmed_oracles
+    )
+    return clean_expectations
