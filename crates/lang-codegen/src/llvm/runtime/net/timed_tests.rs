@@ -12,6 +12,10 @@ use inkwell::{context::Context, module::Linkage, targets::FileType};
 use super::NetRuntime;
 use crate::native_tests::TestDirectory;
 
+/// 每个模式的进程上限：正常运行只需数秒；挂死（例如宿主在 send 里阻塞）时杀掉子进程并让测试失败，
+/// 而不是拖住整个 CI。驱动自己另有 `alarm` 兜底，测试进程被外部杀掉时不留孤儿进程。
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// 编译一次驱动；返回目录（保活）与可执行文件路径。
 fn build_driver() -> (TestDirectory, PathBuf) {
     let (triple, machine) = crate::llvm::native_target_machine().expect("native target");
@@ -76,7 +80,11 @@ fn build_driver() -> (TestDirectory, PathBuf) {
 fn run_modes(modes: &[&str]) {
     let (_directory, executable) = build_driver();
     for mode in modes {
-        let output = Command::new(&executable).arg(mode).output().unwrap();
+        let output = crate::test_support::output_within(
+            Command::new(&executable).arg(mode),
+            WATCHDOG,
+            &format!("net-timed {mode}"),
+        );
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{mode}: {output:?}");
         // 只有非 Linux 宿主可以报告无法复现的宿主行为（backlog 满时不丢 SYN，待 macOS CI 确认）。

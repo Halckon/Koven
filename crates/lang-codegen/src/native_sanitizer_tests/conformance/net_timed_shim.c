@@ -63,6 +63,9 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
     return real(fd, message, flags);
 }
 
+/* 兜底看门狗：net_timed.rs 在 60 秒时杀掉进程；测试进程自己被杀时这里保证不留孤儿进程。 */
+__attribute__((constructor)) static void watchdog(void) { alarm(90); }
+
 __attribute__((destructor)) static void report(void) {
     fprintf(stderr, "trace clock=%d socket=%d poll=%d recv=%d send=%d recvmsg=%d\n", calls_clock,
             calls_socket, calls_poll, calls_recv, calls_send, calls_recvmsg);

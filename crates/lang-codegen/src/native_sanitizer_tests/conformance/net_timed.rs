@@ -285,7 +285,12 @@ fn run(name: &str, body: &str) -> (std::process::Output, u128) {
     let linked = link.output().unwrap();
     assert!(linked.status.success(), "{name}: {linked:?}");
     let start = Instant::now();
-    let output = Command::new(&executable).output().unwrap();
+    // 正常运行只需数秒；挂死时由看门狗杀掉子进程并让测试失败（垫片另有 `alarm` 兜底）。
+    let output = crate::test_support::output_within(
+        &mut Command::new(&executable),
+        std::time::Duration::from_secs(60),
+        name,
+    );
     (output, start.elapsed().as_millis())
 }
 

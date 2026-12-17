@@ -16,6 +16,8 @@
 //!   与 `koven.net.write_timed(...)`：区间检查与空区间规则先于时限；之后进入等待循环（POLLIN／POLLOUT），
 //!   截止时间已过时不调用 `poll`／`recv`／`send`，直接返回 -11。就绪后一次带 `MSG_DONTWAIT` 的
 //!   recv／send（流描述符本身保持阻塞，无时限路径不变）；EAGAIN 与 EINTR 回到循环头按剩余时间继续。
+//!   XNU 的 send 不理会 `MSG_DONTWAIT`，所以带时限的写在那一次 send 前后用 `fcntl` 临时打开
+//!   `O_NONBLOCK`，每条路径都恢复原标志（两宿主同一路径）。
 //!   读到期时数组不变；写一旦有进度即返回该计数（短写），到期且无进度返回 -11。
 
 use inkwell::types::BasicMetadataTypeEnum;
@@ -286,6 +288,28 @@ impl<'ctx> Natives<'ctx> {
         let (call_block, retry) =
             self.timed_prelude(b, function, attempt, fd, libc::POLLOUT, timed.then_some(5))?;
         b.position_at_end(call_block);
+        // SPEC-1034 §3.2：XNU 的 send 不理会 MSG_DONTWAIT（sosend 只看 SS_NBIO／内核私有的 MSG_NBIO），
+        // 阻塞流上的大 send 会一直等到全部入队。带时限形态因此在这一次 send 前后临时打开 O_NONBLOCK，
+        // 并在成功、EAGAIN 与失败的每条路径上恢复原标志；两宿主同一路径，MSG_DONTWAIT 仍保留。
+        let original = match retry {
+            Some(_) => {
+                let flags_failed = block("flags_failed");
+                let original = self.file_flags(b, function, fd, flags_failed)?;
+                let nonblocking = b.build_or(
+                    original,
+                    self.constant(libc::O_NONBLOCK),
+                    "send_nonblocking",
+                )?;
+                self.set_file_flags(b, function, fd, nonblocking, flags_failed)?;
+                let resume = b.get_insert_block().expect("send block");
+                b.position_at_end(flags_failed);
+                let status = self.status_from_errno(b)?;
+                self.return_status(b, status)?;
+                b.position_at_end(resume);
+                Some(original)
+            }
+            None => None,
+        };
         #[cfg(target_os = "linux")]
         let flags = libc::MSG_NOSIGNAL;
         #[cfg(target_os = "macos")]
@@ -304,12 +328,34 @@ impl<'ctx> Natives<'ctx> {
         )?;
         let error =
             b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "send_error")?;
-        b.build_conditional_branch(error, refused, returned)?;
-
-        b.position_at_end(refused);
-        match retry {
-            Some(head) => self.retry_on_would_block(b, function, head, &[])?,
-            None => self.retry_on_interrupt(b, function, attempt)?,
+        match (retry, original) {
+            (Some(head), Some(original)) => {
+                let restored = block("send_restored");
+                b.build_conditional_branch(error, refused, restored)?;
+                // 先把 send 的 errno 分类，再恢复标志（fcntl 会改写 errno）。恢复失败时描述符状态
+                // 未知，按 fcntl 的 errno 报告失败（只可能是并发关闭造成的 EBADF）。
+                b.position_at_end(refused);
+                let errno = self.errno_value(b)?;
+                let retry = self.would_block(b)?;
+                let status = self.status_from_code_with(b, errno, &[])?;
+                let restore_failed = block("restore_failed");
+                self.set_file_flags(b, function, fd, original, restore_failed)?;
+                let give_up = block("give_up");
+                b.build_conditional_branch(retry, head, give_up)?;
+                b.position_at_end(give_up);
+                self.return_status(b, status)?;
+                b.position_at_end(restored);
+                self.set_file_flags(b, function, fd, original, restore_failed)?;
+                b.build_unconditional_branch(returned)?;
+                b.position_at_end(restore_failed);
+                let status = self.status_from_errno(b)?;
+                self.return_status(b, status)?;
+            }
+            _ => {
+                b.build_conditional_branch(error, refused, returned)?;
+                b.position_at_end(refused);
+                self.retry_on_interrupt(b, function, attempt)?;
+            }
         }
 
         b.position_at_end(returned);

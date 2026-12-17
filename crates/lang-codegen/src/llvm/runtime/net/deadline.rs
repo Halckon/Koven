@@ -10,8 +10,10 @@
 //! - 等待循环（[`Natives::emit_wait`]）：每轮先读时钟，「现在 ≥ 截止时间」即到期（截止时间已过时
 //!   一次 `poll` 都不做）；否则把剩余纳秒向上取整为毫秒、截到 `INT_MAX` 后做一次 `poll`。`poll`
 //!   返回 0（宿主计时偏早或分段等待）与 EINTR 都回到循环头按剩余时间继续，不重置截止时间、不早返回；
-//!   其他失败按 errno 分类。就绪后由调用方做一次 `MSG_DONTWAIT` 的系统调用，EAGAIN（虚假就绪）
-//!   同样回到循环头。POLLHUP／POLLERR 不单独解释，交给随后的系统调用按现有分类报告。
+//!   其他失败按 errno 分类。就绪后由调用方做一次不阻塞的系统调用：recv／recvmsg 带 `MSG_DONTWAIT`
+//!   （两宿主的接收路径都遵守它）；send 另在调用前后临时打开 `O_NONBLOCK`，因为 XNU 的 `sosend` 只看
+//!   `SS_NBIO`，对 `MSG_DONTWAIT` 照样阻塞（SPEC-1034 §3.2）。EAGAIN（虚假就绪）同样回到循环头。
+//!   POLLHUP／POLLERR 不单独解释，交给随后的系统调用按现有分类报告。
 //!   无截止时间的形态（监听器上的无时限 accept）以 `poll(-1)` 走同一循环。
 
 use inkwell::{basic_block::BasicBlock, types::IntType};
@@ -343,34 +345,57 @@ impl<'ctx> Natives<'ctx> {
         enable: bool,
         failed: BasicBlock<'ctx>,
     ) -> Result<(), LlvmAdapterError> {
-        let block = |name| self.context.append_basic_block(function, name);
+        let flags = self.file_flags(b, function, descriptor, failed)?;
+        let updated = if enable {
+            b.build_or(flags, self.constant(libc::O_NONBLOCK), "nonblocking")?
+        } else {
+            b.build_and(flags, self.constant(!libc::O_NONBLOCK), "blocking")?
+        };
+        self.set_file_flags(b, function, descriptor, updated, failed)
+    }
+
+    /// `fcntl(fd, F_GETFL)`：失败（errno 已设）跳到 `failed`；返回文件状态标志，builder 位于成功块。
+    pub(super) fn file_flags(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        failed: BasicBlock<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
         let flags = self.call(
             b,
             self.fcntl,
             &[descriptor.into(), self.constant(libc::F_GETFL).into()],
             "fl_flags",
         )?;
-        let got = block("fl_got");
+        let got = self.context.append_basic_block(function, "fl_got");
         let error =
             b.build_int_compare(IntPredicate::SLT, flags, self.constant(0), "getfl_error")?;
         b.build_conditional_branch(error, failed, got)?;
         b.position_at_end(got);
-        let updated = if enable {
-            b.build_or(flags, self.constant(libc::O_NONBLOCK), "nonblocking")?
-        } else {
-            b.build_and(flags, self.constant(!libc::O_NONBLOCK), "blocking")?
-        };
+        Ok(flags)
+    }
+
+    /// `fcntl(fd, F_SETFL, flags)`：失败（errno 已设）跳到 `failed`；返回时 builder 位于成功块。
+    pub(super) fn set_file_flags(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        flags: IntValue<'ctx>,
+        failed: BasicBlock<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
         let set = self.call(
             b,
             self.fcntl,
             &[
                 descriptor.into(),
                 self.constant(libc::F_SETFL).into(),
-                updated.into(),
+                flags.into(),
             ],
             "fl_set",
         )?;
-        let done = block("fl_done");
+        let done = self.context.append_basic_block(function, "fl_done");
         let error = b.build_int_compare(IntPredicate::SLT, set, self.constant(0), "setfl_error")?;
         b.build_conditional_branch(error, failed, done)?;
         b.position_at_end(done);

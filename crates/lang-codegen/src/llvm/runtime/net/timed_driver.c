@@ -41,6 +41,7 @@ extern int koven_test_close(long long fd);
 
 #define TIMED_OUT (-11LL)
 #define REFUSED (-7LL)
+#define RESET (-8LL)
 #define INVALID (-1LL)
 #define MS 1000000LL
 #define LOOPBACK 0x7f000001LL
@@ -49,6 +50,7 @@ static int calls_poll, calls_recv, calls_send, calls_recvmsg, calls_socket, call
 static int poll_args[64];
 static int inject_poll_ready, inject_poll_zero, inject_poll_eintr_half;
 static int recv_would_block;
+static int sends_timed, sends_timed_blocking, inject_send_errno;
 
 static void *next_symbol(const char *name) {
     void *symbol = dlsym(RTLD_NEXT, name);
@@ -62,6 +64,7 @@ static void *next_symbol(const char *name) {
 static void reset_counts(void) {
     calls_poll = calls_recv = calls_send = calls_recvmsg = calls_socket = calls_clock = 0;
     recv_would_block = 0;
+    sends_timed = sends_timed_blocking = 0;
     memset(poll_args, 0, sizeof poll_args);
 }
 
@@ -97,10 +100,22 @@ ssize_t recv(int fd, void *data, size_t length, int flags) {
     return result;
 }
 
+/* 带时限的 send（带 MSG_DONTWAIT）必须在 O_NONBLOCK 的描述符上发出：XNU 的 send 不理会
+ * MSG_DONTWAIT，阻塞描述符上的大 send 会一直等到全部入队（SPEC-1034 §3.2）。Linux 上同样核对，
+ * 让这条合同在两宿主都有测试。inject_send_errno 让下一次 send 不进宿主、直接以该 errno 失败。 */
 ssize_t send(int fd, const void *data, size_t length, int flags) {
     static ssize_t (*real)(int, const void *, size_t, int);
     if (real == NULL) real = (ssize_t (*)(int, const void *, size_t, int))next_symbol("send");
     calls_send++;
+    if (flags & MSG_DONTWAIT) {
+        sends_timed++;
+        if ((fcntl(fd, F_GETFL) & O_NONBLOCK) == 0) sends_timed_blocking++;
+    }
+    if (inject_send_errno != 0) {
+        errno = inject_send_errno;
+        inject_send_errno = 0;
+        return -1;
+    }
     return real(fd, data, length, flags);
 }
 
@@ -373,9 +388,13 @@ static void write_mode(void) {
     enum { SIZE = 1 << 20 };
     static unsigned char bytes[SIZE];
     memset(bytes, 'w', SIZE);
-    /* 有进度即返回计数（短写）。 */
+    /* 有进度即返回计数（短写）；宿主 send 在 O_NONBLOCK 下发出，返回后描述符恢复阻塞。 */
+    reset_counts();
     long long sent = koven_test_write_timed(pair.server, bytes, SIZE, 0, SIZE, deadline_ms(5000));
     CHECK(sent > 0 && sent < SIZE, "first write %lld", sent);
+    CHECK(sends_timed >= 1 && sends_timed_blocking == 0, "timed=%d blocking=%d", sends_timed,
+          sends_timed_blocking);
+    CHECK(!is_nonblocking(pair.server), "stream must stay blocking after progress");
     long long total = sent;
     /* 对端不读：直到某一次在时限内毫无进度，返回 -11。 */
     long long result = 0;
@@ -390,6 +409,26 @@ static void write_mode(void) {
     CHECK(result == TIMED_OUT, "expected timeout, got %lld", result);
     CHECK(elapsed >= 300 * MS && elapsed < 10000 * MS, "elapsed %lld", elapsed);
     CHECK(!is_nonblocking(pair.server), "stream must stay blocking");
+    /* 虚假就绪：send 得 EAGAIN，恢复阻塞标志后回到等待直到截止时间。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = EAGAIN;
+    long long start = now_ns();
+    result = koven_test_write_timed(pair.server, bytes, SIZE, 0, SIZE, deadline_ms(300));
+    elapsed = now_ns() - start;
+    CHECK(result == TIMED_OUT && elapsed >= 300 * MS, "%lld after %lld", result, elapsed);
+    CHECK(calls_send == 1 && sends_timed == 1, "send=%d timed=%d", calls_send, sends_timed);
+    CHECK(sends_timed_blocking == 0, "timed send on a blocking descriptor");
+    CHECK(!is_nonblocking(pair.server), "stream must stay blocking after EAGAIN");
+    /* 宿主错误：按现有表分类（ECONNRESET 为 ConnectionReset），同样恢复阻塞标志。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = ECONNRESET;
+    result = koven_test_write_timed(pair.server, bytes, SIZE, 0, SIZE, deadline_ms(5000));
+    CHECK(result == RESET, "expected ConnectionReset, got %lld", result);
+    CHECK(sends_timed == 1 && sends_timed_blocking == 0, "timed=%d blocking=%d", sends_timed,
+          sends_timed_blocking);
+    CHECK(!is_nonblocking(pair.server), "stream must stay blocking after an error");
     /* 截止时间已过与空区间：不调用宿主。 */
     reset_counts();
     CHECK(koven_test_write_timed(pair.server, bytes, SIZE, 0, SIZE, koven_test_deadline(0)) ==
@@ -592,6 +631,8 @@ static void udp_mode(void) {
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+    /* 兜底看门狗：timed_tests.rs 在 60 秒时杀掉子进程；测试进程自己被杀时这里保证不留孤儿进程。 */
+    alarm(90);
     const char *mode = argv[1];
     if (strcmp(mode, "deadline") == 0) deadline_mode();
     else if (strcmp(mode, "listener") == 0) listener_mode();
