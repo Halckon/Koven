@@ -53,7 +53,11 @@ STANDARD_PROBE_INPUTS = {
     # SPEC-0884：v0.55/v0.56 标准库探针，输入与 CLI 授权的同一份源码。
     "path.ko": ("crates/lang-std/koven/io/path.ko", frozenset({"z07_io_path_join", "z12_stderr_write"})),
     "stderr.ko": ("crates/lang-std/koven/io/stderr.ko", frozenset({"z12_stderr_write"})),
-    "math.ko": ("crates/lang-std/koven/math/math.ko", frozenset({"z13_math_basics"})),
+    # SPEC-1034：net.ko import koven.time，time.ko 又 import koven.math；net 探针随导出核对这两份源。
+    "math.ko": (
+        "crates/lang-std/koven/math/math.ko",
+        frozenset({"z13_math_basics", "z42_net_listener_loopback", "z44_net_borrowed_addr_before_close"}),
+    ),
     # SPEC-0953：内建 Pair 的标准源，与 CLI 授权的同一份源码。
     "pair.ko": ("crates/lang-std/koven/core/pair.ko", frozenset({"s02_pair_builtin", "s03_to_pair"})),
     # SPEC-0963：p27_thread 显式 import koven.concurrent.*，需随导出核对同一份标准源。
@@ -61,6 +65,10 @@ STANDARD_PROBE_INPUTS = {
     # SPEC-0997：koven.net 探针，输入与 CLI 授权的同一份源码。
     "net.ko": (
         "crates/lang-std/koven/net/net.ko",
+        frozenset({"z42_net_listener_loopback", "z44_net_borrowed_addr_before_close"}),
+    ),
+    "time.ko": (
+        "crates/lang-std/koven/time/time.ko",
         frozenset({"z42_net_listener_loopback", "z44_net_borrowed_addr_before_close"}),
     ),
 }

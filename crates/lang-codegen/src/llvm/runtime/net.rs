@@ -29,7 +29,7 @@
 //! （ECONNRESET）、-9 BrokenPipe（EPIPE）；ECONNABORTED、ENOTCONN、EHOSTUNREACH、ENETUNREACH 仍为 Other。
 //! NET2 追加内部状态 -10（数据报过大，EMSGSIZE），`net.ko` 映射为 InvalidInput，不新增公开 case。
 //! NET3 追加 -12 HostNotFound 与只由 `resolve` 产生的内部状态 -13..-16（解析暂时失败、名字服务器失败、
-//! 内存不足、系统错误，`net.ko` 均公开为 Other）。SPEC-1034 追加内部状态 -11（调用方给定的截止时间
+//! 内存不足、系统错误，`net.ko` 均公开为 Other）。SPEC-1034 追加 -11 TimedOut（调用方给定的截止时间
 //! 已到）；宿主自己报告的 ETIMEDOUT 仍为 Other。SPEC-1033 把 ENODEV 与 ENXIO（scope id 指向不存在的
 //! 接口）归入 AddressNotAvailable。
 
@@ -60,7 +60,7 @@ const CONNECTION_RESET: i32 = -8;
 const BROKEN_PIPE: i32 = -9;
 /// NET2 内部状态：数据报超过宿主上限（EMSGSIZE）；公开分类为 InvalidInput。
 const DATAGRAM_TOO_LARGE: i32 = -10;
-/// SPEC-1034 内部状态：调用方给定的截止时间已到（公开 `TimedOut` 随公开接口启用）。
+/// SPEC-1034：调用方给定的截止时间已到；`net.ko` 映射为 `NetErrorKind.TimedOut`。
 const TIMED_OUT: i32 = -11;
 
 /// `sockaddr_storage` 的大小；两宿主均为 128 字节，足以容纳 `sockaddr_in6`。

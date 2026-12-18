@@ -1,11 +1,12 @@
-//! SPEC-1034：NET3 超时私有入口的原生端到端测试（公开接口未启用）。
+//! SPEC-1034：NET3 超时私有入口的原生端到端测试（运行时与标准源层）。
 //!
-//! 公开的 `timeout: Duration` 重载要等扩展属性放行，用户源也不能命名隐藏原语，所以这里用测试专用的
-//! 受信任 `net.ko` 变体：原文不变，只在资源类型内追加转调 `netTimed*` 私有函数的测试成员（以及一个
-//! 顶层 `netTestConnect`），形状即公开步骤要加的重载，只是时长用纳秒 `Long`。生产 `net.ko`、用户可见
-//! 表面与 CLI 都不受影响。程序经与 sanitizer 导出相同的生产 Unit 路径生成 IR，再与计数垫片
+//! 用户源不能命名隐藏原语，公开的 `timeout: Duration` 重载又只经 `inWholeNanoseconds` 转调，所以这里用
+//! 测试专用的受信任 `net.ko` 变体直接以纳秒 `Long` 驱动 `netTimed*`（含公开表面没有的
+//! `ConnectedUdpSocket.receive` 超时）：原文不变，只在资源类型内追加转调私有函数的测试成员（以及一个
+//! 顶层 `netTestConnect`），生产 `net.ko` 与 CLI 不含这些成员。公开重载的端到端证据在 `lang-cli` 的
+//! `native_cli::net_timeout`。程序经与 sanitizer 导出相同的生产 Unit 路径生成 IR，再与计数垫片
 //! `net_timed_shim.c` 链接运行：
-//! - `timed`：超时报告（暂为 Other「timed out」，operation 同无时限接口）、超时后数组不变、流与
+//! - `timed`：超时报告（TimedOut「timed out」，operation 同无时限接口）、超时后数组不变、流与
 //!   socket 照常可用、writeAll 在共用截止时间内超时、空数组规则先于时限、已连接 UDP 共用接收入口；
 //!   进程总耗时不少于各时限之和。
 //! - `nonpositive`：零或负时长立即超时，不读时钟、不创建 socket、不 recv／send／recvmsg（垫片在退出时
@@ -53,6 +54,7 @@ fun loopback(): SocketAddr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u)
 fun kindName(error: NetError): String = when (error.kind) {
     NetErrorKind.InvalidInput -> "invalid"
     NetErrorKind.Other -> "other"
+    NetErrorKind.TimedOut -> "timed-out"
     else -> "unexpected"
 }
 
@@ -175,9 +177,9 @@ fun main(): Unit {
 }
 "#;
 
-const TIMED_EXPECTED: &str = "other TcpListener.accept timed out\n\
+const TIMED_EXPECTED: &str = "timed-out TcpListener.accept timed out\n\
 buffer 170 170\n\
-other TcpStream.read timed out\n\
+timed-out TcpStream.read timed out\n\
 buffer 7 170\n\
 read 3\n\
 ok\n\
@@ -185,18 +187,18 @@ empty 0\n\
 ok\n\
 wrote true\n\
 ok\n\
-other TcpStream.writeAll timed out\n\
-other TcpStream.write timed out\n\
+timed-out TcpStream.writeAll timed out\n\
+timed-out TcpStream.write timed out\n\
 ok\n\
 ok\n\
 datagram buffer 170\n\
-other UdpSocket.receiveFrom timed out\n\
+timed-out UdpSocket.receiveFrom timed out\n\
 datagram buffer 5\n\
 datagram 2 false\n\
 ok\n\
 invalid UdpSocket.receiveFrom receive buffer is empty\n\
 connected buffer 170\n\
-other ConnectedUdpSocket.receive timed out\n\
+timed-out ConnectedUdpSocket.receive timed out\n\
 connected buffer 4\n\
 connected 1\n\
 ok\n\
@@ -237,19 +239,19 @@ fun main(): Unit {
 }
 "#;
 
-const NONPOSITIVE_EXPECTED: &str = "other TcpListener.accept timed out\n\
-other TcpStream.connect timed out\n\
+const NONPOSITIVE_EXPECTED: &str = "timed-out TcpListener.accept timed out\n\
+timed-out TcpStream.connect timed out\n\
 invalid TcpStream.connect scope is 0\n\
 invalid TcpStream.connect scope on a non-link-local address\n\
 invalid TcpStream.connect link-local address requires a scope\n\
 buffer 170 170\n\
-other TcpStream.read timed out\n\
-other TcpStream.write timed out\n\
-other TcpStream.writeAll timed out\n\
+timed-out TcpStream.read timed out\n\
+timed-out TcpStream.write timed out\n\
+timed-out TcpStream.writeAll timed out\n\
 datagram buffer 170\n\
-other UdpSocket.receiveFrom timed out\n\
+timed-out UdpSocket.receiveFrom timed out\n\
 connected buffer 170\n\
-other ConnectedUdpSocket.receive timed out\n\
+timed-out ConnectedUdpSocket.receive timed out\n\
 ok\n";
 
 /// SPEC-1033 合流：带时限 connect 的 scope 检查是输入规则，先于时限（含正时限）——不读时钟、不建 socket。

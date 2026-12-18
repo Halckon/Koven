@@ -437,6 +437,15 @@ jobs:
       - name: Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)
         if: runner.os == 'macOS'
         run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored
+      - name: Connect timeout stall visibility (SPEC-1034, macOS)
+        if: runner.os == 'macOS'
+        # 两例在 backlog 填满不挂起 connect 的非 Linux 宿主上打印 skip: 并通过；--show-output 让日志显示实际走了哪条路径。
+        run: |
+          set -euo pipefail
+          cargo test --locked -p lang-cli --test native_cli \
+            net_timeout::connect_timeout_against_a_full_backlog_closes_every_attempt_on_both_entries -- --exact --show-output
+          cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \
+            llvm::runtime::net::deadline::tests::timed_connect_publishes_blocking_streams_and_closes_on_timeout -- --exact --show-output
       - name: Parser block differential and fault contracts (SPEC-0478)
         timeout-minutes: 10
         run: |

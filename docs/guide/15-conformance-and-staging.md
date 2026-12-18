@@ -1,8 +1,8 @@
-# Koven v0.96：一致性、Phase 与实施边界
+# Koven v0.97：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.97） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.97 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -573,3 +573,17 @@ v0.96 继承 v0.95：新增顶层只读[可信扩展属性](05-declarations-call
 用户源码自定义访问器、`var` 扩展属性、block getter、`Duration` 运算符与 `Display` 不在本版。
 Phase 1 覆盖顶层扩展属性解析与格式化，Phase 2 覆盖扩展属性准入、查找与标准源授权，Phase 4/5 覆盖扩展属性 getter lowering
 与单调时钟/系统时钟/睡眠 runtime 入口。
+
+## v0.97 启用边界
+
+v0.97 继承 v0.96，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中公开每次调用的
+超时：`TcpStream.connect`（companion）、`TcpListener.accept`、`TcpStream.read`／`write`／`writeAll`、`UdpSocket.receiveFrom`
+与 `ConnectedUdpSocket.receive` 各加一个末位 `timeout: koven.time.Duration` 的同名重载，无时限接口不变。一次调用一个
+单调时钟截止时间，不早于时限返回，中断、虚假就绪与 `writeAll` 的中间短写不重置；零或负时长立即超时、不调用宿主；
+空数组规则先于时限；超时后 owner 照常可用，不取走连接、字节或报文，数组不变，`write` 有进度即 `Ok(n)`，`writeAll`
+超时可能已交出前缀。`NetErrorKind` 追加 TimedOut，只表示调用方时限到期；宿主自行报告的超时仍为 Other。等待与时钟
+（`poll`、`fcntl`、`clock_gettime`）仍只经 runtime 平台适配层，不开放用户 FFI。区间读写与 `connectHost` 的带时限
+重载、`sendTo`／`send` 与主机名解析的超时、取消、socket 级默认超时、跨多次调用的截止时间对象、非阻塞与异步、
+系统挂起期间的计时语义不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与
+诊断码。Phase 2 覆盖标准源授权与成员重载，Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 复用 NET3
+运行时已有的带时限入口。

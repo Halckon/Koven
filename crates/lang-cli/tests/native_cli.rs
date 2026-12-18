@@ -182,6 +182,10 @@ mod net_stream_io;
 mod net_stream_ipv6;
 #[path = "native_cli/net_stream_leaks.rs"]
 mod net_stream_leaks;
+#[path = "native_cli/net_timeout.rs"]
+mod net_timeout;
+#[path = "native_cli/net_timeout_leaks.rs"]
+mod net_timeout_leaks;
 #[path = "native_cli/net_udp.rs"]
 mod net_udp;
 #[path = "native_cli/net_udp_connected.rs"]

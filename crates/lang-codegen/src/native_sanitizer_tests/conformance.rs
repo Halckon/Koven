@@ -36,6 +36,7 @@ use std::path::Path;
 mod net_resolve;
 mod net_stream;
 mod net_timed;
+mod net_timeout;
 mod net_udp;
 mod net_udp_connected;
 
@@ -57,6 +58,8 @@ const CONCURRENT_PATH: &str = "koven/concurrent/concurrent.ko";
 const CONCURRENT: &str = include_str!("../../../lang-std/koven/concurrent/concurrent.ko");
 const NET_PATH: &str = "koven/net/net.ko";
 const NET: &str = include_str!("../../../lang-std/koven/net/net.ko");
+const TIME_PATH: &str = "koven/time/time.ko";
+const TIME: &str = include_str!("../../../lang-std/koven/time/time.ko");
 
 #[derive(Clone, Copy)]
 enum ExportKind {
@@ -340,9 +343,19 @@ fn export_unit_ir(
         ExportKind::Path => &[(IO_PATH_PATH, IO_PATH, "path.ko")],
         ExportKind::Pair => &[(PAIR_PATH, PAIR, "pair.ko")],
         ExportKind::Concurrent => &[(CONCURRENT_PATH, CONCURRENT, "concurrent.ko")],
-        ExportKind::Net => &[(NET_PATH, NET, "net.ko")],
+        // SPEC-1034：net.ko 的超时重载 import koven.time.Duration，time.ko 又 import koven.math；
+        // 次序同 CLI（math、net、time）。
+        ExportKind::Net => &[
+            (MATH_PATH, MATH, "math.ko"),
+            (NET_PATH, NET, "net.ko"),
+            (TIME_PATH, TIME, "time.ko"),
+        ],
         ExportKind::NetFixture(text) => {
-            net_fixture = [(NET_PATH, text, "net.ko")];
+            net_fixture = [
+                (MATH_PATH, MATH, "math.ko"),
+                (NET_PATH, text, "net.ko"),
+                (TIME_PATH, TIME, "time.ko"),
+            ];
             &net_fixture
         }
         ExportKind::Ordinary | ExportKind::Abort => &[],
@@ -367,7 +380,7 @@ fn export_unit_ir(
                 types.authorize_stderr_source(&sources, source).unwrap();
             }
             // SPEC-0974：与宿主一致，math 源另取可信扩展身份以声明 `pow`。
-            (ExportKind::Math, _) => {
+            (ExportKind::Math, _) | (ExportKind::Net | ExportKind::NetFixture(_), MATH_PATH) => {
                 types.authorize_math_source(&sources, source).unwrap();
                 types
                     .authorize_range_extension_source(&sources, source)
@@ -377,6 +390,13 @@ fn export_unit_ir(
             (ExportKind::Concurrent, _) => {
                 names.authorize_concurrent_source(&sources, source).unwrap();
                 types.authorize_concurrent_source(&sources, source).unwrap();
+            }
+            // L6b：与宿主一致，time 源授予时间原语与可信扩展身份。
+            (ExportKind::Net | ExportKind::NetFixture(_), TIME_PATH) => {
+                types.authorize_time_source(&sources, source).unwrap();
+                types
+                    .authorize_range_extension_source(&sources, source)
+                    .unwrap();
             }
             (ExportKind::Net | ExportKind::NetFixture(_), _) => {
                 names.authorize_net_source(&sources, source).unwrap();
