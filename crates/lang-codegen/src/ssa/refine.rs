@@ -144,6 +144,8 @@ pub(in crate::ssa) struct RefineReceiver {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ssa) struct RefineCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
+    /// Concrete source type carried by the layout planner, not inferred from storage.
+    pub(in crate::ssa) unit_ty: UnitTypeId,
     /// The captured binding's SSA type.
     pub(in crate::ssa) ty: SsaTypeId,
     pub(in crate::ssa) checked_callable_layout: bool,

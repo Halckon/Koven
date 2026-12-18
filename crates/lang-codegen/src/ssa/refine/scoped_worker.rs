@@ -237,6 +237,7 @@ impl RefineInputs<'_> {
             };
             if source.lambda() != *formation
                 || source.source() != UnitClosureCaptureSource::Symbol(capture.symbol)
+                || self.concrete(source.ty()) != Some(capture.unit_ty)
                 || source.mode() != capture.mode
                 || source.effect() != capture.effect
                 || capture.borrow_kind.is_some()
