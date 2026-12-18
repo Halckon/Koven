@@ -771,17 +771,25 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             .unwrap();
         let raw =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if foreign || !early.is_empty() {
-            let (code, origin) = if foreign {
-                ("L0131", bad)
-            } else {
-                ("L0135", source)
-            };
+        if foreign {
             assert!(
                 raw.diagnostics()
                     .iter()
-                    .any(|diagnostic| diagnostic.code().to_string() == code
-                        && diagnostic.primary_span().source_id() == origin),
+                    .any(|diagnostic| diagnostic.code().to_string() == "L0131"
+                        && diagnostic.primary_span().source_id() == bad),
+                "{:?}",
+                raw.diagnostics()
+            );
+            assert!(raw.fresh_list_body_borrows().is_empty());
+            assert!(raw.validate().is_err());
+            continue;
+        }
+        if !early.is_empty() {
+            assert!(
+                raw.diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().to_string() == "L0135"
+                        && diagnostic.primary_span().source_id() == source),
                 "{:?}",
                 raw.diagnostics()
             );
