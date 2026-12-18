@@ -150,6 +150,48 @@ pub(in crate::ssa) fn direct_worker_arguments(
         })
 }
 
+/// A checked pack-to-direct-call operand. This verifies an existing ingress,
+/// not permission to forward an already-owned formal or end its backing.
+#[derive(Clone, Copy)]
+struct PackedIngress {
+    pack: crate::ssa::model::InstructionId,
+    call: crate::ssa::model::InstructionId,
+    callee: crate::ssa::model::FunctionId,
+    owner: EntityId,
+    formal: EntityId,
+    ordinal: usize,
+}
+
+fn packed_ingress_matches(module: &Module, caller: &Function, edge: PackedIngress) -> bool {
+    let Some(pack) = caller.instruction(edge.pack) else {
+        return false;
+    };
+    let Some(call) = caller.instruction(edge.call) else {
+        return false;
+    };
+    let Some(target) = module.function(edge.callee) else {
+        return false;
+    };
+    let Some(entry) = target.blocks.first() else {
+        return false;
+    };
+    let matches_call = matches!(&call.operation, Operation::DirectCall {
+        callee, receiver: None, arguments,
+    } if *callee == edge.callee && arguments.get(edge.ordinal) == Some(&edge.owner));
+    let (Some(owner), Some(formal)) = (caller.entity(edge.owner), target.entity(edge.formal))
+    else {
+        return false;
+    };
+    matches_call
+        && pack.block == call.block
+        && call.results.is_empty()
+        && entry.parameters.get(edge.ordinal) == Some(&edge.formal)
+        && owner.ty == formal.ty
+        && is_carrier(module, caller, edge.owner)
+        && matches!(pack.operation, Operation::PackScopedOwningCallable { .. })
+        && pack.results.as_slice() == [edge.owner]
+}
+
 pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyError>) {
     if module.scoped_owning_callable_type().is_none() {
         return;
@@ -259,12 +301,26 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                     continue;
                 }
                 let at = usize::from(rhs::signature(module, target, &target.blocks[0].parameters));
-                if run.iter().zip(&arguments[at..]).all(|(pack, arg)| {
-                    function.instruction(*pack).is_some_and(|inst| {
-                        matches!(inst.operation, Operation::PackScopedOwningCallable { .. })
-                            && inst.results.as_slice() == [*arg]
+                if run
+                    .iter()
+                    .zip(&arguments[at..])
+                    .enumerate()
+                    .all(|(i, (pack, arg))| {
+                        let ordinal = at + i;
+                        packed_ingress_matches(
+                            module,
+                            function,
+                            PackedIngress {
+                                pack: *pack,
+                                call: next.id,
+                                callee: *callee,
+                                owner: *arg,
+                                formal: target.blocks[0].parameters[ordinal],
+                                ordinal,
+                            },
+                        )
                     })
-                }) {
+                {
                     sealed_packs.extend(run.iter().copied());
                     sealed_calls.insert(next.id);
                 }
@@ -660,11 +716,21 @@ pub(crate) mod tests {
                 return None;
             };
             if !pos
-                || pack.results.as_slice() != [proof.packed_owner]
+                || !packed_ingress_matches(
+                    module,
+                    driver,
+                    PackedIngress {
+                        pack: proof.pack,
+                        call: proof.ingress,
+                        callee: proof.relay,
+                        owner: proof.packed_owner,
+                        formal: proof.relay_formal,
+                        ordinal: proof.relay_ordinal,
+                    },
+                )
                 || !verify_pack(module, driver, *payload, &[ty])
-                || !ingress.results.is_empty()
-                || !matches!(&ingress.operation, Operation::DirectCall { callee, receiver: None, arguments }
-                    if *callee == proof.relay && arguments.as_slice() == [proof.packed_owner])
+                || !matches!(&ingress.operation, Operation::DirectCall { arguments, .. }
+                    if arguments.len() == 1)
             {
                 return None;
             }
@@ -724,6 +790,13 @@ pub(crate) mod tests {
             terminal_ordinal: 0,
         };
         assert!(verify_fixture_relay_transition(module, proof));
+        assert!(!verify_fixture_relay_transition(
+            module,
+            RelayTransition {
+                ingress: second.id,
+                ..proof
+            }
+        ));
         // Both packs have the same physical carrier type; a receipt for a
         // different producer or argument slot cannot be interchanged.
         assert!(!verify_fixture_relay_transition(
