@@ -1,4 +1,4 @@
-//! SPEC-1034（NET3 超时运行时，公开接口未启用）：单调时钟截止时间与 `poll` 等待循环。
+//! SPEC-1034（NET3 超时运行时）：单调时钟截止时间与 `poll` 等待循环。
 //!
 //! 只在 `runtime/net.rs` 及其子模块声明 `poll`、`clock_gettime`、`getsockopt`（`fcntl` 已由
 //! [`super::Natives`] 声明）。不用 `SO_RCVTIMEO`／`SO_SNDTIMEO`：时限由本模块按单调时钟自己判定，

@@ -86,3 +86,4 @@
 - [v0.94 完整规范快照](v0.94/README.md)，保留启用循环体内借用局部前的十六页。
 - [v0.95 启用前候选与裁定记录](v0.95-candidate.md)：循环体内借用局部的 R-loop 候选、内核实验与 12 例复核。
 - [v0.95 完整规范快照](v0.95/README.md)，保留启用可信扩展属性、`koven.time` 与 `koven.math` 属性扩展前的十六页。
+- [v0.96 完整规范快照](v0.96/README.md)，保留启用 koven.net 公开超时重载与 `NetErrorKind.TimedOut` 前的十六页。
