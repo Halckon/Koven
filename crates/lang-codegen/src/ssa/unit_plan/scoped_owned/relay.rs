@@ -177,9 +177,9 @@ fn unique_ingress(
         .calls()
         .iter()
         .filter(|call| call.target() == target);
-    if !calls
+    if calls
         .next()
-        .is_some_and(|call| call.expression() == expected)
+        .is_none_or(|call| call.expression() != expected)
         || calls.next().is_some()
         || proof.owned.call_may_dispatch(expected) != Some(true)
     {
