@@ -247,4 +247,59 @@ impl RefineInputs<'_> {
         }
         Some((receipt.delivery.moved, callable.callable))
     }
+
+    /// Selection does not mint a pack. Recheck the concrete closure and its
+    /// exact scalar capture at the existing fresh-pack emission boundary.
+    /// There is no provisional relay route.
+    pub(super) fn scoped_snapshot_pack_layout(
+        &self,
+        site: lang_frontend::type_checking::UnitExpressionId,
+        ordinal: usize,
+        payload: SsaTypeId,
+        types: &RefineTypes<'_>,
+    ) -> bool {
+        use crate::ssa::model::{ClosureCaptureMode, SsaTypeKind};
+        let Some(receipt) = self
+            .source_plan
+            .scoped_site(self.source_token, site)
+            .and_then(|scope| scope.at(ordinal))
+        else {
+            return false;
+        };
+        let Some(selection) = receipt.delivery.scalar_snapshot else {
+            return true;
+        };
+        let Some(callable) = self.callables.get(&receipt.delivery.formation) else {
+            return false;
+        };
+        let [planned] = callable.captures.as_slice() else {
+            return false;
+        };
+        let Some(SsaTypeKind::ConcreteClosure {
+            environment,
+            captures,
+            ..
+        }) = types.ssa_types.get(payload.index())
+        else {
+            return false;
+        };
+        let [capture] = captures.as_slice() else {
+            return false;
+        };
+        callable.callable == payload
+            && selection.initializer.source_unit() == self.source_unit
+            && self.typed.expression_type(selection.initializer) == Some(selection.ty)
+            && self.owned.call_may_dispatch(selection.initializer) == Some(true)
+            && planned.symbol == selection.root
+            && self.concrete(selection.ty) == Some(planned.unit_ty)
+            && capture.mode == ClosureCaptureMode::Owned
+            && capture.ty == planned.ty
+            && types.ssa_types.get(capture.ty.index())
+                == Some(&SsaTypeKind::Integer {
+                    bits: 32,
+                    signed: true,
+                })
+            && matches!(types.ssa_types.get(environment.index()),
+                Some(SsaTypeKind::Aggregate { fields, .. }) if fields.as_slice() == [capture.ty])
+    }
 }

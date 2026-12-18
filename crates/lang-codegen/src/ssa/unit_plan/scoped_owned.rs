@@ -71,6 +71,14 @@ impl Worker {
     }
 }
 
+/// Provisional source selection without any physical closure layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct ScalarSnapshotSelection {
+    pub(in crate::ssa) initializer: UnitExpressionId,
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) ty: UnitTypeId,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) ordinal: usize,
@@ -82,6 +90,7 @@ pub(crate) struct Delivery {
     /// For a single capture, retain the complete checked environment input row.
     /// Multi-capture workers keep their current selected-effect verification.
     pub(crate) single_capture: Option<UnitClosureCaptureDescriptor>,
+    pub(in crate::ssa) scalar_snapshot: Option<ScalarSnapshotSelection>,
 }
 
 /// The source-qualified AST and the same typed and ownership facts used to
@@ -582,7 +591,7 @@ pub(super) fn delivery(
     // reject borrowed/mixed environments before building a private call edge.
     let mut roots = BTreeSet::new();
     let mut single_capture = None;
-    let mut scalar_snapshot = false;
+    let mut scalar_snapshot = None;
     for capture in evidence.capture_rows(owned.captures(), formation) {
         let UnitClosureCaptureSource::Symbol(backing) = capture.source() else {
             return None;
@@ -604,22 +613,25 @@ pub(super) fn delivery(
                     && worker.nested.is_none()
                     && typed.types().get(capture.ty())
                         == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-                    && typed.symbol_type(backing) == Some(capture.ty())
-                    && immutable_runtime_snapshot(
+                    && typed.symbol_type(backing) == Some(capture.ty()) =>
+            {
+                scalar_snapshot = Some(ScalarSnapshotSelection {
+                    initializer: immutable_runtime_snapshot(
                         proof,
                         names,
                         backing,
                         formation,
                         capture.ty(),
-                    ) =>
-            {
-                scalar_snapshot = true;
+                    )?,
+                    root: backing,
+                    ty: capture.ty(),
+                });
             }
             _ => return None,
         }
         single_capture = (roots.len() == 1).then_some(*capture);
     }
-    if scalar_snapshot && roots.len() != 1 {
+    if scalar_snapshot.is_some() && roots.len() != 1 {
         return None;
     }
     (!roots.is_empty()).then_some(Delivery {
@@ -629,6 +641,7 @@ pub(super) fn delivery(
         formation,
         formal: owner.formal,
         single_capture,
+        scalar_snapshot,
     })
 }
 
@@ -640,27 +653,23 @@ fn immutable_runtime_snapshot(
     backing: UnitSymbolId,
     formation: UnitExpressionId,
     int: UnitTypeId,
-) -> bool {
-    let Some(source) = names.names().source_units().get(proof.source.index()) else {
-        return false;
-    };
+) -> Option<UnitExpressionId> {
+    let source = names.names().source_units().get(proof.source.index())?;
     if source.source_unit() != proof.source {
-        return false;
+        return None;
     }
     let ast = proof.parsed.ast();
-    let Ok(formation) = ast.expressions().get(formation.expression()) else {
-        return false;
-    };
+    let formation = ast.expressions().get(formation.expression()).ok()?;
     let mut names = proof.evidence.local_names.borrow_mut();
     let names = names
         .entry(proof.source)
         .or_insert_with(|| swap::Names::new(proof.source, source.resolution()));
-    ast.statements().iter().any(|(_, statement)| {
+    ast.statements().iter().find_map(|(_, statement)| {
         let Statement::LocalVariable { declaration } = statement.payload() else {
-            return false;
+            return None;
         };
         let Ok(declaration) = ast.items().get(*declaration) else {
-            return false;
+            return None;
         };
         let Item::Variable {
             kind: VariableKind::Val,
@@ -669,24 +678,28 @@ fn immutable_runtime_snapshot(
             ..
         } = declaration.payload()
         else {
-            return false;
+            return None;
         };
         if names.binder(*marker) != Some(backing)
             || declaration.span().end() > formation.span().start()
         {
-            return false;
+            return None;
         }
         let initializer = UnitExpressionId::new(proof.source, *initializer);
-        proof.typed.call(initializer).is_some_and(|call| {
-            matches!(
-                call.target(),
-                lang_frontend::type_checking::UnitCallTarget::Declaration(_)
-            ) && call.arguments().is_empty()
-                && call.receiver().is_none()
-                && call.borrow_return().is_none()
-                && !call.aborts()
-                && call.return_type() == int
-                && proof.owned.call_may_dispatch(initializer) == Some(true)
-        })
+        proof
+            .typed
+            .call(initializer)
+            .is_some_and(|call| {
+                matches!(
+                    call.target(),
+                    lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+                ) && call.arguments().is_empty()
+                    && call.receiver().is_none()
+                    && call.borrow_return().is_none()
+                    && !call.aborts()
+                    && call.return_type() == int
+                    && proof.owned.call_may_dispatch(initializer) == Some(true)
+            })
+            .then_some(initializer)
     })
 }

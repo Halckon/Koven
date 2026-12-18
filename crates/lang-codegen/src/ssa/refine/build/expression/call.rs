@@ -589,6 +589,9 @@ impl Builder<'_, '_> {
                             .ok_or_else(fail)?;
                         if self.bindings.get(&root) != Some(&value)
                             || self.body.slots.get(value.0) != Some(&EntityType::Value(callable))
+                            || !self
+                                .inputs
+                                .scoped_snapshot_pack_layout(call, param_slot, callable, self.types)
                             || prefix_only
                         {
                             return Err(fail());
