@@ -1,5 +1,6 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
 mod nested;
+mod observation;
 pub(in crate::ssa) mod relay;
 mod rhs;
 mod swap;
@@ -618,6 +619,10 @@ pub(super) fn delivery(
                         == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
                     && typed.symbol_type(backing) == Some(capture.ty()) =>
             {
+                if !observation::allows_scoped_print(proof, names, formation, backing, capture.ty())
+                {
+                    return None;
+                }
                 scalar_snapshot = Some(ScalarSnapshotSelection {
                     initializer: immutable_runtime_snapshot(
                         proof,

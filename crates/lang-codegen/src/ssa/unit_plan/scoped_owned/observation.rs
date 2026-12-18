@@ -1,0 +1,222 @@
+//! Admit only the typed builtin one-part snapshot print; the SSA gate must
+//! independently certify its real read, append, and complete retirements.
+use super::*;
+use lang_frontend::type_checking::{UnitDisplayTarget, UnitInterpolationPart};
+
+pub(super) fn allows_scoped_print(
+    proof: &CheckedSource<'_>,
+    names: &ValidatedCompilationUnitNames,
+    formation: UnitExpressionId,
+    root: UnitSymbolId,
+    int: UnitTypeId,
+) -> bool {
+    (|| {
+        let parsed = proof.parsed;
+        let ast = parsed.ast();
+        let node = ast.expressions().get(formation.expression()).ok()?;
+        if formation.source_unit() != proof.source || root.source_unit() != proof.source {
+            return None;
+        }
+        let mut prints = proof.typed.calls().iter().filter(|call| {
+            call.prints_line()
+                && call.expression().source_unit() == proof.source
+                && ast
+                    .expressions()
+                    .get(call.expression().expression())
+                    .ok()
+                    .is_some_and(|call| {
+                        node.span().start() <= call.span().start()
+                            && call.span().end() <= node.span().end()
+                    })
+        });
+        let Some(print) = prints.next() else {
+            return Some(());
+        };
+        if prints.next().is_some()
+            || !is_unit(proof.typed, print.return_type())
+            || print.aborts()
+            || print.receiver().is_some()
+        {
+            return None;
+        }
+        let Expression::Lambda {
+            move_span: Some(_),
+            parameters,
+            body,
+            ..
+        } = node.payload()
+        else {
+            return None;
+        };
+        let Statement::LambdaBody { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let ([only], []) = (elements.as_slice(), parameters.as_slice()) else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*only).ok()?.payload()
+        else {
+            return None;
+        };
+        if UnitExpressionId::new(proof.source, *expression) != print.expression() {
+            return None;
+        }
+        let [mapping] = print.arguments() else {
+            return None;
+        };
+        let raw = print.source_arguments(parsed)?;
+        let [arg] = raw.as_slice() else { return None };
+        if arg.mode_marker.is_some()
+            || arg.named_prefix.is_some()
+            || (
+                mapping.argument_index(),
+                mapping.parameter_index(),
+                mapping.mode(),
+            ) != (0, 0, ParameterMode::Borrow)
+            || mapping.crosses_thread()
+            || proof.typed.types().get(mapping.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        {
+            return None;
+        }
+        let actual = UnitExpressionId::new(proof.source, arg.value);
+        let [
+            UnitInterpolationPart::Format {
+                operand,
+                target: UnitDisplayTarget::Builtin(BuiltinType::Int),
+            },
+        ] = proof.typed.interpolation_plan(actual)?
+        else {
+            return None;
+        };
+        if operand.source_unit() != proof.source
+            || proof.typed.expression_type(*operand) != Some(int)
+        {
+            return None;
+        }
+        let source = names.names().source_units().get(proof.source.index())?;
+        if source.source_unit() != proof.source {
+            return None;
+        }
+        let mut local = proof.evidence.local_names.borrow_mut();
+        if local
+            .entry(proof.source)
+            .or_insert_with(|| swap::Names::new(proof.source, source.resolution()))
+            .reference(parsed, operand.expression())
+            != Some(root)
+        {
+            return None;
+        }
+        let mut rows = proof
+            .owned
+            .drops()
+            .iter()
+            .filter(|row| row.point() == UnitDropPoint::CallReturn(print.expression()));
+        if !rows.next().is_some_and(|row| {
+            row.target() == UnitDropTarget::Temporary(actual) && !row.is_conditional_temporary()
+        }) || rows.next().is_some()
+        {
+            return None;
+        }
+        Some(())
+    })()
+    .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        native_tests::boxed_enum_tests::{assert_success, unit_source::UnitSource},
+        ssa::{
+            model::{EntityId, Operation},
+            verify::scoped_effects,
+        },
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun terminal(own task: move () -> Unit) { val used = task() }
+fun relay(own cb: move () -> Unit): Unit { terminal(cb) }
+fun runtimeValue(): Int { return -37 }
+fun main(): Unit {
+    val snapshot = runtimeValue()
+    val cb: move () -> Unit = move { println("${snapshot}") }
+    relay(cb)
+}
+"#;
+
+    #[test]
+    fn owned_scalar_snapshot_observation_prints_only_from_the_actual_relay_thunk() {
+        let unit = UnitSource::analyze("owned-scalar-observation.ko", SOURCE).unwrap();
+        unit.assert_frontend_clean();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (mut program, entry) = unit
+            .lower_entry(main)
+            .expect("exact one-snapshot interpolation");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let module = program.module_mut(entry.module()).unwrap();
+        let driver = module.function(entry).unwrap();
+        let [thunk] = driver
+            .instructions
+            .iter()
+            .filter_map(|inst| match inst.operation {
+                Operation::ClosureConstruct { thunk, .. } => Some(thunk),
+                _ => None,
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("exactly one formed thunk");
+        };
+        assert!(
+            !driver
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.operation, Operation::PrintString { .. }))
+        );
+        let function = module.function_mut(thunk).unwrap();
+        let [EntityId::Loan(wrong_loan)] = function.instructions[0].results[..] else {
+            panic!("field loan");
+        };
+        let [EntityId::Value(wrong_owner)] = function.instructions[2].results[..] else {
+            panic!("fragment owner");
+        };
+        let good_print = std::mem::replace(
+            &mut function.instructions[8].operation,
+            Operation::PrintString { value: wrong_loan },
+        );
+        assert!(
+            matches!(scoped_effects::certify_source_packs(module), Err(scoped_effects::ScopedEffectError::UncertifiedThunk(id)) if id == thunk)
+        );
+        let function = module.function_mut(thunk).unwrap();
+        function.instructions[8].operation = good_print;
+        let good_drop = std::mem::replace(
+            &mut function.instructions[10].operation,
+            Operation::Drop { owner: wrong_owner },
+        );
+        assert!(
+            matches!(scoped_effects::certify_source_packs(module), Err(scoped_effects::ScopedEffectError::UncertifiedThunk(id)) if id == thunk)
+        );
+        module.function_mut(thunk).unwrap().instructions[10].operation = good_drop;
+        scoped_effects::certify_source_packs(module).unwrap();
+        let output =
+            crate::native_tests::emit_link_and_run("owned-scalar-observation.ko", SOURCE, "main");
+        assert_success(&output, b"-37\n");
+    }
+
+    #[test]
+    fn owned_scalar_snapshot_observation_refuses_other_print_shapes() {
+        for body in [
+            r#"println("x${snapshot}")"#,
+            r#"println("${snapshot + 1}")"#,
+            r#"println("${snapshot}"); println("${snapshot}")"#,
+        ] {
+            let source = SOURCE.replace(r#"println("${snapshot}")"#, body);
+            let unit = UnitSource::analyze("other-owned-scalar-observation.ko", &source).unwrap();
+            unit.assert_frontend_clean();
+            assert!(
+                unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+                    .is_err(),
+                "{source}"
+            );
+        }
+    }
+}

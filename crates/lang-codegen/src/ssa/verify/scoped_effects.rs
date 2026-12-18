@@ -9,6 +9,7 @@ use crate::ssa::model::{
     ValueId,
 };
 use std::collections::BTreeSet;
+mod snapshot_interpolation;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ScopedEffectError {
@@ -43,7 +44,10 @@ pub(crate) fn certify_source_packs(module: &Module) -> Result<(), ScopedEffectEr
                 && !match capture {
                     CaptureShape::List(list) => finite_owned_list_thunk(module, thunk, list),
                     CaptureShape::Strings => finite_thunk_has_no_recoverable_exit(module, thunk),
-                    CaptureShape::CopyInt(int) => finite_copy_int_read(thunk, int),
+                    CaptureShape::CopyInt(int) => {
+                        finite_copy_int_read(thunk, int)
+                            || snapshot_interpolation::finite_interpolation(module, thunk, int)
+                    }
                 }
             {
                 return Err(ScopedEffectError::UncertifiedThunk(thunk.id()));
