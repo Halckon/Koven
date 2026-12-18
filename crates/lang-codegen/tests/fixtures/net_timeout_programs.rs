@@ -34,7 +34,7 @@ fun untouched(buffer: Array<UByte>): Boolean {
 }
 "#;
 
-pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 5] = [
+pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 6] = [
     ("timeout_accept", ACCEPT, b"TimedOut TcpListener.accept: timed out\nnot early\nlater connection accepted\nok\n"),
     ("timeout_read", READ, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\nlater data in order\nok\n"),
     ("timeout_write_prefix", WRITE_PREFIX, b"write progressed partially\npeer got exactly the written prefix\n\
@@ -45,6 +45,10 @@ TimedOut TcpStream.write: timed out\nTimedOut TcpStream.writeAll: timed out\nnot
 queued data intact\nempty 0 0\nok\n"),
     ("timeout_receive_from", RECEIVE_FROM, b"TimedOut UdpSocket.receiveFrom: timed out\nnot early\nbuffer unchanged\n\
 TimedOut UdpSocket.receiveFrom: timed out\nbuffer unchanged\nlater datagram received\n\
+receive buffer is empty\nok\n"),
+    ("timeout_connected_receive", CONNECTED_RECEIVE, b"TimedOut ConnectedUdpSocket.receive: timed out\nnot early\nbuffer unchanged\n\
+TimedOut ConnectedUdpSocket.receive: timed out\nbuffer unchanged\n\
+TimedOut ConnectedUdpSocket.receive: timed out\nbuffer unchanged\nlater datagram from the peer received\n\
 receive buffer is empty\nok\n"),
 ];
 
@@ -256,6 +260,48 @@ fun udp(): Result<Unit, NetError> {
 
 fun main(): Unit {
     val r = udp()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// ConnectedUdpSocket.receive 超时后数组不变、不取走报文：非对端来源的报文不结束等待；负时长时已排队的
+/// 对端报文仍由下一次接收取得，来源恒为对端；空数组仍为 InvalidInput（先于时限）。
+const CONNECTED_RECEIVE: &str = r#"
+fun connected(): Result<Unit, NetError> {
+    val peer = UdpSocket.bind(loopback())?
+    val at = peer.localAddr()?
+    val client = ConnectedUdpSocket.connect(at)?
+    val local = client.localAddr()?
+    var buffer = filled(8)
+    val mark = markNow()
+    val first = client.receive(&buffer, 60.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (first is Err) { println(describe(first.error)) } else { println("unexpected datagram") }
+    if (waited >= 60L) { println("not early") } else { println("early") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val third = UdpSocket.bind(loopback())?
+    third.sendTo(arrayOf<UByte>(9u, 9u), local)?
+    val filtered = client.receive(&buffer, 60.milliseconds)
+    if (filtered is Err) { println(describe(filtered.error)) } else { println("unexpected datagram") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    peer.sendTo(arrayOf<UByte>(2u, 7u, 1u), local)?
+    val queued = client.receive(&buffer, (0 - 1).seconds)
+    if (queued is Err) { println(describe(queued.error)) } else { println("received") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val d = client.receive(&buffer, 5.seconds)?
+    if (d.count == 3 && buffer[0] == 2u && buffer[2] == 1u && buffer[3] == 255u && d.source.port == at.port && !d.truncated) {
+        println("later datagram from the peer received")
+    } else {
+        println("datagram mismatch")
+    }
+    var empty = filled(0)
+    val emptyReceive = client.receive(&empty, 0.seconds)
+    if (emptyReceive is Err) { println(emptyReceive.error.description) } else { println("received") }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = connected()
     if (r is Ok) { println("ok") } else { println("err") }
 }
 "#;

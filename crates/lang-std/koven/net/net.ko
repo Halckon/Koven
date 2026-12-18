@@ -15,8 +15,8 @@ import koven.time.Duration
 // SPEC-1033：Guide v0.94 启用的 NET3 带 scope 的 IPv6：IpAddr.V6Scoped（数字 zone index）；输入端只接受
 // 链路本地地址带非零 scope，其余为 InvalidInput、不调用宿主；地址查询与接收如实返回宿主给出的 scope。
 // SPEC-1034：NET3 每次调用的超时：TcpStream.connect/read/write/writeAll、TcpListener.accept 与
-// UdpSocket.receiveFrom 末尾加 `timeout: koven.time.Duration` 的重载（公开接口已在开发分支实现，Guide
-// 启用待用户确认），以 inWholeNanoseconds 转调文件末尾的 netTimed* 私有函数；内部状态 -11 映射为
+// UdpSocket.receiveFrom、ConnectedUdpSocket.receive 末尾加 `timeout: koven.time.Duration` 的重载（Guide
+// v0.97 启用），以 inWholeNanoseconds 转调文件末尾的 netTimed* 私有函数；内部状态 -11 映射为
 // NetErrorKind.TimedOut（只表示调用方时限到期，宿主 ETIMEDOUT 仍归 Other）。
 
 // 以后仍可能追加 case，穷尽 when 应保留 else。
@@ -788,6 +788,10 @@ public value class ConnectedUdpSocket(private val handle: NetHandle) {
     public fun receive(inout buffer: Array<UByte>): Result<Datagram, NetError> =
         netReceiveDatagram(this.handle, &buffer, "ConnectedUdpSocket.receive")
 
+    // NET3：时限内没有来自对端的报文返回 TimedOut，不取走报文，数组不变；空数组仍为 InvalidInput（先于时限检查）。
+    public fun receive(inout buffer: Array<UByte>, timeout: Duration): Result<Datagram, NetError> =
+        netTimedReceiveDatagram(this.handle, &buffer, timeout.inWholeNanoseconds, "ConnectedUdpSocket.receive")
+
     public fun peerAddr(): Result<SocketAddr, NetError> =
         netReadPeerAddr(this.handle, "ConnectedUdpSocket.peerAddr")
 
@@ -903,8 +907,8 @@ private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNa
     return Ok(netClosed())
 }
 
-// 到期不取走报文、数组不变；空数组仍是 InvalidInput（先于时限检查）。ConnectedUdpSocket.receive 的
-// 带时限重载未公开（待用户决定），公开时可直接共用本入口。
+// 到期不取走报文、数组不变；空数组仍是 InvalidInput（先于时限检查）。UdpSocket.receiveFrom 与
+// ConnectedUdpSocket.receive 的带时限重载共用本入口。
 private fun netTimedReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>, timeoutNanos: Long, own operation: String): Result<Datagram, NetError> {
     if (buffer.size == 0) {
         return Err(NetError(NetErrorKind.InvalidInput, operation, null, "receive buffer is empty"))

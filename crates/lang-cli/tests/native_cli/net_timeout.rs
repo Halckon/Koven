@@ -3,9 +3,10 @@
 //!
 //! 程序文本与期望输出在 `lang-codegen/tests/fixtures/net_timeout_programs.rs`（与 macOS `leaks` 和
 //! sanitizer 导出共用）。覆盖候选稿 §3 的超时后状态逐行：accept 超时不取走连接、监听器照常可用；
-//! read 与 receiveFrom 超时后数组不变（哨兵核对），之后到达的数据与报文照常取得；write 有进度即
-//! `Ok(n)`、对端恰好收到这 n 字节；writeAll 在对端不读时超时，对端收到的是前缀；零与负时长立即
-//! `TimedOut`、不调用宿主（已排队的连接与数据都还在）；`operation` 同无时限接口。「不早返回」由程序自己用 `koven.time.markNow` 计时
+//! read、receiveFrom 与 ConnectedUdpSocket.receive 超时后数组不变（哨兵核对），之后到达的数据与
+//! 报文照常取得（已连接 UDP 的非对端报文不结束等待）；write 有进度即 `Ok(n)`、对端恰好收到这 n
+//! 字节；writeAll 在对端不读时超时，对端收到的是前缀；零与负时长立即 `TimedOut`、不调用宿主（已
+//! 排队的连接与数据都还在）；`operation` 同无时限接口。「不早返回」由程序自己用 `koven.time.markNow` 计时
 //! （与运行时截止时间同为 `CLOCK_MONOTONIC`）。connect 超时用 backlog 填满的回环监听器（Linux 丢弃
 //! SYN），并在低 `RLIMIT_NOFILE` 下连做 100 轮，任何未关闭的描述符都会触到上限；非 Linux 宿主无法
 //! 造出挂起的连接时打印 `skip:` 并通过，同 `runtime::net::deadline` 的同名测试。
@@ -55,6 +56,11 @@ fn non_positive_durations_time_out_without_calling_the_host_on_both_entries() {
 #[test]
 fn receive_from_timeout_keeps_the_buffer_and_the_later_datagram_on_both_entries() {
     assert_program("timeout_receive_from");
+}
+
+#[test]
+fn connected_receive_timeout_keeps_the_buffer_and_the_later_peer_datagram_on_both_entries() {
+    assert_program("timeout_connected_receive");
 }
 
 /// 低于 100 轮 connect 超时会累积的描述符数；stdin/stdout/stderr 之外只够少量同时打开的 socket。
