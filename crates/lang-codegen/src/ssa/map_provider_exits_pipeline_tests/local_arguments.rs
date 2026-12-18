@@ -197,7 +197,8 @@ mod ast {
             callee,
         )?;
         let class = if case.route {
-            Some(one(parsed.roots().iter().filter_map(|id| parsed.ast().items().get(*id).ok()).filter(|n| matches!(n.payload(), Item::Classifier(c) if matches!(c.name,NameMarker::Present(name) if sources.slice(name)==Ok("Factory")))), "local argument actual Factory")?.span())
+            let owner = if case.receiver { "Factory" } else { "Tools" };
+            Some(one(parsed.roots().iter().filter_map(|id| parsed.ast().items().get(*id).ok()).filter(|n| matches!(n.payload(), Item::Classifier(c) if matches!(c.name,NameMarker::Present(name) if sources.slice(name)==Ok(owner)))), "local argument actual route owner classifier")?.span())
         } else {
             None
         };
@@ -324,6 +325,7 @@ mod sources {
         pub unit_only: bool,
         pub direct: bool,
         pub route: bool,
+        pub receiver: bool,
         pub delegated: bool,
     }
     fn named(text: &str) -> String {
@@ -362,6 +364,7 @@ mod sources {
                     unit_only: false,
                     direct: false,
                     route: false,
+                    receiver: false,
                     delegated: false,
                 }
             })
@@ -386,6 +389,7 @@ mod sources {
                 unit_only: false,
                 direct: false,
                 route: false,
+                receiver: false,
                 delegated: false,
             });
         }
@@ -405,6 +409,7 @@ mod sources {
                 unit_only: false,
                 direct: false,
                 route: false,
+                receiver: false,
                 delegated: false,
             });
         }
@@ -420,10 +425,10 @@ mod sources {
                 .unwrap()
                 .strip_suffix("-previous-epoch")
                 .unwrap();
-            let callee = if route == "delegation" {
-                "Host(Factory()).other"
-            } else {
-                "Factory().other"
+            let (callee, receiver) = match route {
+                "delegation" => ("Host(Factory()).other", true),
+                "companion" => ("Tools.other", false),
+                _ => ("Factory().other", true),
             };
             for direct in [false, true] {
                 let provider = if direct {
@@ -437,11 +442,11 @@ mod sources {
                     label: format!("local-argument-route-{route}-{}", if direct { "direct-temporary" } else { "current-owner" }),
                     source: format!("{prefix}fun entry():Unit{{println(\"begin\");{provider}{{read(key,value)}};println(\"after\")}}\n"),
                     golden: format!("begin\n{route}-call\nother-start\nother-ready\nother-key\nresource-borrow\n{before}after\n{after}"),
-                    mutable: false, resource: true, unit_only: true, direct, route: true, delegated: route == "delegation",
+                    mutable: false, resource: true, unit_only: false, direct, route: true, receiver, delegated: route == "delegation",
                 });
             }
         }
-        assert_eq!(out.len(), 18);
+        assert_eq!(out.len(), 20);
         out
     }
 }
@@ -541,7 +546,7 @@ fn observe(case: &Case, unit: bool) -> Result<(), Failure> {
 #[test]
 fn selected_argument_factory_forms_named_owner_in_both_pipelines() {
     let cases = sources();
-    assert_eq!(cases.len(), 18);
+    assert_eq!(cases.len(), 20);
     let mut outcomes = Vec::new();
     for case in cases {
         for unit in if case.unit_only {
@@ -557,6 +562,6 @@ fn selected_argument_factory_forms_named_owner_in_both_pipelines() {
             outcomes.push((case.label.clone(), unit, result));
         }
     }
-    assert_eq!(outcomes.len(), 30);
+    assert_eq!(outcomes.len(), 40);
     assert_diagnostic!(outcomes.iter().all(|(_, _, r)| r.is_ok()), "{outcomes:#?}");
 }

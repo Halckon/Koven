@@ -105,7 +105,7 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         if extra_probe:
             probes.update(extra_probe)
         data = {
-            "schema": gate.SCHEMA_EXPECTATIONS,
+            "schema": gate.SCHEMA_EXPECTATIONS_V1,
             "probes": probes,
             "programs": {
                 "word_count": {
@@ -371,10 +371,9 @@ class ConformanceAuditSelfTests(unittest.TestCase):
         self.assertEqual(len(neg_catalog["runtime_aborts"]), 4)
         for name, spec in loaded["probes"].items():
             if spec["kind"] == "compile_fail":
-                self.assertEqual(
-                    spec.get("diagnostic_symbol"),
-                    gate.DIAGNOSTIC_SYMBOL_CATALOG[spec["diagnostic"]],
-                )
+                self.assertNotIn("diagnostic_symbol", spec)
+                self.assertNotIn("all_diagnostic_symbols", spec)
+                self.assertIn(spec["diagnostic"], gate.DIAGNOSTIC_SYMBOL_CATALOG)
             elif spec["kind"] == "known_unimplemented":
                 ts = spec.get("target_stdout")
                 self.assertTrue(

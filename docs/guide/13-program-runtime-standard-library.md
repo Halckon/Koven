@@ -1,8 +1,8 @@
-# Koven v0.94：程序入口、Runtime 与标准库
+# Koven v0.95：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.95） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.95 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -53,8 +53,8 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner、TCP 流与未连接 UDP](#网络-owner-与-kovennet)，
-不定义连接式 UDP、组播与广播、主机名解析、超时、异步 IO 或协程。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner、TCP 流、UDP 与主机名解析](#网络-owner-与-kovennet)，
+不定义组播与广播、超时、异步 IO 或协程。
 文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
@@ -588,31 +588,40 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 #### 网络 owner 与 `koven.net`
 
 `koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版启用下列表面；
-连接式 UDP、组播与广播、主机名解析、超时与取消随后续版本另行启用。网络调用同步阻塞，不隐式创建线程。
+组播与广播、超时与取消随后续版本另行启用。网络调用（含主机名解析）同步阻塞，不隐式创建线程。
 
 | 公开接口 | 合同 |
 |---|---|
-| `enum class IpAddr { V4(a: UByte, b: UByte, c: UByte, d: UByte), V6(s0: UShort, …, s7: UShort) }` | 数字地址；按 enum 规则自动满足 `Equatable`；实现 `Display`：IPv4 点分十进制，IPv6 按 RFC 5952 小写压缩 |
-| `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port` |
+| `enum class IpAddr { V4(a: UByte, b: UByte, c: UByte, d: UByte), V6(s0: UShort, …, s7: UShort), V6Scoped(s0: UShort, …, s7: UShort, scope: UInt) }` | 数字地址；`V6Scoped` 为带区域编号的 IPv6 地址，见下文 scope 规则；按 enum 规则自动满足 `Equatable`；实现 `Display`：IPv4 点分十进制，IPv6 按 RFC 5952 小写压缩，`V6Scoped` 在其后写 `%` 与十进制 scope（如 `fe80::1%2`）；以后可能追加 case，对 `IpAddr` 的穷尽 `when` 应保留 `else` |
+| `value class SocketAddr(val ip: IpAddr, val port: UShort)` | 端口以 `UShort` 表示 0–65535；自动满足 `Equatable`；`Display` 中 IPv6 写作 `[addr]:port`，带 scope 时写作 `[fe80::1%2]:80` |
+| `SocketAddr.resolve(host: String, port: UShort): Result<Array<SocketAddr>, NetError>` | companion 函数；共享借用 `host`，同步阻塞地向宿主解析器查询，见下文主机名解析；返回的每个地址都带上 `port`，成功时数组非空 |
 | `TcpListener.bind(addr: SocketAddr): Result<TcpListener, NetError>` | companion 函数；端口 0 由宿主分配；IPv6 监听显式设为仅 IPv6，不依赖宿主默认；失败时不留下描述符 |
-| `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主给出带 scope 的 IPv6 地址时报 Unsupported，不静默丢弃 |
+| `TcpListener.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口；宿主报告非零 scope 的 IPv6 地址以 `IpAddr.V6Scoped` 返回，不静默丢弃 |
 | `TcpListener.accept(): Result<TcpStream, NetError>` | 借用接收者；阻塞等待一个连接；新流持有独立的释放凭据，关闭监听器不影响已接受的流；不额外返回对端地址 |
 | `TcpListener.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 | `TcpStream.connect(addr: SocketAddr): Result<TcpStream, NetError>` | companion 函数；阻塞连接一个数字地址；成功交付唯一流 owner，失败不交付描述符 |
+| `TcpStream.connectHost(host: String, port: UShort): Result<TcpStream, NetError>` | companion 函数；先按 `SocketAddr.resolve` 解析，再按返回顺序逐个做一次阻塞连接，第一个成功的连接交付唯一流 owner，之后的地址不再尝试；失败的尝试不留下描述符 |
 | `TcpStream.read(inout buffer: Array<UByte>): Result<Int, NetError>` | 借用流；调用写 `stream.read(&buffer)`，`buffer` 须是可独占借用的已初始化可变位置；只写元素，不移动、替换或改变数组长度 |
 | `TcpStream.write(bytes: Array<UByte>): Result<Int, NetError>` | 借用流并共享借用数组；返回本次交给宿主的字节数 |
 | `TcpStream.writeAll(bytes: Array<UByte>): Result<Unit, NetError>` | 借用流并共享借用数组；继续发送未完成的后缀，直到全部交给宿主或出错 |
+| `TcpStream.read(inout buffer: Array<UByte>, start: Int, end: Int): Result<Int, NetError>`、`write(bytes: Array<UByte>, start: Int, end: Int): Result<Int, NetError>`、`writeAll(bytes: Array<UByte>, start: Int, end: Int): Result<Unit, NetError>` | 区间重载，见下文区间读写：`read` 只写 `buffer[start, start + n)`（`0 ≤ n ≤ end - start`），区间外元素不变；`write` 只发送 `bytes[start, end)`，返回从 `start` 算起交给宿主的字节数；`writeAll` 发送到 `end` 或出错，Err 时的前缀规则同 `writeAll` |
 | `TcpStream.shutdownWrite(): Result<Unit, NetError>` | 借用流；只关闭写方向，不消费 owner，不代替 close |
 | `TcpStream.localAddr()`、`TcpStream.peerAddr()`：`Result<SocketAddr, NetError>` | 借用流；读取宿主报告的本端与对端端点，scope 规则同 `TcpListener.localAddr` |
 | `TcpStream.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 | `UdpSocket.bind(addr: SocketAddr): Result<UdpSocket, NetError>` | companion 函数；创建未连接的数据报 socket 并绑定数字地址；端口 0 由宿主分配；IPv6 显式设为仅 IPv6；不设地址复用，端点已被占用时报 AddressInUse；失败时不留下描述符 |
 | `UdpSocket.localAddr(): Result<SocketAddr, NetError>` | 借用接收者；返回宿主实际绑定的地址与端口，scope 规则同 `TcpListener.localAddr` |
 | `UdpSocket.sendTo(bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError>` | 借用 socket 并共享借用数组；把整个数组作为一个数据报交给宿主，不短发、不分片续发；空数组发出零长度数据报 |
+| `UdpSocket.sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr): Result<Unit, NetError>` | 区间重载；把 `bytes[start, end)` 作为一个数据报，其余同 `sendTo`；空区间发出零长度数据报 |
 | `UdpSocket.receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError>` | 借用 socket；调用写 `socket.receiveFrom(&buffer)`，`buffer` 须是可独占借用的已初始化可变位置；阻塞到取走一个数据报；只写元素，不移动、替换或改变数组长度 |
 | `value class Datagram(val count: Int, val source: SocketAddr, val truncated: Boolean)` | 接收结果：`count` 为写入数组的字节数，`source` 为发送方端点，`truncated` 表示原报文比数组长、超出部分已丢弃；自动满足 `Equatable`，不实现 `Display`；构造器公开，用户构造的值不受上述约束 |
 | `UdpSocket.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
+| `ConnectedUdpSocket.connect(peer: SocketAddr): Result<ConnectedUdpSocket, NetError>` | companion 函数；按 `peer` 的地址族创建数据报 socket（IPv6 显式设为仅 IPv6），一次宿主连接同时完成本地绑定（通配地址、宿主分配端口）与设定对端；不发出任何报文，成功不表示对端存在；失败时不留下描述符 |
+| `ConnectedUdpSocket.send(bytes: Array<UByte>)`、`send(bytes: Array<UByte>, start: Int, end: Int)`：`Result<Unit, NetError>` | 借用 socket 并共享借用数组；把整个数组或 `bytes[start, end)` 作为一个数据报发往对端，整报语义、空数组与上限同 `UdpSocket.sendTo` |
+| `ConnectedUdpSocket.receive(inout buffer: Array<UByte>): Result<Datagram, NetError>` | 借用 socket；调用写 `socket.receive(&buffer)`；只接收来自对端的数据报，截断、空报文、空数组与 Err 时数组规则同 `UdpSocket.receiveFrom`，`source` 恒为对端 |
+| `ConnectedUdpSocket.peerAddr()`、`ConnectedUdpSocket.localAddr()`：`Result<SocketAddr, NetError>` | 借用接收者；读取宿主报告的对端与本端端点，scope 规则同 `TcpListener.localAddr` |
+| `ConnectedUdpSocket.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 
-`TcpListener`、`TcpStream` 与 `UdpSocket` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合
+`TcpListener`、`TcpStream`、`UdpSocket` 与 `ConnectedUdpSocket` 是 MoveOnly 资源类型，按[词法作用域析构](10-ownership-borrowing-drop.md)与资源聚合
 规则清理，不采用最后使用点关闭。用户源码不能构造、复制或解构它们，也取不到底层描述符；标准库以编译器
 内建、不可伪造的释放凭据持有描述符，显式 close 与析构共享这一凭据，宿主 close 至多调用一次。
 
@@ -623,8 +632,32 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
   owner 沿用现有资源聚合清理；本版不承诺从字段移出后单独取得关闭结果。
 - 创建、绑定、连接或接受连接过程中任一步失败时，尚未发布的描述符在返回 Err 之前关闭；Err 不携带描述符。
 
-**地址。** 不做 DNS，不自动切换地址族，不自动建立 IPv4-mapped 连接；传入的数字地址决定地址族。端口 0
+**地址。** 除 `SocketAddr.resolve` 与 `TcpStream.connectHost` 外，所有接口只接受数字地址；不自动切换地址族，
+不自动建立 IPv4-mapped 连接；传入的数字地址决定地址族，解析得到的地址与用户直接构造的值没有区别。端口 0
 只用于绑定时分配本地端口；连接应使用 `localAddr()` 返回的实际端口。
+
+**IPv6 scope。** `IpAddr.V6Scoped` 是带区域编号（RFC 4007 zone index）的 IPv6 地址，`scope` 即宿主的数字接口编号，
+不保存接口名；它属于 IPv6 地址族，与 `V6` 绑定的 socket 收发不算地址族不一致。`V6` 与 `V6Scoped` 是不同的值：
+`fe80::1`、`fe80::1%1`、`fe80::1%2` 两两不相等。作为 bind、connect、`ConnectedUdpSocket.connect` 与 `sendTo` 的输入，
+`V6Scoped` 只用于链路本地单播地址 `fe80::/10` 且 `scope` 非零；`scope` 为 0 的 `V6Scoped`、不在 `fe80::/10` 内的
+`V6Scoped`（含组播地址）与不带 scope 的 `fe80::/10` 地址返回 InvalidInput，`endpoint` 为该地址，不调用宿主。
+`scope` 指向不存在的接口时由宿主报错，接口不存在一类的错误归 AddressNotAvailable，本版不保证两宿主报告同一 kind。
+作为输出，宿主报告非零 scope 时 `localAddr`、`peerAddr` 与接收的 `source` 返回 `V6Scoped`，scope 为 0 时返回 `V6`，
+标准库不改写宿主给出的 scope。flowinfo 发送时为 0、接收时忽略；本版没有地址文本解析与接口名查询。
+
+**主机名解析。** `SocketAddr.resolve` 与 `TcpStream.connectHost` 只做正向解析，经宿主系统解析器完成，不自带 DNS
+客户端；hosts、DNS 与名字服务配置由宿主负责。主机名为空、超过 253 字节（末尾带一个点时允许 254 字节）、以 `[`
+开头、含 NUL 或含非 ASCII 字节（国际化域名须由调用方转为 `xn--` 形式）时返回 InvalidInput，`endpoint` 为 null，
+不调用宿主；数字字符串与其他名字原样交给宿主，宿主接受哪些非标准数字写法、大小写与末尾点由宿主决定。
+
+- 结果顺序为宿主给出的顺序，标准库不重排；IPv4 与 IPv6 都可能出现，不能假定某一族在前，也不能假定 `localhost`
+  两族都有。重复地址只保留第一次出现的位置，最多返回前 64 个不同地址，其余丢弃、不报错；不按地址族过滤。
+  带非零 scope 的结果与不可表示的条目被跳过，一个也不剩时返回 Unsupported；IPv4-mapped 结果按 `V6` 原样返回。
+- `connectHost` 按解析顺序逐个尝试，不做并行连接或 Happy Eyeballs；不带 scope 的 `fe80::/10` 结果按上文记为一次
+  InvalidInput 尝试、不调用宿主。全部失败时返回最后一次尝试的错误，`kind`、描述与 `endpoint`（该地址）取自这次
+  尝试；解析阶段失败时 `endpoint` 为 null。总耗时为解析与各次连接耗时之和。
+- 解析同步阻塞，没有超时或取消，宿主解析器自身的重试可能长达数十秒；可在多个线程中同时调用。本版不定义反向
+  解析、规范名、SRV 等记录、服务名、解析缓存与按名字的 bind／sendTo，也不保证 mDNS（`.local`）行为。
 
 **读。** TCP 没有消息边界。对于非空数组，`Ok(n)` 满足 `0 ≤ n ≤ buffer.size`，只覆盖前 `n` 个元素，其余
 元素不变；短读合法。非空数组上的 `Ok(0)` 表示对端已有序结束写方向，且此前排队的字节已读尽；连接重置
@@ -635,12 +668,20 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 检测。非空数组上的 `write` 可以短写；成功必有正进度，宿主报告零进度时返回 Err。对端断开不保证下一次写
 立即失败；宿主报告发送失败时返回普通 Err，进程不因 SIGPIPE 终止。`writeAll` 只推进已确认成功的字节数，
 每次只提交剩余后缀；Err 时可能已有前缀交给宿主，返回值不含该长度，调用方不能据此整块重发，也不能假定
-数据已到达对端。需要续发进度时用 `write` 自行累计成功返回值。本版不公开偏移或范围重载。
+数据已到达对端。需要续发进度时用 `write` 自行累计成功返回值，或使用下文的区间重载。
+
+**区间读写。** `TcpStream.read`／`write`／`writeAll`、`UdpSocket.sendTo` 与 `ConnectedUdpSocket.send` 各有一个
+半开区间 `[start, end)` 重载，约定与 `String.sliceBytes(start, end)` 相同，原接口不变；调用可写命名实参，例如
+`stream.writeAll(buffer, start = 0, end = n)`。`0 ≤ start ≤ end ≤ size` 不成立时返回 InvalidInput（描述为
+`invalid byte range`），`operation` 同原接口，不调用宿主、不读写数组任何元素；`sendTo` 区间重载的区间检查先于
+目标端口与地址检查，`endpoint` 仍为目标地址，其余区间重载的 `endpoint` 为 null。空区间沿用空数组语义：TCP
+`write` 返回 `Ok(0)`、`writeAll` 返回 `Ok(Unit)`、`read` 返回 `Ok(0)`，都不调用宿主、不检查 EOF；UDP 空区间发出
+零长度数据报。区间重载的借用模式与原接口相同，不承诺零复制或无分配。UDP 接收没有区间重载，仍写数组前缀。
 
 **半关闭。** `shutdownWrite()` 成功后流仍可读；之后发送非空数据返回 Err，不会重新开启写方向。已交给宿主的
 字节不由本调用回滚，对端读尽已有数据后才观察到有序 EOF。本版不保证重复调用 `shutdownWrite()` 返回 Ok。
 
-**UDP 地址与目标。** `UdpSocket` 只做未连接模式：每次 `sendTo` 显式给出目标，`receiveFrom` 接收发往本端点的
+**UDP 地址与目标。** `UdpSocket` 是未连接模式：每次 `sendTo` 显式给出目标，`receiveFrom` 接收发往本端点的
 任意来源。`sendTo` 的目标地址族必须与 socket 的绑定地址族一致，不一致返回 InvalidInput，不调用宿主；目标端口 0
 同样返回 InvalidInput，不调用宿主。仅 IPv6 的 socket 收不到 IPv4 报文，`source` 也不会是 IPv4-mapped 形式。
 本版不定义发往组播地址、广播地址、未指定地址（`0.0.0.0`、`::`）或 IPv4-mapped 地址的结果，也不保证两宿主一致。
@@ -650,6 +691,17 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 对端收到：UDP 可能丢失、重复或乱序，接收方缓冲区满时宿主静默丢弃；需要确认、重传或顺序时由应用协议负责。
 本版不公开数据报上限常量；超过宿主上限的数据报整报不发，返回 InvalidInput（描述为 `datagram too large`）。上限随宿主与地址族不同，可移植
 程序应使用远小于 65507 字节的报文。未连接模式不报告目标不可达：发往无人监听的端口通常仍返回 Ok。
+
+**已连接 UDP。** `ConnectedUdpSocket` 与 `UdpSocket` 之间没有转换：已连接 socket 没有 `sendTo`／`receiveFrom`，
+未连接 socket 也不能事后连接；本版没有断开、改连或指定本地端点的形状。`peer` 的端口为 0 时返回 InvalidInput
+（描述为 `peer port is 0`），不调用宿主；对端为组播、广播、未指定或 IPv4-mapped 地址时的结果本版不定义。
+已连接 socket 只交付来自对端的数据报，其他来源的报文由宿主丢弃；绑定与连接在同一次宿主调用中完成，不会收到
+连接之前排队的第三方报文。过滤不是认证：来源地址可被伪造。发送的整报、零长度与上限规则同 `sendTo`。
+
+与未连接模式不同，已连接 socket 可能报告对端不可达：此前发往对端的报文被拒绝后，之后的某一次 `send` 或
+`receive` 可能返回 ConnectionRefused。该错误是异步提示：不对应某个特定报文，至多报告一次，不取走数据报、
+数组不变，报告后 socket 仍可继续使用；阻塞中的 `receive` 会被它唤醒。宿主不保证报告，因此它不能证明对端
+不存在，没有收到它也不表示对端收到了报文。对端不回复且宿主未报告拒绝时 `receive` 永远阻塞；本版没有超时。
 
 **数据报接收。** 每次成功的 `receiveFrom` 恰好取走一个数据报，报文边界保留：两次发送对应两次接收，不合并、
 不拆分。没有 EOF 概念，对端关闭不可观察。对于非空数组，`Ok(d)` 满足 `0 ≤ d.count ≤ buffer.size`，只覆盖前
@@ -664,24 +716,29 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 TCP 空读返回 `Ok(0)` 有意不同。`source` 是宿主在同一次调用中报告的发送方端点，不另做地址查询，也不校验来源
 是否可信：UDP 来源可被伪造，需要认证时由协议负责。
 
-Err 时调用方数组不变，唯一例外是宿主已取走报文、但结果无法交付的情况：来源为带非零 scope 的 IPv6 地址或
-不是 IPv4／IPv6 地址族时返回 Unsupported；宿主报告的来源地址长度不足或计数超过数组长度时返回 Other（后两种
-只在宿主行为异常时出现）。此时该报文已丢失、不能放回队列，数组前缀可能已被覆盖。`receiveFrom` 在没有报文
-到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；本版没有超时、取消或非阻塞模式，适合本机回环、
-受控局域网与测试工具。
+Err 时调用方数组不变，唯一例外是宿主已取走报文、但结果无法交付的情况：来源不是 IPv4／IPv6 地址族时返回
+Unsupported；宿主报告的来源地址长度不足或计数超过数组长度时返回 Other。这三种只在宿主行为异常时出现，此时该
+报文已丢失、不能放回队列，数组前缀可能已被覆盖；带非零 scope 的 IPv6 来源以 `IpAddr.V6Scoped` 正常交付。
+`receiveFrom` 在没有报文到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；本版没有超时、取消或
+非阻塞模式，适合本机回环、受控局域网与测试工具。
 
-`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开九个 case：InvalidInput、AddressInUse、
-AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset 与 BrokenPipe。
-ConnectionRefused 表示目标端点拒绝连接，ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭
-（本端 `shutdownWrite` 或对端断开）的连接发送数据。中止、未连接、主机或网络不可达及系统超时等未归类的宿主错误为 Other。普通 MoveOnly class
-`NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供同名公开只读字段、
-普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败也归到
-`writeAll`）；`endpoint` 在 bind 与 connect 失败时为请求地址，在 `UdpSocket.sendTo` 失败时为目标地址，其余接口为
-null。UDP 不新增 case：端点已被占用为 AddressInUse，非本机地址为 AddressNotAvailable，目标端口 0、地址族不一致、
-数据报超过宿主上限与空接收数组为 InvalidInput，宿主拒绝权限为 PermissionDenied，无法表示的来源为 Unsupported，
-其余为 Other。未连接 UDP 不以 ConnectionRefused、ConnectionReset 或 BrokenPipe 报告对端状态；宿主若仍在发送或
-接收时报告连接拒绝、重置或断管，分别归为这三个 case，调用方不能据此判断对端是否存在。原始 errno 与描述文本不是
-分支合同；后续版本按两宿主证据可能追加 case，对 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
+`koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开十个 case：InvalidInput、AddressInUse、
+AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset、BrokenPipe 与
+HostNotFound。ConnectionRefused 表示目标端点拒绝连接，在已连接 UDP 上表示此前发往对端的报文被拒绝；
+ConnectionReset 表示对端重置连接，BrokenPipe 表示向写方向已关闭（本端 `shutdownWrite` 或对端断开）的连接发送
+数据；HostNotFound 表示宿主解析器明确答复没有这个名字或这个名字没有可用地址，不承诺名字真的不存在（某些网络
+对一切名字都如此答复）。中止、未连接、主机或网络不可达及系统超时等未归类的宿主错误为 Other；解析暂时失败、
+名字服务器失败、内存不足等其余解析错误也为 Other，描述各异，解析失败的描述附上主机名只为便于阅读。普通
+MoveOnly class `NetError(kind: NetErrorKind, operation: String, endpoint: SocketAddr?, description: String)` 提供
+同名公开只读字段、普通构造器与 `Display`。`operation` 是公开接口全名，例如 `TcpStream.writeAll`（其内部发送失败
+也归到 `writeAll`）；`endpoint` 在 bind 与 connect（含 `ConnectedUdpSocket.connect` 的对端）失败时为请求地址，在
+`UdpSocket.sendTo` 失败时为目标地址，在 `TcpStream.connectHost` 连接阶段全部失败时为最后一个尝试的地址，其余接口
+（含 `SocketAddr.resolve` 与 `connectHost` 的解析阶段）为 null。UDP 不新增 case：端点已被占用为 AddressInUse，
+非本机地址为 AddressNotAvailable，目标端口 0、地址族不一致、数据报超过宿主上限与空接收数组为 InvalidInput，宿主
+拒绝权限为 PermissionDenied，无法表示的来源为 Unsupported，其余为 Other。未连接 UDP 不以 ConnectionRefused、
+ConnectionReset 或 BrokenPipe 报告对端状态；宿主若仍在发送或接收时报告连接拒绝、重置或断管，分别归为这三个
+case，调用方不能据此判断对端是否存在。原始 errno 与描述文本不是分支合同；后续版本按两宿主证据可能追加 case，
+对 `NetErrorKind` 的穷尽 `when` 应保留 `else`。
 
 ## 用户项目测试
 

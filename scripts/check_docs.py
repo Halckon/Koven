@@ -35,7 +35,7 @@ MARKDOWN_LABEL_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 HTML_TAG_RE = re.compile(
     r"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][^>]*)?\s*/?>"
 )
-CURRENT_GUIDE_VERSION = "v0.94"
+CURRENT_GUIDE_VERSION = "v0.95"
 CURRENT_GUIDE_RE = re.compile(r"<!--\s*current-guide:\s*(v[\d.]+)\s*-->")
 CURRENT_COMPILER_CONTRACTS_RE = re.compile(r"<!--\s*current-compiler-contracts\s*-->")
 SCOPED_AGENT_DIRS = (
@@ -389,6 +389,17 @@ class DocsChecker:
                     },
                 )
             is_prod_repo = (self.root / "docs" / "roadmap" / "v1.json").is_file()
+            if is_prod_repo:
+                from loan_kernel.v1_freeze_audit import audit_conformance_expectations
+
+                z9_report = audit_conformance_expectations(exp_path)
+                if not z9_report.is_z9_clean:
+                    self.error(
+                        "conformance/expectations.json violates Z9 cleanliness "
+                        f"(known_unimplemented={list(z9_report.known_unimplemented_ids)}, "
+                        f"internal_markers={len(z9_report.internal_marker_ids)}, "
+                        f"diagnostic_symbols={len(z9_report.diagnostic_symbol_ids)})"
+                    )
             audit_md_path = corpus / "ORACLE_AUDIT.md"
             if audit_md_path.is_file():
                 expected_md = render_oracle_audit_markdown(data)

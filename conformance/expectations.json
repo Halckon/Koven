@@ -1,5 +1,5 @@
 {
-  "schema": "koven.conformance-expectations.v1",
+  "schema": "koven.conformance-expectations.v2",
   "probes": {
     "e01_enum_when_bool_return": {
       "kind": "run_ok",
@@ -8,7 +8,6 @@
       "note": "SPEC-0320 / SPEC-0356: enum when bool return regression fixed on main",
       "source_sha256": "355bad046cc48c43deb3add6cbdc2f0f5653f6d217ccf75f24527f5fd000834f",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0320",
@@ -27,7 +26,6 @@
       "note": "SPEC-0320 / SPEC-0356: enum when statement regression fixed on main",
       "source_sha256": "b763df71709255d7a2f4e01597cda82b9a5b535d71365886a4fd9a1264e49cca",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0320",
@@ -46,7 +44,6 @@
       "note": "SPEC-0320 / SPEC-0356: enum when bool val regression fixed on main",
       "source_sha256": "1169678b39d8b09455ba9b968c4a3031c5e603d290f7dc6827a67dd917321d80",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0320",
@@ -62,7 +59,6 @@
       "kind": "run_ok",
       "source_sha256": "fb6afe6a71784f18947721597b2fcb38c076835b3bc8886350f71bf6f2112255",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "e6\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('e6')",
@@ -75,10 +71,8 @@
       "kind": "compile_fail",
       "source_sha256": "ffbd9f0b9424eb1947f1c721a3a9ce2ded9c18245b870536cc2366a90204b714",
       "guide_chapter": "05-declarations-callables.md",
-      "baseline_marker": "FE:L0084",
       "diagnostic": "L0084",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "TYPE_MISMATCH",
       "oracle_derivation": "println expects String parameter; passing Int (40 + 2) emits TYPE_MISMATCH L0084",
       "diagnostic_ranges": [
         [
@@ -99,7 +93,6 @@
       "note": "SPEC-0392: the typed String Display conversion lowers through both public native entry modes",
       "source_sha256": "0bc0fcb02d54d4fc800c22656bde9770bdce5ce8429f0c997528863809f6500e",
       "guide_chapter": "01-lexical.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
@@ -114,7 +107,6 @@
       "kind": "run_ok",
       "source_sha256": "d1dc581d6fb58d1cdb61f69cc25cd0044987814a9e73a0cb288c02e8c5a8874a",
       "guide_chapter": "01-lexical.md",
-      "baseline_marker": "OK",
       "stdout": "widths\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('widths')",
@@ -130,7 +122,6 @@
       "note": "SPEC-0885: Guide v0.61 types the integer literal from the Byte operand, so `c == 3` is legal",
       "source_sha256": "9e6616f6a11e9fbdecb1b2a6c1c236cc2847a4c2dbcbce00ff3b31cd239933a8",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "FE:L0085",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0885"
@@ -148,7 +139,6 @@
       "note": "Guide v0.46 D12 (SPEC-0355): checked + overflow emits structured abort message",
       "source_sha256": "122ff889ace92767946fb3307269c947e157bba25989bcde24c8386751f53684",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "abort(exit 1,no msg)",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0355"
@@ -164,7 +154,6 @@
       "note": "SPEC-0392: width-preserving Double arithmetic and IEEE comparison lower in both native entry modes",
       "source_sha256": "bb24d0cd45462074f6724ef8edc529182faffdd18f61953d71fcfe01db18626c",
       "guide_chapter": "01-lexical.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
@@ -182,7 +171,6 @@
       "note": "SPEC-0392: typed Char ordering lowers to unsigned Unicode scalar comparison",
       "source_sha256": "8752de821b6d2fef5730c23f3e06cf8544a38115777ed648adcc7ff06b49d142",
       "guide_chapter": "01-lexical.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
@@ -197,7 +185,6 @@
       "kind": "run_ok",
       "source_sha256": "499bb13f0a5d09dd7f24a606232b028f716270d61f1ff28340c865bb115dfc1f",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "while\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "while loop sums i=0..9 into s=45; s == 45 holds and prints 'while'",
@@ -213,7 +200,6 @@
       "note": "SPEC-0356: subject when (Int subject equality) in E3 refinement layer",
       "source_sha256": "56ad55bd6ceacee625ce07448a9890e453fc8d1bb816cd7ac807f87aff265108",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0356"
@@ -228,7 +214,6 @@
       "kind": "run_ok",
       "source_sha256": "04cd14e2044c203bd785118c87986312aa0bd7b60ab1a50029c85805e6b7b3af",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "enum\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('enum')",
@@ -241,7 +226,6 @@
       "kind": "run_ok",
       "source_sha256": "b92fa8da08824c5950024066a93dfe63798e8535c7fe48607b427e265aaa0691",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "OK",
       "stdout": "generic\nint\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "identity('generic') prints 'generic'; identity(3) == 3 holds and prints 'int'",
@@ -257,7 +241,6 @@
       "note": "SPEC-0392: interface-bound member calls select the concrete implementation in both native entry modes",
       "source_sha256": "83ef8519c40728ec5d4fba0f41e0bf18f4ae24370226f2ef49d7feb37b1925d4",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
@@ -272,7 +255,6 @@
       "kind": "run_ok",
       "source_sha256": "7afcd937b2fbe4688487f0367a771d5c68a3182379faf74e80c4709e41f887c3",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "counter\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('counter')",
@@ -288,7 +270,6 @@
       "note": "SPEC-0358: class field replacement in E3 refinement layer",
       "source_sha256": "345592840be8acb216d9d0bc40f4d7f02de70bba7c1a8447fbc5ff3d0bed87d5",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0358"
@@ -306,7 +287,6 @@
       "note": "SPEC-0358: Inout scalar parameter replacement and caller read-back in E3 refinement layer",
       "source_sha256": "74ec6417a933cf0091595ed1e894f78aceab4f7177f2b66cf990874d2766d8f8",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0358"
@@ -321,7 +301,6 @@
       "kind": "run_ok",
       "source_sha256": "485e3876c013a893ee4b7878a5a85aaebdbfa50c76f90befde176b3edd5a7eb0",
       "guide_chapter": "11-copyability-layout-construction.md",
-      "baseline_marker": "OK",
       "stdout": "value\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('value')",
@@ -337,7 +316,6 @@
       "note": "SPEC-0350: E3 ownership refinement nullable pilot",
       "source_sha256": "faa940cc9fb46b5dc5a44a86e27c0f91e95080d7abf093444300bda8c69d03ba",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -355,7 +333,6 @@
       "note": "SPEC-0350: E3 ownership refinement nullable pilot",
       "source_sha256": "cd84ceffbec73254136daecb5bf156452a8a162bd82e693475f86b1d3d0078ce",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:InvalidSsa",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -373,7 +350,6 @@
       "note": "SPEC-0350: inline nullable Int? in E3 refinement layer",
       "source_sha256": "cbd3efb0c3a497b4adc01800463ed258fbda851482506041b3772d0fe0284b84",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -391,7 +367,6 @@
       "note": "SPEC-0891: expression-bodied Copyable nullable scalar parameter Elvis",
       "source_sha256": "75f1d8ac0260d541281d432ded22837644618f0c8e8c9ac2cb3fb2995ccc4d5e",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0891"
@@ -409,7 +384,6 @@
       "note": "SPEC-0349 builtin Result; SPEC-0862 enables native error propagation in both public entry modes",
       "source_sha256": "1f98ad7148a4842b035b8f1c69996e189991a3b1ffd333794a1c17acb358405b",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0349",
@@ -428,7 +402,6 @@
       "note": "SPEC-0349 builtin Result; SPEC-0368 String payload construction and exhaustive case reads in both public entry modes",
       "source_sha256": "17fb9700edf35e301f684fdf4f677d0fbc48c90776d355e0c4f06b182f36e4d9",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0349",
@@ -447,7 +420,6 @@
       "note": "SPEC-0364: lambda with a shared capture passed as a Borrow callable view (ADR-0034)",
       "source_sha256": "fed68fe307f5c6fb5afbe74bc4e2ebf09eab65d4a6fb8a95dec137dd3abb0bc5",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0364"
@@ -465,7 +437,6 @@
       "note": "SPEC-0364: capture-free lambda passed as a Borrow callable view (ADR-0034)",
       "source_sha256": "d79332e22329580e90312f4f57935faf5b5243917842cdc81dbad9d56e1c1879",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0364"
@@ -483,7 +454,6 @@
       "note": "SPEC-0364/0365: a factory returns a move closure with its concrete layout (ADR-0034 section 4)",
       "source_sha256": "eca9faed954fe8c0becc6db67475e41f8d5612f1e96edaaa604c137febde2568",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0364"
@@ -498,7 +468,6 @@
       "kind": "run_ok",
       "source_sha256": "c77be9ccd42f42e4bb55daddcfa400a0560e0a535ed90fd079497741f31e8bb7",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "list\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "xs=[10,2,3] sums to 15 with size 3; condition holds and prints 'list'",
@@ -511,7 +480,6 @@
       "kind": "run_ok",
       "source_sha256": "ecb203e8ee1813306fc98e314076bf81754c5af1b52c5ab1d835289d6d71e5a2",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('map')",
@@ -526,7 +494,6 @@
       "note": "Recursive enum matching and Box field projection run in both public native entry modes",
       "source_sha256": "35abad7024279d668f4f6f030262fc854e925dd88a408a019c078160a44e05d4",
       "guide_chapter": "11-copyability-layout-construction.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "oracle_derivation": "recursive Expr.Add(Box(Num(1)), Box(Num(2))) evaluates to 3 and prints 'box'",
       "source_lines": 3,
@@ -541,7 +508,6 @@
       "note": "SPEC-0359: Rc construction, share() and rc.value field projection in E3 refinement layer",
       "source_sha256": "79295b27744c3012b57e7a0d85151bcbb7e1eea615cd9572c49bcf1c66db00b9",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0359"
@@ -559,12 +525,10 @@
       "note": "Guide v0.46 D4 (SPEC-0343): top-level runtime var rejected with L0167",
       "source_sha256": "4a102fd5fa059a5bfc2f590713330f82d3c82d370a23d366d4b60770c630de83",
       "guide_chapter": "05-declarations-callables.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0343"
       ],
-      "diagnostic_symbol": "UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE",
       "oracle_derivation": "top-level runtime var counter violates Guide 05 D4 (SPEC-0343); rejected with UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE L0167",
       "diagnostic_ranges": [
         [
@@ -582,7 +546,6 @@
       "kind": "run_ok",
       "source_sha256": "21c32b584f0f0394736b264ce8d58bd4b69db8e55d806759152925e4b75a6e6e",
       "guide_chapter": "05-declarations-callables.md",
-      "baseline_marker": "OK",
       "stdout": "fib\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('fib')",
@@ -595,17 +558,11 @@
       "kind": "compile_fail",
       "source_sha256": "dd88a36118e1e8dd71158e54b30b3adf716837d9324580a8e014525987f4850a",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "FE:L0133",
       "diagnostic": "L0133",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "MOVE_FROM_BORROWED_BINDING",
       "all_diagnostics": [
         "L0133",
         "L0132"
-      ],
-      "all_diagnostic_symbols": [
-        "MOVE_FROM_BORROWED_BINDING",
-        "PARTIAL_MOVE"
       ],
       "oracle_derivation": "cur = cur.next moves non-Copyable Node? field out of borrowed/owned chain, emitting MOVE_FROM_BORROWED_BINDING L0133 and PARTIAL_MOVE L0132",
       "diagnostic_ranges": [
@@ -633,7 +590,6 @@
       "note": "A non-null recursive class value can be borrowed by a nullable formal in both public native entry modes",
       "source_sha256": "3f634d4d7ad886274a65cb04a49a39304fcd55d7f6d9944d0b13e103f29728f0",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "oracle_derivation": "recursive sum(Node(1, Node(2, null))) returns 3 and prints 'rec-list'",
       "source_lines": 3,
@@ -645,7 +601,6 @@
       "kind": "run_ok",
       "source_sha256": "c174b6b792d4ed252d6142f64d5e87ad1c443f4ad0d07a844248d0a919620178",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "OK",
       "stdout": "borrowed\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "nameOf borrows Holder('borrowed').name; println(n) prints 'borrowed'",
@@ -661,7 +616,6 @@
       "note": "SPEC-0963: since SPEC-0915 koven.concurrent needs an explicit import; with `import koven.concurrent.*` both public entry modes print thread",
       "source_sha256": "a1dca05bd6b79ac9c4a431018d51ed96bfc8345009582c49d29649382f6340a7",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "baseline_marker": "FE:L0080",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0963",
@@ -680,7 +634,6 @@
       "note": "SPEC-0323 static role; SPEC-0818 enables native anonymous companion calls in both public entry modes",
       "source_sha256": "5ae15f9b431ebf65c8b9fb6fd3c4d80294a4ec7186135e2effbbd9963b1a5b47",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "ERR",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0323",
@@ -696,7 +649,6 @@
       "kind": "run_ok",
       "source_sha256": "ec4f9ae059bb6429214f52af32c0a2bbd0b04d1e6c505334806de34fdbe64006",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "ab\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "C.hi() concatenates super<A>.hi() ('a') + super<B>.hi() ('b') = 'ab'",
@@ -709,7 +661,6 @@
       "kind": "run_ok",
       "source_sha256": "c8e9e0fe86d4d123c3c0dc8f4a8028a2eda34fedf95e996f1d7b8c45598f96f8",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "array\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('array')",
@@ -722,7 +673,6 @@
       "kind": "run_ok",
       "source_sha256": "fd53ca29a8ae257c0f259d54453a86979a5559eb548c48d2f35ada32892cfe1a",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "baseline_marker": "OK",
       "stdout": "abc\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "'ab'.clone() + 'c' equals 'abc'; branch prints 'abc'",
@@ -735,7 +685,6 @@
       "kind": "run_ok",
       "source_sha256": "4a979b94abb9521e588004ebf51563101bbcd4ceee1598e47ad838b1702520ce",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "body\nb\na\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "main prints 'body' first, then drops locals in reverse lexical order: b ('b') then a ('a')",
@@ -748,7 +697,6 @@
       "kind": "run_ok",
       "source_sha256": "598031f06cc8fda1f84713a8c8c6c1ec7a490b047a47c0cd7e56ba9aa51944fd",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "in-range\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('in-range')",
@@ -761,7 +709,6 @@
       "kind": "run_ok",
       "source_sha256": "0b965cd543ad7fbb628f14caaaf898392e3e53c5094fee9532619c63cf45d6bf",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "for-range\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "0..<5 sums 0+1+2+3+4 = 10; s == 10 holds and prints 'for-range'",
@@ -777,7 +724,6 @@
       "note": "SPEC-0814: Copyable value-class fields compare in declaration order in both native entries",
       "source_sha256": "182ca40d58f50a800ba3e3cbf99f3616a53165bf703e96dca478f4c14519b435",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0814"
@@ -792,7 +738,6 @@
       "kind": "run_ok",
       "source_sha256": "05202f0c71d431e0b12ae103bd6f7fcb816c8af51656c3d9a07f68a314a4531e",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "OK",
       "stdout": "conv\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('conv')",
@@ -808,7 +753,6 @@
       "note": "SPEC-0349: parameterless is Result.Ok infers root type args from subject",
       "source_sha256": "ad3b375869bfce8ca5a70556747aa5203db3d5ba7f240be7ecc296553501edb5",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "FE:L0111",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0349"
@@ -823,7 +767,6 @@
       "kind": "run_ok",
       "source_sha256": "0a24d6b51b981f082fe2a1f7555202dcb722b809646787f196c5e8c50a550518",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "x\ny\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "iterating mutableListOf('x', 'y') prints 'x' then 'y' in insertion order",
@@ -836,7 +779,6 @@
       "kind": "run_ok",
       "source_sha256": "97bbf15cfa42b19d02c2a327c62c946e223d7e1b9eb6212b5a32a50bc4aa80a4",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "removeAt\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('removeAt')",
@@ -852,7 +794,6 @@
       "note": "SPEC-0719: append through the current inout receiver's MutableList field",
       "source_sha256": "14c59512f54ed7bcf38ec0e92d5a103ed73d5d70a9289022cb9e690d51724bb1",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0719"
@@ -870,7 +811,6 @@
       "note": "SPEC-0360: literal String when consumes SPEC-0357 cleanup facts in refinement",
       "source_sha256": "2973072d55b36b6739ef8c5c5a8438efc78cfd768e3fee8f813a99577342cda5",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0360",
@@ -889,7 +829,6 @@
       "note": "SPEC-0392: synchronous non-escaping mutating capture runs in both public native entry modes",
       "source_sha256": "6d99f070206795274701749b4a6cd475c0709882bb8dfb83a567e33fadf58137",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "FE:L0135",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0392"
@@ -904,10 +843,8 @@
       "kind": "compile_fail",
       "source_sha256": "9b28bd905baa40aa1e910ed5fa94d2bc531d26de849780c4b88b00168653841c",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "FE:L0112",
       "diagnostic": "L0112",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "WHEN_BRANCH_TYPE",
       "oracle_derivation": "when expression mixing Int (1) and String ('s') branches is rejected with WHEN_BRANCH_TYPE L0112 (D3)",
       "diagnostic_ranges": [
         [
@@ -925,7 +862,6 @@
       "kind": "run_ok",
       "source_sha256": "ae632fe3ec727e41f895d6cf9c0396c7d99895d741172de1cbad312375089ca3",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "vmethod\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vmethod')",
@@ -938,7 +874,6 @@
       "kind": "run_ok",
       "source_sha256": "9015e0860bfc4bf971fc62d4c14d68166f28add5e1e994e3173a5f2a4f3ddd47",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "cmethod\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('cmethod')",
@@ -954,7 +889,6 @@
       "note": "Guide v0.46 D12 (SPEC-0355): error() emits structured abort message",
       "source_sha256": "517cb41f31db93d36c10cbd1c5c65bfc4123bdbb03f5e3786e2ea6b4bc3e7846",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "abort(exit 1,no msg)",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0355"
@@ -967,7 +901,6 @@
       "kind": "run_ok",
       "source_sha256": "db16ab012e6fb9a09369ee33e393bda80ac586361157198deb1d89d3f42ade2b",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "ann\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "Person('ann', 3).name is 'ann'; describe(p) prints 'ann'",
@@ -980,7 +913,6 @@
       "kind": "run_ok",
       "source_sha256": "8357325280235c5863e2326481119ec7fb7262743ddae5993c7d9f07c91552fb",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "b\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "listOf('a', 'b')[1] evaluates to 'b' and prints 'b'",
@@ -993,7 +925,6 @@
       "kind": "run_ok",
       "source_sha256": "7f91d38426647f77f25840272f9872957a32a0b6861954ac800d307b241069c4",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "nested\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "outer loop runs 5 times, inner loop breaks at j==3 after 3 increments -> hits == 15; prints 'nested'",
@@ -1009,7 +940,6 @@
       "note": "SPEC-0320 / SPEC-0356: payloadless enum when prints name(Color.Green) -> green",
       "source_sha256": "5679bacd7fe7b110811b816f75352b0bc7538c9c9cbf688e3d483c543fc96cb6",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0320",
@@ -1028,7 +958,6 @@
       "note": "SPEC-0356: enum method when (this) with is-tests and implicit-this payload reads in E3 refinement layer",
       "source_sha256": "487d2ce11036094236f0532084d6f72b31af44da168403362dc492dc5f3a0b3a",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0356"
@@ -1043,7 +972,6 @@
       "kind": "run_ok",
       "source_sha256": "2aa4965cf0c76ff886b66f4f677d14fbaec58b7177bad9d0f0dac4287cc4c689",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "OK",
       "stdout": "lambda-local\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('lambda-local')",
@@ -1059,7 +987,6 @@
       "note": "SPEC-0364: nested calls through a Borrow callable view (ADR-0034)",
       "source_sha256": "d058d457677dbc5ea360b8264a1ee04396e82d04590fd95dea90199ffc533b7d",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0364"
@@ -1077,7 +1004,6 @@
       "note": "SPEC-0837: explicit top-level function reference and its local indirect call run in both entry modes",
       "source_sha256": "d196edd105977d8231d300f78633d1b0fd431f4c67ec81009ba3c8fbdf67eccb",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0837"
@@ -1092,7 +1018,6 @@
       "kind": "run_ok",
       "source_sha256": "3e49310e57899ecdbc6cfff9cc29269d3bc248400bceba5cd3d35fc459157786",
       "guide_chapter": "13-program-runtime-standard-library.md",
-      "baseline_marker": "OK",
       "stdout": "rc\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('rc')",
@@ -1108,7 +1033,6 @@
       "note": "SPEC-0350: E3 ownership refinement nullable pilot",
       "source_sha256": "0d93bd32ae49bb4bbb2cb34ed293cf04e118377c58e1e8724b534774152dccba",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:InvalidSsa",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -1123,7 +1047,6 @@
       "kind": "run_ok",
       "source_sha256": "592c14fad6ea52c80b57c0adc404107db5d64bba0eb85d6b3cce5b58ce55a5c4",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "OK",
       "stdout": "bang\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('bang')",
@@ -1136,7 +1059,6 @@
       "kind": "run_ok",
       "source_sha256": "2e5070b0058172472be610f1a913790469a8e1f822e0f242f0d144528ff2e44d",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "OK",
       "stdout": "res-int\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('res-int')",
@@ -1151,7 +1073,6 @@
       "note": "Refine borrows the exact active MoveOnly enum field in both public native entry modes",
       "source_sha256": "4a9c35ed04b945fd9dc0b144ca8c8e90aa5c0174b194a0d22827fa5fb984f12e",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "oracle_derivation": "show(Msg.Text('hi')) prints payload 'hi'; show(Msg.Quit) prints 'quit'",
       "source_lines": 3,
@@ -1166,7 +1087,6 @@
       "note": "SPEC-0358: Inout class parameter, Inout receiver call and field replacement in E3 refinement layer",
       "source_sha256": "29ec5eb1f9d0e9b268f4ce30b65ed5061fdb12524c02f6903768948fd2535ac3",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0358"
@@ -1181,7 +1101,6 @@
       "kind": "run_ok",
       "source_sha256": "377b0a72893d12a500a97eabea2788cec4638846ad9266e3c4573093889c2316",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "OK",
       "stdout": "abc\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "s starts as 'a', appends 'b' then 'c' -> 'abc'",
@@ -1194,7 +1113,6 @@
       "kind": "run_ok",
       "source_sha256": "80edcfe1eca5f93b58f037064b66f875e3c1c4bcf43675340b098f4d9b779f26",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "index-loop\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "while loop sums listOf(1,2,3) by index -> s == 6; prints 'index-loop'",
@@ -1210,7 +1128,6 @@
       "note": "Guide v0.46 anonymous companion { } syntax (SPEC-0342); associated constant read succeeds",
       "source_sha256": "72ac935d1afec7659598f91a5e698ddafc7465cdee0b318ead5021598b6ebf54",
       "guide_chapter": "05-declarations-callables.md",
-      "baseline_marker": "OK",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0342"
@@ -1225,7 +1142,6 @@
       "kind": "run_ok",
       "source_sha256": "1ce6316ba40412b1165966aee5426f6ad780bd7c20cf04e2a81a05a55d16cf47",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "big\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "x = 3 satisfies x > 2, so if-expression evaluates to 'big'",
@@ -1238,7 +1154,6 @@
       "kind": "run_ok",
       "source_sha256": "28a49053595f537e345f9aea8dfc2696257a0b64de26f68bbf8bea98ee31178f",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "mid\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "x = 5 fails x < 3 and matches second guard x < 7 -> 'mid'",
@@ -1251,7 +1166,6 @@
       "kind": "run_ok",
       "source_sha256": "3d93ac186e117c77657aecd7c3fe536b841d6c36317c3d8ff2f851c59dcc49a3",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "OK",
       "stdout": "borrow-list\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "total(listOf('a', 'b')) counts 2 elements; 2 == 2 prints 'borrow-list'",
@@ -1264,7 +1178,6 @@
       "kind": "run_ok",
       "source_sha256": "0ab007eac4b10d0242d303ca80d27464d1f85b52a7f334e490d2c204fa27a569",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "dog\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "Dog.name() returns 'dog' via static interface implementation dispatch",
@@ -1277,10 +1190,8 @@
       "kind": "compile_fail",
       "source_sha256": "56706217ae22b7063ed3c9d23d6ecd4505918f8c562866eaab22c8cafe934761",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "FE:L0164",
       "diagnostic": "L0164",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "UNSUPPORTED_BORROW_FLOW",
       "oracle_derivation": "borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09)",
       "diagnostic_ranges": [
         [
@@ -1305,7 +1216,6 @@
       "kind": "run_ok",
       "source_sha256": "87467aca65c2e6f172c676a457b73729ef4d9dc62aa9d164dce6631618fd84ac",
       "guide_chapter": "11-copyability-layout-construction.md",
-      "baseline_marker": "OK",
       "stdout": "vgen\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vgen')",
@@ -1318,7 +1228,6 @@
       "kind": "run_ok",
       "source_sha256": "1399b58ee39b014d92f2b9ddb07452f84136b974cf79a0bf2d1b6be130a96757",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "b\na\na\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "f(true) drops inner b ('b') then outer a ('a') on early return; f(false) drops a ('a') -> 'b\\na\\na\\n'",
@@ -1331,7 +1240,6 @@
       "kind": "run_ok",
       "source_sha256": "f6d815c0a7279efc22183ba9ec7e417703e4d6458bad60e225a0989d2315b53e",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "OK",
       "stdout": "old\nnew\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "replace(&b.s, 'new') returns previous field value 'old' and updates b.s to 'new'",
@@ -1344,10 +1252,8 @@
       "kind": "compile_fail",
       "source_sha256": "6c054514b3c6712b4f6b8664f1d2f8bcbc95b26d47f38d837e250f2e32cc6aa2",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "FE:L0080",
       "diagnostic": "L0080",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "calling nonexistent method Int.fooBar() emits UNRESOLVED_NAME L0080",
       "diagnostic_ranges": [
         [
@@ -1365,10 +1271,8 @@
       "kind": "compile_fail",
       "source_sha256": "c4820919e33e78b9dd0f9a1afe1dd9d2f0b932c9c6ba1829750fd553e93c1a9d",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "FE:L0080",
       "diagnostic": "L0080",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "accessing nonexistent property String.length emits UNRESOLVED_NAME L0080",
       "diagnostic_ranges": [
         [
@@ -1389,7 +1293,6 @@
       "note": "Guide v0.46 E4 (SPEC-0349): Result/Ok/Err injected into builtin environment",
       "source_sha256": "eb4a6943602e189fad9b94df8d24213cda86f43fa2f10cd75359150e7c0fb6a2",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "FE:L0080",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0349"
@@ -1407,7 +1310,6 @@
       "note": "SPEC-0832: canonical standard Pair construction is available in both public entry modes",
       "source_sha256": "da2b12054c8606f0ff0198b05d0c473b7ee0e5e7ddbbafe959218cf0d0260ff2",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "FE:L0080",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0832"
@@ -1425,7 +1327,6 @@
       "note": "SPEC-0832: infix to constructs the canonical standard Pair in both public entry modes",
       "source_sha256": "cadaf2fa0ece1c1960205d827d080b139f9c3e3db1c3db27a1844ece99780ed1",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "FE:L0165",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0832"
@@ -1440,10 +1341,8 @@
       "kind": "compile_fail",
       "source_sha256": "9bc6a61a89737d245f17949b52345e8979f7fb501dfe697c966d59f66b1734b7",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "FE:L0085",
       "diagnostic": "L0085",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "INVALID_OPERAND_TYPES",
       "oracle_derivation": "postfix ? applied to nullable Int? (instead of Result) emits INVALID_OPERAND_TYPES L0085",
       "diagnostic_ranges": [
         [
@@ -1461,7 +1360,6 @@
       "kind": "run_ok",
       "source_sha256": "4c348dc5bbfece6e14560f3ba2b3e96e4d1a0f32c1c61e9cf84f34d13990c7d1",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "vmethod-bare\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vmethod-bare')",
@@ -1474,7 +1372,6 @@
       "kind": "run_ok",
       "source_sha256": "3e65f27c8407a4905f43ff8f2e1a70f8ad01b7ec263c3c9734b44cdae4f965bf",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "vmethod-bool\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vmethod-bool')",
@@ -1490,7 +1387,6 @@
       "note": "SPEC-0361: generic value-class instance method in E3 refinement layer",
       "source_sha256": "b9de2a3839d431048688b8cde57d426882324d719ac3edec6faeb6e6121f0c2a",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0361"
@@ -1505,7 +1401,6 @@
       "kind": "run_ok",
       "source_sha256": "1162b107c309da0bc129ac83ad46b299ebce1785bb6b1b3a75dd821101e56f55",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "vmethod-param\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vmethod-param')",
@@ -1518,7 +1413,6 @@
       "kind": "run_ok",
       "source_sha256": "9679da3150e52388f53eb04733b83f118678da4fb0f173406eccbc26a46573f4",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-continue\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "for-loop skips 'b' via continue and counts 'a' twice -> m.get('a') == 2 prints 'map-continue'",
@@ -1531,7 +1425,6 @@
       "kind": "run_ok",
       "source_sha256": "ccf526e7601063b39d5513d27df2e4831edc1e388e214fa133ed39df0ef7212b",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "loop-return\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "find(listOf(1,2,3), 2) returns true on second element; prints 'loop-return'",
@@ -1544,7 +1437,6 @@
       "kind": "run_ok",
       "source_sha256": "0dd7090944494a84623bbf67b1fb92995e98fa33b1dc84744ac9279078628af3",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "OK",
       "stdout": "short-circuit\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('short-circuit')",
@@ -1557,7 +1449,6 @@
       "kind": "run_ok",
       "source_sha256": "c41a3c45a85cf2a55ca71518f3728105159854c861820fb7a00d39618650027c",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "pos\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "Tag(1).label() checks 1 > 0 and returns 'pos'",
@@ -1570,7 +1461,6 @@
       "kind": "run_ok",
       "source_sha256": "d39506ab5bad9ba95bb12c2f45afa3534749fa12c0d4d736fc33283d10a4f89a",
       "guide_chapter": "08-class-family-members.md",
-      "baseline_marker": "OK",
       "stdout": "vmethod-chain\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('vmethod-chain')",
@@ -1583,7 +1473,6 @@
       "kind": "run_ok",
       "source_sha256": "d060c7df5efa6f49855a1aecd0b0232f10daf516458b35f2e64daab88634549b",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-nested-break\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "loop inserts 'a' and 'b' (m.size == 2), then breaks at 'c'; prints 'map-nested-break'",
@@ -1599,7 +1488,6 @@
       "note": "SPEC-0320: enum case borrow argument classification",
       "source_sha256": "11028d4f967e236c356b3b76c98feccb08fe192d96a6346c2825310a4fe729e2",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0320"
@@ -1614,7 +1502,6 @@
       "kind": "run_ok",
       "source_sha256": "6e0aa622dd38a90905c6e0f10c1839f3ed41d8055925fd6480b383c98152fd8a",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "x\ny\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "clones 'x' and 'y' into MutableList<String> and prints each element in order",
@@ -1627,7 +1514,6 @@
       "kind": "run_ok",
       "source_sha256": "2e7cb58a7d02de9f16812778c4944f8919f0fd29daa2e143377396a1030e696e",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "class-list\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('class-list')",
@@ -1640,7 +1526,6 @@
       "kind": "run_ok",
       "source_sha256": "cbe84cbd8d1a6d5545be76bd50d67b132f3f43140393e577105a860e4c90f062",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "OK",
       "stdout": "enum-payload-arg\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('enum-payload-arg')",
@@ -1653,7 +1538,6 @@
       "kind": "run_ok",
       "source_sha256": "a1d2d70dea6f407459f130444e37a52c7c09309130b76042852410e5c5f31704",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "OK",
       "stdout": "assign-unit\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('assign-unit')",
@@ -1666,10 +1550,8 @@
       "kind": "compile_fail",
       "source_sha256": "426b2c6dab4b7100b7f910e8bffbef255aeaa0e56a4be4a08bae36a219634db5",
       "guide_chapter": "04-expressions-operators.md",
-      "baseline_marker": "FE:L0084",
       "diagnostic": "L0084",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "TYPE_MISMATCH",
       "oracle_derivation": "assignment b = 3 yields Unit, so chaining a = (b = 3) for Int var a emits TYPE_MISMATCH L0084 (SPEC-0325)",
       "diagnostic_ranges": [
         [
@@ -1690,7 +1572,6 @@
       "note": "SPEC-0350: inline nullable Int? return in E3 refinement layer",
       "source_sha256": "120f3f6866f26d2b5da58a7159914d7a538bf89a4800501d2152937b94e83951",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -1705,10 +1586,8 @@
       "kind": "compile_fail",
       "source_sha256": "903aec16d2237af3f9ac7f75d8ca20db3efa8df6f7de02728050c515bd7b0b3d",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "FE:L0089",
       "diagnostic": "L0089",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "NO_COMMON_BRANCH_TYPE",
       "oracle_derivation": "if/else with incompatible Int and String branch types emits NO_COMMON_BRANCH_TYPE L0089 (SPEC-0326)",
       "diagnostic_ranges": [
         [
@@ -1726,7 +1605,6 @@
       "kind": "run_ok",
       "source_sha256": "296b9403debb0fceb59d3c0e89e117cb592166605d075142c5716c996b578bb9",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-in\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('range-in')",
@@ -1739,7 +1617,6 @@
       "kind": "run_ok",
       "source_sha256": "2c906ab9e72824c5b567f37ad95eb5b9cff5ea622e44cfe33576aea45f79176a",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "for-range\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "0..<5 sums to 10 and 1..3 sums to 6 -> s == 16 prints 'for-range'",
@@ -1752,7 +1629,6 @@
       "kind": "run_ok",
       "source_sha256": "b81322ce545bb564d39d2479c45b8a24b77d06eb24f90ae1e641fc281d6ed2c6",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-max\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "inclusive range 2147483646..2147483647 iterates exactly 2 times without overflow; prints 'range-max'",
@@ -1765,7 +1641,6 @@
       "kind": "run_ok",
       "source_sha256": "8c1a9317a681901c58112cd98746bf327cf55d3aa90ff2e22e13e4fce815de98",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "long-range\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "1L..4L sums 1+2+3+4 = 10L; prints 'long-range'",
@@ -1778,7 +1653,6 @@
       "kind": "run_ok",
       "source_sha256": "ef5f836c369b452c1e4cb440901d1e453e87e88bf07636dfa4b2434b42f634ed",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "reverse-empty\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "ascending range 5..1 is empty (0 iterations, n == 0); prints 'reverse-empty'",
@@ -1791,7 +1665,6 @@
       "kind": "run_ok",
       "source_sha256": "2762953b5438b2724cbdeac6917cc728b5cebe81a5ab3dfbf4912f8aeae252b2",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-value\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('range-value')",
@@ -1804,7 +1677,6 @@
       "kind": "run_ok",
       "source_sha256": "b2b5d16514018d3b83cacd331a271315d877ad2c93a2d1cb5f362305e8d655ac",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "OK",
       "stdout": "convert\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('convert')",
@@ -1820,7 +1692,6 @@
       "note": "Guide v0.46 D12 (SPEC-0355): checked conversion emits structured abort message",
       "source_sha256": "e576f37f7c852e88e7b92dd355bc62d22bd33644f7866aad7220983521229c00",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "abort(exit 1,no msg)",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0355"
@@ -1836,7 +1707,6 @@
       "note": "SPEC-0350: inline nullable Int? in while loop in E3 refinement layer",
       "source_sha256": "3a76b664ecaacbd05b5f5e3e46acec3f0d415000bff7bee1d4422c24221af3da",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:MissingFact",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -1851,7 +1721,6 @@
       "kind": "run_ok",
       "source_sha256": "a87652640628360b5764f5f8b63edaccc40f631587138eee7e4b4823d6cc905d",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "consume\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('consume')",
@@ -1864,7 +1733,6 @@
       "kind": "run_ok",
       "source_sha256": "dbac585a26ce4c17f266480f70484c265e4b6e48be639d20b12246d3866f533e",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "b\na\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "MutableMap preserves insertion order ('b' then 'a'); loop prints 'b' then 'a'",
@@ -1880,7 +1748,6 @@
       "note": "SPEC-0356: subject when (Int subject `in` Range) in E3 refinement layer",
       "source_sha256": "ecede705d83314c96657d88ed309fdbe527573551bba19152270cca988bf55a1",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0356"
@@ -1895,7 +1762,6 @@
       "kind": "run_ok",
       "source_sha256": "a5d4f3be0b438529ce5153fff88f354870426138c6f97fe2cc8aa7abc0e9a6b5",
       "guide_chapter": "03-types-generics.md",
-      "baseline_marker": "OK",
       "stdout": "conv-loop\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "0..<3 converts 0,1,2 via toLong() and sums to 3L; prints 'conv-loop'",
@@ -1908,7 +1774,6 @@
       "kind": "run_ok",
       "source_sha256": "3df17c989e7347ab9ec53c4ebe8628661192171920bf37ef881934781f632489",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "OK",
       "stdout": "while-class\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "while (n != null) reads n.v (4) and sets n = null; t == 4 prints 'while-class'",
@@ -1924,7 +1789,6 @@
       "note": "SPEC-0356: subject when (statement when with mixed branch types) in E3 refinement layer",
       "source_sha256": "849f24f1e142285ed501e3950031a32b93a77a157ac4f6a352d77378cc19a02c",
       "guide_chapter": "06-blocks-control-flow.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0356"
@@ -1939,7 +1803,6 @@
       "kind": "run_ok",
       "source_sha256": "03d2526275149afb2831297b60b1ddd2f90af5d42bf82fbdcf5f0b8fd049603f",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-in-list\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "3 is neither in 1..2 nor in 5..6 (n == 0, size == 2); prints 'range-in-list'",
@@ -1952,7 +1815,6 @@
       "kind": "run_ok",
       "source_sha256": "6807c14492610087d46777c489d39cb6366ed85a009ed17de93787213833aed3",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-return\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "firstEven(5) returns 2 on i == 2 inside 1..5; prints 'range-return'",
@@ -1965,7 +1827,6 @@
       "kind": "run_ok",
       "source_sha256": "fedb4265447362c5c0acfb0b53d901034db3ca6e0be9b6d8c42abc1edf327bc5",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "range-map\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "populates m[i] = i*i for i in 0..<4; m.get(3) == 9 prints 'range-map'",
@@ -1978,7 +1839,6 @@
       "kind": "run_ok",
       "source_sha256": "e3db3188379857da86f19b6abcd03ff781a302b3abf686a638a0307739f42aae",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "nested-range\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "outer 0..<3 runs 3 times, inner breaks at j == 1 after 1 increment -> n == 3 prints 'nested-range'",
@@ -1991,7 +1851,6 @@
       "kind": "run_ok",
       "source_sha256": "de3444aacc73a0216c41ea0fda4a6c212a87ede3b03aa8067661b46a21015b2d",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-sum\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map entries ('b'->2, 'a'->1) sum to 3; prints 'map-sum'",
@@ -2004,7 +1863,6 @@
       "kind": "run_ok",
       "source_sha256": "d4f3afa84b472422d4e46e17dd360eccd77e1056ba0ac5faaf416b0e1f8b8b29",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-order\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map iterates in insertion order ('b', 'a', 'c'); ok remains true and prints 'map-order'",
@@ -2017,7 +1875,6 @@
       "kind": "run_ok",
       "source_sha256": "874329869f77e84642872e7d37b4862979bea717dd5a2a083faf42c893e54ec2",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-reorder\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "overwriting 'b'->5, removing 'a', and re-inserting 'a'->7 yields order ('b'->5, 'a'->7); prints 'map-reorder'",
@@ -2030,7 +1887,6 @@
       "kind": "run_ok",
       "source_sha256": "1fa128f2cf1c48aec19696c2eb4367a218dd3dad0cf46dcb4380ea752e4ecb9e",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-break\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "iterating keys 0..4 breaks at k == 2 after counting 0 and 1 (seen == 2); prints 'map-break'",
@@ -2043,7 +1899,6 @@
       "kind": "run_ok",
       "source_sha256": "8dcf15fcae8a7ad5d20a638f4362996ac4d6475a827d1e91870fb1ea08c2be1f",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-return\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "find(m, 'b') returns value 2 from map loop; prints 'map-return'",
@@ -2056,10 +1911,8 @@
       "kind": "compile_fail",
       "source_sha256": "c9994d3e6b2904eb39d775a5b2e17a728da5dfce6512b3952cec938bb504a5e2",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "FE:L0135",
       "diagnostic": "L0135",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "LOAN_CONFLICT",
       "oracle_derivation": "calling m.put() while m is borrowed by for-loop iteration emits LOAN_CONFLICT L0135",
       "diagnostic_ranges": [
         [
@@ -2077,7 +1930,6 @@
       "kind": "run_ok",
       "source_sha256": "b5e320b45d05fdda970c67372b72c0f39cafd6a7a1ba65f791dfe3c2c7763b7c",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-nested\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "nested iteration over {1:1, 2:2} computes (1+2)*(1+2) = 9; prints 'map-nested'",
@@ -2090,7 +1942,6 @@
       "kind": "run_ok",
       "source_sha256": "66681b31d630c9045da48ea3e5aeade2accf0992da6f17bf44ea0c0a0e681c50",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "two\none\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map entries (2->'two', 1->'one') print values 'two' then 'one' in insertion order",
@@ -2103,7 +1954,6 @@
       "kind": "run_ok",
       "source_sha256": "55ce4c7d25c06516cfacd9921fcd16b90c15c63adbd9d44d9133c92c49539007",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-temp\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "iterating temporary make() map sums 3 + 4 = 7; prints 'map-temp'",
@@ -2116,7 +1966,6 @@
       "kind": "run_ok",
       "source_sha256": "a862e09947b6ed490c37195b3ce1fbc9c3330e69e1fe93ea2bd951b2d046cff6",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "map-continue2\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop skips 'b'->2 via continue and sums 'a'->1 + 'c'->3 = 4; prints 'map-continue2'",
@@ -2129,7 +1978,6 @@
       "kind": "run_ok",
       "source_sha256": "604d35b77bb7ae6e8b8843f1ad285399ec8e2de9fbd8fb2b835d18f9fcdd5123",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "word-count\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "word frequency over ['x','y','x','z','x'] yields x=3, y=1, z=1; prints 'word-count'",
@@ -2142,7 +1990,6 @@
       "kind": "run_ok",
       "source_sha256": "7920b41f9d5dcd95dc702087a6d73c5087a5155b17f302171a07804391cc11a9",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "b\nafter\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop prints key 'b', then post-loop s == 1 prints 'after'",
@@ -2155,7 +2002,6 @@
       "kind": "run_ok",
       "source_sha256": "fd629cf35b2902c593afbf3b0467957c883d20874ee5da3b48ae2f75ef0995e1",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "seen\nend\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop with v == 2 prints 'seen', followed by post-loop 'end'",
@@ -2168,7 +2014,6 @@
       "kind": "run_ok",
       "source_sha256": "1cd5c79c72d6791d1478914a63e61053f4463dc25c976a4a3099078740105c18",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "end\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop sets s = 1 without printing; post-loop prints 'end'",
@@ -2181,7 +2026,6 @@
       "kind": "run_ok",
       "source_sha256": "3fd3309b545629a7bec0c6f566c7eccc04f024fe4ca42888376e3858a8eb636a",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "seen\nend\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop with v == 2 prints 'seen', followed by post-loop 'end'",
@@ -2194,7 +2038,6 @@
       "kind": "run_ok",
       "source_sha256": "43e7a7b68d819883fbe748ab33a5e9f5cbf6c589427018a83658ecb7abc7b7bc",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "borrow-param-sum\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "count(m) borrows Map parameter and sums 2 + 3 = 5; prints 'borrow-param-sum'",
@@ -2207,7 +2050,6 @@
       "kind": "run_ok",
       "source_sha256": "97b6d63746323290d6bfae7ac34c2f58d8f6965a47682968edc3d9f373d5691c",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "b\nend\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop prints key 'b', then if (t == 1) prints 'end'",
@@ -2220,7 +2062,6 @@
       "kind": "run_ok",
       "source_sha256": "6f49aca54b0b3225cc75a7f12d905b55637235e63292c2a33d264085b2139456",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "end\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop accumulates s = 2, then if (s == 2) prints 'end'",
@@ -2233,7 +2074,6 @@
       "kind": "run_ok",
       "source_sha256": "c579147b9597c04ad8d7131fbe848da578a3dec5c3eadd101a4752d4883a02c7",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "b\nend\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "map loop prints key 'b', followed by post-loop 'end'",
@@ -2246,7 +2086,6 @@
       "kind": "run_ok",
       "source_sha256": "b3ef9dad60dd36ca1abf3992a7cc55bfed7865fb9831c97daad8355b134a7342",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "OK",
       "stdout": "retest\n",
       "oracle_origin": "single_println_literal",
       "oracle_derivation": "single literal println('retest')",
@@ -2262,7 +2101,6 @@
       "note": "SPEC-0350: pointer-niche inline nullable String? return in E3 refinement layer",
       "source_sha256": "40f2dfda1fcb44cda5a4f4fdf74c65928092b81410bf7424ad33e00da939cc2a",
       "guide_chapter": "09-nullability-errors.md",
-      "baseline_marker": "BE:UnsupportedNode",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0350"
@@ -2277,7 +2115,6 @@
       "kind": "run_ok",
       "source_sha256": "a5564554fa540bb4053434b6ea087e04b3149c192dc7c734e87cbeae1f73c621",
       "guide_chapter": "07-calls-lambdas-closures.md",
-      "baseline_marker": "OK",
       "stdout": "obs\ndone\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "if (true) calls observe('obs') printing 'obs', then prints 'done'",
@@ -2293,7 +2130,6 @@
       "note": "SPEC-0341: take() lowered on main; for-loop sums the first two elements and prints take",
       "source_sha256": "c1fac2dfee57b67ec279de26bfde160e623abe6372e67e08b0cd37140250ad9f",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "BE:InvalidSsa",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0341"
@@ -2308,10 +2144,8 @@
       "kind": "compile_fail",
       "source_sha256": "adacb4afd124d0571f366d2861909b9d880684d458ce029c794dcbdaa74d57fe",
       "guide_chapter": "02-names-files-packages.md",
-      "baseline_marker": "FE:L0080",
       "diagnostic": "L0080",
       "oracle_origin": "baseline_diagnostic_audited",
-      "diagnostic_symbol": "UNRESOLVED_NAME",
       "oracle_derivation": "calling take() without import koven.algorithms.take emits UNRESOLVED_NAME L0080 (Guide v0.45)",
       "diagnostic_ranges": [
         [
@@ -2332,7 +2166,6 @@
       "note": "SPEC-0341: take() method call lowered on main; for-loop sums the first two elements and prints take-method",
       "source_sha256": "5db5994e2ff45cc7b6cd80c0c196e60557072279ac6558b74e8d1fb44ae816dc",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "BE:InvalidSsa",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0341"
@@ -2350,7 +2183,6 @@
       "note": "SPEC-0341: take() lowered on main; for-loop prints the first two elements",
       "source_sha256": "baa58796b1332bb65f4d38bbf7c240790d3405fcdcc5af80f22f4d6d710089b0",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "BE:InvalidSsa",
       "oracle_origin": "v046_spec_contract",
       "spec_refs": [
         "SPEC-0341"
@@ -2365,7 +2197,6 @@
       "kind": "run_ok",
       "source_sha256": "3f45ef425f8520adee6c074458e555974a017f7f76e8b31c1af86c3bba14c802",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "a\nb\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "borrow val v = take(xs, 2) passed to read(v) prints 'a' and 'b'",
@@ -2378,7 +2209,6 @@
       "kind": "run_ok",
       "source_sha256": "6bc8fb147c64bfd6cd5302759952c67b8c550ca1813c046c7fcfaa9e1859eabb",
       "guide_chapter": "12-collections-destructuring.md",
-      "baseline_marker": "OK",
       "stdout": "a\nb\n",
       "oracle_origin": "source_trace_audited",
       "oracle_derivation": "borrow val v = take(xs, 2) iterated directly in for-loop prints 'a' and 'b'",
@@ -2394,8 +2224,6 @@
       "oracle_derivation": "Guide 01/03 forbids undefined numeric suffix `d` (`10d`), emitting INVALID_NUMERIC_LITERAL L0008",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "d123aff0bb9076635a92782de7c2761decf222f9980b3e3bc5ed8893c3dc2616",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "INVALID_NUMERIC_LITERAL",
       "diagnostic_ranges": [
         [
           "L0008",
@@ -2415,8 +2243,6 @@
       "oracle_derivation": "Guide 07/10 forbids a `move` closure from capturing a Borrow parameter, emitting ILLEGAL_OWNED_CAPTURE L0138",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "febe6da493654ca858e14de10fa4d0cb6127ac6d824774461de79b494b8ce167",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "ILLEGAL_OWNED_CAPTURE",
       "diagnostic_ranges": [
         [
           "L0138",
@@ -2436,8 +2262,6 @@
       "oracle_derivation": "Guide 08 restricts Box<T> to value class or enum class; Box(Ordinary(1)) emits INVALID_BOX_ARGUMENT L0117",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "6c62fc6f385751733fdb0d5f8a0ae683f09c4b227003394cbaac95bce52a75ca",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "INVALID_BOX_ARGUMENT",
       "diagnostic_ranges": [
         [
           "L0117",
@@ -2457,8 +2281,6 @@
       "oracle_derivation": "Guide 11 forbids `_` discard in local val destructuring (`val (_, b)`), emitting UNSUPPORTED_DESTRUCTURING_FORM L0042",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "8008b8bbd80833b56d10181aac8905d5b535333afcd18448cb4636ab69382932",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "UNSUPPORTED_DESTRUCTURING_FORM",
       "diagnostic_ranges": [
         [
           "L0042",
@@ -2478,8 +2300,6 @@
       "oracle_derivation": "Guide 13 / SPEC-0349 forbids user top-level redeclaration of builtin Result, emitting EXACT_IMPORT_BINDING_CONFLICT L0150",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "c20bc9d39b81e76fef58191e6caf92e1e00499f7216af81632e3a7e5483c1d76",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "EXACT_IMPORT_BINDING_CONFLICT",
       "diagnostic_ranges": [
         [
           "L0150",
@@ -2499,7 +2319,6 @@
       "oracle_derivation": "Guide 13 v0.47 and SPEC-0731: public koven.text lines()/split()/parseLong('42') yields 42L and prints 'text-ok'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "5000d67f5cf793dcb8a862c7c169e3ce8da38b93e3410cb054d1daba7bc83096",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 19,
       "source_bytes": 489,
       "expected_lines": 1,
@@ -2515,7 +2334,6 @@
       "oracle_derivation": "Guide 13 v0.51 and SPEC-0831: koven.io Path.join('dir', 'file.txt') yields Ok('dir/file.txt') and prints 'io-path'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "cf1679d210e8fc130f07053ea1fb182f14130ed891a0126cdb6b082022fad372",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 9,
       "source_bytes": 229,
       "expected_lines": 1,
@@ -2528,7 +2346,6 @@
       "oracle_derivation": "Guide 08 ordinary class interface delegation `Greeter by inner` forwards label() and prints 'delegated'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "ad70c5d471f78d7c60ab7ae2aeaeb9fa4fd847e54f781fb1287b851bb58b71e1",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 14,
       "source_bytes": 274,
       "expected_lines": 1,
@@ -2541,7 +2358,6 @@
       "oracle_derivation": "Guide 11 value class named destructuring `val (right, left) = Pair2(1, 2)` binds by field name and prints 'named-destr'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "52959ccb5bf55441a7292277aca378c33e5c74aa8194379b0c41f6cd9b573fc4",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 8,
       "source_bytes": 179,
       "expected_lines": 1,
@@ -2554,7 +2370,6 @@
       "oracle_derivation": "Guide 13 and SPEC-0732: canonical Result<Unit, String> main returns Ok of the println result and exits 0",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "bd92865a77785704589f53aa24a5d3503c87f7b8dbec3bdeb13c65a245b8a1b0",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 3,
       "source_bytes": 75,
       "expected_lines": 1,
@@ -2567,7 +2382,6 @@
       "oracle_derivation": "Guide 13 v0.54 / SPEC-0877: Float/Double Display matches JVM shortest round-trip text, keeps -0.0, and spells Infinity",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "3a08167f8bce9a48078908865b0a1244eef3015131f42a5f85ef74b5cf5d5672",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 4,
       "source_bytes": 144,
       "expected_lines": 1,
@@ -2581,7 +2395,6 @@
       "oracle_derivation": "Guide 13 v0.55 / SPEC-0878: koven.io.stderr.write returns Ok and writes only to stderr, leaving stdout untouched",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "fa601cc62ee1601e20230e768e8570e0dd3e35eeb78b789310028f261338a62e",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 8,
       "source_bytes": 171,
       "expected_lines": 1,
@@ -2594,7 +2407,6 @@
       "oracle_derivation": "Guide 13 v0.56 / SPEC-0879: koven.math abs/max/sqrt follow kotlin.math; checkedAbs(Int MIN) returns null instead of aborting",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "a76b66a2b6db19998de2d31dc06d52f6eef465cb34362f6fc67e8447a80b2dae",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 293,
       "expected_lines": 1,
@@ -2607,7 +2419,6 @@
       "oracle_derivation": "Guide 11 v0.57 / SPEC-0880: a complete expected type Holder<Long> fixes T before operands, so literal 1 is a Long",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "6b911e65fc9ffee106c4b594ca6944a56fdee46df002fe6308205d4731e713d5",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 6,
       "source_bytes": 170,
       "expected_lines": 1,
@@ -2620,7 +2431,6 @@
       "oracle_derivation": "Guide 05 v0.58 / SPEC-0881: const val accepts Double and rematerializes exact bits including -0.0",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "dff075a699a102df6566dbd07d38d00d926ef95148dcea52d3d94c22412ac527",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 6,
       "source_bytes": 177,
       "expected_lines": 1,
@@ -2633,7 +2443,6 @@
       "oracle_derivation": "Guide 04 v0.59 / SPEC-0882: Double.toInt truncates toward zero, toIntOrNull yields null out of range, toFloat rounds to nearest even",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "5f8324997aa9286d37830c5435ed5860412c90317c423fa6932b13c450a3a853",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 7,
       "source_bytes": 230,
       "expected_lines": 1,
@@ -2646,7 +2455,6 @@
       "oracle_derivation": "Guide 04/09 v0.59 / SPEC-0882: NaN.toInt() fails the checked conversion and aborts with the target name",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "58002c10899b458463b8e010d583d51bf6ddd3ce749b1091b67af883ee4b5d5c",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 4,
       "source_bytes": 83
     },
@@ -2657,7 +2465,6 @@
       "oracle_derivation": "Guide 04 v0.60 / SPEC-0883: Char.code yields the scalar value, Char(0x4E2D) builds \u4e2d, and a surrogate toCharOrNull is null",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "4cb28aa43ff0a49ac48865dfb8db06361497eecdd9c4a2c553f44cda6ff46c9c",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 4,
       "source_bytes": 151,
       "expected_lines": 1,
@@ -2670,8 +2477,6 @@
       "oracle_derivation": "Guide 04 v0.60 / SPEC-0883 keeps Kotlin-deprecated Char.toInt() disabled; the member lookup emits L0080",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "7dfbe89a0fbf2d2f2a65475e4d16af9592f792b98828e9adbbe91ab2abdacbe9",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "UNRESOLVED_NAME",
       "diagnostic_ranges": [
         [
           "L0080",
@@ -2691,8 +2496,6 @@
       "oracle_derivation": "Guide 09 / L17 forbids silently discarding a Result return value, emitting DISCARDED_RESULT L0171",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "0094feb145730908c41bcbd14d8ba62ad74175aa773b80a02a7a29de38274519",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "DISCARDED_RESULT",
       "diagnostic_ranges": [
         [
           "L0171",
@@ -2712,8 +2515,6 @@
       "oracle_derivation": "Guide 05/06 / E1b rejects a non-Unit function with a fallthrough path, emitting MISSING_RETURN L0088",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "f9eac114573af8f34c1fc7b8968be74e8227576731a3be829833a586f79d2ac5",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "MISSING_RETURN",
       "diagnostic_ranges": [
         [
           "L0088",
@@ -2733,7 +2534,6 @@
       "oracle_derivation": "Guide 06 / E1b allows a diverging return branch inside a val initializer; pick(true)==2 and pick(false)==2 prints 'val-diverge'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "6c72000c08393dc77f2fc62986e4e8ff3316ea4ca8be98e8259804c7063b8edf",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 10,
       "source_bytes": 188,
       "expected_lines": 1,
@@ -2746,8 +2546,6 @@
       "oracle_derivation": "Guide 10 rejects returning a borrow of a local binding under `borrow String from a`, emitting INVALID_BORROW_CONTRACT L0162",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "8b42dfa0c15cc442dea4564a7fbb72b9eb6f27376eb916b94c6f22956a6fede3",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "INVALID_BORROW_CONTRACT",
       "diagnostic_ranges": [
         [
           "L0162",
@@ -2767,7 +2565,6 @@
       "oracle_derivation": "Guide 01/04 / L2 scalar Display interpolation formats Int, Double, and Boolean into '42:1.5:true' and prints 'interp-scalar'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "d4df91f08155a859138780f5c9fb351b236fa6f1777320410d2c987c27a0d5b3",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 9,
       "source_bytes": 169,
       "expected_lines": 1,
@@ -2780,7 +2577,6 @@
       "oracle_derivation": "Guide 03 / N05 32-bit Float arithmetic 1.5f + 2.5f == 4.0f holds and prints 'float'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "8079f28c64d9d1765dd83cdc6f736467006cc08f77a50df623b322e15debe281",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 6,
       "source_bytes": 104,
       "expected_lines": 1,
@@ -2793,7 +2589,6 @@
       "oracle_derivation": "Guide 07 / S1 synchronous non-escaping mutating closure invoked twice via higher-order runTwice updates x to 2 and prints 'mut-loop'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "4c4add90c571a964153fbfeeaecfeeccd5922f76006c0f26340baae96ab6f8c4",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 12,
       "source_bytes": 170,
       "expected_lines": 1,
@@ -2809,7 +2604,6 @@
       "oracle_derivation": "Guide 09 v0.76 and SPEC-0931: safe call `n?.v` through a borrowed nullable parameter yields 5 for N(5) and null for null, printing 'safe-call'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "fc787bfea896d2e8c01d9f5f999480701ce082f2fef79dfb539641bbf49da147",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 215,
       "expected_lines": 1,
@@ -2822,7 +2616,6 @@
       "oracle_derivation": "Guide 11 / L8 `Box(V(7)).unbox().n == 7` moves the boxed value out and prints 'unbox'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "95f0c09202b2ac2d69b41752a68326185ddec518c0d0fcd9c477152a06a7b5f6",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 9,
       "source_bytes": 143,
       "expected_lines": 1,
@@ -2838,7 +2631,6 @@
       "oracle_derivation": "Guide 03 v0.66 / SPEC-0896: generic <T : Equatable> supports Int, String, and value class structural ==, printing 'eq-bound'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "bf4f956582ddf14ae11d0b28a39230ee043aa7d7ccee0bccf5f4021a9176e0e1",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 9,
       "source_bytes": 265,
       "expected_lines": 1,
@@ -2854,8 +2646,6 @@
       "oracle_derivation": "Guide 03 / SPEC-0897: ordinary class does not implement Equatable, so `a == b` emits INVALID_OPERAND_TYPES L0085",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "30670e668360dfe11ce5bfca7abd73b237d96151c41084b4af7fa12a8c42a24f",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "INVALID_OPERAND_TYPES",
       "diagnostic_ranges": [
         [
           "L0085",
@@ -2880,7 +2670,6 @@
       "oracle_derivation": "Guide 13 v0.62\u2013v0.68: koven.text trim/trimStart/trimEnd, startsWith/endsWith/contains/indexOfBytes, parseInt, and toCharArray print 'text-v2'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "f876ca3007b3ca4878b465eda6f64789e44a45530b82de1d179eedb60b257f6f",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 16,
       "source_bytes": 527,
       "expected_lines": 1,
@@ -2896,7 +2685,6 @@
       "oracle_derivation": "Guide 13 / SPEC-0913: koven.text.buildString passes inout StringBuilder and appends String/Int/Char/Double into 'k=42!1.5', printing 'build-str'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "5581a20b42e1c7cc9dd5bdbc446d5d3d155948650be11ee94cc074e2f2c07f4c",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 13,
       "source_bytes": 249,
       "expected_lines": 1,
@@ -2912,7 +2700,6 @@
       "oracle_derivation": "Guide 07 / SPEC-0912: higher-order function invokes (inout Counter) -> Unit lambda twice, updating c.n from 1 to 5 and printing 'inout-lambda'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "3704d93d10c9986d9be6869a115dcb2e2ca72661be55190e4580c366ddb6bcb5",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 14,
       "source_bytes": 288,
       "expected_lines": 1,
@@ -2928,7 +2715,6 @@
       "oracle_derivation": "Guide 07 v0.72 / SPEC-0916: parameterless lambda infers Int return type from explicit return branches, yielding 7 and printing 'lambda-ret'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "4fdc06416c5223f2983fd413cc8be0d403106148d0dbeec3025f994b7e0964f9",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 182,
       "expected_lines": 1,
@@ -2945,8 +2731,6 @@
       "oracle_derivation": "Guide 12 v0.73\u2013v0.74 / SPEC-0924: destructuring an Int literal emits DESTRUCTURING_WITHOUT_COMPONENTS L0172",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "c04c81eec9dd5b8f394e2b307c074672e4977a9d8dbf7f49dcb611c872a44b84",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "DESTRUCTURING_WITHOUT_COMPONENTS",
       "diagnostic_ranges": [
         [
           "L0172",
@@ -2969,33 +2753,25 @@
       "oracle_derivation": "Guide 08 / SPEC-0952: multi-level member assignment `o.inner.count = 9` mutates the leaf field and prints 'nested-assign'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "1863d127517f32d9423c7cc573ac760629ab7b7d99437933d9fc9219b99e7cb0",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 10,
       "source_bytes": 199,
       "expected_lines": 1,
       "expected_bytes": 14
     },
     "z37_nullable_scalar_field": {
-      "kind": "known_unimplemented",
-      "allowed_markers": [
-        "BE:UnsupportedNode"
-      ],
-      "roadmap_blockers": [
-        "N03"
-      ],
-      "target_stdout": "null-field\n",
+      "kind": "run_ok",
       "guide_chapter": "09-nullability-errors.md",
       "spec_refs": [
         "SPEC-0946"
       ],
-      "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` currently hits BE:UnsupportedNode on main",
+      "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` handles null and non-null values and prints 'null-field'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "bc6b829432b033cea0b1748064b6897ae3cac185ddd1f1ce99ff9b9430ae73e5",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 216,
       "expected_lines": 1,
-      "expected_bytes": 11
+      "expected_bytes": 11,
+      "stdout": "null-field\n"
     },
     "z38_generic_companion_factory": {
       "kind": "run_ok",
@@ -3007,7 +2783,6 @@
       "oracle_derivation": "Guide 08 / SPEC-0951: generic class companion factory Boxed.of<Int>(11) constructs Boxed<Int> and prints 'gen-companion'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "4bd6bfdc301d3b5ef3b9933dceea0e304097dd8ddf403948da680f11ee281506",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 12,
       "source_bytes": 224,
       "expected_lines": 1,
@@ -3023,7 +2798,6 @@
       "oracle_derivation": "Guide 10 v0.77 / SPEC-0935: consuming when on MoveOnly enum extracts payload a ('x'), drops unconsumed payload b ('y') immediately, then drops a and prints 'done'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "55d31cd5554409389d2c58278c587a62fdd8c729dbd29c063a535c650d69d64b",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 23,
       "source_bytes": 423,
       "expected_lines": 4,
@@ -3039,8 +2813,6 @@
       "oracle_derivation": "Guide 10 v0.77 / SPEC-0935: using MoveOnly enum p after a consuming `is` branch moved p.r emits USE_AFTER_MOVE L0131",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "0bce25a090b7af360be1371c3dcb037347c1ce765b8d8be66f3d788e1eb4ca2f",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "USE_AFTER_MOVE",
       "diagnostic_ranges": [
         [
           "L0131",
@@ -3063,7 +2835,6 @@
       "oracle_derivation": "Guide 09/13 v0.78 / SPEC-0938: ParseError implements Display so main(): Result<Unit, ParseError> compiles and prints 'err-display'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "30a4dd35920379a509c483a195bc91d8a39c05b51e7a96d19d167ab08718b49d",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 243,
       "expected_lines": 1,
@@ -3079,7 +2850,6 @@
       "oracle_derivation": "Guide 13 / SPEC-0927: koven.net TcpListener.bind on 127.0.0.1:0 followed by explicit close() prints 'net-bound'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "40cba2700952901b0ec4efd85b6c187158ab94a19c4c47d14a812ff4899004f2",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 7,
       "source_bytes": 199,
       "expected_lines": 1,
@@ -3095,7 +2865,6 @@
       "oracle_derivation": "Guide 10 / SPEC-0935: joined resource when custody preserves reverse lexical cleanup of tail after 'after when' alongside sibling List loop",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "bb573ea9c0fd4feba0af5cf21c5f235ba1d82455f6a1efb4b0b03d3a60786a5d",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 21,
       "source_bytes": 596,
       "expected_lines": 13,
@@ -3112,7 +2881,6 @@
       "oracle_derivation": "Guide 13 / SPEC-0927+0943: borrowing TcpListener.localAddr() before explicit close() observes loopback 127.0.0.1 and prints 'net-custody'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "b7b556b2cf7863c32690ca5b6510467c37b8f00a1e20a1d012a8ef58a7710524",
-      "baseline_marker": "POST_BASELINE",
       "source_lines": 11,
       "source_bytes": 324,
       "expected_lines": 1,
@@ -3125,8 +2893,6 @@
       "oracle_derivation": "Guide 07/10: when loop-body lambda fails with MOVE_FROM_BORROWED_BINDING L0133, frontend reports the lambda body error and suppresses outer back-edge L0131",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "c4422b7f35dfac10830004bdeb6ada6c523a646cdddeaba71ed165a5150a91fc",
-      "baseline_marker": "POST_BASELINE",
-      "diagnostic_symbol": "MOVE_FROM_BORROWED_BINDING",
       "diagnostic_ranges": [
         [
           "L0133",

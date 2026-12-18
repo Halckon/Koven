@@ -1,8 +1,9 @@
 //! Linux 受控故障测试共用的 LD_PRELOAD 垫片：测试时用 `cc` 把给定 C 源码编译进临时目录，以垫片运行
 //! Koven 可执行文件并读回垫片日志（`SHIM_LOG` 指向的文件，每次被包装的调用一行）。
 //!
-//! 使用方：`net_stream_faults`（NET1 `send`／`recv`，SPEC-0971）与 `net_udp_faults`（NET2
-//! `sendto`／`recvmsg`，SPEC-0992）。垫片源码各自定义注入规则；这里只负责编译、运行、超时与清理。
+//! 使用方：`net_stream_faults`（NET1 `send`／`recv`，SPEC-0971）、`net_udp_faults`（NET2
+//! `sendto`／`recvmsg`，SPEC-0992）与 `net_udp_connected_faults`（NET3 区间重载与已连接 UDP 的
+//! `send`／`recv`／`sendto`／`recvmsg`，SPEC-1031）。垫片源码各自定义注入规则；这里只负责编译、运行、超时与清理。
 use std::{
     fs,
     path::{Path, PathBuf},

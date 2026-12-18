@@ -106,7 +106,8 @@ class GeneratedOwnerCiTests(unittest.TestCase):
         self.assertRegex(summary, r"(?m)^    needs: \[[^\n]*\btest\b[^\n]*\]$")
         self.assertIn("run: python3 scripts/check_ci_results.py", summary)
         jobs = {name: {"result": "success"} for name in
-                ("rust-size", "dependencies", "docs", "fmt", "clippy", "test", "test-d10", "test-e2")}
+                ("rust-size", "dependencies", "docs", "fmt", "clippy", "test", "test-d10", "test-e2",
+                 "test-net-scope")}
         jobs.update({name: {"result": "skipped"} for name in
                      ("editors", "preview-macos-produce", "preview-macos-consume",
                       "preview-linux-produce", "preview-linux-consume")})

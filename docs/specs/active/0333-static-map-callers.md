@@ -1,10 +1,10 @@
 # SPEC-0333: 静态 Map 返回调用的双入口闭合
 
-> **性质**：后继实施合同 · **状态**：approved · **读取时机**：修复已保留的普通静态调用缺口时 · **唯一真源**：本片范围与验收；语义以现行 Guide 为准
+> **性质**：后继实施合同 · **状态**：in-progress · **读取时机**：修复已保留的普通静态调用缺口时 · **唯一真源**：本片范围与验收；语义以现行 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | approved |
+| 状态 | in-progress |
 | Goal ID | `KOV-P4-0333` |
 | 批准依据 | 用户要求将0331范围审计确认的独立旧调用缺口登记为明确后继，不扩大F或转交D10 |
 | 基线 | main `a2a7e4b6833977fcae26d6420f193ea1ac7d53df`、备份 `60512fda0677b07abb77f10d88242f7a16edd1fb`、验收头 `91e8be08187413afa4c5af9bcb62cff89c70f753` |
@@ -36,10 +36,10 @@ previous companion的complete Internal也在基线存在。本有界集合未见
 
 ## 3. 成功标准与非目标
 
-- [ ] 先把原12源×双入口24项恢复为真实成功目标，保存现有15失败的阶段/位置及源码身份。
-- [ ] 同分析FE选中callee/参数槽位与mode/receiver/CallReturn清理，SSA完整owner/loan/入边/全部受保护使用可追溯。
-- [ ] 24项完整SSA/LLVM及普通native逐项exit0、完整golden、空stderr；再核current-member出生与退出组合。
-- [ ] 无owner复活、重复求值、重复Drop；含Resource marker与原参数求值顺序，不以输出替代静态身份。
+- [x] 先把原12源×双入口24项恢复为真实成功目标，保存现有15失败的阶段/位置及源码身份。
+- [x] 同分析FE选中callee/参数槽位与mode/receiver/CallReturn清理，SSA完整owner/loan/入边/全部受保护使用可追溯。
+- [x] 24项完整SSA/LLVM及普通native逐项exit0、完整golden、空stderr；再核current-member出生与退出组合。
+- [x] 无owner复活、重复求值、重复Drop；含Resource marker与原参数求值顺序，不以输出替代静态身份。
 - [ ] 独立审查、工程门和精确新头双宿主CI；故障注入/校准/合成损坏/sanitizer对照只在CI。
 
 不扩动态interface value、一般Inout/Field native、nullable String ABI、条件借用、Guide或D10。
@@ -55,3 +55,14 @@ previous companion的complete Internal也在基线存在。本有界集合未见
 lower Unsupported，保留原位置，不能改称provider已拒绝即通过。这是本片同类具体class receiver
 调用前置邻控，不是新动态interface支持；原12源24项成功目标保持，另将此四项完整正验纳入后继，
 合计28项而非替换原目标。当前未修复、未native，Unit For既有绿仍需后继回归。
+
+## 5. 2026-12-17 双入口闭合实施与本地验证
+
+在 `SPEC-0818`（Unit 静态 companion lowering）与 ADR-0031 / Guide 02（单文件 `MemoryDocument` 与项目 `Unit` 管线统一）落地后，本片在 `feature/spec-0333-static-map-callers` 将全部 28 项成功目标与 current-member/companion 出生组合恢复为真实双入口正验：
+
+- `ordinary_routes.rs` 与 `ordinary_routes/graph.rs`：移除 `Tools.other` 过滤，支持无 receiver 的 companion 命名空间合同，将 12 原源（member/companion/override/Borrow-only delegation × no-for-control/previous-epoch/future-epoch）全部纳入 `MemoryDocument` + rooted `Unit` 双入口同分析 FE + SSA 图 + LLVM 校验（24/24）。
+- `native_map_provider_d10_w09_tests.rs`：补齐 12 原源 × 双入口（`emit_link_and_run` + `run_unit`）全部 24 项普通 native 回归。
+- `scope_member_parameter.rs` 与 `native_map_provider_tests.rs`：将 §4 `P24-for` / `P24-control` 扩展至 `MemoryDocument` + rooted `Unit` 双入口 FE/SSA/LLVM 与普通 native（4/4，合计 28/28）。
+- `local_arguments.rs` 与 `local_arguments/facts.rs`：将 current-member/companion 出生与退出组合（4 路由 × current-owner/direct-temporary）全部纳入双入口 SSA/LLVM 与 native 校验（40/40）。
+- `unit_companion_boundary_tests.rs`：新增泛型类 companion 不隐式捕获外层类型参数 `T` 的边界回归（含无自有泛型参数与带自有 `<U>` 两种形式）。
+- 本地验证（macOS arm64 + LLVM 21）：上述全部测试、`cargo fmt --all -- --check`、`cargo clippy -p lang-codegen --all-targets -- -D warnings`、`check_rust_sizes.py` 与 `check_docs.py` 均通过；尚待精确新头双宿主 CI 后收口归档。

@@ -130,6 +130,13 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             continue;
         }
         if !terminator.is_empty() {
+            // Guide v0.95 (SPEC-1021 R-loop) permits loop-body borrow locals with early loop exits,
+            // while keeping the bounded fresh-list lowering fast path closed for these shapes.
+            assert!(
+                ordinary.diagnostics().is_empty(),
+                "{:?}",
+                ordinary.diagnostics()
+            );
             assert!(ordinary.fresh_list_body_borrows().is_empty());
             assert!(ordinary.validate().is_ok());
             continue;
@@ -791,6 +798,9 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             continue;
         }
         if jump != expected_jump {
+            // Guide v0.95 (SPEC-1021 R-loop) permits loop-body borrow locals with nested guarded jumps,
+            // while keeping the bounded fresh-list lowering fast path closed for this shape.
+            assert!(raw.diagnostics().is_empty(), "{:?}", raw.diagnostics());
             assert!(raw.fresh_list_body_borrows().is_empty());
             assert!(raw.validate().is_ok());
             continue;

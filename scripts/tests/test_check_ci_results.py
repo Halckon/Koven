@@ -21,7 +21,7 @@ SPEC.loader.exec_module(CI)
 
 PREVIEW_JOBS = ('preview-macos-produce', 'preview-linux-produce',
                 'preview-macos-consume', 'preview-linux-consume')
-TEST_JOBS = ('test', 'test-d10', 'test-e2', 'test-macos-d10-e2')
+TEST_JOBS = ('test', 'test-d10', 'test-e2', 'test-net-scope', 'test-macos-d10-e2')
 DYNAMIC_OS = 'os: ${{ fromJSON(needs.changes.outputs.macos == \'true\' && \'["ubuntu-26.04","macos-15"]\' || \'["ubuntu-26.04"]\') }}'
 
 
@@ -466,12 +466,14 @@ class CheckCiResultsTests(unittest.TestCase):
         for event, ref in (("pull_request", "refs/pull/1/merge"), ("push", "refs/heads/main")):
             jobs = needs(preview_changed="true", macos="false", docs="success", fmt="success",
                          editors="success" if event == "push" else "skipped", clippy="success",
-                         **dict.fromkeys(("test", "test-d10", "test-e2", "preview-linux-produce",
+                         **dict.fromkeys(("test", "test-d10", "test-e2", "test-net-scope",
+                                          "preview-linux-produce",
                                           "preview-linux-consume"), "success"))
             self.assertEqual([], CI.check_results(jobs, event, ref))
             for name in ("test-macos-d10-e2", "preview-macos-produce", "preview-macos-consume"):
                 self.assertTrue(CI.check_results({**jobs, name: {"result": "success"}}, event, ref))
-            for name in ("test", "test-d10", "test-e2", "preview-linux-produce", "preview-linux-consume"):
+            for name in ("test", "test-d10", "test-e2", "test-net-scope", "preview-linux-produce",
+                         "preview-linux-consume"):
                 self.assertTrue(CI.check_results({**jobs, name: {"result": "skipped"}}, event, ref))
             jobs["changes"]["outputs"]["macos"] = "true"
             self.assertTrue(CI.check_results(jobs, event, ref))

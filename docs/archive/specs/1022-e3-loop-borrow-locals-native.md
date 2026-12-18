@@ -7,14 +7,14 @@
 | 状态 | done |
 | 所属 Phase | Phase 4/5（SSA 细化层 lowering 与 native 构建） |
 | 路线 | E3（所有权细化层） |
-| 语言规范 | 不变更语言语义；落实 [Guide v0.94](../../guide/README.md) 的[循环体内的借用局部](../../guide/10-ownership-borrowing-drop.md#循环体内的借用局部) native 后端 |
+| 语言规范 | 不变更语言语义；落实 [Guide v0.95](../../guide/README.md) 的[循环体内的借用局部](../../guide/10-ownership-borrowing-drop.md#循环体内的借用局部) native 后端 |
 | 前置 Spec | [SPEC-1021](1021-loop-borrow-locals-r-loop.md) |
 | 前置 ADR | [ADR-0032](../../adr/accepted/0032-ownership-refinement-layer.md)、[ADR-0029](../../adr/accepted/0029-ordinary-borrow-result-continuation.md) |
 | 语言语义变更 | 否 |
 
 ## 1. Goal
 
-[SPEC-1021](1021-loop-borrow-locals-r-loop.md) 在前端（Phase 3）启用了 Guide v0.94 的“循环体内的借用局部”（R-loop），并与所有权内核影子对照 0 分歧。但原生后端的 `provider/borrow_result` 前置门禁仅对既有的直线 `no-carry` 等旧形状放行，其余 R-loop 形状在 `kovenc build` 时报 `UnsupportedNode`。
+[SPEC-1021](1021-loop-borrow-locals-r-loop.md) 在前端（Phase 3）启用了 Guide v0.95 的“循环体内的借用局部”（R-loop），并与所有权内核影子对照 0 分歧。但原生后端的 `provider/borrow_result` 前置门禁仅对既有的直线 `no-carry` 等旧形状放行，其余 R-loop 形状在 `kovenc build` 时报 `UnsupportedNode`。
 
 本 Spec 让 E3 细化层（`ssa::refine`）直接消费前端已发布、已 validate 的所有权事实，把全部合法 R-loop 程序降为通过原 SSA verifier 的 SSA 与正确运行的 native 代码。
 
@@ -39,7 +39,7 @@
   - 本轮借用不随所属循环回边或循环头 block parameter 传递；外层本轮借用可跨过内层循环回边；
   - 保留并通过原 SSA verifier。
 - **文档同步**：
-  - 更新 [Guide 15](../../guide/15-conformance-and-staging.md) 的 v0.94 启用边界（移除“native 暂报 UnsupportedNode”限制句）；
+  - 更新 [Guide 15](../../guide/15-conformance-and-staging.md) 的 v0.95 启用边界（移除“native 暂报 UnsupportedNode”限制句）；
   - 移除 `docs/tutorials/known-limitations.md` 与 `docs/tutorials/known-limitations.json` 中的 `loop-borrow-local` 条目；
   - 同步 [loop-no-carry.md](../../architecture/loop-no-carry.md) 与 [ownership-refinement.md](../../architecture/ownership-refinement.md)。
 

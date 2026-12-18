@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.94 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.95 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.94 章节覆盖与正/负向极性汇总（199 Probes）
+## 1. Guide v0.95 章节覆盖与正/负向极性汇总（199 Probes）
 
-| Guide v0.94 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.95 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -207,7 +207,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.94 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.95 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 6 | 23 行 / 623 B | - | 0 行 / 0 B | 23 行 / 623 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |
@@ -549,7 +549,7 @@
 | `z34_lambda_return_infer` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | `run_ok` | `post_baseline_audited` | `lambda-ret\n` | Guide 07 v0.72 / SPEC-0916: parameterless lambda infers Int return type from explicit return branches, yielding 7 and printing 'lambda-ret' |
 | `z35_neg_destructure_non_value` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | `compile_fail` | `post_baseline_audited` | `FE:L0172` | Guide 12 v0.73–v0.74 / SPEC-0924: destructuring an Int literal emits DESTRUCTURING_WITHOUT_COMPONENTS L0172 |
 | `z36_nested_member_assign` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` | `post_baseline_audited` | `nested-assign\n` | Guide 08 / SPEC-0952: multi-level member assignment `o.inner.count = 9` mutates the leaf field and prints 'nested-assign' |
-| `z37_nullable_scalar_field` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `known_unimplemented` | `post_baseline_audited` | `BE:UnsupportedNode` → target `null-field\n` | Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` currently hits BE:UnsupportedNode on main |
+| `z37_nullable_scalar_field` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | `known_unimplemented` | `post_baseline_audited` | `BE:UnsupportedNode` → target `null-field\n` | Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` handles null and non-null values and prints 'null-field' |
 | `z38_generic_companion_factory` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` | `post_baseline_audited` | `gen-companion\n` | Guide 08 / SPEC-0951: generic class companion factory Boxed.of<Int>(11) constructs Boxed<Int> and prints 'gen-companion' |
 | `z39_move_enum_consume` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `run_ok` | `post_baseline_audited` | `drop y\ntook x\ndrop x\ndone\n` | Guide 10 v0.77 / SPEC-0935: consuming when on MoveOnly enum extracts payload a ('x'), drops unconsumed payload b ('y') immediately, then drops a and prints 'done' |
 | `z40_neg_move_enum_use_after_consume` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `compile_fail` | `post_baseline_audited` | `FE:L0131` | Guide 10 v0.77 / SPEC-0935: using MoveOnly enum p after a consuming `is` branch moved p.r emits USE_AFTER_MOVE L0131 |

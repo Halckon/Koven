@@ -581,3 +581,17 @@ Map/MutableMap 各 noFor、direct temporary、named 三形态，原 source/golde
 原失败收据为仓外 `f-local-argument-query-v2.json`、原始日志
 `/tmp/koven-local-arguments-query-v2.log`；六源/golden身份收据
 `f-generic-consume-prerequisite-inputs.json`。该缺口未修复；0291保持in-progress。
+
+## 20. 泛型 `produce<T>` 内 `result.consume()` 12 项双入口闭合复验（2026-12-17）
+
+在 `main@9a9e31b00`（单文件生产路径已统一经 `MemoryDocument` unit 管线）上，无需修改编译器生产语义，补齐 §19 全部 6 份 `generic-consume` 原始 fixture 的双入口（`MemoryDocument` 与 rooted `Unit`）SSA/LLVM 及 native 硬成功测试（12 项 SSA/LLVM + 12 项 native）：
+
+- `crates/lang-codegen/src/ssa/map_provider_exits_pipeline_tests/local_arguments/generic.rs`：新增 `generic_consume_prerequisites_pass_both_entries`，逐一对 6 份 `local_generic_argument_prerequisite_sources()` 执行 `unit=false` 与 `unit=true` 的 `pipeline::{memory_document_observed, unit_observed}`，核对全部 `Map` 变体包含 `Operation::MapConsume`，并通过 `verify_program` 与 `render_verified_program`。
+- `crates/lang-codegen/src/native_map_provider_d10_w09_tests.rs`（`mod local_arguments`）：新增 `single_generic_consume_prerequisites_keep_exact_native_order_and_cleanup` 与 `unit_generic_consume_prerequisites_keep_exact_native_order_and_cleanup`，逐一执行全部 6 份源码的 `single` 与 `unit` 原生产物，断言 `exit=0`、`stdout=golden`、`stderr=empty`。
+
+### 本地验证结果（macOS arm64 + LLVM 21）
+
+- `cargo test --locked --offline -j 4 -p lang-codegen --lib "generic_consume_prerequisites" -- --nocapture`：**3 passed, 0 failed, 0 ignored**（涵盖 12 项 SSA/LLVM 与 12 项 native，耗时 0.76s）：
+  - `generic-local-argument-Map-borrow-int-overload-{no-for,named,direct}`：`single` / `unit` 均含 `Operation::MapConsume`，SSA/LLVM 与 native 全绿。
+  - `generic-local-argument-MutableMap-borrow-int-overload-{no-for,named,direct}`：`single` / `unit` 的 SSA/LLVM 与 native 全绿。
+- 仍保持 `in-progress`：本地仅验证 macOS arm64，未替代双宿主 CI。

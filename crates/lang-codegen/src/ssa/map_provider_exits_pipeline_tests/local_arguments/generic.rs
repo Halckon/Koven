@@ -855,6 +855,7 @@ fn concrete_return_generic_wrapper_keeps_all_three_shapes() {
                 unit_only: false,
                 direct: false,
                 route: false,
+                receiver: false,
                 delegated: false,
             };
             let r = super::observe(&local, unit);
@@ -867,4 +868,70 @@ fn concrete_return_generic_wrapper_keeps_all_three_shapes() {
     }
     assert_eq!(outcomes.len(), 12);
     assert_diagnostic!(outcomes.iter().all(Result::is_ok), "{outcomes:#?}");
+}
+
+fn observe_prerequisite(label: &str, source: &str, unit: bool) -> Result<(), Failure> {
+    let mut sources = SourceMap::new();
+    let id = sources
+        .add_source("provider.ko", source)
+        .map_err(|e| failure("source", e))?;
+    let lexed = lex(&sources, id).map_err(|e| failure("lex", e))?;
+    clean(&sources, "lex", lexed.diagnostics())?;
+    let parsed = parse_file(&sources, &lexed).map_err(|e| failure("parse", e))?;
+    clean(&sources, "parse", parsed.diagnostics())?;
+    let mut report = Report::default();
+    let (program, _) = if unit {
+        pipeline::unit_observed(
+            &sources,
+            &parsed,
+            "provider.ko",
+            &mut report,
+            |_, _, _, _| {},
+        )
+    } else {
+        pipeline::memory_document_observed(&sources, &parsed, &mut report, |_, _, _, _| {})
+    }
+    .map_err(|e| failure("lower", (label, unit, e)))?;
+    if !label.contains("MutableMap") {
+        let has_map_consume = program
+            .modules
+            .iter()
+            .flat_map(|module| &module.functions)
+            .flat_map(|function| &function.instructions)
+            .any(|instruction| {
+                matches!(
+                    instruction.operation,
+                    crate::ssa::model::Operation::MapConsume { .. }
+                )
+            });
+        if !has_map_consume {
+            return Err(failure("missing MapConsume in SSA", (label, unit)));
+        }
+    }
+    crate::ssa::verify::verify_program(&program).map_err(|e| failure("SSA", (label, unit, e)))?;
+    crate::llvm::render_verified_program(&program)
+        .map_err(|e| failure("LLVM", (label, unit, e)))?;
+    if report.passed() {
+        Ok(())
+    } else {
+        Err(failure("report", (label, unit, report)))
+    }
+}
+
+#[test]
+fn generic_consume_prerequisites_pass_both_entries() {
+    let prerequisites =
+        crate::ssa::map_provider_exits_pipeline_tests::local_generic_argument_prerequisite_sources(
+        );
+    assert_eq!(prerequisites.len(), 6);
+    let mut outcomes = Vec::new();
+    for (label, source, _golden) in prerequisites {
+        for unit in [false, true] {
+            let r = observe_prerequisite(&label, &source, unit);
+            diagnostic!("LOCAL GENERIC PREREQ OBSERVE label={label} unit={unit} result={r:?}");
+            outcomes.push((label.clone(), unit, r));
+        }
+    }
+    assert_eq!(outcomes.len(), 12);
+    assert_diagnostic!(outcomes.iter().all(|(_, _, r)| r.is_ok()), "{outcomes:#?}");
 }

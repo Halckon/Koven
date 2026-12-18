@@ -8,7 +8,7 @@
 //! - `SHIM_SENDTO_MAX=n`：只把前 n 字节交给宿主（短发送：宿主发出 n 字节的报文并返回 n）。
 //! - `SHIM_RECVMSG_FAULT=errno`：不调用宿主，返回 -1 并置 errno，不触碰 `msghdr` 指向的任何缓冲区。
 //! - `SHIM_RECVMSG_FORGE=mode`：宿主照常取走报文后改写结果——`scope`／`v6` 把来源改为 `[::1]:9`
-//!   （scope id 7／0）并相应改 `msg_namelen`；`family` 把来源族改为 `AF_UNIX`；`short` 把 `msg_namelen`
+//!   （scope id 7／0；SPEC-1033 起前者解码为 `V6Scoped`）并相应改 `msg_namelen`；`family` 把来源族改为 `AF_UNIX`；`short` 把 `msg_namelen`
 //!   改为 2；`overrun` 把返回值改为 iovec 长度 + 1。
 //! - `SHIM_LOG=path`：每次调用追加 `sendto <请求长度> <返回值> [errno]` 或
 //!   `recvmsg <iovec 长度> <返回值> [errno|mode]`，测试据此确认垫片确已插入、重试与不重试的次数。
@@ -595,10 +595,11 @@ fn an_interrupted_receive_is_retried_on_both_entries() {
 
 #[test]
 fn an_unrepresentable_source_fails_after_the_datagram_was_taken_on_both_entries() {
-    // SPEC-0992 §3.3／决定 3(c)：宿主已取走报文后来源不可表示——带非零 scope 的 IPv6 来源与非 IPv4/IPv6
-    // 地址族为 Unsupported，来源地址长度不足为 Other；计数超过请求长度为 Other。这些 Err 都在报文写入
-    // 调用方数组之后：数组前缀已是第二个报文 [42,42]（明文例外），该报文已丢失，第三次接收得到 [7]。
-    // 对照：scope 为 0 的伪造 IPv6 来源照常解码为 `[::1]:9`。
+    // SPEC-0992 §3.3／决定 3(c)：宿主已取走报文后来源不可表示——非 IPv4/IPv6 地址族为 Unsupported，
+    // 来源地址长度不足为 Other；计数超过请求长度为 Other。这些 Err 都在报文写入调用方数组之后：数组前缀
+    // 已是第二个报文 [42,42]（明文例外），该报文已丢失，第三次接收得到 [7]。
+    // 对照：scope 为 0 的伪造 IPv6 来源照常解码为 `[::1]:9`；SPEC-1033 起带 scope 7 的伪造来源不再是
+    // Unsupported，而是成功解码为 `V6Scoped`（与 `[::1]:9` 不相等；文本与链路本地情形见 `net_scope_faults`）。
     let Some(shim) = Shim::compile("net-udp-fault", SHIM_SOURCE) else {
         return;
     };
@@ -606,7 +607,7 @@ fn an_unrepresentable_source_fails_after_the_datagram_was_taken_on_both_entries(
     let unsupported = "unsupported UdpSocket.receiveFrom unsupported address or protocol";
     let other = "other UdpSocket.receiveFrom network operation failed";
     for (mode, two, count) in [
-        ("scope", unsupported, 2),
+        ("scope", "2 false false false", 2),
         ("family", unsupported, 2),
         ("short", other, 2),
         ("overrun", other, 9),

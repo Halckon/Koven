@@ -1,0 +1,15 @@
+{
+  "schema": "koven.conformance-known-unimplemented.v1",
+  "probes": {
+    "z37_nullable_scalar_field": {
+      "allowed_markers": [
+        "BE:UnsupportedNode"
+      ],
+      "roadmap_blockers": [
+        "N03"
+      ],
+      "note": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` handles null and non-null values and prints 'null-field'"
+    }
+  },
+  "programs": {}
+}
