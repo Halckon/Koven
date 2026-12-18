@@ -22,6 +22,7 @@ pub(super) struct DeclaredUnit {
 pub(super) struct CheckedFunctionSignature {
     pub(super) name: String,
     pub(super) receiver: Option<EntityType>,
+    pub(super) has_extension_receiver: bool,
     pub(super) return_types: Vec<SsaTypeId>,
     pub(super) parameter_types: Vec<EntityType>,
     pub(super) result_builtin: Option<BuiltinType>,
@@ -53,7 +54,7 @@ pub(super) fn register_checked_function_signature(
     if let Some(borrow) = signature.borrow_return {
         function.borrow_return = Some(match borrow {
             lang_frontend::type_checking::BorrowReturnOrigin::Receiver
-                if signature.receiver.is_some() =>
+                if signature.receiver.is_some() || signature.has_extension_receiver =>
             {
                 0
             }
@@ -401,6 +402,7 @@ pub(super) fn declare(
             CheckedFunctionSignature {
                 name,
                 receiver: receiver.map(|receiver| receiver.entity_type),
+                has_extension_receiver: extension.is_some(),
                 return_types,
                 parameter_types,
                 result_builtin,

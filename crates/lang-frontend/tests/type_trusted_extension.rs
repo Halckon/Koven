@@ -580,3 +580,83 @@ val Instant.badInstantProp: Long get() = this.secs
         .collect();
     assert_eq!(bound, ["okProp"]);
 }
+
+#[test]
+fn trusted_sequential_and_view_extensions_admit_borrow_from_this_and_reject_out_of_scope_shapes() {
+    let std = r#"package koven.algorithms
+borrow fun <T> Array<T>.head(): borrow T from this = this[0]
+borrow fun <T> List<T>.head(): borrow T from this = this[0]
+borrow fun <T> MutableList<T>.head(): borrow T from this = this[0]
+borrow fun <T> View<T>.head(): borrow T from this = this[0]
+"#;
+    let mut sources = SourceMap::new();
+    let std_id = sources
+        .add_source("koven-std/koven/algorithms/ranges.ko", std)
+        .unwrap();
+    let app_id = sources
+        .add_source(
+            "app.ko",
+            r#"package app
+import koven.algorithms.*
+fun peek(borrow s: String): Int = 1
+fun run(a: Array<String>, l: List<String>, m: MutableList<String>, v: View<String>): Int =
+    peek(a.head()) + peek(l.head()) + peek(m.head()) + peek(v.head())
+"#,
+        )
+        .unwrap();
+    let std_parsed = parse_file(&sources, &lex(&sources, std_id).unwrap()).unwrap();
+    let app_parsed = parse_file(&sources, &lex(&sources, app_id).unwrap()).unwrap();
+    let (environment, mut types) = standard_environments();
+    types.authorize_range_source(&sources, std_id).unwrap();
+    types
+        .authorize_range_extension_source(&sources, std_id)
+        .unwrap();
+    let inputs = [
+        SourceUnitInput::new("std", "koven/algorithms/ranges.ko", std_id, &std_parsed),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app_parsed),
+    ];
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let checked = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    assert_eq!(
+        receiver_call_names(&checked),
+        ["head", "head", "head", "head"]
+    );
+    assert_eq!(checked.range_element_places().len(), 1);
+
+    // Out-of-scope trusted borrow-return shapes report L0164.
+    for declaration in [
+        "borrow fun <T> List<T>.fromParam(borrow other: T): borrow T from other = other",
+        "borrow fun <K : Hashable, V> Map<K, V>.badMap(borrow k: K): borrow V from this = this[k]",
+    ] {
+        let rejected = unit(
+            &[&format!("package koven.ext\n{declaration}")],
+            "package app",
+        );
+        let diag_codes = codes(&rejected);
+        assert!(
+            diag_codes.contains(&"L0164".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+        assert!(
+            !diag_codes.contains(&"L0176".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+    }
+
+    // User source View<T> indexing remains disallowed (no element place recorded).
+    let user_view_index = unit(&[], "package app\nfun bad(v: View<Int>): Int = v[0]");
+    assert!(
+        user_view_index.range_element_places().is_empty()
+            && user_view_index.element_places().is_empty(),
+        "user code must not record range_element_place or element_place"
+    );
+}

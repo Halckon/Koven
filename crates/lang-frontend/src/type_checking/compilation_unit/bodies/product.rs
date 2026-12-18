@@ -111,6 +111,7 @@ impl CompilationUnitTypes {
             container_remove_firsts: parts.container_remove_firsts,
             container_insert_ats: parts.container_insert_ats,
             element_places: parts.element_places,
+            range_element_places: parts.range_element_places,
             map_descriptors: parts.map_descriptors,
             nullable: parts.nullable,
             result_propagations: parts.result_propagations,

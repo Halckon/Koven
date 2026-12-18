@@ -641,6 +641,7 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | `forEachIndexed` | `borrow fun <T> List<T>.forEachIndexed(action: (Int, T) -> Unit): Unit` | 同 `forEach`，另以 Borrow 交付从 `0` 起的索引（`View` 上为相对偏移） |
 | `any`、`all`、`none` | `borrow fun <T> List<T>.any(predicate: (T) -> Boolean): Boolean`（`all`、`none` 同形） | 按索引升序调用，结果一经确定即停止：`any` 遇首个 `true` 返回 `true`，`all` 遇首个 `false` 返回 `false`，`none` 遇首个 `true` 返回 `false`；空 receiver 依次为 `false`、`true`、`true` |
 | `count` | `borrow fun <T> List<T>.count(predicate: (T) -> Boolean): Int` | 对每个元素恰调用一次，返回结果为 `true` 的次数 |
+| `first`、`last` | `borrow fun <T> List<T>.first(): borrow T from this`（`last` 同形） | 返回首/尾元素的只读借用（O(1)，不复制或 retain）；空容器或空 `View` 按既定越界 Abort 合同终止（`index out of bounds`）；遵循普通借用结果规则，借用存活期间阻止同一容器的移动或变异 |
 
 - `contains`/`indexOf` 的 `element` 是 Borrow 实参，不消费调用者的值；比较两侧均以 Borrow 读取。
 - `fold` 的累加器沿 owned 交接（`own initial`、`(own R, T) -> R`），本版另限 `R : Copyable`；
@@ -680,5 +681,5 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 ### 非目标
 
 `filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`、`swap`）、
-借用结果的 `first`/`last`、`MoveOnly` 累加器的 `fold`、
+`MoveOnly` 累加器的 `fold`、
 `String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。

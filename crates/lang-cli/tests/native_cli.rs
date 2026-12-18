@@ -99,6 +99,9 @@ mod non_empty_map_of_native;
 // SPEC-0980：koven.algorithms 只读集合算法批次 A。
 #[path = "native_cli/collection_algorithms.rs"]
 mod collection_algorithms;
+// L16 批次 C：koven.algorithms 集合 first() / last() 元素借用。
+#[path = "native_cli/collection_first_last.rs"]
+mod collection_first_last;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
