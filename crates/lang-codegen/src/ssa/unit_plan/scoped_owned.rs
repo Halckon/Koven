@@ -443,6 +443,7 @@ pub(super) fn delivery(
     call: &UnitCallDescriptor,
     worker: Worker,
     ordinal: usize,
+    names: &ValidatedCompilationUnitNames,
 ) -> Option<Delivery> {
     let &CheckedSource {
         source,
@@ -581,19 +582,45 @@ pub(super) fn delivery(
     // reject borrowed/mixed environments before building a private call edge.
     let mut roots = BTreeSet::new();
     let mut single_capture = None;
+    let mut scalar_snapshot = false;
     for capture in evidence.capture_rows(owned.captures(), formation) {
         let UnitClosureCaptureSource::Symbol(backing) = capture.source() else {
             return None;
         };
         if backing.source_unit() != source
             || capture.mode() != ClosureCaptureMode::Owned
-            || capture.effect() != ClosureCaptureEffect::Move
             || capture.borrow_kind().is_some()
             || !roots.insert(backing)
         {
             return None;
         }
+        match capture.effect() {
+            ClosureCaptureEffect::Move => {}
+            ClosureCaptureEffect::Copy
+                if owners == 1
+                    && ordinal == 0
+                    && !provider
+                    && worker.rhs.is_none()
+                    && worker.nested.is_none()
+                    && typed.types().get(capture.ty())
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    && typed.symbol_type(backing) == Some(capture.ty())
+                    && immutable_runtime_snapshot(
+                        proof,
+                        names,
+                        backing,
+                        formation,
+                        capture.ty(),
+                    ) =>
+            {
+                scalar_snapshot = true;
+            }
+            _ => return None,
+        }
         single_capture = (roots.len() == 1).then_some(*capture);
+    }
+    if scalar_snapshot && roots.len() != 1 {
+        return None;
     }
     (!roots.is_empty()).then_some(Delivery {
         ordinal,
@@ -602,5 +629,64 @@ pub(super) fn delivery(
         formation,
         formal: owner.formal,
         single_capture,
+    })
+}
+
+/// Prove the source binding separately from its capture effect. A copy of an
+/// immutable runtime Int is not a move, a borrowed loan, or a second holder.
+fn immutable_runtime_snapshot(
+    proof: &CheckedSource<'_>,
+    names: &ValidatedCompilationUnitNames,
+    backing: UnitSymbolId,
+    formation: UnitExpressionId,
+    int: UnitTypeId,
+) -> bool {
+    let Some(source) = names.names().source_units().get(proof.source.index()) else {
+        return false;
+    };
+    if source.source_unit() != proof.source {
+        return false;
+    }
+    let ast = proof.parsed.ast();
+    let Ok(formation) = ast.expressions().get(formation.expression()) else {
+        return false;
+    };
+    let mut names = proof.evidence.local_names.borrow_mut();
+    let names = names
+        .entry(proof.source)
+        .or_insert_with(|| swap::Names::new(proof.source, source.resolution()));
+    ast.statements().iter().any(|(_, statement)| {
+        let Statement::LocalVariable { declaration } = statement.payload() else {
+            return false;
+        };
+        let Ok(declaration) = ast.items().get(*declaration) else {
+            return false;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name: NameMarker::Present(marker),
+            initializer,
+            ..
+        } = declaration.payload()
+        else {
+            return false;
+        };
+        if names.binder(*marker) != Some(backing)
+            || declaration.span().end() > formation.span().start()
+        {
+            return false;
+        }
+        let initializer = UnitExpressionId::new(proof.source, *initializer);
+        proof.typed.call(initializer).is_some_and(|call| {
+            matches!(
+                call.target(),
+                lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+            ) && call.arguments().is_empty()
+                && call.receiver().is_none()
+                && call.borrow_return().is_none()
+                && !call.aborts()
+                && call.return_type() == int
+                && proof.owned.call_may_dispatch(initializer) == Some(true)
+        })
     })
 }

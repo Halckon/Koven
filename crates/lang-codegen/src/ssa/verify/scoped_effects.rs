@@ -18,6 +18,13 @@ pub(crate) enum ScopedEffectError {
     CyclicCaller(FunctionId),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CaptureShape {
+    Strings,
+    List(SsaTypeId),
+    CopyInt(SsaTypeId),
+}
+
 pub(crate) fn certify_source_packs(module: &Module) -> Result<(), ScopedEffectError> {
     let mut found = false;
     let mut checked_thunks = BTreeSet::new();
@@ -29,13 +36,14 @@ pub(crate) fn certify_source_packs(module: &Module) -> Result<(), ScopedEffectEr
             };
             found = true;
             has_pack = true;
-            let Some((thunk, list_capture)) = source_thunk(module, caller, payload) else {
+            let Some((thunk, capture)) = source_thunk(module, caller, payload) else {
                 return Err(ScopedEffectError::UnboundConcreteProducer);
             };
-            if checked_thunks.insert((thunk.id(), list_capture))
-                && !match list_capture {
-                    Some(list) => finite_owned_list_thunk(module, thunk, list),
-                    None => finite_thunk_has_no_recoverable_exit(module, thunk),
+            if checked_thunks.insert((thunk.id(), capture))
+                && !match capture {
+                    CaptureShape::List(list) => finite_owned_list_thunk(module, thunk, list),
+                    CaptureShape::Strings => finite_thunk_has_no_recoverable_exit(module, thunk),
+                    CaptureShape::CopyInt(int) => finite_copy_int_read(thunk, int),
                 }
             {
                 return Err(ScopedEffectError::UncertifiedThunk(thunk.id()));
@@ -59,7 +67,7 @@ fn source_thunk<'a>(
     module: &'a Module,
     caller: &Function,
     payload: ValueId,
-) -> Option<(&'a Function, Option<SsaTypeId>)> {
+) -> Option<(&'a Function, CaptureShape)> {
     let data = caller.entity(EntityId::Value(payload))?;
     let (EntityType::Value(ty), Definition::InstructionResult { instruction, .. }) =
         (data.ty, data.definition)
@@ -74,14 +82,24 @@ fn source_thunk<'a>(
     else {
         return None;
     };
-    let list_capture = match captures.as_slice() {
+    let capture_shape = match captures.as_slice() {
         [capture]
             if capture.mode == ClosureCaptureMode::Owned
                 && int_list(module, capture.ty)
                 && (rhs_worker_abi(module, caller, capture.ty)
                     || super::scoped_owning_callable::nested_worker_signature(module, caller)) =>
         {
-            Some(capture.ty)
+            CaptureShape::List(capture.ty)
+        }
+        [capture]
+            if capture.mode == ClosureCaptureMode::Owned
+                && module.type_kind(capture.ty)
+                    == Some(&SsaTypeKind::Integer {
+                        bits: 32,
+                        signed: true,
+                    }) =>
+        {
+            CaptureShape::CopyInt(capture.ty)
         }
         captures
             if !captures.is_empty()
@@ -90,7 +108,7 @@ fn source_thunk<'a>(
                         && module.type_kind(capture.ty) == Some(&SsaTypeKind::StringOwner)
                 }) =>
         {
-            None
+            CaptureShape::Strings
         }
         _ => return None,
     };
@@ -113,7 +131,7 @@ fn source_thunk<'a>(
             kind: LoanKind::Shared,
             target: *environment,
         })
-    .then_some((thunk, list_capture))
+    .then_some((thunk, capture_shape))
 }
 
 fn finite_thunk_has_no_recoverable_exit(module: &Module, thunk: &Function) -> bool {
@@ -160,6 +178,61 @@ fn finite_thunk_has_no_recoverable_exit(module: &Module, thunk: &Function) -> bo
         }
     }
     captured_string_loans.is_empty()
+}
+
+// The only new thunk effect is reading the unique immutable snapshot.
+/// There is no primitive output, allocation, helper call or rethrow on this path.
+fn finite_copy_int_read(thunk: &Function, int: SsaTypeId) -> bool {
+    if !single_unit_exit(thunk) {
+        return false;
+    }
+    let entry = &thunk.blocks[0];
+    let [EntityId::Loan(env)] = entry.parameters.as_slice() else {
+        return false;
+    };
+    let mut field = None;
+    let mut read = false;
+    let mut retired = false;
+    for id in &entry.instructions {
+        let Some(inst) = thunk.instruction(*id) else {
+            return false;
+        };
+        match inst.operation {
+            Operation::SharedFieldLoan { base, field: 0 } if base == *env && field.is_none() => {
+                let [entity @ EntityId::Loan(loan)] = inst.results.as_slice() else {
+                    return false;
+                };
+                if thunk.entity(*entity).map(|data| data.ty)
+                    != Some(EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: int,
+                    })
+                {
+                    return false;
+                }
+                field = Some(*loan);
+            }
+            Operation::Read {
+                source: crate::ssa::model::PlaceAccess::Loan(loan),
+            } if field == Some(loan) && !read && !retired => {
+                let [entity @ EntityId::Value(_)] = inst.results.as_slice() else {
+                    return false;
+                };
+                if thunk.entity(*entity).map(|data| data.ty) != Some(EntityType::Value(int)) {
+                    return false;
+                }
+                read = true;
+            }
+            Operation::BorrowEnd { loan }
+                if field == Some(loan) && read && !retired && inst.results.is_empty() =>
+            {
+                retired = true;
+            }
+            Operation::Constant(ScalarConstant::Unit) => {}
+            _ => return false,
+        }
+    }
+    field.is_some() && read && retired
 }
 
 fn int_list(module: &Module, ty: SsaTypeId) -> bool {

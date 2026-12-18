@@ -110,6 +110,7 @@ impl<'a> CallablePlanner<'a> {
                 call,
                 worker,
                 ordinal,
+                self.names,
             )
             .ok_or_else(refused)?;
             let token = self
