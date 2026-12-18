@@ -214,3 +214,93 @@ fn unique_ingress(
         })
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const SOURCE: &str = r#"fun terminal(own task: move () -> Unit) { val used = task() }
+fun relay(own cb: move () -> Unit): Unit { terminal(cb) }
+fun runtimeValue(): Int { return 42 }
+fun main(): Unit {
+    val snapshot = runtimeValue()
+    val callback: move () -> Unit = move { val observed = snapshot }
+    relay(callback)
+}
+"#;
+
+    #[test]
+    fn scalar_relay_nomination_authenticates_real_ingress_and_stays_non_emitting() {
+        let mut cases = vec![(SOURCE.to_owned(), true)];
+        cases.push((SOURCE.replace("val used = task()", "val used = 0"), false));
+        cases.push((
+            SOURCE.replace("terminal(cb)", "val bound = cb\n    terminal(bound)"),
+            false,
+        ));
+        cases.push((
+            SOURCE.replace(
+                "    relay(callback)",
+                "    val unaccounted = relay\n    relay(callback)",
+            ),
+            false,
+        ));
+        for (source, accepted) in cases {
+            let unit = UnitSource::analyze("scoped-copy-relay-source.ko", &source).unwrap();
+            unit.assert_frontend_clean();
+            let names = unit.names();
+            let typed = unit.types();
+            let parsed = unit.parsed();
+            let templates =
+                super::super::super::collect_templates(names, typed, &[parsed]).unwrap();
+            let find = |name| {
+                templates
+                    .iter()
+                    .find(|template| template.target == UnitCallableTarget::Declaration(name))
+            };
+            let relay_name = unit.declaration("relay", SymbolKind::Function);
+            let terminal_name = unit.declaration("terminal", SymbolKind::Function);
+            let relay = find(relay_name).unwrap();
+            let ingress = typed
+                .calls()
+                .iter()
+                .find(|call| call.target() == UnitCallTarget::Declaration(relay_name))
+                .unwrap();
+            let potential = nominate(
+                &CheckedSource {
+                    source: ingress.expression().source_unit(),
+                    parsed,
+                    typed,
+                    owned: unit.ownership(),
+                    evidence: &Evidence::default(),
+                },
+                ingress,
+                relay,
+                parsed,
+                names,
+                |target| Some((find(target)?, parsed)),
+            );
+            assert_eq!(potential.is_some(), accepted, "{source}");
+            if let Some(proof) = potential {
+                assert_eq!(proof.terminal, terminal_name);
+                assert_eq!(
+                    proof.ingress.argument,
+                    UnitExpressionId::new(
+                        ingress.expression().source_unit(),
+                        ingress.source_arguments(parsed).unwrap()[0].value
+                    )
+                );
+                let error = unit
+                    .lower_entry(unit.declaration("main", SymbolKind::Function))
+                    .err()
+                    .expect("source nomination does not authorize lowering yet");
+                assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+                assert_eq!(
+                    unit.sources().slice(error.span.unwrap()),
+                    Ok("terminal(cb)")
+                );
+            }
+        }
+    }
+}
