@@ -398,4 +398,9 @@ V046_PROBE_OVERRIDES: dict[str, dict[str, Any]] = {
         "v046_baseline_exempt": True,
         "note": "SPEC-0341: take() lowered on main; for-loop prints the first two elements",
     },
+    "q17_generic_class": {
+        "kind": "run_ok",
+        "stdout": "x\n",
+        "note": "N09: borrow T from this on generic class instance methods runs in both public entry modes",
+    },
 }

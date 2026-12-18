@@ -493,27 +493,19 @@ fn receiver_borrow_result_keeps_existing_rejection_and_no_certificate() {
         "class Node { fun view(): borrow Node from this = this }\nfun run(own node: Node): Unit { node.view() }",
     );
     for unit in &observed.units {
-        assert_eq!(unit.diagnostics().len(), 2);
-        for (diagnostic, (start, end, message)) in unit.diagnostics().iter().zip([
-            (
-                25,
-                31,
-                "borrow result source requires an unsupported receiver or inout continuation",
-            ),
-            (
-                88,
-                99,
-                "caller borrow result continuation is not yet proven",
-            ),
-        ]) {
-            assert_eq!(diagnostic.code().to_string(), "L0164");
-            assert_eq!(diagnostic.message(), message);
-            let span = diagnostic.primary_span();
-            assert_eq!(
-                (span.source_id(), span.start(), span.end()),
-                (observed.parsed.source_id(), start, end)
-            );
-        }
+        let [diagnostic] = unit.diagnostics() else {
+            panic!("expected 1 diagnostic, got {:?}", unit.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert_eq!(
+            diagnostic.message(),
+            "caller borrow result continuation is not yet proven"
+        );
+        let span = diagnostic.primary_span();
+        assert_eq!(
+            (span.source_id(), span.start(), span.end()),
+            (observed.parsed.source_id(), 88, 99)
+        );
         assert!(unit.loan_action_observations().is_empty());
         assert!(unit.receiver_call_return_ends().is_empty());
     }

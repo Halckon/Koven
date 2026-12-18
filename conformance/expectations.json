@@ -1187,30 +1187,17 @@
       "expected_bytes": 4
     },
     "q17_generic_class": {
-      "kind": "compile_fail",
+      "kind": "run_ok",
+      "stdout": "x\n",
+      "note": "N09: borrow T from this on generic class instance methods runs in both public entry modes",
       "source_sha256": "56706217ae22b7063ed3c9d23d6ecd4505918f8c562866eaab22c8cafe934761",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "diagnostic": "L0164",
-      "oracle_origin": "baseline_diagnostic_audited",
-      "oracle_derivation": "borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09)",
-      "diagnostic_ranges": [
-        [
-          "L0164",
-          1,
-          43,
-          1,
-          49
-        ],
-        [
-          "L0164",
-          2,
-          49,
-          2,
-          56
-        ]
-      ],
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "Holder('x').get() returns borrow String from this; println(h.get()) prints 'x'",
       "source_lines": 2,
-      "source_bytes": 134
+      "source_bytes": 134,
+      "expected_lines": 1,
+      "expected_bytes": 2
     },
     "q18_value_class_generic": {
       "kind": "run_ok",

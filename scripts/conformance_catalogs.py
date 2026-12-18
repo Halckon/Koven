@@ -462,7 +462,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "q14_when_subjectless": "x = 5 fails x < 3 and matches second guard x < 7 -> 'mid'",
     "q15_borrow_param_string_list": "total(listOf('a', 'b')) counts 2 elements; 2 == 2 prints 'borrow-list'",
     "q16_interface_static": "Dog.name() returns 'dog' via static interface implementation dispatch",
-    "q17_generic_class": "borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09)",
+    "q17_generic_class": "Holder('x').get() returns borrow String from this; println(h.get()) prints 'x'",
     "q19_deep_return_cleanup": "f(true) drops inner b ('b') then outer a ('a') on early return; f(false) drops a ('a') -> 'b\\na\\na\\n'",
     "q20_replace_field": "replace(&b.s, 'new') returns previous field value 'old' and updates b.s to 'new'",
     "r01_bogus_member": "calling nonexistent method Int.fooBar() emits UNRESOLVED_NAME L0080",

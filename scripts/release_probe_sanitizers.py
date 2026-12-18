@@ -16,7 +16,7 @@ from release_program_sanitizers import (
 )
 
 FROZEN_BASELINE_SHA256 = "b75deee477fca8b27f26b361753311c9be1dec00fbc707feeb7bf2af43bd15d0"
-FROZEN_PROBE_CLASSIFICATION_SHA256 = "01e375ab4eb447b854c24d7c9af949d318ec9cd909c3ef1974bf3e2b1a021f25"
+FROZEN_PROBE_CLASSIFICATION_SHA256 = "e618cc89b5430921d3985cdd02e8e20af3130de7fd9c8c9b38b6037cbff14ae2"
 RUN_OK_EXPORT_TEST = "native_sanitizer_tests::conformance::v1_run_ok_probe_batch_exports_verified_ir"
 RUN_OK_BATCH = "run-ok-probes"
 BUILD_RUN_OK_EXPORTER = (
