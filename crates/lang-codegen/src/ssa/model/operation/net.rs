@@ -1,9 +1,14 @@
 //! SPEC-0927：`koven.net` 宿主原语在 SSA 中的操作数形态。
 //!
-//! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端口编码与描述符是 Koven
-//! `Long`/`Int` 标量；`NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan
-//! 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
-//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。
+//! `V` 是值（refine 阶段为 slot，SSA 为 `ValueId`）。地址字、端点字与描述符是 Koven `Long`
+//! 标量（端点字 `family_port` 自 SPEC-1033 起为 `scope << 32 | family << 16 | port`）；
+//! `NetHandle` 只由 `Adopt` 产出、由 `Close` 按值消费。`LocalAddr` 以 loan 交付：token 共享借用、地址数组独占借用，调用结束即归还（SPEC-0927 §3）。SPEC-0992（NET2）追加
+//! 数据报的 `UdpOpen`、`SendTo` 与带两个独占数组 loan 的 `ReceiveFrom`。SPEC-1031（NET3）追加带
+//! 半开区间 `[start, end)` 的 `WriteRange`、`ReadRange`、`SendToRange`、`Send` 与 `UdpConnect`；
+//! SPEC-1032（NET3）追加不取 token 的 `Resolve`：主机名为 String 共享 loan，地址数组为独占 loan。
+//! SPEC-1034（NET3 超时运行时）追加只取 Long 时长的 `Deadline` 与五个带绝对截止时间（Long 纳秒）的
+//! 形态：`TcpConnectTimed`、`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`；loan 规则
+//! 与各自的无时限形态相同，截止时间是最后一个值操作数。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +54,81 @@ pub(crate) enum NetCall<L, V> {
     /// NET2 `netReceiveFrom(handle, &buffer, &raw)`：共享借用 token，独占借用调用方数组与地址
     /// 数组（两个互不别名的 loan）；取走一个数据报，返回写入计数或负状态码。
     ReceiveFrom { handle: L, buffer: L, raw: L },
+    /// NET3 `netWriteRange(handle, bytes, start, end)`：同 `Write`，只发送 `bytes[start, end)`。
+    WriteRange {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+    },
+    /// NET3 `netReadRange(handle, &buffer, start, end)`：同 `Read`，只写 `buffer[start, end)`。
+    ReadRange {
+        handle: L,
+        buffer: L,
+        start: V,
+        end: V,
+    },
+    /// NET3 `netSendToRange(handle, bytes, start, end, high, low, familyPort)`：同 `SendTo`，把
+    /// `bytes[start, end)` 作为一个数据报发出。
+    SendToRange {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+        high: V,
+        low: V,
+        family_port: V,
+    },
+    /// NET3 `netUdpConnect(high, low, familyPort)`：数据报 socket、选项、一次 connect；返回描述符或
+    /// 负状态码，失败时描述符已关闭。
+    UdpConnect { high: V, low: V, family_port: V },
+    /// NET3 `netSend(handle, bytes, start, end)`：已连接数据报 socket 上把 `bytes[start, end)` 作为
+    /// 一个数据报发往对端；返回发送计数或负状态码。
+    Send {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+    },
+    /// NET3 `netResolve(host, &raw)`：共享借用 String 主机名、独占借用地址数组，一次 getaddrinfo 把
+    /// 去重后的地址逐条写入数组；返回条数或负状态码。不保留任一 loan。
+    Resolve { host: L, raw: L },
+    /// SPEC-1034 `netDeadline(timeoutNanos)`：读单调时钟，返回绝对截止时间（纳秒，饱和加法）或负状态码。
+    Deadline { timeout: V },
+    /// SPEC-1034 `netTcpConnectTimed(high, low, familyPort, deadline)`：非阻塞 connect、poll、`SO_ERROR`；
+    /// 到期返回 -11，描述符已关闭。
+    TcpConnectTimed {
+        high: V,
+        low: V,
+        family_port: V,
+        deadline: V,
+    },
+    /// SPEC-1034 `netAcceptTimed(handle, deadline)`：同 `Accept`，到期返回 -11。
+    AcceptTimed { handle: L, deadline: V },
+    /// SPEC-1034 `netReadTimed(handle, &buffer, start, end, deadline)`：同 `ReadRange`，到期返回 -11。
+    ReadTimed {
+        handle: L,
+        buffer: L,
+        start: V,
+        end: V,
+        deadline: V,
+    },
+    /// SPEC-1034 `netWriteTimed(handle, bytes, start, end, deadline)`：同 `WriteRange`，到期且无进度
+    /// 返回 -11。
+    WriteTimed {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+        deadline: V,
+    },
+    /// SPEC-1034 `netReceiveFromTimed(handle, &buffer, &raw, deadline)`：同 `ReceiveFrom`，到期返回 -11。
+    ReceiveFromTimed {
+        handle: L,
+        buffer: L,
+        raw: L,
+        deadline: V,
+    },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -141,6 +221,124 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 buffer: loan(buffer)?,
                 raw: loan(raw)?,
             },
+            Self::WriteRange {
+                handle,
+                bytes,
+                start,
+                end,
+            } => NetCall::WriteRange {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
+            Self::ReadRange {
+                handle,
+                buffer,
+                start,
+                end,
+            } => NetCall::ReadRange {
+                handle: loan(handle)?,
+                buffer: loan(buffer)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
+            Self::SendToRange {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+            } => NetCall::SendToRange {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::UdpConnect {
+                high,
+                low,
+                family_port,
+            } => NetCall::UdpConnect {
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+            },
+            Self::Send {
+                handle,
+                bytes,
+                start,
+                end,
+            } => NetCall::Send {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+            },
+            Self::Resolve { host, raw } => NetCall::Resolve {
+                host: loan(host)?,
+                raw: loan(raw)?,
+            },
+            Self::Deadline { timeout } => NetCall::Deadline {
+                timeout: value(timeout)?,
+            },
+            Self::TcpConnectTimed {
+                high,
+                low,
+                family_port,
+                deadline,
+            } => NetCall::TcpConnectTimed {
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+                deadline: value(deadline)?,
+            },
+            Self::AcceptTimed { handle, deadline } => NetCall::AcceptTimed {
+                handle: loan(handle)?,
+                deadline: value(deadline)?,
+            },
+            Self::ReadTimed {
+                handle,
+                buffer,
+                start,
+                end,
+                deadline,
+            } => NetCall::ReadTimed {
+                handle: loan(handle)?,
+                buffer: loan(buffer)?,
+                start: value(start)?,
+                end: value(end)?,
+                deadline: value(deadline)?,
+            },
+            Self::WriteTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                deadline,
+            } => NetCall::WriteTimed {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+                deadline: value(deadline)?,
+            },
+            Self::ReceiveFromTimed {
+                handle,
+                buffer,
+                raw,
+                deadline,
+            } => NetCall::ReceiveFromTimed {
+                handle: loan(handle)?,
+                buffer: loan(buffer)?,
+                raw: loan(raw)?,
+                deadline: value(deadline)?,
+            },
         })
     }
 
@@ -170,6 +368,11 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 low,
                 family_port,
             }
+            | Self::UdpConnect {
+                high,
+                low,
+                family_port,
+            }
             | Self::SendTo {
                 high,
                 low,
@@ -179,31 +382,81 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::Adopt { descriptor } => vec![descriptor],
             Self::Close { handle } => vec![handle],
             Self::Write { offset, .. } => vec![offset],
+            Self::WriteRange { start, end, .. }
+            | Self::ReadRange { start, end, .. }
+            | Self::Send { start, end, .. } => vec![start, end],
+            Self::SendToRange {
+                start,
+                end,
+                high,
+                low,
+                family_port,
+                ..
+            } => vec![start, end, high, low, family_port],
+            Self::Deadline { timeout } => vec![timeout],
+            Self::TcpConnectTimed {
+                high,
+                low,
+                family_port,
+                deadline,
+            } => vec![high, low, family_port, deadline],
+            Self::AcceptTimed { deadline, .. } | Self::ReceiveFromTimed { deadline, .. } => {
+                vec![deadline]
+            }
+            Self::ReadTimed {
+                start,
+                end,
+                deadline,
+                ..
+            }
+            | Self::WriteTimed {
+                start,
+                end,
+                deadline,
+                ..
+            } => vec![start, end, deadline],
             Self::LocalAddr { .. }
             | Self::Accept { .. }
             | Self::Read { .. }
             | Self::ShutdownWrite { .. }
             | Self::PeerAddr { .. }
-            | Self::ReceiveFrom { .. } => Vec::new(),
+            | Self::ReceiveFrom { .. }
+            | Self::Resolve { .. } => Vec::new(),
         }
     }
 
-    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 共享，其余独占；
-    /// `ReceiveFrom` 先调用方数组、后地址数组）。
+    /// 借用操作数（token 共享借用在前，字节数组借用在后：`Write`/`SendTo` 与 NET3 的
+    /// `WriteRange`/`SendToRange`/`Send` 共享，其余独占；`ReceiveFrom` 先调用方数组、后地址数组；
+    /// `Resolve` 先 String 主机名、后地址数组）。
     pub(crate) fn loans(self) -> Vec<L> {
         match self {
             Self::LocalAddr { handle, raw }
             | Self::Read { handle, raw }
-            | Self::PeerAddr { handle, raw } => vec![handle, raw],
-            Self::Write { handle, bytes, .. } | Self::SendTo { handle, bytes, .. } => {
-                vec![handle, bytes]
+            | Self::PeerAddr { handle, raw }
+            | Self::Resolve { host: handle, raw } => vec![handle, raw],
+            Self::Write { handle, bytes, .. }
+            | Self::SendTo { handle, bytes, .. }
+            | Self::WriteRange { handle, bytes, .. }
+            | Self::SendToRange { handle, bytes, .. }
+            | Self::Send { handle, bytes, .. } => vec![handle, bytes],
+            Self::ReadRange { handle, buffer, .. } | Self::ReadTimed { handle, buffer, .. } => {
+                vec![handle, buffer]
             }
+            Self::WriteTimed { handle, bytes, .. } => vec![handle, bytes],
             Self::ReceiveFrom {
                 handle,
                 buffer,
                 raw,
+            }
+            | Self::ReceiveFromTimed {
+                handle,
+                buffer,
+                raw,
+                ..
             } => vec![handle, buffer, raw],
-            Self::Accept { handle } | Self::ShutdownWrite { handle } => vec![handle],
+            Self::Accept { handle }
+            | Self::ShutdownWrite { handle }
+            | Self::AcceptTimed { handle, .. } => vec![handle],
             _ => Vec::new(),
         }
     }
@@ -227,6 +480,18 @@ impl<L, V> NetCall<L, V> {
             Self::UdpOpen { .. } => "net.udp_open ",
             Self::SendTo { .. } => "net.send_to ",
             Self::ReceiveFrom { .. } => "net.receive_from ",
+            Self::WriteRange { .. } => "net.write_range ",
+            Self::ReadRange { .. } => "net.read_range ",
+            Self::SendToRange { .. } => "net.send_to_range ",
+            Self::UdpConnect { .. } => "net.udp_connect ",
+            Self::Send { .. } => "net.send ",
+            Self::Resolve { .. } => "net.resolve ",
+            Self::Deadline { .. } => "net.deadline ",
+            Self::TcpConnectTimed { .. } => "net.tcp_connect_timed ",
+            Self::AcceptTimed { .. } => "net.accept_timed ",
+            Self::ReadTimed { .. } => "net.read_timed ",
+            Self::WriteTimed { .. } => "net.write_timed ",
+            Self::ReceiveFromTimed { .. } => "net.receive_from_timed ",
         }
     }
 }

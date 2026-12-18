@@ -16,26 +16,36 @@ SPEC.loader.exec_module(Z)
 
 class V1FreezeAuditTests(unittest.TestCase):
     def test_z9_live_conformance_expectations_audit_and_clean_target(self):
-        """Z9 验收第一步：只读核对真实 conformance/expectations.json 并检出内部产物引用与内嵌 known_unimplemented。"""
+        """Z9 验收：真实 conformance/expectations.json 仅保留目标可观测合同，外部登记表承载 known_unimplemented。"""
+        import json
+
         live = Z.audit_conformance_expectations(REPO_ROOT / "conformance" / "expectations.json")
         self.assertGreater(live.total_entries, 50)
-        # 仅保留 SPEC-0946/N03 阻塞的 z37_nullable_scalar_field 为 known_unimplemented；Z9 仍因内部标记不清洁。
-        self.assertEqual(list(live.known_unimplemented_ids), ["probes/z37_nullable_scalar_field"])
-        self.assertGreater(len(live.internal_marker_ids), 0)
-        self.assertGreater(len(live.diagnostic_symbol_ids), 0)
-        self.assertFalse(live.is_z9_clean)
+        self.assertEqual(live.known_unimplemented_ids, ())
+        self.assertEqual(live.internal_marker_ids, ())
+        self.assertEqual(live.diagnostic_symbol_ids, ())
+        self.assertTrue(live.is_z9_clean)
 
-        clean_matrix = {
-            "schema": "koven.conformance-expectations.v2",
+        reg_path = REPO_ROOT / "conformance" / "known_unimplemented.json"
+        self.assertTrue(reg_path.is_file())
+        registry = json.loads(reg_path.read_text(encoding="utf-8"))
+        self.assertEqual(registry.get("schema"), "koven.conformance-known-unimplemented.v1")
+        self.assertEqual(list(registry.get("probes", {}).keys()), ["z37_nullable_scalar_field"])
+        self.assertEqual(registry.get("programs", {}), {})
+
+        dirty_matrix = {
+            "schema": "koven.conformance-expectations.v1",
             "probes": {
-                "ok_case": {"kind": "run_ok", "stdout": "hi\n"},
-                "err_case": {"kind": "compile_fail", "diagnostic": "L0084"},
+                "bad_unimpl": {"kind": "known_unimplemented", "allowed_markers": ["BE:UnsupportedNode"]},
+                "bad_sym": {"kind": "compile_fail", "diagnostic": "L0084", "diagnostic_symbol": "TYPE_MISMATCH"},
             },
             "programs": {},
         }
-        clean = Z.audit_conformance_expectations_data(clean_matrix)
-        self.assertTrue(clean.is_z9_clean)
-        self.assertEqual(2, clean.total_entries)
+        dirty = Z.audit_conformance_expectations_data(dirty_matrix)
+        self.assertFalse(dirty.is_z9_clean)
+        self.assertEqual(dirty.known_unimplemented_ids, ("probes/bad_unimpl",))
+        self.assertEqual(dirty.internal_marker_ids, ("probes/bad_unimpl",))
+        self.assertEqual(dirty.diagnostic_symbol_ids, ("probes/bad_sym",))
 
     def test_z4_hashable_opaque_in_v1(self):
         self.assertIsNone(Z.check_z4_hashable_usage("structural_derive"))

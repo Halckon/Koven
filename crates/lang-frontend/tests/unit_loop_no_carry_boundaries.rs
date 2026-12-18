@@ -124,21 +124,16 @@ fn ordinary_no_carry_rejects_unsealed_control_and_resource_boundaries() {
                     check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
                         .unwrap()
                 });
+                // v0.94 起这些形状由通用 R-loop 接受（SPEC-1021），但都不在 no-carry 选择域内，
+                // 不得发布部分 no-carry 证明。
                 assert!(
-                    result
-                        .diagnostics()
-                        .iter()
-                        .any(|d| d.code().to_string() == "L0164"),
+                    result.diagnostics().is_empty(),
                     "{name}/{rooted}: {:?}",
                     result.diagnostics()
                 );
                 assert!(
                     result.no_carry_loops().is_empty(),
                     "no partial or failed capability"
-                );
-                assert!(
-                    result.borrow_results().bindings().is_empty(),
-                    "atomic failed core result"
                 );
                 if let Some(prior) = previous.as_ref() {
                     assert_eq!(prior, &result);
@@ -161,17 +156,18 @@ fn ordinary_no_carry_siblings_keep_identities_and_global_failure_revokes_all() {
         (true, Some(1)),
     ] {
         let rejected = rejected_at.is_some();
+        // v0.94 起 `continue` 合法（SPEC-1021）；非法兄弟改为从借用形参移出（L0133）。
+        let second_source = if same_source { "source" } else { "other" };
         let first_tail = if rejected_at == Some(0) {
-            ";continue"
+            ";val moved=source".to_owned()
         } else {
-            ""
+            String::new()
         };
         let second_tail = if rejected_at == Some(1) {
-            ";continue"
+            format!(";val moved={second_source}")
         } else {
-            ""
+            String::new()
         };
-        let second_source = if same_source { "source" } else { "other" };
         let text = format!(
             "fun view(source:String):borrow String from source=source\nfun observe(item:String):Unit {{}}\nfun run(source:String,other:String,flag:Boolean):Unit {{while(flag){{borrow val first=view(source);observe(first){first_tail}}};while(flag){{borrow val second=view({second_source});observe(second){second_tail}}}}}"
         );

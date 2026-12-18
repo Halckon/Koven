@@ -95,7 +95,7 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
 /// 地址数组，只返回状态码；`netAccept` 共享借用监听 token，只返回描述符或状态码。
 #[test]
 fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
-    use super::BuiltinType::{Int, Long};
+    use super::BuiltinType::{Int, Long, String};
     use PrimitiveOperandType::{Builtin as B, Bytes, NetHandle};
     for kind in [
         StandardPrimitiveKind::NetTcpOpen,
@@ -111,29 +111,63 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetUdpOpen,
         StandardPrimitiveKind::NetSendTo,
         StandardPrimitiveKind::NetReceiveFrom,
+        StandardPrimitiveKind::NetWriteRange,
+        StandardPrimitiveKind::NetReadRange,
+        StandardPrimitiveKind::NetSendToRange,
+        StandardPrimitiveKind::NetUdpConnect,
+        StandardPrimitiveKind::NetSend,
+        StandardPrimitiveKind::NetResolve,
+        StandardPrimitiveKind::NetDeadline,
+        StandardPrimitiveKind::NetTcpConnectTimed,
+        StandardPrimitiveKind::NetAcceptTimed,
+        StandardPrimitiveKind::NetReadTimed,
+        StandardPrimitiveKind::NetWriteTimed,
+        StandardPrimitiveKind::NetReceiveFromTimed,
     ] {
         let (params, result) = kind.signature();
-        // NET2 的 `netSendTo` 取 token、数组与三个地址标量。
-        assert!(!params.is_empty() && params.len() <= 5);
+        // NET3 的 `netSendToRange` 取 token、数组、两个区间端点与三个地址标量。
+        assert!(!params.is_empty() && params.len() <= 7);
         let local_addr = matches!(
             kind,
             StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr
         );
-        let read = kind == StandardPrimitiveKind::NetRead;
-        let receive = kind == StandardPrimitiveKind::NetReceiveFrom;
+        let read = matches!(
+            kind,
+            StandardPrimitiveKind::NetRead
+                | StandardPrimitiveKind::NetReadRange
+                | StandardPrimitiveKind::NetReadTimed
+        );
+        let receive = matches!(
+            kind,
+            StandardPrimitiveKind::NetReceiveFrom | StandardPrimitiveKind::NetReceiveFromTimed
+        );
+        // NET3 的 `netResolve` 是唯一借用 String 的网络原语（主机名），不取 token。
+        let resolve = kind == StandardPrimitiveKind::NetResolve;
+        assert_eq!(
+            params.iter().any(|param| matches!(param, B(String))),
+            resolve
+        );
         let send = matches!(
             kind,
-            StandardPrimitiveKind::NetWrite | StandardPrimitiveKind::NetSendTo
+            StandardPrimitiveKind::NetWrite
+                | StandardPrimitiveKind::NetSendTo
+                | StandardPrimitiveKind::NetWriteRange
+                | StandardPrimitiveKind::NetSendToRange
+                | StandardPrimitiveKind::NetSend
+                | StandardPrimitiveKind::NetWriteTimed
         );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
-            local_addr || read || receive || send
+            local_addr || read || receive || send || resolve
         );
-        assert_eq!(kind.exclusive_operand(1), local_addr || read || receive);
-        // 只有 NET2 的接收原语有第二个独占数组。
+        assert_eq!(
+            kind.exclusive_operand(1),
+            local_addr || read || receive || resolve
+        );
+        // 只有 NET2 的接收原语（及其 SPEC-1034 带时限形态）有第二个独占数组。
         assert_eq!(kind.exclusive_operand(2), receive);
         assert!(!kind.exclusive_operand(0));
-        assert!(!(3..6).any(|index| kind.exclusive_operand(index)));
+        assert!(!(3..8).any(|index| kind.exclusive_operand(index)));
         let takes_token = params.iter().any(|param| matches!(param, NetHandle));
         assert_eq!(
             takes_token,
@@ -148,6 +182,14 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                     | StandardPrimitiveKind::NetPeerAddr
                     | StandardPrimitiveKind::NetSendTo
                     | StandardPrimitiveKind::NetReceiveFrom
+                    | StandardPrimitiveKind::NetWriteRange
+                    | StandardPrimitiveKind::NetReadRange
+                    | StandardPrimitiveKind::NetSendToRange
+                    | StandardPrimitiveKind::NetSend
+                    | StandardPrimitiveKind::NetAcceptTimed
+                    | StandardPrimitiveKind::NetReadTimed
+                    | StandardPrimitiveKind::NetWriteTimed
+                    | StandardPrimitiveKind::NetReceiveFromTimed
             )
         );
         assert_eq!(
@@ -168,4 +210,10 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             assert!(matches!(result, B(Long)));
         }
     }
+    // SPEC-1033 与 SPEC-1034 合流：带时限的 connect 与无时限形态取同一个 Long 端点字
+    // （`scope << 32 | family << 16 | port`），末尾再取 Long 截止时间。
+    let (plain, _) = StandardPrimitiveKind::NetTcpConnect.signature();
+    let (timed, _) = StandardPrimitiveKind::NetTcpConnectTimed.signature();
+    assert!(matches!(plain[2], B(Long)));
+    assert!(matches!(timed[2], B(Long)) && matches!(timed[3], B(Long)));
 }

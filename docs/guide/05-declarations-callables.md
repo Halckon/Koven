@@ -1,8 +1,8 @@
-# Koven v0.94：声明与 Callable
+# Koven v0.96：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -137,7 +137,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 |---|---|
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
 | receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`，以及 `Map<K, V>`、`MutableMap<K, V>`（v0.91）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
-| 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.94；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
+| 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.96；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
 | receiver mode | 只允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；receiver 以 Borrow 交付 |
 | 结果 | 普通 owned 值；或仅对 N1a 范围扩展函数使用的 `carrier_return`（`from this`） |
 

@@ -534,6 +534,99 @@ impl Builder<'_, '_> {
                     raw: *raw,
                 })
             }
+            // NET3：区间端点与地址标量读出为值；token 与数组以 loan 交付（区间读的数组为独占 loan）。
+            (StandardPrimitiveKind::NetWriteRange, [handle, bytes, start, end]) => {
+                ROp::Net(NetCall::WriteRange {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReadRange, [handle, buffer, start, end]) => {
+                ROp::Net(NetCall::ReadRange {
+                    handle: *handle,
+                    buffer: *buffer,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
+            (
+                StandardPrimitiveKind::NetSendToRange,
+                [handle, bytes, start, end, high, low, family_port],
+            ) => ROp::Net(NetCall::SendToRange {
+                handle: *handle,
+                bytes: *bytes,
+                start: self.text_index_slot(*start, span)?,
+                end: self.text_index_slot(*end, span)?,
+                high: self.text_index_slot(*high, span)?,
+                low: self.text_index_slot(*low, span)?,
+                family_port: self.text_index_slot(*family_port, span)?,
+            }),
+            (StandardPrimitiveKind::NetUdpConnect, [high, low, family_port]) => {
+                ROp::Net(NetCall::UdpConnect {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetSend, [handle, bytes, start, end]) => {
+                ROp::Net(NetCall::Send {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                })
+            }
+            // NET3：主机名与地址数组都以 loan 交付（String 共享、数组独占）。
+            (StandardPrimitiveKind::NetResolve, [host, raw]) => ROp::Net(NetCall::Resolve {
+                host: *host,
+                raw: *raw,
+            }),
+            // SPEC-1034：时长与截止时间读出为 Long 值；loan 同各自的无时限形态。
+            (StandardPrimitiveKind::NetDeadline, [timeout]) => ROp::Net(NetCall::Deadline {
+                timeout: self.text_index_slot(*timeout, span)?,
+            }),
+            (StandardPrimitiveKind::NetTcpConnectTimed, [high, low, family_port, deadline]) => {
+                ROp::Net(NetCall::TcpConnectTimed {
+                    high: self.text_index_slot(*high, span)?,
+                    low: self.text_index_slot(*low, span)?,
+                    family_port: self.text_index_slot(*family_port, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetAcceptTimed, [handle, deadline]) => {
+                ROp::Net(NetCall::AcceptTimed {
+                    handle: *handle,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReadTimed, [handle, buffer, start, end, deadline]) => {
+                ROp::Net(NetCall::ReadTimed {
+                    handle: *handle,
+                    buffer: *buffer,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetWriteTimed, [handle, bytes, start, end, deadline]) => {
+                ROp::Net(NetCall::WriteTimed {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
+            (StandardPrimitiveKind::NetReceiveFromTimed, [handle, buffer, raw, deadline]) => {
+                ROp::Net(NetCall::ReceiveFromTimed {
+                    handle: *handle,
+                    buffer: *buffer,
+                    raw: *raw,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

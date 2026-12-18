@@ -38,7 +38,7 @@ def check_results(needs, event, ref, reuse_verified=False):
     full = rust and (event == "pull_request" or force)
     preview = (outputs["preview"] == "true" or force) and full
     required = {"rust-size": True, "dependencies": True, "docs": docs_only or outputs["docs"] == "true" or force or event == "pull_request", "fmt": rust,
-                "clippy": full, "test": full, "test-d10": full, "test-e2": full, "editors": outputs["editors"] == "true" or force}
+                "clippy": full, "test": full, "test-d10": full, "test-e2": full, "test-net-scope": full, "editors": outputs["editors"] == "true" or force}
     required["test-macos-d10-e2"] = full and macos
     for phase in ("produce", "consume"):
         required[f"preview-linux-{phase}"] = preview

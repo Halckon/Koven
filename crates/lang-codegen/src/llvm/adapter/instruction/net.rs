@@ -137,6 +137,175 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 let extra = [address.into(), address_length.into()];
                 self.call_with_bytes(helper, handle, buffer, &extra, &name)?
             }
+            // NET3：区间端点以 i32 交付，helper 先按数组真实长度复查区间（纵深防御）。
+            NetCall::WriteRange {
+                handle,
+                bytes,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.write_range;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::ReadRange {
+                handle,
+                buffer,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.read_range;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, buffer, &extra, &name)?
+            }
+            NetCall::SendToRange {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send_to_range;
+                let extra = [
+                    self.int_value(start)?.into(),
+                    self.int_value(end)?.into(),
+                    self.int_value(high)?.into(),
+                    self.int_value(low)?.into(),
+                    self.int_value(family_port)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::UdpConnect {
+                high,
+                low,
+                family_port,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.udp_connect,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            // NET3：主机名按 String view 的字节指针与长度交付，地址数组同 `LocalAddr`；helper 不保留
+            // 任何指针。
+            NetCall::Resolve { host, raw } => {
+                let helper = self.dependencies.runtime.nets()?.resolve;
+                let view = self.string_view(EntityId::Loan(host))?;
+                let (address, address_length) = self.byte_array_parts(raw, &name)?;
+                let address_length = self.builder.build_int_s_extend_or_bit_cast(
+                    address_length,
+                    self.context.i64_type(),
+                    &format!("{name}.raw_length"),
+                )?;
+                let host_length = self.builder.build_int_s_extend_or_bit_cast(
+                    view.length(),
+                    self.context.i64_type(),
+                    &format!("{name}.host_length"),
+                )?;
+                self.call_integer(
+                    helper,
+                    &[
+                        view.bytes().into(),
+                        host_length.into(),
+                        address.into(),
+                        address_length.into(),
+                    ],
+                    &name,
+                )?
+            }
+            NetCall::Send {
+                handle,
+                bytes,
+                start,
+                end,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send;
+                let extra = [self.int_value(start)?.into(), self.int_value(end)?.into()];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            // SPEC-1034：截止时间是 i64 纳秒，作为各 helper 的最后一个实参。
+            NetCall::Deadline { timeout } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(nets.deadline, &[self.int_value(timeout)?.into()], &name)?
+            }
+            NetCall::TcpConnectTimed {
+                high,
+                low,
+                family_port,
+                deadline,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                self.call_integer(
+                    nets.tcp_connect_timed,
+                    &[
+                        self.int_value(high)?.into(),
+                        self.int_value(low)?.into(),
+                        self.int_value(family_port)?.into(),
+                        self.int_value(deadline)?.into(),
+                    ],
+                    &name,
+                )?
+            }
+            NetCall::AcceptTimed { handle, deadline } => {
+                let helper = self.dependencies.runtime.nets()?.accept_timed;
+                let descriptor = self.loaned_descriptor(handle, &name)?;
+                let deadline = self.int_value(deadline)?;
+                self.call_integer(helper, &[descriptor.into(), deadline.into()], &name)?
+            }
+            NetCall::ReadTimed {
+                handle,
+                buffer: bytes,
+                start,
+                end,
+                deadline,
+            }
+            | NetCall::WriteTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                deadline,
+            } => {
+                let nets = self.dependencies.runtime.nets()?;
+                let helper = if matches!(call, NetCall::ReadTimed { .. }) {
+                    nets.read_timed
+                } else {
+                    nets.write_timed
+                };
+                let extra = [
+                    self.int_value(start)?.into(),
+                    self.int_value(end)?.into(),
+                    self.int_value(deadline)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::ReceiveFromTimed {
+                handle,
+                buffer,
+                raw,
+                deadline,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.receive_from_timed;
+                let (address, address_length) = self.byte_array_parts(raw, &name)?;
+                let address_length = self.builder.build_int_s_extend_or_bit_cast(
+                    address_length,
+                    self.context.i64_type(),
+                    &format!("{name}.raw_length"),
+                )?;
+                let extra = [
+                    address.into(),
+                    address_length.into(),
+                    self.int_value(deadline)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, buffer, &extra, &name)?
+            }
         };
         self.values.insert(*result, value.into());
         Ok(())

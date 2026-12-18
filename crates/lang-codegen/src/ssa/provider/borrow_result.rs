@@ -24,6 +24,7 @@ mod nullable_presence;
 mod parsed_source_work;
 #[cfg(test)]
 mod prefix_scan_work;
+mod r_loop;
 mod range_prefix;
 mod string_result_observers;
 use super::{
@@ -860,6 +861,8 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
         match policy {
+            Some(ordinary_local::Policy::Scoped)
+                if r_loop::is_proven_r_loop_binding(file, typed, owned, fact, &scope_indexes) => {}
             Some(ordinary_local::Policy::Scoped) => {
                 let (mut observers, loops) = nullable
                     .take(file, names, typed, owned, fact)

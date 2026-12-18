@@ -146,7 +146,7 @@ fn invariant_continue_keeps_sources_analyses_and_failures_separate() {
     }
     for body in [
         r#"val local = held; continue"#,
-        r#"borrow val alias = held; continue"#,
+        r#"borrow val alias = if (flag) held else held; continue"#,
         r#"var root = "inner"; val old = replace(&root, held); continue"#,
     ] {
         let text = format!(

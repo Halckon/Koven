@@ -1,6 +1,6 @@
 # Koven v0.93：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：frozen（v0.93 快照） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.93） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
 本页是现行 Koven v0.93 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
@@ -372,21 +372,21 @@ fun main(): Unit {
 
 ## v0.44 启用边界
 
-历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.44 归档](../../guides/v0.44/15-conformance-and-staging.md#v044-启用边界)与[启用账本](../../migrations/v0.44-enablement.md)。
+历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.44 归档](../../../archive/guides/v0.44/15-conformance-and-staging.md#v044-启用边界)与[启用账本](../../../archive/migrations/v0.44-enablement.md)。
 
 ## v0.45 启用边界
 
 v0.45 启用[单文件 Unit 与 import/root 合同](02-names-files-packages.md#单文件输入与共同名称解析)，并统一单文件与 project 的名称、类型、所有权和代码生成管线；入口选择仍由 [driver 合同](13-program-runtime-standard-library.md#conventional-main)区分，选中同一声明后等价的实际源码集合和环境必须获得相同的接受/拒绝、诊断次序/类别/来源与程序可观察结果（原合法程序的能力不能通过改成两模式共同拒绝来“对齐”）。
 
-**生产入口切换强制验收门槛**（由 [SPEC-0341](../../../specs/active/0341-shared-lowering-core.md) 持续追踪）：切换前必须固定并持续扩展经安全筛选的普通源码回归集合，分别记录两模式不一致数和 `InvalidSsa` 数，二者均降至零；保留原成功能力和真实失败样例，不得删除测试、缩小源集合或隐藏差异来满足门槛。该一致性不要求内部 ID 或 SSA 文本逐字相等；verifier、资源身份与动态释放证据仍各自验收；规范正式启用和实现切换完成分别记录，未完成路径继续记缺陷。完整历史上下文见 [v0.45 归档](../../guides/v0.45/15-conformance-and-staging.md#v045-启用边界)与[启用账本](../../migrations/v0.45-enablement.md)。
+**生产入口切换强制验收门槛**（由 [SPEC-0341](../../../specs/active/0341-shared-lowering-core.md) 持续追踪）：切换前必须固定并持续扩展经安全筛选的普通源码回归集合，分别记录两模式不一致数和 `InvalidSsa` 数，二者均降至零；保留原成功能力和真实失败样例，不得删除测试、缩小源集合或隐藏差异来满足门槛。该一致性不要求内部 ID 或 SSA 文本逐字相等；verifier、资源身份与动态释放证据仍各自验收；规范正式启用和实现切换完成分别记录，未完成路径继续记缺陷。完整历史上下文见 [v0.45 归档](../../../archive/guides/v0.45/15-conformance-and-staging.md#v045-启用边界)与[启用账本](../../../archive/migrations/v0.45-enablement.md)。
 
 ## v0.46 启用边界
 
-历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.46 归档](../../guides/v0.46/15-conformance-and-staging.md#v046-启用边界)与[启用账本](../../migrations/v0.46-enablement.md)。
+历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.46 归档](../../../archive/guides/v0.46/15-conformance-and-staging.md#v046-启用边界)与[启用账本](../../../archive/migrations/v0.46-enablement.md)。
 
 ## v0.47 启用边界
 
-历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.47 归档](../../guides/v0.47/15-conformance-and-staging.md#v047-启用边界)与[启用账本](../../migrations/v0.47-enablement.md)。
+历史里程碑边界已冻结归档，完整正文与验收依据见 [v0.47 归档](../../../archive/guides/v0.47/15-conformance-and-staging.md#v047-启用边界)与[启用账本](../../../archive/migrations/v0.47-enablement.md)。
 
 ## v0.72 启用边界
 
@@ -395,7 +395,7 @@ v0.72 继承 v0.71，[无 expected type 的无参 lambda](03-types-generics.md) 
 读取同一 R。Phase 2–4 覆盖只有 return、早退 return 与尾值汇合、裸 return、嵌套 lambda 隔离、混型 L0089、
 只 abort 的 lambda 仍为 L0140，以及 `thread(move { ...; return v })`；无 expected 的 `return null` 仍为 L0083。
 
-其余历史版本（v0.40–v0.43、v0.48–v0.71）的迁移与启用边界均保留于各自归档快照中，见[历史规范索引](../../guides/README.md)与 [Archive](../../README.md)。
+其余历史版本（v0.40–v0.43、v0.48–v0.71）的迁移与启用边界均保留于各自归档快照中，见[历史规范索引](../../../archive/guides/README.md)与 [Archive](../../../archive/README.md)。
 
 ## v0.73 启用边界
 
@@ -501,7 +501,7 @@ v0.90 继承 v0.89：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](1
 （预声明构造；expected 流入直接写出的 `a to b`，否则首个完整 `Pair` 定型；先全部求值再按序插入，重复键替换键与值、位置不变、旧键值各析构一次）
 与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
 （不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
-Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，现已随 E3 交付，单文件与项目两个入口均可原生构建运行（见 [SPEC-0968](../../specs/0968-non-empty-map-of.md)）。
+Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，现已随 E3 交付，单文件与项目两个入口均可原生构建运行（见 [SPEC-0968](../../../archive/specs/0968-non-empty-map-of.md)）。
 
 ## v0.91 启用边界
 

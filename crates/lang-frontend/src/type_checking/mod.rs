@@ -424,6 +424,24 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         (net.udp_open, StandardPrimitiveKind::NetUdpOpen),
         (net.send_to, StandardPrimitiveKind::NetSendTo),
         (net.receive_from, StandardPrimitiveKind::NetReceiveFrom),
+        (net.write_range, StandardPrimitiveKind::NetWriteRange),
+        (net.read_range, StandardPrimitiveKind::NetReadRange),
+        (net.send_to_range, StandardPrimitiveKind::NetSendToRange),
+        (net.udp_connect, StandardPrimitiveKind::NetUdpConnect),
+        (net.send, StandardPrimitiveKind::NetSend),
+        (net.resolve, StandardPrimitiveKind::NetResolve),
+        (net.deadline, StandardPrimitiveKind::NetDeadline),
+        (
+            net.tcp_connect_timed,
+            StandardPrimitiveKind::NetTcpConnectTimed,
+        ),
+        (net.accept_timed, StandardPrimitiveKind::NetAcceptTimed),
+        (net.read_timed, StandardPrimitiveKind::NetReadTimed),
+        (net.write_timed, StandardPrimitiveKind::NetWriteTimed),
+        (
+            net.receive_from_timed,
+            StandardPrimitiveKind::NetReceiveFromTimed,
+        ),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
@@ -634,6 +652,18 @@ mod tests {
             "netUdpOpen",
             "netSendTo",
             "netReceiveFrom",
+            "netWriteRange",
+            "netReadRange",
+            "netSendToRange",
+            "netUdpConnect",
+            "netSend",
+            "netResolve",
+            "netDeadline",
+            "netTcpConnectTimed",
+            "netAcceptTimed",
+            "netReadTimed",
+            "netWriteTimed",
+            "netReceiveFromTimed",
             "stdinReadLine",
             "directoryLoad",
             "processExit",
@@ -815,6 +845,30 @@ mod tests {
             (
                 "netReceiveFrom",
                 super::StandardPrimitiveKind::NetReceiveFrom,
+            ),
+            ("netWriteRange", super::StandardPrimitiveKind::NetWriteRange),
+            ("netReadRange", super::StandardPrimitiveKind::NetReadRange),
+            (
+                "netSendToRange",
+                super::StandardPrimitiveKind::NetSendToRange,
+            ),
+            ("netUdpConnect", super::StandardPrimitiveKind::NetUdpConnect),
+            ("netSend", super::StandardPrimitiveKind::NetSend),
+            ("netResolve", super::StandardPrimitiveKind::NetResolve),
+            ("netDeadline", super::StandardPrimitiveKind::NetDeadline),
+            (
+                "netTcpConnectTimed",
+                super::StandardPrimitiveKind::NetTcpConnectTimed,
+            ),
+            (
+                "netAcceptTimed",
+                super::StandardPrimitiveKind::NetAcceptTimed,
+            ),
+            ("netReadTimed", super::StandardPrimitiveKind::NetReadTimed),
+            ("netWriteTimed", super::StandardPrimitiveKind::NetWriteTimed),
+            (
+                "netReceiveFromTimed",
+                super::StandardPrimitiveKind::NetReceiveFromTimed,
             ),
         ] {
             assert_eq!(

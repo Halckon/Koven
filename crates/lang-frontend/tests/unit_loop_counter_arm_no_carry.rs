@@ -50,6 +50,30 @@ fn check(body: &str, mode: &str, accepted: bool) {
             let unit = observing(on, || {
                 check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap()
             });
+            // v0.94 起 no-carry 选择域外的形状由通用 R-loop 判定（SPEC-1021）：L0164 不再是唯一的
+            // 拒绝理由；有诊断时不发布任何 no-carry 证明。没有诊断时产物必须自洽，单个循环不发布证明，
+            // 并列的兄弟循环中封闭的那个可以发布自己的证明。
+            if !accepted {
+                let diagnostics = unit.diagnostics();
+                assert!(
+                    diagnostics.is_empty()
+                        || diagnostics.iter().any(|d| d.code().to_string() != "L0164"),
+                    "{body}: {diagnostics:?}"
+                );
+                let facts_empty = unit.no_carry_loops().is_empty()
+                    && unit.no_carry_branches().is_empty()
+                    && unit.no_carry_counter_branches().is_empty();
+                if !diagnostics.is_empty() {
+                    assert!(facts_empty, "{body}: failure revokes every capability");
+                } else {
+                    assert!(unit.clone().validate().is_ok(), "{body}");
+                    assert!(
+                        facts_empty || body.matches("while(").count() > 1,
+                        "{body}: unsealed shape published"
+                    );
+                }
+                continue;
+            }
             assert_eq!(
                 unit.diagnostics().is_empty(),
                 accepted,

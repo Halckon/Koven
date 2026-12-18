@@ -301,15 +301,24 @@ fn nothing_typed_calls_end_the_flow() {
 }
 
 #[test]
-fn loop_gates_reach_into_lambda_bodies() {
-    // 前端按词法判断借用局部是否在循环内，外层循环中的 lambda 体也算（L0164）；体的投影继承外层
-    // 的循环上下文，与外层相同地报告范围外（复审 L3b）。
-    for function in [
-        "fun f() { for (i in 0..3) { run({ val r = Res(1); borrow val b = r; look(b) }) } }",
-        "fun f() { for (i in 0..3) { run({ run({ val r = Res(1); borrow val b = r; look(b) }) }) } }",
-    ] {
-        assert!(projected(function).is_err(), "{function}");
-    }
+fn loop_borrow_locals_inside_lambda_bodies_are_judged() {
+    // Guide v0.94 R-loop（SPEC-1021）：外层循环中 lambda 体内的借用局部与循环体内的一样由通用规则
+    // 判定，体的投影继承外层循环上下文后对照（v0.93 前端报 L0164，复审 L3b）。
+    judged(&[
+        (
+            "fun f() { for (i in 0..3) { run({ val r = Res(1); borrow val b = r; look(b) }) } }",
+            None,
+        ),
+        (
+            "fun f() { for (i in 0..3) { run({ run({ val r = Res(1); borrow val b = r; look(b) }) }) } }",
+            None,
+        ),
+        // L0135 "r" @72
+        (
+            "fun f() { for (i in 0..3) { run({ val r = Res(1); borrow val b = r; eat(r); look(b) }) } }",
+            Some(("LOAN_CONFLICT", 72)),
+        ),
+    ]);
 }
 
 #[test]

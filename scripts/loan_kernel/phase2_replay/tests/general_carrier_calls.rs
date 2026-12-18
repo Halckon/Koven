@@ -116,6 +116,20 @@ fn a_carrier_borrow_local_holds_its_source_root() {
             "fun f(own xs: List<String>) { borrow val v = take(xs, 2); eat(xs); read(v) }",
             Some(("LOAN_CONFLICT", 62)),
         ),
+        // Guide v0.94 R-loop（SPEC-1021）：循环体内的 carrier 局部每轮建立、本轮结束。
+        (
+            "fun f() { $X for (i in 0..2) { borrow val v = take(xs, 1); read(v) } }",
+            None,
+        ),
+        (
+            "fun f() { $X for (i in 0..2) { borrow val v = take(xs, 1); read(v) }; eat(xs) }",
+            None,
+        ),
+        // L0135 "xs" @87
+        (
+            "fun f() { $X for (i in 0..2) { borrow val v = take(xs, 1); eat(xs); read(v) } }",
+            Some(("LOAN_CONFLICT", 87)),
+        ),
     ]);
 }
 
@@ -201,13 +215,12 @@ fn a_carrier_borrow_argument_is_used_immediately() {
 
 #[test]
 fn nested_carriers_and_rejected_positions_stay_out_of_scope() {
-    // 嵌套 carrier 的来源不是名称或字段链（前端按最内层来源的根判定）；循环内的 carrier 局部、
-    // 条件初值与成员读取前端报 L0164，宿主不复制这些准入规则。
+    // 嵌套 carrier 的来源不是名称或字段链（前端按最内层来源的根判定）；条件初值与成员读取前端报
+    // L0164，宿主不复制这些准入规则。
     for function in [
         "fun f() { $X borrow val v = take(take(xs, 2), 1); eat(xs); read(v) }",
         "fun f() { $X for (s in take(take(xs, 2), 1)) { eat(xs) } }",
         "fun f() { $X for (s in xs.take(2).drop(1)) { eat(xs) } }",
-        "fun f() { $X for (i in 0..2) { borrow val v = take(xs, 1); read(v) } }",
         "fun f(c: Boolean) { $X borrow val v = if (c) take(xs, 1) else take(xs, 2); read(v) }",
         "fun f() { $X val k = take(xs, 1).size; eat(xs) }",
     ] {

@@ -874,6 +874,9 @@ mod local_loop_extra_parameter_tests;
 #[path = "local_loop_whole_function_tests.rs"]
 mod local_loop_whole_function_tests;
 
+#[path = "loop_borrow_locals_tests.rs"]
+mod loop_borrow_locals_tests;
+
 #[cfg(feature = "loan-observation-test-support")]
 #[path = "loop_no_carry_tests.rs"]
 mod loop_no_carry_tests;

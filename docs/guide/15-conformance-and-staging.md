@@ -1,8 +1,8 @@
-# Koven v0.94：一致性、Phase 与实施边界
+# Koven v0.96：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.94） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.94 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -536,7 +536,34 @@ Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 新增
 
 ## v0.94 启用边界
 
-v0.94 继承 v0.93：新增顶层只读[可信扩展属性](05-declarations-callables.md#可信扩展声明)语法
+v0.94 继承 v0.93，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中启用
+NET3 的四项扩展：已连接 UDP `ConnectedUdpSocket`（connect、send、receive、peerAddr、localAddr、close；一次宿主
+连接同时绑定与设定对端，对端拒绝以至多一次的 ConnectionRefused 提示报告）；`TcpStream.read`／`write`／`writeAll`、
+`UdpSocket.sendTo` 与 `ConnectedUdpSocket.send` 的半开区间 `[start, end)` 重载（越界为 InvalidInput 且不调用宿主）；
+主机名解析 `SocketAddr.resolve` 与 `TcpStream.connectHost`（宿主解析器、宿主顺序、去重、至多 64 个），
+`NetErrorKind` 追加 HostNotFound；带 scope 的链路本地 IPv6 地址 `IpAddr.V6Scoped`（数字 scope，Display
+`fe80::1%2`；scope 为 0、非链路本地地址带 scope 与链路本地地址不带 scope 均为 InvalidInput；地址查询与接收如实
+返回宿主给出的 scope）。`IpAddr` 追加 case 使对它的穷尽 `when` 需要补 `is IpAddr.V6Scoped` 分支或 `else`。
+socket 与解析器的系统调用（含已连接数据报 socket 的创建、已连接发送、区间读写与区间发送、主机名解析）仍只经
+runtime 平台适配层，不开放用户 FFI。超时与取消（运行时已有私有入口，公开接口待 `koven.time.Duration`）、
+非阻塞与异步、组播与广播、组播地址的 scope、flowinfo、地址文本解析与接口名查询、已连接 UDP 的断开、改连与
+先绑定后连接、UDP 接收区间、反向解析与其他记录类型、服务名、Happy Eyeballs、解析缓存、按名字的 bind 与
+sendTo、批量收发与跨线程转移 socket 不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。
+不新增语法与诊断码。Phase 2 覆盖标准源授权、成员重载与新增隐藏原语的签名，Phase 3 覆盖 socket 借用与数组的
+共享／独占借用，Phase 4/5 新增已连接数据报 socket、区间收发、解析与 scope 编码的 runtime 入口。
+
+## v0.95 启用边界
+
+v0.95 继承 v0.94，放开[循环体内的借用局部](10-ownership-borrowing-drop.md#循环体内的借用局部)：每轮在声明处
+建立，按受限 last-use 或所在词法 scope 退出结束，各真实退出边（落尾、`continue`、`break`、`return`）先结束本轮
+借用及其子 loan，本轮新建的借用不跨过所属循环的下一轮入口。`for` 循环 binding 作来源时首批只接受顺序容器的单名称
+element binding 本身，新借用是本轮 element loan 的子 loan，source loan 保留到 provider 结束。条件建立、被闭包捕获、
+可重绑定、来源不能证明，以及 Map 解构、value class 解构分量、element 投影与其他 provider 的 binding 作来源，继续
+以 L0164 拒绝。不新增语法与诊断码；Phase 3 所有权检查（[SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md)）与 Phase 4/5 所有权细化层原生 lowering（[SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md)）均已接入，既有直线 no-carry 专用路径保持不变。
+
+## v0.96 启用边界
+
+v0.96 继承 v0.95：新增顶层只读[可信扩展属性](05-declarations-callables.md#可信扩展声明)语法
 `val [type_params] R.name: T get() = e`（不新增关键字、不改词法器；`get` 仅在 `: type_ref` 后同行 `get(` 位置作上下文词，
 `: type_ref` 与 `get(` 及 `)` 与 `=` 间允许 LF/CRLF/空行/注释续行、`;` 阻断；用户源码声明扩展属性一律在 Phase 2 报 `L0176`，
 可信标准源越界报 `L0164`；读取 `receiver.name` 按成员优先、显式 import 与 receiver 精确匹配解析为一次 getter 调用并返回 owned 值）；

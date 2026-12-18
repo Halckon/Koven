@@ -26,3 +26,8 @@ fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; print
 ```koven fix-collection-map
 fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size - 1) { index -> xs[index + 1] * 2 }; println("${ys[1]}") }
 ```
+
+## 循环体内的借用局部
+
+已解除：Guide v0.95 启用的循环体内借用局部（R-loop）已接入所有权细化层原生构建运行
+（见 [SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md)）。本节只保留供旧链接定位，不再有限制条目。

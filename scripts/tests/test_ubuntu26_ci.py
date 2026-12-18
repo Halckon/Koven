@@ -16,7 +16,7 @@ class Ubuntu26Ci(unittest.TestCase):
         self.assertEqual(2, workflow.count("os: ${{ fromJSON(needs.changes.outputs.macos == 'true'"))
         self.assertEqual(2, workflow.count('os: [ubuntu-26.04]'))
         self.assertEqual(2, workflow.count('runs-on: ubuntu-24.04'))
-        self.assertEqual(8, workflow.count('runs-on: ubuntu-26.04'))
+        self.assertEqual(9, workflow.count('runs-on: ubuntu-26.04'))
         self.assertNotIn('ubuntu-latest', workflow)
         for name in ('Preview Producer', 'Preview Independent Consumer'):
             self.assertIn(f'name: {name} (ubuntu-24.04)', workflow)

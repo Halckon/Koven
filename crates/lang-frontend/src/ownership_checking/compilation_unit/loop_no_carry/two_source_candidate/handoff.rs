@@ -128,6 +128,9 @@ impl UnitPreflightFacts for ExperimentalUnitHandoff<'_, '_> {
     fn nullable_when(&self, control: UnitExpressionId) -> Option<&UnitNullableWhenOwnershipPlan> {
         self.experiment.retained.nullable_when(control)
     }
+    fn is_experimental_two_source_handoff(&self) -> bool {
+        true
+    }
     fn experimental_two_source_binding(
         &self,
         binding: UnitSymbolId,

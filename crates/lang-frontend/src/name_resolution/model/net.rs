@@ -1,6 +1,10 @@
 //! SPEC-0927：`koven.net` 的 release token 与 socket 原语名。全部是源私有符号：
 //! 不进入全局查找，也不经授权源所在 package 的 import 导出，只在授权源内按名解析。
 //! SPEC-0992（NET2）追加 UDP 的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+//! SPEC-1031（NET3）追加区间读写 `netWriteRange`、`netReadRange`、`netSendToRange` 与已连接 UDP 的
+//! `netUdpConnect`、`netSend`；SPEC-1032（NET3）追加主机名解析的 `netResolve`。
+//! SPEC-1034（NET3 超时运行时，公开接口未启用）追加 `netDeadline` 与带绝对截止时间的
+//! `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`。
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
@@ -21,6 +25,18 @@ pub(crate) struct NetSymbols {
     pub(crate) udp_open: ExternalSymbolId,
     pub(crate) send_to: ExternalSymbolId,
     pub(crate) receive_from: ExternalSymbolId,
+    pub(crate) write_range: ExternalSymbolId,
+    pub(crate) read_range: ExternalSymbolId,
+    pub(crate) send_to_range: ExternalSymbolId,
+    pub(crate) udp_connect: ExternalSymbolId,
+    pub(crate) send: ExternalSymbolId,
+    pub(crate) resolve: ExternalSymbolId,
+    pub(crate) deadline: ExternalSymbolId,
+    pub(crate) tcp_connect_timed: ExternalSymbolId,
+    pub(crate) accept_timed: ExternalSymbolId,
+    pub(crate) read_timed: ExternalSymbolId,
+    pub(crate) write_timed: ExternalSymbolId,
+    pub(crate) receive_from_timed: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -42,6 +58,20 @@ impl NameEnvironment {
             udp_open: self.register_hidden("netUdpOpen", ExternalSymbolKind::Function),
             send_to: self.register_hidden("netSendTo", ExternalSymbolKind::Function),
             receive_from: self.register_hidden("netReceiveFrom", ExternalSymbolKind::Function),
+            write_range: self.register_hidden("netWriteRange", ExternalSymbolKind::Function),
+            read_range: self.register_hidden("netReadRange", ExternalSymbolKind::Function),
+            send_to_range: self.register_hidden("netSendToRange", ExternalSymbolKind::Function),
+            udp_connect: self.register_hidden("netUdpConnect", ExternalSymbolKind::Function),
+            send: self.register_hidden("netSend", ExternalSymbolKind::Function),
+            resolve: self.register_hidden("netResolve", ExternalSymbolKind::Function),
+            deadline: self.register_hidden("netDeadline", ExternalSymbolKind::Function),
+            tcp_connect_timed: self
+                .register_hidden("netTcpConnectTimed", ExternalSymbolKind::Function),
+            accept_timed: self.register_hidden("netAcceptTimed", ExternalSymbolKind::Function),
+            read_timed: self.register_hidden("netReadTimed", ExternalSymbolKind::Function),
+            write_timed: self.register_hidden("netWriteTimed", ExternalSymbolKind::Function),
+            receive_from_timed: self
+                .register_hidden("netReceiveFromTimed", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -58,6 +88,18 @@ impl NameEnvironment {
             symbols.udp_open,
             symbols.send_to,
             symbols.receive_from,
+            symbols.write_range,
+            symbols.read_range,
+            symbols.send_to_range,
+            symbols.udp_connect,
+            symbols.send,
+            symbols.resolve,
+            symbols.deadline,
+            symbols.tcp_connect_timed,
+            symbols.accept_timed,
+            symbols.read_timed,
+            symbols.write_timed,
+            symbols.receive_from_timed,
         ]);
         symbols
     }
