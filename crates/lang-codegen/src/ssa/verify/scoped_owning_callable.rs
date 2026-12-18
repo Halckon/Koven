@@ -529,6 +529,70 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn scoped_owning_callable_refuses_forwarding_an_already_owned_formal() {
+        let (mut program, _) = fixture(Mutation::None);
+        let module = &mut program.modules[0];
+        let worker = module.functions[0].id;
+        let driver = module.functions[1].id;
+        let origin = module.functions[0].origin.clone();
+        let carrier = module.scoped_owning_callable_type().unwrap();
+        let mut errors = Vec::new();
+        verify_scopes(module, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Preserve each original Pack -> direct ingress and the actual terminal.
+        // The new Unit-returning relay passes its existing formal without repack
+        // or local Drop. Today this edge has no sealed contract.
+        let relay = module
+            .add_function("relay", vec![], origin.clone())
+            .unwrap();
+        for inst in &mut module.function_mut(driver).unwrap().instructions {
+            if let Operation::DirectCall { callee, .. } = &mut inst.operation {
+                assert_eq!(*callee, worker);
+                *callee = relay;
+            }
+        }
+
+        let function = module.function_mut(relay).unwrap();
+        let body = function
+            .add_block(vec![EntityType::Value(carrier)], origin.clone())
+            .unwrap();
+        let formal = function.block(body).unwrap().parameters[0];
+        let (forward, _) = function
+            .append_instruction(
+                body,
+                Operation::DirectCall {
+                    callee: worker,
+                    receiver: None,
+                    arguments: vec![formal],
+                },
+                vec![],
+                origin.clone(),
+            )
+            .unwrap();
+        function
+            .set_terminator(body, TerminatorKind::Return { values: vec![] }, origin)
+            .unwrap();
+
+        verify_scopes(module, &mut errors);
+        for expected in [
+            VerifyLocation::Instruction(forward),
+            VerifyLocation::Function(relay),
+        ] {
+            assert!(
+                errors.iter().any(|error| error.location == expected
+                    && matches!(
+                        error.kind,
+                        VerifyErrorKind::OperationContract {
+                            reason: "scoped owning callable cannot escape its sealed pack or direct worker"
+                        }
+                    )),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn scoped_owning_callable_seals_two_layouts_into_one_affine_worker() {
         verify_program(&fixture(Mutation::None).0).unwrap();
         for mutation in [Mutation::DropBeforeInvoke, Mutation::DoubleDrop] {
