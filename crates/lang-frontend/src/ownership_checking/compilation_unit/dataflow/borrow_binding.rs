@@ -56,7 +56,10 @@ impl Checker<'_> {
         crate::ownership_checking::borrow_result::borrow_result_call(
             self.parsed,
             expression,
-            |call| self.borrowed_call_source_operand(call).is_some(),
+            |call| {
+                self.borrowed_call_source_operand(call).is_some()
+                    || self.borrowed_call_implicit_this(call).is_some()
+            },
         )
     }
 
@@ -186,21 +189,38 @@ impl Checker<'_> {
             next.loans
                 .retain(|loan| loan.owner != ActiveLoanOwner::Call(self.unit_expression(call)));
         }
+        let is_this_origin = !needs_conversion
+            && actual
+                .map(|origin| self.expression_is_this(origin))
+                .transpose()?
+                .unwrap_or(false);
         let Some(place) = actual
             .map(|origin| self.place(origin))
             .transpose()?
             .flatten()
             .filter(|_| !needs_conversion)
         else {
-            self.emit_borrow_binding_diagnostic(
-                codes::INVALID_BORROW_CONTRACT,
-                if needs_conversion {
-                    "borrow binding requires existing nullable storage"
-                } else {
-                    "borrow binding requires a stable source place"
-                },
-                marker,
-            )?;
+            if is_this_origin && let Some(call) = call {
+                next.loans
+                    .retain(|loan| loan.owner != ActiveLoanOwner::Call(self.unit_expression(call)));
+            }
+            let (code, message) = if needs_conversion {
+                (
+                    codes::INVALID_BORROW_CONTRACT,
+                    "borrow binding requires existing nullable storage",
+                )
+            } else if is_this_origin {
+                (
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "borrow binding receiver source is not yet proven",
+                )
+            } else {
+                (
+                    codes::INVALID_BORROW_CONTRACT,
+                    "borrow binding requires a stable source place",
+                )
+            };
+            self.emit_borrow_binding_diagnostic(code, message, marker)?;
             return Ok(flows);
         };
         let storage = self.range_binding_storage(initializer, call);

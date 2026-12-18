@@ -1244,7 +1244,7 @@
       "stage": "P2",
       "area": "ownership",
       "priority": "must",
-      "status": "todo",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -1252,7 +1252,7 @@
         4
       ],
       "title": "borrow T from this（泛型类 receiver 来源）",
-      "note": "当前报 L0164。"
+      "note": "Phase 3 所有权检查与 Phase 4 SSA/Refine/LLVM 已接通实例方法 `borrow T from this`（含泛型 class、value class、隐式/嵌套字段、返回 this、转发调用、println 消费及负例诊断）；q17_generic_class 晋级 run_ok（本机 macOS arm64 已验证，双宿主 CI 待验）。"
     },
     {
       "id": "N10",

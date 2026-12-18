@@ -99,11 +99,14 @@ impl Builder<'_, '_> {
         self.body
             .forward_plans
             .enter(return_id, value_id, &self.borrowed, span)?;
-        let entry = self
-            .inputs
-            .borrow_return
-            .and_then(|index| self.inputs.parameters.get(index))
-            .copied();
+        let entry = if self.inputs.receiver.is_some() {
+            None
+        } else {
+            self.inputs
+                .borrow_return
+                .and_then(|index| self.inputs.parameters.get(index))
+                .copied()
+        };
         let indexed_entry = entry.and_then(|entry| {
             self.inputs
                 .drop_index?
@@ -116,13 +119,19 @@ impl Builder<'_, '_> {
                 .inputs
                 .borrow_return_origin(return_id, value_id)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            if !matches!(fact.origin(), UnitLoanTarget::Place(_)) {
+            let valid_origin = matches!(fact.origin(), UnitLoanTarget::Place(_))
+                || (matches!(fact.origin(), UnitLoanTarget::This(_))
+                    && self
+                        .inputs
+                        .receiver
+                        .is_some_and(|receiver| receiver.mode == ParameterMode::Borrow));
+            if !valid_origin {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
         }
         let (payload, node_span) = self.node(actual)?;
         let (loan, forwards_entry) = match payload {
-            Expression::Name | Expression::Member { .. } => {
+            Expression::Name | Expression::This | Expression::Member { .. } => {
                 let mut created = Vec::new();
                 let Some(loan) = self.clone_field_loan(actual, &mut created, span)? else {
                     return Ok(Lowered::Diverged);
@@ -166,7 +175,10 @@ impl Builder<'_, '_> {
         };
         self.end_enclosing_index_receiver_loans(span)?;
         let point = UnitDropPoint::ControlTransfer(return_id);
-        if forwards_entry || entry.and_then(|source| self.borrowed.get(&source)) == Some(&loan) {
+        if forwards_entry
+            || entry.and_then(|source| self.borrowed.get(&source)) == Some(&loan)
+            || self.receiver == Some(loan)
+        {
             self.finish_return_drops(point, span)?;
         } else {
             self.drops(point)?;

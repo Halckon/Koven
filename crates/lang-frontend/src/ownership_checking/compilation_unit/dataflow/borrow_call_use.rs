@@ -95,10 +95,10 @@ impl Checker<'_> {
                         self.unit_expression(argument),
                     )
                     .is_none())
-            || !matches!(
+            || !(matches!(
                 outer.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
+            ) || outer.prints_line())
             || (!nested_return && !self.borrow_call_shape_allows(call, argument))
         {
             return None;
@@ -109,7 +109,12 @@ impl Checker<'_> {
                 inner.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
             )
-            || inner.receiver().is_some()
+            || inner.receiver().is_some_and(|receiver| {
+                !(receiver.mode() == ParameterMode::Borrow
+                    && inner.borrow_return().is_some_and(|contract| {
+                        contract.origin() == crate::type_checking::BorrowReturnOrigin::Receiver
+                    }))
+            })
             || inner
                 .arguments()
                 .iter()

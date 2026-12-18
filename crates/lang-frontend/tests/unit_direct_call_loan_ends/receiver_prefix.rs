@@ -289,30 +289,20 @@ fn borrow_result_receiver_source_retains_its_existing_rejection() {
     );
     let source = observed.parsed.source_id();
     for unit in &observed.units {
-        let diagnostics = unit.diagnostics();
-        assert_eq!(diagnostics.len(), 2);
-        for (diagnostic, (start, end, message)) in diagnostics.iter().zip([
-            (
-                38,
-                44,
-                "borrow result source requires an unsupported receiver or inout continuation",
-            ),
-            (
-                101,
-                118,
-                "caller borrow result continuation is not yet proven",
-            ),
-        ]) {
-            assert_eq!(diagnostic.code().to_string(), "L0164");
-            assert_eq!(diagnostic.message(), message);
-            let span = diagnostic.primary_span();
-            assert_eq!(
-                (span.source_id(), span.start(), span.end()),
-                (source, start, end)
-            );
-        }
-        assert!(diagnostics[0].details().is_empty());
-        let [DiagnosticDetail::Label(label)] = diagnostics[1].details() else {
+        let [diagnostic] = unit.diagnostics() else {
+            panic!("expected 1 diagnostic, got {:?}", unit.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert_eq!(
+            diagnostic.message(),
+            "caller borrow result continuation is not yet proven"
+        );
+        let span = diagnostic.primary_span();
+        assert_eq!(
+            (span.source_id(), span.start(), span.end()),
+            (source, 101, 118)
+        );
+        let [DiagnosticDetail::Label(label)] = diagnostic.details() else {
             panic!("original declaration label")
         };
         assert_eq!(

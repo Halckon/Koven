@@ -51,10 +51,14 @@ pub(super) fn register_checked_function_signature(
         .add_block(signature.parameter_types, Origin::Source(signature.span))
         .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, signature.span))?;
     if let Some(borrow) = signature.borrow_return {
-        function.borrow_return = Some(crate::ssa::borrow_result_support::source_index(
-            borrow,
-            signature.span,
-        )?);
+        function.borrow_return = Some(match borrow {
+            lang_frontend::type_checking::BorrowReturnOrigin::Receiver
+                if signature.receiver.is_some() =>
+            {
+                0
+            }
+            other => crate::ssa::borrow_result_support::source_index(other, signature.span)?,
+        });
     }
     Ok(id)
 }

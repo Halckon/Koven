@@ -233,6 +233,13 @@ def render_oracle_audit_markdown(expectations: dict[str, Any]) -> str:
     grp_a = foundational_stats["groups"]["A"]
     grp_b = foundational_stats["groups"]["B"]
     grp_c = foundational_stats["groups"]["C"]
+    grp_a_cf = (
+        f"{len(grp_a['compile_fail'])} ("
+        + ", ".join(f"`{name}`" for name in grp_a["compile_fail"])
+        + ")"
+        if grp_a["compile_fail"]
+        else "0"
+    )
     lines.extend(
         [
             "",
@@ -240,7 +247,7 @@ def render_oracle_audit_markdown(expectations: dict[str, Any]) -> str:
             "",
             "| 分组 | 分组定义与审计口径 | 总数 | 可运行 (`run_ok` + `runtime_abort`) | `compile_fail` | `known_unimplemented` | 阶段门槛 / 当前状态说明 |",
             "|---|---|---:|---:|---:|---:|---|",
-            f"| **A 组** | {grp_a['label']} | {grp_a['total']} | {grp_a['runnable']} ({len(grp_a['run_ok'])} + {len(grp_a['runtime_abort'])}) | {len(grp_a['compile_fail'])} (`q17_generic_class`) | {len(grp_a['known_unimplemented'])} | P2 门槛 `≥ {foundational_stats['p2_target_min']} / {grp_a['total']}`（当前 `{grp_a['runnable']} / {grp_a['total']}`，距门槛差 `{foundational_stats['p2_gap_to_target']}` 项） |",
+            f"| **A 组** | {grp_a['label']} | {grp_a['total']} | {grp_a['runnable']} ({len(grp_a['run_ok'])} + {len(grp_a['runtime_abort'])}) | {grp_a_cf} | {len(grp_a['known_unimplemented'])} | P2 门槛 `≥ {foundational_stats['p2_target_min']} / {grp_a['total']}`（当前 `{grp_a['runnable']} / {grp_a['total']}`，距门槛差 `{foundational_stats['p2_gap_to_target']}` 项） |",
             f"| **B 组** | {grp_b['label']} | {grp_b['total']} | {grp_b['runnable']} | {len(grp_b['compile_fail'])} | {len(grp_b['known_unimplemented'])} | 要求 `{grp_b['total']} / {grp_b['total']}` 精确命中期望前端诊断码 (`pass_diagnostic`) |",
             f"| **C 组** | {grp_c['label']} | {grp_c['total']} | {grp_c['runnable']} (`p37_is_generic_case`) | {len(grp_c['compile_fail'])} (`p23_global_var`) | {len(grp_c['known_unimplemented'])} (`p35_value_eq`, `p42_lambda_mutate`) | `p23` 规范拒绝 (`FE:L0167`)、`p37` 能力通过 (`SPEC-0349`)、`p35` 待 `L1`、`p42` 待 `S1` |",
             "",

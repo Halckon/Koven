@@ -14,9 +14,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 37 | 16 | 3 | 2 | 0 | 0 | 58 |
-| Phase 3 所有权 | 23 | 9 | 4 | 2 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 27 | 18 | 4 | 2 | 0 | 0 | 51 |
+| Phase 2 名称/类型 | 38 | 16 | 3 | 1 | 0 | 0 | 58 |
+| Phase 3 所有权 | 24 | 9 | 4 | 1 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 28 | 18 | 4 | 1 | 0 | 0 | 51 |
 | Phase 5 标准库 | 4 | 7 | 1 | 0 | 0 | 0 | 12 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
@@ -66,7 +66,7 @@
 | ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
