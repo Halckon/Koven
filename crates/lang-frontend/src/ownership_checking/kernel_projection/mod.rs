@@ -126,6 +126,8 @@ struct Builder<'a> {
     allowed_borrow_call: Option<crate::ast::ExpressionId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
     straight: bool,
+    /// The direct Map relay excludes lambda shapes even with straight-line bodies.
+    map_argument_straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
     /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构（内核根能力 Exclusive）。
@@ -288,6 +290,7 @@ impl<'a> Builder<'a> {
             borrow_return: None,
             allowed_borrow_call: None,
             straight: false,
+            map_argument_straight: false,
             inout_parameters: Vec::new(),
             exclusive: Vec::new(),
             borrowed_receiver,
@@ -298,7 +301,7 @@ impl<'a> Builder<'a> {
             loop_bodies: Vec::new(),
             shared_only: Vec::new(),
         };
-        builder.straight = builder.straight_function()?;
+        (builder.straight, builder.map_argument_straight) = builder.straight_function();
         builder.exclusive_copyables = builder.exclusive_names()?;
         Ok(builder)
     }

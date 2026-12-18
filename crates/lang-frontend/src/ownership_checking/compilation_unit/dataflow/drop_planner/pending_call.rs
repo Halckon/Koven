@@ -61,6 +61,10 @@ impl PendingTemporary {
         .then(|| PlannerDropFact::new(point, PlannerDropTarget::Temporary(formation), self.origin))
     }
 
+    pub(super) fn is_single_while_body(&self) -> bool {
+        self.loop_depth == 1 && self.iteration_scopes.is_empty()
+    }
+
     pub(super) fn holds_borrowed_temporary(
         &self,
         call: ExpressionId,

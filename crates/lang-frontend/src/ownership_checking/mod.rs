@@ -182,9 +182,9 @@ pub use compilation_unit::{
 pub use compilation_unit::{
     UnitCallbackCleanup, UnitCallbackTerminal, UnitCommonBackingCleanup, UnitComputedCalleeArm,
     UnitComputedCalleeCleanup, UnitConditionalAliasCleanup, UnitGuardedCaptureLayout,
-    UnitNamedCallableArm, UnitNamedCallableCleanup, UnitNestedCallableCleanup,
-    UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup, UnitPreviousPickCleanup,
-    UnitReplacementChoiceCleanup,
+    UnitMapCallbackChoice, UnitNamedCallableArm, UnitNamedCallableCleanup,
+    UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup,
+    UnitPreviousPickCleanup, UnitReplacementChoiceCleanup,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

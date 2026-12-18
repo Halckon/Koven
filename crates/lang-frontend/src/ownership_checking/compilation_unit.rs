@@ -99,6 +99,8 @@ pub use rotation_declaration::{
     UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
 };
 mod binding;
+mod map_callback_choice;
+pub use map_callback_choice::UnitMapCallbackChoice;
 mod callback_prefix_cleanup;
 mod capture;
 mod common_backing_cleanup;
@@ -537,6 +539,8 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
     pub(super) pending_owned_aborts:
         std::collections::BTreeMap<UnitExpressionId, UnitPendingOwnedCallable>,
+    pub(super) map_callback_choices:
+        std::collections::BTreeMap<UnitExpressionId, UnitMapCallbackChoice>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
     pub(super) named_callable_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,

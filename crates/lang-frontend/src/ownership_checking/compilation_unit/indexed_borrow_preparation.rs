@@ -47,6 +47,7 @@ struct IndexedBorrowPreparationData {
     caller_constructions: Option<Vec<UnitConstructionOwnershipPlan>>,
     direct_predecessors: Vec<UnitExpressionId>,
     ordinary_retirement: bool,
+    ordinary_formal_mode: Option<crate::type_checking::ParameterMode>,
     // Diagnostic recovery never carries this indivisible normal-planner proof.
     ordinary_local_cleanup: Option<OrdinaryIndexedLocalCleanup>,
 }
@@ -74,7 +75,7 @@ impl CheckedIndexedLocalPair {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OrdinaryIndexedLocalCleanup {
     retirement: UnitLoanActionId,
-    owner_drop: UnitLoanActionId,
+    owner_drop: Option<UnitLoanActionId>,
 }
 
 impl IndexedBorrowPreparation {
@@ -212,14 +213,37 @@ impl IndexedBorrowPreparation {
         let UnitLoanTarget::Place(place) = self.data.binding.origin() else {
             return false;
         };
-        self.data.ordinary_retirement
-            && self.data.ordinary_local_cleanup.is_some()
-            && place.is_root()
-            && place.root().source_unit() == self.data.caller.source_unit()
-            && self.data.caller_constructions.is_some()
-            && self
-                .source_owner_drop()
-                .is_some_and(|drop| drop.target() == UnitDropTarget::Named(place.root()))
+        let Some(cleanup) = &self.data.ordinary_local_cleanup else {
+            return false;
+        };
+        if !self.data.ordinary_retirement
+            || !place.is_root()
+            || place.root().source_unit() != self.data.caller.source_unit()
+        {
+            return false;
+        }
+        match self.data.ordinary_formal_mode {
+            None => {
+                cleanup.owner_drop.is_some()
+                    && self.data.caller_constructions.is_some()
+                    && self
+                        .source_owner_drop()
+                        .is_some_and(|drop| drop.target() == UnitDropTarget::Named(place.root()))
+            }
+            Some(crate::type_checking::ParameterMode::Value) => {
+                cleanup.owner_drop.is_some()
+                    && self.data.caller_constructions.is_none()
+                    && self
+                        .source_owner_drop()
+                        .is_some_and(|drop| drop.target() == UnitDropTarget::Named(place.root()))
+            }
+            Some(crate::type_checking::ParameterMode::Borrow) => {
+                cleanup.owner_drop.is_none()
+                    && self.data.caller_constructions.is_none()
+                    && self.source_owner_drop().is_none()
+            }
+            Some(crate::type_checking::ParameterMode::Inout) => false,
+        }
     }
 
     /// Actual planner transport of the original source token.
@@ -386,31 +410,88 @@ pub(super) fn prepare_ordinary_local<'a, 's>(
     let UnitLoanTarget::Place(place) = prepared.data.binding.origin() else {
         return None;
     };
-    let drop = prepared.source_owner_drop()?;
     if !prepared.data.ordinary_retirement
         || !place.is_root()
         || place.root().source_unit() != prepared.data.caller.source_unit()
-        || drop.target() != UnitDropTarget::Named(place.root())
-        || !source.formed_owned_locals.contains(&place.root())
     {
         return None;
     }
-    let expected_drop = *drop;
+    let root = place.root();
+    let formal_mode = if source.formed_owned_locals.contains(&root) {
+        None
+    } else if source
+        .names
+        .source_units()
+        .get(root.source_unit().index())
+        .and_then(|unit| unit.resolution().symbols().get(root.symbol().index()))
+        .map(|symbol| symbol.kind())
+        == Some(crate::name_resolution::SymbolKind::ValueParameter)
+    {
+        let signature = typed
+            .signatures()
+            .declaration(prepared.caller_declaration())?
+            .callable()?;
+        let mut formals = signature
+            .parameters()
+            .iter()
+            .filter(|p| p.symbol() == Some(root));
+        let formal = formals.next()?;
+        if formals.next().is_some()
+            || typed.expression_type(prepared.data.transport.source_loan().argument())
+                != Some(formal.ty())
+        {
+            return None;
+        }
+        match formal.mode() {
+            crate::type_checking::ParameterMode::Value
+                if typed.copyability(formal.ty())
+                    == crate::type_checking::Copyability::MoveOnly =>
+            {
+                Some(crate::type_checking::ParameterMode::Value)
+            }
+            crate::type_checking::ParameterMode::Borrow => {
+                Some(crate::type_checking::ParameterMode::Borrow)
+            }
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    prepared.data.ordinary_formal_mode = formal_mode;
     let (observation, retirement) =
         ordinary_retirement_action(observations, &prepared.data.transport, prepared.data.end)?;
-    let owner_drop = observation.indexed_local_drop_after(&retirement)?;
-    if retirement.index >= owner_drop.index
-        || expected_drop.point() != prepared.data.end.point()
-        || !matches!(
-            observation.action(&owner_drop),
-            Some(UnitLoanAction::Cleanup {
-                point,
-                action: crate::ownership_checking::UnitIterationCleanupAction::Drop(drop),
-            }) if *point == expected_drop.point() && *drop == expected_drop
-        )
-    {
-        return None;
-    }
+    let owner_drop = match formal_mode {
+        None | Some(crate::type_checking::ParameterMode::Value) => {
+            let expected_drop = *prepared.source_owner_drop()?;
+            if expected_drop.target() != UnitDropTarget::Named(root)
+                || expected_drop.point() != prepared.data.end.point()
+            {
+                return None;
+            }
+            let owner_drop = observation.indexed_local_drop_after(&retirement)?;
+            if retirement.index >= owner_drop.index
+                || !matches!(
+                    observation.action(&owner_drop),
+                    Some(UnitLoanAction::Cleanup {
+                        point,
+                        action: crate::ownership_checking::UnitIterationCleanupAction::Drop(drop),
+                    }) if *point == expected_drop.point() && *drop == expected_drop
+                )
+            {
+                return None;
+            }
+            Some(owner_drop)
+        }
+        Some(crate::type_checking::ParameterMode::Borrow) => {
+            if prepared.source_owner_drop().is_some()
+                || observation.indexed_local_drop_after(&retirement).is_some()
+            {
+                return None;
+            }
+            None
+        }
+        Some(crate::type_checking::ParameterMode::Inout) => return None,
+    };
     prepared.data.ordinary_local_cleanup = Some(OrdinaryIndexedLocalCleanup {
         retirement,
         owner_drop,
@@ -421,9 +502,26 @@ pub(super) fn prepare_ordinary_local<'a, 's>(
         parsed,
         prepared.callee(),
         prepared.checked_call(),
-    ) || !prepared.verify_local_constructions(source.names, parsed, typed, source.constructions)
-        || !prepared.has_ordinary_local_contract()
+    ) || !caller_argument::matches(
+        &prepared.data.producer,
+        prepared.data.caller,
+        source.names,
+        parsed,
+        typed,
+        caller_argument::LocalBorrowOperand {
+            call: prepared.checked_call(),
+            argument: prepared.data.transport.source_loan().argument(),
+            owner: root,
+        },
+    ) {
+        return None;
+    }
+    if formal_mode.is_none()
+        && !prepared.verify_local_constructions(source.names, parsed, typed, source.constructions)
     {
+        return None;
+    }
+    if !prepared.has_ordinary_local_contract() {
         return None;
     }
     Some(CheckedIndexedLocalPair { prepared })
@@ -620,6 +718,7 @@ fn correlate_planned_return<'a>(
             caller_constructions: None,
             direct_predecessors,
             ordinary_retirement,
+            ordinary_formal_mode: None,
             ordinary_local_cleanup: None,
         }),
     })

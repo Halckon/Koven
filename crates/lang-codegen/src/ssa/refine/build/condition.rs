@@ -18,6 +18,7 @@ use crate::ssa::{
 
 mod entry_drops;
 mod logical;
+mod map_presence;
 pub(super) use entry_drops::index_if_entry_drops;
 
 use logical::{BorrowedProofEdges, ConditionInput, ConditionViews};
@@ -175,7 +176,12 @@ impl Builder<'_, '_> {
             if self.move_only(nullable_ty)
                 && let Some(&source) = self.borrowed.get(&fact.symbol())
             {
-                let class = self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(inner);
+                let class = self.inputs.borrowed_nullable_class_inner(fact.symbol()) == Some(inner)
+                    || self.inputs.lexical_recursive_null_test(
+                        self.unit(expression),
+                        fact.symbol(),
+                        inner,
+                    );
                 if views.borrowed.allows(fact.non_null_when_true())
                     && matches!(
                         self.body.slots[source.0],
@@ -240,6 +246,7 @@ impl Builder<'_, '_> {
                         symbol: fact.symbol(),
                         slot: view,
                         target: on_non_null,
+                        borrowed_source: Some(source),
                         when_scope: None,
                     });
                     return Ok(());
@@ -357,6 +364,7 @@ impl Builder<'_, '_> {
                     symbol: fact.symbol(),
                     slot: view,
                     target: on_non_null,
+                    borrowed_source: None,
                     when_scope: None,
                 });
             }

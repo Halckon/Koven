@@ -195,6 +195,10 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.pending_owned_aborts.get(&call)
     }
 
+    fn map_callback_choice(&self, call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
+        self.map_callback_choices.get(&call)
+    }
+
     fn callback_cleanup(&self, call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
         self.callback_cleanups.get(&call)
     }
@@ -268,6 +272,14 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     fn interpolation_evaluations(&self) -> &[UnitInterpolationEvaluation] {
         CompilationUnitOwnership::interpolation_evaluations(self)
     }
+    fn callable_origins(&self) -> Option<&[UnitCallableOriginFact]> {
+        Some(CompilationUnitOwnership::callable_origins(self))
+    }
+
+    fn closures(&self) -> Option<&[UnitClosureDescriptor]> {
+        Some(CompilationUnitOwnership::closures(self))
+    }
+
     fn callable_origin(&self, expression: UnitExpressionId) -> Option<UnitCallableOriginFact> {
         CompilationUnitOwnership::callable_origin(self, expression)
     }

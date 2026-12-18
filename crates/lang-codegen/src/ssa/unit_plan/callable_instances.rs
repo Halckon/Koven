@@ -8,7 +8,7 @@ mod scoped_borrowed;
 mod scoped_calls;
 pub(in crate::ssa) use scoped_borrowed::{BorrowedCallbackCustody, BorrowedForward};
 
-use runtime_callback_scope::RuntimeCallbackScope;
+use runtime_callback_scope::{BorrowedArmIndex, RuntimeCallbackScope};
 
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
@@ -128,6 +128,7 @@ pub(super) struct CallablePlanner<'a> {
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
     runtime_callback_scope: RuntimeCallbackScope,
+    borrowed_arm_index: std::cell::OnceCell<Option<BorrowedArmIndex>>,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
     scoped_evidence: super::scoped_owned::Evidence,
@@ -150,6 +151,7 @@ impl<'a> CallablePlanner<'a> {
             typed,
             owned,
             runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
+            borrowed_arm_index: Default::default(),
             templates,
             by_target,
             scoped_evidence: Default::default(),
@@ -265,6 +267,31 @@ impl<'a> CallablePlanner<'a> {
                 .get(action.expression())
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
+            if let Some(choice) = self.owned.map_callback_choice(call) {
+                let arms = choice.arms();
+                if choice.points() != (call, action, action)
+                    || choice.loan().call() != call
+                    || choice.loan().argument() != action
+                    || arms[0].0 == arms[1].0
+                    || arms[0].1 == arms[1].1
+                    || arms.iter().any(|(formation, source)| {
+                        source.source_unit() != source_unit
+                            || self.typed.expression_type(*formation)
+                                != Some(descriptor.action_type())
+                    })
+                {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, action_span));
+                }
+                self.freeze_borrowed_arms(
+                    caller,
+                    substitutions,
+                    action,
+                    arms,
+                    pending,
+                    action_span,
+                )?;
+                continue;
+            }
             if let Some(token) = self.origin(caller, substitutions, action, pending, action_span)? {
                 self.plan
                     .runtime_callbacks
@@ -676,6 +703,50 @@ impl<'a> CallablePlanner<'a> {
             }
         }
         Ok(true)
+    }
+
+    fn freeze_borrowed_arms(
+        &mut self,
+        caller: SourceToken,
+        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        operand: UnitExpressionId,
+        arms: [(UnitExpressionId, UnitSymbolId); 2],
+        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
+        operand_span: Span,
+    ) -> Result<(), LoweringError> {
+        // The proven caller branches form two distinct concrete lambdas;
+        // a runtime action or a direct call consumes the selected one. Never
+        // intern a concrete token for the conditional expression itself.
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, operand_span);
+        let owned = self.owned;
+        for (formation, source) in arms {
+            if formation.source_unit() != operand.source_unit() {
+                return Err(missing());
+            }
+            let capture = self
+                .borrowed_arm_index
+                .get_or_init(|| BorrowedArmIndex::build(owned))
+                .as_ref()
+                .and_then(|index| index.capture(owned, formation, source))
+                .ok_or_else(missing)?;
+            if capture.mode() != lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                || capture.effect()
+                    != lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+                || capture.borrow_kind()
+                    != Some(lang_frontend::ownership_checking::LoanKind::Shared)
+            {
+                return Err(missing());
+            }
+            let token = self
+                .origin(caller, substitutions, formation, pending, operand_span)?
+                .ok_or_else(missing)?;
+            self.plan
+                .borrowed_arguments
+                .entry(caller)
+                .or_default()
+                .insert(formation, token);
+        }
+        Ok(())
     }
 
     fn origin(

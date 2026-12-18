@@ -55,6 +55,7 @@ mod arm_break;
 mod branch_no_carry;
 mod invariant_while;
 mod map;
+mod map_choice;
 mod multi_root_receipt;
 mod no_carry;
 #[deny(dead_code)]
@@ -577,11 +578,7 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         let facts = self.collect_drops(point);
-        let mixed_cleanup = self.begin_mixed_ordinary_cleanup(point, &facts)?;
-        self.emit_drops(&facts)?;
-        if let Some(mixed_cleanup) = mixed_cleanup {
-            self.finish_mixed_ordinary_cleanup(point, mixed_cleanup)?;
-        }
+        self.emit_exit_ordinary_cleanup(point, &facts)?;
         if let UnitDropPoint::ControlTransfer(_) = point {
             // A jump abandons the pending temporaries of the call it leaves; the normal
             // path still delivers them to that call.
@@ -726,10 +723,31 @@ impl Builder<'_, '_> {
         symbol: UnitSymbolId,
         span: Span,
     ) -> Result<(), LoweringError> {
+        self.end_matching_views(symbol, None, span)
+    }
+
+    pub(super) fn end_binding_views(
+        &mut self,
+        symbol: UnitSymbolId,
+        backing: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        // Keep legacy untagged proof handling. Tagged If views must belong to
+        // both this lexical binding and this exact live generation of its loan.
+        self.end_matching_views(symbol, Some(backing), span)
+    }
+
+    fn end_matching_views(
+        &mut self,
+        symbol: UnitSymbolId,
+        backing: Option<Slot>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
         let mut ended = Vec::new();
         let mut kept = Vec::new();
         for view in self.active_views.drain(..) {
-            if view.symbol == symbol {
+            if view.symbol == symbol && frames::matches_view_backing(backing, view.borrowed_source)
+            {
                 ended.push(view);
                 for frame in &mut self.loops {
                     if frame.views > kept.len() {
@@ -769,6 +787,19 @@ impl Builder<'_, '_> {
             .iter()
             .rev()
             .find(|view| view.symbol == symbol)
+            .map(|view| view.slot)
+    }
+
+    fn active_typed_borrow_view(&self, symbol: UnitSymbolId) -> Option<Slot> {
+        self.active_views
+            .iter()
+            .rev()
+            .find(|view| {
+                view.symbol == symbol
+                    && view
+                        .borrowed_source
+                        .is_none_or(|source| self.borrowed.get(&symbol).copied() == Some(source))
+            })
             .map(|view| view.slot)
     }
 

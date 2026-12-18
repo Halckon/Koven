@@ -217,6 +217,11 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Concrete disjoint alternatives for one inline synchronous Map callback.
+    fn map_callback_choice(&self, _call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
+        None
+    }
+
     /// Scoped borrowed conditional callback retirement in a direct declaration call.
     fn callback_cleanup(&self, _call: UnitExpressionId) -> Option<&UnitCallbackCleanup> {
         None
@@ -280,6 +285,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     /// Actual operand evaluation facts, including the first definite exit.
     fn interpolation_evaluations(&self) -> &[UnitInterpolationEvaluation] {
         &[]
+    }
+    /// Original source rows when the provider supports complete enumeration.
+    fn callable_origins(&self) -> Option<&[UnitCallableOriginFact]> {
+        None
+    }
+    /// Original closure rows, never inferred from a subset provider.
+    fn closures(&self) -> Option<&[UnitClosureDescriptor]> {
+        None
     }
     /// Original callable origin query.
     fn callable_origin(&self, expression: UnitExpressionId) -> Option<UnitCallableOriginFact>;

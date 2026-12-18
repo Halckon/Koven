@@ -3,13 +3,16 @@ use super::{TestProject, run};
 use std::ffi::OsStr;
 
 fn check_entries(body: &str, expected: &str) {
-    const ENTRY: &str = "fun main(): Unit { work() }\n";
+    check_entries_with(body, "fun main(): Unit { work() }\n", expected);
+}
+
+fn check_entries_with(body: &str, entry: &str, expected: &str) {
     let project = TestProject::create("mixed-loop-cleanup");
     let single = project.join("mixed.ko");
-    project.write("mixed.ko", &format!("{body}{ENTRY}"));
+    project.write("mixed.ko", &format!("{body}{entry}"));
     let manifest = project.manifest(&["src"]);
     project.write("src/app/Work.ko", &format!("package app\n{body}"));
-    project.write("src/app/Main.ko", &format!("package app\n{ENTRY}"));
+    project.write("src/app/Main.ko", &format!("package app\n{entry}"));
     for (mode, result) in [
         ("single", run([OsStr::new("run"), single.as_os_str()])),
         (
@@ -71,4 +74,65 @@ fn mixed_loop_ordinary_break_return_and_zero_rounds_release_only_live_generation
     check_entries(&body(4, 3, "break"), &format!("{BEFORE}done\n"));
     check_entries(&body(4, 3, "return"), BEFORE);
     check_entries(&body(0, 3, "continue"), "done\n");
+}
+
+#[test]
+fn mixed_loop_retained_callback_orders_the_peer_on_each_actual_exit() {
+    const SOURCE: &str = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/same_generation_with_peer.ko"
+    );
+    let (body, main) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("frozen original entry");
+    let entry = format!("fun main(): Unit{main}");
+
+    // Original guard: retained generation 2 takes the explicit edge. The exact
+    // callback print is followed by the jump and the one actual item retirement.
+    check_entries_with(
+        body,
+        &entry,
+        "callback\ndrop 0\nfallthrough\ndrop 0\npeer 0\ntransfer\ndrop 1\nfallthrough\npeer 1\ncallback\ndrop 2\njump\ndrop 2\npeer 2\ntransfer\ndrop 3\nfallthrough\npeer 3\ndone\noutside\n",
+    );
+
+    // One guard literal changes: transferred generation 1 now takes continue.
+    // Its only item drop follows sink's marker, before the jump and peer drop.
+    assert_eq!(body.matches("i == 3").count(), 1);
+    check_entries_with(
+        &body.replace("i == 3", "i == 2"),
+        &entry,
+        "callback\ndrop 0\nfallthrough\ndrop 0\npeer 0\ntransfer\ndrop 1\njump\npeer 1\ncallback\ndrop 2\nfallthrough\ndrop 2\npeer 2\ntransfer\ndrop 3\nfallthrough\npeer 3\ndone\noutside\n",
+    );
+}
+
+#[test]
+fn mixed_loop_retained_callback_peer_does_not_validate_a_moved_generation() {
+    const SOURCE: &str = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/moved_generation_with_peer.ko"
+    );
+    let project = TestProject::create("mixed-loop-moved-generation");
+    let single = project.join("moved.ko");
+    project.write("moved.ko", SOURCE);
+    let manifest = project.manifest(&["src"]);
+    let (body, main) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("frozen negative entry");
+    project.write("src/app/Work.ko", &format!("package app\n{body}"));
+    project.write(
+        "src/app/Main.ko",
+        &format!("package app\nfun main(): Unit{main}"),
+    );
+    for result in [
+        run([OsStr::new("check"), single.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("L0131"),
+            "{result:?}"
+        );
+    }
 }

@@ -73,6 +73,14 @@ impl Site {
     pub(super) fn requires_owner_drop(self) -> bool {
         self.mode == ParameterMode::Value
     }
+
+    pub(super) fn matches_owned_formal(self, symbol: UnitSymbolId) -> bool {
+        self.mode == ParameterMode::Value && self.root == symbol
+    }
+
+    pub(super) fn is_shared_formal(self, symbol: UnitSymbolId) -> bool {
+        self.mode == ParameterMode::Borrow && self.root == symbol
+    }
 }
 
 impl DropPlanner<'_, '_> {

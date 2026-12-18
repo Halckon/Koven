@@ -204,6 +204,7 @@ pub(super) fn analyze(
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
+    let mut map_callback_choices = BTreeMap::new();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
@@ -244,6 +245,18 @@ pub(super) fn analyze(
         parsed_sources
             .entry(input.source_id())
             .or_insert(input.parsed());
+    }
+    // Index once for the entire Unit, not once per source or per callback.
+    // Ambiguous rows never nominate a callback site.
+    let mut map_sites = BTreeMap::new();
+    for (index, descriptor) in typed.map_with_values().iter().enumerate() {
+        let call = descriptor.expression();
+        map_sites
+            .entry(call.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(call)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(index));
     }
     for source in names.index().source_units() {
         let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
@@ -288,6 +301,7 @@ pub(super) fn analyze(
             &mut non_null_assertions,
             &mut callable_sources,
         )?;
+        checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
         checker.constant_control = constant_control;
@@ -444,6 +458,12 @@ pub(super) fn analyze(
         drops.extend(drop_analysis.drops);
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
+        map_callback_choices.extend(
+            drop_analysis
+                .map_callback_choices
+                .into_iter()
+                .map(|row| (row.points().0, row)),
+        );
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
@@ -625,13 +645,7 @@ pub(super) fn analyze(
         preparation
     });
     let indexed_borrow_preparation = indexed_borrow_preparation.filter(|preparation| {
-        !probe_indexed_local
-            || (deferred.is_empty()
-                && preparation.has_ordinary_local_contract()
-                && preparation.source_owner_drop().is_some_and(|drop| {
-                    matches!(drop.target(), crate::ownership_checking::UnitDropTarget::Named(root)
-                        if formed_owned_locals.contains(&root))
-                }))
+        !probe_indexed_local || (deferred.is_empty() && preparation.has_ordinary_local_contract())
     });
     let callable_provenance = if diagnostics.is_empty() && type_facts_valid {
         callable_provenance::finish(
@@ -712,6 +726,7 @@ pub(super) fn analyze(
             });
         }
         conditional_aliases.clear();
+        map_callback_choices.clear();
         callback_prefixes.clear();
     }
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
@@ -748,6 +763,7 @@ pub(super) fn analyze(
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
+        map_callback_choices,
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,

@@ -273,6 +273,11 @@ impl CompilationUnitOwnership {
             nested_callable_cleanups,
             conditional_alias_views,
             conditional_alias_cleanups,
+            map_callback_choices: if successful && dataflow.deferred.is_empty() {
+                dataflow.map_callback_choices
+            } else {
+                Default::default()
+            },
             callback_cleanups: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .callback_prefixes
