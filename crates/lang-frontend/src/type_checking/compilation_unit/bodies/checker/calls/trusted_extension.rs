@@ -213,7 +213,12 @@ impl BodyChecker<'_> {
                 }),
             ) if declared == found && declared_arguments.len() == found_arguments.len() => {
                 for (d, f) in declared_arguments.iter().zip(found_arguments) {
-                    self.collect_trusted_receiver_substitutions(*d, *f, own_parameters, substitutions);
+                    self.collect_trusted_receiver_substitutions(
+                        *d,
+                        *f,
+                        own_parameters,
+                        substitutions,
+                    );
                 }
             }
             _ => {}

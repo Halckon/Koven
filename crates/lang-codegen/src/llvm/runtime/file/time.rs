@@ -23,7 +23,11 @@ impl<'ctx> Natives<'ctx> {
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        self.define_clock_nanos(llvm, "koven.time.monotonic_nanos", libc::CLOCK_MONOTONIC as i32)
+        self.define_clock_nanos(
+            llvm,
+            "koven.time.monotonic_nanos",
+            libc::CLOCK_MONOTONIC as i32,
+        )
     }
 
     /// `i64 koven.time.wall_nanos(i32 unused)`
@@ -144,15 +148,25 @@ impl<'ctx> Natives<'ctx> {
         let ts_ty = self.timespec_type();
         let ts = b.build_alloca(ts_ty, "ts")?;
         let req = b.build_alloca(ts_ty, "req")?;
-        let non_positive = b.build_int_compare(IntPredicate::SLE, nanos, zero_i64, "non_positive")?;
+        let non_positive =
+            b.build_int_compare(IntPredicate::SLE, nanos, zero_i64, "non_positive")?;
         b.build_conditional_branch(non_positive, done, setup)?;
 
         b.position_at_end(setup);
-        self.call(b, clock_gettime, &[mono_clock.into(), ts.into()], "start_status")?;
+        self.call(
+            b,
+            clock_gettime,
+            &[mono_clock.into(), ts.into()],
+            "start_status",
+        )?;
         let ts_sec_ptr = b.build_struct_gep(ts_ty, ts, 0, "ts_sec_ptr")?;
         let ts_nsec_ptr = b.build_struct_gep(ts_ty, ts, 1, "ts_nsec_ptr")?;
-        let start_sec = b.build_load(long, ts_sec_ptr, "start_sec")?.into_int_value();
-        let start_nsec = b.build_load(long, ts_nsec_ptr, "start_nsec")?.into_int_value();
+        let start_sec = b
+            .build_load(long, ts_sec_ptr, "start_sec")?
+            .into_int_value();
+        let start_nsec = b
+            .build_load(long, ts_nsec_ptr, "start_nsec")?
+            .into_int_value();
         let add_sec = b.build_int_signed_div(nanos, bil, "add_sec")?;
         let add_nsec = b.build_int_signed_rem(nanos, bil, "add_nsec")?;
         let raw_nsec = b.build_int_add(start_nsec, add_nsec, "raw_nsec")?;
@@ -165,19 +179,28 @@ impl<'ctx> Natives<'ctx> {
         b.build_unconditional_branch(loop_head)?;
 
         b.position_at_end(loop_head);
-        self.call(b, clock_gettime, &[mono_clock.into(), ts.into()], "now_status")?;
+        self.call(
+            b,
+            clock_gettime,
+            &[mono_clock.into(), ts.into()],
+            "now_status",
+        )?;
         let now_sec = b.build_load(long, ts_sec_ptr, "now_sec")?.into_int_value();
-        let now_nsec = b.build_load(long, ts_nsec_ptr, "now_nsec")?.into_int_value();
+        let now_nsec = b
+            .build_load(long, ts_nsec_ptr, "now_nsec")?
+            .into_int_value();
         let diff_sec = b.build_int_sub(deadline_sec, now_sec, "diff_sec")?;
         let diff_nsec = b.build_int_sub(deadline_nsec, now_nsec, "diff_nsec")?;
-        let need_borrow = b.build_int_compare(IntPredicate::SLT, diff_nsec, zero_i64, "need_borrow")?;
+        let need_borrow =
+            b.build_int_compare(IntPredicate::SLT, diff_nsec, zero_i64, "need_borrow")?;
         let borrow = b.build_int_z_extend(need_borrow, long, "borrow")?;
         let rem_sec = b.build_int_sub(diff_sec, borrow, "rem_sec")?;
         let borrow_ns = b.build_int_mul(borrow, bil, "borrow_ns")?;
         let rem_nsec = b.build_int_add(diff_nsec, borrow_ns, "rem_nsec")?;
         let sec_neg = b.build_int_compare(IntPredicate::SLT, rem_sec, zero_i64, "sec_neg")?;
         let sec_zero = b.build_int_compare(IntPredicate::EQ, rem_sec, zero_i64, "sec_zero")?;
-        let nsec_le_zero = b.build_int_compare(IntPredicate::SLE, rem_nsec, zero_i64, "nsec_le_zero")?;
+        let nsec_le_zero =
+            b.build_int_compare(IntPredicate::SLE, rem_nsec, zero_i64, "nsec_le_zero")?;
         let reached_exact = b.build_and(sec_zero, nsec_le_zero, "reached_exact")?;
         let reached = b.build_or(sec_neg, reached_exact, "reached")?;
         b.build_conditional_branch(reached, done, do_sleep)?;

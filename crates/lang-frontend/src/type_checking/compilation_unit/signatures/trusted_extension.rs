@@ -78,9 +78,12 @@ impl SignatureCollector<'_> {
                 arguments,
             }) => {
                 arguments.is_empty()
-                    && self.names.index().declarations().get(declaration.index()).is_some_and(
-                        |decl| self.is_trusted_extension_unit(decl.source_unit()),
-                    )
+                    && self
+                        .names
+                        .index()
+                        .declarations()
+                        .get(declaration.index())
+                        .is_some_and(|decl| self.is_trusted_extension_unit(decl.source_unit()))
             }
             _ => false,
         }

@@ -114,10 +114,7 @@ impl Parser<'_> {
                     }
                     LexemeKind::Eof
                     | LexemeKind::Token(TokenKind::Symbol(
-                        Symbol::Semicolon
-                            | Symbol::Equal
-                            | Symbol::LeftBrace
-                            | Symbol::RightBrace,
+                        Symbol::Semicolon | Symbol::Equal | Symbol::LeftBrace | Symbol::RightBrace,
                     )) => return false,
                     _ => {}
                 }
@@ -133,7 +130,10 @@ impl Parser<'_> {
             cursor += 1;
         }
         self.peek(cursor).is_some_and(|tok| {
-            matches!(tok.kind(), LexemeKind::Token(TokenKind::Symbol(Symbol::Dot)))
+            matches!(
+                tok.kind(),
+                LexemeKind::Token(TokenKind::Symbol(Symbol::Dot))
+            )
         })
     }
 
@@ -266,8 +266,8 @@ impl Parser<'_> {
             }
         } else {
             let current = self.current()?;
-            let boundary = declaration_stops.contains(current)
-                || matches!(current.kind(), LexemeKind::Eof);
+            let boundary =
+                declaration_stops.contains(current) || matches!(current.kind(), LexemeKind::Eof);
             let primary = if boundary {
                 self.empty_at(current.span().start())?
             } else {
@@ -334,11 +334,14 @@ impl Parser<'_> {
             let block = self.parse_block_statement(Stops::ROOT)?;
             let block_span = self.statement_span(block)?;
             let insertion = self.empty_at(brace.start())?;
-            (insertion, self.add_expression(block_span, Expression::Error)?)
+            (
+                insertion,
+                self.add_expression(block_span, Expression::Error)?,
+            )
         } else {
             let current = self.current()?;
-            let boundary = declaration_stops.contains(current)
-                || matches!(current.kind(), LexemeKind::Eof);
+            let boundary =
+                declaration_stops.contains(current) || matches!(current.kind(), LexemeKind::Eof);
             let primary = if boundary {
                 self.empty_at(current.span().start())?
             } else {
@@ -352,7 +355,10 @@ impl Parser<'_> {
                 )?;
             }
             let insertion = self.empty_at(current.span().start())?;
-            (insertion, self.add_expression(insertion, Expression::Error)?)
+            (
+                insertion,
+                self.add_expression(insertion, Expression::Error)?,
+            )
         };
         let end = self
             .expression_span(expression)?

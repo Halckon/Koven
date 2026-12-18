@@ -363,7 +363,10 @@ fun run(s: String, xs: List<Int>): Int {
     assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
     let mut names = receiver_call_names(&unit);
     names.sort();
-    assert_eq!(names, ["count", "doubled", "doubled", "doubled", "halved", "tag"]);
+    assert_eq!(
+        names,
+        ["count", "doubled", "doubled", "doubled", "halved", "tag"]
+    );
     for callable in unit
         .signatures()
         .declarations()
@@ -384,10 +387,7 @@ fun run(s: String, xs: List<Int>): Int {
 
 #[test]
 fn user_source_extension_properties_report_l0176_and_outside_receiver_reports_l0164() {
-    let user = unit(
-        &[],
-        "package app\nval Int.doubled: Int get() = this * 2",
-    );
+    let user = unit(&[], "package app\nval Int.doubled: Int get() = this * 2");
     let user_codes = codes(&user);
     assert!(user_codes.contains(&"L0176".to_owned()), "{user_codes:?}");
     assert!(!user_codes.contains(&"L0164".to_owned()), "{user_codes:?}");
@@ -435,7 +435,9 @@ borrow fun Int.func(): Int = this + 2
 fn extension_property_members_win_and_ambiguous_imports_report_l0124() {
     // 内建成员 `Char.code` 与 `List.size` 优先于同名可信扩展属性
     let member_wins = unit(
-        &["package koven.ext\nval Char.code: Long get() = 0L\nval <T> List<T>.size: Long get() = 0L"],
+        &[
+            "package koven.ext\nval Char.code: Long get() = 0L\nval <T> List<T>.size: Long get() = 0L",
+        ],
         "package app\nimport koven.ext.*\nfun run(c: Char, xs: List<Int>): Int = c.code + xs.size",
     );
     assert!(

@@ -50,7 +50,10 @@ val Int.multiline: Int
         let ext = extension_receiver
             .as_ref()
             .expect("extension property must lower into extension_receiver");
-        assert!(ext.is_property, "extension property must set is_property=true");
+        assert!(
+            ext.is_property,
+            "extension property must set is_property=true"
+        );
         assert!(parameters.is_empty());
     }
 }
@@ -103,7 +106,8 @@ fn non_top_level_and_baseline_val_forms_do_not_misparse_as_extension_property() 
     // class / block 内不触发扩展属性语法，仍报告语法错误
     let (_, in_class) = parse_codes("package p\nclass C {\n    val Int.x: Int get() = this\n}\n");
     assert!(!in_class.is_empty());
-    let (_, in_block) = parse_codes("package p\nfun f(): Unit {\n    val Int.x: Int get() = this\n}\n");
+    let (_, in_block) =
+        parse_codes("package p\nfun f(): Unit {\n    val Int.x: Int get() = this\n}\n");
     assert!(!in_block.is_empty());
 
     // 历史错例基线仍保持报错而非静默通过
@@ -123,5 +127,8 @@ fn formatter_is_idempotent_on_extension_properties() {
     let second = format_source(&sources, id2).expect("second format succeeds");
     assert_eq!(first, second, "formatter must be idempotent");
     let (_, codes) = parse_codes(&first);
-    assert!(codes.is_empty(), "formatted output must still parse cleanly: {codes:?}");
+    assert!(
+        codes.is_empty(),
+        "formatted output must still parse cleanly: {codes:?}"
+    );
 }
