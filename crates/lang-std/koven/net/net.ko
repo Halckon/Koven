@@ -1,5 +1,7 @@
 package koven.net
 
+import koven.time.Duration
+
 // SPEC-0927：Guide v0.79 启用的 koven.net 最小网络表面（NET0）：地址值、错误类型与 TcpListener。
 // SPEC-0971：Guide v0.87 启用的同步 TCP 流（NET1）：TcpStream（connect/read/write/writeAll/shutdownWrite/
 // localAddr/peerAddr/close）、TcpListener.accept 与三个连接错误种类。
@@ -12,8 +14,10 @@ package koven.net
 // NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞，无超时。
 // SPEC-1033：Guide v0.94 启用的 NET3 带 scope 的 IPv6：IpAddr.V6Scoped（数字 zone index）；输入端只接受
 // 链路本地地址带非零 scope，其余为 InvalidInput、不调用宿主；地址查询与接收如实返回宿主给出的 scope。
-// SPEC-1034：NET3 超时的运行时与私有入口（公开接口未启用：Duration 等待扩展属性放行）。文件末尾的
-// netTimed* 私有函数接收纳秒时长；没有公开调用方，内部状态 -11 暂按 Other「timed out」映射。
+// SPEC-1034：NET3 每次调用的超时：TcpStream.connect/read/write/writeAll、TcpListener.accept 与
+// UdpSocket.receiveFrom 末尾加 `timeout: koven.time.Duration` 的重载（公开接口已在开发分支实现，Guide
+// 启用待用户确认），以 inWholeNanoseconds 转调文件末尾的 netTimed* 私有函数；内部状态 -11 映射为
+// NetErrorKind.TimedOut（只表示调用方时限到期，宿主 ETIMEDOUT 仍归 Other）。
 
 // 以后仍可能追加 case，穷尽 when 应保留 else。
 public enum class IpAddr : Display {
@@ -49,7 +53,10 @@ public enum class NetErrorKind {
     ConnectionReset,
     BrokenPipe,
     // NET3（SPEC-1032）追加：宿主明确答复没有这个名字或没有可用地址；不承诺名字真的不存在。
-    HostNotFound
+    HostNotFound,
+    // NET3（SPEC-1034）追加：调用方给定的时限已到期，资源照常可用；宿主自行报告的超时（ETIMEDOUT）仍为
+    // Other，那时连接已失效。
+    TimedOut
 }
 
 public class NetError(
@@ -155,7 +162,8 @@ private fun formatIpv6(groups: Array<Int>): String {
 
 // 宿主状态码，与 runtime/net.rs 一致：-1 InvalidInput，-2 AddressInUse，-3 AddressNotAvailable，
 // -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
-// -10 数据报过大（NET2 内部状态，公开为 InvalidInput），其余 Other。原始 errno 与描述文本不是分支合同。
+// -10 数据报过大（NET2 内部状态，公开为 InvalidInput），-11 TimedOut（NET3 调用方时限到期），其余 Other。
+// 原始 errno 与描述文本不是分支合同。
 // NET3 的解析状态（-12 HostNotFound、-13..-16）只由 netResolve 产生，见 netResolveError。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
@@ -185,10 +193,9 @@ private fun netStatusError(status: Int, own operation: String, endpoint: SocketA
     if (status == -10) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "datagram too large")
     }
-    // SPEC-1034 内部状态：调用方给定的时限已到。公开的 NetErrorKind.TimedOut 随公开超时接口一起启用
-    // （候选稿 §5.5 第 3 步）；在此之前只有文件末尾的私有入口会产生 -11，归 Other。
+    // SPEC-1034：调用方给定的时限已到；只由文件末尾的 netTimed* 入口产生。宿主 ETIMEDOUT 不经此分支。
     if (status == -11) {
-        return NetError(NetErrorKind.Other, operation, endpoint, "timed out")
+        return NetError(NetErrorKind.TimedOut, operation, endpoint, "timed out")
     }
     return NetError(NetErrorKind.Other, operation, endpoint, "network operation failed")
 }
@@ -514,6 +521,10 @@ public value class TcpListener(private val handle: NetHandle) {
     // 阻塞到一个连接到达；只在 EINTR 时重试。新流与监听器各自持有 token，互不影响关闭。
     public fun accept(): Result<TcpStream, NetError> = netAcceptStream(this.handle)
 
+    // NET3：时限内没有连接返回 TimedOut，不取走连接，监听器照常可用；非正时长立即 TimedOut，不调用宿主。
+    public fun accept(timeout: Duration): Result<TcpStream, NetError> =
+        netTimedAccept(this.handle, timeout.inWholeNanoseconds)
+
     public own fun close(): Result<Unit, NetError> {
         val (handle) = this
         val status = netClose(handle)
@@ -540,6 +551,10 @@ public value class TcpStream(private val handle: NetHandle) {
             }
             return Ok(TcpStream(netAdopt(fd)))
         }
+
+        // NET3：时限内未建立连接返回 TimedOut，未发布的描述符已关闭；非正时长立即 TimedOut，不创建 socket。
+        public fun connect(addr: SocketAddr, timeout: Duration): Result<TcpStream, NetError> =
+            netTimedConnect(addr, timeout.inWholeNanoseconds)
 
         // NET3：先按 resolve 解析，再按返回顺序逐个做一次阻塞 connect；第一个成功的连接交付唯一流 owner，
         // 之后的地址不再尝试，失败的尝试不留下描述符。全部失败时返回最后一次尝试的错误，endpoint 为该地址
@@ -577,6 +592,10 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun read(inout buffer: Array<UByte>, start: Int, end: Int): Result<Int, NetError> =
         netReadRangeInto(this.handle, &buffer, start, end)
 
+    // NET3：时限内没有数据、EOF 或错误时返回 TimedOut，数组不变、不消费字节；空数组返回 Ok(0)，不等待。
+    public fun read(inout buffer: Array<UByte>, timeout: Duration): Result<Int, NetError> =
+        netTimedReadInto(this.handle, &buffer, timeout.inWholeNanoseconds)
+
     // 一次发送，可能短写；成功必有正进度。空数组返回 Ok(0)，不调用宿主。
     public fun write(bytes: Array<UByte>): Result<Int, NetError> = netWriteOnce(this.handle, bytes)
 
@@ -584,12 +603,20 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun write(bytes: Array<UByte>, start: Int, end: Int): Result<Int, NetError> =
         netWriteRangeOnce(this.handle, bytes, start, end)
 
+    // NET3：一旦有进度即 Ok(n)（短写合法）；时限内无进度返回 TimedOut，未发送任何字节。
+    public fun write(bytes: Array<UByte>, timeout: Duration): Result<Int, NetError> =
+        netTimedWriteOnce(this.handle, bytes, timeout.inWholeNanoseconds)
+
     // 发送全部字节；Err 时可能已有前缀交给宿主，调用方不能据此整块重发。
     public fun writeAll(bytes: Array<UByte>): Result<Unit, NetError> = netWriteEvery(this.handle, bytes)
 
     // NET3：发送 bytes[start, end) 的全部字节；Err 时的前缀规则同 writeAll。
     public fun writeAll(bytes: Array<UByte>, start: Int, end: Int): Result<Unit, NetError> =
         netWriteRangeEvery(this.handle, bytes, start, end)
+
+    // NET3：时限覆盖整个调用；TimedOut 时可能已有前缀交给宿主，长度不报告。
+    public fun writeAll(bytes: Array<UByte>, timeout: Duration): Result<Unit, NetError> =
+        netTimedWriteEvery(this.handle, bytes, timeout.inWholeNanoseconds)
 
     // 只关写方向；流仍可读，不代替 close。
     public fun shutdownWrite(): Result<Unit, NetError> = netShutdownWriting(this.handle)
@@ -698,6 +725,10 @@ public value class UdpSocket(private val handle: NetHandle) {
     public fun receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError> =
         netReceiveDatagram(this.handle, &buffer, "UdpSocket.receiveFrom")
 
+    // NET3：时限内没有报文返回 TimedOut，不取走报文，数组不变；空数组仍为 InvalidInput（先于时限检查）。
+    public fun receiveFrom(inout buffer: Array<UByte>, timeout: Duration): Result<Datagram, NetError> =
+        netTimedReceiveDatagram(this.handle, &buffer, timeout.inWholeNanoseconds, "UdpSocket.receiveFrom")
+
     public own fun close(): Result<Unit, NetError> {
         val (handle) = this
         val status = netClose(handle)
@@ -773,11 +804,11 @@ public value class ConnectedUdpSocket(private val handle: NetHandle) {
     }
 }
 
-// ---- SPEC-1034：NET3 超时的私有入口（公开接口未启用） ----
+// ---- SPEC-1034：NET3 超时的私有入口（由上方带 Duration 的公开重载转调） ----
 // 每次调用一个截止时间：时长（纳秒）先在此判定，非正即返回 -11，不读时钟、不调用宿主（候选稿决定 3）；
 // 否则 netDeadline 读单调时钟取「现在 + 时长」（饱和），各带时限原语只收这个绝对截止时间，EINTR、
 // 虚假就绪与 writeAll 的中间短写都不重置它。空数组规则先于时限检查，与无时限接口一致。operation 与
-// endpoint 同无时限接口。公开重载启用时只需把 Duration 换算为纳秒后转调这些函数。
+// endpoint 同无时限接口。公开重载以 Duration.inWholeNanoseconds 转调这些函数。
 
 // 取截止时间；非正时长与时钟失败都返回负状态码（截止时间本身恒非负）。
 private fun netTimedDeadline(timeoutNanos: Long): Long {
@@ -872,7 +903,8 @@ private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNa
     return Ok(netClosed())
 }
 
-// 到期不取走报文、数组不变；空数组仍是 InvalidInput（先于时限检查）。ConnectedUdpSocket.receive 共用。
+// 到期不取走报文、数组不变；空数组仍是 InvalidInput（先于时限检查）。ConnectedUdpSocket.receive 的
+// 带时限重载未公开（待用户决定），公开时可直接共用本入口。
 private fun netTimedReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>, timeoutNanos: Long, own operation: String): Result<Datagram, NetError> {
     if (buffer.size == 0) {
         return Err(NetError(NetErrorKind.InvalidInput, operation, null, "receive buffer is empty"))

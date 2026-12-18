@@ -1,0 +1,261 @@
+//! SPEC-1034：NET3 公开超时重载（`timeout: koven.time.Duration`）的回环程序文本与期望 stdout，供三处共用：
+//! `lang-cli` 的端到端测试（`tests/native_cli/net_timeout.rs`，单文件与项目两个入口）、macOS `leaks`
+//! 检查（`tests/native_cli/net_timeout_leaks.rs`）与 `lang-codegen` 的 sanitizer IR 导出
+//! （`src/native_sanitizer_tests/conformance/net_timeout.rs`）。
+//!
+//! 程序不需要宿主对端，输出不含随机端口。「不早返回」由程序自己用 `koven.time.markNow` 计时（与运行时
+//! 截止时间同为 `CLOCK_MONOTONIC`）；`operation` 同无时限接口。connect 超时需要测试进程持有的
+//! backlog 填满的监听器，不在本程序集（见 `native_cli::net_timeout`）。
+
+pub(crate) const PRELUDE: &str = r#"import koven.net.*
+import koven.time.*
+
+fun done(): Unit {}
+
+fun loopback(): SocketAddr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u)
+
+fun filled(size: Int): Array<UByte> = Array<UByte>(size, { index -> 255u })
+
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    else -> "other"
+}
+
+fun describe(error: NetError): String = kindName(error) + " " + error.operation + ": " + error.description
+
+fun untouched(buffer: Array<UByte>): Boolean {
+    var same = true
+    var index = 0
+    while (index < buffer.size) {
+        if (buffer[index] != 255u) { same = false }
+        index = index + 1
+    }
+    return same
+}
+"#;
+
+pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 5] = [
+    ("timeout_accept", ACCEPT, b"TimedOut TcpListener.accept: timed out\nnot early\nlater connection accepted\nok\n"),
+    ("timeout_read", READ, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\nlater data in order\nok\n"),
+    ("timeout_write_prefix", WRITE_PREFIX, b"write progressed partially\npeer got exactly the written prefix\n\
+TimedOut TcpStream.writeAll: timed out\nnot early\npeer got a prefix\nok\n"),
+    ("timeout_non_positive", NON_POSITIVE, b"TimedOut TcpStream.connect: timed out\nno connection was attempted\n\
+TimedOut TcpListener.accept: timed out\nTimedOut TcpStream.read: timed out\nbuffer unchanged\n\
+TimedOut TcpStream.write: timed out\nTimedOut TcpStream.writeAll: timed out\nnothing was sent\n\
+queued data intact\nempty 0 0\nok\n"),
+    ("timeout_receive_from", RECEIVE_FROM, b"TimedOut UdpSocket.receiveFrom: timed out\nnot early\nbuffer unchanged\n\
+TimedOut UdpSocket.receiveFrom: timed out\nbuffer unchanged\nlater datagram received\n\
+receive buffer is empty\nok\n"),
+];
+
+/// accept 超时不取走连接，监听器照常可用：之后的连接由下一次 accept 取得。
+const ACCEPT: &str = r#"
+fun acceptTimeout(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val mark = markNow()
+    val first = listener.accept(80.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (first is Err) { println(describe(first.error)) } else { println("unexpected connection") }
+    if (waited >= 80L) { println("not early") } else { println("early") }
+    val client = TcpStream.connect(addr)?
+    val server = listener.accept(5.seconds)?
+    println("later connection accepted")
+    server.close()?
+    client.close()?
+    return listener.close()
+}
+
+fun main(): Unit {
+    val r = acceptTimeout()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// read 超时后数组不变；connect／write／writeAll 带时限照常完成，读取方按序收到 1..=5。
+const READ: &str = r#"
+fun readTimeout(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val client = TcpStream.connect(addr, 5.seconds)?
+    val server = listener.accept()?
+    var buffer = filled(8)
+    val mark = markNow()
+    val first = server.read(&buffer, 60.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (first is Err) { println(describe(first.error)) } else { println("unexpected data") }
+    if (waited >= 60L) { println("not early") } else { println("early") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val sent = client.write(arrayOf<UByte>(1u, 2u, 3u), 5.seconds)?
+    client.writeAll(arrayOf<UByte>(4u, 5u), 5.seconds)?
+    var total = 0
+    var ordered = sent == 3
+    while (total < 5) {
+        var chunk = filled(8)
+        val n = server.read(&chunk, 5.seconds)?
+        var at = 0
+        while (at < n) {
+            if (chunk[at].toInt() != total + at + 1) { ordered = false }
+            at = at + 1
+        }
+        if (n == 0) { total = 5; ordered = false }
+        total = total + n
+    }
+    if (ordered) { println("later data in order") } else { println("data mismatch") }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = readTimeout()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// 32 MiB 远大于两宿主回环的发送与接收缓冲区之和：对端不读时 write 只能部分进度、对端恰好收到这 n
+/// 字节；writeAll 一定写不完而超时，对端收到的是前缀。drain 以带时限的读读尽已收到的字节（读超时即
+/// 读尽），核对它们是 pattern 的前缀。
+const WRITE_PREFIX: &str = r#"
+fun pattern(): Array<UByte> = Array<UByte>(33554432, { index -> (index % 251).toUByte() })
+
+fun drain(stream: TcpStream): Result<Int, NetError> {
+    var total = 0
+    var prefix = true
+    var reading = true
+    while (reading) {
+        var chunk = Array<UByte>(65536, { index -> 0u })
+        val r = stream.read(&chunk, 300.milliseconds)
+        if (r is Ok) {
+            val n = r.success
+            if (n == 0) { reading = false }
+            var at = 0
+            while (at < n) {
+                if (chunk[at].toInt() != (total + at) % 251) { prefix = false }
+                at = at + 1
+            }
+            total = total + n
+        } else {
+            reading = false
+        }
+    }
+    if (prefix) { return Ok(total) }
+    return Ok(-1)
+}
+
+fun partialWrite(listener: TcpListener, addr: SocketAddr, bytes: Array<UByte>): Result<Unit, NetError> {
+    val client = TcpStream.connect(addr, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    val n = client.write(bytes, 5.seconds)?
+    if (n > 0 && n < bytes.size) { println("write progressed partially") } else { println("write count ${n}") }
+    val got = drain(server)?
+    if (got == n) { println("peer got exactly the written prefix") } else { println("peer got ${got} of ${n}") }
+    return Ok(done())
+}
+
+fun writeAllTimeout(listener: TcpListener, addr: SocketAddr, bytes: Array<UByte>): Result<Unit, NetError> {
+    val client = TcpStream.connect(addr, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    val mark = markNow()
+    val r = client.writeAll(bytes, 200.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (r is Err) { println(describe(r.error)) } else { println("wrote everything") }
+    if (waited >= 200L) { println("not early") } else { println("early") }
+    val got = drain(server)?
+    if (got > 0 && got < bytes.size) { println("peer got a prefix") } else { println("peer got ${got}") }
+    return Ok(done())
+}
+
+fun writes(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val bytes = pattern()
+    partialWrite(listener, addr, bytes)?
+    writeAllTimeout(listener, addr, bytes)?
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = writes()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// 零与负时长立即 TimedOut、不调用宿主：若调用了宿主，connect(0) 会在监听器上留下排队连接，accept(负)、
+/// read(0) 会取走已排队的连接与数据，write／writeAll 会把字节交给对端。空数组规则先于时限。
+const NON_POSITIVE: &str = r#"
+fun nonPositive(): Result<Unit, NetError> {
+    val zero = 0.seconds
+    val negative = (0 - 5).milliseconds
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val connected = TcpStream.connect(addr, zero)
+    if (connected is Err) { println(describe(connected.error)) } else { println("connected") }
+    val nothingQueued = listener.accept(50.milliseconds)
+    if (nothingQueued is Err) { println("no connection was attempted") } else { println("a connection was attempted") }
+    val client = TcpStream.connect(addr)?
+    val queued = listener.accept(negative)
+    if (queued is Err) { println(describe(queued.error)) } else { println("accepted") }
+    val server = listener.accept(5.seconds)?
+    client.writeAll(arrayOf<UByte>(7u, 8u))?
+    var buffer = filled(4)
+    val read = server.read(&buffer, zero)
+    if (read is Err) { println(describe(read.error)) } else { println("read") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val wrote = server.write(arrayOf<UByte>(1u), negative)
+    if (wrote is Err) { println(describe(wrote.error)) } else { println("wrote") }
+    val wroteAll = server.writeAll(arrayOf<UByte>(1u), zero)
+    if (wroteAll is Err) { println(describe(wroteAll.error)) } else { println("wrote all") }
+    var echo = filled(4)
+    val back = client.read(&echo, 100.milliseconds)
+    if (back is Err) { println("nothing was sent") } else { println("something was sent") }
+    val n = server.read(&buffer, 5.seconds)?
+    if (n >= 1 && buffer[0] == 7u) { println("queued data intact") } else { println("queued data lost") }
+    var empty = filled(0)
+    val emptyRead = server.read(&empty, zero)?
+    val emptyWrite = server.write(filled(0), negative)?
+    server.writeAll(filled(0), zero)?
+    println("empty ${emptyRead} ${emptyWrite}")
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = nonPositive()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// receiveFrom 超时后数组不变、不取走报文：负时长时已排队的报文仍由下一次接收取得；空数组仍为
+/// InvalidInput（先于时限）。
+const RECEIVE_FROM: &str = r#"
+fun udp(): Result<Unit, NetError> {
+    val receiver = UdpSocket.bind(loopback())?
+    val to = receiver.localAddr()?
+    val sender = UdpSocket.bind(loopback())?
+    var buffer = filled(8)
+    val mark = markNow()
+    val first = receiver.receiveFrom(&buffer, 60.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (first is Err) { println(describe(first.error)) } else { println("unexpected datagram") }
+    if (waited >= 60L) { println("not early") } else { println("early") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    sender.sendTo(arrayOf<UByte>(3u, 1u, 4u), to)?
+    val queued = receiver.receiveFrom(&buffer, (0 - 1).seconds)
+    if (queued is Err) { println(describe(queued.error)) } else { println("received") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val d = receiver.receiveFrom(&buffer, 5.seconds)?
+    val from = sender.localAddr()?
+    if (d.count == 3 && buffer[0] == 3u && buffer[2] == 4u && buffer[3] == 255u && d.source.port == from.port && !d.truncated) {
+        println("later datagram received")
+    } else {
+        println("datagram mismatch")
+    }
+    var empty = filled(0)
+    val emptyReceive = receiver.receiveFrom(&empty, 0.seconds)
+    if (emptyReceive is Err) { println(emptyReceive.error.description) } else { println("received") }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = udp()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
