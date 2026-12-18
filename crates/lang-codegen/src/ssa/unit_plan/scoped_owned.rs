@@ -77,6 +77,11 @@ pub(crate) struct Delivery {
     pub(crate) argument: UnitExpressionId,
     pub(crate) moved: UnitSymbolId,
     pub(crate) formation: UnitExpressionId,
+    /// The accepted worker's exact formal, not the signature's function type alone.
+    pub(crate) formal: UnitSymbolId,
+    /// For a single capture, retain the complete checked environment input row.
+    /// Multi-capture workers keep their current selected-effect verification.
+    pub(crate) single_capture: Option<UnitClosureCaptureDescriptor>,
 }
 
 /// The source-qualified AST and the same typed and ownership facts used to
@@ -575,6 +580,7 @@ pub(super) fn delivery(
     // The selected-effect check rechecks the actual SSA layout and thunk; here
     // reject borrowed/mixed environments before building a private call edge.
     let mut roots = BTreeSet::new();
+    let mut single_capture = None;
     for capture in evidence.capture_rows(owned.captures(), formation) {
         let UnitClosureCaptureSource::Symbol(backing) = capture.source() else {
             return None;
@@ -587,11 +593,14 @@ pub(super) fn delivery(
         {
             return None;
         }
+        single_capture = (roots.len() == 1).then_some(*capture);
     }
     (!roots.is_empty()).then_some(Delivery {
         ordinal,
         argument,
         moved: place.root(),
         formation,
+        formal: owner.formal,
+        single_capture,
     })
 }

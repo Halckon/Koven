@@ -184,9 +184,12 @@ impl RefineInputs<'_> {
         };
         let key = UnitFunctionInstanceKey::for_entry(target);
         let route = self.source_plan.call_site(self.source_token, site)?;
+        let worker = self.source_plan.scoped_worker(&key)?;
+        let formal = worker.at_argument(ordinal)?.formal;
         let mapping = call.arguments().get(ordinal)?;
         let expected = mapping.parameter_type();
         if route.dispatch_key() != Some(&key)
+            || receipt.delivery.formal != formal
             || !route.delegation().is_empty()
             || !self.function_ids.contains_key(&key)
             || call.receiver().is_some()
@@ -226,7 +229,21 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        let callable = self.callables.get(formation)?.callable;
-        Some((receipt.delivery.moved, callable))
+        let callable = self.callables.get(formation)?;
+        if let Some(source) = receipt.delivery.single_capture {
+            use lang_frontend::ownership_checking::UnitClosureCaptureSource;
+            let [capture] = callable.captures.as_slice() else {
+                return None;
+            };
+            if source.lambda() != *formation
+                || source.source() != UnitClosureCaptureSource::Symbol(capture.symbol)
+                || source.mode() != capture.mode
+                || source.effect() != capture.effect
+                || capture.borrow_kind.is_some()
+            {
+                return None;
+            }
+        }
+        Some((receipt.delivery.moved, callable.callable))
     }
 }
