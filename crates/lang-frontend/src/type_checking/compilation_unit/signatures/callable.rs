@@ -130,12 +130,15 @@ impl SignatureCollector<'_> {
         if let UnitCallableTarget::Symbol(symbol) = target {
             self.symbol_types.insert(symbol, callable_type);
         }
+        let is_property = extension_receiver.is_some_and(|r| r.is_property);
         let range_extension = receiver
-            .filter(|_| receiver_owner.is_none())
+            .filter(|_| receiver_owner.is_none() && !is_property)
             .and_then(|r| self.bind_range_extension(source, target, r, return_type, result_source));
         let trusted_extension = receiver
             .filter(|_| receiver_owner.is_none() && range_extension.is_none())
-            .and_then(|r| self.bind_trusted_extension(source, target, r, result_source));
+            .and_then(|r| {
+                self.bind_trusted_extension(source, target, r, result_source, is_property)
+            });
         let extension_receiver_symbol = range_extension
             .map(|binding| binding.receiver_span())
             .or_else(|| trusted_extension.map(|binding| binding.receiver_span()))

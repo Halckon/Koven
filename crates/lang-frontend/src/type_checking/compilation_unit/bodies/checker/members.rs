@@ -398,6 +398,21 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             });
         }
+        if !safe
+            && !receiver_pending
+            && let Some(ty) = self.check_trusted_extension_property(
+                source,
+                expression,
+                receiver,
+                receiver_result.ty,
+                name_span,
+            )?
+        {
+            return Ok(ExpressionCheck {
+                ty,
+                falls_through: receiver_result.falls_through,
+            });
+        }
         if let Some((declaration_span, code, message)) =
             self.inaccessible_member_span(source, receiver, receiver_result.ty, name_span)?
         {

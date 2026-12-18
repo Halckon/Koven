@@ -277,6 +277,11 @@ impl Builder<'_, '_> {
                 .form_known_function(expression, span)?
                 .map(|(slot, _)| Lowered::Value(slot))
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
+            Expression::Member { safe: false, .. }
+                if self.inputs.typed.call(id).is_some() =>
+            {
+                self.call(expression, &[], span)
+            }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
                 let aggregate = self.ssa_type(ty, span)?;

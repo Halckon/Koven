@@ -337,3 +337,131 @@ fn user_source_map_extensions_report_l0176() {
     assert!(codes.contains(&"L0176".to_owned()), "{codes:?}");
     assert!(!codes.contains(&"L0164".to_owned()), "{codes:?}");
 }
+
+// Guide v0.94：可信扩展属性（`val [type_params] R.name: T get() = e`）
+#[test]
+fn trusted_extension_properties_bind_and_resolve_for_scalars_move_only_and_generics() {
+    let std = r#"package koven.ext
+val Int.doubled: Int get() = this * 2
+val Long.doubled: Long get() = this * 2L
+val Double.halved: Double get() = this / 2.0
+val String.tag: Int get() = if (this == "") 0 else 5
+val <T> List<T>.count: Int get() = this.size
+"#;
+    let app = r#"package app
+import koven.ext.*
+fun run(s: String, xs: List<Int>): Int {
+    val a = 5.doubled
+    val b = (-3).doubled
+    val c = 10L.doubled
+    val d = 4.0.halved
+    val e = s.tag
+    val f = xs.count
+    return a + b + e + f
+}"#;
+    let unit = unit(&[std], app);
+    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+    let mut names = receiver_call_names(&unit);
+    names.sort();
+    assert_eq!(names, ["count", "doubled", "doubled", "doubled", "halved", "tag"]);
+    for callable in unit
+        .signatures()
+        .declarations()
+        .iter()
+        .filter_map(|d| d.callable())
+        .filter(|c| c.receiver().is_some())
+    {
+        let binding = callable
+            .trusted_extension()
+            .unwrap_or_else(|| panic!("{} must bind", callable.name()));
+        assert!(
+            binding.is_property(),
+            "{} must mark is_property=true",
+            callable.name()
+        );
+    }
+}
+
+#[test]
+fn user_source_extension_properties_report_l0176_and_outside_receiver_reports_l0164() {
+    let user = unit(
+        &[],
+        "package app\nval Int.doubled: Int get() = this * 2",
+    );
+    let user_codes = codes(&user);
+    assert!(user_codes.contains(&"L0176".to_owned()), "{user_codes:?}");
+    assert!(!user_codes.contains(&"L0164".to_owned()), "{user_codes:?}");
+
+    let outside = unit(
+        &["package koven.ext\nval Rc<Int>.count: Int get() = 0"],
+        "package app",
+    );
+    let outside_codes = codes(&outside);
+    assert!(
+        outside_codes.contains(&"L0164".to_owned()),
+        "{outside_codes:?}"
+    );
+    assert!(
+        !outside_codes.contains(&"L0176".to_owned()),
+        "{outside_codes:?}"
+    );
+}
+
+#[test]
+fn extension_properties_and_extension_functions_do_not_cross_match() {
+    let std = r#"package koven.ext
+val Int.prop: Int get() = this + 1
+borrow fun Int.func(): Int = this + 2
+"#;
+    // 扩展属性不得作为扩展函数以 `3.prop()` 直接调用（求值 `3.prop` 得 Int 后不可调用）
+    let prop_as_call = unit(
+        &[std],
+        "package app\nimport koven.ext.*\nfun run(): Int = 3.prop()",
+    );
+    assert!(
+        !prop_as_call.diagnostics().is_empty(),
+        "calling extension property with () must fail"
+    );
+
+    // 扩展函数不得省略 `()` 作为属性读取（未匹配到扩展属性，保持 deferred 且不发布 receiver 调用）
+    let func_as_prop = unit(
+        &[std],
+        "package app\nimport koven.ext.*\nfun run(): Int = 3.func",
+    );
+    assert!(receiver_call_names(&func_as_prop).is_empty());
+}
+
+#[test]
+fn extension_property_members_win_and_ambiguous_imports_report_l0124() {
+    // 内建成员 `Char.code` 与 `List.size` 优先于同名可信扩展属性
+    let member_wins = unit(
+        &["package koven.ext\nval Char.code: Long get() = 0L\nval <T> List<T>.size: Long get() = 0L"],
+        "package app\nimport koven.ext.*\nfun run(c: Char, xs: List<Int>): Int = c.code + xs.size",
+    );
+    assert!(
+        member_wins.diagnostics().is_empty(),
+        "{:?}",
+        member_wins.diagnostics()
+    );
+    assert!(receiver_call_names(&member_wins).is_empty());
+
+    // 未 import 时不可见（与扩展函数一致，不发布 receiver 调用）
+    let hidden = unit(
+        &["package koven.ext\nval Int.doubled: Int get() = this * 2"],
+        "package app\nfun run(): Int = 3.doubled",
+    );
+    assert!(receiver_call_names(&hidden).is_empty());
+
+    // 两个同时匹配 `List<Int>` 的扩展属性 -> L0124
+    let ambiguous = unit(
+        &[
+            "package koven.ext\nval <T> List<T>.dup: Int get() = 1\nval List<Int>.dup: Int get() = 2",
+        ],
+        "package app\nimport koven.ext.*\nfun run(xs: List<Int>): Int = xs.dup",
+    );
+    assert!(
+        codes(&ambiguous).contains(&"L0124".to_owned()),
+        "{:?}",
+        codes(&ambiguous)
+    );
+}

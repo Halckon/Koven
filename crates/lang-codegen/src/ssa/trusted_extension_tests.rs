@@ -208,3 +208,74 @@ fn trusted_extensions_on_float_scalar_receivers_select_overloads_and_lower_direc
     counts.sort_unstable();
     assert_eq!(counts, [1, 1, 1, 2]);
 }
+
+/// Guide v0.94：可信扩展属性（标量、MoveOnly `String`、泛型 `List<T>`）降级为 0 参普通直接调用，
+/// receiver 作为首个 Borrow 实参交付，SSA 校验与 LLVM IR 渲染均通过。
+#[test]
+fn trusted_extension_properties_lower_as_zero_arg_direct_calls_with_borrow_receiver() {
+    let mut sources = SourceMap::new();
+    let (ext_id, ext) = support::parsed(
+        &mut sources,
+        "ext_prop.ko",
+        "package koven.ext\n\
+         val Int.doubled: Int get() = this * 2\n\
+         val Double.halved: Double get() = this / 2.0\n\
+         val String.tag: Int get() = if (this == \"\") 0 else 5\n\
+         val <T> List<T>.count: Int get() = this.size",
+    );
+    let (app_id, app) = support::parsed(
+        &mut sources,
+        "app.ko",
+        "package app\nimport koven.ext.*\n\
+         fun main(): Unit {\n\
+             val s = \"hello\"\n\
+             val xs = listOf(1, 2, 3)\n\
+             val sum = 5.doubled + (-3).doubled + s.tag + xs.count\n\
+             val d = 4.0.halved\n\
+             if (sum != 12) { error(\"sum\") }\n\
+             if (d != 2.0) { error(\"double\") }\n\
+             println(\"${s}\")\n\
+         }",
+    );
+    let inputs = [
+        SourceUnitInput::new("std", "koven/ext/ext_prop.ko", ext_id, &ext),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app),
+    ];
+    let (environment, mut types) = standard_environments();
+    types.authorize_text_source(&sources, ext_id).unwrap();
+    let (names, typed, owned) = support::analyze(&sources, &inputs, &environment, &types);
+    let (program, _entry) = super::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        support::declaration(&names, "app", "main"),
+    )
+    .unwrap_or_else(|error| {
+        let at = error.span.and_then(|span| sources.slice(span).ok());
+        panic!("{error:?} at {at:?}")
+    });
+    super::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = &program.modules[0];
+    for (spelling, expected_calls) in [("doubled", 2), ("halved", 1), ("tag", 1), ("count", 1)] {
+        let function = module
+            .functions
+            .iter()
+            .find(|f| f.name.contains(spelling))
+            .unwrap_or_else(|| panic!("{spelling} must be lowered"));
+        assert!(function.receiver.is_none(), "{spelling}");
+        let calls = module
+            .functions
+            .iter()
+            .flat_map(|f| &f.instructions)
+            .filter(|i| {
+                matches!(&i.operation, Operation::DirectCall { callee, receiver: None, .. }
+                    if *callee == function.id)
+            })
+            .count();
+        assert_eq!(calls, expected_calls, "{spelling}");
+    }
+}

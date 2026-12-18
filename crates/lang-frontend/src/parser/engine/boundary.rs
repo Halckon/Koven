@@ -534,6 +534,7 @@ pub(super) struct TypeStops {
     pub(super) when_call_body: Option<WhenEntryBody>,
     supertype_owner: Option<super::class::ClassifierHeaderOwner>,
     proven_type_closer: Option<usize>,
+    extension_property_name: bool,
 }
 
 impl TypeStops {
@@ -547,6 +548,7 @@ impl TypeStops {
             when_call_body: None,
             supertype_owner: None,
             proven_type_closer: None,
+            extension_property_name: false,
         }
     }
 
@@ -646,8 +648,20 @@ impl TypeStops {
     pub(super) const fn without_extension_name(self) -> Self {
         Self {
             delimiters: self.delimiters & !Self::EXTENSION_NAME,
+            extension_property_name: false,
             ..self
         }
+    }
+
+    pub(super) const fn with_extension_property_name(self) -> Self {
+        Self {
+            extension_property_name: true,
+            ..self
+        }
+    }
+
+    pub(super) const fn ends_at_extension_property_name(self) -> bool {
+        self.extension_property_name
     }
 
     pub(super) const fn from_expression(stops: Stops) -> Self {

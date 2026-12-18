@@ -13,6 +13,7 @@ impl SignatureCollector<'_> {
         target: UnitCallableTarget,
         receiver: UnitCallableReceiver,
         contract: CallableResultSource,
+        is_property: bool,
     ) -> Option<TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>> {
         if !matches!(target, UnitCallableTarget::Declaration(_))
             || receiver.mode() != ParameterMode::Borrow
@@ -28,6 +29,7 @@ impl SignatureCollector<'_> {
             target,
             receiver.ty(),
             receiver.declaration_span(),
+            is_property,
         )
     }
 
