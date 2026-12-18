@@ -282,6 +282,13 @@ impl Builder<'_, '_> {
             Expression::Member { safe: false, .. } if self.inputs.typed.call(id).is_some() => {
                 self.call(expression, &[], span)
             }
+            Expression::Member {
+                receiver,
+                safe: true,
+                ..
+            } if self.inputs.typed.call(id).is_some() => {
+                self.safe_extension_property(expression, receiver, span)
+            }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
                 let aggregate = self.ssa_type(ty, span)?;

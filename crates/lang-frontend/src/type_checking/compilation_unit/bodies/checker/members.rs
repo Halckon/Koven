@@ -398,14 +398,14 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             });
         }
-        if !safe
-            && !receiver_pending
+        if !receiver_pending
             && let Some(ty) = self.check_trusted_extension_property(
                 source,
                 expression,
                 receiver,
                 receiver_result.ty,
                 name_span,
+                safe,
             )?
         {
             return Ok(ExpressionCheck {

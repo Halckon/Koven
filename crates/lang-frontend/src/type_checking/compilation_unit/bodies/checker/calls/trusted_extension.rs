@@ -63,7 +63,8 @@ impl BodyChecker<'_> {
         Ok(candidates)
     }
 
-    /// 扩展属性读取（`receiver.name`，无 `()`）：成员优先之后查找可见、receiver 匹配的扩展属性，
+    /// 扩展属性读取（`receiver.name` 或 `receiver?.name`，无 `()`）：成员优先之后查找可见、
+    /// receiver 匹配的扩展属性，复用扩展函数的统一泛型推导与约束检查以在歧义判定前排除冲突候选；
     /// 多个同时匹配时报 L0124，唯一匹配时登记为 0 参 Borrow receiver 调用描述符。
     pub(in crate::type_checking::compilation_unit::bodies::checker) fn check_trusted_extension_property(
         &mut self,
@@ -72,7 +73,16 @@ impl BodyChecker<'_> {
         receiver: crate::ast::ExpressionId,
         receiver_type: UnitTypeId,
         name: Span,
+        safe: bool,
     ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
+        let effective_receiver_type = if safe {
+            match self.signatures.types().get(receiver_type) {
+                Some(UnitTypeKind::Nullable(inner)) => *inner,
+                _ => receiver_type,
+            }
+        } else {
+            receiver_type
+        };
         let declarations = match self
             .names
             .value_lookup_hints()
@@ -85,6 +95,7 @@ impl BodyChecker<'_> {
             _ => return Ok(None),
         };
         let mut matched = Vec::new();
+        let mut non_inference_failures = Vec::new();
         for declaration in declarations {
             let Some(callable) = self
                 .signatures
@@ -101,15 +112,37 @@ impl BodyChecker<'_> {
                     != crate::type_checking::UnitCallableTarget::Declaration(declaration)
                 || !self.trusted_receiver_matches(
                     binding.receiver_type(),
-                    receiver_type,
+                    effective_receiver_type,
                     callable.type_parameters(),
                 )
             {
                 continue;
             }
-            matched.push((declaration, callable.clone(), binding));
+            let name_span = callable.name_span();
+            let receiver_mode = binding.receiver_mode();
+            let mut candidate = CallCandidate::from_signature(declaration, callable);
+            candidate.receiver = Some((receiver_mode, effective_receiver_type));
+            match self.instantiate_source_candidate(
+                source,
+                candidate,
+                &[],
+                &[],
+                &[],
+                (&[], &[]),
+                name,
+            )? {
+                Ok(instantiated) => {
+                    matched.push((declaration, name_span, receiver_mode, instantiated.call));
+                }
+                Err(super::generic::UnitInstantiationFailure::Inference { .. }) => {}
+                Err(failure) => non_inference_failures.push(failure),
+            }
         }
         if matched.is_empty() {
+            if let [failure] = non_inference_failures.as_slice() {
+                self.emit_unit_instantiation_failure(*failure)?;
+                return Ok(Some(self.error_type()));
+            }
             return Ok(None);
         }
         if matched.len() > 1 {
@@ -122,39 +155,18 @@ impl BodyChecker<'_> {
                 "ambiguous extension property access",
                 name,
             )?;
-            for (_, callable, _) in &matched {
+            for (_, name_span, _, _) in &matched {
                 diagnostic.add_label(
                     self.sources,
-                    callable.name_span(),
+                    *name_span,
                     "candidate extension property declared here",
                 )?;
             }
             self.diagnostics.push(diagnostic);
             return Ok(Some(self.error_type()));
         }
-        let (declaration, callable, binding) = matched.pop().unwrap();
-        let mut substitutions = std::collections::BTreeMap::new();
-        self.collect_trusted_receiver_substitutions(
-            binding.receiver_type(),
-            receiver_type,
-            callable.type_parameters(),
-            &mut substitutions,
-        );
-        let type_arguments = callable
-            .type_parameters()
-            .iter()
-            .map(|param| {
-                substitutions
-                    .get(param)
-                    .copied()
-                    .unwrap_or_else(|| self.error_type())
-            })
-            .collect::<Vec<_>>();
-        let return_type = if substitutions.is_empty() {
-            callable.return_type()
-        } else {
-            self.substitute_type(callable.return_type(), &substitutions)?
-        };
+        let (declaration, _, receiver_mode, instantiated) = matched.pop().unwrap();
+        let getter_return_type = instantiated.return_type;
         let receiver_id = crate::type_checking::UnitExpressionId::new(source, receiver);
         let category = self.expression_category(source, receiver);
         self.parts
@@ -163,9 +175,9 @@ impl BodyChecker<'_> {
                 expression: crate::type_checking::UnitExpressionId::new(source, expression),
                 instance: crate::type_checking::UnitCallableInstanceKey {
                     target: UnitCallTarget::Declaration(declaration),
-                    type_arguments,
+                    type_arguments: instantiated.instance_arguments,
                 },
-                return_type,
+                return_type: getter_return_type,
                 result_source: crate::type_checking::CallableResultSource::Owned,
                 range_construction: None,
                 text_primitive: None,
@@ -173,56 +185,27 @@ impl BodyChecker<'_> {
                 display_requirement: false,
                 receiver: Some(crate::type_checking::UnitCallReceiverDescriptor {
                     origin: crate::type_checking::UnitCallReceiverOrigin::Expression(receiver_id),
-                    mode: binding.receiver_mode(),
+                    mode: receiver_mode,
                     category,
-                    ty: receiver_type,
+                    ty: effective_receiver_type,
                     qualified_super: false,
                 }),
                 arguments: Vec::new(),
                 aborts: false,
                 prints_line: false,
             });
-        Ok(Some(return_type))
-    }
-
-    fn collect_trusted_receiver_substitutions(
-        &self,
-        template: UnitTypeId,
-        actual: UnitTypeId,
-        own_parameters: &[crate::type_checking::compilation_unit::bodies::UnitSymbolId],
-        substitutions: &mut std::collections::BTreeMap<
-            crate::type_checking::compilation_unit::bodies::UnitSymbolId,
-            UnitTypeId,
-        >,
-    ) {
-        let types = self.signatures.types();
-        match (types.get(template), types.get(actual)) {
-            (Some(UnitTypeKind::TypeParameter(symbol)), Some(_))
-                if own_parameters.contains(symbol) =>
-            {
-                substitutions.entry(*symbol).or_insert(actual);
+        let result_type = if safe {
+            match self.signatures.types().get(getter_return_type) {
+                Some(UnitTypeKind::Nullable(_)) => getter_return_type,
+                _ => self
+                    .signatures
+                    .types_mut()
+                    .intern(UnitTypeKind::Nullable(getter_return_type)),
             }
-            (
-                Some(UnitTypeKind::Intrinsic {
-                    constructor: declared,
-                    arguments: declared_arguments,
-                }),
-                Some(UnitTypeKind::Intrinsic {
-                    constructor: found,
-                    arguments: found_arguments,
-                }),
-            ) if declared == found && declared_arguments.len() == found_arguments.len() => {
-                for (d, f) in declared_arguments.iter().zip(found_arguments) {
-                    self.collect_trusted_receiver_substitutions(
-                        *d,
-                        *f,
-                        own_parameters,
-                        substitutions,
-                    );
-                }
-            }
-            _ => {}
-        }
+        } else {
+            getter_return_type
+        };
+        Ok(Some(result_type))
     }
 
     /// 声明 receiver 与实际 receiver 结构一致：同一 intrinsic 构造器且元素逐项相同，

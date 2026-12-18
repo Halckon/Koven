@@ -221,3 +221,54 @@ fn time_and_math_properties_enforce_imports_hidden_constructors_and_private_prim
         );
     }
 }
+
+#[test]
+fn safe_call_extension_properties_short_circuit_and_evaluate_receiver_once() {
+    assert_both_native_entries(
+        r#"import koven.math.*
+import koven.time.*
+
+fun makeInt(flag: Boolean): Int? {
+    println("eval-int")
+    return if (flag) -7 else null
+}
+
+fun makeDuration(flag: Boolean): Duration? {
+    println("eval-dur")
+    return if (flag) 2500.milliseconds else null
+}
+
+fun readIntSign(x: Int?): Int? = x?.sign
+fun readDoubleSign(x: Double?): Double? = x?.sign
+fun readNonNullSign(x: Int): Int? = x?.sign
+
+fun main(): Unit {
+    val a = readIntSign(null)
+    val b = readIntSign(-42)
+    val c = readDoubleSign(null)
+    val d = readDoubleSign(-2.5)
+    val e = readNonNullSign(-9)
+    val f = makeInt(true)?.sign
+    val g = makeInt(false)?.sign
+    val h = makeDuration(true)?.inWholeSeconds
+    val i = makeDuration(false)?.inWholeSeconds
+    println("${a == null} ${b ?: 99} ${c == null} ${d ?: 0.0} ${e ?: 99}")
+    println("${f ?: 99} ${g == null} ${h ?: -1L} ${i == null}")
+}
+"#,
+        b"eval-int\neval-int\neval-dur\neval-dur\ntrue -1 true -1.0 -1\n-1 true 2 true\n",
+    );
+    assert_both_native_entries(
+        r#"import koven.math.*
+
+fun readDoubleAbs(x: Double?): Double? = x?.absoluteValue
+
+fun main(): Unit {
+    val a = readDoubleAbs(null)
+    val b = readDoubleAbs(-2.5)
+    println("${a == null} ${b ?: 0.0}")
+}
+"#,
+        b"true 2.5\n",
+    );
+}

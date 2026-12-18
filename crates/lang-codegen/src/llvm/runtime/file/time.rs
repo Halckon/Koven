@@ -7,6 +7,11 @@
 
 use super::*;
 
+#[allow(clippy::unnecessary_cast)]
+const fn clock_id(id: libc::clockid_t) -> i32 {
+    id as i32
+}
+
 const NANOS_PER_SECOND: i64 = 1_000_000_000;
 /// `tv_sec` 在 `[-MAX_SAFE_SECONDS, MAX_SAFE_SECONDS - 1]` 范围内与 `0 <= tv_nsec < 1e9`
 /// 合并为 `i64` 纳秒不会溢出（覆盖约 1677–2262 年，远超常规单调运行时间与当前墙钟）。
@@ -26,7 +31,7 @@ impl<'ctx> Natives<'ctx> {
         self.define_clock_nanos(
             llvm,
             "koven.time.monotonic_nanos",
-            libc::CLOCK_MONOTONIC as i32,
+            clock_id(libc::CLOCK_MONOTONIC),
         )
     }
 
@@ -35,7 +40,11 @@ impl<'ctx> Natives<'ctx> {
         &self,
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        self.define_clock_nanos(llvm, "koven.time.wall_nanos", libc::CLOCK_REALTIME as i32)
+        self.define_clock_nanos(
+            llvm,
+            "koven.time.wall_nanos",
+            clock_id(libc::CLOCK_REALTIME),
+        )
     }
 
     fn define_clock_nanos(
@@ -115,6 +124,7 @@ impl<'ctx> Natives<'ctx> {
         llvm: &LlvmModule<'ctx>,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long, pointer) = (self.int, self.long, self.pointer);
+        let void = self.context.void_type();
         let clock_gettime = declare(
             llvm,
             "clock_gettime",
@@ -125,6 +135,7 @@ impl<'ctx> Natives<'ctx> {
             "nanosleep",
             int.fn_type(&[pointer.into(), pointer.into()], false),
         )?;
+        let abort = declare(llvm, "abort", void.fn_type(&[], false))?;
         let function = self.function(
             llvm,
             "koven.time.sleep_nanos",
@@ -135,14 +146,17 @@ impl<'ctx> Natives<'ctx> {
         let block = |label| self.context.append_basic_block(function, label);
         let entry = block("entry");
         let setup = block("setup");
+        let setup_body = block("setup_body");
         let loop_head = block("sleep_loop");
+        let loop_body = block("loop_body");
         let do_sleep = block("do_sleep");
         let check_errno = block("check_errno");
         let done = block("done");
+        let fail = block("fail");
 
         let zero_i64 = long.const_zero();
         let bil = long.const_int(NANOS_PER_SECOND as u64, true);
-        let mono_clock = self.constant(libc::CLOCK_MONOTONIC as i32);
+        let mono_clock = self.constant(clock_id(libc::CLOCK_MONOTONIC));
 
         b.position_at_end(entry);
         let ts_ty = self.timespec_type();
@@ -153,12 +167,19 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(non_positive, done, setup)?;
 
         b.position_at_end(setup);
-        self.call(
-            b,
-            clock_gettime,
-            &[mono_clock.into(), ts.into()],
-            "start_status",
-        )?;
+        let start_status = self
+            .call(
+                b,
+                clock_gettime,
+                &[mono_clock.into(), ts.into()],
+                "start_status",
+            )?
+            .into_int_value();
+        let start_ok =
+            b.build_int_compare(IntPredicate::EQ, start_status, self.constant(0), "start_ok")?;
+        b.build_conditional_branch(start_ok, setup_body, fail)?;
+
+        b.position_at_end(setup_body);
         let ts_sec_ptr = b.build_struct_gep(ts_ty, ts, 0, "ts_sec_ptr")?;
         let ts_nsec_ptr = b.build_struct_gep(ts_ty, ts, 1, "ts_nsec_ptr")?;
         let start_sec = b
@@ -179,12 +200,19 @@ impl<'ctx> Natives<'ctx> {
         b.build_unconditional_branch(loop_head)?;
 
         b.position_at_end(loop_head);
-        self.call(
-            b,
-            clock_gettime,
-            &[mono_clock.into(), ts.into()],
-            "now_status",
-        )?;
+        let now_status = self
+            .call(
+                b,
+                clock_gettime,
+                &[mono_clock.into(), ts.into()],
+                "now_status",
+            )?
+            .into_int_value();
+        let now_ok =
+            b.build_int_compare(IntPredicate::EQ, now_status, self.constant(0), "now_ok")?;
+        b.build_conditional_branch(now_ok, loop_body, fail)?;
+
+        b.position_at_end(loop_body);
         let now_sec = b.build_load(long, ts_sec_ptr, "now_sec")?.into_int_value();
         let now_nsec = b
             .build_load(long, ts_nsec_ptr, "now_nsec")?
@@ -230,10 +258,14 @@ impl<'ctx> Natives<'ctx> {
             self.constant(libc::EINTR),
             "sleep_eintr",
         )?;
-        b.build_conditional_branch(interrupted, loop_head, done)?;
+        b.build_conditional_branch(interrupted, loop_head, fail)?;
 
         b.position_at_end(done);
         b.build_return(Some(&self.constant(0)))?;
+
+        b.position_at_end(fail);
+        b.build_call(abort, &[], "")?;
+        b.build_unreachable()?;
         Ok(function)
     }
 }

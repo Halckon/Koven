@@ -291,9 +291,9 @@ impl Checker<'_> {
         let ast = self.parsed.ast().expressions().get(id)?;
         let span = ast.span();
         let expression = ast.payload().clone();
-        // SPEC-0973：顺序容器 `in` 的二元节点同样是一次调用；Guide v0.94：可信扩展属性成员访问同样是一次调用。
+        // SPEC-0973：顺序容器 `in` 的二元节点同样是一次调用；Guide v0.94/v0.96：可信扩展属性成员访问（含安全调用 `?.`）同样是一次调用。
         if matches!(expression, Expression::Call { .. })
-            || matches!(&expression, Expression::Member { safe: false, .. }
+            || matches!(&expression, Expression::Member { .. }
                 if self.typed.call(self.unit_expression(id)).is_some())
             || matches!(&expression, Expression::Binary { operator, .. }
                 if matches!(operator, crate::parser::BinaryOperator::In | crate::parser::BinaryOperator::NotIn)

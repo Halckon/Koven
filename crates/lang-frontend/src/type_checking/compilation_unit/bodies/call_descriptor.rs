@@ -112,7 +112,7 @@ impl UnitCallDescriptor {
             .payload()
         {
             Expression::Call { arguments, .. } => Some(arguments.clone()),
-            Expression::Member { safe: false, .. } => Some(Vec::new()),
+            Expression::Member { .. } => Some(Vec::new()),
             Expression::Binary {
                 left,
                 operator: BinaryOperator::In | BinaryOperator::NotIn,

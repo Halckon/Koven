@@ -37,7 +37,7 @@ pub(super) fn collect_call_receiver_contracts(
         let call_node = parsed.ast().expressions().get(call_id.expression())?;
         let callee = match call_node.payload() {
             Expression::Call { callee, .. } => Some(*callee),
-            Expression::Member { safe: false, .. } => None,
+            Expression::Member { .. } => None,
             _ => return Err(invalid_unit_call(call_id)),
         };
         let receiver_span = match receiver.origin() {

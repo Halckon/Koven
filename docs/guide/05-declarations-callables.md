@@ -136,7 +136,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 维度 | 允许集合 |
 |---|---|
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
-| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`，以及 `Map<K, V>`、`MutableMap<K, V>`（v0.91）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
+| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`、`Map<K, V>`、`MutableMap<K, V>`（v0.91），以及仅限扩展属性的 `koven.time.Duration`（v0.96）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
 | 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.96；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
 | receiver mode | 只允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；receiver 以 Borrow 交付 |
 | 结果 | 普通 owned 值；或仅对 N1a 范围扩展函数使用的 `carrier_return`（`from this`） |

@@ -467,3 +467,116 @@ fn extension_property_members_win_and_ambiguous_imports_report_l0124() {
         codes(&ambiguous)
     );
 }
+
+#[test]
+fn extension_property_rejects_duplicate_type_parameter_conflict_before_ambiguity() {
+    let only_same = r#"package koven.ext
+val <K : Hashable> Map<K, K>.same: Int get() = 1
+"#;
+    let mismatched = unit(
+        &[only_same],
+        "package app\nimport koven.ext.*\nfun run(m: Map<Int, String>): Int = m.same",
+    );
+    assert!(
+        receiver_call_names(&mismatched).is_empty(),
+        "Map<K, K>.same must not match Map<Int, String>"
+    );
+
+    let with_general = r#"package koven.ext
+val <K : Hashable> Map<K, K>.same: Int get() = 1
+val <K : Hashable, V> Map<K, V>.same: Int get() = 2
+"#;
+    // 对 Map<Int, String> 仅第二个候选合法，不得误报 L0124。
+    let resolved = unit(
+        &[with_general],
+        "package app\nimport koven.ext.*\nfun run(m: Map<Int, String>): Int = m.same",
+    );
+    assert!(
+        resolved.diagnostics().is_empty(),
+        "{:?}",
+        resolved.diagnostics()
+    );
+    assert_eq!(receiver_call_names(&resolved), ["same"]);
+
+    // 对 Map<Int, Int> 两个候选同时合法，应报 L0124。
+    let ambiguous = unit(
+        &[with_general],
+        "package app\nimport koven.ext.*\nfun run(m: Map<Int, Int>): Int = m.same",
+    );
+    assert!(
+        codes(&ambiguous).contains(&"L0124".to_owned()),
+        "{:?}",
+        codes(&ambiguous)
+    );
+}
+
+#[test]
+fn safe_call_reads_trusted_extension_properties_on_nullable_and_non_null_receivers() {
+    let std = r#"package koven.ext
+val Int.doubled: Int get() = this * 2
+"#;
+    let app = r#"package app
+import koven.ext.*
+fun f(x: Int?): Int? = x?.doubled
+fun g(x: Int): Int? = x?.doubled
+"#;
+    let checked = unit(&[std], app);
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    assert_eq!(receiver_call_names(&checked), ["doubled", "doubled"]);
+}
+
+#[test]
+fn trusted_nominal_extension_admission_is_limited_to_duration_properties() {
+    let time_source = r#"package koven.time
+value class Duration(val nanos: Long)
+value class TimeMark(val nanos: Long)
+value class Instant(val secs: Long)
+val Duration.okProp: Long get() = this.nanos
+borrow fun Duration.badFunc(): Long = this.nanos
+val TimeMark.badMarkProp: Long get() = this.nanos
+val Instant.badInstantProp: Long get() = this.secs
+"#;
+    let mut sources = SourceMap::new();
+    let time_id = sources
+        .add_source("koven-std/koven/time/time.ko", time_source)
+        .unwrap();
+    let app_id = sources.add_source("app.ko", "package app").unwrap();
+    let time_parsed = parse_file(&sources, &lex(&sources, time_id).unwrap()).unwrap();
+    let app_parsed = parse_file(&sources, &lex(&sources, app_id).unwrap()).unwrap();
+    let (environment, mut types) = standard_environments();
+    types.authorize_time_source(&sources, time_id).unwrap();
+    types.authorize_text_source(&sources, time_id).unwrap();
+    let inputs = [
+        SourceUnitInput::new("std", "koven/time/time.ko", time_id, &time_parsed),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app_parsed),
+    ];
+    let index = index_compilation_unit(&sources, &inputs).unwrap();
+    let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let checked = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    let l0164_count = codes(&checked)
+        .iter()
+        .filter(|c| c.as_str() == "L0164")
+        .count();
+    assert_eq!(
+        l0164_count,
+        3,
+        "Duration function, TimeMark property, and Instant property must each report L0164: {:?}",
+        codes(&checked)
+    );
+    let bound: Vec<&str> = checked
+        .signatures()
+        .declarations()
+        .iter()
+        .filter_map(|d| d.callable())
+        .filter(|c| c.trusted_extension().is_some())
+        .map(|c| c.name())
+        .collect();
+    assert_eq!(bound, ["okProp"]);
+}

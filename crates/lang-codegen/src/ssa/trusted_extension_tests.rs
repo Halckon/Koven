@@ -279,3 +279,55 @@ fn trusted_extension_properties_lower_as_zero_arg_direct_calls_with_borrow_recei
         assert_eq!(calls, expected_calls, "{spelling}");
     }
 }
+
+/// Guide 09 + v0.96：安全调用可信扩展属性（`x?.prop`）经 `ssa::refine` 降级为可空分流与包装，
+/// 校验与 LLVM 渲染均通过。
+#[test]
+fn safe_call_trusted_extension_properties_lower_via_refine_with_nullable_branch() {
+    let mut sources = SourceMap::new();
+    let (ext_id, ext) = support::parsed(
+        &mut sources,
+        "ext_safe_prop.ko",
+        "package koven.ext\n\
+         val Int.doubled: Int get() = this * 2\n\
+         val String.tag: Int get() = if (this == \"\") 0 else 5",
+    );
+    let (app_id, app) = support::parsed(
+        &mut sources,
+        "app.ko",
+        "package app\nimport koven.ext.*\n\
+         fun readInt(x: Int?): Int? = x?.doubled\n\
+         fun readNonNull(x: Int): Int? = x?.doubled\n\
+         fun readString(s: String?): Int? = s?.tag\n\
+         fun main(): Unit {\n\
+             val a = readInt(null)\n\
+             val b = readInt(5)\n\
+             val c = readNonNull(3)\n\
+             val d = readString(\"hi\")\n\
+             if (a != null || b == null || c == null || d == null) { error(\"safe\") }\n\
+             println(\"ok\")\n\
+         }",
+    );
+    let inputs = [
+        SourceUnitInput::new("std", "koven/ext/ext_safe_prop.ko", ext_id, &ext),
+        SourceUnitInput::new("app", "app/Main.ko", app_id, &app),
+    ];
+    let (environment, mut types) = standard_environments();
+    types.authorize_text_source(&sources, ext_id).unwrap();
+    let (names, typed, owned) = support::analyze(&sources, &inputs, &environment, &types);
+    let (program, _entry) = super::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        support::declaration(&names, "app", "main"),
+    )
+    .unwrap_or_else(|error| {
+        let at = error.span.and_then(|span| sources.slice(span).ok());
+        panic!("{error:?} at {at:?}")
+    });
+    super::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}

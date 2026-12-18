@@ -65,8 +65,8 @@ pub(in crate::ssa::unit_plan) fn static_call_callees_within(
                 operator: BinaryOperator::In | BinaryOperator::NotIn,
                 ..
             } => continue,
-            // 可信扩展属性读取（`recv.prop`）以 Member 节点登记零参调用，没有独立的 callee 子表达式。
-            Expression::Member { safe: false, .. } => continue,
+            // 可信扩展属性读取（`recv.prop` / `recv?.prop`）以 Member 节点登记零参调用，没有独立的 callee 子表达式。
+            Expression::Member { .. } => continue,
             _ => return Err(lowering_error(LoweringErrorKind::MissingFact, node.span())),
         };
         if let Some(symbol) = companion {
