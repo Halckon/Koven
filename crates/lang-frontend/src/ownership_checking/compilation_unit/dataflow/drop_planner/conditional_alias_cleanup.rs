@@ -33,11 +33,58 @@ struct Current<'a> {
     witness: &'a Witness,
     armed: Option<usize>,
     arms: [Option<Formation>; 2],
+    preformed: Option<Preformed>,
     first: Option<OwnedValue>,
     taken: bool,
     chosen: Option<OwnedValue>,
     view_end: Option<UnitLoanFact>,
     invalid: bool,
+}
+
+/// Before the split both concrete closures and both roots must be present.
+/// Capture their real planner owners, never derive them from a joined type.
+struct Preformed {
+    holders: [OwnedValue; 2],
+    origins: [crate::source::Span; 2],
+    entries: [Option<[UnitDropFact; 2]>; 2],
+    consumed: [bool; 2],
+}
+
+impl Preformed {
+    fn capture(witness: &Witness, state: &ValueState) -> Option<Self> {
+        let holders = witness.site.preformed?;
+        // Exact bounded frontier: two live backing owners and the two adjacent
+        // immutable holders. Extra live owners use the ordinary fallback.
+        let [a, b, left, right] = state.values.as_slice() else {
+            return None;
+        };
+        let live_holders = [left, right];
+        let origin = |symbol| {
+            [a, b]
+                .into_iter()
+                .find(|root| root.symbol == symbol)
+                .map(|root| root.origin)
+        };
+        let arm = |index: usize| {
+            let (_, holder) = holders[index];
+            let arm = &witness.site.arms[index];
+            if live_holders[index].symbol != holder
+                || state.closures.get(&holder) != Some(&arm.formation.expression())
+                || state.closure_asap.get(&holder) != Some(&true)
+            {
+                return None;
+            }
+            Some((live_holders[index].clone(), origin(arm.source)?))
+        };
+        let (left, a) = arm(0)?;
+        let (right, b) = arm(1)?;
+        Some(Self {
+            holders: [left, right],
+            origins: [a, b],
+            entries: [None, None],
+            consumed: [false; 2],
+        })
+    }
 }
 
 struct Formation {
@@ -50,6 +97,7 @@ struct Formation {
 pub(in crate::ownership_checking::compilation_unit) struct Receipt {
     pub(in crate::ownership_checking::compilation_unit) witness: Witness,
     pub(in crate::ownership_checking::compilation_unit) branch_exits: [[UnitDropFact; 2]; 2],
+    pub(in crate::ownership_checking::compilation_unit) skipped_holders: Option<[UnitDropFact; 2]>,
     pub(in crate::ownership_checking::compilation_unit) view_end: Option<UnitLoanFact>,
     pub(in crate::ownership_checking::compilation_unit) flat_chosen: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) arms: [[Action; 3]; 2],
@@ -132,7 +180,7 @@ impl DropPlanner<'_, '_> {
         );
     }
 
-    pub(super) fn begin_alias_binding(&mut self, statement: StatementId) {
+    pub(super) fn begin_alias_binding(&mut self, statement: StatementId, state: &ValueState) {
         if !self.loop_boundaries.is_empty() {
             return;
         }
@@ -151,7 +199,12 @@ impl DropPlanner<'_, '_> {
         if let Some(current) = self.alias_cleanup.current.as_mut() {
             current.invalid = true;
         } else if !duplicate {
+            let preformed = Preformed::capture(witness, state);
+            if witness.site.preformed.is_some() && preformed.is_none() {
+                return;
+            }
             self.alias_cleanup.current = Some(Box::new(Current {
+                preformed,
                 witness,
                 armed: None,
                 arms: [None, None],
@@ -224,6 +277,48 @@ impl DropPlanner<'_, '_> {
             .is_some();
     }
 
+    /// Read only this edge's just-published two facts, not the earlier arm
+    /// or the containing function's drop table.
+    pub(super) fn observe_preformed_alias_entry(
+        &mut self,
+        control: ExpressionId,
+        branch: usize,
+        first_fact: usize,
+    ) {
+        let split = self.checker.unit_expression(control);
+        let Some(current) = self
+            .alias_cleanup
+            .current
+            .as_mut()
+            .filter(|c| c.witness.site.split == split)
+        else {
+            return;
+        };
+        let Some(pair) = current.preformed.as_mut() else {
+            return;
+        };
+        let opposite = 1 - branch;
+        let point =
+            PlannerDropPoint::BranchEntry { control, branch }.into_unit(self.checker.source_unit);
+        let [holder, backing] = &self.facts[first_fact..] else {
+            current.invalid = true;
+            return;
+        };
+        let holder = holder.into_unit(self.checker.source_unit);
+        let backing = backing.into_unit(self.checker.source_unit);
+        if holder.point() != point
+            || holder.target() != UnitDropTarget::Named(pair.holders[opposite].symbol)
+            || holder.value_origin() != pair.holders[opposite].origin
+            || backing.point() != point
+            || backing.target() != UnitDropTarget::Named(current.witness.site.arms[opposite].source)
+            || backing.value_origin() != pair.origins[opposite]
+        {
+            current.invalid = true;
+            return;
+        }
+        current.invalid |= pair.entries[branch].replace([holder, backing]).is_some();
+    }
+
     pub(super) fn finish_alias_arm(
         &mut self,
         split: ExpressionId,
@@ -246,6 +341,35 @@ impl DropPlanner<'_, '_> {
         };
         if current.armed.take() != Some(index) {
             current.invalid = true;
+            return;
+        }
+        if let Some(pair) = &current.preformed {
+            let site = &current.witness.site;
+            let leave = PlannerDropPoint::BranchExit {
+                control: split,
+                branch: index,
+            };
+            let (Some([_, skipped]), [selected]) = (pair.entries[index], &self.facts[base..])
+            else {
+                current.invalid = true;
+                return;
+            };
+            let unit = self.checker.source_unit;
+            let selected = selected.into_unit(unit);
+            if !pair.consumed[index]
+                || current.arms[index].is_some()
+                || selected.point() != leave.into_unit(unit)
+                || selected.target() != UnitDropTarget::Named(site.arms[index].source)
+                || selected.value_origin() != pair.origins[index]
+            {
+                current.invalid = true;
+                return;
+            }
+            current.arms[index] = Some(Formation {
+                identity: site.arms[index].formation,
+                origins: pair.origins,
+                rows: Some([skipped, selected]),
+            });
             return;
         }
         let Some(arm) = current.arms[index].as_mut() else {
@@ -330,6 +454,13 @@ impl DropPlanner<'_, '_> {
             return;
         };
         let Some(value) = value else { return };
+        if let Some(pair) = &mut current.preformed
+            && let Some(index) = current.armed
+        {
+            current.invalid |=
+                value != &pair.holders[index] || std::mem::replace(&mut pair.consumed[index], true);
+            return;
+        }
         let Some(original) = &current.first else {
             return;
         };
@@ -417,6 +548,15 @@ impl DropPlanner<'_, '_> {
         {
             return;
         }
+        let skipped_holders = match current.preformed {
+            Some(pair) => {
+                let [Some([left, _]), Some([right, _])] = pair.entries else {
+                    return;
+                };
+                Some([left, right])
+            }
+            None => None,
+        };
         let [Some(left), Some(right)] = current.arms else {
             return;
         };
@@ -457,10 +597,84 @@ impl DropPlanner<'_, '_> {
             Some(Receipt {
                 witness: witness.clone(),
                 branch_exits: [left_rows, right_rows],
+                skipped_holders,
                 view_end: current.view_end,
                 flat_chosen: flat,
                 arms: [left, right],
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod preformed_roster_tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    #[test]
+    fn preformed_roster_rejects_a_fifth_actual_live_owner() {
+        // The ordinary top-level source produces a real preformed witness:
+        // unused extra is normally retired at function entry.
+        let fixture = Fixture::standard_source(
+            "preformed-roster.ko",
+            r#"
+fun read(xs: List<Int>) {}
+fun invoke(f: () -> Unit) { val used = f() }
+fun run(own xs: List<Int>, own ys: List<Int>, own extra: List<Int>, flag: Boolean) {
+    val one: () -> Unit = { read(xs) }
+    val two: () -> Unit = { read(ys) }
+    val selected = if (flag) one else two
+    val used = invoke(selected)
+}
+"#,
+            false,
+        );
+        let shared = fixture.shared();
+        let raw = fixture.dataflow(&fixture.parts(&shared));
+        let [receipt] = raw.conditional_aliases.as_slice() else {
+            panic!("original top-level preformed witness");
+        };
+        let witness = &receipt.witness;
+        let roots = witness.site.arms.each_ref().map(|arm| arm.source);
+        let holders = witness.site.preformed.unwrap().map(|(_, holder)| holder);
+        let extra = fixture.symbol(0, "extra");
+        let slot = |symbol, scope_depth| {
+            let origin = raw
+                .drops
+                .iter()
+                .find(|drop| drop.target() == UnitDropTarget::Named(symbol))
+                .expect("real owner identity and origin from the ordinary planner")
+                .value_origin();
+            OwnedValue {
+                indexed_generation: None,
+                owner: None,
+                symbol,
+                origin,
+                declaration: origin,
+                scope_depth,
+            }
+        };
+        let mut state = ValueState::default();
+        for root in roots {
+            state.insert(slot(root, 0));
+        }
+        for (holder, arm) in holders.into_iter().zip(&witness.site.arms) {
+            state.insert(slot(holder, 1));
+            state.closures.insert(holder, arm.formation.expression());
+            state.closure_asap.insert(holder, true);
+        }
+        // Directly exercise the unchanged production predicate. Inject the
+        // fifth live slot instead of relying on a different, unsupported AST.
+        let captured = Preformed::capture(witness, &state).expect("exact four live slots");
+        assert_eq!(captured.holders.each_ref().map(|slot| slot.symbol), holders);
+        assert_eq!(captured.origins, roots.map(|root| slot(root, 0).origin));
+        state.insert(slot(extra, 0));
+        assert_eq!(state.values.len(), 5);
+        assert!(state.position(extra).is_some());
+        assert!(Preformed::capture(witness, &state).is_none());
+        state
+            .remove_value(extra)
+            .expect("remove only the additional live owner");
+        assert!(Preformed::capture(witness, &state).is_some());
     }
 }

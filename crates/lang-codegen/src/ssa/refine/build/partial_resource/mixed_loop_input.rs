@@ -16,14 +16,26 @@ use lang_frontend::{
 
 use super::{LoopResourceInput, ResourceMoveEdge};
 use crate::ssa::{
-    lowering_support::{LoweringError, LoweringErrorKind, error},
+    lowering_support::{LoweringError, LoweringErrorKind, callable_instances::CallableKey, error},
+    model::FunctionId,
     refine::{RefineBody, RefineInputs},
 };
+
+pub(super) struct Retained {
+    pub(super) arm: usize,
+    pub(super) formation: UnitExpressionId,
+    pub(super) origin: Span,
+    pub(super) call: Span,
+    pub(super) consumer: FunctionId,
+    pub(super) thunk: FunctionId,
+    pub(super) ordinal: usize,
+}
 
 /// Checked inputs for the existing single-carrier Refine path and one explicit
 /// physical transfer. Cleanup rows remain in their original planner order.
 pub(in crate::ssa) struct MixedLoopInput<'proof> {
     carrier: LoopResourceInput,
+    pub(super) retained: Option<Retained>,
     guard: (
         UnitExpressionId,
         UnitExpressionId,
@@ -260,6 +272,70 @@ impl<'proof> MixedLoopInput<'proof> {
         )?;
         let callee = *input.function_ids.get(input.source_plan.source(token)?)?;
 
+        let retained = if let Some(callback) = &plan.retained_callback {
+            let call = span(callback.call)?;
+            let origin = span(callback.formation)?;
+            let token = input.source_plan.checked_registered_direct_source(
+                caller,
+                input.source_token,
+                callback.call,
+                callback.consumer,
+            )?;
+            let consumer = *input.function_ids.get(input.source_plan.source(token)?)?;
+            let callable_key = input
+                .source_plan
+                .borrowed_argument(input.source_token, callback.formation)?;
+            let callable = input.callables.get(&callback.formation)?;
+            let [capture] = callable.captures.as_slice() else {
+                return None;
+            };
+            if callback.root != root
+                || callback.birth != formed
+                || callback.call.source_unit() != source
+                || callback.formation.source_unit() != source
+                || !contains(retained, call)
+                || !contains(call, origin)
+                || plan.transfer != MixedLoopTransfer::Continue
+                || input.source_plan.callable(callable_key)
+                    != Some(&CallableKey::Lambda {
+                        owner: input.source_token,
+                        expression: callback.formation,
+                    })
+                || input
+                    .source_plan
+                    .runtime_callback(input.source_token, callback.call)
+                    .is_some()
+                || capture.symbol != root
+                || capture.captured_view.is_some()
+                || capture.borrow_kind != Some(lang_frontend::ownership_checking::LoanKind::Shared)
+                || callback.environment_drop.target()
+                    != UnitDropTarget::Temporary(callback.formation)
+                || callback.environment_drop.value_origin() != origin
+            {
+                return None;
+            }
+            let mut rows = input
+                .owned
+                .drops()
+                .iter()
+                .enumerate()
+                .filter(|(_, fact)| fact.point() == UnitDropPoint::CallReturn(callback.call));
+            let (ordinal, fact) = rows.next()?;
+            if fact != &callback.environment_drop || rows.next().is_some() {
+                return None;
+            }
+            Some(Retained {
+                arm: retained_arm,
+                formation: callback.formation,
+                origin,
+                call,
+                consumer,
+                thunk: callable.thunk,
+                ordinal,
+            })
+        } else {
+            None
+        };
         let ordinary = plan.actions.each_ref().map(Vec::as_slice);
         for (point, actions) in plan.points.into_iter().zip(ordinary) {
             for action in actions {
@@ -300,6 +376,7 @@ impl<'proof> MixedLoopInput<'proof> {
                     call_span: call_row.span(),
                 },
             },
+            retained,
             guard: plan.guard,
             transfer: plan.transfer,
             points: plan.points,

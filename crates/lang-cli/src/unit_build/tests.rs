@@ -271,3 +271,90 @@ fn discovered_declaration_cannot_be_reused_against_an_identical_second_load() {
         Err(UnitBuildError::TestEntry(_))
     ));
 }
+
+#[test]
+fn project_fold_uses_only_original_cleanup_rows_alongside_retained_loop() {
+    use std::{fs, process::Command};
+
+    use lang_codegen::NativeObjectErrorKind;
+
+    use super::{UnitEntrySelection, emit_unit_object};
+    use crate::{
+        linker::link_native_object, project_build::prepare_project_unit,
+        project_command::TemporaryDirectory,
+    };
+
+    const IMPORT: &str = "import koven.algorithms.fold\n";
+    const FOLD_CALL: &str =
+        "listOf(1, 2, 3).fold(0) { acc, x -> trace = trace * 10 + x; acc - x }";
+    const EXPECTED: &[u8] = b"callback\ndrop 0\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\ncallback\ndrop 2\njump\ndrop 2\ntransfer\ndrop 3\nfallthrough\ndone\noutside\n-6 123\n";
+    let lp = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/same_generation.ko"
+    )
+    .replace("fun main(): Unit", "fun runLp(): Unit");
+    let fold_and_main = format!(
+        r#"fun runFold(): Unit {{
+    var trace = 0
+    val r = {FOLD_CALL}
+    println("${{r}} ${{trace}}")
+}}
+fun main(): Unit {{
+    runLp()
+    runFold()
+}}
+"#
+    );
+
+    for split in [false, true] {
+        let directory = TemporaryDirectory::create().expect("project temporary directory");
+        let root = directory.path();
+        fs::create_dir(root.join("src")).expect("source root");
+        let loop_source = root.join("src/a_loop.ko");
+        if split {
+            fs::write(loop_source, &lp).expect("loop source");
+            fs::write(
+                root.join("src/z_callback.ko"),
+                format!("{IMPORT}{fold_and_main}"),
+            )
+            .expect("callback source");
+        } else {
+            fs::write(loop_source, format!("{IMPORT}{lp}\n{fold_and_main}"))
+                .expect("combined source");
+        }
+        let manifest = root.join("project.toml");
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"fold-loop\"\nsource-roots = [\"src\"]\n",
+        )
+        .expect("project manifest");
+        let object = root.join("fold_loop.o");
+        let prepared = prepare_project_unit(&manifest, &[&object], false).expect("project Unit");
+        let emitted = emit_unit_object(
+            &prepared.snapshot,
+            &prepared.types,
+            UnitEntrySelection::Project {
+                selector: &["main".to_owned()],
+                root_sources: &prepared.root_sources,
+                resource_sources: prepared.resource_sources.as_ref(),
+            },
+            &object,
+        );
+        if split {
+            emitted.expect("cross-file callback must retain original cleanup authority");
+            let executable = root.join("fold_loop");
+            link_native_object(&object, &executable, None).expect("link Project object");
+            let output = Command::new(executable).output().expect("run Project");
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, EXPECTED);
+            assert!(output.stderr.is_empty(), "{output:?}");
+        } else {
+            let Err(UnitBuildError::Codegen(error)) = emitted else {
+                panic!("expected same-source callback refusal, got {emitted:?}");
+            };
+            assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
+            let span = error.span().expect("exact private callback call span");
+            assert_eq!(prepared.snapshot.sources().slice(span).unwrap(), FOLD_CALL);
+            assert!(!object.exists());
+        }
+    }
+}

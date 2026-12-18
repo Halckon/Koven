@@ -261,6 +261,8 @@ impl DropPlanner<'_, '_> {
             !settled_earlier
         }) {
             self.defer_resource(control);
+        } else {
+            self.observe_preformed_alias_entry(control, branch, first_fact);
         }
     }
 

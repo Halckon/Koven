@@ -7,7 +7,7 @@ use crate::ssa::{
     },
 };
 use lang_frontend::{
-    ownership_checking::{CompilationUnitOwnership, MixedLoopCleanupProof},
+    ownership_checking::{CompilationUnitOwnership, MixedLoopCleanupProof, MixedLoopFacts},
     type_checking::{UnitFinalTypeReceipt, ValidatedCompilationUnitTypes},
 };
 
@@ -18,6 +18,7 @@ pub(in crate::ssa::unit_lower) struct Selection<'a> {
     final_types: &'a UnitFinalTypeReceipt,
     site: (DeclarationId, UnitSymbolId, UnitExpressionId),
     owned: &'a CompilationUnitOwnership,
+    scoped: Option<&'a MixedLoopFacts<'a>>,
 }
 
 impl<'a> Selection<'a> {
@@ -25,10 +26,16 @@ impl<'a> Selection<'a> {
         names: &ValidatedCompilationUnitNames,
         typed: &ValidatedCompilationUnitTypes,
         owned: &'a CompilationUnitOwnership,
+        scoped: Option<&'a MixedLoopFacts<'a>>,
         final_types: &'a UnitFinalTypeReceipt,
         proof: &'a MixedLoopCleanupProof,
     ) -> Option<Self> {
         let plan = proof.validated_plan(typed, final_types, owned)?;
+        if plan.retained_callback.is_some() != scoped.is_some()
+            || scoped.is_some_and(|pair| !pair.matches(owned, proof))
+        {
+            return None;
+        }
         let mut declarations = names
             .names()
             .index()
@@ -45,7 +52,33 @@ impl<'a> Selection<'a> {
             final_types,
             site: (declaration, plan.generation.0, plan.guard.3),
             owned,
+            scoped,
         })
+    }
+
+    pub(super) fn facts(self) -> &'a dyn UnitLoweringFacts {
+        match self.scoped {
+            Some(scoped) => scoped,
+            None => self.owned,
+        }
+    }
+
+    pub(in crate::ssa::unit_lower) fn private_list_hop(
+        self,
+        owned: &dyn UnitLoweringFacts,
+        typed: &CompilationUnitTypes,
+        owner: UnitItemId,
+        declaration: DeclarationId,
+        forward: UnitExpressionId,
+        statement: UnitStatementId,
+    ) -> Option<MixedLoopFacts<'a>> {
+        self.validate_site(owned, typed).ok()?;
+        self.scoped?
+            .for_private_list_hop(typed, owner, declaration, forward, statement)
+    }
+
+    pub(super) fn restores_source_of(self, call: UnitExpressionId) -> bool {
+        self.scoped.is_some() && self.caller.source_unit() == call.source_unit()
     }
 
     pub(super) fn validate_site(
@@ -58,7 +91,10 @@ impl<'a> Selection<'a> {
         // Reachability is checked against the frozen instances separately.
         // A trait object's vtable can be emitted in multiple codegen units.
         // Compare the data address, then authenticate the exact analysis nonce.
-        if !std::ptr::addr_eq(owned, self.owned as &dyn UnitLoweringFacts)
+        if !std::ptr::addr_eq(owned, self.facts())
+            || self
+                .scoped
+                .is_some_and(|pair| !pair.matches(self.owned, self.proof))
             || !self.proof.matches_ownership(self.owned)
             || self
                 .proof

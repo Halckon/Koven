@@ -788,6 +788,7 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
+        self.verify_retained_callback(entries, exits, original, span)?;
         let carrier =
             self.form_checked_resource_join_slot(proof.edge, None, entries, exits, join, span)?;
         self.loop_resource = LoopResourcePhase::Joined {

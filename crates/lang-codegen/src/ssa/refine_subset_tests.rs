@@ -41,6 +41,20 @@ use routing::route;
 pub(in crate::ssa) use temporary_sequential_for::control_completion;
 
 #[test]
+fn synchronous_runtime_references_use_refine_for_map_actions_and_initializers() {
+    for source in [
+        "fun emit(value: String): Unit { println(value) }\nfun f(m: Map<Int, String>): Boolean = m.withValue(0, ::emit)",
+        "fun square(i: Int): Int = i * i\nfun f(): Int { val xs = List<Int>(3, ::square); return xs[2] }",
+    ] {
+        let (program, refined) = route(source);
+        assert!(refined, "{source}");
+        let program = program.expect("ordinary Unit runtime callback");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
 fn nullable_functions_inside_the_subset_are_routed() {
     for source in [
         "fun view(s: String): borrow String from s = s\n\

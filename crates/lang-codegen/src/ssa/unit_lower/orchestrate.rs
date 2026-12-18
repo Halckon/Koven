@@ -127,13 +127,16 @@ pub(crate) fn lower_prepared_mixed_loop_unit(
         kind: LoweringErrorKind::InvalidModel,
         span: None,
     };
-    let selected = mixed_loop::Selection::checked(names, typed, owned, final_types, proof)
-        .ok_or_else(invalid)?;
+    // Freeze a single provider for the whole invocation, including ordinal indexes.
+    let scoped = proof.scoped_facts(typed, final_types, owned);
+    let selected =
+        mixed_loop::Selection::checked(names, typed, owned, scoped.as_ref(), final_types, proof)
+            .ok_or_else(invalid)?;
     let (program, roots) = lower_unit_roots_with_partial(
         source_inputs,
         names,
         typed.types(),
-        owned,
+        selected.facts(),
         None,
         (&[entry], false),
         None,
@@ -471,6 +474,25 @@ fn lower_unit_roots_with_display(
         instance_plan,
     )?;
 
+    // Scoped loop facts restore the selected source's drop rows as a block.
+    // An ordinary direct callback in that source must not use those rows as
+    // its original cleanup proof. Callbacks in other sources retain raw rows.
+    if let Some(call) = mixed_loop.and_then(|selection| {
+        direct_borrowed
+            .keys()
+            .map(|&(_, call)| call)
+            .find(|&call| selection.restores_source_of(call))
+    }) {
+        let span = parsed_by_source
+            .get(call.source_unit().index())
+            .and_then(|parsed| parsed.ast().expressions().get(call.expression()).ok())
+            .map(|node| node.span());
+        return Err(LoweringError {
+            kind: LoweringErrorKind::UnsupportedNode,
+            span,
+        });
+    }
+
     let derived_returns = match early_preflight {
         Some(derived) => derived,
         None => {
@@ -600,17 +622,52 @@ fn lower_unit_roots_with_display(
         alternative_owned: &alternative_owned,
         rotating: &rotating,
     };
+    let mut fold_companion = None;
     if !direct_borrowed.is_empty() {
         let plans_by_key = plans
             .iter()
             .map(|plan| (plan.instance.key(), plan))
             .collect::<BTreeMap<_, _>>();
         for (&site, declaration) in &direct_borrowed {
-            declaration.emit_pair(site, &plans_by_key, &body_context, module, &mut types)?;
+            let emitted =
+                declaration.emit_pair(site, &plans_by_key, &body_context, module, &mut types);
+            #[cfg(test)]
+            if mixed_loop.is_some()
+                && let Err(error) = &emitted
+            {
+                eprintln!("mixed-loop private callback variant failed at {site:?}: {error:?}");
+            }
+            if let Some(row) = emitted?
+                && fold_companion.replace(row).is_some()
+            {
+                return Err(LoweringError {
+                    kind: LoweringErrorKind::InvalidModel,
+                    span: None,
+                });
+            }
         }
     }
     for plan in plans {
-        body_context.emit(module, &mut types, plan)?;
+        #[cfg(test)]
+        let (ordinary_id, ordinary_key) = (plan.id, plan.instance.key().clone());
+        let companion = fold_companion.take_if(|row| row.function() == plan.id);
+        let emitted = body_context.emit(module, &mut types, plan, companion.as_ref());
+        #[cfg(test)]
+        if mixed_loop.is_some()
+            && !direct_borrowed.is_empty()
+            && let Err(error) = &emitted
+        {
+            eprintln!(
+                "mixed-loop ordinary body {ordinary_id:?} ({ordinary_key:?}) failed: {error:?}"
+            );
+        }
+        emitted?;
+    }
+    if fold_companion.is_some() {
+        return Err(LoweringError {
+            kind: LoweringErrorKind::InvalidModel,
+            span: None,
+        });
     }
     let thunks = callable_plans
         .values()

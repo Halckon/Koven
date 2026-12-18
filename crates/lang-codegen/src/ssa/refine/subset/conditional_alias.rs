@@ -94,6 +94,23 @@ impl Checker<'_, '_> {
         }
         let (split, call) = receipt.points();
         let arms = receipt.arms();
+        if let Some(holders) = receipt.preformed() {
+            if receipt.view_end().is_none()
+                || self.inputs.drop_index.is_none()
+                || receipt.skipped_holders().is_none()
+                || receipt.alias_statement().is_some()
+                || receipt.prefix().is_some()
+            {
+                return false;
+            }
+            for ((statement, binding), (formation, _)) in holders.into_iter().zip(arms) {
+                if !self.statement(statement.statement())
+                    || self.shared_capture_bindings.get(&binding) != Some(&formation)
+                {
+                    return false;
+                }
+            }
+        }
         let argument = receipt.view_end().map(|view| view.argument().expression());
         let values = argument.as_slice();
         if split.source_unit() != self.inputs.source_unit

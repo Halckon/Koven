@@ -207,6 +207,7 @@ impl Checker<'_, '_> {
             return false;
         }
         match node.payload() {
+            Expression::CallableReference { receiver: None, .. } => self.known_function(root),
             Expression::Name => {
                 self.reference(root).is_some_and(|symbol| {
                     self.known.contains(&symbol)

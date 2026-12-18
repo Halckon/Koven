@@ -1,0 +1,25 @@
+fun mapKey(n: Int): String = "key-${n}"
+fun onMiss(stage: String): Int {
+    println(stage)
+    return 99
+}
+
+fun main(): Unit {
+    var values = mutableMapOf<String, Int>()
+    values.put(mapKey(1), 7)
+    values.put(mapKey(2), 23)
+
+    val first = values[mapKey(1)] ?: onMiss("unexpected: hit")
+    println("${first}")
+    values.put(mapKey(1), 14)
+    val replaced = values[mapKey(1)] ?: onMiss("unexpected: replacement")
+    println("${replaced}")
+
+    val removed = values.remove("key-1")
+    if (removed == 14) { println("removed") }
+
+    val afterDelete = values[mapKey(1)] ?: onMiss("miss: deleted")
+    println("${afterDelete}")
+    val unaffected = values[mapKey(2)] ?: onMiss("unexpected: other key")
+    println("${unaffected}")
+}

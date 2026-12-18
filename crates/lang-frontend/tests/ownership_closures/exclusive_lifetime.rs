@@ -550,3 +550,111 @@ fn branch_entry_keeps_the_callable_borrowed_by_an_evaluated_wrapper() {
         assert!(owned.validate().is_ok());
     }
 }
+
+#[test]
+fn move_snapshots_reject_exclusive_receivers_and_arguments() {
+    for rooted in [false, true] {
+        for (binding, code) in [("val", "L0134"), ("var", "L0135")] {
+            for (init, capture_read, action, at, token, immutable_message) in [
+                (
+                    "MutableList<Int>()",
+                    "xs.size",
+                    "xs.add(1)",
+                    0,
+                    "xs",
+                    "inout receiver is not an exclusively mutable place",
+                ),
+                (
+                    "0",
+                    "xs",
+                    "bump(&xs)",
+                    "bump(".len(),
+                    "&",
+                    "inout argument is not a mutable place",
+                ),
+            ] {
+                let source = format!(
+                    "fun keep(own f: move () -> Unit): Unit {{}}
+                     fun bump(inout x: Int): Unit {{}}
+                     fun test(): Unit {{
+                         {binding} xs = {init}
+                         keep(move {{
+                             val snapshot = {capture_read}
+                             {action}
+                         }})
+                     }}"
+                );
+                let owned = analyzed_unit(&source, rooted);
+                assert_eq!(
+                    unit_codes(&owned),
+                    [code],
+                    "{source}: {:?}",
+                    owned.diagnostics()
+                );
+                // The earlier read supplies the capture reference. Match only the
+                // later receiver or ampersand, never a capture-formation error.
+                let diagnostic = &owned.diagnostics()[0];
+                let span = diagnostic.primary_span();
+                let expected_start = source.find(action).expect("body action") + at;
+                assert_eq!(span.start(), expected_start, "{source}: {diagnostic:?}");
+                assert_eq!(&source[span.start()..span.end()], token);
+                let expected_message = if binding == "val" {
+                    immutable_message
+                } else {
+                    "captured bindings are immutable in v1 closures"
+                };
+                assert_eq!(diagnostic.message(), expected_message);
+                assert!(owned.captures().is_empty(), "{source}");
+                assert!(owned.drops().is_empty(), "{source}");
+                assert!(owned.validate().is_err(), "{source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn move_snapshot_reads_and_body_local_exclusive_loans_still_work() {
+    for rooted in [false, true] {
+        let source = "fun keep(own f: move () -> Unit): Unit {}
+                      fun bump(inout x: Int): Unit {}
+                      fun read(x: Int): Unit {}
+                      fun test(): Unit {
+                          var xs = MutableList<Int>()
+                          keep(move {
+                              read(xs.size)
+                              var local = MutableList<Int>()
+                              local.add(1)
+                              var n = 0
+                              bump(&n)
+                          })
+                      }";
+        let owned = analyzed_unit(source, rooted);
+        assert!(unit_codes(&owned).is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.validate().is_ok());
+    }
+}
+
+#[test]
+fn readonly_move_snapshot_can_be_invoked_twice() {
+    for rooted in [false, true] {
+        for binding in ["val", "var"] {
+            let source = format!(
+                "fun read(x: Int): Unit {{}}
+                 fun test(): Unit {{
+                     {binding} xs = MutableList<Int>()
+                     val f: move () -> Unit = move {{ read(xs.size) }}
+                     f()
+                     f()
+                 }}"
+            );
+            let owned = analyzed_unit(&source, rooted);
+            assert_eq!(unit_codes(&owned), Vec::<String>::new(), "{source}");
+            let [capture] = owned.captures() else {
+                panic!("expected one owned capture: {:?}", owned.captures());
+            };
+            assert_eq!(capture.mode(), super::ClosureCaptureMode::Owned);
+            assert_eq!(capture.effect(), super::ClosureCaptureEffect::Move);
+            assert!(owned.validate().is_ok(), "{source}");
+        }
+    }
+}

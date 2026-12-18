@@ -237,7 +237,7 @@ impl Builder<'_, '_> {
         Ok(Lowered::Unit)
     }
 
-    fn retire_named_callable(
+    pub(super) fn retire_named_callable(
         &mut self,
         binding: UnitSymbolId,
         owner: Slot,
