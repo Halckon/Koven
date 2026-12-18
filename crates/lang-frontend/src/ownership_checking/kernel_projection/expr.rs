@@ -225,7 +225,7 @@ impl Builder<'_> {
         match self.value(expr)? {
             Val::Place(local, span) => self.push(Op::Move(local), span),
             Val::Borrowed => return Err("general: consumes a borrowed parameter".into()),
-            Val::Loan(..) => return Err("general: consumes a borrow local".into()),
+            Val::Loan(loan, span) => self.consume_loan(loan, expr, span)?,
             Val::Other => {}
         }
         Ok(())
@@ -446,7 +446,10 @@ impl Builder<'_> {
                     Val::Borrowed => {
                         return Err("general: assigns from a borrowed parameter".into());
                     }
-                    Val::Loan(..) => return Err("general: assigns from a borrow local".into()),
+                    Val::Loan(loan, at) => {
+                        self.consume_loan(loan, value, at)?;
+                        self.push(Op::ReplaceFresh(to), span);
+                    }
                     Val::Other => self.push(Op::ReplaceFresh(to), span),
                 }
             }
@@ -664,6 +667,25 @@ impl Builder<'_> {
             } else if operand.mode == ParameterMode::Inout
                 && !matches!(self.name(operand.value)?, Some(Val::Place(..)))
             {
+                // 带显式 `&` 的借用局部或未跟踪借用绑定投影为不可变 `Root::Shared` 代理槽的
+                // Inout 实参，由内核在 `&` 处报 `LOAN_IMMUTABLE`（L0134）（SPEC-1037）。
+                if !operand.receiver
+                    && let Some((local, at, name)) =
+                        self.inout_borrowed_place(operand.value, operand.marker)?
+                {
+                    parameters.push(Parameter {
+                        ty: self.locals[local].ty,
+                        mode,
+                    });
+                    taken.push(Argument {
+                        local,
+                        span: at,
+                        field: None,
+                        receiver: false,
+                        name,
+                    });
+                    continue;
+                }
                 // 根的元素独占借用（`&xs[i]`）投影成容器根的 Inout 借用（Guide 12）；诊断位于 `&`，
                 // 与整根实参相同。其余跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性
                 // 与别名冲突检查，根级模型未表达。
@@ -821,14 +843,30 @@ impl Builder<'_> {
                 Val::Borrowed if operand.mode == ParameterMode::Value => {
                     return Err("general: consumes a borrowed parameter".into());
                 }
-                // 借用局部已在整个持有期保留根，作为 Borrow 实参只是一次使用（前端 L0133 另行处理移出）；
-                // Copyable 借用局部按值传递是复制，同样只是一次使用。
+                // 借用局部已在整个持有期保留根，作为 Borrow 实参或 Copyable 按值实参只是一次使用。
                 Val::Loan(loan, at)
                     if operand.mode == ParameterMode::Borrow
                         || operand.mode == ParameterMode::Value
                             && self.copyable_expr(operand.value)? =>
                 {
                     self.push(Op::BorrowUse(loan), at);
+                }
+                // 移动专属借用局部按值传参：先发出 `BorrowUse` 维持底层 loan 活跃，再经不可变
+                // `Root::Shared` 代理槽以 `Mode::Own` 交给内核报 `MOVE_BORROWED`（L0133）（SPEC-1037）。
+                Val::Loan(loan, at) if operand.mode == ParameterMode::Value => {
+                    self.push(Op::BorrowUse(loan), at);
+                    let proxy = self.shared_proxy(operand.value)?;
+                    parameters.push(Parameter {
+                        ty: self.locals[proxy].ty,
+                        mode,
+                    });
+                    taken.push(Argument {
+                        local: proxy,
+                        span: at,
+                        field: None,
+                        receiver: false,
+                        name: None,
+                    });
                 }
                 Val::Loan(..) => return Err("general: consumes a borrow local".into()),
                 Val::Borrowed | Val::Other => {}

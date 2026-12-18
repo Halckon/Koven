@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，878 份）"]
+subgraph Garchive["已完成（archive，879 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -887,6 +887,7 @@ subgraph Garchive["已完成（archive，878 份）"]
   S1022["S1022<br/>E3 循环体内借用局部的 native lowering"]
   S1035["S1035<br/>放开 lambda 体内的借用调用投影"]
   S1036["S1036<br/>放开循环体内移动专属元素下标 borrow val 投影"]
+  S1037["S1037<br/>借用局部消费与显式 &amp; 独占借用投影"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2422,6 +2423,7 @@ S1007 --> S1008
 S1007 --> S1015
 S1008 --> S1009
 S1008 --> S1036
+S1008 --> S1037
 S1009 --> S1010
 S1009 --> S1018
 S1010 --> S1011
@@ -2443,6 +2445,7 @@ S1020 --> S1035
 S1021 --> S1022
 S1021 --> S1035
 S1021 --> S1036
+S1021 --> S1037
 S1031 --> S1033
 S1031 --> S1034
 S1032 --> S1033
@@ -3330,6 +3333,7 @@ S1032 --> S1033
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
 | SPEC-1035 | archive | [1035-ownership-shadow-lambda-borrow-calls.md](1035-ownership-shadow-lambda-borrow-calls.md) |
 | SPEC-1036 | archive | [1036-ownership-shadow-loop-element-borrow-local.md](1036-ownership-shadow-loop-element-borrow-local.md) |
+| SPEC-1037 | archive | [1037-ownership-shadow-borrow-local-consume-and-inout.md](1037-ownership-shadow-borrow-local-consume-and-inout.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

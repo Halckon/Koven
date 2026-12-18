@@ -12,7 +12,9 @@ use crate::{
     parser::{BinaryOperator, Expression, Item, Statement, StringPart, VariableKind},
     type_checking::UnitCallTarget,
 };
-use lang_frontend_kernel::input::{Argument, BorrowId, FieldPlace, LocalId, Op, Span, TypeClass};
+use lang_frontend_kernel::input::{
+    Argument, BorrowId, FieldPlace, Local, LocalId, Op, Root, Span, Statement as Step, TypeClass,
+};
 
 /// 一个以跟踪槽为根的借用局部。
 pub(super) struct Loan {
@@ -451,5 +453,80 @@ impl Builder<'_> {
             .expression_type(self.src.id(expr))
             .ok_or("general: unresolved borrow root type")?;
         Ok(self.class_of(ty)? == TypeClass::Copyable)
+    }
+
+    /// 为借用局部或未跟踪借用绑定建一个不可变的 `Root::Shared` 代理槽并在入口块初始化（SPEC-1037）：
+    /// 消费它（`Op::Move` / `Mode::Own`）由内核报 `MOVE_BORROWED`（L0133），独占借用它（`Mode::Inout`）
+    /// 由内核报 `LOAN_IMMUTABLE`（L0134）。
+    pub(super) fn shared_proxy(&mut self, expr: ExpressionId) -> Result<LocalId, String> {
+        let ty = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved borrow local type")?;
+        let class = self.class_of(ty)?;
+        let ty = self.type_index(ty, class);
+        self.locals.push(Local {
+            ty,
+            mutable: false,
+            scoped: false,
+            root: Root::Shared,
+        });
+        let local = self.locals.len() - 1;
+        // 在入口块首部初始化，保证所有可达路径均已初始化且不在循环中重复初始化。
+        self.blocks[0].statements.insert(
+            0,
+            Step {
+                op: Op::Init(local),
+                span: self.span,
+            },
+        );
+        Ok(local)
+    }
+
+    /// 消费借用局部：先发出 `BorrowUse` 维持底层 loan 活跃（使早先的来源冲突仍先报告），移动专属时
+    /// 再经 `Root::Shared` 代理槽发出 `Op::Move` 由内核报 `MOVE_BORROWED`（L0133）（SPEC-1037）。
+    pub(super) fn consume_loan(
+        &mut self,
+        loan: BorrowId,
+        expr: ExpressionId,
+        at: Span,
+    ) -> Result<(), String> {
+        self.push(Op::BorrowUse(loan), at);
+        if !self.copyable_expr(expr)? {
+            let proxy = self.shared_proxy(expr)?;
+            self.push(Op::Move(proxy), at);
+        }
+        Ok(())
+    }
+
+    /// 带显式 `&` 的借用局部或未跟踪借用绑定（`&l0`、`for` 元素 `&r`、Copyable 借用局部 `&l0`）：
+    /// 投影为不可变 `Root::Shared` 代理槽的 Inout 实参，由内核在 `&` 处报 `LOAN_IMMUTABLE`（L0134）
+    /// （SPEC-1037）。
+    pub(super) fn inout_borrowed_place(
+        &mut self,
+        expr: ExpressionId,
+        marker: Option<usize>,
+    ) -> Result<Option<(LocalId, Span, Option<Span>)>, String> {
+        let Some(start) = marker else {
+            return Ok(None);
+        };
+        let at = match self.name(expr)? {
+            Some(Val::Loan(loan, at)) => {
+                self.push(Op::BorrowUse(loan), at);
+                at
+            }
+            Some(Val::Borrowed) => bytes(self.src.expression(expr)?.span()),
+            Some(Val::Other)
+                if self
+                    .symbol_of(expr)?
+                    .is_some_and(|symbol| self.copyable_borrows.contains(&symbol)) =>
+            {
+                bytes(self.src.expression(expr)?.span())
+            }
+            _ => return Ok(None),
+        };
+        let proxy = self.shared_proxy(expr)?;
+        Ok(Some((proxy, Span { start, end: at.end }, Some(at))))
     }
 }

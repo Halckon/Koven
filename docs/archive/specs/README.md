@@ -1114,3 +1114,4 @@
 - [SPEC-0368](0368-text-byte-foundation.md)：可信文本扩展与 UTF-8 字节往返
 - [SPEC-1035](1035-ownership-shadow-lambda-borrow-calls.md)：放开 lambda 体内的借用调用投影
 - [SPEC-1036](1036-ownership-shadow-loop-element-borrow-local.md)：放开循环体内移动专属元素下标 `borrow val` 投影
+- [SPEC-1037](1037-ownership-shadow-borrow-local-consume-and-inout.md)：借用局部消费与显式 `&` 独占借用投影

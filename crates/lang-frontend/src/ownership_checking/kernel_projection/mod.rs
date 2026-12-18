@@ -901,7 +901,10 @@ impl Builder<'_> {
             Val::Borrowed => {
                 return Err("general: local initialized from a borrowed parameter".into());
             }
-            Val::Loan(..) => return Err("general: local initialized from a borrow local".into()),
+            Val::Loan(loan, at) => {
+                self.consume_loan(loan, *initializer, at)?;
+                self.push(Op::Init(local), span);
+            }
             Val::Other => self.push(Op::Init(local), span),
         }
         Ok(())
