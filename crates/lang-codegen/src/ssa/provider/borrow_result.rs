@@ -91,19 +91,41 @@ pub(in crate::ssa) fn validate_declarations(
             {
                 crate::ssa::borrow_result_support::declaration(file, contract.marker_span())?;
             }
-            if !matches!(contract.origin(), BorrowReturnOrigin::Parameter(index) if callable.parameters().get(index).is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow))
-                    || callable.receiver().is_some()
-                    || callable.parameters().iter().any(|parameter| parameter.mode() == ParameterMode::Inout)
-                    || !indexed_entry && !checked_indexed && !owned.borrow_return_origins().iter().any(|fact| {
-                        fact.declaration_span() == contract.marker_span()
-                            && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some())
-                    })
-                {
-                    return Err(lowering_error(
-                        LoweringErrorKind::UnsupportedNode,
-                        contract.marker_span(),
-                    ));
+            let valid_origin = match contract.origin() {
+                BorrowReturnOrigin::Parameter(index) => {
+                    callable.receiver().is_none()
+                        && callable
+                            .parameters()
+                            .get(index)
+                            .is_some_and(|parameter| parameter.mode() == ParameterMode::Borrow)
                 }
+                BorrowReturnOrigin::Receiver => callable
+                    .receiver()
+                    .is_some_and(|receiver| receiver.mode() == ParameterMode::Borrow),
+            };
+            if !valid_origin
+                || callable
+                    .parameters()
+                    .iter()
+                    .any(|parameter| parameter.mode() == ParameterMode::Inout)
+                || !indexed_entry
+                    && !checked_indexed
+                    && !owned.borrow_return_origins().iter().any(|fact| {
+                        fact.declaration_span() == contract.marker_span()
+                            && match fact.origin() {
+                                UnitLoanTarget::Place(place) => place.as_field_path().is_some(),
+                                UnitLoanTarget::This(_) => {
+                                    contract.origin() == BorrowReturnOrigin::Receiver
+                                }
+                                UnitLoanTarget::Temporary(_) => false,
+                            }
+                    })
+            {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    contract.marker_span(),
+                ));
+            }
         }
     }
     Ok(())

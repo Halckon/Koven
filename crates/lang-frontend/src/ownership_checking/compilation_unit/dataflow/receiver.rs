@@ -237,8 +237,13 @@ impl Checker<'_> {
         let Some((target, kind)) = effect else {
             return Ok(());
         };
-        // Only a proven range producer or definite Map result continues this actual source loan.
-        if (self.typed.map_require_value(contract.call()).is_some()
+        // Only a proven range producer, definite Map result, or receiver borrow-return continues this actual source loan.
+        let is_borrow_return_receiver = self
+            .typed
+            .call_borrow_return(contract.call())
+            .is_some_and(|c| c.origin() == crate::type_checking::BorrowReturnOrigin::Receiver);
+        if (is_borrow_return_receiver
+            || self.typed.map_require_value(contract.call()).is_some()
             || self.typed.map_with_value(contract.call()).is_some()
             || self.range_expression_is_proven(contract.call().expression()))
             && contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
@@ -250,6 +255,9 @@ impl Checker<'_> {
                 }
                 UnitReceiverOwnershipTarget::Temporary(expression) => {
                     Some(super::UnitLoanTarget::Temporary(*expression))
+                }
+                UnitReceiverOwnershipTarget::This(owner) if is_borrow_return_receiver => {
+                    Some(super::UnitLoanTarget::This(*owner))
                 }
                 UnitReceiverOwnershipTarget::This(_) => None,
             };

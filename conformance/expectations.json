@@ -1187,30 +1187,18 @@
       "expected_bytes": 4
     },
     "q17_generic_class": {
-      "kind": "compile_fail",
+      "kind": "run_ok",
+      "stdout": "x\n",
+      "v046_baseline_exempt": true,
+      "note": "N09: borrow T from this on generic class instance methods runs in both public entry modes",
       "source_sha256": "56706217ae22b7063ed3c9d23d6ecd4505918f8c562866eaab22c8cafe934761",
       "guide_chapter": "10-ownership-borrowing-drop.md",
-      "diagnostic": "L0164",
-      "oracle_origin": "baseline_diagnostic_audited",
-      "oracle_derivation": "borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09)",
-      "diagnostic_ranges": [
-        [
-          "L0164",
-          1,
-          43,
-          1,
-          49
-        ],
-        [
-          "L0164",
-          2,
-          49,
-          2,
-          56
-        ]
-      ],
+      "oracle_origin": "v046_spec_contract",
+      "oracle_derivation": "Holder('x').get() returns borrow String from this; println(h.get()) prints 'x'",
       "source_lines": 2,
-      "source_bytes": 134
+      "source_bytes": 134,
+      "expected_lines": 1,
+      "expected_bytes": 2
     },
     "q18_value_class_generic": {
       "kind": "run_ok",
@@ -2462,7 +2450,7 @@
       "kind": "run_ok",
       "stdout": "char-code\n",
       "guide_chapter": "04-expressions-operators.md",
-      "oracle_derivation": "Guide 04 v0.60 / SPEC-0883: Char.code yields the scalar value, Char(0x4E2D) builds \u4e2d, and a surrogate toCharOrNull is null",
+      "oracle_derivation": "Guide 04 v0.60 / SPEC-0883: Char.code yields the scalar value, Char(0x4E2D) builds 中, and a surrogate toCharOrNull is null",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "4cb28aa43ff0a49ac48865dfb8db06361497eecdd9c4a2c553f44cda6ff46c9c",
       "source_lines": 4,
@@ -2667,7 +2655,7 @@
         "SPEC-0906",
         "SPEC-0907"
       ],
-      "oracle_derivation": "Guide 13 v0.62\u2013v0.68: koven.text trim/trimStart/trimEnd, startsWith/endsWith/contains/indexOfBytes, parseInt, and toCharArray print 'text-v2'",
+      "oracle_derivation": "Guide 13 v0.62–v0.68: koven.text trim/trimStart/trimEnd, startsWith/endsWith/contains/indexOfBytes, parseInt, and toCharArray print 'text-v2'",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "f876ca3007b3ca4878b465eda6f64789e44a45530b82de1d179eedb60b257f6f",
       "source_lines": 16,
@@ -2728,7 +2716,7 @@
         "SPEC-0923",
         "SPEC-0924"
       ],
-      "oracle_derivation": "Guide 12 v0.73\u2013v0.74 / SPEC-0924: destructuring an Int literal emits DESTRUCTURING_WITHOUT_COMPONENTS L0172",
+      "oracle_derivation": "Guide 12 v0.73–v0.74 / SPEC-0924: destructuring an Int literal emits DESTRUCTURING_WITHOUT_COMPONENTS L0172",
       "oracle_origin": "post_baseline_audited",
       "source_sha256": "c04c81eec9dd5b8f394e2b307c074672e4977a9d8dbf7f49dcb611c872a44b84",
       "diagnostic_ranges": [

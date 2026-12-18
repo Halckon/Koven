@@ -244,3 +244,91 @@ fn nullable_copy_loan_end_witness_covers_call_return_and_later_argument_exit() {
         );
     }
 }
+
+#[test]
+fn generic_receiver_borrow_from_this_accepts_valid_forms_and_restores_permission() {
+    let text = r#"
+class Inner(val label: String)
+class Holder<T>(var item: T) {
+    fun get(): borrow T from this = this.item
+    fun implicit(): borrow T from this = item
+    fun forwarded(): borrow T from this = this.get()
+    fun identity(): borrow Holder<T> from this = this
+    inout fun set(own next: T): Unit { this.item = next }
+}
+class Outer(val inner: Inner) {
+    fun nested(): borrow String from this = this.inner.label
+}
+value class Wrap<T>(val value: T) {
+    fun peek(): borrow T from this = this.value
+}
+class Pair<A, B>(val first: A, val second: B) {
+    fun getFirst(offset: Int): borrow A from this = this.first
+}
+fun forwardParam(borrow p: Pair<String, Int>): borrow String from p = p.getFirst(7)
+fun run() {
+    var h = Holder("a")
+    println(h.get())
+    block {
+        borrow val x = h.implicit()
+        println(x)
+    }
+    h.set("b")
+    println(h.forwarded())
+    borrow val selfRef = h.identity()
+    println(selfRef.item)
+    val o = Outer(Inner("deep"))
+    println(o.nested())
+    val w = Wrap("wrapped")
+    println(w.peek())
+    val pair = Pair("k", 1)
+    println(forwardParam(pair))
+}
+"#;
+    for unit in checked(text) {
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+    }
+}
+
+#[test]
+fn generic_receiver_borrow_from_this_rejects_invalid_origins_escape_conflict_and_receivers() {
+    let cases = [
+        (
+            "class Holder<T>(val item: T) { fun get(): borrow T from this = this.item }\nfun run() { val h = Holder(\"x\"); val x = h.get(); println(x) }",
+            "L0163",
+        ),
+        (
+            "class Holder<T>(val item: T) { fun bad(): borrow String from this = \"temp\" }",
+            "L0162",
+        ),
+        (
+            "class Holder<T>(val item: T) { fun bad(other: String): borrow String from this = other }",
+            "L0162",
+        ),
+        (
+            "class Holder<T>(var item: T) { fun get(): borrow T from this = this.item\n inout fun set(own v: T): Unit { this.item = v } }\nfun run() { var h = Holder(\"a\"); borrow val x = h.get(); h.set(\"b\"); println(x) }",
+            "L0135",
+        ),
+        (
+            "class Holder<T>(val item: T) { fun get(): borrow T from this = this.item }\nfun run() { println(Holder(\"x\").get()) }",
+            "L0164",
+        ),
+        (
+            "class Holder<T>(var item: T) { inout fun bad(): borrow T from this = this.item }",
+            "L0164",
+        ),
+    ];
+
+    for (text, expected_code) in cases {
+        for unit in checked(text) {
+            assert!(
+                unit.diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == expected_code),
+                "{text}: expected {expected_code}, got {:?}",
+                unit.diagnostics()
+            );
+        }
+    }
+}
