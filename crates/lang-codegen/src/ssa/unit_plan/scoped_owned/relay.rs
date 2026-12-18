@@ -32,7 +32,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
     let formal = parameter.symbol()?;
     if formal.source_unit() != relay.source_unit
         || parameter.mode() != ParameterMode::Value
-        || !unique_ingress(proof, relay_name, ingress.expression())
+        || !unique_ingress(proof, names, proof.parsed, relay_name, ingress.expression())
     {
         return None;
     }
@@ -85,7 +85,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
     let UnitCallTarget::Declaration(terminal) = descriptor.target() else {
         return None;
     };
-    if terminal == relay_name || !unique_ingress(proof, terminal, forward) {
+    if terminal == relay_name || !unique_ingress(proof, names, parsed, terminal, forward) {
         return None;
     }
     let (target, parsed) = terminal_template(terminal)?;
@@ -154,24 +154,63 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
 
 fn unique_ingress(
     proof: &CheckedSource<'_>,
+    names: &ValidatedCompilationUnitNames,
+    parsed: &ParsedFile,
     callee: DeclarationId,
     expected: UnitExpressionId,
 ) -> bool {
+    use lang_frontend::name_resolution::UnitReferenceTarget;
     let target = UnitCallTarget::Declaration(callee);
     let mut calls = proof
         .typed
         .calls()
         .iter()
         .filter(|call| call.target() == target);
-    calls
+    if !calls
         .next()
         .is_some_and(|call| call.expression() == expected)
-        && calls.next().is_none()
-        && proof.owned.call_may_dispatch(expected) == Some(true)
-        && proof.owned.callable_origins().is_some_and(|origins| {
-            !origins.iter().any(|fact| {
-                fact.origin()
-                    == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
-            })
+        || calls.next().is_some()
+        || proof.owned.call_may_dispatch(expected) != Some(true)
+    {
+        return false;
+    }
+    let exact_name = || {
+        let ast = parsed.ast();
+        let Expression::Call { callee, .. } =
+            ast.expressions().get(expected.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        let node = ast.expressions().get(*callee).ok()?;
+        matches!(node.payload(), Expression::Name).then_some((
+            UnitExpressionId::new(expected.source_unit(), *callee),
+            node.span(),
+        ))
+    };
+    let Some((name, span)) = exact_name() else {
+        return false;
+    };
+    let names = names.names();
+    let Some(symbol) = names.declaration_symbol(callee) else {
+        return false;
+    };
+    if names.references().iter().any(|reference| {
+        let aliases = match reference.target() {
+            UnitReferenceTarget::Declaration(candidate) => *candidate == callee,
+            UnitReferenceTarget::OverloadSet(candidates) => candidates.contains(&callee),
+            UnitReferenceTarget::Symbol(candidate) => *candidate == symbol,
+            UnitReferenceTarget::Symbols(candidates) => candidates.contains(&symbol),
+            _ => false,
+        };
+        aliases && (reference.source_unit(), reference.span()) != (expected.source_unit(), span)
+    }) {
+        return false;
+    }
+    proof.owned.callable_origins().is_some_and(|origins| {
+        !origins.iter().any(|fact| {
+            fact.origin()
+                == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
+                && fact.expression() != name
         })
+    })
 }
