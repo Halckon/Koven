@@ -115,16 +115,23 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             .unwrap();
         let ordinary =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if foreign || !terminator.is_empty() {
-            let (code, origin) = if foreign {
-                ("L0131", foreign_source)
-            } else {
-                ("L0164", source)
-            };
-            assert!(ordinary.diagnostics().iter().any(|d| d.code().to_string() == code
-                && d.primary_span().source_id() == origin), "{:?}", ordinary.diagnostics());
+        if foreign {
+            assert!(
+                ordinary
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == "L0131"
+                        && d.primary_span().source_id() == foreign_source),
+                "{:?}",
+                ordinary.diagnostics()
+            );
             assert!(ordinary.fresh_list_body_borrows().is_empty());
             assert!(ordinary.validate().is_err());
+            continue;
+        }
+        if !terminator.is_empty() {
+            assert!(ordinary.fresh_list_body_borrows().is_empty());
+            assert!(ordinary.validate().is_ok());
             continue;
         }
         let ordinary = ordinary
@@ -757,22 +764,35 @@ fun invalid(): Unit { val v = "foreign".clone(); consume(v); println(v) }"#,
             .unwrap();
         let raw =
             check_compilation_unit_ownership(&sources, &inputs, &names, &env, &typed).unwrap();
-        if foreign || !early.is_empty() || jump != expected_jump {
-            let (code, origin) = if foreign {
-                ("L0131", bad)
-            } else {
-                ("L0164", source)
-            };
+        if foreign {
             assert!(
                 raw.diagnostics()
                     .iter()
-                    .any(|diagnostic| diagnostic.code().to_string() == code
-                        && diagnostic.primary_span().source_id() == origin),
+                    .any(|diagnostic| diagnostic.code().to_string() == "L0131"
+                        && diagnostic.primary_span().source_id() == bad),
                 "{:?}",
                 raw.diagnostics()
             );
             assert!(raw.fresh_list_body_borrows().is_empty());
             assert!(raw.validate().is_err());
+            continue;
+        }
+        if !early.is_empty() {
+            assert!(
+                raw.diagnostics()
+                    .iter()
+                    .any(|diagnostic| diagnostic.code().to_string() == "L0135"
+                        && diagnostic.primary_span().source_id() == source),
+                "{:?}",
+                raw.diagnostics()
+            );
+            assert!(raw.fresh_list_body_borrows().is_empty());
+            assert!(raw.validate().is_err());
+            continue;
+        }
+        if jump != expected_jump {
+            assert!(raw.fresh_list_body_borrows().is_empty());
+            assert!(raw.validate().is_ok());
             continue;
         }
         let declaration = |name| {

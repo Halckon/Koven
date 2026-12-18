@@ -10,7 +10,7 @@ String 参数。body 为一条直接借用声明，随后非空的直线同步 U
 consumer 数量取实际序列长度，不枚举固定拓扑或新增人为语言数量上限。
 
 分支、跳转、嵌套、别名、body 内额外声明、多根、局部 owned source、常量/调用条件
-均不在本片范围，保留 L0164。多个兄弟循环各自独立核验，不将其合为多根循环。
+不进入本专用 no-carry 路径（Guide v0.94 的通用 R-loop 借用局部由 [SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md) 放行，并经 [SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md) 在所有权细化层通用路径完成 native lowering；本专用 no-carry 路径与 `fresh_loop_receipt` 行为与产物保持不变）。多个兄弟循环各自独立核验，不将其合为多根循环。
 用户批准合同见 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)。
 
 ## 两 checker 的真实关闭

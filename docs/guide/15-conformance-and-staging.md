@@ -541,5 +541,4 @@ v0.94 继承 v0.93，放开[循环体内的借用局部](10-ownership-borrowing-
 借用及其子 loan，本轮新建的借用不跨过所属循环的下一轮入口。`for` 循环 binding 作来源时首批只接受顺序容器的单名称
 element binding 本身，新借用是本轮 element loan 的子 loan，source loan 保留到 provider 结束。条件建立、被闭包捕获、
 可重绑定、来源不能证明，以及 Map 解构、value class 解构分量、element 投影与其他 provider 的 binding 作来源，继续
-以 L0164 拒绝。不新增语法与诊断码；本版只改变 Phase 3 所有权检查对 L0164 的适用范围；Phase 4 当前只为既有
-直线 no-carry 形状接线，其余循环借用局部的 native 构建暂报 UnsupportedNode（见 [SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md) 与[已知限制页](../tutorials/known-limitations.md#循环体内的借用局部)）。
+以 L0164 拒绝。不新增语法与诊断码；Phase 3 所有权检查（[SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md)）与 Phase 4/5 所有权细化层原生 lowering（[SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md)）均已接入，既有直线 no-carry 专用路径保持不变。

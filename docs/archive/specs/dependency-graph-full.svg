@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="67600" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33840" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，873 份）</text>
+  <text x="33840" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，874 份）</text>
   <rect x="67704" y="30" width="2128" height="7162" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68768" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1523,6 +1523,7 @@
   <path d="M 2820 2322 C 2820 2354, 1500 2684, 1500 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 1854 C 1236 1886, 2292 1904, 2292 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 2634 C 1500 2666, 1764 2684, 1764 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 2028 C 2292 2060, 2292 2060, 2292 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5411,4 +5412,8 @@
   <text x="2292" y="1977" text-anchor="middle" font-size="13">启用循环体内的借用局部（Gu</text>
   <text x="2292" y="1995" text-anchor="middle" font-size="13">ide v0.94 R-lo</text>
   <text x="2292" y="2013" text-anchor="middle" font-size="13">op）</text>
+  <rect x="2172" y="2092" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="2115" text-anchor="middle" font-size="13">SPEC-1022</text>
+  <text x="2292" y="2133" text-anchor="middle" font-size="13">E3 循环体内借用局部的 n</text>
+  <text x="2292" y="2151" text-anchor="middle" font-size="13">ative lowering</text>
 </svg>

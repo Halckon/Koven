@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1022](1022-e3-loop-borrow-locals-native.md)：E3 循环体内借用局部（R-loop）的 native lowering；消费前端已发布所有权事实放通细化层准入，保持既有 no-carry 路径不变。
+
 - [SPEC-1021](1021-loop-borrow-locals-r-loop.md)：启用 Guide v0.94 循环体内的借用局部（R-loop）；前端按来源范围放开 L0164，影子恢复对照。
 
 - [SPEC-1020](1020-ownership-shadow-move-only-var-capture-replacement.md)：lambda 体内整值替换移动专属的 `var` 捕获，体内按独占槽投影。
@@ -279,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 649 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 650 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
