@@ -410,6 +410,56 @@ pub(crate) fn per_family_source(text: &str) -> String {
     out
 }
 
+/// Runs `command` to completion like [`std::process::Command::output`], but kills it and fails the
+/// test with the output gathered so far once `limit` passes, so a hung native program fails with a
+/// clear message instead of stalling the test run. Pipes are drained on helper threads, so a chatty
+/// child cannot deadlock against a full pipe.
+pub(crate) fn output_within(
+    command: &mut std::process::Command,
+    limit: std::time::Duration,
+    what: &str,
+) -> std::process::Output {
+    use std::{io::Read, process::Stdio, time::Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{what}: failed to launch: {error}"));
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let deadline = Instant::now() + limit;
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait().expect("child status") {
+            break (status, false);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break (child.wait().expect("killed child status"), true);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let output = std::process::Output {
+        status,
+        stdout: stdout.join().expect("stdout reader"),
+        stderr: stderr.join().expect("stderr reader"),
+    };
+    assert!(
+        !timed_out,
+        "{what}: still running after {limit:?}, killed (watchdog): {output:?}"
+    );
+    output
+}
+
 pub(crate) fn clang() -> PathBuf {
     if cfg!(target_os = "macos") {
         PathBuf::from("/usr/bin/clang")

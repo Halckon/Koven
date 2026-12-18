@@ -279,7 +279,7 @@ class RunOkProbeSanitizers(unittest.TestCase):
 
     def test_all_run_ok_selects_every_live_oracle_so_new_probes_cannot_be_skipped(self):
         # SPEC-0953：手写清单曾漏掉 22 个 run_ok probe；门禁必须按 oracle 全集选择。
-        expectations = json.loads((producer.ROOT / "conformance/expectations.json").read_text())["probes"]
+        expectations = producer.load_expectations(producer.ROOT / "conformance/expectations.json")["probes"]
         live = sorted(name for name, spec in expectations.items() if spec["kind"] == "run_ok")
         self.assertEqual(sorted(producer.select_all_run_ok()), live)
         self.assertIn("s02_pair_builtin", live)

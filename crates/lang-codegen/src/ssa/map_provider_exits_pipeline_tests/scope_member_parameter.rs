@@ -738,9 +738,9 @@ pub(crate) fn sources() -> [Case; 2] {
         },
     ]
 }
-fn observe(c: &Case) -> Result<(), Failure> {
+fn observe(c: &Case, unit: bool) -> Result<(), Failure> {
     diagnostic!(
-        "SCOPE MEMBER INPUT label={} unit=true source={:?} golden={:?}",
+        "SCOPE MEMBER INPUT label={} unit={unit} source={:?} golden={:?}",
         c.label,
         c.source,
         c.golden
@@ -757,11 +757,12 @@ fn observe(c: &Case) -> Result<(), Failure> {
     let mut report = Report::default();
     let mut proof = None;
     let mut observed = false;
-    let lowered = pipeline::unit_observed(
+    let lowered = pipeline::unit_input_observed(
         &sources,
         &parsed,
         "provider.ko",
         &mut report,
+        unit,
         |n, t, o, r| {
             observed = true;
             let result = facts::check(c, &parsed, &input, n, t, o);
@@ -773,7 +774,7 @@ fn observe(c: &Case) -> Result<(), Failure> {
         },
     );
     diagnostic!(
-        "SCOPE MEMBER LOWER label={} unit=true observed={observed} report={report:#?} outcome={:?}",
+        "SCOPE MEMBER LOWER label={} unit={unit} observed={observed} report={report:#?} outcome={:?}",
         c.label,
         lowered.as_ref().map(|(_, e)| e)
     );
@@ -798,7 +799,7 @@ fn observe(c: &Case) -> Result<(), Failure> {
         .map_err(|e| failure("P24 LLVM render/verify", e));
     report.query("P24 full original LLVM render/verify", &llvm);
     diagnostic!(
-        "SCOPE MEMBER FINAL label={} unit=true report={report:#?}",
+        "SCOPE MEMBER FINAL label={} unit={unit} report={report:#?}",
         c.label
     );
     if report.passed() {
@@ -809,17 +810,17 @@ fn observe(c: &Case) -> Result<(), Failure> {
 }
 #[test]
 fn unit_original_member_map_parameter_preserves_full_identity() {
-    let outcomes = sources()
-        .into_iter()
-        .map(|c| {
-            let result = observe(&c);
+    let mut outcomes = Vec::new();
+    for c in sources() {
+        for unit in [false, true] {
+            let result = observe(&c, unit);
             diagnostic!(
-                "SCOPE MEMBER CASE label={} unit=true result={result:?}",
+                "SCOPE MEMBER CASE label={} unit={unit} result={result:?}",
                 c.label
             );
-            (c.label, result)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(outcomes.len(), 2);
-    assert_diagnostic!(outcomes.iter().all(|(_, r)| r.is_ok()), "{outcomes:#?}");
+            outcomes.push((c.label, unit, result));
+        }
+    }
+    assert_eq!(outcomes.len(), 4);
+    assert_diagnostic!(outcomes.iter().all(|(_, _, r)| r.is_ok()), "{outcomes:#?}");
 }

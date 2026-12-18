@@ -81,3 +81,11 @@ Clippy all-targets -D warnings、fmt、845份 Markdown 文档检查、相对父�
 
 交付目标为远端 `feature/spec-0389-refine-container-element-closure-range-retirement`。
 不合入 main；未运行全量 codegen/native/CI-only 或 Linux，不能将本机定向结果称为全量 CI 通过。
+
+## 主干基线复核（2026-12-17）
+
+2026-12-17，macOS arm64（LLVM 21），在当前 `main@9a9e31b00` 堆叠分支上复核 `crates/lang-codegen/src/test_support.rs`：
+
+- `cargo test --locked --offline -p lang-codegen --lib test_support -- --nocapture`：12 passed、0 failed、0 ignored（0.11s），覆盖有界失败摘要、全文临时日志落盘、多线程隔离、精确字节/Unicode 文本对比与写入失败不静默放行。
+- `cargo clippy --locked --offline -p lang-codegen --lib -- -D warnings`：通过（0 warnings）。
+- 仅本机定向复核，未运行全量 `lang-codegen` 测试与远端双宿主 CI；本 Spec 维持 `in-progress` 待远端 CI 收口。

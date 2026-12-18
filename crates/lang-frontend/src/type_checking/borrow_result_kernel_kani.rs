@@ -16,11 +16,16 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 44 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 56 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
-/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`。
+/// 与 SPEC-0992（NET2）的 `netUdpOpen`、`netSendTo`、`netReceiveFrom`，以及 SPEC-1031（NET3）的
+/// `netWriteRange`、`netReadRange`、`netSendToRange`、`netUdpConnect`、`netSend`（标签 44–48）
+/// 与 SPEC-1032（NET3）的 `netResolve`（标签 49），以及 SPEC-1034（NET3 超时运行时）的 `netDeadline`、
+/// `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`
+/// （标签 50–55）。SPEC-1033（NET3 scope）不新增原语，只把七个端点原语（含 `netTcpConnectTimed`）的
+/// 端点字由 Int 改为 Long（高 32 位携带 IPv6 scope id）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
         0 => StandardPrimitiveKind::ByteLength,
@@ -51,6 +56,18 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         41 => StandardPrimitiveKind::NetUdpOpen,
         42 => StandardPrimitiveKind::NetSendTo,
         43 => StandardPrimitiveKind::NetReceiveFrom,
+        44 => StandardPrimitiveKind::NetWriteRange,
+        45 => StandardPrimitiveKind::NetReadRange,
+        46 => StandardPrimitiveKind::NetSendToRange,
+        47 => StandardPrimitiveKind::NetUdpConnect,
+        48 => StandardPrimitiveKind::NetSend,
+        49 => StandardPrimitiveKind::NetResolve,
+        50 => StandardPrimitiveKind::NetDeadline,
+        51 => StandardPrimitiveKind::NetTcpConnectTimed,
+        52 => StandardPrimitiveKind::NetAcceptTimed,
+        53 => StandardPrimitiveKind::NetReadTimed,
+        54 => StandardPrimitiveKind::NetWriteTimed,
+        55 => StandardPrimitiveKind::NetReceiveFromTimed,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -131,16 +148,17 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 }
 
 #[kani::proof]
-// 参数切片至多 5 项（NET2 的 `netSendTo`），Math 臂的 `iter().all` 与 File 臂的 `iter().any`
+// 参数切片至多 7 项（NET3 的 `netSendToRange`），Math 臂的 `iter().all` 与 File 臂的 `iter().any`
 // 需要显式展开界，否则 CBMC 无界展开。
-#[kani::unwind(6)]
+#[kani::unwind(8)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 44);
+    // 标签 0–49 与 SPEC-1034 的 50–55。
+    kani::assume(tag < 56);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
-    assert!(!params.is_empty() && params.len() <= 5);
+    assert!(!params.is_empty() && params.len() <= 7);
     assert!(!matches!(result, PrimitiveOperandType::Bytes));
 
     match kind {
@@ -238,11 +256,13 @@ fn verify_text_primitive_signatures_exhaustive() {
         }
         StandardPrimitiveKind::NetTcpOpen
         | StandardPrimitiveKind::NetTcpConnect
-        | StandardPrimitiveKind::NetUdpOpen => {
+        | StandardPrimitiveKind::NetUdpOpen
+        | StandardPrimitiveKind::NetUdpConnect => {
+            // SPEC-1033：端点标量 `scope << 32 | family << 16 | port` 为 Long。
             assert_eq!(params.len(), 3);
             assert!(matches!(
                 params[2],
-                PrimitiveOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
             ));
             assert!(matches!(
                 result,
@@ -335,7 +355,7 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(matches!(
                 params[4],
-                PrimitiveOperandType::Builtin(BuiltinType::Int)
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
             ));
             assert!(matches!(
                 result,
@@ -357,6 +377,179 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0));
             assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
+        }
+        // NET3：区间形态在 token 与数组之后取两个 Int 区间端点；只有读区间独占借用数组。
+        StandardPrimitiveKind::NetWriteRange
+        | StandardPrimitiveKind::NetReadRange
+        | StandardPrimitiveKind::NetSend => {
+            assert_eq!(params.len(), 4);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert_eq!(
+                kind.exclusive_operand(1),
+                kind == StandardPrimitiveKind::NetReadRange
+            );
+            assert!(!kind.exclusive_operand(2) && !kind.exclusive_operand(3));
+        }
+        StandardPrimitiveKind::NetSendToRange => {
+            assert_eq!(params.len(), 7);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[4],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[5],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[6],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
+        }
+        // NET3：主机名为共享借用 String，地址数组独占借用；不取 token。
+        StandardPrimitiveKind::NetResolve => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::String)
+            ));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1));
+        }
+        // SPEC-1034：带时限形态都以 Long 绝对截止时间作为最后一个标量；只有读与接收独占借用数组。
+        StandardPrimitiveKind::NetDeadline => {
+            assert_eq!(params.len(), 1);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands() && !kind.exclusive_operand(0));
+        }
+        StandardPrimitiveKind::NetTcpConnectTimed => {
+            // SPEC-1033 合流：端点字同 `NetTcpConnect`，为 Long。
+            assert_eq!(params.len(), 4);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[1],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!(0..4).any(|index| kind.exclusive_operand(index)));
+        }
+        StandardPrimitiveKind::NetAcceptTimed => {
+            assert_eq!(params.len(), 2);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(
+                params[1],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(1));
+        }
+        StandardPrimitiveKind::NetReadTimed | StandardPrimitiveKind::NetWriteTimed => {
+            assert_eq!(params.len(), 5);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Int)
+            ));
+            assert!(matches!(
+                params[4],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert_eq!(
+                kind.exclusive_operand(1),
+                kind == StandardPrimitiveKind::NetReadTimed
+            );
+            assert!(!(2..5).any(|index| kind.exclusive_operand(index)));
+        }
+        StandardPrimitiveKind::NetReceiveFromTimed => {
+            assert_eq!(params.len(), 4);
+            assert!(matches!(params[0], PrimitiveOperandType::NetHandle));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(params[2], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[3],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1) && kind.exclusive_operand(2));
+            assert!(!kind.exclusive_operand(3));
         }
     }
 }

@@ -133,10 +133,11 @@ fn net_program(shape: &str) -> Program {
     let low = constant(function, types.long, 0x7f00_0001);
     let family_port = constant(
         function,
-        if shape == "open-long-port" {
-            types.long
-        } else {
+        // SPEC-1033：端点字 `scope << 32 | family << 16 | port` 为 Long；Int 被拒绝。
+        if shape == "open-int-port" {
             types.int
+        } else {
+            types.long
         },
         4 << 16,
     );
@@ -411,7 +412,7 @@ fn net_operations_verify_and_render_deterministically() {
 #[test]
 fn net_operation_contract_rejects_wrong_scalar_and_token_types() {
     for shape in [
-        "open-long-port",
+        "open-int-port",
         "adopt-long",
         "local-shared-raw",
         "local-exclusive-handle",

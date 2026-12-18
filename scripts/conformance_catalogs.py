@@ -14,7 +14,11 @@ from conformance_v047_probes import (
 )
 
 
-SCHEMA_EXPECTATIONS = "koven.conformance-expectations.v1"
+SCHEMA_EXPECTATIONS_V1 = "koven.conformance-expectations.v1"
+SCHEMA_EXPECTATIONS = "koven.conformance-expectations.v2"
+VALID_EXPECTATIONS_SCHEMAS = frozenset({SCHEMA_EXPECTATIONS_V1, SCHEMA_EXPECTATIONS})
+SCHEMA_KNOWN_UNIMPLEMENTED = "koven.conformance-known-unimplemented.v1"
+KNOWN_UNIMPLEMENTED_FILENAME = "known_unimplemented.json"
 SCHEMA_RESULTS = "koven.conformance-results.v1"
 
 PROJECT_TOML_BYTES = (

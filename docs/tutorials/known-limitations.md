@@ -29,7 +29,7 @@ fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size - 1) { index -
 
 ## 循环体内的借用局部
 
-循环体内的 `borrow val`（例如每轮 `borrow val item = view(src)`）符合 Guide v0.94，但原生后端目前只为
+循环体内的 `borrow val`（例如每轮 `borrow val item = view(src)`）符合 Guide v0.95，但原生后端目前只为
 既有的直线 no-carry 形状接线，其余形状的构建以 `UnsupportedNode` 失败。
 
 ```koven limit-loop-borrow-local

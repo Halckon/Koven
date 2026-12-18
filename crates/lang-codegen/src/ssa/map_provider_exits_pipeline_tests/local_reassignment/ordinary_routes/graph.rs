@@ -15,19 +15,21 @@ use lang_frontend::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn implementation(
+    case: &RouteCase,
     sources: &SourceMap,
     parsed: &ParsedFile,
 ) -> Result<(Span, Span), Failure> {
+    let owner_name = if case.receiver { "Factory" } else { "Tools" };
     let class = one(
         parsed.roots().iter().filter_map(|id| {
             let node = parsed.ast().items().get(*id).ok()?;
             let Item::Classifier(class) = node.payload() else {
                 return None;
             };
-            matches!(class.name, NameMarker::Present(name) if sources.slice(name) == Ok("Factory"))
+            matches!(class.name, NameMarker::Present(name) if sources.slice(name) == Ok(owner_name))
                 .then_some(node.span())
         }),
-        "ordinary original Factory declaration",
+        "ordinary original route owner classifier declaration",
     )?;
     one(
         parsed.ast().items().iter().filter_map(|(_, node)| {
@@ -43,7 +45,7 @@ pub(super) fn implementation(
                 && node.span().end() < class.end())
             .then_some((node.span(), *name))
         }),
-        "ordinary original Factory.other implementation",
+        "ordinary original route other implementation",
     )
 }
 
@@ -132,6 +134,13 @@ fn receiver(
     proof: &RouteProof,
     uses: &mut Uses,
 ) -> Result<(), Failure> {
+    let Some(proof) = &proof.receiver else {
+        return need(
+            matches!(call.operation, Operation::DirectCall { receiver: None, .. }),
+            "ordinary companion DirectCall has no receiver operand",
+            call,
+        );
+    };
     let Expression::Call { callee, .. } = original else {
         return Err(failure("ordinary original Call", original));
     };
@@ -311,8 +320,10 @@ pub(super) fn check(
         unreachable!()
     };
     need(
-        callee == implementation.id,
-        "ordinary actual callee has original Factory.other origin",
+        callee == implementation.id
+            && implementation.receiver.is_some() == case.receiver
+            && actual_receiver.is_some() == case.receiver,
+        "ordinary actual callee has original route implementation and receiver ABI",
         (call, implementation),
     )?;
     let [argument] = arguments.as_slice() else {

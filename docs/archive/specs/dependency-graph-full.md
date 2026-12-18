@@ -881,7 +881,7 @@ subgraph Garchive["已完成（archive，873 份）"]
   S1018["S1018<br/>所有权影子中循环内借用局部计为前端不支持"]
   S1019["S1019<br/>所有权影子中 lambda 体内对共享捕获元素的独占借用"]
   S1020["S1020<br/>所有权影子中 lambda 体内整值替换移动专属的 var 捕获"]
-  S1021["S1021<br/>启用循环体内的借用局部（Guide v0.94 R-loop）"]
+  S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -896,6 +896,10 @@ subgraph Gactive["现行 active"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
+  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
+  S1032["S1032<br/>NET3 主机名解析"]
+  S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
+  S1034["S1034<br/>NET3 socket 超时运行时"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2352,6 +2356,10 @@ S0926 --> S0947
 S0926 --> S0959
 S0927 --> S0971
 S0927 --> S0992
+S0927 --> S1031
+S0927 --> S1032
+S0927 --> S1033
+S0927 --> S1034
 S0928 --> S0936
 S0929 --> S0948
 S0929 --> S0949
@@ -2378,6 +2386,10 @@ S0960 --> S0975
 S0960 --> S0977
 S0970 --> S0991
 S0971 --> S0992
+S0971 --> S1031
+S0971 --> S1032
+S0971 --> S1033
+S0971 --> S1034
 S0975 --> S0976
 S0975 --> S1005
 S0976 --> S0978
@@ -2393,6 +2405,10 @@ S0978 --> S1012
 S0990 --> S0996
 S0990 --> S1012
 S0990 --> S1017
+S0992 --> S1031
+S0992 --> S1032
+S0992 --> S1033
+S0992 --> S1034
 S0996 --> S1004
 S0996 --> S1006
 S1003 --> S1004
@@ -2419,6 +2435,9 @@ S1015 --> S1016
 S1017 --> S1016
 S1018 --> S1021
 S1019 --> S1020
+S1031 --> S1033
+S1031 --> S1034
+S1032 --> S1033
 ```
 
 ## 节点链接
@@ -3310,6 +3329,10 @@ S1019 --> S1020
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
 | SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
+| SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](../../specs/active/1031-net3-udp-connect-range-write.md) |
+| SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
+| SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
+| SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -59,7 +59,11 @@ fn datagram_program(shape: &str) -> Program {
     };
     let high = constant(function, pick(shape, "send-int-high", int, long), 0);
     let low = constant(function, long, 0x7f00_0001);
-    let family_port = constant(function, int, (4 << 16) | 9);
+    let family_port = constant(
+        function,
+        pick(shape, "send-int-port", int, long),
+        (4 << 16) | 9,
+    );
     let open_high = constant(function, long, 0);
     let fd = value(
         append(
@@ -228,6 +232,7 @@ fn datagram_contract_rejects_wrong_scalars_loans_and_results() {
     for shape in [
         "open-int-result",
         "send-int-high",
+        "send-int-port",
         "send-exclusive-bytes",
         "send-int-result",
         "receive-shared-buffer",

@@ -155,3 +155,12 @@ Rust 导出给全部 LLVM 定义添加 ASan 属性。现有 Linux 门保留检�
 同次公开 CLI conformance 的 macOS artifact `15346946189` 与 Linux artifact `15345234272`
 经 `--require-complete --compare-evidence` 核对完整，两种模式和两个宿主的判定一致。
 独立复审确认 ASan 检查绑定到实际构建的 IR，以及 rooted Unit 与公开 CLI 两层验收的边界。
+
+## D16 Z9 一致性矩阵分离（2026-12-17）
+
+按 [D16 Z9](../../proposals/v1-freeze-decisions.md#z9-一致性矩阵的形态v2) 完成目标期望矩阵与临时运行登记分离，同时保持历史 v1 schema 证据包的离线复核兼容：
+
+- **纯目标期望矩阵（v2）**：[conformance/expectations.json](../../../conformance/expectations.json) 升级为 `koven.conformance-expectations.v2`（199 个探针 + 13 个验收程序，共 212 条目），仅保留目标可观察行为（`run_ok` / `compile_fail` / `runtime_abort`）、源码哈希、公开诊断编号与主诊断范围；移除矩阵内的 `known_unimplemented`、`allowed_markers`、`baseline_marker`、`diagnostic_symbol`、`all_diagnostic_symbols` 与临时 `BE:*` 记号。
+- **外置运行登记**：新增 [conformance/known_unimplemented.json](../../../conformance/known_unimplemented.json)（`koven.conformance-known-unimplemented.v1`）承接临时未实现登记（当前仅 `probes.z37_nullable_scalar_field`，路线图阻塞 `N03`）。新增 [scripts/conformance_registry.py](../../../scripts/conformance_registry.py) 负责 v2 洁净度校验、外置登记叠加与内存态历史基线回填；已登记项实际通过时仍判定 `unexpected_pass` 并阻断门禁以触发复审。
+- **门禁与生成物**：[scripts/conformance_gate.py](../../../scripts/conformance_gate.py) 的 `--init-expectations` 同步写出 v2 矩阵、外置登记与重生成的 [conformance/ORACLE_AUDIT.md](../../../conformance/ORACLE_AUDIT.md)；[scripts/check_docs.py](../../../scripts/check_docs.py) 在生产仓语料检查中接入 Z9 洁净度硬门禁（`audit_conformance_expectations(...).is_z9_clean`）。
+- **本机验证记录（macOS arm64）**：`audit_conformance_expectations` 报告 212 条目全部 Z9 洁净（`known_unimplemented_ids=()`、`internal_marker_ids=()`、`diagnostic_symbol_ids=()`）；`check_docs.py`、`conformance_gate.py --audit-summary` 及 `scripts/tests` 单元测试（含 `test_17_z9_v2_matrix_separation_and_external_registry_unexpected_pass` 与 `test_v1_freeze_audit`）本机通过。双宿主 CI 全语料证据包仍待远端 CI 运行补齐，本 Spec 维持 `in-progress`。
