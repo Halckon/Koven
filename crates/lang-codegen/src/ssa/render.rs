@@ -344,6 +344,9 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
                 FileCall::ReadLine { .. } => "file.read_line ",
                 FileCall::DirectoryLoad { .. } => "file.directory_load ",
                 FileCall::ProcessExit { .. } => "file.process_exit ",
+                FileCall::TimeMonotonicNanos { .. } => "time.monotonic_nanos ",
+                FileCall::TimeWallNanos { .. } => "time.wall_nanos ",
+                FileCall::TimeSleepNanos { .. } => "time.sleep_nanos ",
             })?;
             write_entity_ids(output, &operation.entities())
         }

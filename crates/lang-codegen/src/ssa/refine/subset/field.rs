@@ -966,6 +966,16 @@ impl Checker<'_, '_> {
                         (Owner::Expression(inner), false)
                     }
                     Expression::This => (Owner::Expression(inner), true),
+                    Expression::Member { safe: false, .. }
+                        if typed.call(self.id(inner)).is_some() =>
+                    {
+                        return self.extension_property_value_class_field(
+                            inner,
+                            receiver_expr,
+                            inline_nullable,
+                            projection.field(),
+                        );
+                    }
                     _ => return false,
                 }
             }
@@ -976,20 +986,12 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        self.migrated = true;
-        (!inline_nullable || !is_this)
-            && (self.value_class(owner_type)
-                || (!floating && !inline_nullable && self.move_value_class(owner_type)))
-            && self
-                .value_signature(owner_type)
-                .is_some_and(|(nominal, args)| {
-                    (!self.inputs.receiver.is_some_and(|r| {
-                        r.mode == lang_frontend::type_checking::ParameterMode::Inout && is_this
-                    }) || args.is_empty())
-                        && nominal
-                            .fields()
-                            .iter()
-                            .any(|field| field.symbol() == projection.field())
-                })
+        self.value_class_field_admitted(
+            owner_type,
+            is_this,
+            inline_nullable,
+            floating,
+            projection.field(),
+        )
     }
 }

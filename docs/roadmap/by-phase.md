@@ -14,10 +14,10 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 35 | 18 | 3 | 2 | 0 | 0 | 58 |
-| Phase 3 所有权 | 22 | 10 | 4 | 2 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 25 | 20 | 4 | 2 | 0 | 0 | 51 |
-| Phase 5 标准库 | 3 | 8 | 1 | 0 | 0 | 0 | 12 |
+| Phase 2 名称/类型 | 37 | 16 | 3 | 2 | 0 | 0 | 58 |
+| Phase 3 所有权 | 23 | 9 | 4 | 2 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 27 | 18 | 4 | 2 | 0 | 0 | 51 |
+| Phase 5 标准库 | 4 | 7 | 1 | 0 | 0 | 0 | 12 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
 ## 矩阵
@@ -92,13 +92,13 @@
 | ✅ 已交付 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ◐ 部分 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | P3 | 已定义 |  |  | ● | ● | ● | ● |  |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 | 已定义 |  |  | ● |  |  |  |  |
-| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 需新增 |  |  | ● | ● |  |  |  |
 | ◐ 部分 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder；其余文本API仍待后继合同 | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 已定义 |  |  | ● | ● | ● | ● |  |
-| ◐ 部分 | L6b | time/sleep/math 基础 API | P4 | 需新增 |  |  | ● |  | ● | ● |  |
+| ✅ 已交付 | L6b | time/sleep/math 基础 API | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | V1 | 十个 V1 验收程序（词频、配置解析、表达式求值、RAII 状态机、二进制编解码、链表/栈、文本日志汇总、泛型查询管道、共享 DAG 析构、受限并发管道）双宿主运行正确且 ASan/LSan 干净 | P5 | — |  |  |  |  |  |  | ● |
 | ▶ 进行中 | V2 | Conformance 矩阵：按 Guide 每章正反例，合法 100% 运行、非法 100% 前端诊断、0 ICE | P5 | — |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | V3 | Linux ASan/LSan 覆盖整个矩阵与十个 V1 验收程序 | P5 | — |  |  |  |  | ● |  |  |

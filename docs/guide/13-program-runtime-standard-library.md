@@ -1,8 +1,8 @@
-# Koven v0.95：程序入口、Runtime 与标准库
+# Koven v0.96：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.95） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.95 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -53,18 +53,13 @@ v1 提供受限线程：只转移所有权，没有共享内存。
 
 ## IO 与网络
 
-v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner、TCP 流、UDP 与主机名解析](#网络-owner-与-kovennet)，
-不定义组播与广播、超时、异步 IO 或协程。
-文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
+v1 的文件与网络 IO 采用同步阻塞模型；本版启用下文标准同步 IO 表面与[网络 owner、TCP 流、UDP 与主机名解析](#网络-owner-与-kovennet)，不定义组播与广播、超时、异步 IO 或协程。文件读取必须显式传入上限并处理 Result；标准库调用遵守普通名称、类型及所有权规则。
 
 ## 程序入口与共享所有权
 
 ### Conventional `main`
 
-`main` 不是关键字，也不获得新的名称解析优先级。公开单文件 `kovenc build/run` 在调用者没有
-显式传入 `--entry` 时，只在该源码文件所属 package 中、由该文件声明的顶层值命名空间里
-选择名为 `main` 的具名函数；import 或标准库中的同名函数不是候选。合法
-conventional entry 只有以下四个完整单态签名：
+`main` 不是关键字，也不获得新的名称解析优先级。公开单文件 `kovenc build/run` 在调用者没有显式传入 `--entry` 时，只在该源码文件所属 package 中、由该文件声明的顶层值命名空间里选择名为 `main` 的具名函数；import 或标准库中的同名函数不是候选。合法conventional entry 只有以下四个完整单态签名：
 
 ```kotlin
 fun main(): Unit { ... }
@@ -94,8 +89,7 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 
 ### 进程退出 `koven.system.exitProcess`
 
-`koven.system` 只提供 `fun exitProcess(status: Int): Nothing`，须显式 import（`import koven.system.exitProcess`），
-不自动进入内建环境。（v0.90）
+`koven.system` 只提供 `fun exitProcess(status: Int): Nothing`，须显式 import（`import koven.system.exitProcess`），不自动进入内建环境。（v0.90）
 
 - 调用立即结束整个进程，可在任意线程调用，结果类型 `Nothing`，不返回。
 - 不运行任何 Koven 析构或 `deinit`，不隐式 join 其他线程（与 abort 相同；线程一节“函数返回时线程都已结束”只约束
@@ -106,8 +100,7 @@ fun main(args: Array<String>): Result<Unit, E> { ... }
 - `kovenc test` 中，测试执行期间调用 `exitProcess` 记为 `exited`（失败），无论 `status` 为何：`exitProcess(0)` 不记为
   passed，非零退出也不记为 returned-error，见[测试进程与报告](#测试进程与报告)。
 
-`main(args)` 必须使用一般 `String` runtime 与真实 `Array<String>` owner；不得用 literal-only
-String、Rust `String` 或宿主指针替代该 ABI。
+`main(args)` 必须使用一般 `String` runtime 与真实 `Array<String>` owner；不得用 literal-only String、Rust `String` 或宿主指针替代该 ABI。
 
 单文件调用形式为：
 
@@ -116,15 +109,11 @@ kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
 kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
 ```
 
-source set、package/path 与可选 root 的唯一规则见[单文件输入](02-names-files-packages.md#单文件输入与共同名称解析)。
-入口选择差异仅属于 driver 合同；一旦选中同一声明，且实际源码集合与环境等价，后续检查、
-所有权与代码生成必须一致，不能借入口模式改变语言语义或丢失已有接受能力。
+source set、package/path 与可选 root 的唯一规则见[单文件输入](02-names-files-packages.md#单文件输入与共同名称解析)。入口选择差异仅属于 driver 合同；一旦选中同一声明，且实际源码集合与环境等价，后续检查、所有权与代码生成必须一致，不能借入口模式改变语言语义或丢失已有接受能力。
 
 ### `Rc<T>` 的共享所有权契约
 
-普通 Borrow 仍是共享读取的默认方案；只有一个值必须在多个独立 owner 的生命周期中存活时
-才使用 `Rc<T>`。`Rc` 是由 `TypeEnvironment` 显式绑定的 intrinsic type constructor，不按
-源码拼写识别；源码同名 class 不取得任何 intrinsic 行为。
+普通 Borrow 仍是共享读取的默认方案；只有一个值必须在多个独立 owner 的生命周期中存活时才使用 `Rc<T>`。`Rc` 是由 `TypeEnvironment` 显式绑定的 intrinsic type constructor，不按源码拼写识别；源码同名 class 不取得任何 intrinsic 行为。
 
 - `Rc(value)` / `Rc<T>(value)` 只有一个稳定名称为 `value` 的 `Value T` 参数。类型实参沿用
   [受控 Expected-Result 推导](11-copyability-layout-construction.md#类型实参与受控-expected-result-推导)的
@@ -148,27 +137,17 @@ source set、package/path 与可选 root 的唯一规则见[单文件输入](02-
   `Arc<T>`、`Shareable`、`Weak<T>` 或跨线程共享；strong cycle 因而可能不释放，避免环必须由
   程序数据模型承担，后续版本在定义 `Weak` 前不得声称已解决 cycle。
 
-`share()` 和 `value` 是 Rc intrinsic surface，只为封闭 Rc frontend/runtime，不等价于提前实现一般
-instance receiver、属性 getter 或 operator overloading。typed 产物必须发布稳定 intrinsic
-operation identity、receiver/payload 类型和 Borrow/Value effect；所有权阶段消费这些 facts，
-backend 不得按成员名称字符串重新推导语义。
+`share()` 和 `value` 是 Rc intrinsic surface，只为封闭 Rc frontend/runtime，不等价于提前实现一般instance receiver、属性 getter 或 operator overloading。typed 产物必须发布稳定 intrinsic operation identity、receiver/payload 类型和 Borrow/Value effect；所有权阶段消费这些 facts，backend 不得按成员名称字符串重新推导语义。
 
 ### Arena/Handle 的边界
 
-Arena 是对 Rc 的互补方案而不是别名：它适合 AST、IR 等整批同生命周期对象图，以一个 arena
-owner 持有全部对象，引用使用 handle/index，arena 析构时批量释放，从而避免逐边 retain。
-但是源语言若要安全暴露 `Arena<T>`，必须先定义 handle 与特定 arena 实例绑定的 identity、
-跨 callable 逃逸和 arena 析构后的失效规则。v1 当前没有足够的生命周期参数或 generative
-identity 表达这些约束，因此现行标准库不发布 `Arena` API，也不授权用无检查裸指针实现。
-编译器内部 Rust arena 不受此源语言 API 门禁影响。
+Arena 是对 Rc 的互补方案而不是别名：它适合 AST、IR 等整批同生命周期对象图，以一个 arena owner 持有全部对象，引用使用 handle/index，arena 析构时批量释放，从而避免逐边 retain。但是源语言若要安全暴露 `Arena<T>`，必须先定义 handle 与特定 arena 实例绑定的 identity、跨 callable 逃逸和 arena 析构后的失效规则。v1 当前没有足够的生命周期参数或 generative identity 表达这些约束，因此现行标准库不发布 `Arena` API，也不授权用无检查裸指针实现。编译器内部 Rust arena 不受此源语言 API 门禁影响。
 
 ## `String`
 
 ### 值、所有权与 UTF-8 不变量
 
-`String` 继续使用 `TypeEnvironment` 显式绑定的 builtin identity，不由源码名称或 LLVM 布局
-识别。它表示一段不可变、长度明确且始终合法的 UTF-8 字节序列；内容允许为空，也允许包含
-U+0000，对外语义不依赖 NUL 终止。
+`String` 继续使用 `TypeEnvironment` 显式绑定的 builtin identity，不由源码名称或 LLVM 布局识别。它表示一段不可变、长度明确且始终合法的 UTF-8 字节序列；内容允许为空，也允许包含U+0000，对外语义不依赖 NUL 终止。
 
 - `String` 始终是 `MoveOnly` 且满足 `Transferable`，不满足 `Copyable`。赋值、返回、Value
   delivery 与 move closure capture 转移唯一 owner；它们不得隐式复制字节、retain 或建立共享
@@ -210,9 +189,7 @@ String 的既有核心操作如下；本版新增表面见[文本字节与严格
 - 标准 `error(message: String): Nothing` 必须先按普通求值/借用规则形成 message，再进入既有
   abort effect；输出与失败边界遵守 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
 
-除下文明确启用的文本表面（包括仅经 `buildString` 作用域受控提供的 `StringBuilder`，用户不可直接构造，L0143）外，不发布
-`length`、任意索引、通用可变 buffer、用户构造器、intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和
-[Guide04](04-expressions-operators.md) 的已启用规则；实现不足必须明确拒绝，不能用旧禁令取消规范。
+除下文明确启用的文本表面（包括仅经 `buildString` 作用域受控提供的 `StringBuilder`，用户不可直接构造，L0143）外，不发布`length`、任意索引、通用可变 buffer、用户构造器、intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和[Guide04](04-expressions-operators.md) 的已启用规则；实现不足必须明确拒绝，不能用旧禁令取消规范。
 
 ### 运行时和编译阶段边界
 
@@ -322,10 +299,7 @@ kovenc help | --help | -h
   单文件与 project 的 `build`/`run` 遇到 frontend 诊断同样以 `1` 结束。
 - `help`、`--help`、`-h` 把完整命令用法写到 stdout 并以 `0` 结束。
 
-项目还可声明 [本地源码依赖与 workspace](../adr/accepted/0046-local-source-modules.md)。
-`check --workspace <project.toml>` 逐成员检查各自闭包；加 `--member <name>` 只检查一个成员。
-`build/run --workspace <project.toml> --member <name>` 针对该成员，后续参数同 project 模式。
-一次 build 只为选定成员生成一个可执行文件。远程包、版本求解、lockfile 和分别编译的 ABI 留待后续合同。
+项目还可声明 [本地源码依赖与 workspace](../adr/accepted/0046-local-source-modules.md)。`check --workspace <project.toml>` 逐成员检查各自闭包；加 `--member <name>` 只检查一个成员。`build/run --workspace <project.toml> --member <name>` 针对该成员，后续参数同 project 模式。一次 build 只为选定成员生成一个可执行文件。远程包、版本求解、lockfile 和分别编译的 ABI 留待后续合同。
 
 ## 标准所有权原语与字符串分层
 
@@ -344,26 +318,17 @@ fun <T> swap(inout a: T, inout b: T): Unit
 
 ### 静态字符串类型的延后边界
 
-普通字符串字面量与动态字符串统一具有 builtin `String` 类型和唯一 owner obligation，
-均为 MoveOnly 且满足 Transferable。引用静态只读字节是
-[String runtime ABI](../adr/accepted/0018-string-owner-runtime-abi.md) 的存储优化：
-静态字节可随进程存活且不执行 `free`，但 String 值仍遵守普通 owner 生命周期，不因此满足 `Copyable`。
-需要保留源并取得独立 owner 时使用上文[封闭操作](#封闭的最小操作)定义的 `String.clone()`；
-`println` / `error` 继续借用 String。独立静态 `Str` 与 Str→String 转换继续延后，
-不得从后续切片设计或底层静态字节表示推导已启用的类型、ABI 或能力。
+普通字符串字面量与动态字符串统一具有 builtin `String` 类型和唯一 owner obligation，均为 MoveOnly 且满足 Transferable。引用静态只读字节是[String runtime ABI](../adr/accepted/0018-string-owner-runtime-abi.md) 的存储优化：静态字节可随进程存活且不执行 `free`，但 String 值仍遵守普通 owner 生命周期，不因此满足 `Copyable`。需要保留源并取得独立 owner 时使用上文[封闭操作](#封闭的最小操作)定义的 `String.clone()`；`println` / `error` 继续借用 String。独立静态 `Str` 与 Str→String 转换继续延后，不得从后续切片设计或底层静态字节表示推导已启用的类型、ABI 或能力。
 
 ---
 
 ## 受控底层能力的边界
 
-v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何借助 runtime 实现属于实现细节，
-不是语言承诺。原 `extern "C"`、`RawPtr<T>` 与 `unsafe { }` 草图移至
-[unsafe 与 FFI 边界候选](../proposals/unsafe-and-ffi-boundary.md)，属于 v2 评审范围。
+v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何借助 runtime 实现属于实现细节，不是语言承诺。原 `extern "C"`、`RawPtr<T>` 与 `unsafe { }` 草图移至[unsafe 与 FFI 边界候选](../proposals/unsafe-and-ffi-boundary.md)，属于 v2 评审范围。
 
 ## 文本字节与严格解析
 
-文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；
-File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
+文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
 
 
@@ -514,9 +479,9 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 
 #### 基础数学 `koven.math`
 
-`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节只覆盖下面两表；v0.92 起 `pow` 以
-[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，其他以扩展属性形式出现的成员（如 `absoluteValue`、`sign`）
-随扩展属性另行启用。三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
+`koven.math` 由显式导入的标准源提供，命名对齐 Kotlin `kotlin.math`。本节覆盖下面三表；v0.92 起 `pow` 以
+[可信扩展声明](05-declarations-callables.md#可信扩展声明)提供，v0.96 起启用 `absoluteValue` 与 `sign` 只读扩展属性。
+三角、指数与对数函数尚未启用；启用时其结果不保证跨平台逐位一致。
 
 | 声明 | 类型 | 合同 |
 |---|---|---|
@@ -547,6 +512,35 @@ EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT 
 除上述声明外，`koven.math` 不向未导入的文件注入名称；同名的用户顶层函数按普通 overload set 规则共存或冲突。
 `Double`/`Float` 没有同名成员 `pow`，按[查找规则](05-declarations-callables.md#可信扩展声明)直接选择扩展；
 `2.0.pow(3)` 选 `Int` 重载，`2.0.pow(3.0)` 选 `Double` 重载。
+
+`absoluteValue` 与 `sign` 扩展属性（v0.96，须显式 import `koven.math`）：
+
+| 声明 | 合同 |
+|---|---|
+| `val Int.absoluteValue: Int`、`val Long.absoluteValue: Long`、`val Float.absoluteValue: Float`、`val Double.absoluteValue: Double` | 与 `abs(this)` 同合同：整数在 `MIN_VALUE` 处按整数溢出规则 abort；浮点清除符号位，`NaN` 为 `NaN` |
+| `val Int.sign: Int`、`val Long.sign: Int` | 负数为 `-1`，零为 `0`，正数为 `1` |
+| `val Float.sign: Float`、`val Double.sign: Double` | 正非零为 `1.0`，负非零为 `-1.0`，`+0.0` 与 `-0.0` 保留符号返回自身，`NaN` 返回 `NaN` |
+
+#### 时间与时长 `koven.time`
+
+`koven.time`（v0.96）由显式导入的标准源提供（须 exact 或 wildcard import），命名对齐 Kotlin `kotlin.time`：
+单调时刻 `TimeMark`、日历时刻 `Instant` 与时长 `Duration`。不提供时区、历法、格式化、`Duration.INFINITE`、
+`Duration.Display` 或运算符重载（`+`/`-`/`<` 留待 `operator` 启用时纯增量补齐）。
+
+| 公开接口 | 合同 |
+|---|---|
+| `value class Duration` | 内部以有符号 `Long` 纳秒表示；按 value class 规则自动满足 `Equatable`、`Hashable`、`Copyable`、`Transferable`；构造器不向用户公开 |
+| `val Int/Long/Double.nanoseconds/microseconds/milliseconds/seconds/minutes/hours/days: Duration` | 只读扩展属性；整数溢出按[整数溢出](04-expressions-operators.md#整数溢出与除零)规则 abort；`Double` 按纳秒就近舍入、恰在半数取偶数（ties-to-even），`NaN`、`±∞` 与溢出 `Long` 范围均 abort |
+| `Duration.inWholeNanoseconds/inWholeMicroseconds/inWholeMilliseconds/inWholeSeconds/inWholeMinutes/inWholeHours/inWholeDays: Long` | 只读属性/方法，向零截断返回整数单位值 |
+| `Duration.plus(other: Duration): Duration`、`Duration.minus(other: Duration): Duration` | 纳秒加减，溢出 `Long` 范围 abort |
+| `Duration.compareTo(other: Duration): Int` | 返回 `-1`、`0`、`1` |
+| `Duration.isNegative(): Boolean`、`Duration.absoluteValue: Duration` | `absoluteValue` 在 `Long.MIN_VALUE` 纳秒处溢出 abort |
+| `value class TimeMark`、`markNow(): TimeMark`、`TimeMark.elapsedNow(): Duration` | 单调时钟；同一进程内两次 `markNow()` 读数不回退；`elapsedNow()` 返回自标记起的非负时长（差值超 `Long` 纳秒上限时 abort）；构造器不向用户公开 |
+| `measureTime(block: () -> Unit): Duration` | `block` 为 Borrow 回调，同步调用一次并返回耗时（可变捕获回调受既有闭包边界约束） |
+| `value class Instant`、`systemNow(): Instant`、`Instant.epochSeconds: Long`、`Instant.nanosecondsOfSecond: Int` | 系统墙钟（自 Unix 纪元 1970-01-01T00:00:00Z 起，`0 <= nanosecondsOfSecond < 1_000_000_000`）；墙钟可随系统校时回退；`Instant` 不提供相减产生 `Duration`（墙钟不得用于超时）；构造器不向用户公开 |
+| `sleep(duration: Duration): Unit` | 非正时长立即返回；被宿主信号（EINTR）中断时继续睡足剩余单调时长；返回时单调时钟前进不少于 `duration` |
+
+时钟读取与 `sleep` 系统调用只经 runtime 平台适配层（不开放用户 FFI）。
 
 #### 标准流与便利文件
 

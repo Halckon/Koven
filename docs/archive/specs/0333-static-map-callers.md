@@ -1,14 +1,14 @@
 # SPEC-0333: 静态 Map 返回调用的双入口闭合
 
-> **性质**：后继实施合同 · **状态**：in-progress · **读取时机**：修复已保留的普通静态调用缺口时 · **唯一真源**：本片范围与验收；语义以现行 Guide 为准
+> **性质**：后继实施合同 · **状态**：done · **读取时机**：修复已保留的普通静态调用缺口时 · **唯一真源**：本片范围与验收；语义以现行 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P4-0333` |
 | 批准依据 | 用户要求将0331范围审计确认的独立旧调用缺口登记为明确后继，不扩大F或转交D10 |
 | 基线 | main `a2a7e4b6833977fcae26d6420f193ea1ac7d53df`、备份 `60512fda0677b07abb77f10d88242f7a16edd1fb`、验收头 `91e8be08187413afa4c5af9bcb62cff89c70f753` |
-| 前置 Spec | [SPEC-0331 Map provider](../../archive/specs/0331-map-borrowed-iteration.md)的已交付事实；后续从实际合并main另建 `feature/spec-0333-static-map-callers`，当前未实施 |
+| 前置 Spec | [SPEC-0331 Map provider](0331-map-borrowed-iteration.md)的已交付事实；后续从实际合并main另建 `feature/spec-0333-static-map-callers`，当前未实施 |
 | 合同 | [Guide08成员/companion](../../guide/08-class-family-members.md)、[Guide10借用](../../guide/10-ownership-borrowing-drop.md)；不新增语义 |
 | 影响范围 | 单文件调用选择/receiver与owned结果、Unit companion可达模板、完整调用/Drop及provider组合回归 |
 
@@ -66,3 +66,5 @@ lower Unsupported，保留原位置，不能改称provider已拒绝即通过。�
 - `local_arguments.rs` 与 `local_arguments/facts.rs`：将 current-member/companion 出生与退出组合（4 路由 × current-owner/direct-temporary）全部纳入双入口 SSA/LLVM 与 native 校验（40/40）。
 - `unit_companion_boundary_tests.rs`：新增泛型类 companion 不隐式捕获外层类型参数 `T` 的边界回归（含无自有泛型参数与带自有 `<U>` 两种形式）。
 - 本地验证（macOS arm64 + LLVM 21）：上述全部测试、`cargo fmt --all -- --check`、`cargo clippy -p lang-codegen --all-targets -- -D warnings`、`check_rust_sizes.py` 与 `check_docs.py` 均通过；尚待精确新头双宿主 CI 后收口归档。
+
+> **归档记录（2026-12-17）**：PR #910（`cc0149d73`）已合入主干并通过 CI，归档收口。

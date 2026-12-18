@@ -193,7 +193,13 @@ impl Checker<'_> {
                 receiver,
                 name_span,
                 ..
-            } => self.check_member_expression(id, receiver, name_span, state, usage),
+            } => {
+                if self.typed.call(self.unit_expression(id)).is_some() {
+                    self.check_call(id, None, &[], state)
+                } else {
+                    self.check_member_expression(id, receiver, name_span, state, usage)
+                }
+            }
             Expression::Call {
                 callee, arguments, ..
             } => self.check_call(id, Some(callee), &arguments, state),

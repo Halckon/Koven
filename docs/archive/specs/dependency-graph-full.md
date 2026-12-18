@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，874 份）"]
+subgraph Garchive["已完成（archive，876 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -325,6 +325,7 @@ subgraph Garchive["已完成（archive，874 份）"]
   S0330["S0330<br/>while 条件收窄与保守循环流事实"]
   S0331["S0331<br/>Map 双分量借用式插入序遍历"]
   S0332["S0332<br/>Rc nullable while 既有路径回归修复"]
+  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
   S0342["S0342<br/>companion 块语法"]
   S0343["S0343<br/>顶层运行时值的前端诊断"]
   S0344["S0344<br/>独立门户内容同步"]
@@ -847,6 +848,7 @@ subgraph Garchive["已完成（archive，874 份）"]
   S0965["S0965<br/>koven.io.Directory.list"]
   S0966["S0966<br/>可信扩展声明统一基底"]
   S0967["S0967<br/>lambda 结果参与泛型推导（S2）"]
+  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S0969["S0969<br/>koven.system.exitProcess"]
   S0970["S0970<br/>所有权逐源遍历与类型固定点重放"]
   S0971["S0971<br/>NET1 同步 TCP 流"]
@@ -886,7 +888,6 @@ subgraph Garchive["已完成（archive，874 份）"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
-  S0333["S0333<br/>静态 Map 返回调用的双入口闭合"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0357["S0357<br/>String subject when 的 Unit 清理事实"]
   S0360["S0360<br/>String when 清理事实的 refinement 消费"]
@@ -896,7 +897,6 @@ subgraph Gactive["现行 active"]
   S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
-  S0968["S0968<br/>非空 mapOf / mutableMapOf（S6）"]
   S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
@@ -2762,6 +2762,7 @@ S1032 --> S1033
 | SPEC-0330 | archive | [0330-while-conservative-flow.md](0330-while-conservative-flow.md) |
 | SPEC-0331 | archive | [0331-map-borrowed-iteration.md](0331-map-borrowed-iteration.md) |
 | SPEC-0332 | archive | [0332-rc-nullable-while-regression.md](0332-rc-nullable-while-regression.md) |
+| SPEC-0333 | archive | [0333-static-map-callers.md](0333-static-map-callers.md) |
 | SPEC-0342 | archive | [0342-companion-block-syntax.md](0342-companion-block-syntax.md) |
 | SPEC-0343 | archive | [0343-top-level-const-only.md](0343-top-level-const-only.md) |
 | SPEC-0344 | archive | [0344-site-content-sync.md](0344-site-content-sync.md) |
@@ -3284,6 +3285,7 @@ S1032 --> S1033
 | SPEC-0965 | archive | [0965-directory-list.md](0965-directory-list.md) |
 | SPEC-0966 | archive | [0966-trusted-extensions.md](0966-trusted-extensions.md) |
 | SPEC-0967 | archive | [0967-lambda-result-inference.md](0967-lambda-result-inference.md) |
+| SPEC-0968 | archive | [0968-non-empty-map-of.md](0968-non-empty-map-of.md) |
 | SPEC-0969 | archive | [0969-exit-process.md](0969-exit-process.md) |
 | SPEC-0970 | archive | [0970-frontend-replay.md](0970-frontend-replay.md) |
 | SPEC-0971 | archive | [0971-net1-tcp-stream.md](0971-net1-tcp-stream.md) |
@@ -3321,7 +3323,6 @@ S1032 --> S1033
 | SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
-| SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |
 | SPEC-0360 | active | [0360-string-when-refinement.md](../../specs/active/0360-string-when-refinement.md) |
@@ -3331,7 +3332,6 @@ S1032 --> S1033
 | SPEC-0805 | active | [0805-preview-offline-verification.md](../../specs/active/0805-preview-offline-verification.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
-| SPEC-0968 | active | [0968-non-empty-map-of.md](../../specs/active/0968-non-empty-map-of.md) |
 | SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](../../specs/active/1031-net3-udp-connect-range-write.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |

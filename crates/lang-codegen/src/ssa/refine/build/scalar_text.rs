@@ -685,6 +685,15 @@ impl Builder<'_, '_> {
             (FileOperation::ProcessExit, [status]) => FileCall::ProcessExit {
                 status: self.text_index_slot(*status, span)?,
             },
+            (FileOperation::TimeMonotonicNanos, [unused]) => FileCall::TimeMonotonicNanos {
+                unused: self.text_index_slot(*unused, span)?,
+            },
+            (FileOperation::TimeWallNanos, [unused]) => FileCall::TimeWallNanos {
+                unused: self.text_index_slot(*unused, span)?,
+            },
+            (FileOperation::TimeSleepNanos, [nanos]) => FileCall::TimeSleepNanos {
+                nanos: self.text_index_slot(*nanos, span)?,
+            },
             _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
         })
     }

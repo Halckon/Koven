@@ -380,9 +380,23 @@ impl BodyChecker<'_> {
             .environment
             .is_authorized_text_source(name_span.source_id())
             && self.sources.slice(name_span) == Ok("StringBuilder");
-        !trusted_builder
-            || self
+        if trusted_builder {
+            return self
                 .environment
-                .is_authorized_text_source(self.file(source).source_id())
+                .is_authorized_text_source(self.file(source).source_id());
+        }
+        let trusted_time_value = self
+            .environment
+            .is_authorized_time_source(name_span.source_id())
+            && matches!(
+                self.sources.slice(name_span),
+                Ok("Duration" | "TimeMark" | "Instant")
+            );
+        if trusted_time_value {
+            return self
+                .environment
+                .is_authorized_time_source(self.file(source).source_id());
+        }
+        true
     }
 }

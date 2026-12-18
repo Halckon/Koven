@@ -414,6 +414,16 @@ impl Checker<'_, '_> {
                 self.migrated |= admitted;
                 admitted
             }
+            Expression::Member { safe: false, .. } if self.inputs.typed.call(id).is_some() => {
+                self.call(expression, &[]) && self.arguments(expression, &[])
+            }
+            Expression::Member {
+                receiver,
+                safe: true,
+                ..
+            } if self.inputs.typed.call(id).is_some() => {
+                self.safe_extension_property(expression, receiver)
+            }
             Expression::Member { .. } if self.object_name(expression) => {
                 self.migrated = true;
                 true

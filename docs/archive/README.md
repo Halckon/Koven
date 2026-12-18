@@ -81,3 +81,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.93 koven.net 同步未连接 UDP 启用账本](migrations/v0.93-enablement.md)
 - [v0.94 koven.net 已连接 UDP、区间读写、主机名解析与带 scope 的 IPv6 启用账本](migrations/v0.94-enablement.md)
 - [v0.95 循环体内借用局部启用账本](migrations/v0.95-enablement.md)
+- [v0.96 可信扩展属性、`koven.time` 与 `koven.math` 属性扩展启用账本](migrations/v0.96-enablement.md)

@@ -291,6 +291,20 @@ impl Parser<'_> {
                     break;
                 }
             }
+            if stops.ends_at_extension_property_name()
+                && matches!(
+                    self.peek(1).map(Lexeme::kind),
+                    Some(LexemeKind::Token(TokenKind::Identifier))
+                )
+                && !matches!(
+                    self.peek(2).map(Lexeme::kind),
+                    Some(LexemeKind::Token(TokenKind::Symbol(
+                        Symbol::Dot | Symbol::Less
+                    )))
+                )
+            {
+                break;
+            }
             let dot = self.bump()?.span();
             let current = self.current()?;
             if !matches!(current.kind(), LexemeKind::Token(TokenKind::Identifier))
