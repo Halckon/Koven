@@ -183,6 +183,19 @@ fn direct_assignment_to_an_immutable_or_shared_capture_is_rejected() {
             "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
             Some(("LOAN_IMMUTABLE", 33)),
         ),
+        // 外层 lambda 已 mutating 捕获 Copyable/MoveOnly `var` 时，内层嵌套 lambda 仍不能越级获得写权限。
+        (
+            "fun f() { var x = 0; run({ x = 1; run({ x = 2 }) }) }",
+            Some(("LOAN_IMMUTABLE", 40)),
+        ),
+        (
+            "fun f() { var x = Res(1); run({ x = Res(2); run({ x = Res(3) }) }) }",
+            Some(("LOAN_IMMUTABLE", 50)),
+        ),
+        (
+            "fun f() { run({ var x = 0; run({ x = 2 }); pi(x) }) }",
+            None,
+        ),
         (
             "fun f() { val x = 0; run({ x = 1 }) }",
             Some(("LOAN_IMMUTABLE", 27)),

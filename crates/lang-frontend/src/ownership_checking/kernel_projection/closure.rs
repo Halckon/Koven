@@ -189,9 +189,11 @@ impl Builder<'_> {
             ) {
                 return Err("general: lambda writes a captured place".into());
             }
-            // 可变的自有局部才能作 mutating 捕获；移动专属的捕获在体内是独占槽（SPEC-1020）。
-            // 不可变局部、`inout` 形参与外层共享捕获保持共享捕获，由体内投影报 LOAN_IMMUTABLE（SPEC-1041）。
-            if slot.mutable && slot.root == Root::Owned {
+            // 可变的自有局部才能作 mutating 捕获（外层 lambda 的 mutating 捕获不能再被嵌套 lambda
+            // 提升为独占捕获）；移动专属的捕获在体内是独占槽（SPEC-1020）。不可变局部、`inout` 形参、
+            // 外层共享捕获与外层 mutating 捕获保持共享捕获，由体内投影报 LOAN_IMMUTABLE（SPEC-1041）。
+            if slot.mutable && slot.root == Root::Owned && !self.mutating_captures.contains(&local)
+            {
                 capture.exclusive = true;
             }
         }

@@ -99,8 +99,9 @@ struct Builder<'a> {
     text: &'a str,
     span: Span,
     /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
+    /// 合成代理类型（如 `copyable_shared_proxy`）无对应前端类型，记为 `None` 以保持两表等长。
     types: Vec<TypeClass>,
-    type_ids: Vec<UnitTypeId>,
+    type_ids: Vec<Option<UnitTypeId>>,
     locals: Vec<Local>,
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
@@ -557,11 +558,12 @@ impl Builder<'_> {
 
     /// 前端类型在内核类型表中的下标，首次出现时登记。
     fn type_index(&mut self, id: UnitTypeId, class: TypeClass) -> usize {
-        match self.type_ids.iter().position(|known| *known == id) {
+        match self.type_ids.iter().position(|known| *known == Some(id)) {
             Some(index) => index,
             None => {
-                self.type_ids.push(id);
+                self.type_ids.push(Some(id));
                 self.types.push(class);
+                debug_assert_eq!(self.type_ids.len(), self.types.len());
                 self.types.len() - 1
             }
         }
@@ -900,7 +902,7 @@ impl Builder<'_> {
             self.value(*initializer)?
         };
         if let Val::Place(from, at) = value
-            && self.type_ids[self.locals[from].ty] != class.0
+            && self.type_ids[self.locals[from].ty] != Some(class.0)
         {
             // 如 `val y: R? = x`：源整体移出，目标以转换后的新值初始化；内核的 Transfer 要求同类型。
             self.push(Op::Move(from), at);

@@ -124,6 +124,12 @@ fn moving_out_of_an_inout_parameter_is_rejected_by_the_kernel() {
         judged("fun f(p: R) { p = R(1) }"),
         Some(("LOAN_IMMUTABLE", 14))
     );
+    // 不可变写入代理（copyable_shared_proxy）追加合成 Copyable 类型时须同步对齐 type_ids，
+    // 避免后续新移动专属类型 `H` 在连续初始化 `val b = a` 时索引错位或越界 panic。
+    assert_eq!(
+        judged("fun f(p: R) { p = R(1); val a = H(R(2), R(3)); val b = a }"),
+        Some(("LOAN_IMMUTABLE", 14))
+    );
 }
 
 #[test]

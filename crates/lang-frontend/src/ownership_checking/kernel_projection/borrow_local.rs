@@ -493,7 +493,9 @@ impl Builder<'_> {
             .iter()
             .position(|&class| class == TypeClass::Copyable)
             .unwrap_or_else(|| {
+                self.type_ids.push(None);
                 self.types.push(TypeClass::Copyable);
+                debug_assert_eq!(self.type_ids.len(), self.types.len());
                 self.types.len() - 1
             });
         self.locals.push(Local {

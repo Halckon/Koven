@@ -114,7 +114,7 @@ impl Builder<'_> {
         else {
             return Ok(None);
         };
-        if *root != self.type_ids[self.locals[local].ty]
+        if Some(*root) != self.type_ids[self.locals[local].ty]
             || typed.copyability(*root) != Copyability::MoveOnly
         {
             return Ok(None);
