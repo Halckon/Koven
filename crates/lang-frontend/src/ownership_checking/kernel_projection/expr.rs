@@ -139,9 +139,11 @@ impl Builder<'_> {
             match self.src.expression(current)?.payload() {
                 Expression::Group { expression } => current = *expression,
                 Expression::Member { receiver, .. } => current = *receiver,
-                // 元素下标同样借用整个容器根；下标表达式若触及跟踪值，求值顺序未建模。
+                // 元素下标同样借用整个容器根；下标表达式若触及移动专属或活跃独占保留中的跟踪值，
+                // 求值顺序未建模。纯读取未被独占保留的 Copyable 跟踪槽（如 `lines[i]`）不移出且
+                // 不形成借用，照常投影（SPEC-1042）。
                 Expression::Index { receiver, index } => {
-                    if self.touches(*index)? {
+                    if self.touches(*index)? && !self.copyable_unreserved_index(*index)? {
                         return Err("general: index touches a tracked value".into());
                     }
                     // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
@@ -417,9 +419,27 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
-                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。移交要求同类型：他型
-                // 来源（如可空目标）按源移出、目标替换为新值投影。
+                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。共享捕获等不可变
+                // `Root::Shared` 槽的直接赋值先移出右值，再经 `Copyable` 的 `Root::Shared` 代理槽
+                // 发出 `Op::Write`：同块右值出错时内核跳过写入先报右值，否则在目标处报
+                // `LOAN_IMMUTABLE`（前端 L0134/L0135）（SPEC-1041）。
                 if !self.locals[to].mutable {
+                    if self.locals[to].root == Root::Shared {
+                        if branched {
+                            return Err("general: immutable assign with a branching value".into());
+                        }
+                        match rhs {
+                            Val::Place(local, at) => self.push(Op::Move(local), at),
+                            Val::Borrowed => {
+                                return Err("general: assigns from a borrowed parameter".into());
+                            }
+                            Val::Loan(loan, at) => self.consume_loan(loan, value, at)?,
+                            Val::Other => {}
+                        }
+                        let proxy = self.copyable_shared_proxy();
+                        self.write_whole(target, proxy, Val::Other, span)?;
+                        return Ok(());
+                    }
                     return Err("general: assigns to an immutable binding".into());
                 }
                 let mut rhs = rhs;

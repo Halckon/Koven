@@ -119,10 +119,10 @@ fn moving_out_of_an_inout_parameter_is_rejected_by_the_kernel() {
     ] {
         assert_eq!(judged(function), expected, "{function}");
     }
-    // Borrow 形参不可赋值（L0134）仍为范围外。
-    assert!(
-        project(&format!("{PRE}fun f(p: R) {{ p = R(1) }}\n"), "f").is_err(),
-        "fun f(p: R) {{ p = R(1) }}"
+    // SPEC-1041：Borrow 形参（`Root::Shared`）直接赋值由内核报 LOAN_IMMUTABLE（前端 L0134）。
+    assert_eq!(
+        judged("fun f(p: R) { p = R(1) }"),
+        Some(("LOAN_IMMUTABLE", 14))
     );
 }
 

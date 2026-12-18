@@ -678,16 +678,34 @@ impl Builder<'_> {
                     .src
                     .typed
                     .destructuring(UnitStatementId::new(self.src.unit, id))
-                    .filter(|fact| fact.mode() == DestructuringMode::Consume)
                     .cloned();
-                if let Some(fact) = fact {
-                    return self.consuming_destructuring(initializer, fact.components(), span);
+                match fact.as_ref().map(|fact| fact.mode()) {
+                    Some(DestructuringMode::Consume) => {
+                        let fact = fact.expect("已匹配 Consume");
+                        self.consuming_destructuring(initializer, fact.components(), span)
+                    }
+                    Some(DestructuringMode::Copy) => {
+                        let fact = fact.expect("已匹配 Copy");
+                        self.effects(initializer)?;
+                        for component in fact.components() {
+                            let symbol = component.symbol();
+                            if self.move_only(symbol)?.is_some() {
+                                return Err("general: destructuring of a move-only value".into());
+                            }
+                            if let Some(class) = self.tracked_copyable(symbol)? {
+                                let local = self.open_local(symbol, class, false, span);
+                                self.push(Op::Init(local), span);
+                            }
+                        }
+                        Ok(())
+                    }
+                    None => {
+                        if self.touches(initializer)? || self.any_move_only(bindings)? {
+                            return Err("general: destructuring of a move-only value".into());
+                        }
+                        self.effects(initializer)
+                    }
                 }
-                // Copy 模式或 `componentN()` 解构：只读取源值，移动专属分量报告范围外。
-                if self.touches(initializer)? || self.any_move_only(bindings)? {
-                    return Err("general: destructuring of a move-only value".into());
-                }
-                self.effects(initializer)
             }
             Statement::While {
                 condition, body, ..

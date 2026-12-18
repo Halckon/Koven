@@ -6,7 +6,7 @@
   </defs>
   <rect width="72168" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="67864" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="33972" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，882 份）</text>
+  <text x="33972" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，884 份）</text>
   <rect x="67968" y="30" width="1864" height="8080" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68900" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="69896" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1551,6 +1551,9 @@
   <path d="M 68372 7920 C 68372 7952, 68108 7988, 68108 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 1500 2840, 1500 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 2028 2840, 2028 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 2946 C 1764 2978, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 2964 C 2028 2996, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 3102 C 2028 3134, 1500 3152, 1500 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5483,4 +5486,13 @@
   <text x="2028" y="2913" text-anchor="middle" font-size="13">可变捕获在 lambda 体</text>
   <text x="2028" y="2931" text-anchor="middle" font-size="13">内的独占借用与字段/下标写入</text>
   <text x="2028" y="2949" text-anchor="middle" font-size="13">投影</text>
+  <rect x="1908" y="3028" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="3051" text-anchor="middle" font-size="13">SPEC-1041</text>
+  <text x="2028" y="3069" text-anchor="middle" font-size="13">不可变或共享捕获槽在 lam</text>
+  <text x="2028" y="3087" text-anchor="middle" font-size="13">bda 体内的直接赋值投影</text>
+  <rect x="1380" y="3184" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="3207" text-anchor="middle" font-size="13">SPEC-1042</text>
+  <text x="1500" y="3225" text-anchor="middle" font-size="13">Copyable 跟踪槽只读</text>
+  <text x="1500" y="3243" text-anchor="middle" font-size="13">下标与 Copy 模式结构解</text>
+  <text x="1500" y="3261" text-anchor="middle" font-size="13">构投影</text>
 </svg>

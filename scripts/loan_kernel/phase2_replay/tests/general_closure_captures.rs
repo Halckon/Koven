@@ -159,21 +159,47 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 
 #[test]
 fn unproven_captures_stay_out_of_scope() {
-    // 体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
-    // （L0135）、捕获借用局部（L0164）与嵌套 lambda 内对外层局部的直接赋值（L0135）
-    // 报告范围外。
+    // 体内对 Copyable 捕获的独占借用（L0135）、捕获借用局部（L0164）与 move 闭包捕获借用局部
+    // （L0138/L0164）报告范围外。
     for function in [
-        "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
-        "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
-        // 体内对 Copyable 捕获的独占借用（L0135）、给不可变局部赋值（L0134）、move 闭包捕获借用局部
-        // （L0138/L0164）。
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
-        "fun f() { val x = 0; run({ x = 1 }) }",
         "fun f() { $H borrow val t = h; keep(move { look(t) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn direct_assignment_to_an_immutable_or_shared_capture_is_rejected() {
+    // SPEC-1041：`val` 局部、`inout` 形参与外层共享捕获在 lambda 体内被直接赋值时保持共享捕获，
+    // 体内由内核在目标名称处报 LOAN_IMMUTABLE（前端 L0134/L0135）；右值移出共享捕获时先报 MOVE_BORROWED。
+    judged(&[
+        (
+            "fun f(inout x: Int) { run({ x = x + 1 }) }",
+            Some(("LOAN_IMMUTABLE", 28)),
+        ),
+        (
+            "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
+            Some(("LOAN_IMMUTABLE", 33)),
+        ),
+        (
+            "fun f() { val x = 0; run({ x = 1 }) }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+        (
+            "fun f() { var x = Res(1); run({ run({ x = Res(2) }) }) }",
+            Some(("LOAN_IMMUTABLE", 38)),
+        ),
+        (
+            "fun f() { val x = Res(1); run({ x = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 32)),
+        ),
+        (
+            "fun f() { var x = Res(1); val y = Res(2); run({ run({ x = y }) }) }",
+            Some(("MOVE_BORROWED", 58)),
+        ),
+    ]);
 }
 
 #[test]

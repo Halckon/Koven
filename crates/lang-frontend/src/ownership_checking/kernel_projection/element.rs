@@ -74,4 +74,26 @@ impl Builder<'_> {
         }
         self.member_root(expr)
     }
+
+    /// 下标表达式是否是未被活跃调用独占保留的 `Copyable` 跟踪槽名称（可带括号）（SPEC-1042）。
+    pub(super) fn copyable_unreserved_index(&self, expr: ExpressionId) -> Result<bool, String> {
+        let inner = self.ungroup(expr)?;
+        let Some(Val::Place(local, _)) = self.name(inner)? else {
+            return Ok(false);
+        };
+        if self.types[self.locals[local].ty] != lang_frontend_kernel::input::TypeClass::Copyable {
+            return Ok(false);
+        }
+        let reserved = self.pending.iter().any(|frame| {
+            frame
+                .parameters
+                .iter()
+                .zip(&frame.arguments)
+                .any(|(parameter, argument)| {
+                    parameter.mode == lang_frontend_kernel::input::Mode::Inout
+                        && argument.local == local
+                })
+        });
+        Ok(!reserved)
+    }
 }

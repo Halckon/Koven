@@ -125,3 +125,16 @@ fn destructuring_a_field_is_a_rejected_component_move() {
         Some(("MOVE_COMPONENT", 42))
     );
 }
+
+#[test]
+fn copy_destructuring_reads_tracked_initializer_and_tracks_immutable_bindings() {
+    // Copy 模式解构读取 Copyable 跟踪槽（var）且解构绑定不可变（L0134）（SPEC-1042）。
+    assert_eq!(
+        judged("fun f() { var a = 1; a = 2; val (x, y) = Pt(a, 3) }"),
+        None
+    );
+    assert_eq!(
+        judged("fun f() { var a = 1; a = 2; val (x, y) = Pt(a, 3); x = 4 }"),
+        Some(("LOAN_IMMUTABLE", 51))
+    );
+}

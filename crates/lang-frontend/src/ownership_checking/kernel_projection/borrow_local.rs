@@ -484,6 +484,35 @@ impl Builder<'_> {
         Ok(local)
     }
 
+    /// 为不可变写入（`Op::Write`）建一个 `Copyable` 的 `Root::Shared` 代理槽并在入口块初始化
+    /// （SPEC-1040、SPEC-1041）：内核对 `Op::Write` 自动遵守“同块右值已拒绝时跳过目标检查”规则，
+    /// 否则在目标区间报 `LOAN_IMMUTABLE`（前端 L0134/L0135）。
+    pub(super) fn copyable_shared_proxy(&mut self) -> LocalId {
+        let ty = self
+            .types
+            .iter()
+            .position(|&class| class == TypeClass::Copyable)
+            .unwrap_or_else(|| {
+                self.types.push(TypeClass::Copyable);
+                self.types.len() - 1
+            });
+        self.locals.push(Local {
+            ty,
+            mutable: false,
+            scoped: false,
+            root: Root::Shared,
+        });
+        let local = self.locals.len() - 1;
+        self.blocks[0].statements.insert(
+            0,
+            Step {
+                op: Op::Init(local),
+                span: self.span,
+            },
+        );
+        local
+    }
+
     /// 消费借用局部：先发出 `BorrowUse` 维持底层 loan 活跃（使早先的来源冲突仍先报告），移动专属时
     /// 再经 `Root::Shared` 代理槽发出 `Op::Move` 由内核报 `MOVE_BORROWED`（L0133）（SPEC-1037）。
     pub(super) fn consume_loan(

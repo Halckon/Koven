@@ -183,17 +183,17 @@ impl Builder<'_> {
                 return Err("general: lambda writes a captured place".into());
             };
             let slot = &self.locals[local];
-            // 可变的自有局部才能作 mutating 捕获；移动专属的捕获在体内是独占槽（SPEC-1020）。
-            if !slot.mutable
-                || slot.root != Root::Owned
-                || !matches!(
-                    self.types[slot.ty],
-                    TypeClass::Copyable | TypeClass::PureMoveOnly | TypeClass::LexicalResource
-                )
-            {
+            if !matches!(
+                self.types[slot.ty],
+                TypeClass::Copyable | TypeClass::PureMoveOnly | TypeClass::LexicalResource
+            ) {
                 return Err("general: lambda writes a captured place".into());
             }
-            capture.exclusive = true;
+            // 可变的自有局部才能作 mutating 捕获；移动专属的捕获在体内是独占槽（SPEC-1020）。
+            // 不可变局部、`inout` 形参与外层共享捕获保持共享捕获，由体内投影报 LOAN_IMMUTABLE（SPEC-1041）。
+            if slot.mutable && slot.root == Root::Owned {
+                capture.exclusive = true;
+            }
         }
         Ok(captures)
     }

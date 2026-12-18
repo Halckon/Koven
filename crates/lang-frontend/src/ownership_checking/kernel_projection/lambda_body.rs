@@ -243,7 +243,11 @@ impl Builder<'_> {
             let allowed = match self.symbol_of(place)? {
                 Some(symbol) if self.declared_within(symbol, span)? => true,
                 Some(symbol) => {
-                    assigned.contains(&place) && captures.contains(&(symbol, Binding::Mutating))
+                    assigned.contains(&place)
+                        && (captures.contains(&(symbol, Binding::Mutating))
+                            || (captures.contains(&(symbol, Binding::Shared))
+                                && (self.move_only(symbol)?.is_some()
+                                    || self.tracked_copyable(symbol)?.is_some())))
                 }
                 // 根在包含它的最内层 lambda 内声明的字段链、直接下标（体内局部、lambda 形参）由体的
                 // 投影照普通函数判定（SPEC-1016）。根在外层 lambda 声明、写在嵌套 lambda 中的仍报告
