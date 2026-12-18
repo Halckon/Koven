@@ -47,14 +47,15 @@ fn explicit_capability_checks_whole_unit_and_source_identity() {
                 .find(|d| d.name() == "main")
                 .unwrap()
                 .id();
+            // Guide v0.95 (SPEC-1021 R-loop) permits loop-body borrow locals in the ordinary domain.
             assert!(
                 lang_frontend::ownership_checking::check_compilation_unit_ownership(
                     &sources, &inputs, &names, &types, &typed
                 )
                 .unwrap()
                 .validate()
-                .is_err(),
-                "ordinary domain must remain closed"
+                .is_ok(),
+                "R-loop borrow locals are valid in the ordinary domain"
             );
             let result = prepare_two_source_unit(&sources, &inputs, &names, &types, &typed, entry);
             if extra.is_empty() {
