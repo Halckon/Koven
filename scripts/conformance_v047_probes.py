@@ -244,7 +244,7 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "target_stdout": "null-field\n",
         "guide_chapter": "09-nullability-errors.md",
         "spec_refs": ["SPEC-0946"],
-        "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` currently hits BE:UnsupportedNode on main",
+        "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` handles null and non-null values and prints 'null-field'",
     },
     "z38_generic_companion_factory": {
         "kind": "run_ok",

@@ -814,21 +814,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.init_expectations:
         baseline_file = args.baseline or (args.corpus / "baseline-aef3f4f8.tsv")
         try:
-            derived = derive_static_expectations(args.corpus, baseline_file)
+            derived, runtime_registry = derive_static_expectations_split(
+                args.corpus, baseline_file
+            )
             args.expectations.write_text(
                 json.dumps(derived, ensure_ascii=True, indent=2) + "\n",
                 encoding="utf-8",
             )
+            reg_path = args.expectations.parent / KNOWN_UNIMPLEMENTED_FILENAME
+            if (
+                args.expectations.parent.resolve() == args.corpus.resolve()
+                or runtime_registry["probes"]
+                or runtime_registry["programs"]
+                or reg_path.exists()
+            ):
+                reg_path.write_text(
+                    json.dumps(runtime_registry, ensure_ascii=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
             if (args.corpus / "baseline-aef3f4f8.tsv").is_file():
+                hydrated = load_expectations(args.expectations, corpus_root=args.corpus)
                 (args.corpus / "ORACLE_AUDIT.md").write_text(
-                    render_oracle_audit_markdown(derived),
+                    render_oracle_audit_markdown(hydrated),
                     encoding="utf-8",
                 )
                 readme_path = args.corpus / "README.md"
                 if readme_path.is_file():
                     readme_path.write_text(
                         sync_readme_chapter_table(
-                            readme_path.read_text(encoding="utf-8"), derived
+                            readme_path.read_text(encoding="utf-8"), hydrated
                         ),
                         encoding="utf-8",
                     )

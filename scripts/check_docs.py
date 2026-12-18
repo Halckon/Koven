@@ -389,6 +389,17 @@ class DocsChecker:
                     },
                 )
             is_prod_repo = (self.root / "docs" / "roadmap" / "v1.json").is_file()
+            if is_prod_repo:
+                from loan_kernel.v1_freeze_audit import audit_conformance_expectations
+
+                z9_report = audit_conformance_expectations(exp_path)
+                if not z9_report.is_z9_clean:
+                    self.error(
+                        "conformance/expectations.json violates Z9 cleanliness "
+                        f"(known_unimplemented={list(z9_report.known_unimplemented_ids)}, "
+                        f"internal_markers={len(z9_report.internal_marker_ids)}, "
+                        f"diagnostic_symbols={len(z9_report.diagnostic_symbol_ids)})"
+                    )
             audit_md_path = corpus / "ORACLE_AUDIT.md"
             if audit_md_path.is_file():
                 expected_md = render_oracle_audit_markdown(data)

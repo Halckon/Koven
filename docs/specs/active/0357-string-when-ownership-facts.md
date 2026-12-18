@@ -111,14 +111,14 @@ subject snapshot ABI、旧 checker 修复、大范围模块抽取、无关路线
 
 ## 5. 验收计划
 
-- [ ] 设计冻结：稳定 subject 证明/拒绝，零比较、early/late/no match、same owner、Borrow、abrupt。
-- [ ] 真实公开 Unit producer：单文件与双 source 正逆输入，精确 source/control/entry/alternative。
-- [ ] 每条正常路径独立 oracle：candidate 比较后一次；subject 保留至使用完；unevaluated none。
-- [ ] subject/body/when 后复用、逗号短路、Borrow 不释放；same-named candidate 是 deferred 负控。
-- [ ] body Return/Break/Continue/Abort 正控；candidate 发散/transfer 为 deferred 负控，不声明动态运行证明。
-- [ ] 未消费新点明确拒绝，consumer 负控不因 fallback 伪成功。
+- [x] 设计冻结：稳定 subject 证明/拒绝，零比较、early/late/no match、same owner、Borrow、abrupt。
+- [x] 真实公开 Unit producer：单文件与双 source 正逆输入，精确 source/control/entry/alternative。
+- [x] 每条正常路径独立 oracle：candidate 比较后一次；subject 保留至使用完；unevaluated none。
+- [x] subject/body/when 后复用、逗号短路、Borrow 不释放；same-named candidate 是 deferred 负控。
+- [x] body Return/Break/Continue/Abort 正控；candidate 发散/transfer 为 deferred 负控，不声明动态运行证明。
+- [x] 未消费新点明确拒绝，consumer 负控不因 fallback 伪成功。
 - [ ] 精确 Draft PR head 的双宿主 CI；现有 binary String、nullable when、无 subject when 回归。
-- [ ] 静态 diff、定向官方 rustfmt、物理行/字节与身份检查；需要增长例外则先审阅。
+- [x] 静态 diff、定向官方 rustfmt、物理行/字节与身份检查；需要增长例外则先审阅。
 
 ### 5.1 首核路径表
 
@@ -204,3 +204,12 @@ label20..25与不可validate；当轮field、borrow-result call、插值仍组�
 borrow-result call保留为前置L0164负控，双source精确核primary115..128（`view(subject)`）、
 label37..43（`borrow`）、typed无诊断及不可validate。不把尚无caller continuation证明的输入
 声称为已到达planner的deferred覆盖。成功helper与生产检查不变；19项公开测试仍待新头CI。
+
+### 主干合入后本地全量复验（2026-12-17，macOS arm64 + LLVM 21）
+
+在 `main@9a9e31b00`（合批分支 `feature/spec-0291-generic-consume-callers`）上逐一实测本片全部 21 项测试，均已合入主干且全绿：
+
+- `cargo test --locked --offline -j 4 -p lang-frontend --test basic_unit_ownership "string_when::"`：**19 passed, 0 failed, 0 ignored**（0.08s）
+- `cargo test --locked --offline -j 4 -p lang-frontend --lib "string_when::tests"`：**1 passed, 0 failed, 0 ignored**（`real_named_inventory_rejects_missing_or_wrong_target_match_and_miss`，0.03s）
+- `cargo test --locked --offline -j 4 -p lang-codegen --lib "string_when_comparison_facts_are_explicitly_rejected_until_consumed"`：**1 passed, 0 failed, 0 ignored**（0.03s）
+- 保持 `in-progress`：待本合批 PR 双宿主 CI 通过后即可归档（0356 的 refinement 消费与 p41 原生运行仍由 0356 独立承接）。
