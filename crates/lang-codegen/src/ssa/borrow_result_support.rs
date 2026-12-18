@@ -113,26 +113,63 @@ pub(super) fn ungroup(
     }
 }
 
-pub(super) fn declaration(parsed: &ParsedFile, marker: Span) -> Result<(), LoweringError> {
-    let found = parsed.ast().items().iter().find(|(_, node)| {
-        matches!(node.payload(), Item::Function { .. }) && contains(node.span(), marker)
-    });
+pub(super) fn declaration(
+    parsed: &ParsedFile,
+    marker: Span,
+    allow_single_return_block: bool,
+) -> Result<(), LoweringError> {
+    let found = parsed
+        .ast()
+        .items()
+        .iter()
+        .filter(|(_, node)| {
+            matches!(node.payload(), Item::Function { .. }) && contains(node.span(), marker)
+        })
+        .min_by_key(|(_, node)| node.span().end() - node.span().start());
     let Some((_, node)) = found else {
         return Err(error(LoweringErrorKind::MissingFact, marker));
     };
-    if !matches!(
-        node.payload(),
-        Item::Function {
-            form: FunctionForm::Explicit {
-                body: FunctionBody::Expression { .. },
-                ..
-            },
-            ..
+    let Item::Function {
+        form: FunctionForm::Explicit { body, .. },
+        ..
+    } = node.payload()
+    else {
+        return Err(error(LoweringErrorKind::UnsupportedNode, marker));
+    };
+    let supported = match body {
+        FunctionBody::Expression { .. } => true,
+        FunctionBody::Block(block) if allow_single_return_block => {
+            single_return_block(parsed, *block, marker)
         }
-    ) {
+        _ => false,
+    };
+    if !supported {
         return Err(error(LoweringErrorKind::UnsupportedNode, marker));
     }
     Ok(())
+}
+
+fn single_return_block(parsed: &ParsedFile, block: StatementId, marker: Span) -> bool {
+    let Ok(Statement::Block { elements }) =
+        parsed.ast().statements().get(block).map(|n| n.payload())
+    else {
+        return false;
+    };
+    let [only] = elements.as_slice() else {
+        return false;
+    };
+    let Ok(Statement::Expression { expression }) =
+        parsed.ast().statements().get(*only).map(|n| n.payload())
+    else {
+        return false;
+    };
+    ungroup(parsed, *expression, marker).is_ok_and(|expr| {
+        parsed
+            .ast()
+            .expressions()
+            .get(expr)
+            .is_ok_and(|node| matches!(node.payload(), Expression::Return { value: Some(_), .. }))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

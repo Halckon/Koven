@@ -89,7 +89,8 @@ pub(in crate::ssa) fn validate_declarations(
                 && !single_continuation_declaration::allows(file, names, typed, owned, callable)
                 && !multi_continuation_declaration::allows(file, names, typed, owned, callable)
             {
-                crate::ssa::borrow_result_support::declaration(file, contract.marker_span())?;
+                let rx = contract.origin() == BorrowReturnOrigin::Receiver;
+                crate::ssa::borrow_result_support::declaration(file, contract.marker_span(), rx)?;
             }
             let valid_origin = match contract.origin() {
                 BorrowReturnOrigin::Parameter(index) => {

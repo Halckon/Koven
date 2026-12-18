@@ -700,9 +700,21 @@ impl Builder<'_, '_> {
                 arg.parameter_type(),
             ));
         }
-        let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
+        let mut lowered_slots: Vec<Option<Slot>> = vec![None; arguments.len() + receiver_offset];
         let mut arg_loans = std::collections::BTreeMap::new();
         let mut created_loans = Vec::new();
+        if let Some(rec) = descriptor.receiver().filter(|_| has_receiver)
+            && matches!(rec.origin(), UnitCallReceiverOrigin::ImplicitThis(_))
+        {
+            let missing = || error(LoweringErrorKind::MissingFact, span);
+            let recv = self.receiver.ok_or_else(missing)?;
+            let (loan, created, _) =
+                self.shared_result_call_operand(recv, call.expression(), span)?;
+            created_loans.extend(created.iter().map(|&c| (c, span)));
+            self.pending_call_loans.extend(created.iter().copied());
+            arg_loans.insert(call, created);
+            lowered_slots[0] = Some(loan);
+        }
         let mut view_reads = Vec::new();
         let mut delivered = Vec::new();
         for (param_slot, value_expr, call_arg_span, mode, param_ty) in call_args {

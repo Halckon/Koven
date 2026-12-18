@@ -202,6 +202,66 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub(super) fn borrowed_call_implicit_this(
+        &self,
+        expression: ExpressionId,
+    ) -> Option<DeclarationId> {
+        let call = self.typed.call(self.unit_expression(expression))?;
+        let CallableResultSource::Borrow(contract) = call.result_source() else {
+            return None;
+        };
+        if contract.origin() != BorrowReturnOrigin::Receiver {
+            return None;
+        }
+        match call.receiver()?.origin() {
+            crate::type_checking::UnitCallReceiverOrigin::ImplicitThis(owner) => Some(owner),
+            _ => None,
+        }
+    }
+
+    fn receiver_borrow_return_target(
+        &self,
+        mut expression: ExpressionId,
+        receiver_owner: DeclarationId,
+    ) -> Result<Option<LoanTarget>, OwnershipCheckingError> {
+        loop {
+            match self.parsed.ast().expressions().get(expression)?.payload() {
+                crate::parser::Expression::Group { expression: inner } => expression = *inner,
+                crate::parser::Expression::Call { .. } => {
+                    if let Some(source) = self.borrowed_call_source(expression) {
+                        expression = source;
+                    } else if let Some(owner) = self.borrowed_call_implicit_this(expression) {
+                        return Ok((owner == receiver_owner).then_some(LoanTarget::This(owner)));
+                    } else {
+                        return Ok(None);
+                    }
+                }
+                crate::parser::Expression::Name
+                | crate::parser::Expression::This
+                | crate::parser::Expression::Member { .. } => {
+                    if self.expression_is_this(expression)? {
+                        return Ok(Some(LoanTarget::This(receiver_owner)));
+                    }
+                    return Ok(self.place(expression)?.and_then(|place| {
+                        let is_receiver_field = self
+                            .typed
+                            .signatures()
+                            .declaration(receiver_owner)
+                            .and_then(|d| d.nominal())
+                            .is_some_and(|nominal| {
+                                nominal
+                                    .fields()
+                                    .iter()
+                                    .any(|field| field.symbol() == place.root())
+                            });
+                        is_receiver_field.then_some(LoanTarget::Place(place))
+                    }));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
     // A narrowed read can still refer to storage already laid out as the requested nullable.
     pub(super) fn borrow_needs_nullable_conversion(
         &self,
@@ -366,9 +426,6 @@ impl<'a> Checker<'a> {
                 && let Some(receiver) = self.current_receiver
                 && receiver.mode == ParameterMode::Borrow
             {
-                let origin = origin_expression(self.parsed, expression, |call| {
-                    self.borrowed_call_source(call)
-                })?;
                 let needs_conversion = self
                     .typed
                     .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))
@@ -376,40 +433,24 @@ impl<'a> Checker<'a> {
                         self.borrow_needs_nullable_conversion(expression, expected)
                     });
                 let target = if !needs_conversion {
-                    match origin {
-                        Some(orig) if self.expression_is_this(orig)? => {
-                            Some(LoanTarget::This(receiver.owner))
-                        }
-                        Some(orig) => self.place(orig)?.and_then(|place| {
-                            let is_receiver_field = self
-                                .typed
-                                .signatures()
-                                .declaration(receiver.owner)
-                                .and_then(|d| d.nominal())
-                                .is_some_and(|nominal| {
-                                    nominal
-                                        .fields()
-                                        .iter()
-                                        .any(|field| field.symbol() == place.root())
-                                });
-                            is_receiver_field.then_some(LoanTarget::Place(place))
-                        }),
-                        None => None,
-                    }
+                    self.receiver_borrow_return_target(expression, receiver.owner)?
                 } else {
                     None
                 };
                 if let Some(target) = target {
                     if self.diagnostics.len() == before {
-                        if let Some(call) = self.borrow_result_call(expression)
-                            && let Some(argument) = self.borrowed_call_source(call)
-                        {
-                            self.borrow_results.forwarded.push(
-                                crate::ownership_checking::BorrowSourceLoan {
-                                    call: self.unit_expression(call),
-                                    argument: self.unit_expression(argument),
-                                },
-                            );
+                        if let Some(call) = self.borrow_result_call(expression) {
+                            let argument = self
+                                .borrowed_call_source(call)
+                                .or_else(|| self.borrowed_call_implicit_this(call).map(|_| call));
+                            if let Some(argument) = argument {
+                                self.borrow_results.forwarded.push(
+                                    crate::ownership_checking::BorrowSourceLoan {
+                                        call: self.unit_expression(call),
+                                        argument: self.unit_expression(argument),
+                                    },
+                                );
+                            }
                         }
                         self.borrow_return_origins.push(BorrowReturnOriginFact::new(
                             self.unit_expression(expression),

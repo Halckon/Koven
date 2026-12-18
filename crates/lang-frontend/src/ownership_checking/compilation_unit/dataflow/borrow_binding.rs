@@ -56,7 +56,10 @@ impl Checker<'_> {
         crate::ownership_checking::borrow_result::borrow_result_call(
             self.parsed,
             expression,
-            |call| self.borrowed_call_source_operand(call).is_some(),
+            |call| {
+                self.borrowed_call_source_operand(call).is_some()
+                    || self.borrowed_call_implicit_this(call).is_some()
+            },
         )
     }
 

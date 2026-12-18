@@ -152,19 +152,31 @@ impl Checker<'_, '_> {
                 if receiver.mode() != ParameterMode::Borrow {
                     return false;
                 }
-                let UnitCallReceiverOrigin::Expression(recv) = receiver.origin() else {
-                    return false;
-                };
-                if recv != source.argument() || recv.source_unit() != self.inputs.source_unit {
-                    return false;
-                }
-                let recv_ty = self.c(receiver.ty());
-                let recv_expr = recv.expression();
-                if !(self.borrowed_move_only_name(recv_expr, recv_ty)
-                    || self.result_place(recv_expr)
-                    || self.expression(recv_expr))
-                {
-                    return false;
+                match receiver.origin() {
+                    UnitCallReceiverOrigin::Expression(recv) => {
+                        if recv != source.argument()
+                            || recv.source_unit() != self.inputs.source_unit
+                        {
+                            return false;
+                        }
+                        let recv_ty = self.c(receiver.ty());
+                        let recv_expr = recv.expression();
+                        if !(self.borrowed_move_only_name(recv_expr, recv_ty)
+                            || self.result_place(recv_expr)
+                            || self.expression(recv_expr))
+                        {
+                            return false;
+                        }
+                    }
+                    UnitCallReceiverOrigin::ImplicitThis(owner) => {
+                        if source.argument() != id
+                            || !self.inputs.receiver.is_some_and(|outer| {
+                                outer.owner == owner && outer.mode == ParameterMode::Borrow
+                            })
+                        {
+                            return false;
+                        }
+                    }
                 }
             }
         }

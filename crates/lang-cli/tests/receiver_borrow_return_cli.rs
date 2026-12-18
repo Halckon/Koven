@@ -69,9 +69,21 @@ fn generic_receiver_borrow_return_runs_in_single_and_project_modes() {
     const SOURCE: &str = r#"class Inner(val label: String)
 class Holder<T>(val item: T) {
     fun get(): borrow T from this = this.item
+    fun getBlock(): borrow T from this {
+        return this.item
+    }
     fun implicit(): borrow T from this = item
     fun forwarded(): borrow T from this = this.get()
+    fun forwardedImplicit(): borrow T from this = get()
+    fun forwardedBlock(): borrow T from this {
+        return get()
+    }
     fun identity(): borrow Holder<T> from this = this
+}
+class PlainHolder(val item: String) {
+    fun get(): borrow String from this {
+        return this.item
+    }
 }
 class Outer(val inner: Inner) {
     fun nested(): borrow String from this = this.inner.label
@@ -91,11 +103,17 @@ fun forwardParam(borrow p: Pair<String, Int>): borrow String from p = p.getFirst
 fun main(): Unit {
     val hs = Holder("x")
     println(hs.get())
+    println(hs.getBlock())
     borrow val b1 = hs.implicit()
     println(b1)
     show(hs.forwarded())
+    show(hs.forwardedImplicit())
+    show(hs.forwardedBlock())
     borrow val selfRef = hs.identity()
     println(selfRef.item)
+
+    val ph = PlainHolder("plain")
+    println(ph.get())
 
     val hi = Holder(42)
     borrow val b2 = hi.get()
@@ -114,7 +132,8 @@ fun main(): Unit {
     println(forwardParam(pair))
 }
 "#;
-    const EXPECTED: &[u8] = b"x\nx\nx\nx\nint-ok\ndeep\nwrapped\nalpha\npair-ok\nalpha\n";
+    const EXPECTED: &[u8] =
+        b"x\nx\nx\nx\nx\nx\nx\nplain\nint-ok\ndeep\nwrapped\nalpha\npair-ok\nalpha\n";
 
     let single = TempDir::create("single");
     let source = single.join("main.ko");
