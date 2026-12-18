@@ -324,7 +324,12 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         .filter(|operation| {
             !matches!(
                 operation,
-                FileOperation::ReadLine | FileOperation::DirectoryLoad | FileOperation::ProcessExit
+                FileOperation::ReadLine
+                    | FileOperation::DirectoryLoad
+                    | FileOperation::ProcessExit
+                    | FileOperation::TimeMonotonicNanos
+                    | FileOperation::TimeWallNanos
+                    | FileOperation::TimeSleepNanos
             )
         })
         .map(|operation| {
@@ -365,6 +370,20 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                 operation: MathOperation::Pow,
                 double,
             }),
+        ));
+    }
+    // L6b：koven.time 原语接在 mathFloatPow 之后，保持既有标准符号编号不变。
+    for operation in [
+        FileOperation::TimeMonotonicNanos,
+        FileOperation::TimeWallNanos,
+        FileOperation::TimeSleepNanos,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("time primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
         ));
     }
     let mut types = TypeEnvironment::new(&names);
@@ -620,6 +639,9 @@ mod tests {
             "processExit",
             "mathDoublePow",
             "mathFloatPow",
+            "timeMonotonicNanos",
+            "timeWallNanos",
+            "timeSleepNanos",
         ]);
         let actual = first_names
             .symbols()
@@ -745,6 +767,18 @@ mod tests {
                     operation: super::MathOperation::Pow,
                     double: false,
                 },
+            ),
+            (
+                "timeMonotonicNanos",
+                super::StandardPrimitiveKind::File(super::FileOperation::TimeMonotonicNanos),
+            ),
+            (
+                "timeWallNanos",
+                super::StandardPrimitiveKind::File(super::FileOperation::TimeWallNanos),
+            ),
+            (
+                "timeSleepNanos",
+                super::StandardPrimitiveKind::File(super::FileOperation::TimeSleepNanos),
             ),
         ] {
             assert_eq!(

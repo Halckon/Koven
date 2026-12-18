@@ -886,6 +886,10 @@ fn file_call_contract(
         | FileCall::ReadLine { limit }
         | FileCall::DirectoryLoad { limit, .. } => value_is(limit, false),
         FileCall::ProcessExit { status } => value_is(status, false),
+        FileCall::TimeMonotonicNanos { unused } | FileCall::TimeWallNanos { unused } => {
+            value_is(unused, false)
+        }
+        FileCall::TimeSleepNanos { nanos } => value_is(nanos, true),
         FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
         FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
         FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),

@@ -24,6 +24,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (SYSTEM_PATH, "koven.system"),
         (TRANSFORMS_PATH, "koven.algorithms"),
         (ITERATION_PATH, "koven.algorithms"),
+        (TIME_PATH, "koven.time"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -71,12 +72,22 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             system,
             transforms,
             iteration,
+            time,
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms and iteration sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration and time sources"
             );
         };
+        // L6b：同键用户源不取得时间原语或可信扩展授权。
+        assert_eq!(time.logical_path(), Some(TIME_PATH));
+        assert_ne!(time.source_id(), user);
+        assert_eq!(sources.source_text(time.source_id()).unwrap(), TIME_TEXT);
+        assert!(types.is_authorized_time_source(time.source_id()));
+        assert!(!types.is_authorized_time_source(user));
+        assert!(types.is_authorized_range_extension_source(time.source_id()));
+        assert!(types.is_trusted_extension_source(time.source_id()));
+        assert!(!types.is_authorized_range_source(time.source_id()));
         // SPEC-0980：只读集合算法源只取得范围扩展（可信扩展）身份，不取得范围 producer 或文本原语；
         // 同键用户源不取得任何授权。
         assert_eq!(transforms.logical_path(), Some(TRANSFORMS_PATH));

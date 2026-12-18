@@ -72,6 +72,16 @@ impl SignatureCollector<'_> {
                 constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
                 arguments,
             }) => arguments.len() == 2,
+            // L6b：可信标准源声明的具名标准类型（如 koven.time.Duration）允许作为可信扩展接收者。
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) => {
+                arguments.is_empty()
+                    && self.names.index().declarations().get(declaration.index()).is_some_and(
+                        |decl| self.is_trusted_extension_unit(decl.source_unit()),
+                    )
+            }
             _ => false,
         }
     }

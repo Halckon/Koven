@@ -969,6 +969,28 @@ impl Checker<'_, '_> {
                         (Owner::Expression(inner), false)
                     }
                     Expression::This => (Owner::Expression(inner), true),
+                    Expression::Member { safe: false, .. }
+                        if typed.call(self.id(inner)).is_some() =>
+                    {
+                        let Some(owner_type) = self.expression_type(inner) else {
+                            return false;
+                        };
+                        if inline_nullable || !self.value_class(owner_type) {
+                            return false;
+                        }
+                        if !self.expression(receiver_expr) {
+                            return false;
+                        }
+                        self.migrated = true;
+                        return self
+                            .value_signature(owner_type)
+                            .is_some_and(|(nominal, _)| {
+                                nominal
+                                    .fields()
+                                    .iter()
+                                    .any(|field| field.symbol() == projection.field())
+                            });
+                    }
                     _ => return false,
                 }
             }

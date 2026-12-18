@@ -1897,7 +1897,7 @@
       "stage": "P4",
       "area": "stdlib",
       "priority": "must",
-      "status": "partial",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -1912,7 +1912,7 @@
       "specs": [
         "0879"
       ],
-      "note": "Guide v0.56 启用基础数学 koven.math（SPEC-0879）。pow 等扩展形式成员与 koven.time 等待标量 receiver 扩展声明；用户已裁定 Duration 以开放扩展属性对齐 Kotlin。"
+      "note": "Guide v0.56 启用基础数学 koven.math（SPEC-0879），随后补齐 pow 等扩展方法；Guide v0.94 启用受信任扩展属性、koven.math 的 absoluteValue/sign 扩展属性以及 koven.time（Duration、TimeMark、Instant、markNow、systemNow、sleep、measureTime 与时间单位扩展属性）。本地 macOS 双入口（single/project）原生验收通过，双宿主 CI 随本 PR 复验。"
     },
     {
       "id": "V1",

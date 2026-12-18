@@ -51,6 +51,9 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         41 => StandardPrimitiveKind::NetUdpOpen,
         42 => StandardPrimitiveKind::NetSendTo,
         43 => StandardPrimitiveKind::NetReceiveFrom,
+        44 => StandardPrimitiveKind::File(FileOperation::TimeMonotonicNanos),
+        45 => StandardPrimitiveKind::File(FileOperation::TimeWallNanos),
+        46 => StandardPrimitiveKind::File(FileOperation::TimeSleepNanos),
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -136,7 +139,7 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(6)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    kani::assume(tag < 44);
+    kani::assume(tag < 47);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -227,9 +230,11 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert_eq!(reads_bytes, operation == FileOperation::Write);
             let expected = match operation {
                 FileOperation::LoadedByte => BuiltinType::UByte,
-                FileOperation::Load | FileOperation::ReadLine | FileOperation::DirectoryLoad => {
-                    BuiltinType::Long
-                }
+                FileOperation::Load
+                | FileOperation::ReadLine
+                | FileOperation::DirectoryLoad
+                | FileOperation::TimeMonotonicNanos
+                | FileOperation::TimeWallNanos => BuiltinType::Long,
                 _ => BuiltinType::Int,
             };
             assert!(

@@ -97,3 +97,20 @@ borrow fun Float.pow(x: Float): Float = mathFloatPow(this, x)
 
 // Guide 13 的例外：经 Double 计算再就近收窄，保持 n 的奇偶性（n 先转 Float 会丢失奇偶）。
 borrow fun Float.pow(n: Int): Float = mathDoublePow(this.toDouble(), n.toDouble()).toFloat()
+
+// L6b（Guide v0.94）：absoluteValue 与 sign 只读扩展属性，须显式 import koven.math。
+val Int.absoluteValue: Int get() = abs(this)
+
+val Long.absoluteValue: Long get() = abs(this)
+
+val Float.absoluteValue: Float get() = abs(this)
+
+val Double.absoluteValue: Double get() = abs(this)
+
+val Int.sign: Int get() = if (this < 0) -1 else if (this > 0) 1 else 0
+
+val Long.sign: Int get() = if (this < 0L) -1 else if (this > 0L) 1 else 0
+
+val Float.sign: Float get() = if (this > 0.0f) 1.0f else if (this < 0.0f) -1.0f else this
+
+val Double.sign: Double get() = if (this > 0.0) 1.0 else if (this < 0.0) -1.0 else this
