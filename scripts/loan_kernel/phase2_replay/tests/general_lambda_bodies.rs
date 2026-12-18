@@ -28,7 +28,8 @@ fun applyo(f: (own Res) -> Unit): Unit {}\n\
 fun applyi(f: (inout Res) -> Unit): Unit {}\n\
 fun runr(f: () -> Res): Unit {}\n\
 fun nope(): Nothing { loop { } }\n\
-fun ib(inout r: Res, f: () -> Unit): Unit { f() }\n";
+fun ib(inout r: Res, f: () -> Unit): Unit { f() }\n\
+fun view(r: Res): borrow Res from r = r\n";
 
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
     let source = format!("{PRE}{function}\n");
@@ -474,4 +475,81 @@ fn a_lambda_with_a_conflicting_capture_is_not_checked() {
             Some(("LOAN_UNAVAILABLE", 64)),
         ),
     ]);
+}
+
+#[test]
+fn borrow_calls_inside_lambda_bodies_are_judged() {
+    // SPEC-1035：lambda 体内的借用调用结果由体的投影按普通函数体规则逐项校验，不再被外层过时的
+    // `reject_hidden_borrow_calls` 闸门提前挡在范围外。
+    judged(&[
+        // 捕获与无捕获 lambda 内的 `borrow val` 及借用调用实参。
+        (
+            "fun f(own a: Res) { run({ borrow val l0 = view(a); look(l0) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val q = Res(1); borrow val l0 = view(q); look(l0) }) }",
+            None,
+        ),
+        (
+            "fun f(own a: Res) { run({ look(view(a)) }) }",
+            None,
+        ),
+        // 体内移出被借用的捕获（活跃借用下内核报 LOAN_CONFLICT、同主区间；借用结束后报 MOVE_BORROWED）
+        // 或局部（L0135）。
+        (
+            "fun f(own a: Res) { run({ borrow val l0 = view(a); eat(a); look(l0) }) }",
+            Some(("LOAN_CONFLICT", 55)),
+        ),
+        (
+            "fun f(own a: Res) { run({ borrow val l0 = view(a); look(l0); eat(a) }) }",
+            Some(("MOVE_BORROWED", 65)),
+        ),
+        (
+            "fun f() { run({ val q = Res(1); borrow val l0 = view(q); eat(q); look(l0) }) }",
+            Some(("LOAN_CONFLICT", 61)),
+        ),
+        // 闭包局部与 move lambda。
+        (
+            "fun f(own a: Res) { val g = { borrow val l0 = view(a); look(l0) }; g(); eat(a) }",
+            None,
+        ),
+        (
+            "fun f(own a: Res) { val g = { borrow val l0 = view(a); look(l0) }; eat(a); g() }",
+            Some(("LOAN_CONFLICT", 71)),
+        ),
+        (
+            "fun f(own a: Res) { keepm(move { borrow val l0 = view(a); look(l0) }) }",
+            None,
+        ),
+        // mutating 捕获上的借用局部与写入冲突（L0135）。
+        (
+            "fun f(own a: Res) { var x = a; run({ borrow val l0 = view(x); look(l0); x = Res(2) }) }",
+            None,
+        ),
+        (
+            "fun f(own a: Res) { var x = a; run({ borrow val l0 = view(x); x = Res(2); look(l0) }) }",
+            Some(("LOAN_CONFLICT", 62)),
+        ),
+        // 嵌套 lambda 与循环中的 lambda。
+        (
+            "fun f(own a: Res) { run({ run({ borrow val l0 = view(a); look(l0) }) }) }",
+            None,
+        ),
+        (
+            "fun f(own a: Res, c: Boolean) { while (c) { run({ borrow val l0 = view(a); look(l0) }) } }",
+            None,
+        ),
+    ]);
+    // 体内未经证明的借用调用（前端报 L0163）仍由体的投影拒绝为范围外，不静默放行。
+    for function in [
+        "fun f(own a: Res) { run({ val x = view(a); look(x) }) }",
+        "fun f() { run({ val q = Res(1); val x = view(q); look(x) }) }",
+    ] {
+        assert_eq!(
+            projected(function).err().as_deref(),
+            Some("general: borrowed call result outside a proven return"),
+            "{function}"
+        );
+    }
 }

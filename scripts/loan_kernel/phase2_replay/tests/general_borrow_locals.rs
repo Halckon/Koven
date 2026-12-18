@@ -404,11 +404,32 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
             "fun f() { val xs = mutableListOf(R(1)); val y = R(2); take(y); borrow val l = xs[0]; look(y) }",
             Some(("MOVE_ELEMENT", 78)),
         ),
+        // SPEC-1036：Guide v0.94 R-loop 起循环体内以移动专属元素下标为初值的 `borrow val` 同样
+        // 报 L0136（根不可用时报 L0131），不再报 L0164。
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
+            Some(("MOVE_ELEMENT", 77)),
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); takel(xs); while (c) { borrow val l = xs[0] } }",
+            Some(("MOVE_UNAVAILABLE", 88)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(R(1)); loop { borrow val l = xs[0]; break } }",
+            Some(("MOVE_ELEMENT", 62)),
+        ),
+        (
+            "fun f(ys: List<Int>) { val xs = mutableListOf(R(1)); for (y in ys) { borrow val l = xs[0] } }",
+            Some(("MOVE_ELEMENT", 84)),
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { if (c) { borrow val l = xs[0] } } }",
+            Some(("MOVE_ELEMENT", 86)),
+        ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
     }
-    // Copyable 元素与元素的字段链：前端报 L0162（需要稳定来源）。循环体内以元素下标为初值的借用局部
-    // 不走元素移出的投影（SPEC-1008 只在循环外），仍为范围外。
+    // Copyable 元素与元素的字段链（含循环体内）：前端报 L0162（需要稳定来源），仍为范围外。
     for (function, reason) in [
         (
             "fun f() { val ns = mutableListOf(1); borrow val l = ns[0] }",
@@ -419,7 +440,11 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
             "general: borrow local initializer",
         ),
         (
-            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
+            "fun f(c: Boolean) { val ns = mutableListOf(1); while (c) { borrow val l = ns[0] } }",
+            "general: borrow local initializer",
+        ),
+        (
+            "fun f(c: Boolean) { val hs = mutableListOf(H(R(1))); while (c) { borrow val l = hs[0].r; look(l) } }",
             "general: borrow local initializer",
         ),
     ] {

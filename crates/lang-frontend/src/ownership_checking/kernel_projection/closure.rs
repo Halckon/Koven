@@ -225,12 +225,12 @@ impl Builder<'_> {
         self.field_chain_root(target)
     }
 
-    /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable
-    /// 捕获作内建操作的 receiver——内建的 Inout receiver 不在 `exclusive_places` 中，体的输入又不跟踪
-    /// 只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端对捕获的独占使用报 L0135）。目前没有
-    /// 带 Inout receiver 内建操作的 Copyable 类型，后者实测不可达，作为防线保留。move lambda 的捕获
-    /// 同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07“move 捕获是快照”
-    /// 待查），体内按不可变局部建槽会更严。
+    /// 体的输入看不到的写法报告范围外：Copyable 捕获作内建操作的 receiver——内建的 Inout receiver 不在
+    /// `exclusive_places` 中，体的输入又不跟踪只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端
+    /// 对捕获的独占使用报 L0135）。目前没有带 Inout receiver 内建操作的 Copyable 类型，实测不可达，作为
+    /// 防线保留。move lambda 的捕获同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07
+    /// “move 捕获是快照”待查），体内按不可变局部建槽会更严。体内的借用调用结果交由 `project_lambda_body`
+    /// 按普通函数体规则逐项投影与校验（SPEC-1035）。
     fn check_lambda_body(
         &self,
         lambda: ExpressionId,
@@ -238,7 +238,6 @@ impl Builder<'_> {
         moved: bool,
     ) -> Result<(), String> {
         let span = self.src.expression(lambda)?.span();
-        self.reject_hidden_borrow_calls(lambda)?;
         let borrowed = self.borrow_positions((span.start(), span.end()))?;
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();

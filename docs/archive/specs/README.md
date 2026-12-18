@@ -1112,3 +1112,5 @@
 - [SPEC-0677](0677-f6-codegen-container-access-contract-machine-proof.md)：F6 `lang-codegen-kernel/container_access_contract` 顺序容器长度、元素投影独占限制与可变替换契约双轨证明
 - [SPEC-0678](0678-f6-codegen-loan-mutation-contract-machine-proof.md)：F6 `lang-codegen-kernel/loan_mutation_contract` `LoanMutate`/`LoanReplace` 互斥、`SharedReborrow` 字符串 Niche 与 `Consume`/`Drop` 契约双轨证明
 - [SPEC-0368](0368-text-byte-foundation.md)：可信文本扩展与 UTF-8 字节往返
+- [SPEC-1035](1035-ownership-shadow-lambda-borrow-calls.md)：放开 lambda 体内的借用调用投影
+- [SPEC-1036](1036-ownership-shadow-loop-element-borrow-local.md)：放开循环体内移动专属元素下标 `borrow val` 投影

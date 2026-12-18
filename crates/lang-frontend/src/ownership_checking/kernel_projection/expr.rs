@@ -260,8 +260,7 @@ impl Builder<'_> {
                 if self.touches(expr)? {
                     return Err("general: lambda captures a tracked value".into());
                 }
-                self.reject_hidden_borrow_calls(expr)?;
-                // 闭包捕获 L3：体作为独立的 callable 单独投影。
+                // 闭包捕获 L3：体作为独立的 callable 单独投影，体内借用调用由体自身校验（SPEC-1035）。
                 self.project_lambda_body(expr, &[])?;
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,

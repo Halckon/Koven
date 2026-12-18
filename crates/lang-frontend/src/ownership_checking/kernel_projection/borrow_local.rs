@@ -50,20 +50,18 @@ impl Builder<'_> {
     }
 
     /// `borrow val` 的初值是否为移动专属元素的下标：前端不建借用局部，而按普通 `val` 尝试移出元素
-    /// （根不可用 L0131、否则 L0136）（SPEC-1008）。Copyable 元素与元素的字段链前端报 L0162，循环体内
-    /// 前端报 L0164，均不在此列。
+    /// （根不可用 L0131、否则 L0136）（SPEC-1008；Guide v0.94 R-loop 起循环体内亦同，SPEC-1036）。
+    /// Copyable 元素与元素的字段链前端报 L0162，不在此列。
     pub(super) fn borrows_a_move_only_element(
         &self,
         symbol: UnitSymbolId,
         initializer: ExpressionId,
     ) -> Result<bool, String> {
         let inner = self.ungroup(initializer)?;
-        Ok(!self.within_loop()
-            && matches!(
-                self.src.expression(inner)?.payload(),
-                Expression::Index { .. }
-            )
-            && self.move_only(symbol)?.is_some())
+        Ok(matches!(
+            self.src.expression(inner)?.payload(),
+            Expression::Index { .. }
+        ) && self.move_only(symbol)?.is_some())
     }
 
     /// 投影 `borrow val` 声明。
