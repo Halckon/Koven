@@ -724,9 +724,7 @@ pub(crate) mod tests {
                 .instructions
                 .windows(2)
                 .any(|pair| pair == [proof.pack, proof.ingress]);
-            let Some(ty) = driver.entity(proof.packed_owner).map(|entity| entity.ty) else {
-                return None;
-            };
+            let ty = driver.entity(proof.packed_owner).map(|entity| entity.ty)?;
             if !pos
                 || !packed_ingress_matches(
                     module,
