@@ -15,7 +15,7 @@ use super::source::bytes;
 use super::{Builder, Val};
 use crate::{ast::ExpressionId, parser::Expression};
 use lang_frontend_kernel::input::{
-    Argument, FieldAccess, FieldPlace, LocalId, Op, Span, TypeClass,
+    Argument, FieldAccess, FieldPlace, LocalId, Mode, Op, Parameter, Span, TypeClass,
 };
 
 impl Builder<'_> {
@@ -40,7 +40,11 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        self.write(target, local, Some(place), rhs, span)?;
+        if self.mutating_captures.contains(&local) {
+            self.reject_mutating_capture_write(target, rhs, span)?;
+        } else {
+            self.write(target, local, Some(place), rhs, span)?;
+        }
         Ok(true)
     }
 
@@ -122,7 +126,11 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        self.write(target, local, Some(first), rhs, span)?;
+        if self.mutating_captures.contains(&local) {
+            self.reject_mutating_capture_write(target, rhs, span)?;
+        } else {
+            self.write(target, local, Some(first), rhs, span)?;
+        }
         Ok(true)
     }
 
@@ -173,6 +181,44 @@ impl Builder<'_> {
             name: None,
         };
         self.push(Op::Write(place), span);
+        Ok(())
+    }
+
+    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经不可变 `Root::Shared` 代理槽以
+    /// `Mode::Inout` 交给内核在目标区间报 `LOAN_IMMUTABLE`（前端 L0135）（SPEC-1040）。
+    fn reject_mutating_capture_write(
+        &mut self,
+        target: ExpressionId,
+        rhs: Val,
+        span: Span,
+    ) -> Result<(), String> {
+        if !self.pending.is_empty() {
+            return Err("general: writes inside a call argument".into());
+        }
+        if let Val::Loan(..) = rhs {
+            return Err("general: stores a borrow local".into());
+        }
+        let proxy = self.shared_proxy(target)?;
+        let at = bytes(self.src.expression(target)?.span());
+        self.callees.push(vec![Parameter {
+            ty: self.locals[proxy].ty,
+            mode: Mode::Inout,
+        }]);
+        let callee = self.callees.len() - 1;
+        self.push(
+            Op::CallUnit {
+                reserved_receiver: false,
+                callee,
+                arguments: vec![Argument {
+                    local: proxy,
+                    span: at,
+                    field: None,
+                    receiver: false,
+                    name: None,
+                }],
+            },
+            span,
+        );
         Ok(())
     }
 }

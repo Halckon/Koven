@@ -1115,3 +1115,6 @@
 - [SPEC-1035](1035-ownership-shadow-lambda-borrow-calls.md)：放开 lambda 体内的借用调用投影
 - [SPEC-1036](1036-ownership-shadow-loop-element-borrow-local.md)：放开循环体内移动专属元素下标 `borrow val` 投影
 - [SPEC-1037](1037-ownership-shadow-borrow-local-consume-and-inout.md)：借用局部消费与显式 `&` 独占借用投影
+- [SPEC-1038](1038-ownership-shadow-inout-and-mutating-capture-moves.md)：放开 `inout` 形参移出投影
+- [SPEC-1039](1039-ownership-shadow-nested-lambda-assignments.md)：放开嵌套 lambda 内的赋值投影
+- [SPEC-1040](1040-ownership-shadow-mutating-capture-exclusive-uses.md)：可变捕获在 lambda 体内的独占借用与字段/下标写入投影

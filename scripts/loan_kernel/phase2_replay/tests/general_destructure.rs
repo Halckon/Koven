@@ -101,7 +101,8 @@ fn consuming_destructuring_moves_the_source_and_owns_each_component() {
 
 #[test]
 fn destructuring_a_borrowed_parameter_is_rejected_by_the_kernel() {
-    // L0133 "p" @36：Borrow 形参是 Shared 根，消费式解构即移出；借用局部同上（SPEC-1037）。
+    // L0133：Borrow 形参（Shared 根）、借用局部（SPEC-1037）与 Inout 形参（Exclusive 根，SPEC-1038）
+    // 的消费式解构均由内核按 `MOVE_BORROWED` 拒绝。
     assert_eq!(
         judged("fun f(p: Packet) { val (token, n) = p; lookt(token) }"),
         Some(("MOVE_BORROWED", 36))
@@ -110,20 +111,10 @@ fn destructuring_a_borrowed_parameter_is_rejected_by_the_kernel() {
         judged("fun f(own h: Holder) { borrow val b = h.packet; val (token, n) = b; lookt(token) }"),
         Some(("MOVE_BORROWED", 65))
     );
-}
-
-#[test]
-fn destructuring_a_borrowed_source_stays_out_of_scope() {
-    for (function, reason) in [
-        // L0133：从 Inout 形参消费。
-        (
-            "fun f(inout p: Packet) { val (token, n) = p; lookt(token) }",
-            "general: moves out of an inout parameter",
-        ),
-    ] {
-        let error = project(&format!("{PRE}{function}\n"), "f").err();
-        assert_eq!(error.as_deref(), Some(reason), "{function}");
-    }
+    assert_eq!(
+        judged("fun f(inout p: Packet) { val (token, n) = p; lookt(token) }"),
+        Some(("MOVE_BORROWED", 42))
+    );
 }
 
 #[test]

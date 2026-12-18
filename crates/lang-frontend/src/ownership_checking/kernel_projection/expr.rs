@@ -641,6 +641,23 @@ impl Builder<'_> {
                 } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
                     at.start = bytes(self.src.expression(operand.value)?.span()).start;
                 }
+                if mode == Mode::Inout && self.mutating_captures.contains(&local) {
+                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变代理槽报
+                    // LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
+                    let proxy = self.shared_proxy(operand.value)?;
+                    parameters.push(Parameter {
+                        ty: self.locals[proxy].ty,
+                        mode,
+                    });
+                    taken.push(Argument {
+                        local: proxy,
+                        span: at,
+                        field: None,
+                        receiver: false,
+                        name,
+                    });
+                    continue;
+                }
                 if mode == Mode::Inout {
                     exclusive_fields.push(local);
                 }
@@ -709,12 +726,17 @@ impl Builder<'_> {
                 if let Some(start) = operand.marker {
                     at.start = start;
                 }
+                let target_local = if self.mutating_captures.contains(&local) {
+                    self.shared_proxy(operand.value)?
+                } else {
+                    local
+                };
                 parameters.push(Parameter {
-                    ty: self.locals[local].ty,
+                    ty: self.locals[target_local].ty,
                     mode,
                 });
                 taken.push(Argument {
-                    local,
+                    local: target_local,
                     span: at,
                     field: None,
                     receiver: false,
@@ -828,15 +850,25 @@ impl Builder<'_> {
                     if let Some(start) = operand.marker {
                         at.start = start;
                     }
+                    let (target_local, target_receiver) = if mode == Mode::Inout
+                        && !operand.receiver
+                        && self.mutating_captures.contains(&local)
+                    {
+                        // mutating 捕获仅允许直接整值赋值，对其独占借用或元素写入交由不可变
+                        // 代理槽报 LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
+                        (self.shared_proxy(operand.value)?, false)
+                    } else {
+                        (local, receiver)
+                    };
                     parameters.push(Parameter {
-                        ty: self.locals[local].ty,
+                        ty: self.locals[target_local].ty,
                         mode,
                     });
                     taken.push(Argument {
-                        local,
+                        local: target_local,
                         span: at,
                         field: None,
-                        receiver,
+                        receiver: target_receiver,
                         name,
                     });
                 }

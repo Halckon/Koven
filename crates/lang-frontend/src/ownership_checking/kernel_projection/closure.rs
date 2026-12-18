@@ -125,15 +125,12 @@ impl Builder<'_> {
                 // 嵌套 lambda 的捕获已在上面一并收集，其体由外层体的投影再按 lambda 规则处理（SPEC-1010）。
                 Expression::Lambda { .. } => nested.push((inner.start(), inner.end())),
                 Expression::This => return Err("general: lambda captures this".into()),
-                // 前端把经嵌套 lambda 传递的捕获视为不可变（L0135），体的投影看不到这一层，
-                // 嵌套 lambda 内的赋值报告范围外。
+                // 嵌套 lambda 内的赋值不属于外层 lambda 的直接赋值，交由嵌套 lambda 自身按捕获规则
+                // 投影与判定（SPEC-1039）。
                 Expression::Assignment { .. }
                     if nested
                         .iter()
-                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) =>
-                {
-                    return Err("general: assignment in a nested lambda".into());
-                }
+                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) => {}
                 Expression::Assignment { target, .. } => targets.push(*target),
                 Expression::Name => {
                     let Some(value) = self.name(id)? else {

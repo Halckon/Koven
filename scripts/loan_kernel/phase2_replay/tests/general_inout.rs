@@ -98,22 +98,32 @@ fn conflicts_and_moved_sources_are_judged_by_the_kernel() {
 }
 
 #[test]
-fn moving_out_of_an_inout_parameter_stays_out_of_scope() {
-    // 前端在移出处报 L0133，内核没有对应规则；投影若照常发出移动，内核会静默接受。
-    for function in [
-        "fun f(inout p: R) { take(p) }",
-        "fun f(inout p: R) { val k = p }",
-        "fun f(inout p: R): R { return p }",
-        "fun f(inout p: R) { p = p }",
-        "fun f(inout h: H) { takeh(h) }",
-        // Borrow 形参不可赋值（L0134）。
-        "fun f(p: R) { p = R(1) }",
+fn moving_out_of_an_inout_parameter_is_rejected_by_the_kernel() {
+    // SPEC-1038：内核已按 `Root::Exclusive` 拒绝从 `inout` 形参移出（`MOVE_BORROWED`，对应前端 L0133），
+    // 不再记为范围外。
+    for (function, expected) in [
+        ("fun f(inout p: R) { take(p) }", Some(("MOVE_BORROWED", 25))),
+        (
+            "fun f(inout p: R) { val k = p }",
+            Some(("MOVE_BORROWED", 28)),
+        ),
+        (
+            "fun f(inout p: R): R { return p }",
+            Some(("MOVE_BORROWED", 30)),
+        ),
+        ("fun f(inout p: R) { p = p }", Some(("MOVE_BORROWED", 24))),
+        (
+            "fun f(inout h: H) { takeh(h) }",
+            Some(("MOVE_BORROWED", 26)),
+        ),
     ] {
-        assert!(
-            project(&format!("{PRE}{function}\n"), "f").is_err(),
-            "{function}"
-        );
+        assert_eq!(judged(function), expected, "{function}");
     }
+    // Borrow 形参不可赋值（L0134）仍为范围外。
+    assert!(
+        project(&format!("{PRE}fun f(p: R) {{ p = R(1) }}\n"), "f").is_err(),
+        "fun f(p: R) {{ p = R(1) }}"
+    );
 }
 
 #[test]

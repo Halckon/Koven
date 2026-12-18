@@ -152,11 +152,13 @@ impl Builder<'_> {
         if binding == Binding::Shared {
             self.locals[local].root = Root::Shared;
         }
-        // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换与独占再借，不能移出（前端 L0133）
-        // （SPEC-1020）。
-        if binding == Binding::Mutating && copyable.is_none() {
-            self.locals[local].root = Root::Exclusive;
-            self.exclusive.push(local);
+        // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换，不能移出（内核按 Exclusive 根报
+        // MOVE_BORROWED，对应前端 L0133）（SPEC-1020、SPEC-1038）。
+        if binding == Binding::Mutating {
+            if copyable.is_none() {
+                self.locals[local].root = Root::Exclusive;
+            }
+            self.mutating_captures.push(local);
         }
         self.push(Op::Init(local), span);
         if binding == Binding::Moved && copyable.is_none() {
@@ -205,9 +207,10 @@ impl Builder<'_> {
                 Expression::Index { .. }
             );
             if (!element || plain_elements.contains(&target))
-                && self
-                    .written_root(target)?
-                    .is_some_and(|root| captures.contains(&(root, Binding::Shared)))
+                && self.written_root(target)?.is_some_and(|root| {
+                    captures.contains(&(root, Binding::Shared))
+                        || captures.contains(&(root, Binding::Mutating))
+                })
             {
                 field_writes.push(target);
                 if let Expression::Member { receiver, .. } = self.src.expression(target)?.payload()
@@ -225,8 +228,9 @@ impl Builder<'_> {
                 None => self.written_root(argument)?,
             };
             if let Some(root) = root
-                && captures.contains(&(root, Binding::Shared))
-                && self.move_only(root)?.is_some()
+                && ((captures.contains(&(root, Binding::Shared))
+                    && self.move_only(root)?.is_some())
+                    || captures.contains(&(root, Binding::Mutating)))
             {
                 field_writes.push(argument);
             }
