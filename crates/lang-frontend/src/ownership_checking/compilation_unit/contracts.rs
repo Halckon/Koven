@@ -35,8 +35,10 @@ pub(super) fn collect_call_receiver_contracts(
         let call_id = call.expression();
         let parsed = parsed_for_call(inputs, names, call_id)?;
         let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let Expression::Call { callee, .. } = call_node.payload() else {
-            return Err(invalid_unit_call(call_id));
+        let callee = match call_node.payload() {
+            Expression::Call { callee, .. } => Some(*callee),
+            Expression::Member { .. } => None,
+            _ => return Err(invalid_unit_call(call_id)),
         };
         let receiver_span = match receiver.origin() {
             UnitCallReceiverOrigin::Expression(expression) => {
@@ -52,7 +54,8 @@ pub(super) fn collect_call_receiver_contracts(
                     .span()
             }
             UnitCallReceiverOrigin::ImplicitThis(_) => {
-                parsed.ast().expressions().get(*callee)?.span()
+                let callee = callee.ok_or_else(|| invalid_unit_call(call_id))?;
+                parsed.ast().expressions().get(callee)?.span()
             }
         };
         contracts.push(UnitCallReceiverOwnershipContract::new(

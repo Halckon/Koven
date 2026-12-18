@@ -1,6 +1,8 @@
 //! Expressions in the refined CFG.
 #[path = "expression/call.rs"]
 mod call;
+#[path = "expression/condition_value.rs"]
+mod condition_value;
 #[path = "expression/direct_capture_call.rs"]
 mod direct_capture_call;
 #[path = "expression/elvis.rs"]
@@ -15,7 +17,7 @@ use lang_frontend::{
     type_checking::{ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered, View, when::PredecessorBranch};
+use super::{Builder, Lowered, View};
 use crate::ssa::{
     expression_core::parse_float_literal,
     integer::{bitwise_operator, checked_operator, comparison_operator},
@@ -277,6 +279,16 @@ impl Builder<'_, '_> {
                 .form_known_function(expression, span)?
                 .map(|(slot, _)| Lowered::Value(slot))
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
+            Expression::Member { safe: false, .. } if self.inputs.typed.call(id).is_some() => {
+                self.call(expression, &[], span)
+            }
+            Expression::Member {
+                receiver,
+                safe: true,
+                ..
+            } if self.inputs.typed.call(id).is_some() => {
+                self.safe_extension_property(expression, receiver, span)
+            }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
                 let aggregate = self.ssa_type(ty, span)?;
@@ -928,73 +940,6 @@ impl Builder<'_, '_> {
             expression,
         )?;
         self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
-        Ok(Lowered::Value(result))
-    }
-
-    /// Evaluates a branch-form condition into a Boolean slot.
-    fn condition_value(&mut self, expression: ExpressionId) -> Result<Lowered, LoweringError> {
-        let span = self.span(expression);
-        if let Some(lowered) = self.named_null_comparison_value(expression, span)? {
-            return Ok(lowered);
-        }
-        let value = self.prepare_condition_value(expression, span)?;
-        self.condition_with_views(expression, value.when_true, value.when_false, false)?;
-        self.finish_condition_value(value)
-    }
-
-    pub(super) fn prepare_condition_value(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<ConditionValue, LoweringError> {
-        let ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        Ok(ConditionValue {
-            result: self.body.slot(EntityType::Value(ty)),
-            when_true: self.body.block(),
-            when_false: self.body.block(),
-            join: self.body.block(),
-            pending: std::mem::take(&mut self.pending_views),
-            span,
-        })
-    }
-
-    pub(super) fn finish_condition_value(
-        &mut self,
-        value: ConditionValue,
-    ) -> Result<Lowered, LoweringError> {
-        let ConditionValue {
-            when_true,
-            when_false,
-            join,
-            result,
-            pending,
-            span,
-        } = value;
-        let inherited = self.active_views.clone();
-        let mut predecessors = Vec::new();
-        for (block, value) in [(when_true, true), (when_false, false)] {
-            if !self.body.blocks[block.0].has_predecessor {
-                continue;
-            }
-            self.active_views.clone_from(&inherited);
-            self.enter(block);
-            self.push(
-                ROp::Constant(ScalarConstant::Boolean(value)),
-                vec![result],
-                span,
-            )?;
-            predecessors.push(PredecessorBranch {
-                block,
-                views: self.active_views.clone(),
-                dead: self.dead.clone(),
-                this_dead: self.this_dead,
-            });
-        }
-        self.pending_views = pending;
-        if !self.join_views(predecessors, join, span)? {
-            return Ok(Lowered::Diverged);
-        }
-        self.sync_dead();
         Ok(Lowered::Value(result))
     }
 }

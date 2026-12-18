@@ -16,12 +16,12 @@
 | P0 止血 | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
-| P3 语言增量 | 18 | 7 | 0 | 1 | 0 | 0 | 26 |
-| P4 文本与 IO | 1 | 4 | 0 | 0 | 0 | 0 | 5 |
+| P3 语言增量 | 19 | 6 | 0 | 1 | 0 | 0 | 26 |
+| P4 文本与 IO | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 2 | 3 | 1 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 84 项（必做 75，其中已交付 50）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 51）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -162,7 +162,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | S2 | 泛型推导读取 lambda 返回值（两段式） | v1 建议 | 类型、泛型与声明 | 已定义 | 2 | [0967](../archive/specs/0967-lambda-result-inference.md) | Guide v0.89 启用 lambda 结果补解，SPEC-0967 已交付两段式泛型推导（map/fold 的前置）。 |
 | ◐ 部分 | S3 | owned 集合算法：map/filter/fold/sort/contains/indexOf/reverse | v1 建议 | 集合与迭代 | 已定义 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [0973](../archive/specs/0973-sequential-container-membership.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | SPEC-0896 先交付 Equatable 上界；Guide v0.91 启用批次 A 的 map/fold（累加器限 Copyable）/contains/indexOf（SPEC-0980 已交付，其中 map 与可变捕获回调的 native 仍记已知限制）；Guide v0.92 启用顺序容器 x in c / x !in c（SPEC-0973 已交付）；原地算法（批次 B）仍待启用。 |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | v1 建议 | 类型、泛型与声明 | 已定义 | 2 | [0885](../archive/specs/0885-literal-operand-typing.md) | Guide v0.61 启用：算术、比较与相等运算中单侧整数字面量对称采用对侧同族整数类型（SPEC-0885）；二元表达式整体的 expected type 传播不在范围内。 |
-| ◐ 部分 | S6 | Map 带初值构造 mapOf("a" to 1) | v1 建议 | 集合与迭代 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../specs/active/0968-non-empty-map-of.md) | 依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已交付 Phase 2/3 定型与所有权检查，native 构造待 E3 Refine 补齐）。 |
+| ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | v1 建议 | 集合与迭代 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../archive/specs/0968-non-empty-map-of.md) | 依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已随 PR #908 合入主干，双入口原生 8 项验收通过并移除已知限制）。 |
 | ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | v1 建议 | 所有权、借用与析构 | 需新增 | 2,3 | — | — |
 
 ## P4 文本与 IO
@@ -175,7 +175,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ◐ 部分 | L6 | 同步 IO：显式上限文件读写、目录路径、标准流Result合同；exitProcess与显式流owner另行定义（D9） | v1 必做 | 文本与 IO | 已定义 | 2,4,5 | [0831](../archive/specs/0831-path-join.md) [0842](../archive/specs/0842-unbuffered-stdout.md) [0878](../archive/specs/0878-unbuffered-stderr.md) [0926](../archive/specs/0926-file-io.md) [0942](../archive/specs/0942-stdin-read-line.md) [0965](../archive/specs/0965-directory-list.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖L5、N08、E4；SPEC-0366启用便利IO，不证明实现。time/sleep/math与exitProcess目标保留；旧readLine/eprintln摘要不另成公共API。Guide v0.51 明确 Path.join，SPEC-0831 首片验收。Guide v0.53 明确无库缓冲的 stdout，由 SPEC-0842 验收。 Guide v0.75 补全 File 错误分类，SPEC-0926 实现 File.readBytes/readText/writeBytes/writeText；Guide v0.82 补齐 stdin.readLine 错误归类，SPEC-0942 实现；Guide v0.88 补齐 Directory.list 的条目类型与错误归类，SPEC-0965 实现。 |
 | ◐ 部分 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | v1 必做 | 文本与 IO | 已定义 | 2,4,5 | [0858](../archive/specs/0858-unit-result-carrier.md) [0859](../archive/specs/0859-result-process-entry.md) [0861](../archive/specs/0861-nominal-result-display.md) [0864](../archive/specs/0864-run-child-exit-forwarding.md) [0732](../archive/specs/0732-result-entry-oracle-unit.md) [0830](../archive/specs/0830-active-result-error-display.md) [0846](../archive/specs/0846-scalar-result-process-entry.md) [0938](../archive/specs/0938-std-errors-display.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 E4 与 L1。SPEC-0858/0859 接通内建 Result<Unit, String>；SPEC-0861 的直接类与 Copyable 枚举错误已在两宿主验收；MoveOnly 枚举错误的入口、共享 formatter 和活跃载荷析构通过两宿主定向回归。SPEC-0825 的普通返回保留活动 Result 的原载体和入口清理顺序。SPEC-0830 复用已交付的活动 Err 字段共享 loan 接通错误类的显式 Display 方法，格式化后保留原载体交给进程入口。SPEC-0846 接通八种整数、Boolean 和 Char 错误的既有 Display。 SPEC-0938（Guide v0.78）让标准错误类型 IoError、TextError、ParseError 实现 Display，可直接作 E。 |
 | ✅ 已交付 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | v1 必做 | 标准库与运行时 | 已定义 | 2,3,4,5 | [0915](../archive/specs/0915-thread-frontend.md) [0917](../archive/specs/0917-channel-frontend.md) [0918](../archive/specs/0918-thread-lowering.md) [0919](../archive/specs/0919-channel-lowering.md) [thread-transfer](../proposals/thread-transfer.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 N04（move 闭包）与 L6 runtime。worker_pipeline 和 SPEC-0567 的 T1 定向夹具共同验收。Guide v0.64（SPEC-0889）已把 Guide 07 的 thread 参数类型统一为 move () -> T，与 Guide 13 一致。SPEC-0895（Guide v0.65）：受限线程 API 归入标准 package koven.concurrent，须显式 import。SPEC-0915（Guide v0.71）：前端接通 koven.concurrent 的 thread/Thread/join（Thread 为内建类型构造器、资源类型）；SPEC-0916（Guide v0.72）：无参 lambda 的 return 参与定型，线程体可以 return 结尾。SPEC-0917：channel 前端（Sender/Receiver 内建类型、send/clone/receive），worker_pipeline 前端通过；SPEC-0918：线程 lowering（POSIX 策略、单态启动包、隐式 join）；SPEC-0919：channel lowering（共享状态 + 与 T 无关的辅助函数，节点与排空按元素单态化）；SPEC-0920 接通可空 String Elvis 后 worker_pipeline 原程序原样通过（conformance run_ok）。2026-12-12 收口：标题各项均有原生证据（lang-cli thread_native：join、作用域末尾与提前 return 的隐式 join、跨函数句柄、worker abort 即进程 abort；channel_native 与 worker_pipeline：多生产者 channel、String 跨线程移交），SPEC-0937 的 tour thread-channel 提供公开 CLI 输出合同。 |
-| ◐ 部分 | L6b | time/sleep/math 基础 API | v1 必做 | 标准库与运行时 | 需新增 | 2,4,5 | [0879](../archive/specs/0879-basic-math.md) [0974](../archive/specs/0974-math-pow-extensions.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | Guide v0.56 启用基础数学 koven.math（SPEC-0879 已交付）；Guide v0.92 启用 Double/Float 的 pow 可信扩展（SPEC-0974 已交付）；koven.time、sleep 与 Duration 扩展属性仍待后继合同。 |
+| ✅ 已交付 | L6b | time/sleep/math 基础 API | v1 必做 | 标准库与运行时 | 已定义 | 2,4,5 | [0879](../archive/specs/0879-basic-math.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | Guide v0.56 启用基础数学 koven.math（SPEC-0879），随后补齐 pow 等扩展方法；Guide v0.96 启用受信任扩展属性、koven.math 的 absoluteValue/sign 扩展属性以及 koven.time（Duration、TimeMark、Instant、markNow、systemNow、sleep、measureTime 与时间单位扩展属性）。本地 macOS 双入口（single/project）原生验收通过，双宿主 CI 随本 PR 复验。 |
 
 ## P5 验收与发布
 

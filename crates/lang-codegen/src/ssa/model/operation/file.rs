@@ -22,6 +22,12 @@ pub(crate) enum FileCall<L, V> {
     DirectoryLoad { path: L, limit: V },
     /// SPEC-0969：`processExit(status)`：立即结束整个进程，不返回（名义结果为 Int）。
     ProcessExit { status: V },
+    /// L6b：`timeMonotonicNanos(unused)`：单调时钟纳秒数（Long）。
+    TimeMonotonicNanos { unused: V },
+    /// L6b：`timeWallNanos(unused)`：墙钟自 Unix 纪元起的纳秒数（Long）。
+    TimeWallNanos { unused: V },
+    /// L6b：`timeSleepNanos(nanos)`：按单调时钟睡足至少 `nanos` 纳秒（EINTR 重试），返回 0。
+    TimeSleepNanos { nanos: V },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -60,6 +66,15 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::ProcessExit { status } => FileCall::ProcessExit {
                 status: value(status)?,
             },
+            Self::TimeMonotonicNanos { unused } => FileCall::TimeMonotonicNanos {
+                unused: value(unused)?,
+            },
+            Self::TimeWallNanos { unused } => FileCall::TimeWallNanos {
+                unused: value(unused)?,
+            },
+            Self::TimeSleepNanos { nanos } => FileCall::TimeSleepNanos {
+                nanos: value(nanos)?,
+            },
         })
     }
 
@@ -89,6 +104,8 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             | Self::DirectoryLoad { limit, .. } => vec![limit],
             Self::LoadedSize { handle } | Self::Release { handle } => vec![handle],
             Self::ProcessExit { status } => vec![status],
+            Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
+            Self::TimeSleepNanos { nanos } => vec![nanos],
             Self::LoadedByte { handle, index } => vec![handle, index],
             Self::Write { .. } => Vec::new(),
         }
@@ -99,11 +116,15 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         matches!(self, Self::LoadedByte { .. })
     }
 
-    /// 结果是否为 Long 句柄；除 `returns_byte` 外其余形态返回 Koven `Int`。
+    /// 结果是否为 Long（句柄或时钟纳秒）；除 `returns_byte` 外其余形态返回 Koven `Int`。
     pub(crate) const fn returns_handle(self) -> bool {
         matches!(
             self,
-            Self::Load { .. } | Self::ReadLine { .. } | Self::DirectoryLoad { .. }
+            Self::Load { .. }
+                | Self::ReadLine { .. }
+                | Self::DirectoryLoad { .. }
+                | Self::TimeMonotonicNanos { .. }
+                | Self::TimeWallNanos { .. }
         )
     }
 }

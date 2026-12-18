@@ -203,6 +203,15 @@ impl BodyChecker<'_> {
         {
             return ExpressionCategory::Temporary;
         }
+        // 受信任扩展属性（`val R.name: T get() = e`）语法上是成员访问，实际是函数调用产生的临时值。
+        if self
+            .parts
+            .calls
+            .iter()
+            .any(|call| call.expression() == expression)
+        {
+            return ExpressionCategory::Temporary;
+        }
         if self.is_syntactic_place(source, expression.expression()) {
             ExpressionCategory::Place
         } else {

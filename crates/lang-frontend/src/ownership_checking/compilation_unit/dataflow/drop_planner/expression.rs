@@ -452,6 +452,15 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 value,
                 ..
             } => self.assignment(id, target, operator, value, state),
+            Expression::Member { receiver, .. }
+                if self
+                    .checker
+                    .typed
+                    .call(self.checker.unit_expression(id))
+                    .is_some() =>
+            {
+                self.extension_property_call(id, receiver, state)
+            }
             Expression::Member { receiver, .. } => {
                 if let Some(&root) = self
                     .checker

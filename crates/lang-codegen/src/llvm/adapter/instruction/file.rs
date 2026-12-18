@@ -38,6 +38,16 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             FileCall::ProcessExit { status } => {
                 (files.process_exit, vec![self.int_value(status)?.into()])
             }
+            FileCall::TimeMonotonicNanos { unused } => (
+                files.time_monotonic_nanos,
+                vec![self.int_value(unused)?.into()],
+            ),
+            FileCall::TimeWallNanos { unused } => {
+                (files.time_wall_nanos, vec![self.int_value(unused)?.into()])
+            }
+            FileCall::TimeSleepNanos { nanos } => {
+                (files.time_sleep_nanos, vec![self.int_value(nanos)?.into()])
+            }
             FileCall::LoadedSize { handle } => (files.size, vec![self.int_value(handle)?.into()]),
             FileCall::LoadedByte { handle, index } => {
                 let handle = self.int_value(handle)?;

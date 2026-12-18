@@ -127,4 +127,55 @@ impl Checker<'_, '_> {
         self.migrated |= ok;
         ok
     }
+
+    pub(in crate::ssa::refine::subset) fn extension_property_value_class_field(
+        &mut self,
+        inner: ExpressionId,
+        receiver_expr: ExpressionId,
+        inline_nullable: bool,
+        field_symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        let Some(owner_type) = self.expression_type(inner) else {
+            return false;
+        };
+        if inline_nullable || !self.value_class(owner_type) {
+            return false;
+        }
+        if !self.expression(receiver_expr) {
+            return false;
+        }
+        self.migrated = true;
+        self.value_signature(owner_type)
+            .is_some_and(|(nominal, _)| {
+                nominal
+                    .fields()
+                    .iter()
+                    .any(|field| field.symbol() == field_symbol)
+            })
+    }
+
+    pub(in crate::ssa::refine::subset) fn value_class_field_admitted(
+        &mut self,
+        owner_type: UnitTypeId,
+        is_this: bool,
+        inline_nullable: bool,
+        floating: bool,
+        field_symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.migrated = true;
+        (!inline_nullable || !is_this)
+            && (self.value_class(owner_type)
+                || (!floating && !inline_nullable && self.move_value_class(owner_type)))
+            && self
+                .value_signature(owner_type)
+                .is_some_and(|(nominal, args)| {
+                    (!self.inputs.receiver.is_some_and(|r| {
+                        r.mode == lang_frontend::type_checking::ParameterMode::Inout && is_this
+                    }) || args.is_empty())
+                        && nominal
+                            .fields()
+                            .iter()
+                            .any(|field| field.symbol() == field_symbol)
+                })
+    }
 }

@@ -16,7 +16,7 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 56 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 59 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
@@ -24,7 +24,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
 /// `netWriteRange`、`netReadRange`、`netSendToRange`、`netUdpConnect`、`netSend`（标签 44–48）
 /// 与 SPEC-1032（NET3）的 `netResolve`（标签 49），以及 SPEC-1034（NET3 超时运行时）的 `netDeadline`、
 /// `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`
-/// （标签 50–55）。SPEC-1033（NET3 scope）不新增原语，只把七个端点原语（含 `netTcpConnectTimed`）的
+/// （标签 50–55），以及 L6b `koven.time` 的 `timeMonotonicNanos`、`timeWallNanos`、`timeSleepNanos`
+/// （标签 56–58）。SPEC-1033（NET3 scope）不新增原语，只把七个端点原语（含 `netTcpConnectTimed`）的
 /// 端点字由 Int 改为 Long（高 32 位携带 IPv6 scope id）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
     match tag {
@@ -68,6 +69,9 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         53 => StandardPrimitiveKind::NetReadTimed,
         54 => StandardPrimitiveKind::NetWriteTimed,
         55 => StandardPrimitiveKind::NetReceiveFromTimed,
+        56 => StandardPrimitiveKind::File(FileOperation::TimeMonotonicNanos),
+        57 => StandardPrimitiveKind::File(FileOperation::TimeWallNanos),
+        58 => StandardPrimitiveKind::File(FileOperation::TimeSleepNanos),
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -153,8 +157,8 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(8)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    // 标签 0–49 与 SPEC-1034 的 50–55。
-    kani::assume(tag < 56);
+    // 标签 0–49、SPEC-1034 的 50–55 与 L6b `koven.time` 的 56–58。
+    kani::assume(tag < 59);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -245,9 +249,11 @@ fn verify_text_primitive_signatures_exhaustive() {
             assert_eq!(reads_bytes, operation == FileOperation::Write);
             let expected = match operation {
                 FileOperation::LoadedByte => BuiltinType::UByte,
-                FileOperation::Load | FileOperation::ReadLine | FileOperation::DirectoryLoad => {
-                    BuiltinType::Long
-                }
+                FileOperation::Load
+                | FileOperation::ReadLine
+                | FileOperation::DirectoryLoad
+                | FileOperation::TimeMonotonicNanos
+                | FileOperation::TimeWallNanos => BuiltinType::Long,
                 _ => BuiltinType::Int,
             };
             assert!(

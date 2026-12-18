@@ -1756,7 +1756,7 @@
       "stage": "P3",
       "area": "collections",
       "priority": "should",
-      "status": "partial",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -1764,7 +1764,7 @@
         4
       ],
       "title": "Map 带初值构造 mapOf(\"a\" to 1)",
-      "note": "依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已交付 Phase 2/3 定型与所有权检查，native 构造待 E3 Refine 补齐）。",
+      "note": "依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已随 PR #908 合入主干，双入口原生 8 项验收通过并移除已知限制）。",
       "specs": [
         "0832",
         "0968"
@@ -1901,8 +1901,8 @@
       "stage": "P4",
       "area": "stdlib",
       "priority": "must",
-      "status": "partial",
-      "guide": "needed",
+      "status": "done",
+      "guide": "enabled",
       "phases": [
         2,
         4,
@@ -1914,10 +1914,9 @@
         "proposals/v1-freeze-decisions.md"
       ],
       "specs": [
-        "0879",
-        "0974"
+        "0879"
       ],
-      "note": "Guide v0.56 启用基础数学 koven.math（SPEC-0879 已交付）；Guide v0.92 启用 Double/Float 的 pow 可信扩展（SPEC-0974 已交付）；koven.time、sleep 与 Duration 扩展属性仍待后继合同。"
+      "note": "Guide v0.56 启用基础数学 koven.math（SPEC-0879），随后补齐 pow 等扩展方法；Guide v0.96 启用受信任扩展属性、koven.math 的 absoluteValue/sign 扩展属性以及 koven.time（Duration、TimeMark、Instant、markNow、systemNow、sleep、measureTime 与时间单位扩展属性）。本地 macOS 双入口（single/project）原生验收通过，双宿主 CI 随本 PR 复验。"
     },
     {
       "id": "V1",

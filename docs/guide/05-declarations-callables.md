@@ -1,8 +1,8 @@
-# Koven v0.95：声明与 Callable
+# Koven v0.96：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.95） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.95 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -86,8 +86,13 @@ body item Span 到 block 终。本页不改变 lambda、函数类型或构造器
 standalone_declaration = trivia*, simple_declaration, trivia*, EOF ;
 
 basic_declaration = variable_declaration
+                  | extension_property
                   | constant_declaration
                   | function_declaration ;
+
+extension_property   = "val", [ type_parameter_list ],
+                       qualified_type, [ "?" ], ".", Identifier,
+                       ":", type_ref, "get", "(", ")", "=", expression ;
 
 variable_declaration = ( "val" | "var" ), Identifier,
                        [ type_annotation ], "=", expression ;
@@ -131,9 +136,10 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 维度 | 允许集合 |
 |---|---|
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
-| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`，以及 `Map<K, V>`、`MutableMap<K, V>`（v0.91）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
-| receiver mode | 只允许 `borrow`，位于 `fun` 前；receiver 以 Borrow 交付 |
-| 结果 | 普通 owned 值；或仅对 N1a 范围使用的 `carrier_return`（`from this`） |
+| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`、`Map<K, V>`、`MutableMap<K, V>`（v0.91），以及仅限扩展属性的 `koven.time.Duration`（v0.96）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
+| 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.96；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
+| receiver mode | 只允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；receiver 以 Borrow 交付 |
+| 结果 | 普通 owned 值；或仅对 N1a 范围扩展函数使用的 `carrier_return`（`from this`） |
 
 不支持 nullable receiver（`T?.f()`）、以裸类型参数为 receiver（`fun <T> T.f()`）、`borrow_return`
 结果、`inout`/`own` receiver 及按 mode 重载。普通 Identifier 函数头不能带 `receiver_mode`。既有 clone intrinsic
@@ -143,7 +149,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 报 **L0176**（primary 为 receiver 类型），不形成可调用的扩展。`inout` receiver 仍在 Phase 1 报 L0076；
 可信标准源中超出上表集合的扩展声明仍报 L0164。用户源码声明扩展随 v2（X11）另行设计。
 
-调用 `receiver.name(args)` 的查找：
+调用 `receiver.name(args)` 与读取扩展属性 `receiver.name`（不带括号，每次读取求值一次 getter）的查找：
 
 1. **成员优先**：receiver 的静态类型存在同名成员（含内建成员与只读属性）时，只按成员解析，扩展不参与，
    也不在成员不适用时回退到扩展。

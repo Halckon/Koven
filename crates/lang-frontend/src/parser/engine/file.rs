@@ -451,7 +451,10 @@ impl Parser<'_> {
                 || !matches!(
                     self.ast.items().get(declaration)?.payload(),
                     Item::Function {
-                        extension_receiver: Some(_),
+                        extension_receiver: Some(ExtensionReceiverSyntax {
+                            is_property: false,
+                            ..
+                        }),
                         ..
                     }
                 ))
@@ -502,7 +505,11 @@ impl Parser<'_> {
                 self.parse_unsupported_destructuring_context()?
             } else if self.current_is_keyword(Keyword::Val) {
                 let keyword = self.bump()?.span();
-                self.parse_variable_declaration(keyword, VariableKind::Val, declaration_stops)?
+                if self.is_extension_property_after_val() {
+                    self.parse_extension_property_declaration(keyword, declaration_stops)?
+                } else {
+                    self.parse_variable_declaration(keyword, VariableKind::Val, declaration_stops)?
+                }
             } else if self.current_is_keyword(Keyword::Var) {
                 let keyword = self.bump()?.span();
                 self.parse_variable_declaration(keyword, VariableKind::Var, declaration_stops)?

@@ -1,6 +1,6 @@
-# Koven v0.95：语法索引
+# Koven v0.96：语法索引
 
-> **性质**：规范性导航索引 · **状态**：current（v0.95） · **读取时机**：从 token 或语法形式定位规则时 · **唯一真源**：链接指向的领域正文
+> **性质**：规范性导航索引 · **状态**：current（v0.96） · **读取时机**：从 token 或语法形式定位规则时 · **唯一真源**：链接指向的领域正文
 
 本页不重复关键字表、产生式或优先级，只提供到唯一规则正文的入口。
 
@@ -21,7 +21,7 @@
 | 表达式 | primary 与 unbound reference（`::name`） | [Primary 表达式](04-expressions-operators.md#primary-表达式) |
 | 表达式 | member、call、index、postfix 与 bound reference（`value::name`） | [Postfix、调用、索引与函数引用](04-expressions-operators.md#postfix调用索引与函数引用) |
 | 表达式 | prefix、binary、range、位运算（`shl`/`shr`/`ushr`/`and`/`or`/`xor`）、`to`、Elvis、assignment | [运算符层级与结合性](04-expressions-operators.md#运算符层级与结合性) |
-| 声明 | `val`、`var`、`const val`、`fun`、`borrow_return`、`carrier_return`、`local_borrow` | [声明语法](05-declarations-callables.md#声明语法) |
+| 声明 | `val`、`var`、`const val`、`fun`、`extension_property`、`borrow_return`、`carrier_return`、`local_borrow` | [声明语法](05-declarations-callables.md#声明语法) |
 | 声明 | callable 参数 marker 与函数返回标注 | [Callable 与函数值](05-declarations-callables.md#callable-与函数值) |
 | 声明 | 无体、表达式体与 block body | [函数 Body 三形态](06-blocks-control-flow.md#函数-body-三形态) |
 | 控制流 | 显式块 `block { ... }` 与 block element | [Block 与函数 Body](06-blocks-control-flow.md#block-与函数-body) |

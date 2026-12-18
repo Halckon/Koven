@@ -19,7 +19,7 @@ use lang_frontend::{
 const ROOT: &str = "koven-std";
 
 /// CLI 追加的标准源码（`display` 由前端 `append_builtin_display` 在 text 之后追加）。
-pub(crate) const SOURCES: [(&str, &str); 14] = [
+pub(crate) const SOURCES: [(&str, &str); 15] = [
     (
         "koven/algorithms/ranges.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/ranges.ko"),
@@ -75,6 +75,10 @@ pub(crate) const SOURCES: [(&str, &str); 14] = [
     (
         "koven/algorithms/iteration.ko",
         include_str!("../../../../../crates/lang-std/koven/algorithms/iteration.ko"),
+    ),
+    (
+        "koven/time/time.ko",
+        include_str!("../../../../../crates/lang-std/koven/time/time.ko"),
     ),
 ];
 
@@ -221,6 +225,13 @@ fn authorize(
         "koven/algorithms/transforms.ko" | "koven/algorithms/iteration.ko" => types
             .authorize_range_extension_source(sources, id)
             .map_err(message),
+        // L6b：与 CLI 一致，time 源授予时间原语与可信扩展身份。
+        "koven/time/time.ko" => {
+            types.authorize_time_source(sources, id).map_err(message)?;
+            types
+                .authorize_range_extension_source(sources, id)
+                .map_err(message)
+        }
         other => Err(format!("unknown standard source {other}")),
     }
 }
