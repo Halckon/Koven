@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md)（Linux x86_64 + glibc 动态链接，平台适配层直接调用宿主接口） |
-| 阻塞项 | 无 Guide 阻塞（Guide v0.97）；macOS 上 backlog 满时 connect 不挂起（#921 CI 实测两例均 `skip:`），改用 pf 丢 SYN 的定向步骤（§9、§10），Kani 待 CI |
+| 阻塞项 | 无 Guide 阻塞（Guide v0.97）；macOS 上 backlog 满时 connect 不挂起（#921 CI 实测两例均 `skip:`），改用 pf 丢 SYN 的定向步骤后两例在 macOS CI 真正跑到并通过（§9、§10），Kani 待 CI |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 是（Guide v0.97）：`koven.net` 新增七个带 `timeout: koven.time.Duration` 的公开重载与 `NetErrorKind.TimedOut`（第十一个 case） |
 | 开发分支 | 公开步骤：`feature/spec-1034-timeouts-public`（基于 main `d01aad7a5`，启用前合入 main `dd519fc38`）。运行时步骤：`feature/net3-timeouts`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1033 一起合入集成分支 `feature/net3`。合流后带时限的 connect 与 receive 携带 scope：`netTcpConnectTimed` 的端点字同 `netTcpConnect` 为 Long（`scope << 32 | family << 16 | port`，同一 `encode_endpoint` 写 `sin6_scope_id`，`netTimedConnect` 先做与 `TcpStream.connect` 相同的 scope 检查），`netReceiveFromTimed` 用 24 字节来源数组（`[19..23)` scope、`[23]` 截断）并按 `netDecodeAddr` 解码 `V6Scoped`；Kani 标签由 55–60 重排为 50–55；运行时步骤已随 NET3 集成分支经 #913 合入 main（`8b2ae43a5`，Guide v0.94，超时仍只有运行时） |
@@ -160,8 +160,9 @@ case `NetErrorKind.TimedOut`，没有动运行时（§3.4），Guide v0.97 启�
       stderr 为空（CI 的 `--linux` 不含 net 程序集，同 SPEC-1031）。
 - [x] connect 超时恰好关闭一次（手动 strace，见 §10）。
 - [x] macOS arm64：`native_cli net_timeout` 两入口与 `net_timeout_leaks`（`leaks --atExit` 6 程序 × 2 入口 0 泄漏）：#921 CI 通过；connect 超时两例在该 CI 上均为 `skip:`（§10）。
-- [ ] macOS arm64 connect 超时真正跑到：定向步骤「Connect timeout stall via pf (SPEC-1034, macOS)」以 pf 丢弃发往回环端口
-      47391 的 SYN 并设 `KOVEN_STALLED_CONNECT_PORT`，两例不挂起即失败：待开发分支 `feature/spec-1034-macos-connect-stall` 的 CI。
+- [x] macOS arm64 connect 超时真正跑到：定向步骤「Connect timeout stall via pf (SPEC-1034, macOS)」以 pf 丢弃发往回环端口
+      47391 的 SYN 并设 `KOVEN_STALLED_CONNECT_PORT`，两例不挂起即失败：开发分支 `feature/spec-1034-macos-connect-stall`
+      的 CI 两例通过且未跳过（§10）。
 - [x] 防挂死：两个测试入口以 60 秒看门狗运行子进程（`test_support::output_within`，超时杀掉子进程并带已收集的
       输出失败），C 驱动与垫片另设 `alarm(90)` 兜底，测试进程被外部杀掉时不留孤儿进程。
 
@@ -310,4 +311,4 @@ connect 超时此前未真正跑到。本分支加 `KOVEN_STALLED_CONNECT_PORT` 
 | 不设变量：`cargo test --locked -p lang-cli --test native_cli net_timeout::connect_timeout -- --show-output`、`cargo test --locked -p lang-codegen --features loan-observation-test-support --lib llvm::runtime::net::deadline::tests::timed_connect_publishes -- --show-output` | 1、1 passed（Linux backlog 路径，未打印 `skip:`） | Linux x86_64 |
 | `iptables -I INPUT -i lo -p tcp --dport 47391 --tcp-flags SYN,ACK,RST SYN -j DROP` 后设 `KOVEN_STALLED_CONNECT_PORT=47391` 跑同两例 | 1、1 passed；`native_cli` 打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391` | 本机以 iptables 代替 pf 验证变量路径 |
 | 删去规则、保留变量再跑同两例 | 两例均失败：`KOVEN_STALLED_CONNECT_PORT=47391 does not stall connect`（不再跳过） | 负向对照 |
-| macOS：定向步骤「Connect timeout stall via pf (SPEC-1034, macOS)」 | 未运行 | **待 CI** |
+| macOS：定向步骤「Connect timeout stall via pf (SPEC-1034, macOS)」（workflow_dispatch run 50353805929，Targeted Tests (macos-15) 作业 155339503322，头 `5bb6caf56`） | `pfctl -s rules` 显示 `block drop quick on lo0 inet proto tcp from any to 127.0.0.1 port = 47391`；`native_cli` 一例 1 passed，打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391`，耗时 6.78 s（#921 跳过时 0.00 s）；`deadline` 一例 1 passed，未打印 `skip:`（设变量时不挂起即失败）；退出时恢复 `/etc/pf.conf`、`pf disabled`。整轮 19 作业成功、1 个按条件跳过 | — |
