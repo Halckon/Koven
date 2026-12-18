@@ -98,7 +98,7 @@ fn distinct_source_counter_syntax_stays_outside_production_selection() {
 }
 
 #[test]
-fn actual_unit_rejection_cannot_publish_candidate_authority() {
+fn distinct_source_candidate_publishes_no_counter_authority() {
     use crate::{
         name_resolution::{
             SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names,
@@ -106,7 +106,9 @@ fn actual_unit_rejection_cannot_publish_candidate_authority() {
         ownership_checking::check_compilation_unit_ownership,
         type_checking::{check_compilation_unit_types, standard_environments},
     };
-    for (source, accepted) in [
+    // v0.94 起两种源码都由通用 R-loop 接受（SPEC-1021）；只有同源的计数分支取得 no-carry
+    // 证明权限，异源候选不发布。
+    for (source, candidate) in [
         (SOURCE.to_owned(), false),
         (SOURCE.replace("view(right)", "view(left)"), true),
     ] {
@@ -144,14 +146,14 @@ fn actual_unit_rejection_cannot_publish_candidate_authority() {
             #[cfg(not(feature = "loan-observation-test-support"))]
             let products = [analyze()];
             for owned in products {
-                assert_eq!(owned.diagnostics().is_empty(), accepted);
+                assert!(owned.diagnostics().is_empty());
                 assert!(owned.no_carry_loops().is_empty());
                 assert!(owned.no_carry_branches().is_empty());
                 assert_eq!(
                     owned.no_carry_counter_branches().len(),
-                    usize::from(accepted)
+                    usize::from(candidate)
                 );
-                if accepted {
+                if candidate {
                     let fact = &owned.no_carry_counter_branches()[0];
                     assert!(owned.owns_no_carry_counter_branch(fact));
                     assert!(!owned.owns_no_carry_branch(fact.pair()));
@@ -164,15 +166,10 @@ fn actual_unit_rejection_cannot_publish_candidate_authority() {
                         fact.pair().arms()[1].binding()
                     );
                 } else {
-                    assert!(
-                        owned
-                            .diagnostics()
-                            .iter()
-                            .any(|d| d.code().to_string() == "L0164")
-                    );
-                    assert!(owned.borrow_results().bindings().is_empty());
+                    // 异源分支的两个借用局部仍按通用规则发布，只是不取得计数分支证明。
+                    assert_eq!(owned.borrow_results().bindings().len(), 2);
                 }
-                assert_eq!(owned.validate().is_ok(), accepted);
+                assert!(owned.validate().is_ok());
             }
         }
     }

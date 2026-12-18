@@ -13,6 +13,7 @@ mod closure;
 mod closure_lifecycle_probe;
 mod construction;
 mod loan_producers;
+mod loop_borrow_source;
 mod loop_spans;
 mod nested_borrow_return;
 mod neutral_guard;

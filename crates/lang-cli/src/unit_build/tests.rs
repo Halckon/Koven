@@ -285,8 +285,7 @@ fn project_fold_uses_only_original_cleanup_rows_alongside_retained_loop() {
     };
 
     const IMPORT: &str = "import koven.algorithms.fold\n";
-    const FOLD_CALL: &str =
-        "listOf(1, 2, 3).fold(0) { acc, x -> trace = trace * 10 + x; acc - x }";
+    const FOLD_CALL: &str = "listOf(1, 2, 3).fold(0) { acc, x -> trace = trace * 10 + x; acc - x }";
     const EXPECTED: &[u8] = b"callback\ndrop 0\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\ncallback\ndrop 2\njump\ndrop 2\ntransfer\ndrop 3\nfallthrough\ndone\noutside\n-6 123\n";
     let lp = include_str!(
         "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/same_generation.ko"

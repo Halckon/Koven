@@ -26,3 +26,21 @@ fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; print
 ```koven fix-collection-map
 fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size - 1) { index -> xs[index + 1] * 2 }; println("${ys[1]}") }
 ```
+
+## 循环体内的借用局部
+
+循环体内的 `borrow val`（例如每轮 `borrow val item = view(src)`）符合 Guide v0.95，但原生后端目前只为
+既有的直线 no-carry 形状接线，其余形状的构建以 `UnsupportedNode` 失败。
+
+```koven limit-loop-borrow-local
+fun view(s: String): borrow String from s = s
+fun main() { val src = "kept"; var i = 0; while (i < 2) { borrow val item = view(src); println(item); i = i + 1 } }
+```
+
+绕行：把含借用局部的循环体提成函数，循环里调用它。
+
+```koven fix-loop-borrow-local
+fun view(s: String): borrow String from s = s
+fun once(src: String) { borrow val item = view(src); println(item) }
+fun main() { val src = "kept"; var i = 0; while (i < 2) { once(src); i = i + 1 } }
+```
