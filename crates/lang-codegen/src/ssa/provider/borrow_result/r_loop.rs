@@ -7,7 +7,7 @@ use lang_frontend::ownership_checking::{
     BorrowBindingFact, BorrowBindingStorage, UnitLoanTarget, UnitPreflightFacts,
 };
 
-/// Admits a loop-body `borrow val` binding (Guide v0.94 R-loop, SPEC-1022) only when
+/// Admits a loop-body `borrow val` binding (Guide v0.95 R-loop, SPEC-1022) only when
 /// frontend ownership facts prove it is established inside a non-Map loop and every
 /// published `BorrowBindingEndFact` terminates within that enclosing loop.
 /// Legacy `no-carry` and `fresh_list_body_borrows` shapes keep their dedicated gates.
@@ -18,7 +18,8 @@ pub(super) fn is_proven_r_loop_binding<'facts>(
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
     scope_indexes: &ScopeIndexes<'facts>,
 ) -> bool {
-    if fact.storage() != BorrowBindingStorage::BorrowedStorage
+    if owned.is_experimental_two_source_handoff()
+        || fact.storage() != BorrowBindingStorage::BorrowedStorage
         || !matches!(fact.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some())
     {
         return false;

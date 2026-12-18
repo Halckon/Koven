@@ -101,6 +101,12 @@ pub trait UnitPreflightFacts: sealed::Sealed {
         None
     }
 
+    /// True only for the opt-in experimental two-source handoff, whose preflight
+    /// must keep unselected loop-body borrow locals closed.
+    fn is_experimental_two_source_handoff(&self) -> bool {
+        false
+    }
+
     /// Confirm the original closed-branch witness using the ordinary owned
     /// product's actual drop, source-loan, end and value-delivery records.
     fn closed_range_join_controls(&self) -> HashMap<UnitSymbolId, UnitExpressionId> {
