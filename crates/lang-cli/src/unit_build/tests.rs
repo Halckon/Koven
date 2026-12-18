@@ -304,7 +304,23 @@ fun main(): Unit {{
 "#
     );
 
-    for split in [false, true] {
+    let second_fold = r#"fun runSecondFold(): Unit {
+    var trace = 7
+    val r = listOf(4, 5).fold(10) { acc, x -> trace = trace * 10 + x; acc - x }
+    println("${r} ${trace}")
+}
+"#;
+    let two_call_sites = format!(
+        "{second_fold}{}",
+        fold_and_main.replace("    runFold()\n", "    runFold()\n    runSecondFold()\n")
+    );
+
+    for (split, second_call) in [(false, false), (true, false), (true, true)] {
+        let callback_source = if second_call {
+            &two_call_sites
+        } else {
+            &fold_and_main
+        };
         let directory = TemporaryDirectory::create().expect("project temporary directory");
         let root = directory.path();
         fs::create_dir(root.join("src")).expect("source root");
@@ -313,7 +329,7 @@ fun main(): Unit {{
             fs::write(loop_source, &lp).expect("loop source");
             fs::write(
                 root.join("src/z_callback.ko"),
-                format!("{IMPORT}{fold_and_main}"),
+                format!("{IMPORT}{callback_source}"),
             )
             .expect("callback source");
         } else {
@@ -344,7 +360,11 @@ fun main(): Unit {{
             link_native_object(&object, &executable, None).expect("link Project object");
             let output = Command::new(executable).output().expect("run Project");
             assert!(output.status.success(), "{output:?}");
-            assert_eq!(output.stdout, EXPECTED);
+            let mut expected = EXPECTED.to_vec();
+            if second_call {
+                expected.extend_from_slice(b"1 745\n");
+            }
+            assert_eq!(output.stdout, expected);
             assert!(output.stderr.is_empty(), "{output:?}");
         } else {
             let Err(UnitBuildError::Codegen(error)) = emitted else {

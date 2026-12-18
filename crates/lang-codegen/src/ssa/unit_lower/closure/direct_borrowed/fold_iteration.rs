@@ -18,12 +18,35 @@ pub(in crate::ssa::unit_lower) struct FoldCompanion<'a> {
     token: SourceToken,
     owner: UnitItemId,
     root: UnitSymbolId,
+    provider: UnitStatementId,
+    span: Span,
     pub(super) facts: MixedLoopFacts<'a>,
 }
 
 impl FoldCompanion<'_> {
     pub(in crate::ssa::unit_lower) fn function(&self) -> FunctionId {
         self.function
+    }
+
+    pub(in crate::ssa::unit_lower) fn span(&self) -> Span {
+        self.span
+    }
+
+    /// Each site has already proved its private hop. Only the ordinary helper
+    /// may share one companion, and only for the very same checked provider.
+    pub(in crate::ssa::unit_lower) fn same_helper(&self, other: &Self) -> bool {
+        self.function == other.function
+            && self.key == other.key
+            && self.token == other.token
+            && self.owner == other.owner
+            && self.root == other.root
+            && self.provider == other.provider
+            && self.span == other.span
+            && self
+                .facts
+                .iteration(self.provider)
+                .zip(other.facts.iteration(other.provider))
+                .is_some_and(|(left, right)| std::ptr::eq(left, right))
     }
 
     pub(in crate::ssa::unit_lower) fn for_plan(
@@ -211,6 +234,8 @@ pub(super) fn facts<'a>(
         token: helper.instance.source_token(),
         owner,
         root,
+        provider,
+        span: helper.instance.span(),
         facts,
     })
 }

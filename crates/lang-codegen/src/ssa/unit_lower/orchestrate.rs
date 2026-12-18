@@ -622,7 +622,7 @@ fn lower_unit_roots_with_display(
         alternative_owned: &alternative_owned,
         rotating: &rotating,
     };
-    let mut fold_companion = None;
+    let mut fold_companions = BTreeMap::<_, closure::direct_borrowed::FoldCompanion<'_>>::new();
     if !direct_borrowed.is_empty() {
         let plans_by_key = plans
             .iter()
@@ -637,20 +637,24 @@ fn lower_unit_roots_with_display(
             {
                 eprintln!("mixed-loop private callback variant failed at {site:?}: {error:?}");
             }
-            if let Some(row) = emitted?
-                && fold_companion.replace(row).is_some()
-            {
-                return Err(LoweringError {
-                    kind: LoweringErrorKind::InvalidModel,
-                    span: None,
-                });
+            if let Some(row) = emitted? {
+                use std::collections::btree_map::Entry;
+                match fold_companions.entry(row.function()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(row);
+                    }
+                    Entry::Occupied(entry) if entry.get().same_helper(&row) => {}
+                    Entry::Occupied(_) => {
+                        return Err(lowering_error(LoweringErrorKind::InvalidModel, row.span()));
+                    }
+                }
             }
         }
     }
     for plan in plans {
         #[cfg(test)]
         let (ordinary_id, ordinary_key) = (plan.id, plan.instance.key().clone());
-        let companion = fold_companion.take_if(|row| row.function() == plan.id);
+        let companion = fold_companions.remove(&plan.id);
         let emitted = body_context.emit(module, &mut types, plan, companion.as_ref());
         #[cfg(test)]
         if mixed_loop.is_some()
@@ -663,11 +667,8 @@ fn lower_unit_roots_with_display(
         }
         emitted?;
     }
-    if fold_companion.is_some() {
-        return Err(LoweringError {
-            kind: LoweringErrorKind::InvalidModel,
-            span: None,
-        });
+    if let Some(row) = fold_companions.values().next() {
+        return Err(lowering_error(LoweringErrorKind::InvalidModel, row.span()));
     }
     let thunks = callable_plans
         .values()
