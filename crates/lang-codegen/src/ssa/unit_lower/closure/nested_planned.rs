@@ -226,6 +226,7 @@ pub(in crate::ssa::unit_lower) fn lower(
             };
             Ok(RefineCapture {
                 symbol,
+                unit_ty: desc.ty(),
                 ty,
                 checked_callable_layout: false,
                 captured_view: None,

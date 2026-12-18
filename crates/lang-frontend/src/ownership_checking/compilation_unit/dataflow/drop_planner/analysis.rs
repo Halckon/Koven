@@ -353,6 +353,11 @@ pub(super) fn finish_analyzed_planner(
         mixed_break_completed: planner.mixed_break_completed,
         comma_when: planner.comma_when.into_receipts(),
         alternative_terminals: planner.alternative_terminals,
+        thin_owned_deliveries: planner
+            .thin_owned_deliveries
+            .into_values()
+            .flatten()
+            .collect(),
         pending_owned_aborts: planner.pending_owned_abort.into_plans(),
         replacement_choices: planner
             .replacement_choice

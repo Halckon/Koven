@@ -1,5 +1,6 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
 mod nested;
+pub(in crate::ssa) mod relay;
 mod rhs;
 mod swap;
 pub(crate) use nested::Nested;
@@ -35,6 +36,7 @@ pub(crate) struct Worker {
     pub(crate) locals: Option<[UnitSymbolId; 3]>,
     pub(crate) rhs: Option<Rhs>,
     pub(crate) nested: Option<Nested>,
+    pub(in crate::ssa) forward: Option<relay::Forward>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,12 +73,26 @@ impl Worker {
     }
 }
 
+/// Provisional source selection without any physical closure layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct ScalarSnapshotSelection {
+    pub(in crate::ssa) initializer: UnitExpressionId,
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) ty: UnitTypeId,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) ordinal: usize,
     pub(crate) argument: UnitExpressionId,
     pub(crate) moved: UnitSymbolId,
     pub(crate) formation: UnitExpressionId,
+    /// The accepted worker's exact formal, not the signature's function type alone.
+    pub(crate) formal: UnitSymbolId,
+    /// For a single capture, retain the complete checked environment input row.
+    /// Multi-capture workers keep their current selected-effect verification.
+    pub(crate) single_capture: Option<UnitClosureCaptureDescriptor>,
+    pub(in crate::ssa) scalar_snapshot: Option<ScalarSnapshotSelection>,
 }
 
 /// The source-qualified AST and the same typed and ownership facts used to
@@ -104,6 +120,14 @@ impl Evidence {
         rows: &'a [UnitDropFact],
         symbol: UnitSymbolId,
     ) -> Option<&'a UnitDropFact> {
+        self.unique_named_row(rows, symbol).map(|(_, row)| row)
+    }
+
+    pub(super) fn unique_named_row<'a>(
+        &self,
+        rows: &'a [UnitDropFact],
+        symbol: UnitSymbolId,
+    ) -> Option<(usize, &'a UnitDropFact)> {
         let indexed = self.drops.get_or_init(|| {
             let mut index = HashMap::new();
             for (ordinal, drop) in rows.iter().enumerate() {
@@ -116,7 +140,8 @@ impl Evidence {
             }
             index
         });
-        rows.get((*indexed.get(&symbol)?)?)
+        let ordinal = (*indexed.get(&symbol)?)?;
+        Some((ordinal, rows.get(ordinal)?))
     }
 
     fn unique_move<'a>(
@@ -339,6 +364,7 @@ pub(super) fn worker(
             locals: None,
             rhs: None,
             nested: None,
+            forward: None,
         },
     )
 }
@@ -429,6 +455,7 @@ pub(super) fn delivery(
     call: &UnitCallDescriptor,
     worker: Worker,
     ordinal: usize,
+    names: &ValidatedCompilationUnitNames,
 ) -> Option<Delivery> {
     let &CheckedSource {
         source,
@@ -566,23 +593,116 @@ pub(super) fn delivery(
     // The selected-effect check rechecks the actual SSA layout and thunk; here
     // reject borrowed/mixed environments before building a private call edge.
     let mut roots = BTreeSet::new();
+    let mut single_capture = None;
+    let mut scalar_snapshot = None;
     for capture in evidence.capture_rows(owned.captures(), formation) {
         let UnitClosureCaptureSource::Symbol(backing) = capture.source() else {
             return None;
         };
         if backing.source_unit() != source
             || capture.mode() != ClosureCaptureMode::Owned
-            || capture.effect() != ClosureCaptureEffect::Move
             || capture.borrow_kind().is_some()
             || !roots.insert(backing)
         {
             return None;
         }
+        match capture.effect() {
+            ClosureCaptureEffect::Move => {}
+            ClosureCaptureEffect::Copy
+                if owners == 1
+                    && ordinal == 0
+                    && !provider
+                    && worker.rhs.is_none()
+                    && worker.nested.is_none()
+                    && typed.types().get(capture.ty())
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    && typed.symbol_type(backing) == Some(capture.ty()) =>
+            {
+                scalar_snapshot = Some(ScalarSnapshotSelection {
+                    initializer: immutable_runtime_snapshot(
+                        proof,
+                        names,
+                        backing,
+                        formation,
+                        capture.ty(),
+                    )?,
+                    root: backing,
+                    ty: capture.ty(),
+                });
+            }
+            _ => return None,
+        }
+        single_capture = (roots.len() == 1).then_some(*capture);
+    }
+    if scalar_snapshot.is_some() && roots.len() != 1 {
+        return None;
     }
     (!roots.is_empty()).then_some(Delivery {
         ordinal,
         argument,
         moved: place.root(),
         formation,
+        formal: owner.formal,
+        single_capture,
+        scalar_snapshot,
+    })
+}
+
+/// Prove the source binding separately from its capture effect. A copy of an
+/// immutable runtime Int is not a move, a borrowed loan, or a second holder.
+fn immutable_runtime_snapshot(
+    proof: &CheckedSource<'_>,
+    names: &ValidatedCompilationUnitNames,
+    backing: UnitSymbolId,
+    formation: UnitExpressionId,
+    int: UnitTypeId,
+) -> Option<UnitExpressionId> {
+    let source = names.names().source_units().get(proof.source.index())?;
+    if source.source_unit() != proof.source {
+        return None;
+    }
+    let ast = proof.parsed.ast();
+    let formation = ast.expressions().get(formation.expression()).ok()?;
+    let mut names = proof.evidence.local_names.borrow_mut();
+    let names = names
+        .entry(proof.source)
+        .or_insert_with(|| swap::Names::new(proof.source, source.resolution()));
+    ast.statements().iter().find_map(|(_, statement)| {
+        let Statement::LocalVariable { declaration } = statement.payload() else {
+            return None;
+        };
+        let Ok(declaration) = ast.items().get(*declaration) else {
+            return None;
+        };
+        let Item::Variable {
+            kind: VariableKind::Val,
+            name: NameMarker::Present(marker),
+            initializer,
+            ..
+        } = declaration.payload()
+        else {
+            return None;
+        };
+        if names.binder(*marker) != Some(backing)
+            || declaration.span().end() > formation.span().start()
+        {
+            return None;
+        }
+        let initializer = UnitExpressionId::new(proof.source, *initializer);
+        proof
+            .typed
+            .call(initializer)
+            .is_some_and(|call| {
+                matches!(
+                    call.target(),
+                    lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+                ) && call.arguments().is_empty()
+                    && call.receiver().is_none()
+                    && call.borrow_return().is_none()
+                    && !call.aborts()
+                    && call.return_type() == int
+                    && proof.owned.call_may_dispatch(initializer) == Some(true)
+            })
+            .then_some(initializer)
     })
 }

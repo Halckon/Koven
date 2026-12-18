@@ -342,7 +342,7 @@ pub use compilation_unit::ScopedNestedCallableReceipt;
 #[doc(hidden)]
 pub use compilation_unit::SealedNullableLoop;
 
-pub use compilation_unit::UnitPendingOwnedCallable;
+pub use compilation_unit::{UnitPendingOwnedCallable, UnitThinOwnedDelivery};
 
 mod mixed_loop_cleanup;
 pub(crate) use mixed_loop_cleanup::prepare_final_unit;

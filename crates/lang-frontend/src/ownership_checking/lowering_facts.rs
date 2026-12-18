@@ -209,6 +209,19 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// This caller temporary was transferred at real normal call return.
+    /// This witness cannot authorize callee cleanup or choose the physical ABI.
+    #[doc(hidden)]
+    fn thin_owned_delivery_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
+    /// A checked ordinary normal-return relay. This does not authorize any native route.
+    #[doc(hidden)]
+    fn thin_owned_forward_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
     /// Exact checked concrete pending-owned handoff on this qualified call.
     fn pending_owned_callable_at(
         &self,

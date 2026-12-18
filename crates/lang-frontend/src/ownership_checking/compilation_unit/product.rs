@@ -1,4 +1,5 @@
 //! Unit ownership fact publication, provenance, queries and validation.
+mod callable;
 mod mixed_loop_drop_rows;
 mod validation;
 use super::*;
@@ -184,8 +185,10 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
-        // Keep the public rejection boundary even though covered administrative
-        // markers no longer suppress unrelated planner products.
+        let ordinary_raw = raw_complete
+            && dataflow.prepared_partial_resources.is_empty()
+            && dataflow.prepared_loop_resources.is_empty();
+        // Covered administrative markers must not suppress unrelated planner products.
         let covered_resource_markers = dataflow
             .prepared_partial_resources
             .values()
@@ -234,6 +237,15 @@ impl CompilationUnitOwnership {
                 Default::default()
             },
             comma_when,
+            thin_owned_deliveries: if successful && ordinary_raw {
+                dataflow::drop_planner::publish_thin_owned_deliveries(
+                    dataflow.thin_owned_deliveries,
+                    &dataflow.callable_provenance,
+                    typed,
+                )
+            } else {
+                Default::default()
+            },
             pending_owned_aborts: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .pending_owned_aborts
@@ -959,36 +971,5 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact] {
         &self.conditional_receiver_drops
-    }
-
-    /// 返回 lambda/source 顺序稳定的 capture 输入事实。
-    #[must_use]
-    pub fn captures(&self) -> &[UnitClosureCaptureDescriptor] {
-        &self.captures
-    }
-
-    /// 返回指定 source-qualified lambda 的 capture 输入事实。
-    pub fn captures_of(
-        &self,
-        lambda: UnitExpressionId,
-    ) -> impl Iterator<Item = &UnitClosureCaptureDescriptor> {
-        self.captures
-            .iter()
-            .filter(move |capture| capture.lambda() == lambda)
-    }
-
-    /// 查询具体 lambda environment 的能力事实。
-    #[must_use]
-    pub fn closure(&self, expression: UnitExpressionId) -> Option<UnitClosureDescriptor> {
-        self.closures
-            .iter()
-            .copied()
-            .find(|closure| closure.expression() == expression)
-    }
-
-    /// 返回 source/lambda 顺序稳定的 closure environment 能力事实。
-    #[must_use]
-    pub fn closures(&self) -> &[UnitClosureDescriptor] {
-        &self.closures
     }
 }

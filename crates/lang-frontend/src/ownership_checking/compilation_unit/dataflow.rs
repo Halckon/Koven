@@ -197,6 +197,7 @@ pub(super) fn analyze(
     let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
+    let mut thin_owned_deliveries = Vec::new();
     let mut pending_owned_aborts = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
@@ -392,6 +393,7 @@ pub(super) fn analyze(
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
+        thin_owned_deliveries.extend(drop_analysis.thin_owned_deliveries);
         pending_owned_aborts.extend(drop_analysis.pending_owned_aborts);
         no_carry.extend(checker.finish_no_carry_proofs(&drop_analysis.no_carry)?);
         nullable_whens.extend(checker.nullable_whens.finish()?);
@@ -706,6 +708,7 @@ pub(super) fn analyze(
         previous_picks.clear();
         comma_when.clear();
         alternative_terminals.clear();
+        thin_owned_deliveries.clear();
         pending_owned_aborts.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
@@ -729,6 +732,13 @@ pub(super) fn analyze(
         map_callback_choices.clear();
         callback_prefixes.clear();
     }
+    drop_planner::retain_direct_only_relays(
+        &mut thin_owned_deliveries,
+        typed,
+        names,
+        &parsed_sources,
+        &callable_provenance,
+    );
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
     // projection, but no sealed loop/B capability may survive global rejection.
     owner_observations = super::owner_transport::publish_observations(
@@ -759,6 +769,7 @@ pub(super) fn analyze(
         mixed_owned_wrappers,
         comma_when,
         alternative_terminals,
+        thin_owned_deliveries,
         pending_owned_aborts,
         owned_conditional_aliases,
         nested_callable_choices,

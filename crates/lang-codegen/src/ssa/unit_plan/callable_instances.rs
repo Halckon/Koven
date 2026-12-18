@@ -6,7 +6,9 @@ use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
 mod scoped_borrowed;
 mod scoped_calls;
+mod thin_owned;
 pub(in crate::ssa) use scoped_borrowed::{BorrowedCallbackCustody, BorrowedForward};
+pub(in crate::ssa) use thin_owned::{ThinOwnedExit, ThinOwnedWorker};
 
 use runtime_callback_scope::{BorrowedArmIndex, RuntimeCallbackScope};
 
@@ -65,6 +67,9 @@ pub(crate) struct UnitCallablePlan {
     routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
     pending_owned: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, [PendingOwnedArm; 2]>>,
     pending_owned_instances: BTreeSet<UnitFunctionInstanceKey>,
+    thin_owned_workers: BTreeMap<UnitFunctionInstanceKey, ThinOwnedWorker>,
+    thin_owned_callers: BTreeSet<SourceToken>,
+    thin_owned_declarations: BTreeSet<DeclarationId>,
     scoped_workers: BTreeMap<UnitFunctionInstanceKey, super::scoped_owned::Worker>,
     scoped_sites: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, ScopedCallSite>>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
@@ -408,7 +413,8 @@ impl<'a> CallablePlanner<'a> {
         }
         let callable = unit_callable_signature(self.typed, key.target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let pending = self.plan.is_pending_owned_instance(key);
+        let pending =
+            self.plan.is_pending_owned_instance(key) || self.plan.thin_owned_worker(key).is_some();
         let specialized = if pending {
             let [(0, token)] = key.callable_arguments() else {
                 return Err(lowering_error(LoweringErrorKind::MissingFact, span));
@@ -461,6 +467,9 @@ impl<'a> CallablePlanner<'a> {
             // The two authenticated instances are already queued; never queue
             // the unspecialized resolved key or publish a joined ordinary route.
             return Ok(false);
+        }
+        if self.plan_thin_owned(caller, substitutions, call, resolved, pending, span)? {
+            return Ok(true);
         }
         let dispatches = self.owned.call_may_dispatch(call.expression()) != Some(false);
         let current = self

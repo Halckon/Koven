@@ -1,4 +1,10 @@
 //! Evaluated call/interpolation operands remain owned until completion or control transfer.
+mod thin_owned_delivery;
+pub use thin_owned_delivery::UnitThinOwnedDelivery;
+pub(in crate::ownership_checking::compilation_unit) use thin_owned_delivery::{
+    publish_thin_owned_deliveries, retain_direct_only_relays,
+};
+
 use super::{
     DropExpressionUse, DropPlanner, OwnedThis, OwnershipCheckingError, PlannerDropFact,
     PlannerDropPoint, PlannerDropTarget, UnitCallArgumentOwnershipKind, ValueState,
@@ -554,6 +560,12 @@ impl DropPlanner<'_, '_> {
                 continue;
             }
             let mut pending = state.pending_temporaries.remove(index);
+            if let Some(receipt) = UnitThinOwnedDelivery::removed(self.checker, &pending, point) {
+                self.thin_owned_deliveries
+                    .entry(receipt.call())
+                    .and_modify(|prior| *prior = None)
+                    .or_insert(Some(receipt));
+            }
             if let Some(carrier) = pending.owned_callable_carrier.as_ref()
                 && pending.transfers_at_call
                 && let PendingOwner::Temporary(operand) = pending.target

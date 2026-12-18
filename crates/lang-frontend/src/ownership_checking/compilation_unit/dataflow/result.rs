@@ -10,6 +10,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
     pub(in crate::ownership_checking::compilation_unit) indexed_copy_reads:
         BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(in crate::ownership_checking::compilation_unit) thin_owned_deliveries:
+        Vec<super::drop_planner::UnitThinOwnedDelivery>,
     pub(in crate::ownership_checking::compilation_unit) pending_owned_aborts:
         Vec<super::drop_planner::pending_owned_abort::UnitPendingOwnedCallable>,
     pub(in crate::ownership_checking::compilation_unit) conditional_break_pending:
@@ -165,6 +167,7 @@ impl Analysis {
         diagnostic: Diagnostic,
     ) -> Self {
         Self {
+            thin_owned_deliveries: Vec::new(),
             pending_owned_aborts: Vec::new(),
             conditional_break_pending: Default::default(),
             named_direct: Default::default(),
