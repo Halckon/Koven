@@ -264,7 +264,7 @@ fun main(): Unit {
         .iter()
         .find_map(|(_, node)| {
             let span = node.span();
-            (span.start() as usize == start && sources.slice(span) == Ok("source")).then_some(span)
+            (span.start() == start && sources.slice(span) == Ok("source")).then_some(span)
         })
         .expect("authored List Fold provider operand");
     let provider = typed

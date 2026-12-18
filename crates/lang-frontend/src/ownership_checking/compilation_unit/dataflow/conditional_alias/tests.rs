@@ -492,7 +492,7 @@ fun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
                 .map(|l| fixture.sources.slice(l.origin).unwrap()),
             ["xs", "ys"]
         );
-        for branch in 0..2 {
+        for (branch, skipped_holder) in skipped_holders.iter().enumerate() {
             let skipped = 1 - branch;
             let entry = Point::BranchEntry {
                 control: site.split,
@@ -503,12 +503,9 @@ fun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
                 branch,
             };
             let taken = &site.arms[branch];
-            assert_eq!(skipped_holders[branch].point(), entry);
-            assert_eq!(
-                skipped_holders[branch].target(),
-                Target::Named(holders[skipped])
-            );
-            assert!(raw.drops.contains(&skipped_holders[branch]));
+            assert_eq!(skipped_holder.point(), entry);
+            assert_eq!(skipped_holder.target(), Target::Named(holders[skipped]));
+            assert!(raw.drops.contains(skipped_holder));
             let rows = raw
                 .drops
                 .iter()
