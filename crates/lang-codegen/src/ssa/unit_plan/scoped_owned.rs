@@ -1,6 +1,6 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
 mod nested;
-pub(super) mod relay;
+pub(in crate::ssa) mod relay;
 mod rhs;
 mod swap;
 pub(crate) use nested::Nested;
@@ -36,6 +36,7 @@ pub(crate) struct Worker {
     pub(crate) locals: Option<[UnitSymbolId; 3]>,
     pub(crate) rhs: Option<Rhs>,
     pub(crate) nested: Option<Nested>,
+    pub(in crate::ssa) forward: Option<relay::Forward>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +364,7 @@ pub(super) fn worker(
             locals: None,
             rhs: None,
             nested: None,
+            forward: None,
         },
     )
 }

@@ -3,8 +3,16 @@ use super::*;
 use lang_frontend::{name_resolution::DeclarationId, type_checking::UnitCallTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct Forward {
+    pub(in crate::ssa) actual: UnitExpressionId,
+    pub(in crate::ssa) target: DeclarationId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ssa::unit_plan) struct Nomination {
     pub(in crate::ssa::unit_plan) ingress: Delivery,
+    pub(in crate::ssa::unit_plan) ingress_parameter_span: Span,
+    pub(in crate::ssa::unit_plan) actual: UnitExpressionId,
     pub(in crate::ssa::unit_plan) forward: UnitExpressionId,
     pub(in crate::ssa::unit_plan) terminal: DeclarationId,
     pub(in crate::ssa::unit_plan) terminal_worker: Worker,
@@ -141,11 +149,14 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
         locals: None,
         rhs: None,
         nested: None,
+        forward: None,
     };
     let ingress = delivery(proof, ingress, ingress_slot, 0, names)?;
     ingress.scalar_snapshot?;
     Some(Nomination {
         ingress,
+        ingress_parameter_span: parameter.span(),
+        actual,
         forward,
         terminal,
         terminal_worker,
@@ -228,11 +239,12 @@ fun main(): Unit {
     val snapshot = runtimeValue()
     val callback: move () -> Unit = move { val observed = snapshot }
     relay(callback)
+    println("${snapshot}")
 }
 "#;
 
     #[test]
-    fn scalar_relay_nomination_authenticates_real_ingress_and_stays_non_emitting() {
+    fn scalar_relay_uses_same_carrier_from_real_ingress_through_terminal() {
         let mut cases = vec![(SOURCE.to_owned(), true)];
         cases.push((SOURCE.replace("val used = task()", "val used = 0"), false));
         cases.push((
@@ -291,14 +303,75 @@ fun main(): Unit {
                         ingress.source_arguments(parsed).unwrap()[0].value
                     )
                 );
-                let error = unit
-                    .lower_entry(unit.declaration("main", SymbolKind::Function))
-                    .err()
-                    .expect("source nomination does not authorize lowering yet");
-                assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-                assert_eq!(
-                    unit.sources().slice(error.span.unwrap()),
-                    Ok("terminal(cb)")
+                use crate::ssa::model::{EntityId, Operation};
+                let entry = unit.declaration("main", SymbolKind::Function);
+                let (program, entry) = unit.lower_entry(entry).expect("authenticated source relay");
+                crate::ssa::verify::verify_program(&program).unwrap();
+                let module = program.module(entry.module()).unwrap();
+                let relay = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.contains(".relay.d"))
+                    .unwrap();
+                let terminal = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.contains(".terminal.d"))
+                    .unwrap();
+                let [formal] = relay.blocks[0].parameters.as_slice() else {
+                    panic!("one original formal");
+                };
+                let [direct] = relay.instructions.as_slice() else {
+                    panic!("only the forwarding call");
+                };
+                assert!(matches!(&direct.operation, Operation::DirectCall {
+                    callee, receiver: None, arguments
+                } if *callee == terminal.id() && arguments.as_slice() == [*formal]));
+                let [EntityId::Value(terminal_owner)] = terminal.blocks[0].parameters.as_slice()
+                else {
+                    panic!("one terminal owner");
+                };
+                let [invoke, drop] = terminal.instructions.as_slice() else {
+                    panic!("terminal invoke then drop");
+                };
+                assert!(
+                    matches!(invoke.operation, Operation::CallableInvoke { callable, .. } if callable == *terminal_owner)
+                );
+                assert!(
+                    matches!(drop.operation, Operation::Drop { owner } if owner == *terminal_owner)
+                );
+                let ir = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+                let relay_name = format!("@f{}.{}(", relay.id().index(), relay.name);
+                let terminal_name = format!("@f{}.{}(", terminal.id().index(), terminal.name);
+                let relay_body = ir
+                    .lines()
+                    .skip_while(|line| !line.starts_with("define ") || !line.contains(&relay_name))
+                    .take_while(|line| *line != "}")
+                    .collect::<Vec<_>>();
+                assert!(
+                    relay_body
+                        .iter()
+                        .any(|line| line.contains("notail call void")
+                            && line.contains(&terminal_name)),
+                    "{ir}"
+                );
+                assert!(
+                    relay_body
+                        .iter()
+                        .all(|line| !line.contains("llvm.lifetime.")),
+                    "{relay_body:?}"
+                );
+                let output = crate::native_tests::emit_link_and_run(
+                    "scoped-copy-relay-source.ko",
+                    &source,
+                    "main",
+                );
+                crate::native_tests::boxed_enum_tests::assert_success(&output, b"42\n");
+            } else {
+                assert!(
+                    unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+                        .is_err(),
+                    "{source}"
                 );
             }
         }

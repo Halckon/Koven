@@ -90,6 +90,65 @@ pub(in crate::ssa) fn lower_scoped_worker(
     {
         return Err(refused());
     }
+    if let Some(forward) = receipt.forward {
+        use crate::ssa::model::{Operation, Origin, TerminatorKind};
+        use crate::ssa::unit_plan::UnitFunctionInstanceKey;
+        use lang_frontend::ownership_checking::UnitCallableOrigin;
+        use lang_frontend::type_checking::UnitCallTarget;
+        let key = UnitFunctionInstanceKey::for_entry(forward.target);
+        let callee = *inputs.function_ids.get(&key).ok_or_else(refused)?;
+        let route = inputs
+            .source_plan
+            .call_site(inputs.source_token, receipt.invoke)
+            .ok_or_else(refused)?;
+        let terminal = inputs.source_plan.scoped_worker(&key).ok_or_else(refused)?;
+        let descriptor = inputs.typed.call(receipt.invoke).ok_or_else(refused)?;
+        let invocation = inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(receipt.invoke.expression())
+            .map_err(|_| refused())?;
+        if primary != 0
+            || receipt.owners() != 1
+            || receipt.invariant_provider.is_some()
+            || receipt.rhs.is_some()
+            || receipt.nested.is_some()
+            || inputs.parameters.as_slice() != [receipt.formal]
+            || parameters != [*parameter]
+            || route.dispatch_key() != Some(&key)
+            || !route.delegation().is_empty()
+            || terminal.forward.is_some()
+            || terminal.owners() != 1
+            || terminal.invariant_provider.is_some()
+            || terminal.rhs.is_some()
+            || terminal.nested.is_some()
+            || descriptor.target() != UnitCallTarget::Declaration(forward.target)
+            || receipt.invoke.source_unit() != inputs.source_unit
+            || forward.actual.source_unit() != inputs.source_unit
+            || !matches!(inputs.owned.callable_origin(forward.actual).map(|fact| fact.origin()),
+                Some(UnitCallableOrigin::Parameter(symbol)) if symbol == receipt.formal)
+        {
+            return Err(refused());
+        }
+        let origin = Origin::Source(invocation.span());
+        function
+            .append_instruction(
+                entry,
+                Operation::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments: vec![*parameter],
+                },
+                Vec::new(),
+                origin.clone(),
+            )
+            .map_err(|_| refused())?;
+        function
+            .set_terminator(entry, TerminatorKind::Return { values: Vec::new() }, origin)
+            .map_err(|_| refused())?;
+        return Ok(());
+    }
     let mut owned_formals = [(receipt.formal, physical); 2];
     for (ordinal, binding) in owned_formals.iter_mut().take(receipt.owners()).enumerate() {
         let index = receipt.argument_ordinal(ordinal).ok_or_else(refused)?;

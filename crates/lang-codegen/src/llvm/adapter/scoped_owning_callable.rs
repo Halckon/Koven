@@ -416,7 +416,25 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
     ) -> Result<(), LlvmAdapterError> {
         let packed = std::mem::take(&mut self.scoped_slots);
         if packed[0].is_none() {
-            return Err(unsupported("missing verified caller slot"));
+            let owner = crate::ssa::verify::scoped_owning_callable::checked_copy_relay_operand(
+                self.module,
+                self.function,
+                callee,
+                arguments,
+            )
+            .ok_or_else(|| unsupported("missing verified caller slot"))?;
+            if packed[1].is_some() {
+                return Err(unsupported("mixed fresh and forwarded scoped slots"));
+            }
+            let selected = self.struct_value(owner)?;
+            // The original caller still owns the only raw backing lifetime.
+            // Reuse this exact descriptor without new storage or retirement.
+            return self.emit_scoped_unit_call(
+                callee,
+                arguments,
+                results,
+                [Some((owner, selected)), None],
+            );
         }
         let operands = packed
             .each_ref()

@@ -1,4 +1,5 @@
 //! Verify the sealed carrier and restrict every use to one synchronous direct edge.
+mod copy_relay;
 mod invariant_loop;
 mod nested;
 mod rhs;
@@ -192,6 +193,16 @@ fn packed_ingress_matches(module: &Module, caller: &Function, edge: PackedIngres
         && pack.results.as_slice() == [edge.owner]
 }
 
+pub(crate) fn checked_copy_relay_operand(
+    module: &Module,
+    relay: &Function,
+    callee: crate::ssa::model::FunctionId,
+    arguments: &[EntityId],
+) -> Option<ValueId> {
+    let (target, owner, _) = copy_relay::exact_forward(module, relay)?;
+    (target == callee && arguments == [EntityId::Value(owner)]).then_some(owner)
+}
+
 pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyError>) {
     if module.scoped_owning_callable_type().is_none() {
         return;
@@ -263,12 +274,13 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
             continue;
         }
         let worker = workers.map(|ids| ids[0]);
+        let relay = worker.and_then(|_| copy_relay::exact_forward(module, function));
         if function.return_types.iter().copied().any(ct)
             || function.receiver.is_some_and(|receiver| ct(receiver.semantic_type()))
-            || worker.is_some_and(|param| {
+            || (relay.is_none() && worker.is_some_and(|param| {
                 function.instructions.iter().filter(|instruction| matches!(&instruction.operation,
                     Operation::CallableInvoke { callable, .. } if EntityId::Value(*callable) == param)).count() != 1
-            })
+            }))
         {
             report(errors, VerifyLocation::Function(function.id), Some(function.origin.clone()));
         }
@@ -353,8 +365,8 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                     arguments,
                     ..
                 } if arguments.iter().copied().any(carrier) => {
-                    worker.is_none()
-                        && sealed_calls.contains(&instruction.id)
+                    (worker.is_none() && sealed_calls.contains(&instruction.id)
+                        || relay.is_some_and(|(_, _, forward)| instruction.id == forward))
                         && instruction.results.is_empty()
                 }
                 Operation::FunctionAddress { target }
