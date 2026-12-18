@@ -37,6 +37,9 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+subgraph Gdrafts_v096["v0.96（draft）"]
+  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+end
 S0567 --> S0805
 S0927 --> S1031
 S0927 --> S1032
@@ -60,6 +63,7 @@ ARCH --> S1031
 ARCH --> S1032
 ARCH --> S1033
 ARCH --> S1034
+ARCH --> S1043
 ```
 
 ## 节点链接
@@ -88,4 +92,5 @@ ARCH --> S1034
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
+| SPEC-1043 | drafts/v0.96 | [1043-scoped-owned-int-snapshot-relay.md](drafts/v0.96/1043-scoped-owned-int-snapshot-relay.md) |
 | 已完成 Spec（876 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
