@@ -926,11 +926,8 @@ impl Checker<'_, '_> {
                     // Copy the exact active inline payload using the same enum
                     // projection as an explicit local snapshot. The outer field
                     // read continues through ordinary aggregate projection.
-                    let copies_result_payload = self.scalar(field_type)
-                        && self
-                            .inputs
-                            .owned_local_result_success_value_class(self.id(inner), owner_type)
-                        && self.enum_projection(inner);
+                    let copies_result_payload =
+                        self.selected_result_value_field(inner, owner_type, field_type);
                     if !copies_result_payload && !self.value_projection(inner) {
                         return false;
                     }

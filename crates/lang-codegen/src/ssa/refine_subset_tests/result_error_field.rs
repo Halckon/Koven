@@ -274,3 +274,199 @@ fun f(ok: Boolean): Int {
         Operation::TaggedPayloadPlace { variant: 1, .. }
     ));
 }
+
+#[test]
+fn result_success_value_class_c4_reads_before_exact_carrier_drop() {
+    use crate::ssa::model::TerminatorKind;
+
+    const SOURCE: &str = r#"
+value class Payload(val code: Int)
+fun result(ok: Boolean): Result<Payload, String> {
+    if (ok) { return Ok(Payload(42)) }
+    return Err("failure")
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    if (r is Ok) { return r.success.code }
+    return 17
+}
+"#;
+    let program = lower_refined_result(SOURCE);
+    let function = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .expect("f");
+    let instructions = &function.instructions;
+    let [project] = instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::AggregateProject { .. }))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one scalar projection from the copied value-class snapshot");
+    let Operation::AggregateProject {
+        aggregate,
+        field: 0,
+    } = project.operation
+    else {
+        panic!("exact value-class field");
+    };
+    let definition = |result| {
+        instructions
+            .iter()
+            .find(|i| i.results.as_slice() == [result])
+            .unwrap()
+    };
+    let snapshot = definition(EntityId::Value(aggregate));
+    let Operation::Read {
+        source: PlaceAccess::Place(field),
+    } = snapshot.operation
+    else {
+        panic!("copy only the active payload field");
+    };
+    let Operation::FieldPlace { base, field: 0 } = definition(EntityId::Place(field)).operation
+    else {
+        panic!("exact payload field");
+    };
+    let Operation::TaggedPayloadPlace { owner, variant: 0 } =
+        definition(EntityId::Place(base)).operation
+    else {
+        panic!("only the active Ok tag is read");
+    };
+    // The fixture creates only the one tagged carrier of this SSA type.
+    // Edges may forward it under another SSA identity.
+    let owner_ty = function.entity(EntityId::Value(owner)).unwrap().ty;
+    let carrier = |owner| function.entity(EntityId::Value(owner)).unwrap().ty == owner_ty;
+    let mut pending = vec![(function.entry_block().unwrap(), false, 0, 0)];
+    let mut exits = Vec::new();
+    while let Some((block, mut copied, mut drops, depth)) = pending.pop() {
+        assert!(depth < function.blocks.len(), "the fixture is acyclic");
+        let block = function.block(block).unwrap();
+        for &id in &block.instructions {
+            let instruction = function.instruction(id).unwrap();
+            if id == snapshot.id {
+                assert!(
+                    !copied && drops == 0,
+                    "read the payload once before carrier drop"
+                );
+                copied = true;
+            }
+            match instruction.operation {
+                Operation::Drop { owner } if carrier(owner) => drops += 1,
+                Operation::Consume { owner } | Operation::TaggedTake { owner, .. }
+                    if carrier(owner) =>
+                {
+                    panic!("the active read must not consume the carrier")
+                }
+                Operation::Read { .. } | Operation::Copy { .. } => {
+                    assert!(
+                        !instruction.results.iter().any(
+                            |result| matches!(result, EntityId::Value(value) if carrier(*value)),
+                        ),
+                        "do not copy the whole MoveOnly carrier"
+                    );
+                }
+                _ => {}
+            }
+        }
+        match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                pending.push((when_true.target, copied, drops, depth + 1));
+                pending.push((when_false.target, copied, drops, depth + 1));
+            }
+            TerminatorKind::Branch(edge) => pending.push((edge.target, copied, drops, depth + 1)),
+            TerminatorKind::Return { .. } => {
+                assert_eq!(
+                    drops, 1,
+                    "exactly one owner drop, including the Err(String) path"
+                );
+                exits.push(copied);
+            }
+            other => panic!("unexpected path in the two-return fixture: {other:?}"),
+        }
+    }
+    exits.sort_unstable();
+    assert_eq!(exits, [false, true]);
+}
+
+#[test]
+fn result_error_field_lends_only_the_selected_string_to_print() {
+    for branch in [
+        "if (r is Err) { println(r.error.message) } else {}",
+        "when (r) { is Err -> println(r.error.message); is Ok -> {} }",
+    ] {
+        let source = format!(
+            r#"
+class Failure(val code: Int, val message: String)
+fun result(ok: Boolean): Result<Int, Failure> {{
+    if (ok) {{ return Ok(17) }}
+    return Err(Failure(42, "failed"))
+}}
+fun f(ok: Boolean): Unit {{
+    val r = result(ok)
+    {branch}
+}}
+"#
+        );
+        let program = lower_refined_result(&source);
+        let instructions = &program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap()
+            .instructions;
+        assert!(
+            !instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
+        );
+        let mut tags = instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::TaggedPayloadPlace { .. }));
+        let tagged = tags.next().expect("an active payload place is projected");
+        assert!(tags.next().is_none());
+        let relevant: Vec<_> = instructions
+            .iter()
+            .filter(|i| {
+                i.block == tagged.block
+                    && matches!(
+                        i.operation,
+                        Operation::TaggedPayloadPlace { .. }
+                            | Operation::BorrowBegin { .. }
+                            | Operation::SharedHeapFieldLoan { .. }
+                            | Operation::PrintString { .. }
+                            | Operation::BorrowEnd { .. }
+                            | Operation::TaggedTake { .. }
+                    )
+            })
+            .collect();
+        let [tag, begin, child, print, end_child, end_parent] = relevant.as_slice() else {
+            panic!("unexpected active field loan chain: {relevant:?}")
+        };
+        assert!(matches!(
+            tag.operation,
+            Operation::TaggedPayloadPlace { variant: 1, .. }
+        ));
+        assert!(matches!(
+            begin.operation,
+            Operation::BorrowBegin {
+                kind: LoanKind::Shared,
+                ..
+            }
+        ));
+        let Operation::SharedHeapFieldLoan { base, field: 1 } = child.operation else {
+            panic!("second field of the active class")
+        };
+        assert_eq!(begin.results.as_slice(), &[EntityId::Loan(base)]);
+        let Operation::PrintString { value } = print.operation else {
+            panic!("print borrows the projected String")
+        };
+        assert_eq!(child.results.as_slice(), &[EntityId::Loan(value)]);
+        assert_eq!(end_child.operation, Operation::BorrowEnd { loan: value });
+        assert_eq!(end_parent.operation, Operation::BorrowEnd { loan: base });
+    }
+}
