@@ -88,6 +88,18 @@ fn thin_owned_move_callback_transfers_through_one_relay_and_one_terminal_cleanup
 }
 
 #[test]
+fn owned_callback_forward_refuses_scalar_capture_without_an_environment_contract() {
+    // A runtime Int snapshot is not an environment-free callable. The relay
+    // must not discard the captured value or replace it with a thin token.
+    let capturing = FORWARDED
+        .replacen("val value = 20", "val value = runtimeValue()", 1)
+        .replacen("relay(move { 21 })", "relay(move { value + 1 })", 1);
+    assert_ne!(capturing, FORWARDED);
+    let source = format!("{capturing}\nfun runtimeValue(): Int = 20\n");
+    assert_checked_owned_relay_refusal("thin-owned-scalar-capture-forward", &source);
+}
+
+#[test]
 fn owned_callback_forward_is_checked_but_ambiguous_tokens_leave_no_artifact() {
     // Two different formation tokens of the same function type cannot
     // share this exact one-hop receipt.
