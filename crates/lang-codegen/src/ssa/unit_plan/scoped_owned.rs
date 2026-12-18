@@ -1,5 +1,6 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
 mod nested;
+pub(super) mod relay;
 mod rhs;
 mod swap;
 pub(crate) use nested::Nested;

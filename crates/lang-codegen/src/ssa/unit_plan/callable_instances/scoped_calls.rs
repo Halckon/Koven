@@ -75,7 +75,41 @@ impl<'a> CallablePlanner<'a> {
                 &self.scoped_evidence,
                 self.names,
             )
-            .ok_or_else(refused)?
+            .ok_or_else(|| {
+                let caller_source = call.expression().source_unit();
+                let candidate = scoped_owned::relay::nominate(
+                    &scoped_owned::CheckedSource {
+                        source: caller_source,
+                        parsed: self.parsed[caller_source.index()],
+                        typed: self.typed,
+                        owned: self.owned,
+                        evidence: &self.scoped_evidence,
+                    },
+                    call,
+                    template,
+                    self.parsed[template.source_unit.index()],
+                    self.names,
+                    |terminal| {
+                        let index = self
+                            .by_target
+                            .get(&UnitCallableTarget::Declaration(terminal))?;
+                        let target = self.templates.get(*index)?;
+                        Some((target, *self.parsed.get(target.source_unit.index())?))
+                    },
+                );
+                let Some(candidate) = candidate else {
+                    return refused();
+                };
+                // Authenticated source only. Refuse at the forwarding call,
+                // never authorizing pack/relay from unjoined logical evidence.
+                let span = self.parsed[candidate.forward.source_unit().index()]
+                    .ast()
+                    .expressions()
+                    .get(candidate.forward.expression())
+                    .map(|node| node.span())
+                    .unwrap_or(span);
+                lowering_error(LoweringErrorKind::UnsupportedNode, span)
+            })?
         };
         let formations = match (worker.rhs, worker.nested) {
             (Some(rhs), None) => [Some(rhs.local), None],
