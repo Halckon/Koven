@@ -84,7 +84,16 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 receiver: None,
                 callee,
                 arguments,
-            } if self.scoped_slots[0].is_some() => {
+            } if self.scoped_slots[0].is_some()
+                || (matches!(arguments.as_slice(), [EntityId::Value(owner)] if self.is_scoped_owner(*owner))
+                    && crate::ssa::verify::scoped_owning_callable::checked_copy_relay_operand(
+                        self.module,
+                        self.function,
+                        *callee,
+                        arguments,
+                    )
+                    .is_some()) =>
+            {
                 self.lower_scoped_direct_call(*callee, arguments, &results)?;
             }
             Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {
