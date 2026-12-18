@@ -1,6 +1,6 @@
 //! Authenticate the existing physical carrier, not a second ownership ABI.
 use super::*;
-use crate::ssa::model::{Definition, FunctionId};
+use crate::ssa::model::{ClosureCaptureOperand, Definition, FunctionId};
 
 fn sole_unit_owner<'a>(
     module: &Module,
@@ -134,9 +134,32 @@ pub(super) fn exact_forward(
     let Operation::PackScopedOwningCallable { payload } = pack.operation else {
         return None;
     };
-    let EntityType::Value(layout) = driver.entity(EntityId::Value(payload))?.ty else {
+    let payload_entity = driver.entity(EntityId::Value(payload))?;
+    let (
+        EntityType::Value(layout),
+        Definition::InstructionResult {
+            instruction: formation,
+            ..
+        },
+    ) = (payload_entity.ty, payload_entity.definition)
+    else {
         return None;
     };
+    let formation = driver.instruction(formation)?;
+    let Operation::ClosureConstruct {
+        closure,
+        captures: captured,
+        ..
+    } = &formation.operation
+    else {
+        return None;
+    };
+    let [ClosureCaptureOperand::Owned(snapshot)] = captured.as_slice() else {
+        return None;
+    };
+    if *closure != layout || formation.results.as_slice() != [EntityId::Value(payload)] {
+        return None;
+    }
     let Some(SsaTypeKind::ConcreteClosure { captures, .. }) = module.type_kind(layout) else {
         return None;
     };
@@ -145,6 +168,7 @@ pub(super) fn exact_forward(
     };
     (verify_pack(module, driver, payload, &[packed_entity.ty])
         && capture.mode == ClosureCaptureMode::Owned
+        && driver.entity(EntityId::Value(*snapshot))?.ty == EntityType::Value(capture.ty)
         && module.type_kind(capture.ty)
             == Some(&SsaTypeKind::Integer {
                 bits: 32,
