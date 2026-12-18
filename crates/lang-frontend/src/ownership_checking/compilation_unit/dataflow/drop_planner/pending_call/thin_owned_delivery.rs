@@ -311,7 +311,7 @@ pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_delive
         };
         if relay.incoming.is_some()
             || receipt.declaration == relay.declaration
-            || !typed.call(call).is_some_and(|row| row.target() == UnitCallTarget::Declaration(receipt.declaration))
+            || typed.call(call).is_none_or(|row| row.target() != UnitCallTarget::Declaration(receipt.declaration))
             || !typed.signatures().declaration(receipt.declaration)
                 .and_then(|row| row.callable())
                 .is_some_and(|signature| {

@@ -650,21 +650,31 @@ fn ordinary_owning_callable_reads_one_immutable_runtime_scalar_snapshot() {
 }
 
 #[test]
-fn ordinary_owning_callable_keeps_scalar_forwarding_and_other_effects_out() {
+fn ordinary_owning_callable_keeps_scalar_multi_hop_forwarding_and_other_effects_out() {
     let mutable = DIRECT_SCALAR_SNAPSHOT.replace("val snapshot", "var snapshot");
-    let printed = DIRECT_SCALAR_SNAPSHOT.replace("val observed = snapshot", "println(snapshot)");
-    let forwarded = DIRECT_SCALAR_SNAPSHOT.replace(
-        "{ val used = cb() }",
-        "{ val used = terminal(cb) }\nfun terminal(own cb: move () -> Unit) { val used = cb() }",
+    let printed = DIRECT_SCALAR_SNAPSHOT.replace(
+        "val observed = snapshot",
+        r#"println("extra"); val observed = snapshot"#,
     );
-    for source in [mutable, printed, forwarded] {
-        assert_ne!(source, DIRECT_SCALAR_SNAPSHOT);
-        let unit = UnitSource::analyze("scoped-copy-int-refused.ko", &source).unwrap();
+    let forwarded = DIRECT_SCALAR_SNAPSHOT.replace(
+        "fun run(own cb: move () -> Unit) { val used = cb() }",
+        "fun run(own cb: move () -> Unit): Unit { relay(cb) }\n\
+         fun relay(own cb: move () -> Unit): Unit { terminal(cb) }\n\
+         fun terminal(own cb: move () -> Unit) { val used = cb() }",
+    );
+    for (label, source) in [
+        ("mutable", mutable),
+        ("print effect", printed),
+        ("two hops", forwarded),
+    ] {
+        assert_ne!(source, DIRECT_SCALAR_SNAPSHOT, "{label}");
+        let unit = UnitSource::analyze("scoped-copy-int-refused.ko", &source)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
         unit.assert_frontend_clean();
         assert!(
             unit.lower_entry(unit.declaration("main", SymbolKind::Function))
                 .is_err(),
-            "{source}"
+            "{label}: {source}"
         );
     }
 }
