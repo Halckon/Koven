@@ -272,6 +272,8 @@ mod process_exit;
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]
 mod thread_native;
+#[path = "native_cli/time_and_math_props.rs"]
+mod time_and_math_props;
 
 use std::{
     ffi::OsStr,

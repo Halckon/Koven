@@ -60,8 +60,10 @@ impl Checker<'_, '_> {
                     .get(expression)
                     .ok()?;
                 match node.payload() {
-                    Expression::This => self.receiver_serves(mode),
-                    Expression::Name => {
+                    Expression::This if self.inputs.receiver.is_some() => {
+                        self.receiver_serves(mode)
+                    }
+                    Expression::Name | Expression::This => {
                         let symbol = self.reference(expression)?;
                         if !self.known.contains(&symbol) {
                             return None;

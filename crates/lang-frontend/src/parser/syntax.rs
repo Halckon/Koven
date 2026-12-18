@@ -269,13 +269,15 @@ pub struct CarrierReturnSyntax {
     pub source: BorrowReturnSource,
 }
 
-/// 顶层扩展函数的显式 receiver 类型与分隔符。
+/// 顶层扩展函数或扩展属性的显式 receiver 类型与分隔符。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtensionReceiverSyntax {
     /// receiver 的唯一 TypeRef；mode 复用 DeclarationModifiers。
     pub type_ref: TypeRefId,
-    /// receiver 与函数名之间的真实 `.`。
+    /// receiver 与成员名之间的真实 `.`。
     pub dot_span: Span,
+    /// `true` 表示 `val [type_params] R.name: T get() = e` 扩展属性，`false` 表示扩展函数。
+    pub is_property: bool,
 }
 
 /// 普通借用结果的唯一源码来源。

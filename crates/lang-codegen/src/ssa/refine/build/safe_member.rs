@@ -186,7 +186,7 @@ impl Builder<'_, '_> {
     }
 
     /// 字段本身可空时结果即字段值；否则包成可空。
-    fn wrap_safe_result(
+    pub(super) fn wrap_safe_result(
         &mut self,
         value: Slot,
         field_value: SsaTypeId,

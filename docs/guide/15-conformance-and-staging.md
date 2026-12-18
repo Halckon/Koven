@@ -1,12 +1,12 @@
-# Koven v0.95：一致性、Phase 与实施边界
+# Koven v0.96：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.95） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.96） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.95 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.96 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
-真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在本语言 v1 中不支持**，和用户源码中的扩展函数（Phase 2 报 L0176；可信标准源的扩展见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：属性访问始终直接对应存储字段，不允许拦截读写。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
+真实 Kotlin 的 `val x: Int get() = ...` / `var y: Int set(value) { ... }`（自定义属性访问器）**在用户源码中不支持**，和用户源码中的扩展声明（Phase 2 报 L0176；可信标准源的扩展函数与无存储只读扩展属性见[可信扩展声明](05-declarations-callables.md#可信扩展声明)）一样列入“去掉的语法糖”清单：用户声明的属性访问始终直接对应存储字段，不允许拦截读写；可信标准源的只读扩展属性为无存储 getter 调用。原因：自定义访问器要求类型检查器处理访问器返回类型与声明属性类型的一致性校验、`field` 关键字访问底层存储等额外机制，复杂度收益比低，与“去掉语法糖、保留核心”的项目定位一致。
 
 ## 动态分发与匿名对象边界
 
@@ -501,7 +501,7 @@ v0.90 继承 v0.89：新增非空 [`mapOf(p1, ..., pn)` / `mutableMapOf(...)`](1
 （预声明构造；expected 流入直接写出的 `a to b`，否则首个完整 `Pair` 定型；先全部求值再按序插入，重复键替换键与值、位置不变、旧键值各析构一次）
 与 [`koven.system.exitProcess(status: Int): Nothing`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)
 （不跑析构、不 join、不额外刷新；Linux/macOS 观察低 8 位；`kovenc test` 中记为 `exited`）。不新增语法与诊断码。
-Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，现已随 E3 交付，单文件与项目两个入口均可原生构建运行（见 [SPEC-0968](../specs/active/0968-non-empty-map-of.md)）。
+Phase 2 覆盖构造定型与标准源授权，Phase 4/5 覆盖 Map 构造 lowering、进程退出原语与测试监督。非空 mapOf 的 native 构建依赖 E3 拆分泛型 value class，现已随 E3 交付，单文件与项目两个入口均可原生构建运行（见 [SPEC-0968](../archive/specs/0968-non-empty-map-of.md)）。
 
 ## v0.91 启用边界
 
@@ -560,3 +560,16 @@ v0.95 继承 v0.94，放开[循环体内的借用局部](10-ownership-borrowing-
 element binding 本身，新借用是本轮 element loan 的子 loan，source loan 保留到 provider 结束。条件建立、被闭包捕获、
 可重绑定、来源不能证明，以及 Map 解构、value class 解构分量、element 投影与其他 provider 的 binding 作来源，继续
 以 L0164 拒绝。不新增语法与诊断码；Phase 3 所有权检查（[SPEC-1021](../archive/specs/1021-loop-borrow-locals-r-loop.md)）与 Phase 4/5 所有权细化层原生 lowering（[SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md)）均已接入，既有直线 no-carry 专用路径保持不变。
+
+## v0.96 启用边界
+
+v0.96 继承 v0.95：新增顶层只读[可信扩展属性](05-declarations-callables.md#可信扩展声明)语法
+`val [type_params] R.name: T get() = e`（不新增关键字、不改词法器；`get` 仅在 `: type_ref` 后同行 `get(` 位置作上下文词，
+`: type_ref` 与 `get(` 及 `)` 与 `=` 间允许 LF/CRLF/空行/注释续行、`;` 阻断；用户源码声明扩展属性一律在 Phase 2 报 `L0176`，
+可信标准源越界报 `L0164`；读取 `receiver.name` 按成员优先、显式 import 与 receiver 精确匹配解析为一次 getter 调用并返回 owned 值）；
+`koven.math` 发布 `absoluteValue` 与 `sign` 扩展属性；`koven.time` 发布 `Duration`（含 `Int`/`Long`/`Double` 单位扩展属性、
+`inWhole*`、`plus`/`minus`/`compareTo`/`isNegative`/`absoluteValue`）、`TimeMark`（`markNow`/`elapsedNow`）、`measureTime`、
+`Instant`（`systemNow`/`epochSeconds`/`nanosecondsOfSecond`）与 `sleep(Duration)`。不新增诊断码。
+用户源码自定义访问器、`var` 扩展属性、block getter、`Duration` 运算符与 `Display` 不在本版。
+Phase 1 覆盖顶层扩展属性解析与格式化，Phase 2 覆盖扩展属性准入、查找与标准源授权，Phase 4/5 覆盖扩展属性 getter lowering
+与单调时钟/系统时钟/睡眠 runtime 入口。

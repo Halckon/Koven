@@ -11,6 +11,7 @@ pub struct TrustedExtensionBinding<C, T> {
     callable: C,
     receiver_type: T,
     receiver_span: Span,
+    is_property: bool,
 }
 
 impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
@@ -21,6 +22,7 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
         callable: C,
         receiver_type: T,
         receiver_span: Span,
+        is_property: bool,
     ) -> Option<Self> {
         // 复用 F6 共享内核的短路授权门：未授权时绝不检查 receiver span 来源。
         super::extension_binding_kernel::can_bind_text_extension_by(authorized, || {
@@ -31,6 +33,7 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
             callable,
             receiver_type,
             receiver_span,
+            is_property,
         })
     }
 
@@ -62,5 +65,11 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
     #[must_use]
     pub const fn receiver_span(self) -> Span {
         self.receiver_span
+    }
+
+    /// `true` 表示扩展属性（无 `()` 属性读语法），`false` 表示扩展函数（`()` 调用语法）。
+    #[must_use]
+    pub const fn is_property(self) -> bool {
+        self.is_property
     }
 }

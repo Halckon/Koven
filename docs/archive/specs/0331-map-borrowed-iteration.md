@@ -1387,7 +1387,7 @@ Rust真实0通过/1失败/0忽略，finally逐字恢复。未执行本机故障�
 - 原共享调用12源在main `a2a7e4b`、备份 `60512fda`、固定 `91e8be08` 三个独立target各24观察，
   共72观察；每头3个noFor Unit严格native，共9次。无For实际结果逐字一致，本有界集合没有
   成功→失败回归；previous/future真正For owner来自顶层make()，不能冒称当前member出生验收。
-  这批原15失败的完整24项成功目标由[0333](../../specs/active/0333-static-map-callers.md)承接；其余12源nullable String
+  这批原15失败的完整24项成功目标由[0333](0333-static-map-callers.md)承接；其余12源nullable String
   ABI由[0334 draft](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md)、原Borrow caller proof由
   [0335 draft](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md)分别承接。Guide、Field/Inout和D10不扩。
 - `91e8be08`的PR CI `39179726534/a1`为16/16 success、reuse=false；三artifact独审2513静态

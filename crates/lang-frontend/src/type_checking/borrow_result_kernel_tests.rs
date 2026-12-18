@@ -79,9 +79,11 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
         assert_eq!(reads_bytes, operation == FileOperation::Write);
         let expected = match operation {
             FileOperation::LoadedByte => BuiltinType::UByte,
-            FileOperation::Load | FileOperation::ReadLine | FileOperation::DirectoryLoad => {
-                BuiltinType::Long
-            }
+            FileOperation::Load
+            | FileOperation::ReadLine
+            | FileOperation::DirectoryLoad
+            | FileOperation::TimeMonotonicNanos
+            | FileOperation::TimeWallNanos => BuiltinType::Long,
             _ => BuiltinType::Int,
         };
         assert!(matches!(result, B(builtin) if builtin == expected));

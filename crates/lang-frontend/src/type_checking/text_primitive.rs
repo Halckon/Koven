@@ -133,11 +133,17 @@ pub enum FileOperation {
     /// SPEC-0969：`processExit(status)` 立即以 status 结束整个进程，不返回；
     /// 宿主 IO 原语共用本枚举的调用管线，但只授权给 `koven/system/system.ko`。
     ProcessExit,
+    /// L6b：`timeMonotonicNanos(unused)` 读取单调时钟纳秒数，只授权给 `koven/time/time.ko`。
+    TimeMonotonicNanos,
+    /// L6b：`timeWallNanos(unused)` 原子读取系统墙钟自 Unix 纪元起的纳秒数，只授权给 `koven/time/time.ko`。
+    TimeWallNanos,
+    /// L6b：`timeSleepNanos(nanos)` 按单调时钟睡足至少 `nanos` 纳秒（EINTR 重试），只授权给 `koven/time/time.ko`。
+    TimeSleepNanos,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -146,9 +152,12 @@ impl FileOperation {
         Self::ReadLine,
         Self::DirectoryLoad,
         Self::ProcessExit,
+        Self::TimeMonotonicNanos,
+        Self::TimeWallNanos,
+        Self::TimeSleepNanos,
     ];
 
-    /// 宿主原语名；只在授权的 file 源内可调用。
+    /// 宿主原语名；只在授权的对应标准源内可调用。
     pub(crate) const fn primitive_name(self) -> &'static str {
         match self {
             Self::Load => "fileLoad",
@@ -159,6 +168,9 @@ impl FileOperation {
             Self::ReadLine => "stdinReadLine",
             Self::DirectoryLoad => "directoryLoad",
             Self::ProcessExit => "processExit",
+            Self::TimeMonotonicNanos => "timeMonotonicNanos",
+            Self::TimeWallNanos => "timeWallNanos",
+            Self::TimeSleepNanos => "timeSleepNanos",
         }
     }
 }
@@ -257,6 +269,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
             // 名义结果 Int 从不产生；`exitProcess` 在 Koven 侧把调用接到 `Nothing`。
             Self::File(FileOperation::ProcessExit) => (&[B(Int)], B(Int)),
+            Self::File(FileOperation::TimeMonotonicNanos | FileOperation::TimeWallNanos) => {
+                (&[B(Int)], B(Long))
+            }
+            Self::File(FileOperation::TimeSleepNanos) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
             Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
@@ -327,6 +343,11 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::ProcessExit) => {
                 environment.primitive_sources.system == Some(source)
             }
+            Self::File(
+                FileOperation::TimeMonotonicNanos
+                | FileOperation::TimeWallNanos
+                | FileOperation::TimeSleepNanos,
+            ) => environment.primitive_sources.time == Some(source),
             Self::File(_) => environment.primitive_sources.file == Some(source),
             Self::NetTcpOpen
             | Self::NetAdopt

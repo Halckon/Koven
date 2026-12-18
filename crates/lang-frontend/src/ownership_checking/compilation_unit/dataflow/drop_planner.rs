@@ -202,6 +202,7 @@ impl TemporaryArgumentUnwinds {
 }
 
 mod entry;
+mod extension_property;
 use entry::IndexedCallerTrace;
 #[cfg(test)]
 use entry::plan_with_owner_observation;

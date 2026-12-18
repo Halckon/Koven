@@ -1,0 +1,126 @@
+package koven.time
+
+import koven.math.round
+
+// L6b（Guide v0.94）：时间与时长标准库，须显式 import koven.time。
+// `Duration`、`TimeMark`、`Instant` 的主构造器仅对受信 time 源开放（用户代码调用报 L0143）。
+
+public value class Duration(public val inWholeNanoseconds: Long) {
+    public fun plus(other: Duration): Duration =
+        Duration(this.inWholeNanoseconds + other.inWholeNanoseconds)
+
+    public fun minus(other: Duration): Duration =
+        Duration(this.inWholeNanoseconds - other.inWholeNanoseconds)
+
+    public fun compareTo(other: Duration): Int =
+        if (this.inWholeNanoseconds < other.inWholeNanoseconds) {
+            -1
+        } else if (this.inWholeNanoseconds > other.inWholeNanoseconds) {
+            1
+        } else {
+            0
+        }
+
+    public fun isNegative(): Boolean = this.inWholeNanoseconds < 0L
+}
+
+public val Duration.inWholeMicroseconds: Long get() = this.inWholeNanoseconds / 1000L
+
+public val Duration.inWholeMilliseconds: Long get() = this.inWholeNanoseconds / 1000000L
+
+public val Duration.inWholeSeconds: Long get() = this.inWholeNanoseconds / 1000000000L
+
+public val Duration.inWholeMinutes: Long get() = this.inWholeNanoseconds / 60000000000L
+
+public val Duration.inWholeHours: Long get() = this.inWholeNanoseconds / 3600000000000L
+
+public val Duration.inWholeDays: Long get() = this.inWholeNanoseconds / 86400000000000L
+
+public val Duration.absoluteValue: Duration
+    get() = if (this.inWholeNanoseconds < 0L) Duration(-this.inWholeNanoseconds) else this
+
+public val Int.nanoseconds: Duration get() = Duration(this.toLong())
+
+public val Int.microseconds: Duration get() = Duration(this.toLong() * 1000L)
+
+public val Int.milliseconds: Duration get() = Duration(this.toLong() * 1000000L)
+
+public val Int.seconds: Duration get() = Duration(this.toLong() * 1000000000L)
+
+public val Int.minutes: Duration get() = Duration(this.toLong() * 60000000000L)
+
+public val Int.hours: Duration get() = Duration(this.toLong() * 3600000000000L)
+
+public val Int.days: Duration get() = Duration(this.toLong() * 86400000000000L)
+
+public val Long.nanoseconds: Duration get() = Duration(this)
+
+public val Long.microseconds: Duration get() = Duration(this * 1000L)
+
+public val Long.milliseconds: Duration get() = Duration(this * 1000000L)
+
+public val Long.seconds: Duration get() = Duration(this * 1000000000L)
+
+public val Long.minutes: Duration get() = Duration(this * 60000000000L)
+
+public val Long.hours: Duration get() = Duration(this * 3600000000000L)
+
+public val Long.days: Duration get() = Duration(this * 86400000000000L)
+
+private fun doubleDuration(value: Double, scale: Double): Duration =
+    Duration(round(value * scale).toLong())
+
+public val Double.nanoseconds: Duration get() = doubleDuration(this, 1.0)
+
+public val Double.microseconds: Duration get() = doubleDuration(this, 1000.0)
+
+public val Double.milliseconds: Duration get() = doubleDuration(this, 1000000.0)
+
+public val Double.seconds: Duration get() = doubleDuration(this, 1000000000.0)
+
+public val Double.minutes: Duration get() = doubleDuration(this, 60000000000.0)
+
+public val Double.hours: Duration get() = doubleDuration(this, 3600000000000.0)
+
+public val Double.days: Duration get() = doubleDuration(this, 86400000000000.0)
+
+public value class TimeMark(private val startedNanos: Long) {
+    public fun elapsedNow(): Duration {
+        val now = timeMonotonicNanos(0)
+        if (now < this.startedNanos) {
+            return Duration(0L)
+        }
+        return Duration(now - this.startedNanos)
+    }
+}
+
+public fun markNow(): TimeMark = TimeMark(timeMonotonicNanos(0))
+
+public fun measureTime(block: () -> Unit): Duration {
+    val start = markNow()
+    block()
+    return start.elapsedNow()
+}
+
+public value class Instant(
+    public val epochSeconds: Long,
+    public val nanosecondsOfSecond: Int
+)
+
+public fun systemNow(): Instant {
+    val totalNanos = timeWallNanos(0)
+    val rem = totalNanos % 1000000000L
+    if (rem < 0L) {
+        return Instant(
+            (totalNanos / 1000000000L) - 1L,
+            (rem + 1000000000L).toInt()
+        )
+    }
+    return Instant(totalNanos / 1000000000L, rem.toInt())
+}
+
+public fun sleep(duration: Duration): Unit {
+    if (duration.inWholeNanoseconds > 0L) {
+        val ignored = timeSleepNanos(duration.inWholeNanoseconds)
+    }
+}

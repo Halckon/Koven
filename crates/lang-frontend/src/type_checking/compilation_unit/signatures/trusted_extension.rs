@@ -13,11 +13,12 @@ impl SignatureCollector<'_> {
         target: UnitCallableTarget,
         receiver: UnitCallableReceiver,
         contract: CallableResultSource,
+        is_property: bool,
     ) -> Option<TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>> {
         if !matches!(target, UnitCallableTarget::Declaration(_))
             || receiver.mode() != ParameterMode::Borrow
             || contract != CallableResultSource::Owned
-            || !self.is_trusted_extension_receiver(receiver.ty())
+            || !self.is_trusted_extension_receiver(receiver.ty(), is_property)
         {
             return None;
         }
@@ -28,6 +29,7 @@ impl SignatureCollector<'_> {
             target,
             receiver.ty(),
             receiver.declaration_span(),
+            is_property,
         )
     }
 
@@ -38,9 +40,10 @@ impl SignatureCollector<'_> {
     }
 
     /// receiver 类型集合：八种整数、Float、Double、Char、Boolean、String，
-    /// 单参数的 Array/List/MutableList/View（元素可为具体类型或类型参数），以及 v0.91 双参数的
-    /// Map/MutableMap（键值同样可为具体类型或类型参数；键的 Hashable 准入由既有 Map 类型检查负责）。
-    fn is_trusted_extension_receiver(&self, ty: UnitTypeId) -> bool {
+    /// 单参数的 Array/List/MutableList/View（元素可为具体类型或类型参数），v0.91 双参数的
+    /// Map/MutableMap（键值同样可为具体类型或类型参数；键的 Hashable 准入由既有 Map 类型检查负责），
+    /// 以及 v0.96 仅限扩展属性的 `koven.time.Duration`。
+    fn is_trusted_extension_receiver(&self, ty: UnitTypeId, is_property: bool) -> bool {
         match self.types.get(ty) {
             Some(UnitTypeKind::Builtin(builtin)) => matches!(
                 builtin,
@@ -70,6 +73,25 @@ impl SignatureCollector<'_> {
                 constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
                 arguments,
             }) => arguments.len() == 2,
+            // L6b（Guide 05 / Guide 13）：仅允许 `koven.time.Duration` 声明可信扩展属性。
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) => {
+                is_property
+                    && arguments.is_empty()
+                    && self
+                        .names
+                        .index()
+                        .declarations()
+                        .get(declaration.index())
+                        .is_some_and(|decl| {
+                            let name_span = decl.name_span();
+                            self.environment
+                                .is_authorized_time_source(name_span.source_id())
+                                && self.sources.slice(name_span) == Ok("Duration")
+                        })
+            }
             _ => false,
         }
     }

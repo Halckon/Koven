@@ -431,9 +431,16 @@ impl Builder<'_, '_> {
                 };
                 let (payload, receiver_span) = self.node(receiver)?;
                 let owner = match payload {
-                    Expression::This => self
-                        .receiver
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+                    Expression::This => match self.receiver {
+                        Some(slot) => slot,
+                        None => {
+                            let symbol = self.reference(receiver_span)?;
+                            match self.borrowed.get(&symbol).copied() {
+                                Some(loan) => loan,
+                                None => self.this_value(receiver, receiver_span)?,
+                            }
+                        }
+                    },
                     Expression::Name => {
                         let symbol = self.reference(receiver_span)?;
                         match self.borrowed.get(&symbol).copied() {

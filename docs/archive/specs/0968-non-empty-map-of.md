@@ -1,12 +1,12 @@
 # SPEC-0968：非空 mapOf / mutableMapOf（S6）
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 Map 预声明构造、`to` 的 expected 流入或 Map 构造 lowering 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 Map 预声明构造、`to` 的 expected 流入或 Map 构造 lowering 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 2（构造定型）；4/5（Map 构造 lowering，复用 put） |
-| 语言规范 | [Guide 12 Map 工厂函数](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)（v0.90，[启用账本](../../archive/migrations/v0.90-enablement.md)） |
+| 语言规范 | [Guide 12 Map 工厂函数](../../guide/12-collections-destructuring.md#map--mutablemap-键值容器所有权规范)（v0.90，[启用账本](../migrations/v0.90-enablement.md)） |
 | 路线图 | S6 |
 | 前置 | 空 `mapOf()`/`mutableMapOf()`；标准 `Pair` 与中缀 `to`（v0.51） |
 
@@ -58,3 +58,4 @@ H1–H4 是：预声明构造、不依赖 `vararg`；expected 流入直接写出
   证据见上表 E3 行；仍待合入 main。
 - 旧的文件级 Phase 2 oracle（`type_checking/checker/map.rs`，仅测试用）未同步，仍拒绝带实参的构造。
 
+> **归档记录（2026-12-17）**：PR #908（`1d56d006e`）已合入主干并通过 CI，双入口原生 8 项测试通过且已移除已知限制，归档收口。
