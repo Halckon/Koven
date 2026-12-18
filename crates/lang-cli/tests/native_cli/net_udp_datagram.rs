@@ -291,3 +291,11 @@ fun main(): Unit {
     assert_eq!(status.code(), Some(0), "{rest}");
     assert_eq!(rest, format!("4 true {host_port} true 97 100\nok\n"));
 }
+
+#[test]
+fn borrowed_datagram_result_reads_the_active_count_on_both_entries() {
+    assert_both_native_entries(
+        include_str!("fixtures/udp_borrowed_result_count.ko"),
+        b"received 3\n",
+    );
+}

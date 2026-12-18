@@ -1,0 +1,31 @@
+import koven.net.*
+
+fun loopback(): SocketAddr = SocketAddr(IpAddr.V4(127u, 0u, 0u, 1u), 0u)
+
+fun kindName(error: NetError): String = when (error.kind) {
+    NetErrorKind.InvalidInput -> "invalid"
+    NetErrorKind.Other -> "other"
+    else -> "unexpected"
+}
+
+fun received(r: Result<Datagram, NetError>): String = when (r) {
+    is Ok -> "received ${r.success.count}"
+    is Err -> kindName(r.error) + " " + r.error.operation + " " + r.error.description
+}
+fun done(): Unit {}
+
+fun exercise(): Result<Unit, NetError> {
+    val sender = UdpSocket.bind(loopback())?
+    val receiver = UdpSocket.bind(loopback())?
+    val to = receiver.localAddr()?
+    val data = Array<UByte>(3, { index -> (index + 1).toUByte() })
+    var buffer = Array<UByte>(4, { index -> 99u })
+    sender.sendTo(data, to)?
+    val r = receiver.receiveFrom(&buffer)
+    println(received(r))
+    return Ok(done())
+}
+fun main(): Unit {
+    val run = exercise()
+    if (run is Err) { println("setup failed") }
+}
