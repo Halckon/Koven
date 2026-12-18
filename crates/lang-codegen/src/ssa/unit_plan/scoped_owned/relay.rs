@@ -205,6 +205,7 @@ fn unique_ingress(
     let Some(symbol) = names.declaration_symbol(callee) else {
         return false;
     };
+    let mut resolved_at_callee = false;
     if names.references().iter().any(|reference| {
         let aliases = match reference.target() {
             UnitReferenceTarget::Declaration(candidate) => *candidate == callee,
@@ -213,16 +214,23 @@ fn unique_ingress(
             UnitReferenceTarget::Symbols(candidates) => candidates.contains(&symbol),
             _ => false,
         };
-        aliases && (reference.source_unit(), reference.span()) != (expected.source_unit(), span)
-    }) {
+        if !aliases {
+            return false;
+        }
+        if (reference.source_unit(), reference.span()) == (expected.source_unit(), span) {
+            resolved_at_callee = true;
+            false
+        } else {
+            true
+        }
+    }) || !resolved_at_callee
+    {
         return false;
     }
-    proof.owned.callable_origins().is_some_and(|origins| {
-        !origins.iter().any(|fact| {
-            fact.origin()
-                == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
-                && fact.expression() != name
-        })
+    // The exact typed direct callee and resolved name reference establish
+    // identity even if this direct use was not recorded as a first-class value.
+    proof.owned.callable_origin(name).is_none_or(|fact| {
+        fact.origin() == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
     })
 }
 
