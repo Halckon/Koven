@@ -1,3 +1,7 @@
+#[path = "container_swap.rs"]
+mod swap;
+pub use swap::UnitContainerSwapDescriptor;
+
 use super::{CompilationUnitTypes, UnitExpressionId, UnitTypeId};
 use crate::type_checking::{ContainerConstructionKind, ParameterMode, SequentialContainerKind};
 
@@ -453,6 +457,24 @@ impl CompilationUnitTypes {
         expression: UnitExpressionId,
     ) -> Option<UnitContainerInsertAtDescriptor> {
         self.container_insert_ats
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.expression() == expression)
+    }
+
+    /// 返回源码稳定顺序的 Array/MutableList.swap 元素对换事实。
+    #[must_use]
+    pub fn container_swaps(&self) -> &[UnitContainerSwapDescriptor] {
+        &self.container_swaps
+    }
+
+    /// 查询成功识别的 Array/MutableList.swap 元素对换描述符。
+    #[must_use]
+    pub fn container_swap(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<UnitContainerSwapDescriptor> {
+        self.container_swaps
             .iter()
             .copied()
             .find(|descriptor| descriptor.expression() == expression)

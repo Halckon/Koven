@@ -22,6 +22,7 @@ use crate::ssa::{
 
 mod get_or_null;
 mod sequential_membership;
+mod swap;
 
 impl Builder<'_, '_> {
     pub(super) fn container_operation(
@@ -60,6 +61,9 @@ impl Builder<'_, '_> {
         }
         if typed.container_insert_at(id).is_some() {
             return self.container_insert_at(expression, span).map(Some);
+        }
+        if typed.container_swap(id).is_some() {
+            return self.container_swap(expression, span).map(Some);
         }
         if let Some(lowered) = self.sequential_membership(expression, span)? {
             return Ok(Some(lowered));

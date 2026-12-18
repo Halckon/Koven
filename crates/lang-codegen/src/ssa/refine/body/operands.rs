@@ -229,6 +229,11 @@ impl ROp {
                 index: start,
                 value: end,
             }
+            | Self::ContainerSwap {
+                owner: source,
+                first_index: start,
+                second_index: end,
+            }
             | Self::MapPut {
                 owner: source,
                 key: start,

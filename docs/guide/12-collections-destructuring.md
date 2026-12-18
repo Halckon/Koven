@@ -190,12 +190,13 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 
 #### 已启用的顺序容器操作一览
 
-以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参；因容器 header 为内联独占 owner，对其执行变异操作需通过可变根，如 `var` 绑定或 `inout` 参数）：
+以下为现行版本已启用的顺序容器内建成员与限制（`Array` / `MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参；因容器 header 为内联独占 owner，对其执行变异操作需通过可变根，如 `var` 绑定或 `inout` 参数）：
 
 | 容器 | 成员 / 签名 | 契约与限制 |
 |---|---|---|
 | `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
 | `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `Array<T>` / `MutableList<T>` | `swap(i: Int, j: Int): Unit` | 就地交换 `0 <= i, j < size` 处的两个元素（零复制、零析构，支持 `MoveOnly`）；两下标相等且在界内为空操作，任一下标越界按 Abort 合同终止；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
 | `MutableList<T>` | `removeAt(index: Int): T` | 移出 `0 <= index < size` 位置的元素并按值交付；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` 实参标签） |
@@ -680,6 +681,6 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 ### 非目标
 
-`filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`、`swap`）、
+`filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`）、
 `MoveOnly` 累加器的 `fold`、
 `String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。

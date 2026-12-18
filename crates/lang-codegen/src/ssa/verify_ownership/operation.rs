@@ -210,7 +210,10 @@ pub(super) fn apply_operation(
                 module, function, *aggregate, state, location, origin, errors,
             );
         }
-        Operation::TaggedConstruct { payload, .. } => {
+        Operation::TaggedConstruct { payload, .. }
+        | Operation::HeapAllocate { payload, .. }
+        | Operation::SharedAllocate { payload, .. }
+        | Operation::NullableWrap { owner: payload, .. } => {
             consume_value(
                 module,
                 function,
@@ -224,39 +227,11 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
-        Operation::TaggedPayloadPlace { owner, .. } => {
+        Operation::TaggedPayloadPlace { owner, .. }
+        | Operation::TaggedDiscriminant { owner }
+        | Operation::NullableIsNull { owner }
+        | Operation::HeapPayloadPlace { owner } => {
             require_value(module, function, *owner, state, location, origin, errors);
-        }
-        Operation::TaggedDiscriminant { owner } => {
-            require_value(module, function, *owner, state, location, origin, errors);
-        }
-        Operation::HeapAllocate { payload, .. } => {
-            consume_value(
-                module,
-                function,
-                *payload,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location,
-                origin,
-                errors,
-            );
-        }
-        Operation::SharedAllocate { payload, .. } => {
-            consume_value(
-                module,
-                function,
-                *payload,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location,
-                origin,
-                errors,
-            );
         }
         Operation::ChannelOpen { .. }
         | Operation::ChannelSend { .. }
@@ -281,24 +256,7 @@ pub(super) fn apply_operation(
                 EntityId::Place(_) => unreachable!("operation contract rejects place owners"),
             }
         }
-        Operation::NullableWrap { owner, .. } => {
-            consume_value(
-                module,
-                function,
-                *owner,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location,
-                origin,
-                errors,
-            );
-        }
         Operation::NullableNull { .. } => {}
-        Operation::NullableIsNull { owner } => {
-            require_value(module, function, *owner, state, location, origin, errors);
-        }
         Operation::NullableLoanIsNull { source }
         | Operation::BorrowedTaggedDiscriminant { source } => {
             if !state.loans.contains(source) {
@@ -354,9 +312,6 @@ pub(super) fn apply_operation(
                     errors,
                 );
             }
-        }
-        Operation::HeapPayloadPlace { owner } => {
-            require_value(module, function, *owner, state, location, origin, errors);
         }
         Operation::HeapFieldRead { .. } => receiver_field_exchange::read_field(
             module,
@@ -640,30 +595,20 @@ pub(super) fn apply_operation(
                 origin,
                 errors,
             );
-            consume_value(
-                module,
-                function,
-                *index,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location.clone(),
-                origin,
-                errors,
-            );
-            consume_value(
-                module,
-                function,
-                *element,
-                aliases,
-                state,
-                &BTreeSet::new(),
-                &BTreeSet::new(),
-                location,
-                origin,
-                errors,
-            );
+            for value in [*index, *element] {
+                consume_value(
+                    module,
+                    function,
+                    value,
+                    aliases,
+                    state,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
+                    location.clone(),
+                    origin,
+                    errors,
+                );
+            }
         }
         Operation::ContainerReplace { owner, value, .. } => {
             if require_value(
@@ -695,6 +640,23 @@ pub(super) fn apply_operation(
                 errors,
             );
         }
+        Operation::ContainerSwap {
+            owner,
+            first_index,
+            second_index,
+        } => element_swap::verify_container_swap(
+            module,
+            function,
+            *owner,
+            *first_index,
+            *second_index,
+            aliases,
+            reborrows,
+            state,
+            location,
+            origin,
+            errors,
+        ),
         Operation::MapIterationFirst { .. }
         | Operation::MapIterationHasNext { .. }
         | Operation::MapIterationNext { .. }

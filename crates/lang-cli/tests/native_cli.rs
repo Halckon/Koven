@@ -102,6 +102,9 @@ mod collection_algorithms;
 // L16 批次 C：koven.algorithms 集合 first() / last() 元素借用。
 #[path = "native_cli/collection_first_last.rs"]
 mod collection_first_last;
+// G5：Array<T>.swap(i, j) 与 MutableList<T>.swap(i, j)。
+#[path = "native_cli/collection_swap.rs"]
+mod collection_swap;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
