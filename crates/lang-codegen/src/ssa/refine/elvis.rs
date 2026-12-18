@@ -359,7 +359,7 @@ pub(super) fn copyable_value_join(
             (matches!(call.target(), UnitCallTarget::Declaration(_))
                 && call.receiver().is_none()
                 && (call.arguments().is_empty() || scalar_arguments || closed_string)
-                && call.return_type() == payload
+                && inputs.concrete(call.return_type()) == Some(payload)
                 && call.result_source() == CallableResultSource::Owned
                 && inputs.owned.call_may_dispatch(at(source)) == Some(true))
             .then_some(payload)
@@ -398,7 +398,9 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                 let Some(actual) = arguments.get(index) else {
                     return false;
                 };
-                let ty = argument.parameter_type();
+                let Some(ty) = inputs.concrete(argument.parameter_type()) else {
+                    return false;
+                };
                 let expression = at(actual.value);
                 actual.mode_marker.is_none()
                     && actual.named_prefix.is_none()
@@ -417,7 +419,11 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                                 || crate::ssa::lowering_support::is_float_builtin(*builtin))
                     })
                     && inputs.typed.copyability(ty) == Copyability::Copyable
-                    && inputs.typed.expression_type(expression) == Some(ty)
+                    && inputs
+                        .typed
+                        .expression_type(expression)
+                        .and_then(|actual_ty| inputs.concrete(actual_ty))
+                        == Some(ty)
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
                     && simple_read(actual.value)

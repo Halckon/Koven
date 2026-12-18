@@ -14,7 +14,6 @@ PRIMARY_DIAGNOSTIC_RANGES: dict[str, tuple[tuple[str, int, int, int, int], ...]]
     "p23_global_var": (("L0167", 1, 1, 1, 4),),
     "p25_linked_iter": (("L0133", 4, 15, 4, 19), ("L0132", 5, 60, 5, 64)),
     "p43_if_join_any": (("L0112", 1, 55, 1, 58),),
-    "q17_generic_class": (("L0164", 1, 43, 1, 49), ("L0164", 2, 49, 2, 56)),
     "r01_bogus_member": (("L0080", 1, 41, 1, 47),),
     "r02_bogus_member_str": (("L0080", 1, 45, 1, 51),),
     "s04_question_on_nullable": (("L0085", 1, 33, 1, 34),),

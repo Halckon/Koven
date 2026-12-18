@@ -1047,7 +1047,7 @@ sys.exit(1)
         self.assertEqual(parsed_audit["total_probes"], 199)
         self.assertEqual(parsed_audit["probe_capability_passed"], 199)
         self.assertEqual(parsed_audit["program_run_ok"], 13)
-        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 73)
+        self.assertEqual(parsed_audit["foundational_p2"]["group_a_runnable"], 74)
         self.assertEqual(parsed_audit["project_transform"]["explicit_import_probes"], 15)
 
         # Verify parse_tsv_matrix accepts both frozen 154-row baseline and expanded 199-row baseline

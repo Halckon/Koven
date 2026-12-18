@@ -93,6 +93,7 @@ impl<E: Copy, T> RangeReturnOriginFact<E, T> {
 #[derive(Clone, Copy)]
 pub(crate) struct ReturnSource<S> {
     pub(crate) symbol: Option<S>,
+    pub(crate) is_receiver: bool,
     pub(crate) span: Span,
     pub(crate) marker: Span,
     pub(crate) type_ref: TypeRefId,

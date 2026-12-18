@@ -97,16 +97,29 @@ impl Builder<'_, '_> {
         let id = self.unit(root);
         let target = self.ssa_type(self.expression_type(root)?, span)?;
         if let Some(projection) = self.inputs.typed.aggregate_projection(id) {
-            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
-            else {
-                return Err(error(LoweringErrorKind::UnsupportedNode, span));
-            };
-            let Some(base) = self.clone_field_loan(receiver.expression(), created, span)? else {
-                return Ok(None);
-            };
-            let owner_ty = match self.inputs.typed.non_null_use(receiver) {
-                Some(fact) => self.c(fact.narrowed_type()),
-                None => self.expression_type(receiver.expression())?,
+            let (base, owner_ty) = match projection.receiver() {
+                UnitAggregateProjectionReceiver::Expression(receiver) => {
+                    let Some(base) = self.clone_field_loan(receiver.expression(), created, span)?
+                    else {
+                        return Ok(None);
+                    };
+                    let owner_ty = match self.inputs.typed.non_null_use(receiver) {
+                        Some(fact) => self.c(fact.narrowed_type()),
+                        None => self.expression_type(receiver.expression())?,
+                    };
+                    (base, owner_ty)
+                }
+                UnitAggregateProjectionReceiver::This(_) => {
+                    let base = self
+                        .receiver
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    let owner_ty = self
+                        .inputs
+                        .receiver
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                        .ty;
+                    (base, owner_ty)
+                }
             };
             let field = *self
                 .types
@@ -139,6 +152,12 @@ impl Builder<'_, '_> {
             {
                 return Ok(Some(loan));
             }
+        }
+        if matches!(payload, Expression::This) && self.reference(root_span).is_err() {
+            let loan = self
+                .receiver
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            return Ok(Some(loan));
         }
         let Some(owner) = self.required(expression)? else {
             return Ok(None);
@@ -592,6 +611,12 @@ impl Builder<'_, '_> {
                         .shared_result_call_operand(source_loan, expression, span)
                         .map(Some);
                 }
+            } else if matches!(payload, Expression::This)
+                && let Some(source_loan) = self.receiver
+            {
+                return self
+                    .shared_result_call_operand(source_loan, expression, span)
+                    .map(Some);
             }
         }
         let Some(owner) = self.required(expression)? else {
@@ -645,9 +670,10 @@ impl Builder<'_, '_> {
                 .is_some_and(|c| c.range_extension().is_some() || c.trusted_extension().is_some()),
             _ => false,
         };
-        let ext_offset = usize::from(is_extension);
-        let mut call_args = Vec::with_capacity(arguments.len() + ext_offset);
-        if is_extension
+        let has_receiver = is_extension || descriptor.receiver().is_some();
+        let receiver_offset = usize::from(has_receiver);
+        let mut call_args = Vec::with_capacity(arguments.len() + receiver_offset);
+        if has_receiver
             && let Some(rec) = descriptor.receiver()
             && let UnitCallReceiverOrigin::Expression(expr) = rec.origin()
             && expr.source_unit() == self.inputs.source_unit
@@ -667,16 +693,28 @@ impl Builder<'_, '_> {
                 .get(arg.argument_index())
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             call_args.push((
-                arg.parameter_index() + ext_offset,
+                arg.parameter_index() + receiver_offset,
                 call_arg.value,
                 call_arg.span,
                 arg.mode(),
                 arg.parameter_type(),
             ));
         }
-        let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
+        let mut lowered_slots: Vec<Option<Slot>> = vec![None; arguments.len() + receiver_offset];
         let mut arg_loans = std::collections::BTreeMap::new();
         let mut created_loans = Vec::new();
+        if let Some(rec) = descriptor.receiver().filter(|_| has_receiver)
+            && matches!(rec.origin(), UnitCallReceiverOrigin::ImplicitThis(_))
+        {
+            let missing = || error(LoweringErrorKind::MissingFact, span);
+            let recv = self.receiver.ok_or_else(missing)?;
+            let (loan, created, _) =
+                self.shared_result_call_operand(recv, call.expression(), span)?;
+            created_loans.extend(created.iter().map(|&c| (c, span)));
+            self.pending_call_loans.extend(created.iter().copied());
+            arg_loans.insert(call, created);
+            lowered_slots[0] = Some(loan);
+        }
         let mut view_reads = Vec::new();
         let mut delivered = Vec::new();
         for (param_slot, value_expr, call_arg_span, mode, param_ty) in call_args {

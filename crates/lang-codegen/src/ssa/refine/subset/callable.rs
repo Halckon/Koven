@@ -393,7 +393,14 @@ impl Checker<'_, '_> {
                             .is_some()
             );
             let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
-            let class_field = self.field_loan_receiver(root, !multi_hop) == Some(parameter);
+            // Only the active Err class of a named local may add this extra
+            // hop. The ordinary projection checker still verifies its layout.
+            let local_error = multi_hop
+                && !has_control_transfer
+                && self.string(parameter)
+                && self.has_shared_error_field_argument(call, value, projection);
+            let class_field =
+                self.field_loan_receiver(root, !multi_hop || local_error) == Some(parameter);
             let imported_field = !multi_hop
                 && !has_control_transfer
                 && self.has_imported_field_argument(call, value, projection, class_field);

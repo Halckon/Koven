@@ -15,6 +15,58 @@ use lang_frontend::{
 use super::{Checker, Owner, RefineBody};
 
 impl Checker<'_, '_> {
+    /// Borrow a direct String field from an active Result.Err payload for
+    /// one synchronous call. Do not extend its lifetime through a return.
+    pub(super) fn has_shared_error_field_argument(
+        &self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        projection: UnitAggregateProjectionDescriptor,
+    ) -> bool {
+        let call = self.id(call);
+        let Some(descriptor) = self.inputs.typed.call(call) else {
+            return false;
+        };
+        if matches!(self.inputs.body, RefineBody::Lambda(_))
+            || descriptor.receiver().is_some()
+            || descriptor.arguments().len() != 1
+            || descriptor.result_source() != CallableResultSource::Owned
+            || !(descriptor.prints_line()
+                || matches!(descriptor.target(), UnitCallTarget::Declaration(_)))
+        {
+            return false;
+        }
+        let UnitAggregateProjectionReceiver::Expression(parent) = projection.receiver() else {
+            return false;
+        };
+        if parent.source_unit() != self.inputs.source_unit {
+            return false;
+        }
+        let parent = self.id(self.ungrouped(parent.expression()));
+        let Some(ty) = self.expression_type_of(parent) else {
+            return false;
+        };
+        let Some(payload) = self.inputs.owned_result_error_display_payload(parent, ty) else {
+            return false;
+        };
+        let UnitAggregateProjectionReceiver::Expression(base) = payload.receiver() else {
+            return false;
+        };
+        let Some(owner) = self.reference(self.ungrouped(base.expression())) else {
+            return false;
+        };
+        [self.id(argument), projection.expression()]
+            .into_iter()
+            .any(|operand| {
+                self.inputs.has_shared_call_place(
+                    call,
+                    operand,
+                    owner,
+                    &[payload.field(), projection.field()],
+                )
+            })
+    }
+
     /// Route a direct field of an imported shared receiver through the existing
     /// projection builder. Only the child is call-scoped.
     pub(super) fn has_imported_field_argument(

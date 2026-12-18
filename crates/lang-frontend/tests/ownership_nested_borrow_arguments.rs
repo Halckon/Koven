@@ -544,10 +544,6 @@ fn inout_receiver_and_nonreturning_sources_do_not_publish_call_uses() {
             "view(text)",
         ),
         (
-            "fun run() { val source = \"kept\"; println(view(source)) }",
-            "view(source)",
-        ),
-        (
             "fun pair(first: String, second: String) {}\nfun run() { val source = \"kept\"; pair(view(source), error(\"stopped\")) }",
             "view(source)",
         ),

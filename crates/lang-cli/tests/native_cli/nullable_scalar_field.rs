@@ -105,8 +105,13 @@ const ELVIS_AND_BANG_PROGRAM: &str = r#"class Score(val v: Int?) {
     fun bare(): Int = v ?: -7
     fun bareBang(): Int = v!!
 }
+fun <U> logIdentity(own x: U): U {
+    println("gen-rhs")
+    return x
+}
 class GScore<T>(val v: T?) {
     fun getOr(fallback: T): T = this.v ?: fallback
+    fun getOrVia(own fallback: T): T = this.v ?: logIdentity(fallback)
 }
 value class VDouble(val d: Double?)
 
@@ -135,8 +140,11 @@ fun main(): Unit {
     val r10 = vd.d ?: 2.5
     val r11 = makeScore(null).v ?: -3
     val r12 = makeScore(12).v ?: -3
+    val r13 = g2.getOrVia(77)
+    val r14 = g1.getOrVia(77)
     if (r1 == 8 && r2 == 11 && r3 == 8 && r4 == 0 && r5 == 8 && r6 == -7
-        && r7 == 8 && r8 == 99 && r9 == 42 && r10 == 2.5 && r11 == -3 && r12 == 12) {
+        && r7 == 8 && r8 == 99 && r9 == 42 && r10 == 2.5 && r11 == -3 && r12 == 12
+        && r13 == 42 && r14 == 77) {
         println("field-elvis-bang-ok")
     }
 }
@@ -158,7 +166,7 @@ fn nullable_scalar_field_elvis_and_non_null_assertion_run_in_single_and_project(
     let launched = bounded_iteration_run::run(&single);
     assert_eq!(launched.status.code(), Some(0), "single: {launched:?}");
     assert_eq!(
-        launched.stdout, b"rhs\nfield-elvis-bang-ok\n",
+        launched.stdout, b"rhs\ngen-rhs\nfield-elvis-bang-ok\n",
         "single: {launched:?}"
     );
 
@@ -189,7 +197,7 @@ fn nullable_scalar_field_elvis_and_non_null_assertion_run_in_single_and_project(
     let launched = bounded_iteration_run::run(&packaged);
     assert_eq!(launched.status.code(), Some(0), "project: {launched:?}");
     assert_eq!(
-        launched.stdout, b"rhs\nfield-elvis-bang-ok\n",
+        launched.stdout, b"rhs\ngen-rhs\nfield-elvis-bang-ok\n",
         "project: {launched:?}"
     );
 }

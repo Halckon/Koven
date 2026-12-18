@@ -1,5 +1,6 @@
 //! Subset rules for `RangeView` (`View<T>`), `borrow val` bindings, `Map.requireValue`,
 //! and `borrow_return` / `carrier_return` contracts. They mirror `build/range_borrow.rs`.
+mod borrow_return;
 mod carrier_return;
 
 use std::collections::BTreeSet;
@@ -13,10 +14,10 @@ use lang_frontend::{
     parser::{Expression, WhenEntry},
     source::Span,
     type_checking::{
-        BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability,
-        IntrinsicTypeConstructor, IterationProvider, ParameterMode, UnitCallTarget,
-        UnitConstructionTarget, UnitExpressionId, UnitMapRequireValueDescriptor,
-        UnitSequentialIterationBinding, UnitStatementId, UnitTypeId, UnitTypeKind,
+        BuiltinType, CallableResultSource, Copyability, IntrinsicTypeConstructor,
+        IterationProvider, ParameterMode, UnitConstructionTarget, UnitExpressionId,
+        UnitMapRequireValueDescriptor, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -371,51 +372,6 @@ impl Checker<'_, '_> {
         ok
     }
 
-    fn result_place(&self, initializer: ExpressionId) -> bool {
-        let root = self.ungrouped(initializer);
-        let id = self.id(root);
-        let Some(ty) = self.expression_type(root) else {
-            return false;
-        };
-        if !self.storage_type(ty) {
-            return false;
-        }
-        if let Some(projection) = self.inputs.typed.aggregate_projection(id) {
-            let lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
-                projection.receiver()
-            else {
-                return false;
-            };
-            if receiver.source_unit() != self.inputs.source_unit
-                || projection.kind()
-                    != lang_frontend::type_checking::UnitAggregateProjectionKind::Field
-                || self.c(projection.ty()) != ty
-                || !self.unspecialized(root)
-            {
-                return false;
-            }
-            let Some(owner_ty) = self.expression_type(receiver.expression()) else {
-                return false;
-            };
-            let has_field = self.class_field(owner_ty, projection.field())
-                || ((self.value_class(owner_ty) || self.move_value_class(owner_ty))
-                    && self.value_signature(owner_ty).is_some_and(|(nominal, _)| {
-                        nominal
-                            .fields()
-                            .iter()
-                            .any(|candidate| candidate.symbol() == projection.field())
-                    }));
-            return has_field && self.result_place(receiver.expression());
-        }
-        let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
-            return false;
-        };
-        matches!(node.payload(), Expression::Name)
-            && self
-                .reference(root)
-                .is_some_and(|symbol| self.known.contains(&symbol))
-    }
-
     pub(super) fn returns_from_string_entry(&self, transfer: ExpressionId) -> bool {
         let Some(source) = self.inputs.string_entry_source() else {
             return false;
@@ -441,76 +397,7 @@ impl Checker<'_, '_> {
             .is_some()
     }
 
-    pub(super) fn result_call(
-        &mut self,
-        expression: ExpressionId,
-        source: BorrowSourceLoan<UnitExpressionId>,
-    ) -> bool {
-        self.result_call_with_sources(expression, source, &[])
-    }
-
-    pub(super) fn result_call_with_sources(
-        &mut self,
-        expression: ExpressionId,
-        source: BorrowSourceLoan<UnitExpressionId>,
-        nested: &[BorrowSourceLoan<UnitExpressionId>],
-    ) -> bool {
-        let actual = self.ungrouped(expression);
-        let id = self.id(actual);
-        if source.call() != id {
-            return false;
-        }
-        if self.inputs.typed.map_require_value(id).is_some() {
-            return self.map_require_value(actual, source);
-        }
-        let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
-            return false;
-        };
-        let Expression::Call { arguments, .. } = node.payload() else {
-            return false;
-        };
-        let Some(descriptor) = self.inputs.typed.call(id).cloned() else {
-            return false;
-        };
-        let Some(contract) = descriptor.borrow_return() else {
-            return false;
-        };
-        let BorrowReturnOrigin::Parameter(index) = contract.origin() else {
-            return false;
-        };
-        if descriptor.receiver().is_some()
-            || descriptor
-                .arguments()
-                .iter()
-                .any(|m| m.mode() == ParameterMode::Inout)
-            || !matches!(
-                descriptor.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
-            || !self
-                .inputs
-                .source_plan
-                .call_site(self.inputs.source_token, id)
-                .is_some_and(|site| self.inputs.function_ids.contains_key(site.key()))
-        {
-            return false;
-        }
-        let Some(selected) = descriptor
-            .arguments()
-            .iter()
-            .find(|m| m.parameter_index() == index)
-            .and_then(|m| arguments.get(m.argument_index()))
-        else {
-            return false;
-        };
-        if self.id(selected.value) != source.argument() {
-            return false;
-        }
-        let values: Vec<_> = arguments.iter().map(|a| a.value).collect();
-        self.arguments_with_nested_range(actual, &values, None, nested)
-    }
-
-    fn map_require_value(
+    pub(super) fn map_require_value(
         &mut self,
         expression: ExpressionId,
         source: BorrowSourceLoan<UnitExpressionId>,
@@ -929,52 +816,6 @@ impl Checker<'_, '_> {
             return false;
         }
         let ok = self.range_call(actual);
-        self.migrated |= ok;
-        ok
-    }
-
-    pub(super) fn borrow_return_body(
-        &mut self,
-        control_expr: ExpressionId,
-        value_expr: ExpressionId,
-    ) -> bool {
-        if self.inputs.borrow_return.is_none() {
-            return false;
-        }
-        let actual = self.ungrouped(value_expr);
-        let id = self.id(actual);
-        if self.inputs.abandoned_borrow_result_call(id) {
-            return self.expression(value_expr);
-        }
-        if let Some(prepared) = self.inputs.exact_indexed_borrow_producer(id) {
-            let (address, _, _) = prepared.ordered_projection();
-            let ok = self.expression(address.index().expression());
-            self.migrated |= ok;
-            return ok;
-        }
-        let return_id = self.id(control_expr);
-        let value_id = self.id(value_expr);
-        let Some(fact) = self.inputs.borrow_return_origin(return_id, value_id) else {
-            return false;
-        };
-        let UnitLoanTarget::Place(place) = fact.origin() else {
-            return false;
-        };
-        if place.element().is_some() {
-            return false;
-        }
-        let Ok(node) = self.inputs.parsed.ast().expressions().get(actual) else {
-            return false;
-        };
-        let ok = match node.payload() {
-            Expression::Name | Expression::Member { .. } => self.result_place(actual),
-            Expression::Call { .. } => self
-                .inputs
-                .forwarded_source(id)
-                .copied()
-                .is_some_and(|source| self.result_call(actual, source)),
-            _ => false,
-        };
         self.migrated |= ok;
         ok
     }

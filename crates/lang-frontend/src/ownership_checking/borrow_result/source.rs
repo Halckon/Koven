@@ -48,8 +48,10 @@ pub(crate) fn borrow_return_source<S>(
             (None, span)
         }
     };
+    let is_receiver = matches!(declared_source, BorrowReturnSource::Receiver(_));
     Some(ReturnSource {
         symbol,
+        is_receiver,
         span,
         marker,
         type_ref,

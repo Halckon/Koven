@@ -1,0 +1,11 @@
+enum class Ip { V4(a: Int), V6(s: Int) }
+value class Addr(val ip: Ip, val port: Int)
+fun show(ip: Ip): String = when (ip) {
+    is Ip.V4 -> "v4"
+    is Ip.V6 -> "v6"
+}
+fun make(): Result<Addr, String> = Ok(Addr(Ip.V4(1), 80))
+fun main(): Unit {
+    val r = make()
+    if (r is Ok) { println(show(r.success.ip)) }
+}
