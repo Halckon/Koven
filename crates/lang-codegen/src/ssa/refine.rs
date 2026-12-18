@@ -58,6 +58,7 @@ mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
+mod thin_owned;
 mod unit_argument;
 mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
@@ -390,7 +391,12 @@ pub(in crate::ssa) fn lower_routed(
             inputs.span,
         ));
     }
-    let pending_owned_formal = if let Some(key) = inputs.source_plan.source(inputs.source_token)
+    let thin_owned_worker = inputs.thin_owned_worker();
+    let pending_owned_formal = if let Some(thin) = thin_owned_worker {
+        Some(thin_owned::physical_formal(
+            inputs, function, entry, parameters, types, thin,
+        )?)
+    } else if let Some(key) = inputs.source_plan.source(inputs.source_token)
         && inputs.source_plan.is_pending_owned_instance(key)
     {
         let missing = || {
@@ -468,6 +474,9 @@ pub(in crate::ssa) fn lower_routed(
             crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
             inputs.span,
         ));
+    }
+    if let Some(thin) = thin_owned_worker {
+        thin_owned::checked_body(inputs, thin, &body)?;
     }
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);

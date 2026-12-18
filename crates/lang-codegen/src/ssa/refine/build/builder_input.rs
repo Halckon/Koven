@@ -228,6 +228,12 @@ pub(super) fn build_inner<'a>(
         mixed.finish(inputs.span)?;
     }
     builder.check_all_drops_consumed()?;
+    if inputs.thin_owned_worker().is_some_and(|worker| {
+        matches!(worker.exit, crate::ssa::unit_plan::ThinOwnedExit::Terminal { drop_ordinal, .. }
+            if !builder.consumed_drops.contains(&drop_ordinal))
+    }) {
+        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
+    }
     builder.finish_owner_plan()?;
     builder.finish_loan_receipts()?;
     builder.finish_checked_edge_receipts()?;

@@ -601,6 +601,47 @@ impl Builder<'_, '_> {
                             return Err(fail());
                         }
                     }
+                    if self
+                        .inputs
+                        .source_plan
+                        .thin_owned_site(self.inputs.source_token, call)
+                        .is_some()
+                    {
+                        let missing = || error(LoweringErrorKind::MissingFact, call_arg_span);
+                        let operand = self.unit(value_expression);
+                        let physical = if let Some(formal) = self
+                            .inputs
+                            .thin_owned_forward_argument(&descriptor, operand, param_slot)
+                        {
+                            if self.pending_symbol(operand) != Some(formal)
+                                || self.bindings.get(&formal) != Some(&value)
+                                || self.temporaries.contains_key(&operand)
+                            {
+                                return Err(missing());
+                            }
+                            let Some(EntityType::Value(physical)) = self.body.slots.get(value.0)
+                            else {
+                                return Err(missing());
+                            };
+                            *physical
+                        } else {
+                            if self.temporaries.get(&operand) != Some(&value) {
+                                return Err(missing());
+                            }
+                            self.inputs
+                                .thin_owned_argument(&descriptor, operand, param_slot)
+                                .ok_or_else(missing)?
+                        };
+                        if prefix_only
+                            || self.body.slots.get(value.0) != Some(&EntityType::Value(physical))
+                            || !matches!(
+                                self.types.ssa_types.get(physical.index()),
+                                Some(crate::ssa::model::SsaTypeKind::FunctionPointer { .. })
+                            )
+                        {
+                            return Err(missing());
+                        }
+                    }
                     // Delivered at the call: a later argument's jump still drops it.
                     self.repoint_temporary(value_expression, value);
                     delivered.push(value_expression);
@@ -670,7 +711,15 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
         };
         for value_expression in delivered {
+            let relayed = self.inputs.thin_owned_forward_argument(
+                &descriptor,
+                self.unit(value_expression),
+                0,
+            );
             self.deliver(value_expression);
+            if relayed.is_some_and(|formal| !self.dead.contains(&formal)) {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
         }
         let mut receiver_loans = Vec::new();
         let mut invoked_callee = None;

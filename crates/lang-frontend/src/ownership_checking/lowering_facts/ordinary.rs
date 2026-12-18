@@ -188,6 +188,18 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.conditional_alias_cleanups.get(&scope)
     }
 
+    fn thin_owned_delivery_at(&self, call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        self.thin_owned_deliveries
+            .get(&call)
+            .filter(|fact| fact.is_direct())
+    }
+
+    fn thin_owned_forward_at(&self, call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        self.thin_owned_deliveries
+            .get(&call)
+            .filter(|fact| fact.relay_source().is_some())
+    }
+
     fn pending_owned_callable_at(
         &self,
         call: UnitExpressionId,

@@ -184,6 +184,9 @@ impl CompilationUnitOwnership {
         } else {
             Default::default()
         };
+        let ordinary_raw = raw_complete
+            && dataflow.prepared_partial_resources.is_empty()
+            && dataflow.prepared_loop_resources.is_empty();
         // Keep the public rejection boundary even though covered administrative
         // markers no longer suppress unrelated planner products.
         let covered_resource_markers = dataflow
@@ -234,6 +237,15 @@ impl CompilationUnitOwnership {
                 Default::default()
             },
             comma_when,
+            thin_owned_deliveries: if successful && ordinary_raw {
+                dataflow::drop_planner::publish_thin_owned_deliveries(
+                    dataflow.thin_owned_deliveries,
+                    &dataflow.callable_provenance,
+                    typed,
+                )
+            } else {
+                Default::default()
+            },
             pending_owned_aborts: if successful && dataflow.deferred.is_empty() {
                 dataflow
                     .pending_owned_aborts

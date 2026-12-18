@@ -104,6 +104,14 @@ impl Evidence {
         rows: &'a [UnitDropFact],
         symbol: UnitSymbolId,
     ) -> Option<&'a UnitDropFact> {
+        self.unique_named_row(rows, symbol).map(|(_, row)| row)
+    }
+
+    pub(super) fn unique_named_row<'a>(
+        &self,
+        rows: &'a [UnitDropFact],
+        symbol: UnitSymbolId,
+    ) -> Option<(usize, &'a UnitDropFact)> {
         let indexed = self.drops.get_or_init(|| {
             let mut index = HashMap::new();
             for (ordinal, drop) in rows.iter().enumerate() {
@@ -116,7 +124,8 @@ impl Evidence {
             }
             index
         });
-        rows.get((*indexed.get(&symbol)?)?)
+        let ordinal = (*indexed.get(&symbol)?)?;
+        Some((ordinal, rows.get(ordinal)?))
     }
 
     fn unique_move<'a>(

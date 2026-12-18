@@ -1,0 +1,7 @@
+fun callOnce(own body: move () -> Int): Int = body()
+fun main(): Unit {
+    val value = 20
+    val result = callOnce(move { 21 })
+    println("${result}")
+    println("${value}")
+}
