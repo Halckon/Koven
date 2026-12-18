@@ -552,17 +552,34 @@ fn direct_field_replace_global_receiver_never_gains_local_owner_capability() {
 }
 
 #[test]
-fn direct_field_replace_captured_receiver_defers_owner_provenance() {
-    let unit = checked(
-        "class Holder(var state: Int)\nfun run(): Int {\nval holder = Holder(1)\nval callback: move () -> Int = move { replace(&holder.state, 2) }\nreturn callback()\n}",
+fn direct_field_replace_owned_capture_never_gains_exclusive_permission() {
+    let text = "class Holder(var state: Int)
+                fun run(): Int {
+                    val holder = Holder(1)
+                    val callback: move () -> Int = move {
+                        val snapshot = holder.state
+                        replace(&holder.state, 2)
+                    }
+                    return callback()
+                }";
+    let unit = checked(text);
+    let [diagnostic] = unit.diagnostics() else {
+        panic!(
+            "expected one ownership diagnostic: {:?}",
+            unit.diagnostics()
+        );
+    };
+    assert_eq!(diagnostic.code().to_string(), "L0135");
+    assert_eq!(
+        diagnostic.message(),
+        "captured bindings are immutable in v1 closures"
     );
-    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
-    assert!(
-        unit.field_replacements().is_empty(),
-        "captured owner is not a body-local owner"
-    );
+    let span = diagnostic.primary_span();
+    assert_eq!(span.start(), text.find("&holder.state").unwrap());
+    assert_eq!(&text[span.start()..span.end()], "&");
+    assert!(unit.field_replacements().is_empty());
     assert!(unit.ownership_primitives().is_empty());
-    assert!(unit.deferred().iter().any(|fact| fact.reason() == lang_frontend::ownership_checking::OwnershipDeferredReason::OwnershipPrimitiveClosureTransport));
+    assert!(unit.deferred().is_empty());
     assert!(unit.validate().is_err());
 }
 

@@ -3,7 +3,8 @@ use super::super::LoopFrame;
 use super::{Builder, LoopResourcePhase, mixed_loop_input::MixedLoopInput};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    refine::body::{BlockRef, ROp, RTerm},
+    model::LoanKind,
+    refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 use lang_frontend::{
     ast::StatementId,
@@ -19,6 +20,7 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     natural: Option<BlockRef>,
     pending: Option<Exit>,
     seen_cleanup: [bool; 2],
+    retained_seen: bool,
 }
 
 enum Exit {
@@ -35,11 +37,13 @@ impl<'proof> State<'proof> {
             natural: None,
             pending: None,
             seen_cleanup: [false; 2],
+            retained_seen: false,
         }
     }
 
     pub(in crate::ssa::refine::build) fn finish(&self, span: Span) -> Result<(), LoweringError> {
         if self.pending.is_some()
+            || self.retained_seen != self.plan.retained.is_some()
             || self.explicit.is_none()
             || self.natural.is_none()
             || self.explicit == self.natural
@@ -60,6 +64,74 @@ fn invalid(span: Span) -> LoweringError {
 }
 
 impl Builder<'_, '_> {
+    // Inspect the ordinary emitted instructions, never manufacture a new loan
+    // or a synthetic drop. This runs before the nullable join changes either arm.
+    pub(super) fn verify_retained_callback(
+        &mut self,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        original: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(state) = self.mixed_loop_cleanup.as_mut() else {
+            return Ok(());
+        };
+        let Some(expected) = state.plan.retained.as_ref() else {
+            return Ok(());
+        };
+        if state.retained_seen
+            || entries.as_slice() != exits
+            || !self.consumed_drops.contains(&expected.ordinal)
+            || self.temporaries.contains_key(&expected.formation)
+        {
+            return Err(invalid(span));
+        }
+        let block = self
+            .body
+            .blocks
+            .get(entries[expected.arm].0)
+            .ok_or_else(|| invalid(span))?;
+        let [
+            root,
+            captured,
+            env,
+            place,
+            lent,
+            view,
+            call,
+            end_view,
+            end_loan,
+            drop,
+        ] = block.statements.as_slice()
+        else {
+            return Err(invalid(span));
+        };
+        if ![root, captured, env, place, lent, view]
+            .iter()
+            .all(|row| row.results.len() == 1)
+            || ![call, end_view, end_loan, drop]
+                .iter()
+                .all(|row| row.results.is_empty())
+            || !matches!(root.op, ROp::RootPlace{owner} if owner==original)
+            || !matches!(captured.op,ROp::BorrowBegin{place,kind:LoanKind::Shared} if place==root.results[0])
+            || env.span != expected.origin
+            || !matches!(&env.op,ROp::ClosureConstruct{thunk,captures,..} if *thunk==expected.thunk && captures.as_slice()==[captured.results[0]])
+            || !matches!(place.op, ROp::RootPlace{owner} if owner==env.results[0])
+            || !matches!(lent.op,ROp::BorrowBegin{place:source,kind:LoanKind::Shared} if source==place.results[0])
+            || !matches!(view.op, ROp::CallableViewOf{source} if source==lent.results[0])
+            || call.span != expected.call
+            || !matches!(&call.op, ROp::DirectCall{callee, receiver:None,arguments} if *callee==expected.consumer && arguments.as_slice()==[view.results[0]])
+            || !matches!(end_view.op, ROp::BorrowEnd{loan} if loan==view.results[0])
+            || !matches!(end_loan.op, ROp::BorrowEnd{loan} if loan==lent.results[0])
+            || drop.span != expected.origin
+            || !matches!(drop.op, ROp::Drop{owner} if owner==env.results[0])
+        {
+            return Err(invalid(span));
+        }
+        state.retained_seen = true;
+        Ok(())
+    }
+
     pub(in crate::ssa::refine::build) fn bind_mixed_loop_guard(
         &mut self,
         control: UnitExpressionId,

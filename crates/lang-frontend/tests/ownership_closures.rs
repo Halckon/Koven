@@ -336,7 +336,7 @@ fn move_capture_consumes_owner_and_rejects_borrowed_or_this_sources() {
 }
 
 #[test]
-fn shared_capture_cannot_supply_an_exclusive_inout_receiver() {
+fn captures_cannot_supply_exclusive_inout_receivers_or_arguments() {
     for rooted in [false, true] {
         let owned = analyzed_unit(
             "class Cell(var n: Int) { inout fun set(): Unit { n = 1 } }\nfun run(): Unit { val cell = Cell(0)\nval f: () -> Unit = { cell.set() } }",
@@ -352,11 +352,25 @@ fn shared_capture_cannot_supply_an_exclusive_inout_receiver() {
         assert_eq!(owned.diagnostics().len(), 1, "{:?}", owned.diagnostics());
         assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
 
-        let owned = analyzed_unit(
-            "class Cell(var n: Int) { inout fun set(): Unit { n = 1 } }\nfun run(): Unit { val cell = Cell(0)\nval f: move () -> Unit = move { cell.set() } }",
-            rooted,
+        let text = "class Cell(var n: Int) { inout fun set(): Unit { n = 1 } }
+                    fun run(): Unit {
+                        val cell = Cell(0)
+                        val f: move () -> Unit = move {
+                            val snapshot = cell.n
+                            cell.set()
+                        }
+                    }";
+        let (sources, _, owned) = unit::checked(text, "closures.ko", rooted, environments());
+        assert_eq!(unit_codes(&owned), ["L0135"], "{:?}", owned.diagnostics());
+        let diagnostic = &owned.diagnostics()[0];
+        assert_eq!(
+            diagnostic.message(),
+            "captured bindings are immutable in v1 closures"
         );
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let span = diagnostic.primary_span();
+        assert_eq!(span.start(), text.find("cell.set()").unwrap());
+        assert_eq!(sources.slice(span), Ok("cell"));
+        assert!(owned.validate().is_err());
     }
 }
 

@@ -168,12 +168,23 @@ fn assert_alias_native(text: &str) {
 
 #[test]
 fn original_conditional_alias_borrowed_lowers_per_arm_in_both_layouts() {
-    let text = ORIGINAL.replace("val used = chosen()", "val used = invoke(chosen)");
+    assert_borrowed_lowering(&ORIGINAL.replace("val used = chosen()", "val used = invoke(chosen)"));
+}
+
+#[test]
+fn direct_conditional_holder_borrowed_lowers_per_arm_in_both_layouts() {
+    assert_borrowed_lowering(&ORIGINAL.replace(
+        "val chosen = f\nval used = chosen()",
+        "val used = invoke(f)",
+    ));
+}
+
+fn assert_borrowed_lowering(text: &str) {
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("alias-view.ko", &text)
+            UnitSource::analyze_rooted("alias-view.ko", text)
         } else {
-            UnitSource::analyze("alias-view.ko", &text)
+            UnitSource::analyze("alias-view.ko", text)
         }
         .expect("strict Unit");
         unit.assert_frontend_clean();
@@ -957,3 +968,6 @@ mod retained_for;
 
 #[path = "same_root_owned.rs"]
 mod same_root_owned;
+
+#[path = "preformed_view.rs"]
+mod preformed_view;

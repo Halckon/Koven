@@ -97,7 +97,7 @@ impl DropPlanner<'_, '_> {
             }
             return Ok(true);
         }
-        self.begin_alias_binding(id);
+        self.begin_alias_binding(id, state);
         let closure = self.closure_origin(initializer, state)?;
         let closure_asap = self.closure_value_asap(initializer, state)?;
         let result =
@@ -144,6 +144,7 @@ impl DropPlanner<'_, '_> {
                 );
             }
             self.inserted_owner(symbol, initializer);
+            self.observe_retained_callback_birth(symbol, initializer, state);
             self.observe_alias_insert(id, symbol, state);
             if let Some(closure) = closure {
                 state.closures.insert(symbol, closure);

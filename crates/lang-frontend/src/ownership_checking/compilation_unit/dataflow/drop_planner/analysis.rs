@@ -206,14 +206,32 @@ pub(super) fn finish_analyzed_planner(
             && prepared_loop_resources.is_empty()
             && let Some(capture) = checker.mixed_loop
         {
-            capture.record_rejected_drops(checker.typed, &deferred, || {
-                planner
-                    .facts
-                    .iter()
-                    .copied()
-                    .map(|fact| fact.into_unit(checker.source_unit))
-                    .collect()
-            });
+            capture.record_rejected_evidence(
+                checker.typed,
+                &deferred,
+                || {
+                    planner
+                        .facts
+                        .iter()
+                        .copied()
+                        .map(|fact| fact.into_unit(checker.source_unit))
+                        .collect()
+                },
+                || {
+                    let mut aliases = planner.alias_cleanup.complete.into_values().flatten();
+                    let alias = aliases.next()?;
+                    if aliases.next().is_some() {
+                        return None;
+                    }
+                    let sealed = crate::ownership_checking::UnitConditionalAliasCleanup::new(alias);
+                    (sealed.preformed().is_some()
+                        && sealed.skipped_holders().is_some()
+                        && sealed.alias_statement().is_none()
+                        && sealed.prefix().is_none()
+                        && sealed.view_end().is_some())
+                    .then_some(sealed)
+                },
+            );
         }
         return Ok(Analysis {
             owner_observations: planner.owner_observations,
@@ -249,6 +267,17 @@ pub(super) fn finish_analyzed_planner(
         .into_iter()
         .map(|fact| fact.into_unit(checker.source_unit))
         .collect();
+    if let Some(capture) = checker.mixed_loop
+        && !checker.constant_control
+        && deferred.is_empty()
+        && checker.checker_deferred.is_empty()
+        && checker.diagnostics.is_empty()
+        && let Some(receipt) = planner
+            .private_list_iteration
+            .complete(checker, &iterations, &drops)
+    {
+        capture.observe_private_list_iteration(receipt);
+    }
     let paired_range_retirements = planner.paired_range_retirements(&drops);
     if deferred.is_empty() && checker.diagnostics.is_empty() && checker.checker_deferred.is_empty()
     {

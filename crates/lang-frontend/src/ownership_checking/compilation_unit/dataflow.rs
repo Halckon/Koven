@@ -695,6 +695,22 @@ pub(super) fn analyze(
         pending_owned_aborts.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
+        // Before the public Unit-wide fail-closed clear, the opt-in LP
+        // observer can pair one independently completed ordinary CB receipt.
+        // Exact global marker equality inside Capture excludes another failed source.
+        if diagnostics.is_empty()
+            && type_facts_valid
+            && conditional_aliases.len() == 1
+            && let Some(observer) = closure_inputs.mixed_loop
+        {
+            observer.record_independent_alias(typed, &deferred, || {
+                super::UnitConditionalAliasCleanup::new(
+                    conditional_aliases
+                        .pop()
+                        .expect("one completed ordinary alias"),
+                )
+            });
+        }
         conditional_aliases.clear();
         callback_prefixes.clear();
     }

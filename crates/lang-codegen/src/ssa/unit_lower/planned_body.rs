@@ -47,6 +47,7 @@ impl PlannedBodyContext<'_> {
         module: &mut crate::ssa::model::Module,
         types: &mut type_lower::UnitTypeLowering,
         plan: FunctionPlan,
+        fold_companion: Option<&closure::direct_borrowed::FoldCompanion<'_>>,
     ) -> Result<(), LoweringError> {
         let scoped = self.source_plan.scoped_worker(plan.instance.key());
         let scoped_owner_type = module.scoped_owning_callable_type();
@@ -73,6 +74,19 @@ impl PlannedBodyContext<'_> {
             || partial_resource.is_some()
             || loop_resource.is_some()
             || prepared_mixed;
+        let fold_iteration = fold_companion
+            .map(|companion| {
+                if prepared_resource || indexed.is_some() || scoped.is_some() {
+                    return Err(lowering_error(
+                        LoweringErrorKind::InvalidModel,
+                        plan.instance.span(),
+                    ));
+                }
+                companion.for_plan(&plan).ok_or_else(|| {
+                    lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span())
+                })
+            })
+            .transpose()?;
         if prepared_resource
             && (scoped.is_some()
                 || self.owned.nullable_owned_loop(self.typed, item).is_some()
@@ -269,6 +283,25 @@ impl PlannedBodyContext<'_> {
             } else {
                 self.drop_index.as_ref()
             };
+        if fold_iteration.is_some()
+            && !refine_entry
+                .as_ref()
+                .is_some_and(|(_, _, modes, borrow_return, carrier_return)| {
+                    modes
+                        == &[
+                            ParameterMode::Borrow,
+                            ParameterMode::Value,
+                            ParameterMode::Borrow,
+                        ]
+                        && borrow_return.is_none()
+                        && carrier_return.is_none()
+                })
+        {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                plan.instance.span(),
+            ));
+        }
         let mut compatibility = false;
         if let Some((entry, entities, modes, borrow_return, carrier_return)) = refine_entry {
             let refine_body = match &plan.body {
@@ -434,7 +467,7 @@ impl PlannedBodyContext<'_> {
                 source_unit: plan.instance.source_unit(),
                 names,
                 typed,
-                owned,
+                owned: fold_iteration.unwrap_or(owned),
                 owned_receiver_sequence_facts: Some(&self.owned_receiver_sequence_facts),
                 single_receiver_receipts: Some(&self.single_receiver_receipts),
                 single_receiver_facts: Some(&self.single_receiver_facts),
@@ -514,6 +547,12 @@ impl PlannedBodyContext<'_> {
                 );
             }
             let route = crate::ssa::refine::route(&inputs);
+            if fold_iteration.is_some() && !matches!(route, CallableRoute::Refine) {
+                return Err(lowering_error(
+                    LoweringErrorKind::UnsupportedNode,
+                    inputs.span,
+                ));
+            }
             if indexed.is_some() && !matches!(route, CallableRoute::Refine) {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,

@@ -299,7 +299,7 @@ impl Builder<'_, '_> {
         }
         let (payload, root_span) = self.node(root)?;
         match payload {
-            Expression::Name => {
+            Expression::Name | Expression::CallableReference { receiver: None, .. } => {
                 if let Some((owner, callable)) = self.form_known_function(root, root_span)? {
                     let place = self.value(
                         ROp::RootPlace { owner },
@@ -318,6 +318,10 @@ impl Builder<'_, '_> {
                         root_span,
                     )?;
                     return Ok(Some((loan, vec![loan], None)));
+                }
+                // Only a name can refer to a local holder or an existing borrowed view.
+                if !matches!(payload, Expression::Name) {
+                    return Err(error(LoweringErrorKind::MissingFact, root_span));
                 }
                 let symbol = self.reference(root_span)?;
                 if let Some(&loan) = self.borrowed.get(&symbol) {

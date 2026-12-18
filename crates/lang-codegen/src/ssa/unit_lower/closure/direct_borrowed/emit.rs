@@ -6,7 +6,7 @@ use crate::ssa::refine::{
 use crate::ssa::unit_lower::{
     FunctionPlanBody, planned_body::PlannedBodyContext, symbol_references,
 };
-use lang_frontend::ast::ItemId;
+use lang_frontend::{ast::ItemId, ownership_checking::UnitLoweringFacts};
 
 struct Body {
     id: FunctionId,
@@ -24,14 +24,14 @@ struct Body {
 }
 
 impl Declaration {
-    pub(in crate::ssa::unit_lower) fn emit_pair(
+    pub(in crate::ssa::unit_lower) fn emit_pair<'a>(
         &self,
         site: Site,
         plans_by_key: &BTreeMap<&UnitFunctionInstanceKey, &FunctionPlan>,
-        context: &PlannedBodyContext<'_>,
+        context: &PlannedBodyContext<'a>,
         module: &mut Module,
         types: &mut UnitTypeLowering,
-    ) -> Result<(), LoweringError> {
+    ) -> Result<Option<FoldCompanion<'a>>, LoweringError> {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, self.layout.span);
         let worker = self.worker_route(site).ok_or_else(missing)?;
         let (caller, call) = site;
@@ -44,12 +44,36 @@ impl Declaration {
             return Err(missing());
         }
         self.variant_body(plan, context, worker)?
-            .emit(context, module, types)?;
+            .emit(context, module, types, None)?;
+        let mut companion = None;
         for hop in &self.hops {
-            let plan = plans_by_key.get(&hop.key).ok_or_else(missing)?;
+            let helper = plans_by_key.get(&hop.key).ok_or_else(missing)?;
             let route = self.hop_route(site, hop.call).ok_or_else(missing)?;
-            self.variant_body(plan, context, route)?
-                .emit(context, module, types)?;
+            let folded = super::fold_iteration::facts(context, proof, plan, helper, hop.call);
+            #[cfg(test)]
+            if context.mixed_loop.is_some() {
+                eprintln!(
+                    "mixed-loop helper {:?}: private exact List iteration = {}",
+                    helper.instance.key(),
+                    folded.is_some()
+                );
+            }
+            self.variant_body(helper, context, route)?.emit(
+                context,
+                module,
+                types,
+                folded
+                    .as_ref()
+                    .map(|row| &row.facts as &dyn UnitLoweringFacts),
+            )?;
+            if let Some(row) = folded
+                && companion.replace(row).is_some()
+            {
+                return Err(lowering_error(
+                    LoweringErrorKind::InvalidModel,
+                    self.layout.span,
+                ));
+            }
         }
 
         Body {
@@ -65,7 +89,8 @@ impl Declaration {
             worker: None,
             substitutions: BTreeMap::new(),
         }
-        .emit(context, module, types)
+        .emit(context, module, types, None)?;
+        Ok(companion)
     }
 
     /// The private body of one ordinary function instance (the worker or a helper
@@ -149,6 +174,7 @@ impl Body {
         context: &PlannedBodyContext<'_>,
         module: &mut Module,
         types: &mut UnitTypeLowering,
+        private_hop: Option<&dyn UnitLoweringFacts>,
     ) -> Result<(), LoweringError> {
         let missing = || lowering_error(LoweringErrorKind::MissingFact, self.span);
         let parsed = context
@@ -180,7 +206,7 @@ impl Body {
             source_unit: self.source,
             names: context.names,
             typed: context.typed,
-            owned: context.owned,
+            owned: private_hop.unwrap_or(context.owned),
             owned_receiver_sequence_facts: None,
             single_receiver_receipts: None,
             single_receiver_facts: None,

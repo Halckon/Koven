@@ -320,10 +320,11 @@ impl Checker<'_> {
         {
             return Ok(false);
         }
-        if (access == AccessKind::Mutation
-            || (access == AccessKind::ExclusiveLoan
-                && state.non_owning.contains_key(&place.root())))
-            && let Some(origin) = state.immutable_capture_origin(place.root())
+        // Owned snapshots are read-only too, even though they are not borrowed bindings.
+        if let Some(capture) = state.immutable_captures.get(&place.root())
+            && (access == AccessKind::Mutation
+                || (access == AccessKind::ExclusiveLoan
+                    && (capture.owned_environment || state.non_owning.contains_key(&place.root()))))
         {
             let mut diagnostic = Diagnostic::new(
                 self.sources,
@@ -332,7 +333,7 @@ impl Checker<'_> {
                 "captured bindings are immutable in v1 closures",
                 primary,
             )?;
-            diagnostic.add_label(self.sources, origin, "conflicting loan starts here")?;
+            diagnostic.add_label(self.sources, capture.origin, "conflicting loan starts here")?;
             add_parameter_label(self.sources, &mut diagnostic, parameter_span)?;
             self.diagnostics.push(diagnostic);
             return Ok(false);

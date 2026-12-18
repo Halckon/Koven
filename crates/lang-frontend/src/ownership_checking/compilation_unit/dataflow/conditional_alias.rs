@@ -1,4 +1,4 @@
-//! Prove one adjacent immutable if-formation, alias move, and terminal call.
+//! Prove an adjacent conditional formation, optional alias move, and terminal call.
 mod nested_choice;
 mod owned;
 pub(super) mod previous_pick;
@@ -45,6 +45,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
     pub(in crate::ownership_checking::compilation_unit) prefix:
         Option<(StatementId, UnitExpressionId)>,
+    pub(in crate::ownership_checking::compilation_unit) preformed:
+        Option<[(StatementId, UnitSymbolId); 2]>,
     pub(in crate::ownership_checking::compilation_unit) idle_provider: Option<StatementId>,
     pub(in crate::ownership_checking::compilation_unit) when_condition: Option<UnitExpressionId>,
     pub(super) view_operand: Option<UnitExpressionId>,
@@ -307,6 +309,24 @@ impl Checker<'_> {
         let Some(scope) = self.conditional_alias.current.as_mut() else {
             return;
         };
+        if let Some(prelude) = scope.site.preformed
+            && statement == prelude[1].0
+        {
+            scope.invalid |= !flows.next.as_ref().is_some_and(|state| {
+                // Each bare-name arm is checked after its selected holder is
+                // taken: exact surviving Shared loan and no skipped loan.
+                // The prelude only authenticates the two immutable bindings.
+                prelude
+                    .iter()
+                    .zip(&scope.site.arms)
+                    .all(|((_, symbol), arm)| {
+                        state.closures.get(symbol).is_some_and(|origins| {
+                            origins.len() == 1 && origins.contains(&arm.formation)
+                        })
+                    })
+            });
+            return;
+        }
         let has_alias = usize::from(scope.site.alias.is_some());
         let has_prefix =
             usize::from(scope.site.prefix.is_some() || scope.site.idle_provider.is_some());
@@ -574,19 +594,6 @@ impl Checker<'_> {
     }
 
     fn conditional_alias_site(&self, scope: StatementId, elements: &[StatementId]) -> Option<Site> {
-        let (first, alias, prefix_statement, invoke) = match *elements {
-            [first, prefix, invoke]
-                if matches!(
-                    self.parsed.ast().statements().get(prefix).ok()?.payload(),
-                    Statement::For { .. }
-                ) =>
-            {
-                (first, None, Some(prefix), invoke)
-            }
-            [first, alias, invoke] => (first, Some(alias), None, invoke),
-            [first, alias, prefix, invoke] => (first, Some(alias), Some(prefix), invoke),
-            _ => return None,
-        };
         let ast = self.parsed.ast();
         let payload = |id| ast.expressions().get(id).ok().map(|node| node.payload());
         let ungroup = |mut id| {
@@ -611,6 +618,39 @@ impl Checker<'_> {
                 return None;
             };
             Some((*kind, *self.marker_symbol(*name)?, ungroup(*initializer)?))
+        };
+        // Only an exact pair of immutable formations preceding the split.
+        // Keep the declaration order; the arm names must resolve to these holders.
+        let prelude = match *elements {
+            [left, right, _, _] => {
+                let literal = |id| {
+                    let (VariableKind::Val, symbol, init) = declaration(id)? else {
+                        return None;
+                    };
+                    matches!(payload(init)?, Expression::Lambda { .. }).then_some((id, symbol))
+                };
+                literal(left).zip(literal(right)).map(|(a, b)| [a, b])
+            }
+            _ => None,
+        };
+        let tail = if prelude.is_some() {
+            &elements[2..]
+        } else {
+            elements
+        };
+        let (first, alias, prefix_statement, invoke) = match *tail {
+            [first, invoke] => (first, None, None, invoke),
+            [first, prefix, invoke]
+                if matches!(
+                    self.parsed.ast().statements().get(prefix).ok()?.payload(),
+                    Statement::For { .. }
+                ) =>
+            {
+                (first, None, Some(prefix), invoke)
+            }
+            [first, alias, invoke] => (first, Some(alias), None, invoke),
+            [first, alias, prefix, invoke] => (first, Some(alias), Some(prefix), invoke),
+            _ => return None,
         };
         let reference = |expression| {
             let node = ast.expressions().get(expression).ok()?;
@@ -658,6 +698,13 @@ impl Checker<'_> {
                 VariableKind::BorrowVal(_) => return None,
             };
             (capture, chosen, Some((alias, alias_use)))
+        } else if prefix_statement.is_none() {
+            // A direct immutable holder can lend its selected environment to
+            // one terminal view call. No alias move or loop is implied.
+            if first_kind != VariableKind::Val {
+                return None;
+            }
+            (CapturePolicy::Shared, initial, None)
         } else {
             if first_kind != VariableKind::Var {
                 return None;
@@ -716,7 +763,9 @@ impl Checker<'_> {
             }
             _ => return None,
         };
-        if capture == CapturePolicy::Owned && view_operand.is_some() {
+        if (capture == CapturePolicy::Owned && view_operand.is_some())
+            || (alias.is_none() && prefix_statement.is_none() && view_operand.is_none())
+        {
             return None;
         }
         let (condition, then_branch, other, when_condition) = match payload(split)? {
@@ -837,7 +886,7 @@ impl Checker<'_> {
         if self.symbol_kind(reference(condition)?.0) != Some(SymbolKind::ValueParameter) {
             return None;
         }
-        let arm = |body| {
+        let arm = |body, index: usize| {
             let node = ast.statements().get(body).ok()?;
             let node = match node.payload() {
                 Statement::ControlBody { elements } => {
@@ -851,10 +900,22 @@ impl Checker<'_> {
             let Statement::Expression { expression } = node.payload() else {
                 return None;
             };
-            let lambda = ungroup(*expression)?;
+            let lambda = if let Some(bindings) = prelude {
+                let (statement, binding) = bindings[index];
+                // Refine consumes the authored bare name, not a normalized leaf.
+                if reference(*expression)?.0 != binding
+                    || !self.is_move_only_variable(binding)
+                    || self.statement_live_after[first.index()].contains(&binding)
+                {
+                    return None;
+                }
+                declaration(statement)?.2
+            } else {
+                ungroup(*expression)?
+            };
             self.conditional_capture_for(lambda, capture)
         };
-        let arms = [arm(then_branch)?, arm(other)?];
+        let arms = [arm(then_branch, 0)?, arm(other, 1)?];
         if arms[0].formation == arms[1].formation
             || (capture == CapturePolicy::Shared && arms[0].source == arms[1].source)
             || (idle_provider.is_some() && arms[0].source != arms[1].source)
@@ -864,6 +925,7 @@ impl Checker<'_> {
         Some(Site {
             scope,
             statements: [first, invoke],
+            preformed: prelude,
             prefix,
             idle_provider,
             split: self.unit_expression(split),

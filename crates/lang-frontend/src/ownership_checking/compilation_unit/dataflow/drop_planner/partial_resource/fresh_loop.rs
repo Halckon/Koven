@@ -7,6 +7,7 @@ use crate::{
 
 use crate::ownership_checking::PreparedLoopResource;
 mod guard;
+mod retained_callback;
 use guard::GuardedTransfer;
 
 /// Physical control edges are deliberately independent of visitor order.
@@ -58,6 +59,12 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     frame: usize,
     tail: Vec<ExpressionId>,
     edge: Option<PartialResourceEdges>,
+    callback_site: Option<retained_callback::Site>,
+    callback: Option<retained_callback::Observation>,
+    callback_birth: Option<OwnedValue>,
+    saw_callback: bool,
+    callback_ambiguous: bool,
+    callback_retained: bool,
     expected: Option<GuardedTransfer>,
     observed: Option<TransferObservation>,
     saw_transfer: bool,
@@ -65,6 +72,15 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
 }
 
 impl Watch {
+    #[cfg(test)]
+    pub(in super::super) fn lp01_test_scope(&self) -> super::super::lp01_observation::Scope {
+        super::super::lp01_observation::Scope {
+            root: self.root,
+            birth: self.formed,
+            split: self.control,
+            frame: self.frame,
+        }
+    }
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn begin(
         checker: &Checker<'_>,
         statement: StatementId,
@@ -123,11 +139,12 @@ impl Watch {
             Some(*expression)
         };
         let control = checker.unit_expression(expression(*split)?);
+        let split_expression = ast.expressions().get(control.expression()).ok()?.payload();
         let Expression::If {
             condition: selected,
             else_branch: Some(_),
             ..
-        } = ast.expressions().get(control.expression()).ok()?.payload()
+        } = split_expression
         else {
             return None;
         };
@@ -159,6 +176,20 @@ impl Watch {
             .map(expression)
             .collect::<Option<Vec<_>>>()?;
         let expected = guard::expected(checker, &tail, root);
+        let callback_site = if checker.mixed_loop.is_some()
+            && expected.is_some_and(|guard| guard.role == TransferExit::Continue)
+        {
+            match split_expression {
+                Expression::If {
+                    then_branch,
+                    else_branch: Some(else_branch),
+                    ..
+                } => retained_callback::find_site(checker, [*then_branch, *else_branch], root),
+                _ => None,
+            }
+        } else {
+            None
+        };
         Some(Self {
             callable,
             statement,
@@ -171,6 +202,12 @@ impl Watch {
             frame: enclosing_depth + 1,
             tail,
             edge: None,
+            callback_site,
+            callback: None,
+            callback_birth: None,
+            saw_callback: false,
+            callback_ambiguous: false,
+            callback_retained: false,
             expected,
             observed: None,
             saw_transfer: false,
@@ -202,10 +239,11 @@ impl Watch {
         let Some(call) = arm_expression(checker, arms[moving_arm]) else {
             return;
         };
-        if arm_expression(checker, arms[1 - moving_arm])
-            .and_then(|output| static_output(checker, output.expression()))
-            .is_none()
-        {
+        let Some(output) = arm_expression(checker, arms[1 - moving_arm]) else {
+            return;
+        };
+        let callback = static_output(checker, output.expression()).is_none();
+        if callback && !self.authenticated_retained_arm(output, owned) {
             return;
         }
         self.edge = partial_edges(
@@ -216,6 +254,7 @@ impl Watch {
             self.root,
             None,
         );
+        self.callback_retained = callback && self.edge.is_some();
     }
 
     // Observe after existing loan cleanup and lexical drops. This record only
@@ -304,6 +343,9 @@ impl Watch {
         tests::observe(&self, checker, edge, backedge, body_facts, deferred);
         // Do not let a zero-drop explicit transfer masquerade as the only
         // natural backedge. A mixed receipt must validate all observed points.
+        if self.callback_retained {
+            return None;
+        }
         if self.saw_transfer
             || !settled(backedge)
             || backedge.values != edge.unaffected

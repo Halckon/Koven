@@ -95,6 +95,14 @@ fun main(): Unit {
 }
 
 #[test]
+fn map_elvis_with_borrowed_string_argument_runs_once_after_equal_key_removal() {
+    assert_both_native_entries(
+        include_str!("../fixtures/map-elvis-mp01/main.ko"),
+        include_bytes!("../fixtures/map-elvis-mp01/main.stdout"),
+    );
+}
+
+#[test]
 fn copyable_map_range_lookup_elvis_preserves_bounds_and_calls_fallback_only_on_miss() {
     assert_both_native_entries(
         r#"
