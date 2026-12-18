@@ -14,10 +14,10 @@ use lang_frontend::{
     parser::{Expression, WhenEntry},
     source::Span,
     type_checking::{
-        BuiltinType, CallableResultSource, Copyability,
-        IntrinsicTypeConstructor, IterationProvider, ParameterMode,
-        UnitConstructionTarget, UnitExpressionId, UnitMapRequireValueDescriptor,
-        UnitSequentialIterationBinding, UnitStatementId, UnitTypeId, UnitTypeKind,
+        BuiltinType, CallableResultSource, Copyability, IntrinsicTypeConstructor,
+        IterationProvider, ParameterMode, UnitConstructionTarget, UnitExpressionId,
+        UnitMapRequireValueDescriptor, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -819,5 +819,4 @@ impl Checker<'_, '_> {
         self.migrated |= ok;
         ok
     }
-
 }

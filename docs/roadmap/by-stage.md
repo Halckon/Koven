@@ -15,13 +15,13 @@
 | S0 已交付基线 | 23 | 0 | 0 | 0 | 0 | 0 | 23 |
 | P0 止血 | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
-| P2 补齐现有 Guide 能力 | 1 | 8 | 0 | 1 | 0 | 0 | 10 |
+| P2 补齐现有 Guide 能力 | 2 | 8 | 0 | 0 | 0 | 0 | 10 |
 | P3 语言增量 | 18 | 7 | 0 | 1 | 0 | 0 | 26 |
 | P4 文本与 IO | 1 | 4 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 2 | 3 | 1 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 84 项（必做 75，其中已交付 50）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 51）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -129,7 +129,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | v1 必做 | 类、接口与成员 | 已定义 | 2,3,4 | [0323](../archive/specs/0323-final-admission-static-recovery.md) [0392](../specs/active/0392-compiler-layered-review.md) [0818](../archive/specs/0818-static-companion-native.md) [0951](../archive/specs/0951-generic-companion-factory.md) | 0392 接通接口上界调用的名义实例分派，p11_interface_bound 输出 dog。SPEC-0818 在 0323 的静态角色上接通现有布局支持的 companion 原生调用。SPEC-0951 接通泛型 class 的 companion 泛型工厂（Int/String 实参）及泛型 class heap 字段借用。 |
 | ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | v1 必做 | 标准库与运行时 | 已定义 | 2,3,4 | [0359](../archive/specs/0359-refine-rc.md) [0681](../archive/specs/0681-box-value-place.md) [0685](../archive/specs/0685-box-native-payload.md) [0689](../archive/specs/0689-box-unbox-ownership.md) [0693](../archive/specs/0693-rc-inline-payload-projection.md) [0701](../archive/specs/0701-box-unbox-ssa.md) | SPEC-0359 已交付 Rc 投影。SPEC-0693 恢复 Rc 内联资源字段的共享读取。SPEC-0681/0685 承接自有 Box 的只读载荷。SPEC-0689/0701 承接非空自有 Box 的拆箱交付。借用 MoveOnly 枚举的活动载荷仍归 N02/E3。 |
 | ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | v1 必做 | 空安全与错误值 | 已定义 | 2,3,4 | [0862](../archive/specs/0862-result-propagation-native.md) [0866](../archive/specs/0866-copyable-nominal-result-error.md) [0867](../archive/specs/0867-result-propagation-payloads.md) [0876](../archive/specs/0876-result-propagation-in-container-index.md) [0905](../archive/specs/0905-nullable-result-success.md) [0727](../archive/specs/0727-result-sequence-success.md) [0740](../archive/specs/0740-copyable-value-class-result-success.md) [0742](../archive/specs/0742-inline-nullable-value-class-result-field.md) [0749](../archive/specs/0749-direct-result-value-field-projection.md) [0781](../archive/specs/0781-nullable-unit-result-success.md) [0784](../archive/specs/0784-result-nullable-unit-construction.md) [0785](../archive/specs/0785-nullable-string-result-success.md) [0789](../archive/specs/0789-nullable-string-result-error-identity.md) [0797](../archive/specs/0797-copyable-nullable-unit-result.md) [0756](../archive/specs/0756-copyable-enum-result-success.md) [0822](../archive/specs/0822-nested-and-concrete-enum-result.md) [0825](../archive/specs/0825-active-result-carrier-return.md) [0838](../archive/specs/0838-result-success-sequential-iteration.md) [0840](../archive/specs/0840-sequential-element-string-field-borrow.md) [0961](../archive/specs/0961-element-place-internal-errors.md) [0945](../archive/specs/0945-result-nullable-string-payload-test.md) [0947](../archive/specs/0947-try-on-object-member-call.md) [09-nullability-errors](../guide/09-nullability-errors.md) | SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。SPEC-0961 让 Result 活动载荷等字段投影作 Borrow 方法 receiver 时就地借出字段；元素字段作调用实参归 E3，准入边界改报 L0164/L0136。SPEC-0945 接通具名 owned 局部 Result 活动 String? 载荷的直接判空借用。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。SPEC-0947 让 object 成员调用（如 `File.readText`）与 `?` 同处一个函数时走 Refine。原 config_parse 的 MoveOnly 枚举 Borrow Display 仍在跟踪。 |
-| ☐ 未开始 | N09 | borrow T from this（泛型类 receiver 来源） | v1 必做 | 所有权、借用与析构 | 已定义 | 2,3,4 | — | 当前报 L0164。 |
+| ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | v1 必做 | 所有权、借用与析构 | 已定义 | 2,3,4 | — | Phase 3 所有权检查与 Phase 4 SSA/Refine/LLVM 已接通实例方法 `borrow T from this`（含泛型 class、value class、隐式/嵌套字段、返回 this、转发调用、println 消费及负例诊断）；q17_generic_class 晋级 run_ok（本机 macOS arm64 已验证，双宿主 CI 待验）。 |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | v1 必做 | 类、接口与成员 | 已定义 | 4 | [0316](../archive/specs/0316-single-readonly-value-methods.md) | 单文件独有缺口随 E2 入口切换消失（PR #120 已合并，实测两模式一致）；泛型 value class 方法（t03）由 SPEC-0361 在细化层修复，两模式通过。 |
 
 ## P3 语言增量

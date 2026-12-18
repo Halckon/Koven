@@ -15,16 +15,16 @@
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 13 | 11 | 2 | 0 | 0 | 13 / 13 | `both_positive_and_negative` |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | 20 | 19 | 1 | 0 | 0 | 20 / 20 | `both_positive_and_negative` |
 | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 20 | 16 | 2 | 1 | 1 | 19 / 20 | `both_positive_and_negative` |
-| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 13 | 9 | 4 | 0 | 0 | 13 / 13 | `both_positive_and_negative` |
+| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 13 | 10 | 3 | 0 | 0 | 13 / 13 | `both_positive_and_negative` |
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | 7 | 6 | 1 | 0 | 0 | 7 / 7 | `both_positive_and_negative` |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 49 | 47 | 2 | 0 | 0 | 49 / 49 | `both_positive_and_negative` |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 15 | 14 | 1 | 0 | 0 | 15 / 15 | `both_positive_and_negative` |
-| **合计** | **199** | **169** | **25** | **4** | **1** | **198 / 199** | **13 双极性 / 0 仅正向** |
+| **合计** | **199** | **170** | **24** | **4** | **1** | **198 / 199** | **13 双极性 / 0 仅正向** |
 
 - **正/负向双极性覆盖章节（13 / 13）**：`01-lexical.md`, `02-names-files-packages.md`, `03-types-generics.md`, `04-expressions-operators.md`, `05-declarations-callables.md`, `06-blocks-control-flow.md`, `07-calls-lambdas-closures.md`, `08-class-family-members.md`, `09-nullability-errors.md`, `10-ownership-borrowing-drop.md`, `11-copyability-layout-construction.md`, `12-collections-destructuring.md`, `13-program-runtime-standard-library.md`（同时具备 `run_ok` 正向运行探针与 `compile_fail` / `runtime_abort` 负向拒绝或中止探针）。
 - **仅正向覆盖章节（0 / 13，待后续补充独立负向诊断探针）**：（当前语料库内仅有 `run_ok` 与 `known_unimplemented` 探针，尚无独立 `compile_fail` / `runtime_abort` 探针）。
 
-### 1.1 负向诊断码与运行时中止契约矩阵（25 `compile_fail` + 4 `runtime_abort`）
+### 1.1 负向诊断码与运行时中止契约矩阵（24 `compile_fail` + 4 `runtime_abort`）
 
 | 负向契约标识 | `diagnostic.rs` 符号常量 / 中止类别 | 覆盖 Guide 章节 | 关联 Probe 数量 | 绑定 Probe 列表 |
 |---|---|---|---:|---|
@@ -44,7 +44,6 @@
 | `FE:L0138` | `ILLEGAL_OWNED_CAPTURE` | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 1 | `z02_neg_move_closure_borrow_capture` |
 | `FE:L0150` | `EXACT_IMPORT_BINDING_CONFLICT` | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 1 | `z05_neg_redeclare_result` |
 | `FE:L0162` | `INVALID_BORROW_CONTRACT` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 1 | `z23_neg_borrow_escape` |
-| `FE:L0164` | `UNSUPPORTED_BORROW_FLOW` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 1 | `q17_generic_class` |
 | `FE:L0167` | `UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE` | [05-declarations-callables.md](../docs/guide/05-declarations-callables.md) | 1 | `p23_global_var` |
 | `FE:L0171` | `DISCARDED_RESULT` | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 1 | `z20_neg_discard_result` |
 | `FE:L0172` | `DESTRUCTURING_WITHOUT_COMPONENTS` | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 1 | `z35_neg_destructure_non_value` |
@@ -53,17 +52,17 @@
 | `abort:value out of range for ULong` | `SIGABRT (exit 134)` | [03-types-generics.md](../docs/guide/03-types-generics.md) | 1 | `v12_convert_abort` |
 | `abort:value out of range for Int` | `SIGABRT (exit 134)` | [04-expressions-operators.md](../docs/guide/04-expressions-operators.md) | 1 | `z17_float_to_int_abort` |
 
-- 25 个 `compile_fail` 探针按 `diagnostic_ranges` 核对每条主诊断的编号、源文件与完整范围。同一编号可重复。项目入口的包头行偏移映射回原始源码。
+- 24 个 `compile_fail` 探针按 `diagnostic_ranges` 核对每条主诊断的编号、源文件与完整范围。同一编号可重复。项目入口的包头行偏移映射回原始源码。
 
 ### 1.2 历史基线 `baseline-aef3f4f8.tsv` 演进与零退化对账汇总（199 Probes）
 
 | 演进分类 (`baseline_evolution`) | 历史基线状态 (`baseline-aef3f4f8.tsv`) | 当前强 Oracle 状态 (`expectations.json`) | Probe 数量 | 代表性 / 完整 Probe 列表 |
 |---|---|---|---:|---|
 | `baseline_ok_preserved` | `OK` | `run_ok`（精确字节匹配） | 89 | 历史 `OK` 基线 100% 保持通过（含 `q12_companion_const` 匿名 `companion { }` 语法更新） |
-| `promoted_to_run_ok` | `BE:InvalidSsa` / `BE:MissingFact` / `BE:UnsupportedNode` / `ERR` / `FE:L0080` / `FE:L0085` / `FE:L0111` / `FE:L0135` / `FE:L0165` | `run_ok`（新晋能力通过） | 50 | `e01_enum_when_bool_return`, `e02_enum_when_stmt_println`, `e03_enum_when_bool_val`, `p02_interp`, `p03b_byte_literal_cmp`, `p05_double`, `p06_char`, `p08_when_int`, `p11_interface_bound`, `p12b_class_field_assign`, `p12c_inout_param`, `p14_nullable`, `p14b_nullable_simple`, `p14c_nullable_int`, `p15_elvis`, `p16_result_q`, `p16b_result_string`, `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `p21_box_enum`, `p22_rc`, `p25b_linked_recursive`, `p27_thread`, `p28_companion`, `p35_value_eq`, `p37_is_generic_case`, `p40_nested_generic_class`, `p41_when_string`, `p42_lambda_mutate`, `p49_when_enum_no_payload`, `p50_enum_method`, `q02_lambda_arg_inline`, `q03_fn_ref`, `q05_nullable_param`, `q08_enum_string_payload`, `q09_inout_class_param`, `s01_result_builtin`, `s02_pair_builtin`, `s03_to_pair`, `t03_vmethod_generic`, `u01_enum_case_borrow_arg`, `v03_join_nullable`, `v13_while_nullable_int`, `v16_when_in_range`, `v19_stmt_when_mixed`, `x02_string_nullable_return`, `y01_import_take_for_sum`, `y03_method_take_for`, `y04_take_for_println` |
+| `promoted_to_run_ok` | `BE:InvalidSsa` / `BE:MissingFact` / `BE:UnsupportedNode` / `ERR` / `FE:L0080` / `FE:L0085` / `FE:L0111` / `FE:L0135` / `FE:L0164` / `FE:L0165` | `run_ok`（新晋能力通过） | 51 | `e01_enum_when_bool_return`, `e02_enum_when_stmt_println`, `e03_enum_when_bool_val`, `p02_interp`, `p03b_byte_literal_cmp`, `p05_double`, `p06_char`, `p08_when_int`, `p11_interface_bound`, `p12b_class_field_assign`, `p12c_inout_param`, `p14_nullable`, `p14b_nullable_simple`, `p14c_nullable_int`, `p15_elvis`, `p16_result_q`, `p16b_result_string`, `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `p21_box_enum`, `p22_rc`, `p25b_linked_recursive`, `p27_thread`, `p28_companion`, `p35_value_eq`, `p37_is_generic_case`, `p40_nested_generic_class`, `p41_when_string`, `p42_lambda_mutate`, `p49_when_enum_no_payload`, `p50_enum_method`, `q02_lambda_arg_inline`, `q03_fn_ref`, `q05_nullable_param`, `q08_enum_string_payload`, `q09_inout_class_param`, `q17_generic_class`, `s01_result_builtin`, `s02_pair_builtin`, `s03_to_pair`, `t03_vmethod_generic`, `u01_enum_case_borrow_arg`, `v03_join_nullable`, `v13_while_nullable_int`, `v16_when_in_range`, `v19_stmt_when_mixed`, `x02_string_nullable_return`, `y01_import_take_for_sum`, `y03_method_take_for`, `y04_take_for_println` |
 | `upgraded_to_structured_abort` | `abort(exit 1,no msg)` | `runtime_abort`（`SIGABRT` + `abort: <msg>`） | 3 | `p04_overflow`, `p45_abort_message`, `v12_convert_abort` |
 | `upgraded_to_compile_fail` | `FE:L0165` | `compile_fail`（`FE:L0167` 规范拒绝） | 1 | `p23_global_var` |
-| `baseline_compile_fail_preserved` | `FE:L0080`..`FE:L0164` | `compile_fail`（精确诊断序列匹配） | 11 | `p01_int_print`, `p25_linked_iter`, `p43_if_join_any`, `q17_generic_class`, `r01_bogus_member`, `r02_bogus_member_str`, `s04_question_on_nullable`, `v02_assign_chain`, `v04_stmt_if_mixed`, `w06_map_mutate_in_loop`, `y02_take_no_import` |
+| `baseline_compile_fail_preserved` | `FE:L0080`..`FE:L0164` | `compile_fail`（精确诊断序列匹配） | 10 | `p01_int_print`, `p25_linked_iter`, `p43_if_join_any`, `r01_bogus_member`, `r02_bogus_member_str`, `s04_question_on_nullable`, `v02_assign_chain`, `v04_stmt_if_mixed`, `w06_map_mutate_in_loop`, `y02_take_no_import` |
 | `remaining_known_unimplemented` | `BE:UnsupportedNode` / `FE:L0165` / `FE:L0135` / `FE:L0080` / `ERR` | `known_unimplemented`（100% 绑定 `target_stdout` 与 `roadmap_blockers`） | 0 |  |
 | `post_baseline_added` | `POST_BASELINE`（冻结基线后新增） | `run_ok` / `compile_fail` / `known_unimplemented` | 45 | `z01_neg_invalid_int_suffix`, `z02_neg_move_closure_borrow_capture`, `z03_neg_box_ordinary_class`, `z04_neg_destructure_discard`, `z05_neg_redeclare_result`, `z06_text_lines_split`, `z07_io_path_join`, `z08_interface_delegation`, `z09_named_destructure`, `z10_main_result_ok`, `z11_float_display`, `z12_stderr_write`, `z13_math_basics`, `z14_construction_expected`, `z15_const_double`, `z16_float_integer_conversion`, `z17_float_to_int_abort`, `z18_char_code_points`, `z19_neg_char_to_int`, `z20_neg_discard_result`, `z21_neg_missing_return`, `z22_val_diverge_return`, `z23_neg_borrow_escape`, `z24_interp_scalar_display`, `z25_float_arith`, `z26_mut_capture_multi_call`, `z27_safe_call`, `z28_box_unbox`, `z29_equatable_bound`, `z30_neg_equatable_ordinary_class`, `z31_text_search_trim`, `z32_build_string`, `z33_inout_lambda`, `z34_lambda_return_infer`, `z35_neg_destructure_non_value`, `z36_nested_member_assign`, `z37_nullable_scalar_field`, `z38_generic_companion_factory`, `z39_move_enum_consume`, `z40_neg_move_enum_use_after_consume`, `z41_std_error_display`, `z42_net_listener_loopback`, `z43_when_resource_custody`, `z44_net_borrowed_addr_before_close`, `z45_neg_loop_lambda_error_order` |
 | `regressed_from_baseline_ok` | `OK` | 非 `run_ok`（基线退化） | 0 | 无（零基线退化） |
@@ -106,8 +105,8 @@
 |---|---|---:|---:|---|
 | `single_println_literal` | 单条无循环/无插值 `println("...")` 静态字面量精确推导 | 31 | 0 | `run_ok`: 31 |
 | `source_trace_audited` | 控制流、循环、集合或 `deinit` 多语句源码级人工追踪确认（`CONFIRMED_STDOUT_ORACLES`） | 57 | 0 | `run_ok`: 57 |
-| `v046_spec_contract` | Guide v0.46 语法/语义变更或 `baseline-aef3f4f8.tsv` 之后合入的 Spec 合同覆盖（`V046_PROBE_OVERRIDES`） | 55 | 0 | `compile_fail`: 1, `run_ok`: 51, `runtime_abort`: 3 |
-| `baseline_diagnostic_audited` | 前端负向诊断码契约确认（`error[Lxxxx]` + `diagnostic.rs::codes` 符号匹配） | 11 | 0 | `compile_fail`: 11 |
+| `v046_spec_contract` | Guide v0.46 语法/语义变更或 `baseline-aef3f4f8.tsv` 之后合入的 Spec 合同覆盖（`V046_PROBE_OVERRIDES`） | 56 | 0 | `compile_fail`: 1, `run_ok`: 52, `runtime_abort`: 3 |
+| `baseline_diagnostic_audited` | 前端负向诊断码契约确认（`error[Lxxxx]` + `diagnostic.rs::codes` 符号匹配） | 10 | 0 | `compile_fail`: 10 |
 | `baseline_unimplemented_audited` | 已知未实现特性边界确认（绑定 `target_stdout` 与 `v1.json` 路线图阻塞项） | 0 | 0 |  |
 | `post_baseline_audited` | 后基线新增 Guide v0.46/v0.47 与 V2 负向探针（`z` 批次，不改写冻结 `baseline-aef3f4f8.tsv`） | 45 | 0 | `compile_fail`: 13, `known_unimplemented`: 1, `run_ok`: 30, `runtime_abort`: 1 |
 | `expected_txt_file` | V1 验收程序独立 `expected.txt` 黄金标准输出文件绑定（SHA-256 + 行数/字节数校验） | 0 | 13 | `run_ok`: 13 |
@@ -116,9 +115,9 @@
 
 | 输出形态分类 | 适用范围 | 条目数量 | 累计期望行数 | 累计期望字节数 | 代表性 / 完整条目明细 |
 |---|---|---:|---:|---:|---|
-| `single_line_stdout` | 1 行输出 Probe (`run_ok` + `known_unimplemented`) | 148 | 148 | 1332 B | 单行精确字节匹配（全部以 `\n` 结尾） |
+| `single_line_stdout` | 1 行输出 Probe (`run_ok` + `known_unimplemented`) | 149 | 149 | 1334 B | 单行精确字节匹配（全部以 `\n` 结尾） |
 | `multi_line_stdout` | ≥2 行输出 Probe (`run_ok` + `known_unimplemented`) | 22 | 59 | 273 B | `p10_generic_fn` (2L/12B), `p14_nullable` (2L/15B), `p32_deinit` (3L/9B), `p38_list_of_strings` (2L/4B), `q05_nullable_param` (2L/14B), `q08_enum_string_payload` (2L/8B), `q19_deep_return_cleanup` (3L/6B), `q20_replace_field` (2L/8B), `u02_list_add_loop_string` (2L/4B), `v15_map_for` (2L/4B), `w08_map_string_values` (2L/8B), `w12` (2L/8B), `w13` (2L/9B), `w15` (2L/9B), `w17` (2L/6B), `w19` (2L/6B), `x03_if_call_borrow_arg` (2L/9B), `y04_take_for_println` (2L/4B), `y05_take_borrow_val_call` (2L/4B), `y06_take_borrow_val_for` (2L/4B), `z39_move_enum_consume` (4L/26B), `z43_when_resource_custody` (13L/96B) |
-| `zero_stdout_negative` | 零标准输出负向 Probe (`compile_fail` + `runtime_abort`) | 29 | 0 | 0 B | `p01_int_print`, `p04_overflow`, `p23_global_var`, `p25_linked_iter`, `p43_if_join_any`, `p45_abort_message`, `q17_generic_class`, `r01_bogus_member`, `r02_bogus_member_str`, `s04_question_on_nullable`, `v02_assign_chain`, `v04_stmt_if_mixed`, `v12_convert_abort`, `w06_map_mutate_in_loop`, `y02_take_no_import`, `z01_neg_invalid_int_suffix`, `z02_neg_move_closure_borrow_capture`, `z03_neg_box_ordinary_class`, `z04_neg_destructure_discard`, `z05_neg_redeclare_result`, `z17_float_to_int_abort`, `z19_neg_char_to_int`, `z20_neg_discard_result`, `z21_neg_missing_return`, `z23_neg_borrow_escape`, `z30_neg_equatable_ordinary_class`, `z35_neg_destructure_non_value`, `z40_neg_move_enum_use_after_consume`, `z45_neg_loop_lambda_error_order` |
+| `zero_stdout_negative` | 零标准输出负向 Probe (`compile_fail` + `runtime_abort`) | 28 | 0 | 0 B | `p01_int_print`, `p04_overflow`, `p23_global_var`, `p25_linked_iter`, `p43_if_join_any`, `p45_abort_message`, `r01_bogus_member`, `r02_bogus_member_str`, `s04_question_on_nullable`, `v02_assign_chain`, `v04_stmt_if_mixed`, `v12_convert_abort`, `w06_map_mutate_in_loop`, `y02_take_no_import`, `z01_neg_invalid_int_suffix`, `z02_neg_move_closure_borrow_capture`, `z03_neg_box_ordinary_class`, `z04_neg_destructure_discard`, `z05_neg_redeclare_result`, `z17_float_to_int_abort`, `z19_neg_char_to_int`, `z20_neg_discard_result`, `z21_neg_missing_return`, `z23_neg_borrow_escape`, `z30_neg_equatable_ordinary_class`, `z35_neg_destructure_non_value`, `z40_neg_move_enum_use_after_consume`, `z45_neg_loop_lambda_error_order` |
 | `acceptance_programs` | V1 验收程序 (`expected.txt`) | 13 | 136 | 2292 B | `config_parse` (10L/190B), `dag_refcount` (12L/199B), `enum_resource_custody` (12L/90B), `expr_eval` (6L/174B), `linked_stack` (8L/242B), `net_listener_lifecycle` (2L/13B), `query_pipeline` (8L/149B), `raii_state_machine` (28L/369B), `text_log_summary` (11L/179B), `text_pipeline_v2` (1L/15B), `varint_codec` (17L/375B), `word_count` (16L/187B), `worker_pipeline` (5L/110B) |
 
 ### 1.6 Probe 批次前缀与演进关注面分布矩阵（12 Batches，199 Probes）
@@ -126,7 +125,7 @@
 | 批次前缀 (`probe_batch`) | 关注面与批次说明 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 批次状态 (`batch_status`) |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | `p` | 基础能力：标量、控制流、class/enum/value class、nullable、Result、闭包、容器、所有权等 | 59 | 53 | 4 | 2 | 0 | 59 / 59 | `all_passed` |
-| `q` | 对 `p` 中失败项的变体复测，缩小失败条件 | 20 | 19 | 1 | 0 | 0 | 20 / 20 | `all_passed` |
+| `q` | 对 `p` 中失败项的变体复测，缩小失败条件 | 20 | 20 | 0 | 0 | 0 | 20 / 20 | `all_passed` |
 | `r` | 未知成员访问，期望前端诊断 | 2 | 0 | 2 | 0 | 0 | 2 / 2 | `all_passed` |
 | `s` | 标准环境：内建 `Result`、`Pair`/`to` 与 `?` 的边界 | 4 | 3 | 1 | 0 | 0 | 4 / 4 | `all_passed` |
 | `t` | SPEC-0311–0318 的定向复测：value class 方法、Map/List 遍历中的跳转、短路求值 | 10 | 10 | 0 | 0 | 0 | 10 / 10 | `all_passed` |
@@ -137,7 +136,7 @@
 | `y` | `koven.algorithms` 的 `take` 与 N1a 范围借用 | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `all_passed` |
 | `z` | Guide v0.46/v0.47 增量与 V2 负向覆盖补齐（后基线新增） | 45 | 30 | 13 | 1 | 1 | 44 / 45 | `partial` |
 | `e` | enum subject `when` 在 compilation-unit 管线中的回退（E2 门槛） | 4 | 4 | 0 | 0 | 0 | 4 / 4 | `all_passed` |
-| **合计** | **12 个演进批次** | **199** | **169** | **25** | **4** | **1** | **198 / 199** | **11 全通过 / 1 部分通过** |
+| **合计** | **12 个演进批次** | **199** | **170** | **24** | **4** | **1** | **198 / 199** | **11 全通过 / 1 部分通过** |
 
 ### 1.7 未实现允许记号（`allowed_markers`）与编译阶段分布矩阵（9 Markers）
 
@@ -157,7 +156,7 @@
 
 | 分组 | 分组定义与审计口径 | 总数 | 可运行 (`run_ok` + `runtime_abort`) | `compile_fail` | `known_unimplemented` | 阶段门槛 / 当前状态说明 |
 |---|---|---:|---:|---:|---:|---|
-| **A 组** | A 组：合法基础程序（P2 门槛基数） | 74 | 73 (71 + 2) | 1 (`q17_generic_class`) | 0 | P2 门槛 `≥ 70 / 74`（当前 `73 / 74`，距门槛差 `0` 项） |
+| **A 组** | A 组：合法基础程序（P2 门槛基数） | 74 | 74 (72 + 2) | 0 | 0 | P2 门槛 `≥ 70 / 74`（当前 `74 / 74`，距门槛差 `0` 项） |
 | **B 组** | B 组：应拒基础探针（静态/借用/类型拒绝） | 6 | 0 | 6 | 0 | 要求 `6 / 6` 精确命中期望前端诊断码 (`pass_diagnostic`) |
 | **C 组** | C 组：旧版待裁决或现行规范调整项 | 5 | 4 (`p37_is_generic_case`) | 1 (`p23_global_var`) | 0 (`p35_value_eq`, `p42_lambda_mutate`) | `p23` 规范拒绝 (`FE:L0167`)、`p37` 能力通过 (`SPEC-0349`)、`p35` 待 `L1`、`p42` 待 `S1` |
 
@@ -174,7 +173,7 @@
 | [07-calls-lambdas-closures.md](../docs/guide/07-calls-lambdas-closures.md) | 调用、Lambda 与 Closure | 11 | 2 (`FE:L0138`, `FE:L0133`) | 0 | - | `query_pipeline` | `v2_probe_ready` |
 | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | Class Family、成员与 Receiver | 19 | 1 (`FE:L0117`) | 0 | - | `raii_state_machine` | `v2_probe_ready` |
 | [09-nullability-errors.md](../docs/guide/09-nullability-errors.md) | 空安全与错误值 | 16 | 3 (`abort:boom`, `FE:L0085`, `FE:L0171`) | 1 (`z37_nullable_scalar_field`) | `N03` | `config_parse` | `blocked_by_roadmap` |
-| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 所有权、借用与析构 | 9 | 4 (`FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0162`, `FE:L0131`) | 0 | - | `dag_refcount`, `enum_resource_custody`, `linked_stack` | `v2_probe_ready` |
+| [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | 所有权、借用与析构 | 10 | 3 (`FE:L0133`, `FE:L0132`, `FE:L0162`, `FE:L0131`) | 0 | - | `dag_refcount`, `enum_resource_custody`, `linked_stack` | `v2_probe_ready` |
 | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | Copyable、布局、构造与结构移动 | 6 | 1 (`FE:L0042`) | 0 | - | `expr_eval` | `v2_probe_ready` |
 | [12-collections-destructuring.md](../docs/guide/12-collections-destructuring.md) | 集合、索引与解构 | 47 | 2 (`FE:L0135`, `FE:L0172`) | 0 | - | `word_count` | `v2_probe_ready` |
 | [13-program-runtime-standard-library.md](../docs/guide/13-program-runtime-standard-library.md) | 程序入口、Runtime 与标准库 | 14 | 1 (`FE:L0150`) | 0 | - | `net_listener_lifecycle`, `text_log_summary`, `text_pipeline_v2`, `worker_pipeline` | `v2_probe_ready` |
@@ -321,9 +320,9 @@
 
 | 阶段里程碑 | 阶段核心目标 | 本阶段清零阻塞项 | 本阶段新增解封 Probe | 累计能力通过 (`capability_passed`) | P2 A 组可运行 (`≥ 70 / 74`) | V1 验收程序就绪 |
 |---|---|---|---|---:|---:|---:|
-| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N03` | +1 (`z37_nullable_scalar_field`) | **199 / 199** | **73 / 74** | **13 / 13** |
-| **P3 完成** | 语言糖、协议与标准库收口（闭包可变捕获、Equatable/Display 插值、位运算、多载荷 enum 与 Pair/to） | - | 0 | **199 / 199** | **73 / 74** | **13 / 13** |
-| **P4 完成** | 并发与扩展（原生线程 thread 与 JoinHandle） | - | 0 | **199 / 199** | **73 / 74** | **13 / 13** |
+| **P2 完成** | Native 后端能力补齐（泛型、可空/Result `?`、闭包、浮点/字符与接口分派） | `N03` | +1 (`z37_nullable_scalar_field`) | **199 / 199** | **74 / 74** | **13 / 13** |
+| **P3 完成** | 语言糖、协议与标准库收口（闭包可变捕获、Equatable/Display 插值、位运算、多载荷 enum 与 Pair/to） | - | 0 | **199 / 199** | **74 / 74** | **13 / 13** |
+| **P4 完成** | 并发与扩展（原生线程 thread 与 JoinHandle） | - | 0 | **199 / 199** | **74 / 74** | **13 / 13** |
 
 ### 3.3 路线图领域（`area`）与编译器阶段（`phases`）阻塞分布矩阵（9 Areas）
 
@@ -351,7 +350,7 @@
 |---|---|---:|---|---|---:|---:|
 | **Phase 1 词法与语法解析** | Lexer 词法扫描、Parser AST 构建与恢复契约 (`crates/lang-frontend/src/{lexer,parser}`) | 2 | `FE:L0008`, `FE:L0042` | - | 0 | 0 |
 | **Phase 2 前端名称与类型** | 名称解析、类型检查、运算符/协议约束与最终类型准入 (`crates/lang-frontend/src/type_checking`) | 18 | `FE:L0084`, `FE:L0167`, `FE:L0112`, `FE:L0080`, `FE:L0085`, `FE:L0089`, `FE:L0117`, `FE:L0150`, `FE:L0171`, `FE:L0088`, `FE:L0162`, `FE:L0172`, `FE:L0131` | `N03` | 1 | 0 |
-| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 5 | `FE:L0133`, `FE:L0132`, `FE:L0164`, `FE:L0135`, `FE:L0138` | `N03` | 1 | 0 |
+| **Phase 3 所有权与析构** | 借用冲突、部分移动、生命周期证明与逆序 `deinit` 调度 (`crates/lang-frontend/src/ownership`) | 4 | `FE:L0133`, `FE:L0132`, `FE:L0135`, `FE:L0138` | `N03` | 1 | 0 |
 | **Phase 4 SSA / LLVM / Runtime** | SSA 构建、所有权校验、LLVM IR 生成、原生链接与 `abort` 合同 (`crates/lang-codegen`) | 4 | `abort:integer overflow in +`, `abort:boom`, `abort:value out of range for ULong`, `abort:value out of range for Int` | `N03` | 1 | 0 |
 | **Phase 5 标准库与并发** | 内建容器、文本/数值协议、`Box`/`Rc` 与原生线程运行时 (`crates/lang-std`) | 0 | - | - | 0 | 0 |
 
@@ -438,7 +437,7 @@
 | `q14_when_subjectless` | [06-blocks-control-flow.md](../docs/guide/06-blocks-control-flow.md) | `run_ok` | `source_trace_audited` | `mid\n` | x = 5 fails x < 3 and matches second guard x < 7 -> 'mid' |
 | `q15_borrow_param_string_list` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `run_ok` | `source_trace_audited` | `borrow-list\n` | total(listOf('a', 'b')) counts 2 elements; 2 == 2 prints 'borrow-list' |
 | `q16_interface_static` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` | `source_trace_audited` | `dog\n` | Dog.name() returns 'dog' via static interface implementation dispatch |
-| `q17_generic_class` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `compile_fail` | `baseline_diagnostic_audited` | `FE:L0164` | borrow T from this on generic class Holder<T> hits UNSUPPORTED_BORROW_FLOW L0164 (roadmap N09) |
+| `q17_generic_class` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `run_ok` | `v046_spec_contract` | `x\n` | Holder('x').get() returns borrow String from this; println(h.get()) prints 'x' |
 | `q18_value_class_generic` | [11-copyability-layout-construction.md](../docs/guide/11-copyability-layout-construction.md) | `run_ok` | `single_println_literal` | `vgen\n` | single literal println('vgen') |
 | `q19_deep_return_cleanup` | [08-class-family-members.md](../docs/guide/08-class-family-members.md) | `run_ok` | `source_trace_audited` | `b\na\na\n` | f(true) drops inner b ('b') then outer a ('a') on early return; f(false) drops a ('a') -> 'b\na\na\n' |
 | `q20_replace_field` | [10-ownership-borrowing-drop.md](../docs/guide/10-ownership-borrowing-drop.md) | `run_ok` | `source_trace_audited` | `old\nnew\n` | replace(&b.s, 'new') returns previous field value 'old' and updates b.s to 'new' |
