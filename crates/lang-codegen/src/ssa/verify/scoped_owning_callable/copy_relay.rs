@@ -60,12 +60,30 @@ pub(super) fn exact_forward(
     let EntityId::Value(terminal_value) = terminal_owner else {
         return None;
     };
-    let [invoke, drop] = operations else {
-        return None;
+    let (invoke, drop, unit) = match operations {
+        [invoke, drop] => (*invoke, *drop, None),
+        [invoke, drop, unit] => (*invoke, *drop, Some(*unit)),
+        _ => return None,
     };
-    let invoke = terminal.instruction(*invoke)?;
-    let drop = terminal.instruction(*drop)?;
-    if terminal.instructions.len() != 2
+    let invoke = terminal.instruction(invoke)?;
+    let drop = terminal.instruction(drop)?;
+    if let Some(unit) = unit {
+        let unit = terminal.instruction(unit)?;
+        // `val used = callback()` binds an inert Unit after cleanup.
+        // It is not an extra use of the carrier or a new terminal effect.
+        let [result @ EntityId::Value(_)] = unit.results.as_slice() else {
+            return None;
+        };
+        if !matches!(
+            unit.operation,
+            Operation::Constant(crate::ssa::model::ScalarConstant::Unit)
+        ) || !matches!(terminal.entity(*result).map(|entity| entity.ty),
+                Some(EntityType::Value(ty)) if module.type_kind(ty) == Some(&SsaTypeKind::Unit))
+        {
+            return None;
+        }
+    }
+    if terminal.instructions.len() != operations.len()
         || !invoke.results.is_empty()
         || !drop.results.is_empty()
         || !matches!(&invoke.operation, Operation::CallableInvoke { callable, arguments }

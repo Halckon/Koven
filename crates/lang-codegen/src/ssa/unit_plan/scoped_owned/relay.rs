@@ -339,9 +339,13 @@ fun main(): Unit {
                 else {
                     panic!("one terminal owner");
                 };
-                let [invoke, drop] = terminal.instructions.as_slice() else {
-                    panic!("terminal invoke then drop");
+                let [invoke, drop, unit] = terminal.instructions.as_slice() else {
+                    panic!("terminal invoke, drop, then inert Unit binding");
                 };
+                assert!(matches!(
+                    unit.operation,
+                    Operation::Constant(crate::ssa::model::ScalarConstant::Unit)
+                ));
                 assert!(
                     matches!(invoke.operation, Operation::CallableInvoke { callable, .. } if callable == *terminal_owner)
                 );
