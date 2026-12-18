@@ -199,6 +199,16 @@ fn borrow_locals_end_where_the_frontend_ends_them() {
             "fun f(own h: H, c: Boolean) { borrow val x = view(h); while (c) { look(x); takeh(h) } }",
             Some(("LOAN_CONFLICT", 81)),
         ),
+        // Guide v0.94 R-loop（SPEC-1021）：循环体内的借用局部每轮建立、本轮结束，循环后来源可交付；
+        // 包括嵌套在 `if` 中。
+        (
+            "fun f(own h: H, c: Boolean) { while (c) { borrow val x = view(h); look(x) }; takeh(h) }",
+            None,
+        ),
+        (
+            "fun f(own h: H, c: Boolean) { while (c) { if (c) { borrow val x = view(h); look(x) } }; takeh(h) }",
+            None,
+        ),
         // ex: L0135 "h" @85
         (
             "fun f(own h: H, c: Boolean) { borrow val x = view(h); look(x); val b = c && c; takeh(h) }",
@@ -311,9 +321,6 @@ fn borrow_locals_end_where_the_frontend_ends_them() {
 #[test]
 fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
     for function in [
-        // L0164：循环体内声明借用局部，包括嵌套在 `if` 中。
-        "fun f(own h: H, c: Boolean) { while (c) { borrow val x = view(h); look(x) }; takeh(h) }",
-        "fun f(own h: H, c: Boolean) { while (c) { if (c) { borrow val x = view(h); look(x) } }; takeh(h) }",
         // L0133：移出借用局部。
         "fun f(own h: H) { borrow val x = h; takeh(x) }",
         "fun f(own h: H) { borrow val x = view(h); take(x) }",
@@ -400,7 +407,8 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
     ] {
         assert_eq!(judged(function), expected, "{function}");
     }
-    // Copyable 元素与元素的字段链：前端报 L0162（需要稳定来源）；循环体内：前端报 L0164。仍为范围外。
+    // Copyable 元素与元素的字段链：前端报 L0162（需要稳定来源）。循环体内以元素下标为初值的借用局部
+    // 不走元素移出的投影（SPEC-1008 只在循环外），仍为范围外。
     for (function, reason) in [
         (
             "fun f() { val ns = mutableListOf(1); borrow val l = ns[0] }",
@@ -412,7 +420,7 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
         ),
         (
             "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
-            "general: borrow local inside a loop",
+            "general: borrow local initializer",
         ),
     ] {
         let source = format!("{PRE}{function}\n");

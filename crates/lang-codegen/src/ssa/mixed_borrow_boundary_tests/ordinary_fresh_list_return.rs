@@ -108,7 +108,7 @@ fun invalid(): Unit { val value = "foreign".clone(); consume(value); println(val
             let (code, origin) = if foreign {
                 ("L0131", bad)
             } else {
-                ("L0164", source)
+                ("L0135", source)
             };
             assert!(raw.diagnostics().iter().any(|d| d.code().to_string() == code
                 && d.primary_span().source_id() == origin), "{:?}", raw.diagnostics());

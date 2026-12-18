@@ -324,7 +324,9 @@ fn original_provenance_exclusions_still_hold_for_parameter_roots() {
 }
 
 #[test]
-fn unproven_borrow_result_loop_continuations_remain_structured_rejections() {
+fn borrow_result_loop_continuations_follow_their_exit_edges() {
+    // Guide v0.94 R-loop（SPEC-1021）：借用局部的使用或建立被实参中的跳转打断时，本轮借用在该退出边
+    // 结束；v0.93 对此报 L0164。接受后发布的借用事件仍须完整一致。
     for (opener, jump) in [("loop {", "break"), ("while (flag) {", "continue")] {
         for text in [
             format!(
@@ -336,24 +338,12 @@ fn unproven_borrow_result_loop_continuations_remain_structured_rejections() {
         ] {
             let observed = observe(&text);
             for unit in &observed.units {
-                let [diagnostic] = unit.diagnostics() else {
-                    panic!("one unchanged loop continuation rejection: {text}")
-                };
-                assert_eq!(diagnostic.code().to_string(), "L0164");
-                assert_eq!(
-                    diagnostic.message(),
-                    "borrow result loop continuation is not yet proven"
+                assert!(
+                    unit.diagnostics().is_empty(),
+                    "{text}: {:?}",
+                    unit.diagnostics()
                 );
-                let start = text.find("borrow val").unwrap();
-                assert_eq!(
-                    (
-                        diagnostic.primary_span().start(),
-                        diagnostic.primary_span().end()
-                    ),
-                    (start, start + "borrow".len())
-                );
-                assert!(unit.receiver_call_prefix_ends().is_empty());
-                assert!(unit.clone().validate().is_err());
+                assert!(unit.clone().validate().is_ok(), "{text}");
             }
         }
     }

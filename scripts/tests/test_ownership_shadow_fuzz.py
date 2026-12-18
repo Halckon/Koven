@@ -54,30 +54,6 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(fuzz.program(7), fuzz.program(7))
         self.assertNotEqual(fuzz.program(7), fuzz.program(8))
 
-    def test_borrow_locals_inside_loops_are_rare(self):
-        # SPEC-1018：循环体内（含其中的 lambda）的借用局部前端不支持，生成器只保留少量样本。
-        looped = plain = 0
-        for seed in range(400):
-            function = fuzz.program(seed).split("\nfun f(")[1]
-            tokens = function.replace("{", " { ").replace("}", " } ").split()
-            # 每个打开的块是否在循环内；`while`/`for` 之后的下一个块是循环体。
-            stack, pending = [False], False
-            for token in tokens:
-                if token in ("while", "for"):
-                    pending = True
-                elif token == "{":
-                    stack.append(stack[-1] or pending)
-                    pending = False
-                elif token == "}":
-                    stack.pop()
-                elif token == "borrow":
-                    if stack[-1]:
-                        looped += 1
-                    else:
-                        plain += 1
-        self.assertGreater(plain, 3 * looped)
-        self.assertGreater(looped, 0)
-
     def test_program_has_the_prelude_and_one_function_under_test(self):
         source = fuzz.program(3)
         self.assertTrue(source.startswith(fuzz.PRELUDE))

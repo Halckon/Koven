@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，872 份）"]
+subgraph Garchive["已完成（archive，873 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -881,6 +881,7 @@ subgraph Garchive["已完成（archive，872 份）"]
   S1018["S1018<br/>所有权影子中循环内借用局部计为前端不支持"]
   S1019["S1019<br/>所有权影子中 lambda 体内对共享捕获元素的独占借用"]
   S1020["S1020<br/>所有权影子中 lambda 体内整值替换移动专属的 var 捕获"]
+  S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2432,6 +2433,7 @@ S1014 --> S1015
 S1014 --> S1019
 S1015 --> S1016
 S1017 --> S1016
+S1018 --> S1021
 S1019 --> S1020
 S1031 --> S1033
 S1031 --> S1034
@@ -3314,6 +3316,7 @@ S1032 --> S1033
 | SPEC-1018 | archive | [1018-ownership-shadow-loop-borrow-local-unsupported.md](1018-ownership-shadow-loop-borrow-local-unsupported.md) |
 | SPEC-1019 | archive | [1019-ownership-shadow-element-borrow-of-shared-capture.md](1019-ownership-shadow-element-borrow-of-shared-capture.md) |
 | SPEC-1020 | archive | [1020-ownership-shadow-move-only-var-capture-replacement.md](1020-ownership-shadow-move-only-var-capture-replacement.md) |
+| SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0333 | active | [0333-static-map-callers.md](../../specs/active/0333-static-map-callers.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

@@ -180,18 +180,18 @@ fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
 }
 
 #[test]
-fn a_loop_borrow_local_counts_as_frontend_unsupported() {
-    // SPEC-1018：前端对循环体内的借用局部报告 L0164（受限借用路径尚无终止证明），投影同样放弃；
-    // 计为前端不支持而非范围外，报告不列出它。
+fn a_loop_borrow_local_is_compared() {
+    // Guide v0.94（SPEC-1021）：循环体内的借用局部每轮建立、按作用域退出结束，前端接受，投影同样
+    // 判定并与前端一致（v0.93 下前端报 L0164，SPEC-1018 计为前端不支持）。
     let text = "class R(val id: Int)\nfun look(r: R) {}\n\
                 fun walk(c: Boolean, x: R) {\n    while (c) { borrow val y = x; look(y) }\n}\n\
                 fun main(): Unit {}\n";
     let (off, on) = check_both(text);
-    assert!(!off.status.success());
+    assert!(off.status.success());
     let report = assert_only_report_added(&off, &on);
     assert_eq!(
         report,
-        "ownership-shadow: functions=3 agree=2 divergences=0 out_of_scope=0 frontend_unsupported=1\n"
+        "ownership-shadow: functions=3 agree=3 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 }
 

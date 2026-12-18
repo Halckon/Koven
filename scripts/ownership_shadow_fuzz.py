@@ -44,15 +44,8 @@ VAL_LOCALS = ("y",)
 VALUES = PARAMETERS + VAR_LOCALS + VAL_LOCALS
 
 
-# 借用局部的生成概率。循环体内（含其中的 lambda）的借用局部前端报 L0164、不作对照（SPEC-1018），
-# 只保留少量样本覆盖这道闸门。
-BORROW_LOCAL = 0.15
-LOOP_BORROW_LOCAL = 0.015
-
-
-def statement(rng, depth, borrows, looped=False):
-    """生成一条语句；`borrows` 是当前块内可用的借用局部名，按块复制以保持作用域；`looped` 表示
-    词法上位于循环体内。"""
+def statement(rng, depth, borrows):
+    """生成一条语句；`borrows` 是当前块内可用的借用局部名，按块复制以保持作用域。"""
     v, w = rng.choice(VALUES), rng.choice(VALUES)
     k = rng.randint(1, 9)
     simple = [
@@ -83,7 +76,7 @@ def statement(rng, depth, borrows, looped=False):
         name = rng.choice(borrows)
         simple += [f"look({name})", f"eat({name})", f"bump(&{name})"]
     if depth >= 2 or rng.random() < 0.7:
-        if rng.random() < (LOOP_BORROW_LOCAL if looped else BORROW_LOCAL):
+        if rng.random() < 0.15:
             name = f"l{len(borrows)}"
             source = rng.choice([f"view({v})", "viewh(h)", "xs[0]"])
             borrows.append(name)
@@ -91,19 +84,18 @@ def statement(rng, depth, borrows, looped=False):
         return rng.choice(simple)
     shape = rng.randrange(4)
     if shape == 0:
-        return (f"if (pick(c)) {{ {block(rng, depth + 1, borrows, looped)} }} "
-                f"else {{ {block(rng, depth + 1, borrows, looped)} }}")
+        return f"if (pick(c)) {{ {block(rng, depth + 1, borrows)} }} else {{ {block(rng, depth + 1, borrows)} }}"
     if shape == 1:
         tail = "; break" if rng.random() < 0.5 else ""
-        return f"while (pick(c)) {{ {block(rng, depth + 1, borrows, True)}{tail} }}"
+        return f"while (pick(c)) {{ {block(rng, depth + 1, borrows)}{tail} }}"
     if shape == 2:
-        return f"for (item in xs) {{ look(item); {block(rng, depth + 1, borrows, True)} }}"
-    return f"run({{ {block(rng, depth + 1, borrows, looped)} }})"
+        return f"for (item in xs) {{ look(item); {block(rng, depth + 1, borrows)} }}"
+    return f"run({{ {block(rng, depth + 1, borrows)} }})"
 
 
-def block(rng, depth, borrows, looped=False):
+def block(rng, depth, borrows):
     inner = list(borrows)
-    return "; ".join(statement(rng, depth, inner, looped) for _ in range(rng.randint(1, 3)))
+    return "; ".join(statement(rng, depth, inner) for _ in range(rng.randint(1, 3)))
 
 
 def program(seed):

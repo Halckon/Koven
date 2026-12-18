@@ -786,18 +786,10 @@ fn ordinary_no_carry_unsealed_frame_boundaries_remain_frontend_errors() {
             for owned in [&on, &off] {
                 assert!(owned.no_carry_loops().is_empty(), "{label}");
                 assert!(
-                    owned.borrow_results().bindings().is_empty(),
-                    "atomic failed facts"
+                    owned.diagnostics().is_empty(),
+                    "{label}: Guide v0.95 R-loop permits loop-body borrow locals: {:?}",
+                    owned.diagnostics()
                 );
-                let failures = owned
-                    .diagnostics()
-                    .iter()
-                    .filter(|d| d.code().to_string() == "L0164")
-                    .collect::<Vec<_>>();
-                assert_eq!(failures.len(), 1, "{label}: {:?}", owned.diagnostics());
-                let start = text.rfind("borrow val item").unwrap();
-                assert_eq!(failures[0].primary_span().start(), start);
-                assert_eq!(failures[0].primary_span().end(), start + "borrow".len());
             }
         }
     }

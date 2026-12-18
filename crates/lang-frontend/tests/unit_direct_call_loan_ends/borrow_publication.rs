@@ -2,26 +2,21 @@
 use super::*;
 
 #[test]
-fn loop_borrow_initializers_keep_the_existing_rejection_boundary() {
+fn loop_borrow_initializers_interrupted_by_a_jump_are_accepted() {
+    // Guide v0.94 R-loop（SPEC-1021）：实参中的跳转在借用建立前离开本轮，借用随之不建立；v0.93 对此
+    // 报 L0164。接受后发布的借用事件仍须完整一致。
     for jump in ["break", "continue"] {
         let text = format!(
             "fun select(source: String, tail: Unit): borrow String from source = source\nfun run(): Unit {{ loop {{ val owner = \"kept\"; borrow val item = select(owner, {jump}) }} }}"
         );
         let observed = observe(&text);
         for unit in &observed.units {
-            let [diagnostic] = unit.diagnostics() else {
-                panic!("one existing loop-boundary error");
-            };
-            assert_eq!(diagnostic.code().to_string(), "L0164");
-            assert_eq!(
-                observed.sources.slice(diagnostic.primary_span()),
-                Ok("borrow")
+            assert!(
+                unit.diagnostics().is_empty(),
+                "{jump}: {:?}",
+                unit.diagnostics()
             );
-            assert!(unit.deferred().is_empty());
-            assert!(unit.borrow_results().bindings().is_empty());
-            assert!(unit.borrow_call_handoffs().is_empty());
-            assert!(unit.borrow_call_prefix_ends().is_empty());
-            assert!(unit.clone().validate().is_err());
+            assert!(unit.clone().validate().is_ok(), "{jump}");
         }
     }
 }

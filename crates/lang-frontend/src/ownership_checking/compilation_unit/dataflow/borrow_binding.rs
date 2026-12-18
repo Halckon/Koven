@@ -79,16 +79,19 @@ impl Checker<'_> {
         marker: Span,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        // 循环动态实例运输尚未有普通结果证明；不把静态绑定 identity 当作循环实例。
+        // 循环体内的借用局部每轮建立，按受限 last-use 或作用域退出结束，不跨过所属循环的下一轮
+        // 入口（Guide v0.94 R-loop，SPEC-1021）。来源为循环 binding 时只接受顺序容器的单名称
+        // element；其余循环 binding 来源仍以 L0164 拒绝。专用的 fresh/no-carry 证明照旧优先。
         let selected_fresh =
             super::fresh_list_body::allows(self, name, initializer, marker, &state);
         if !selected_fresh
             && !self.no_carry_allows(name, initializer, marker)
             && self.loop_spans.contains(self.parsed, marker)
+            && !self.loop_borrow_source_supported(initializer, &state)?
         {
             self.emit_borrow_binding_diagnostic(
                 codes::UNSUPPORTED_BORROW_FLOW,
-                "borrow result loop continuation is not yet proven",
+                "borrow result loop source is not yet proven",
                 marker,
             )?;
             return Ok(Flows::next(state));
