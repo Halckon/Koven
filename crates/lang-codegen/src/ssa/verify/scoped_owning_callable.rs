@@ -342,7 +342,7 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::ssa::model::{ClosureCaptureType, Edge, Origin, Program};
+    use crate::ssa::model::{ClosureCaptureType, Edge, FunctionId, InstructionId, Origin, Program};
     use crate::ssa::verify::verify_program;
     use lang_frontend::source::SourceMap;
 
@@ -528,8 +528,7 @@ pub(crate) mod tests {
         (program, parameter)
     }
 
-    #[test]
-    fn scoped_owning_callable_refuses_forwarding_an_already_owned_formal() {
+    fn relay_fixture() -> (Program, FunctionId, FunctionId, FunctionId, InstructionId) {
         let (mut program, _) = fixture(Mutation::None);
         let module = &mut program.modules[0];
         let worker = module.functions[0].id;
@@ -574,6 +573,14 @@ pub(crate) mod tests {
             .set_terminator(body, TerminatorKind::Return { values: vec![] }, origin)
             .unwrap();
 
+        (program, driver, relay, worker, forward)
+    }
+
+    #[test]
+    fn scoped_owning_callable_refuses_forwarding_an_already_owned_formal() {
+        let (program, _, relay, _, forward) = relay_fixture();
+        let module = &program.modules[0];
+        let mut errors = Vec::new();
         verify_scopes(module, &mut errors);
         for expected in [
             VerifyLocation::Instruction(forward),
@@ -590,6 +597,194 @@ pub(crate) mod tests {
                 "{errors:?}"
             );
         }
+    }
+
+    /// These identities stand in for the yet-unpublished typed source-plan
+    /// transaction. The receipt below never confers ownership or enables SSA.
+    #[derive(Clone, Copy)]
+    struct RelayTransition {
+        driver: FunctionId,
+        pack: InstructionId,
+        ingress: InstructionId,
+        packed_owner: EntityId,
+        relay: FunctionId,
+        relay_formal: EntityId,
+        relay_ordinal: usize,
+        forward: InstructionId,
+        terminal: FunctionId,
+        terminal_formal: EntityId,
+        terminal_ordinal: usize,
+    }
+
+    fn verify_fixture_relay_transition(module: &Module, proof: RelayTransition) -> bool {
+        let unit_formal = |function: &Function, formal, ordinal| {
+            if function.receiver.is_some()
+                || function.borrow_return.is_some()
+                || function.carrier_return.is_some()
+                || function.never_returns
+                || !function.return_types.is_empty()
+                || ordinal != 0
+            {
+                return None;
+            }
+            let [entry] = function.blocks.as_slice() else {
+                return None;
+            };
+            (entry.parameters.as_slice() == [formal]
+                && is_carrier(module, function, formal)
+                && matches!(entry.terminator.as_ref().map(|term| &term.kind),
+                    Some(TerminatorKind::Return { values }) if values.is_empty()))
+            .then(|| entry.instructions.clone())
+        };
+        let audit = || -> Option<()> {
+            let driver = module.function(proof.driver)?;
+            let relay = module.function(proof.relay)?;
+            let terminal = module.function(proof.terminal)?;
+            if proof.driver == proof.relay
+                || proof.driver == proof.terminal
+                || proof.relay == proof.terminal
+            {
+                return None;
+            }
+            let pack = driver.instruction(proof.pack)?;
+            let ingress = driver.instruction(proof.ingress)?;
+            let Operation::PackScopedOwningCallable { payload } = &pack.operation else {
+                return None;
+            };
+            let pos = driver
+                .block(pack.block)?
+                .instructions
+                .windows(2)
+                .any(|pair| pair == [proof.pack, proof.ingress]);
+            let Some(ty) = driver.entity(proof.packed_owner).map(|entity| entity.ty) else {
+                return None;
+            };
+            if !pos
+                || pack.results.as_slice() != [proof.packed_owner]
+                || !verify_pack(module, driver, *payload, &[ty])
+                || !ingress.results.is_empty()
+                || !matches!(&ingress.operation, Operation::DirectCall { callee, receiver: None, arguments }
+                    if *callee == proof.relay && arguments.as_slice() == [proof.packed_owner])
+            {
+                return None;
+            }
+            let source = unit_formal(relay, proof.relay_formal, proof.relay_ordinal)?;
+            let target = unit_formal(terminal, proof.terminal_formal, proof.terminal_ordinal)?;
+            let [invoke, drop] = target.as_slice() else {
+                return None;
+            };
+            if source.as_slice() != [proof.forward]
+                || relay.instructions.len() != 1
+                || terminal.instructions.len() != 2
+                || relay.entity(proof.relay_formal)?.ty
+                    != terminal.entity(proof.terminal_formal)?.ty
+            {
+                return None;
+            }
+            let forward = relay.instruction(proof.forward)?;
+            let invoke = terminal.instruction(*invoke)?;
+            let drop = terminal.instruction(*drop)?;
+            let terminal_owner = value(proof.terminal_formal);
+            (forward.results.is_empty() && invoke.results.is_empty() && drop.results.is_empty()
+                && matches!(&forward.operation, Operation::DirectCall { callee, receiver: None, arguments }
+                    if *callee == proof.terminal && arguments.as_slice() == [proof.relay_formal])
+                && matches!(&invoke.operation, Operation::CallableInvoke { callable, arguments }
+                    if *callable == terminal_owner && arguments.is_empty())
+                && matches!(drop.operation, Operation::Drop { owner } if owner == terminal_owner))
+                .then_some(())
+        };
+        audit().is_some()
+    }
+
+    #[test]
+    fn scoped_relay_fixture_requires_actual_source_and_exact_single_terminal_lifecycle() {
+        let (mut program, driver, relay, terminal, forward) = relay_fixture();
+        let module = &mut program.modules[0];
+        let [first, second] = module
+            .function(driver)
+            .unwrap()
+            .instructions
+            .iter()
+            .filter(|inst| matches!(inst.operation, Operation::PackScopedOwningCallable { .. }))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("fixture has two distinct packs")
+        };
+        let proof = RelayTransition {
+            driver,
+            relay,
+            terminal,
+            forward,
+            pack: first.id,
+            ingress: module.function(driver).unwrap().instructions[first.id.index() + 1].id,
+            packed_owner: first.results[0],
+            relay_formal: module.function(relay).unwrap().blocks[0].parameters[0],
+            terminal_formal: module.function(terminal).unwrap().blocks[0].parameters[0],
+            relay_ordinal: 0,
+            terminal_ordinal: 0,
+        };
+        assert!(verify_fixture_relay_transition(module, proof));
+        // Both packs have the same physical carrier type; a receipt for a
+        // different producer or argument slot cannot be interchanged.
+        assert!(!verify_fixture_relay_transition(
+            module,
+            RelayTransition {
+                pack: second.id,
+                ..proof
+            }
+        ));
+        assert!(!verify_fixture_relay_transition(
+            module,
+            RelayTransition {
+                relay_ordinal: 1,
+                ..proof
+            }
+        ));
+        assert!(!verify_fixture_relay_transition(
+            module,
+            RelayTransition {
+                terminal_ordinal: 1,
+                ..proof
+            }
+        ));
+        assert!(!verify_fixture_relay_transition(
+            module,
+            RelayTransition {
+                relay_formal: second.results[0],
+                ..proof
+            }
+        ));
+
+        let f = module.function_mut(relay).unwrap();
+        let original_relay = f.clone();
+        let block = f.blocks[0].id;
+        let terminator = f.blocks[0].terminator.take().unwrap();
+        f.append_instruction(
+            block,
+            Operation::Drop {
+                owner: value(proof.relay_formal),
+            },
+            vec![],
+            f.origin.clone(),
+        )
+        .unwrap();
+        f.blocks[0].terminator = Some(terminator);
+        assert!(!verify_fixture_relay_transition(module, proof));
+
+        *module.function_mut(relay).unwrap() = original_relay;
+
+        let f = module.function_mut(terminal).unwrap();
+        let original_terminal = f.clone();
+        f.blocks[0].instructions.remove(0);
+        assert!(!verify_fixture_relay_transition(module, proof));
+
+        *module.function_mut(terminal).unwrap() = original_terminal;
+        module.function_mut(terminal).unwrap().instructions[0].operation = Operation::DirectCall {
+            callee: relay,
+            receiver: None,
+            arguments: vec![proof.terminal_formal],
+        };
+        assert!(!verify_fixture_relay_transition(module, proof));
     }
 
     #[test]
