@@ -187,8 +187,7 @@ impl CompilationUnitOwnership {
         let ordinary_raw = raw_complete
             && dataflow.prepared_partial_resources.is_empty()
             && dataflow.prepared_loop_resources.is_empty();
-        // Keep the public rejection boundary even though covered administrative
-        // markers no longer suppress unrelated planner products.
+        // Covered administrative markers must not suppress unrelated planner products.
         let covered_resource_markers = dataflow
             .prepared_partial_resources
             .values()
