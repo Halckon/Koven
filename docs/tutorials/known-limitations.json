@@ -5,11 +5,6 @@
       "id": "collection-map",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "6\n"
-    },
-    {
-      "id": "loop-borrow-local",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "kept\nkept\n"
     }
   ]
 }

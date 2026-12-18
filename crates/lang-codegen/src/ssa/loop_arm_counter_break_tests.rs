@@ -190,7 +190,10 @@ fn ordinary_counter_arm_conditional_break_rejects_extra_control() {
                 &sources, &inputs, &names, &types, &typed, &owned, entry,
             )
         });
-        assert!(result.is_err(), "unapproved {tail}");
+        assert!(
+            result.is_ok(),
+            "general R-loop lowers without arm receipt: {tail}"
+        );
         assert!(receipts.is_empty());
         assert_eq!(trace.pending_after, 0);
     }
