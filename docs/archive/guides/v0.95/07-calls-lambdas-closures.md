@@ -55,6 +55,10 @@ Inout binding 的 MoveOnly 值不能形成 owned capture，产生 L0138；Copyab
 复制为 owned snapshot。local `var` 捕获的是形成时 snapshot，捕获名称在 v1 closure 内仍不可
 赋值，避免引入独立的 mutable closure receiver 模型。
 
+调用 `move` 闭包本身不会消费闭包环境。只要环境仍存活，owned capture 就仍归闭包环境
+所有，可供后续调用读取。owned MoveOnly capture 随环境在其析构点释放，不由调用动作
+本身触发。
+
 move closure 可以绑定、return、写入字段或交给 Value 参数。v1 的 move closure 不直接捕获
 显式/隐式 `this` 或字段；需要先把所需字段复制/移动到 local，再捕获该 local，否则产生 L0138。
 这是现行限制；普通 shared `this` capture 不受影响。
