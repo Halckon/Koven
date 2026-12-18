@@ -498,8 +498,12 @@ impl Checker<'_, '_> {
             | Expression::Index { .. } => {
                 descriptor.source_category() == NullableWhenSubjectCategory::Temporary
             }
+            Expression::Member { .. } => {
+                plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
+            }
             _ => false,
         };
+        self.migrated |= source && matches!(node.payload(), Expression::Member { .. });
         source && self.expression(operand)
     }
 

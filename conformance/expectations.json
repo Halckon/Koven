@@ -2760,6 +2760,7 @@
     },
     "z37_nullable_scalar_field": {
       "kind": "run_ok",
+      "stdout": "null-field\n",
       "guide_chapter": "09-nullability-errors.md",
       "spec_refs": [
         "SPEC-0946"
@@ -2770,8 +2771,7 @@
       "source_lines": 11,
       "source_bytes": 216,
       "expected_lines": 1,
-      "expected_bytes": 11,
-      "stdout": "null-field\n"
+      "expected_bytes": 11
     },
     "z38_generic_companion_factory": {
       "kind": "run_ok",
