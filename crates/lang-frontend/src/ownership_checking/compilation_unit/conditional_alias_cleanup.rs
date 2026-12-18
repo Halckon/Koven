@@ -11,6 +11,7 @@ use crate::{
 pub struct UnitConditionalAliasCleanup {
     scope: UnitStatementId,
     statements: [UnitStatementId; 2],
+    preformed: Option<[(UnitStatementId, UnitSymbolId); 2]>,
     alias_statement: Option<UnitStatementId>,
     prefix: Option<(UnitStatementId, UnitExpressionId)>,
     split: UnitExpressionId,
@@ -20,6 +21,7 @@ pub struct UnitConditionalAliasCleanup {
     chosen: UnitSymbolId,
     arms: [(UnitExpressionId, UnitSymbolId); 2],
     branch_exits: [[UnitDropFact; 2]; 2],
+    skipped_holders: Option<[UnitDropFact; 2]>,
     view_end: Option<UnitLoanFact>,
     flat_chosen: UnitDropFact,
     actions: [[UnitIterationCleanupAction; 3]; 2],
@@ -33,6 +35,9 @@ impl UnitConditionalAliasCleanup {
         Self {
             scope: statement(site.scope),
             statements: site.statements.map(statement),
+            preformed: site
+                .preformed
+                .map(|pair| pair.map(|(id, holder)| (statement(id), holder))),
             alias_statement: site.alias.map(|(id, _)| statement(id)),
             prefix: site.prefix.map(|(id, call)| (statement(id), call)),
             split: site.split,
@@ -42,6 +47,7 @@ impl UnitConditionalAliasCleanup {
             chosen: site.chosen,
             arms: site.arms.map(|arm| (arm.formation, arm.source)),
             branch_exits: receipt.branch_exits,
+            skipped_holders: receipt.skipped_holders,
             view_end: receipt.view_end,
             flat_chosen: receipt.flat_chosen,
             actions: receipt.arms,
@@ -68,11 +74,19 @@ impl UnitConditionalAliasCleanup {
         self.prefix
     }
 
+    /// Two prior immutable holder declarations, in the exact order evaluated.
+    pub const fn preformed(&self) -> Option<[(UnitStatementId, UnitSymbolId); 2]> {
+        self.preformed
+    }
+
     /// All source statements in execution order.
     pub fn ordered_statements(&self) -> impl Iterator<Item = UnitStatementId> {
         let [first, terminal] = self.statements;
-        [first]
+        self.preformed
             .into_iter()
+            .flatten()
+            .map(|(statement, _)| statement)
+            .chain([first])
             .chain(self.alias_statement)
             .chain(self.prefix.map(|(statement, _)| statement))
             .chain([terminal])
@@ -98,8 +112,14 @@ impl UnitConditionalAliasCleanup {
         self.arms
     }
 
-    /// Both original backing drops on each arm; only the selected one is relocated.
-    pub const fn branch_exits(&self) -> &[[UnitDropFact; 2]; 2] {
+    /// Exact original skipped holder rows before the respective backing roots.
+    pub const fn skipped_holders(&self) -> Option<&[UnitDropFact; 2]> {
+        self.skipped_holders.as_ref()
+    }
+
+    /// Actual backing rows: two exits for inline formations, or the unselected
+    /// entry and selected exit for preformed holders. Only the latter root moves.
+    pub const fn backing_drops(&self) -> &[[UnitDropFact; 2]; 2] {
         &self.branch_exits
     }
 

@@ -18,6 +18,7 @@ use lang_frontend::{
 type PriorCallLoop = (StatementId, ExpressionId, StatementId);
 
 struct Leaf<'a> {
+    holder: Option<UnitSymbolId>,
     formation: UnitExpressionId,
     source: UnitSymbolId,
     exit: UnitDropPoint,
@@ -63,11 +64,15 @@ impl Builder<'_, '_> {
                 return Err(missing());
             }
             self.alias_initializer(first, span)?
+        } else if receipt.view_end().is_some() {
+            // Direct Borrow: the receipt ties the actual view to this val,
+            // and each branch keeps its own concrete closure up to view end.
+            if receipt.prefix().is_some() || receipt.when_condition().is_some() {
+                return Err(missing());
+            }
+            self.alias_initializer(first, span)?
         } else {
-            if receipt.prefix().is_none()
-                || receipt.view_end().is_some()
-                || receipt.when_condition().is_some()
-            {
+            if receipt.prefix().is_none() || receipt.when_condition().is_some() {
                 return Err(missing());
             }
             self.alias_initializer_with_kind(first, VariableKind::Var, span)?
@@ -231,6 +236,26 @@ impl Builder<'_, '_> {
         if arms[0].0 == arms[1].0 || arms[0].1 == arms[1].1 {
             return Err(missing());
         }
+        if let Some(holders) = receipt.preformed() {
+            if borrowed.is_none()
+                || self.inputs.drop_index.is_none()
+                || receipt.alias_statement().is_some()
+                || prior_call.is_some()
+                || holders[0].1 == holders[1].1
+            {
+                return Err(missing());
+            }
+            // Execute both declarations before evaluating the selector. Re-forming
+            // a lambda in an arm would discard the original loan and owner.
+            for ((statement, binding), (formation, _)) in holders.into_iter().zip(arms) {
+                if self.unit(self.alias_initializer(statement.statement(), span)?) != formation
+                    || self.statement(statement.statement())? != Lowered::Unit
+                    || !self.bindings.contains_key(&binding)
+                {
+                    return Err(missing());
+                }
+            }
+        }
         let sources = arms.map(|(_, source)| source);
         let branches = [self.body.block(), self.body.block()];
         let join = self.body.block();
@@ -249,18 +274,48 @@ impl Builder<'_, '_> {
                 control: split,
                 branch: index,
             };
-            if self.unit(self.single_control_tail(bodies[index], span)?) != formation
-                || !self.collect_drops(enter).is_empty()
-            {
-                return Err(missing());
-            }
+            let leaf = self.single_control_tail(bodies[index], span)?;
+            let rows = &receipt.backing_drops()[index];
+            let holder = if let Some(holders) = receipt.preformed() {
+                let (Expression::Name, name) = self.node(leaf)? else {
+                    return Err(missing());
+                };
+                let binding = holders[index].1;
+                let skipped = holders[1 - index].1;
+                let entry = self.collect_drops(enter);
+                let skipped_row = &receipt.skipped_holders().ok_or_else(missing)?[index];
+                if self.reference(name)? != binding
+                    || skipped_row.point() != enter
+                    || skipped_row.target() != UnitDropTarget::Named(skipped)
+                    || rows[0].point() != enter
+                    || rows[0].target() != UnitDropTarget::Named(sources[1 - index])
+                    || rows[1].point() != exit
+                    || !matches!(entry.as_slice(), [(first, _, _), (ordinal, _, _)]
+                        if self.inputs.exact_drop_ordinal(skipped_row) == Some(*first)
+                            && self.inputs.exact_drop_ordinal(&rows[0]) == Some(*ordinal))
+                {
+                    return Err(missing());
+                }
+                self.drops(enter)?;
+                Some(binding)
+            } else {
+                if self.unit(leaf) != formation || !self.collect_drops(enter).is_empty() {
+                    return Err(missing());
+                }
+                None
+            };
             self.lower_conditional_callable_leaf(
                 Leaf {
+                    holder,
                     formation,
                     source,
                     exit,
-                    expected: &receipt.branch_exits()[index],
-                    sources: &sources,
+                    expected: &rows[usize::from(holder.is_some())..],
+                    sources: if holder.is_some() {
+                        std::slice::from_ref(&source)
+                    } else {
+                        &sources
+                    },
                     actions: &actions[index],
                     prior_call,
                 },
@@ -285,6 +340,7 @@ impl Builder<'_, '_> {
         call_span: Span,
     ) -> Result<(), LoweringError> {
         let Leaf {
+            holder,
             formation,
             source,
             exit,
@@ -354,8 +410,19 @@ impl Builder<'_, '_> {
         }
 
         // Formation stays on its original path; no concrete closure reaches the join.
-        let chosen_owner =
-            self.form_callable(formation.expression(), self.node(formation.expression())?.1)?;
+        let chosen_owner = if let Some(binding) = holder {
+            let owner = *self.bindings.get(&binding).ok_or_else(missing)?;
+            if owner == backing
+                || self.body.slots[owner.0] != EntityType::Value(physical)
+                || borrowed.is_none()
+                || prior_call.is_some()
+            {
+                return Err(missing());
+            }
+            owner
+        } else {
+            self.form_callable(formation.expression(), self.node(formation.expression())?.1)?
+        };
         self.emit_drops(&unselected)?;
         self.finish_drops(&rows);
         if let Some((span, loop_inputs)) = prior_call {
@@ -405,6 +472,9 @@ impl Builder<'_, '_> {
                 Vec::new(),
                 call_span,
             )?;
+        }
+        if let Some(binding) = holder {
+            return self.retire_named_callable(binding, chosen_owner, source, backing, call_span);
         }
         self.push(
             ROp::Drop {
@@ -532,6 +602,7 @@ impl Builder<'_, '_> {
             let mark = self.enter(leaves[index]);
             self.lower_conditional_callable_leaf(
                 Leaf {
+                    holder: None,
                     formation,
                     source,
                     exit: UnitDropPoint::BranchExit { control, branch },

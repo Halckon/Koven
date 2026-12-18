@@ -17,6 +17,8 @@ pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
+#[cfg(test)]
+mod lp01_observation;
 mod nested_borrow_return;
 pub(in crate::ownership_checking::compilation_unit) mod when_resource;
 
@@ -59,6 +61,7 @@ mod owner_cleanup;
 mod owner_transport;
 pub(in crate::ownership_checking::compilation_unit) mod paired_range_association;
 mod partial_resource;
+mod private_list_iteration;
 mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
 pub(super) mod nested_range_binding;
@@ -256,6 +259,8 @@ struct DropPlanner<'a, 'checker> {
     #[cfg(test)]
     origin_probe: Option<Vec<owner_transport::origin_probe::Event>>,
     #[cfg(test)]
+    lp01_observation: Option<lp01_observation::Probe>,
+    #[cfg(test)]
     producer_catalog: Option<owner_transport::producer_catalog::Catalog>,
     scalar_entry: Option<owner_transport::loops::scalar_entry::Tracker>,
     no_carry_exit: no_carry_exit::Tracker,
@@ -294,6 +299,7 @@ struct DropPlanner<'a, 'checker> {
         PlannerDropPoint,
     )>,
     planned_iterations: std::collections::BTreeSet<UnitStatementId>,
+    private_list_iteration: private_list_iteration::Site,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
     partial_resource: partial_resource::Preparation,
     call_return_copy_source: Option<UnitSymbolId>,
@@ -374,6 +380,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             #[cfg(test)]
             origin_probe: None,
             #[cfg(test)]
+            lp01_observation: None,
+            #[cfg(test)]
             producer_catalog: None,
             active_same_backing_scope: None,
             mixed_owned_wrapper: None,
@@ -424,6 +432,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             borrow_source_unwind_actions: std::collections::BTreeSet::new(),
             iteration_exits: Vec::new(),
             planned_iterations: std::collections::BTreeSet::new(),
+            private_list_iteration: Default::default(),
             resource_deferred: Vec::new(),
             partial_resource: Default::default(),
             call_return_copy_source: None,

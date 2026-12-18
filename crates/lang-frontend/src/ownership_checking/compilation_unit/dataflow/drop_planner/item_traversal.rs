@@ -153,6 +153,7 @@ impl DropPlanner<'_, '_> {
                             let coverage = self.begin_branch_coverage(&mut state);
                             let nested_coverage = self.begin_nested_coverage(&mut state);
                             let continues = self.function_block(body, &mut state)?;
+                            self.observe_private_list_iteration(id, body);
                             if continues {
                                 self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                             }

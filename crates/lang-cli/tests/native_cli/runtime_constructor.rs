@@ -61,3 +61,192 @@ fun main(): Unit {
         b"9\n4\n7\n",
     );
 }
+
+#[test]
+fn synchronous_runtime_references_dispatch_on_hits_only_and_reuse_under_loop_exits() {
+    assert_both_native_entries(
+        r#"
+fun emit(value: String): Unit { println(value) }
+fun visit(table: Map<Int, String>): Unit {
+    var key = 0
+    while (key < 4) {
+        val hit = table.withValue(key, ::emit)
+        key = key + 1
+        if (!hit) { println("miss"); continue }
+        if (key == 3) { break }
+        println("next")
+    }
+}
+fun square(i: Int): Int = i * i
+fun main(): Unit {
+    var table = mutableMapOf<Int, String>()
+    table.put(0, "first".clone())
+    table.put(2, "third".clone())
+    table.put(3, "unexpected".clone())
+    visit(table.consume())
+    val values = List<Int>(3, ::square)
+    if (values[2] == 4) { println("four") }
+}
+"#,
+        b"first\nnext\nmiss\nthird\nfour\n",
+    );
+}
+
+#[test]
+fn native_direct_conditional_holder_lends_only_the_selected_environment() {
+    assert_both_native_entries(
+        r#"
+fun emit(xs: List<Int>) {
+    if (xs[0] == 7) { println("left") } else { println("right") }
+}
+
+fun invoke(action: () -> Unit) {
+    val once = action()
+    val twice = action()
+}
+
+fun probe(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
+    val selected: () -> Unit = if (flag) ({ emit(xs) }) else ({ emit(ys) })
+    val used = invoke(selected)
+}
+
+fun main(): Unit {
+    probe(listOf(7), listOf(9), true)
+    probe(listOf(7), listOf(9), false)
+    probe(listOf(9), listOf(7), true)
+    probe(listOf(9), listOf(7), false)
+}
+"#,
+        b"left\nleft\nright\nright\nright\nright\nleft\nleft\n",
+    );
+}
+
+#[test]
+fn native_preformed_conditional_holder_lends_only_the_selected_environment() {
+    assert_both_native_entries(
+        r#"
+fun emit(xs: List<Int>) {
+    if (xs[0] == 7) { println("left") } else { println("right") }
+}
+fun invoke(action: () -> Unit) {
+    val once = action()
+    val twice = action()
+}
+fun probe(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
+    val one: () -> Unit = { emit(xs) }
+    val two: () -> Unit = { emit(ys) }
+    val selected = if (flag) one else two
+    val used = invoke(selected)
+}
+fun main(): Unit {
+    probe(listOf(7), listOf(9), true)
+    probe(listOf(7), listOf(9), false)
+    probe(listOf(9), listOf(7), true)
+    probe(listOf(9), listOf(7), false)
+}
+"#,
+        b"left\nleft\nright\nright\nright\nright\nleft\nleft\n",
+    );
+}
+
+fn lp_sources() -> (String, String) {
+    let lp = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/same_generation.ko"
+    ).replace("fun main(): Unit", "fun runLp(): Unit");
+    (lp, preformed_with_lp_entry())
+}
+
+fn preformed_with_lp_entry() -> String {
+    r#"
+fun emit(xs: List<Int>) {
+    if (xs[0] == 7) { println("left") } else { println("right") }
+}
+fun invoke(action: () -> Unit) {
+    val once = action()
+    val twice = action()
+}
+fun probe(own xs: List<Int>, own ys: List<Int>, flag: Boolean) {
+    val one: () -> Unit = { emit(xs) }
+    val two: () -> Unit = { emit(ys) }
+    val selected = if (flag) one else two
+    val used = invoke(selected)
+}
+fun main(): Unit {
+    probe(listOf(7), listOf(9), true)
+    probe(listOf(7), listOf(9), false)
+    probe(listOf(9), listOf(7), true)
+    probe(listOf(9), listOf(7), false)
+}
+"#
+    .replace("fun main(): Unit {", "fun main(): Unit {\n    runLp()")
+}
+
+#[test]
+fn native_lp01_and_preformed_conditional_callback_share_only_scoped_evidence() {
+    let (lp, cb) = lp_sources();
+    assert_both_native_entries(&format!("{lp}\n{cb}"), SCOPED_CALLBACK_STDOUT);
+}
+
+const SCOPED_CALLBACK_STDOUT: &[u8] =b"callback\ndrop 0\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\ncallback\ndrop 2\njump\ndrop 2\ntransfer\ndrop 3\nfallthrough\ndone\noutside\nleft\nleft\nright\nright\nright\nright\nleft\nleft\n";
+
+#[test]
+fn native_lp01_and_preformed_conditional_callback_in_distinct_sources() {
+    let (lp, cb) = lp_sources();
+    // Source order determines the flat drop-table ordinals. Cover both
+    // appending the LP rows and shifting the independently accepted CB rows.
+    for (loop_path, callback_path) in [
+        ("src/loop.ko", "src/callback.ko"),
+        ("src/a_loop.ko", "src/z_callback.ko"),
+    ] {
+        let dir = TestDirectory::create();
+        fs::create_dir(dir.join("src")).unwrap();
+        let loop_file = dir.join(loop_path);
+        fs::write(&loop_file, &lp).unwrap();
+        fs::write(dir.join(callback_path), &cb).unwrap();
+        let manifest = dir.join("project.toml");
+        fs::write(&manifest,"schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n").unwrap();
+        let execute = || {
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("main"),
+            ])
+        };
+        let good = execute();
+        assert!(
+            good.status.success(),
+            "{loop_path}, {callback_path}: {good:?}"
+        );
+        assert_eq!(
+            good.stdout, SCOPED_CALLBACK_STDOUT,
+            "{loop_path}, {callback_path}"
+        );
+        assert!(
+            good.stderr.is_empty(),
+            "{loop_path}, {callback_path}: {good:?}"
+        );
+
+        // The sibling's ordinary CB proof cannot authorize a retained callback
+        // that names another LP root, even though it is in the same Project.
+        fs::write(
+            &loop_file,
+            lp.replace("once({ show(item) })", "once({ show(outside) })"),
+        )
+        .unwrap();
+        let refused = execute();
+        assert!(
+            !refused.status.success(),
+            "{loop_path}, {callback_path}: {refused:?}"
+        );
+        assert!(
+            refused.stdout.is_empty(),
+            "{loop_path}, {callback_path}: {refused:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("deferred codegen facts"),
+            "{loop_path}, {callback_path}: {refused:?}"
+        );
+    }
+}

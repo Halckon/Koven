@@ -5,7 +5,7 @@ use crate::{
     name_resolution::{
         DeclarationId, SourceUnitInput, UnitSymbolId, ValidatedCompilationUnitNames,
     },
-    source::{SourceMap, Span},
+    source::{SourceId, SourceMap, Span},
     type_checking::{
         CompilationUnitTypes, TypeEnvironment, UnitExpressionId, UnitFinalTypeReceipt, UnitItemId,
         UnitStatementId, UnitTypeId, ValidatedCompilationUnitTypes,
@@ -13,9 +13,15 @@ use crate::{
 };
 
 use super::{
-    CompilationUnitOwnership, OwnershipCheckingError, UnitDropFact, UnitDropPoint,
+    CompilationUnitOwnership, OwnershipCheckingError, UnitConditionalAliasCleanup, UnitDropFact,
     UnitOwnershipDeferredFact, compilation_unit::check_with_mixed_loop_capture,
 };
+
+use super::{UnitDropPoint, UnitLoanFact};
+mod private_list_iteration;
+mod scoped_facts;
+pub(super) use private_list_iteration::CheckedPrivateListIteration;
+pub use scoped_facts::MixedLoopFacts;
 
 /// Exact physical continuation of the authored mixed-loop arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +32,27 @@ pub enum MixedLoopTransfer {
     Break,
     /// Bare Unit return in the identified caller.
     Return,
+}
+
+/// Read-only FE evidence for the retained callback; carries no execution authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixedLoopRetainedCallback {
+    /// The actual call and its inline environment formation.
+    pub call: UnitExpressionId,
+    /// The actual closure formation, also the Borrow argument's temporary.
+    pub formation: UnitExpressionId,
+    /// The statically resolved direct consumer declaration.
+    pub consumer: DeclarationId,
+    /// The current fresh owner root, not another identically typed binding.
+    pub root: UnitSymbolId,
+    /// The original formation of that owner in the watched loop frame.
+    pub birth: UnitExpressionId,
+    /// The lexical frame checked before and after the call.
+    pub frame: usize,
+    /// The actual Shared loan of the closure environment, retired at this call.
+    pub loan: UnitLoanFact,
+    /// The original CallReturn drop, after that loan and the captured loan end.
+    pub environment_drop: UnitDropFact,
 }
 
 /// Read-only projection of one observed pair; does not authorize execution.
@@ -54,6 +81,8 @@ pub struct MixedLoopPlan {
     pub points: [UnitDropPoint; 2],
     /// Existing ordinary actions of both points, preserving planner order.
     pub actions: [Vec<UnitDropFact>; 2],
+    /// Synchronous retained-edge observation, available only on a sealed pair.
+    pub retained_callback: Option<MixedLoopRetainedCallback>,
 }
 
 /// Opaque actual planner observation bound to the exact typed analysis.
@@ -64,6 +93,9 @@ pub struct MixedLoopCleanupProof {
     marker: UnitOwnershipDeferredFact,
     plan: MixedLoopPlan,
     ordinary: Option<Vec<UnitDropFact>>,
+    alias: Option<Box<UnitConditionalAliasCleanup>>,
+    independent_alias: Option<Box<UnitConditionalAliasCleanup>>,
+    private_list_iteration: Option<Box<CheckedPrivateListIteration>>,
 }
 
 impl MixedLoopCleanupProof {
@@ -85,6 +117,9 @@ impl MixedLoopCleanupProof {
         final_types: &UnitFinalTypeReceipt,
         owned: &CompilationUnitOwnership,
     ) -> Option<&MixedLoopPlan> {
+        if self.plan.retained_callback.is_some() && self.ordinary.is_none() {
+            return None;
+        }
         (owned.is_compatible_with(typed)
             && self.matches_ownership(owned)
             && Arc::ptr_eq(&self.typed, typed.types().analysis_owner())
@@ -101,6 +136,9 @@ impl MixedLoopCleanupProof {
         root: UnitSymbolId,
         jump: UnitExpressionId,
     ) -> Option<&MixedLoopPlan> {
+        if self.plan.retained_callback.is_some() && self.ordinary.is_none() {
+            return None;
+        }
         (Arc::ptr_eq(&self.typed, typed.analysis_owner())
             && final_types.is_same_analysis(typed)
             && self.plan.caller == caller
@@ -113,9 +151,50 @@ impl MixedLoopCleanupProof {
 /// The output of one explicitly opted-in ownership transaction. Nested or
 /// unrelated checks have no observer unless the caller passes this sink.
 #[derive(Default)]
-pub(super) struct Capture(RefCell<Vec<MixedLoopCleanupProof>>);
+pub(super) struct Capture(
+    RefCell<Vec<MixedLoopCleanupProof>>,
+    RefCell<Vec<CheckedPrivateListIteration>>,
+    Vec<SourceId>,
+);
 
 impl Capture {
+    pub(super) fn permits_private_list_source(&self, source: SourceId) -> bool {
+        self.2.contains(&source)
+    }
+
+    pub(super) fn observe_private_list_iteration(&self, receipt: CheckedPrivateListIteration) {
+        self.1.borrow_mut().push(receipt);
+    }
+
+    /// Observe one *ordinary* completed sibling before the Unit-wide refusal
+    /// clears the public tables. This never publishes through ordinary APIs.
+    pub(super) fn record_independent_alias(
+        &self,
+        typed: &CompilationUnitTypes,
+        deferred: &[UnitOwnershipDeferredFact],
+        alias: impl FnOnce() -> UnitConditionalAliasCleanup,
+    ) {
+        if let [row] = self.0.borrow_mut().as_mut_slice()
+            && deferred == [row.marker]
+            && Arc::ptr_eq(&row.typed, typed.analysis_owner())
+            && row.plan.retained_callback.is_some()
+            && row.alias.is_none()
+            && row.independent_alias.is_none()
+            && row.ordinary.is_some()
+        {
+            let alias = alias();
+            if alias.scope().source_unit() != row.marker.expression().source_unit()
+                && alias.preformed().is_some()
+                && alias.skipped_holders().is_some()
+                && alias.alias_statement().is_none()
+                && alias.prefix().is_none()
+                && alias.view_end().is_some()
+            {
+                row.independent_alias = Some(Box::new(alias));
+            }
+        }
+    }
+
     pub(super) fn observe(
         &self,
         typed: &CompilationUnitTypes,
@@ -128,22 +207,29 @@ impl Capture {
             marker,
             plan,
             ordinary: None,
+            alias: None,
+            independent_alias: None,
+            private_list_iteration: None,
         });
     }
 
     // Only at the ordinary fail-closed boundary, after the completed source
     // traversal committed its original rows and before they are discarded.
-    pub(super) fn record_rejected_drops(
+    pub(super) fn record_rejected_evidence(
         &self,
         typed: &CompilationUnitTypes,
         deferred: &[UnitOwnershipDeferredFact],
         drops: impl FnOnce() -> Vec<UnitDropFact>,
+        preformed_alias: impl FnOnce() -> Option<UnitConditionalAliasCleanup>,
     ) {
         if let [row] = self.0.borrow_mut().as_mut_slice()
             && deferred == [row.marker]
             && Arc::ptr_eq(&row.typed, typed.analysis_owner())
             && row.ordinary.is_none()
         {
+            if row.plan.retained_callback.is_some() {
+                row.alias = preformed_alias().map(Box::new);
+            }
             row.ordinary = Some(drops());
         }
     }
@@ -182,10 +268,19 @@ pub(crate) fn prepare_final_unit(
     final_types: &UnitFinalTypeReceipt,
     publish_indexed_local: bool,
 ) -> Result<(CompilationUnitOwnership, Option<MixedLoopCleanupProof>), OwnershipCheckingError> {
+    let capture = Capture(
+        Default::default(),
+        Default::default(),
+        inputs
+            .iter()
+            .map(|input| input.source_id())
+            .filter(|source| environment.is_trusted_extension_source(*source))
+            .collect(),
+    );
     if !final_types.is_same_analysis(typed.types()) {
         return Err(OwnershipCheckingError::MismatchedCompilationUnitTypes);
     }
-    let capture = Capture::default();
+
     let mut owned = check_with_mixed_loop_capture(
         sources,
         inputs,
@@ -196,6 +291,7 @@ pub(crate) fn prepare_final_unit(
         publish_indexed_local,
     )?;
     let mut rows = capture.0.into_inner();
+    let mut private_list_iterations = capture.1.into_inner();
     let proof = if rows.len() == 1 && owned.diagnostics().is_empty() {
         rows.pop().and_then(|mut row| {
             if !Arc::ptr_eq(&row.typed, typed.types().analysis_owner())
@@ -216,8 +312,59 @@ pub(crate) fn prepare_final_unit(
                         .filter(|fact| fact.point() == *point)
                         .eq(actions.iter())
                 })
-                || !owned
-                    .restore_observed_mixed_loop_drops(row.marker.expression().source_unit(), drops)
+            {
+                return None;
+            }
+            if let Some(callback) = &row.plan.retained_callback {
+                if callback.root != row.plan.generation.0
+                    || callback.birth != row.plan.generation.1
+                    || !matches!(row.plan.transfer, MixedLoopTransfer::Continue)
+                    || !drops
+                        .iter()
+                        .filter(|fact| fact.point() == UnitDropPoint::CallReturn(callback.call))
+                        .eq(std::iter::once(&callback.environment_drop))
+                {
+                    return None;
+                }
+                let source = row.marker.expression().source_unit();
+                // The original accepted siblings never have their raw rows
+                // replaced. Both indexes are built from this one final slice.
+                let pos = owned.observed_mixed_loop_position(source, &drops)?;
+                if row
+                    .alias
+                    .as_deref()
+                    .is_some_and(|alias| !matches_scoped_alias(alias, callback, source, &drops))
+                {
+                    return None;
+                }
+                if let Some(alias) = &row.independent_alias {
+                    let origin = alias.scope().source_unit();
+                    if origin == source
+                        || !matches_scoped_alias(
+                            alias,
+                            callback,
+                            origin,
+                            owned.observed_alias_source_drops(origin),
+                        )
+                    {
+                        return None;
+                    }
+                }
+                if row.private_list_iteration.is_none()
+                    && private_list_iterations.len() == 1
+                    && let Some(receipt) = private_list_iterations.pop()
+                    && receipt.matches(typed.types(), source, owned.drops())
+                {
+                    row.private_list_iteration = Some(Box::new(receipt));
+                }
+                let mut ordered = owned.drops().to_vec();
+                ordered.splice(pos..pos, drops);
+                row.ordinary = Some(ordered);
+                row.ownership = Some(Arc::clone(owned.mixed_loop_analysis_owner()));
+                return Some(row);
+            }
+            if !owned
+                .restore_observed_mixed_loop_drops(row.marker.expression().source_unit(), drops)
             {
                 return None;
             }
@@ -228,4 +375,34 @@ pub(crate) fn prepare_final_unit(
         None
     };
     Ok((owned, proof))
+}
+
+fn matches_scoped_alias(
+    alias: &UnitConditionalAliasCleanup,
+    callback: &MixedLoopRetainedCallback,
+    source: crate::name_resolution::SourceUnitId,
+    original: &[UnitDropFact],
+) -> bool {
+    let [(_, left), (_, right)] = alias.arms();
+    let (split, call) = alias.points();
+    alias.scope().source_unit() == source
+        && split.source_unit() == source
+        && call.source_unit() == source
+        && call != callback.call
+        && left != right
+        && left != callback.root
+        && right != callback.root
+        && alias.arms().iter().all(|(formation, root)| {
+            formation.source_unit() == source
+                && root.source_unit() == source
+                && *formation != callback.formation
+        })
+        && alias
+            .view_end()
+            .is_some_and(|end| end.call() == call && end.argument().source_unit() == source)
+        && original
+            .iter()
+            .filter(|drop| **drop == alias.terminal().0)
+            .count()
+            == 1
 }

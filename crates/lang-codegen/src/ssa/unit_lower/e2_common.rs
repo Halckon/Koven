@@ -204,7 +204,7 @@ pub(in crate::ssa) fn publish<'a>(
         }
         if let [leaf] = leaf_matches.as_slice() {
             functions.push((leaf.instance().clone(), body.id));
-            context.emit(module, &mut types, body).ok()?;
+            context.emit(module, &mut types, body, None).ok()?;
         }
     }
     if functions.len() != leaves.len() {

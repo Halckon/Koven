@@ -1,5 +1,8 @@
 //! Call-local physical declarations, never ordinary callable views.
 mod emit;
+mod fold_iteration;
+
+pub(in crate::ssa::unit_lower) use fold_iteration::FoldCompanion;
 
 use super::*;
 use crate::ssa::{

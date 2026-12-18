@@ -78,6 +78,11 @@ impl PendingCleanupPair {
                 transfer,
                 points: [self.natural.point, self.explicit.point],
                 actions,
+                retained_callback: if watch.callback_retained {
+                    Some(watch.callback.as_ref()?.receipt.clone())
+                } else {
+                    None
+                },
             },
         ))
     }
