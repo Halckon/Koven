@@ -494,33 +494,52 @@ static void connect_mode(void) {
           calls_socket);
 }
 
-/* 用 backlog 填满的监听器让 SYN 被丢弃（Linux 实测；macOS 待 CI）。返回监听器，挂起的客户端留在
- * clients 中；无法造出挂起的连接时返回 -1。 */
-static int stalled_listener(int *clients, int *count) {
+/* 非阻塞地连 127.0.0.1:port，300 ms 内仍未连上（也未被拒绝）即视为挂起；客户端留在 fds 中。 */
+static int connect_hangs(int port, int *fds, int *count) {
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(port);
+    int client = socket(AF_INET, SOCK_STREAM, 0);
+    fcntl(client, F_SETFL, O_NONBLOCK);
+    fds[(*count)++] = client;
+    if (connect(client, (struct sockaddr *)&address, sizeof address) == 0) return 0;
+    struct pollfd wait = {client, POLLOUT, 0};
+    return poll(&wait, 1, 300) == 0;
+}
+
+/* 返回会挂起 connect 的回环端口，打开的描述符留在 fds 中；造不出时返回 -1。设了
+ * KOVEN_STALLED_CONNECT_PORT 时用宿主防火墙丢 SYN 的该端口（macOS CI 用 pf），探测不挂起即失败；
+ * 否则用 backlog 填满的监听器（Linux 丢弃 SYN；macOS 不挂起）。 */
+static int stalled_port(int *fds, int *count) {
+    *count = 0;
+    const char *configured = getenv("KOVEN_STALLED_CONNECT_PORT");
+    if (configured != NULL && configured[0] != '\0') {
+        int port = atoi(configured);
+        CHECK(port > 0 && port < 65536, "KOVEN_STALLED_CONNECT_PORT=%s", configured);
+        CHECK(connect_hangs(port, fds, count),
+              "KOVEN_STALLED_CONNECT_PORT=%d does not stall connect", port);
+        return port;
+    }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
+    fds[(*count)++] = fd;
     struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     CHECK(bind(fd, (struct sockaddr *)&address, sizeof address) == 0, "bind");
     CHECK(listen(fd, 0) == 0, "listen");
-    address.sin_port = htons(port_of(fd));
-    *count = 0;
+    int port = port_of(fd);
     for (int i = 0; i < 16; ++i) {
-        int client = socket(AF_INET, SOCK_STREAM, 0);
-        fcntl(client, F_SETFL, O_NONBLOCK);
-        clients[(*count)++] = client;
-        if (connect(client, (struct sockaddr *)&address, sizeof address) == 0) continue;
-        struct pollfd wait = {client, POLLOUT, 0};
-        if (poll(&wait, 1, 300) == 0) return fd;
+        if (connect_hangs(port, fds, count)) return port;
     }
     return -1;
 }
 
 static void connect_timeout_mode(void) {
-    int clients[16];
+    int fds[17];
     int count = 0;
-    int listener = stalled_listener(clients, &count);
-    if (listener < 0) {
+    int port = stalled_port(fds, &count);
+    if (port < 0) {
 #ifdef __linux__
         CHECK(0, "a full backlog must drop SYNs on Linux");
 #else
@@ -528,7 +547,6 @@ static void connect_timeout_mode(void) {
         exit(0);
 #endif
     }
-    int port = port_of(listener);
     int watermark = lowest_free_descriptor();
     long long start = now_ns();
     long long result =
@@ -542,8 +560,7 @@ static void connect_timeout_mode(void) {
         CHECK(result == TIMED_OUT, "round %d: %lld", round, result);
     }
     CHECK(lowest_free_descriptor() == watermark, "descriptor leaked after 20 timeouts");
-    for (int i = 0; i < count; ++i) close(clients[i]);
-    close(listener);
+    for (int i = 0; i < count; ++i) close(fds[i]);
 }
 
 /* SPEC-1033 合流：带时限的 connect 与无时限形态共用 encode_endpoint；scope 写入 sin6_scope_id，IPv4 带

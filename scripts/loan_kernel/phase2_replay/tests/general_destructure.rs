@@ -101,29 +101,20 @@ fn consuming_destructuring_moves_the_source_and_owns_each_component() {
 
 #[test]
 fn destructuring_a_borrowed_parameter_is_rejected_by_the_kernel() {
-    // L0133 "p" @36：Borrow 形参是 Shared 根，消费式解构即移出。
+    // L0133：Borrow 形参（Shared 根）、借用局部（SPEC-1037）与 Inout 形参（Exclusive 根，SPEC-1038）
+    // 的消费式解构均由内核按 `MOVE_BORROWED` 拒绝。
     assert_eq!(
         judged("fun f(p: Packet) { val (token, n) = p; lookt(token) }"),
         Some(("MOVE_BORROWED", 36))
     );
-}
-
-#[test]
-fn destructuring_a_borrowed_source_stays_out_of_scope() {
-    for (function, reason) in [
-        // L0133：从借用局部或 Inout 形参消费。
-        (
-            "fun f(own h: Holder) { borrow val b = h.packet; val (token, n) = b; lookt(token) }",
-            "general: consumes a borrow local",
-        ),
-        (
-            "fun f(inout p: Packet) { val (token, n) = p; lookt(token) }",
-            "general: moves out of an inout parameter",
-        ),
-    ] {
-        let error = project(&format!("{PRE}{function}\n"), "f").err();
-        assert_eq!(error.as_deref(), Some(reason), "{function}");
-    }
+    assert_eq!(
+        judged("fun f(own h: Holder) { borrow val b = h.packet; val (token, n) = b; lookt(token) }"),
+        Some(("MOVE_BORROWED", 65))
+    );
+    assert_eq!(
+        judged("fun f(inout p: Packet) { val (token, n) = p; lookt(token) }"),
+        Some(("MOVE_BORROWED", 42))
+    );
 }
 
 #[test]
@@ -132,5 +123,18 @@ fn destructuring_a_field_is_a_rejected_component_move() {
     assert_eq!(
         judged("fun f(own h: Holder) { val (token, n) = h.packet; lookt(token) }"),
         Some(("MOVE_COMPONENT", 42))
+    );
+}
+
+#[test]
+fn copy_destructuring_reads_tracked_initializer_and_tracks_immutable_bindings() {
+    // Copy 模式解构读取 Copyable 跟踪槽（var）且解构绑定不可变（L0134）（SPEC-1042）。
+    assert_eq!(
+        judged("fun f() { var a = 1; a = 2; val (x, y) = Pt(a, 3) }"),
+        None
+    );
+    assert_eq!(
+        judged("fun f() { var a = 1; a = 2; val (x, y) = Pt(a, 3); x = 4 }"),
+        Some(("LOAN_IMMUTABLE", 51))
     );
 }

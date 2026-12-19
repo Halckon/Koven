@@ -91,10 +91,14 @@ fn borrows_of_copyable_values_follow_the_frontend() {
 }
 
 #[test]
-fn passing_a_move_only_borrow_local_by_value_stays_out_of_scope() {
-    // 前端 L0133：移动专属借用局部不能按值交出，内核没有对应的移出检查。
+fn passing_a_move_only_borrow_local_by_value_is_rejected_by_the_kernel() {
+    // SPEC-1037：前端 L0133，移动专属借用局部按值交出由内核报 MOVE_BORROWED。
     let function = "fun f(own r: R) { borrow val b = keep(r); eat(b) }";
-    assert!(projected(function).is_err(), "{function}");
+    assert_eq!(
+        projected(function),
+        Ok(Some(("MOVE_BORROWED", 46))),
+        "{function}"
+    );
 }
 
 #[test]

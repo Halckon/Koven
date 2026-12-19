@@ -99,8 +99,9 @@ struct Builder<'a> {
     text: &'a str,
     span: Span,
     /// 按 Phase 2 类型身份去重的类型表；同一类型的槽共用下标，转移要求两侧相同。
+    /// 合成代理类型（如 `copyable_shared_proxy`）无对应前端类型，记为 `None` 以保持两表等长。
     types: Vec<TypeClass>,
-    type_ids: Vec<UnitTypeId>,
+    type_ids: Vec<Option<UnitTypeId>>,
     locals: Vec<Local>,
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 形参占据跟踪槽表的前缀；此后的槽都是函数体内声明的局部。
@@ -130,10 +131,9 @@ struct Builder<'a> {
     map_argument_straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
     inout_parameters: Vec<UnitSymbolId>,
-    /// MoveOnly 的 Inout 形参槽：入口已初始化、可变、不由本函数析构（内核根能力 Exclusive）。
-    /// Guide 10 不允许从中移出（L0133）：内核拒绝这类移出，宿主仍把它们记为范围外，作为第二道防线
-    /// （见 `push`）。
-    exclusive: Vec<LocalId>,
+    /// lambda 体内的 mutating 捕获槽：仅允许直接整值赋值，独占借用与字段/元素写入由内核按不可变
+    /// 代理槽拒绝（前端 L0135）（SPEC-1040）。
+    mutating_captures: Vec<LocalId>,
     /// 投影过程中发现、但发出点无法直接返回的范围外原因。
     /// 函数带 `borrow` 扩展 receiver：`this` 是 Borrow 形参。
     borrowed_receiver: bool,
@@ -292,7 +292,7 @@ impl<'a> Builder<'a> {
             straight: false,
             map_argument_straight: false,
             inout_parameters: Vec::new(),
-            exclusive: Vec::new(),
+            mutating_captures: Vec::new(),
             borrowed_receiver,
             fault: None,
             loans: Vec::new(),
@@ -353,10 +353,6 @@ impl<'a> Builder<'a> {
                 let local = self.local(symbol, class, true, false);
                 self.locals[local].root = Root::Exclusive;
                 self.push(Op::Init(local), span);
-                // Copyable 值从中复制不是移出。
-                if copyable.is_none() {
-                    self.exclusive.push(local);
-                }
             }
             // Borrow 形参（含省略模式）绑定调用者的 place，只能共享使用（K0 的 Shared 根）：
             // 移出由内核报告（L0133），独占借用整根或其字段按可写性判定（L0134）。
@@ -448,9 +444,7 @@ impl Builder<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        if consumed.iter().any(|local| self.exclusive.contains(local)) {
-            self.fault = Some("general: moves out of an inout parameter");
-        }
+
         if consumed
             .iter()
             .any(|local| self.owned_captures.contains(local))
@@ -567,11 +561,12 @@ impl Builder<'_> {
 
     /// 前端类型在内核类型表中的下标，首次出现时登记。
     fn type_index(&mut self, id: UnitTypeId, class: TypeClass) -> usize {
-        match self.type_ids.iter().position(|known| *known == id) {
+        match self.type_ids.iter().position(|known| *known == Some(id)) {
             Some(index) => index,
             None => {
-                self.type_ids.push(id);
+                self.type_ids.push(Some(id));
                 self.types.push(class);
+                debug_assert_eq!(self.type_ids.len(), self.types.len());
                 self.types.len() - 1
             }
         }
@@ -688,16 +683,34 @@ impl Builder<'_> {
                     .src
                     .typed
                     .destructuring(UnitStatementId::new(self.src.unit, id))
-                    .filter(|fact| fact.mode() == DestructuringMode::Consume)
                     .cloned();
-                if let Some(fact) = fact {
-                    return self.consuming_destructuring(initializer, fact.components(), span);
+                match fact.as_ref().map(|fact| fact.mode()) {
+                    Some(DestructuringMode::Consume) => {
+                        let fact = fact.expect("已匹配 Consume");
+                        self.consuming_destructuring(initializer, fact.components(), span)
+                    }
+                    Some(DestructuringMode::Copy) => {
+                        let fact = fact.expect("已匹配 Copy");
+                        self.effects(initializer)?;
+                        for component in fact.components() {
+                            let symbol = component.symbol();
+                            if self.move_only(symbol)?.is_some() {
+                                return Err("general: destructuring of a move-only value".into());
+                            }
+                            if let Some(class) = self.tracked_copyable(symbol)? {
+                                let local = self.open_local(symbol, class, false, span);
+                                self.push(Op::Init(local), span);
+                            }
+                        }
+                        Ok(())
+                    }
+                    None => {
+                        if self.touches(initializer)? || self.any_move_only(bindings)? {
+                            return Err("general: destructuring of a move-only value".into());
+                        }
+                        self.effects(initializer)
+                    }
                 }
-                // Copy 模式或 `componentN()` 解构：只读取源值，移动专属分量报告范围外。
-                if self.touches(initializer)? || self.any_move_only(bindings)? {
-                    return Err("general: destructuring of a move-only value".into());
-                }
-                self.effects(initializer)
             }
             Statement::While {
                 condition, body, ..
@@ -892,7 +905,7 @@ impl Builder<'_> {
             self.value(*initializer)?
         };
         if let Val::Place(from, at) = value
-            && self.type_ids[self.locals[from].ty] != class.0
+            && self.type_ids[self.locals[from].ty] != Some(class.0)
         {
             // 如 `val y: R? = x`：源整体移出，目标以转换后的新值初始化；内核的 Transfer 要求同类型。
             self.push(Op::Move(from), at);
@@ -904,7 +917,10 @@ impl Builder<'_> {
             Val::Borrowed => {
                 return Err("general: local initialized from a borrowed parameter".into());
             }
-            Val::Loan(..) => return Err("general: local initialized from a borrow local".into()),
+            Val::Loan(loan, at) => {
+                self.consume_loan(loan, *initializer, at)?;
+                self.push(Op::Init(local), span);
+            }
             Val::Other => self.push(Op::Init(local), span),
         }
         Ok(())

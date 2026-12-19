@@ -159,23 +159,60 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 
 #[test]
 fn unproven_captures_stay_out_of_scope() {
-    // 体内独占使用捕获（L0134/L0135）、对 `inout` 形参或字段的 mutating 捕获
-    // （L0135）、捕获借用局部（L0164）与嵌套 lambda 内的赋值（经嵌套传递的捕获不可变，L0135）
-    // 报告范围外。
+    // 体内对 Copyable 捕获的独占借用（L0135）、捕获借用局部（L0164）与 move 闭包捕获借用局部
+    // （L0138/L0164）报告范围外。
     for function in [
-        "fun f(inout x: Int) { run({ x = x + 1 }) }",
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
-        "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
-        // 内层给自己的局部赋值也按这一规则保守处理。
-        "fun f() { $H run({ look(h); run({ var y = 1; y = 2 }) }) }",
-        // 体内对 Copyable 捕获的独占借用（L0135）、给不可变局部赋值（L0134）、move 闭包捕获借用局部
-        // （L0138/L0164）。
         "fun f() { var x = 0; run({ bumpi(&x) }) }",
-        "fun f() { val x = 0; run({ x = 1 }) }",
         "fun f() { $H borrow val t = h; keep(move { look(t) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn direct_assignment_to_an_immutable_or_shared_capture_is_rejected() {
+    // SPEC-1041：`val` 局部、`inout` 形参与外层共享捕获在 lambda 体内被直接赋值时保持共享捕获，
+    // 体内由内核在目标名称处报 LOAN_IMMUTABLE（前端 L0134/L0135）；右值移出共享捕获时先报 MOVE_BORROWED。
+    judged(&[
+        (
+            "fun f(inout x: Int) { run({ x = x + 1 }) }",
+            Some(("LOAN_IMMUTABLE", 28)),
+        ),
+        (
+            "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
+            Some(("LOAN_IMMUTABLE", 33)),
+        ),
+        // 外层 lambda 已 mutating 捕获 Copyable/MoveOnly `var` 时，内层嵌套 lambda 仍不能越级获得写权限。
+        (
+            "fun f() { var x = 0; run({ x = 1; run({ x = 2 }) }) }",
+            Some(("LOAN_IMMUTABLE", 40)),
+        ),
+        (
+            "fun f() { var x = Res(1); run({ x = Res(2); run({ x = Res(3) }) }) }",
+            Some(("LOAN_IMMUTABLE", 50)),
+        ),
+        (
+            "fun f() { run({ var x = 0; run({ x = 2 }); pi(x) }) }",
+            None,
+        ),
+        (
+            "fun f() { val x = 0; run({ x = 1 }) }",
+            Some(("LOAN_IMMUTABLE", 27)),
+        ),
+        (
+            "fun f() { var x = Res(1); run({ run({ x = Res(2) }) }) }",
+            Some(("LOAN_IMMUTABLE", 38)),
+        ),
+        (
+            "fun f() { val x = Res(1); run({ x = Res(2) }) }",
+            Some(("LOAN_IMMUTABLE", 32)),
+        ),
+        (
+            "fun f() { var x = Res(1); val y = Res(2); run({ run({ x = y }) }) }",
+            Some(("MOVE_BORROWED", 58)),
+        ),
+    ]);
 }
 
 #[test]
@@ -223,6 +260,24 @@ fn a_nested_lambda_is_projected_with_its_enclosing_body() {
         (
             "fun f() { $H run({ val a = { look(h) }; a() }); eat(h) }",
             None,
+        ),
+        // SPEC-1039：嵌套 lambda 内的赋值交由嵌套 lambda 自身判定（体内局部赋值接受，
+        // 共享捕获的字段/元素写入由内核报 LOAN_IMMUTABLE / MOVE_BORROWED）。
+        (
+            "fun f() { $H run({ look(h); run({ var y = 1; y = 2 }) }) }",
+            None,
+        ),
+        (
+            "fun f() { var b = Box2(Res(1), 2); run({ run({ b.a = Res(3) }) }) }",
+            Some(("LOAN_IMMUTABLE", 47)),
+        ),
+        (
+            "fun f(own a: Res) { var b = Box2(Res(1), 2); run({ run({ b.a = a }) }) }",
+            Some(("MOVE_BORROWED", 63)),
+        ),
+        (
+            "fun f() { var xs = mutableListOf(Res(1)); run({ run({ xs[0] = Res(2) }) }) }",
+            Some(("LOAN_IMMUTABLE", 54)),
         ),
     ]);
 }
@@ -349,14 +404,21 @@ fn a_move_only_var_capture_is_replaced_in_the_body() {
             "fun f() { var x = Res(1); val y = Res(2); run({ x = y }); look(y) }",
             Some(("MOVE_BORROWED", 52)),
         ),
+        // SPEC-1038：体内移出 mutating 捕获由内核按 `Root::Exclusive` 报 MOVE_BORROWED（前端 L0133）。
+        (
+            "fun f() { var x = Res(1); run({ eat(x); x = Res(2) }) }",
+            Some(("MOVE_BORROWED", 36)),
+        ),
+        // SPEC-1040：体内对 mutating 捕获的独占借用与字段写由内核按不可变代理槽报 LOAN_IMMUTABLE（前端 L0135）。
+        (
+            "fun f() { var x = Res(1); run({ x = Res(2); bump(&x) }) }",
+            Some(("LOAN_IMMUTABLE", 49)),
+        ),
+        (
+            "fun f() { var b = Box2(Res(1), 2); run({ b = Box2(Res(2), 3); b.a = Res(4) }) }",
+            Some(("LOAN_IMMUTABLE", 62)),
+        ),
     ]);
-    // 体内移出捕获（前端 L0133）与独占借用捕获（前端 L0135）仍为范围外。
-    for function in [
-        "fun f() { var x = Res(1); run({ eat(x); x = Res(2) }) }",
-        "fun f() { var x = Res(1); run({ x = Res(2); bump(&x) }) }",
-    ] {
-        assert!(projected(function).is_err(), "{function}");
-    }
 }
 
 #[test]

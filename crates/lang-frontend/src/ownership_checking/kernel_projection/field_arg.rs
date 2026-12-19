@@ -40,9 +40,10 @@ impl Builder<'_> {
         let Some((symbol, declaration, ty)) = self.projected_field(expr) else {
             return Ok(None);
         };
-        let Some(access) =
-            self.field_access(self.type_ids[self.locals[local].ty], symbol, declaration)?
-        else {
+        let Some(owner) = self.type_ids[self.locals[local].ty] else {
+            return Ok(None);
+        };
+        let Some(access) = self.field_access(owner, symbol, declaration)? else {
             return Ok(None);
         };
         let class = self.class_of(ty)?;

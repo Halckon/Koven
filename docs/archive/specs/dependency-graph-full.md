@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，876 份）"]
+subgraph Garchive["已完成（archive，884 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -885,6 +885,14 @@ subgraph Garchive["已完成（archive，876 份）"]
   S1020["S1020<br/>所有权影子中 lambda 体内整值替换移动专属的 var 捕获"]
   S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
   S1022["S1022<br/>E3 循环体内借用局部的 native lowering"]
+  S1035["S1035<br/>放开 lambda 体内的借用调用投影"]
+  S1036["S1036<br/>放开循环体内移动专属元素下标 borrow val 投影"]
+  S1037["S1037<br/>借用局部消费与显式 &amp; 独占借用投影"]
+  S1038["S1038<br/>放开 inout 形参移出投影"]
+  S1039["S1039<br/>放开嵌套 lambda 内的赋值投影"]
+  S1040["S1040<br/>可变捕获在 lambda 体内的独占借用与字段/下标写入投影"]
+  S1041["S1041<br/>不可变或共享捕获槽在 lambda 体内的直接赋值投影"]
+  S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2425,9 +2433,12 @@ S1006 --> S1007
 S1007 --> S1008
 S1007 --> S1015
 S1008 --> S1009
+S1008 --> S1036
+S1008 --> S1037
 S1009 --> S1010
 S1009 --> S1018
 S1010 --> S1011
+S1010 --> S1039
 S1011 --> S1012
 S1011 --> S1013
 S1011 --> S1016
@@ -2439,13 +2450,25 @@ S1013 --> S1020
 S1014 --> S1015
 S1014 --> S1019
 S1015 --> S1016
+S1016 --> S1039
 S1017 --> S1016
 S1018 --> S1021
 S1019 --> S1020
+S1020 --> S1035
+S1020 --> S1038
+S1020 --> S1040
 S1021 --> S1022
+S1021 --> S1035
+S1021 --> S1036
+S1021 --> S1037
 S1031 --> S1033
 S1031 --> S1034
 S1032 --> S1033
+S1037 --> S1038
+S1037 --> S1040
+S1039 --> S1041
+S1040 --> S1041
+S1041 --> S1042
 ```
 
 ## 节点链接
@@ -3328,6 +3351,14 @@ S1032 --> S1033
 | SPEC-1020 | archive | [1020-ownership-shadow-move-only-var-capture-replacement.md](1020-ownership-shadow-move-only-var-capture-replacement.md) |
 | SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
+| SPEC-1035 | archive | [1035-ownership-shadow-lambda-borrow-calls.md](1035-ownership-shadow-lambda-borrow-calls.md) |
+| SPEC-1036 | archive | [1036-ownership-shadow-loop-element-borrow-local.md](1036-ownership-shadow-loop-element-borrow-local.md) |
+| SPEC-1037 | archive | [1037-ownership-shadow-borrow-local-consume-and-inout.md](1037-ownership-shadow-borrow-local-consume-and-inout.md) |
+| SPEC-1038 | archive | [1038-ownership-shadow-inout-and-mutating-capture-moves.md](1038-ownership-shadow-inout-and-mutating-capture-moves.md) |
+| SPEC-1039 | archive | [1039-ownership-shadow-nested-lambda-assignments.md](1039-ownership-shadow-nested-lambda-assignments.md) |
+| SPEC-1040 | archive | [1040-ownership-shadow-mutating-capture-exclusive-uses.md](1040-ownership-shadow-mutating-capture-exclusive-uses.md) |
+| SPEC-1041 | archive | [1041-ownership-shadow-immutable-and-shared-capture-assign.md](1041-ownership-shadow-immutable-and-shared-capture-assign.md) |
+| SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

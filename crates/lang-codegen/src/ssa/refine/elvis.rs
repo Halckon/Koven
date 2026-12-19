@@ -10,7 +10,8 @@ use lang_frontend::{
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart, VariableKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
-        ParameterMode, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        ParameterMode, UnitAggregateProjectionKind, UnitCallTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 use position::top_level_value;
@@ -199,8 +200,8 @@ pub(super) fn copyable_value_join(
                 || crate::ssa::lowering_support::is_integer_builtin(*builtin)
                 || crate::ssa::lowering_support::is_float_builtin(*builtin))
     };
-    let payload = inputs.typed.expression_type(at(expression))?;
-    let wrapper = inputs.typed.expression_type(at(left))?;
+    let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
+    let wrapper = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
     let types = inputs.typed.types();
     let kind = types.get(payload)?;
     let scalar = is_scalar(kind);
@@ -234,20 +235,29 @@ pub(super) fn copyable_value_join(
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
     let mut local_slot = false;
+    let field_projection = lookup_payload_supported()
+        && inputs
+            .typed
+            .aggregate_projection(at(source))
+            .is_some_and(|projection| {
+                projection.kind() == UnitAggregateProjectionKind::Field
+                    && inputs.concrete(projection.ty()) == Some(wrapper)
+                    && inputs.typed.expression_falls_through(at(left)) == Some(true)
+            });
     let call_temporary = scalar
         && (copyable_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
                 .typed
                 .safe_member(at(source))
-                .is_some_and(|fact| fact.result_type() == wrapper));
-    if call_temporary {
-        // SPEC-0921：左侧调用临时值已由普通调用 lowering 求值一次，结果是自有的
-        // Copyable 可空值，汇合不需要额外清理。
+                .is_some_and(|fact| inputs.concrete(fact.result_type()) == Some(wrapper)));
+    if call_temporary || field_projection {
+        // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
+        // lowering 求值一次，结果是自有的 Copyable 可空值，汇合不需要额外清理。
     } else if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
         if !lookup_payload_supported()
             || lookup.expression() != at(source)
-            || lookup.result_type() != wrapper
+            || inputs.concrete(lookup.result_type()) != Some(wrapper)
         {
             return None;
         }
@@ -258,8 +268,8 @@ pub(super) fn copyable_value_join(
     } else if let Some(lookup) = map_lookup {
         if !lookup_payload_supported()
             || lookup.expression() != at(source)
-            || lookup.value_type() != payload
-            || lookup.result_type() != wrapper
+            || inputs.concrete(lookup.value_type()) != Some(payload)
+            || inputs.concrete(lookup.result_type()) != Some(wrapper)
             || inputs.typed.expression_falls_through(at(left)) != Some(true)
         {
             return None;
@@ -283,7 +293,7 @@ pub(super) fn copyable_value_join(
                 && has_initialized_local(*symbol)
             {
                 return (inputs.typed.expression_falls_through(at(left)) == Some(true)
-                    && inputs.typed.expression_type(at(right)) == Some(payload)
+                    && inputs.concrete(inputs.typed.expression_type(at(right))?) == Some(payload)
                     && inputs.typed.expression_falls_through(at(right)) == Some(true)
                     && signed_integer_literal(right))
                 .then_some(payload);
@@ -306,7 +316,7 @@ pub(super) fn copyable_value_join(
             }
         }
     }
-    if inputs.typed.expression_type(at(right)) != Some(payload)
+    if inputs.concrete(inputs.typed.expression_type(at(right))?) != Some(payload)
         || inputs.typed.expression_falls_through(at(right)) != Some(true)
     {
         return None;
@@ -316,7 +326,7 @@ pub(super) fn copyable_value_join(
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
         Expression::Prefix { .. }
-            if (map_lookup.is_some() || local_slot || call_temporary)
+            if (map_lookup.is_some() || local_slot || call_temporary || field_projection)
                 && integer
                 && signed_integer_literal(source) =>
         {
@@ -326,8 +336,9 @@ pub(super) fn copyable_value_join(
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
-            let scalar_arguments = (map_lookup.is_some() || local_slot || call_temporary)
-                && scalar_call_arguments(inputs, source);
+            let scalar_arguments =
+                (map_lookup.is_some() || local_slot || call_temporary || field_projection)
+                    && scalar_call_arguments(inputs, source);
             // Reuse ordinary call lowering for a fresh borrowed String.
             // The normal planner must already close the borrow and retire
             // its temporary entirely inside the absent branch.
@@ -348,7 +359,7 @@ pub(super) fn copyable_value_join(
             (matches!(call.target(), UnitCallTarget::Declaration(_))
                 && call.receiver().is_none()
                 && (call.arguments().is_empty() || scalar_arguments || closed_string)
-                && call.return_type() == payload
+                && inputs.concrete(call.return_type()) == Some(payload)
                 && call.result_source() == CallableResultSource::Owned
                 && inputs.owned.call_may_dispatch(at(source)) == Some(true))
             .then_some(payload)
@@ -387,7 +398,9 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                 let Some(actual) = arguments.get(index) else {
                     return false;
                 };
-                let ty = argument.parameter_type();
+                let Some(ty) = inputs.concrete(argument.parameter_type()) else {
+                    return false;
+                };
                 let expression = at(actual.value);
                 actual.mode_marker.is_none()
                     && actual.named_prefix.is_none()
@@ -406,7 +419,11 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                                 || crate::ssa::lowering_support::is_float_builtin(*builtin))
                     })
                     && inputs.typed.copyability(ty) == Copyability::Copyable
-                    && inputs.typed.expression_type(expression) == Some(ty)
+                    && inputs
+                        .typed
+                        .expression_type(expression)
+                        .and_then(|actual_ty| inputs.concrete(actual_ty))
+                        == Some(ty)
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
                     && simple_read(actual.value)

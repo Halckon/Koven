@@ -238,10 +238,8 @@ POST_BASELINE_PROBES: dict[str, dict[str, Any]] = {
         "oracle_derivation": "Guide 08 / SPEC-0952: multi-level member assignment `o.inner.count = 9` mutates the leaf field and prints 'nested-assign'",
     },
     "z37_nullable_scalar_field": {
-        "kind": "known_unimplemented",
-        "allowed_markers": ["BE:UnsupportedNode"],
-        "roadmap_blockers": ["N03"],
-        "target_stdout": "null-field\n",
+        "kind": "run_ok",
+        "stdout": "null-field\n",
         "guide_chapter": "09-nullability-errors.md",
         "spec_refs": ["SPEC-0946"],
         "oracle_derivation": "Guide 09 / SPEC-0946: ordinary class with nullable scalar field `val v: Int?` handles null and non-null values and prints 'null-field'",

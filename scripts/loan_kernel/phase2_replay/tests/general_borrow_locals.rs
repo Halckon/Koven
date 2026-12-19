@@ -319,12 +319,79 @@ fn borrow_locals_end_where_the_frontend_ends_them() {
 }
 
 #[test]
+fn borrow_locals_consume_and_inout_are_rejected_by_kernel() {
+    // SPEC-1037：消费移动专属借用局部（L0133 -> MOVE_BORROWED）与带显式 `&` 独占借用借用局部/
+    // `for` 元素（L0134 -> LOAN_IMMUTABLE），同时保持早先的来源不可用（L0131）与来源冲突（L0135）优先。
+    let lib = "fun bump(inout r: R) {}\nfun bumph(inout h: H) {}\nfun bumpi(inout n: Int) {}\n\
+        fun pair(r: R, inout s: R) {}\nfun pair_own(r: R, own s: R) {}\n";
+    for (function, expected) in [
+        // L0133: 传给 own 形参、初始化 val、赋值、return。
+        (
+            "fun f(own h: H) { borrow val x = h; takeh(x) }",
+            Some(("MOVE_BORROWED", 42)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); take(x) }",
+            Some(("MOVE_BORROWED", 47)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = h.r; val y = x }",
+            Some(("MOVE_BORROWED", 46)),
+        ),
+        (
+            "fun f(own h: H) { var y = R(1); borrow val x = view(h); y = x }",
+            Some(("MOVE_BORROWED", 60)),
+        ),
+        (
+            "fun f(own h: H): R { borrow val x = view(h); return x }",
+            Some(("MOVE_BORROWED", 52)),
+        ),
+        // 优先级：来源已移出先报 L0131，来源在借用期间被移出先报 L0135。
+        (
+            "fun f(own h: H) { takeh(h); borrow val x = view(h); take(x) }",
+            Some(("LOAN_UNAVAILABLE", 48)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); takeh(h); take(x) }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+        // L0134: 带显式 `&` 独占借用借用局部（来源为 view、字段、根、Copyable）或 `for` 元素。
+        (
+            "fun f(own h: H) { borrow val x = view(h); bump(&x) }",
+            Some(("LOAN_IMMUTABLE", 47)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = h; bumph(&x) }",
+            Some(("LOAN_IMMUTABLE", 42)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = h.r; pair(x, &x) }",
+            Some(("LOAN_IMMUTABLE", 46)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); takeh(h); bump(&x) }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
+        (
+            "fun f(own h: H) { borrow val n = h.r.id; bumpi(&n) }",
+            Some(("LOAN_IMMUTABLE", 47)),
+        ),
+        (
+            "fun f(xs: List<R>) { for (r in xs) { bump(&r) } }",
+            Some(("LOAN_IMMUTABLE", 42)),
+        ),
+        (
+            "fun f(own h: H) { borrow val x = view(h); pair_own(x, x) }",
+            Some(("MOVE_BORROWED", 54)),
+        ),
+    ] {
+        assert_eq!(judged(&format!("{lib}{function}")), expected, "{function}");
+    }
+}
+
+#[test]
 fn borrow_locals_the_kernel_cannot_check_stay_out_of_scope() {
     for function in [
-        // L0133：移出借用局部。
-        "fun f(own h: H) { borrow val x = h; takeh(x) }",
-        "fun f(own h: H) { borrow val x = view(h); take(x) }",
-        "fun f(own h: H) { borrow val x = h.r; val y = x }",
         // `as` 在完整流水线报 L0165（类型延后），所有权语义未定义。
         "fun f(own h: H) { borrow val x = view(h); look(x); (x as R).id; takeh(h) }",
         // L0162：需要可空转换。
@@ -404,11 +471,32 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
             "fun f() { val xs = mutableListOf(R(1)); val y = R(2); take(y); borrow val l = xs[0]; look(y) }",
             Some(("MOVE_ELEMENT", 78)),
         ),
+        // SPEC-1036：Guide v0.94 R-loop 起循环体内以移动专属元素下标为初值的 `borrow val` 同样
+        // 报 L0136（根不可用时报 L0131），不再报 L0164。
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
+            Some(("MOVE_ELEMENT", 77)),
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); takel(xs); while (c) { borrow val l = xs[0] } }",
+            Some(("MOVE_UNAVAILABLE", 88)),
+        ),
+        (
+            "fun f() { val xs = mutableListOf(R(1)); loop { borrow val l = xs[0]; break } }",
+            Some(("MOVE_ELEMENT", 62)),
+        ),
+        (
+            "fun f(ys: List<Int>) { val xs = mutableListOf(R(1)); for (y in ys) { borrow val l = xs[0] } }",
+            Some(("MOVE_ELEMENT", 84)),
+        ),
+        (
+            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { if (c) { borrow val l = xs[0] } } }",
+            Some(("MOVE_ELEMENT", 86)),
+        ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
     }
-    // Copyable 元素与元素的字段链：前端报 L0162（需要稳定来源）。循环体内以元素下标为初值的借用局部
-    // 不走元素移出的投影（SPEC-1008 只在循环外），仍为范围外。
+    // Copyable 元素与元素的字段链（含循环体内）：前端报 L0162（需要稳定来源），仍为范围外。
     for (function, reason) in [
         (
             "fun f() { val ns = mutableListOf(1); borrow val l = ns[0] }",
@@ -419,7 +507,11 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
             "general: borrow local initializer",
         ),
         (
-            "fun f(c: Boolean) { val xs = mutableListOf(R(1)); while (c) { borrow val l = xs[0]; look(l) } }",
+            "fun f(c: Boolean) { val ns = mutableListOf(1); while (c) { borrow val l = ns[0] } }",
+            "general: borrow local initializer",
+        ),
+        (
+            "fun f(c: Boolean) { val hs = mutableListOf(H(R(1))); while (c) { borrow val l = hs[0].r; look(l) } }",
             "general: borrow local initializer",
         ),
     ] {
