@@ -1,6 +1,90 @@
 use super::checked_entries;
 
 #[test]
+fn floating_value_fields_satisfy_equatable_signatures_and_calls() {
+    let source = r#"
+        value class Sample<T>(val reading: T)
+        value class Measure(val sample: Sample<Float>, val weight: Double, val id: Int?)
+        value class Coordinate(val x: Double)
+        enum class Tag { Point(c: Coordinate), Empty }
+        value class Tagged(val tag: Tag, val y: Float)
+        value class Optional(val x: Double?)
+        class Holder<T: Equatable>(val item: T)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun compare(x: Holder<Measure>, y: Measure): Boolean = same(x.item, y)
+        fun tagged(x: Holder<Tagged>, y: Tagged): Boolean = same(x.item, y)
+        fun optional(x: Holder<Optional>, y: Optional): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
+    let source = r#"
+        value class Measure(val weight: Double)
+        value class Named(val sample: Measure, val label: String)
+        enum class Choice { Present(value: Float), Missing }
+        fun <K: Hashable> hashed(key: K): Unit {}
+        fun <T: Equatable> compare(x: T): Boolean = x == x
+        fun badMap(table: Map<Measure, Int>): Unit {}
+        fun invalid(measure: Measure, named: Named, choice: Choice): Unit {
+            hashed(measure)
+            compare(named)
+            compare(choice)
+        }
+    "#;
+    let (sources, entries) = checked_entries(source);
+    for typed in entries {
+        let diagnostics = typed.diagnostics();
+        let expected = ["Measure", "measure", "named", "choice"];
+        assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
+        for (diagnostic, primary) in diagnostics.iter().zip(expected) {
+            assert_eq!(diagnostic.code().to_string(), "L0161");
+            assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), primary);
+        }
+    }
+}
+
+#[test]
+fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() {
+    for (declaration, field) in [
+        ("", "IntRange?"),
+        ("", "String?"),
+        ("enum class E { Item(x: Float), Empty }", "E"),
+        (
+            "value class C(val x: Double?)\nenum class E { Item(c: C), Empty }",
+            "E",
+        ),
+        (
+            "value class C<T>(val x: T)\nenum class E { Item(c: C<Double>), Empty }",
+            "E",
+        ),
+        (
+            "value class D(val x: Double)\nvalue class C(val d: D)\nenum class E { Item(c: C), Empty }",
+            "E",
+        ),
+    ] {
+        let source = format!(
+            "{declaration}\nvalue class V(val tag: {field}, val y: Float)\n\
+             fun <T: Equatable> compare(x: T): Boolean = x == x\n\
+             fun invalid(value: V): Boolean = compare(value)"
+        );
+        let (sources, entries) = checked_entries(&source);
+        for typed in entries {
+            let diagnostics = typed.diagnostics();
+            assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+            assert_eq!(diagnostics[0].code().to_string(), "L0161");
+            assert_eq!(
+                sources.slice(diagnostics[0].primary_span()).unwrap(),
+                "value"
+            );
+        }
+    }
+}
+
+#[test]
 fn concrete_generic_value_keys_share_signature_body_and_bound_admission() {
     let source = r#"
         value class Tag(val flag: Boolean)

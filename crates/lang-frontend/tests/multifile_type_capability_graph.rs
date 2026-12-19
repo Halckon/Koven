@@ -524,3 +524,82 @@ fn inline_value_and_enum_cycles_are_diagnosed_once_per_component() {
     );
     assert!(signatures.clone().validate().is_err());
 }
+
+#[test]
+fn structural_equality_rejects_only_required_fields_elements_and_variant_payloads() {
+    let source = r#"class Item(val n: Int)
+value class Direct(val item: Item)
+value class Cell<T>(val item: T)
+value class Wrapper<T>(val cell: Cell<List<T?>>)
+value class Tag<T, U>(val tag: U)
+enum class Choice<T> { Empty, Data(item: T) }
+fun direct(x: Direct): Boolean = x == x
+fun generic(x: Cell<Item>): Boolean = x != x
+fun nested(x: Box<Wrapper<Item>>): Boolean = x == x
+fun variant(x: Choice<Item>): Boolean = x != x
+fun frozen(x: List<Item>): Boolean = x == x
+fun fixed(x: Array<Cell<Item>>): Boolean = x != x
+fun mutable(x: MutableList<Item?>): Boolean = x == x
+fun repeat(x: Cell<Cell<Item>>): Boolean = x != x
+
+fun phantom(x: Tag<Item, Float>): Boolean = x == x
+fun shown(x: Choice<Double>): Boolean = x == x
+fun nestedOk(x: Box<Wrapper<Int>>): Boolean = x == x
+fun <T: Equatable> bounded(x: Cell<T>): Boolean = x == x
+fun missing(x: Cell<Item>?): Boolean = x == null || null != x
+"#;
+    let (name_environment, type_environment) = standard_environments();
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(&mut sources, "eq.ko", source);
+    for input in [
+        SourceUnitInput::memory_document(id, &file),
+        SourceUnitInput::new("root", "eq.ko", id, &file),
+    ] {
+        let inputs = [input];
+        let names = names(&sources, &inputs, &name_environment)
+            .validate()
+            .unwrap();
+        let typed =
+            check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+        let diagnostics = typed.diagnostics();
+        assert_eq!(codes(diagnostics), ["L0085"; 8], "{diagnostics:?}");
+        assert_eq!(
+            primary_texts(&sources, diagnostics),
+            ["==", "!=", "==", "!=", "==", "!=", "==", "!="]
+        );
+    }
+}
+
+#[test]
+fn structural_equality_stops_at_cycles_and_pending_fields_but_checks_other_branches() {
+    let (mut name_environment, type_environment) = standard_environments();
+    name_environment.declare_type("Unbound").unwrap();
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(
+        &mut sources,
+        "recursive.ko",
+        r#"class Item(val id: Int)
+enum class Chain<T> { Leaf(item: T), Link(next: Box<Chain<T>>) }
+enum class Cycle<T> { End, Link(next: Box<Cycle<List<T>>>) }
+value class Waiting(val unknown: Unbound)
+value class Known(val item: Item, val unknown: Unbound)
+fun legal(x: Chain<Int>): Boolean = x == x
+fun unused(x: Cycle<Item>): Boolean = x == x
+fun pending(x: Waiting): Boolean = x == x
+fun bad(x: Chain<Item>): Boolean = x != x
+fun certain(x: Known): Boolean = x == x
+"#,
+    );
+    let inputs = [SourceUnitInput::memory_document(id, &file)];
+    let names = names(&sources, &inputs, &name_environment)
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    assert_eq!(
+        codes(typed.diagnostics()),
+        ["L0085"; 2],
+        "{:?}",
+        typed.diagnostics()
+    );
+    assert_eq!(primary_texts(&sources, typed.diagnostics()), ["!=", "=="]);
+}
