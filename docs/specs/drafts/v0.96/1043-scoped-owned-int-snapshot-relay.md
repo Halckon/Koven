@@ -61,6 +61,9 @@ ADR 已授权的普通转发。除此局部扩展外，原有边界均保留。G
   `5cd4b14d4c08db4004fc99e0912805f59d8308345d58da44db16de24b16d8baf`。
   Project `build` 退出 0、输出流为空；实际可执行文件退出 0、stdout 精确为 `-37\n`、stderr 为空。
   这是一份同构建产物的原始 Project 验证，不是重编、额外 CI 或通用 Project 覆盖。
+- 生产验证器负控：`58382685bd7d` 本地新增测试 1/1。真实源码 lowering 后先通过
+  `verify_program`；只互换实际终端的调用与析构顺序，验证器在 relay 函数上报告
+  scoped owning 契约错误。此验收不是测试 fixture helper 的重复结果，也不替代最终 CI。
 - CI 对账（2026-12-19）：远端 `250cda8b` 的 Linux/macOS Clippy 与 Targeted Tests 及独立
   F6 通过；Code CI 因 macOS D10/E2 与 Preview Independent Consumer 被取消，总门禁未过。
   此状态仅属该候选，不是当前文档提交或未来合并候选的验收证据。
