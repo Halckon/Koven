@@ -289,6 +289,45 @@ fun main(): Unit {
 }
 
 #[test]
+fn copyable_conversion_elvis_distinguishes_truncated_zero_from_failed_floats() {
+    assert_both_native_entries(
+        r#"
+fun observe(n: Double): Double { println("read"); return n }
+fun miss(n:Int):Int { println("miss"); return n }
+fun main(): Unit {
+    val nan = 0.0 / 0.0
+    val inf = 1.0 / 0.0
+    println("${observe(-0.0).toIntOrNull() ?: miss(1)}")
+    println("${(observe(-2.9).toIntOrNull()) ?: miss(2)}")
+    println("${observe(nan).toIntOrNull() ?: miss(3)}")
+    println("${observe(2147483648.0).toIntOrNull() ?: miss(4)}")
+    println("${inf.toLongOrNull() ?: -5L} ${(-0.5f).toUIntOrNull() ?: 6u} ${(-1.5f).toULongOrNull() ?: 7uL}")
+}
+"#,
+        b"read\n0\nread\n-2\nread\nmiss\n3\nread\nmiss\n4\n-5 0 7\n",
+    );
+}
+
+#[test]
+fn copyable_conversion_elvis_preserves_valid_code_points_and_lazily_replaces_invalid_ones() {
+    assert_both_native_entries(
+        r#"
+fun observed(n: Int): Int { println("read"); return n }
+fun miss(): Char { println("miss"); return '?' }
+fun decode(code: Int): Char = (observed(code).toCharOrNull()) ?: miss()
+fun main(): Unit {
+    println("${decode(0).code}")
+    println("${decode(1114111).code}")
+    println("${decode(55296)}")
+    println("${decode(1114112)}")
+    println("${decode(-1)}")
+}
+"#,
+        b"read\n0\nread\n1114111\nread\nmiss\n?\nread\nmiss\n?\nread\nmiss\n?\n",
+    );
+}
+
+#[test]
 fn copyable_member_elvis_keeps_mutating_and_moving_fallbacks_outside_scalar_reads() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");

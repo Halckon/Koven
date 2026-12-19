@@ -217,25 +217,24 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
             });
-    // The integer operation builder evaluates its operands once and produces the
-    // nullable wrapper. ConvertOrNull also covers non-integer conversions.
-    let integer_temporary = integer(payload)
+    // The validated operation fixes the receiver and target types, including
+    // float-to-integer and Int-to-Char conversions. Reuse its nullable result.
+    let nullable_operation = scalar
         && inputs
             .typed
             .integer_operation(at(source))
             .is_some_and(|op| {
                 op.expression() == at(source)
                     && op.kind().has_nullable_result()
-                    && integer(op.receiver_type())
                     && inputs.concrete(op.result_type()) == Some(wrapper)
             });
-    if integer_temporary && !inputs.typed.expression_falls_through(at(left))? {
+    if nullable_operation && !inputs.typed.expression_falls_through(at(left))? {
         // An operand may return before the operation can produce a nullable value.
         return Some(payload);
     }
     let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper)
-            || integer_temporary
+            || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
