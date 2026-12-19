@@ -335,6 +335,65 @@ impl<'ctx> Natives<'ctx> {
         Ok(hit)
     }
 
+    /// 带时限发送的就绪块（SPEC-1034 §3.2，SPEC-1044 的 UDP 发送复用）：XNU 的 send／sendto 不理会
+    /// `MSG_DONTWAIT`，所以在这一次发送前后临时打开 `O_NONBLOCK`，成功、EAGAIN 与失败的每条路径都恢复
+    /// 原标志（两宿主同一路径）。`emit` 生成发送调用并返回计数。失败时先把 errno 按 `overrides` 分类
+    /// （fcntl 会改写 errno），恢复标志后 EINTR／EAGAIN／EWOULDBLOCK 回到循环头 `head`，其余返回该状态；
+    /// 读写标志失败时按 fcntl 的 errno 返回（描述符状态未知，只可能是并发关闭造成的 EBADF）。返回计数，
+    /// builder 位于恢复标志后的成功块。
+    pub(super) fn emit_nonblocking_send(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        head: BasicBlock<'ctx>,
+        overrides: &[(i32, i32)],
+        emit: impl FnOnce(&Builder<'ctx>) -> Result<IntValue<'ctx>, LlvmAdapterError>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let block = |name| self.context.append_basic_block(function, name);
+        let flags_failed = block("flags_failed");
+        let original = self.file_flags(b, function, descriptor, flags_failed)?;
+        let nonblocking = b.build_or(
+            original,
+            self.constant(libc::O_NONBLOCK),
+            "send_nonblocking",
+        )?;
+        self.set_file_flags(b, function, descriptor, nonblocking, flags_failed)?;
+        let count = emit(b)?;
+        let refused = block("send_failed");
+        let restored = block("send_restored");
+        let restore_failed = block("restore_failed");
+        let error = b.build_int_compare(
+            IntPredicate::SLT,
+            count,
+            self.long.const_zero(),
+            "send_error",
+        )?;
+        b.build_conditional_branch(error, refused, restored)?;
+
+        b.position_at_end(flags_failed);
+        let status = self.status_from_errno(b)?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(refused);
+        let errno = self.errno_value(b)?;
+        let retry = self.would_block(b)?;
+        let status = self.status_from_code_with(b, errno, overrides)?;
+        self.set_file_flags(b, function, descriptor, original, restore_failed)?;
+        let give_up = block("give_up");
+        b.build_conditional_branch(retry, head, give_up)?;
+        b.position_at_end(give_up);
+        self.return_status(b, status)?;
+
+        b.position_at_end(restore_failed);
+        let status = self.status_from_errno(b)?;
+        self.return_status(b, status)?;
+
+        b.position_at_end(restored);
+        self.set_file_flags(b, function, descriptor, original, restore_failed)?;
+        Ok(count)
+    }
+
     /// 打开或清除描述符的 `O_NONBLOCK`（`F_GETFL` 后 `F_SETFL`）；任一失败跳到 `failed`。返回时 builder
     /// 位于成功块。
     pub(super) fn set_nonblocking(

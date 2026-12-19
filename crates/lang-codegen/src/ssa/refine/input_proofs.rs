@@ -270,11 +270,7 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
             return None;
         };
-        let UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } = self.typed.types().get(inner)?
-        else {
+        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(inner)? else {
             return None;
         };
         let nominal = self
@@ -282,7 +278,7 @@ impl RefineInputs<'_> {
             .signatures()
             .declaration(*declaration)?
             .nominal()?;
-        (arguments.is_empty() && nominal.kind() == NominalKind::Class).then_some(inner)
+        (nominal.kind() == NominalKind::Class).then_some(inner)
     }
 
     /// Recognize the separately checked lexical loan of a same-source,

@@ -1,8 +1,8 @@
-# Koven v0.97：一致性、Phase 与实施边界
+# Koven v0.98：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.97） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.98） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.97 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.98 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -587,3 +587,17 @@ v0.97 继承 v0.96，在[网络 owner 与 `koven.net`](13-program-runtime-standa
 系统挂起期间的计时语义不在本版；只在部分分支 close 的 owner 仍按现行所有权规则处理，本版不放宽。不新增语法与
 诊断码。Phase 2 覆盖标准源授权与成员重载，Phase 3 覆盖 socket 借用与数组的共享／独占借用，Phase 4/5 复用 NET3
 运行时已有的带时限入口。
+
+## v0.98 启用边界
+
+v0.98 继承 v0.97，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中补齐其余
+每次调用的超时：`TcpStream` 区间 `read`／`write`／`writeAll`、`TcpStream.connectHost`（companion）、`UdpSocket.sendTo`
+（整数组与区间）与 `ConnectedUdpSocket.send`（整数组与区间）各加一个末位 `timeout: koven.time.Duration` 的同名重载，
+无时限接口不变，时限规则同 v0.97。区间、目标端口 0、scope 与主机名等输入规则先于时限，空区间读写不等待；零或负时长
+立即超时、不调用宿主，`connectHost` 也不解析。`connectHost` 的一个截止时间在解析之前取、覆盖整次调用，解析不可中途
+打断，各次尝试按剩余地址平分剩余时间，最后一个地址得到全部剩余时间，某次尝试超时则继续下一个地址。UDP 发送超时
+表示该报文没有发出，时长为正时空区间仍发出零长度数据报。不新增 `NetErrorKind` case、语法与诊断码。解析本身的时限、
+Happy Eyeballs（并行尝试）、`SocketAddr.resolve` 的超时、取消、异步、socket 级默认超时与 Windows 不在本版。回环 UDP
+发送不会阻塞，发送等待到期的路径只由运行时注入证明；`connectHost` 的多地址平分只经手动验证，CI 只覆盖单地址到期。
+Phase 2 覆盖标准源授权、成员重载与两个隐藏原语，Phase 3 覆盖 socket 与数组的共享／独占借用，Phase 4/5 新增 UDP
+带时限发送入口，区间读写与 `connectHost` 复用 NET3 运行时已有的带时限入口。

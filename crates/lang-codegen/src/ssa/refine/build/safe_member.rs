@@ -27,14 +27,28 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
             receiver = inner;
         }
+        let receiver_type = self.c(fact.receiver_type());
         let inner_type = self.c(fact.inner_type());
-        let non_null = self.c(fact.receiver_type()) == inner_type;
+        let non_null = receiver_type == inner_type;
         let owner = match self.node(receiver)? {
             (Expression::Name, receiver_span) => {
-                self.named_safe_receiver(receiver_span, inner_type, non_null, span)?
+                if non_null && let Some(view) = self.narrowed_view(receiver)? {
+                    view
+                } else if non_null
+                    && !self.move_only(receiver_type)
+                    && self
+                        .inputs
+                        .typed
+                        .non_null_use(self.unit(receiver))
+                        .is_some()
+                {
+                    self.name(receiver, receiver_span)?
+                } else {
+                    self.named_safe_receiver(receiver_span, inner_type, non_null, span)?
+                }
             }
-            (Expression::Call { .. }, _) if !non_null => {
-                // 不经 `required`：其 AfterExpression drop 须推迟到两条边汇合之后。
+            (Expression::Call { .. }, _) => {
+                // 不经 `required`：其 AfterExpression drop 须推迟到读取完成或两条边汇合之后。
                 let source = fact.receiver().expression();
                 let owner = match self.expression_inner(source)? {
                     Lowered::Value(owner) => owner,
@@ -42,10 +56,20 @@ impl Builder<'_, '_> {
                     Lowered::Unit => return Err(invalid()),
                 };
                 self.register_temporary(source, owner)?;
-                if self.temporaries.get(&fact.receiver()) != Some(&owner) {
+                if self.move_only(receiver_type)
+                    && self.temporaries.get(&fact.receiver()) != Some(&owner)
+                {
                     return Err(invalid());
                 }
                 owner
+            }
+            _ if !self.move_only(receiver_type) => {
+                let source = fact.receiver().expression();
+                match self.expression(source)? {
+                    Lowered::Value(owner) => owner,
+                    Lowered::Diverged => return Ok(Some(Lowered::Diverged)),
+                    Lowered::Unit => return Err(invalid()),
+                }
             }
             _ => return Err(invalid()),
         };

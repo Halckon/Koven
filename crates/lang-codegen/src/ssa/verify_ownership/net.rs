@@ -1,7 +1,8 @@
 //! SPEC-0927：`Operation::Net` 的所有权效果——`Close` 消费句柄，`LocalAddr` 的两个 loan 与 NET1
 //! 各原语（`Accept`、`Read`、`Write`、`ShutdownWrite`、`PeerAddr`）、NET2（`SendTo`、`ReceiveFrom`）
 //! 与 NET3（`WriteRange`、`ReadRange`、`SendToRange`、`Send`，以及 `Resolve` 的 String 与数组）的 loan
-//! 与 SPEC-1034 的带时限形态（`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`）
+//! 与 SPEC-1034 的带时限形态（`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`），以及
+//! SPEC-1044 的 `SendToTimed`、`SendTimed`）
 //! 在调用时必须活跃，其余操作数是标量。
 use super::*;
 use crate::ssa::model::Instruction;

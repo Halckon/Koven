@@ -246,7 +246,6 @@ impl<'ctx> Natives<'ctx> {
         let entry = block("entry");
         let empty = block("empty");
         let attempt = block("attempt");
-        let refused = block("send_failed");
         let returned = block("returned");
         let stalled = block("stalled");
         let sent = block("sent");
@@ -288,75 +287,45 @@ impl<'ctx> Natives<'ctx> {
         let (call_block, retry) =
             self.timed_prelude(b, function, attempt, fd, libc::POLLOUT, timed.then_some(5))?;
         b.position_at_end(call_block);
-        // SPEC-1034 §3.2：XNU 的 send 不理会 MSG_DONTWAIT（sosend 只看 SS_NBIO／内核私有的 MSG_NBIO），
-        // 阻塞流上的大 send 会一直等到全部入队。带时限形态因此在这一次 send 前后临时打开 O_NONBLOCK，
-        // 并在成功、EAGAIN 与失败的每条路径上恢复原标志；两宿主同一路径，MSG_DONTWAIT 仍保留。
-        let original = match retry {
-            Some(_) => {
-                let flags_failed = block("flags_failed");
-                let original = self.file_flags(b, function, fd, flags_failed)?;
-                let nonblocking = b.build_or(
-                    original,
-                    self.constant(libc::O_NONBLOCK),
-                    "send_nonblocking",
-                )?;
-                self.set_file_flags(b, function, fd, nonblocking, flags_failed)?;
-                let resume = b.get_insert_block().expect("send block");
-                b.position_at_end(flags_failed);
-                let status = self.status_from_errno(b)?;
-                self.return_status(b, status)?;
-                b.position_at_end(resume);
-                Some(original)
-            }
-            None => None,
-        };
         #[cfg(target_os = "linux")]
         let flags = libc::MSG_NOSIGNAL;
         #[cfg(target_os = "macos")]
         let flags = 0;
-        let flags = flags | if timed { libc::MSG_DONTWAIT } else { 0 };
-        let count = self.call(
-            b,
-            self.send,
-            &[
-                fd.into(),
-                suffix.into(),
-                remaining.into(),
-                self.constant(flags).into(),
-            ],
-            "count",
-        )?;
-        let error =
-            b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "send_error")?;
-        match (retry, original) {
-            (Some(head), Some(original)) => {
-                let restored = block("send_restored");
-                b.build_conditional_branch(error, refused, restored)?;
-                // 先把 send 的 errno 分类，再恢复标志（fcntl 会改写 errno）。恢复失败时描述符状态
-                // 未知，按 fcntl 的 errno 报告失败（只可能是并发关闭造成的 EBADF）。
-                b.position_at_end(refused);
-                let errno = self.errno_value(b)?;
-                let retry = self.would_block(b)?;
-                let status = self.status_from_code_with(b, errno, &[])?;
-                let restore_failed = block("restore_failed");
-                self.set_file_flags(b, function, fd, original, restore_failed)?;
-                let give_up = block("give_up");
-                b.build_conditional_branch(retry, head, give_up)?;
-                b.position_at_end(give_up);
-                self.return_status(b, status)?;
-                b.position_at_end(restored);
-                self.set_file_flags(b, function, fd, original, restore_failed)?;
+        let send = |b: &Builder<'ctx>, flags: i32| {
+            self.call(
+                b,
+                self.send,
+                &[
+                    fd.into(),
+                    suffix.into(),
+                    remaining.into(),
+                    self.constant(flags).into(),
+                ],
+                "count",
+            )
+        };
+        let count = match retry {
+            // SPEC-1034 §3.2：XNU 的 send 不理会 MSG_DONTWAIT（sosend 只看 SS_NBIO／内核私有的 MSG_NBIO），
+            // 阻塞流上的大 send 会一直等到全部入队；带时限形态因此在这一次 send 前后临时打开 O_NONBLOCK
+            // （见 `emit_nonblocking_send`），MSG_DONTWAIT 仍保留。
+            Some(head) => {
+                let count = self.emit_nonblocking_send(b, function, fd, head, &[], |b| {
+                    send(b, flags | libc::MSG_DONTWAIT)
+                })?;
                 b.build_unconditional_branch(returned)?;
-                b.position_at_end(restore_failed);
-                let status = self.status_from_errno(b)?;
-                self.return_status(b, status)?;
+                count
             }
-            _ => {
+            None => {
+                let count = send(b, flags)?;
+                let error =
+                    b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "send_error")?;
+                let refused = block("send_failed");
                 b.build_conditional_branch(error, refused, returned)?;
                 b.position_at_end(refused);
                 self.retry_on_interrupt(b, function, attempt)?;
+                count
             }
-        }
+        };
 
         b.position_at_end(returned);
         let zero =

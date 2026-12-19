@@ -268,7 +268,7 @@ fn member_visibility_shapes_and_owner_dependent_bounds_are_preserved() {
             .iter()
             .map(|diagnostic| diagnostic.code().to_string())
             .collect::<Vec<_>>(),
-        ["L0080", "L0080", "L0080", "L0080"]
+        ["L0080", "L0080", "L0080", "L0080", "L0084"]
     );
     assert_eq!(
         typed

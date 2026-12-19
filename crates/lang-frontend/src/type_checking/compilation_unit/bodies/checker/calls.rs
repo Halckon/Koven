@@ -29,6 +29,7 @@ mod lambda_result;
 mod member;
 mod overload;
 mod range_extension;
+mod safe_call;
 mod text_primitive;
 mod trusted_extension;
 
@@ -220,19 +221,26 @@ impl BodyChecker<'_> {
             _ => {}
         }
         if candidates.is_empty()
-            && let crate::parser::Expression::Member {
+            && let Expression::Member {
                 receiver,
                 name_span,
-                safe: false,
+                safe,
                 ..
             } = callee_payload
         {
-            candidates.extend(self.member_call_candidates(
+            match self.collect_member_candidates(
                 source,
+                call_span,
+                callee,
                 receiver,
                 name_span,
+                safe,
+                arguments,
                 return_type,
-            )?);
+            )? {
+                safe_call::SafeMemberCandidates::Candidates(found) => candidates.extend(found),
+                safe_call::SafeMemberCandidates::Rejected(result) => return Ok(result),
+            }
         }
         if candidates.is_empty()
             && let Expression::SuperMember {
@@ -376,22 +384,24 @@ impl BodyChecker<'_> {
                 falls_through: self.call_operands_fall_through(source, callee, arguments)?,
             });
         }
-        self.check_loop_paths(ordinary, callee_exits, |checker| {
-            checker.select_mapped_call(
-                overload::CallSite {
-                    source,
-                    expression,
-                    callee,
-                    callee_span,
-                    arguments,
-                    return_type,
-                    explicit: (type_arguments, &explicit_types),
-                    explicit_storage_failures: &explicit_storage_failures,
-                    argument_start,
-                },
-                initial_candidate_count,
-                mapped,
-            )
+        self.with_safe_call_flow_isolation(source, callee, |checker| {
+            checker.check_loop_paths(ordinary, callee_exits, |checker| {
+                checker.select_mapped_call(
+                    overload::CallSite {
+                        source,
+                        expression,
+                        callee,
+                        callee_span,
+                        arguments,
+                        return_type,
+                        explicit: (type_arguments, &explicit_types),
+                        explicit_storage_failures: &explicit_storage_failures,
+                        argument_start,
+                    },
+                    initial_candidate_count,
+                    mapped,
+                )
+            })
         })
     }
 
@@ -871,11 +881,7 @@ impl BodyChecker<'_> {
             source, expression, callee, arguments, &candidate, mapping,
         )?;
         self.record_call(source, expression, callee, arguments, &candidate, mapping);
-        Ok(ExpressionCheck {
-            ty: candidate.return_type,
-            falls_through: self.call_operands_fall_through(source, callee, arguments)?
-                && !self.is_builtin(candidate.return_type, BuiltinType::Nothing),
-        })
+        self.finish_call_result(source, callee, arguments, candidate.return_type)
     }
 
     /// 刷新分支把 `Box.value` 定型为普通只读投影；对借用 enum 载荷中的 Box 字段，

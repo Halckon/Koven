@@ -223,32 +223,42 @@ fun main(): Unit {
     );
 }
 
-/// 不可空调用临时值作 `?.` receiver 不在本片范围：仍以结构化 UnsupportedNode 拒绝。
+/// 不可空调用临时值与构造临时值作 `?.` receiver：读取字段后析构临时值恰好一次。
 #[test]
-fn safe_member_on_non_null_call_temporary_stays_structurally_rejected() {
-    assert_unsupported(
+fn safe_member_on_non_null_call_temporary_drops_the_receiver_once() {
+    assert_both_entries(
         r#"
-class R(val n: Int)
+class R(val n: Int) { deinit() { println("drop ${this.n}") } }
 fun mk(): R = R(1)
-fun main(): Unit { val a = mk()?.n; println("${a ?: -1}") }
+fun main(): Unit {
+    val a = mk()?.n
+    println("${a ?: -1}")
+    val b = R(2)?.n
+    println("${b ?: -1}")
+}
 "#,
+        b"drop 1\n1\ndrop 2\n2\n",
     );
 }
 
-/// 方法调用结果作临时 receiver 时前端未发布汇合后的 drop：不准入，仍为结构化 UnsupportedNode。
+/// 方法调用结果作临时 receiver：非空边读取后析构一次，null 边不析构。
 #[test]
-fn safe_member_on_method_call_temporary_stays_structurally_rejected() {
-    assert_unsupported(
+fn safe_member_on_method_call_temporary_drops_the_receiver_once() {
+    assert_both_entries(
         r#"
-class R(val n: Int)
+class R(val n: Int) { deinit() { println("drop ${this.n}") } }
 class F(val k: Int) {
     fun make(): R? = if (this.k == 0) null else R(this.k)
 }
 fun main(): Unit {
-    val f = F(2)
-    val a = f.make()?.n
+    val f1 = F(2)
+    val a = f1.make()?.n
     println("${a ?: -1}")
+    val f0 = F(0)
+    val b = f0.make()?.n
+    println("${b ?: -1}")
 }
 "#,
+        b"drop 2\n2\n-1\n",
     );
 }

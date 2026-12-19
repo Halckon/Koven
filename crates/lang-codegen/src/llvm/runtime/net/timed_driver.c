@@ -1,6 +1,6 @@
 /* SPEC-1034：带时限网络 helper 的原生驱动（由 timed_tests.rs 编译并按模式运行）。
  *
- * 驱动自己定义 poll、recv、send、recvmsg、socket 与 clock_gettime：链接时目标文件里 helper 对这些
+ * 驱动自己定义 poll、recv、send、sendto（SPEC-1044）、recvmsg、socket 与 clock_gettime：链接时目标文件里 helper 对这些
  * 符号的引用解析到这里，计数后经 dlsym(RTLD_NEXT) 转给宿主实现，按需注入 EINTR、虚假就绪、提前返回
  * 等故障；scope 模式另截获 connect，核对带 scope 的端点字经同一 encode_endpoint 写入 sin6_scope_id
  * （SPEC-1033 合流）。每个模式成功时只打印 "ok"（个别宿主行为无法复现时打印 "skip: ..."），失败时打印原因并以
@@ -36,6 +36,13 @@ extern long long koven_test_receive_from_timed(long long fd, unsigned char *data
                                                unsigned char *raw, long long raw_length,
                                                long long deadline);
 extern long long koven_test_udp_open(long long high, long long low, long long family_port);
+/* SPEC-1044：UDP 发送的带时限形态与已连接 UDP 的创建。 */
+extern long long koven_test_send_to_timed(long long fd, const unsigned char *data, long long length,
+                                          int start, int end, long long high, long long low,
+                                          long long family_port, long long deadline);
+extern long long koven_test_send_timed(long long fd, const unsigned char *data, long long length,
+                                       int start, int end, long long deadline);
+extern long long koven_test_udp_connect(long long high, long long low, long long family_port);
 extern int koven_test_local_addr(long long fd, unsigned char *raw, long long length);
 extern int koven_test_close(long long fd);
 
@@ -43,12 +50,17 @@ extern int koven_test_close(long long fd);
 #define REFUSED (-7LL)
 #define RESET (-8LL)
 #define INVALID (-1LL)
+#define UNSUPPORTED (-5LL)
+#define DATAGRAM_TOO_LARGE (-10LL)
 #define MS 1000000LL
 #define LOOPBACK 0x7f000001LL
 
 static int calls_poll, calls_recv, calls_send, calls_recvmsg, calls_socket, calls_clock;
+static int calls_sendto;
 static int poll_args[64];
 static int inject_poll_ready, inject_poll_zero, inject_poll_eintr_half;
+/* SPEC-1044：UDP 描述符在回环上几乎总是可写；置位后 poll 只按时限睡眠、报告未就绪（模拟不可写）。 */
+static int poll_never_ready;
 static int recv_would_block;
 static int sends_timed, sends_timed_blocking, inject_send_errno;
 
@@ -63,6 +75,7 @@ static void *next_symbol(const char *name) {
 
 static void reset_counts(void) {
     calls_poll = calls_recv = calls_send = calls_recvmsg = calls_socket = calls_clock = 0;
+    calls_sendto = 0;
     recv_would_block = 0;
     sends_timed = sends_timed_blocking = 0;
     memset(poll_args, 0, sizeof poll_args);
@@ -84,9 +97,17 @@ int poll(struct pollfd *fds, nfds_t count, int timeout) {
     }
     if (inject_poll_eintr_half > 0) {
         inject_poll_eintr_half--;
-        real(fds, count, timeout < 0 ? 100 : timeout / 2);
+        if (poll_never_ready)
+            real(NULL, 0, timeout < 0 ? 100 : timeout / 2);
+        else
+            real(fds, count, timeout < 0 ? 100 : timeout / 2);
         errno = EINTR;
         return -1;
+    }
+    if (poll_never_ready) {
+        real(NULL, 0, timeout);
+        fds[0].revents = 0;
+        return 0;
     }
     return real(fds, count, timeout);
 }
@@ -117,6 +138,26 @@ ssize_t send(int fd, const void *data, size_t length, int flags) {
         return -1;
     }
     return real(fd, data, length, flags);
+}
+
+/* SPEC-1044：同 send 的计数与注入；带时限的 sendto 也必须在 O_NONBLOCK 的描述符上发出。 */
+ssize_t sendto(int fd, const void *data, size_t length, int flags, const struct sockaddr *address,
+               socklen_t address_length) {
+    static ssize_t (*real)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+    if (real == NULL)
+        real = (ssize_t (*)(int, const void *, size_t, int, const struct sockaddr *,
+                            socklen_t))next_symbol("sendto");
+    calls_sendto++;
+    if (flags & MSG_DONTWAIT) {
+        sends_timed++;
+        if ((fcntl(fd, F_GETFL) & O_NONBLOCK) == 0) sends_timed_blocking++;
+    }
+    if (inject_send_errno != 0) {
+        errno = inject_send_errno;
+        inject_send_errno = 0;
+        return -1;
+    }
+    return real(fd, data, length, flags, address, address_length);
 }
 
 ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
@@ -646,6 +687,166 @@ static void udp_mode(void) {
     koven_test_close(fd);
 }
 
+/* SPEC-1044：不阻塞地取走一个排队的数据报；没有报文返回 -1。 */
+static long long drain_one(int fd, unsigned char *buffer, size_t size) {
+    return recv(fd, buffer, size, MSG_DONTWAIT);
+}
+
+/* 回环上的普通 UDP 接收端（不经 helper，计数不受影响以外不注入）。 */
+static int plain_receiver(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(fd >= 0, "receiver socket");
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(bind(fd, (struct sockaddr *)&address, sizeof address) == 0, "receiver bind");
+    return fd;
+}
+
+/* 两种带时限 UDP 发送共用的故障场景；send_one(deadline) 发出 bytes[1, 4)（"abc"）。 */
+typedef long long (*timed_send)(long long fd, int receiver_port, int start, int end,
+                                long long deadline);
+
+static const unsigned char payload[6] = {'x', 'a', 'b', 'c', 'y', 'z'};
+
+static void check_udp_send_faults(long long fd, int receiver, int port, timed_send send_one,
+                                  int *host_calls) {
+    unsigned char buffer[16];
+    /* 正常发送：对端恰好收到区间内的一个数据报；发送时描述符为 O_NONBLOCK，返回后恢复阻塞。 */
+    reset_counts();
+    long long result = send_one(fd, port, 1, 4, deadline_ms(5000));
+    CHECK(result == 3, "send %lld", result);
+    CHECK(sends_timed == 1 && sends_timed_blocking == 0, "timed=%d blocking=%d", sends_timed,
+          sends_timed_blocking);
+    CHECK(!is_nonblocking((int)fd), "socket must stay blocking");
+    usleep(20 * 1000);
+    CHECK(drain_one(receiver, buffer, sizeof buffer) == 3 && memcmp(buffer, "abc", 3) == 0,
+          "peer datagram");
+    CHECK(drain_one(receiver, buffer, sizeof buffer) < 0, "exactly one datagram");
+    /* 一直不可写：到期返回 -11，不早返回，宿主一次发送都没有，对端什么也收不到。 */
+    reset_counts();
+    poll_never_ready = 1;
+    long long start = now_ns();
+    result = send_one(fd, port, 1, 4, deadline_ms(300));
+    long long elapsed = now_ns() - start;
+    CHECK(result == TIMED_OUT, "expected timeout, got %lld", result);
+    CHECK(elapsed >= 300 * MS && elapsed < 10000 * MS, "elapsed %lld", elapsed);
+    CHECK(*host_calls == 0 && calls_poll >= 1, "send=%d poll=%d", *host_calls, calls_poll);
+    /* EINTR：第二次 poll 只等剩余时间。 */
+    reset_counts();
+    inject_poll_eintr_half = 1;
+    start = now_ns();
+    result = send_one(fd, port, 1, 4, deadline_ms(400));
+    elapsed = now_ns() - start;
+    CHECK(result == TIMED_OUT && elapsed >= 400 * MS, "%lld after %lld", result, elapsed);
+    CHECK(calls_poll >= 2, "poll calls %d", calls_poll);
+    CHECK(poll_args[0] >= 390 && poll_args[0] <= 401, "first poll %d", poll_args[0]);
+    CHECK(poll_args[1] <= poll_args[0] * 3 / 4, "second poll %d after EINTR", poll_args[1]);
+    CHECK(*host_calls == 0, "send=%d", *host_calls);
+    /* 虚假就绪：发送得 EAGAIN，恢复阻塞标志后回到等待，按原截止时间到期。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = EAGAIN;
+    start = now_ns();
+    result = send_one(fd, port, 1, 4, deadline_ms(300));
+    elapsed = now_ns() - start;
+    CHECK(result == TIMED_OUT && elapsed >= 300 * MS && elapsed < 10000 * MS, "%lld after %lld",
+          result, elapsed);
+    CHECK(*host_calls == 1 && sends_timed == 1 && sends_timed_blocking == 0, "send=%d timed=%d",
+          *host_calls, sends_timed);
+    CHECK(calls_poll >= 2, "poll calls %d", calls_poll);
+    CHECK(!is_nonblocking((int)fd), "socket must stay blocking after EAGAIN");
+    poll_never_ready = 0;
+    usleep(20 * 1000);
+    CHECK(drain_one(receiver, buffer, sizeof buffer) < 0, "nothing sent before the deadline");
+    /* 宿主错误：EMSGSIZE 为内部 -10，同样恢复阻塞标志、不重试。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = EMSGSIZE;
+    result = send_one(fd, port, 1, 4, deadline_ms(5000));
+    CHECK(result == DATAGRAM_TOO_LARGE && *host_calls == 1, "%lld send=%d", result, *host_calls);
+    CHECK(!is_nonblocking((int)fd), "socket must stay blocking after an error");
+    /* 截止时间已过：不 poll、不发送。 */
+    long long expired = koven_test_deadline(0);
+    reset_counts();
+    CHECK(send_one(fd, port, 1, 4, expired) == TIMED_OUT, "expired send");
+    CHECK(calls_poll == 0 && *host_calls == 0, "poll=%d send=%d", calls_poll, *host_calls);
+    /* 越界区间：先于时限，不读时钟、不 poll、不发送。 */
+    reset_counts();
+    CHECK(send_one(fd, port, 4, 2, 0) == INVALID, "crossed range");
+    CHECK(send_one(fd, port, -1, 2, 0) == INVALID, "negative start");
+    CHECK(send_one(fd, port, 0, 7, 0) == INVALID, "end beyond");
+    CHECK(calls_clock == 0 && calls_poll == 0 && *host_calls == 0, "host touched");
+    /* 空区间仍然等可写并发出零长度数据报。 */
+    reset_counts();
+    result = send_one(fd, port, 2, 2, deadline_ms(5000));
+    CHECK(result == 0 && *host_calls == 1 && calls_poll >= 1, "empty %lld", result);
+    usleep(20 * 1000);
+    CHECK(drain_one(receiver, buffer, sizeof buffer) == 0, "zero-length datagram");
+    CHECK(drain_one(receiver, buffer, sizeof buffer) < 0, "exactly one empty datagram");
+}
+
+static long long send_to_one(long long fd, int port, int start, int end, long long deadline) {
+    return koven_test_send_to_timed(fd, payload, 6, start, end, 0, LOOPBACK, family_port(port),
+                                    deadline);
+}
+
+static long long send_connected_one(long long fd, int port, int start, int end,
+                                    long long deadline) {
+    (void)port;
+    return koven_test_send_timed(fd, payload, 6, start, end, deadline);
+}
+
+static void udp_send_to_mode(void) {
+    int receiver = plain_receiver();
+    int port = port_of(receiver);
+    long long fd = koven_test_udp_open(0, LOOPBACK, family_port(0));
+    CHECK(fd >= 0, "udp_open %lld", fd);
+    check_udp_send_faults(fd, receiver, port, send_to_one, &calls_sendto);
+    /* 端点与地址族检查先于时限：IPv6 目标发往 IPv4 socket 为 InvalidInput，不读时钟、不发送。 */
+    reset_counts();
+    CHECK(koven_test_send_to_timed(fd, payload, 6, 0, 3, 0, 1, (6LL << 16) | port, 0) == INVALID,
+          "family mismatch");
+    CHECK(koven_test_send_to_timed(fd, payload, 6, 0, 3, 0, LOOPBACK, (5LL << 16) | port, 0) ==
+              INVALID,
+          "unknown family");
+    CHECK(calls_clock == 0 && calls_poll == 0 && calls_sendto == 0, "host touched");
+    /* EAFNOSUPPORT 归 InvalidInput（同无时限形态）。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = EAFNOSUPPORT;
+    CHECK(send_to_one(fd, port, 1, 4, deadline_ms(5000)) == INVALID, "EAFNOSUPPORT");
+    /* 空区间的数组存储可以是空指针：helper 传有效的非空指针，发出零长度数据报。 */
+    unsigned char buffer[4];
+    CHECK(koven_test_send_to_timed(fd, NULL, 0, 0, 0, 0, LOOPBACK, family_port(port),
+                                   deadline_ms(5000)) == 0,
+          "null empty");
+    usleep(20 * 1000);
+    CHECK(drain_one(receiver, buffer, sizeof buffer) == 0, "null zero-length datagram");
+    koven_test_close(fd);
+    close(receiver);
+}
+
+static void udp_send_mode(void) {
+    int receiver = plain_receiver();
+    int port = port_of(receiver);
+    long long fd = koven_test_udp_connect(0, LOOPBACK, family_port(port));
+    CHECK(fd >= 0, "udp_connect %lld", fd);
+    check_udp_send_faults(fd, receiver, port, send_connected_one, &calls_send);
+    /* ECONNREFUSED（此前报文被拒的挂起错误）走公共表为 ConnectionRefused。 */
+    reset_counts();
+    inject_poll_ready = 1;
+    inject_send_errno = ECONNREFUSED;
+    CHECK(koven_test_send_timed(fd, payload, 6, 0, 1, deadline_ms(5000)) == REFUSED, "refused");
+    CHECK(!is_nonblocking((int)fd), "socket must stay blocking after refusal");
+    unsigned char buffer[4];
+    CHECK(koven_test_send_timed(fd, NULL, 0, 0, 0, deadline_ms(5000)) == 0, "null empty");
+    usleep(20 * 1000);
+    CHECK(drain_one(receiver, buffer, sizeof buffer) == 0, "null zero-length datagram");
+    koven_test_close(fd);
+    close(receiver);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     /* 兜底看门狗：timed_tests.rs 在 60 秒时杀掉子进程；测试进程自己被杀时这里保证不留孤儿进程。 */
@@ -661,6 +862,8 @@ int main(int argc, char **argv) {
     else if (strcmp(mode, "connect-timeout") == 0) connect_timeout_mode();
     else if (strcmp(mode, "scope") == 0) scope_mode();
     else if (strcmp(mode, "udp") == 0) udp_mode();
+    else if (strcmp(mode, "udp-send-to") == 0) udp_send_to_mode();
+    else if (strcmp(mode, "udp-send") == 0) udp_send_mode();
     else return 2;
     printf("ok\n");
     return 0;

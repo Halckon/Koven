@@ -1,6 +1,6 @@
 //! Ordinary Unit lowering regressions moved out of the retired D10 research tests.
 //! Uses only the ordinary frontend view and `unit_lower`; no D10 catalog API.
-use super::{LoweringErrorKind, unit_lower, unit_lower_test_support, verify::verify_program};
+use super::{unit_lower, unit_lower_test_support, verify::verify_program};
 use lang_frontend::{
     name_resolution::SourceUnitInput, ownership_checking::owned_compilation_unit_view,
     source::SourceMap, type_checking::standard_environments,
@@ -168,22 +168,13 @@ fn explicit_if_terminating_write_lowers_and_adjacent_elvis_stays_rejected() {
                 .unwrap()
                 .id();
             let result = unit_lower::lower_owned_unit_with_entry(&unit, entry);
-            if label == "local-explicit-if" {
-                let (program, _) = result.expect("main429 repairs actual terminating-write flow");
-                verify_program(&program).unwrap();
-                crate::llvm::render_verified_program(&program).unwrap();
-                continue;
-            }
-            let error = match result {
-                Ok(_) => panic!("Elvis remains outside ordinary lowering"),
-                Err(error) => error,
-            };
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{label}");
-            assert_eq!(
-                error.span.and_then(|span| sources.slice(span).ok()),
-                Some(control.as_str()),
-                "{label}"
-            );
+            let (program, _) = result.unwrap_or_else(|error| {
+                panic!(
+                    "{label}: diverging Elvis and explicit-if terminating write lower: {error:?}"
+                )
+            });
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
         }
     }
 }

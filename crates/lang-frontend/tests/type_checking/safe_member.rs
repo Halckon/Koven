@@ -68,3 +68,64 @@ fn safe_member_accepts_a_non_null_receiver_in_both_unit_entries() {
         );
     }
 }
+
+/// 安全方法调用：`r?.method(args)` 接受 Copyable / MoveOnly / 已有可空 / Unit 返回值与不可空 receiver，
+/// 已有可空返回值不叠加 `T??`，且链式 `a?.next()?.age` 定型为 `Int?`。
+#[test]
+fn safe_method_calls_and_chaining_typecheck_in_both_unit_entries() {
+    let text = r#"
+class Node(val age: Int) {
+    fun score(bonus: Int): Int = this.age + bonus
+    fun label(): String = "node"
+    fun maybeAge(): Int? = this.age
+    fun ping(): Unit {}
+    fun next(): Node? = null
+}
+fun useAll(n: Node?, solid: Node): Int? {
+    val a: Int? = n?.score(1)
+    val b: String? = n?.label()
+    val c: Int? = n?.maybeAge()
+    val d: Unit? = n?.ping()
+    val e: Int? = solid?.score(2)
+    return n?.next()?.age
+}
+"#;
+    let (_, _, entries) = checked_entries(text);
+    for (_, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+/// 安全方法调用拒绝 `inout` / `own` receiver（L0122）与 borrow-return 方法（L0164）。
+#[test]
+fn safe_method_calls_reject_inout_own_and_borrow_return_in_both_unit_entries() {
+    let inout_src = r#"
+class Box(var n: Int) {
+    inout fun bump(): Unit { this.n = this.n + 1 }
+}
+fun f(b: Box?): Unit { b?.bump() }
+"#;
+    for (_, typed) in checked_entries(inout_src).2 {
+        assert_eq!(codes(typed.diagnostics()), ["L0122"]);
+    }
+
+    let own_src = r#"
+class Box(val n: Int) {
+    own fun unwrap(): Int = this.n
+}
+fun f(b: Box?): Int? = b?.unwrap()
+"#;
+    for (_, typed) in checked_entries(own_src).2 {
+        assert_eq!(codes(typed.diagnostics()), ["L0122"]);
+    }
+
+    let borrow_ret_src = r#"
+class Box(val s: String) {
+    fun view(): borrow String from this = this.s
+}
+fun f(b: Box?): Unit { b?.view() }
+"#;
+    for (_, typed) in checked_entries(borrow_ret_src).2 {
+        assert_eq!(codes(typed.diagnostics()), ["L0164"]);
+    }
+}

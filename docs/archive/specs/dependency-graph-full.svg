@@ -1551,7 +1551,10 @@
   <path d="M 2292 2028 C 2292 2060, 2820 2060, 2820 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68108 7938 C 68108 7970, 68108 7988, 68108 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68108 7938 C 68108 7970, 68372 7988, 68372 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68108 7938 C 68108 7970, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68372 7920 C 68372 7952, 68108 7988, 68108 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68372 7920 C 68372 7952, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68372 8094 C 68372 8126, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 1500 2840, 1500 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 2028 2840, 2028 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 2946 C 1764 2978, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5502,4 +5505,7 @@
   <text x="68108" y="19587" text-anchor="middle" font-size="13" font-weight="600">SPEC-1043</text>
   <text x="68108" y="19605" text-anchor="middle" font-size="13">单个 Int 快照闭包的同步</text>
   <text x="68108" y="19623" text-anchor="middle" font-size="13">一跳移交与可观察原生验收</text>
+  <rect x="67988" y="8176" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="68108" y="8199" text-anchor="middle" font-size="13" font-weight="600">SPEC-1044</text>
+  <text x="68108" y="8217" text-anchor="middle" font-size="13">NET3 剩余超时重载</text>
 </svg>

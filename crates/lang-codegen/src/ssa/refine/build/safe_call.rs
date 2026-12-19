@@ -1,0 +1,450 @@
+//! 安全方法调用（`r?.method(args...)`）的 refined CFG 构建。
+//!
+//! receiver 仅求值一次；可空 receiver 经 `NullBranch` 分流，非空边在 `present` 内求值
+//! 实参（真正短路）并以 proof `view` 调用方法，包装结果为可空并清理实参临时值；空边直接
+//! 交付 `null`；汇合块统一释放 `CallReturn` 剩余析构与 receiver 析构点。
+use super::*;
+use crate::ssa::model::{LoanKind, ScalarConstant};
+use lang_frontend::{
+    parser::CallArgument,
+    type_checking::{UnitCallDescriptor, UnitCallTarget},
+};
+
+impl Builder<'_, '_> {
+    pub(super) fn safe_call(
+        &mut self,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        arguments: &[CallArgument],
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let call = self.unit(expression);
+        let descriptor = self
+            .inputs
+            .typed
+            .call(call)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            .clone();
+        if descriptor.arguments().len() != arguments.len() {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let receiver_desc = descriptor
+            .receiver()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let key = self
+            .inputs
+            .source_plan
+            .call_site(self.inputs.source_token, call)
+            .and_then(|site| site.dispatch_key())
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let callee = self
+            .inputs
+            .function_ids
+            .get(key)
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let is_extension = match descriptor.target() {
+            UnitCallTarget::Declaration(id) => self
+                .inputs
+                .typed
+                .signatures()
+                .declaration(id)
+                .and_then(|signature| signature.callable())
+                .is_some_and(|callable| {
+                    callable.range_extension().is_some() || callable.trusted_extension().is_some()
+                }),
+            _ => false,
+        };
+
+        let receiver_ty = self.expression_type(receiver)?;
+        let inner_ty = self.c(receiver_desc.ty());
+        let non_null = receiver_ty == inner_ty;
+        let inner_ssa = self.ssa_type(inner_ty, span)?;
+        let return_ty = self.c(descriptor.return_type());
+        let result_ssa = self.ssa_type(self.expression_type(expression)?, span)?;
+
+        let root = self.ungrouped_expr(receiver)?;
+        let narrowed_receiver = if non_null {
+            self.narrowed_view(receiver)?
+        } else {
+            None
+        };
+        let mut receiver_field_loans = Vec::new();
+        let mut receiver_field_reads = Vec::new();
+        let borrowed_loan = if narrowed_receiver.is_some() {
+            narrowed_receiver
+        } else if self.move_only(receiver_ty)
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some_and(|projection| {
+                    projection.kind()
+                        == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
+                })
+        {
+            let (loan, created, reads) = self.field_projection_loan(root, span)?;
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            Some(loan)
+        } else {
+            match self.node(root)? {
+                (Expression::Name, name_span) if self.move_only(receiver_ty) => {
+                    let symbol = self.reference(name_span)?;
+                    self.borrowed.get(&symbol).copied()
+                }
+                _ => None,
+            }
+        };
+        let owner = if let Some(loan) = borrowed_loan {
+            loan
+        } else {
+            match self.expression_inner(receiver)? {
+                Lowered::Value(slot) => {
+                    self.register_temporary(receiver, slot)?;
+                    slot
+                }
+                Lowered::Diverged => {
+                    self.unreachable_drop_points.extend([
+                        UnitDropPoint::AfterExpression(self.unit(receiver)),
+                        UnitDropPoint::CallReturn(call),
+                    ]);
+                    for arg in arguments {
+                        self.unreachable_drop_scopes.push(self.span(arg.value));
+                    }
+                    return Ok(Lowered::Diverged);
+                }
+                Lowered::Unit => return Err(error(LoweringErrorKind::InvalidModel, span)),
+            }
+        };
+
+        if non_null {
+            let (loan, created) = match self.body.slots[owner.0] {
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                } => (owner, false),
+                EntityType::Value(_) => {
+                    let place =
+                        self.value(ROp::RootPlace { owner }, EntityType::Place(inner_ssa), span)?;
+                    let loan = self.value(
+                        ROp::BorrowBegin {
+                            place,
+                            kind: LoanKind::Shared,
+                        },
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: inner_ssa,
+                        },
+                        span,
+                    )?;
+                    self.pending_call_loans.push(loan);
+                    (loan, true)
+                }
+                EntityType::Loan { .. } | EntityType::Place(_) => {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+            };
+            let Some((wrapped, view_reads)) = self.lower_safe_call_body(
+                call,
+                callee,
+                is_extension,
+                loan,
+                &descriptor,
+                arguments,
+                return_ty,
+                result_ssa,
+                span,
+            )?
+            else {
+                self.unreachable_drop_points.extend([
+                    UnitDropPoint::CallReturn(call),
+                    UnitDropPoint::AfterExpression(self.unit(receiver)),
+                ]);
+                return Ok(Lowered::Diverged);
+            };
+            if created {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                self.pending_call_loans.retain(|&active| active != loan);
+            }
+            for loan in receiver_field_loans.into_iter().rev() {
+                self.end_short_call_loan(loan, span)?;
+                self.pending_call_loans.retain(|&active| active != loan);
+            }
+            self.drops(UnitDropPoint::CallReturn(call))?;
+            self.safe_receiver_drops(receiver)?;
+            for read in receiver_field_reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+            }
+            for arg in view_reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
+            }
+            return Ok(Lowered::Value(wrapped));
+        }
+
+        let result = self.body.slot(EntityType::Value(result_ssa));
+        let present = self.body.block();
+        let absent = self.body.block();
+        let join = self.body.block();
+        let view = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        self.body.blocks[present.0].view = Some(view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+
+        let outer_pending_loans = self.pending_call_loans.clone();
+        self.enter(present);
+        self.pending_call_loans.push(view);
+        let present_outcome = self.lower_safe_call_body(
+            call,
+            callee,
+            is_extension,
+            view,
+            &descriptor,
+            arguments,
+            return_ty,
+            result_ssa,
+            span,
+        )?;
+        let receiver_unit = self.unit(receiver);
+        let receiver_root_unit = self.unit(root);
+        let mut present_view_reads = Vec::new();
+        if let Some((wrapped, view_reads)) = present_outcome {
+            present_view_reads = view_reads;
+            self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+            let arg_temp_drops: Vec<_> = self
+                .collect_drops(UnitDropPoint::CallReturn(call))
+                .into_iter()
+                .filter(|(_, target, _)| {
+                    matches!(
+                        target,
+                        UnitDropTarget::Temporary(expr)
+                            if *expr != receiver_unit && *expr != receiver_root_unit
+                    )
+                })
+                .collect();
+            if !arg_temp_drops.is_empty() {
+                self.emit_drops(&arg_temp_drops)?;
+                self.finish_drops(&arg_temp_drops);
+            }
+            self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+            self.goto(join, span)?;
+        } else {
+            // `present` 已提前发散：本边未触发的实参临时值析构不会再到达。
+            let skipped_arg_temps: Vec<_> = self
+                .collect_drops(UnitDropPoint::CallReturn(call))
+                .into_iter()
+                .filter(|(_, target, _)| {
+                    matches!(
+                        target,
+                        UnitDropTarget::Temporary(expr)
+                            if *expr != receiver_unit && *expr != receiver_root_unit
+                    )
+                })
+                .collect();
+            self.finish_drops(&skipped_arg_temps);
+        }
+        self.pending_call_loans = outer_pending_loans;
+
+        self.enter(absent);
+        let null = self.value(
+            ROp::NullableNull {
+                nullable: result_ssa,
+            },
+            EntityType::Value(result_ssa),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.enter(join);
+        for loan in receiver_field_loans.into_iter().rev() {
+            self.end_short_call_loan(loan, span)?;
+            self.pending_call_loans.retain(|&active| active != loan);
+        }
+        self.drops(UnitDropPoint::CallReturn(call))?;
+        self.safe_receiver_drops(receiver)?;
+        for read in receiver_field_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
+        for arg in present_view_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
+        }
+        Ok(Lowered::Value(result))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_safe_call_body(
+        &mut self,
+        call: UnitExpressionId,
+        callee: crate::ssa::model::FunctionId,
+        is_extension: bool,
+        receiver_loan: Slot,
+        descriptor: &UnitCallDescriptor,
+        arguments: &[CallArgument],
+        return_ty: UnitTypeId,
+        result_ssa: SsaTypeId,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<ExpressionId>)>, LoweringError> {
+        let mut sorted_args: Vec<_> = descriptor.arguments().iter().collect();
+        sorted_args.sort_by_key(|arg| arg.argument_index());
+        let mut lowered_slots: Vec<Option<Slot>> = vec![None; sorted_args.len()];
+        let mut arg_loans = Vec::new();
+        let mut view_reads = Vec::new();
+        let mut delivered = Vec::new();
+        let mut arg_iter = sorted_args.into_iter();
+        while let Some(arg) = arg_iter.next() {
+            let call_arg = arguments
+                .get(arg.argument_index())
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let value_expr = call_arg.value;
+            let call_arg_span = call_arg.span;
+            let param_ty = self.c(arg.parameter_type());
+            if self
+                .inputs
+                .typed
+                .expression_falls_through(self.unit(value_expr))
+                == Some(false)
+            {
+                if self.expression(value_expr)? != Lowered::Diverged {
+                    return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
+                }
+                for skipped in arg_iter {
+                    if let Some(skipped_arg) = arguments.get(skipped.argument_index()) {
+                        self.unreachable_drop_scopes
+                            .push(self.span(skipped_arg.value));
+                    }
+                }
+                return Ok(None);
+            }
+            match arg.mode() {
+                ParameterMode::Value => {
+                    let saved_expected = self.expected_nullable;
+                    if matches!(
+                        self.inputs.typed.types().get(param_ty),
+                        Some(UnitTypeKind::Nullable(_))
+                    ) {
+                        self.expected_nullable = self.ssa_type(param_ty, call_arg_span).ok();
+                    } else {
+                        self.expected_nullable = None;
+                    }
+                    let evaluated = if self.is_unit(param_ty) {
+                        self.required_unit(value_expr)
+                    } else {
+                        self.required(value_expr)
+                    };
+                    self.expected_nullable = saved_expected;
+                    let Some(slot) = evaluated? else {
+                        for skipped in arg_iter {
+                            if let Some(skipped_arg) = arguments.get(skipped.argument_index()) {
+                                self.unreachable_drop_scopes
+                                    .push(self.span(skipped_arg.value));
+                            }
+                        }
+                        return Ok(None);
+                    };
+                    let mut value = self.adapt(slot, value_expr, param_ty)?;
+                    value = self.snapshot_binding_if_name(value_expr, value)?;
+                    self.repoint_temporary(value_expr, value);
+                    delivered.push(value_expr);
+                    lowered_slots[arg.parameter_index()] = Some(value);
+                }
+                ParameterMode::Borrow => {
+                    if let Some(loan) = self.borrowed_move_only_loan(value_expr, param_ty)? {
+                        view_reads.push(value_expr);
+                        lowered_slots[arg.parameter_index()] = Some(loan);
+                    } else if let Some(view) = self.narrowed_view(value_expr)? {
+                        view_reads.push(value_expr);
+                        lowered_slots[arg.parameter_index()] = Some(view);
+                    } else {
+                        let Some(slot) = self.required(value_expr)? else {
+                            for skipped in arg_iter {
+                                if let Some(skipped_arg) = arguments.get(skipped.argument_index()) {
+                                    self.unreachable_drop_scopes
+                                        .push(self.span(skipped_arg.value));
+                                }
+                            }
+                            return Ok(None);
+                        };
+                        let loan = self.named_argument_loan(
+                            call,
+                            value_expr,
+                            slot,
+                            arg.parameter_type(),
+                            call_arg_span,
+                            span,
+                        )?;
+                        arg_loans.push(loan);
+                        self.pending_call_loans.push(loan);
+                        lowered_slots[arg.parameter_index()] = Some(loan);
+                    }
+                }
+                ParameterMode::Inout => {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, call_arg_span));
+                }
+            }
+        }
+        let lowered_args: Vec<Slot> = lowered_slots
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        for expr in delivered {
+            self.deliver(expr);
+        }
+        let (call_receiver, call_arguments) = if is_extension {
+            let mut ext_args = Vec::with_capacity(lowered_args.len() + 1);
+            ext_args.push(receiver_loan);
+            ext_args.extend(lowered_args);
+            (None, ext_args)
+        } else {
+            (Some(receiver_loan), lowered_args)
+        };
+        let op = ROp::DirectCall {
+            callee,
+            receiver: call_receiver,
+            arguments: call_arguments,
+        };
+        let wrapped = if self.is_nothing(return_ty) {
+            self.push(op, Vec::new(), span)?;
+            self.terminate(RTerm::Unreachable, span)?;
+            return Ok(None);
+        } else if self.is_unit(return_ty) {
+            self.owner_unit_call(call, op, span)?;
+            let unit_ssa = self.ssa_type(return_ty, span)?;
+            let unit_slot = self.value(
+                ROp::Constant(ScalarConstant::Unit),
+                EntityType::Value(unit_ssa),
+                span,
+            )?;
+            self.wrap_safe_result(unit_slot, unit_ssa, result_ssa, span)?
+        } else {
+            let return_ssa = self.ssa_type(return_ty, span)?;
+            let raw = self.value(op, EntityType::Value(return_ssa), span)?;
+            self.wrap_safe_result(raw, return_ssa, result_ssa, span)?
+        };
+        for loan in arg_loans.into_iter().rev() {
+            self.end_short_call_loan(loan, span)?;
+            self.pending_call_loans.retain(|&active| active != loan);
+        }
+        Ok(Some((wrapped, view_reads)))
+    }
+
+    fn safe_receiver_drops(&mut self, mut operand: ExpressionId) -> Result<(), LoweringError> {
+        loop {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(operand)))?;
+            match self.node(operand)? {
+                (Expression::Group { expression: inner }, _) => operand = inner,
+                _ => return Ok(()),
+            }
+        }
+    }
+}

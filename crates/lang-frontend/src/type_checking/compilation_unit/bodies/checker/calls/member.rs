@@ -202,6 +202,21 @@ impl BodyChecker<'_> {
         let receiver_type = self
             .check_expression(source, receiver, None, None, return_type)?
             .ty;
+        self.member_call_candidates_for_receiver_type(
+            source,
+            receiver_type,
+            static_owner,
+            name_span,
+        )
+    }
+
+    pub(super) fn member_call_candidates_for_receiver_type(
+        &mut self,
+        source: SourceUnitId,
+        receiver_type: UnitTypeId,
+        static_owner: Option<DeclarationId>,
+        name_span: Span,
+    ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
         if matches!(
             self.signatures.types().get(receiver_type),
             Some(UnitTypeKind::Builtin(builtin)) if display::builtin_witness(*builtin)

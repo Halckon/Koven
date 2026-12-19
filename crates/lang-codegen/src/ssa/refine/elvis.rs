@@ -14,7 +14,10 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
-use position::top_level_value;
+use position::{
+    copyable_construction_fallback, copyable_diverging_elvis, is_safe_call_temporary,
+    top_level_value,
+};
 
 /// A checked bottom-nullable has no non-null payload to store.
 pub(super) fn is_null_only(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
@@ -113,47 +116,14 @@ pub(super) fn null_local_closure(
     }
 }
 
-/// Ordinary value and shared-borrow Int? parameters can provide a Copyable inline value.
+/// Copyable 可空操作数配合发散右侧（`return` / `break` / `continue` / `error(...)`）。
 pub(super) fn returning_scalar_parameter(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<UnitTypeId> {
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ast = inputs.parsed.ast();
-    let types = inputs.typed.types();
-    let node = ast.expressions().get(left).ok()?;
-    if !matches!(node.payload(), Expression::Name)
-        || !matches!(
-            ast.expressions().get(right).ok()?.payload(),
-            Expression::Return { value: None, .. }
-        )
-        || types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-        || inputs.typed.expression_falls_through(at(right)) != Some(false)
-        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
-        || inputs.typed.non_null_use(at(left)).is_some()
-    {
-        return None;
-    }
-    let span = node.span();
-    let symbol = inputs.references.get(&(span.start(), span.end()))?;
-    if !inputs
-        .parameters
-        .iter()
-        .zip(&inputs.modes)
-        .any(|(parameter, mode)| {
-            parameter == symbol && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-        })
-    {
-        return None;
-    }
-    let payload = inputs.typed.expression_type(at(expression))?;
-    let wrapper = inputs.typed.expression_type(at(left))?;
-    (types.get(payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-        && types.get(wrapper) == Some(&UnitTypeKind::Nullable(payload))
-        && inputs.typed.copyability(wrapper) == Copyability::Copyable)
-        .then_some(payload)
+    copyable_diverging_elvis(inputs, expression, left, right)
 }
 
 /// A Copyable join using an existing nullable representation and a checked fallback:
@@ -244,8 +214,9 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
             });
-    let call_temporary = scalar
+    let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper)
+            || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
                 .typed
@@ -332,7 +303,13 @@ pub(super) fn copyable_value_join(
         {
             Some(payload)
         }
+        Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
+            Some(payload)
+        }
         Expression::Call { arguments, .. } => {
+            if copyable_construction_fallback(inputs, source, payload) {
+                return Some(payload);
+            }
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
@@ -520,6 +497,16 @@ fn copyable_local_nullable_slot(
 }
 
 pub(super) fn returning_call_operand(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<(ExpressionId, UnitTypeId, bool)> {
+    returning_call_operand_strict(inputs, expression, left, right)
+        .or_else(|| position::owned_diverging_call_elvis(inputs, expression, left, right))
+}
+
+fn returning_call_operand_strict(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     left: ExpressionId,
@@ -757,10 +744,8 @@ pub(super) fn owned_call_temporary_join(
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<(ExpressionId, UnitTypeId)> {
-    if inputs.receiver.is_some()
-        || inputs.borrow_return.is_some()
+    if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
-        || !inputs.substitutions.is_empty()
         || inputs.constant_owned.is_some()
     {
         return None;
@@ -784,33 +769,39 @@ pub(super) fn owned_call_temporary_join(
     if !positioned
         || !matches!(
             ast.expressions().get(source).ok()?.payload(),
-            Expression::Call { .. }
+            Expression::Call { .. } | Expression::Member { safe: true, .. }
         )
         || inputs.typed.expression_falls_through(at(right)) != Some(true)
     {
         return None;
     }
-    let payload = inputs.typed.expression_type(at(expression))?;
-    let nullable = inputs.typed.expression_type(at(left))?;
+    let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
+    let nullable = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
     let call = inputs.typed.call(at(source))?;
     let unplanned = !inputs
         .owned
         .drops()
         .iter()
         .any(|drop| drop.target() == UnitDropTarget::Temporary(at(source)));
-    (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
-        && inputs.typed.expression_type(at(right)) == Some(payload)
-        && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
-        && inputs.typed.expression_falls_through(at(source)) == Some(true)
-        && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && matches!(call.target(), UnitCallTarget::Declaration(_))
+    let ordinary_call = matches!(call.target(), UnitCallTarget::Declaration(_))
         && call.receiver().is_none()
         && call.instance().type_arguments().is_empty()
         && !call.aborts()
         && call.result_source() == CallableResultSource::Owned
-        && call.return_type() == nullable
+        && inputs.concrete(call.return_type()) == Some(nullable)
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source));
+    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
+    (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
+        && inputs
+            .typed
+            .expression_type(at(right))
+            .and_then(|ty| inputs.concrete(ty))
+            == Some(payload)
+        && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+        && (ordinary_call || safe_call)
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
         && !fallback_moves_place(inputs, right)
@@ -890,7 +881,7 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String or non-generic class payload.
+/// The owned joins carry a MoveOnly, non-resource String or concrete class payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload) != Some(false)
@@ -899,18 +890,12 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     }
     match inputs.typed.types().get(payload) {
         Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
-        Some(UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        }) => {
-            arguments.is_empty()
-                && inputs
-                    .typed
-                    .signatures()
-                    .declaration(*declaration)
-                    .and_then(|signature| signature.nominal())
-                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-        }
+        Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
+            .typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| nominal.kind() == NominalKind::Class),
         _ => false,
     }
 }

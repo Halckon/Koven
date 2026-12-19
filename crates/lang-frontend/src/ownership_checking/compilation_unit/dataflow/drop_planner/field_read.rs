@@ -15,7 +15,7 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
-        // 安全成员读取只在可空 receiver 上计入：不可空 receiver 不分支，留给既有路径。
+        // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =
             if let Some(projection) = typed.aggregate_projection(unit_field) {
                 if projection.kind() != UnitAggregateProjectionKind::Field {
@@ -23,10 +23,7 @@ impl DropPlanner<'_, '_> {
                 }
                 (projection.ty(), false)
             } else if let Some(safe) = typed.safe_member(unit_field) {
-                if safe.receiver_type() == safe.inner_type() {
-                    return Ok(());
-                }
-                (safe.field_type(), true)
+                (safe.field_type(), safe.receiver_type() != safe.inner_type())
             } else {
                 return Ok(());
             };
@@ -45,14 +42,15 @@ impl DropPlanner<'_, '_> {
             constructor = *expression;
         }
         let declaration = if nullable_receiver {
-            // 可空结果只来自声明调用；构造表达式本身从不可空。
+            // 可空结果来自声明调用或方法调用（含链式 `a?.next()?.field`）。
             let unit = self.checker.unit_expression(constructor);
             let Some(call) = typed.call(unit) else {
                 return Ok(());
             };
-            if !matches!(call.target(), UnitCallTarget::Declaration(_))
-                || call.receiver().is_some()
-                || call.result_source() != CallableResultSource::Owned
+            if !matches!(
+                call.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            ) || call.result_source() != CallableResultSource::Owned
             {
                 return Ok(());
             }
@@ -80,9 +78,10 @@ impl DropPlanner<'_, '_> {
             let Some(call) = self.checker.typed.call(unit) else {
                 return Ok(());
             };
-            if !matches!(call.target(), UnitCallTarget::Declaration(_))
-                || call.receiver().is_some()
-                || call.result_source() != CallableResultSource::Owned
+            if !matches!(
+                call.target(),
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+            ) || call.result_source() != CallableResultSource::Owned
             {
                 return Ok(());
             }
