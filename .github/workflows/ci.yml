@@ -437,11 +437,26 @@ jobs:
       - name: Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)
         if: runner.os == 'macOS'
         run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored
-      - name: Connect timeout stall visibility (SPEC-1034, macOS)
+      - name: Connect timeout stall via pf (SPEC-1034, macOS)
         if: runner.os == 'macOS'
-        # 两例在 backlog 填满不挂起 connect 的非 Linux 宿主上打印 skip: 并通过；--show-output 让日志显示实际走了哪条路径。
+        timeout-minutes: 15
+        # macOS 的 backlog 填满不挂起 connect，两例默认打印 skip:。这里用 pf 丢弃发往一个回环端口的 SYN，
+        # 并设 KOVEN_STALLED_CONNECT_PORT：两例改连该端口，探测不挂起即失败，因此本步通过即真正跑到超时路径。
         run: |
           set -euo pipefail
+          port=47391
+          rules="$RUNNER_TEMP/koven-connect-stall.pf"
+          printf 'block drop quick on lo0 proto tcp from any to 127.0.0.1 port %s\n' "$port" > "$rules"
+          token=""
+          cleanup() {
+            sudo pfctl -f /etc/pf.conf || true
+            if [ -n "$token" ]; then sudo pfctl -X "$token" || true; fi
+          }
+          trap cleanup EXIT
+          token="$(sudo pfctl -E 2>&1 | sed -n 's/^Token : //p')"
+          sudo pfctl -f "$rules"
+          sudo pfctl -s rules
+          export KOVEN_STALLED_CONNECT_PORT="$port"
           cargo test --locked -p lang-cli --test native_cli \
             net_timeout::connect_timeout_against_a_full_backlog_closes_every_attempt_on_both_entries -- --exact --show-output
           cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \

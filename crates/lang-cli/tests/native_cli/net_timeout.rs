@@ -7,9 +7,11 @@
 //! 报文照常取得（已连接 UDP 的非对端报文不结束等待）；write 有进度即 `Ok(n)`、对端恰好收到这 n
 //! 字节；writeAll 在对端不读时超时，对端收到的是前缀；零与负时长立即 `TimedOut`、不调用宿主（已
 //! 排队的连接与数据都还在）；`operation` 同无时限接口。「不早返回」由程序自己用 `koven.time.markNow` 计时
-//! （与运行时截止时间同为 `CLOCK_MONOTONIC`）。connect 超时用 backlog 填满的回环监听器（Linux 丢弃
-//! SYN），并在低 `RLIMIT_NOFILE` 下连做 100 轮，任何未关闭的描述符都会触到上限；非 Linux 宿主无法
-//! 造出挂起的连接时打印 `skip:` 并通过，同 `runtime::net::deadline` 的同名测试。
+//! （与运行时截止时间同为 `CLOCK_MONOTONIC`）。connect 超时连一个会挂起的回环端口，并在低
+//! `RLIMIT_NOFILE` 下连做 100 轮，任何未关闭的描述符都会触到上限。挂起的端口默认来自 backlog 填满的
+//! 监听器（Linux 丢弃 SYN）；设了 `KOVEN_STALLED_CONNECT_PORT` 时改用宿主防火墙丢 SYN 的该端口，
+//! 探测不挂起即失败（macOS CI 用 pf）。两者都没有时非 Linux 宿主打印 `skip:` 并通过，同
+//! `runtime::net::deadline` 的同名测试。
 //!
 //! 每个子进程都在 `bounded_iteration_run` 的 30 秒看门狗下运行，超时即杀掉子进程并失败。
 use std::{
@@ -68,14 +70,13 @@ const DESCRIPTOR_LIMIT: u64 = 32;
 
 #[test]
 fn connect_timeout_against_a_full_backlog_closes_every_attempt_on_both_entries() {
-    let Some((listener, clients)) = stalled_listener() else {
+    let Some((port, descriptors)) = stalled_port() else {
         if cfg!(target_os = "linux") {
             panic!("a full backlog must drop SYNs on Linux");
         }
         println!("skip: a full backlog does not stall connect on this host");
         return;
     };
-    let port = local_port(listener);
     let source = format!(
         r#"
 import koven.net.*
@@ -133,12 +134,10 @@ fun main(): Unit {{
             "{label}: {output:?}"
         );
     }
-    for client in clients {
+    for descriptor in descriptors {
         // SAFETY: the test owns these descriptors and closes each once.
-        unsafe { libc::close(client) };
+        unsafe { libc::close(descriptor) };
     }
-    // SAFETY: as above.
-    unsafe { libc::close(listener) };
 }
 
 /// 单文件与项目两个入口各构建一次（同 `assert_both_native_entries` 的布局）。
@@ -177,18 +176,37 @@ fn build_both_entries(
     [("single", single), ("project", project)]
 }
 
-/// backlog 为 0 的回环监听器，用非阻塞客户端填满：某个客户端 300 ms 内仍未连上即说明此后的 SYN 被
-/// 丢弃（同 `runtime/net/timed_driver.c` 的 `stalled_listener`）。返回监听器与挂起的客户端；造不出
+/// 宿主防火墙丢 SYN 的回环端口（macOS CI 用 pf，见 ci.yml 的 SPEC-1034 步骤）。设了即必须挂起。
+const STALLED_PORT_VARIABLE: &str = "KOVEN_STALLED_CONNECT_PORT";
+
+/// 返回会挂起 connect 的回环端口与要保持打开的描述符（同 `runtime/net/timed_driver.c` 的
+/// `stalled_port`）。设了 `KOVEN_STALLED_CONNECT_PORT` 时用该端口并要求探测挂起；否则用 backlog 为 0
+/// 的回环监听器，以非阻塞客户端填满，某个客户端 300 ms 内仍未连上即说明此后的 SYN 被丢弃。造不出
 /// 挂起的连接时关闭全部描述符并返回 None。
-fn stalled_listener() -> Option<(libc::c_int, Vec<libc::c_int>)> {
-    // SAFETY: plain socket calls on descriptors this function owns; every path closes what it opened
-    // or hands it to the caller.
-    unsafe {
+fn stalled_port() -> Option<(u16, Vec<libc::c_int>)> {
+    let mut descriptors = Vec::new();
+    if let Some(configured) =
+        std::env::var_os(STALLED_PORT_VARIABLE).filter(|value| !value.is_empty())
+    {
+        let port: u16 = configured
+            .to_str()
+            .and_then(|text| text.parse().ok())
+            .filter(|port| *port != 0)
+            .unwrap_or_else(|| panic!("{STALLED_PORT_VARIABLE}={configured:?} is not a port"));
+        assert!(
+            connect_hangs(port, &mut descriptors),
+            "{STALLED_PORT_VARIABLE}={port} does not stall connect"
+        );
+        println!("stalled connect via {STALLED_PORT_VARIABLE}={port}");
+        return Some((port, descriptors));
+    }
+    // SAFETY: plain socket calls on a descriptor this function owns; it is handed to the caller or
+    // closed below.
+    let port = unsafe {
         let listener = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
         assert!(listener >= 0, "socket");
-        let mut address: libc::sockaddr_in = std::mem::zeroed();
-        address.sin_family = libc::AF_INET as libc::sa_family_t;
-        address.sin_addr.s_addr = u32::from_be_bytes([127, 0, 0, 1]).to_be();
+        descriptors.push(listener);
+        let address = loopback(0);
         let length = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
         assert_eq!(
             libc::bind(listener, (&raw const address).cast(), length),
@@ -196,32 +214,50 @@ fn stalled_listener() -> Option<(libc::c_int, Vec<libc::c_int>)> {
             "bind"
         );
         assert_eq!(libc::listen(listener, 0), 0, "listen");
-        address.sin_port = local_port(listener).to_be();
-        let mut clients = Vec::new();
-        for _ in 0..16 {
-            let client = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
-            assert!(client >= 0, "client socket");
-            let flags = libc::fcntl(client, libc::F_GETFL);
-            libc::fcntl(client, libc::F_SETFL, flags | libc::O_NONBLOCK);
-            clients.push(client);
-            if libc::connect(client, (&raw const address).cast(), length) == 0 {
-                continue;
-            }
-            let mut wait = libc::pollfd {
-                fd: client,
-                events: libc::POLLOUT,
-                revents: 0,
-            };
-            if libc::poll(&mut wait, 1, 300) == 0 {
-                return Some((listener, clients));
-            }
+        local_port(listener)
+    };
+    for _ in 0..16 {
+        if connect_hangs(port, &mut descriptors) {
+            return Some((port, descriptors));
         }
-        for client in clients {
-            libc::close(client);
-        }
-        libc::close(listener);
-        None
     }
+    for descriptor in descriptors {
+        // SAFETY: every descriptor was opened above and is closed once.
+        unsafe { libc::close(descriptor) };
+    }
+    None
+}
+
+/// 非阻塞地连 127.0.0.1:port，300 ms 内仍未连上（也未被拒绝）即视为挂起；客户端记入 `descriptors`。
+fn connect_hangs(port: u16, descriptors: &mut Vec<libc::c_int>) -> bool {
+    let address = loopback(port);
+    let length = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    // SAFETY: plain socket calls on a descriptor recorded in `descriptors`, which the caller closes.
+    unsafe {
+        let client = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+        assert!(client >= 0, "client socket");
+        descriptors.push(client);
+        let flags = libc::fcntl(client, libc::F_GETFL);
+        libc::fcntl(client, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        if libc::connect(client, (&raw const address).cast(), length) == 0 {
+            return false;
+        }
+        let mut wait = libc::pollfd {
+            fd: client,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        libc::poll(&mut wait, 1, 300) == 0
+    }
+}
+
+fn loopback(port: u16) -> libc::sockaddr_in {
+    // SAFETY: sockaddr_in is plain data; all-zero is a valid value before the fields are set.
+    let mut address: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    address.sin_family = libc::AF_INET as libc::sa_family_t;
+    address.sin_addr.s_addr = u32::from_be_bytes([127, 0, 0, 1]).to_be();
+    address.sin_port = port.to_be();
+    address
 }
 
 fn local_port(fd: libc::c_int) -> u16 {
