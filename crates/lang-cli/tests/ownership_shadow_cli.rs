@@ -140,16 +140,30 @@ fn only_the_exact_value_one_enables_the_shadow() {
 }
 
 #[test]
+fn a_different_borrow_return_parameter_matches_the_source_diagnostic() {
+    let (off, on) = check_both(
+        "class R(val id: Int)\nfun view(a: R, b: R): borrow R from a = b\nfun main() {}\n",
+    );
+    assert!(!off.status.success());
+    assert!(stderr(&off).contains("L0162"));
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=2 agree=2 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
 fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
-    let walk = |name: &str| format!("fun {name}(a: R, b: R): borrow R from a = b\n");
+    let walk =
+        |name: &str| format!("fun {name}(a: R): borrow R from a {{ val b = R(1); return b }}\n");
     let text = format!(
         "class R(val id: Int)\nfun look(r: R) {{}}\n{}{}fun main(): Unit {{}}\n",
         walk("zeta"),
         walk("alpha")
     );
     let (off, on) = check_both(&text);
-    // 前端对两处借用返回报告 L0162；投影不证明借用返回的来源，只报告范围外，不计为分歧。
+    // 前端对两处局部来源报告 L0162，投影仍不证明局部来源。
     assert!(!off.status.success());
     let report = assert_only_report_added(&off, &on);
     let reason = "out-of-scope general: borrowed result without a proven source";
@@ -431,5 +445,154 @@ fn active_case_initializers_do_not_authorize_other_place_moves() {
             observeMsg(m)
         }",
         None,
+    );
+}
+
+#[test]
+fn illegal_move_capture_precedes_the_body_and_held_loans() {
+    let (off, on) = check_both(
+        "class R(val n: Int)
+         fun eat(own x: R) {}
+         fun look(x: R) {}
+         fun call(f: () -> Unit) { f() }
+         fun keep(own f: move () -> Unit) {}
+         fun outer(x: R) { keep(move { val a = R(1); eat(a); eat(a); look(x) }) }
+         fun nested(x: R) { call({ keep(move { val a = R(1); eat(a); eat(a); look(x) }) }) }
+         fun held(x: R) { borrow val a = x; keep(move { look(x) }); look(a) }
+         fun owned(own x: R) { borrow val a = x; keep(move { look(x) }); look(a) }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    assert_eq!(ordinary.matches("L0138").count(), 3, "{ordinary}");
+    assert_eq!(ordinary.matches("L0135").count(), 1, "{ordinary}");
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=8 agree=8 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn field_arguments_distinguish_copy_loan_receiver_and_borrow_result_spans() {
+    let (off, on) = check_both(
+        "class R(val n: Int)
+         class H(var a: R, var i: Int, var xs: MutableList<Int>)
+         fun mk(): H = H(R(1), 2, mutableListOf(1))
+         fun get(r: R): borrow R from r = r
+         fun use(r: R, inout s: R) {}
+         fun copy(inout h: H, own i: Int) {}
+         fun read(inout h: H, i: Int) {}
+         fun look(r: R) {}
+         fun eat(own h: H) {}
+         fun via() { var h = mk(); use(get(h.a), &h.a) }
+         fun copied() { var h = mk(); copy(&h, h.i) }
+         fun shared() { var h = mk(); read(&h, h.i) }
+         fun receiver() { var h = mk(); borrow val p = h.xs; h.xs.add(1); val k = p.size }
+         fun moved() { var h = mk(); eat(h); look((h.a)) }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    assert_eq!(ordinary.matches("L0135").count(), 4, "{ordinary}");
+    assert!(ordinary.contains("L0131"), "{ordinary}");
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=12 agree=12 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn field_reservations_keep_the_receiver_and_captures_keep_field_permissions() {
+    // 冲突来源是 h.left 整体。h 能整值替换也不使它的 val 字段可写。
+    let (off, on) = check_both(
+        "class R(val n: Int)
+         class H(var left: R, val c: R)
+         fun mk(): H = H(R(0), R(1))
+         fun lr(a: R, n: Int) {}
+         fun bump(inout r: R): Int = 0
+         fun call(f: () -> Unit) { f() }
+         fun reserve() { var h = mk(); lr(h.left, bump(&h.left)) }
+         fun write() { var h = mk(); call({ h = mk(); h.c = R(1) }) }
+         fun borrowField() { var h = mk(); call({ h = mk(); val x = bump(&h.c) }) }
+         fun borrowMutable() { var h = mk(); call({ h = mk(); val x = bump(&h.left) }) }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    for code in ["L0134", "L0135"] {
+        assert_eq!(ordinary.matches(code).count(), 2, "{ordinary}");
+    }
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=8 agree=8 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn inout_requires_a_writable_place_before_testing_held_loans() {
+    // 随机差分种子 266。相同的持有关系，只有可写的 b 才进入借用冲突检查。
+    let (off, on) = check_both(
+        "class R(val n: Int)
+         fun look(r: R): Unit {}
+         fun bump(inout r: R): Unit {}
+         fun view(r: R): borrow R from r = r
+         fun f(own a: R) { borrow val x = view(a); bump(&a); look(x) }
+         fun g(own a: R) { var b = a; borrow val x = view(b); bump(&b); look(x) }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    assert!(
+        ordinary.contains("L0134") && ordinary.contains("L0135"),
+        "{ordinary}"
+    );
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=5 agree=5 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn captured_permissions_and_indexed_writes_match_full_diagnostics() {
+    // 借用形参原本就只读。可变捕获的受限访问与 move 捕获其借用来源须区分诊断码。
+    // 紧随其后的合法 a[i] = i 会让下标区间落入整个目标区间，不能使内核输入失效。
+    let (off, on) = check_both(
+        "class Box2(var n: Int)
+         fun look(b: Box2): Unit {}
+         fun bump(inout n: Int): Unit {}
+         fun run(f: () -> Unit): Unit { f() }
+         fun keep(own f: move () -> Unit): Unit {}
+         fun borrowed(b: Box2) { run({ run({ b.n = 3 }) }) }
+         fun captured() { var n = 0; run({ bump(&n) }) }
+         fun moved(b: Box2) { keep(move { look(b) }) }
+         fun write() { var a = Array<Int>(3, { i -> i }); var i = 0; a[i] = i }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    for code in ["L0134", "L0135", "L0138"] {
+        assert!(ordinary.contains(code), "{ordinary}");
+    }
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=8 agree=8 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
+fn project_check_includes_functions_in_local_dependencies() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/local-workspace/apps/report/project.toml");
+    let run = |enabled| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
+        command
+            .args(["check", "--project"])
+            .arg(&manifest)
+            .env_remove(SHADOW);
+        if enabled {
+            command.env(SHADOW, "1");
+        }
+        command.output().expect("kovenc process must start")
+    };
+    let (off, on) = (run(false), run(true));
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=4 agree=4 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 }

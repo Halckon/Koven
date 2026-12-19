@@ -1,8 +1,8 @@
 # IR0：所有权图规格前置草案、归因统计模板与多阶段路线图脚本设计
 
-> **性质**：非规范候选设计（阶段一 IR0 前置草案） · **状态**：未启用（不修改 Guide v0.47，不取代 [ADR-0032](../adr/accepted/0032-ownership-refinement-layer.md)，不批准 Spec，不授权实现） · **读取时机**：在细化层迁移期间积累 IR0 归因数据、准备阶段一 IR0 正式规格与新 ADR，或扩展 `scripts/gen_roadmap.py` 支持多阶段路线图文件时 · **唯一真源**：本页维护 IR0 的归因统计模板、所有权图最小语句集/place 文法/不变量草案，以及多阶段路线图生成脚本设计；架构决断见[演进总纲之八](evolution-08-compiler-ir-escape-simd-selfhost.md) §2（J27–J30），实施排期见[之十三](evolution-13-implementation-roadmap.md) §4.2、§6、§7 第 5 项
+> **性质**：非规范候选设计（阶段一 IR0 前置草案） · **状态**：未启用（不修改 Guide，不取代 [ADR-0032](../adr/accepted/0032-ownership-refinement-layer.md)，不批准 Spec，不授权实现） · **读取时机**：在细化层迁移期间积累 IR0 归因数据、准备阶段一 IR0 正式规格与新 ADR，或扩展 `scripts/gen_roadmap.py` 支持多阶段路线图文件时 · **唯一真源**：本页维护 IR0 的归因统计模板、所有权图最小语句集/place 文法/不变量草案，以及多阶段路线图生成脚本设计；架构决断见[演进总纲之八](evolution-08-compiler-ir-escape-simd-selfhost.md) §2（J27–J30），实施排期见[之十三](evolution-13-implementation-roadmap.md) §4.2、§6、§7 第 5 项
 
-本文不修改或启用任何 Guide 规则，不取代现行 ADR-0032（按[之八](evolution-08-compiler-ir-escape-simd-selfhost.md) J30，所有权图工程实现须在细化层迁移与 SPEC-0392 收口、并经新 ADR 批准之后才可启动）。
+[ADR-0048](../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) 已局部调整 J30 的启动时机，允许生产管线只读投影、影子对照。前端仍负责诊断与事实发布，细化层仍按 ADR-0032 消费事实。§1.4、§2.11 按 Guide v0.98 的主干快照复核，旧窗口与旧工件保留各自口径。本文不授权切换判定权、删除事实协议或改变阶段边界。
 
 ## 1. IR0 归因统计模板与降级门槛
 
@@ -10,12 +10,12 @@
 
 ### 1.1 归因分类（主因互斥）
 
-| 类别代码 | 归因类别 | 判定标准 | 引入所有权图能否消除 |
+| 类别代码 | 归因类别 | 判定标准 | 预期能减少的返工 |
 |---|---|---|---|
-| **C1** | 同一规则两处实现不一致 | frontend 所有权检查与 codegen 降低/校验对同一控制流或所有权语义各自推导并出现分歧 | **是**（语义只定义在图上一次，J28） |
-| **C2** | 事实协议缺失、过宽或多余 | `MissingFact`、`InvalidModel`、或为跨层传递新构造事实而反复扩张协议字段 | **是**（细化层直接消费已检查所有权图，事实协议退役，J28） |
-| **C3** | 新语法/控制流构造未覆盖 | 同一语义需在 AST 所有权遍历与 lowering 两处分别补分派分支（如 `UnsupportedNode`） | **是**（只需补一处“语法 → 图”去糖，J27） |
-| **C4** | 局部算法或边界缺陷 | 单层内部逻辑错误（如错误码、Span、LLVM ABI 细节），与树/图载体及跨层协议无关 | **否**（独立缺陷） |
+| **C1** | 同一规则两处实现不一致 | frontend 所有权检查与 codegen 降低/校验对同一控制流或所有权语义各自推导并出现分歧 | 重复推导语义（J28） |
+| **C2** | 事实协议缺失、过宽或多余 | `MissingFact`、`InvalidModel`、或为跨层传递新构造事实而反复扩张协议字段 | 为交接同一事实追加字段或凭据（J28） |
+| **C3** | 新语法/控制流构造未覆盖 | 同一语义需在 AST 所有权遍历与 lowering 两处分别补分派分支（如 `UnsupportedNode`） | 重复解释语法和控制流（J27） |
+| **C4** | 局部算法或边界缺陷 | 单层内部逻辑错误（如错误码、Span、LLVM ABI 细节），与跨层协议及重复分派无关 | 未证明可减少 |
 
 ### 1.2 统计登记表模板与止损门槛
 
@@ -40,7 +40,75 @@
 - **C3 最大返工源（39.3%，22/56）**：AST 括号组 `grouped` 穿透 5 条（`a951dc6c`、`5c140cbb`、`6964506c`、`c5ae9142`、`93d070d4`）；`refine/subset` 准入与 `unit_lower` 双路径分流 11 条（`2f162ddd`、`46b348c3`、`35c2f53f`、`6d203139`、`3f1e8974`、`6573c9f3`、`62ee41e5`、`96de2e58`、`7dc47f42`、`61bbb425`、`c26047e6`）；Elvis / nullable 控制流 / AST 递归栈帧 6 条（`182a0a00`、`90ebf74f`、`320b84df`、`59c269e1`、`823df340`、`51845889`）。
 - **C1 + C2 贡献最大单次跨层修改体量（25.0%，14/56）**：C1 含 `1fa838ee`（251 文件）、`4cbaf35f`（145 文件）、`89e473a9`（68 文件）、`978a24f4`、`0078eb0c`、`dd3d2432`、`4b689170`；C2 含 `3bcd444a`（152 文件，`lowering_facts.rs` + `refine/` + `verify_ownership/`）、`92cb7fc4`（24 文件）、`71fe9558`、`36f088c7`、`d16d7613`、`b5262a0f`、`f00860fe`。
 
-**边界声明**：本轮实证数据已跨过 IR0 §1.2 止损门槛（证明“引入所有权图”具备明确返工收益），但按[演进总纲之八](evolution-08-compiler-ir-escape-simd-selfhost.md) J30，**生产 IR1 工程实现与取代 ADR-0032 的新 ADR 仍须等待 v1 的 `E2/E3/E5` 收口并经正式评审批准后方可启动**。
+首轮跨过 50% 的候选评审线。表中“图可消除”是当时对修复类别的估计，尚未测得实际节省的返工量。
+
+### 1.4 B01 主干复核与迁移收益边界
+
+固定 `b0b372423afbbf7c5fccae4089d9d2f11d867823..c073a06954da56174d26c2ce40f44c3f9e2bc463`。沿主干第一父链回退 30 次取左端（#899 后至 #927），区间包含侧支共 219 笔，去掉合并后 144 笔。沿用[原采样器](../../scripts/loan_kernel/ir0_attribution_sampler.py)的提交前缀与路径筛选，取全部 25 笔。每笔按 `git show <SHA> -- crates/lang-frontend/src/ownership_checking crates/lang-codegen/src/ssa` 复核范围内的主要变化，混合提交只计一次。标题、文件路径和错误码只用于初筛。两侧一起支持一种新形态归 C3，只有两侧各自实现同一规则且结论相悖才归 C1。
+
+| 提交 | 初筛 | 复核 | 范围 | 改动与判断依据 |
+|---|---|---|---|---|
+| `ebedabf8cb48` | C2 | C2 | 其他 | 受信 Borrow 接收者已有来源合同，`validate_declarations` 解除额外的 `borrow_return_origins` 凭据要求 |
+| `3aef4b582e24` | C3 | C4 | 其他 | `swap` 字段接收者在 Refine 准入和构建中补独占投影及逆序结束，未见前端重复分派 |
+| `dc9a27f5afac` | C1 | C3 | 其他 | 隐式 `this` 的借用转发同时补前端来源追踪、Refine 接收者分派和槽位，另补单返回块准入 |
+| `ccca8892e37e` | C3 | C4 | 其他 | 范围内只有 `subset/range_borrow.rs` 的导入换行和空行 |
+| `d2c5fc963006` | C3 | C4 | 其他 | 局部活动 Ok 的可复制字段与 Err 的 String 借用在 Refine 按已有 owner、place 凭据放行 |
+| `93fa3526149a` | C1 | C3 | 其他 | `r?.prop` 同时补前端 Member 调用合同、来源判定及后端静态调用、空值分支 |
+| `4826db422718` | C1 | C4 | 其他 | 条件值、值类字段、扩展属性清理逻辑移入子模块，未发现相悖判定 |
+| `ae48a3bfc57d` | C1 | C2 | 其他 | `UnitPreflightFacts` 新增实验双来源标记供 R-loop 拒绝越界使用 |
+| `5764ea3fba02` | C4 | C4 | 影子 | 代理类型在 `type_ids` 占位，避免错位和嵌套可变捕获误判 |
+| `e858ed03a22d` | C4 | C4 | 影子 | 可变捕获整值替换投影到 Exclusive 槽 |
+| `405724fff9b8` | C4 | C4 | 影子 | 下标独占实参用 `written_root` 找到共享捕获 |
+| `b9078809df6d` | C4 | C4 | 影子 | 循环借用局部区分前端不支持与投影范围外 |
+| `22d04c78e659` | C4 | C4 | 影子 | 用最内层 lambda 边界区分体内写入和写捕获 |
+| `2f59f507d3e4` | C4 | C4 | 影子 | 捕获冲突时合并判定不取体内拒绝 |
+| `fe2387f5e4cf` | C4 | C4 | 影子 | 深层字段写入折算前核对深层借用与可写性 |
+| `4b4b7a2bb18b` | C4 | C4 | 影子 | 共享捕获的下标赋值找回写入根 |
+| `ddaf3272d22e` | C4 | C4 | 影子 | 显式独占实参识别共享捕获的名称及字段根 |
+| `edf3a3a09c92` | C4 | C4 | 影子 | 被跳过的 lambda 内层拒绝一同排除 |
+| `c5c3637588fd` | C4 | C4 | 影子 | 循环捕获失败时区分首轮和回边的拒绝 |
+| `167a391cb21b` | C4 | C4 | 影子 | 字段链赋值追到捕获根再判共享能力 |
+| `f239c83698a8` | C4 | C4 | 影子 | 嵌套 lambda 进入捕获扫描，单列嵌套赋值限制 |
+| `a379997c3068` | C4 | C4 | 影子 | 移除循环体内分量移出的整类拦截 |
+| `85b4a5c0b8c1` | C4 | C4 | 影子 | 移动专属下标初值绕开普通借用局部路径 |
+| `f50de13cd24d` | C4 | C4 | 影子 | 枚举接收者先查共享保留再判范围外 |
+| `efcb9e80ce52` | C4 | C4 | 影子 | 允许移动专属字段写入，先投影右值移动再检查写入 |
+
+| 分母 | C1 | C2 | C3 | C4 | C1–C3 占比 |
+|---|---:|---:|---:|---:|---:|
+| 路径和标题初筛 | 4 | 1 | 3 | 17 | 8/25（32%） |
+| 全部逐笔复核 | 0 | 2 | 2 | 21 | 4/25（16%） |
+| 排除仅影子投影与判定的 17 笔 | 0 | 2 | 2 | 4 | 4/8（50%） |
+
+按 §1.2 的完整分母，本轮建议只推进参考检查器与离线对照。影子组在采样路径内只改 `kernel_projection/`，含配套的内核、测试和工具修改。排除该组刚好达到建议线，余下八笔中还有两笔格式化或拆文件，改判一笔就相差 12.5 个百分点。旧窗口曾把部分单层准入改动计入 C3，不能直接推断返工趋势。没有采用 `fix:` 或 `fix(…):` 前缀的修复也未统计。
+
+可优先验证隐式接收者与安全成员能否只去糖一次。受信来源和实验交接仍须证明来源和资格，即使消除额外字段也要保留对应检查。样本按提交计数，未测开发工时、运行开销或迁移后净收益，不据此启动生产重写。
+
+在有完整历史的仓库根运行下列核对。它检查漏记、重复、初筛及分组，复核主因仍须回溯改动。
+
+```sh
+python3 -B - <<'PY'
+from collections import Counter
+from pathlib import Path
+import re, subprocess
+from scripts.loan_kernel import ir0_attribution_sampler as sampler
+
+log = subprocess.check_output(["git", "log", "--no-merges", "--format=COMMIT %H %s",
+                               "--name-only", "b0b372423..c073a0695"], text=True)
+records = sampler.parse_git_log_text(log)
+fixes = [r for r in records if sampler.is_in_ir0_scope(r)]
+doc = Path("docs/proposals/ir0-ownership-graph-draft.md").read_text(encoding="utf-8")
+rows = re.findall(r"^\| `([a-f0-9]{12})` \| (C[1-4]) \| (C[1-4]) \| (影子|其他) \|", doc, re.M)
+index = {sha: (auto, group) for sha, auto, _, group in rows}
+assert len(records) == 144 and len(rows) == len(fixes) == len(index) == 25
+for fix in fixes:
+    paths = [p for p in fix.files if any(m in p for m in sampler.OWNERSHIP_PATH_MARKERS)]
+    group = "影子" if all("/kernel_projection/" in p for p in paths) else "其他"
+    assert index[fix.sha[:12]] == (sampler.classify_commit(fix).category, group)
+print(sampler.summarize_attribution(records).counts)
+print(Counter(c for _, _, c, _ in rows), Counter(c for _, _, c, g in rows if g == "其他"))
+PY
+```
 
 ## 2. 所有权图（Ownership Graph）最小规格草案（J27）
 
@@ -364,6 +432,41 @@ for name, left, right in [
     (out / (name + ".ko")).write_bytes(src.replace(old, arms.encode()))
 print(out)
 ```
+
+### 2.11 B02/B03 由现有投影到 E2、E3 的对应关系
+
+以 §1.4 的主干右端为准。[通用投影](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs)的 `project_function` 从同一 Unit 的源码、AST、名称、类型和顶层声明生成 `Projection`。[中立输入](../../crates/lang-frontend-kernel/src/input.rs)只携带判定所需信息，外层及每个 lambda 各有 `Input`，由 [`Projection::check`](../../crates/lang-frontend/src/ownership_checking/kernel_projection/verdict.rs) 合并，含循环首轮、回边与捕获失败的优先顺序。[离线宿主](../../scripts/loan_kernel/phase2_replay/tests/general_input/mod.rs)已调用这套投影。
+
+#### B02 可校验的最小图
+
+1. **身份与来源。** 每个函数图关联同轮源、声明和类型结果。块、局部、借用、调用序号都只在所属图内有效。跨函数对照保留源文件、真实声明、调用点、实参位置与所选形参，不用类型相同或名称相同代替身份。`Statement.span`、`Block.span` 相对单源 `source_len`，`Argument.name` 可定位 `&` 后的名称。SPEC-1045 新增 `Root::Captured` 和 `Op::MoveCapture` 以保留捕获权限及移出原因。中立输入没有独立的去糖来源字段，§2.4 仍是候选要求。
+2. **CFG。** 每个块有有序操作和一个出口。现有内核只有 `Edge::{Goto,Branch,Return}`，分支边按位置区分，循环靠回边，`Projection.bodies` 标记循环头和体入口。同步调用在块内表示。候选图还需标明条件和边的源码由来，才能对照短路、提前返回、`break`、`continue` 和正常耗尽。改变边或槽位后重新求可达性、可用性、借用与清理，不能沿用原检查结论。
+3. **Place。** 根按符号或显式临时槽分配 `LocalId`，和本次初始化的资源身份分开。`Local` 保存类型表下标、可变性、显式存储寿命及 `Root::{Owned,Shared,Exclusive}`。`Argument.field` 至多携带一级 `FieldPlace`，含声明区间、所属类型、字段类型与 `FieldAccess`。代理槽、折算字段和保守整根访问只用于已支持的冲突判定。§2.2 的变体、任意层索引与解引用不能由此恢复。
+4. **操作与阶段。** 结构层核对引用、区间和边形状。所有权层在可达前驱上合流，检查槽的存储、可用性、借用冲突及子借用先结束。区分投影范围外、内核 `Invalid` / `Unsupported` 与用户 `Reject`。只对该清理查询支持且所有权已通过的图展开 IR2，按路径核对每个初始化实例的消费或释放、条件和可观察顺序。`graph::validate` 的无环词法资源入口不能覆盖 `check_flow` 的全部输入，[`flow_flags`](../../crates/lang-frontend-kernel/src/cleanup/flags.rs) 可处理回边，但不接受借用局部或两阶段接收者等操作。
+
+[Python 原型](../../scripts/loan_kernel/ir0_graph.py)把 `Goto` 目标放在 `target`，`Branch` 的两个后继或 `Switch` 的非空后继序列放在 `targets`。`Call` 和 `CheckedOp` 必须有 `normal_bb`，可另有 `failure_bb`。`Fail` 只能有可选失败边，`Return` 与 `FatalAbort` 无边。实测旧版删除 `Goto` 后继可以让未清理的资源绕过出口检查。[结构回归](../../scripts/tests/test_ir0_graph.py)在进入 IR2 前拒绝缺边、错位边，另验证有失败边时可发现漏析构。这里的失败边只服务离线模型，现行进程 abort 不展开栈。
+
+#### B03 事实的生产者、消费者与缺口
+
+普通 Unit 的 [`UnitPreflightFacts`](../../crates/lang-frontend/src/ownership_checking/preflight.rs) 提供预检查询，[`UnitLoweringFacts`](../../crates/lang-frontend/src/ownership_checking/lowering_facts.rs) 继承前者并提供降低查询。`CompilationUnitOwnership` 经校验后交付，先核对同一 typed 产物、无阻塞诊断与 deferred。[`RefineInputs`](../../crates/lang-codegen/src/ssa/refine.rs) 仍包含 AST、名称、类型、owned、实例与调用计划。[函数体选择](../../crates/lang-codegen/src/ssa/unit_lower/planned_body.rs)保留 [`Refine / OwnedNested / Compatibility`](../../crates/lang-codegen/src/ssa/refine/route.rs)。下表用现行事实作对照基准，不把旧判定、loan 或 drop 计划喂给参考检查器。
+
+| 图上的问题 | E2 普通 Unit 事实 | E3 当前使用方式与候选图需保留的信息 |
+|---|---|---|
+| 谁拥有哪一处存储 | `bindings()`、`formed_owned_locals()`、[`UnitLoanTarget`](../../crates/lang-frontend/src/ownership_checking/compilation_unit/loan.rs) | `Place / This / Temporary` 分别关联具名根、接收者声明和临时表达式。[`UnitOwnershipPlace`](../../crates/lang-frontend/src/ownership_checking/compilation_unit/place.rs) 有字段前缀和完整索引后缀。只保留根会丢失不相交字段，只保留末项会丢失 backing |
+| 值怎样到达目标 | `value_deliveries()` 的 `Copy / Move / Temporary` 及 `field_replacements()` | 对应 `Init / Copy / Move / Transfer` 和覆盖。内核以 `Move` 加类型分类处理复制，`ReplaceFresh / ReplaceFrom` 区分新建与沿用实例。Refine 还要核准旧值释放点、实参位置和真实交付目标 |
+| 调用在哪一步发生 | `call_argument_contracts()`、`call_argument_completed()`、`call_may_dispatch()`、`call_site_was_entered()` | `CallUnit` 按求值顺序保留参数模式，`Input.callees` 只是签名表。`ROp::DirectCall` 另需 Phase 2 选定的声明和具体实例。实参提前退出只清理已求值前缀，不产生派发 |
+| 借用何时建立与激活 | `loans()`、`receiver_fact()` 的 `is_receiver_reservation()` 和 `activation_point()` | `BorrowOpen / BorrowUse / BorrowClose` 表达局部持有，`CallUnit.reserved_receiver` 表达两阶段调用。核对实际进入点，提前退出不得激活。Refine 的 `BorrowBegin / BorrowEnd` 必须保留来源及先后 |
+| 返回后延续哪条借用 | `borrow_return_origins()`、`borrow_results()`、`borrow_binding_transports()`、`borrow_call_handoffs()`、`direct_call_loan_ends()` | `UnitLoanFact.end_span()` 仅给出调用末端。`BorrowCall / RangeCall`、`BorrowReturn / RangeReturn` 仍需唯一来源、父子关系、逐边真实结束事件和最后一次使用 |
+| 哪条边清理哪个值 | [`UnitDropFact`](../../crates/lang-frontend/src/ownership_checking/compilation_unit/drop_point.rs) 的 point、target、value_origin，`iteration_cleanup_at()` | `BranchExit / ControlTransfer / LoopExit / CallReturn` 等映射到实际经过的边或程序点。迭代的有序动作只消费一次。`StorageDead` 只能标记离域，不能代替覆盖、提前释放或带条件的 `Drop` |
+| 闭包由哪次形成 | `closure()`、`captures()`、`callable_origin()`、`callback_cleanup()` | `Escape` 和独立 lambda 判定只覆盖部分语义。`CallableInvoke`、调用者持有的环境与清理仍需选中分支、动态实例、捕获槽及实际调用点 |
+
+**已有工作的接续点。** 旧 E2、E3 工作树分别基于 `cb82d1d89`、`0fbcdb56c`。其中嵌套 List → Range 和独立根覆盖时保留 Range 别名两组改动在主干已有 `5a13d2050`、`49bd994ad`。沿用 [`NestedRangeBinding`](../../crates/lang-frontend/src/ownership_checking/compilation_unit/nested_range_binding.rs) 和 [Refine 核验](../../crates/lang-codegen/src/ssa/refine/inline_range.rs)，按 `carrier → second → first` 结束，核对原始根和随后消费。另一组沿用[别名替换校验](../../crates/lang-frontend/src/ownership_checking/preflight/alias_range_replacement.rs)，分别追踪被覆盖根和仍借用的根。相同主题不代表旧树全部差量已经合入。
+
+集成树 `73871a94e` 的本地清单和待验样例只供追溯。另线 `3a25cfd14` 相对本窗口新增 `map_callback_choice`、`thin_owned_delivery_at`、`thin_owned_forward_at` 等查询，并有 LP-01 双根逐边清理、CB-03 单个 Int 快照同步转交的有界工作。保留该线的来源和实际调用证明，不在主干复造，不计入本窗口交付或样本。
+
+**最小离线下一步。** IR1 复用 [`general`](../../scripts/loan_kernel/phase2_replay/tests/general.rs) 的直线、分支、循环和形参模式正反例。先对同一源码和声明补齐诊断码、主区间起止与冲突来源的对照。`c073a0695` 双方拒绝时仅比较主区间起点，不能由此声称诊断等价。IR2 复用 [`source_cleanup`](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs) 的消费、保留和重初始化两臂，对照同轮公开 drop 事实和图上动作的实例、次数、顺序。缺失成功事实单列，禁止把工具错误计入一致。移除消费标志清零、漏掉替换值清理、互换同签名调用目标都应使各自对照失败。
+
+本次定向重放 `general` 两项及 `source_cleanup` 四项通过，其中含 [调换目标](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/call_targets.rs)、[声明顺序](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup/guarded_output.rs)和两种清理故障注入。它们验证离线投影、图与预期轨迹，尚未完成同轮 E2/E3 全链路差分或原生验收。[SSA verifier](../architecture/ssa-codegen-runtime.md) 继续检查产物不变量，调用目标与轨迹保真另验。
 
 ## 3. 多阶段路线图生成脚本扩展设计（之十三 §6）
 

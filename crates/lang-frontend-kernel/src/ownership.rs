@@ -75,7 +75,11 @@ impl FlowState {
         let open = |id: LocalId| self.storage[id] == Availability::Present;
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
-            Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
+            Op::StorageDead(id)
+            | Op::Init(id)
+            | Op::ReplaceFresh(id)
+            | Op::Move(id)
+            | Op::MoveCapture(id) => open(*id),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
@@ -185,7 +189,8 @@ fn visit_block(
         if let Op::Write(place) = stmt.op
             && !loan::writable(&input.locals[place.local], place.field, false)
         {
-            emit(Rejected((place.span, place.local, "LOAN_IMMUTABLE", None)));
+            let code = loan::immutable_code(&input.locals[place.local], place.field, false);
+            emit(Rejected((place.span, place.local, code, None)));
             continue;
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
@@ -200,7 +205,8 @@ fn visit_block(
         }
         // 分量移出在冲突之后先要求根可用，再按分量与根的种类拒绝；被拒绝的移出视为未发生。
         if let Op::MoveComponent { place, element } = stmt.op {
-            let code = if state.values[place.local] != Availability::Present {
+            let unavailable = state.values[place.local] != Availability::Present;
+            let code = if unavailable {
                 "MOVE_UNAVAILABLE"
             } else if element {
                 "MOVE_ELEMENT"
@@ -209,7 +215,12 @@ fn visit_block(
             } else {
                 "MOVE_COMPONENT"
             };
-            emit(Rejected((place.span, place.local, code, None)));
+            let at = if element && unavailable {
+                place.name.unwrap_or(place.span)
+            } else {
+                place.span
+            };
+            emit(Rejected((at, place.local, code, None)));
             continue;
         }
         // 逃逸先要求整个局部可用，再拒绝；被拒绝的交付视为未发生（Guide 07 L0137）。
@@ -224,8 +235,8 @@ fn visit_block(
         }
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
         // Copyable 值的复制不是移出（K4）。
-        if let Some((local, at)) = borrowed_move_source(input, stmt) {
-            emit(Rejected((at, local, "MOVE_BORROWED", None)));
+        if let Some((local, at, code)) = borrowed_move_source(input, stmt) {
+            emit(Rejected((at, local, code, None)));
             // 与其余交付一致，失败归因到来源，Own 形参槽按交付成功继续，不在另一侧派生空槽错误。
             if let Op::BindOwn { to, .. } = stmt.op {
                 emit(Forget(to));
@@ -240,7 +251,11 @@ fn visit_block(
         {
             return Err(Failure::Invalid("目标局部可能仍持有资源"));
         }
-        if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op {
+        if let Op::Move(from)
+        | Op::MoveCapture(from)
+        | Op::Transfer { from, .. }
+        | Op::BindOwn { from, .. } = stmt.op
+        {
             if slots[from] == Availability::Present {
                 if !copyable(input, from) {
                     emit(Moved(from, stmt.span));
@@ -312,7 +327,7 @@ fn visit_block(
                     }
                 }
             }
-            Op::Move(from) => {
+            Op::Move(from) | Op::MoveCapture(from) => {
                 if !copyable(input, *from) {
                     set_slot(slots, *from, Availability::Empty);
                 }
@@ -488,21 +503,25 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
 
 /// 语句级移出（调用实参另由 `loan::check_call` 判定）的来源若是 Exclusive 或 Shared 根，返回该根与
 /// 诊断区间。
-fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Span)> {
-    let (local, at) = match &stmt.op {
-        Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } => (*from, stmt.span),
-        Op::ReplaceFrom { source, .. } => (source.local, source.span),
+fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Span, &'static str)> {
+    let (local, at, code) = match &stmt.op {
+        Op::MoveCapture(from) => (*from, stmt.span, "ILLEGAL_OWNED_CAPTURE"),
+        Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } => {
+            (*from, stmt.span, "MOVE_BORROWED")
+        }
+        Op::ReplaceFrom { source, .. } => (source.local, source.span, "MOVE_BORROWED"),
         _ => return None,
     };
-    (input.locals[local].root != Root::Owned && !copyable(input, local)).then_some((local, at))
+    (input.locals[local].root != Root::Owned && !copyable(input, local))
+        .then_some((local, at, code))
 }
 
-/// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
+/// 输入是否含写入、分量移出、逃逸或 move 捕获（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
 pub(crate) fn has_writes(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(
             s.op,
-            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_)
+            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_) | Op::MoveCapture(_)
         )
     })
 }

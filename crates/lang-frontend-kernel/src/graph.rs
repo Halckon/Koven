@@ -163,13 +163,20 @@ fn validate_call(
         if ty != param.ty {
             return Err(Failure::Invalid("argument type differs from parameter"));
         }
-        if arg.span.start < previous_end
+        // 元素赋值的诊断必须覆盖整个目标；下标操作数在根名之后、右括号之前。
+        let nested_index = index == 1
+            && params[0].mode == Mode::Inout
+            && param.mode == Mode::Own
+            && args[0]
+                .element_target_root()
+                .is_some_and(|root| root.end < arg.span.start && arg.span.end < args[0].span.end);
+        if (arg.span.start < previous_end && !nested_index)
             || arg.span.start >= arg.span.end
             || arg.span.end > span.end
         {
             return Err(Failure::Invalid("invalid argument span or source order"));
         }
-        previous_end = arg.span.end;
+        previous_end = previous_end.max(arg.span.end);
     }
     Ok(())
 }
@@ -274,11 +281,12 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     {
         return Err(Failure::Invalid("invalid local type"));
     }
-    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    // Exclusive 根可整值替换，Shared 根不可；Captured 根保留外层绑定可变性以区分 L0134 与 L0135。
     if input.locals.iter().any(|local| match local.root {
         Root::Owned => false,
         Root::Exclusive => !local.mutable || local.scoped,
         Root::Shared => local.mutable || local.scoped,
+        Root::Captured => local.scoped,
     }) {
         return Err(Failure::Invalid("根能力与可变性或寿命不符"));
     }
@@ -304,13 +312,17 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
                     }
                 }
-                Op::Init(id) | Op::Move(id) => {
+                Op::Init(id) | Op::Move(id) | Op::MoveCapture(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
                     }
                 }
                 Op::ReplaceFresh(id) => {
-                    if !input.locals.get(id).is_some_and(|local| local.mutable) {
+                    if !input
+                        .locals
+                        .get(id)
+                        .is_some_and(|local| local.replaceable())
+                    {
                         return Err(Failure::Invalid("资源替换要求已声明的可变局部"));
                     }
                 }
@@ -323,7 +335,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     else {
                         return Err(Failure::Invalid("资源赋值要求已声明的局部"));
                     };
-                    if !target.mutable || rhs.ty != target.ty {
+                    if !target.replaceable() || rhs.ty != target.ty {
                         return Err(Failure::Invalid("资源赋值要求同类型的可变目标"));
                     }
                     if source.span.start < statement.span.start
@@ -408,6 +420,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 Op::MoveComponent { place, element } => {
                     if element && place.field.is_some() {
                         return Err(Failure::Invalid("a moved element has no field"));
+                    }
+                    if element && place.name.is_some() && place.element_target_root().is_none() {
+                        return Err(Failure::Invalid("invalid moved element root span"));
                     }
                     validate_component(input, place, statement.span)?;
                 }
@@ -626,6 +641,32 @@ mod tests {
     }
 
     #[test]
+    fn outer_mutability_does_not_authorize_replacing_a_shared_capture() {
+        let span = Span { start: 0, end: 1 };
+        let source = Argument {
+            local: 1,
+            span,
+            field: None,
+            receiver: false,
+            name: None,
+        };
+        for op in [Op::ReplaceFresh(0), Op::ReplaceFrom { source, to: 0 }] {
+            let mut input = graph(&[Edge::Return]);
+            input.blocks[0].statements = [Op::Init(0), Op::Init(1), op]
+                .into_iter()
+                .map(|op| Statement { op, span })
+                .collect();
+            input.locals[0].root = Root::Exclusive;
+            assert!(validate_structure(&input).is_ok());
+            input.locals[0].root = Root::Captured;
+            assert!(matches!(
+                validate_structure(&input),
+                Err(Failure::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
     fn block_and_statement_spans_must_fit_source_even_off_path() {
         for span in [Span { start: 7, end: 6 }, Span { start: 8, end: 9 }] {
             let mut input = graph(&[Edge::Return, Edge::Return]);
@@ -762,6 +803,31 @@ mod tests {
             mode: Mode::Own,
         }]);
         assert!(matches!(validate(input), Err(Failure::Invalid(_))));
+    }
+
+    #[test]
+    fn only_the_index_operand_can_be_nested_in_an_element_target() {
+        let mut receiver = arg(0, 1, 6);
+        receiver.name = Some(Span { start: 1, end: 2 });
+        let make = |index| {
+            let mut input = call_graph(0, vec![receiver, index]);
+            input.callees[0][0].mode = Mode::Inout;
+            input.callees[0][1].mode = Mode::Own;
+            input
+        };
+        assert!(validate_input(&make(arg(1, 3, 4))).is_ok());
+        for index in [arg(1, 1, 2), arg(1, 4, 7), arg(1, 5, 6)] {
+            assert!(matches!(
+                validate_input(&make(index)),
+                Err(Failure::Invalid(_))
+            ));
+        }
+        let mut ordinary = make(arg(1, 3, 4));
+        ordinary.callees[0][0].mode = Mode::Shared;
+        assert!(matches!(
+            validate_input(&ordinary),
+            Err(Failure::Invalid(_))
+        ));
     }
 
     #[test]

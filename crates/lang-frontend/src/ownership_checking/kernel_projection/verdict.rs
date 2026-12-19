@@ -8,10 +8,12 @@ use lang_frontend_kernel::ownership::{
 };
 
 impl Projection {
-    /// 没有 lambda 体输入时的唯一内核输入；有时报错，调用方须改用 [`Projection::check`]。只有需要
+    /// 没有 lambda 体或来源错误时的唯一内核输入；否则须改用 [`Projection::check`]。只有需要
     /// 轨迹的测试使用。
     pub fn single(&self) -> Result<&Input, String> {
-        if self.lambdas.is_empty() {
+        if !self.return_errors.is_empty() {
+            Err("general: projection has a return-origin error; use the combined verdict".into())
+        } else if self.lambdas.is_empty() {
             Ok(&self.input)
         } else {
             Err("general: projection has lambda bodies; use the combined verdict".into())
@@ -42,6 +44,11 @@ impl Projection {
             .zip(&bodies)
             .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
             .flat_map(|(lambda, _)| lambda.loops.iter().copied())
+            .chain(
+                self.return_errors
+                    .iter()
+                    .flat_map(|error| error.loops.iter().copied()),
+            )
             .collect();
         let (outer, first_round) =
             check_flow_in_loop_order_with_round(self.input.clone(), &quiet, &self.bodies);
@@ -49,13 +56,30 @@ impl Projection {
             Err(Failure::Reject { code, span, .. })
                 if matches!(
                     *code,
-                    "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" | "LOAN_CONFLICT"
+                    "MOVE_UNAVAILABLE"
+                        | "LOAN_UNAVAILABLE"
+                        | "LOAN_CONFLICT"
+                        | "ILLEGAL_OWNED_CAPTURE"
                 ) =>
             {
                 Some(*span)
             }
             _ => None,
         };
+        // 嵌套 move 闭包的捕获由父体判定。L0138 来自静态权限，在首轮就会阻止检查子体。
+        let nested: Vec<_> = self
+            .lambdas
+            .iter()
+            .zip(&bodies)
+            .filter_map(|(parent, body)| match body {
+                Err(Failure::Reject {
+                    code: "ILLEGAL_OWNED_CAPTURE",
+                    span,
+                    ..
+                }) => Some((parent.formed, *span)),
+                _ => None,
+            })
+            .collect();
         // 不查体的 lambda 的区间：其中嵌套的 lambda 的体同样不查（前端不进入这个体）。
         let unchecked: Vec<Span> = self
             .lambdas
@@ -66,6 +90,11 @@ impl Projection {
                     formed.start <= at.start
                         && at.end <= formed.end
                         && (!lambda.looped || first_round)
+                }) || nested.iter().any(|(parent, at)| {
+                    parent.start < formed.start
+                        && formed.end < parent.end
+                        && formed.start <= at.start
+                        && at.end <= formed.end
                 })
             })
             .map(|lambda| lambda.formed)
@@ -98,6 +127,13 @@ impl Projection {
                 Err(other) => return Err(other),
             }
         }
-        first.map_or(Ok(()), Err)
+        // 来源错误不能掩盖对实参、返回读取及其余函数体的流检查。
+        first
+            .or_else(|| {
+                self.return_errors
+                    .first()
+                    .map(|error| error.failure.clone())
+            })
+            .map_or(Ok(()), Err)
     }
 }

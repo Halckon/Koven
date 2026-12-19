@@ -77,7 +77,7 @@ impl Builder<'_> {
     }
 
     /// move lambda 的形成（Guide 07 Move Closure）：Copyable 捕获复制快照（读取），移动专属捕获从
-    /// 源移出；源为借用形参或借用局部时前端报 L0138，报告范围外。闭包值没有 loan。
+    /// 源移出。借用形参等已跟踪的非拥有根报 L0138，无法建槽的来源仍报告范围外。
     pub(super) fn form_move_lambda(&mut self, expr: ExpressionId) -> Result<(), String> {
         let captures = self.captures(expr)?;
         if captures.iter().any(|capture| capture.exclusive) {
@@ -96,7 +96,7 @@ impl Builder<'_> {
                 {
                     self.read(local, at);
                 }
-                Val::Place(local, at) => self.push(Op::Move(local), at),
+                Val::Place(local, at) => self.push(Op::MoveCapture(local), at),
                 _ => return Err("general: move lambda captures a borrowed value".into()),
             }
         }
@@ -396,7 +396,7 @@ impl Builder<'_> {
                         span: at,
                         field: None,
                         receiver: false,
-                        name: None,
+                        name: Some(at),
                     };
                     let exclusive = capture.exclusive;
                     self.push(

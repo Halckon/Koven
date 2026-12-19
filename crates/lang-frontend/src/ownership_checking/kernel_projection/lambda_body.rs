@@ -2,11 +2,9 @@
 //! lambda 是 callable，`return` 退出最近的 lambda）。与前端 `check_lambda` 相同，体从空状态开始，
 //! lambda 形参按函数类型的形参模式建槽，末尾的表达式语句是结果值。
 //!
-//! 捕获按绑定建槽（L3b）：共享捕获为不可变的 `Root::Shared`（体内移出即 L0133），mutating 捕获为
-//! 可变局部，move 捕获为体拥有的不可变局部。move closure 体内移出移动专属捕获 Guide 未作规定
-//! （闭包可被多次调用），报告范围外。体内对捕获根的独占使用（mutating 捕获自身的直接赋值除外）与
-//! 对其他 lambda 外符号的写入同样报告范围外（前端 L0135：捕获在 v1 闭包内不可变）；以共享捕获为根
-//! 的字段链赋值例外，由内核按 Shared 根拒绝（SPEC-1011）。
+//! 共享捕获保留原本只读的 Borrow 根，其余用 `Root::Captured` 记录外层权限。
+//! mutating 捕获可整值替换，字段和独占实参须区分外层不可写与闭包限制。
+//! move 捕获为体拥有的不可变局部，体内再次移出移动专属捕获仍报告范围外。
 use super::source::bytes;
 use super::{Builder, Lambda, Source};
 use crate::{
@@ -100,7 +98,13 @@ impl Builder<'_> {
             inner.bind_parameter(symbol, parameter.mode(), bytes(*name))?;
         }
         for &(symbol, binding) in captures {
-            inner.bind_capture(symbol, binding, bytes(span))?;
+            let outer = self
+                .symbols
+                .iter()
+                .rev()
+                .find(|(s, _)| *s == symbol)
+                .map(|&(_, local)| &self.locals[local]);
+            inner.bind_capture(symbol, binding, outer, bytes(span))?;
         }
         inner.parameters = inner.locals.len();
         inner.statements(elements, true)?;
@@ -142,15 +146,25 @@ impl Builder<'_> {
         &mut self,
         symbol: UnitSymbolId,
         binding: Binding,
+        outer: Option<&lang_frontend_kernel::input::Local>,
         span: lang_frontend_kernel::input::Span,
     ) -> Result<(), String> {
         let copyable = self.tracked_copyable(symbol)?;
         let Some(class) = self.move_only(symbol)?.or(copyable) else {
             return Ok(());
         };
-        let local = self.local(symbol, class, binding == Binding::Mutating, false);
+        let mutable = match binding {
+            Binding::Mutating => true,
+            Binding::Shared => outer.is_some_and(|slot| slot.mutable),
+            Binding::Moved => false,
+        };
+        let local = self.local(symbol, class, mutable, false);
         if binding == Binding::Shared {
-            self.locals[local].root = Root::Shared;
+            // Borrow 形参或未跟踪的借用绑定在捕获之前已经只读，嵌套捕获仍要保留 L0134。
+            self.locals[local].root = match outer {
+                Some(slot) if slot.root != Root::Shared => Root::Captured,
+                _ => Root::Shared,
+            };
         }
         // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换，不能移出（内核按 Exclusive 根报
         // MOVE_BORROWED，对应前端 L0133）（SPEC-1020、SPEC-1038）。
@@ -219,9 +233,7 @@ impl Builder<'_> {
                 }
             }
         }
-        // 以移动专属共享捕获为根（名称、字段链或直接下标）的 `&` 实参：体内的根是不可变的 Shared
-        // 根，独占借用由内核拒绝（前端 L0135 在 `&`）（SPEC-1013、SPEC-1019）。Copyable 捕获在体内不跟踪，用户方法的 Inout
-        // receiver 仍报告范围外。
+        // 显式 & 让直接引用的 Copyable 名称也建跟踪槽。只放行能在体内重建来源的共享捕获。
         for argument in self.inout_arguments(span)? {
             let root = match self.symbol_of(argument)? {
                 Some(symbol) => Some(symbol),
@@ -229,7 +241,9 @@ impl Builder<'_> {
             };
             if let Some(root) = root
                 && ((captures.contains(&(root, Binding::Shared))
-                    && self.move_only(root)?.is_some())
+                    && (self.move_only(root)?.is_some()
+                        || (self.symbol_of(argument)? == Some(root)
+                            && self.tracked_copyable(root)?.is_some())))
                     || captures.contains(&(root, Binding::Mutating)))
             {
                 field_writes.push(argument);

@@ -37,12 +37,18 @@ pub enum TypeClass {
 pub struct Local {
     /// 局部类型，下标指向 `Input::types`。
     pub ty: usize,
-    /// 是否声明为可变，决定整值替换与整根可写访问是否允许。
+    /// 声明的可变性。共享捕获保留外层可变性以区分错误，但体内不能替换。
     pub mutable: bool,
     /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
     pub scoped: bool,
     /// 局部作为 place 根的能力，见 [`Root`]。
     pub root: Root,
+}
+
+impl Local {
+    pub(crate) fn replaceable(&self) -> bool {
+        self.mutable && matches!(self.root, Root::Owned | Root::Exclusive)
+    }
 }
 
 /// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化（由宿主在入口
@@ -56,6 +62,8 @@ pub enum Root {
     Exclusive,
     /// Borrow 形参槽：只能共享使用，不可变。
     Shared,
+    /// 只读捕获及受限访问的代理槽。写入原本可写的 place 报 L0135，原本不可写报 L0134。
+    Captured,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -177,8 +185,22 @@ pub struct Argument {
     pub receiver: bool,
     /// 带 `&` 标记的实参：标记之后的 place 名称区间（字段实参为字段名，元素实参为根名）。前端先在
     /// 名称处判定根可用（L0131），不可变（L0134）与冲突（L0135）才标在 `span`（`&` 起）；根不可用时
-    /// 内核报在这里，且先于不可变判定（SPEC-0976）。`None` 时一律报在 `span`。
+    /// 内核报在这里，且先于不可变判定（SPEC-0976）。元素赋值的首个 Inout 操作数、元素移出与
+    /// 相应共享读取用整个 `xs[i]` 作 `span`，根名 `xs` 是其严格前缀。借用开启时记录冲突来源区间。
     pub name: Option<Span>,
+}
+
+impl Argument {
+    /// 元素赋值及移出的根名在下标表达式开头，显式独占借用的根名在 `&` 之后。
+    pub(crate) fn element_target_root(&self) -> Option<Span> {
+        self.name.filter(|name| {
+            self.field.is_none()
+                && !self.receiver
+                && name.start == self.span.start
+                && name.start < name.end
+                && name.end < self.span.end
+        })
+    }
 }
 
 /// CFG 块内的一条所有权相关操作，由宿主从函数体投影而来。
@@ -201,6 +223,9 @@ pub enum Op {
     },
     /// 整个局部被移出，之后不可用（Copyable 局部不受影响）。
     Move(LocalId),
+    /// move 闭包形成时移出被捕获的局部（Guide 07）：与 `Move` 相同，但非拥有根报
+    /// `ILLEGAL_OWNED_CAPTURE`（前端 L0138）。只由 `check_flow` 检查。
+    MoveCapture(LocalId),
     /// 整值转移：`from` 的实例交给 `to`，`from` 随后不可用。
     Transfer {
         /// 被移出的来源局部。

@@ -586,3 +586,87 @@ fn t2_worklist_transfer_count_respects_b_times_1_plus_2s_bound() {
         "expected multi-pass worklist convergence, got max_transfers={max_transfers}"
     );
 }
+
+/// 每个借用都可经捷径绕开，或开启后带入共同尾段。回边会把迟到的持有状态带回分支。
+/// 这里测传播阶段，包括之后因持有表不一致而拒绝的结构合法输入。
+#[test]
+fn t2_held_slots_count_as_independent_worklist_updates() {
+    use Availability::{Empty, Maybe};
+
+    let mut dual_bound_exceeded = false;
+    for holds in 0..=5 {
+        for live in 0..1 << holds {
+            let tail = 2 + holds;
+            let exit = tail + 8;
+            let mut blocks = vec![
+                block(&[(Op::Init(0), 1)], Edge::Goto(1)),
+                block(&[], Edge::Branch(tail, 2)),
+            ];
+            let mut expected = Vec::new();
+            for borrow in 0..holds {
+                let open = Op::BorrowOpen {
+                    borrow,
+                    source: Argument {
+                        local: 0,
+                        span: span(10),
+                        field: None,
+                        receiver: false,
+                        name: None,
+                    },
+                    exclusive: false,
+                };
+                let mut ops = vec![(open, 10)];
+                if live & (1 << borrow) == 0 {
+                    ops.push((Op::BorrowClose(borrow), 11));
+                    expected.push(Empty);
+                } else {
+                    expected.push(Maybe);
+                }
+                blocks.push(block(&ops, Edge::Branch(tail, borrow + 3)));
+            }
+            for id in tail..exit - 1 {
+                blocks.push(block(&[], Edge::Goto(id + 1)));
+            }
+            blocks.push(block(&[], Edge::Branch(1, exit)));
+            blocks.push(block(&[], Edge::Return));
+            let mut input = scoped_input(blocks);
+            input.locals.truncate(1);
+            validate_locals(&input, true).unwrap();
+
+            let mut transfers = 0;
+            let mut updates = 1; // 入口的首次入队。
+            let incoming = crate::graph::flow_entries(
+                &input,
+                FlowState::entry(&input),
+                |id, state| {
+                    transfers += 1;
+                    transfer_block(&input, &input.blocks[id], state, None).map(|_| ())
+                },
+                |prior, outgoing| {
+                    let old = prior.clone();
+                    let changed = merge(prior, outgoing);
+                    assert_eq!(changed, *prior != old);
+                    updates += usize::from(changed);
+                    changed
+                },
+            )
+            .unwrap();
+            let blocks = input.blocks.len();
+            assert!(incoming.iter().all(Option::is_some));
+            assert_eq!(*incoming[exit].as_ref().unwrap().held, expected);
+            let dual = blocks * (1 + 2 * input.locals.len());
+            assert!(transfers <= updates);
+            assert!(updates <= dual + blocks * holds);
+            dual_bound_exceeded |= transfers > dual;
+            if live == 0 {
+                assert_eq!(check_flow(input), Ok(()));
+            } else {
+                assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
+            }
+        }
+    }
+    assert!(
+        dual_bound_exceeded,
+        "当前 FIFO 调度应能复现遗漏持有表的反例"
+    );
+}

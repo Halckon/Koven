@@ -40,22 +40,31 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Argument, Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
 use source::{Source, bytes, type_class};
 
 /// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
 /// （为 0 时投影不含任何所有权效果）。输入不直接暴露，只经 [`Projection::check`] 合并判定：只检查
-/// 外层会漏掉 lambda 体内的拒绝。
+/// 外层会漏掉 lambda 体内的拒绝及返回来源错误。
 pub struct Projection {
     input: Input,
+    /// 仅保留可达出口的形参来源错误。
+    return_errors: Vec<ReturnError>,
     /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
     /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
     bodies: Vec<(BlockId, BlockId)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
+}
+
+/// 返回来源错误发生在循环体首轮，前端因此跳过所在循环的回边检查。
+struct ReturnError {
+    block: BlockId,
+    loops: Vec<BlockId>,
+    failure: lang_frontend_kernel::Failure,
 }
 
 /// 名称解析到的值来源。
@@ -123,6 +132,8 @@ struct Builder<'a> {
     enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
+    /// 形参来源错误及所在块，待 CFG 完整后去除不可达出口。
+    return_errors: Vec<ReturnError>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
     allowed_borrow_call: Option<crate::ast::ExpressionId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
@@ -286,6 +297,7 @@ impl<'a> Builder<'a> {
             enclosing_loop: false,
             pending: Vec::new(),
             borrow_return: None,
+            return_errors: Vec::new(),
             allowed_borrow_call: None,
             straight: false,
             inout_parameters: Vec::new(),
@@ -387,6 +399,11 @@ impl<'a> Builder<'a> {
                 blocks: self.blocks,
             },
             lambdas,
+            return_errors: self
+                .return_errors
+                .into_iter()
+                .filter(|error| reachable[error.block])
+                .collect(),
             bodies: self.loop_bodies,
             tracked,
         })
@@ -423,6 +440,7 @@ impl Builder<'_> {
     fn push(&mut self, op: Op, span: Span) {
         let consumed = match &op {
             Op::Move(local)
+            | Op::MoveCapture(local)
             | Op::Transfer { from: local, .. }
             | Op::BindOwn { from: local, .. } => vec![*local],
             // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
@@ -475,7 +493,10 @@ impl Builder<'_> {
             Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
                 false
             }
-            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
+            Op::Init(local)
+            | Op::ReplaceFresh(local)
+            | Op::Move(local)
+            | Op::MoveCapture(local) => guarded(local),
             Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
             Op::CallSharedFieldOwn { arguments, .. } => {
@@ -590,8 +611,19 @@ impl Builder<'_> {
 
     /// 读取跟踪槽：投影成单形参 Shared 调用，使内核检查其可用性。
     fn read(&mut self, local: LocalId, span: Span) {
+        self.read_root(Argument {
+            local,
+            span,
+            field: None,
+            receiver: false,
+            name: None,
+        });
+    }
+
+    /// 元素共享读取同时保留整个下标表达式及根名，供冲突与不可用诊断分别使用。
+    fn read_root(&mut self, place: Argument) {
         self.callees.push(vec![Parameter {
-            ty: self.locals[local].ty,
+            ty: self.locals[place.local].ty,
             mode: Mode::Shared,
         }]);
         let callee = self.callees.len() - 1;
@@ -599,15 +631,9 @@ impl Builder<'_> {
             Op::CallUnit {
                 reserved_receiver: false,
                 callee,
-                arguments: vec![lang_frontend_kernel::input::Argument {
-                    local,
-                    span,
-                    field: None,
-                    receiver: false,
-                    name: None,
-                }],
+                arguments: vec![place],
             },
-            span,
+            place.span,
         );
     }
 
@@ -872,10 +898,10 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_))
+        if let crate::parser::VariableKind::BorrowVal(borrow_span) = kind
             && !self.borrows_a_move_only_element(symbol, *initializer)?
         {
-            return self.declare_borrow(symbol, *initializer, span);
+            return self.declare_borrow(symbol, *initializer, bytes(*borrow_span), span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {
@@ -895,8 +921,11 @@ impl Builder<'_> {
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
             && self.project_case_initializer(*initializer, class.0)?)
-            || self.reject_component_move(*initializer)?
-        {
+            || if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                self.reject_borrow_element_move(*initializer)?
+            } else {
+                self.reject_component_move(*initializer)?
+            } {
             Val::Other
         } else {
             self.value(*initializer)?

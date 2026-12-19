@@ -773,3 +773,124 @@ fn t6_cyclic_flow_flags_matches_trace_replay_for_zero_one_two_iterations() {
         "expected rich cyclic flow_flags coverage, got {checked_cfgs} CFGs / {checked_traces} traces / {checked_overwrites} overwrites / {checked_storage_ends} storage_ends"
     );
 }
+
+/// 按拓扑序编号，枚举每块的空、单、双后继集合。双后继取升序，重边等价于单后继。
+fn for_each_dag(id: usize, edges: &mut [Edge], check: &mut impl FnMut(&[Edge])) {
+    let n = edges.len();
+    if id == n {
+        check(edges);
+        return;
+    }
+    let mut visit = |edge| {
+        edges[id] = edge;
+        for_each_dag(id + 1, edges, check);
+    };
+    visit(Edge::Return);
+    for left in id + 1..n {
+        visit(Edge::Goto(left));
+        for right in left + 1..n {
+            visit(Edge::Branch(left, right));
+        }
+    }
+}
+
+/// T6 穷举图形，操作固定。跳过块 3 可保留槽 0 的旧实例，走过它则转给槽 1，
+/// 使后续覆盖析构既有必执行，也有依赖路径的情形。
+#[test]
+fn t6_all_forward_dags_up_to_six_blocks_match_independent_paths() {
+    use lang_frontend_kernel::cleanup::{Action, ResourceId};
+    use lang_frontend_kernel::input::Argument;
+
+    let ops = [
+        Op::Init(0),
+        Op::Init(1),
+        Op::Init(2),
+        Op::ReplaceFrom {
+            source: Argument {
+                local: 0,
+                span: SITE,
+                field: None,
+                receiver: false,
+                name: None,
+            },
+            to: 1,
+        },
+        Op::ReplaceFresh(2),
+        Op::ReplaceFresh(0),
+    ];
+    let (mut dags, mut paths, mut overwrites) = (0, 0, 0);
+    for n in 1..=ops.len() {
+        for_each_dag(0, &mut vec![Edge::Return; n], &mut |edges| {
+            let blocks = edges
+                .iter()
+                .zip(&ops)
+                .map(|(&edge, op)| mk_block(vec![op.clone()], edge, SITE.start))
+                .collect();
+            let input = mk_input(3, blocks);
+            let checked = analyze(validate(input.clone()).unwrap()).unwrap();
+            let mut plan = cleanup::plan(&checked).unwrap();
+            let flags = cleanup::return_flags(&checked).unwrap();
+            dags += 1;
+
+            // 任何路径都是从块 0 开始的严格递增子序列。独立核对全部边和返回点，
+            // 避免计划与路径枚举共用 successors 或 replay_events 时相互掩盖遗漏。
+            for mask in (1..1 << n).step_by(2) {
+                let path: Vec<_> = (0..n).filter(|id| mask & (1 << id) != 0).collect();
+                if !matches!(edges[*path.last().unwrap()], Edge::Return)
+                    || !path.windows(2).all(|pair| match edges[pair[0]] {
+                        Edge::Return => false,
+                        Edge::Goto(a) => pair[1] == a,
+                        Edge::Branch(a, b) => pair[1] == a || pair[1] == b,
+                    })
+                {
+                    continue;
+                }
+                let mut slots = [None; 3];
+                let mut drops = Vec::new();
+                for (step, &block) in path.iter().enumerate() {
+                    let (owner, fresh) = match ops[block] {
+                        Op::Init(owner) | Op::ReplaceFresh(owner) => (
+                            owner,
+                            ResourceId {
+                                block,
+                                init_index: 0,
+                            },
+                        ),
+                        Op::ReplaceFrom { source, to } => (to, slots[source.local].take().unwrap()),
+                        _ => unreachable!(),
+                    };
+                    if let Some(old) = slots[owner].replace(fresh) {
+                        drops.push((step, 0, owner));
+                        assert!(flags.overwrites[&(block, 0)].origins.contains(&old));
+                    }
+                }
+                let actions: Vec<_> = slots
+                    .into_iter()
+                    .enumerate()
+                    .rev()
+                    .filter_map(|(owner, slot)| slot.map(|resource| Action { owner, resource }))
+                    .collect();
+                let exit = *path.last().unwrap();
+                for action in &actions {
+                    assert!(
+                        flags.returns[&exit].iter().any(|entry| {
+                            entry.owner == action.owner && entry.origins.contains(&action.resource)
+                        }),
+                        "{edges:?} {path:?} {action:?}"
+                    );
+                }
+                let owners = actions.iter().map(|a| a.owner).collect();
+                assert_eq!(plan.remove(&path), Some(actions), "{edges:?} {path:?}");
+                paths += 1;
+                overwrites += drops.len();
+                assert_eq!(
+                    simulate_flag_plan_full(&input, &flags, &path),
+                    (drops, owners),
+                    "{edges:?} {path:?}"
+                );
+            }
+            assert!(plan.is_empty(), "计划含额外路径 {edges:?} {plan:?}");
+        });
+    }
+    assert_eq!((dags, paths, overwrites), (10_539, 22_223, 14_102));
+}

@@ -209,4 +209,72 @@ theorem t5_origin_pot_strict_decrease (maxH maxS : Nat) (a b : OriginSummary)
           · omega
         · omega
 
+/-- Project a resource map at a fixed (owner, construction site).
+    A missing key is distinct from an owner holding only other sites.
+    The two bits are membership of this site and the owner's always_owned. -/
+abbrev OwnerSite := Option (Bool × Bool)
+
+/-- uniform::merge inserts a new key with a missing predecessor. For existing
+    keys Origins::merge_predecessor unions sites and intersects ownership. -/
+def mergeSite : OwnerSite → OwnerSite → OwnerSite
+  | none, none => none
+  | some (s, _), none | none, some (s, _) => some (s, false)
+  | some (s, a), some (t, b) => some (s || t, a && b)
+
+def siteSummary : OwnerSite → OriginSummary
+  | none => ⟨0, 0, false⟩
+  | some (s, a) => ⟨1, if s then 1 else 0, a⟩
+
+/-- Exact key/site union and ownership intersection, including missing keys. -/
+theorem t5_merge_site_facts (a b : OwnerSite) :
+    let x := siteSummary a
+    let y := siteSummary b
+    let z := siteSummary (mergeSite a b)
+    z.holders = max x.holders y.holders ∧
+    z.sites = max x.sites y.sites ∧
+    z.alwaysOwned = (x.alwaysOwned && y.alwaysOwned) := by
+  rcases a with _ | ⟨_ | _, _ | _⟩ <;> rcases b with _ | ⟨_ | _, _ | _⟩ <;> decide
+
+private theorem site_change_lt (a b : OwnerSite) (hne : mergeSite a b ≠ a) :
+    originPot 1 1 (siteSummary (mergeSite a b)) < originPot 1 1 (siteSummary a) := by
+  apply t5_origin_pot_strict_decrease
+  · generalize mergeSite a b = x
+    rcases x with _ | ⟨_ | _, _⟩ <;> simp [originBounded, siteSummary]
+  · rcases t5_merge_site_facts a b with ⟨hk, hs, ha⟩
+    unfold originStep
+    rw [hk, hs, ha, Bool.and_eq_true]
+    exact ⟨Nat.le_max_left _ _, Nat.le_max_left _ _, And.left⟩
+  · intro heq
+    apply hne
+    generalize mergeSite a b = x at *
+    rcases a with _ | ⟨_ | _, _⟩ <;> rcases x with _ | ⟨_ | _, _⟩ <;>
+      simp_all [siteSummary]
+
+/-- Enumerate all (owner, site) pairs over a fixed finite input in the same
+    order on both sides. Repeating the owner bits yields a conservative rank. -/
+def mapPot : List OwnerSite → Nat
+  | [] => 0
+  | x :: xs => originPot 1 1 (siteSummary x) + mapPot xs
+
+theorem t5_map_merge_strict (xs ys : List OwnerSite) (hlen : xs.length = ys.length)
+    (hne : List.zipWith mergeSite xs ys ≠ xs) :
+    mapPot (List.zipWith mergeSite xs ys) < mapPot xs := by
+  induction xs generalizing ys with
+  | nil => simp at hne
+  | cons x xs ih =>
+    cases ys with
+    | nil => cases hlen
+    | cons y ys =>
+      simp only [List.length_cons, Nat.succ.injEq] at hlen
+      simp only [List.zipWith, mapPot] at hne ⊢
+      by_cases hh : mergeSite x y = x
+      · rw [hh] at hne ⊢
+        exact Nat.add_lt_add_left (ih ys hlen (fun h => hne (by rw [h]))) _
+      · have hlt := site_change_lt x y hh
+        by_cases ht : List.zipWith mergeSite xs ys = xs
+        · rw [ht]
+          omega
+        · have := ih ys hlen ht
+          omega
+
 end V2Kb4FixedPoint

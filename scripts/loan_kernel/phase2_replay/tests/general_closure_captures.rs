@@ -152,18 +152,17 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
         // L0138：从 Borrow 形参移入闭包。
         (
             "fun f(r: Res) { val a = move { look(r) }; a() }",
-            Some(("MOVE_BORROWED", 36)),
+            Some(("ILLEGAL_OWNED_CAPTURE", 36)),
         ),
     ]);
 }
 
 #[test]
 fn unproven_captures_stay_out_of_scope() {
-    // 体内对 Copyable 捕获的独占借用（L0135）、捕获借用局部（L0164）与 move 闭包捕获借用局部
+    // 捕获借用局部（L0164）与 move 闭包捕获借用局部
     // （L0138/L0164）报告范围外。
     for function in [
         "fun f() { $H borrow val t = h; run({ look(t) }) }",
-        "fun f() { var x = 0; run({ bumpi(&x) }) }",
         "fun f() { $H borrow val t = h; keep(move { look(t) }) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
@@ -173,24 +172,24 @@ fn unproven_captures_stay_out_of_scope() {
 #[test]
 fn direct_assignment_to_an_immutable_or_shared_capture_is_rejected() {
     // SPEC-1041：`val` 局部、`inout` 形参与外层共享捕获在 lambda 体内被直接赋值时保持共享捕获，
-    // 体内由内核在目标名称处报 LOAN_IMMUTABLE（前端 L0134/L0135）；右值移出共享捕获时先报 MOVE_BORROWED。
+    // 仅捕获限制报 IMMUTABLE_CAPTURE（L0135），外层也不可写报 LOAN_IMMUTABLE（L0134）。
     judged(&[
         (
             "fun f(inout x: Int) { run({ x = x + 1 }) }",
-            Some(("LOAN_IMMUTABLE", 28)),
+            Some(("IMMUTABLE_CAPTURE", 28)),
         ),
         (
             "fun f() { var x = 0; run({ run({ x = 2 }) }) }",
-            Some(("LOAN_IMMUTABLE", 33)),
+            Some(("IMMUTABLE_CAPTURE", 33)),
         ),
         // 外层 lambda 已 mutating 捕获 Copyable/MoveOnly `var` 时，内层嵌套 lambda 仍不能越级获得写权限。
         (
             "fun f() { var x = 0; run({ x = 1; run({ x = 2 }) }) }",
-            Some(("LOAN_IMMUTABLE", 40)),
+            Some(("IMMUTABLE_CAPTURE", 40)),
         ),
         (
             "fun f() { var x = Res(1); run({ x = Res(2); run({ x = Res(3) }) }) }",
-            Some(("LOAN_IMMUTABLE", 50)),
+            Some(("IMMUTABLE_CAPTURE", 50)),
         ),
         (
             "fun f() { run({ var x = 0; run({ x = 2 }); pi(x) }) }",
@@ -202,7 +201,7 @@ fn direct_assignment_to_an_immutable_or_shared_capture_is_rejected() {
         ),
         (
             "fun f() { var x = Res(1); run({ run({ x = Res(2) }) }) }",
-            Some(("LOAN_IMMUTABLE", 38)),
+            Some(("IMMUTABLE_CAPTURE", 38)),
         ),
         (
             "fun f() { val x = Res(1); run({ x = Res(2) }) }",
@@ -262,14 +261,14 @@ fn a_nested_lambda_is_projected_with_its_enclosing_body() {
             None,
         ),
         // SPEC-1039：嵌套 lambda 内的赋值交由嵌套 lambda 自身判定（体内局部赋值接受，
-        // 共享捕获的字段/元素写入由内核报 LOAN_IMMUTABLE / MOVE_BORROWED）。
+        // 共享捕获的字段/元素写入由内核报 IMMUTABLE_CAPTURE / MOVE_BORROWED）。
         (
             "fun f() { $H run({ look(h); run({ var y = 1; y = 2 }) }) }",
             None,
         ),
         (
             "fun f() { var b = Box2(Res(1), 2); run({ run({ b.a = Res(3) }) }) }",
-            Some(("LOAN_IMMUTABLE", 47)),
+            Some(("IMMUTABLE_CAPTURE", 47)),
         ),
         (
             "fun f(own a: Res) { var b = Box2(Res(1), 2); run({ run({ b.a = a }) }) }",
@@ -277,7 +276,7 @@ fn a_nested_lambda_is_projected_with_its_enclosing_body() {
         ),
         (
             "fun f() { var xs = mutableListOf(Res(1)); run({ run({ xs[0] = Res(2) }) }) }",
-            Some(("LOAN_IMMUTABLE", 54)),
+            Some(("IMMUTABLE_CAPTURE", 54)),
         ),
     ]);
 }
@@ -289,15 +288,15 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
     judged(&[
         (
             "fun f() { var b = Box2(Res(1), 2); run({ b.n = 3 }) }",
-            Some(("LOAN_IMMUTABLE", 41)),
+            Some(("IMMUTABLE_CAPTURE", 41)),
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); run({ b.a = Res(2) }) }",
-            Some(("LOAN_IMMUTABLE", 41)),
+            Some(("IMMUTABLE_CAPTURE", 41)),
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); val a = { b.n = 3 }; a() }",
-            Some(("LOAN_IMMUTABLE", 45)),
+            Some(("IMMUTABLE_CAPTURE", 45)),
         ),
         (
             "fun f(b: Box2) { run({ b.n = 3 }) }",
@@ -309,7 +308,7 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); run({ b.n = 3; eat(b.a) }) }",
-            Some(("LOAN_IMMUTABLE", 41)),
+            Some(("IMMUTABLE_CAPTURE", 41)),
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); eat(b.a); run({ b.n = 3 }) }",
@@ -334,15 +333,15 @@ fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
     judged(&[
         (
             "fun f() { var h = Res(1); run({ bump(&h) }) }",
-            Some(("LOAN_IMMUTABLE", 37)),
+            Some(("IMMUTABLE_CAPTURE", 37)),
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); run({ bump(&b.a) }) }",
-            Some(("LOAN_IMMUTABLE", 46)),
+            Some(("IMMUTABLE_CAPTURE", 46)),
         ),
         (
             "fun f() { var h = Res(1); val g = Res(2); run({ withi({ look(g) }, &h) }) }",
-            Some(("LOAN_IMMUTABLE", 67)),
+            Some(("IMMUTABLE_CAPTURE", 67)),
         ),
         (
             "fun f() { val h = Res(1); run({ look(h); bump(&h) }); eat(h) }",
@@ -357,13 +356,39 @@ fn an_exclusive_borrow_of_a_shared_capture_is_rejected_in_the_body() {
             Some(("LOAN_IMMUTABLE", 27)),
         ),
     ]);
-    // Copyable 捕获（体内不跟踪）与 move lambda 的捕获仍为范围外。
-    for function in [
-        "fun f() { var x = 0; run({ bumpi(&x) }) }",
-        "fun f() { val h = Res(1); keep(move { bump(&h) }) }",
-    ] {
-        assert!(projected(function).is_err(), "{function}");
-    }
+    // move lambda 的捕获仍为范围外。
+    assert!(projected("fun f() { val h = Res(1); keep(move { bump(&h) }) }").is_err());
+}
+
+#[test]
+fn captures_preserve_the_place_that_determines_writability() {
+    // 可写根在共享捕获后才失去写权限。不可变根和 Borrow 形参则在进入闭包前就不能写。
+    judged(&[
+        (
+            "fun f() { var x = 0; run({ bumpi(&x) }) }",
+            Some(("IMMUTABLE_CAPTURE", 33)),
+        ),
+        (
+            "fun f() { val x = 0; run({ bumpi(&x) }) }",
+            Some(("LOAN_IMMUTABLE", 33)),
+        ),
+        (
+            "fun f() { var x = 0; run({ run({ bumpi(&x) }) }) }",
+            Some(("IMMUTABLE_CAPTURE", 39)),
+        ),
+        (
+            "fun f(b: Box2) { run({ run({ b.n = 3 }) }) }",
+            Some(("LOAN_IMMUTABLE", 29)),
+        ),
+        (
+            "fun f(inout x: Res) { keepm(move { look(x) }) }",
+            Some(("ILLEGAL_OWNED_CAPTURE", 40)),
+        ),
+        (
+            "fun f(own r: Res) { run({ keepm(move { look(r) }) }) }",
+            Some(("ILLEGAL_OWNED_CAPTURE", 44)),
+        ),
+    ]);
 }
 
 #[test]
@@ -409,14 +434,14 @@ fn a_move_only_var_capture_is_replaced_in_the_body() {
             "fun f() { var x = Res(1); run({ eat(x); x = Res(2) }) }",
             Some(("MOVE_BORROWED", 36)),
         ),
-        // SPEC-1040：体内对 mutating 捕获的独占借用与字段写由内核按不可变代理槽报 LOAN_IMMUTABLE（前端 L0135）。
+        // SPEC-1040：体内对 mutating 捕获的独占借用与字段写由内核按不可变代理槽报 IMMUTABLE_CAPTURE（前端 L0135）。
         (
             "fun f() { var x = Res(1); run({ x = Res(2); bump(&x) }) }",
-            Some(("LOAN_IMMUTABLE", 49)),
+            Some(("IMMUTABLE_CAPTURE", 49)),
         ),
         (
             "fun f() { var b = Box2(Res(1), 2); run({ b = Box2(Res(2), 3); b.a = Res(4) }) }",
-            Some(("LOAN_IMMUTABLE", 62)),
+            Some(("IMMUTABLE_CAPTURE", 62)),
         ),
     ]);
 }
@@ -429,27 +454,27 @@ fn an_element_borrow_of_a_shared_capture_is_rejected_in_the_body() {
     judged(&[
         (
             "fun f() { var xs = mutableListOf(Res(1)); run({ bump(&xs[0]) }) }",
-            Some(("LOAN_IMMUTABLE", 53)),
+            Some(("IMMUTABLE_CAPTURE", 53)),
         ),
         (
             "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); bump(&xs[0]) }); look(xs[0]) }",
-            Some(("LOAN_IMMUTABLE", 66)),
+            Some(("IMMUTABLE_CAPTURE", 66)),
         ),
         (
             "fun f(i: Int) { var xs = mutableListOf(Res(1)); run({ bump(&xs[i]) }) }",
-            Some(("LOAN_IMMUTABLE", 59)),
+            Some(("IMMUTABLE_CAPTURE", 59)),
         ),
         (
             "fun f() { val xs = mutableListOf(Res(1)); run({ val k = 0; bump(&xs[k]) }) }",
-            Some(("LOAN_IMMUTABLE", 64)),
+            Some(("IMMUTABLE_CAPTURE", 64)),
         ),
         (
             "fun f() { var ns = mutableListOf(1); run({ bumpi(&ns[0]) }) }",
-            Some(("LOAN_IMMUTABLE", 49)),
+            Some(("IMMUTABLE_CAPTURE", 49)),
         ),
         (
             "fun f() { var xs = mutableListOf(Res(1)); run({ run({ bump(&xs[0]) }) }) }",
-            Some(("LOAN_IMMUTABLE", 59)),
+            Some(("IMMUTABLE_CAPTURE", 59)),
         ),
         (
             "fun f(xs: MutableList<Res>) { run({ bump(&xs[0]) }) }",
@@ -474,11 +499,11 @@ fn an_element_write_through_a_shared_capture_is_rejected_in_the_body() {
     judged(&[
         (
             "fun f() { var xs = mutableListOf(Res(1)); run({ xs[0] = Res(2) }) }",
-            Some(("LOAN_IMMUTABLE", 48)),
+            Some(("IMMUTABLE_CAPTURE", 48)),
         ),
         (
             "fun f() { val xs = mutableListOf(Res(1)); run({ look(xs[0]); xs[0] = Res(2) }); look(xs[0]) }",
-            Some(("LOAN_IMMUTABLE", 61)),
+            Some(("IMMUTABLE_CAPTURE", 61)),
         ),
         (
             "fun f(xs: MutableList<Res>) { run({ xs[0] = Res(2) }) }",
@@ -486,11 +511,11 @@ fn an_element_write_through_a_shared_capture_is_rejected_in_the_body() {
         ),
         (
             "fun f() { val ns = mutableListOf(1); run({ ns[0] = 2 }) }",
-            Some(("LOAN_IMMUTABLE", 43)),
+            Some(("IMMUTABLE_CAPTURE", 43)),
         ),
         (
             "fun f() { val xs = mutableListOf(Res(1)); val a = { xs[0] = Res(2) }; a() }",
-            Some(("LOAN_IMMUTABLE", 52)),
+            Some(("IMMUTABLE_CAPTURE", 52)),
         ),
     ]);
     // 右值或下标提到局部：前端先求右值、右值出错时不报目标，元素赋值的投影先查 receiver，仍为范围外。
@@ -683,7 +708,7 @@ fn a_write_rooted_in_the_body_is_judged_by_the_body() {
         ),
         (
             "fun f() { val b = Box2(Res(1), 2); run({ val c = Box2(Res(2), 3); c.n = 4; b.n = 5 }) }",
-            Some(("LOAN_IMMUTABLE", 75)),
+            Some(("IMMUTABLE_CAPTURE", 75)),
         ),
         (
             "fun f() { val r = Res(1); run({ val c = Box2(Res(2), 3); c.a = r }) }",

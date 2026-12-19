@@ -160,7 +160,7 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
                     }
                     continue;
                 }
-                Op::Move(from) => {
+                Op::Move(from) | Op::MoveCapture(from) => {
                     if *from != local {
                         continue;
                     }

@@ -1,10 +1,9 @@
 //! 借用返回函数体（跨语句借用 P1）：`: borrow T from p` 的返回值只是对 Borrow 形参 `p` 的共享读取。
 //!
-//! 来源合同（L0162/L0164）由前端判定，根级内核不表达。投影只承认前端可证明来源的形状的子集：
-//! 返回值是根恰为 `p` 的字段链，或把这样的字段链交给被调函数 `from` 位置的单层借用调用。
-//! 其余返回值一律报告范围外，不当作读取，否则前端拒绝的来源会被内核接受。
+//! 对以形参为根的字段链及一层借用调用，向内核提交声明来源与实际来源，另投影读取。
+//! 来源不可证明时仍报告范围外，不能仅凭读取合法而接受。
 use super::source::bytes;
-use super::{Builder, Val};
+use super::{Builder, ReturnError, Val};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
@@ -18,7 +17,8 @@ use crate::{
         UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
-use lang_frontend_kernel::input::Root;
+use lang_frontend_kernel::input::{Root, Span};
+use lang_frontend_kernel::return_origin;
 
 /// 作 Borrow 实参的借用调用（见 `borrow_argument`）。
 pub(super) struct BorrowArgument {
@@ -41,7 +41,7 @@ pub(super) struct BorrowReturn {
 /// 借用返回的来源：具名 Borrow 形参，或（只对 carrier 结果）Borrow receiver `this`。
 #[derive(Clone, Copy)]
 pub(super) enum ReturnSource {
-    Parameter(UnitSymbolId),
+    Parameter(UnitSymbolId, Span),
     Receiver,
 }
 
@@ -96,7 +96,7 @@ impl Builder<'_> {
         };
         let source = self.src.symbol_at(at, SymbolKind::ValueParameter)?;
         Ok(BorrowReturn {
-            source: ReturnSource::Parameter(source),
+            source: ReturnSource::Parameter(source, bytes(at)),
             ty,
             carrier,
         })
@@ -125,8 +125,9 @@ impl Builder<'_> {
                     && self.produces_from(inner, contract.source)?
                     && self.proven_producer(inner, &mut Vec::new())?
             }
-            ReturnSource::Parameter(source) if is_call => self.forwards_source(inner, source)?,
-            ReturnSource::Parameter(source) => self.rooted_at(expr, source)?,
+            ReturnSource::Parameter(source, declared) => {
+                self.parameter_return(expr, is_call.then_some(inner), source, declared)?
+            }
             ReturnSource::Receiver => false,
         };
         if !proven {
@@ -146,18 +147,59 @@ impl Builder<'_> {
         Ok(expr)
     }
 
-    /// 表达式是否为根恰为 `source` 的名称或字段链（括号透明）。元素下标、调用结果的成员与
-    /// 遮蔽形参的同名局部都不算。
-    fn rooted_at(&self, expr: ExpressionId, source: UnitSymbolId) -> Result<bool, String> {
-        let Some(root) = self.chain_root(expr)? else {
+    /// 只比较当前函数的形参槽。未跟踪值及 receiver 调用仅沿用原有的同源证明。
+    fn parameter_return(
+        &mut self,
+        expr: ExpressionId,
+        call: Option<ExpressionId>,
+        source: UnitSymbolId,
+        declared: Span,
+    ) -> Result<bool, String> {
+        let argument = match call {
+            Some(call) => {
+                let Some(argument) = self.borrow_call_source(call)? else {
+                    return Ok(false);
+                };
+                argument
+            }
+            None => expr,
+        };
+        let Some(root) = self.chain_root(argument)? else {
             return Ok(false);
         };
-        let refs = self
-            .src
-            .names
-            .references_at(self.src.unit, self.src.expression(root)?.span());
-        Ok(matches!(refs, [reference]
-            if reference.target() == &UnitReferenceTarget::Symbol(source)))
+        let Some(actual) = self.symbol_of(root)? else {
+            return Ok(false);
+        };
+        let parameter = |symbol| {
+            self.symbols.iter().find_map(|&(s, id)| {
+                (s == symbol
+                    && id < self.parameters
+                    && matches!(self.locals[id].root, Root::Shared | Root::Owned))
+                .then_some(id)
+            })
+        };
+        let (Some(expected), Some(local)) = (parameter(source), parameter(actual)) else {
+            return Ok(actual == source);
+        };
+        if let Some(call) = call
+            && (self
+                .src
+                .typed
+                .call(self.src.id(call))
+                .is_some_and(|c| c.receiver().is_some())
+                || self.has_nothing(expr)?)
+        {
+            return Ok(actual == source);
+        }
+        let span = bytes(self.src.expression(expr)?.span());
+        if let Err(failure) = return_origin::check_parameter((expected, declared), (local, span)) {
+            self.return_errors.push(ReturnError {
+                block: self.current,
+                loops: self.loops.iter().map(|item| item.header).collect(),
+                failure,
+            });
+        }
+        Ok(true)
     }
 
     /// 名称或字段链（括号透明）的根名称表达式；其他形状返回 None。
@@ -178,14 +220,6 @@ impl Builder<'_> {
         }
     }
 
-    /// 借用调用是否把根为 `source` 的字段链原样交给被调函数 `from` 位置的形参。
-    fn forwards_source(&self, call: ExpressionId, source: UnitSymbolId) -> Result<bool, String> {
-        match self.borrow_call_source(call)? {
-            Some(argument) => self.rooted_at(argument, source),
-            None => Ok(false),
-        }
-    }
-
     /// carrier 函数体的返回调用是否从 `source` 交付新描述符：carrier 调用（含范围构造
     /// `rangeView`，其合同来源同样是第一个形参），来源实参恰为来源形参名称或 `this` 本身。前端
     /// 生产者证明（`range_producer::candidates`）同样只承认名称与 `this`，不承认字段链或括号。
@@ -201,7 +235,7 @@ impl Builder<'_> {
         let node = self.src.expression(argument)?;
         Ok(match (source, node.payload()) {
             (ReturnSource::Receiver, Expression::This) => true,
-            (ReturnSource::Parameter(symbol), Expression::Name) => matches!(
+            (ReturnSource::Parameter(symbol, _), Expression::Name) => matches!(
                 self.src.names.references_at(self.src.unit, node.span()),
                 [reference] if reference.target() == &UnitReferenceTarget::Symbol(symbol)
             ),

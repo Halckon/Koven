@@ -74,6 +74,10 @@ native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前�
 已有决定与在途复用见[决策盘点](d10-e2-decision-map.md)。0037 编号保留给已有本地
 accepted 候选，未纳入本基线，不在此复制或重新接受。
 
+[0050 分阶段将 lang-frontend-kernel 升级为 Phase 3 所有权诊断权威](proposed/0050-lang-frontend-kernel-production-takeover.md)
+按 ADR-0048“后续升级”条款起草，定义阶段 A（诊断码/完整区间/次要标签与 Kani 审计）→
+阶段 B（范围内诊断切片接管与 LSP 同步）→ 阶段 C（`cleanup` 接管与旧路径退役）的准入门禁与回退合同。
+
 
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。

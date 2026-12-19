@@ -31,8 +31,8 @@ pub(super) fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
 pub(super) struct Operand {
     pub(super) value: ExpressionId,
     pub(super) mode: ParameterMode,
-    /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
-    pub(super) marker: Option<usize>,
+    /// 调用点显式 `&` 的完整区间；前端的独占借用诊断标在 `&` 标记上。
+    pub(super) marker: Option<Span>,
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     pub(super) receiver: bool,
@@ -357,7 +357,13 @@ impl Builder<'_> {
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
                 } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
-                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
+                    self.element_assign(
+                        target,
+                        place.receiver().expression(),
+                        place.index(),
+                        value,
+                        span,
+                    )?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -419,12 +425,12 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
-                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。共享捕获等不可变
-                // `Root::Shared` 槽的直接赋值先移出右值，再经 `Copyable` 的 `Root::Shared` 代理槽
-                // 发出 `Op::Write`：同块右值出错时内核跳过写入先报右值，否则在目标处报
-                // `LOAN_IMMUTABLE`（前端 L0134/L0135）（SPEC-1041）。
-                if !self.locals[to].mutable {
-                    if self.locals[to].root == Root::Shared {
+                // 捕获槽直接赋值先移出右值，同块右值无错才经代理发出写入。
+                // 代理保留外层可写性，区分 L0134 与 L0135。
+                if !self.locals[to].mutable
+                    || matches!(self.locals[to].root, Root::Shared | Root::Captured)
+                {
+                    if matches!(self.locals[to].root, Root::Shared | Root::Captured) {
                         if branched {
                             return Err("general: immutable assign with a branching value".into());
                         }
@@ -436,7 +442,12 @@ impl Builder<'_> {
                             Val::Loan(loan, at) => self.consume_loan(loan, value, at)?,
                             Val::Other => {}
                         }
-                        let proxy = self.copyable_shared_proxy();
+                        let proxy =
+                            if self.locals[to].root == Root::Captured && self.locals[to].mutable {
+                                self.copyable_capture_proxy()
+                            } else {
+                                self.copyable_shared_proxy()
+                            };
                         self.write_whole(target, proxy, Val::Other, span)?;
                         return Ok(());
                     }
@@ -545,7 +556,7 @@ impl Builder<'_> {
                     value: syntax.value,
                     mode: binding.mode(),
                     marker: match syntax.mode_marker {
-                        Some(ParameterModeMarker::Inout(marker)) => Some(marker.start()),
+                        Some(ParameterModeMarker::Inout(marker)) => Some(bytes(marker)),
                         _ => None,
                     },
                     receiver: false,
@@ -649,23 +660,25 @@ impl Builder<'_> {
             // 内核按同一调用中已生效的重叠 Inout 判定（`inown(&c.n, c.m)`）；移动专属字段沿用原有处理。
             // 字段 receiver（`h.p.step()`）首版不投影。
             if !operand.receiver
-                && let Some((local, field, mut at)) = self.field_argument(operand.value)?
+                && let Some((local, field, field_name)) =
+                    self.field_argument(self.ungroup(operand.value)?)?
                 && (operand.mode != ParameterMode::Value
                     || self.types[field.field.ty] == TypeClass::Copyable)
             {
-                // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
-                // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
-                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
-                let name = operand.marker.map(|_| at);
-                if let Some(start) = operand.marker {
-                    at.start = start;
-                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
-                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
-                }
-                if mode == Mode::Inout && self.mutating_captures.contains(&local) {
-                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变代理槽报
-                    // LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                    let proxy = self.shared_proxy(operand.value)?;
+                // 复制只读字段名，借用覆盖完整表达式，显式独占借用标在 &。
+                // 不可用通常标在字段名，唯独不可写的隐式 receiver 先报整段的 L0134。
+                let writable = self.field_writable(local, field.access);
+                let name = (operand.marker.is_some() || mode != Mode::Inout || writable)
+                    .then_some(field_name);
+                let at = match (operand.marker, mode) {
+                    (Some(marker), _) => marker,
+                    (None, Mode::Own) => field_name,
+                    _ => bytes(self.src.expression(operand.value)?.span()),
+                };
+                if mode == Mode::Inout && writable && self.mutating_captures.contains(&local) {
+                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变捕获代理槽报
+                    // IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                    let proxy = self.capture_proxy(operand.value)?;
                     parameters.push(Parameter {
                         ty: self.locals[proxy].ty,
                         mode,
@@ -744,11 +757,14 @@ impl Builder<'_> {
                     Some(_) => Some(self.root_name(operand.value)?),
                     None => None,
                 };
-                if let Some(start) = operand.marker {
-                    at.start = start;
+                if let Some(marker) = operand.marker {
+                    at = marker;
                 }
-                let target_local = if self.mutating_captures.contains(&local) {
-                    self.shared_proxy(operand.value)?
+                // 容器元素的独占访问与容器整根赋值不同。共享捕获阻止元素写入，即使外层是 val。
+                let target_local = if self.mutating_captures.contains(&local)
+                    || self.locals[local].root == Root::Captured
+                {
+                    self.capture_proxy(operand.value)?
                 } else {
                     local
                 };
@@ -819,8 +835,7 @@ impl Builder<'_> {
                     // 同一根的重复保留各开一笔共享借用，互不冲突。
                     reserved.push(*argument);
                 }
-                let at = bytes(self.src.expression(operand.value)?.span());
-                held = self.hold_reserved(&reserved, at);
+                held = self.hold_reserved(&reserved);
                 if let Some(frame) = self.pending.last_mut() {
                     frame.held.clone_from(&held);
                 }
@@ -839,7 +854,7 @@ impl Builder<'_> {
                 if found.copies {
                     continue;
                 }
-                if let Some(Val::Place(local, at)) = self.name(found.root)? {
+                if let Some(Val::Place(local, _)) = self.name(found.root)? {
                     // 按来源链的一级字段保留，与借用局部、`for` 的持有粒度一致。
                     let field = self.first_field(found.chain)?;
                     parameters.push(Parameter {
@@ -848,7 +863,7 @@ impl Builder<'_> {
                     });
                     taken.push(Argument {
                         local,
-                        span: at,
+                        span: bytes(self.src.expression(found.chain)?.span()),
                         field,
                         receiver: false,
                         name: None,
@@ -868,16 +883,16 @@ impl Builder<'_> {
                         && self.class_handle(operand.value)?;
                     // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
                     let name = operand.marker.map(|_| at);
-                    if let Some(start) = operand.marker {
-                        at.start = start;
+                    if let Some(marker) = operand.marker {
+                        at = marker;
                     }
                     let (target_local, target_receiver) = if mode == Mode::Inout
                         && !operand.receiver
                         && self.mutating_captures.contains(&local)
                     {
                         // mutating 捕获仅允许直接整值赋值，对其独占借用或元素写入交由不可变
-                        // 代理槽报 LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                        (self.shared_proxy(operand.value)?, false)
+                        // 捕获代理槽报 IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                        (self.capture_proxy(operand.value)?, false)
                     } else {
                         (local, receiver)
                     };

@@ -457,7 +457,7 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
         ),
         (
             "fun f() { var xs = mutableListOf(R(1)); takel(xs); borrow val l = xs[0] }",
-            Some(("MOVE_UNAVAILABLE", 66)),
+            Some(("LOAN_UNAVAILABLE", 66)),
         ),
         (
             "fun f(xs: MutableList<R>) { borrow val l = xs[0]; look(l) }",
@@ -479,7 +479,7 @@ fn a_borrow_local_of_a_move_only_element_is_an_element_move() {
         ),
         (
             "fun f(c: Boolean) { val xs = mutableListOf(R(1)); takel(xs); while (c) { borrow val l = xs[0] } }",
-            Some(("MOVE_UNAVAILABLE", 88)),
+            Some(("LOAN_UNAVAILABLE", 88)),
         ),
         (
             "fun f() { val xs = mutableListOf(R(1)); loop { borrow val l = xs[0]; break } }",

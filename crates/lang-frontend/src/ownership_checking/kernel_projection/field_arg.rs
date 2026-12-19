@@ -100,13 +100,15 @@ impl Builder<'_> {
         self.field_access(owner, symbol, declaration)
     }
 
-    /// 字段在该根上是否可写，与内核 `check_call` 的判定相同；只用于选择诊断区间的起点。
+    /// 选择字段诊断区间及捕获代理。原本只读的字段须保留其字段权限。
     pub(super) fn field_writable(&self, local: LocalId, access: FieldAccess) -> bool {
         let root = &self.locals[local];
         match access {
             FieldAccess::ReadOnly => false,
-            FieldAccess::Payload => root.root != Root::Shared,
-            FieldAccess::Inline => root.mutable,
+            FieldAccess::Payload => !matches!(root.root, Root::Shared | Root::Captured),
+            FieldAccess::Inline => {
+                matches!(root.root, Root::Owned | Root::Exclusive) && root.mutable
+            }
         }
     }
 

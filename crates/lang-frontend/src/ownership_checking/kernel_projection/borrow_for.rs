@@ -151,12 +151,13 @@ impl Builder<'_> {
             deep,
             closure: None,
         });
+        let origin = super::source::bytes(self.src.expression(chain)?.span());
         let source = Argument {
             local,
             span,
             field,
             receiver: false,
-            name: None,
+            name: Some(origin),
         };
         self.push(
             Op::BorrowOpen {

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，884 份）"]
+subgraph Garchive["已完成（archive，885 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -893,6 +893,7 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1040["S1040<br/>可变捕获在 lambda 体内的独占借用与字段/下标写入投影"]
   S1041["S1041<br/>不可变或共享捕获槽在 lambda 体内的直接赋值投影"]
   S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
+  S1045["S1045<br/>所有权内核影子对照与 V2 接管前评估"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -3357,6 +3358,7 @@ S1041 --> S1042
 | SPEC-1040 | archive | [1040-ownership-shadow-mutating-capture-exclusive-uses.md](1040-ownership-shadow-mutating-capture-exclusive-uses.md) |
 | SPEC-1041 | archive | [1041-ownership-shadow-immutable-and-shared-capture-assign.md](1041-ownership-shadow-immutable-and-shared-capture-assign.md) |
 | SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
+| SPEC-1045 | archive | [1045-kernel-shadow-readiness.md](1045-kernel-shadow-readiness.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

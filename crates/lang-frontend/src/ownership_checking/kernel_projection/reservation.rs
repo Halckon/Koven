@@ -4,12 +4,11 @@
 //! 读取与操作数内的分支照常投影。隐藏借用在该操作数求值后、外层调用之前关闭；操作数内的跳转
 //! 按借用局部的规则随作用域关闭。
 use super::{Builder, borrow_local::Loan};
-use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span};
+use lang_frontend_kernel::input::{Argument, BorrowId, Op};
 
 impl Builder<'_> {
-    /// 在 `reserved` 的各根（或一级字段）上开启隐藏共享借用，返回其编号。`at` 是后续操作数的
-    /// 区间；开启语句的区间从保留它的实参起到该操作数止（内核要求来源落在语句区间内）。
-    pub(super) fn hold_reserved(&mut self, reserved: &[Argument], at: Span) -> Vec<BorrowId> {
+    /// 隐藏借用从被保留的完整实参开始。字段名只用于可用性诊断，不能缩短冲突来源。
+    pub(super) fn hold_reserved(&mut self, reserved: &[Argument]) -> Vec<BorrowId> {
         let mut held = Vec::new();
         for argument in reserved {
             let borrow = self.loans.len();
@@ -29,14 +28,12 @@ impl Builder<'_> {
                     borrow,
                     source: Argument {
                         receiver: false,
+                        name: None,
                         ..*argument
                     },
                     exclusive: false,
                 },
-                Span {
-                    start: argument.span.start.min(at.start),
-                    end: argument.span.end.max(at.end),
-                },
+                argument.span,
             );
             held.push(borrow);
         }

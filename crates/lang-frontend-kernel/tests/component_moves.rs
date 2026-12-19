@@ -198,3 +198,24 @@ fn a_moved_element_has_no_field() {
         Err(Failure::Invalid(_))
     ));
 }
+
+#[test]
+fn an_element_root_name_must_be_a_nonempty_prefix_of_the_index() {
+    let make = |name| {
+        let mut element = component(None, true, 21);
+        if let Op::MoveComponent { place, .. } = &mut element {
+            place.name = Some(name);
+        }
+        input(Root::Owned, vec![Op::Move(0), element])
+    };
+    let root = Span { start: 21, end: 22 };
+    assert!(matches!(check_flow(make(root)), Err(Failure::Reject {
+        code: "MOVE_UNAVAILABLE", span, ..
+    }) if span == root));
+    for (start, end) in [(21, 21), (22, 23), (21, 24), (21, 25)] {
+        assert!(matches!(
+            check_flow(make(Span { start, end })),
+            Err(Failure::Invalid(_))
+        ));
+    }
+}
