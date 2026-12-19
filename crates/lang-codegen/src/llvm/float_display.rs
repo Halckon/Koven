@@ -20,10 +20,10 @@ use inkwell::{
     },
 };
 
-use super::LlvmAdapterError;
+use super::{LlvmAdapterError, runtime::RuntimeAbi, stack_slot::entry_alloca, string::StringView};
 
 /// 最长文本 `-2.2250738585072014E-308` 为 24 字节，另留 NUL 与余量。
-pub(super) const BUFFER_BYTES: u32 = 32;
+const BUFFER_BYTES: u32 = 32;
 
 const DISPLAY: &str = "koven.float.display";
 const CANDIDATE: &str = "koven.float.candidate";
@@ -32,16 +32,27 @@ const ROUNDTRIP: &str = "koven.float.roundtrip";
 const DOUBLE_DIGITS: u64 = 17;
 const FLOAT_DIGITS: u64 = 9;
 
-/// 把 `value`（`Float` 已无损扩展为 `double`）的文本写入调用方 `buffer`，返回字节数（i64）。
-pub(super) fn format_into<'ctx>(
+/// 返回栈上文本，调用方须在当前函数内消费或复制到 String owner。
+pub(super) fn view<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
-    buffer: PointerValue<'ctx>,
+    runtime: &RuntimeAbi<'ctx>,
     value: FloatValue<'ctx>,
     single: bool,
     name: &str,
-) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+) -> Result<StringView<'ctx>, LlvmAdapterError> {
     let context = llvm.get_context();
+    // Float 到 double 的扩展无损；位宽由 single 交给回读判定。
+    let value = if single {
+        builder.build_float_ext(value, context.f64_type(), &format!("{name}.wide"))?
+    } else {
+        value
+    };
+    let buffer = entry_alloca(
+        builder,
+        context.i8_type().array_type(BUFFER_BYTES),
+        &format!("{name}.float"),
+    )?;
     let helper = display_helper(llvm)?;
     let arguments: [BasicMetadataValueEnum<'ctx>; 3] = [
         value.into(),
@@ -51,7 +62,9 @@ pub(super) fn format_into<'ctx>(
             .into(),
         buffer.into(),
     ];
-    integer_call(builder, helper, &arguments, name)
+    let length = integer_call(builder, helper, &arguments, name)?;
+    let length = builder.build_int_cast(length, runtime.size_type(), &format!("{name}.length"))?;
+    Ok(StringView::from_valid_utf8(buffer, length))
 }
 
 fn display_helper<'ctx>(llvm: &LlvmModule<'ctx>) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
