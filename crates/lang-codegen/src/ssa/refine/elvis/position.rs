@@ -189,3 +189,70 @@ pub(super) fn is_safe_call_temporary(
             .and_then(|ty| inputs.concrete(ty))
             == Some(wrapper)
 }
+
+/// N03: Copyable Elvis 右侧允许纯 Copyable 值类/枚举构造回退（如 `Point(0, 0)`、`Color.Red`），
+/// 实参仅限无副作用的 Copyable 字面量或具名读取。
+pub(super) fn copyable_construction_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Some(construction) = inputs.typed.construction(at(source)) else {
+        return false;
+    };
+    if inputs.concrete(construction.result_type()) != Some(payload)
+        || inputs.typed.copyability(payload) != Copyability::Copyable
+    {
+        return false;
+    }
+    let simple_copyable = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            Ok(Expression::Literal(_) | Expression::Name) => {
+                return inputs
+                    .typed
+                    .expression_type(at(expr))
+                    .and_then(|ty| inputs.concrete(ty))
+                    .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::Copyable);
+            }
+            _ => return false,
+        }
+    };
+    match ast.expressions().get(source).map(|node| node.payload()) {
+        Ok(Expression::Call { arguments, .. }) => arguments
+            .iter()
+            .all(|arg| arg.mode_marker.is_none() && simple_copyable(arg.value)),
+        Ok(Expression::Member { .. }) => true,
+        _ => false,
+    }
+}
+
+/// N03: 任意 Copyable 可空左侧配发散右侧（`return` / `break` / `continue` / `error(...)`）。
+pub(super) fn copyable_diverging_elvis(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<UnitTypeId> {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
+        return None;
+    }
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    if inputs.typed.expression_falls_through(at(left)) != Some(true)
+        || inputs.typed.expression_falls_through(at(right)) != Some(false)
+        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
+    {
+        return None;
+    }
+    let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
+    let wrapper = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
+    let types = inputs.typed.types();
+    (types.get(wrapper)
+        == Some(&lang_frontend::type_checking::UnitTypeKind::Nullable(
+            payload,
+        ))
+        && inputs.typed.copyability(wrapper) == Copyability::Copyable)
+        .then_some(payload)
+}

@@ -14,7 +14,10 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
-use position::{is_safe_call_temporary, top_level_value};
+use position::{
+    copyable_construction_fallback, copyable_diverging_elvis, is_safe_call_temporary,
+    top_level_value,
+};
 
 /// A checked bottom-nullable has no non-null payload to store.
 pub(super) fn is_null_only(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
@@ -113,47 +116,14 @@ pub(super) fn null_local_closure(
     }
 }
 
-/// Ordinary value and shared-borrow Int? parameters can provide a Copyable inline value.
+/// Copyable 可空操作数配合发散右侧（`return` / `break` / `continue` / `error(...)`）。
 pub(super) fn returning_scalar_parameter(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<UnitTypeId> {
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ast = inputs.parsed.ast();
-    let types = inputs.typed.types();
-    let node = ast.expressions().get(left).ok()?;
-    if !matches!(node.payload(), Expression::Name)
-        || !matches!(
-            ast.expressions().get(right).ok()?.payload(),
-            Expression::Return { value: None, .. }
-        )
-        || types.get(inputs.return_type) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-        || inputs.typed.expression_falls_through(at(right)) != Some(false)
-        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
-        || inputs.typed.non_null_use(at(left)).is_some()
-    {
-        return None;
-    }
-    let span = node.span();
-    let symbol = inputs.references.get(&(span.start(), span.end()))?;
-    if !inputs
-        .parameters
-        .iter()
-        .zip(&inputs.modes)
-        .any(|(parameter, mode)| {
-            parameter == symbol && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-        })
-    {
-        return None;
-    }
-    let payload = inputs.typed.expression_type(at(expression))?;
-    let wrapper = inputs.typed.expression_type(at(left))?;
-    (types.get(payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-        && types.get(wrapper) == Some(&UnitTypeKind::Nullable(payload))
-        && inputs.typed.copyability(wrapper) == Copyability::Copyable)
-        .then_some(payload)
+    copyable_diverging_elvis(inputs, expression, left, right)
 }
 
 /// A Copyable join using an existing nullable representation and a checked fallback:
@@ -244,7 +214,7 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
             });
-    let call_temporary = scalar
+    let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper)
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
@@ -333,7 +303,13 @@ pub(super) fn copyable_value_join(
         {
             Some(payload)
         }
+        Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
+            Some(payload)
+        }
         Expression::Call { arguments, .. } => {
+            if copyable_construction_fallback(inputs, source, payload) {
+                return Some(payload);
+            }
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.

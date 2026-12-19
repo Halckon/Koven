@@ -77,9 +77,11 @@ impl Builder<'_, '_> {
         let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
             return Err(invalid());
         };
-        if !matches!(self.types.ssa_types.get(wrapper.index()),
-            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }) if *actual == inner)
-        {
+        let inline = matches!(
+            self.types.ssa_types.get(wrapper.index()),
+            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }) if *actual == inner
+        );
+        if !inline && self.types.map_results.get(&wrapper) != Some(&inner) {
             return Err(invalid());
         }
 
