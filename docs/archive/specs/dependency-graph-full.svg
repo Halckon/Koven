@@ -6,7 +6,7 @@
   </defs>
   <rect width="72432" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="68128" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，885 份）</text>
+  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，886 份）</text>
   <rect x="68232" y="30" width="1864" height="8218" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="69164" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="70160" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1557,7 +1557,7 @@
   <path d="M 1764 2946 C 1764 2978, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2964 C 2028 2996, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 3102 C 2028 3134, 1500 3152, 1500 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 68148 101 C 68200 101, 68200 248, 68252 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68028 138 C 68028 170, 13380 188, 13380 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5506,7 +5506,7 @@
   <text x="68028" y="87" text-anchor="middle" font-size="13">SPEC-1045</text>
   <text x="68028" y="105" text-anchor="middle" font-size="13">所有权内核影子对照与 V2 </text>
   <text x="68028" y="123" text-anchor="middle" font-size="13">接管前评估</text>
-  <rect x="68252" y="220" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="68372" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1046</text>
-  <text x="68372" y="261" text-anchor="middle" font-size="13">V2 调用构图与迁移前实验</text>
+  <rect x="13260" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="13380" y="243" text-anchor="middle" font-size="13">SPEC-1046</text>
+  <text x="13380" y="261" text-anchor="middle" font-size="13">V2 调用构图与迁移前实验</text>
 </svg>
