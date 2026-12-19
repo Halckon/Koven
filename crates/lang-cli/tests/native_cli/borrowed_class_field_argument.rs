@@ -1,6 +1,27 @@
 use super::{OsStr, TestDirectory, assert_both_native_entries, fs, run};
 
 #[test]
+fn generic_companion_dispatch_prints_borrowed_fields_without_consuming_receiver() {
+    assert_both_native_entries(
+        r#"interface View {
+    fun print(): Unit
+    fun twice(): Unit { this.print(); this.print() }
+    companion { fun <V: View> see(v: V): Unit { v.twice() } }
+}
+class Label<T>(val id: T, val prefix: String, val text: String): View {
+    override fun print(): Unit { println(this.text); println(prefix) }
+}
+fun main(): Unit {
+    val a = Label(7, "end", "item")
+    View.see(a)
+    println(a.text)
+}
+"#,
+        b"item\nend\nitem\nend\nitem\n",
+    );
+}
+
+#[test]
 fn borrowed_class_field_argument_reuses_parent_across_calls() {
     assert_both_native_entries(
         r#"class C(val s: String) {
