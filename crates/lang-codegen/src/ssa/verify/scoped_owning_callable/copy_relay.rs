@@ -1,6 +1,9 @@
 //! Authenticate the existing physical carrier, not a second ownership ABI.
 use super::*;
-use crate::ssa::model::{ClosureCaptureOperand, Definition, FunctionId};
+use crate::ssa::model::{ClosureCaptureOperand, Definition, InstructionId};
+
+mod ingress;
+pub(super) use ingress::DirectIngressIndex;
 
 fn sole_unit_owner<'a>(
     module: &Module,
@@ -31,7 +34,8 @@ fn sole_unit_owner<'a>(
 pub(super) fn exact_forward(
     module: &Module,
     relay: &Function,
-) -> Option<(FunctionId, ValueId, crate::ssa::model::InstructionId)> {
+    ingress_index: &DirectIngressIndex,
+) -> Option<(ValueId, InstructionId)> {
     let (relay_owner, operations) = sole_unit_owner(module, relay)?;
     let EntityId::Value(owner) = relay_owner else {
         return None;
@@ -93,27 +97,16 @@ pub(super) fn exact_forward(
     {
         return None;
     }
-    let incoming = |target: FunctionId| {
-        module.functions.iter().flat_map(move |caller| {
-            caller.instructions.iter().filter_map(move |instruction| {
-                matches!(instruction.operation, Operation::DirectCall { callee, .. } if callee == target)
-                    .then_some((caller, instruction))
-            })
-        })
-    };
-    let mut terminal_inputs = incoming(*callee);
-    let (terminal_input, terminal_call) = terminal_inputs.next()?;
-    if terminal_inputs.next().is_some()
-        || terminal_input.id() != relay.id()
-        || terminal_call.id != *operation
-    {
+    let terminal_input = ingress_index.unique(*callee)?;
+    if terminal_input.call != *operation || terminal_input.caller != relay.id() {
         return None;
     }
-    let mut relay_inputs = incoming(relay.id());
-    let (driver, ingress) = relay_inputs.next()?;
-    if relay_inputs.next().is_some() || driver.id() == relay.id() || driver.id() == *callee {
+    let relay_input = ingress_index.unique(relay.id())?;
+    let driver = module.function(relay_input.caller)?;
+    if driver.id() == relay.id() || driver.id() == *callee {
         return None;
     }
+    let ingress = driver.instruction(relay_input.call)?;
     let Operation::DirectCall { arguments, .. } = &ingress.operation else {
         return None;
     };
@@ -129,11 +122,7 @@ pub(super) fn exact_forward(
         return None;
     };
     let pack = driver.instruction(pack_id)?;
-    if !driver
-        .block(pack.block)?
-        .instructions
-        .windows(2)
-        .any(|pair| pair == [pack_id, ingress.id])
+    if relay_input.preceding != Some(pack_id)
         || !packed_ingress_matches(
             module,
             driver,
@@ -192,5 +181,5 @@ pub(super) fn exact_forward(
                 bits: 32,
                 signed: true,
             }))
-    .then_some((*callee, owner, *operation))
+    .then_some((owner, *operation))
 }

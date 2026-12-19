@@ -57,6 +57,7 @@ use crate::ssa::model::{
     EntityType, Function, FunctionId, Instruction, LoanId, Module, Operation, Ownership,
     PlaceAccess, PlaceId, ScalarConstant, SsaTypeId, TerminatorKind, ValueId,
 };
+use crate::ssa::verify::scoped_owning_callable::VerifiedCopyRelays;
 
 use super::{
     LlvmAdapterError, aggregate, closure, container,
@@ -133,6 +134,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
     fn lower(
         mut self,
         native_entry: Option<entry::NativeEntryPlan>,
+        copy_relays: &VerifiedCopyRelays,
     ) -> Result<(), LlvmAdapterError> {
         self.declare_functions()?;
         self.runtime
@@ -157,6 +159,7 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     type_map: &self.type_map,
                     runtime: &self.runtime,
                     functions: &self.functions,
+                    copy_relays,
                     debug: self.debug.as_ref(),
                 },
             )
@@ -194,6 +197,7 @@ struct FunctionDependencies<'ctx, 'functions, 'sources> {
     type_map: &'functions TypeMap<'ctx>,
     runtime: &'functions RuntimeAbi<'ctx>,
     functions: &'functions BTreeMap<FunctionId, DeclaredFunction<'ctx>>,
+    copy_relays: &'functions VerifiedCopyRelays,
     debug: Option<&'functions DebugEmitter<'ctx, 'sources>>,
 }
 

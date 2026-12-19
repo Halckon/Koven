@@ -7,7 +7,7 @@ use inkwell::{
 };
 use lang_frontend::source::SourceMap;
 
-use crate::ssa::{model::Program, verify::verify_program};
+use crate::ssa::{model::Program, verify::verify_program_for_lowering};
 
 use super::super::entry::NativeEntryPlan;
 use super::super::{LlvmAdapterError, configure_module, debug, entry, native_target_machine};
@@ -87,8 +87,9 @@ fn lower_verified_module<'ctx>(
     triple: &TargetTriple,
     target_machine: &TargetMachine,
 ) -> Result<LlvmModule<'ctx>, LlvmAdapterError> {
-    verify_program(program).map_err(|error| LlvmAdapterError::InvalidSsa(error.to_string()))?;
-    let [ssa_module] = program.modules.as_slice() else {
+    let verified = verify_program_for_lowering(program)
+        .map_err(|error| LlvmAdapterError::InvalidSsa(error.to_string()))?;
+    let [ssa_module] = verified.program().modules.as_slice() else {
         return Err(LlvmAdapterError::Unsupported(
             "当前 LLVM adapter 只接受一个 SSA module".to_owned(),
         ));
@@ -133,7 +134,7 @@ fn lower_verified_module<'ctx>(
         debug,
         native_entry,
     )?
-    .lower(native_entry)?;
+    .lower(native_entry, verified.copy_relays())?;
     llvm_module
         .verify()
         .map_err(|error| LlvmAdapterError::Verify(error.to_string()))?;

@@ -415,27 +415,6 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         results: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
         let packed = std::mem::take(&mut self.scoped_slots);
-        if packed[0].is_none() {
-            let owner = crate::ssa::verify::scoped_owning_callable::checked_copy_relay_operand(
-                self.module,
-                self.function,
-                callee,
-                arguments,
-            )
-            .ok_or_else(|| unsupported("missing verified caller slot"))?;
-            if packed[1].is_some() {
-                return Err(unsupported("mixed fresh and forwarded scoped slots"));
-            }
-            let selected = self.struct_value(owner)?;
-            // The original caller still owns the only raw backing lifetime.
-            // Reuse this exact descriptor without new storage or retirement.
-            return self.emit_scoped_unit_call(
-                callee,
-                arguments,
-                results,
-                [Some((owner, selected)), None],
-            );
-        }
         let operands = packed
             .each_ref()
             .map(|slot| slot.as_ref().map(|slot| (slot.slot, slot.value)));
@@ -453,6 +432,21 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
             )?;
         }
         Ok(())
+    }
+
+    pub(super) fn lower_scoped_copy_relay_call(
+        &self,
+        callee: FunctionId,
+        arguments: &[EntityId],
+        results: &[ValueId],
+        owner: ValueId,
+    ) -> Result<(), LlvmAdapterError> {
+        if self.scoped_slots.iter().any(Option::is_some) {
+            return Err(unsupported("mixed fresh and forwarded scoped slots"));
+        }
+        let selected = self.struct_value(owner)?;
+        // The originally verified caller still owns the raw backing lifetime.
+        self.emit_scoped_unit_call(callee, arguments, results, [Some((owner, selected)), None])
     }
 
     /// Emit just the existing authenticated ABI edge, without retiring storage.

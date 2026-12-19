@@ -6,8 +6,8 @@ mod rhs;
 
 use super::{VerifyError, VerifyErrorKind, VerifyLocation};
 use crate::ssa::model::{
-    ClosureCaptureMode, EntityId, EntityType, Function, Module, Operation, ScopedOwningBody,
-    SsaTypeId, SsaTypeKind, TerminatorKind, ValueId,
+    ClosureCaptureMode, EntityId, EntityType, Function, InstructionId, Module, Operation,
+    ScopedOwningBody, SsaTypeId, SsaTypeKind, TerminatorKind, ValueId,
 };
 
 fn carrier_type(module: &Module, ty: SsaTypeId) -> bool {
@@ -193,20 +193,30 @@ fn packed_ingress_matches(module: &Module, caller: &Function, edge: PackedIngres
         && pack.results.as_slice() == [edge.owner]
 }
 
-pub(crate) fn checked_copy_relay_operand(
-    module: &Module,
-    relay: &Function,
-    callee: crate::ssa::model::FunctionId,
-    arguments: &[EntityId],
-) -> Option<ValueId> {
-    let (target, owner, _) = copy_relay::exact_forward(module, relay)?;
-    (target == callee && arguments == [EntityId::Value(owner)]).then_some(owner)
+/// Exact verified forward instructions, keyed by the module-qualified
+/// instruction identity (which also includes the caller).
+#[derive(Default)]
+pub(crate) struct VerifiedCopyRelays(std::collections::BTreeMap<InstructionId, ValueId>);
+
+impl VerifiedCopyRelays {
+    pub(crate) fn owner(&self, instruction: InstructionId) -> Option<ValueId> {
+        self.0.get(&instruction).copied()
+    }
+
+    pub(super) fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
 }
 
-pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyError>) {
+pub(in crate::ssa) fn verify_scopes(
+    module: &Module,
+    errors: &mut Vec<VerifyError>,
+) -> VerifiedCopyRelays {
+    let mut relays = VerifiedCopyRelays::default();
     if module.scoped_owning_callable_type().is_none() {
-        return;
+        return relays;
     }
+    let ingress = copy_relay::DirectIngressIndex::build(module);
     let ct = |ty| carrier_type(module, ty);
     let sig = |signature: &crate::ssa::model::CallableSignature| {
         signature.returns.iter().copied().any(ct)
@@ -274,7 +284,10 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
             continue;
         }
         let worker = workers.map(|ids| ids[0]);
-        let relay = worker.and_then(|_| copy_relay::exact_forward(module, function));
+        let relay = worker.and_then(|_| copy_relay::exact_forward(module, function, &ingress));
+        if let Some((owner, instruction)) = relay {
+            relays.0.insert(instruction, owner);
+        }
         if function.return_types.iter().copied().any(ct)
             || function.receiver.is_some_and(|receiver| ct(receiver.semantic_type()))
             || (relay.is_none() && worker.is_some_and(|param| {
@@ -366,7 +379,7 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
                     ..
                 } if arguments.iter().copied().any(carrier) => {
                     (worker.is_none() && sealed_calls.contains(&instruction.id)
-                        || relay.is_some_and(|(_, _, forward)| instruction.id == forward))
+                        || relay.is_some_and(|(_, forward)| instruction.id == forward))
                         && instruction.results.is_empty()
                 }
                 Operation::FunctionAddress { target }
@@ -405,6 +418,7 @@ pub(in crate::ssa) fn verify_scopes(module: &Module, errors: &mut Vec<VerifyErro
             }
         }
     }
+    relays
 }
 
 #[cfg(test)]
