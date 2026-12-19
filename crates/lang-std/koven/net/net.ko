@@ -596,6 +596,11 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun read(inout buffer: Array<UByte>, timeout: Duration): Result<Int, NetError> =
         netTimedReadInto(this.handle, &buffer, timeout.inWholeNanoseconds)
 
+    // NET3：区间规则同 read(buffer, start, end)，时限规则同 read(buffer, timeout)；越界先于时限返回
+    // InvalidInput，空区间返回 Ok(0)、不等待；到期时数组（区间内外）都不变、不消费字节。
+    public fun read(inout buffer: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Int, NetError> =
+        netTimedReadRangeInto(this.handle, &buffer, start, end, timeout.inWholeNanoseconds)
+
     // 一次发送，可能短写；成功必有正进度。空数组返回 Ok(0)，不调用宿主。
     public fun write(bytes: Array<UByte>): Result<Int, NetError> = netWriteOnce(this.handle, bytes)
 
@@ -607,6 +612,10 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun write(bytes: Array<UByte>, timeout: Duration): Result<Int, NetError> =
         netTimedWriteOnce(this.handle, bytes, timeout.inWholeNanoseconds)
 
+    // NET3：只发送 bytes[start, end)，其余同 write(bytes, timeout)；越界先于时限，空区间返回 Ok(0)。
+    public fun write(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Int, NetError> =
+        netTimedWriteRangeOnce(this.handle, bytes, start, end, timeout.inWholeNanoseconds)
+
     // 发送全部字节；Err 时可能已有前缀交给宿主，调用方不能据此整块重发。
     public fun writeAll(bytes: Array<UByte>): Result<Unit, NetError> = netWriteEvery(this.handle, bytes)
 
@@ -617,6 +626,10 @@ public value class TcpStream(private val handle: NetHandle) {
     // NET3：时限覆盖整个调用；TimedOut 时可能已有前缀交给宿主，长度不报告。
     public fun writeAll(bytes: Array<UByte>, timeout: Duration): Result<Unit, NetError> =
         netTimedWriteEvery(this.handle, bytes, timeout.inWholeNanoseconds)
+
+    // NET3：发送 bytes[start, end) 的全部字节，其余同 writeAll(bytes, timeout)；越界先于时限，空区间返回 Ok。
+    public fun writeAll(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Unit, NetError> =
+        netTimedWriteRangeEvery(this.handle, bytes, start, end, timeout.inWholeNanoseconds)
 
     // 只关写方向；流仍可读，不代替 close。
     public fun shutdownWrite(): Result<Unit, NetError> = netShutdownWriting(this.handle)
@@ -855,16 +868,24 @@ private fun netTimedAccept(handle: NetHandle, timeoutNanos: Long): Result<TcpStr
 
 // 到期时数组不变、不消费字节；空数组返回 Ok(0)，不等待。
 private fun netTimedReadInto(handle: NetHandle, inout buffer: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> {
-    if (buffer.size == 0) {
+    // 区间端点先读出：独占借用数组期间不能再读它的 size。
+    val size = buffer.size
+    return netTimedReadRangeInto(handle, &buffer, 0, size, timeoutNanos)
+}
+
+// 区间检查先于时限；空区间返回 Ok(0)，不等待；到期时区间内外都不变。
+private fun netTimedReadRangeInto(handle: NetHandle, inout buffer: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Int, NetError> {
+    if (!netRangeValid(buffer.size, start, end)) {
+        return Err(netRangeError("TcpStream.read", null))
+    }
+    if (start == end) {
         return Ok(0)
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.read", null))
     }
-    // 区间端点先读出：独占借用数组期间不能再读它的 size。
-    val size = buffer.size
-    val count = netReadTimed(handle, &buffer, 0, size, deadline)
+    val count = netReadTimed(handle, &buffer, start, end, deadline)
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "TcpStream.read", null))
     }
@@ -872,15 +893,22 @@ private fun netTimedReadInto(handle: NetHandle, inout buffer: Array<UByte>, time
 }
 
 // 一旦有进度即返回 Ok(n)（短写合法）；到期且无进度时未发送任何字节。空数组返回 Ok(0)。
-private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> {
-    if (bytes.size == 0) {
+private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> =
+    netTimedWriteRangeOnce(handle, bytes, 0, bytes.size, timeoutNanos)
+
+// 区间检查先于时限；空区间返回 Ok(0)，不等待。
+private fun netTimedWriteRangeOnce(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Int, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("TcpStream.write", null))
+    }
+    if (start == end) {
         return Ok(0)
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.write", null))
     }
-    val count = netWriteTimed(handle, bytes, 0, bytes.size, deadline)
+    val count = netWriteTimed(handle, bytes, start, end, deadline)
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "TcpStream.write", null))
     }
@@ -888,17 +916,24 @@ private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNan
 }
 
 // 时限覆盖整个调用：各次发送共用同一截止时间；到期时可能已有前缀交给宿主，长度不报告。
-private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Unit, NetError> {
-    if (bytes.size == 0) {
+private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Unit, NetError> =
+    netTimedWriteRangeEvery(handle, bytes, 0, bytes.size, timeoutNanos)
+
+// 区间检查先于时限；空区间返回 Ok，不等待。从 start 起只推进已确认的字节数。
+private fun netTimedWriteRangeEvery(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Unit, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("TcpStream.writeAll", null))
+    }
+    if (start == end) {
         return Ok(netClosed())
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.writeAll", null))
     }
-    var sent = 0
-    while (sent < bytes.size) {
-        val count = netWriteTimed(handle, bytes, sent, bytes.size, deadline)
+    var sent = start
+    while (sent < end) {
+        val count = netWriteTimed(handle, bytes, sent, end, deadline)
         if (count < 0L) {
             return Err(netStatusError(count.toInt(), "TcpStream.writeAll", null))
         }

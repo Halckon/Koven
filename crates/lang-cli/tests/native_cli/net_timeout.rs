@@ -65,6 +65,11 @@ fn connected_receive_timeout_keeps_the_buffer_and_the_later_peer_datagram_on_bot
     assert_program("timeout_connected_receive");
 }
 
+#[test]
+fn range_timeouts_check_the_range_first_and_touch_only_the_range_on_both_entries() {
+    assert_program("timeout_range");
+}
+
 /// 低于 100 轮 connect 超时会累积的描述符数；stdin/stdout/stderr 之外只够少量同时打开的 socket。
 const DESCRIPTOR_LIMIT: u64 = 32;
 
