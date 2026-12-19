@@ -505,13 +505,14 @@ impl Builder<'_> {
                 // 以名称调用跟踪槽或借用局部中的函数值（`g()`）同样读取它；声明名称不是值。
                 self.read_expr(callee)?;
             }
-            // 外层调用自身返回借用时，前端不放行其实参中的借用调用（L0164）。
+            // 外层调用自身返回借用时，前端不放行其实参中的借用调用（L0164）；`println` 同源码声明一样
+            // 接受借用调用实参（前端 `borrow_call_use` 的 `outer.prints_line()`）。
             let free = call.receiver().is_none()
                 && matches!(call.result_source(), CallableResultSource::Owned)
-                && matches!(
+                && (matches!(
                     call.target(),
                     UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-                );
+                ) || call.prints_line());
             let mut by_argument: Vec<_> = call.arguments().to_vec();
             by_argument.sort_by_key(|binding| binding.argument_index());
             if by_argument.len() != arguments.len() {

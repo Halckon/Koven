@@ -165,3 +165,121 @@ fn with_value_borrows_the_map_while_its_action_runs() {
         ),
     ]);
 }
+
+const RECEIVER_PRE: &str = "class R(val id: Int)\n\
+class Holder<T>(val item: T) {\n\
+    fun get(): borrow T from this = this.item\n\
+    fun getWith(inout n: Int): borrow T from this = this.item\n\
+}\n\
+class PairH(val left: Holder<String>, var right: R)\n\
+fun eatH(own h: Holder<String>): Unit {}\n\
+fun lookS(s: String): Unit {}\n\
+fun viewS(h: Holder<String>): borrow String from h = h.item\n\
+fun viewSWith(h: Holder<String>, inout n: Int): borrow String from h = h.item\n\
+fun both(s: String, own h: Holder<String>): Unit {}\n\
+fun bothI(i: Int, own h: Holder<Int>): Unit {}\n\
+fun bothIN(i: Int?, own h: Holder<Int>): Unit {}\n\
+fun bothP(s: String, inout r: R): Unit {}\n";
+
+fn receiver_projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
+    let source = format!("{RECEIVER_PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project_with_standard(&source, "receiver_case.ko", "f")?;
+    assert!(projection.tracked > 0, "{function}");
+    match projection.check() {
+        Ok(()) => Ok(None),
+        Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+#[test]
+fn receiver_borrow_return_and_println_match_frontend() {
+    for (function, expected) in [
+        ("fun f() { val h = Holder(\"x\"); println(h.get()) }", None),
+        ("fun f() { val h = Holder(\"x\"); lookS(h.get()) }", None),
+        ("fun f(h: Holder<String>) { println(viewS(h)) }", None),
+        (
+            "fun f() { val h = Holder(\"x\"); borrow val s = h.get(); println(s) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Holder(\"x\"); borrow val s = h.get(); println(s); eatH(h) }",
+            None,
+        ),
+        (
+            "fun f() { var n = 0; val h = Holder(\"x\"); borrow val s = h.getWith(&n); println(s) }",
+            None,
+        ),
+        (
+            "fun f(inout h: Holder<String>) { borrow val s = h.get(); println(s) }",
+            None,
+        ),
+        (
+            "fun f() { val h = Holder(\"x\"); borrow val b = h; borrow val s = b.get(); println(s) }",
+            None,
+        ),
+        (
+            "fun f() { val p = PairH(Holder(\"x\"), R(1)); bothP(p.left.get(), &p.right) }",
+            None,
+        ),
+        (
+            "fun f() { val p = PairH(Holder(\"x\"), R(1)); borrow val s = p.left.get(); bothP(s, &p.right) }",
+            None,
+        ),
+        (
+            "fun f(h: Holder<String>): borrow String from h = h.get()",
+            None,
+        ),
+        ("fun f() { val h = Holder(1); bothIN(h.get(), h) }", None),
+        // L0135 `h`：同一调用里借用 receiver 的返回结果并移出 receiver。
+        (
+            "fun f() { val h = Holder(\"x\"); both(h.get(), h) }",
+            Some(("LOAN_CONFLICT", 45)),
+        ),
+        // L0131 `h`：移出后再经 receiver 借用返回传给 `println`。
+        (
+            "fun f() { val h = Holder(\"x\"); eatH(h); println(h.get()) }",
+            Some(("LOAN_UNAVAILABLE", 48)),
+        ),
+        // L0131 `h`：移出后再经参数借用返回传给 `println`。
+        (
+            "fun f(own h: Holder<String>) { eatH(h); println(viewS(h)) }",
+            Some(("LOAN_UNAVAILABLE", 54)),
+        ),
+        // L0135 `h`：借用局部存活期间移出 receiver。
+        (
+            "fun f() { val h = Holder(\"x\"); borrow val s = h.get(); eatH(h); println(s) }",
+            Some(("LOAN_CONFLICT", 60)),
+        ),
+        // L0135 `h`：经派生借用局部调用 `get()` 期间移出根对象。
+        (
+            "fun f() { val h = Holder(\"x\"); borrow val b = h; borrow val s = b.get(); eatH(h); println(s) }",
+            Some(("LOAN_CONFLICT", 78)),
+        ),
+        // L0135 `h`：不发生可空复制时 Copyable 借用结果仍持有 receiver。
+        (
+            "fun f() { val h = Holder(1); bothI(h.get(), h) }",
+            Some(("LOAN_CONFLICT", 44)),
+        ),
+    ] {
+        assert_eq!(receiver_projected(function), Ok(expected), "{function}");
+    }
+}
+
+#[test]
+fn receiver_borrow_return_unsupported_forms_stay_out_of_scope() {
+    for function in [
+        "fun f() { var n = 0; val h = Holder(\"x\"); lookS(h.getWith(&n)) }",
+        "fun f(inout h: Holder<String>) { println(h.get()) }",
+        "fun f() { println(Holder(\"x\").get()) }",
+        "fun f(c: Boolean) { val h = Holder(\"x\"); if (c) { println(h.get()) } }",
+        "fun f() { val h = Holder(\"x\"); val s = h.get(); println(s) }",
+        "fun f() { val hh = Holder(Holder(\"x\")); println(hh.get().get()) }",
+        "fun f(h: Holder<String>) { var n = 0; println(viewSWith(h, &n)) }",
+        "fun f(inout h: Holder<String>) { println(viewS(h)) }",
+        "fun f(h: Holder<String>, own h2: Holder<String>): borrow String from h = h2.get()",
+    ] {
+        assert!(receiver_projected(function).is_err(), "{function}");
+    }
+}
