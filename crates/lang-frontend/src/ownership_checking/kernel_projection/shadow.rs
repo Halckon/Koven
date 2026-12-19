@@ -6,7 +6,7 @@
 //! 还要核对内核拒绝码映射到对应的前端诊断码。
 use super::{Projection, project_function};
 use crate::{
-    diagnostic::{Diagnostic, Severity, codes},
+    diagnostic::{Diagnostic, DiagnosticDetail, Severity, codes},
     name_resolution::{CompilationUnitNames, SourceUnitInput, SymbolKind},
     source::{SourceId, SourceMap},
     type_checking::CompilationUnitTypes,
@@ -21,20 +21,18 @@ const FRONTEND_UNSUPPORTED: [&str; 3] = [
     codes::UNSUPPORTED_LEGACY_RECEIVER,
 ];
 
-/// 内核拒绝码对应的前端语义诊断码集合。
-///
-/// 说明：在内核拆分 `ILLEGAL_OWNED_CAPTURE` 与 `IMMUTABLE_CAPTURE` 之前（见 ADR-0049 草案），
-/// `MOVE_BORROWED` 兼容 `L0133`/`L0138`，`LOAN_IMMUTABLE` 兼容 `L0134`/`L0135`（共享捕获代理槽）。
+/// 内核拒绝码到前端语义诊断码的严格 1-to-1 映射（ADR-0049 阶段 A）。
 #[must_use]
 pub fn expected_frontend_codes(kernel_code: &str) -> &'static [&'static str] {
     match kernel_code {
         "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => &[codes::USE_AFTER_MOVE],
         "MOVE_COMPONENT" => &[codes::PARTIAL_MOVE],
-        "MOVE_BORROWED" => &[codes::MOVE_FROM_BORROWED_BINDING, codes::ILLEGAL_OWNED_CAPTURE],
-        "LOAN_IMMUTABLE" => &[codes::IMMUTABLE_INOUT_PLACE, codes::LOAN_CONFLICT],
-        "LOAN_CONFLICT" => &[codes::LOAN_CONFLICT],
+        "MOVE_BORROWED" => &[codes::MOVE_FROM_BORROWED_BINDING],
+        "LOAN_IMMUTABLE" => &[codes::IMMUTABLE_INOUT_PLACE],
+        "LOAN_CONFLICT" | "IMMUTABLE_CAPTURE" => &[codes::LOAN_CONFLICT],
         "MOVE_ELEMENT" => &[codes::MOVE_FROM_CONTAINER_ELEMENT],
         "CLOSURE_ESCAPE" => &[codes::BORROWED_CLOSURE_ESCAPE],
+        "ILLEGAL_OWNED_CAPTURE" => &[codes::ILLEGAL_OWNED_CAPTURE],
         _ => &[],
     }
 }
@@ -77,6 +75,17 @@ pub enum ShadowOutcome {
         /// 落在同一主区间的前端诊断码列表。
         frontend_codes: Vec<String>,
     },
+    /// 双方在同一完整主区间与诊断码都拒绝，但内核冲突来源次级区间 `conflict` 未匹配前端任何标签。
+    ConflictDiffers {
+        /// 内核拒绝码。
+        kernel_code: &'static str,
+        /// 内核主区间的 `(start, end)` 字节偏移。
+        kernel: (usize, usize),
+        /// 内核冲突来源次级区间的 `(start, end)` 字节偏移。
+        kernel_conflict: (usize, usize),
+        /// 同主区间、同诊断码的前端诊断次级标签区间列表。
+        frontend_labels: Vec<(usize, usize)>,
+    },
     /// 投影成功但内核报告不支持或输入无效：投影产出了内核不接受的输入，计为分歧（离线语料对照
     /// 的 `kernel_unsupported` / `kernel_invalid`）。
     KernelFailed {
@@ -93,7 +102,7 @@ pub enum ShadowOutcome {
 }
 
 impl ShadowOutcome {
-    /// 是否为分歧（静默丢失、内核更严、区间不同、诊断码不同或内核失败）。
+    /// 是否为分歧（静默丢失、内核更严、区间不同、诊断码不同、冲突来源不同或内核失败）。
     #[must_use]
     pub const fn is_divergence(&self) -> bool {
         matches!(
@@ -102,6 +111,7 @@ impl ShadowOutcome {
                 | Self::KernelStricter { .. }
                 | Self::SpanDiffers { .. }
                 | Self::CodeDiffers { .. }
+                | Self::ConflictDiffers { .. }
                 | Self::KernelFailed { .. }
         )
     }
@@ -131,6 +141,7 @@ enum Kernel {
         code: &'static str,
         start: usize,
         end: usize,
+        conflict: Option<(usize, usize)>,
     },
     OutOfScope(String),
     /// 投影成功但内核不支持或判为无效。
@@ -209,10 +220,16 @@ fn kernel_result(projection: Result<Projection, String>) -> Kernel {
         Ok(projection) if projection.tracked == 0 => Kernel::Trivial,
         Ok(projection) => match projection.check() {
             Ok(()) => Kernel::Accept,
-            Err(Failure::Reject { code, span, .. }) => Kernel::Reject {
+            Err(Failure::Reject {
+                code,
+                span,
+                conflict,
+                ..
+            }) => Kernel::Reject {
                 code,
                 start: span.start,
                 end: span.end,
+                conflict: conflict.map(|c| (c.start, c.end)),
             },
             Err(Failure::Unsupported(reason)) => Kernel::Failed(format!("unsupported: {reason}")),
             Err(Failure::Invalid(reason)) => Kernel::Failed(format!("invalid: {reason}")),
@@ -226,6 +243,7 @@ struct FrontendDiag {
     end: usize,
     code: String,
     unsupported: bool,
+    labels: Vec<(usize, usize)>,
 }
 
 impl KernelVerdicts {
@@ -235,23 +253,40 @@ impl KernelVerdicts {
         self.functions
             .into_iter()
             .map(|f| {
-                // 函数区间内前端 Error 诊断的完整区间、诊断码及是否属于前端自身不支持。
+                // 函数区间内前端 Error 诊断的完整区间、诊断码、同源文件次级标签及是否属于前端自身不支持。
                 let mut inside: Vec<FrontendDiag> = diagnostics
                     .iter()
                     .filter(|d| d.severity() == Severity::Error)
-                    .map(|d| (d.primary_span(), d.code().to_string()))
-                    .filter(|(span, _)| {
+                    .filter(|d| {
+                        let span = d.primary_span();
                         span.source_id() == f.source
                             && f.start <= span.start()
                             && span.start() < f.end
                     })
-                    .map(|(span, code)| {
+                    .map(|d| {
+                        let span = d.primary_span();
+                        let code = d.code().to_string();
                         let unsupported = FRONTEND_UNSUPPORTED.contains(&code.as_str());
+                        let mut labels: Vec<(usize, usize)> = d
+                            .details()
+                            .iter()
+                            .filter_map(|detail| match detail {
+                                DiagnosticDetail::Label(label)
+                                    if label.span().source_id() == f.source =>
+                                {
+                                    Some((label.span().start(), label.span().end()))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        labels.sort_unstable();
+                        labels.dedup();
                         FrontendDiag {
                             start: span.start(),
                             end: span.end(),
                             code,
                             unsupported,
+                            labels,
                         }
                     })
                     .collect();
@@ -284,7 +319,12 @@ fn outcome(kernel: Kernel, inside: &[FrontendDiag]) -> ShadowOutcome {
                 frontend: frontend.start,
             },
         },
-        Kernel::Reject { code, start, end } => {
+        Kernel::Reject {
+            code,
+            start,
+            end,
+            conflict,
+        } => {
             if rejects.is_empty() {
                 return ShadowOutcome::KernelStricter {
                     code,
@@ -306,18 +346,41 @@ fn outcome(kernel: Kernel, inside: &[FrontendDiag]) -> ShadowOutcome {
                 };
             }
             let expected = expected_frontend_codes(code);
-            if same_span
-                .iter()
-                .any(|d| d.unsupported || expected.contains(&d.code.as_str()))
-            {
-                ShadowOutcome::Agree { rejected: true }
-            } else {
-                ShadowOutcome::CodeDiffers {
+            let matching: Vec<&FrontendDiag> = same_span
+                .into_iter()
+                .filter(|d| d.unsupported || expected.contains(&d.code.as_str()))
+                .collect();
+            if matching.is_empty() {
+                return ShadowOutcome::CodeDiffers {
                     kernel_code: code,
                     kernel: (start, end),
-                    frontend_codes: same_span.iter().map(|d| d.code.clone()).collect(),
-                }
+                    frontend_codes: inside
+                        .iter()
+                        .filter(|d| d.start == start && d.end == end)
+                        .map(|d| d.code.clone())
+                        .collect(),
+                };
             }
+            if let Some(expected_conflict) = conflict
+                && !matching.iter().any(|d| d.unsupported)
+                && !matching
+                    .iter()
+                    .any(|d| d.labels.contains(&expected_conflict))
+            {
+                let mut frontend_labels: Vec<(usize, usize)> = matching
+                    .iter()
+                    .flat_map(|d| d.labels.iter().copied())
+                    .collect();
+                frontend_labels.sort_unstable();
+                frontend_labels.dedup();
+                return ShadowOutcome::ConflictDiffers {
+                    kernel_code: code,
+                    kernel: (start, end),
+                    kernel_conflict: expected_conflict,
+                    frontend_labels,
+                };
+            }
+            ShadowOutcome::Agree { rejected: true }
         }
     }
 }

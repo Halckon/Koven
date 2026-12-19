@@ -171,7 +171,9 @@ fn finish_flags(
             };
             match &stmt.op {
                 Op::Init(owner) | Op::ReplaceFresh(owner) => write(*owner, true),
-                Op::Move(owner) | Op::StorageDead(owner) => write(*owner, false),
+                Op::Move(owner) | Op::MoveCapture(owner) | Op::StorageDead(owner) => {
+                    write(*owner, false)
+                }
                 Op::ReplaceFrom { source, to } => {
                     if source.local != *to {
                         write(source.local, false);

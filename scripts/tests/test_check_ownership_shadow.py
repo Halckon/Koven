@@ -27,7 +27,14 @@ class ParseTest(unittest.TestCase):
         )
 
     def test_every_divergence_kind_is_listed(self):
-        for kind in ("silent-loss", "kernel-stricter L0131", "span-differs", "code-differs", "kernel-failed"):
+        for kind in (
+            "silent-loss",
+            "kernel-stricter L0131",
+            "span-differs",
+            "code-differs",
+            "conflict-differs",
+            "kernel-failed",
+        ):
             text = (
                 "ownership-shadow: functions=1 agree=0 divergences=1 out_of_scope=0 frontend_unsupported=0\n"
                 f"ownership-shadow: a.ko:1:1 f {kind} x\n"

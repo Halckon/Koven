@@ -71,6 +71,7 @@ impl Builder<'_> {
         &mut self,
         symbol: UnitSymbolId,
         initializer: ExpressionId,
+        borrow_span: Span,
         span: Span,
     ) -> Result<(), String> {
         // 循环体内的借用局部（Guide v0.94 R-loop，SPEC-1021）同样投影：作用域出口逐轮关闭，内核在
@@ -148,12 +149,17 @@ impl Builder<'_> {
             deep,
             closure: None,
         });
+        let origin = if is_call {
+            bytes(self.src.expression(chain)?.span())
+        } else {
+            borrow_span
+        };
         let source = Argument {
             local,
             span: at,
             field,
             receiver: false,
-            name: None,
+            name: Some(origin),
         };
         self.push(
             Op::BorrowOpen {
@@ -465,6 +471,16 @@ impl Builder<'_> {
     /// 消费它（`Op::Move` / `Mode::Own`）由内核报 `MOVE_BORROWED`（L0133），独占借用它（`Mode::Inout`）
     /// 由内核报 `LOAN_IMMUTABLE`（L0134）。
     pub(super) fn shared_proxy(&mut self, expr: ExpressionId) -> Result<LocalId, String> {
+        self.immutable_proxy(expr, Root::Shared)
+    }
+
+    /// 为闭包体内的捕获限制（mutating 捕获的字段/元素独占借用）建一个 `Root::Captured` 代理槽，
+    /// 由内核报 `IMMUTABLE_CAPTURE`（前端 L0135）。
+    pub(super) fn capture_proxy(&mut self, expr: ExpressionId) -> Result<LocalId, String> {
+        self.immutable_proxy(expr, Root::Captured)
+    }
+
+    fn immutable_proxy(&mut self, expr: ExpressionId, root: Root) -> Result<LocalId, String> {
         let ty = self
             .src
             .typed
@@ -474,9 +490,9 @@ impl Builder<'_> {
         let ty = self.type_index(ty, class);
         self.locals.push(Local {
             ty,
-            mutable: false,
+            mutable: root == Root::Captured,
             scoped: false,
-            root: Root::Shared,
+            root,
         });
         let local = self.locals.len() - 1;
         // 在入口块首部初始化，保证所有可达路径均已初始化且不在循环中重复初始化。
@@ -491,9 +507,19 @@ impl Builder<'_> {
     }
 
     /// 为不可变写入（`Op::Write`）建一个 `Copyable` 的 `Root::Shared` 代理槽并在入口块初始化
-    /// （SPEC-1040、SPEC-1041）：内核对 `Op::Write` 自动遵守“同块右值已拒绝时跳过目标检查”规则，
-    /// 否则在目标区间报 `LOAN_IMMUTABLE`（前端 L0134/L0135）。
+    /// （SPEC-1041）：内核对 `Op::Write` 自动遵守“同块右值已拒绝时跳过目标检查”规则，
+    /// 否则在目标区间报 `LOAN_IMMUTABLE`（前端 L0134）。
     pub(super) fn copyable_shared_proxy(&mut self) -> LocalId {
+        self.copyable_immutable_proxy(Root::Shared)
+    }
+
+    /// 为闭包捕获不可变写入建一个 `Copyable` 的 `Root::Captured` 代理槽并在入口块初始化
+    /// （SPEC-1040、SPEC-1041）：在目标区间报 `IMMUTABLE_CAPTURE`（前端 L0135）。
+    pub(super) fn copyable_capture_proxy(&mut self) -> LocalId {
+        self.copyable_immutable_proxy(Root::Captured)
+    }
+
+    fn copyable_immutable_proxy(&mut self, root: Root) -> LocalId {
         let ty = self
             .types
             .iter()
@@ -506,9 +532,9 @@ impl Builder<'_> {
             });
         self.locals.push(Local {
             ty,
-            mutable: false,
+            mutable: root == Root::Captured,
             scoped: false,
-            root: Root::Shared,
+            root,
         });
         let local = self.locals.len() - 1;
         self.blocks[0].statements.insert(

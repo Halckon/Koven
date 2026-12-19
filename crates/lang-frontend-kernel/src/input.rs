@@ -56,6 +56,9 @@ pub enum Root {
     Exclusive,
     /// Borrow 形参槽：只能共享使用，不可变。
     Shared,
+    /// 闭包体内的不可变捕获槽（含 mutating 捕获限制代理槽）：只能共享使用，写入与独占借用报
+    /// `IMMUTABLE_CAPTURE`（前端 L0135），移出报 `MOVE_BORROWED`（前端 L0133）。
+    Captured,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -201,6 +204,9 @@ pub enum Op {
     },
     /// 整个局部被移出，之后不可用（Copyable 局部不受影响）。
     Move(LocalId),
+    /// move 闭包形成时移出被捕获的局部（Guide 07）：与 `Move` 相同，但非拥有根报
+    /// `ILLEGAL_OWNED_CAPTURE`（前端 L0138）。只由 `check_flow` 检查。
+    MoveCapture(LocalId),
     /// 整值转移：`from` 的实例交给 `to`，`from` 随后不可用。
     Transfer {
         /// 被移出的来源局部。

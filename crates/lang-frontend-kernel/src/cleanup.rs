@@ -163,7 +163,7 @@ fn replay_events<T>(
                 }
                 owners.insert(*local, fresh);
             }
-            Op::Move(local) => {
+            Op::Move(local) | Op::MoveCapture(local) => {
                 if !tracked(*local) {
                     continue;
                 }

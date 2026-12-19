@@ -100,7 +100,13 @@ impl Builder<'_> {
             inner.bind_parameter(symbol, parameter.mode(), bytes(*name))?;
         }
         for &(symbol, binding) in captures {
-            inner.bind_capture(symbol, binding, bytes(span))?;
+            let outer_mutable = self
+                .symbols
+                .iter()
+                .rev()
+                .find(|(s, _)| *s == symbol)
+                .is_some_and(|&(_, local)| self.locals[local].mutable);
+            inner.bind_capture(symbol, binding, outer_mutable, bytes(span))?;
         }
         inner.parameters = inner.locals.len();
         inner.statements(elements, true)?;
@@ -142,15 +148,21 @@ impl Builder<'_> {
         &mut self,
         symbol: UnitSymbolId,
         binding: Binding,
+        outer_mutable: bool,
         span: lang_frontend_kernel::input::Span,
     ) -> Result<(), String> {
         let copyable = self.tracked_copyable(symbol)?;
         let Some(class) = self.move_only(symbol)?.or(copyable) else {
             return Ok(());
         };
-        let local = self.local(symbol, class, binding == Binding::Mutating, false);
+        let mutable = match binding {
+            Binding::Mutating => true,
+            Binding::Shared => outer_mutable,
+            Binding::Moved => false,
+        };
+        let local = self.local(symbol, class, mutable, false);
         if binding == Binding::Shared {
-            self.locals[local].root = Root::Shared;
+            self.locals[local].root = Root::Captured;
         }
         // 移动专属的 mutating 捕获与 Inout 形参相同：可整值替换，不能移出（内核按 Exclusive 根报
         // MOVE_BORROWED，对应前端 L0133）（SPEC-1020、SPEC-1038）。

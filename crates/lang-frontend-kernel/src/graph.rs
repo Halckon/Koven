@@ -274,11 +274,12 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     {
         return Err(Failure::Invalid("invalid local type"));
     }
-    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    // Exclusive 根可整值替换，Shared 根不可；Captured 根保留外层绑定可变性以区分 L0134 与 L0135。
     if input.locals.iter().any(|local| match local.root {
         Root::Owned => false,
         Root::Exclusive => !local.mutable || local.scoped,
         Root::Shared => local.mutable || local.scoped,
+        Root::Captured => local.scoped,
     }) {
         return Err(Failure::Invalid("根能力与可变性或寿命不符"));
     }
@@ -304,7 +305,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
                     }
                 }
-                Op::Init(id) | Op::Move(id) => {
+                Op::Init(id) | Op::Move(id) | Op::MoveCapture(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
                     }

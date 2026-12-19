@@ -54,9 +54,14 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
         match statement.op {
             Op::BorrowOpen {
                 borrow,
-                source: Argument {
-                    local, span, field, ..
-                },
+                source:
+                    Argument {
+                        local,
+                        span,
+                        field,
+                        name,
+                        ..
+                    },
                 exclusive,
             } => {
                 if exclusive
@@ -75,12 +80,24 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
                 {
                     return Err(Failure::Invalid("借用局部的来源无效"));
                 }
+                let origin = match name {
+                    Some(origin) => {
+                        if origin.start < statement.span.start
+                            || origin.start >= origin.end
+                            || origin.end > statement.span.end
+                        {
+                            return Err(Failure::Invalid("借用局部的冲突来源区间无效"));
+                        }
+                        origin
+                    }
+                    None => statement.span,
+                };
                 if borrow >= opened.len() {
                     opened.resize(borrow + 1, None);
                 }
                 let place = field.map(|place| place.field.span);
                 if opened[borrow]
-                    .replace((local, place, statement.span, exclusive))
+                    .replace((local, place, origin, exclusive))
                     .is_some()
                 {
                     return Err(Failure::Invalid("借用局部须恰有一处开启"));
@@ -149,7 +166,12 @@ pub(super) fn transfer(
         } => {
             // 与 Inout 实参相同，不可写先于不可用。
             if exclusive && !super::loan::writable(&input.locals[source.local], None, false) {
-                let rejection = (source.span, source.local, "LOAN_IMMUTABLE", None);
+                let code = super::loan::immutable_code(
+                    &input.locals[source.local],
+                    source.field,
+                    source.receiver,
+                );
+                let rejection = (source.span, source.local, code, None);
                 emit(FlowEvent::Rejected(rejection));
             } else if values[source.local] != Availability::Present {
                 let rejection = (source.span, source.local, "LOAN_UNAVAILABLE", None);
@@ -184,9 +206,12 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
             .collect()
     };
     match op {
-        Op::Move(local) if copy(*local) => Vec::new(),
+        Op::Move(local) | Op::MoveCapture(local) if copy(*local) => Vec::new(),
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } if copy(*from) => Vec::new(),
-        Op::Move(local) | Op::ReplaceFresh(local) | Op::StorageDead(local) => {
+        Op::Move(local)
+        | Op::MoveCapture(local)
+        | Op::ReplaceFresh(local)
+        | Op::StorageDead(local) => {
             vec![whole(*local, at)]
         }
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![whole(*from, at)],
@@ -244,7 +269,7 @@ fn shared_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
             .collect()
     };
     match op {
-        Op::Move(local) if copy(*local) => vec![(*local, None, at)],
+        Op::Move(local) | Op::MoveCapture(local) if copy(*local) => vec![(*local, None, at)],
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } if copy(*from) => {
             vec![(*from, None, at)]
         }

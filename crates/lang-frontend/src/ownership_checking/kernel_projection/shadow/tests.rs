@@ -2,7 +2,26 @@
 use super::{FrontendDiag, Kernel, ShadowOutcome, outcome};
 
 fn reject(code: &'static str, start: usize, end: usize) -> Kernel {
-    Kernel::Reject { code, start, end }
+    Kernel::Reject {
+        code,
+        start,
+        end,
+        conflict: None,
+    }
+}
+
+fn reject_with_conflict(
+    code: &'static str,
+    start: usize,
+    end: usize,
+    conflict: (usize, usize),
+) -> Kernel {
+    Kernel::Reject {
+        code,
+        start,
+        end,
+        conflict: Some(conflict),
+    }
 }
 
 fn diag(start: usize, end: usize, code: &str, unsupported: bool) -> FrontendDiag {
@@ -11,6 +30,22 @@ fn diag(start: usize, end: usize, code: &str, unsupported: bool) -> FrontendDiag
         end,
         code: code.to_owned(),
         unsupported,
+        labels: Vec::new(),
+    }
+}
+
+fn diag_with_labels(
+    start: usize,
+    end: usize,
+    code: &str,
+    labels: Vec<(usize, usize)>,
+) -> FrontendDiag {
+    FrontendDiag {
+        start,
+        end,
+        code: code.to_owned(),
+        unsupported: false,
+        labels,
     }
 }
 
@@ -100,6 +135,54 @@ fn matching_span_with_different_code_is_a_code_difference() {
             kernel_code: "LOAN_CONFLICT",
             kernel: (10, 14),
             frontend_codes: vec!["L0136".into()],
+        }
+    );
+    assert!(diff.is_divergence());
+    // 严格 1-to-1：MOVE_BORROWED 不接受 L0138，LOAN_IMMUTABLE 不接受 L0135。
+    assert!(matches!(
+        outcome(reject("MOVE_BORROWED", 10, 14), &[diag(10, 14, "L0138", false)]),
+        ShadowOutcome::CodeDiffers { .. }
+    ));
+    assert!(matches!(
+        outcome(reject("LOAN_IMMUTABLE", 10, 14), &[diag(10, 14, "L0135", false)]),
+        ShadowOutcome::CodeDiffers { .. }
+    ));
+    assert_eq!(
+        outcome(
+            reject("ILLEGAL_OWNED_CAPTURE", 10, 14),
+            &[diag(10, 14, "L0138", false)],
+        ),
+        ShadowOutcome::Agree { rejected: true }
+    );
+    assert_eq!(
+        outcome(
+            reject("IMMUTABLE_CAPTURE", 10, 14),
+            &[diag(10, 14, "L0135", false)],
+        ),
+        ShadowOutcome::Agree { rejected: true }
+    );
+}
+
+#[test]
+fn matching_code_with_different_conflict_label_is_a_conflict_difference() {
+    assert_eq!(
+        outcome(
+            reject_with_conflict("LOAN_CONFLICT", 20, 24, (5, 9)),
+            &[diag_with_labels(20, 24, "L0135", vec![(5, 9)])],
+        ),
+        ShadowOutcome::Agree { rejected: true }
+    );
+    let diff = outcome(
+        reject_with_conflict("LOAN_CONFLICT", 20, 24, (5, 9)),
+        &[diag_with_labels(20, 24, "L0135", vec![(1, 4)])],
+    );
+    assert_eq!(
+        diff,
+        ShadowOutcome::ConflictDiffers {
+            kernel_code: "LOAN_CONFLICT",
+            kernel: (20, 24),
+            kernel_conflict: (5, 9),
+            frontend_labels: vec![(1, 4)],
         }
     );
     assert!(diff.is_divergence());

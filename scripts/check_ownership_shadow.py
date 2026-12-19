@@ -22,7 +22,14 @@ SUMMARY = re.compile(
 )
 NOT_COMPARED = "not compared (no ordinary ownership check ran)"
 # 逐函数行：`<文件:行:列> <函数名> <结论> ...`；分歧结论见 lang-cli 的 ownership_shadow::render。
-DIVERGENCE_KINDS = ("silent-loss", "kernel-stricter", "span-differs", "code-differs", "kernel-failed")
+DIVERGENCE_KINDS = (
+    "silent-loss",
+    "kernel-stricter",
+    "span-differs",
+    "code-differs",
+    "conflict-differs",
+    "kernel-failed",
+)
 STANDARD_SOURCES = "crates/lang-std/"
 # `kovenc check` 的内部或操作错误退出码（诊断为 1，panic 为 101）。
 OPERATIONAL_FAILURE = 2

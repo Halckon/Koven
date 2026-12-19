@@ -423,6 +423,7 @@ impl Builder<'_> {
     fn push(&mut self, op: Op, span: Span) {
         let consumed = match &op {
             Op::Move(local)
+            | Op::MoveCapture(local)
             | Op::Transfer { from: local, .. }
             | Op::BindOwn { from: local, .. } => vec![*local],
             // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
@@ -475,7 +476,10 @@ impl Builder<'_> {
             Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
                 false
             }
-            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
+            Op::Init(local)
+            | Op::ReplaceFresh(local)
+            | Op::Move(local)
+            | Op::MoveCapture(local) => guarded(local),
             Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
             Op::CallSharedFieldOwn { arguments, .. } => {
@@ -872,10 +876,10 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_))
+        if let crate::parser::VariableKind::BorrowVal(borrow_span) = kind
             && !self.borrows_a_move_only_element(symbol, *initializer)?
         {
-            return self.declare_borrow(symbol, *initializer, span);
+            return self.declare_borrow(symbol, *initializer, bytes(*borrow_span), span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {

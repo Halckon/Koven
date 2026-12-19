@@ -74,6 +74,24 @@ pub(crate) fn render(sources: &SourceMap, slot: &ShadowSlot) -> String {
                     frontend_codes.join(",")
                 )
             }
+            ShadowOutcome::ConflictDiffers {
+                kernel_code,
+                kernel,
+                kernel_conflict,
+                frontend_labels,
+            } => {
+                let labels: Vec<String> = frontend_labels.iter().map(|l| span(*l)).collect();
+                format!(
+                    "conflict-differs {kernel_code} kernel={} conflict={} frontend={}",
+                    span(*kernel),
+                    span(*kernel_conflict),
+                    if labels.is_empty() {
+                        "<none>".into()
+                    } else {
+                        labels.join(",")
+                    }
+                )
+            }
             ShadowOutcome::OutOfScope { reason } => format!("out-of-scope {reason}"),
             ShadowOutcome::KernelFailed { reason } => format!("kernel-failed {reason}"),
         };

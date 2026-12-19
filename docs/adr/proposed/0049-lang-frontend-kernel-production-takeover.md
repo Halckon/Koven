@@ -16,13 +16,13 @@ proposed
 
 - **全仓语料**：817 个用户 `.ko` 文件 / 2342 个顶层函数中，`agree=2332`、`divergences_or_errors=0`，仅余 10 个明确边界 `out_of_scope`（6 例 `L0162` 无证明来源的借用返回、1 例 `L0164`、1 例 `inout_result_source_boundary.ko::view`、2 例 `val` 局部容器元素赋值/借用）；
 - **随机差分**：1000 种子 fuzz 压测下 `divergences=0`、`accept_oos=0`；
-- **升级后的诊断码与完整主区间对照**：在将影子对照从“主区间起点重合”升级为“完整主区间 `start..end` 重合 + 诊断码映射一致（新增 `code-differs`）”并对齐显式 `&` 实参标记区间、顺序容器元素赋值目标区间与 `borrow val` 元素下标的共享读取优先级后，全仓 817 个文件继续保持 `agree=2332`、`divergences_or_errors=0`，200 种子随机差分压测达到 `agree=2404`、`failures=0`；
+- **升级后的诊断码、完整主区间与次级标签对照**：影子对照已升级为“完整主区间 `start..end` 重合 + `L0131`–`L0138` 严格 1-to-1 诊断码映射（新增 `code-differs`）+ `Failure::Reject.conflict` 与前端 `DiagnosticLabel` 次级区间重合（新增 `conflict-differs`）”，并拆分了 `ILLEGAL_OWNED_CAPTURE`（`L0138`）与 `IMMUTABLE_CAPTURE`（`L0135`）、对齐了借用局部/`for` 迭代源/保留 receiver/闭包捕获与字段实参的冲突来源区间；全仓 817 个文件保持 `agree=2332`、`divergences_or_errors=0`，200 种子随机差分压测达到 `agree=2404`、`failures=0`；
 - **前置实证与形式化底座**：[IR0 归因实证](../../proposals/ir0-ownership-graph-draft.md#13-首轮真实主干采样实证92383a60e428bc5d2026-11-28)（56 条真实 `fix` 提交中图可消除占比 64.3%–66.1%，跨过 50% 止损门槛）与 `formal/v2_kernel/`（25 个 Lean 4 包 / 216 条无界模型定理）均已就位。
 
 与此同时，当前距离直接取代前端 `analyze_basic_unit_ownership` / `analyze_final_basic_unit_ownership` 仍有明确缺口：
 
-1. **诊断码细粒度未完全 1-to-1**：内核目前用 `MOVE_BORROWED` 同时覆盖 `L0133` 与逃逸移动闭包非法捕获 `L0138`，用 `LOAN_IMMUTABLE` 同时覆盖 `L0134` 与共享捕获写入代理槽 `L0135`；
-2. **次要标签与多错误策略未对齐**：`Failure::Reject` 仅在首个拒绝上携带单个可选 `conflict: Option<Span>`，尚未与前端的多错误收集和全部 `DiagnosticLabel` 对照；
+1. **多错误策略与非冲突次级标签尚未对齐**：`Failure::Reject` 已对齐单次拒绝的 `conflict: Option<Span>` 次级标签，但尚未与前端的多错误收集（`linear_diagnostics` 扩展至一般 CFG 或明确首错策略）及先前移动点等其余标签对照；
+2. **实现级安全审计与有界检验待补齐**：生产边界 4 项审计与 `#[cfg(kani)]` harness 尚未完成；
 3. **析构规划与 LSP 尚未接入**：`lang-frontend-kernel::cleanup` 与 `return_origin` 尚未进入生产影子，LSP 亦未接入内核路径。
 
 若长期停留在纯影子模式，两套所有权实现并存的维护成本无法回收；若一步全量替换前端检查器与 lowering facts，则风险过高且直接冲击 [ADR-0032](../accepted/0032-ownership-refinement-layer.md)。因此需要明确分阶段接管合同。
@@ -36,9 +36,9 @@ proposed
 #### 阶段 A：影子升级与接管前缺口收口（零可见行为变化，当前可执行）
 
 - **诊断码与完整主区间门禁（已落地）**：`ShadowOutcome` 核对完整主区间 `start..end` 并新增 `CodeDiffers` 分歧类别，同时收口显式 `&` 实参标记、顺序容器元素赋值区间宽度与 `borrow val` 元素下标 `L0135`/`L0136` 优先级；`scripts/check_ownership_shadow.py` 全仓与 200 种子随机差分均保持 0 分歧。
-- **消除诊断码临时别名**：在 `lang-frontend-kernel` 拆分 `ILLEGAL_OWNED_CAPTURE`（对应 `L0138`）与 `IMMUTABLE_CAPTURE`（对应 `L0135`），使内核拒绝码到前端 `L0131`–`L0138` 严格 1-to-1。
-- **次要标签（`conflict`）对照**：在影子报告中增加 `Failure::Reject.conflict` 与前端 `DiagnosticLabel` 的对照，验证先前移动点与借用起点的区间一致。
-- **实现级安全审计**：按 [v2 内核形式化验证计划](../../proposals/v2-kernel-formal-verification-plan.md) 完成 4 项生产边界映射审计（错误优先级与短路顺序、CFG 支配顺序、owner/loan 互斥分类、checked 算术与索引边界），并为 `lang-frontend-kernel` 补齐 `#[cfg(kani)]` 有界检验 harness。
+- **消除诊断码临时别名（已落地）**：在 `lang-frontend-kernel` 拆分 `ILLEGAL_OWNED_CAPTURE`（`Op::MoveCapture`，对应 `L0138`）与 `IMMUTABLE_CAPTURE`（`Root::Captured` 且外层 place 可写，对应 `L0135`），使内核拒绝码到前端 `L0131`–`L0138` 严格 1-to-1。
+- **次要标签（`conflict`）对照（已落地）**：`ShadowOutcome` 新增 `ConflictDiffers`，核对 `Failure::Reject.conflict` 与同主区间、同诊断码前端诊断的 `DiagnosticLabel` 区间一致，并对齐 `borrow val`、`for` 迭代源、保留 receiver、闭包捕获及字段实参的冲突来源区间；全仓 817 文件与 200 种子随机差分均保持 0 分歧。
+- **实现级安全审计（待执行）**：按 [v2 内核形式化验证计划](../../proposals/v2-kernel-formal-verification-plan.md) 完成 4 项生产边界映射审计（错误优先级与短路顺序、CFG 支配顺序、owner/loan 互斥分类、checked 算术与索引边界），并为 `lang-frontend-kernel` 补齐 `#[cfg(kani)]` 有界检验 harness。
 
 #### 阶段 B：范围内诊断切片接管（首次可观察切换，须本 ADR 转为 `accepted`）
 

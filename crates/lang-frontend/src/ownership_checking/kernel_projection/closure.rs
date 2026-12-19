@@ -96,7 +96,7 @@ impl Builder<'_> {
                 {
                     self.read(local, at);
                 }
-                Val::Place(local, at) => self.push(Op::Move(local), at),
+                Val::Place(local, at) => self.push(Op::MoveCapture(local), at),
                 _ => return Err("general: move lambda captures a borrowed value".into()),
             }
         }
@@ -396,7 +396,7 @@ impl Builder<'_> {
                         span: at,
                         field: None,
                         receiver: false,
-                        name: None,
+                        name: Some(at),
                     };
                     let exclusive = capture.exclusive;
                     self.push(

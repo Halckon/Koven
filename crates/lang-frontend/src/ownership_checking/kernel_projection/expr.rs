@@ -429,8 +429,10 @@ impl Builder<'_> {
                 // `Root::Shared` 槽的直接赋值先移出右值，再经 `Copyable` 的 `Root::Shared` 代理槽
                 // 发出 `Op::Write`：同块右值出错时内核跳过写入先报右值，否则在目标处报
                 // `LOAN_IMMUTABLE`（前端 L0134/L0135）（SPEC-1041）。
-                if !self.locals[to].mutable {
-                    if self.locals[to].root == Root::Shared {
+                if !self.locals[to].mutable
+                    || matches!(self.locals[to].root, Root::Shared | Root::Captured)
+                {
+                    if matches!(self.locals[to].root, Root::Shared | Root::Captured) {
                         if branched {
                             return Err("general: immutable assign with a branching value".into());
                         }
@@ -442,7 +444,13 @@ impl Builder<'_> {
                             Val::Loan(loan, at) => self.consume_loan(loan, value, at)?,
                             Val::Other => {}
                         }
-                        let proxy = self.copyable_shared_proxy();
+                        let proxy = if self.locals[to].root == Root::Captured
+                            && self.locals[to].mutable
+                        {
+                            self.copyable_capture_proxy()
+                        } else {
+                            self.copyable_shared_proxy()
+                        };
                         self.write_whole(target, proxy, Val::Other, span)?;
                         return Ok(());
                     }
@@ -661,17 +669,23 @@ impl Builder<'_> {
             {
                 // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
-                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
-                let name = operand.marker.map(|_| at);
+                // 带 `&` 的实参与非 Inout 字段实参：不可用报在字段名处（SPEC-0976），冲突来源区间与
+                // 不可变区间取整个字段表达式（或 `&` 标记）。
+                let expr_span = bytes(self.src.expression(operand.value)?.span());
+                let name = if operand.marker.is_some() || mode != Mode::Inout {
+                    Some(at)
+                } else {
+                    None
+                };
                 if let Some(marker) = operand.marker {
                     at = marker;
-                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
-                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
+                } else if mode != Mode::Inout || !self.field_writable(local, field.access) {
+                    at = expr_span;
                 }
                 if mode == Mode::Inout && self.mutating_captures.contains(&local) {
-                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变代理槽报
-                    // LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                    let proxy = self.shared_proxy(operand.value)?;
+                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变捕获代理槽报
+                    // IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                    let proxy = self.capture_proxy(operand.value)?;
                     parameters.push(Parameter {
                         ty: self.locals[proxy].ty,
                         mode,
@@ -754,7 +768,7 @@ impl Builder<'_> {
                     at = marker;
                 }
                 let target_local = if self.mutating_captures.contains(&local) {
-                    self.shared_proxy(operand.value)?
+                    self.capture_proxy(operand.value)?
                 } else {
                     local
                 };
@@ -882,8 +896,8 @@ impl Builder<'_> {
                         && self.mutating_captures.contains(&local)
                     {
                         // mutating 捕获仅允许直接整值赋值，对其独占借用或元素写入交由不可变
-                        // 代理槽报 LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                        (self.shared_proxy(operand.value)?, false)
+                        // 捕获代理槽报 IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                        (self.capture_proxy(operand.value)?, false)
                     } else {
                         (local, receiver)
                     };

@@ -19,11 +19,36 @@ struct ActiveLoans {
 /// 看根是否可变，普通 class handle 的 receiver 只要求根能力不是 `Shared`；`var` 字段按所属类型区分，
 /// 普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
 pub(super) fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) -> bool {
+    let non_writable_root = matches!(root.root, Root::Shared | Root::Captured);
     match field.map(|place| place.access) {
-        None if receiver => root.root != Root::Shared,
-        None | Some(FieldAccess::Inline) => root.mutable,
-        Some(FieldAccess::Payload) => root.root != Root::Shared,
+        None if receiver => !non_writable_root,
+        None | Some(FieldAccess::Inline) => !non_writable_root && root.mutable,
+        Some(FieldAccess::Payload) => !non_writable_root,
         Some(FieldAccess::ReadOnly) => false,
+    }
+}
+
+/// 不可写根的拒绝码：仅当外层 place 本身可写、只是因闭包共享捕获不可写时才报
+/// `IMMUTABLE_CAPTURE`（前端 L0135）；外层 place 自身不可变（`val` / `own` 参数 / `val` 字段）
+/// 仍报 `LOAN_IMMUTABLE`（前端 L0134）。
+pub(super) fn immutable_code(
+    root: &Local,
+    field: Option<FieldPlace>,
+    receiver: bool,
+) -> &'static str {
+    if root.root != Root::Captured {
+        return "LOAN_IMMUTABLE";
+    }
+    let outer_writable = match field.map(|place| place.access) {
+        None if receiver => true,
+        None | Some(FieldAccess::Inline) => root.mutable,
+        Some(FieldAccess::Payload) => true,
+        Some(FieldAccess::ReadOnly) => false,
+    };
+    if outer_writable {
+        "IMMUTABLE_CAPTURE"
+    } else {
+        "LOAN_IMMUTABLE"
     }
 }
 
@@ -89,7 +114,7 @@ pub(super) fn check_call(
         let rejection = if borrowed {
             Some(("MOVE_BORROWED", None))
         } else if immutable && (!linear || available) && !marked_unavailable {
-            Some(("LOAN_IMMUTABLE", None))
+            Some((immutable_code(&locals[local], field, receiver), None))
         } else if !available {
             let code = if mode == Mode::Own {
                 "MOVE_UNAVAILABLE"

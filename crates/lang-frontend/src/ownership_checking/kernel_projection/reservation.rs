@@ -9,7 +9,7 @@ use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span};
 impl Builder<'_> {
     /// 在 `reserved` 的各根（或一级字段）上开启隐藏共享借用，返回其编号。`at` 是后续操作数的
     /// 区间；开启语句的区间从保留它的实参起到该操作数止（内核要求来源落在语句区间内）。
-    pub(super) fn hold_reserved(&mut self, reserved: &[Argument], at: Span) -> Vec<BorrowId> {
+    pub(super) fn hold_reserved(&mut self, reserved: &[Argument], _at: Span) -> Vec<BorrowId> {
         let mut held = Vec::new();
         for argument in reserved {
             let borrow = self.loans.len();
@@ -33,10 +33,7 @@ impl Builder<'_> {
                     },
                     exclusive: false,
                 },
-                Span {
-                    start: argument.span.start.min(at.start),
-                    end: argument.span.end.max(at.end),
-                },
+                argument.span,
             );
             held.push(borrow);
         }
