@@ -238,7 +238,6 @@ impl Builder<'_> {
         moved: bool,
     ) -> Result<(), String> {
         let span = self.src.expression(lambda)?.span();
-        self.reject_hidden_borrow_calls(lambda)?;
         let borrowed = self.borrow_positions((span.start(), span.end()))?;
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();

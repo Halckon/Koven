@@ -283,3 +283,85 @@ fn receiver_borrow_return_unsupported_forms_stay_out_of_scope() {
         assert!(receiver_projected(function).is_err(), "{function}");
     }
 }
+
+const LAMBDA_BORROW_PRE: &str = "class Res(val id: Int)\n\
+class Holder(val a: Res, var n: Int)\n\
+fun run(action: () -> Unit): Unit { action() }\n\
+fun view(r: Res): borrow Res from r = r\n\
+fun viewh(h: Holder): borrow Res from h = h.a\n\
+fun look(r: Res): Unit {}\n\
+fun eat(own r: Res): Unit {}\n";
+
+fn lambda_borrow_projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
+    let source = format!("{LAMBDA_BORROW_PRE}{function}\n");
+    let base = source.rfind("fun f").expect("测试函数");
+    let projection = project_with_standard(&source, "lambda_borrow_case.ko", "f")?;
+    assert!(projection.tracked > 0, "{function}");
+    match projection.check() {
+        Ok(()) => Ok(None),
+        Err(Failure::Reject { code, span, .. }) => Ok(Some((code, span.start - base))),
+        Err(other) => panic!("{function}: {other:?}"),
+    }
+}
+
+#[test]
+fn borrow_calls_inside_projected_lambdas_match_frontend() {
+    for (function, expected) in [
+        (
+            "fun f() { run({ val x = Res(10); borrow val l0 = view(x) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val x = Res(10); borrow val l0 = view(x); look(l0) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val x = Res(10); borrow val l0 = view(x); look(l0); eat(x) }) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(10); run({ borrow val l0 = view(x) }) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(10); run({ borrow val l0 = view(x); look(l0) }) }",
+            None,
+        ),
+        ("fun f() { var x = Res(10); run({ look(view(x)) }) }", None),
+        (
+            "fun f() { var x = Res(10); var h = Holder(Res(12), 0); borrow val l0 = viewh(h); x = Res(9); run({ borrow val l0 = view(x) }) }",
+            None,
+        ),
+        (
+            "fun f() { var x = Res(10); val c = move { borrow val l0 = view(x) }; c() }",
+            None,
+        ),
+        // lambda 内借用局部存活期间移出自身局部：L0135 `x`。
+        (
+            "fun f() { run({ val x = Res(10); borrow val l0 = view(x); eat(x); look(l0) }) }",
+            Some(("LOAN_CONFLICT", 62)),
+        ),
+        // 共享捕获不能在 lambda 内移出：L0133 `x`。
+        (
+            "fun f() { val x = Res(10); run({ borrow val l0 = view(x); eat(x) }) }",
+            Some(("MOVE_BORROWED", 62)),
+        ),
+        // 闭包局部持有期间移出捕获根：L0135 `x`。
+        (
+            "fun f() { var x = Res(10); val c = { borrow val l0 = view(x) }; eat(x); c() }",
+            Some(("LOAN_CONFLICT", 68)),
+        ),
+    ] {
+        assert_eq!(
+            lambda_borrow_projected(function),
+            Ok(expected),
+            "{function}"
+        );
+    }
+    for function in [
+        "fun f() { var x = Res(10); run({ val s = view(x) }) }",
+        "fun f() { run({ val s = view(Res(10)) }) }",
+    ] {
+        assert!(lambda_borrow_projected(function).is_err(), "{function}");
+    }
+}
