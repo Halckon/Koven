@@ -20,10 +20,14 @@ pub(crate) struct EntityData {
     pub(crate) origin: Origin,
 }
 
-/// Source-authenticated Int initializer for one exact ClosureConstruct.
+/// Source-authenticated Int initializer and intended ingress for a ClosureConstruct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScopedSnapshotOrigin {
     pub(crate) initializer: ValueId,
     pub(crate) callee: FunctionId,
     pub(crate) span: Span,
+    pub(crate) call_span: Span,
+    pub(crate) ingress: InstructionId,
+    pub(crate) relay: FunctionId,
+    pub(crate) thunk: FunctionId,
 }

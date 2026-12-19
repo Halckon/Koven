@@ -1,9 +1,17 @@
 //! The snapshot comes from an independently authenticated, lowered val initializer.
 use super::*;
+use crate::ssa::model::FunctionId;
 use crate::ssa::{
     refine::emit::scoped_snapshot_origin::Planned, unit_plan::scoped_owned::ScalarSnapshotSelection,
 };
 use lang_frontend::parser::VariableKind;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceDelivery {
+    snapshot: ScalarSnapshotSelection,
+    call_span: Span,
+    relay: FunctionId,
+}
 
 struct Initializer {
     expression: UnitExpressionId,
@@ -14,7 +22,7 @@ struct Initializer {
 
 pub(super) struct Plans {
     roots: BTreeMap<UnitSymbolId, Initializer>,
-    formations: BTreeMap<UnitExpressionId, ScalarSnapshotSelection>,
+    formations: BTreeMap<UnitExpressionId, SourceDelivery>,
 }
 
 impl Plans {
@@ -23,13 +31,14 @@ impl Plans {
             roots: BTreeMap::new(),
             formations: BTreeMap::new(),
         };
-        for (formation, selection) in inputs
+        for (formation, call, selection) in inputs
             .source_plan
             .scoped_snapshot_selections(inputs.source_token)
         {
             let fail = || error(LoweringErrorKind::MissingFact, inputs.span);
             let initializer = selection.initializer;
-            if formation.source_unit() != inputs.source_unit
+            if call.source_unit() != inputs.source_unit
+                || formation.source_unit() != inputs.source_unit
                 || selection.root.source_unit() != inputs.source_unit
                 || initializer.source_unit() != inputs.source_unit
             {
@@ -49,6 +58,25 @@ impl Plans {
                 .get(initializer.expression())
                 .map_err(|_| fail())?
                 .span();
+            let relay = inputs
+                .source_plan
+                .call_site(inputs.source_token, call)
+                .and_then(|route| route.dispatch_key())
+                .and_then(|key| inputs.function_ids.get(key))
+                .copied()
+                .ok_or_else(fail)?;
+            let call_span = inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(call.expression())
+                .map_err(|_| fail())?
+                .span();
+            let delivery = SourceDelivery {
+                snapshot: selection,
+                call_span,
+                relay,
+            };
             let origin = this.roots.entry(selection.root).or_insert(Initializer {
                 expression: initializer,
                 target,
@@ -58,10 +86,7 @@ impl Plans {
             if origin.expression != initializer
                 || origin.target != target
                 || origin.span != span
-                || this
-                    .formations
-                    .insert(formation, selection)
-                    .is_some_and(|previous| previous != selection)
+                || this.formations.insert(formation, delivery).is_some()
             {
                 return Err(fail());
             }
@@ -94,10 +119,12 @@ impl Plans {
         &self,
         expression: UnitExpressionId,
         span: Span,
+        thunk: FunctionId,
     ) -> Result<Option<Planned>, LoweringError> {
-        let Some(selection) = self.formations.get(&expression) else {
+        let Some(delivery) = self.formations.get(&expression) else {
             return Ok(None);
         };
+        let selection = delivery.snapshot;
         let origin = self
             .roots
             .get(&selection.root)
@@ -111,6 +138,9 @@ impl Plans {
             binding,
             callee: origin.target,
             span: origin.span,
+            call_span: delivery.call_span,
+            relay: delivery.relay,
+            thunk,
         }))
     }
 }

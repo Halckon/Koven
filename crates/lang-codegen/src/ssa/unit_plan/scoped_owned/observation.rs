@@ -244,6 +244,68 @@ fun main(): Unit {
         );
     }
 
+    #[test]
+    fn scalar_relay_verifier_rejects_delivery_to_other_valid_relay() {
+        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+
+        const TWO_RELAYS: &str = r#"fun terminalA(own task: move () -> Unit) { val used = task() }
+fun terminalB(own task: move () -> Unit) { val used = task() }
+fun relayA(own cb: move () -> Unit): Unit { terminalA(cb) }
+fun relayB(own cb: move () -> Unit): Unit { terminalB(cb) }
+fun first(): Int { return 14 }
+fun second(): Int { return 27 }
+fun main(): Unit {
+    val a = first()
+    val cbA: move () -> Unit = move { println("${a}") }
+    relayA(cbA)
+    val b = second()
+    val cbB: move () -> Unit = move { println("${b}") }
+    relayB(cbB)
+}
+"#;
+        let unit = UnitSource::analyze("scoped-relay-source-delivery.ko", TWO_RELAYS).unwrap();
+        unit.assert_frontend_clean();
+        let (mut program, entry) = unit
+            .lower_entry(unit.declaration("main", SymbolKind::Function))
+            .expect("two independent ordinary scoped relays");
+        verify_program(&program).unwrap();
+
+        let module = program.module_mut(entry.module()).unwrap();
+        let relay = [".relayA.d", ".relayB.d"].map(|stem| {
+            module
+                .functions
+                .iter()
+                .find(|function| function.name.contains(stem))
+                .unwrap()
+                .id()
+        });
+        let driver = module.function_mut(entry).unwrap();
+        let mut changed = 0;
+        // All closures, capture operands, packs and in-block positions remain
+        // intact. The two written consumers do not own each other's closures.
+        for instruction in &mut driver.instructions {
+            if let Operation::DirectCall { callee, .. } = &mut instruction.operation
+                && let Some(index) = relay.iter().position(|id| id == callee)
+            {
+                *callee = relay[1 - index];
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 2);
+        let failure = verify_program(&program).expect_err("whole closure at wrong written ingress");
+        for relay in relay {
+            assert!(
+                failure.errors.iter().any(|error| matches!(
+                    (&error.location, &error.kind),
+                    (VerifyLocation::Function(function), VerifyErrorKind::OperationContract {
+                        reason: "scoped owning callable cannot escape its sealed pack or direct worker",
+                    }) if *function == relay
+                )),
+                "{failure:?}"
+            );
+        }
+    }
+
     fn no_argument_call_results(
         driver: &crate::ssa::model::Function,
     ) -> Vec<crate::ssa::model::ValueId> {

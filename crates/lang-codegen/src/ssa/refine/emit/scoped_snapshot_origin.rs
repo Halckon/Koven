@@ -8,6 +8,9 @@ pub(in crate::ssa::refine) struct Planned {
     pub(in crate::ssa::refine) binding: Slot,
     pub(in crate::ssa::refine) callee: FunctionId,
     pub(in crate::ssa::refine) span: Span,
+    pub(in crate::ssa::refine) call_span: Span,
+    pub(in crate::ssa::refine) relay: FunctionId,
+    pub(in crate::ssa::refine) thunk: FunctionId,
 }
 
 #[derive(Default)]
@@ -26,8 +29,8 @@ impl Emitted {
         let Some(planned) = body.scoped_snapshot_formations.get(result).copied() else {
             return Ok(());
         };
-        if !matches!(&statement.op, ROp::ClosureConstruct { captures, .. }
-            if captures.as_slice() == [planned.binding])
+        if !matches!(&statement.op, ROp::ClosureConstruct { captures, thunk, .. }
+            if captures.as_slice() == [planned.binding] && *thunk == planned.thunk)
         {
             return Err(error(LoweringErrorKind::InvalidModel, statement.span));
         }
@@ -40,6 +43,20 @@ impl Emitted {
         function: &mut Function,
         definitions: &BTreeMap<Slot, EntityId>,
     ) -> Result<(), LoweringError> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        // Resolve written callsite identities independently of their pack operands.
+        // A duplicate emitted edge for one written callsite fails closed.
+        let mut ingresses = std::collections::HashMap::new();
+        for instruction in &function.instructions {
+            if let Operation::DirectCall { callee, .. } = instruction.operation {
+                ingresses
+                    .entry((instruction.origin.span(), callee))
+                    .and_modify(|id| *id = None)
+                    .or_insert(Some(instruction.id));
+            }
+        }
         for &(formation, plan) in &self.0 {
             let invalid = || error(LoweringErrorKind::InvalidModel, plan.span);
             let Some(&EntityId::Value(initializer)) = definitions.get(&plan.initializer) else {
@@ -49,6 +66,14 @@ impl Emitted {
                 initializer,
                 callee: plan.callee,
                 span: plan.span,
+                call_span: plan.call_span,
+                ingress: ingresses
+                    .get(&(plan.call_span, plan.relay))
+                    .copied()
+                    .flatten()
+                    .ok_or_else(invalid)?,
+                relay: plan.relay,
+                thunk: plan.thunk,
             };
             let Some(instruction) = function.instructions.get_mut(formation.index()) else {
                 return Err(invalid());

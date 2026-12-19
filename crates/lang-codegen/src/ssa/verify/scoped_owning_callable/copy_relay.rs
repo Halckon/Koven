@@ -156,7 +156,7 @@ pub(super) fn exact_forward(
     let Operation::ClosureConstruct {
         closure,
         captures: captured,
-        ..
+        thunk,
     } = &formation.operation
     else {
         return None;
@@ -174,6 +174,14 @@ pub(super) fn exact_forward(
         return None;
     };
     let origin = driver.scoped_snapshot_origins.get(&formation.id)?;
+    if origin.ingress != ingress.id
+        || origin.call_span != ingress.origin.span()
+        || origin.call_span != pack.origin.span()
+        || origin.relay != relay.id()
+        || origin.thunk != *thunk
+    {
+        return None;
+    }
     let Definition::InstructionResult {
         instruction,
         index: 0,

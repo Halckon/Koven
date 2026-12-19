@@ -22,6 +22,7 @@ impl UnitCallablePlan {
     ) -> impl Iterator<
         Item = (
             UnitExpressionId,
+            UnitExpressionId,
             super::scoped_owned::ScalarSnapshotSelection,
         ),
     > + '_ {
@@ -33,7 +34,7 @@ impl UnitCallablePlan {
                 let route = self.call_site(caller, call)?.dispatch_key()?;
                 self.scoped_worker(route)?.forward?;
                 let delivery = site.at(0)?.delivery;
-                Some((delivery.formation, delivery.scalar_snapshot?))
+                Some((delivery.formation, call, delivery.scalar_snapshot?))
             })
     }
 
