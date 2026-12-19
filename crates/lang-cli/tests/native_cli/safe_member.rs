@@ -130,3 +130,364 @@ fun main(): Unit {
 "#;
     assert_both_native_streams(source, b"4\n-1\n9\n9\n1\n-1\n", b"");
 }
+
+/// 安全方法调用：Copyable / String / 已有可空 / Unit 返回值、具名与借用形参及不可空 receiver、
+/// Elvis 组合（`u?.score() ?: 0`、`u?.greet() ?: "guest"`）。
+#[test]
+fn safe_method_calls_return_copyable_owned_nullable_and_unit_in_both_entries() {
+    let source = r#"
+class User(val name: String, val age: Int) {
+    fun score(bonus: Int): Int = this.age + bonus
+    fun greet(prefix: String): String = prefix + ":" + this.name
+    fun maybeDouble(): Int? = if (this.age > 0) this.age * 2 else null
+    fun announce(): Unit { println("hi ${this.name}") }
+}
+
+fun find(flag: Boolean): User? = if (flag) User("ann", 5) else null
+
+fun scoreOf(u: User?): Int = u?.score(3) ?: -1
+fun greetOf(u: User?): String = u?.greet("hello") ?: "guest"
+
+fun main(): Unit {
+    val some = find(true)
+    val none = find(false)
+    println("${some?.score(2) ?: -1}")
+    println("${none?.score(2) ?: -1}")
+    println("${scoreOf(some)}")
+    println("${scoreOf(none)}")
+    println(greetOf(some))
+    println(greetOf(none))
+    val greeting = some?.greet("hey") ?: "fallback"
+    println(greeting)
+    val fallback = none?.greet("hey") ?: "fallback"
+    println(fallback)
+    println("${some?.maybeDouble() ?: -1}")
+    println("${none?.maybeDouble() ?: -1}")
+    val u1 = some?.announce()
+    val u2 = none?.announce()
+    if (u1 != null) { println("announced") }
+    if (u2 == null) { println("skipped") }
+    val solid = User("bob", 4)
+    println("${solid?.score(1) ?: -1}")
+    if (some != null) { println(some.name) }
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"7\n-1\n8\n-1\nhello:ann\nguest\nhey:ann\nfallback\n10\n-1\nhi ann\nannounced\nskipped\n5\nann\n",
+        b"",
+    );
+}
+
+/// 短路求值：receiver 为 null 时不求值实参（含副作用与 error()），且实参中的借用具名局部
+/// 在非空/空两条路径上均保持平衡析构。
+#[test]
+fn safe_method_call_short_circuits_arguments_when_null_in_both_entries() {
+    let source = r#"
+class Tag(val id: Int) { deinit() { println("drop tag ${this.id}") } }
+class Worker(val base: Int) {
+    fun compute(x: Int): Int = this.base + x
+    fun inspect(t: Tag): Int = this.base + t.id
+}
+
+fun sideEffect(): Int {
+    println("arg evaluated")
+    return 10
+}
+
+fun boom(): Int = error("should not run")
+
+fun main(): Unit {
+    val none: Worker? = null
+    val some: Worker? = Worker(5)
+    println("${none?.compute(sideEffect()) ?: -1}")
+    println("${none?.compute(boom()) ?: -2}")
+    println("${some?.compute(sideEffect()) ?: -1}")
+    val tag = Tag(7)
+    println("${none?.inspect(tag) ?: -3}")
+    println("${some?.inspect(tag) ?: -3}")
+    println("${none?.inspect(Tag(9)) ?: -4}")
+    println("${some?.inspect(Tag(8)) ?: -4}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1\n-2\narg evaluated\n15\n-3\n12\n-4\ndrop tag 8\n13\ndrop tag 7\n",
+        b"",
+    );
+}
+
+/// 链式 `?.` 与临时 receiver：`a?.next()?.age`、`a?.next()?.greet()`、`make()?.greet()`，
+/// 验证各中间临时值析构恰好一次。
+#[test]
+fn safe_method_call_chaining_and_temporaries_drop_once_in_both_entries() {
+    let source = r#"
+class Node(val id: Int, val hasNext: Boolean) {
+    deinit() { println("drop ${this.id}") }
+    fun next(): Node? = if (this.hasNext) Node(this.id + 1, false) else null
+    fun label(): String = "n${this.id}"
+}
+
+fun make(id: Int, hasNext: Boolean): Node? = if (id > 0) Node(id, hasNext) else null
+
+fun main(): Unit {
+    val a = Node(1, true)
+    println("${a?.next()?.id ?: -1}")
+    val b = Node(2, false)
+    println("${b?.next()?.id ?: -1}")
+    val lbl = a?.next()?.label() ?: "none"
+    println(lbl)
+    val miss = b?.next()?.label() ?: "none"
+    println(miss)
+    val tmp = make(10, true)?.next()?.id
+    println("${tmp ?: -1}")
+    val tmpNone = make(0, true)?.next()?.id
+    println("${tmpNone ?: -1}")
+    println("done")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"drop 2\n2\n-1\ndrop 2\nn2\nnone\ndrop 10\ndrop 11\n11\n-1\ndone\ndrop 2\ndrop 1\n",
+        b"",
+    );
+}
+
+/// 链式 Copyable 值类 `a?.b?.c`、字段投影 receiver `holder.inner?.x`、智能窄化后 `u?.age`、
+/// 以及非标量 Copyable（value class / enum）的 `?.` 与 Elvis 构造回退组合。
+#[test]
+fn safe_member_chained_value_class_and_smart_cast_in_both_entries() {
+    let source = r#"
+enum class Color { Red, Blue }
+value class Inner(val x: Int)
+value class Outer(val inner: Inner?, val direct: Inner, val color: Color)
+class Boxed(val outer: Outer?, val tag: Int) {
+    fun getInner(): Inner? = this.outer?.inner
+}
+
+fun makeBox(flag: Boolean, withInner: Boolean): Boxed? {
+    if (!flag) { return null }
+    val inner: Inner? = if (withInner) Inner(42) else null
+    return Boxed(Outer(inner, Inner(7), Color.Blue), 99)
+}
+
+fun main(): Unit {
+    val full = makeBox(true, true)
+    val noInner = makeBox(true, false)
+    val none = makeBox(false, false)
+    println("${full?.outer?.inner?.x ?: -1}")
+    println("${noInner?.outer?.inner?.x ?: -1}")
+    println("${none?.outer?.inner?.x ?: -1}")
+    println("${full?.outer?.direct?.x ?: -1}")
+    val solid = Boxed(Outer(Inner(5), Inner(6), Color.Red), 11)
+    println("${solid.outer?.inner?.x ?: -1}")
+    val fallbackPt = none?.getInner() ?: Inner(0)
+    println("${fallbackPt.x}")
+    val presentPt = full?.getInner() ?: Inner(0)
+    println("${presentPt.x}")
+    val col = none?.outer?.color ?: Color.Red
+    val colCode = when (col) {
+        Color.Red -> 1
+        Color.Blue -> 2
+    }
+    println("${colCode}")
+    if (full != null) {
+        println("${full?.tag ?: -1}")
+        val o = full.outer
+        if (o != null) {
+            println("${o?.direct?.x ?: -1}")
+        }
+    }
+}
+"#;
+    assert_both_native_streams(source, b"42\n-1\n-1\n7\n5\n0\n42\n1\n99\n7\n", b"");
+}
+
+/// 任意 Copyable 可空左侧搭配发散右侧（`return` / `break` / `continue`），
+/// 验证提前返回路径与正常路径的 MoveOnly 局部析构均保持平衡。
+#[test]
+fn copyable_diverging_elvis_with_return_break_continue_in_both_entries() {
+    let source = r#"
+value class PairInt(val a: Int, val b: Int)
+class Item(val id: Int, val value: Int) {
+    deinit() { println("drop ${this.id}") }
+    fun read(): Int? = if (this.value >= 0) this.value else null
+}
+
+fun extractOrReturn(flag: Boolean): Int {
+    val item: Item? = if (flag) Item(1, 20) else null
+    val v = item?.value ?: return -1
+    return v + 1
+}
+
+fun pairOrReturn(flag: Boolean): PairInt {
+    val p: PairInt? = if (flag) PairInt(3, 4) else null
+    val ok = p ?: return PairInt(-1, -1)
+    return ok
+}
+
+fun main(): Unit {
+    println("${extractOrReturn(true)}")
+    println("${extractOrReturn(false)}")
+    val p1 = pairOrReturn(true)
+    val p2 = pairOrReturn(false)
+    println("${p1.a},${p1.b};${p2.a},${p2.b}")
+    var sum = 0
+    var i = 0
+    while (i < 4) {
+        val cur = Item(10 + i, if (i == 1) -1 else i * 10)
+        i = i + 1
+        val x = cur?.read() ?: continue
+        sum = sum + x
+    }
+    println("sum=${sum}")
+    var stopped = 0
+    var j = 0
+    while (j < 4) {
+        val cur: Item? = if (j == 2) null else Item(20 + j, j + 1)
+        j = j + 1
+        val x = cur?.value ?: break
+        stopped = stopped + x
+    }
+    println("stopped=${stopped}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"drop 1\n21\n-1\n3,4;-1,-1\ndrop 10\ndrop 11\ndrop 12\ndrop 13\nsum=50\ndrop 20\ndrop 21\nstopped=3\n",
+        b"",
+    );
+}
+
+/// `String?` 上的受信任扩展方法安全调用与 Elvis 组合（`trim`、`startsWith`）。
+#[test]
+fn safe_method_call_on_nullable_string_extensions_in_both_entries() {
+    let source = r#"
+import koven.text.*
+
+fun pick(flag: Boolean): String? = if (flag) "  koven  " else null
+
+fun main(): Unit {
+    val some = pick(true)
+    val none = pick(false)
+    val t1 = some?.trim() ?: "empty"
+    val t2 = none?.trim() ?: "empty"
+    println(t1)
+    println(t2)
+    val b1 = some?.startsWith("  ko") ?: false
+    val b2 = none?.startsWith("  ko") ?: false
+    if (b1) { println("yes") }
+    if (!b2) { println("no") }
+}
+"#;
+    assert_both_native_streams(source, b"koven\nempty\nyes\nno\n", b"");
+}
+
+/// 可信扩展属性安全调用（`koven.math.absoluteValue` / `sign`）与 Elvis 及 smart-cast 接收者组合。
+#[test]
+fn safe_extension_property_with_elvis_and_smart_cast_in_both_entries() {
+    let source = r#"
+import koven.math.*
+
+fun pickInt(flag: Boolean): Int? = if (flag) -7 else null
+
+fun main(): Unit {
+    val some = pickInt(true)
+    val none = pickInt(false)
+    println("${some?.absoluteValue ?: 0}")
+    println("${none?.absoluteValue ?: 0}")
+    println("${some?.sign ?: 99}")
+    println("${none?.sign ?: 99}")
+    if (some != null) {
+        println("${some?.absoluteValue ?: 0}")
+    }
+}
+"#;
+    assert_both_native_streams(source, b"7\n0\n-1\n99\n7\n", b"");
+}
+
+/// 类方法与泛型函数内部对安全方法调用结果使用 owned MoveOnly Elvis（`String?` 与泛型类 `Boxed<Int>?`）。
+#[test]
+fn owned_safe_call_elvis_inside_methods_and_generics_in_both_entries() {
+    let source = r#"
+class Entry(val id: Int, val title: String) {
+    deinit() { println("drop entry ${this.id}") }
+    fun label(): String = "e:${this.title}"
+}
+
+class Holder(val entry: Entry?) {
+    fun describe(): String {
+        val text = this.entry?.label() ?: "none"
+        return "[" + text + "]"
+    }
+}
+
+class Wrapper<T : Copyable>(val value: T) {
+    fun copyTag(): Wrapper<T> = Wrapper(this.value)
+}
+
+fun <T : Copyable> unwrapOrDefault(w: Wrapper<T>?, fallback: T): T {
+    val next = w?.copyTag() ?: Wrapper(fallback)
+    return next.value
+}
+
+fun main(): Unit {
+    val h1 = Holder(Entry(1, "ok"))
+    val h2 = Holder(null)
+    println(h1.describe())
+    println(h2.describe())
+    val w1: Wrapper<Int>? = Wrapper(12)
+    val w2: Wrapper<Int>? = null
+    println("${unwrapOrDefault(w1, 99)}")
+    println("${unwrapOrDefault(w2, 99)}")
+}
+"#;
+    assert_both_native_streams(source, b"[e:ok]\n[none]\n12\n99\ndrop entry 1\n", b"");
+}
+
+/// 自有 MoveOnly 调用临时值搭配发散右侧（`return`、`continue`、`break`），验证空边与非空边析构平衡。
+#[test]
+fn owned_call_temporary_diverging_elvis_in_both_entries() {
+    let source = r#"
+class User(val id: Int, val name: String) {
+    deinit() { println("drop user ${this.id}") }
+    fun label(): String = "u:" + this.name
+    fun child(): User? = if (this.id > 0) User(this.id * 10, "c-" + this.name) else null
+}
+
+fun greetOrReturn(u: User?): String {
+    val label = u?.label() ?: return "guest"
+    return "hi " + label
+}
+
+fun childNameOrReturn(u: User?): String {
+    val c = u?.child() ?: return "no-child"
+    return c.label()
+}
+
+fun main(): Unit {
+    val u1 = User(1, "ann")
+    val u0 = User(0, "zero")
+    val none: User? = null
+    println(greetOrReturn(u1))
+    println(greetOrReturn(none))
+    println(childNameOrReturn(u1))
+    println(childNameOrReturn(u0))
+    println(childNameOrReturn(none))
+    var count = 0
+    var i = 0
+    while (i < 3) {
+        val cur: User? = if (i == 1) null else User(20 + i, "ok")
+        i = i + 1
+        val lbl = cur?.label() ?: continue
+        if (lbl == "u:ok") { count = count + 1 }
+    }
+    println("count=${count}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"hi u:ann\nguest\ndrop user 10\nu:c-ann\nno-child\nno-child\ndrop user 20\ndrop user 22\ncount=2\ndrop user 0\ndrop user 1\n",
+        b"",
+    );
+}

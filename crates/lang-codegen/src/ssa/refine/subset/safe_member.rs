@@ -19,10 +19,10 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = self.ungrouped(fact.receiver().expression());
+        let receiver_type = self.c(fact.receiver_type());
         let inner_type = self.c(fact.inner_type());
-        let non_null = self.c(fact.receiver_type()) == inner_type;
-        // 具名 owned 局部直接使用；借用形参须为共享 Borrow，可空时只接纳判空 lowering 已支持的普通 class loan。
-        let named = matches!(
+        let non_null = receiver_type == inner_type;
+        let is_name = matches!(
             self.inputs
                 .parsed
                 .ast()
@@ -30,13 +30,34 @@ impl Checker<'_, '_> {
                 .get(receiver)
                 .map(|node| node.payload()),
             Ok(Expression::Name)
-        ) && self.reference(receiver).is_some_and(|symbol| {
-            // 智能窄化过的 receiver（声明 `T?`、此处为 `T`）的绑定仍是可空表示，留后继。
-            self.symbol_type(symbol) == Some(self.c(fact.receiver_type()))
-        });
-        let borrowed = self
-            .reference(receiver)
-            .filter(|symbol| self.parameter_mode(*symbol).is_some());
+        );
+        // 具名 owned 局部直接使用；智能窄化过的 receiver 通过非空视图或窄化值读取；
+        // 借用形参须为共享 Borrow，可空时只接纳判空 lowering 已支持的普通 class loan。
+        let narrowed = is_name
+            && non_null
+            && self.reference(receiver).is_some_and(|symbol| {
+                self.inputs
+                    .typed
+                    .non_null_use(self.id(receiver))
+                    .is_some_and(|use_fact| {
+                        use_fact.symbol() == symbol
+                            && self.c(use_fact.narrowed_type()) == inner_type
+                            && self.known.contains(&symbol)
+                            && (self.copyability_of(receiver_type) == Copyability::Copyable
+                                || self.view_symbols.contains(&symbol))
+                    })
+            });
+        let named = is_name
+            && !narrowed
+            && self
+                .reference(receiver)
+                .is_some_and(|symbol| self.symbol_type(symbol) == Some(receiver_type));
+        let borrowed = (!narrowed)
+            .then(|| {
+                self.reference(receiver)
+                    .filter(|symbol| self.parameter_mode(*symbol).is_some())
+            })
+            .flatten();
         let named = named
             && borrowed.is_none_or(|symbol| {
                 if non_null {
@@ -45,40 +66,51 @@ impl Checker<'_, '_> {
                     self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
                 }
             });
-        // 调用临时值只在可空时准入：判空后在非空边借用读取，汇合后按其临时值 drop 析构。
-        let temporary = !non_null
-            && matches!(
-                self.inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(receiver)
-                    .map(|node| node.payload()),
-                Ok(Expression::Call { .. })
-            )
-            && self.inputs.typed.expression_category(self.id(receiver))
-                == Some(ExpressionCategory::Temporary)
-            && self.class(inner_type)
-            // 前端只为直接声明调用的 owned 结果发布汇合后的临时值 drop；没有该事实即不准入。
-            && self.inputs.owned.drops().iter().any(|drop| {
-                drop.point() == UnitDropPoint::AfterExpression(fact.receiver())
-                    && drop.target() == UnitDropTarget::Temporary(self.id(receiver))
-            });
+        // 调用临时值（含非空调用、构造调用、方法调用与链式 `?.`）均可作 receiver：
+        // 可空时判空后在非空边借用读取，汇合后按其临时值 drop 析构；非空时直接读取后析构。
+        let temporary = matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(receiver)
+                .map(|node| node.payload()),
+            Ok(Expression::Call { .. })
+        ) && self.inputs.typed.expression_category(self.id(receiver))
+            == Some(ExpressionCategory::Temporary)
+            && (self.class(inner_type)
+                || self.value_class(inner_type)
+                || self.move_value_class(inner_type))
+            && (self.copyability_of(receiver_type) == Copyability::Copyable
+                || self.inputs.owned.drops().iter().any(|drop| {
+                    drop.point() == UnitDropPoint::AfterExpression(fact.receiver())
+                        && drop.target() == UnitDropTarget::Temporary(self.id(receiver))
+                }));
+        // Copyable 值类 receiver 可来自任意可求值表达式（如链式 `a?.b?.c`、`holder.inner?.x` 等）。
+        let copyable_expr = !is_name
+            && !temporary
+            && self.copyability_of(receiver_type) == Copyability::Copyable
+            && self.value_class(inner_type)
+            && self.storage_type(receiver_type);
         let field_type = self.c(fact.field_type());
-        let shape = (named || temporary)
+        let shape = (narrowed || named || temporary || copyable_expr)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))
             && self.copyability_of(field_type) == Copyability::Copyable
             && self.storage_type(field_type);
         if !shape {
             return false;
         }
-        self.note_nullable(self.c(fact.receiver_type()));
+        self.note_nullable(receiver_type);
         self.note_nullable(self.c(fact.result_type()));
+        if narrowed {
+            return self.copyability_of(receiver_type) == Copyability::MoveOnly
+                || self.expression(receiver);
+        }
         match borrowed {
             // 借用形参只被判空与借用，不作为值读取；与条件判空一样只要求它已知。
             Some(symbol) => self.known.contains(&symbol),
-            // 临时值连同外层分组一起求值，使分组上发布的临时值身份一致。
-            None if temporary => self.expression(fact.receiver().expression()),
+            // 临时值与 Copyable 复合表达式连同外层分组一起求值，使分组上发布的临时值身份一致。
+            None if temporary || copyable_expr => self.expression(fact.receiver().expression()),
             None => self.expression(receiver),
         }
     }

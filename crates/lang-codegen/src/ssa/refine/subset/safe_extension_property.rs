@@ -88,12 +88,27 @@ impl Checker<'_, '_> {
                 .map(|node| node.payload()),
             Ok(Expression::Name)
         ) && let Some(symbol) = self.reference(root)
-            && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
-            && self.copyability_of(receiver_ty)
-                == lang_frontend::type_checking::Copyability::MoveOnly
         {
-            return self.known.contains(&symbol)
-                && (receiver_ty == inner_ty || self.inputs.is_nullable_string(receiver_ty));
+            if let Some(fact) = self.inputs.typed.non_null_use(self.id(root)) {
+                if self.copyability_of(receiver_ty)
+                    == lang_frontend::type_checking::Copyability::MoveOnly
+                {
+                    return receiver_ty == inner_ty
+                        && fact.symbol() == symbol
+                        && self.known.contains(&symbol)
+                        && self.view_symbols.contains(&symbol);
+                }
+                return self.expression(receiver);
+            }
+            if self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                && self.copyability_of(receiver_ty)
+                    == lang_frontend::type_checking::Copyability::MoveOnly
+            {
+                return self.known.contains(&symbol)
+                    && (receiver_ty == inner_ty
+                        || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_ty)
+                        || self.inputs.is_nullable_string(receiver_ty));
+            }
         }
         self.expression(receiver)
     }
