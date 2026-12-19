@@ -111,6 +111,16 @@ fn unit_conversion_identity_reaches_verified_llvm() {
     }
 }
 
+#[test]
+fn recoverable_conversion_elvis_reads_only_the_selected_edge() {
+    for (source, target) in [("Double", "Int"), ("Float", "ULong"), ("Int", "Char")] {
+        super::unit_lower_nullable_tests::assert_copyable_elvis_edges(&format!(
+            "fun fallback(n: {target}): {target} = n\n\
+             fun read(x: {source}, n: {target}): {target} = x.to{target}OrNull() ?: fallback(n)"
+        ));
+    }
+}
+
 fn assert_verified_llvm(program: &super::model::Program) {
     verify_program(program).unwrap();
     let llvm = crate::llvm::render_verified_program(program).unwrap();

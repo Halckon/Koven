@@ -1135,3 +1135,4 @@
 - [SPEC-1042](1042-ownership-shadow-copyable-index-and-copy-destructure.md)：Copyable 跟踪槽只读下标与 Copy 模式结构解构投影
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
+- [SPEC-1060](1060-v1-nullable-conversion-elvis.md)：浮点与码点转换的可恢复回退

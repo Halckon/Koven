@@ -736,7 +736,7 @@ fn copyable_integer_elvis_calls_the_scalar_fallback_only_on_the_absent_edge() {
     }
 }
 
-fn assert_copyable_elvis_edges(text: &str) {
+pub(super) fn assert_copyable_elvis_edges(text: &str) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     let source = UnitSource::analyze("lookup.ko", text).expect("typed source");
     source.assert_frontend_clean();
