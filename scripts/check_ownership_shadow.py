@@ -37,8 +37,8 @@ OPERATIONAL_FAILURE = 2
 # check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
 KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
-# SPEC-1045，main c073a0695。只允许已有边界，去掉一项不能抵消另一处的覆盖退化。
-MIN_AGREEMENTS = 2337
+# SPEC-1045 的 2337 个函数，加上 SPEC-1046 两个分包的 dispatch。
+MIN_AGREEMENTS = 2339
 KNOWN_EXCLUSIONS = (
     ("conformance/probes/z23_neg_borrow_escape.ko", "bad",
      "general: borrowed result without a proven source"),
@@ -57,7 +57,7 @@ def _sources(groups):
     return {f"{directory}/{stem}.ko" for directory, stems in groups.items() for stem in stems.split()}
 
 
-# c073a0695 的单文件入口。按目录列确切文件名（省略 .ko），不豁免同目录的新文件。
+# 按目录列单文件入口的确切文件名（省略 .ko），不豁免同目录的新文件。
 # 包路径不符时在装配阶段停止。其余早期诊断及常量单元能进入前端，但不运行普通所有权检查。
 KNOWN_SKIPS = {
     "no_report": _sources({
@@ -93,6 +93,8 @@ KNOWN_SKIPS = {
         "crates/lang-cli/tests/fixtures/single_file_analysis":
             "const_move const_typed lexer names parser success typed unicode",
         "crates/lang-codegen/tests/fixtures/c5_unused_result_local": "caller",
+        # 单文件缺少两个 import；ownership_shadow_cli 另外核对项目中的三个函数。
+        "crates/lang-codegen/tests/fixtures/abi01_same_basename_generics/app-src/app": "Entry",
         "crates/lang-codegen/tests/fixtures/map-word-frequency-0295/known-boundary/src/q": "main",
         "crates/lang-codegen/tests/fixtures/net0_c5": "borrowed_receiver_caller",
         "crates/lang-frontend/tests/fixtures/final-admission-static-recovery-0323":

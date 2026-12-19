@@ -1,6 +1,7 @@
 """U0 §3.3（AL8）参数模式到后端别名与捕获属性映射单元测试。"""
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.util
 from pathlib import Path
 import sys
@@ -43,6 +44,47 @@ class U0Al8BackendAttrsTests(unittest.TestCase):
         self.assertTrue(any("AL8_FORBIDDEN_READONLY" in e for e in errs))
         self.assertTrue(any("AL8_FORBIDDEN_NOALIAS" in e for e in errs))
 
+    def test_incomplete_reachable_type_graph_rejects_all_inference(self):
+        """AL8：缺证据不能推出不含 RawCell 或独占，命中环或 RawCell 后也须核对其余字段。"""
+        bad_graphs = (
+            (None, "Root"),
+            ({}, "Root"),
+            ({"Root": AL8.TypeDef("Root", ("Child",)),
+              "Child": AL8.TypeDef("Child", ("Root", "Missing"))}, "Missing"),
+            ({"Root": AL8.TypeDef("Root", ("Cell", "Missing")),
+              "Cell": AL8.TypeDef("Cell", is_raw_cell=True)}, "Missing"),
+            ({"Root": AL8.TypeDef("Root", ("Alias",)),
+              "Alias": AL8.TypeDef("Other")}, "Alias"),
+            ({"Root": AL8.TypeDef("Root", ("Missing",), is_raw_cell=True)}, "Missing"),
+            ({"Root": AL8.TypeDef("Root", fields="")}, "Root"),
+            ({"Root": AL8.TypeDef("Root", ("",)), "": AL8.TypeDef("")}, "无效类型名"),
+            ({"Root": AL8.TypeDef("Root", is_shared_handle=None)}, "Root"),
+            ({"Root": AL8.TypeDef("Root", is_raw_cell=None)}, "Root"),
+        )
+        for graph, bad_type in bad_graphs:
+            for mode in ("borrow", "own", "inout"):
+                with self.subTest(graph=graph, mode=mode):
+                    p = AL8.ParamSpec("v", mode, "Root")
+                    with self.assertRaisesRegex(ValueError, f"AL8_INVALID_TYPE.*{bad_type}"):
+                        AL8.derive_backend_attrs(p, graph, AL8.BodyEffects())
+                    errors = AL8.audit_proposed_attrs(
+                        p, frozenset({"readonly", "noalias"}), graph, AL8.BodyEffects()
+                    )
+                    self.assertEqual(len(errors), 1)
+                    self.assertRegex(errors[0], f"AL8_INVALID_TYPE.*{bad_type}")
+
+    def test_mutual_recursion_only_requires_the_reachable_closure(self):
+        """无关坏类型不阻止完整闭环，回边之后的 RawCell 仍能撤销 readonly。"""
+        self.types.update({
+            "A": AL8.TypeDef("A", ("B",)),
+            "B": AL8.TypeDef("B", ("A", "Int")),
+            "Unrelated": AL8.TypeDef("Unrelated", ("Missing",)),
+        })
+        p = AL8.ParamSpec("x", "borrow", "A")
+        self.assertIn("readonly", AL8.derive_backend_attrs(p, self.types, AL8.BodyEffects()))
+        self.types["B"] = AL8.TypeDef("B", ("A", "RawCellInt"))
+        self.assertNotIn("readonly", AL8.derive_backend_attrs(p, self.types, AL8.BodyEffects()))
+
     def test_inout_keeps_noalias_even_with_rawcell(self):
         """AL8：inout 即使所指递归含 RawCell 仍独占访问，允许 noalias，禁止 readonly。"""
         safe = AL8.BodyEffects()
@@ -69,6 +111,49 @@ class U0Al8BackendAttrsTests(unittest.TestCase):
         )
         errs = AL8.audit_proposed_attrs(p_rc, frozenset({"noalias", "nonnull"}), self.types, safe)
         self.assertTrue(any("AL8_FORBIDDEN_NOALIAS" in e for e in errs))
+
+    def test_malformed_flags_and_capture_identities_cannot_grant_attributes(self):
+        """字符串 false 不能证明间接交付，缺失的来源和逃逸摘要也不能证明 nocapture。"""
+        p = AL8.ParamSpec("x", "borrow", "PlainBox")
+        safe = AL8.BodyEffects()
+        bad_params = (
+            None, replace(p, name=""), replace(p, name="  "), replace(p, name=None),
+            replace(p, name=" x"), replace(p, mode="unknown"),
+            replace(p, mode="own", indirect_pointer="false"),
+            replace(p, indirect_pointer=1), replace(p, in_from_or_flows=None),
+            replace(p, in_from_or_flows=0),
+        )
+        bad_effects = (
+            None, replace(safe, calls_unverified_callee=None),
+            replace(safe, has_unsafe_address_escape=0),
+            replace(safe, escaped_params=None), replace(safe, escaped_params="other"),
+            replace(safe, escaped_params=set()), replace(safe, escaped_params=frozenset({None})),
+            replace(safe, escaped_params=frozenset({"x", ""})),
+            replace(safe, escaped_params=frozenset({"x "})),
+        )
+        cases = [(bad, safe, "AL8_INVALID_PARAM") for bad in bad_params]
+        cases.extend((p, bad, "AL8_INVALID_EFFECTS") for bad in bad_effects)
+        cases.append((replace(p, ty_name=""), safe, "AL8_INVALID_TYPE"))
+        for param, effects, code in cases:
+            with self.subTest(param=param, effects=effects):
+                with self.assertRaisesRegex(ValueError, code) as error:
+                    AL8.derive_backend_attrs(param, self.types, effects)
+                with self.assertRaisesRegex(ValueError, code):
+                    AL8.is_nocapture_proven(param, effects)
+                proposed = frozenset({"nocapture", "noalias"})
+                self.assertEqual(
+                    AL8.audit_proposed_attrs(param, proposed, self.types, effects),
+                    [str(error.exception)],
+                )
+
+    def test_direct_owner_and_unrelated_escape_keep_their_roles(self):
+        direct = AL8.ParamSpec("x", "own", "PlainBox", indirect_pointer=False)
+        effects = AL8.BodyEffects(escaped_params=frozenset({"other"}))
+        self.assertEqual(AL8.derive_backend_attrs(direct, self.types, effects), frozenset())
+        errors = AL8.audit_proposed_attrs(direct, frozenset({"noalias"}), self.types, effects)
+        self.assertRegex(errors[0], "AL8_FORBIDDEN_NOALIAS.*直接传值")
+        borrowed = AL8.ParamSpec("x", "borrow", "PlainBox")
+        self.assertIn("nocapture", AL8.derive_backend_attrs(borrowed, self.types, effects))
 
     def test_nocapture_requires_both_no_from_flows_and_capture_proof(self):
         """AL8：缺少 from/flows 单独不足以发 nocapture；from/flows、unsafe 地址逃逸或未证实被调方均禁止 nocapture。"""

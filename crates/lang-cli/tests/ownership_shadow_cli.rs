@@ -574,10 +574,8 @@ fn captured_permissions_and_indexed_writes_match_full_diagnostics() {
     );
 }
 
-#[test]
-fn project_check_includes_functions_in_local_dependencies() {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/local-workspace/apps/report/project.toml");
+fn assert_project_shadow(manifest: &str, functions: usize) {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(manifest);
     let run = |enabled| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
         command
@@ -593,6 +591,22 @@ fn project_check_includes_functions_in_local_dependencies() {
     assert!(off.status.success(), "{}", stderr(&off));
     assert_eq!(
         assert_only_report_added(&off, &on),
-        "ownership-shadow: functions=4 agree=4 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        format!(
+            "ownership-shadow: functions={functions} agree={functions} divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        )
+    );
+}
+
+#[test]
+fn project_check_includes_functions_in_local_dependencies() {
+    assert_project_shadow("tests/fixtures/local-workspace/apps/report/project.toml", 4);
+}
+
+#[test]
+fn same_filename_and_function_in_two_packages_do_not_hide_the_importing_entry() {
+    // 单独检查 Entry.ko 无法解析两个包。项目检查须分别对照入口和两份 Dispatch.ko。
+    assert_project_shadow(
+        "../lang-codegen/tests/fixtures/abi01_same_basename_generics/project.toml",
+        3,
     );
 }

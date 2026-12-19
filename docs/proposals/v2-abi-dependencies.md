@@ -2,7 +2,7 @@
 
 > **性质**：非规范候选设计 · **状态**：未启用 · **读取时机**：评审 V2 表示、调用边界与迁移顺序时 · **唯一真源**：本页维护 F01 依赖核对与 F02 最小内部 ABI 草案，语言语义仍见 [Guide v0.98](../guide/README.md)
 
-基线为主干 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。建议先在同一编译单元内验证既有
+F01 基线为主干 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。建议先在同一编译单元内验证既有
 `KovenNative` 的调用与返回能否保留身份、来源和清理义务。跨版本二进制兼容、C ABI、
 动态分派和共享内存各有独立前置条件。本页不批准 ADR、Spec、语言变化或生产接线。
 
@@ -31,9 +31,14 @@
   外部签名和回调形态。还要用目标数据、真实 C 对端和原生故障用例验证，不能从结构大小推出可读字节集。
 - AL8 要独立核对地址逃逸、来源、别名和目标对齐。递归含 `RawCell` 的借用不得承诺 `readonly`，
   共享载荷不得承诺 `noalias`，未出现在 `from/flows` 中不能单独证明 `nocapture`。
-  [属性原型](../../scripts/loan_kernel/u0_al8_backend_attrs.py) 的输入需要完整类型表。以空表和默认 `BodyEffects()`
-  调用 `derive_backend_attrs(ParamSpec("v", mode, "Missing"), {}, BodyEffects())`，`borrow` 仍得到
-  `readonly`，间接 `own` 仍得到 `noalias`。若不能证明类型闭包完整，候选接线须省略无依据的属性。
+  [属性原型](../../scripts/loan_kernel/u0_al8_backend_attrs.py) 逐个检查参数类型及所有可达字段类型，
+  只跳过已检查的节点。即使已发现 `RawCell`，仍检查其余字段。缺定义、键名不符或类型标记无效时，
+  `derive_backend_attrs` 抛出 `InvalidTypeEvidence`，审计返回 `AL8_INVALID_TYPE`，不推导该参数的任何属性。
+  传递、来源和逃逸标记必须是布尔值。逃逸参数集合必须是 `frozenset`，名称非空且无首尾空白。
+  参数或摘要无效时，审计分别返回 `AL8_INVALID_PARAM` 或 `AL8_INVALID_EFFECTS`。
+  [反例](../../scripts/tests/test_u0_al8_backend_attrs.py) 覆盖空表、互递归后缺字段、用字符串 `"false"`
+  表示间接传递和用 `None` 表示未逃逸。原型信任字段清单、类型标记与摘要内容，不能发现输入方隐去的字段，
+  也不产生目标对齐数值或向 LLVM 发射属性。
 
 ## F02 最小内部表示与调用合同
 
@@ -80,10 +85,32 @@
 2. 接续 V1 未合并样本。`origin/feature/spec-1043` 在 `3a25cfd14` 的单个不可变 `Int` 快照仅允许一次
    非尾同步转发同一 carrier，终点调用和析构各一次，原调用者返回到续点才退役 backing。
    后续至 `91dd898e3` 已有 `SourceEvidence` 索引，复用其闭包来源、快照与清理证据，另核对实际实参。
-   `integration@73871a94e` 工作树另有未提交的 `conformance/refine-extended/pending/abi01_same_basename_generics`，
-   可用正逆文件顺序复核两包同名文件的四个 `Int/Long` 实例。这两项均未计入本主干验收。
+   本轮只复用下述 ABI-01 输入，未合入该分支或复核这组受限转发。
 3. 后续获批切片应在两个发布宿主分别复核原生值、输出、清理顺序与失败路径，配合优化前后 IR 及目标布局。
    动态分派另比较同一具体接收者的静态调用与见证调用，计数打包分配与析构。差异未解释时保留 V1 路径，
    拒绝未证实的新表示。纯函数和模型测试不能替代原生验证。
 4. 新语义与阶段边界须由用户明确启用新 Guide，长期表示与调用决策另立 ADR，具体迁移按批准的 Spec
    先写失败测试。跨单元产物还需独立定义版本不匹配的拒绝与重建策略，现阶段不发布稳定二进制接口。
+
+### F02 首轮直接调用对照
+
+[ABI-01 项目](../../crates/lang-codegen/tests/fixtures/abi01_same_basename_generics/project.toml) 的三份源码和
+[预期输出](../../crates/lang-codegen/tests/fixtures/abi01_same_basename_generics/expected.stdout) 取自
+`integration@73871a94e` 工作树未提交的 `conformance/refine-extended/pending/abi01_same_basename_generics`。
+本树只在清单补了 `language-version = "1"`，避免默认版本警告。macOS arm64 上用 CLI（SHA-256 前缀
+`6b8fb1eaeb73`）运行 `kovenc run --project <project.toml> --entry app.main`，退出 0，stdout 与预期逐字节
+相同，stderr 为空。临时副本只交换两个 `Int` 调用的目标，仍能运行，前两项包标记却变为
+`right`、`left`。仅统计实例数会漏掉这个差异。
+
+[Unit 回归](../../crates/lang-codegen/src/ssa/unit_lower_tests.rs) 用相同源码分别正序、逆序传入
+`SourceUnitInput`，每次重新解析名称、检查类型与所有权并验证 SSA。按调用点对应目标源文件、
+实参常量、`FnAbiPlan` 的有符号值槽与返回类型，以及 `CallSitePlan` 绑定的实际实体。两个包的
+`Dispatch.ko` 各有一个 `Int` 和一个 `Long` 实例。两次均用原始 LLVM IR 编译运行并比对同一份预期输出。
+以下命令可在仓库根目录复核类型图和这组直接调用。
+
+```sh
+python3 -m unittest scripts.tests.test_u0_al8_backend_attrs
+bash scripts/run_codegen_default_tests.sh same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders
+```
+
+本轮只覆盖单个 Unit 中的这组标量直接调用。间接调用、资源交付与析构、跨宿主布局和生产属性发射仍需独立验证。
