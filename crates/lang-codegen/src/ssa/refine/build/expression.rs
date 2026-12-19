@@ -537,7 +537,7 @@ impl Builder<'_, '_> {
                 })
                 .map(|view| view.slot)
         } else {
-            self.active_view(fact.symbol())
+            self.active_typed_borrow_view(fact.symbol())
         };
         view.map(Some)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))

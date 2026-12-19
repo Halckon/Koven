@@ -209,11 +209,29 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// This caller temporary was transferred at real normal call return.
+    /// This witness cannot authorize callee cleanup or choose the physical ABI.
+    #[doc(hidden)]
+    fn thin_owned_delivery_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
+    /// A checked ordinary normal-return relay. This does not authorize any native route.
+    #[doc(hidden)]
+    fn thin_owned_forward_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
     /// Exact checked concrete pending-owned handoff on this qualified call.
     fn pending_owned_callable_at(
         &self,
         _call: UnitExpressionId,
     ) -> Option<&UnitPendingOwnedCallable> {
+        None
+    }
+
+    /// Concrete disjoint alternatives for one inline synchronous Map callback.
+    fn map_callback_choice(&self, _call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
         None
     }
 
@@ -280,6 +298,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     /// Actual operand evaluation facts, including the first definite exit.
     fn interpolation_evaluations(&self) -> &[UnitInterpolationEvaluation] {
         &[]
+    }
+    /// Original source rows when the provider supports complete enumeration.
+    fn callable_origins(&self) -> Option<&[UnitCallableOriginFact]> {
+        None
+    }
+    /// Original closure rows, never inferred from a subset provider.
+    fn closures(&self) -> Option<&[UnitClosureDescriptor]> {
+        None
     }
     /// Original callable origin query.
     fn callable_origin(&self, expression: UnitExpressionId) -> Option<UnitCallableOriginFact>;

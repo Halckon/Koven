@@ -269,6 +269,7 @@ pub(super) fn worker(
         locals: None,
         invariant_provider: None,
         nested: None,
+        forward: None,
         rhs: Some(Rhs {
             list: list_symbol,
             list_parameter_span: list.span(),

@@ -126,6 +126,14 @@ impl Checker<'_> {
                 .as_ref()?
                 .watch(flow_normal(flows)?, call)
         });
+        let pair_snapshot = self
+            .callback_prefix
+            .map
+            .get(&call)
+            .and_then(Option::as_ref)
+            .cloned();
+        let selected = pair_snapshot.as_ref();
+        let mut retired = [0usize; 2];
         let mut nested_watch = self.start_nested_choice_retirement(call, flows);
         let mut replace_watch = self.replacement_choice.before_call(call, flows);
         let mut alias_watch = self.start_conditional_alias_retirement(call, flows);
@@ -141,6 +149,13 @@ impl Checker<'_> {
             if let Some(origins) = state.pending_closure_calls.remove(&call) {
                 for origin in origins {
                     self.release_unheld_closure_with(origin, &BTreeSet::new(), state, |loan| {
+                        if normal && let Some(pair) = selected {
+                            for (index, arm) in pair.arms.iter().enumerate() {
+                                if loan == &arm.capture {
+                                    retired[index] += 1;
+                                }
+                            }
+                        }
                         if normal && let Some(watch) = &mut nested_watch {
                             watch.removed(loan);
                         }
@@ -165,6 +180,23 @@ impl Checker<'_> {
             if normal {
                 self.observe_marker_indirect_finish(call, false, state);
             }
+        }
+        // Each alternative must actually leave the abstract pending set.
+        // A closure kept by an alias cannot use this immediate-retirement lane.
+        if let Some(pair) = selected
+            && (retired != [1, 1]
+                || !flows.next.as_ref().is_some_and(|state| {
+                    !state.pending_closure_calls.contains_key(&call)
+                        && pair.arms.iter().all(|arm| {
+                            !state.moved.contains_key(&arm.source)
+                                && !state.loans.iter().any(|loan| {
+                                    loan.owner
+                                        == super::super::ActiveLoanOwner::Closure(arm.formation)
+                                })
+                        })
+                }))
+        {
+            self.callback_prefix.map.insert(call, None);
         }
         self.finish_nested_choice_retirement(call, nested_watch, flows);
         self.finish_conditional_alias_retirement(call, alias_watch, flows);

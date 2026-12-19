@@ -909,6 +909,7 @@ subgraph Gactive["现行 active"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
+  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1044["S1044<br/>NET3 剩余超时重载"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -2009,6 +2010,7 @@ S0358 --> S0941
 S0358 --> S0952
 S0361 --> S0814
 S0364 --> S0837
+S0364 --> S1043
 S0366 --> S0367
 S0368 --> S0731
 S0368 --> S0785
@@ -2163,6 +2165,7 @@ S0646 --> S0647
 S0647 --> S0648
 S0648 --> S0649
 S0649 --> S0650
+S0649 --> S1043
 S0650 --> S0651
 S0651 --> S0652
 S0652 --> S0653
@@ -2176,6 +2179,7 @@ S0659 --> S0660
 S0660 --> S0661
 S0661 --> S0662
 S0662 --> S0663
+S0662 --> S1043
 S0663 --> S0664
 S0664 --> S0665
 S0665 --> S0666
@@ -3371,6 +3375,7 @@ S1041 --> S1042
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
+| SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |

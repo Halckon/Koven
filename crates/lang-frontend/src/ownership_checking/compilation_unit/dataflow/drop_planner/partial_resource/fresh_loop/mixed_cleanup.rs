@@ -18,9 +18,16 @@ pub(super) struct PendingCleanupPair {
     pub(super) transfer_guard: GuardedTransfer,
     pub(super) natural: PendingCarrierDrop,
     pub(super) explicit: PendingCarrierDrop,
+    // The exact older peer retirement on each authored edge, in natural/continue order.
+    peer_retirements: Option<[PlannerDropFact; 2]>,
 }
 
 impl PendingCleanupPair {
+    #[cfg(test)]
+    pub(super) fn observed_peer_retirements(&self) -> Option<[PlannerDropFact; 2]> {
+        self.peer_retirements
+    }
+
     pub(super) fn into_plan(
         self,
         watch: &Watch,
@@ -31,7 +38,8 @@ impl PendingCleanupPair {
     )> {
         use crate::ownership_checking::{MixedLoopPlan, MixedLoopTransfer};
 
-        if self.natural.root != self.explicit.root
+        if (self.peer_retirements.is_some() != watch.peer.is_some())
+            || self.natural.root != self.explicit.root
             || self.natural.carrier_split != self.explicit.carrier_split
             || self.natural.retained_arm != self.explicit.retained_arm
         {
@@ -54,6 +62,29 @@ impl PendingCleanupPair {
                 .collect()
         });
         let moved = self.split.transferred;
+        let ordered_peer = match (self.peer_retirements, watch.peer.as_ref()) {
+            (Some(rows), Some(peer))
+                if watch.callback_retained && guard.role == TransferExit::Continue =>
+            {
+                let born = peer.value.as_ref()?;
+                if born.symbol != peer.root
+                    || born.declaration != peer.marker
+                    || born.scope_depth != watch.frame
+                    || peer.root == self.natural.root
+                    || rows[0].point().into_unit(source) != self.natural.point
+                    || rows[1].point().into_unit(source) != self.explicit.point
+                {
+                    return None;
+                }
+                Some((
+                    peer.root,
+                    peer.formation,
+                    rows.map(|row| row.into_unit(source)),
+                ))
+            }
+            (None, None) => None,
+            _ => return None,
+        };
         Some((
             UnitOwnershipDeferredFact::new(
                 watch.control,
@@ -78,6 +109,7 @@ impl PendingCleanupPair {
                 transfer,
                 points: [self.natural.point, self.explicit.point],
                 actions,
+                ordered_peer,
                 retained_callback: if watch.callback_retained {
                     Some(watch.callback.as_ref()?.receipt.clone())
                 } else {
@@ -116,7 +148,7 @@ impl PendingCleanupPair {
             || transfer.ordinary_root_drops != 0
             || !settled(backedge)
             || !backedge.values.is_empty()
-            || &backedge.values != unaffected
+            || (watch.peer.is_none() && &backedge.values != unaffected)
             || body_facts.iter().any(|fact| {
                 fact.target() == PlannerDropTarget::Named(watch.root)
                     || matches!(
@@ -140,6 +172,45 @@ impl PendingCleanupPair {
         if explicit_facts.as_slice() != transfer.ordinary_at_point.as_deref()? {
             return None;
         }
+        let natural_facts: Vec<_> = ordinary(natural).collect();
+        let peer_retirements = if let Some(peer) = &watch.peer {
+            let expected = peer.value.as_ref()?;
+            let [actual] = unaffected.as_slice() else {
+                return None;
+            };
+            if !watch.callback_retained
+                || !transfer.post_edge_empty
+                || !super::retained_callback::same_live_value(actual, expected)
+                || expected.declaration.start() >= split.retained.declaration.start()
+                || body_facts.iter().any(|fact| {
+                    fact.target() == PlannerDropTarget::Named(peer.root)
+                        && ![natural, explicit].contains(&fact.point())
+                })
+            {
+                return None;
+            }
+            let [natural_peer] = natural_facts.as_slice() else {
+                return None;
+            };
+            let [explicit_peer] = explicit_facts.as_slice() else {
+                return None;
+            };
+            if [(natural, natural_peer), (explicit, explicit_peer)]
+                .into_iter()
+                .any(|(point, row)| {
+                    *row != PlannerDropFact::new(
+                        point,
+                        PlannerDropTarget::Named(peer.root),
+                        expected.origin,
+                    )
+                })
+            {
+                return None;
+            }
+            Some([*natural_peer, *explicit_peer])
+        } else {
+            None
+        };
         let retire = |point: PlannerDropPoint, ordinary| PendingCarrierDrop {
             point: point.into_unit(checker.source_unit),
             root: watch.root,
@@ -147,7 +218,7 @@ impl PendingCleanupPair {
             retained_arm: 1 - split.absent_arm,
             ordinary,
         };
-        let natural = retire(natural, ordinary(natural).collect());
+        let natural = retire(natural, natural_facts);
         let explicit = retire(explicit, explicit_facts);
 
         // In ordinary state the root was intersected away at the move/retain
@@ -159,6 +230,7 @@ impl PendingCleanupPair {
             transfer_guard: transfer.guard,
             natural,
             explicit,
+            peer_retirements,
         })
     }
 }

@@ -16,6 +16,27 @@ impl UnitCallablePlan {
         self.scoped_sites.get(&caller)?.get(&call).copied()
     }
 
+    pub(in crate::ssa) fn scoped_snapshot_selections(
+        &self,
+        caller: SourceToken,
+    ) -> impl Iterator<
+        Item = (
+            UnitExpressionId,
+            super::scoped_owned::ScalarSnapshotSelection,
+        ),
+    > + '_ {
+        self.scoped_sites
+            .get(&caller)
+            .into_iter()
+            .flat_map(|sites| sites.iter())
+            .filter_map(move |(&call, site)| {
+                let route = self.call_site(caller, call)?.dispatch_key()?;
+                self.scoped_worker(route)?.forward?;
+                let delivery = site.at(0)?.delivery;
+                Some((delivery.formation, delivery.scalar_snapshot?))
+            })
+    }
+
     pub(in crate::ssa) fn has_scoped_calls(&self, caller: SourceToken) -> bool {
         self.scoped_sites.contains_key(&caller)
     }
@@ -64,18 +85,88 @@ impl<'a> CallablePlanner<'a> {
         {
             return Err(refused());
         }
+        if let Some((worker, forward)) = self
+            .plan
+            .scoped_worker(source)
+            .and_then(|worker| worker.forward.map(|forward| (*worker, forward)))
+        {
+            if worker.invoke != call.expression()
+                || forward.target != declaration
+                || key != &UnitFunctionInstanceKey::for_entry(declaration)
+                || entries.contains(&declaration)
+                || self
+                    .plan
+                    .scoped_worker(key)
+                    .is_none_or(|terminal| terminal.forward.is_some())
+            {
+                return Err(refused());
+            }
+            self.plan
+                .record_checked_route(caller, call.expression(), resolved, true, span)?;
+            return Ok(Some(true));
+        }
         let worker = if let Some(existing) = self.plan.scoped_worker(key) {
             *existing
         } else {
-            scoped_owned::worker(
+            let relay_source = self.parsed[template.source_unit.index()];
+            if let Some(direct) = scoped_owned::worker(
                 template,
-                self.parsed[template.source_unit.index()],
+                relay_source,
                 self.typed,
                 self.owned,
                 &self.scoped_evidence,
                 self.names,
-            )
-            .ok_or_else(refused)?
+            ) {
+                direct
+            } else {
+                let caller_source = call.expression().source_unit();
+                let proof = scoped_owned::relay::nominate(
+                    &scoped_owned::CheckedSource {
+                        source: caller_source,
+                        parsed: self.parsed[caller_source.index()],
+                        typed: self.typed,
+                        owned: self.owned,
+                        evidence: &self.scoped_evidence,
+                    },
+                    call,
+                    template,
+                    relay_source,
+                    self.names,
+                    self.parsed,
+                    |terminal| {
+                        let index = self
+                            .by_target
+                            .get(&UnitCallableTarget::Declaration(terminal))?;
+                        let target = self.templates.get(*index)?;
+                        Some((target, *self.parsed.get(target.source_unit.index())?))
+                    },
+                )
+                .ok_or_else(refused)?;
+                let terminal_key = UnitFunctionInstanceKey::for_entry(proof.terminal);
+                if entries.contains(&proof.terminal)
+                    || self.plan.scoped_worker(&terminal_key).is_some()
+                    || proof.terminal_worker.forward.is_some()
+                {
+                    return Err(refused());
+                }
+                self.plan
+                    .scoped_workers
+                    .insert(terminal_key, proof.terminal_worker);
+                scoped_owned::Worker {
+                    formal: proof.ingress.formal,
+                    invoke: proof.forward,
+                    parameter_span: proof.ingress_parameter_span,
+                    invariant_provider: None,
+                    second: None,
+                    locals: None,
+                    rhs: None,
+                    nested: None,
+                    forward: Some(scoped_owned::relay::Forward {
+                        actual: proof.actual,
+                        target: proof.terminal,
+                    }),
+                }
+            }
         };
         let formations = match (worker.rhs, worker.nested) {
             (Some(rhs), None) => [Some(rhs.local), None],
@@ -110,6 +201,7 @@ impl<'a> CallablePlanner<'a> {
                 call,
                 worker,
                 ordinal,
+                self.names,
             )
             .ok_or_else(refused)?;
             let token = self

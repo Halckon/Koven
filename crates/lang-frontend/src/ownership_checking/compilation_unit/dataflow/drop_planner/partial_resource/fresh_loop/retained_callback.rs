@@ -159,6 +159,20 @@ impl DropPlanner<'_, '_> {
         let Some(watch) = self.partial_resource.fresh_loop.as_mut() else {
             return;
         };
+        if let Some(peer) = watch.peer.as_mut()
+            && symbol == peer.root
+            && self.checker.unit_expression(initializer) == peer.formation
+            && self.loop_boundaries == [watch.frame - 1]
+            && let Some(actual) = state
+                .position(symbol)
+                .and_then(|index| state.values.get(index))
+            && actual.scope_depth == watch.frame
+            && actual.declaration == peer.marker
+            && actual.origin == peer.marker
+        {
+            watch.callback_ambiguous |= peer.value.replace(actual.clone()).is_some();
+            return;
+        }
         if watch.callback_site.is_none()
             || symbol != watch.root
             || self.checker.unit_expression(initializer) != watch.formed
@@ -196,9 +210,7 @@ impl DropPlanner<'_, '_> {
         {
             return None;
         }
-        let [before] = values.values.as_slice() else {
-            return None;
-        };
+        let before = watch.callback_values(values)?;
         if before.symbol != watch.root
             || before.scope_depth != watch.frame
             || !same_live_value(before, watch.callback_birth.as_ref()?)
@@ -276,7 +288,9 @@ impl DropPlanner<'_, '_> {
                 .is_none_or(|site| site.call != call || site.formation != form)
             || watch.root != observation.before.symbol
             || self.loop_boundaries != [watch.frame - 1]
-            || !matches!(values.values.as_slice(), [value] if same_live_value(value, &observation.before))
+            || !watch
+                .callback_values(values)
+                .is_some_and(|value| same_live_value(value, &observation.before))
             || values
                 .pending_loans
                 .iter()
@@ -330,7 +344,7 @@ impl DropPlanner<'_, '_> {
     }
 }
 
-fn same_live_value(left: &OwnedValue, right: &OwnedValue) -> bool {
+pub(super) fn same_live_value(left: &OwnedValue, right: &OwnedValue) -> bool {
     left == right
         && match (&left.indexed_generation, &right.indexed_generation) {
             (None, None) => true,

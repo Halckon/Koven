@@ -355,7 +355,14 @@ impl BodyChecker<'_> {
                 let checked =
                     self.check_expression(source, condition, Some(boolean), None, return_type);
                 self.checking_loop_condition = previous;
-                let edges = if self.has_pending_expression_exit(source, condition, checked?)? {
+                let checked = checked?;
+                let completes = self.has_pending_expression_exit(source, condition, checked)?;
+                if completes && checked.ty == boolean {
+                    // The inner while header runs at the surrounding loop depth.
+                    // Its body is deliberately not granted the outer provider receipt.
+                    self.record_map_value_presence(source, condition);
+                }
+                let edges = if completes {
                     self.boolean_pending_edges(source, condition, &self.flow_versions)?
                 } else {
                     PendingBooleanEdges::default()

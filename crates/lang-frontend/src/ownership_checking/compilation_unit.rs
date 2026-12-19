@@ -99,6 +99,8 @@ pub use rotation_declaration::{
     UnitRotationBody, UnitRotationDeclaration, UnitRotationDeclarationView,
 };
 mod binding;
+mod map_callback_choice;
+pub use map_callback_choice::UnitMapCallbackChoice;
 mod callback_prefix_cleanup;
 mod capture;
 mod common_backing_cleanup;
@@ -120,6 +122,7 @@ pub use computed_callee_cleanup::{UnitComputedCalleeArm, UnitComputedCalleeClean
 pub use conditional_alias_cleanup::{
     UnitConditionalAliasCleanup, UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup,
 };
+pub use dataflow::drop_planner::UnitThinOwnedDelivery;
 pub use dataflow::drop_planner::pending_owned_abort::UnitPendingOwnedCallable;
 pub use named_callable_cleanup::{UnitNamedCallableArm, UnitNamedCallableCleanup};
 pub use replacement_choice_cleanup::UnitReplacementChoiceCleanup;
@@ -535,8 +538,12 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitStatementId, UnitNestedCallableCleanup>,
     pub(super) conditional_alias_cleanups:
         std::collections::BTreeMap<UnitStatementId, UnitConditionalAliasCleanup>,
+    pub(super) thin_owned_deliveries:
+        std::collections::BTreeMap<UnitExpressionId, UnitThinOwnedDelivery>,
     pub(super) pending_owned_aborts:
         std::collections::BTreeMap<UnitExpressionId, UnitPendingOwnedCallable>,
+    pub(super) map_callback_choices:
+        std::collections::BTreeMap<UnitExpressionId, UnitMapCallbackChoice>,
     pub(super) callback_cleanups: std::collections::BTreeMap<UnitExpressionId, UnitCallbackCleanup>,
     pub(super) named_callable_cleanups:
         std::collections::BTreeMap<UnitExpressionId, UnitNamedCallableCleanup>,

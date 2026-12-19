@@ -287,3 +287,246 @@ fn lp01_fe_receipt_is_root_scoped_without_granting_default_lowering() {
         );
     }
 }
+
+// These candidate rows are deliberately test-only. In particular, NeedsCarrier
+// is not a Drop fact and cannot authorize lowering on either edge.
+#[derive(Clone, Copy)]
+struct TapeBirth {
+    root: crate::name_resolution::UnitSymbolId,
+    formation: crate::type_checking::UnitExpressionId,
+    declaration: crate::source::Span,
+}
+
+#[derive(Clone, Copy)]
+enum OrderedInput {
+    NeedsCarrier(TapeBirth),
+    Ordinary(crate::ownership_checking::UnitDropFact),
+}
+
+struct EdgeRows<'a> {
+    point: UnitDropPoint,
+    rows: &'a [crate::ownership_checking::UnitDropFact],
+}
+
+fn two_root_tape_inputs(
+    [older, newer]: [TapeBirth; 2],
+    capture: (
+        crate::name_resolution::UnitSymbolId,
+        crate::type_checking::UnitExpressionId,
+    ),
+    expected: [UnitDropPoint; 2],
+    actual: [EdgeRows<'_>; 2],
+) -> Option<[[OrderedInput; 2]; 2]> {
+    if older.root == newer.root
+        || older.formation == newer.formation
+        || older.declaration.source_id() != newer.declaration.source_id()
+        || older.declaration.start() >= newer.declaration.start()
+        || capture != (newer.root, newer.formation)
+        || !matches!(
+            expected,
+            [
+                UnitDropPoint::AfterStatement(_),
+                UnitDropPoint::ControlTransfer(_)
+            ]
+        )
+    {
+        return None;
+    }
+    let pair = |cut: EdgeRows<'_>, expected: UnitDropPoint| {
+        let [row] = cut.rows else { return None };
+        (cut.point == expected
+            && row.point() == expected
+            && row.target() == UnitDropTarget::Named(older.root)
+            && row.value_origin() == older.declaration)
+            .then_some([
+                OrderedInput::NeedsCarrier(newer),
+                OrderedInput::Ordinary(*row),
+            ])
+    };
+    let [natural, jump] = actual;
+    Some([pair(natural, expected[0])?, pair(jump, expected[1])?])
+}
+
+#[test]
+fn lp01_two_root_input_order_uses_real_births_and_both_physical_peer_drops() {
+    use crate::{
+        parser::{Item, NameMarker, Statement},
+        type_checking::UnitStatementId,
+    };
+
+    let source = include_str!("lp01_retained_callback/same_generation_with_peer.ko");
+    let wrong = source.replace("once({ show(item) })", "once({ show(peer) })");
+    for (text, captured_name, exact) in [(source, "item", true), (&wrong, "peer", false)] {
+        let fixture = Fixture::new(&[("lp01.ko", text)]);
+        let owned = fixture.shared();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(!owned.deferred().is_empty());
+        with_fixture_checker(&fixture, &fixture.parts(&owned), false, |checker| {
+            let _ = checker.run().unwrap();
+            let id = |source: &str| checker.unit_expression(fixture.expression(0, source));
+            let peer_birth = id(r#"Guard("peer ${i}")"#);
+            let item_birth = id(r#"Guard("drop ${i}")"#);
+            let formation = id(&format!("{{ show({captured_name}) }}"));
+            let jump = id("continue");
+            let mut captures = checker.captures_of(formation.expression());
+            let capture = captures.next().unwrap();
+            let UnitClosureCaptureSource::Symbol(captured) = capture.source() else {
+                panic!("expected a source-qualified capture");
+            };
+            assert_eq!(capture.mode(), ClosureCaptureMode::Shared);
+            assert!(captures.next().is_none());
+
+            let mut planner = super::super::super::DropPlanner::new(
+                checker,
+                super::super::super::liveness::build(checker, true).unwrap(),
+            );
+            planner.origin_probe = Some(Vec::new());
+            let observed = planner.run().unwrap();
+            let events = observed.origin_probe.as_ref().unwrap();
+            let mut loop_stack = Vec::new();
+            let mut births = Vec::new();
+            for event in events {
+                match event {
+                    Event::WhileTraversal {
+                        control,
+                        role: WhileRole::BodyEnter,
+                    } => loop_stack.push(*control),
+                    Event::WhileTraversal {
+                        control,
+                        role: WhileRole::BodyExit(_),
+                    } => assert_eq!(loop_stack.pop(), Some(*control)),
+                    Event::Bound(root, initializer)
+                        if [peer_birth, item_birth].contains(initializer) =>
+                    {
+                        births.push((*root, *initializer, *loop_stack.last().unwrap()));
+                    }
+                    _ => {}
+                }
+            }
+            assert!(loop_stack.is_empty());
+            let [
+                (peer, observed_peer, loop_id),
+                (item, observed_item, item_loop),
+            ] = births.as_slice()
+            else {
+                panic!("expected both real births: {births:?}");
+            };
+            assert_eq!((*observed_peer, *observed_item), (peer_birth, item_birth));
+            assert_eq!(loop_id, item_loop);
+            assert_ne!(peer, item);
+            assert_eq!(captured == *item, exact);
+            if !exact {
+                assert_eq!(captured, *peer);
+            }
+
+            let ast = checker.parsed.ast();
+            let loop_node = ast.statements().get(loop_id.statement()).unwrap();
+            let Statement::While { body, .. } = loop_node.payload() else {
+                panic!("bound within a real while");
+            };
+            let Statement::Block { elements } = ast.statements().get(*body).unwrap().payload()
+            else {
+                panic!("expected a real loop block");
+            };
+            let bind = |position: usize, root, formation| {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(elements[position]).unwrap().payload()
+                else {
+                    panic!("expected lexical resource binding");
+                };
+                let Item::Variable {
+                    name, initializer, ..
+                } = ast.items().get(*declaration).unwrap().payload()
+                else {
+                    panic!("expected resource declaration");
+                };
+                assert_eq!(checker.marker_symbol(*name), Some(&root));
+                assert_eq!(checker.unit_expression(*initializer), formation);
+                let NameMarker::Present(declaration) = *name else {
+                    panic!("expected binding name");
+                };
+                TapeBirth {
+                    root,
+                    formation,
+                    declaration,
+                }
+            };
+            let pair = [bind(0, *peer, peer_birth), bind(1, *item, item_birth)];
+            let actual_edges = [
+                UnitDropPoint::AfterStatement(UnitStatementId::new(checker.source_unit, *body)),
+                UnitDropPoint::ControlTransfer(jump),
+            ];
+            let rows = actual_edges.map(|point| {
+                events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Dropped(drop) if drop.point() == point => Some(*drop),
+                        _ => None,
+                    })
+                    .filter(|drop| {
+                        [UnitDropTarget::Named(*peer), UnitDropTarget::Named(*item)]
+                            .contains(&drop.target())
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let tape = || {
+                std::array::from_fn(|i| EdgeRows {
+                    point: actual_edges[i],
+                    rows: &rows[i],
+                })
+            };
+            let candidate =
+                two_root_tape_inputs(pair, (captured, item_birth), actual_edges, tape());
+            if !exact {
+                assert!(
+                    candidate.is_none(),
+                    "same-type wrong capture cannot become a carrier"
+                );
+                return;
+            }
+            for (schedule, point) in candidate
+                .expect("same-lineage preliminary inputs")
+                .into_iter()
+                .zip(actual_edges)
+            {
+                let [
+                    OrderedInput::NeedsCarrier(birth),
+                    OrderedInput::Ordinary(peer_drop),
+                ] = schedule
+                else {
+                    panic!("observed lexical age requires newer owner first");
+                };
+                assert_eq!((birth.root, birth.formation), (*item, item_birth));
+                assert_eq!(peer_drop.point(), point);
+                assert_eq!(peer_drop.target(), UnitDropTarget::Named(*peer));
+            }
+
+            let captured_item = (*item, item_birth);
+            assert!(
+                two_root_tape_inputs(pair, (*item, peer_birth), actual_edges, tape()).is_none()
+            );
+            assert!(
+                two_root_tape_inputs([pair[1], pair[0]], captured_item, actual_edges, tape())
+                    .is_none()
+            );
+            let [natural, mut explicit] = tape();
+            explicit.rows = &[];
+            assert!(
+                two_root_tape_inputs(pair, captured_item, actual_edges, [natural, explicit])
+                    .is_none()
+            );
+            let [natural, mut explicit] = tape();
+            let duplicate = [rows[1][0]; 2];
+            explicit.rows = &duplicate;
+            assert!(
+                two_root_tape_inputs(pair, captured_item, actual_edges, [natural, explicit])
+                    .is_none()
+            );
+            let [natural, explicit] = tape();
+            assert!(
+                two_root_tape_inputs(pair, captured_item, actual_edges, [explicit, natural])
+                    .is_none()
+            );
+        });
+    }
+}

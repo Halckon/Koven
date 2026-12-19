@@ -783,11 +783,14 @@ pub(in crate::ssa) mod module {
         verify_ownership::edges,
     };
 
-    pub(in crate::ssa) fn verify_module(module: &Module, errors: &mut Vec<VerifyError>) {
+    pub(in crate::ssa) fn verify_module(
+        module: &Module,
+        errors: &mut Vec<VerifyError>,
+    ) -> scoped_owning_callable::VerifiedCopyRelays {
         let module_before = errors.len();
         crate::ssa::verify_types::verify_types(module, errors);
         verify_deinits(module, errors);
-        super::super::verify::scoped_owning_callable::verify_scopes(module, errors);
+        let relays = scoped_owning_callable::verify_scopes(module, errors);
         let capture_types =
             (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));
 
@@ -824,6 +827,7 @@ pub(in crate::ssa) mod module {
                 }
             }
         }
+        relays
     }
 
     fn verify_deinits(module: &Module, errors: &mut Vec<VerifyError>) {

@@ -459,6 +459,8 @@ impl Emitter<'_> {
                 .function
                 .append_instruction(target, operation, types, Origin::Source(statement.span))
                 .map_err(|_| error(LoweringErrorKind::InvalidModel, statement.span))?;
+            self.scoped_snapshots
+                .formation(body, statement, instruction)?;
             for (slot, entity) in statement.results.iter().zip(results) {
                 self.current.insert(*slot, entity);
                 self.defined.insert(*slot, entity);

@@ -65,8 +65,12 @@ impl DropPlanner<'_, '_> {
                         && self.checker.is_move_only_variable(symbol)
                     {
                         self.binding_depths.insert(symbol, 0);
+                        let indexed_generation = self
+                            .indexed_formal
+                            .filter(|site| site.matches_owned_formal(symbol))
+                            .map(|_| std::sync::Arc::new(()));
                         state.insert(OwnedValue {
-                            indexed_generation: None,
+                            indexed_generation,
                             owner: self.parameter_owner(id, symbol),
                             symbol,
                             origin: marker_span(parameter.name),

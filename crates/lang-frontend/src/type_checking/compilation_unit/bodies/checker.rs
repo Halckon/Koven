@@ -19,8 +19,8 @@ use crate::{
         NominalKind, ParameterMode, TypeCheckingError, TypeEnvironment,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitCallableSignature, UnitFunctionParameterType,
-        UnitRuntimeFieldLayoutDescriptor, UnitRuntimeFieldLayoutField, UnitTypeId, UnitTypeKind,
-        collect_expression_uses, flow_effects::SyntacticBooleanOutcomes,
+        UnitMapIterationDescriptor, UnitRuntimeFieldLayoutDescriptor, UnitRuntimeFieldLayoutField,
+        UnitTypeId, UnitTypeKind, collect_expression_uses, flow_effects::SyntacticBooleanOutcomes,
     },
 };
 
@@ -192,6 +192,7 @@ pub(super) struct BodyChecker<'a> {
     loop_replay_sites: BTreeSet<UnitStatementId>,
     callable_loop_bases: Vec<usize>,
     active_nullable_whens: Vec<nullable_when::ActiveWhenFrame>,
+    active_map_presence: Vec<(UnitMapIterationDescriptor, usize, usize)>,
     candidate_local_expected: bool,
     current_receiver: Option<UnitTypeId>,
     current_rejected_extension_receiver: bool,
@@ -263,6 +264,7 @@ impl<'a> BodyChecker<'a> {
             loop_replay_sites: BTreeSet::new(),
             callable_loop_bases: Vec::new(),
             active_nullable_whens: Vec::new(),
+            active_map_presence: Vec::new(),
             candidate_local_expected: false,
             current_receiver: None,
             current_rejected_extension_receiver: false,
