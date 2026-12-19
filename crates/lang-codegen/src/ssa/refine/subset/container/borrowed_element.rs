@@ -38,7 +38,12 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let symbol = self.named_container_owner(receiver, container_ty, true);
+        let symbol = self
+            .named_container_owner(receiver, container_ty, true)
+            .or_else(|| {
+                self.named_container_binding(receiver, container_ty)
+                    .filter(|&sym| self.parameter_mode(sym) == Some(ParameterMode::Inout))
+            });
         let projected = self.borrowed_container_enum_field(receiver);
         let index = descriptor.index().expression();
         if projected.is_some() {
