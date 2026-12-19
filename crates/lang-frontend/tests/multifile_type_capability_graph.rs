@@ -237,16 +237,28 @@ fn when_selectors_must_be_comparable_but_can_still_test_for_null() {
         object Marker {}
         fun bad(): Int = when (Marker) { Marker -> 1; else -> 0 }
         fun views(a: View<Int>, b: View<Int>): Int = when (a) { b -> 1; else -> 0 }
+        class Node {}
+        fun mixed(subject: Node?): Int = when (subject) { null, Node() -> 1; else -> 0 }
         fun missing(x: Marker?): Boolean = when (x) { (null) -> true; else -> false }
         fun <T : Equatable> ok(x: T, y: T): Boolean = when (x) { y -> true; else -> false }
         "#,
     );
     for typed in entries {
-        assert_eq!(codes(typed.diagnostics()), ["L0107"; 2]);
+        assert_eq!(codes(typed.diagnostics()), ["L0107"; 3]);
         assert_eq!(
             primary_texts(&sources, typed.diagnostics()),
-            ["Marker", "b"]
+            ["Marker", "b", "Node()"]
         );
+        for (diagnostic, subject) in typed.diagnostics().iter().zip(["Marker", "a", "subject"]) {
+            let [lang_frontend::diagnostic::DiagnosticDetail::Label(label)] = diagnostic.details()
+            else {
+                panic!(
+                    "each incomparable condition must identify the subject it was checked against"
+                );
+            };
+            assert_eq!(sources.slice(label.span()), Ok(subject));
+            assert!(label.span().end() <= diagnostic.primary_span().start());
+        }
     }
 }
 
