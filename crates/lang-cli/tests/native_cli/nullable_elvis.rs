@@ -235,6 +235,91 @@ fun main(): Unit {
 }
 
 #[test]
+fn copyable_get_or_null_elvis_preserves_zero_and_evaluates_named_index_once() {
+    assert_both_native_entries(
+        r#"
+fun offset(i: Int): Int { println("index"); return i + 1 }
+fun miss(i: Int): Int { println("fallback"); return i }
+fun main(): Unit {
+    val values = listOf(0, -2)
+    println("${values.getOrNull(-1) ?: -1}")
+    println("${values.getOrNull(1) ?: -1}")
+    println("${values.getOrNull(index = offset(-1)) ?: miss(2)}")
+    println("${values.getOrNull(index = offset(1)) ?: miss(3)}")
+}
+"#,
+        b"-1\n-2\nindex\n0\nindex\nfallback\n3\n",
+    );
+}
+
+#[test]
+fn copyable_integer_elvis_evaluates_operands_once_and_falls_back_on_failure() {
+    assert_both_native_entries(
+        r#"
+fun operand(n: Int): Int { println("operand ${n}"); return n }
+fun miss(n: Int): Int { println("fallback"); return n }
+fun main(): Unit {
+    val hi = 2147483647
+    val lo = -2147483648
+    println("${operand(3).checkedPlus(other = operand(-3)) ?: miss(1)}")
+    println("${operand(hi).checkedPlus(operand(1)) ?: miss(2)}")
+    println("${lo.checkedMinus(1) ?: -1}")
+    println("${hi.checkedTimes(2) ?: -2}")
+    println("${lo.checkedDiv(-1) ?: -3}")
+    println("${7.checkedDiv(0) ?: 8}")
+    println("${lo.checkedRem(-1) ?: -4}")
+    println("${7.checkedRem(0) ?: -5}")
+}
+"#,
+        b"operand 3\noperand -3\n0\noperand 2147483647\noperand 1\nfallback\n2\n-1\n-2\n-3\n8\n0\n-5\n",
+    );
+}
+
+#[test]
+fn copyable_integer_elvis_converts_in_range_and_falls_back_on_overflow() {
+    assert_both_native_entries(
+        r#"
+fun narrow(n: Long): Int = (n.toIntOrNull()) ?: -1
+fun main(): Unit {
+    println("${narrow(0L)} ${narrow(-2L)} ${narrow(2147483647L)} ${narrow(2147483648L)}")
+}
+"#,
+        b"0 -2 2147483647 -1\n",
+    );
+}
+
+#[test]
+fn copyable_member_elvis_keeps_mutating_and_moving_fallbacks_outside_scalar_reads() {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    for program in [
+        r#"fun miss(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 3; val x = 1.checkedDiv(0) ?: miss(&n); println("${x}") }"#,
+        r#"fun miss(own text: String): Int { println(text); return 7 }
+fun main() { val label = "outer"; val items = listOf(0); println("${items.getOrNull(1) ?: miss(label)}") }"#,
+    ] {
+        fs::write(&source, program).unwrap();
+        let output = run([OsStr::new("run"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{program}: {output:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{program}: {output:?}");
+        assert!(!stderr.contains("InvalidModel"), "{program}: {output:?}");
+    }
+}
+
+#[test]
+fn copyable_integer_elvis_keeps_an_operand_return_before_the_fallback() {
+    assert_both_native_entries(
+        r#"
+fun observed(n: Int): Int { println("operand ${n}"); return n }
+fun early(i: Int): Int { return observed(i).checkedPlus(return 4) ?: observed(3) }
+fun main() { println("${early(1)}") }
+"#,
+        b"operand 1\n4\n",
+    );
+}
+
+#[test]
 fn copyable_get_or_null_elvis_keeps_the_index_return_and_skips_fallback() {
     assert_both_native_entries(
         r#"
