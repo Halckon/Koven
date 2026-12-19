@@ -882,10 +882,12 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                     rejection.sources.slice(origin),
                     Ok(&fixture.text[expected.0..expected.1])
                 );
-                assert_eq!(
-                    rejection.report.stages,
-                    [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)]
-                );
+                let stages: &[(&str, usize)] = match fixture.stage {
+                    "types" => &[("parse", 0), ("names", 0), ("types", 1)],
+                    "ownership" => &[("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)],
+                    other => panic!("unexpected rejection stage {other}"),
+                };
+                assert_eq!(rejection.report.stages, stages);
             }
             Ok(source) => {
                 assert_eq!(
