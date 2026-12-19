@@ -17,23 +17,10 @@ pub(super) fn allows_scoped_print(
         if formation.source_unit() != proof.source || root.source_unit() != proof.source {
             return None;
         }
-        let mut prints = proof.typed.calls().iter().filter(|call| {
-            call.prints_line()
-                && call.expression().source_unit() == proof.source
-                && ast
-                    .expressions()
-                    .get(call.expression().expression())
-                    .ok()
-                    .is_some_and(|call| {
-                        node.span().start() <= call.span().start()
-                            && call.span().end() <= node.span().end()
-                    })
-        });
-        let Some(print) = prints.next() else {
+        let Some(print) = proof.evidence.source.unique_print(proof, node.span())? else {
             return Some(());
         };
-        if prints.next().is_some()
-            || !is_unit(proof.typed, print.return_type())
+        if !is_unit(proof.typed, print.return_type())
             || print.aborts()
             || print.receiver().is_some()
         {
@@ -107,15 +94,11 @@ pub(super) fn allows_scoped_print(
         {
             return None;
         }
-        let mut rows = proof
-            .owned
-            .drops()
-            .iter()
-            .filter(|row| row.point() == UnitDropPoint::CallReturn(print.expression()));
-        if !rows.next().is_some_and(|row| {
-            row.target() == UnitDropTarget::Temporary(actual) && !row.is_conditional_temporary()
-        }) || rows.next().is_some()
-        {
+        let drop = proof
+            .evidence
+            .source
+            .unique_call_return_drop(proof.owned, print.expression())?;
+        if drop.target() != UnitDropTarget::Temporary(actual) || drop.is_conditional_temporary() {
             return None;
         }
         Some(())

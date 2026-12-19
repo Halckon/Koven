@@ -3,6 +3,7 @@ mod nested;
 mod observation;
 pub(in crate::ssa) mod relay;
 mod rhs;
+mod source_evidence;
 mod swap;
 pub(crate) use nested::Nested;
 pub(crate) use rhs::Rhs;
@@ -111,6 +112,7 @@ type MoveKey = (UnitExpressionId, UnitExpressionId);
 pub(super) struct Evidence {
     drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
     relay_ingress: OnceCell<relay::IngressIndex>,
+    pub(super) source: source_evidence::SourceEvidence,
     moves: OnceCell<HashMap<MoveKey, Option<usize>>>,
     captures: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     local_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
@@ -168,7 +170,7 @@ impl Evidence {
         rows.get((*indexed.get(&key)?)?)
     }
 
-    fn capture_rows<'a>(
+    pub(super) fn capture_rows<'a>(
         &'a self,
         rows: &'a [UnitClosureCaptureDescriptor],
         formation: UnitExpressionId,
@@ -354,7 +356,7 @@ pub(super) fn worker(
         || inner.aborts()
         || !is_unit(typed, inner.return_type())
         || owned.call_may_dispatch(invoke) != Some(true)
-        || !matches!(owned.callable_origin(operand).map(|f| f.origin()),
+        || !matches!(evidence.source.callable_origin(owned, operand).map(|f| f.origin()),
             Some(UnitCallableOrigin::Parameter(actual)) if actual == owner)
     {
         return None;
@@ -586,12 +588,14 @@ pub(super) fn delivery(
     {
         return None;
     }
-    let UnitCallableOrigin::Lambda(formation) = owned.callable_origin(argument)?.origin() else {
+    let UnitCallableOrigin::Lambda(formation) =
+        evidence.source.callable_origin(owned, argument)?.origin()
+    else {
         return None;
     };
     if formation.source_unit() != source
         || typed.expression_type(formation) != Some(ty)
-        || !matches!(owned.callable_origin(formation).map(|row| row.origin()),
+        || !matches!(evidence.source.callable_origin(owned, formation).map(|row| row.origin()),
             Some(UnitCallableOrigin::Lambda(origin)) if origin == formation)
     {
         return None;
@@ -677,42 +681,8 @@ fn immutable_runtime_snapshot(
     let names = names
         .entry(proof.source)
         .or_insert_with(|| swap::Names::new(proof.source, source.resolution()));
-    ast.statements().iter().find_map(|(_, statement)| {
-        let Statement::LocalVariable { declaration } = statement.payload() else {
-            return None;
-        };
-        let Ok(declaration) = ast.items().get(*declaration) else {
-            return None;
-        };
-        let Item::Variable {
-            kind: VariableKind::Val,
-            name: NameMarker::Present(marker),
-            initializer,
-            ..
-        } = declaration.payload()
-        else {
-            return None;
-        };
-        if names.binder(*marker) != Some(backing)
-            || declaration.span().end() > formation.span().start()
-        {
-            return None;
-        }
-        let initializer = UnitExpressionId::new(proof.source, *initializer);
-        proof
-            .typed
-            .call(initializer)
-            .is_some_and(|call| {
-                matches!(
-                    call.target(),
-                    lang_frontend::type_checking::UnitCallTarget::Declaration(_)
-                ) && call.arguments().is_empty()
-                    && call.receiver().is_none()
-                    && call.borrow_return().is_none()
-                    && !call.aborts()
-                    && call.return_type() == int
-                    && proof.owned.call_may_dispatch(initializer) == Some(true)
-            })
-            .then_some(initializer)
-    })
+    proof
+        .evidence
+        .source
+        .snapshot_initializer(proof, names, backing, formation.span().start(), int)
 }

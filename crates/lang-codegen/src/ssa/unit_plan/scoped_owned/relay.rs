@@ -123,7 +123,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
         || typed.expression_type(actual) != Some(parameter.ty())
         || typed.expression_falls_through(actual) != Some(true)
         || !owned.call_argument_completed(actual)
-        || !matches!(owned.callable_origin(actual).map(|fact| fact.origin()),
+        || !matches!(proof.evidence.source.callable_origin(owned, actual).map(|fact| fact.origin()),
             Some(UnitCallableOrigin::Parameter(symbol)) if symbol == formal)
         || proof
             .evidence
@@ -182,10 +182,14 @@ fn unique_ingress(
         return false;
     };
     proof.owned.call_may_dispatch(expected) == Some(true)
-        && proof.owned.callable_origin(name).is_none_or(|fact| {
-            fact.origin()
-                == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
-        })
+        && proof
+            .evidence
+            .source
+            .callable_origin(proof.owned, name)
+            .is_none_or(|fact| {
+                fact.origin()
+                    == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
+            })
 }
 
 #[cfg(test)]

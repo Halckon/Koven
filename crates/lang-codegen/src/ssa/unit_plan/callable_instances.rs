@@ -766,14 +766,16 @@ impl<'a> CallablePlanner<'a> {
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<Option<CallableToken>, LoweringError> {
-        let fact = self
-            .owned
-            .callable_origin(expression)
+        let evidence = &self.scoped_evidence;
+        let fact = evidence
+            .source
+            .callable_origin(self.owned, expression)
             .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
         match fact.origin() {
             UnitCallableOrigin::Lambda(lambda) => {
-                self.owned
-                    .closure(lambda)
+                evidence
+                    .source
+                    .closure(self.owned, lambda)
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
                 let source = self
                     .plan
@@ -781,7 +783,7 @@ impl<'a> CallablePlanner<'a> {
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
                 let static_self = source.static_self();
                 // A captured Borrow formal reborrows the existing source ABI.
-                for capture in self.owned.captures_of(lambda) {
+                for capture in evidence.capture_rows(self.owned.captures(), lambda) {
                     let ty = resolve_concrete_type(
                         self.typed,
                         capture.ty(),
