@@ -252,6 +252,46 @@ fun main(): Unit {
 "#;
 
     #[test]
+    fn scalar_relay_verifier_rejects_terminal_dispose_before_invoke() {
+        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+
+        let unit = UnitSource::analyze("scoped-copy-relay-lifecycle.ko", SOURCE).unwrap();
+        unit.assert_frontend_clean();
+        let (mut program, entry) = unit
+            .lower_entry(unit.declaration("main", SymbolKind::Function))
+            .expect("authenticated source relay");
+        verify_program(&program).unwrap();
+
+        let module = program.module_mut(entry.module()).unwrap();
+        let relay_id = module
+            .functions
+            .iter()
+            .find(|function| function.name.contains(".relay.d"))
+            .unwrap()
+            .id();
+        let terminal = module
+            .functions
+            .iter_mut()
+            .find(|function| function.name.contains(".terminal.d"))
+            .unwrap();
+        terminal.blocks[0].instructions.swap(0, 1);
+
+        let failure = verify_program(&program).expect_err("terminal cannot dispose before invoke");
+        assert!(
+            failure.errors.iter().any(|error| matches!(
+                (&error.location, &error.kind),
+                (
+                    VerifyLocation::Function(function),
+                    VerifyErrorKind::OperationContract {
+                        reason: "scoped owning callable cannot escape its sealed pack or direct worker",
+                    },
+                ) if *function == relay_id
+            )),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
     fn scalar_relay_uses_same_carrier_from_real_ingress_through_terminal() {
         let mut cases = vec![(SOURCE.to_owned(), true)];
         cases.push((SOURCE.replace("val used = task()", "val used = 0"), false));
