@@ -496,6 +496,65 @@ fn result_propagation_preserves_pending_writes_on_the_err_exit() {
 }
 
 #[test]
+fn propagated_string_loan_ends_before_its_drop_on_later_argument_failure() {
+    use lang_frontend::ownership_checking::{
+        LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_ownership,
+    };
+
+    let text = r#"fun join(a: String, b: String): String = a + b
+fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
+    return Ok(join(x?, y?))
+}"#;
+    let fixture = Fixture::new(&[("pair.ko", text)]);
+    let names = fixture.resolve().validate().unwrap();
+    let inputs = fixture.inputs();
+    let typed = check_compilation_unit_types(&fixture.sources, &inputs, &names, &fixture.types)
+        .unwrap()
+        .validate()
+        .unwrap();
+    let owned =
+        check_compilation_unit_ownership(&fixture.sources, &inputs, &names, &fixture.types, &typed)
+            .unwrap();
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let argument = |text| {
+        owned
+            .loans()
+            .iter()
+            .find(|loan| fixture.sources.slice(loan.begin_span()) == Ok(text))
+            .unwrap()
+    };
+    let first = argument("x?");
+    let second = argument("y?");
+    assert_eq!(first.kind(), LoanKind::Shared);
+    assert_eq!(first.target(), &UnitLoanTarget::Temporary(first.argument()));
+    let failure = UnitDropPoint::ControlTransfer(second.argument());
+    let ends = owned
+        .direct_call_loan_ends()
+        .iter()
+        .filter(|end| end.point() == failure)
+        .collect::<Vec<_>>();
+    let [end] = ends.as_slice() else {
+        panic!("expected one completed argument loan: {ends:?}")
+    };
+    assert_eq!(end.loan(), first);
+    assert_eq!(end.preceding_drops(), 0);
+    for point in [failure, UnitDropPoint::CallReturn(first.call())] {
+        assert_eq!(
+            owned
+                .drops()
+                .iter()
+                .filter(|drop| {
+                    drop.point() == point
+                        && drop.target() == UnitDropTarget::Temporary(first.argument())
+                })
+                .count(),
+            1,
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_propagation_reports_the_operator_and_keeps_its_primary_cause() {
     let cases = [
         (

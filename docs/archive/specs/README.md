@@ -1136,3 +1136,4 @@
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
 - [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力
+- [SPEC-1056](1056-v1-result-exits.md)：调用与遍历中的 Result 提前退出

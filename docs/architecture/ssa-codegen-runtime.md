@@ -84,7 +84,7 @@ String use 已生成普通 `StringLiteral` temporary，复用 loan/transfer/drop
 物化 use，原 call/argument identity 保留。专用短路按 source-qualified 计划消费 Always/Never/Conditional，
 校验 operand 与 branch identity；LHS 退出直接传播，动态分支消费对应 BranchExit 并保留 skip
 后继。兼容 lowering 迭代直接短路左链，逐节点完成 `AfterExpression` 与非空证明清理。Refine 迭代两侧条件路径及直接左链的布尔值路径，逐节点恢复前驱和资源合流。Refine 消费插值计划及所有权确认的求值前缀，支持内建 String、Boolean、Char、整数与浮点转换和名义 Display 的静态分派；
-同步转换的借用先于拼接结束，中间 owner 按退出范围清理。插值中的 [Result 传播](../archive/specs/1053-v1-fallible-expressions.md)在成功边延用已求值的前缀，在失败边交由原退出路径从内到外释放。浮点文本由模块私有 helper 经宿主 libc 求最短往返数字后排版，见 [SPEC-0877](../archive/specs/0877-float-display.md)。接口上界和 `StaticSelf` 消费具体覆盖或委托路由，显式 `super<I>` 使用前端选定的默认体。 兼容路径的 Char 名称插值及窄化读取见 [R4 验收](../specs/active/0392-compiler-layered-review.md#506-r4-兼容路径的可空-char-载荷与插值)。
+同步转换的借用先于拼接结束，中间 owner 按退出范围清理。插值中的 [Result 传播](../archive/specs/1053-v1-fallible-expressions.md)在成功边延用已求值的前缀，在失败边交由原退出路径从内到外释放。前序实参借用已传播的临时 String 时，后续实参出错先结束借用再析构。顺序遍历的 `?` 复用本循环的 return 清理，成功边保留迭代借用。浮点文本由模块私有 helper 经宿主 libc 求最短往返数字后排版，见 [SPEC-0877](../archive/specs/0877-float-display.md)。接口上界和 `StaticSelf` 消费具体覆盖或委托路由，显式 `super<I>` 使用前端选定的默认体。 兼容路径的 Char 名称插值及窄化读取见 [R4 验收](../specs/active/0392-compiler-layered-review.md#506-r4-兼容路径的可空-char-载荷与插值)。
 公开 `emit_native_constant_unit_object` 将专用 typed/owned 封闭为const view；新view native
 按entry shape、SSA顺序检查，再复用sibling原子发布；[完整交接](pipeline-and-workspace.md#常量-owned-unit-交接)保留专用事实。基础入口
 仍只接受基础 capability。跨文件 String concat/println、argv 入口形状、正逆 inputs 与重复

@@ -871,8 +871,12 @@ impl Checker<'_, '_> {
         if let UnitSequentialIterationBinding::Name(symbol) = descriptor.binding() {
             self.sequential_elements.remove(symbol);
         }
-        self.has_temporary_for_requiring_anchor |=
-            ok && is_temporary && !self.standalone_scalar_array_for(statement, plan, element_ty);
+        // A reachable `?` needs Refine for this provider's own return cleanup.
+        // A propagation in a sibling loop or nested callable cannot qualify it.
+        self.has_temporary_for_requiring_anchor |= ok
+            && is_temporary
+            && !self.record_temporary_iteration_exits(plan)
+            && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }
