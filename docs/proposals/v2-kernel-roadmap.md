@@ -43,7 +43,9 @@
 | [B06 清理](../../scripts/loan_kernel/phase2_replay/tests/b06.rs)和 [A06、C03 资源路径](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs) | 同轮逐块核对实际声明、实参及根。逐路径核对互斥交付、提前返回、覆盖、逆序释放与清理标志。单个条件的四份输入各验两条路径，循环另验零至两轮 | 普通具名析构表不提供动态轮次。条件消费原件仍延后。显式空假臂加返回只在一种声明顺序下通过原生对照 |
 | [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用目标 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
 
-[条件清理准入](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)单独核对普通检查延后后的 `prepared_resource_refine_view`。先声明条件根时，显式空假臂与公共返回能获得准入。交换声明后，[前端规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/partial_resource.rs)首先检查的是两臂都保留的根，无法构成相同凭据。准入与最终 E3 动作仍须分开验证。
+[条件清理准入](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)单独核对普通检查延后后的 `prepared_resource_refine_view`。先声明条件根时，显式空假臂与公共返回能获得准入。交换声明后，[前端规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/partial_resource.rs)首先检查的是两臂都保留的根，无法构成相同凭据。普通检查可能只发布无条件根的清理，也可能没有动作目录。
+
+[双根原生样例](../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko)已接入[逐路径对照](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs)和[后端测试](../../crates/lang-codegen/src/ssa/lower_frontend_resource_deinit_tests_prepared_partial_resource.rs)。真臂把 original 交给 sink，调用方只清理 unrelated。假臂保留两个根，按 unrelated、original 的次序析构。测试沿 SSA 的两条边追踪实际实体，避免把已交付路径上空槽的清理计成第二次析构。此证据限于该准入形状。短路右侧的资源交付和循环中每轮新建后又交给回调的根仍需单独证明。
 
 ### 准入顺序
 
@@ -76,7 +78,7 @@
 ## 合流与 V1 对接
 
 - 每批先核对远端 main、开放 PR、工作树未提交差量和已合并的等价提交。V1 的 E2/E3 线以 `feature/spec-1043@91dd898e3` 为已检查快照，尚未并入上述主干。优先复用来源索引和独立校验工作，接口变化后重跑涉及的差分。
-- SPEC-1058 与 [#922](https://github.com/Halckon/Koven/pull/922) 的五个共同投影文件中，[borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 和 [mod.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs) 发生三处文本冲突。隔离预演沿用普通调用和 Map 直传各自的准入条件。局部返回可单独允许显式返回及简单名称条件，Map 直传仍排除 lambda、独占和捕获根。前端、内核与离线重放共通过 130 项，含 Map 直传 3 项和借用返回 18 项。实际合流仍需核对最新输入、CLI、生成代码与影子门禁。
+- SPEC-1058 与 [#922](https://github.com/Halckon/Koven/pull/922) 的五个共同投影文件中，[borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 和 [mod.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs) 发生三处文本冲突。隔离预演沿用普通调用和 Map 直传各自的准入条件。局部返回可单独允许显式返回及简单名称条件，Map 直传仍排除 lambda、独占和捕获根。前端、内核与离线重放共通过 130 项，含 Map 直传 3 项和借用返回 18 项。追加原生对照中，隔离版和 V2 版对七份输入的结果相同。两份执行成功，五份仍延后或无法生成代码。实际合流仍需按最新版本重跑适用门禁。
 - [#929](https://github.com/Halckon/Koven/pull/929) 的 `fa75f9949` 与本批在 `crates/`、`scripts/` 中没有共同修改的文件。该快照已用 SPEC-1050 至 SPEC-1053。合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
 - 六条线按依赖在独立工作树推进，主线维护接口、复核和账本。先在本地合流，累积同一目标的主要功能与反例后再发合并 PR，避免每个子任务单开 PR。CI 由轻量子任务跟进，开发线继续下一片离线工作。
 - 切换前按[宿主策略](../development/ci-host-policy.md)核对最新候选及独立门禁。日常按变更选测，完整回归留给退役和发布条件，Linux 单宿主结果不能代替发布验收。

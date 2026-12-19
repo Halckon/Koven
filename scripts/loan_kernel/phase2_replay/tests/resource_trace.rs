@@ -29,12 +29,13 @@ use lang_frontend_kernel::{
 /// 即便真、假两臂得到相同的资源事件，调用位置、目标与实际参数也必须分别核对。
 fn check_paths(
     unit: &Unit<'_>,
+    caller: &str,
     graph: &Graph<'_>,
     cleanup: &call_cleanup::Reference<'_>,
 ) -> Result<(Evidence, call_cleanup::Comparison), String> {
     use trace::{Disposition, Event, Instance};
     // 每次重验传入的图。不能复用改边前或另一轮分析生成的条件轨迹。
-    let body = unit.function("atJoin")?;
+    let body = unit.function(caller)?;
     let loans = conditional::reference(&body, graph)?;
     let input = &cleanup.input;
     if input.entry != graph.entry
@@ -154,6 +155,46 @@ fn check_paths(
 }
 
 #[test]
+fn prepared_two_roots_publish_only_the_unconditional_drop() -> Result<(), String> {
+    let source = include_str!(
+        "../../../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko"
+    );
+    call_graph::with_source(source, |unit| {
+        let body = unit.function("run")?;
+        let graph = body.project()?;
+        let mut cleanup = call_cleanup::project(unit, "run")?;
+        assert_eq!(
+            check_paths(unit, "run", &graph, &cleanup)?,
+            (
+                Evidence::ObservedPerTable,
+                call_cleanup::Comparison::Deferred {
+                    deliveries: 1,
+                    drops: 1,
+                    conditional: 1,
+                    unpublished: 0,
+                },
+            ),
+        );
+        // 真臂交付后，不能在调用者出口再次清理 original。假臂仍须逆声明序释放。
+        let given = &[0, 1, 3][..];
+        let kept = &[0, 2, 3][..];
+        let original = cleanup.traces[kept][1];
+        cleanup.traces.get_mut(given).unwrap().push(original);
+        assert_eq!(
+            check_paths(unit, "run", &graph, &cleanup).unwrap_err(),
+            "A06: different instance or path disposition"
+        );
+        cleanup.traces.get_mut(given).unwrap().pop();
+        cleanup.traces.get_mut(kept).unwrap().reverse();
+        assert_eq!(
+            check_paths(unit, "run", &graph, &cleanup).unwrap_err(),
+            "A06: different instance or path disposition"
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn each_arm_only_hands_off_its_own_call() -> Result<(), String> {
     let exclusive = call_cleanup::exclusive();
     let same = exclusive.replace("right(first)", "left(first)");
@@ -175,7 +216,10 @@ fn each_arm_only_hands_off_its_own_call() -> Result<(), String> {
             } else {
                 (Evidence::ObservedPerTable, call_cleanup::Comparison::Match)
             };
-            assert_eq!(check_paths(unit, &graph, &cleanup)?, (evidence, drops));
+            assert_eq!(
+                check_paths(unit, "atJoin", &graph, &cleanup)?,
+                (evidence, drops)
+            );
             Ok(())
         })?;
     }
@@ -188,17 +232,17 @@ fn the_checked_paths_cannot_outlive_their_graph_or_analysis() -> Result<(), Stri
         let body = unit.function("atJoin")?;
         let graph = body.project()?;
         let cleanup = call_cleanup::project(unit, "atJoin")?;
-        check_paths(unit, &graph, &cleanup)?;
+        check_paths(unit, "atJoin", &graph, &cleanup)?;
         let mut swapped = graph.clone();
         swapped.blocks[0].edge = Edge::Branch(2, 1);
-        assert!(check_paths(unit, &swapped, &cleanup).is_err());
+        assert!(check_paths(unit, "atJoin", &swapped, &cleanup).is_err());
         let mut joined = graph.clone();
         joined.blocks[1].edge = Edge::Goto(3);
-        assert!(check_paths(unit, &joined, &cleanup).is_err());
+        assert!(check_paths(unit, "atJoin", &joined, &cleanup).is_err());
         call_graph::with_source(EARLY, |other| {
             let foreign = call_cleanup::project(other, "atJoin")?;
-            assert!(check_paths(unit, &graph, &foreign).is_err());
-            assert!(check_paths(other, &graph, &cleanup).is_err());
+            assert!(check_paths(unit, "atJoin", &graph, &foreign).is_err());
+            assert!(check_paths(other, "atJoin", &graph, &cleanup).is_err());
             Ok(())
         })
     })
@@ -242,7 +286,10 @@ fn internally_consistent_cleanup_cannot_choose_the_arm_or_argument() -> Result<(
                 wrong.traces = trace::all_returns(input).unwrap();
                 let flags = flow_flags(input).unwrap();
                 flow_paths::verify_bounded_returns(input, &flags, &wrong.traces).unwrap();
-                assert!(check_paths(unit, &graph, &wrong).is_err(), "{fault}");
+                assert!(
+                    check_paths(unit, "atJoin", &graph, &wrong).is_err(),
+                    "{fault}"
+                );
             }
             Ok(())
         })?;
@@ -259,14 +306,14 @@ fn missing_bypass_or_reused_instance_breaks_the_path_witness() -> Result<(), Str
         let mut wrong = call_cleanup::project(unit, "atJoin")?;
         let [yes, no] = &loans.paths;
         let kept = wrong.traces.remove(no).unwrap();
-        assert!(check_paths(unit, &graph, &wrong).is_err());
+        assert!(check_paths(unit, "atJoin", &graph, &wrong).is_err());
         wrong.traces.insert(no.clone(), kept);
         let given = wrong.traces[yes][0];
         wrong.traces.get_mut(no).unwrap().insert(0, given);
-        assert!(check_paths(unit, &graph, &wrong).is_err());
+        assert!(check_paths(unit, "atJoin", &graph, &wrong).is_err());
         wrong.traces.get_mut(no).unwrap().remove(0);
         wrong.traces.get_mut(yes).unwrap()[0].instance.occurrence += 1;
-        assert!(check_paths(unit, &graph, &wrong).is_err());
+        assert!(check_paths(unit, "atJoin", &graph, &wrong).is_err());
         Ok(())
     })
 }

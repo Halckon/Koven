@@ -111,10 +111,9 @@ impl Trace<'_> {
             }
         }
         self.deliveries(owned)?;
-        if deferred_branch.is_some() {
-            if !owned.loan_action_observations().is_empty() {
-                return Err("B05: unexpected actions during resource deferral".into());
-            }
+        // 已有 Refine 凭据的条件资源仍保留普通延后标记，但可能同时发布动作目录。
+        // 仅当整轮目录确实缺席才只核对交付，已发布的目录照常核对来源、唯一性和动作。
+        if deferred_branch.is_some() && owned.loan_action_observations().is_empty() {
             self.verify_source_order()?;
             return Ok(Evidence::DeliveriesOnly);
         }

@@ -17,6 +17,7 @@
 - 全仓门禁核对最低一致函数数、已知范围外的路径、函数、原因和次数，以及整文件退化为无报告、未对照或空报告的情况。已登记的早期失败夹具和常量单元单列。已产出对照报告但 `check` 退出 2 的文件单列为 `exit_2_with_report`，仍参与影子计数。门禁无法单独检测文件删除或文件内少数函数遗漏后被其他新增函数抵消。
 - 循环次序检查只借用外层和每个 lambda 的输入图。各次查询独立计算静音循环头、首轮拒绝和回边位置。开销见[单图测量](../../scripts/loan_kernel/phase2_replay/README.md)。
 - [直线调用离线重放](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)先核验同一轮调用图，再按顺序对照单文件样例的全部错误、主区间、冲突或移出来源和选中形参。该实验限于直接调用和整根移动，线上影子仍只匹配首个拒绝。
+- [条件交付重放](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs)按实际目标声明、调用位置和入口构造点区分两臂的资源实例。条件清理延后时，E2 可能仍发布部分动作。[双根样例](../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko)在公共返回点只发布无条件根的普通清理。[准入核对](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)和[实际 SSA 核对](../../crates/lang-codegen/src/ssa/lower_frontend_resource_deinit_tests_prepared_partial_resource.rs)分别消费同一源码。它们只在测试中运行。
 
 ## 实现与测试位置
 

@@ -2,10 +2,21 @@
 use super::{CONDITIONAL, Comparison, Own, Return, actions, instance, project, with_source};
 use lang_frontend::{
     name_resolution::SymbolKind,
-    ownership_checking::{UnitDropPoint, UnitDropTarget, prepared_resource_refine_view},
+    ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Cleanup, UnitLoanAction,
+        UnitLoanActionCoverage, prepared_resource_refine_view,
+    },
     parser::{Item, NameMarker, Statement},
     type_checking::UnitItemId,
 };
+
+#[test]
+fn prepared_two_roots_admit_the_exact_native_caller() -> Result<(), String> {
+    let source = include_str!(
+        "../../../../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko"
+    );
+    with_source(source, |unit| check_join(unit, "run", "sink", 0, true))
+}
 
 #[test]
 fn explicit_join_requires_the_consumed_owner_to_be_declared_first() -> Result<(), String> {
@@ -25,18 +36,22 @@ fn explicit_join_requires_the_consumed_owner_to_be_declared_first() -> Result<()
         (&reverse, 1, false),
         (&forward, 0, true),
     ] {
-        with_source(text, |unit| check_join(unit, slot, admitted))?;
+        with_source(text, |unit| {
+            check_join(unit, "atJoin", "consume", slot, admitted)
+        })?;
     }
     Ok(())
 }
 
 fn check_join(
     unit: &crate::call_graph::Unit<'_>,
+    caller_name: &str,
+    sink_name: &str,
     slot: usize,
     admitted: bool,
 ) -> Result<(), String> {
-    let reference = project(unit, "atJoin")?;
-    let body = unit.function("atJoin")?;
+    let reference = project(unit, caller_name)?;
+    let body = unit.function(caller_name)?;
     let f = body.facts();
     let caller = UnitItemId::new(f.unit, body.declaration().root());
     let (block, _) = f
@@ -62,6 +77,9 @@ fn check_join(
     };
     let roots = [binding(*first)?, binding(*second)?];
     let peer = 1 - slot;
+    let sources = unit.snapshot.sources();
+    assert_eq!(sources.slice(roots[slot].1), Ok("original"));
+    assert_eq!(sources.slice(roots[peer].1), Ok("unrelated"));
     let [(call, argument, moved)] = reference.moves().collect::<Vec<_>>()[..] else {
         return Err("expected one handoff".into());
     };
@@ -148,7 +166,7 @@ fn check_join(
     assert_eq!(Some(proof.resource()), f.typed.symbol_type(moved));
     assert_eq!(
         proof.callee(),
-        unit.function("consume")?.signature().target()
+        unit.function(sink_name)?.signature().target()
     );
     let ordinary = proof.ordinary().ok_or("missing ordinary peer")?;
     assert_eq!(ordinary.target(), UnitDropTarget::Named(roots[peer].0));
@@ -161,6 +179,23 @@ fn check_join(
             .filter(|row| row.point() == ordinary.point())
             .eq([&ordinary])
     );
+
+    // 目录只有静态的部分证据。普通表中的兄弟根应在同一返回点出现一次，
+    // 条件根的路径清理不能再算作一条已发布的普通动作。
+    let [catalog] = owned.loan_action_observations() else {
+        return Err("expected exactly one action catalog".into());
+    };
+    assert_eq!(catalog.source(), f.unit);
+    assert_eq!(catalog.coverage(), UnitLoanActionCoverage::Partial);
+    let owner_actions = catalog.actions().iter().filter(|row| {
+        matches!(row, UnitLoanAction::Cleanup { point, action }
+            if *point == ordinary.point() || matches!(action, Cleanup::Drop(drop)
+                if [UnitDropTarget::Named(moved), ordinary.target()].contains(&drop.target())))
+    });
+    assert!(owner_actions.eq([&UnitLoanAction::Cleanup {
+        point: ordinary.point(),
+        action: Cleanup::Drop(ordinary),
+    }]));
 
     // 普通表只有兄弟根。用凭据公开的先后关系还原保留路径，再检验错序反例。
     let mut order = [ordinary.target(), UnitDropTarget::Named(proof.root())];

@@ -276,7 +276,7 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Trace<
 pub(crate) enum Evidence {
     /// E2 只提供交付表内部与借用动作表内部的顺序。跨表顺序仅由源码证明。
     ObservedPerTable,
-    /// 条件资源延后时 E2 仍发布交付，整轮借用动作表未发布。
+    /// 已核对交付，但本次条件资源延后且整轮借用动作目录缺席。
     DeliveriesOnly,
     Rejected,
     UnpublishedEnds(Vec<UnitExpressionId>),
