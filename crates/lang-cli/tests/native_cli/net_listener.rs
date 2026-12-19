@@ -1,9 +1,7 @@
 //! SPEC-0927：`TcpListener` 在真实宿主 socket 上的 bind、失败分类与描述符释放。
 //!
-//! 用户代码今天还不能把 listener 从 `Result` 中按值移出（E3 交接 C7），所以程序只借用
-//! `r.success`，由作用域结束关闭。覆盖：bind 与关闭、`localAddr` 的真实地址、bind 失败时不留下
-//! 描述符、失败分类为 `AddressInUse`/`Unsupported`。描述符泄漏用低 `RLIMIT_NOFILE` 观察：
-//! 若 drop 或失败路径漏关描述符，循环会在几十次内遇到 EMFILE 并报 Other。
+//! 低 `RLIMIT_NOFILE` 循环放大 drop 与 bind 失败时的描述符泄漏。
+//! lifecycle 在两个入口逐步观察显式关闭、同号复用及作用域结束后的描述符集合。
 use std::{
     ffi::OsStr,
     fs,
@@ -14,6 +12,9 @@ use std::{
 };
 
 use super::{TestDirectory, assert_both_native_entries, run};
+
+#[path = "net_listener/lifecycle.rs"]
+mod lifecycle;
 
 /// 低于循环次数的描述符上限；stdin/stdout/stderr 之外只够少量同时打开的 socket。
 const DESCRIPTOR_LIMIT: u64 = 32;
@@ -326,6 +327,12 @@ fn user_source_cannot_reach_the_token() {
             "fun twice(own l: TcpListener): Unit { val a = l.close(); val b = l.close() }\nfun main(): Unit {}",
             "L0131",
             "moved",
+        ),
+        (
+            "close while borrowed",
+            "fun observe(l: TcpListener, closed: Result<Unit, NetError>): Unit {}\nfun conflict(own l: TcpListener): Unit { observe(l, l.close()) }\nfun main(): Unit {}",
+            "L0135",
+            "move conflicts with an active loan",
         ),
     ] {
         let directory = TestDirectory::create();
