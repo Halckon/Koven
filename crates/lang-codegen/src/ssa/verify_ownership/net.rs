@@ -2,7 +2,7 @@
 //! 各原语（`Accept`、`Read`、`Write`、`ShutdownWrite`、`PeerAddr`）、NET2（`SendTo`、`ReceiveFrom`）
 //! 与 NET3（`WriteRange`、`ReadRange`、`SendToRange`、`Send`，以及 `Resolve` 的 String 与数组）的 loan
 //! 与 SPEC-1034 的带时限形态（`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`），以及
-//! SPEC-1044 的 `SendToTimed`、`SendTimed`）
+//! SPEC-1044 的 `SendToTimed`、`SendTimed`，SPEC-1045 的 `ResolveTimed`）
 //! 在调用时必须活跃，其余操作数是标量。
 use super::*;
 use crate::ssa::model::Instruction;

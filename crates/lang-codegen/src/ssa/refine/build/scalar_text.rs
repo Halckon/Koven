@@ -583,6 +583,14 @@ impl Builder<'_, '_> {
                 host: *host,
                 raw: *raw,
             }),
+            // SPEC-1045：loan 同 `NetResolve`，截止时间读出为 Long 值。
+            (StandardPrimitiveKind::NetResolveTimed, [host, raw, deadline]) => {
+                ROp::Net(NetCall::ResolveTimed {
+                    host: *host,
+                    raw: *raw,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
             // SPEC-1034：时长与截止时间读出为 Long 值；loan 同各自的无时限形态。
             (StandardPrimitiveKind::NetDeadline, [timeout]) => ROp::Net(NetCall::Deadline {
                 timeout: self.text_index_slot(*timeout, span)?,

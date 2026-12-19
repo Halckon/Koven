@@ -113,6 +113,10 @@ pub enum StandardPrimitiveKind {
     /// SPEC-1044: `netSendTimed(handle, bytes, start, end, deadline)`：区间规则同 `NetSend`；就绪后一次
     /// 不阻塞的 send，整报语义不变，到期返回 -11 且未发出报文。
     NetSendTimed,
+    /// SPEC-1045: `netResolveTimed(host, &raw, deadline)`：主机名与数组规则、编码与状态码同
+    /// `NetResolve`（输入检查先于时限）；`getaddrinfo` 在后台线程里跑，调用方只等到截止时间，到期返回
+    /// -11 且数组不变（后台线程跑完后自行释放）；未结束的放弃查询达到上限时返回 -17，不起线程。
+    NetResolveTimed,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -307,6 +311,7 @@ impl StandardPrimitiveKind {
             ),
             Self::NetUdpConnect => (&[B(Long), B(Long), B(Long)], B(Long)),
             Self::NetResolve => (&[B(String), Bytes], B(Long)),
+            Self::NetResolveTimed => (&[B(String), Bytes, B(Long)], B(Long)),
             Self::NetDeadline => (&[B(Long)], B(Long)),
             Self::NetTcpConnectTimed => (&[B(Long), B(Long), B(Long), B(Long)], B(Long)),
             Self::NetAcceptTimed => (&[NetHandle, B(Long)], B(Long)),
@@ -336,7 +341,7 @@ impl StandardPrimitiveKind {
     }
 
     /// 第 `index` 个形参是否独占借用（`inout`）；只有地址查询、`NetRead`／`NetReadRange`／`NetReadTimed`
-    /// 与 NET3 `NetResolve` 的数组是，以及 `NetReceiveFrom`／`NetReceiveFromTimed` 的调用方数组（下标 1）
+    /// 与 NET3 `NetResolve`／SPEC-1045 `NetResolveTimed` 的数组是，以及 `NetReceiveFrom`／`NetReceiveFromTimed` 的调用方数组（下标 1）
     /// 与地址数组（下标 2）。
     pub(crate) const fn exclusive_operand(self, index: usize) -> bool {
         match self {
@@ -345,6 +350,7 @@ impl StandardPrimitiveKind {
             | Self::NetRead
             | Self::NetReadRange
             | Self::NetResolve
+            | Self::NetResolveTimed
             | Self::NetReadTimed => index == 1,
             Self::NetReceiveFrom | Self::NetReceiveFromTimed => index == 1 || index == 2,
             _ => false,
@@ -395,7 +401,8 @@ impl StandardPrimitiveKind {
             | Self::NetWriteTimed
             | Self::NetReceiveFromTimed
             | Self::NetSendToTimed
-            | Self::NetSendTimed => environment.primitive_sources.net == Some(source),
+            | Self::NetSendTimed
+            | Self::NetResolveTimed => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

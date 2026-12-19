@@ -220,6 +220,37 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &name,
                 )?
             }
+            // SPEC-1045：实参同 `Resolve`，末尾加 i64 截止时间。
+            NetCall::ResolveTimed {
+                host,
+                raw,
+                deadline,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.resolve_timed;
+                let view = self.string_view(EntityId::Loan(host))?;
+                let (address, address_length) = self.byte_array_parts(raw, &name)?;
+                let address_length = self.builder.build_int_s_extend_or_bit_cast(
+                    address_length,
+                    self.context.i64_type(),
+                    &format!("{name}.raw_length"),
+                )?;
+                let host_length = self.builder.build_int_s_extend_or_bit_cast(
+                    view.length(),
+                    self.context.i64_type(),
+                    &format!("{name}.host_length"),
+                )?;
+                self.call_integer(
+                    helper,
+                    &[
+                        view.bytes().into(),
+                        host_length.into(),
+                        address.into(),
+                        address_length.into(),
+                        self.int_value(deadline)?.into(),
+                    ],
+                    &name,
+                )?
+            }
             NetCall::Send {
                 handle,
                 bytes,

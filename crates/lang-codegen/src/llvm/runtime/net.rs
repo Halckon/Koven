@@ -25,6 +25,8 @@
 //!   由同一生成函数产出。监听器创建时即设 `O_NONBLOCK`，无时限 accept 走无截止时间的同一等待循环。
 //! - SPEC-1044（NET3 其余超时）：UDP 发送的 `send_to_timed`（见 [`datagram`]）与 `send_timed`（见
 //!   [`connected`]）同样由无时限形态的生成函数产出，就绪后的发送与 `write_timed` 共用临时 `O_NONBLOCK`。
+//! - SPEC-1045（NET3 解析超时）：`koven.net.resolve_timed` 在后台线程里跑 `getaddrinfo`、调用方只等到
+//!   截止时间，见 [`resolve_timed`]；编码与 `resolve` 共用 `koven.net.resolve_finish`。
 //!
 //! 负状态码与 `koven/net/net.ko` 的 `NetErrorKind` 顺序一致；未列出的 errno 均为 Other，
 //! 原始 errno 不是分支合同。NET1 追加 -7 ConnectionRefused（ECONNREFUSED）、-8 ConnectionReset
@@ -33,7 +35,8 @@
 //! NET3 追加 -12 HostNotFound 与只由 `resolve` 产生的内部状态 -13..-16（解析暂时失败、名字服务器失败、
 //! 内存不足、系统错误，`net.ko` 均公开为 Other）。SPEC-1034 追加 -11 TimedOut（调用方给定的截止时间
 //! 已到）；宿主自己报告的 ETIMEDOUT 仍为 Other。SPEC-1033 把 ENODEV 与 ENXIO（scope id 指向不存在的
-//! 接口）归入 AddressNotAvailable。
+//! 接口）归入 AddressNotAvailable。SPEC-1045 追加只由 `resolve_timed` 产生的内部状态 -17（未结束的放弃
+//! 查询已达上限，`net.ko` 公开为 Other）。
 
 use inkwell::{
     types::{ArrayType, FunctionType},
@@ -50,6 +53,7 @@ mod datagram;
 mod deadline;
 mod io;
 mod resolve;
+mod resolve_timed;
 mod stream;
 
 const INVALID_INPUT: i32 = -1;
@@ -135,6 +139,9 @@ pub(in crate::llvm) struct NetRuntime<'ctx> {
     /// SPEC-1044：`i64 koven.net.send_timed(i64 fd, ptr data, i64 length, i32 start, i32 end,
     /// i64 deadline)`。
     pub(in crate::llvm) send_timed: FunctionValue<'ctx>,
+    /// SPEC-1045：`i64 koven.net.resolve_timed(ptr host, i64 host_len, ptr raw, i64 raw_len,
+    /// i64 deadline)`。
+    pub(in crate::llvm) resolve_timed: FunctionValue<'ctx>,
 }
 
 /// `define_open` 生成的 socket 种类。
@@ -310,6 +317,7 @@ impl<'ctx> NetRuntime<'ctx> {
             errno: declare(llvm, ERRNO_ACCESSOR, pointer.fn_type(&[], false))?,
             timing: deadline::Timing::declare(context, llvm)?,
         };
+        let finish = natives.define_resolve_finish(llvm)?;
         Ok(Self {
             tcp_open: natives.define_open(llvm, SocketKind::Listener)?,
             udp_open: natives.define_open(llvm, SocketKind::Datagram)?,
@@ -322,7 +330,8 @@ impl<'ctx> NetRuntime<'ctx> {
             receive_from: natives.define_receive_from(llvm, false)?,
             receive_from_timed: natives.define_receive_from(llvm, true)?,
             deadline: natives.define_deadline(llvm)?,
-            resolve: natives.define_resolve(llvm)?,
+            resolve: natives.define_resolve(llvm, finish)?,
+            resolve_timed: natives.define_resolve_timed(llvm, finish)?,
             local_addr: natives.define_address_query(
                 llvm,
                 "koven.net.local_addr",
