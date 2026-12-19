@@ -7,7 +7,7 @@
 | 状态 | draft |
 | Goal ID | `KOV-P4-1043` |
 | 所属 Phase | Phase 4（消费现有 Phase 3 来源及清理证据） |
-| 语言规范 | [Guide v0.96](../../../guide/README.md)：[调用与闭包](../../../guide/07-calls-lambdas-closures.md)、[插值](../../../guide/04-expressions-operators.md)、[程序输出](../../../guide/13-program-runtime-standard-library.md) |
+| 语言规范 | 起草基线 [Guide v0.96](../../../archive/guides/v0.96/README.md)：[调用与闭包](../../../archive/guides/v0.96/07-calls-lambdas-closures.md)、[插值](../../../archive/guides/v0.96/04-expressions-operators.md)、[程序输出](../../../archive/guides/v0.96/13-program-runtime-standard-library.md)；交付仍以合并候选的[现行 Guide](../../../guide/README.md)为准。 |
 | 批准依据 | 待确认；本地实现评估、开启 draft PR 或测试通过均不等于批准 |
 | 前置 Spec | [SPEC-0364](../../../archive/specs/0364-refine-closures.md)（现行 Borrow 交付边界，不授权 owning 转发）；[SPEC-0649](../../../archive/specs/0649-f6-codegen-scoped-effect-gate-machine-proof.md)、[SPEC-0662](../../../archive/specs/0662-f6-codegen-scoped-worker-gate-machine-proof.md)（既有局部门禁，不证明本组合） |
 | 关联 ADR | [ADR-0009](../../../adr/accepted/0009-concrete-closure-internal-abi.md)、[ADR-0034 §4.1](../../../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) |
@@ -61,6 +61,9 @@ ADR 已授权的普通转发。除此局部扩展外，原有边界均保留。G
   `5cd4b14d4c08db4004fc99e0912805f59d8308345d58da44db16de24b16d8baf`。
   Project `build` 退出 0、输出流为空；实际可执行文件退出 0、stdout 精确为 `-37\n`、stderr 为空。
   这是一份同构建产物的原始 Project 验证，不是重编、额外 CI 或通用 Project 覆盖。
+- CI 对账（2026-12-19）：远端 `250cda8b` 的 Linux/macOS Clippy 与 Targeted Tests 及独立
+  F6 通过；Code CI 因 macOS D10/E2 与 Preview Independent Consumer 被取消，总门禁未过。
+  此状态仅属该候选，不是当前文档提交或未来合并候选的验收证据。
 - 待签收：单独批准实施 Spec、按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
   取消与历史结果不作为新候选通过。当前未经批准、未启用、未合入。
 
