@@ -9,7 +9,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conformance_runner import build_project_source
-from t1_acceptance_contract import FIXTURES, EntryMode, RuntimeWitnessEvent, check_case_receipts, check_receipt
+from t1_acceptance_contract import (
+    FIXTURES, EntryMode, RuntimeWitnessEvent, check_case_receipts, check_process_observation, check_receipt,
+)
 
 CONTRACT = json.loads((FIXTURES / "contract.json").read_text(encoding="utf-8"))
 
@@ -19,6 +21,23 @@ def runtime_events(resource_id, *kinds):
 
 
 class T1AcceptanceContractTests(unittest.TestCase):
+    def test_process_watchdog_owns_the_worker_group_in_both_layouts(self):
+        from unittest.mock import patch
+        import check_t1_processes as processes
+
+        # A separate kovenc run group could leave a blocked worker alive after a timeout.
+        case = CONTRACT["cases"]["drain_cloned_senders"]
+        clean = dict(exit=0, timed_out=False, stdout_bytes=b"", stderr_bytes=b"")
+        ran = dict(clean, stdout_bytes=case["stdout"].encode())
+        with (patch.object(processes, "load_json", return_value={"cases": {"drain_cloned_senders": case}}),
+              patch.object(processes, "run_command_raw", side_effect=[clean, ran] * 2) as run,
+              patch.object(sys, "argv", ["check", "--cli", "/usr/bin/false"]),
+              patch("builtins.print")):
+            self.assertEqual(processes.main(), 0)
+        commands = [item.args[0] for item in run.call_args_list]
+        self.assertEqual([command[1] for command in commands[::2]], ["build", "build"])
+        self.assertEqual(commands[1::2], [["./worker"], ["./worker"]])
+
 
     def observe(self, case, *, mode=EntryMode.SINGLE, **overrides):
         expected = CONTRACT["cases"][case]
@@ -36,6 +55,17 @@ class T1AcceptanceContractTests(unittest.TestCase):
         self.assertEqual(CONTRACT["state"], "planned")
         self.assertEqual(set(CONTRACT["cases"]), {path.stem for path in FIXTURES.glob("*.ko")})
         self.assertEqual(len(CONTRACT["cases"]), 9)
+
+    def test_matching_process_output_cannot_prove_a_wait(self):
+        for case in ("explicit_join", "implicit_join", "last_sender"):
+            with self.subTest(case=case):
+                expected = CONTRACT["cases"][case]
+                output = expected["stdout"].encode()
+                self.assertIsNone(check_process_observation(
+                    expected, FIXTURES / f"{case}.ko", EntryMode.SINGLE,
+                    returncode=0, stdout=output, stderr=b"", timed_out=False,
+                ))
+                self.assertEqual(self.observe(case, stdout=output), "runtime witness sequence differs")
 
     def test_explicit_join_rejects_duplicate_wait_and_drop(self):
         output = b"worker owns input\ndrop input\ncaller owns result\ndrop result\noutside\n"
@@ -120,8 +150,8 @@ class T1AcceptanceContractTests(unittest.TestCase):
     def test_worker_abort_requires_real_signal_and_source_frame_in_both_modes(self):
         prefix = b"abort: T1 worker abort\n  at "
         for mode, frame in (
-            (EntryMode.SINGLE, b"worker_abort.ko:3:9\n"),
-            (EntryMode.PROJECT, b"src/app/main.ko:4:9\n"),
+            (EntryMode.SINGLE, b"worker_abort.ko:5:9\n"),
+            (EntryMode.PROJECT, b"src/app/main.ko:6:9\n"),
         ):
             with self.subTest(mode=mode):
                 stderr = prefix + frame
@@ -138,9 +168,9 @@ class T1AcceptanceContractTests(unittest.TestCase):
 
     def test_public_transfer_rejections_require_the_intended_ownership_diagnostic(self):
         for case, diagnostic, span in (
-            ("join_twice", "L0131", "7:13-7:19"),
-            ("borrowed_capture", "L0138", "3:17-3:24"),
-            ("rc_capture", "L0139", "3:39-6:6"),
+            ("join_twice", "L0131", "9:16-9:22"),
+            ("borrowed_capture", "L0138", "5:17-5:24"),
+            ("rc_capture", "L0139", "5:39-8:6"),
         ):
             with self.subTest(case=case):
                 header = f"error[{diagnostic}] {case}.ko:"
@@ -153,24 +183,24 @@ class T1AcceptanceContractTests(unittest.TestCase):
                 self.assertIsNotNone(self.observe(case, returncode=0))
 
     def test_project_ownership_diagnostic_requires_transformed_source_coordinates(self):
-        stderr = b"error[L0138] src/app/main.ko:4:17-4:24: contract diagnostic\n"
+        stderr = b"error[L0138] src/app/main.ko:6:17-6:24: contract diagnostic\n"
         self.assertIsNone(self.observe("borrowed_capture", mode=EntryMode.PROJECT, returncode=1, stderr=stderr))
         self.assertIsNotNone(self.observe(
             "borrowed_capture", mode=EntryMode.PROJECT, returncode=1,
-            stderr=b"error[L0138] src/app/main.ko:3:17-3:24: contract diagnostic\n",
+            stderr=b"error[L0138] src/app/main.ko:5:17-5:24: contract diagnostic\n",
         ))
 
 
     def test_primary_diagnostic_must_be_unique_and_within_the_source(self):
         prefix = b"error[L0138] borrowed_capture.ko:"
-        valid = prefix + b"3:17-3:24: contract diagnostic\n"
+        valid = prefix + b"5:17-5:24: contract diagnostic\n"
         for stderr in (
             valid + valid,
             valid.replace(b"borrowed_capture.ko", b"other.ko"),
-            prefix + b"3:17-3:17: empty\n",
-            prefix + b"3:24-3:17: reversed\n",
-            prefix + b"3:17-300:1: outside fixture\n",
-            prefix + b"3:17-3:310: outside line\n",
+            prefix + b"5:17-5:17: empty\n",
+            prefix + b"5:24-5:17: reversed\n",
+            prefix + b"5:17-300:1: outside fixture\n",
+            prefix + b"5:17-5:310: outside line\n",
         ):
             with self.subTest(stderr=stderr):
                 self.assertIsNotNone(self.observe("borrowed_capture", returncode=1, stderr=stderr))

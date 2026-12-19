@@ -50,7 +50,7 @@
     "join_twice": {
       "kind": "compile_fail",
       "diagnostic": "L0131",
-      "diagnostic_anchor": "println(worker.join())"
+      "diagnostic_anchor": "println(\"${worker.join()}\")"
     },
     "borrowed_capture": {
       "kind": "compile_fail",
