@@ -374,6 +374,94 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &format!("replace.i{}", instruction.id.index()),
                 )?;
             }
+            Operation::ContainerSwap {
+                owner,
+                first_index,
+                second_index,
+            } => {
+                let container_type = self
+                    .function
+                    .entity(*owner)
+                    .ok_or_else(|| {
+                        LlvmAdapterError::InvalidSsa(
+                            "container swap owner entity is missing".to_owned(),
+                        )
+                    })?
+                    .ty
+                    .semantic_type();
+                let layout = self
+                    .dependencies
+                    .type_map
+                    .container_layout(container_type)?;
+                let name = format!("swap.i{}", instruction.id.index());
+                let owner = match owner {
+                    EntityId::Value(owner) => self.struct_value(*owner)?,
+                    EntityId::Loan(loan) => self
+                        .builder
+                        .build_load(
+                            self.dependencies.type_map.basic_type(container_type)?,
+                            self.access(PlaceAccess::Loan(*loan))?,
+                            &format!("{name}.container"),
+                        )?
+                        .into_struct_value(),
+                    EntityId::Place(_) => {
+                        return Err(LlvmAdapterError::InvalidSsa(
+                            "container swap owner cannot be a place".to_owned(),
+                        ));
+                    }
+                };
+                let first = self.int_value(*first_index)?;
+                let second = self.int_value(*second_index)?;
+                let ptr_first = container::element_place(
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.type_map,
+                    self.dependencies.runtime,
+                    container_type,
+                    owner,
+                    first,
+                    &format!("{name}.first"),
+                )?;
+                let ptr_second = container::element_place(
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.type_map,
+                    self.dependencies.runtime,
+                    container_type,
+                    owner,
+                    second,
+                    &format!("{name}.second"),
+                )?;
+                if layout.stride > 0 {
+                    let different = self.builder.build_int_compare(
+                        inkwell::IntPredicate::NE,
+                        first,
+                        second,
+                        &format!("{name}.ne"),
+                    )?;
+                    let swap_block = self
+                        .context
+                        .append_basic_block(self.llvm_function, &format!("{name}.do"));
+                    let done_block = self
+                        .context
+                        .append_basic_block(self.llvm_function, &format!("{name}.done"));
+                    self.builder
+                        .build_conditional_branch(different, swap_block, done_block)?;
+                    self.builder.position_at_end(swap_block);
+                    let first_val =
+                        self.builder
+                            .build_load(layout.element, ptr_first, &format!("{name}.a"))?;
+                    let second_val = self.builder.build_load(
+                        layout.element,
+                        ptr_second,
+                        &format!("{name}.b"),
+                    )?;
+                    self.builder.build_store(ptr_first, second_val)?;
+                    self.builder.build_store(ptr_second, first_val)?;
+                    self.builder.build_unconditional_branch(done_block)?;
+                    self.builder.position_at_end(done_block);
+                }
+            }
             Operation::MapIterationFirst { .. }
             | Operation::MapIterationHasNext { .. }
             | Operation::MapIterationNext { .. }

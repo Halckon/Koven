@@ -364,6 +364,7 @@ pub(in crate::ssa::unit_lower) fn declare(
                     super::super::planned_declarations::CheckedFunctionSignature {
                         name: format!("{}.{suffix}", layout.name),
                         receiver: None,
+                        has_extension_receiver: false,
                         return_types,
                         parameter_types,
                         result_builtin,

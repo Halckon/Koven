@@ -332,6 +332,7 @@ impl UnitExpressionLowerer<'_> {
             || self.typed.container_remove_first(unit_expression).is_some()
             || self.typed.container_remove_last(unit_expression).is_some()
             || self.typed.container_insert_at(unit_expression).is_some()
+            || self.typed.container_swap(unit_expression).is_some()
         {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
         }

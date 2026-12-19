@@ -1,3 +1,7 @@
+#[path = "container_swap.rs"]
+mod swap;
+pub use swap::UnitContainerSwapDescriptor;
+
 use super::{CompilationUnitTypes, UnitExpressionId, UnitTypeId};
 use crate::type_checking::{ContainerConstructionKind, ParameterMode, SequentialContainerKind};
 
@@ -166,6 +170,73 @@ impl CompilationUnitTypes {
             .iter()
             .copied()
             .find(|descriptor| descriptor.expression() == expression)
+    }
+
+    /// 返回源码稳定顺序的受信任 View 下标 element place facts。
+    #[must_use]
+    pub fn range_element_places(&self) -> &[UnitRangeElementPlaceDescriptor] {
+        &self.range_element_places
+    }
+
+    /// 查询指定 source-qualified index expression 的 View element place。
+    #[must_use]
+    pub fn range_element_place(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<UnitRangeElementPlaceDescriptor> {
+        self.range_element_places
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.expression() == expression)
+    }
+}
+
+/// compilation-unit 中受信任范围源码对 `View<T>` 下标产生的只读 element place。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitRangeElementPlaceDescriptor {
+    expression: UnitExpressionId,
+    receiver: UnitExpressionId,
+    index: UnitExpressionId,
+    element_type: UnitTypeId,
+}
+
+impl UnitRangeElementPlaceDescriptor {
+    pub(crate) const fn new(
+        expression: UnitExpressionId,
+        receiver: UnitExpressionId,
+        index: UnitExpressionId,
+        element_type: UnitTypeId,
+    ) -> Self {
+        Self {
+            expression,
+            receiver,
+            index,
+            element_type,
+        }
+    }
+
+    /// 返回带 source-unit 限定的 index expression identity。
+    #[must_use]
+    pub const fn expression(self) -> UnitExpressionId {
+        self.expression
+    }
+
+    /// 返回只求值一次的 View receiver expression。
+    #[must_use]
+    pub const fn receiver(self) -> UnitExpressionId {
+        self.receiver
+    }
+
+    /// 返回只求值一次的 Int index expression。
+    #[must_use]
+    pub const fn index(self) -> UnitExpressionId {
+        self.index
+    }
+
+    /// 返回 element place 的 unit-global 值类型。
+    #[must_use]
+    pub const fn element_type(self) -> UnitTypeId {
+        self.element_type
     }
 }
 
@@ -386,6 +457,24 @@ impl CompilationUnitTypes {
         expression: UnitExpressionId,
     ) -> Option<UnitContainerInsertAtDescriptor> {
         self.container_insert_ats
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.expression() == expression)
+    }
+
+    /// 返回源码稳定顺序的 Array/MutableList.swap 元素对换事实。
+    #[must_use]
+    pub fn container_swaps(&self) -> &[UnitContainerSwapDescriptor] {
+        &self.container_swaps
+    }
+
+    /// 查询成功识别的 Array/MutableList.swap 元素对换描述符。
+    #[must_use]
+    pub fn container_swap(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<UnitContainerSwapDescriptor> {
+        self.container_swaps
             .iter()
             .copied()
             .find(|descriptor| descriptor.expression() == expression)

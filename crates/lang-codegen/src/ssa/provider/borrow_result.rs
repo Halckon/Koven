@@ -1,7 +1,9 @@
 //! 普通 Borrow/Value 参数 shared 结果的准入，以及非 refine 路径的 Map 借用 root 绑定。
 mod exact_preflight;
 pub(in crate::ssa) use exact_preflight::IndependentCallbackBodies;
-use exact_preflight::{checked_indexed_declaration, disjoint_scalar_elvis};
+use exact_preflight::{
+    checked_indexed_declaration, disjoint_scalar_elvis, trusted_receiver_borrow,
+};
 mod branch_child;
 mod branch_child_named;
 mod closed_range_join;
@@ -111,6 +113,7 @@ pub(in crate::ssa) fn validate_declarations(
                     .any(|parameter| parameter.mode() == ParameterMode::Inout)
                 || !indexed_entry
                     && !checked_indexed
+                    && !trusted_receiver_borrow(callable, contract)
                     && !owned.borrow_return_origins().iter().any(|fact| {
                         fact.declaration_span() == contract.marker_span()
                             && match fact.origin() {

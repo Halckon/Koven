@@ -233,6 +233,12 @@ fn write_entity_types(
     Ok(())
 }
 
+fn write_op(output: &mut String, name: &str, entities: &[EntityId]) -> fmt::Result {
+    output.write_str(name)?;
+    output.write_str(" ")?;
+    write_entity_ids(output, entities)
+}
+
 fn write_entity_ids(output: &mut String, entities: &[EntityId]) -> fmt::Result {
     for (index, entity) in entities.iter().enumerate() {
         if index != 0 {
@@ -801,10 +807,7 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str(", ")?;
             write_entity_id(output, EntityId::Loan(*initializer))
         }
-        Operation::ContainerLength { owner } => {
-            output.write_str("container.length ")?;
-            write_entity_id(output, *owner)
-        }
+        Operation::ContainerLength { owner } => write_op(output, "container.length", &[*owner]),
         Operation::ProjectedSwap { root, loans } => {
             output.write_str("swap.projected ")?;
             if let Some(root) = root {
@@ -813,64 +816,74 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             }
             write_entity_ids(output, &loans.map(EntityId::Loan))
         }
-        Operation::ContainerElementPlace { owner, index } => {
-            output.write_str("container.element_place ")?;
-            write_entity_id(output, *owner)?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*index))
-        }
-        Operation::ContainerAppend { owner, element } => {
-            output.write_str("container.append ")?;
-            let operands = [EntityId::Value(*owner), EntityId::Value(*element)];
-            write_entity_ids(output, &operands)
-        }
-        Operation::ContainerAppendInout { loan, element } => {
-            output.write_str("container.append_inout ")?;
-            let operands = [EntityId::Loan(*loan), EntityId::Value(*element)];
-            write_entity_ids(output, &operands)
-        }
+        Operation::ContainerElementPlace { owner, index } => write_op(
+            output,
+            "container.element_place",
+            &[*owner, EntityId::Value(*index)],
+        ),
+        Operation::ContainerAppend { owner, element } => write_op(
+            output,
+            "container.append",
+            &[EntityId::Value(*owner), EntityId::Value(*element)],
+        ),
+        Operation::ContainerAppendInout { loan, element } => write_op(
+            output,
+            "container.append_inout",
+            &[EntityId::Loan(*loan), EntityId::Value(*element)],
+        ),
         Operation::ContainerClear { owner } => {
-            output.write_str("container.clear ")?;
-            write_entity_id(output, EntityId::Value(*owner))
+            write_op(output, "container.clear", &[EntityId::Value(*owner)])
         }
-        Operation::ContainerRemoveAt { owner, index } => {
-            output.write_str("container.remove_at ")?;
-            write_entity_id(output, EntityId::Value(*owner))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*index))
-        }
+        Operation::ContainerRemoveAt { owner, index } => write_op(
+            output,
+            "container.remove_at",
+            &[EntityId::Value(*owner), EntityId::Value(*index)],
+        ),
         Operation::ContainerRemoveFirst { owner } => {
-            output.write_str("container.remove_first ")?;
-            write_entity_id(output, EntityId::Value(*owner))
+            write_op(output, "container.remove_first", &[EntityId::Value(*owner)])
         }
         Operation::ContainerRemoveLast { owner } => {
-            output.write_str("container.remove_last ")?;
-            write_entity_id(output, EntityId::Value(*owner))
+            write_op(output, "container.remove_last", &[EntityId::Value(*owner)])
         }
         Operation::ContainerInsertAt {
             owner,
             index,
             element,
-        } => {
-            output.write_str("container.insert_at ")?;
-            write_entity_id(output, EntityId::Value(*owner))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*index))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*element))
-        }
+        } => write_op(
+            output,
+            "container.insert_at",
+            &[
+                EntityId::Value(*owner),
+                EntityId::Value(*index),
+                EntityId::Value(*element),
+            ],
+        ),
         Operation::ContainerReplace {
             owner,
             index,
             value,
-        } => {
-            output.write_str("container.replace ")?;
-            write_entity_id(output, EntityId::Value(*owner))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*index))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*value))
-        }
+        } => write_op(
+            output,
+            "container.replace",
+            &[
+                EntityId::Value(*owner),
+                EntityId::Value(*index),
+                EntityId::Value(*value),
+            ],
+        ),
+        Operation::ContainerSwap {
+            owner,
+            first_index,
+            second_index,
+        } => write_op(
+            output,
+            "container.swap",
+            &[
+                *owner,
+                EntityId::Value(*first_index),
+                EntityId::Value(*second_index),
+            ],
+        ),
         Operation::MapIterationFirst { .. }
         | Operation::MapIterationHasNext { .. }
         | Operation::MapIterationNext { .. }
@@ -900,31 +913,23 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             heap_fields::write(output, operation)
         }
         Operation::SharedReborrow { source } => {
-            output.write_str("shared_reborrow ")?;
-            write_entity_id(output, EntityId::Loan(*source))
+            write_op(output, "shared_reborrow", &[EntityId::Loan(*source)])
         }
-        Operation::SharedReferenceFollow { source } => {
-            output.write_str("shared_reference.follow ")?;
-            write_entity_id(output, EntityId::Loan(*source))
-        }
-        Operation::Copy { source } => {
-            output.write_str("copy ")?;
-            write_entity_id(output, EntityId::Value(*source))
-        }
-        Operation::Consume { owner } => {
-            output.write_str("consume ")?;
-            write_entity_id(output, EntityId::Value(*owner))
-        }
+        Operation::SharedReferenceFollow { source } => write_op(
+            output,
+            "shared_reference.follow",
+            &[EntityId::Loan(*source)],
+        ),
+        Operation::Copy { source } => write_op(output, "copy", &[EntityId::Value(*source)]),
+        Operation::Consume { owner } => write_op(output, "consume", &[EntityId::Value(*owner)]),
         Operation::RootPlace { owner } => {
-            output.write_str("root_place ")?;
-            write_entity_id(output, EntityId::Value(*owner))
+            write_op(output, "root_place", &[EntityId::Value(*owner)])
         }
-        Operation::RootPlaceTake { owner, place } => {
-            output.write_str("root_place_take ")?;
-            write_entity_id(output, EntityId::Value(*owner))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Place(*place))
-        }
+        Operation::RootPlaceTake { owner, place } => write_op(
+            output,
+            "root_place_take",
+            &[EntityId::Value(*owner), EntityId::Place(*place)],
+        ),
         Operation::RootReplace {
             owner,
             loan,

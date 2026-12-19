@@ -422,6 +422,11 @@ pub(crate) enum Operation {
         index: ValueId,
         value: ValueId,
     },
+    ContainerSwap {
+        owner: EntityId,
+        first_index: ValueId,
+        second_index: ValueId,
+    },
     /// Snapshot the first insertion-chain slot as a target-independent unsigned 64-bit cursor.
     MapIterationFirst {
         source: LoanId,
@@ -804,6 +809,15 @@ impl Operation {
                 EntityId::Value(*owner),
                 EntityId::Value(*index),
                 EntityId::Value(*value),
+            ],
+            Self::ContainerSwap {
+                owner,
+                first_index,
+                second_index,
+            } => vec![
+                *owner,
+                EntityId::Value(*first_index),
+                EntityId::Value(*second_index),
             ],
             Self::MapIterationFirst { source } => vec![EntityId::Loan(*source)],
             Self::MapIterationHasNext { source, cursor }

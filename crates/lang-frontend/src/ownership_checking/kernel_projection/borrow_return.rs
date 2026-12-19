@@ -268,8 +268,14 @@ impl Builder<'_> {
                 && matches!(self.src.typed.types().get(parameter),
                     Some(UnitTypeKind::Nullable(inner)) if *inner == actual)
         });
+        let receiver_borrow = inner.receiver().is_some_and(|receiver| {
+            receiver.mode() == ParameterMode::Borrow
+                && inner
+                    .borrow_return()
+                    .is_some_and(|contract| contract.origin() == BorrowReturnOrigin::Receiver)
+        });
         if actual != Some(parameter) && !copies
-            || carrier.is_none() && inner.receiver().is_some()
+            || carrier.is_none() && inner.receiver().is_some() && !receiver_borrow
             || !matches!(
                 inner.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
@@ -407,8 +413,8 @@ impl Builder<'_> {
         }
     }
 
-    /// 借用调用 `from` 位置的实参。被调函数以 receiver 为来源、带 `&` 标记或需要可空转换的
-    /// 实参都不承认。
+    /// 借用调用 `from` 位置的来源表达式：形参来源取对应实参（带 `&` 标记或需要可空转换的不承认），
+    /// receiver 来源（`borrow T from this`）在 Borrow receiver 且显式表达式接收者时取 receiver 表达式。
     pub(super) fn borrow_call_source(
         &self,
         call: ExpressionId,
@@ -419,10 +425,32 @@ impl Builder<'_> {
         let CallableResultSource::Borrow(callee) = facts.result_source() else {
             return Ok(None);
         };
-        let BorrowReturnOrigin::Parameter(index) = callee.origin() else {
-            return Ok(None);
-        };
-        self.parameter_source(call, facts, index)
+        match callee.origin() {
+            BorrowReturnOrigin::Parameter(index) => self.parameter_source(call, facts, index),
+            BorrowReturnOrigin::Receiver => {
+                if let Expression::Call { callee, .. } = self.src.expression(call)?.payload()
+                    && matches!(
+                        self.src.expression(*callee)?.payload(),
+                        Expression::Member { safe: true, .. }
+                    )
+                {
+                    return Ok(None);
+                }
+                Ok(facts.receiver().and_then(|receiver| {
+                    if receiver.mode() != ParameterMode::Borrow {
+                        return None;
+                    }
+                    match receiver.origin() {
+                        UnitCallReceiverOrigin::Expression(expr)
+                            if expr.source_unit() == self.src.unit =>
+                        {
+                            Some(expr.expression())
+                        }
+                        _ => None,
+                    }
+                }))
+            }
+        }
     }
 
     /// 调用中绑定到第 `index` 个形参的实参表达式；带 `&` 标记或需要类型转换时为 None。

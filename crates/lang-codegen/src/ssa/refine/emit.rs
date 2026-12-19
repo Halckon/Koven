@@ -553,6 +553,15 @@ impl Emitter<'_> {
                 index: self.value(*index, span)?,
                 value: self.value(*value, span)?,
             },
+            ROp::ContainerSwap {
+                owner,
+                first_index,
+                second_index,
+            } => Operation::ContainerSwap {
+                owner: self.get(*owner, span)?,
+                first_index: self.value(*first_index, span)?,
+                second_index: self.value(*second_index, span)?,
+            },
             ROp::ContainerGenerateBorrowed {
                 container,
                 length,

@@ -27,7 +27,10 @@ fn functions(text: &str) -> Vec<(usize, usize)> {
 
 #[test]
 fn standard_carrier_producers_project_and_are_accepted() {
-    let all = functions(RANGES);
+    let all: Vec<_> = functions(RANGES)
+        .into_iter()
+        .filter(|&(start, end)| RANGES[start..end].contains("): View<"))
+        .collect();
     assert_eq!(all.len(), 12, "ranges.ko 有 take/drop/dropLast 各四个重载");
     for range in all {
         let text = &RANGES[range.0..range.1];

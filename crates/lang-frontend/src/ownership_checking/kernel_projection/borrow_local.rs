@@ -218,7 +218,13 @@ impl Builder<'_> {
             .typed
             .call(self.src.id(call))
             .ok_or("general: borrow local initializer")?;
-        if facts.receiver().is_some()
+        let receiver_borrow = facts.receiver().is_some_and(|receiver| {
+            receiver.mode() == crate::type_checking::ParameterMode::Borrow
+                && facts.borrow_return().is_some_and(|contract| {
+                    contract.origin() == crate::type_checking::BorrowReturnOrigin::Receiver
+                })
+        });
+        if (facts.receiver().is_some() && !receiver_borrow)
             || !matches!(
                 facts.target(),
                 UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)

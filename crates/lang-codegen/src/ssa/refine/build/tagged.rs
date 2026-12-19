@@ -688,10 +688,12 @@ pub(in crate::ssa::refine::build) mod inout {
             span: Span,
         ) -> Result<UnitSymbolId, LoweringError> {
             loop {
-                let (payload, node_span) = self.node(expression)?;
-                match payload {
-                    Expression::Name => return self.reference(node_span),
-                    Expression::Group { expression: inner } => expression = inner,
+                match self.node(expression)? {
+                    (Expression::Name, s) => return self.reference(s),
+                    (Expression::This, s) if self.inputs.receiver.is_none() => {
+                        return self.reference(s);
+                    }
+                    (Expression::Group { expression: inner }, _) => expression = inner,
                     _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
                 }
             }
@@ -740,15 +742,10 @@ pub(in crate::ssa::refine::build) mod inout {
                 return self
                     .field_replace_primitive(id, &arguments, value_ty, target, copyable, span);
             }
+            use lang_frontend::type_checking::{OwnershipPrimitiveKind as K, ParameterMode as M};
             let modes = match primitive.kind() {
-                lang_frontend::type_checking::OwnershipPrimitiveKind::Replace => [
-                    lang_frontend::type_checking::ParameterMode::Inout,
-                    lang_frontend::type_checking::ParameterMode::Value,
-                ],
-                lang_frontend::type_checking::OwnershipPrimitiveKind::Swap => [
-                    lang_frontend::type_checking::ParameterMode::Inout,
-                    lang_frontend::type_checking::ParameterMode::Inout,
-                ],
+                K::Replace => [M::Inout, M::Value],
+                K::Swap => [M::Inout, M::Inout],
             };
             let mut roots = Vec::with_capacity(2);
             let mut replacement = None;

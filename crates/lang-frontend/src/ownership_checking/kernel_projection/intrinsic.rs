@@ -97,6 +97,12 @@ impl Builder<'_> {
                     operand(found.element(), Value),
                 ];
                 (Some(operand(found.receiver(), Inout)), rest)
+            } else if let Some(found) = typed.container_swap(id) {
+                let rest = vec![
+                    operand(found.first_index(), Borrow),
+                    operand(found.second_index(), Borrow),
+                ];
+                (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.string_operation(id) {
                 if found.result_mode() != Value {
                     return Err("general: string operation without an owned result".into());

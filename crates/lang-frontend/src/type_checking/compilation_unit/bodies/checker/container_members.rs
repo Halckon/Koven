@@ -110,6 +110,15 @@ impl BodyChecker<'_> {
             }
             return Ok(Some(self.error_type()));
         }
+        if name == "swap" {
+            let message = if container.elements_are_mutable() {
+                "swap must be called as a method"
+            } else {
+                "sequential container does not support 'swap'"
+            };
+            self.emit(codes::INVALID_CONTAINER_MEMBER, message, name_span)?;
+            return Ok(Some(self.error_type()));
+        }
         Ok(None)
     }
 

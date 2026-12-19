@@ -181,7 +181,9 @@ impl Checker<'_, '_> {
             || typed.container_remove_first(id).is_some()
             || typed.container_remove_last(id).is_some()
             || typed.container_insert_at(id).is_some()
+            || typed.container_swap(id).is_some()
             || typed.element_place(id).is_some()
+            || typed.range_element_place(id).is_some()
             || typed.container_construction(id).is_some_and(|d| {
                 d.kind() == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
             })

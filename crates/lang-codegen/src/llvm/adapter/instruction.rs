@@ -199,6 +199,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::ContainerRemoveLast { .. }
             | Operation::ContainerInsertAt { .. }
             | Operation::ContainerReplace { .. }
+            | Operation::ContainerSwap { .. }
             | Operation::MapIterationFirst { .. }
             | Operation::MapIterationHasNext { .. }
             | Operation::MapIterationNext { .. }
