@@ -1120,3 +1120,4 @@
 - [SPEC-1040](1040-ownership-shadow-mutating-capture-exclusive-uses.md)：可变捕获在 lambda 体内的独占借用与字段/下标写入投影
 - [SPEC-1041](1041-ownership-shadow-immutable-and-shared-capture-assign.md)：不可变或共享捕获槽在 lambda 体内的直接赋值投影
 - [SPEC-1042](1042-ownership-shadow-copyable-index-and-copy-destructure.md)：Copyable 跟踪槽只读下标与 Copy 模式结构解构投影
+- [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
