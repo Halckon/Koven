@@ -433,6 +433,11 @@ fn reachable_blocks(blocks: &[Block]) -> Vec<bool> {
     seen
 }
 
+/// 字段按值复制，移动专属元素的移出被拒绝，两者都不交付整根。
+fn takes_whole_root(parameter: &Parameter, argument: &Argument) -> bool {
+    parameter.mode == Mode::Own && argument.field.is_none() && argument.element.is_none()
+}
+
 impl Builder<'_> {
     fn block(&mut self) -> BlockId {
         self.blocks.push(Block {
@@ -457,10 +462,7 @@ impl Builder<'_> {
             } => arguments
                 .iter()
                 .zip(&self.callees[*callee])
-                // 带字段的 Own 实参是复制，不是移出。
-                .filter(|(argument, parameter)| {
-                    parameter.mode == Mode::Own && argument.field.is_none()
-                })
+                .filter(|(argument, parameter)| takes_whole_root(parameter, argument))
                 .map(|(argument, _)| argument.local)
                 .collect(),
             _ => Vec::new(),
@@ -624,6 +626,7 @@ impl Builder<'_> {
             local,
             span,
             field: None,
+            element: None,
             receiver: false,
             name: None,
         });

@@ -27,9 +27,11 @@ impl Builder<'_> {
                 Op::BorrowOpen {
                     borrow,
                     source: Argument {
+                        // 隐藏借用只持有整根。可分离的嵌套元素访问由 direct_element 排除。
+                        element: None,
                         receiver: false,
                         // BorrowOpen 在 source.span 报不可用，冲突来源仍取语句的完整实参。
-                        span: if self.return_call_root.is_some() {
+                        span: if argument.element.is_some() || self.return_call_root.is_some() {
                             argument.name.unwrap_or(argument.span)
                         } else {
                             argument.span

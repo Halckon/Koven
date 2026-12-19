@@ -42,6 +42,7 @@ fn argument(local: LocalId, start: usize) -> Argument {
         local,
         span: at(start),
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }

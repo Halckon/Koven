@@ -17,7 +17,7 @@ use lang_frontend::{
     type_checking::{ParameterMode, UnitCallTarget},
 };
 use lang_frontend_kernel::{
-    input::{Edge, Input, Mode, Op, Span},
+    input::{Edge, ElementIndex, Input, Mode, Op, Span},
     ownership::linear_diagnostics,
 };
 use std::collections::BTreeMap;
@@ -78,6 +78,7 @@ fn parameters(
                 .ok_or("missing selected parameter")?;
             if actual.span != operand
                 || actual.field.is_some()
+                || actual.element.is_some()
                 || actual.receiver
                 || actual.name.is_some()
                 || formal.mode() != arg.selected.mode()
@@ -242,6 +243,18 @@ fn matching_diagnostics_cannot_hide_a_missing_or_misclassified_handoff() {
         },
         |_| {},
     );
+    // 整根借用与所借根上的元素，即使诊断相同也不能互换。
+    let element = replay(
+        AFTER,
+        |input| {
+            let Op::CallUnit { arguments, .. } = &mut input.blocks[0].statements[2].op else {
+                panic!("expected a call")
+            };
+            arguments[0].element = Some(ElementIndex::Unknown);
+        },
+        |_| {},
+    );
+    assert_eq!(element, Err("different projected argument".into()));
     assert_eq!(mode, Err("different projected argument".into()));
     assert_eq!(missing, Err("missing projected call".into()));
 }

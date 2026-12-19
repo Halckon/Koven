@@ -47,6 +47,7 @@ fn call(callee: usize, args: &[(usize, usize)]) -> Op {
                 local,
                 span: span(pos),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             })
@@ -610,6 +611,7 @@ fn t2_held_slots_count_as_independent_worklist_updates() {
                         local: 0,
                         span: span(10),
                         field: None,
+                        element: None,
                         receiver: false,
                         name: None,
                     },

@@ -203,6 +203,17 @@ impl Builder<'_> {
                 self.reopen(closed);
                 Ok(())
             }
+            // 独立丢弃 MoveOnly 元素与 borrow val 初值相同，读取后报 L0136。
+            // 仅下标本身适用，`xs[0].n` 等外层成员仍按原读取路径处理。
+            _ if self
+                .src
+                .typed
+                .element_place(self.src.id(self.ungroup(expr)?))
+                .is_some()
+                && self.reject_borrow_element_move(expr)? =>
+            {
+                Ok(())
+            }
             _ => self.read_expr(expr),
         }
     }

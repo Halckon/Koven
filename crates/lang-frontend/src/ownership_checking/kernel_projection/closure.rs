@@ -69,6 +69,7 @@ impl Builder<'_> {
                 local,
                 span,
                 field,
+                element: None,
                 receiver,
                 name: None,
             });
@@ -369,10 +370,6 @@ impl Builder<'_> {
         let roots: Vec<UnitSymbolId> = captures.iter().map(|capture| capture.symbol).collect();
         let shared = captures.iter().any(|capture| !capture.exclusive);
         self.check_closure_uses(symbol, shared)?;
-        let hold = ClosureHold {
-            roots,
-            declared: span.start,
-        };
         // 逃逸位置由 `escape` 检查。
         self.borrowed_closures.push(symbol);
         let scope = self.scopes.len() - 1;
@@ -389,12 +386,17 @@ impl Builder<'_> {
                         field: None,
                         // 捕获按整根持有，与前端相同。
                         deep: false,
-                        closure: Some(hold.clone()),
+                        closure: Some(ClosureHold {
+                            roots: roots.clone(),
+                            declared: span.start,
+                            exclusive: capture.exclusive,
+                        }),
                     });
                     let source = Argument {
                         local,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: false,
                         name: Some(at),
                     };

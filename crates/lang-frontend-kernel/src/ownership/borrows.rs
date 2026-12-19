@@ -4,6 +4,7 @@
 //! 借用局部借整根或根的一级字段。存在持有或可能持有、且与之重叠的借用局部时，排他访问（整根的
 //! 移动、替换、Own 或 Inout 实参与关闭存储，Inout 字段实参与字段写入）报告 `LOAN_CONFLICT`，主区间
 //! 是冲突访问，label 是 BorrowOpen 的区间。整根与任一字段重叠，同一字段（按声明区间）与自身重叠。
+//! 下标分离仅在调用内有效；对照跨语句持有时，元素访问按其容器根判定重叠。
 //!
 //! 独占持有（闭包捕获提案 L0）只借本函数局部的整根（Guide 07：mutating closure 只写本函数的局部
 //! `var`）：持有期间与之重叠的共享读取（Shared 实参、Copyable 与字段的复制、Copyable 局部的移交与
@@ -165,12 +166,9 @@ pub(super) fn transfer(
             exclusive,
         } => {
             // 与 Inout 实参相同，不可写先于不可用。
-            if exclusive && !super::loan::writable(&input.locals[source.local], None, false) {
-                let code = super::loan::immutable_code(
-                    &input.locals[source.local],
-                    source.field,
-                    source.receiver,
-                );
+            if exclusive
+                && let Some(code) = super::loan::write_error(&input.locals[source.local], &source)
+            {
                 let rejection = (source.span, source.local, code, None);
                 emit(FlowEvent::Rejected(rejection));
             } else if values[source.local] != Availability::Present {
@@ -195,11 +193,9 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
             .zip(arguments)
             .filter(|(parameter, argument)| match parameter.mode {
                 // 不可写的实参无法取得独占权限，由 check_call 先报可写性或可用性错误。
-                Mode::Inout => super::loan::writable(
-                    &input.locals[argument.local],
-                    argument.field,
-                    argument.receiver,
-                ),
+                Mode::Inout => {
+                    super::loan::write_error(&input.locals[argument.local], argument).is_none()
+                }
                 Mode::Own => argument.field.is_none() && !copy(argument.local),
                 Mode::Shared => false,
             })
@@ -295,7 +291,13 @@ fn shared_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
         } => vec![(
             source.local,
             source.field.map(|place| place.field.span),
-            source.span,
+            // 整根的隐藏保留无单独的冲突来源。开始保留与已有独占持有冲突时，
+            // 标在完整实参上。transfer 仍以 source.span 在根名处检查可用性。
+            if source.field.is_none() && source.name.is_none() {
+                at
+            } else {
+                source.span
+            },
         )],
         _ => Vec::new(),
     }

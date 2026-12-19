@@ -191,8 +191,8 @@ impl Builder<'_> {
         captures: &[(UnitSymbolId, Binding)],
     ) -> Result<(), String> {
         let mut assigned = Vec::new();
-        // 下标与右值都不提到局部或形参的直接下标赋值（SPEC-1014）：前端对捕获的元素赋值先求右值、
-        // 右值出错时不再报目标，而元素赋值的投影先检查 receiver；两者都不可能被拒绝时次序无关。
+        // 捕获元素赋值沿用 SPEC-1014 的直接下标边界。下标或右值提到局部或形参时，
+        // 尚未证明对应捕获的读取与移出顺序。
         let mut plain_elements = Vec::new();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();

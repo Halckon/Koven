@@ -168,30 +168,41 @@ pub(crate) fn validate_field_table<F: Copy + Ord>(
     Ok(())
 }
 
-/// 已解析操作数的根局部与表达式区间；字段调用另含字段身份。
+/// 顺序容器的逻辑下标。宿主从同轮定型事实及源码交付，身份与书写形式、内存地址无关。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ElementIndex {
+    /// 已确定的逻辑值。同一调用中只有不同的已知值能分离同根的两个元素。
+    Known(i128),
+    /// 未获证明的下标，可能与同根任一元素重叠。
+    Unknown,
+}
+
+/// 已解析操作数的根局部与表达式区间；字段和元素互斥，均缺省时访问整根。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     /// 操作数所属的根局部。
     pub local: LocalId,
     /// 该操作数表达式在源码中的区间。
     pub span: Span,
-    /// 操作数落在的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
-    /// Inout 实参、写入与借用局部的来源上，其余操作数一律交付整根。Inout 字段的可写性按字段的
-    /// 可写规则与根判定。
+    /// 操作数落在的根局部一级字段；Inout 字段的可写性按字段的可写规则与根判定。
     pub field: Option<FieldPlace>,
+    /// 直接名称根的顺序容器元素。只允许 `Write` 及 `CallUnit` 的非 receiver 实参，形参类型记根类型。
+    /// 宿主须证明写入与 Inout 的容器支持元素替换。Own 仅表示尝试移出已证实不可复制的元素，
+    /// 须附根名并按实参次序检查冲突。拒绝移出不消费容器。可复制元素由宿主另作读取。
+    pub element: Option<ElementIndex>,
     /// 普通 class handle 的 Inout receiver（Guide 08）：callee 独占的是 payload，只要求根能力不是
     /// `Shared`，不要求根可变。只允许出现在调用的第一个实参上，形参为 Inout，实参为整根；其余
     /// receiver 与显式 `&handle` 不带标志，按整根可变性判定。
     pub receiver: bool,
     /// 带 `&` 标记的实参：标记之后的 place 名称区间（字段实参为字段名，元素实参为根名）。前端先在
     /// 名称处判定根可用（L0131），不可变（L0134）与冲突（L0135）才标在 `span`（`&` 起）；根不可用时
-    /// 内核报在这里，且先于不可变判定（SPEC-0976）。元素赋值的首个 Inout 操作数、元素移出与
-    /// 相应共享读取用整个 `xs[i]` 作 `span`，根名 `xs` 是其严格前缀。借用开启时记录冲突来源区间。
+    /// 内核报在这里，且先于不可变判定（SPEC-0976）。元素赋值目标、元素移出与
+    /// 相应共享读取用整个 `xs[i]` 作 `span`，根名 `xs` 落在区间内。借用开启时记录冲突来源区间。
     pub name: Option<Span>,
 }
 
 impl Argument {
-    /// 元素赋值及移出的根名在下标表达式开头，显式独占借用的根名在 `&` 之后。
+    /// 元素移出操作的根名在下标表达式开头。
     pub(crate) fn element_target_root(&self) -> Option<Span> {
         self.name.filter(|name| {
             self.field.is_none()
@@ -264,7 +275,8 @@ pub enum Op {
     /// 建立借用局部：对 `source` 根（或其一级字段）的借用持续到 BorrowClose。派生借用由宿主折算到
     /// 同一根与字段。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
     /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入；独占持有见
-    /// `exclusive`。
+    /// `exclusive`。整根共享保留若不指定冲突来源（`source.name`），其开启冲突与后续冲突来源
+    /// 均使用整个语句区间，可用性检查仍在 `source.span`。
     BorrowOpen {
         /// 被借用的 place，根局部或其一级字段。
         borrow: BorrowId,
@@ -279,10 +291,9 @@ pub enum Op {
     BorrowUse(BorrowId),
     /// 结束借用局部的持有。终止点由宿主按前端规则放置，内核只校验开闭序列。
     BorrowClose(BorrowId),
-    /// 对根的一级字段（任意类型，SPEC-1007）或 Copyable 根整值的一次写入：瞬时独占访问，要求可写、
-    /// 与持有中的借用局部无冲突、根可用，不改变可用性。字段的可写性同 Inout 字段实参；整值按根
-    /// 是否可变。移动专属字段的新值由宿主先行移入，旧值的回收不影响判定（分量不单独移出）。不带
-    /// receiver 标志。只由 `check_flow` 检查。
+    /// 对一级字段、顺序容器元素或 Copyable 根整值的瞬时独占写入。不带 receiver 标志。
+    /// 宿主先行投影右值，语句区间覆盖整个赋值。元素目标须提供根名，先检查根可用性。
+    /// 可写性同 Inout 实参，写入与持有中借用不能冲突，不改变根的可用性。只由 `check_flow` 检查。
     Write(Argument),
     /// 从移动专属聚合中移出分量（字段或元素）的尝试（剩余分组 6）。Guide 08、12 禁止部分移动：先判定
     /// 与持有中借用局部的冲突（前端 L0135），再要求根可用（L0131），最后拒绝：元素报 MOVE_ELEMENT

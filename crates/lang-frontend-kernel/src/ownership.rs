@@ -174,24 +174,27 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
-        // 右值求值中已有拒绝的赋值，前端不再检查其目标（`finish_assignment`）：右值的操作在写入之前、
-        // 位于赋值语句区间之内，同块中这样的语句被拒绝时跳过这次写入；写入不改变状态（SPEC-1007）。
-        // 右值跨块（`if` 表达式）时不追溯。
-        if let Op::Write(_) = stmt.op
-            && rejected.borrow().iter().any(|&earlier| {
+        if let Op::Write(place) = stmt.op {
+            // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
+            if place.element.is_some()
+                && let Some(name) = place.name
+                && state.values[place.local] != Availability::Present
+            {
+                emit(Rejected((name, place.local, "LOAN_UNAVAILABLE", None)));
+                continue;
+            }
+            // 同块中下标或右值求值已拒绝，前端不再检查目标可写性及借用冲突。
+            // 右值跨块（`if` 表达式）时不追溯。
+            if rejected.borrow().iter().any(|&earlier| {
                 let inner = block.statements[earlier].span;
                 stmt.span.start <= inner.start && inner.end <= stmt.span.end
-            })
-        {
-            continue;
-        }
-        // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
-        if let Op::Write(place) = stmt.op
-            && !loan::writable(&input.locals[place.local], place.field, false)
-        {
-            let code = loan::immutable_code(&input.locals[place.local], place.field, false);
-            emit(Rejected((place.span, place.local, code, None)));
-            continue;
+            }) {
+                continue;
+            }
+            if let Some(code) = loan::write_error(&input.locals[place.local], &place) {
+                emit(Rejected((place.span, place.local, code, None)));
+                continue;
+            }
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭；冲突的借用局部开启（独占持有遇上已有持有，或共享
@@ -484,8 +487,12 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_validated_flow(&input)
 }
 
-/// 其余基于流的分析（逐条诊断、移动来源、清理计划）不表达借用局部。
+/// 移动来源和清理计划按整根交付追踪实例，不接受元素移出实参。
 pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+    validate_move_only_flow(input, false)
+}
+
+fn validate_move_only_flow(input: &Input, allow_element_moves: bool) -> Result<(), Failure> {
     validate_locals(input, false)?;
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
@@ -495,9 +502,7 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
             "写入、分量移出与逃逸只由 check_flow 检查",
         ));
     }
-    if has_field_copies(input) {
-        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
-    }
+    validate_own_arguments(input, allow_element_moves)?;
     if has_reserved_receivers(input) {
         return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
@@ -534,23 +539,31 @@ pub(crate) fn has_writes(input: &Input) -> bool {
     })
 }
 
-/// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。
-pub(crate) fn has_field_copies(input: &Input) -> bool {
-    input
-        .blocks
-        .iter()
-        .flat_map(|b| &b.statements)
-        .any(|s| match &s.op {
-            Op::CallUnit {
-                callee, arguments, ..
-            } => input.callees[*callee]
-                .iter()
-                .zip(arguments)
-                .any(|(parameter, argument)| {
-                    parameter.mode == crate::input::Mode::Own && argument.field.is_some()
-                }),
-            _ => false,
-        })
+/// 整值查询不能将字段复制或失败的元素移出当作 Own 根交付。逐条诊断能区分元素移出。
+pub(crate) fn validate_own_arguments(
+    input: &Input,
+    allow_element_moves: bool,
+) -> Result<(), Failure> {
+    for stmt in input.blocks.iter().flat_map(|block| &block.statements) {
+        let Op::CallUnit {
+            callee, arguments, ..
+        } = &stmt.op
+        else {
+            continue;
+        };
+        for (parameter, argument) in input.callees[*callee].iter().zip(arguments) {
+            if parameter.mode != crate::input::Mode::Own {
+                continue;
+            }
+            if argument.field.is_some() {
+                return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+            }
+            if !allow_element_moves && argument.element.is_some() {
+                return Err(Failure::Unsupported("整值分析不支持元素移出实参"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 是否含两阶段 receiver 调用（Guide 10）；与字段复制相同，只由 `check_flow` 接纳。

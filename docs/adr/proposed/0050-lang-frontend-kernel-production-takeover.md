@@ -49,7 +49,7 @@ Refine 读取已检查图的试点、正式切换和旧检查器退役分别设�
 
 - 原 6 个 L0162 中，5 个可按同函数的已跟踪形参身份核对。`z23_neg_borrow_escape.ko` 的局部来源按同类型构造与自有槽核对，借用别名等未获证明的来源仍须单列。
 - `g10-borrow-return.ko::scan` 和 `inout_result_source_boundary.ko::view` 涉及前端不支持的借用延续 L0164。不得用实现缺口推断语言拒绝。
-- `sequential-containers.ko::containers` 与 `basic.ko::containerPass` 涉及 val 容器元素写入或独占借用。进入相应生产切片前需要明确 Guide 与现有实现的关系。
+- `sequential-containers.ko::containers` 与 `basic.ko::containerPass` 的元素写入和独占借用已能[对照现有前端](../../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)。[Guide 12](../../guide/12-collections-destructuring.md) 分别说明元素替换与变异成员对接收者的要求。进入生产切片前仍需核对 `val` 根的权限边界，影子一致不构成接管批准。
 - [CB-01 的两个样例](../../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)可以逐臂核对捕获和未选环境的清理。跨分支所选闭包的身份及捕获结束点仍无直接证据，两个选择函数继续列为范围外。
 
 ## 替代方案

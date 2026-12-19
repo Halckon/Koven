@@ -37,17 +37,13 @@ OPERATIONAL_FAILURE = 2
 # check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
 KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
-# SPEC-1046 的 2339 个函数，加上局部借用逃逸、CB-03 的 9 个和 CB-01 的 5 个函数。
-MIN_AGREEMENTS = 2354
+# SPEC-1049 的 2354 个函数，加上两份顺序容器夹具中的元素赋值与独占借用。
+MIN_AGREEMENTS = 2356
 KNOWN_EXCLUSIONS = (
     ("crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko", "scan",
      "general: borrowed call result outside a proven return"),
     ("crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko", "view",
      "general: borrowed result from an own or inout parameter"),
-    ("crates/lang-frontend/tests/fixtures/phase2/type-pass/sequential-containers.ko", "containers",
-     "general: element assignment through an immutable binding"),
-    ("crates/lang-frontend/tests/fixtures/phase3/ownership-pass/basic.ko", "containerPass",
-     "general: element borrow through an immutable binding"),
     # CB-01 的两个新输入在 if 中选择不同来源的闭包。叶来源可离线核对，生产投影尚不合流。
     ("scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_escape_rejected.ko",
      "escape", "general: closure local used outside a call"),

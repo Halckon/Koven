@@ -538,7 +538,7 @@ fn an_element_write_through_a_shared_capture_is_rejected_in_the_body() {
             Some(("IMMUTABLE_CAPTURE", 52)),
         ),
     ]);
-    // 右值或下标提到局部：前端先求右值、右值出错时不报目标，元素赋值的投影先查 receiver，仍为范围外。
+    // 捕获元素赋值保留 SPEC-1014 的边界。右值或下标提到局部时仍为范围外。
     for function in [
         "fun f() { val xs = mutableListOf(Res(1)); val v = Res(3); run({ xs[0] = v }) }",
         "fun f() { val xs = mutableListOf(Res(1)); val i = 0; run({ xs[i] = Res(2) }) }",
@@ -747,11 +747,15 @@ fn a_write_rooted_in_the_body_is_judged_by_the_body() {
             "{function}: {error}"
         );
     }
-    // 体内的元素赋值照普通函数的闸门（经 `val` 绑定的元素赋值为范围外）。
-    let error = projected("fun f() { run({ val xs = mutableListOf(Res(1)); xs[0] = Res(2) }) }")
-        .expect_err("范围外");
-    assert!(
-        error.contains("element assignment through an immutable binding"),
-        "{error}"
-    );
+    // lambda 自身的局部没有捕获限制，可替换元素，但仍不能变异 val 容器根。
+    judged(&[
+        (
+            "fun f() { run({ val xs = mutableListOf(Res(1)); xs[0] = Res(2) }) }",
+            None,
+        ),
+        (
+            "fun f() { run({ val xs = mutableListOf(Res(1)); xs[0] = Res(2); xs.add(Res(3)) }) }",
+            Some(("LOAN_IMMUTABLE", 64)),
+        ),
+    ]);
 }

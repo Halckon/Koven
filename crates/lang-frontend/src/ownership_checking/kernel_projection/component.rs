@@ -151,6 +151,7 @@ impl Builder<'_> {
             local,
             span,
             field: self.first_field(expr)?,
+            element: None,
             receiver: false,
             name: None,
         };
@@ -207,6 +208,7 @@ impl Builder<'_> {
                     local: proxy,
                     span: place.span,
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },
@@ -309,6 +311,7 @@ impl Builder<'_> {
                 local,
                 span,
                 field,
+                element: None,
                 receiver: false,
                 name: element.then_some(name),
             },

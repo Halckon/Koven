@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::FlowEvent;
 use super::slots::{Availability, Slots, set_slot};
 use crate::input::{
-    Argument, FieldAccess, FieldPlace, Input, Local, LocalId, Mode, Root, Span, TypeClass,
+    Argument, ElementIndex, FieldAccess, Input, Local, LocalId, Mode, Root, Span, TypeClass,
 };
 
 #[derive(Default)]
@@ -15,40 +15,40 @@ struct ActiveLoans {
     reserved: Option<Span>,
 }
 
-/// Inout 实参所落 place 的静态可写性（前端 `is_mutable_place` 与 `is_mutable_receiver_place`）：整根
-/// 看根是否可变，普通 class handle 的 receiver 只要求根能力不是 `Shared`；`var` 字段按所属类型区分，
-/// 普通 class 只要求根能力不是 `Shared`，其余类型要求根可变；`val` 字段不可写。
-pub(super) fn writable(root: &Local, field: Option<FieldPlace>, receiver: bool) -> bool {
-    let non_writable_root = matches!(root.root, Root::Shared | Root::Captured);
-    match field.map(|place| place.access) {
-        None if receiver => !non_writable_root,
-        None | Some(FieldAccess::Inline) => root.replaceable(),
-        Some(FieldAccess::Payload) => !non_writable_root,
-        Some(FieldAccess::ReadOnly) => false,
+/// 同一调用内的访问身份。整根与同根任意投影重叠，字段与元素之间也没有分离证据。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Whole,
+    Field(Span),
+    Element(ElementIndex),
+}
+
+impl Place {
+    fn overlaps(self, other: Self) -> bool {
+        use ElementIndex::Known;
+        match (self, other) {
+            (Self::Field(a), Self::Field(b)) => a == b,
+            (Self::Element(Known(a)), Self::Element(Known(b))) => a == b,
+            _ => true,
+        }
     }
 }
 
-/// 不可写根的拒绝码：仅当外层 place 本身可写、只是因闭包共享捕获不可写时才报
-/// `IMMUTABLE_CAPTURE`（前端 L0135）；外层 place 自身不可变（`val` / `own` 参数 / `val` 字段）
-/// 仍报 `LOAN_IMMUTABLE`（前端 L0134）。
-pub(super) fn immutable_code(
-    root: &Local,
-    field: Option<FieldPlace>,
-    receiver: bool,
-) -> &'static str {
-    if root.root != Root::Captured {
-        return "LOAN_IMMUTABLE";
-    }
-    let outer_writable = match field.map(|place| place.access) {
-        None if receiver => true,
+/// 写入和借用共用前端的静态可写规则。元素、普通 class 的 receiver 和可变 payload 字段
+/// 都不替换根，但仍要求根可独占。只有原本可写的访问因捕获受限时才报 L0135。
+pub(super) fn write_error(root: &Local, argument: &Argument) -> Option<&'static str> {
+    let outer_writable = match argument.field.map(|place| place.access) {
+        None if argument.receiver || argument.element.is_some() => true,
         None | Some(FieldAccess::Inline) => root.mutable,
         Some(FieldAccess::Payload) => true,
         Some(FieldAccess::ReadOnly) => false,
     };
-    if outer_writable {
-        "IMMUTABLE_CAPTURE"
+    if !outer_writable || root.root == Root::Shared {
+        Some("LOAN_IMMUTABLE")
+    } else if root.root == Root::Captured {
+        Some("IMMUTABLE_CAPTURE")
     } else {
-        "LOAN_IMMUTABLE"
+        None
     }
 }
 
@@ -63,34 +63,30 @@ pub(super) fn check_call(
     emit: &mut impl FnMut(FlowEvent),
 ) {
     let (parameters, locals, types) = (&input.callees[callee], &input.locals, &input.types);
-    // 按 (根, 字段声明区间) 记录；整根（`None`）与同根任一字段重叠，同一字段与自身重叠。
-    let mut active: BTreeMap<(LocalId, Option<Span>), ActiveLoans> = BTreeMap::new();
+    let mut active: BTreeMap<(LocalId, Place), ActiveLoans> = BTreeMap::new();
     for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
         let mode = parameter.mode;
         let Argument {
             local,
             span,
             field,
-            receiver,
+            element,
             name,
+            ..
         } = *argument;
-        let place = field.map(|place| place.field.span);
+        let place = match (field, element) {
+            (Some(place), _) => Place::Field(place.field.span),
+            (None, Some(index)) => Place::Element(index),
+            (None, None) => Place::Whole,
+        };
         // Copyable 局部（K4）或 Copyable 字段交给 Own 形参是复制：瞬时读取，只与已生效的独占借用
         // 冲突，不进入活跃借用表，不清空槽，也不是从借用根移出。带字段的 Own 实参只能是复制。
         let copy = mode == Mode::Own
             && (field.is_some() || types[locals[local].ty] == TypeClass::Copyable);
         let overlapping = active
-            .range(
-                (local, None)
-                    ..=(
-                        local,
-                        Some(Span {
-                            start: usize::MAX,
-                            end: usize::MAX,
-                        }),
-                    ),
-            )
-            .filter(|((_, other), _)| place.is_none() || other.is_none() || *other == place)
+            .range((local, Place::Whole)..)
+            .take_while(|((root, _), _)| *root == local)
+            .filter(|((_, other), _)| place.overlaps(*other))
             .map(|(_, loans)| loans);
         let conflict = overlapping
             .flat_map(|loans| match mode {
@@ -104,21 +100,22 @@ pub(super) fn check_call(
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = slots[local] == Availability::Present;
-        let immutable = mode == Mode::Inout && !writable(&locals[local], field, receiver);
-        // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133），先于可用性判定。
-        let borrowed = mode == Mode::Own && !copy && locals[local].root != Root::Owned;
+        // 仅整根交付受借用根移出限制（L0133）。元素移出先在根名检查可用性，再检查重叠借用。
+        let move_element = mode == Mode::Own && element.is_some();
+        let borrowed =
+            mode == Mode::Own && !copy && !move_element && locals[local].root != Root::Owned;
         // 带 `&` 的实参：前端先在名称处判定可用（L0131），之后才判不可变（SPEC-0976）。可能移出同样
         // 提前（SPEC-1003）：投影按循环次序检查，首轮忽略回边，首轮的可能移出只来自分支合流；首轮
         // 根仍可用的实参已在首轮报不可变，回边带来的可能移出不会越过它。
         let marked_unavailable = name.is_some() && !available;
         let rejection = if borrowed {
             Some(("MOVE_BORROWED", None))
-        } else if immutable && (!linear || available) && !marked_unavailable {
-            let element = index == 0 && argument.element_target_root().is_some();
-            Some((
-                immutable_code(&locals[local], field, receiver || element),
-                None,
-            ))
+        } else if mode == Mode::Inout
+            && (!linear || available)
+            && !marked_unavailable
+            && let Some(code) = write_error(&locals[local], argument)
+        {
+            Some((code, None))
         } else if !available {
             let code = if mode == Mode::Own {
                 "MOVE_UNAVAILABLE"
@@ -126,8 +123,10 @@ pub(super) fn check_call(
                 "LOAN_UNAVAILABLE"
             };
             Some((code, None))
+        } else if let Some(prior) = conflict {
+            Some(("LOAN_CONFLICT", Some(prior)))
         } else {
-            conflict.map(|prior| ("LOAN_CONFLICT", Some(prior)))
+            move_element.then_some(("MOVE_ELEMENT", None))
         };
         if let Some((code, prior)) = rejection {
             // 不可用报在名称处，其余（不可变、冲突、借用根移出）报在 `span`。
@@ -139,8 +138,8 @@ pub(super) fn check_call(
             };
             emit(FlowEvent::Rejected((at, local, code, prior)));
             // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移；
-            // 被拒绝的借用根移出不曾发生，两种模式都不转移。
-            if linear || borrowed {
+            // 借用根与元素均不能移出，失败也不改变根的可用性或移动来源。
+            if linear || borrowed || move_element {
                 continue;
             }
         } else if mode == Mode::Own && !copy {

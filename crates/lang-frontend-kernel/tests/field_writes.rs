@@ -38,6 +38,7 @@ fn write(field: Option<FieldPlace>, start: usize) -> Op {
             end: start + 3,
         },
         field,
+        element: None,
         receiver: false,
         name: None,
     })
@@ -151,6 +152,7 @@ fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
             local: 0,
             span: Span { start: 11, end: 12 },
             field: None,
+            element: None,
             receiver: false,
             name: None,
         },

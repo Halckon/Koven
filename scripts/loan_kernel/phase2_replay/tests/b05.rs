@@ -17,7 +17,7 @@ use lang_frontend::ownership_checking::{
     kernel_projection::project_function,
 };
 use lang_frontend_kernel::{
-    input::{Edge, Input, Op, Root},
+    input::{Edge, ElementIndex, Input, Op, Root},
     ownership::linear_diagnostics,
 };
 
@@ -425,6 +425,12 @@ fn each_tracked_declaration_has_one_slot_with_its_own_capability() -> Result<(),
             |wrong: &mut Input| {
                 wrong.blocks[0].statements.remove(1);
                 wrong.locals.pop();
+            },
+            |wrong: &mut Input| {
+                let Op::CallUnit { arguments, .. } = &mut wrong.blocks[0].statements[2].op else {
+                    panic!("expected a call")
+                };
+                arguments[0].element = Some(ElementIndex::Unknown);
             },
             |wrong: &mut Input| wrong.locals[1].root = Root::Shared,
             |wrong: &mut Input| wrong.locals[1].scoped = true,

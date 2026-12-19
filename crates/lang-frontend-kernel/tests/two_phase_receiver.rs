@@ -39,6 +39,7 @@ fn arg(index: usize, place: Option<usize>, mode: Mode) -> (Argument, Parameter) 
                 end: start + 3,
             },
             field: place.map(field),
+            element: None,
             receiver: false,
             name: None,
         },

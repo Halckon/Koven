@@ -215,6 +215,7 @@ fn input(steps: &[Step]) -> Input {
             end: start + 3,
         },
         field: field(place),
+        element: None,
         receiver: false,
         name: None,
     };

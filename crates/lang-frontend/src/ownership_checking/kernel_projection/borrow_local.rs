@@ -43,6 +43,8 @@ pub(super) struct Loan {
 pub(super) struct ClosureHold {
     pub(super) roots: Vec<UnitSymbolId>,
     pub(super) declared: usize,
+    /// 当前根的持有方式。一个闭包可以同时持有共享和独占捕获。
+    pub(super) exclusive: bool,
 }
 
 impl Builder<'_> {
@@ -160,6 +162,7 @@ impl Builder<'_> {
             local,
             span: at,
             field,
+            element: None,
             receiver: false,
             name: Some(origin),
         };

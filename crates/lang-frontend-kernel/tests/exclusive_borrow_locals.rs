@@ -33,6 +33,7 @@ fn arg(local: usize, pos: usize) -> Argument {
         local,
         span: at(pos),
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }

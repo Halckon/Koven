@@ -236,6 +236,7 @@ fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
         local,
         span,
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }

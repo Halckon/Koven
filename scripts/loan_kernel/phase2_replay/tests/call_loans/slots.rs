@@ -109,6 +109,7 @@ pub(crate) fn verify(body: &Body<'_>, graph: &Graph<'_>, input: &Input) -> Resul
                         || arg.span != host::bytes(a.begin)
                         || arg.name != (mode == Mode::Inout).then_some(host::bytes(a.span))
                         || arg.field.is_some()
+                        || arg.element.is_some()
                         || arg.receiver
                     {
                         return Err("B05: different argument slot or mode".into());

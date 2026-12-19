@@ -177,6 +177,7 @@ impl Builder<'_> {
             local,
             span: bytes(self.src.expression(target)?.span()),
             field,
+            element: None,
             receiver: false,
             name: None,
         };

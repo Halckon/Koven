@@ -37,6 +37,7 @@
 | 对照 | 可以验证 | 仍缺少的证据 |
 |---|---|---|
 | [A02 返回来源](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)与[控制流](../../scripts/loan_kernel/phase2_replay/tests/general_control_reachability.rs) | 同类型构造的自有局部、具名转发、完整区间、短路和穷尽路径。选择器按求值顺序处理 | 借用别名、复杂局部来源以及捕获结束后仍有普通控制流访问的路径需进一步证明 |
+| [元素访问](../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)与[根能力](../../crates/lang-frontend-kernel/tests/element_access.rs) | 同调用下标重叠、根可用性、右值消费、写入和捕获冲突。两份既有顺序容器输入都能对照 | 跨层调用的元素分离、替换中再次使用目标根及借用转换仍缺证明。整根赋值与变异成员分别验收 |
 | [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 逐臂捕获、未选环境清理、实参借用和两个静态调用点。局部 move 和共享回调有执行对照 | 合流后的动态来源和被选环境结束点尚未发布。持有式实参的原生构建仍失败 |
 | [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。跟踪声明与槽逐一对应，调用与初始化保持源码次序 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
 | [B06 清理](../../scripts/loan_kernel/phase2_replay/tests/b06.rs)和 [A06、C03 资源路径](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs) | 双根调用逐项核对移交和余下根。六份源码共 12 条返回路径，循环覆盖零至两轮。检查覆盖、提前返回、逆序释放与清理标志 | 普通具名析构表不提供动态轮次。条件消费原件仍延后。显式空假臂加返回只在一种声明顺序下通过原生对照 |
