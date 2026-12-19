@@ -6,9 +6,9 @@ use lang_frontend::{
     parser::{Expression, ParsedFile, TypeRef},
     source::SourceMap,
     type_checking::{
-        BuiltinType, Capability, DeferredReason, EnvironmentFunction, EnvironmentParameter,
-        ExpressionCategory, ParameterMode, TypeEnvironment, UnitCallTarget, UnitExpressionId,
-        UnitTypeKind, UnitTypeRefId, standard_environments,
+        BuiltinType, Capability, EnvironmentFunction, EnvironmentParameter, ExpressionCategory,
+        ParameterMode, TypeEnvironment, UnitCallTarget, UnitExpressionId, UnitTypeKind,
+        UnitTypeRefId, standard_environments,
     },
 };
 
@@ -774,7 +774,7 @@ fn generic_overload_trials_preserve_named_multi_lambda_modes_and_mapping_order()
 }
 
 #[test]
-fn generic_and_reference_calls_resolve_while_safe_calls_remain_deferred() {
+fn generic_reference_and_safe_calls_resolve() {
     let text = "fun <T> identity(own input: T): T = input
                 fun mono(input: Int): Int = input
                 class Sample { fun read(input: Int): Int = input }
@@ -817,16 +817,21 @@ fn generic_and_reference_calls_resolve_while_safe_calls_remain_deferred() {
                 .and_then(|ty| unit.types().get(ty)),
             Some(&UnitTypeKind::Builtin(BuiltinType::Int))
         );
-        assert_eq!(unit.calls().len(), 2);
+        assert_eq!(unit.calls().len(), 3);
         assert!(unit.call(generic).is_some());
         assert!(unit.call(referenced).is_some());
         let safe = UnitExpressionId::new(source, call("optional?.read(1)"));
+        let Some(UnitTypeKind::Nullable(inner)) = unit
+            .expression_type(safe)
+            .and_then(|ty| unit.types().get(ty))
+        else {
+            panic!("expected Nullable(Int) for optional?.read(1)");
+        };
         assert_eq!(
-            unit.expression_type(safe)
-                .and_then(|ty| unit.types().get(ty)),
-            Some(&UnitTypeKind::Deferred(DeferredReason::MemberAccess))
+            unit.types().get(*inner),
+            Some(&UnitTypeKind::Builtin(BuiltinType::Int))
         );
-        assert!(unit.call(safe).is_none());
+        assert!(unit.call(safe).is_some());
     }
 }
 
