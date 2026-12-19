@@ -28,8 +28,10 @@ impl UnitCallablePlan {
         self.scoped_sites
             .get(&caller)
             .into_iter()
-            .flat_map(|sites| sites.values())
-            .filter_map(|site| {
+            .flat_map(|sites| sites.iter())
+            .filter_map(move |(&call, site)| {
+                let route = self.call_site(caller, call)?.dispatch_key()?;
+                self.scoped_worker(route)?.forward?;
                 let delivery = site.at(0)?.delivery;
                 Some((delivery.formation, delivery.scalar_snapshot?))
             })
