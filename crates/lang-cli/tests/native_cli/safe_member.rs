@@ -79,6 +79,112 @@ fun main(): Unit {
     assert_both_native_streams(&source, b"3\n-1\n3\n-1\nann\n", b"");
 }
 
+/// 普通类字段是 receiver 时只借用，不能在判空时移出，或在读取后提前析构。
+#[test]
+fn safe_member_borrows_a_class_field_until_the_read_finishes() {
+    let source = r#"
+class User(val score: Int) {
+    fun read(): Int = this.score
+    deinit() { println("drop ${this.score}") }
+}
+class Holder(val user: User?)
+class Session(val holder: Holder)
+
+fun points(h: Holder): Int = h.user?.score ?: -1
+fun main() {
+    val some = Holder(User(7))
+    val none = Holder(null)
+    println("${points(some)}")
+    println("${points(none)}")
+    println("${(some.user)?.score ?: -1}")
+    println("${none.user?.score ?: -1}")
+    println("${some.user?.read() ?: -1}")
+    val session = Session(Holder(User(8)))
+    println("${session.holder.user?.score ?: -1}")
+    println("done")
+}
+"#;
+    assert_both_native_streams(source, b"7\n-1\n7\n-1\n7\n8\ndone\ndrop 8\ndrop 7\n", b"");
+}
+
+/// 不可空的字段 receiver 直接借用读取；成员自身的空值无须再包一层。
+#[test]
+fn safe_member_preserves_a_nullable_leaf_on_a_non_null_class_field() {
+    let source = r#"
+class User(val score: Int?) {
+    deinit() { println("drop") }
+}
+class Holder(val user: User)
+fun points(h: Holder): Int? = h.user?.score
+fun main() {
+    val some = Holder(User(0))
+    val none = Holder(User(null))
+    val a = points(some)
+    val b = points(none)
+    println("${a ?: -1}")
+    println("${b ?: -1}")
+    println("${some.user?.score ?: -1}")
+}
+"#;
+    assert_both_native_streams(source, b"0\n-1\n0\ndrop\ndrop\n", b"");
+}
+
+/// 左侧调用完成后共享借用已归还。保留 0，且只在空边调用一次备用函数。
+#[test]
+fn safe_member_call_result_joins_after_borrowing_a_named_class() {
+    let source = r#"
+class User(val score: Int?)
+class Holder(val user: User?) {
+    deinit() { println("drop") }
+}
+fun points(h: Holder): Int? {
+    println("read")
+    return h.user?.score
+}
+fun fallback(): Int {
+    println("miss")
+    return -1
+}
+fun main() {
+    val some = Holder(User(0))
+    val none = Holder(User(null))
+    println("${points(some) ?: fallback()}")
+    println("${points(none) ?: fallback()}")
+    println("${points((some)) ?: -1}")
+    println("${points(h = some) ?: -1}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"read\n0\nread\nmiss\n-1\nread\n0\nread\n0\ndrop\ndrop\n",
+        b"",
+    );
+}
+
+/// 隐式与显式 this 指向同一字段。借用在汇合处结束，之后可以替换字段并立即回收旧值。
+#[test]
+fn safe_member_reads_implicit_fields_and_releases_the_loan_before_replacement() {
+    let source = r#"
+class User(val score: Int) {
+    deinit() { println("drop ${this.score}") }
+}
+class Holder(var user: User?) {
+    fun implicit(): Int = user?.score ?: -1
+    fun explicit(): Int = this.user?.score ?: -1
+}
+fun main() {
+    var h = Holder(User(7))
+    println("${h.implicit()}")
+    h.user = null
+    println("${h.implicit()}")
+    h.user = User(8)
+    println("${h.explicit()}")
+    println("${h.user?.score ?: -1}")
+}
+"#;
+    assert_both_native_streams(source, b"7\ndrop 7\n-1\n8\n8\ndrop 8\n", b"");
+}
+
 /// 不可空 receiver（owned 局部与借用形参）按 Kotlin 准入：总是读取字段并包成可空，receiver 仍可用。
 #[test]
 fn safe_member_reads_through_a_non_null_receiver_in_both_entries() {

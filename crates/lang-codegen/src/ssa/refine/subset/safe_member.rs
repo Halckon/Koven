@@ -92,8 +92,16 @@ impl Checker<'_, '_> {
             && self.copyability_of(receiver_type) == Copyability::Copyable
             && self.value_class(inner_type)
             && self.storage_type(receiver_type);
+        // 与安全方法调用一致，普通类字段只需要共享借用，不把 receiver 当值移出。
+        let projected = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(receiver))
+            .is_some()
+            && self.class(inner_type)
+            && self.shared_field_read_type(receiver, None) == Some(receiver_type);
         let field_type = self.c(fact.field_type());
-        let shape = (narrowed || named || temporary || copyable_expr)
+        let shape = (narrowed || named || temporary || copyable_expr || projected)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))
             && self.copyability_of(field_type) == Copyability::Copyable
             && self.storage_type(field_type);
@@ -102,6 +110,9 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(receiver_type);
         self.note_nullable(self.c(fact.result_type()));
+        if projected {
+            return true;
+        }
         if narrowed {
             return self.copyability_of(receiver_type) == Copyability::MoveOnly
                 || self.expression(receiver);
