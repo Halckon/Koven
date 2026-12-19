@@ -7,15 +7,15 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.97：七个带时限重载与 `TimedOut`，见 [SPEC-1034](1034-net3-timeouts-runtime.md)）。本 Spec 的八个重载尚未进 Guide：启用（Guide 下一个空号）待用户确认。候选稿为项目文件 `koven/proposals/2026-12-19-net3-remaining-timeouts-draft.md`（基线 main `920da6f0d`，Guide v0.97） |
-| 批准依据 | 用户 2026-12-19「开始做」：做 SPEC-1034 §4 留下的区间读写、connectHost、sendTo／send 超时。2026-12-19 09:56 SGT「按建议来」：候选稿问题 1 取 A（connectHost 一个截止时间覆盖整次调用，按剩余地址平分），问题 2 取 A（UDP 发送超时做，阻塞路径以运行时注入证明）。沿用前序候选稿决定 1–7（`Duration`、同名重载、非正时长立即 `TimedOut`、`TimedOut` 只表示调用方时限） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.98 启用本 Spec 的八个重载，见 [v0.98 启用账本](../../archive/migrations/v0.98-enablement.md)；v0.97 的七个带时限重载与 `TimedOut` 见 [SPEC-1034](1034-net3-timeouts-runtime.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-remaining-timeouts-draft.md`（基线 main `920da6f0d`，Guide v0.97） |
+| 批准依据 | 用户 2026-12-19「开始做」：做 SPEC-1034 §4 留下的区间读写、connectHost、sendTo／send 超时。2026-12-19 09:56 SGT「按建议来」：候选稿问题 1 取 A（connectHost 一个截止时间覆盖整次调用，按剩余地址平分），问题 2 取 A（UDP 发送超时做，阻塞路径以运行时注入证明）。沿用前序候选稿决定 1–7（`Duration`、同名重载、非正时长立即 `TimedOut`、`TimedOut` 只表示调用方时限）。用户 2026-12-19 12:50 SGT「启用并合入」：Guide 取下一个空号 v0.98 启用 |
 | 前置 Spec | SPEC-1031、SPEC-1032、SPEC-1034 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md) |
-| 阻塞项 | Guide 启用待用户 |
+| 阻塞项 | 无（Guide v0.98） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
-| 语言语义变更 | 启用时是：`koven.net` 新增八个带 `timeout: koven.time.Duration` 的公开重载，不新增 `NetErrorKind` case |
-| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`），尚未开 PR |
+| 语言语义变更 | 是（Guide v0.98）：`koven.net` 新增八个带 `timeout: koven.time.Duration` 的公开重载，不新增 `NetErrorKind` case |
+| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），尚未开 PR |
 
 前置 Spec 链接：[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写、已连接 UDP、`send_to_range`）、
 [SPEC-1032](1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
@@ -23,7 +23,7 @@
 
 ## 1. Goal
 
-完成后 `koven/net/net.ko` 另有八个带 `timeout: koven.time.Duration` 的公开重载，规则与 SPEC-1034 的七个一致：
+完成后 `koven/net/net.ko` 另有八个带 `timeout: koven.time.Duration` 的公开重载（Guide v0.98 启用），规则与 SPEC-1034 的七个一致：
 
 - `TcpStream.read(&buffer, start, end, timeout)`、`write(bytes, start, end, timeout)`、`writeAll(bytes, start, end, timeout)`；
 - `TcpStream.connectHost(host, port, timeout)`（companion）；
@@ -91,7 +91,8 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 - [x] Linux ASan／LSan：timeout 程序集 9 程序 × 两入口全部干净（§10）。
 - [x] macOS：`net_timeout` 两入口、`net_timeout_leaks`（9 程序 0 泄漏）、runtime 注入（含 UDP 发送模式）、pf 挂起步骤中的 connectHost：CI 通过（§10）。
 - [x] Kani `verify_text_primitive_signatures_exhaustive`（标签 59、60，unwind 9）：CI 通过（§10）。
-- [ ] Guide 13／15 启用（下一个空号）：待用户。
+- [x] Guide 13／15 启用：Guide v0.98（启用时 main `a590993bb` 为 v0.97，取下一个空号），冻结 v0.97 快照并登记
+      [v0.98 启用账本](../../archive/migrations/v0.98-enablement.md)（§10「启用」）。
 
 ## 6. 技术方案与边界
 
@@ -107,7 +108,7 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 2. [x] UDP 带时限发送原语、runtime、注入测试、标准源与端到端 → `runtime::net::deadline`、`conformance::net_timed`
 3. [x] connectHost 平分时限 → `native_cli net_timeout`、手动平分验证
 4. [x] 两宿主证据（macOS、Kani）→ CI 通过
-5. [ ] Guide 启用 → 待用户
+5. [x] Guide 启用 → Guide v0.98，`python3 scripts/check_docs.py`
 
 ## 8. 提交计划
 
@@ -116,7 +117,8 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | 1 | 区间读写超时 | `db8b03ba8` |
 | 2 | UDP 发送超时 | `c4906fc5b` |
 | 3 | connectHost 超时 | `a7b2ad1be` |
-| 4 | Spec 与架构文档 | 本提交 |
+| 4 | Spec 与架构文档 | `64608e7b1`、`ca2206a1e` |
+| 5 | Guide v0.98 启用 | 本提交 |
 
 ## 9. 未决问题与已知边界
 
@@ -146,3 +148,17 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | 完整 CI（workflow_dispatch run 50438394678，头 `64608e7b1`） | 19 作业成功、1 个按条件跳过。macOS Targeted Tests：`net_timeout` 11 例与 `net_timeout_leaks`（9 程序 × 两入口 0 泄漏）通过，runtime `timed_udp_sends_wait_for_writability_and_send_whole_datagrams` 通过；pf 步骤打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391`，含 connectHost 到期与 50 轮 | — |
 | Kani（Parser Formal F6 run 50438396424） | 全部作业成功；`lang-frontend heavy` 7 个 harness（含 `verify_text_primitive_signatures_exhaustive`）全部 VERIFICATION SUCCESSFUL | — |
 | Kernel Prototype（run 50438398218） | 成功 | — |
+
+### 启用（2026-12-19，Guide v0.98，合入 main `a590993bb` 后）
+
+本机同上。只改文档：Guide 13 网络表（connect 行并入带时限 `connectHost`，TCP 读写行并入三个区间形态，新增 UDP 发送一行）、
+「超时」两段与解析段；Guide 15 新增 v0.98 启用边界；冻结 v0.97 快照（十六页仅机械调整外部相对链接，反向还原逐页一致）。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| `python3 scripts/check_docs.py`、`python3 scripts/gen_spec_dag.py` | 通过；DAG 无变化 | Guide 13 恰为 800 行（入口上限 800） |
+| `python3 scripts/check_api_examples.py --cli target/debug/kovenc`、`python3 scripts/check_tutorial.py` | 通过；43 例执行 | — |
+| `cargo test --locked -p lang-frontend --test guide_litmus` | 23 passed | — |
+| `python3 -m pytest scripts/tests -k 'not u0'` | 1273 passed，1 skipped，32 deselected | — |
+| v0.97 快照反向还原（`](../../../` → `](../`）与 main `a590993bb` 的 `docs/guide/` 逐页比较 | 16／16 一致 | — |
+| 实现、运行时与两宿主证据 | 未重跑 | 本次不改代码，复用上表与完整 CI（run 50438394678） |
