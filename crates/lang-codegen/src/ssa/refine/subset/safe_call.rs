@@ -144,6 +144,18 @@ impl Checker<'_, '_> {
                         || self.inputs.is_nullable_string(receiver_ty));
             }
         }
+        if self.copyability_of(receiver_ty) == Copyability::MoveOnly
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.id(root))
+                .is_some_and(|projection| {
+                    projection.kind()
+                        == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
+                })
+        {
+            return self.shared_field_read_type(receiver, None) == Some(receiver_ty);
+        }
         self.expression(receiver)
     }
 

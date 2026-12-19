@@ -69,8 +69,25 @@ impl Builder<'_, '_> {
         } else {
             None
         };
+        let mut receiver_field_loans = Vec::new();
+        let mut receiver_field_reads = Vec::new();
         let borrowed_loan = if narrowed_receiver.is_some() {
             narrowed_receiver
+        } else if self.move_only(receiver_ty)
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some_and(|projection| {
+                    projection.kind()
+                        == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
+                })
+        {
+            let (loan, created, reads) = self.field_projection_loan(root, span)?;
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            Some(loan)
         } else {
             match self.node(root)? {
                 (Expression::Name, name_span) if self.move_only(receiver_ty) => {
@@ -151,8 +168,15 @@ impl Builder<'_, '_> {
                 self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
                 self.pending_call_loans.retain(|&active| active != loan);
             }
+            for loan in receiver_field_loans.into_iter().rev() {
+                self.end_short_call_loan(loan, span)?;
+                self.pending_call_loans.retain(|&active| active != loan);
+            }
             self.drops(UnitDropPoint::CallReturn(call))?;
             self.safe_receiver_drops(receiver)?;
+            for read in receiver_field_reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+            }
             for arg in view_reads {
                 self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
             }
@@ -243,8 +267,15 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(join);
+        for loan in receiver_field_loans.into_iter().rev() {
+            self.end_short_call_loan(loan, span)?;
+            self.pending_call_loans.retain(|&active| active != loan);
+        }
         self.drops(UnitDropPoint::CallReturn(call))?;
         self.safe_receiver_drops(receiver)?;
+        for read in receiver_field_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         for arg in present_view_reads {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
         }

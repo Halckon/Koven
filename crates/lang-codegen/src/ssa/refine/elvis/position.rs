@@ -148,7 +148,7 @@ pub(super) fn call_argument(
             })
 }
 
-/// N03: 安全方法调用（`r?.method(...)`）同样产生一次求值的自有可空临时值。
+/// N03: 安全方法调用（`r?.method(...)`）或安全扩展属性（`r?.prop`）同样产生一次求值的自有可空临时值。
 pub(super) fn is_safe_call_temporary(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -160,13 +160,14 @@ pub(super) fn is_safe_call_temporary(
     let Ok(node) = ast.expressions().get(source) else {
         return false;
     };
-    let Expression::Call { callee, .. } = node.payload() else {
-        return false;
+    let is_safe = match node.payload() {
+        Expression::Call { callee, .. } => ast
+            .expressions()
+            .get(*callee)
+            .is_ok_and(|n| matches!(n.payload(), Expression::Member { safe: true, .. })),
+        Expression::Member { safe: true, .. } => true,
+        _ => false,
     };
-    let is_safe = ast
-        .expressions()
-        .get(*callee)
-        .is_ok_and(|n| matches!(n.payload(), Expression::Member { safe: true, .. }));
     if !is_safe {
         return false;
     }
@@ -188,6 +189,90 @@ pub(super) fn is_safe_call_temporary(
             .expression_type(at(source))
             .and_then(|ty| inputs.concrete(ty))
             == Some(wrapper)
+}
+
+/// N03: 自有 MoveOnly 非资源可空调用临时值（含 `r?.method(...)` 与普通调用）配发散右侧
+/// （`return ...` / `break` / `continue` / `error(...)`）。
+pub(super) fn owned_diverging_call_elvis(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    left: ExpressionId,
+    right: ExpressionId,
+) -> Option<(ExpressionId, UnitTypeId, bool)> {
+    use lang_frontend::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget},
+        type_checking::{BuiltinType, NominalKind, UnitTypeKind},
+    };
+    if inputs.borrow_return.is_some()
+        || inputs.carrier_return.is_some()
+        || inputs.constant_owned.is_some()
+    {
+        return None;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let mut source = left;
+    while let Expression::Group { expression } = ast.expressions().get(source).ok()?.payload() {
+        source = *expression;
+    }
+    if inputs.typed.expression_category(at(source)) != Some(ExpressionCategory::Temporary)
+        || inputs.typed.expression_falls_through(at(source)) != Some(true)
+        || inputs.typed.expression_falls_through(at(left)) != Some(true)
+        || inputs.typed.expression_falls_through(at(right)) != Some(false)
+        || inputs.typed.expression_falls_through(at(expression)) != Some(true)
+    {
+        return None;
+    }
+    let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
+    let nullable = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
+    if inputs.typed.types().get(nullable) != Some(&UnitTypeKind::Nullable(payload))
+        || inputs.typed.copyability(payload) != Copyability::MoveOnly
+    {
+        return None;
+    }
+    let payload_ok = match inputs.typed.types().get(payload) {
+        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
+            .typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|sig| sig.nominal())
+            .is_some_and(|nominal| nominal.kind() == NominalKind::Class),
+        _ => false,
+    };
+    if !payload_ok {
+        return None;
+    }
+    let call = inputs.typed.call(at(source))?;
+    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
+    let ordinary_call = matches!(
+        ast.expressions().get(source).ok()?.payload(),
+        Expression::Call { .. }
+    ) && matches!(
+        call.target(),
+        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+    ) && !call.aborts()
+        && call.result_source() == CallableResultSource::Owned
+        && inputs.concrete(call.return_type()) == Some(nullable)
+        && inputs.owned.call_may_dispatch(at(source)) == Some(true);
+    if !(safe_call || ordinary_call) {
+        return None;
+    }
+    // 非空边由 Elvis 接管载荷，因此 `source` 不应再被安排普通的表达式后析构。
+    let has_after_drop = inputs.owned.drops().iter().any(|drop| {
+        drop.target() == UnitDropTarget::Temporary(at(source))
+            && matches!(drop.point(), UnitDropPoint::AfterExpression(_))
+    });
+    if has_after_drop {
+        return None;
+    }
+    let transfer_point = UnitDropPoint::ControlTransfer(at(right));
+    let explicit_transfer_drop = inputs.owned.drops().iter().any(|drop| {
+        drop.point() == transfer_point
+            && drop.target() == UnitDropTarget::Temporary(at(source))
+            && !drop.is_conditional_temporary()
+    });
+    Some((source, payload, !explicit_transfer_drop))
 }
 
 /// N03: Copyable Elvis 右侧允许纯 Copyable 值类/枚举构造回退（如 `Point(0, 0)`、`Color.Red`），

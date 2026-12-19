@@ -382,3 +382,112 @@ fun main(): Unit {
 "#;
     assert_both_native_streams(source, b"koven\nempty\nyes\nno\n", b"");
 }
+
+/// 可信扩展属性安全调用（`koven.math.absoluteValue` / `sign`）与 Elvis 及 smart-cast 接收者组合。
+#[test]
+fn safe_extension_property_with_elvis_and_smart_cast_in_both_entries() {
+    let source = r#"
+import koven.math.*
+
+fun pickInt(flag: Boolean): Int? = if (flag) -7 else null
+
+fun main(): Unit {
+    val some = pickInt(true)
+    val none = pickInt(false)
+    println("${some?.absoluteValue ?: 0}")
+    println("${none?.absoluteValue ?: 0}")
+    println("${some?.sign ?: 99}")
+    println("${none?.sign ?: 99}")
+    if (some != null) {
+        println("${some?.absoluteValue ?: 0}")
+    }
+}
+"#;
+    assert_both_native_streams(source, b"7\n0\n-1\n99\n7\n", b"");
+}
+
+/// 类方法与泛型函数内部对安全方法调用结果使用 owned MoveOnly Elvis（`String?` 与泛型类 `Boxed<Int>?`）。
+#[test]
+fn owned_safe_call_elvis_inside_methods_and_generics_in_both_entries() {
+    let source = r#"
+class Entry(val id: Int, val title: String) {
+    deinit() { println("drop entry ${this.id}") }
+    fun label(): String = "e:${this.title}"
+}
+
+class Holder(val entry: Entry?) {
+    fun describe(): String {
+        val text = this.entry?.label() ?: "none"
+        return "[" + text + "]"
+    }
+}
+
+class Wrapper<T : Copyable>(val value: T) {
+    fun copyTag(): Wrapper<T> = Wrapper(this.value)
+}
+
+fun <T : Copyable> unwrapOrDefault(w: Wrapper<T>?, fallback: T): T {
+    val next = w?.copyTag() ?: Wrapper(fallback)
+    return next.value
+}
+
+fun main(): Unit {
+    val h1 = Holder(Entry(1, "ok"))
+    val h2 = Holder(null)
+    println(h1.describe())
+    println(h2.describe())
+    val w1: Wrapper<Int>? = Wrapper(12)
+    val w2: Wrapper<Int>? = null
+    println("${unwrapOrDefault(w1, 99)}")
+    println("${unwrapOrDefault(w2, 99)}")
+}
+"#;
+    assert_both_native_streams(source, b"[e:ok]\n[none]\n12\n99\ndrop entry 1\n", b"");
+}
+
+/// 自有 MoveOnly 调用临时值搭配发散右侧（`return`、`continue`、`break`），验证空边与非空边析构平衡。
+#[test]
+fn owned_call_temporary_diverging_elvis_in_both_entries() {
+    let source = r#"
+class User(val id: Int, val name: String) {
+    deinit() { println("drop user ${this.id}") }
+    fun label(): String = "u:" + this.name
+    fun child(): User? = if (this.id > 0) User(this.id * 10, "c-" + this.name) else null
+}
+
+fun greetOrReturn(u: User?): String {
+    val label = u?.label() ?: return "guest"
+    return "hi " + label
+}
+
+fun childNameOrReturn(u: User?): String {
+    val c = u?.child() ?: return "no-child"
+    return c.label()
+}
+
+fun main(): Unit {
+    val u1 = User(1, "ann")
+    val u0 = User(0, "zero")
+    val none: User? = null
+    println(greetOrReturn(u1))
+    println(greetOrReturn(none))
+    println(childNameOrReturn(u1))
+    println(childNameOrReturn(u0))
+    println(childNameOrReturn(none))
+    var count = 0
+    var i = 0
+    while (i < 3) {
+        val cur: User? = if (i == 1) null else User(20 + i, "ok")
+        i = i + 1
+        val lbl = cur?.label() ?: continue
+        if (lbl == "u:ok") { count = count + 1 }
+    }
+    println("count=${count}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"hi u:ann\nguest\ndrop user 10\nu:c-ann\nno-child\nno-child\ndrop user 20\ndrop user 22\ncount=2\ndrop user 0\ndrop user 1\n",
+        b"",
+    );
+}

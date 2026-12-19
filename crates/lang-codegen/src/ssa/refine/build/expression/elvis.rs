@@ -146,14 +146,7 @@ impl Builder<'_, '_> {
                 .ok_or_else(reject)?;
         let owner = self.required(left)?.ok_or_else(reject)?;
         let id = self.unit(source);
-        if self.temporaries.get(&id) != Some(&owner)
-            || !self.pending_call_loans.is_empty()
-            || !self.active_views.is_empty()
-            || !self.pending_views.is_empty()
-            || !self.index_receiver_loans.is_empty()
-            || !self.loops.is_empty()
-            || !self.short_ranges.is_empty()
-        {
+        if self.temporaries.get(&id) != Some(&owner) {
             return Err(reject());
         }
 
@@ -162,11 +155,14 @@ impl Builder<'_, '_> {
             let EntityType::Value(wrapper) = self.body.slots[owner.0] else {
                 return Err(reject());
             };
-            if !matches!(
+            let valid_wrapper = matches!(
                 self.types.ssa_types.get(wrapper.index()),
-                Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual })
-                    if *actual == inner
-            ) {
+                Some(
+                    crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual }
+                        | crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }
+                ) if *actual == inner
+            );
+            if !valid_wrapper {
                 return Err(reject());
             }
         }
@@ -186,17 +182,27 @@ impl Builder<'_, '_> {
             span,
         )?;
 
+        let views = self.active_views.clone();
+        let loop_views: Vec<_> = self.loops.iter().map(|frame| frame.views).collect();
+        let call_loans = self.pending_call_loans.clone();
+        let ranges = self.short_ranges.clone();
         let remaining = self.temporaries.clone();
         self.block = Some(null);
         if retire_empty {
             // The current edge proves there is no payload to destroy.
             self.push(ROp::Drop { owner }, Vec::new(), span)?;
-            self.temporaries.remove(&id);
+            self.temporaries.retain(|_, slot| *slot != owner);
         }
         if self.expression(right)? != Lowered::Diverged {
             return Err(reject());
         }
 
+        self.active_views = views;
+        for (frame, views) in self.loops.iter_mut().zip(loop_views) {
+            frame.views = views;
+        }
+        self.pending_call_loans = call_loans;
+        self.short_ranges = ranges;
         self.temporaries = remaining;
         self.block = Some(present);
         let value = self.value(
@@ -204,7 +210,7 @@ impl Builder<'_, '_> {
             EntityType::Value(inner),
             span,
         )?;
-        self.deliver(source);
+        self.deliver(left);
         self.drops(UnitDropPoint::BranchExit {
             control: self.unit(expression),
             branch: 0,

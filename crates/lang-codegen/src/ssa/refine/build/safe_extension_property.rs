@@ -44,6 +44,11 @@ impl Builder<'_, '_> {
         let result_ssa = self.ssa_type(self.expression_type(expression)?, span)?;
 
         let root = self.ungrouped_expr(receiver)?;
+        let narrowed_loan = if non_null && self.move_only(receiver_ty) {
+            self.narrowed_view(root)?
+        } else {
+            None
+        };
         let borrowed_loan = match self.node(root)? {
             (Expression::Name, name_span) if self.move_only(receiver_ty) => {
                 let symbol = self.reference(name_span)?;
@@ -51,7 +56,7 @@ impl Builder<'_, '_> {
             }
             _ => None,
         };
-        let owner = if let Some(loan) = borrowed_loan {
+        let owner = if let Some(loan) = narrowed_loan.or(borrowed_loan) {
             loan
         } else {
             match self.expression_inner(receiver)? {

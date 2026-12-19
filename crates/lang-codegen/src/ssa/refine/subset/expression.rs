@@ -906,6 +906,7 @@ impl Checker<'_, '_> {
             if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)
                 .is_none()
                 || !self.expression(left)
+                || !self.expression(right)
             {
                 return false;
             }
