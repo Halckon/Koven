@@ -74,6 +74,11 @@ fn range_timeouts_check_the_range_first_and_touch_only_the_range_on_both_entries
 }
 
 #[test]
+fn connect_host_timeouts_check_the_host_first_on_both_entries() {
+    assert_program("timeout_connect_host");
+}
+
+#[test]
 fn udp_send_timeouts_deliver_or_send_nothing_and_check_inputs_first_on_both_entries() {
     assert_program("timeout_udp_send");
 }
@@ -117,11 +122,28 @@ fun main(): Unit {{
         round = round + 1
     }}
     println("${{timedOut}}")
+    val hostMark = markNow()
+    val viaHost = TcpStream.connectHost("127.0.0.1", {port}u, 300.milliseconds)
+    val hostWaited = hostMark.elapsedNow().inWholeMilliseconds
+    if (viaHost is Err) {{ println(kindName(viaHost.error) + " | " + "${{viaHost.error}}") }} else {{ println("connected") }}
+    if (hostWaited >= 300L) {{ println("not early") }} else {{ println("early") }}
+    var hostTimedOut = 0
+    var hostRound = 0
+    while (hostRound < 50) {{
+        val again = TcpStream.connectHost("127.0.0.1", {port}u, 10.milliseconds)
+        if (again is Err) {{
+            if (kindName(again.error) == "TimedOut") {{ hostTimedOut = hostTimedOut + 1 }}
+        }}
+        hostRound = hostRound + 1
+    }}
+    println("${{hostTimedOut}}")
 }}
 "#
     );
-    let expected =
-        format!("TimedOut | TcpStream.connect 127.0.0.1:{port}: timed out\nnot early\n100\n");
+    let expected = format!(
+        "TimedOut | TcpStream.connect 127.0.0.1:{port}: timed out\nnot early\n100\n\
+         TimedOut | TcpStream.connectHost 127.0.0.1:{port}: timed out\nnot early\n50\n"
+    );
     let directory = TestDirectory::create();
     for (label, executable) in build_both_entries(&directory, &source) {
         let mut command = Command::new(&executable);

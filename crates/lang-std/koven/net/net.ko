@@ -585,6 +585,12 @@ public value class TcpStream(private val handle: NetHandle) {
             }
             return Ok(TcpStream(netAdopt(fd)))
         }
+
+        // SPEC-1044：一个截止时间覆盖整次调用，从调用开始计。主机名规则先于时限；非正时长立即 TimedOut，
+        // 不解析。解析不可中途打断，结束时若已到期则不再连接。第 k 次尝试分到「剩余时间 ÷ 剩余地址数」，
+        // 最后一个地址分到全部剩余；某次尝试超时而后面还有地址时继续试下一个。其余同 connectHost(host, port)。
+        public fun connectHost(host: String, port: UShort, timeout: Duration): Result<TcpStream, NetError> =
+            netTimedConnectHost(host, port, timeout.inWholeNanoseconds)
     }
 
     // 读到调用方数组；只写元素，不改长度。0 表示有序 EOF（数组非空时）。
@@ -1019,4 +1025,61 @@ private fun netTimedSendConnected(handle: NetHandle, bytes: Array<UByte>, start:
         return Err(netStatusError(count.toInt(), "ConnectedUdpSocket.send", null))
     }
     return Ok(netClosed())
+}
+
+// SPEC-1044：单调时钟的当前读数（纳秒）；时钟失败时为负状态码。netDeadline 只接受正时长，取 1 再减回。
+private fun netNow(): Long {
+    val later = netDeadline(1L)
+    if (later < 0L) {
+        return later
+    }
+    return later - 1L
+}
+
+// SPEC-1044：connectHost 的带时限形态。截止时间在解析之前取；每次尝试的截止时间为
+// now + (deadline - now) / 剩余地址数（最后一个地址即 deadline）。到期时不再尝试后面的地址：该地址记为一次
+// TimedOut，不调用宿主。循环只携带标量；描述符在循环之后才收进 token，同无时限 connectHost。
+private fun netTimedConnectHost(host: String, port: UShort, timeoutNanos: Long): Result<TcpStream, NetError> {
+    val rejection = netHostRejection(host)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "TcpStream.connectHost", null, rejection))
+    }
+    val deadline = netTimedDeadline(timeoutNanos)
+    if (deadline < 0L) {
+        return Err(netStatusError(deadline.toInt(), "TcpStream.connectHost", null))
+    }
+    val addrs = netResolveAll(host, port, "TcpStream.connectHost")?
+    var fd = -6L
+    var last = 0
+    var index = 0
+    while (index < addrs.size) {
+        val addr = addrs[index]
+        last = index
+        val now = netNow()
+        if (now < 0L) {
+            fd = now
+            index = addrs.size
+        } else if (now >= deadline) {
+            fd = -11L
+            index = addrs.size
+        } else {
+            val share = (deadline - now) / (addrs.size - index).toLong()
+            var attempt = now + share
+            if (index == addrs.size - 1) {
+                attempt = deadline
+            }
+            fd = -1L
+            if (netScopeRejection(addr.ip) == "") {
+                fd = netTcpConnectTimed(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr), attempt)
+            }
+            index = index + 1
+            if (fd >= 0L) {
+                index = addrs.size
+            }
+        }
+    }
+    if (fd < 0L) {
+        return Err(netStatusError(fd.toInt(), "TcpStream.connectHost", addrs[last]))
+    }
+    return Ok(TcpStream(netAdopt(fd)))
 }

@@ -35,7 +35,7 @@ fun untouched(buffer: Array<UByte>): Boolean {
 }
 "#;
 
-pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 8] = [
+pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 9] = [
     ("timeout_accept", ACCEPT, b"TimedOut TcpListener.accept: timed out\nnot early\nlater connection accepted\nok\n"),
     ("timeout_read", READ, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\nlater data in order\nok\n"),
     ("timeout_write_prefix", WRITE_PREFIX, b"write progressed partially\npeer got exactly the written prefix\n\
@@ -72,6 +72,9 @@ TimedOut ConnectedUdpSocket.send: timed out\nTimedOut ConnectedUdpSocket.send: t
 nothing was sent\n\
 InvalidInput ConnectedUdpSocket.send: invalid byte range\nInvalidInput ConnectedUdpSocket.send: invalid byte range\n\
 same display\nok\n"),
+    ("timeout_connect_host", CONNECT_HOST, b"connected through the host name\n\
+TimedOut TcpStream.connectHost: timed out\nTimedOut TcpStream.connectHost: timed out\nno connection was attempted\n\
+InvalidInput TcpStream.connectHost: host name is empty\nInvalidInput TcpStream.connectHost: host name starts with a bracket\nok\n"),
 ];
 
 /// accept 超时不取走连接，监听器照常可用：之后的连接由下一次 accept 取得。
@@ -571,6 +574,48 @@ fun udpSend(): Result<Unit, NetError> {
 
 fun main(): Unit {
     val r = udpSend()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// connectHost 带时限（SPEC-1044）：正常时限内经主机名连上；零与负时长立即 TimedOut、不解析也不连接
+/// （监听器上没有排队连接）；主机名规则先于时限（即使时长非正也是 InvalidInput）。stall 下的到期与
+/// 「不早返回」需要测试进程持有的挂起端口，见 `native_cli::net_timeout`。
+const CONNECT_HOST: &str = r#"
+fun hostKind(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    NetErrorKind.InvalidInput -> "InvalidInput"
+    else -> "other"
+}
+
+fun hostReport(error: NetError): Unit {
+    println(hostKind(error) + " " + error.operation + ": " + error.description)
+}
+
+fun connectHostTimeouts(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val port = addr.port
+    val client = TcpStream.connectHost("localhost", port, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    println("connected through the host name")
+    val zero = TcpStream.connectHost("localhost", port, 0.seconds)
+    if (zero is Err) { hostReport(zero.error) } else { println("connected") }
+    val negative = TcpStream.connectHost("localhost", port, (0 - 5).milliseconds)
+    if (negative is Err) { hostReport(negative.error) } else { println("connected") }
+    val nothing = listener.accept(50.milliseconds)
+    if (nothing is Err) { println("no connection was attempted") } else { println("a connection was attempted") }
+    val empty = TcpStream.connectHost("", port, 0.seconds)
+    if (empty is Err) { hostReport(empty.error) } else { println("connected") }
+    val bracket = TcpStream.connectHost("[::1]", port, (0 - 1).seconds)
+    if (bracket is Err) { hostReport(bracket.error) } else { println("connected") }
+    server.close()?
+    client.close()?
+    return listener.close()
+}
+
+fun main(): Unit {
+    val r = connectHostTimeouts()
     if (r is Ok) { println("ok") } else { println("err") }
 }
 "#;
