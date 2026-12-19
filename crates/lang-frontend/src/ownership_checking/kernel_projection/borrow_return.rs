@@ -8,13 +8,13 @@ use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{
-        BorrowReturnSource, Expression, FunctionResultSource, NameMarker, ParameterModeMarker,
-        PrefixOperator, Statement, ValueParameter,
+        BorrowReturnSource, CallArgument, Expression, FunctionResultSource, NameMarker,
+        ParameterModeMarker, PrefixOperator, Statement, StringPart, ValueParameter,
     },
     type_checking::{
         BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ParameterMode,
-        UnitAggregateProjectionKind, UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget,
-        UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        UnitAggregateProjectionKind, UnitCallArgumentDescriptor, UnitCallDescriptor,
+        UnitCallReceiverOrigin, UnitCallTarget, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 use lang_frontend_kernel::input::{LocalId, Root, Span};
@@ -38,6 +38,8 @@ pub(super) struct BorrowReturn {
     source: ReturnSource,
     ty: UnitTypeId,
     carrier: bool,
+    /// 扩展到直调和字面量前，要求函数内各次调用都保留实参交付及读取位置。
+    exact_call_arguments: bool,
 }
 
 /// 借用返回的来源：具名 Borrow 形参，或（只对 carrier 结果）Borrow receiver `this`。
@@ -74,6 +76,7 @@ impl Builder<'_> {
                     source: ReturnSource::Receiver,
                     ty,
                     carrier,
+                    exact_call_arguments: false,
                 });
             }
             _ => return Err("general: borrowed result from the receiver".into()),
@@ -101,24 +104,87 @@ impl Builder<'_> {
             source: ReturnSource::Parameter(source, bytes(at)),
             ty,
             carrier,
+            exact_call_arguments: !carrier && self.exact_call_arguments()?,
         })
     }
 
-    /// 只对普通借用返回登记由同轮、同类型构造直接初始化的 MoveOnly 局部。
-    pub(super) fn record_constructed_local(
+    /// 内层或相邻调用的临时值若被折算为整根借用，伪冲突会掩盖真正的来源错误。
+    /// 普通调用中带括号的名称也可能丢失已移动值的精确读取位置。
+    fn exact_call_arguments(&self) -> Result<bool, String> {
+        for (expr, node) in self.src.ast.expressions().iter() {
+            let Expression::Call { arguments, .. } = node.payload() else {
+                continue;
+            };
+            if node.span().start() < self.span.start || node.span().end() > self.span.end {
+                continue;
+            }
+            let call = self.src.typed.call(self.src.id(expr));
+            if call.is_some_and(|call| {
+                call.arguments()
+                    .iter()
+                    .any(|binding| self.unconverted_argument(arguments, binding).is_none())
+            }) {
+                return Ok(false);
+            }
+            for argument in arguments {
+                let value = self.ungroup(argument.value)?;
+                match self.src.expression(value)?.payload() {
+                    Expression::Member { .. } | Expression::Index { .. }
+                        if self.chain_root(value)?.is_none() =>
+                    {
+                        return Ok(false);
+                    }
+                    Expression::Name
+                        if value != argument.value
+                            && call.is_none_or(|c| {
+                                c.result_source() == CallableResultSource::Owned
+                            }) =>
+                    {
+                        return Ok(false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// 只登记独立持有初值的 MoveOnly 局部。直调即使借入了声明来源，也只按选中调用的结果模式判定。
+    pub(super) fn record_owned_local(
         &mut self,
         local: LocalId,
         ty: UnitTypeId,
         initializer: ExpressionId,
     ) -> Result<(), String> {
         let typed = self.src.typed;
-        if self.borrow_return.is_some_and(|contract| !contract.carrier)
-            && typed.copyability(ty) == Copyability::MoveOnly
-            && typed
-                .construction(self.src.id(self.ungroup(initializer)?))
-                .is_some_and(|construction| construction.result_type() == ty)
-        {
-            self.constructed_locals.push(local);
+        let Some(contract) = self.borrow_return else {
+            return Ok(());
+        };
+        if contract.carrier || typed.copyability(ty) != Copyability::MoveOnly {
+            return Ok(());
+        }
+        let inner = self.ungroup(initializer)?;
+        let id = self.src.id(inner);
+        let owned = if let Some(construction) = typed.construction(id) {
+            construction.result_type() == ty
+        } else if !contract.exact_call_arguments || typed.expression_type(id) != Some(ty) {
+            false
+        } else {
+            match self.src.expression(inner)?.payload() {
+                Expression::String { parts } => {
+                    parts.iter().all(|p| matches!(p, StringPart::Text(_)))
+                }
+                Expression::Call { .. } => typed.call(id).is_some_and(|call| {
+                    matches!(call.target(), UnitCallTarget::Declaration(_))
+                        && call.receiver().is_none()
+                        && call.result_source() == CallableResultSource::Owned
+                        && call.return_type() == ty
+                }),
+                _ => false,
+            }
+        };
+        if owned {
+            self.proven_owned_locals.push(local);
         }
         Ok(())
     }
@@ -214,7 +280,7 @@ impl Builder<'_> {
                     && match self.locals[id].root {
                         Root::Shared => id < self.parameters,
                         Root::Owned => {
-                            id < self.parameters || self.constructed_locals.contains(&id)
+                            id < self.parameters || self.proven_owned_locals.contains(&id)
                         }
                         Root::Exclusive | Root::Captured => false,
                     })
@@ -529,13 +595,18 @@ impl Builder<'_> {
         else {
             return Ok(None);
         };
-        let Some(argument) = arguments.get(binding.argument_index()) else {
-            return Ok(None);
-        };
+        Ok(self.unconverted_argument(arguments, binding))
+    }
+
+    /// 具名实参按同轮选中的映射取回，不能把形参顺序当作源码顺序。
+    fn unconverted_argument(
+        &self,
+        arguments: &[CallArgument],
+        binding: &UnitCallArgumentDescriptor,
+    ) -> Option<ExpressionId> {
+        let argument = arguments.get(binding.argument_index())?;
         let ty = self.src.typed.expression_type(self.src.id(argument.value));
-        Ok(
-            (argument.mode_marker.is_none() && ty == Some(binding.parameter_type()))
-                .then_some(argument.value),
-        )
+        (argument.mode_marker.is_none() && ty == Some(binding.parameter_type()))
+            .then_some(argument.value)
     }
 }

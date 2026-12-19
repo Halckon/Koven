@@ -39,6 +39,7 @@
   <path d="M 300 92 C 880 92, 880 248, 1460 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 413, 404 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 484 92, 484 413, 668 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 1012 92, 1012 257, 1724 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -134,6 +135,10 @@
   <rect x="404" y="514" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="537" text-anchor="middle" font-size="13" font-weight="600">SPEC-1044</text>
   <text x="524" y="555" text-anchor="middle" font-size="13">NET3 剩余超时重载</text>
+  <rect x="1724" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1844" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1058</text>
+  <text x="1844" y="261" text-anchor="middle" font-size="13">V2 调用的短路求值与局部返</text>
+  <text x="1844" y="279" text-anchor="middle" font-size="13">回来源</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，889 份</text>

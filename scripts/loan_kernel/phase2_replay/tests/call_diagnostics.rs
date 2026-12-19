@@ -203,14 +203,19 @@ fn reads_after_a_rejected_call_keep_the_last_successful_handoff() -> Result<(), 
 
 #[test]
 fn a_conditional_handoff_cannot_be_counted_as_a_linear_match() {
-    let source = AFTER.replace(
-        "inspect(original, unrelated)",
-        "if (true) { inspect(original, unrelated) }",
-    );
-    assert_eq!(
-        replay(&source, |_| {}, |_| {}),
-        Err("expected a straight-line body".into())
-    );
+    let call = "inspect(original, unrelated)";
+    for source in [
+        AFTER.replace(call, &format!("if (true) {{ {call} }}")),
+        AFTER
+            .replace("transfer()", "transfer(flag: Boolean)")
+            .replace("Unit {}", "Boolean = true")
+            .replace(call, &format!("val matched = flag || {call}")),
+    ] {
+        assert_eq!(
+            replay(&source, |_| {}, |_| {}),
+            Err("expected a straight-line body".into())
+        );
+    }
 }
 
 #[test]

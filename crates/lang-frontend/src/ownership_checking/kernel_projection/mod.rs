@@ -132,8 +132,8 @@ struct Builder<'a> {
     enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
-    /// 借用返回函数中，已由同轮构造事实证明独立持有值的局部槽。
-    constructed_locals: Vec<LocalId>,
+    /// 借用返回函数中，已由同轮初值事实证明独立持有值的局部槽。
+    proven_owned_locals: Vec<LocalId>,
     /// 借用返回来源错误及所在块，待 CFG 完整后去除不可达出口。
     return_errors: Vec<ReturnError>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
@@ -301,7 +301,7 @@ impl<'a> Builder<'a> {
             enclosing_loop: false,
             pending: Vec::new(),
             borrow_return: None,
-            constructed_locals: Vec::new(),
+            proven_owned_locals: Vec::new(),
             return_errors: Vec::new(),
             allowed_borrow_call: None,
             return_call_root: None,
@@ -959,7 +959,7 @@ impl Builder<'_> {
                 self.push(Op::Init(local), span);
                 // 借用局部的元素移出等拒绝路径也可能建槽，不作为自有来源。
                 if !matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
-                    self.record_constructed_local(local, class.0, *initializer)?;
+                    self.record_owned_local(local, class.0, *initializer)?;
                 }
             }
         }

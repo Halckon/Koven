@@ -335,6 +335,125 @@ fn named_arguments_keep_nested_calls_in_source_order() -> Result<(), String> {
 }
 
 #[test]
+fn short_circuit_calls_follow_the_left_result_before_later_arguments() -> Result<(), String> {
+    for op in ["&&", "||"] {
+        let text = format!(
+            r#"fun left(): Boolean {{ println("left"); return true }}
+fun right(): Boolean {{ println("right"); return false }}
+fun use(a: Boolean, b: Boolean, c: Boolean) {{}}
+fun run() {{ use(c = right(), b = left() {op} right(), a = left()) }}
+"#
+        );
+        with_source(&text, |unit| {
+            let body = unit.function("run")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            let entry = &graph.blocks[graph.entry];
+            let [before, left] = entry.steps.as_slice() else {
+                panic!("只应先求值首个实参和左操作数")
+            };
+            assert_eq!(entry.guard, Some(Guard::Truth(left.id)));
+            let Edge::Branch(yes, no) = entry.edge else {
+                panic!("短路需要真假后继")
+            };
+            let (rhs, skip) = if op == "&&" { (yes, no) } else { (no, yes) };
+            let [right] = graph.blocks[rhs].steps.as_slice() else {
+                panic!("右侧调用只执行一次")
+            };
+            assert!(graph.blocks[skip].steps.is_empty());
+            let Edge::Goto(join) = graph.blocks[skip].edge else {
+                panic!("旁路必须合流")
+            };
+            assert!(matches!(graph.blocks[rhs].edge, Edge::Goto(next) if next == join));
+            let [result, after, outer] = graph.blocks[join].steps.as_slice() else {
+                panic!("合流后才能求值剩余实参并调用")
+            };
+            assert_eq!(
+                [before, left, right, after].map(|s| &text[s.span.start()..s.span.end()]),
+                ["right()", "left()", "right()", "left()"]
+            );
+            let Kind::Call(call) = &outer.kind else {
+                panic!()
+            };
+            assert_eq!(call.arguments[1].id, result.id);
+            assert_eq!(call.arguments[1].selected.parameter_index(), 1);
+            for fault in [
+                "wrong-arm",
+                "wrong-guard",
+                "lost-bypass",
+                "missing",
+                "early",
+                "repeated",
+                "wrong-target",
+                "flat",
+            ] {
+                let mut bad = graph.clone();
+                match fault {
+                    "wrong-arm" => bad.blocks[bad.entry].edge = Edge::Branch(no, yes),
+                    "wrong-guard" => bad.blocks[bad.entry].guard = Some(Guard::Truth(before.id)),
+                    "lost-bypass" => bad.blocks[bad.entry].edge = Edge::Goto(rhs),
+                    "missing" => bad.blocks[rhs].steps.clear(),
+                    "early" => {
+                        bad.blocks[rhs].steps.clear();
+                        bad.blocks[bad.entry].steps.push(right.clone());
+                    }
+                    "repeated" => bad.blocks[rhs].steps.push(right.clone()),
+                    "wrong-target" => bad.blocks[rhs].steps[0].kind = left.kind.clone(),
+                    "flat" => {
+                        // 所有步骤、区间、调用和次序均保留，只抹去条件执行。
+                        let mut flat = entry.clone();
+                        flat.steps.push(right.clone());
+                        flat.steps.extend_from_slice(&graph.blocks[join].steps);
+                        flat.guard = None;
+                        flat.edge = Edge::Return;
+                        bad.blocks = vec![flat];
+                        bad.entry = 0;
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(body.verify(&bad).is_err(), "{op}: {fault}");
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn short_circuit_chains_and_loop_guards_resume_at_their_own_boundary() -> Result<(), String> {
+    let chain = include_str!("../../../../conformance/probes/z29_equatable_bound.ko");
+    with_source(chain, |unit| {
+        let body = unit.function("main")?;
+        let graph = body.project()?;
+        body.verify(&graph)?;
+        // 三个左结合的 && 分别产生条件边，最后由 if 检查完整结果。
+        assert_eq!(graph.blocks.iter().filter(|b| b.guard.is_some()).count(), 4);
+        Ok(())
+    })?;
+    let text = "fun probe(): Boolean { println(\"probe\"); return false }\n\
+                fun run(flag: Boolean) { while (probe() || flag && probe()) { if (flag && probe()) {} } }\n";
+    with_source(text, |unit| {
+        let body = unit.function("run")?;
+        let mut graph = body.project()?;
+        body.verify(&graph)?;
+        let Edge::Goto(header) = graph.blocks[graph.entry].edge else {
+            panic!()
+        };
+        let Edge::Branch(_, rhs) = graph.blocks[header].edge else {
+            panic!()
+        };
+        assert!(matches!(graph.blocks[header].steps[0].kind, Kind::Call(_)));
+        assert!(matches!(graph.blocks[rhs].edge, Edge::Branch(..)));
+        let tail = graph.blocks.iter_mut().enumerate().find(|(id, block)| {
+            *id != graph.entry && matches!(block.edge, Edge::Goto(next) if next == header)
+        });
+        tail.unwrap().1.edge = Edge::Goto(rhs);
+        assert!(body.verify(&graph).is_err(), "回边不可跳过左侧调用");
+        Ok(())
+    })
+}
+
+#[test]
 fn whole_value_pairs_keep_the_branch_and_backedge_before_either_verdict() -> Result<(), String> {
     use lang_frontend::ownership_checking::kernel_projection::project_function;
     use lang_frontend_kernel::Failure;
@@ -540,7 +659,7 @@ fn unsupported_sources_and_damaged_graphs_fail_at_different_stages() -> Result<(
 #[test]
 fn unsupported_control_or_calls_cannot_pass_as_a_flat_list_of_evaluations() -> Result<(), String> {
     let text = "fun eager(a: Boolean, b: Boolean): Boolean = a == b\n\
-                fun lazy(a: Boolean, b: Boolean): Boolean = a && b\n\
+                fun lazy(f: () -> Boolean): Boolean = true || f()\n\
                 fun closure() { val f = { 1 } }\n\
                 fun fatal() { error(\"stop\") }\n\
                 fun stop(): Nothing = error(\"stop\")\n\
@@ -553,7 +672,7 @@ fn unsupported_control_or_calls_cannot_pass_as_a_flat_list_of_evaluations() -> R
                 fun indirect(f: (Int) -> Int): Int = f(1)\n";
     with_source(text, |unit| {
         // 将一个真实直线候选改挂到同轮的其他声明并填入实际表达式。只比 ID 与区间
-        // 会放过把短路条件或延迟执行的 lambda 体当成普通顺序求值的错误。
+        // 会放过把短路右侧的间接调用或延迟执行的 lambda 体当成普通顺序求值的错误。
         let seed = unit.function("eager")?.project()?;
         for name in [
             "lazy",

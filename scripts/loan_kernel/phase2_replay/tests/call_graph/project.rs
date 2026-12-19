@@ -180,6 +180,20 @@ impl Builder<'_> {
             Expression::Binary {
                 left,
                 right,
+                operator: op @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
+                ..
+            } => {
+                self.expression(left)?;
+                let guard = Guard::Truth(f.id(left));
+                if op == BinaryOperator::LogicalAnd {
+                    self.fork(guard, |b| b.expression(right), |_| Ok(()))?;
+                } else {
+                    self.fork(guard, |_| Ok(()), |b| b.expression(right))?;
+                }
+            }
+            Expression::Binary {
+                left,
+                right,
                 operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
                 ..
             } => {

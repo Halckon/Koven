@@ -154,8 +154,57 @@ fn shadow_rejects_an_owned_local_at_the_complete_return_and_declared_parameter()
 }
 
 #[test]
+fn shadow_owned_call_results_are_independent_even_when_arguments_alias_the_source() {
+    for (initializer, expression) in [
+        ("copyOf(a)", "(b.v)"),
+        ("copyOf(copyOf(a))", "b.v"),
+        ("(copyOf(x = a))", "pick(source = b, aux = a)"),
+        ("both(n = 1, y = a, x = a)", "b.v"),
+    ] {
+        let text = format!(
+            "{PREFIX}fun both(x: Box1, n: Int, y: Box1): Box1 = copyOf(x)\n\
+             fun bad(a: Box1): borrow String from a {{ val b = {initializer}; return {expression} }}"
+        );
+        assert_local_rejection(&text, expression);
+    }
+}
+
+#[test]
+fn shadow_borrowed_calls_cannot_establish_local_ownership() {
+    let text = format!(
+        "{PREFIX}fun bad(a: Box1): borrow String from a {{ val b = pick(a, a); return b }}"
+    );
+    for (projection, owned) in shadow(&text) {
+        assert!(
+            owned
+                .diagnostics()
+                .iter()
+                .any(|d| d.code().to_string() == "L0163")
+        );
+        assert_eq!(
+            projection.err().as_deref(),
+            Some("general: borrowed call result outside a proven return")
+        );
+    }
+}
+
+#[test]
+fn shadow_plain_string_storage_cannot_supply_a_parameter_borrow() {
+    for initializer in [r#""""#, r#"("文本")"#] {
+        let text = format!(
+            "{PREFIX}fun bad(a: Box1): borrow String from a {{ val b = {initializer}; return (b) }}"
+        );
+        assert_local_rejection(&text, "(b)");
+    }
+}
+
+#[test]
 fn shadow_local_respects_actual_source_reachability_and_read_priority() {
-    for body in ["return pick(source = a, aux = b)", "return a.v; return b.v"] {
+    for body in [
+        "return pick(source = a, aux = b)",
+        "val d = copyOf(a); return pick(aux = d, source = a)",
+        "return a.v; return b.v",
+    ] {
         let text = format!(
             "{PREFIX}fun bad(a: Box1): borrow String from a {{ val b = Box1(\"x\"); {body} }}"
         );
@@ -165,6 +214,7 @@ fn shadow_local_respects_actual_source_reachability_and_read_priority() {
         }
     }
     for (setup, expression) in [
+        ("val d = copyOf(a); take(d)", "d.v"),
         ("take(b)", "b.v"),
         ("take(b)", "pick(source = b, aux = a)"),
         ("take(b)", "pick(source = (b), aux = a)"),
@@ -323,8 +373,98 @@ fn shadow_local_return_does_not_treat_element_or_size_arguments_as_stable_fields
 }
 
 #[test]
+fn shadow_initializer_keeps_the_first_moved_argument_before_an_inner_call() {
+    for (initializer, comparable) in [("make(c, copyOf(d))", true), ("copyOf((c))", false)] {
+        let text = format!(
+            "{PREFIX}fun make(x: Box1, y: Box1): Box1 = copyOf(x)\n\
+             fun bad(a: Box1, own c: Box1, own d: Box1): borrow String from a {{ take(c); take(d); val b = {initializer}; return b.v }}"
+        );
+        for (projection, owned) in shadow(&text) {
+            let first = owned
+                .diagnostics()
+                .iter()
+                .find(|d| d.code().to_string() == "L0131")
+                .unwrap()
+                .primary_span();
+            assert_eq!(&text[first.start()..first.end()], "c");
+            if !comparable {
+                assert_eq!(
+                    projection.err().as_deref(),
+                    Some("general: borrowed result without a proven source")
+                );
+                continue;
+            }
+            let verdict = projection.unwrap().check();
+            let Err(Failure::Reject {
+                code: "LOAN_UNAVAILABLE",
+                span,
+                ..
+            }) = verdict
+            else {
+                panic!("{verdict:?}");
+            };
+            assert_eq!((span.start, span.end), (first.start(), first.end()));
+        }
+    }
+}
+
+fn assert_unproven_initializer(text: &str) {
+    for (projection, owned) in shadow(text) {
+        let [diagnostic] = owned.diagnostics() else {
+            panic!("unexpected diagnostics: {:?}", owned.diagnostics());
+        };
+        assert_eq!(diagnostic.code().to_string(), "L0162");
+        let span = diagnostic.primary_span();
+        assert_eq!(&text[span.start()..span.end()], "b.v");
+        assert_eq!(
+            projection.err().as_deref(),
+            Some("general: borrowed result without a proven source"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn shadow_implicit_field_conversions_cannot_extend_the_borrow_of_a_moved_owner() {
+    for setup in [
+        "val b = copyOf(make(c.n, c))",
+        "val inner = make(c.n, c); val b = copyOf(inner)",
+    ] {
+        let text = format!(
+            "{PREFIX}class R(val n: Int)\nfun make(n: Int?, own x: R): Box1 = Box1(\"x\")\n\
+             fun bad(a: Box1, own c: R): borrow String from a {{ {setup}; return b.v }}"
+        );
+        assert_unproven_initializer(&text);
+    }
+}
+
+#[test]
+fn shadow_owned_initializers_do_not_extend_size_reads_through_a_later_move() {
+    for setup in [
+        "val b = make(xs.size, xs)",
+        "val b = copyOf((make(xs.size, xs)))",
+        "val b = make(n = (xs.size), x = xs)",
+        "val inner = make(xs.size, xs); val b = copyOf(inner)",
+        "val b = copyOf(a); make(xs.size, xs)",
+    ] {
+        let text = format!(
+            "{PREFIX}fun make(n: Int, own x: List<Int>): Box1 = Box1(\"x\")\n\
+             fun bad(a: Box1, own xs: List<Int>): borrow String from a {{ {setup}; return b.v }}"
+        );
+        assert_unproven_initializer(&text);
+    }
+}
+
+#[test]
 fn shadow_unproven_aliases_and_untracked_locals_stay_outside_the_comparison() {
     for function in [
+        r#"fun bad(a: Box1): borrow String from a { val b = "${1}"; return b }"#,
+        "fun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = copyOf(xs[0]); return b.v }",
+        "fun bad(a: Box1, make: (Box1) -> Box1): borrow String from a { val b = make(a); return b.v }",
+        "class Factory { fun make(): Box1 = Box1(\"x\") }\nfun bad(a: Box1, f: Factory): borrow String from a { val b = f.make(); return b.v }",
+        "fun bad(a: Box1): borrow Box1? from a { val b: Box1? = copyOf(a); return b }",
+        "fun bad(a: Box1): borrow String? from a { val b: String? = \"x\"; return b }",
+        "fun copyNullable(x: Box1?): Box1 = Box1(\"x\")\nfun bad(a: Box1): borrow String from a { val b = copyNullable(a); return b.v }",
         "fun bad(a: Box1): borrow String from a { borrow val b = a; return b.v }",
         "fun bad(a: Box1): borrow String from a { borrow val b = pick(a, a); return b }",
         "fun bad(a: Box1): borrow String from a { borrow val b = a; return pick(a, b) }",

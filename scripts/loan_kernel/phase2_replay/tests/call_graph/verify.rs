@@ -123,6 +123,22 @@ impl Body<'_> {
                     push(span, test, Event::OtherArm);
                     push(span, end, Event::Join);
                 }
+                Expression::Binary {
+                    operator: op @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
+                    left,
+                    ..
+                } => {
+                    let test = f.expression(left)?.span().end();
+                    push(span, test, Event::Branch(Guard::Truth(f.id(left))));
+                    // 按源码核销真臂再核销假臂。|| 在右侧之前换臂，&& 在右侧之后换臂。
+                    let switch = if op == BinaryOperator::LogicalOr {
+                        test
+                    } else {
+                        end
+                    };
+                    push(span, switch, Event::OtherArm);
+                    push(span, end, Event::Join);
+                }
                 Expression::Member {
                     receiver,
                     safe: true,

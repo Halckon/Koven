@@ -97,6 +97,26 @@ fn the_handed_off_resource_and_the_one_dropped_at_exit_have_distinct_roots() -> 
 }
 
 #[test]
+fn a_short_circuit_handoff_has_no_linear_loan_or_cleanup_witness() -> Result<(), String> {
+    for op in ["&&", "||"] {
+        let text = CONDITIONAL.replace("if (flag)", &format!("if (flag {op} take(unrelated))"))
+            + "\nfun take(own item: Resource): Boolean = true\n";
+        call_graph::with_source(&text, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert_eq!(
+                call_loans::reference(&body, &graph).err().as_deref(),
+                Some("B05: unsupported control flow")
+            );
+            assert!(call_cleanup::lower(unit, "atJoin").is_err(), "{op}");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn every_branch_and_loop_visit_has_its_own_guarded_cleanup() -> Result<(), String> {
     for (source, name, paths) in [
         (STRAIGHT, "atJoin", 1),
