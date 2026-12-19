@@ -18,6 +18,11 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ## 当前入口
 
+### SPEC-1043
+
+[单个 Int 快照闭包的内部同步一跳移交](active/1043-scoped-owned-int-snapshot-relay.md)
+记录 CB-03 的实现合同与验收。此入口在合同归档后保持不变，只更新链接目标。
+
 ### Active
 
 - [SPEC-0567 v1 双宿主验收证据首片](active/0567-v1-release-evidence.md)在实施。

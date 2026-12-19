@@ -12,7 +12,7 @@
 M09 内层退出 1 项；这是新主干交界的测试，不是下表各行全部复验，也不替代
 [该候选的远端 CI](https://github.com/Halckon/Koven/actions/runs/50459219519) 或后续合并候选的验收。
 下表区分既有语义/架构依据、分片的历史验证、此次尚未获得的交付依据；
-[SPEC-1043](../../docs/specs/active/1043-scoped-owned-int-snapshot-relay.md) 只覆盖 CB-03。
+[SPEC-1043](../../docs/specs/README.md#spec-1043) 只覆盖 CB-03。
 
 ### 为什么这两项可复用现行语言合同
 
@@ -39,7 +39,7 @@ LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早�
 | N03 · 递归字段借用 · P0 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) 允许已证明稳定只读 place 的显式借用，nullable 是被借用存储的 payload；[Guide 09](../../docs/guide/09-nullability-errors.md) 约束判空证明，[SPEC-0764](../../docs/archive/specs/0764-recursive-class-refine-storage.md) 是自递归字段布局基线。历史 `7f11d831` 原样双入口通过；`shared_recursive_field_if_keeps_the_lexical_owner` 与错根负例分别覆盖提前退出的清理与拒绝。 | #922 待交付；只接纳具名 Shared 形参、同源非泛型类的直接不可变可空递归字段、词法借用及已证明的直接 if/return；不代替 #927 的 safe call/Elvis、不给更广 N03 晋级。SPEC-0764 不证明该借用，未找到直接覆盖此组合的编号 Spec。 |
 | Fold / LP-01 / MP-01 / Q3.2 | [#915](https://github.com/Halckon/Koven/pull/915) 已合入主干 `37750742`；`e747db69` 的改动含 Fold 双调用点回归。 | 不重复验证已合入范围；Fold 使用真实标准库，LP 分文件证据不代表任意同 Unit，MP-01 保留等值键、删除及 Elvis 副作用断言，Q3.2 保留 val/var move 捕获写入负例。 |
 | CF-01 / CB-01 / CB-02 · P1 | [Guide 12](../../docs/guide/12-collections-destructuring.md) 与 [SPEC-0288 §2.9](../../docs/archive/specs/0288-map-native-execution.md#29-withvalue-恢复开发与最终验证) 规定 withValue 仅命中时同步一次且非逃逸；[Guide 07](../../docs/guide/07-calls-lambdas-closures.md#捕获方式的选择) 约束捕获。CB-02 的历史 `7f11d831` 双入口覆盖双臂不同 Shared 根、命中/未命中、反转选臂、continue/break、循环后读；选择器 `map_callback_choice_dispatches_only_the_selected_environment_on_hits`。 | #922 待交付；只接纳实参表达式直接选择两臂，各自证明环境、清理及真实 dispatch。预绑定、存储、返回、跨层回调与更复杂组合不随之启用；未找到直接覆盖该双臂组合的编号 Spec。 |
-| CB-03 · P1 | 零捕获一跳与捕获环境分开；`dd519fc3` 上的本地诊断 `3f5db0e7` 已观察到真实插值 SSA，旧 effect gate 仍拒绝。候选 `25ae188b` 含 CB-03 三项定向通过，实际回调在单文件原生独自输出 `-37`，同批编译器对字节一致源码的真实 Project 构建与运行也通过，stderr 为空。 | [SPEC-1043](../../docs/specs/active/1043-scoped-owned-int-snapshot-relay.md) 已按 ADR-0049 的窄范围获批；两项审阅修正已通过本地定向测试。当前 #922 仍待合并候选 CI/账本签收，未归档；其他 E2/E3 项、存储、返回、逃逸及更多布局不随本片启用。 |
+| CB-03 · P1 | 零捕获一跳与捕获环境分开；`dd519fc3` 上的本地诊断 `3f5db0e7` 已观察到真实插值 SSA，旧 effect gate 仍拒绝。候选 `25ae188b` 含 CB-03 三项定向通过，实际回调在单文件原生独自输出 `-37`，同批编译器对字节一致源码的真实 Project 构建与运行也通过，stderr 为空。 | [SPEC-1043](../../docs/specs/README.md#spec-1043) 已按 ADR-0049 的窄范围获批；两项审阅修正已通过本地定向测试。当前 #922 仍待合并候选 CI/账本签收，未归档；其他 E2/E3 项、存储、返回、逃逸及更多布局不随本片启用。 |
 | C4 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入 `d01aad7a`，范围为已证明的 Result 活动字段投影。 | 不重复验证已合范围；不代表严格 Linux fd 签收。 |
 | C9 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入，含具体 Result Copyable enum 字段和 UDP 借入结果标量字段路径。 | 不扩大到所有字段/容器投影；不与 C4 或 Linux fd 合并签收。 |
 | BR-01 / BR-02 / BR-03 / BR-04 · P1 | 递归堆根共享拓宽与 Box 活动载荷已有本地路由证据；索引和 Map 借用返回依赖 E2。E3 BR-01 不等同 E2-BR-01。 | 复用链表/树、Box、错根负例及 E2 同份源码，不重复跑。 |

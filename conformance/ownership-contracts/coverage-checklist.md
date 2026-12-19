@@ -12,7 +12,7 @@
 M09 内层退出 1 项；这是新主干交界的测试，不是下表各行全部复验，也不替代
 [该候选的远端 CI](https://github.com/Halckon/Koven/actions/runs/50459219519) 或后续合并候选的验收。
 下表区分既有语义/架构依据、分片的历史验证、此次尚未获得的交付依据；
-[SPEC-1043](../../docs/specs/active/1043-scoped-owned-int-snapshot-relay.md) 只覆盖 CB-03。
+[SPEC-1043](../../docs/specs/README.md#spec-1043) 只覆盖 CB-03。
 
 ### 为什么这些窄片是补齐既有实现
 
