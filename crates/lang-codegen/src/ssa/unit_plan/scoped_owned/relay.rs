@@ -24,6 +24,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
     relay: &UnitFunctionTemplate,
     parsed: &ParsedFile,
     names: &ValidatedCompilationUnitNames,
+    sources: &[&ParsedFile],
     mut terminal_template: impl FnMut(
         DeclarationId,
     ) -> Option<(&'a UnitFunctionTemplate, &'a ParsedFile)>,
@@ -40,7 +41,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
     let formal = parameter.symbol()?;
     if formal.source_unit() != relay.source_unit
         || parameter.mode() != ParameterMode::Value
-        || !unique_ingress(proof, names, proof.parsed, relay_name, ingress.expression())
+        || !unique_ingress(proof, names, sources, relay_name, ingress.expression())
     {
         return None;
     }
@@ -93,7 +94,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
     let UnitCallTarget::Declaration(terminal) = descriptor.target() else {
         return None;
     };
-    if terminal == relay_name || !unique_ingress(proof, names, parsed, terminal, forward) {
+    if terminal == relay_name || !unique_ingress(proof, names, sources, terminal, forward) {
         return None;
     }
     let (target, parsed) = terminal_template(terminal)?;
@@ -166,7 +167,7 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
 fn unique_ingress(
     proof: &CheckedSource<'_>,
     names: &ValidatedCompilationUnitNames,
-    parsed: &ParsedFile,
+    sources: &[&ParsedFile],
     callee: DeclarationId,
     expected: UnitExpressionId,
 ) -> bool {
@@ -185,26 +186,29 @@ fn unique_ingress(
     {
         return false;
     }
-    let exact_name = || {
-        let ast = parsed.ast();
+    let direct_name = |call: UnitExpressionId| {
+        let ast = sources.get(call.source_unit().index())?.ast();
         let Expression::Call { callee, .. } =
-            ast.expressions().get(expected.expression()).ok()?.payload()
+            ast.expressions().get(call.expression()).ok()?.payload()
         else {
             return None;
         };
         let node = ast.expressions().get(*callee).ok()?;
         matches!(node.payload(), Expression::Name).then_some((
-            UnitExpressionId::new(expected.source_unit(), *callee),
+            UnitExpressionId::new(call.source_unit(), *callee),
             node.span(),
         ))
     };
-    let Some((name, span)) = exact_name() else {
+    let Some((name, span)) = direct_name(expected) else {
         return false;
     };
     let names = names.names();
     let Some(symbol) = names.declaration_symbol(callee) else {
         return false;
     };
+    // Most relays have no competing overload reference. Build the index
+    // only on the first such reference, not once for every matching name.
+    let direct_selections = std::cell::OnceCell::new();
     let mut resolved_at_callee = false;
     if names.references().iter().any(|reference| {
         let aliases = match reference.target() {
@@ -220,6 +224,32 @@ fn unique_ingress(
         if (reference.source_unit(), reference.span()) == (expected.source_unit(), span) {
             resolved_at_callee = true;
             false
+        } else if let UnitReferenceTarget::OverloadSet(candidates) = reference.target() {
+            // A sole typed direct call at this qualified name can discharge its
+            // overload candidates only when the selected declaration is in the set.
+            let selected = direct_selections.get_or_init(|| {
+                let mut selected = std::collections::BTreeMap::new();
+                for call in proof.typed.calls() {
+                    let Some((name, span)) = direct_name(call.expression()) else {
+                        continue;
+                    };
+                    let declaration = match call.target() {
+                        UnitCallTarget::Declaration(target) => Some(target),
+                        _ => None,
+                    };
+                    selected
+                        .entry((name.source_unit(), span.start(), span.end()))
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(declaration);
+                }
+                selected
+            });
+            let span = reference.span();
+            !selected
+                .get(&(reference.source_unit(), span.start(), span.end()))
+                .copied()
+                .flatten()
+                .is_some_and(|target| target != callee && candidates.contains(&target))
         } else {
             true
         }
@@ -250,6 +280,36 @@ fun main(): Unit {
     println("${snapshot}")
 }
 "#;
+
+    #[test]
+    fn scalar_relay_accepts_direct_calls_to_unrelated_overloads() {
+        let source = format!(
+            "fun relay(n: Int): Unit {{}}\nfun terminal(n: Int): Unit {{}}\n{}",
+            SOURCE.replace(
+                "    relay(callback)",
+                "    relay(7)\n    terminal(8)\n    relay(callback)",
+            ),
+        );
+        let unit = UnitSource::analyze("scoped-copy-relay-overload.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let (program, _) = unit
+            .lower_entry(unit.declaration("main", SymbolKind::Function))
+            .expect("selected unrelated overloads are not extra ingress");
+        crate::ssa::verify::verify_program(&program).unwrap();
+
+        let repeated = source.replace(
+            "    relay(callback)",
+            "    relay(callback)\n    val other: move () -> Unit = move { val observed = snapshot }\n    relay(other)",
+        );
+        let unit =
+            UnitSource::analyze("scoped-copy-relay-repeated-overload.ko", &repeated).unwrap();
+        unit.assert_frontend_clean();
+        assert!(
+            unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+                .is_err(),
+            "a second call selecting the same owning overload still blocks the relay",
+        );
+    }
 
     #[test]
     fn scalar_relay_verifier_rejects_terminal_dispose_before_invoke() {
@@ -339,6 +399,7 @@ fun main(): Unit {
                 relay,
                 parsed,
                 names,
+                &[parsed],
                 |target| Some((find(target)?, parsed)),
             );
             assert_eq!(potential.is_some(), accepted, "{source}");

@@ -111,6 +111,7 @@ impl<'a> CallablePlanner<'a> {
                     template,
                     relay_source,
                     self.names,
+                    self.parsed,
                     |terminal| {
                         let index = self
                             .by_target
