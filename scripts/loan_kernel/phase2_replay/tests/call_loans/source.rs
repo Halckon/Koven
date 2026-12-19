@@ -1,6 +1,6 @@
 //! 只消费已核销的 B04 调用和本轮声明。所有权产物不会参与选择实参、根或借用范围。
 use super::{Effect, Operand, Root};
-use crate::call_graph::{Body, Call, Graph, Kind};
+use crate::call_graph::{Body, Call, Kind, Step};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
@@ -22,7 +22,10 @@ fn literal(expr: &Expression) -> bool {
 }
 
 // 只准入新建根和直接调用。拒绝未建模的表达式语句、别名初始化和构造参数移出。
-pub(super) fn roots(body: &Body<'_>) -> Result<BTreeMap<UnitSymbolId, Root>, String> {
+pub(super) fn roots(
+    body: &Body<'_>,
+    branch: Option<UnitExpressionId>,
+) -> Result<BTreeMap<UnitSymbolId, Root>, String> {
     let f = body.facts();
     let signature = body.signature();
     let Item::Function { form, .. } = f.item(body.declaration().root())? else {
@@ -95,6 +98,7 @@ pub(super) fn roots(body: &Body<'_>) -> Result<BTreeMap<UnitSymbolId, Root>, Str
                     },
                 );
             }
+            Statement::Expression { expression } if branch == Some(f.id(expression)) => {}
             Statement::Expression { expression }
                 if matches!(
                     f.expression(expression)?.payload(),
@@ -144,14 +148,14 @@ fn selected<'a>(body: &Body<'a>, call: &Call) -> Result<&'a UnitCallableSignatur
     Ok(signature)
 }
 
-pub(super) fn operands(
+pub(super) fn operands<'a>(
     body: &Body<'_>,
-    graph: &Graph<'_>,
+    steps: impl IntoIterator<Item = &'a Step>,
     roots: &BTreeMap<UnitSymbolId, Root>,
 ) -> Result<BTreeMap<UnitExpressionId, Operand>, String> {
     let f = body.facts();
     let mut operands = BTreeMap::new();
-    for step in &graph.blocks[graph.entry].steps {
+    for step in steps {
         let expr = f.expression(step.id.expression())?.payload();
         if matches!(step.kind, Kind::Construct(_)) {
             let Expression::Call { arguments, .. } = expr else {

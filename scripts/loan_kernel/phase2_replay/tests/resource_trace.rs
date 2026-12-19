@@ -16,11 +16,260 @@ mod host;
 mod output_host;
 
 use call_cleanup::{CONDITIONAL, EARLY, LIVE, LOOP, REINITIALIZED, STRAIGHT};
+use call_graph::{Graph, Kind, Unit};
+use call_loans::{Evidence, conditional};
+use lang_frontend::type_checking::UnitCallTarget;
 use lang_frontend_kernel::{
     Failure,
-    cleanup::{FlowFlagPlan, flow_flags, trace},
-    input::Op,
+    cleanup::{FlowFlagPlan, ResourceId, flow_flags, trace},
+    input::{Edge, Op},
 };
+
+/// 先按源码路径选取对应的静态调用，再从入口声明序推导每个实例的去向。
+/// 即便真、假两臂得到相同的资源事件，调用位置、目标与实际参数也必须分别核对。
+fn check_paths(
+    unit: &Unit<'_>,
+    graph: &Graph<'_>,
+    cleanup: &call_cleanup::Reference<'_>,
+) -> Result<(Evidence, call_cleanup::Comparison), String> {
+    use trace::{Disposition, Event, Instance};
+    // 每次重验传入的图。不能复用改边前或另一轮分析生成的条件轨迹。
+    let body = unit.function("atJoin")?;
+    let loans = conditional::reference(&body, graph)?;
+    let input = &cleanup.input;
+    if input.entry != graph.entry
+        || input.blocks.len() != graph.blocks.len()
+        || cleanup.traces.len() != 2
+        || !cleanup.moves().eq(loans.calls.moves())
+    {
+        return Err("A06: different paths or static handoffs".into());
+    }
+    let entry = &input.blocks[input.entry];
+    if !matches!(entry.edge, Edge::Branch(a, b) if [a, b] == [loans.paths[0][1], loans.paths[1][1]])
+        || graph.blocks[graph.entry]
+            .steps
+            .last()
+            .map(|s| host::bytes(s.span))
+            != Some(entry.span)
+    {
+        return Err("A06: different guard or arm order".into());
+    }
+    if entry.statements.len() != loans.slots.len()
+        || input.locals.len() != loans.slots.len()
+        || !entry
+            .statements
+            .iter()
+            .enumerate()
+            .all(|(i, s)| matches!(s.op, Op::Init(slot) if slot == i) && s.span == loans.slots[i].1)
+    {
+        return Err("A06: different entry owner".into());
+    }
+    let event = |owner, step, statement, disposition| Event {
+        step,
+        statement,
+        owner,
+        disposition,
+        instance: Instance {
+            site: ResourceId {
+                block: graph.entry,
+                init_index: owner,
+            },
+            occurrence: 1,
+        },
+    };
+    let mut moves = loans.calls.moves();
+    for path in &loans.paths {
+        let arm = path[1];
+        let mut expected = Vec::new();
+        let mut live = vec![true; loans.slots.len()];
+        let mut statements = input.blocks[arm].statements.iter();
+        for step in &graph.blocks[arm].steps {
+            let Kind::Call(call) = &step.kind else {
+                continue;
+            };
+            let UnitCallTarget::Declaration(target) = call.target else {
+                continue;
+            };
+            let (site, value, root) = moves.next().ok_or("A06: missing arm handoff")?;
+            let s = statements
+                .next()
+                .ok_or("A06: missing call on selected arm")?;
+            let Op::CallUnit {
+                callee,
+                arguments,
+                reserved_receiver: false,
+            } = &s.op
+            else {
+                return Err("A06: expected an owning call".into());
+            };
+            let [arg] = arguments.as_slice() else {
+                return Err("A06: expected one argument".into());
+            };
+            let owner = loans
+                .slots
+                .iter()
+                .position(|x| x.0 == root)
+                .ok_or("A06: unknown root")?;
+            if site != step.id
+                || s.span != host::bytes(step.span)
+                || cleanup.declarations.get(*callee) != Some(&target)
+                || value != call.arguments[0].id
+                || arg.span != host::bytes(call.arguments[0].span)
+                || arg.local != owner
+                || !live[owner]
+            {
+                return Err("A06: different arm call or argument root".into());
+            }
+            live[owner] = false;
+            expected.push(event(
+                owner,
+                1,
+                expected.len(),
+                Disposition::Own { argument: 0 },
+            ));
+        }
+        if statements.next().is_some() {
+            return Err("A06: extra handoff on selected arm".into());
+        }
+        let exit = path.len() - 1;
+        let end = if exit == 1 { expected.len() } else { 0 };
+        for (owner, retained) in live.into_iter().enumerate().rev() {
+            if retained {
+                expected.push(event(owner, exit, end, Disposition::Return));
+            }
+        }
+        if cleanup.traces.get(path) != Some(&expected) {
+            return Err("A06: different instance or path disposition".into());
+        }
+    }
+    let flags = flow_flags(input).map_err(|e| format!("{e:?}"))?;
+    flow_paths::verify_bounded_returns(input, &flags, &cleanup.traces)
+        .map_err(|e| format!("{e:?}"))?;
+    let owned = unit.observe()?;
+    let evidence = loans.verify(unit, &owned)?;
+    match cleanup.compare(&owned)? {
+        call_cleanup::Comparison::Different(problem) => Err(problem),
+        drops => Ok((evidence, drops)),
+    }
+}
+
+#[test]
+fn each_arm_only_hands_off_its_own_call() -> Result<(), String> {
+    let exclusive = call_cleanup::exclusive();
+    let same = exclusive.replace("right(first)", "left(first)");
+    for source in [EARLY, CONDITIONAL, &exclusive, &same] {
+        call_graph::with_source(source, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            let cleanup = call_cleanup::project(unit, "atJoin")?;
+            let (evidence, drops) = if source == CONDITIONAL {
+                (
+                    Evidence::DeliveriesOnly,
+                    call_cleanup::Comparison::Deferred {
+                        deliveries: 1,
+                        drops: 0,
+                        conditional: 1,
+                        unpublished: 1,
+                    },
+                )
+            } else {
+                (Evidence::ObservedPerTable, call_cleanup::Comparison::Match)
+            };
+            assert_eq!(check_paths(unit, &graph, &cleanup)?, (evidence, drops));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_checked_paths_cannot_outlive_their_graph_or_analysis() -> Result<(), String> {
+    call_graph::with_source(EARLY, |unit| {
+        let body = unit.function("atJoin")?;
+        let graph = body.project()?;
+        let cleanup = call_cleanup::project(unit, "atJoin")?;
+        check_paths(unit, &graph, &cleanup)?;
+        let mut swapped = graph.clone();
+        swapped.blocks[0].edge = Edge::Branch(2, 1);
+        assert!(check_paths(unit, &swapped, &cleanup).is_err());
+        let mut joined = graph.clone();
+        joined.blocks[1].edge = Edge::Goto(3);
+        assert!(check_paths(unit, &joined, &cleanup).is_err());
+        call_graph::with_source(EARLY, |other| {
+            let foreign = call_cleanup::project(other, "atJoin")?;
+            assert!(check_paths(unit, &graph, &foreign).is_err());
+            assert!(check_paths(other, &graph, &cleanup).is_err());
+            Ok(())
+        })
+    })
+}
+
+#[test]
+fn internally_consistent_cleanup_cannot_choose_the_arm_or_argument() -> Result<(), String> {
+    let exclusive = call_cleanup::exclusive();
+    for source in [
+        &exclusive,
+        &exclusive.replace("right(first)", "left(first)"),
+    ] {
+        call_graph::with_source(source, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            let Edge::Branch(yes, no) = graph.blocks[graph.entry].edge else {
+                return Err("expected one branch".into());
+            };
+            for fault in ["edge", "root", "duplicate", "target", "missing"] {
+                let mut wrong = call_cleanup::project(unit, "atJoin")?;
+                let input = &mut wrong.input;
+                match fault {
+                    "edge" => input.blocks[input.entry].edge = Edge::Branch(no, yes),
+                    "root" => {
+                        let Op::CallUnit { arguments, .. } =
+                            &mut input.blocks[yes].statements[0].op
+                        else {
+                            return Err("expected an owning call".into());
+                        };
+                        arguments[0].local = 1;
+                    }
+                    "duplicate" => {
+                        input.blocks[no].statements = input.blocks[yes].statements.clone()
+                    }
+                    "target" if wrong.declarations.len() == 2 => wrong.declarations.swap(0, 1),
+                    "target" => continue,
+                    "missing" => input.blocks[yes].statements.clear(),
+                    _ => unreachable!(),
+                }
+                // 重新计算所有清理事实。错误的交付图本身仍能通过逐路径标志检查。
+                wrong.traces = trace::all_returns(input).unwrap();
+                let flags = flow_flags(input).unwrap();
+                flow_paths::verify_bounded_returns(input, &flags, &wrong.traces).unwrap();
+                assert!(check_paths(unit, &graph, &wrong).is_err(), "{fault}");
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_bypass_or_reused_instance_breaks_the_path_witness() -> Result<(), String> {
+    call_graph::with_source(CONDITIONAL, |unit| {
+        let body = unit.function("atJoin")?;
+        let graph = body.project()?;
+        let loans = conditional::reference(&body, &graph)?;
+        let mut wrong = call_cleanup::project(unit, "atJoin")?;
+        let [yes, no] = &loans.paths;
+        let kept = wrong.traces.remove(no).unwrap();
+        assert!(check_paths(unit, &graph, &wrong).is_err());
+        wrong.traces.insert(no.clone(), kept);
+        let given = wrong.traces[yes][0];
+        wrong.traces.get_mut(no).unwrap().insert(0, given);
+        assert!(check_paths(unit, &graph, &wrong).is_err());
+        wrong.traces.get_mut(no).unwrap().remove(0);
+        wrong.traces.get_mut(yes).unwrap()[0].instance.occurrence += 1;
+        assert!(check_paths(unit, &graph, &wrong).is_err());
+        Ok(())
+    })
+}
 
 #[test]
 fn the_handed_off_resource_and_the_one_dropped_at_exit_have_distinct_roots() -> Result<(), String> {
@@ -109,6 +358,7 @@ fn a_short_circuit_handoff_has_no_linear_loan_or_cleanup_witness() -> Result<(),
                 call_loans::reference(&body, &graph).err().as_deref(),
                 Some("B05: unsupported control flow")
             );
+            assert!(conditional::reference(&body, &graph).is_err(), "{op}");
             assert!(call_cleanup::lower(unit, "atJoin").is_err(), "{op}");
             Ok(())
         })?;

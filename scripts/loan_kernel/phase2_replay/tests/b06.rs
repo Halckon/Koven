@@ -15,10 +15,12 @@ use call_graph::with_source;
 use lang_frontend_kernel::cleanup::{
     ResourceId,
     trace::{
+        self,
         Disposition::{self, *},
         Instance, Replay,
     },
 };
+use lang_frontend_kernel::input::Op;
 
 type Action = (Disposition, usize, Instance);
 
@@ -173,8 +175,11 @@ fn reject_a_second_delivery_on_both_sides() -> Result<(), String> {
         "consume(original)\n    consume(original)",
     );
     with_source(&source, |unit| {
-        let input = call_cleanup::lower(unit, "atJoin")?.input;
-        let err = Replay::new(&input).err().ok_or("double handoff accepted")?;
+        let candidate = call_cleanup::lower(unit, "atJoin")?;
+        candidate.resolve_bindings()?;
+        let err = Replay::new(&candidate.input)
+            .err()
+            .ok_or("double handoff accepted")?;
         let lang_frontend_kernel::Failure::Reject {
             code: "MOVE_UNAVAILABLE",
             local: 0,
@@ -242,6 +247,114 @@ fn an_equal_count_cannot_hide_a_different_move_or_reversed_exit() -> Result<(), 
             reference.compare(&owned)?,
             Comparison::Different(_)
         ));
+        Ok(())
+    })
+}
+
+#[test]
+fn same_signature_swap_still_has_two_valid_cleanup_paths() -> Result<(), String> {
+    with_source(&call_cleanup::exclusive(), |unit| {
+        let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+        candidate.resolve_bindings()?;
+        let [_, yes, no, _] = candidate.input.blocks.as_mut_slice() else {
+            return Err("expected a single conditional".into());
+        };
+        let (Op::CallUnit { callee: left, .. }, Op::CallUnit { callee: right, .. }) =
+            (&mut yes.statements[0].op, &mut no.statements[0].op)
+        else {
+            return Err("expected one call in each arm".into());
+        };
+        assert_ne!(left, right);
+        std::mem::swap(left, right);
+        assert_eq!(trace::all_returns(&candidate.input).unwrap().len(), 2);
+        assert_eq!(
+            candidate.resolve_bindings().err().as_deref(),
+            Some("B06: different call site or declaration")
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn each_arm_uses_its_selected_declaration_and_call_site() -> Result<(), String> {
+    let different = call_cleanup::exclusive();
+    let repeated = different.replace("right(first)", "left(first)");
+    for (source, count) in [(&different, 2), (&repeated, 1)] {
+        with_source(source, |unit| {
+            let r = project(unit, "atJoin")?;
+            assert_eq!(r.declarations.len(), count);
+            let moves = r.moves().collect::<Vec<_>>();
+            assert_eq!(moves.len(), 2);
+            assert_ne!(moves[0].0, moves[1].0);
+            assert_ne!(moves[0].1, moves[1].1);
+            assert_eq!(moves[0].2, moves[1].2);
+            for arm in [1, 2] {
+                assert_eq!(actions(&r, &[0, arm, 3]), HANDED_OFF);
+            }
+            assert_eq!(r.compare(&unit.observe()?)?, Comparison::Match);
+            // 即使两臂调用同一声明、同一根，错用对臂的调用区间也必须失败。
+            let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+            candidate.input.blocks[1].statements[0].span = r.input.blocks[2].statements[0].span;
+            assert_eq!(
+                candidate.resolve_bindings().err().as_deref(),
+                Some("B06: different call site or declaration")
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn verified_blocks_reject_wrong_arms_missing_calls_and_forged_operands() -> Result<(), String> {
+    use lang_frontend_kernel::input::{Edge, ElementIndex, Mode};
+    with_source(&call_cleanup::exclusive(), |unit| {
+        for fault in [
+            "root",
+            "span",
+            "mode",
+            "element",
+            "missing",
+            "repeated",
+            "wrong-block",
+            "wrong-edge",
+            "wrong-table",
+            "unknown-callee",
+            "unknown-slot",
+            "no-argument",
+        ] {
+            let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+            let input = &mut candidate.input;
+            let [entry, yes, no, _] = input.blocks.as_mut_slice() else {
+                return Err("expected one conditional".into());
+            };
+            let Op::CallUnit {
+                callee, arguments, ..
+            } = &mut yes.statements[0].op
+            else {
+                return Err("expected a direct sink".into());
+            };
+            match fault {
+                "root" => arguments[0].local = 1,
+                "span" => arguments[0].span.start += 1,
+                "mode" => input.callees[*callee][0].mode = Mode::Shared,
+                "element" => arguments[0].element = Some(ElementIndex::Unknown),
+                "missing" => yes.statements.clear(),
+                "repeated" => yes.statements.push(yes.statements[0].clone()),
+                "wrong-block" => std::mem::swap(&mut yes.statements, &mut no.statements),
+                "wrong-edge" => entry.edge = Edge::Branch(2, 1),
+                "wrong-table" => candidate.declarations.swap(0, 1),
+                "unknown-callee" => *callee = usize::MAX,
+                "unknown-slot" => arguments[0].local = usize::MAX,
+                "no-argument" => arguments.clear(),
+                _ => unreachable!(),
+            }
+            if matches!(fault, "root" | "missing" | "wrong-block" | "wrong-edge") {
+                // 每个候选仍有两条合法的资源轨迹，必须由 B04 的来源检查单独拒绝。
+                assert_eq!(trace::all_returns(input).unwrap().len(), 2, "{fault}");
+            }
+            assert!(candidate.resolve_bindings().is_err(), "{fault}");
+        }
         Ok(())
     })
 }

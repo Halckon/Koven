@@ -23,6 +23,72 @@ use lang_frontend_kernel::{
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-shared-call.ko");
 
+#[test]
+fn exclusive_calls_to_the_same_sink_are_different_static_deliveries() -> Result<(), String> {
+    let source = include_str!("../../differential_cases/cleanup-conditional-after-join.ko")
+        .replace(
+            "consume(original)\n    }",
+            "consume(original)\n    } else { consume(original) }",
+        );
+    call_graph::with_source(&source, |unit| {
+        let body = unit.function("atJoin")?;
+        let graph = body.project()?;
+        assert_eq!(
+            call_loans::reference(&body, &graph).err().as_deref(),
+            Some("B05: unsupported control flow")
+        );
+        let loans = call_loans::conditional::reference(&body, &graph)?;
+        let [(left, a, root), (right, b, other)] = loans.calls.moves().collect::<Vec<_>>()[..]
+        else {
+            return Err("expected both source calls".into());
+        };
+        assert_ne!(left, right);
+        assert_ne!(a, b);
+        assert_eq!(root, other);
+        assert_eq!(loans.slots[0].0, root);
+        assert_eq!(loans.paths, [vec![0, 1, 3], vec![0, 2, 3]]);
+        assert_eq!(
+            loans.verify(unit, &unit.observe()?)?,
+            Evidence::ObservedPerTable
+        );
+        call_graph::with_source(&source, |other| {
+            assert!(
+                call_loans::conditional::reference(&body, &other.function("atJoin")?.project()?)
+                    .is_err()
+            );
+            assert!(loans.verify(unit, &other.observe()?).is_err());
+            Ok(())
+        })?;
+        Ok(())
+    })
+}
+
+#[test]
+fn only_repeating_a_move_on_the_same_arm_rejects_the_unit() -> Result<(), String> {
+    let source =
+        include_str!("../../differential_cases/cleanup-conditional-early-return-control.ko")
+            .replace(
+                "consume(original)",
+                "consume(original)\n        consume(original)",
+            );
+    call_graph::with_source(&source, |unit| {
+        let body = unit.function("atJoin")?;
+        let loans = call_loans::conditional::reference(&body, &body.project()?)?;
+        assert!(matches!(loans.calls.errors[..], [("L0131", _, _, Some(_))]));
+        let owned = unit.observe()?;
+        assert_eq!(loans.verify(unit, &owned)?, Evidence::Rejected);
+        assert_eq!(
+            compare::compare_observed(
+                owned,
+                body.facts().ast.source_id(),
+                loans.calls.errors.into_iter()
+            )?,
+            compare::Comparison::Match
+        );
+        Ok(())
+    })
+}
+
 fn with_projection(
     text: &str,
     check: impl FnOnce(&call_graph::Body<'_>, &call_graph::Graph<'_>, Input) -> Result<(), String>,
@@ -101,6 +167,7 @@ fn replay(source: &str, codes: &[&str], gaps: usize) -> Result<(), String> {
         let owned = unit.observe()?;
         match trace.verify(unit, &owned)? {
             Evidence::ObservedPerTable => assert!(codes.is_empty() && gaps == 0, "{source}"),
+            Evidence::DeliveriesOnly => return Err("unexpected deferral on a straight path".into()),
             Evidence::Rejected => assert!(!codes.is_empty() && gaps == 0, "{source}"),
             Evidence::UnpublishedEnds(ids) => {
                 assert!(codes.is_empty() && gaps != 0, "{source}");

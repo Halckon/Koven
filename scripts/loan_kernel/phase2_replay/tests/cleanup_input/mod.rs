@@ -350,7 +350,7 @@ pub(super) fn from_blocks(
     facts: &Source<'_>,
     source_len: usize,
     blocks: Vec<SourceBlock>,
-) -> Result<Input, String> {
+) -> Result<(Input, Vec<DeclarationId>), String> {
     let mut slots = Slots::default();
     let mut outputs = output::Outputs::default();
     let mut result = Vec::new();
@@ -387,5 +387,6 @@ pub(super) fn from_blocks(
             span: source.span,
         });
     }
-    Ok(slots.into_input(source_len, result))
+    let declarations = slots.declarations();
+    Ok((slots.into_input(source_len, result), declarations))
 }

@@ -3,11 +3,11 @@ use super::{Effect, Event, Evidence, Operand, Trace};
 use crate::call_graph::Unit;
 use lang_frontend::{
     ownership_checking::{
-        CompilationUnitOwnership, LoanKind, UnitCallArgumentOwnershipKind as Contract,
-        UnitDropPoint, UnitIterationCleanupAction as Cleanup, UnitLoanAction as Action,
-        UnitLoanFact, UnitLoanTarget, UnitReceiverOwnershipFact,
-        UnitReceiverOwnershipKind as Receiver, UnitReceiverOwnershipTarget,
-        UnitValueDeliveryKind as Value, UnitValueDeliverySource,
+        CompilationUnitOwnership, LoanKind, OwnershipDeferredReason,
+        UnitCallArgumentOwnershipKind as Contract, UnitDropPoint,
+        UnitIterationCleanupAction as Cleanup, UnitLoanAction as Action, UnitLoanFact,
+        UnitLoanTarget, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind as Receiver,
+        UnitReceiverOwnershipTarget, UnitValueDeliveryKind as Value, UnitValueDeliverySource,
     },
     type_checking::{
         ExpressionCategory, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId,
@@ -61,13 +61,26 @@ impl Trace<'_> {
         unit: &Unit<'_>,
         owned: &CompilationUnitOwnership,
     ) -> Result<Evidence, String> {
+        self.verify_calls(unit, owned, None)
+    }
+
+    pub(super) fn verify_calls(
+        &self,
+        unit: &Unit<'_>,
+        owned: &CompilationUnitOwnership,
+        deferred_branch: Option<UnitExpressionId>,
+    ) -> Result<Evidence, String> {
         if !self.typed.is_same_analysis(unit.validated.types())
             || !owned.is_compatible_with(unit.validated)
         {
             return Err("B05: different analysis".into());
         }
-        if !owned.deferred().is_empty() {
-            return Err("B05: missing E2 facts due to deferred analysis".into());
+        match owned.deferred() {
+            [] if deferred_branch.is_none() => {}
+            [row]
+                if row.reason() == OwnershipDeferredReason::ResourceLifetime
+                    && Some(row.expression()) == deferred_branch => {}
+            _ => return Err("B05: different deferred ownership facts".into()),
         }
         self.contracts(owned)?;
         if !self.errors.is_empty() || !owned.diagnostics().is_empty() {
@@ -84,7 +97,7 @@ impl Trace<'_> {
             }
             return Ok(Evidence::Rejected);
         }
-        // 直线域没有提前退出。即使是零实参调用也必须有真实的进入和可派发事实。
+        // E2 的进入与派发是静态调用点事实，只证明至少一条路径可达。
         for &call in &self.calls {
             if !owned.call_site_was_entered(call) || owned.call_may_dispatch(call) != Some(true) {
                 return Err(format!(
@@ -98,6 +111,13 @@ impl Trace<'_> {
             }
         }
         self.deliveries(owned)?;
+        if deferred_branch.is_some() {
+            if !owned.loan_action_observations().is_empty() {
+                return Err("B05: unexpected actions during resource deferral".into());
+            }
+            self.verify_source_order()?;
+            return Ok(Evidence::DeliveriesOnly);
+        }
         let mut catalogs = owned
             .loan_action_observations()
             .iter()

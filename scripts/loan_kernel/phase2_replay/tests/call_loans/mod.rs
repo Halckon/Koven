@@ -1,4 +1,5 @@
-//! B05：按已验证的求值步骤立即应用形参契约。只在同步、整根的直线域内建立参考轨迹。
+//! B05：按已验证的求值步骤立即应用形参契约。单条件的整根交付另有独立入口。
+pub(crate) mod conditional;
 mod observe;
 pub(crate) mod slots;
 mod source;
@@ -221,8 +222,8 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Trace<
         return Err("B05: unsupported control flow".into());
     }
     let f = body.facts();
-    let roots = source::roots(body)?;
-    let operands = source::operands(body, graph, &roots)?;
+    let roots = source::roots(body, None)?;
+    let operands = source::operands(body, &graph.blocks[graph.entry].steps, &roots)?;
     let mut state = State::default();
     let mut calls = BTreeSet::new();
     let mut return_operand = None;
@@ -275,6 +276,8 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Trace<
 pub(crate) enum Evidence {
     /// E2 只提供交付表内部与借用动作表内部的顺序。跨表顺序仅由源码证明。
     ObservedPerTable,
+    /// 条件资源延后时 E2 仍发布交付，整轮借用动作表未发布。
+    DeliveriesOnly,
     Rejected,
     UnpublishedEnds(Vec<UnitExpressionId>),
 }

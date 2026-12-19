@@ -1,34 +1,41 @@
 //! 只把有资源效果的完整语句放到 B04 已核验的求值块中，拒绝有隐藏效果的控制条件。
 use super::Delivery;
 use crate::{
-    call_graph::{Graph, Guard, Unit},
+    call_graph::{Graph, Guard, Kind, Step, Unit},
     cleanup_input::{SourceBlock, from_blocks},
     host::{bytes, message},
     output_host::Source,
 };
 use lang_frontend::{
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     ownership_checking::UnitDropPoint,
     parser::{Expression, Item, LiteralKind, NameMarker, Statement},
     source::Span as SourceSpan,
-    type_checking::{BuiltinType, UnitCallTarget, UnitExpressionId, UnitStatementId},
+    type_checking::{
+        BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitStatementId,
+    },
 };
-use lang_frontend_kernel::input::{Edge, Input, Op, Span};
-use std::collections::BTreeMap;
+use lang_frontend_kernel::input::{
+    Edge, Input, Mode, Op, Root, Span, Statement as Operation, TypeClass,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) struct Lowered {
+pub(crate) struct Lowered<'a> {
     pub(crate) input: Input,
+    pub(crate) declarations: Vec<DeclarationId>,
     pub(super) span: SourceSpan,
-    pub(super) roots: Vec<UnitSymbolId>,
     pub(super) origins: BTreeMap<Span, SourceSpan>,
     pub(super) overwrites: BTreeMap<Span, UnitDropPoint>,
     pub(super) exits: Vec<UnitDropPoint>,
     pub(super) iteration: Option<UnitDropPoint>,
     pub(super) branch: Option<UnitExpressionId>,
-    pub(super) deliveries: Vec<Delivery>,
+    graph: Graph<'a>,
+    facts: &'a Source<'a>,
+    locals: BTreeMap<UnitExpressionId, (Span, UnitSymbolId)>,
 }
 
-pub(crate) fn lower(unit: &Unit<'_>, name: &str) -> Result<Lowered, String> {
+/// 保留已核验的 B04 图，供清理候选生成后独立核销。负例可在核销前改写候选。
+pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, String> {
     let body = unit.function(name)?;
     let graph = body.project()?;
     body.verify(&graph)?;
@@ -137,7 +144,8 @@ pub(crate) fn lower(unit: &Unit<'_>, name: &str) -> Result<Lowered, String> {
                 if f.typed.construction(f.id(initializer)).is_none() {
                     return Err("B06: requires a directly constructed local".into());
                 }
-                locals.insert(site, f.symbol_at(name, SymbolKind::Variable)?);
+                let symbol = f.symbol_at(name, SymbolKind::Variable)?;
+                locals.insert(f.id(initializer), (site, symbol));
                 origins.insert(site, name);
                 initializer
             }
@@ -194,72 +202,183 @@ pub(crate) fn lower(unit: &Unit<'_>, name: &str) -> Result<Lowered, String> {
     if !selected.is_empty() {
         return Err("B06: missing statement evaluation".into());
     }
-    let input = from_blocks(f, source_len, blocks)?;
-    let (roots, deliveries) = resolve_bindings(f, &graph, &input, &locals)?;
+    let (input, declarations) = from_blocks(f, source_len, blocks)?;
     Ok(Lowered {
         input,
+        declarations,
         span,
-        roots,
         origins,
         overwrites,
         exits,
         iteration: iteration.map(after),
         branch,
-        deliveries,
+        graph,
+        facts: f,
+        locals,
     })
 }
 
-/// 按槽还原具名 owner，并把每次交付绑定到本轮选中的声明和实参。
-fn resolve_bindings(
-    f: &Source<'_>,
-    graph: &Graph<'_>,
-    input: &Input,
-    locals: &BTreeMap<Span, UnitSymbolId>,
-) -> Result<(Vec<UnitSymbolId>, Vec<Delivery>), String> {
-    let mut roots = Vec::new();
-    let mut deliveries = Vec::new();
-    for (index, block) in input.blocks.iter().enumerate() {
-        for statement in &block.statements {
-            match &statement.op {
-                Op::Init(slot) if *slot == roots.len() => {
-                    roots.push(*locals.get(&statement.span).ok_or("B06: unknown local")?)
+impl Lowered<'_> {
+    /// 从 B04 的求值顺序取预期，逐块核销初始化和交付。不能仅从候选的调用反查，
+    /// 否则缺失整个调用、同块重排或把一条臂的交付挪到另一条臂都可能被漏掉。
+    pub(crate) fn resolve_bindings(&self) -> Result<(Vec<UnitSymbolId>, Vec<Delivery>), String> {
+        let input = &self.input;
+        if input.entry != self.graph.entry
+            || input.blocks.len() != self.graph.blocks.len()
+            || input.callees.len() != self.declarations.len()
+        {
+            return Err("B06: different entry, block count or callee table".into());
+        }
+        let unit = self.facts.builtin(BuiltinType::Unit)?;
+        let mut roots = Vec::new();
+        let mut types = BTreeMap::new();
+        let mut deliveries = Vec::new();
+        let mut targets = BTreeSet::new();
+        for (block, source) in input.blocks.iter().zip(&self.graph.blocks) {
+            let same_edge = match (block.edge, source.edge) {
+                (Edge::Return, Edge::Return) => true,
+                (Edge::Goto(a), Edge::Goto(b)) => a == b,
+                (Edge::Branch(a, b), Edge::Branch(c, d)) => (a, b) == (c, d),
+                _ => false,
+            };
+            if !same_edge {
+                return Err("B06: different control edge".into());
+            }
+            if let Some(Guard::Truth(id)) = source.guard
+                && block.span != bytes(self.facts.expression(id.expression())?.span())
+            {
+                return Err("B06: different guard".into());
+            }
+            // 字符串打印和返回新资源的工厂没有调用方的整根交付。
+            let mut expected = source.steps.iter().filter(|step| match &step.kind {
+                Kind::Construct(_) => self.locals.contains_key(&step.id),
+                Kind::Eval => self.overwrites.contains_key(&bytes(step.span)),
+                Kind::Call(call) => {
+                    matches!(call.target, UnitCallTarget::Declaration(_))
+                        && self.facts.typed.expression_type(step.id) == Some(unit)
                 }
-                Op::CallUnit { arguments, .. } => {
-                    let step = graph.blocks[index]
-                        .steps
-                        .iter()
-                        .find(|s| bytes(s.span) == statement.span)
-                        .ok_or("B06: missing call in verified graph")?;
-                    let (call, arg) = f.unary_call(step.id.expression())?;
-                    let UnitCallTarget::Declaration(target) = call.target() else {
-                        return Err("B06: expected a direct sink".into());
-                    };
-                    let signature = f
-                        .typed
-                        .signatures()
-                        .declaration(target)
-                        .and_then(|s| s.callable())
-                        .ok_or("B06: missing selected signature")?;
-                    let root = f.named_symbol(arg)?;
-                    if roots.get(arguments[0].local) != Some(&root) {
-                        return Err("B06: argument slot differs from its source root".into());
+                Kind::Null => false,
+            });
+            for statement in &block.statements {
+                if matches!(statement.op, Op::StorageLive(_) | Op::StorageDead(_)) {
+                    continue;
+                }
+                let step = expected
+                    .next()
+                    .ok_or("B06: extra ownership effect in block")?;
+                match &statement.op {
+                    Op::Init(slot) if *slot == roots.len() => {
+                        let &(site, symbol) = self
+                            .locals
+                            .get(&step.id)
+                            .ok_or("B06: different initializer")?;
+                        let local = input.locals.get(*slot).ok_or("B06: missing local")?;
+                        let ty = self
+                            .facts
+                            .typed
+                            .symbol_type(symbol)
+                            .ok_or("B06: missing root type")?;
+                        let next = types.len();
+                        if site != statement.span
+                            || local.root != Root::Owned
+                            || local.ty != *types.entry(ty).or_insert(next)
+                            || input.types.get(local.ty) != Some(&TypeClass::LexicalResource)
+                        {
+                            return Err("B06: different lexical root".into());
+                        }
+                        roots.push(symbol);
                     }
-                    deliveries.push(Delivery {
-                        call: step.id,
-                        argument: f.id(arg),
-                        root,
-                        span: f.expression(arg)?.span(),
-                        formal: signature.parameters()[call.arguments()[0].parameter_index()]
-                            .span(),
-                    });
+                    Op::CallUnit { callee, .. } => {
+                        deliveries.push(self.delivery(step, statement, &roots)?);
+                        targets.insert(self.declarations[*callee]);
+                    }
+                    Op::ReplaceFresh(slot) => {
+                        let Expression::Assignment { target, .. } =
+                            *self.facts.expression(step.id.expression())?.payload()
+                        else {
+                            return Err("B06: expected a replacement".into());
+                        };
+                        if bytes(step.span) != statement.span
+                            || !self.overwrites.contains_key(&statement.span)
+                            || roots.get(*slot) != Some(&self.facts.named_symbol(target)?)
+                        {
+                            return Err("B06: different replacement".into());
+                        }
+                    }
+                    _ => return Err("B06: unsupported ownership effect".into()),
                 }
-                Op::StorageLive(_) | Op::StorageDead(_) | Op::ReplaceFresh(_) => {}
-                _ => return Err("B06: unsupported ownership effect".into()),
+            }
+            if expected.next().is_some() {
+                return Err("B06: missing ownership effect in block".into());
             }
         }
+        if roots.is_empty() || roots.len() != input.locals.len() || roots.len() != self.locals.len()
+        {
+            return Err("B06: missing lexical roots".into());
+        }
+        if targets.len() != self.declarations.len() {
+            return Err("B06: extra or duplicated callee declaration".into());
+        }
+        Ok((roots, deliveries))
     }
-    if roots.is_empty() || roots.len() != input.locals.len() {
-        return Err("B06: missing lexical roots".into());
+
+    fn delivery(
+        &self,
+        step: &Step,
+        statement: &Operation,
+        roots: &[UnitSymbolId],
+    ) -> Result<Delivery, String> {
+        let Op::CallUnit {
+            callee,
+            arguments,
+            reserved_receiver: false,
+        } = &statement.op
+        else {
+            return Err("B06: expected a direct sink".into());
+        };
+        let f = self.facts;
+        let (call, arg) = f.unary_call(step.id.expression())?;
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return Err("B06: expected a direct sink".into());
+        };
+        if bytes(step.span) != statement.span || self.declarations.get(*callee) != Some(&target) {
+            return Err("B06: different call site or declaration".into());
+        }
+        let signature = f
+            .typed
+            .signatures()
+            .declaration(target)
+            .and_then(|s| s.callable())
+            .ok_or("B06: missing selected signature")?;
+        let [formal] = signature.parameters() else {
+            return Err("B06: expected a unary sink".into());
+        };
+        let root = f.named_symbol(arg)?;
+        let span = f.expression(arg)?.span();
+        let ([operand], [parameter]) =
+            (arguments.as_slice(), self.input.callees[*callee].as_slice())
+        else {
+            return Err("B06: expected a single argument".into());
+        };
+        if roots.get(operand.local) != Some(&root)
+            || operand.span != bytes(span)
+            || operand.field.is_some()
+            || operand.element.is_some()
+            || operand.receiver
+            || operand.name.is_some()
+            || formal.mode() != ParameterMode::Value
+            || f.typed.symbol_type(root) != Some(formal.ty())
+            || parameter.mode != Mode::Own
+            || parameter.ty != self.input.locals[operand.local].ty
+        {
+            return Err("B06: different whole-root argument or signature".into());
+        }
+        Ok(Delivery {
+            call: step.id,
+            argument: f.id(arg),
+            root,
+            span,
+            formal: formal.span(),
+        })
     }
-    Ok((roots, deliveries))
 }

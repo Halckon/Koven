@@ -31,10 +31,18 @@ fun atJoin(): Unit {
 }
 "#;
 
+/// 两个同签名目标互斥消费同一根，单看资源去向无法区分哪个函数被调用。
+pub(crate) fn exclusive() -> String {
+    include_str!("../../../differential_cases/cleanup-call-targets.ko").replace(
+        "if (flag) println(\"branch\")\n    left(first)\n    right(second)",
+        "if (flag) { left(first) } else { right(first) }",
+    )
+}
+
 mod lower;
 use crate::{call_graph::Unit, host::bytes};
 use lang_frontend::{
-    name_resolution::UnitSymbolId,
+    name_resolution::{DeclarationId, UnitSymbolId},
     ownership_checking::{
         CompilationUnitOwnership, OwnershipDeferredReason, UnitDropPoint, UnitDropTarget,
         UnitValueDeliveryKind,
@@ -83,6 +91,8 @@ type Traces = BTreeMap<Vec<BlockId>, Vec<Event>>;
 
 pub(crate) struct Reference<'a> {
     pub(crate) input: Input,
+    /// 与 `input.callees` 同下标。中立签名相同的调用仍可选择不同的声明。
+    pub(crate) declarations: Vec<DeclarationId>,
     pub(crate) traces: Traces,
     typed: &'a ValidatedCompilationUnitTypes,
     span: Span,
@@ -118,6 +128,7 @@ fn loop_paths(input: &Input) -> Result<Traces, String> {
 
 pub(crate) fn project<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Reference<'a>, String> {
     let source = lower(unit, name)?;
+    let (roots, deliveries) = source.resolve_bindings()?;
     let input = &source.input;
     let traces = if source.iteration.is_some() {
         loop_paths(input)?
@@ -144,7 +155,7 @@ pub(crate) fn project<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Reference<'a
             .ok_or("B06: empty origin set")?;
         drops.push(NamedDrop {
             point,
-            root: source.roots[slot.owner],
+            root: roots[slot.owner],
             origin,
         });
         Ok(())
@@ -167,12 +178,13 @@ pub(crate) fn project<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Reference<'a
     }
     Ok(Reference {
         input: source.input,
+        declarations: source.declarations,
         traces,
         typed: unit.validated,
         span: source.span,
         branch: source.branch,
-        roots: source.roots,
-        deliveries: source.deliveries,
+        roots,
+        deliveries,
         drops,
         conditional,
     })
