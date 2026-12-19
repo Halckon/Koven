@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-1031、SPEC-1032、SPEC-1034 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md) |
-| 阻塞项 | Guide 启用待用户；Kani 与 macOS 待 CI |
+| 阻塞项 | Guide 启用待用户 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 启用时是：`koven.net` 新增八个带 `timeout: koven.time.Duration` 的公开重载，不新增 `NetErrorKind` case |
 | 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`），尚未开 PR |
@@ -89,8 +89,8 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
       （`timed_driver.c` 的 `udp-send-to`／`udp-send` 模式）覆盖永不可写到期、EINTR 与虚假就绪不重置截止时间、到期不调用
       宿主、输入检查先于时钟、空区间、错误映射、`O_NONBLOCK` 恢复；`conformance::net_timed` 计数迹线 `sendto=0 send=0`。
 - [x] Linux ASan／LSan：timeout 程序集 9 程序 × 两入口全部干净（§10）。
-- [ ] macOS：`net_timeout` 两入口、`net_timeout_leaks`（9 程序）、pf 挂起步骤中的 connectHost：待 CI。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签 59、60，unwind 9）：待 CI。
+- [x] macOS：`net_timeout` 两入口、`net_timeout_leaks`（9 程序 0 泄漏）、runtime 注入（含 UDP 发送模式）、pf 挂起步骤中的 connectHost：CI 通过（§10）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（标签 59、60，unwind 9）：CI 通过（§10）。
 - [ ] Guide 13／15 启用（下一个空号）：待用户。
 
 ## 6. 技术方案与边界
@@ -106,7 +106,7 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 1. [x] 区间读写接线与端到端程序 → `native_cli net_timeout`
 2. [x] UDP 带时限发送原语、runtime、注入测试、标准源与端到端 → `runtime::net::deadline`、`conformance::net_timed`
 3. [x] connectHost 平分时限 → `native_cli net_timeout`、手动平分验证
-4. [ ] 两宿主证据（macOS、Kani）→ 待 CI
+4. [x] 两宿主证据（macOS、Kani）→ CI 通过
 5. [ ] Guide 启用 → 待用户
 
 ## 8. 提交计划
@@ -143,4 +143,6 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | `conformance_gate.py --baseline conformance/baseline-aef3f4f8.tsv`、`check_api_examples.py --cli target/debug/kovenc`、`check_tutorial.py` | probes 199／199，programs 13／13，regression 0；通过；43 例执行 | — |
 | `python3 -m pytest scripts/tests -k 'not u0'`、`guide_litmus`、`lang-std` | 1273 passed，1 skipped；23；1 passed | — |
 | `cargo fmt --all -- --check`、`cargo clippy --locked -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings`、`check_docs.py`、`check_rust_sizes.py --base origin/main`、`gen_spec_dag.py` | 通过 | — |
-| macOS、Kani | 未运行 | **待 CI** |
+| 完整 CI（workflow_dispatch run 50438394678，头 `64608e7b1`） | 19 作业成功、1 个按条件跳过。macOS Targeted Tests：`net_timeout` 11 例与 `net_timeout_leaks`（9 程序 × 两入口 0 泄漏）通过，runtime `timed_udp_sends_wait_for_writability_and_send_whole_datagrams` 通过；pf 步骤打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391`，含 connectHost 到期与 50 轮 | — |
+| Kani（Parser Formal F6 run 50438396424） | 全部作业成功；`lang-frontend heavy` 7 个 harness（含 `verify_text_primitive_signatures_exhaustive`）全部 VERIFICATION SUCCESSFUL | — |
+| Kernel Prototype（run 50438398218） | 成功 | — |
