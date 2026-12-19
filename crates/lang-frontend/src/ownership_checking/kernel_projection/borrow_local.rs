@@ -543,9 +543,9 @@ impl Builder<'_> {
     pub(super) fn inout_borrowed_place(
         &mut self,
         expr: ExpressionId,
-        marker: Option<usize>,
+        marker: Option<Span>,
     ) -> Result<Option<(LocalId, Span, Option<Span>)>, String> {
-        let Some(start) = marker else {
+        let Some(marker) = marker else {
             return Ok(None);
         };
         let at = match self.name(expr)? {
@@ -564,6 +564,6 @@ impl Builder<'_> {
             _ => return Ok(None),
         };
         let proxy = self.shared_proxy(expr)?;
-        Ok(Some((proxy, Span { start, end: at.end }, Some(at))))
+        Ok(Some((proxy, marker, Some(at))))
     }
 }

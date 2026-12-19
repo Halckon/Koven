@@ -39,6 +39,7 @@ pub(crate) fn render(sources: &SourceMap, slot: &ShadowSlot) -> String {
     );
     for function in functions {
         let at = |offset: usize| location(sources, function.source, offset);
+        let span = |(start, end): (usize, usize)| span_location(sources, function.source, start, end);
         let line = match &function.outcome {
             ShadowOutcome::Agree { .. } | ShadowOutcome::FrontendUnsupported => continue,
             ShadowOutcome::SilentLoss { frontend } => {
@@ -47,12 +48,30 @@ pub(crate) fn render(sources: &SourceMap, slot: &ShadowSlot) -> String {
             ShadowOutcome::KernelStricter { code, kernel } => {
                 format!("kernel-stricter {code} kernel={}", at(*kernel))
             }
-            ShadowOutcome::SpanDiffers { kernel, frontend } => {
-                let frontend: Vec<String> = frontend.iter().map(|&o| at(o)).collect();
+            ShadowOutcome::SpanDiffers {
+                code,
+                kernel,
+                frontend,
+            } => {
+                let frontend: Vec<String> = frontend
+                    .iter()
+                    .map(|(fc, s, e)| format!("{fc}@{}", span((*s, *e))))
+                    .collect();
                 format!(
-                    "span-differs kernel={} frontend={}",
-                    at(*kernel),
+                    "span-differs {code} kernel={} frontend={}",
+                    span(*kernel),
                     frontend.join(",")
+                )
+            }
+            ShadowOutcome::CodeDiffers {
+                kernel_code,
+                kernel,
+                frontend_codes,
+            } => {
+                format!(
+                    "code-differs {kernel_code} kernel={} frontend={}",
+                    span(*kernel),
+                    frontend_codes.join(",")
                 )
             }
             ShadowOutcome::OutOfScope { reason } => format!("out-of-scope {reason}"),
@@ -74,5 +93,23 @@ fn location(sources: &SourceMap, source: SourceId, offset: usize) -> String {
     match sources.position(source, offset) {
         Ok(position) => format!("{name}:{}:{}", position.line(), position.column()),
         Err(_) => format!("{name}@{offset}"),
+    }
+}
+
+/// `文件:起行:起列..止行:止列`；换算失败时退回字节偏移区间。
+fn span_location(sources: &SourceMap, source: SourceId, start: usize, end: usize) -> String {
+    let name = sources.source_name(source).unwrap_or("<unknown>");
+    match (
+        sources.position(source, start),
+        sources.position(source, end),
+    ) {
+        (Ok(s), Ok(e)) => format!(
+            "{name}:{}:{}..{}:{}",
+            s.line(),
+            s.column(),
+            e.line(),
+            e.column()
+        ),
+        _ => format!("{name}@{start}..{end}"),
     }
 }

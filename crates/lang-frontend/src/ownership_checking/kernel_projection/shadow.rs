@@ -1,11 +1,12 @@
 //! 影子对照（ADR-0048，SPEC-0960）：在前端所有权检查之外，对每个用户顶层函数运行投影与
 //! `lang-frontend-kernel`，再与前端已产出的所有权诊断对照。只读阶段产物，结果不改变任何诊断。
 //!
-//! 对照口径与离线语料对照（`phase2_replay` 的 `projection_coverage`）一致：前端一侧取函数区间内
-//! 主区间落在该源文件的 Error 诊断起点；内核拒绝时只比较主区间起点是否与其中一条重合。
+//! 升级对照口径（ADR-0049 草案）：前端一侧取函数区间内主区间落在该源文件的 Error 诊断
+//! （含完整起止字节区间与诊断码）；双方都拒绝时，不仅核对完整主区间 `start..end` 重合，
+//! 还要核对内核拒绝码映射到对应的前端诊断码。
 use super::{Projection, project_function};
 use crate::{
-    diagnostic::{Diagnostic, Severity},
+    diagnostic::{Diagnostic, Severity, codes},
     name_resolution::{CompilationUnitNames, SourceUnitInput, SymbolKind},
     source::{SourceId, SourceMap},
     type_checking::CompilationUnitTypes,
@@ -14,12 +15,34 @@ use lang_frontend_kernel::Failure;
 
 /// 前端自身不支持、而非语义拒绝的诊断码：`UNSUPPORTED_BORROW_FLOW`、
 /// `UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE` 与 `UNSUPPORTED_LEGACY_RECEIVER`。
-const FRONTEND_UNSUPPORTED: [&str; 3] = ["L0164", "L0167", "L0170"];
+const FRONTEND_UNSUPPORTED: [&str; 3] = [
+    codes::UNSUPPORTED_BORROW_FLOW,
+    codes::UNSUPPORTED_TOP_LEVEL_RUNTIME_VALUE,
+    codes::UNSUPPORTED_LEGACY_RECEIVER,
+];
+
+/// 内核拒绝码对应的前端语义诊断码集合。
+///
+/// 说明：在内核拆分 `ILLEGAL_OWNED_CAPTURE` 与 `IMMUTABLE_CAPTURE` 之前（见 ADR-0049 草案），
+/// `MOVE_BORROWED` 兼容 `L0133`/`L0138`，`LOAN_IMMUTABLE` 兼容 `L0134`/`L0135`（共享捕获代理槽）。
+#[must_use]
+pub fn expected_frontend_codes(kernel_code: &str) -> &'static [&'static str] {
+    match kernel_code {
+        "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => &[codes::USE_AFTER_MOVE],
+        "MOVE_COMPONENT" => &[codes::PARTIAL_MOVE],
+        "MOVE_BORROWED" => &[codes::MOVE_FROM_BORROWED_BINDING, codes::ILLEGAL_OWNED_CAPTURE],
+        "LOAN_IMMUTABLE" => &[codes::IMMUTABLE_INOUT_PLACE, codes::LOAN_CONFLICT],
+        "LOAN_CONFLICT" => &[codes::LOAN_CONFLICT],
+        "MOVE_ELEMENT" => &[codes::MOVE_FROM_CONTAINER_ELEMENT],
+        "CLOSURE_ESCAPE" => &[codes::BORROWED_CLOSURE_ESCAPE],
+        _ => &[],
+    }
+}
 
 /// 一个函数的对照结论。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShadowOutcome {
-    /// 判定一致：同为接受，或同为拒绝且内核主区间起点与前端某条诊断起点相同。
+    /// 判定一致：同为接受，或同为拒绝且内核完整主区间与诊断码均与前端某条诊断一致。
     Agree {
         /// 双方是否都拒绝。
         rejected: bool,
@@ -36,12 +59,23 @@ pub enum ShadowOutcome {
         /// 内核主区间的起点字节。
         kernel: usize,
     },
-    /// 双方都拒绝，但内核主区间起点不与任何前端诊断起点重合。
+    /// 双方都拒绝，但内核主区间 `(start, end)` 不与任何前端诊断完整区间重合。
     SpanDiffers {
-        /// 内核主区间的起点字节。
-        kernel: usize,
-        /// 函数区间内前端诊断（含前端不支持码）主区间的起点字节，按源码顺序。
-        frontend: Vec<usize>,
+        /// 内核拒绝码。
+        code: &'static str,
+        /// 内核主区间的 `(start, end)` 字节偏移。
+        kernel: (usize, usize),
+        /// 函数区间内前端诊断（含前端不支持码）的 `(code, start, end)`，按源码顺序。
+        frontend: Vec<(String, usize, usize)>,
+    },
+    /// 双方在同一完整主区间 `(start, end)` 都拒绝，但诊断码不匹配。
+    CodeDiffers {
+        /// 内核拒绝码。
+        kernel_code: &'static str,
+        /// 内核主区间的 `(start, end)` 字节偏移。
+        kernel: (usize, usize),
+        /// 落在同一主区间的前端诊断码列表。
+        frontend_codes: Vec<String>,
     },
     /// 投影成功但内核报告不支持或输入无效：投影产出了内核不接受的输入，计为分歧（离线语料对照
     /// 的 `kernel_unsupported` / `kernel_invalid`）。
@@ -59,7 +93,7 @@ pub enum ShadowOutcome {
 }
 
 impl ShadowOutcome {
-    /// 是否为分歧（静默丢失、内核更严、区间不同或内核失败）。
+    /// 是否为分歧（静默丢失、内核更严、区间不同、诊断码不同或内核失败）。
     #[must_use]
     pub const fn is_divergence(&self) -> bool {
         matches!(
@@ -67,6 +101,7 @@ impl ShadowOutcome {
             Self::SilentLoss { .. }
                 | Self::KernelStricter { .. }
                 | Self::SpanDiffers { .. }
+                | Self::CodeDiffers { .. }
                 | Self::KernelFailed { .. }
         )
     }
@@ -94,7 +129,8 @@ enum Kernel {
     Accept,
     Reject {
         code: &'static str,
-        at: usize,
+        start: usize,
+        end: usize,
     },
     OutOfScope(String),
     /// 投影成功但内核不支持或判为无效。
@@ -175,12 +211,21 @@ fn kernel_result(projection: Result<Projection, String>) -> Kernel {
             Ok(()) => Kernel::Accept,
             Err(Failure::Reject { code, span, .. }) => Kernel::Reject {
                 code,
-                at: span.start,
+                start: span.start,
+                end: span.end,
             },
             Err(Failure::Unsupported(reason)) => Kernel::Failed(format!("unsupported: {reason}")),
             Err(Failure::Invalid(reason)) => Kernel::Failed(format!("invalid: {reason}")),
         },
     }
+}
+
+/// 前端函数区间内的一条 Error 诊断摘要。
+struct FrontendDiag {
+    start: usize,
+    end: usize,
+    code: String,
+    unsupported: bool,
 }
 
 impl KernelVerdicts {
@@ -190,8 +235,8 @@ impl KernelVerdicts {
         self.functions
             .into_iter()
             .map(|f| {
-                // 函数区间内前端 Error 诊断的起点，及其是否属于前端自身不支持。
-                let mut inside: Vec<(usize, bool)> = diagnostics
+                // 函数区间内前端 Error 诊断的完整区间、诊断码及是否属于前端自身不支持。
+                let mut inside: Vec<FrontendDiag> = diagnostics
                     .iter()
                     .filter(|d| d.severity() == Severity::Error)
                     .map(|d| (d.primary_span(), d.code().to_string()))
@@ -201,10 +246,18 @@ impl KernelVerdicts {
                             && span.start() < f.end
                     })
                     .map(|(span, code)| {
-                        (span.start(), FRONTEND_UNSUPPORTED.contains(&code.as_str()))
+                        let unsupported = FRONTEND_UNSUPPORTED.contains(&code.as_str());
+                        FrontendDiag {
+                            start: span.start(),
+                            end: span.end(),
+                            code,
+                            unsupported,
+                        }
                     })
                     .collect();
-                inside.sort_unstable();
+                inside.sort_by(|a, b| {
+                    (a.start, a.end, a.code.as_str()).cmp(&(b.start, b.end, b.code.as_str()))
+                });
                 let outcome = outcome(f.kernel, &inside);
                 ShadowFunction {
                     source: f.source,
@@ -218,12 +271,8 @@ impl KernelVerdicts {
     }
 }
 
-fn outcome(kernel: Kernel, inside: &[(usize, bool)]) -> ShadowOutcome {
-    let rejects: Vec<usize> = inside
-        .iter()
-        .filter(|(_, u)| !u)
-        .map(|(at, _)| *at)
-        .collect();
+fn outcome(kernel: Kernel, inside: &[FrontendDiag]) -> ShadowOutcome {
+    let rejects: Vec<&FrontendDiag> = inside.iter().filter(|d| !d.unsupported).collect();
     let frontend_unsupported = !inside.is_empty() && rejects.is_empty();
     match kernel {
         Kernel::OutOfScope(reason) => ShadowOutcome::OutOfScope { reason },
@@ -231,18 +280,42 @@ fn outcome(kernel: Kernel, inside: &[(usize, bool)]) -> ShadowOutcome {
         Kernel::Failed(reason) => ShadowOutcome::KernelFailed { reason },
         Kernel::Trivial | Kernel::Accept => match rejects.first() {
             None => ShadowOutcome::Agree { rejected: false },
-            Some(&frontend) => ShadowOutcome::SilentLoss { frontend },
+            Some(frontend) => ShadowOutcome::SilentLoss {
+                frontend: frontend.start,
+            },
         },
-        // 与离线口径一致：区间比较包含前端不支持码的诊断起点。
-        Kernel::Reject { code, at } => {
+        Kernel::Reject { code, start, end } => {
             if rejects.is_empty() {
-                ShadowOutcome::KernelStricter { code, kernel: at }
-            } else if inside.iter().any(|(start, _)| *start == at) {
+                return ShadowOutcome::KernelStricter {
+                    code,
+                    kernel: start,
+                };
+            }
+            let same_span: Vec<&FrontendDiag> = inside
+                .iter()
+                .filter(|d| d.start == start && d.end == end)
+                .collect();
+            if same_span.is_empty() {
+                return ShadowOutcome::SpanDiffers {
+                    code,
+                    kernel: (start, end),
+                    frontend: inside
+                        .iter()
+                        .map(|d| (d.code.clone(), d.start, d.end))
+                        .collect(),
+                };
+            }
+            let expected = expected_frontend_codes(code);
+            if same_span
+                .iter()
+                .any(|d| d.unsupported || expected.contains(&d.code.as_str()))
+            {
                 ShadowOutcome::Agree { rejected: true }
             } else {
-                ShadowOutcome::SpanDiffers {
-                    kernel: at,
-                    frontend: inside.iter().map(|(start, _)| *start).collect(),
+                ShadowOutcome::CodeDiffers {
+                    kernel_code: code,
+                    kernel: (start, end),
+                    frontend_codes: same_span.iter().map(|d| d.code.clone()).collect(),
                 }
             }
         }

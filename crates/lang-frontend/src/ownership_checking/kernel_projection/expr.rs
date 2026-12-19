@@ -31,8 +31,8 @@ pub(super) fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
 pub(super) struct Operand {
     pub(super) value: ExpressionId,
     pub(super) mode: ParameterMode,
-    /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
-    pub(super) marker: Option<usize>,
+    /// 调用点显式 `&` 的完整区间；前端的独占借用诊断标在 `&` 标记上。
+    pub(super) marker: Option<Span>,
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     pub(super) receiver: bool,
@@ -357,7 +357,13 @@ impl Builder<'_> {
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
                 } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
-                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
+                    self.element_assign(
+                        target,
+                        place.receiver().expression(),
+                        place.index(),
+                        value,
+                        span,
+                    )?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -545,7 +551,7 @@ impl Builder<'_> {
                     value: syntax.value,
                     mode: binding.mode(),
                     marker: match syntax.mode_marker {
-                        Some(ParameterModeMarker::Inout(marker)) => Some(marker.start()),
+                        Some(ParameterModeMarker::Inout(marker)) => Some(bytes(marker)),
                         _ => None,
                     },
                     receiver: false,
@@ -657,8 +663,8 @@ impl Builder<'_> {
                 // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
                 // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
                 let name = operand.marker.map(|_| at);
-                if let Some(start) = operand.marker {
-                    at.start = start;
+                if let Some(marker) = operand.marker {
+                    at = marker;
                 } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
                     at.start = bytes(self.src.expression(operand.value)?.span()).start;
                 }
@@ -744,8 +750,8 @@ impl Builder<'_> {
                     Some(_) => Some(self.root_name(operand.value)?),
                     None => None,
                 };
-                if let Some(start) = operand.marker {
-                    at.start = start;
+                if let Some(marker) = operand.marker {
+                    at = marker;
                 }
                 let target_local = if self.mutating_captures.contains(&local) {
                     self.shared_proxy(operand.value)?
@@ -868,8 +874,8 @@ impl Builder<'_> {
                         && self.class_handle(operand.value)?;
                     // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
                     let name = operand.marker.map(|_| at);
-                    if let Some(start) = operand.marker {
-                        at.start = start;
+                    if let Some(marker) = operand.marker {
+                        at = marker;
                     }
                     let (target_local, target_receiver) = if mode == Mode::Inout
                         && !operand.receiver

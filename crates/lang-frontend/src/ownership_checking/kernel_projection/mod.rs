@@ -895,8 +895,11 @@ impl Builder<'_> {
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
             && self.project_case_initializer(*initializer, class.0)?)
-            || self.reject_component_move(*initializer)?
-        {
+            || if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                self.reject_borrow_element_move(*initializer)?
+            } else {
+                self.reject_component_move(*initializer)?
+            } {
             Val::Other
         } else {
             self.value(*initializer)?

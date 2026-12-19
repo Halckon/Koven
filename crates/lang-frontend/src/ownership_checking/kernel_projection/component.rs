@@ -182,6 +182,38 @@ impl Builder<'_> {
         Ok(true)
     }
 
+    /// `borrow val` 初值为移动专属元素下标（`borrow val l0 = xs[0]`）：前端在 `check_borrow_binding`
+    /// 中以 `ExpressionUse::Read` 检查初值，因此先按共享读取检查根的可用性（L0131）及与独占借用
+    /// 的冲突（L0135），不与共享借用（如 `for (item in xs)`）冲突，随后报元素移出（L0136）。
+    /// 投影先在元素区间对根做共享读取，再借不可变代理槽发出 `Op::MoveComponent { element: true }`：
+    /// 根不可用或存在独占借用冲突时，因 `place.local < proxy` 由内核按同区间槽号优先报出读取错误；
+    /// 仅有共享借用时读取通过，由代理槽报 `MOVE_ELEMENT`（L0136）。
+    pub(super) fn reject_borrow_element_move(&mut self, expr: ExpressionId) -> Result<bool, String> {
+        let current = self.ungroup(expr)?;
+        if !self.component(current)? {
+            return Ok(false);
+        }
+        let Some((place, true)) = self.component_place(current)? else {
+            return Err("general: moves a component of a value".into());
+        };
+        self.read(place.local, place.span);
+        let proxy = self.shared_proxy(current)?;
+        self.push(
+            Op::MoveComponent {
+                place: Argument {
+                    local: proxy,
+                    span: place.span,
+                    field: None,
+                    receiver: false,
+                    name: None,
+                },
+                element: true,
+            },
+            place.span,
+        );
+        Ok(true)
+    }
+
     /// 表达式是否为移动专属的成员或元素。
     fn component(&self, expr: ExpressionId) -> Result<bool, String> {
         if !matches!(

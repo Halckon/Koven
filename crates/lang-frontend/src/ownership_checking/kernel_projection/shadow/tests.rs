@@ -1,16 +1,21 @@
-//! 对照结论的判定表：分歧方向决定严重度，必须与离线语料对照的口径一致，否则真实项目上的影子
-//! 报告无法与离线证据比较。
-use super::{Kernel, ShadowOutcome, outcome};
+//! 对照结论的判定表：分歧方向决定严重度，并核对完整主区间 `start..end` 与诊断码映射。
+use super::{FrontendDiag, Kernel, ShadowOutcome, outcome};
 
-fn reject(at: usize) -> Kernel {
-    Kernel::Reject {
-        code: "MOVE_UNAVAILABLE",
-        at,
+fn reject(code: &'static str, start: usize, end: usize) -> Kernel {
+    Kernel::Reject { code, start, end }
+}
+
+fn diag(start: usize, end: usize, code: &str, unsupported: bool) -> FrontendDiag {
+    FrontendDiag {
+        start,
+        end,
+        code: code.to_owned(),
+        unsupported,
     }
 }
 
 #[test]
-fn matching_verdicts_agree() {
+fn matching_verdicts_and_codes_agree() {
     assert_eq!(
         outcome(Kernel::Accept, &[]),
         ShadowOutcome::Agree { rejected: false }
@@ -19,9 +24,12 @@ fn matching_verdicts_agree() {
         outcome(Kernel::Trivial, &[]),
         ShadowOutcome::Agree { rejected: false }
     );
-    // 内核主区间与前端任一条诊断起点重合即一致：前端可以在同一函数里报多条。
+    // 内核完整主区间与诊断码与前端任一条诊断重合即一致：前端可以在同一函数里报多条。
     assert_eq!(
-        outcome(reject(40), &[(30, false), (40, false)]),
+        outcome(
+            reject("MOVE_UNAVAILABLE", 40, 44),
+            &[diag(30, 34, "L0135", false), diag(40, 44, "L0131", false)]
+        ),
         ShadowOutcome::Agree { rejected: true }
     );
 }
@@ -29,12 +37,15 @@ fn matching_verdicts_agree() {
 #[test]
 fn a_frontend_rejection_the_kernel_accepts_is_a_silent_loss() {
     assert_eq!(
-        outcome(Kernel::Accept, &[(12, false), (20, false)]),
+        outcome(
+            Kernel::Accept,
+            &[diag(12, 16, "L0131", false), diag(20, 24, "L0131", false)]
+        ),
         ShadowOutcome::SilentLoss { frontend: 12 }
     );
     // 没有跟踪槽时内核无从拒绝：前端仍有语义拒绝，说明投影漏掉了某种所有权效果。
     assert_eq!(
-        outcome(Kernel::Trivial, &[(5, false)]),
+        outcome(Kernel::Trivial, &[diag(5, 9, "L0131", false)]),
         ShadowOutcome::SilentLoss { frontend: 5 }
     );
 }
@@ -42,7 +53,7 @@ fn a_frontend_rejection_the_kernel_accepts_is_a_silent_loss() {
 #[test]
 fn a_kernel_rejection_the_frontend_accepts_is_stricter() {
     assert_eq!(
-        outcome(reject(7), &[]),
+        outcome(reject("MOVE_UNAVAILABLE", 7, 10), &[]),
         ShadowOutcome::KernelStricter {
             code: "MOVE_UNAVAILABLE",
             kernel: 7
@@ -51,31 +62,73 @@ fn a_kernel_rejection_the_frontend_accepts_is_stricter() {
 }
 
 #[test]
-fn both_rejecting_at_different_starts_is_a_span_difference() {
+fn both_rejecting_at_different_spans_is_a_span_difference() {
+    // 即使起点相同但终点不同，也计为 SpanDiffers。
     assert_eq!(
-        outcome(reject(9), &[(3, false), (15, false)]),
+        outcome(
+            reject("MOVE_UNAVAILABLE", 9, 12),
+            &[diag(9, 15, "L0131", false)]
+        ),
         ShadowOutcome::SpanDiffers {
-            kernel: 9,
-            frontend: vec![3, 15]
+            code: "MOVE_UNAVAILABLE",
+            kernel: (9, 12),
+            frontend: vec![("L0131".into(), 9, 15)]
         }
     );
+    assert_eq!(
+        outcome(
+            reject("MOVE_UNAVAILABLE", 9, 12),
+            &[diag(3, 6, "L0131", false), diag(15, 18, "L0131", false)]
+        ),
+        ShadowOutcome::SpanDiffers {
+            code: "MOVE_UNAVAILABLE",
+            kernel: (9, 12),
+            frontend: vec![("L0131".into(), 3, 6), ("L0131".into(), 15, 18)]
+        }
+    );
+}
+
+#[test]
+fn matching_span_with_different_code_is_a_code_difference() {
+    let diff = outcome(
+        reject("LOAN_CONFLICT", 10, 14),
+        &[diag(10, 14, "L0136", false)],
+    );
+    assert_eq!(
+        diff,
+        ShadowOutcome::CodeDiffers {
+            kernel_code: "LOAN_CONFLICT",
+            kernel: (10, 14),
+            frontend_codes: vec!["L0136".into()],
+        }
+    );
+    assert!(diff.is_divergence());
 }
 
 #[test]
 fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
     // 前端只报自身不支持的写法时不作判定，即使内核拒绝。
     assert_eq!(
-        outcome(reject(4), &[(4, true)]),
+        outcome(
+            reject("MOVE_UNAVAILABLE", 4, 8),
+            &[diag(4, 8, "L0164", true)]
+        ),
         ShadowOutcome::FrontendUnsupported
     );
     // 与语义拒绝同时出现时，按语义拒绝判定。
     assert_eq!(
-        outcome(Kernel::Accept, &[(4, true), (8, false)]),
+        outcome(
+            Kernel::Accept,
+            &[diag(4, 8, "L0164", true), diag(8, 12, "L0131", false)]
+        ),
         ShadowOutcome::SilentLoss { frontend: 8 }
     );
     // 范围外优先：投影不能证明的函数不参与对照。
     assert_eq!(
-        outcome(Kernel::OutOfScope("general: x".into()), &[(1, false)]),
+        outcome(
+            Kernel::OutOfScope("general: x".into()),
+            &[diag(1, 3, "L0131", false)]
+        ),
         ShadowOutcome::OutOfScope {
             reason: "general: x".into()
         }
@@ -85,7 +138,10 @@ fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
 #[test]
 fn a_kernel_failure_on_a_successful_projection_is_a_divergence() {
     // 投影产出了内核不接受的输入：即使前端也拒绝，也不能当作范围外而隐藏。
-    let failed = outcome(Kernel::Failed("invalid: x".into()), &[(2, false)]);
+    let failed = outcome(
+        Kernel::Failed("invalid: x".into()),
+        &[diag(2, 5, "L0131", false)],
+    );
     assert_eq!(
         failed,
         ShadowOutcome::KernelFailed {
@@ -95,23 +151,33 @@ fn a_kernel_failure_on_a_successful_projection_is_a_divergence() {
     assert!(failed.is_divergence());
     // 前端只报自身不支持时仍不作判定（离线口径相同）。
     assert_eq!(
-        outcome(Kernel::Failed("unsupported: y".into()), &[(2, true)]),
+        outcome(
+            Kernel::Failed("unsupported: y".into()),
+            &[diag(2, 5, "L0164", true)]
+        ),
         ShadowOutcome::FrontendUnsupported
     );
 }
 
 #[test]
-fn span_comparison_includes_unsupported_frontend_starts() {
-    // 离线口径：双方拒绝时，内核主区间与任一前端诊断起点（含不支持码）重合即一致。
+fn span_comparison_includes_unsupported_frontend_spans() {
+    // 离线口径：双方拒绝时，内核完整主区间与任一前端诊断（含不支持码）重合即一致。
     assert_eq!(
-        outcome(reject(4), &[(4, true), (8, false)]),
+        outcome(
+            reject("MOVE_UNAVAILABLE", 4, 8),
+            &[diag(4, 8, "L0164", true), diag(8, 12, "L0131", false)]
+        ),
         ShadowOutcome::Agree { rejected: true }
     );
     assert_eq!(
-        outcome(reject(6), &[(4, true), (8, false)]),
+        outcome(
+            reject("MOVE_UNAVAILABLE", 6, 8),
+            &[diag(4, 8, "L0164", true), diag(8, 12, "L0131", false)]
+        ),
         ShadowOutcome::SpanDiffers {
-            kernel: 6,
-            frontend: vec![4, 8]
+            code: "MOVE_UNAVAILABLE",
+            kernel: (6, 8),
+            frontend: vec![("L0164".into(), 4, 8), ("L0131".into(), 8, 12)]
         }
     );
 }
@@ -119,6 +185,14 @@ fn span_comparison_includes_unsupported_frontend_starts() {
 #[test]
 fn only_divergences_count_as_divergences() {
     assert!(ShadowOutcome::SilentLoss { frontend: 0 }.is_divergence());
+    assert!(
+        ShadowOutcome::CodeDiffers {
+            kernel_code: "MOVE_UNAVAILABLE",
+            kernel: (0, 1),
+            frontend_codes: vec!["L0135".into()],
+        }
+        .is_divergence()
+    );
     assert!(!ShadowOutcome::Agree { rejected: true }.is_divergence());
     assert!(!ShadowOutcome::FrontendUnsupported.is_divergence());
     assert!(

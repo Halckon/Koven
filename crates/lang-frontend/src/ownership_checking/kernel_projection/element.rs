@@ -3,6 +3,7 @@
 use super::Builder;
 use super::Val;
 use super::expr::{Operand, operand};
+use super::source::bytes;
 use crate::{
     ast::ExpressionId,
     parser::Expression,
@@ -17,6 +18,7 @@ impl Builder<'_> {
     /// 该路径上做完整检查）。
     pub(super) fn element_assign(
         &mut self,
+        target: ExpressionId,
         receiver: ExpressionId,
         index: UnitExpressionId,
         value: ExpressionId,
@@ -48,12 +50,17 @@ impl Builder<'_> {
         if self.has_nothing(index.expression())? {
             return Err("general: element assignment with a diverging index".into());
         }
+        let target_span = bytes(self.src.expression(target)?.span());
         let plain = |value, mode| Operand {
             value,
             ..operand(index, mode)
         };
+        // 前端将元素赋值的不可变（L0134）与借用冲突（L0135）标在整个元素 place（`xs[0]`），
+        // 不可用（L0131）标在 receiver 根名（`xs`），与显式 `&` 实参的 marker/name 分工一致。
+        let mut receiver_operand = plain(receiver, ParameterMode::Inout);
+        receiver_operand.marker = Some(target_span);
         let operands = vec![
-            plain(receiver, ParameterMode::Inout),
+            receiver_operand,
             plain(index.expression(), ParameterMode::Value),
             plain(value, ParameterMode::Value),
         ];
