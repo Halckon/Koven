@@ -1,8 +1,11 @@
 /* SPEC-1034：NET3 超时端到端测试的计数垫片（由 net_timed.rs 与导出的 IR 一起链接）。
- * 定义 clock_gettime、socket、poll、recv、send、sendto（SPEC-1044）、recvmsg：计数后经 dlsym(RTLD_NEXT) 转给宿主，
+ * 定义 clock_gettime、socket、poll、recv、send、sendto（SPEC-1044）、recvmsg、getaddrinfo 与
+ * pthread_create（SPEC-1045 的带时限解析）：计数后经 dlsym(RTLD_NEXT) 转给宿主，
  * 进程退出时把计数写到 stderr。不注入故障。 */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <netdb.h>
+#include <pthread.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +14,7 @@
 #include <unistd.h>
 
 static int calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto, calls_recvmsg;
+static int calls_getaddrinfo, calls_thread;
 
 static void *next_symbol(const char *name) {
     void *symbol = dlsym(RTLD_NEXT, name);
@@ -74,11 +78,34 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
     return real(fd, message, flags);
 }
 
+/* SPEC-1045：带时限解析在后台线程里调用 getaddrinfo。 */
+int getaddrinfo(const char *host, const char *service, const struct addrinfo *hints,
+                struct addrinfo **result) {
+    static int (*real)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    if (real == NULL)
+        real = (int (*)(const char *, const char *, const struct addrinfo *,
+                        struct addrinfo **))next_symbol("getaddrinfo");
+    __atomic_add_fetch(&calls_getaddrinfo, 1, __ATOMIC_SEQ_CST);
+    return real(host, service, hints, result);
+}
+
+int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*start)(void *),
+                   void *argument) {
+    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    if (real == NULL)
+        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *),
+                        void *))next_symbol("pthread_create");
+    calls_thread++;
+    return real(thread, attributes, start, argument);
+}
+
 /* 兜底看门狗：net_timed.rs 在 60 秒时杀掉进程；测试进程自己被杀时这里保证不留孤儿进程。 */
 __attribute__((constructor)) static void watchdog(void) { alarm(90); }
 
 __attribute__((destructor)) static void report(void) {
-    fprintf(stderr, "trace clock=%d socket=%d poll=%d recv=%d send=%d sendto=%d recvmsg=%d\n",
+    fprintf(stderr,
+            "trace clock=%d socket=%d poll=%d recv=%d send=%d sendto=%d recvmsg=%d getaddrinfo=%d "
+            "thread=%d\n",
             calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto,
-            calls_recvmsg);
+            calls_recvmsg, __atomic_load_n(&calls_getaddrinfo, __ATOMIC_SEQ_CST), calls_thread);
 }
