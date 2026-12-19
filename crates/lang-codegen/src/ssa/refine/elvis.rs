@@ -127,7 +127,7 @@ pub(super) fn returning_scalar_parameter(
 }
 
 /// A Copyable join using an existing nullable representation and a checked fallback:
-/// a parameter, a local slot, a completed Map lookup, or a checked `getOrNull`.
+/// a parameter, a local slot, a field, a lookup, or a completed nullable call.
 pub(super) fn copyable_value_join(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
@@ -175,8 +175,10 @@ pub(super) fn copyable_value_join(
     let types = inputs.typed.types();
     let kind = types.get(payload)?;
     let scalar = is_scalar(kind);
-    let integer = matches!(kind, UnitTypeKind::Builtin(builtin)
-        if crate::ssa::lowering_support::is_integer_builtin(*builtin));
+    let integer = |ty| {
+        matches!(types.get(ty), Some(UnitTypeKind::Builtin(builtin))
+            if crate::ssa::lowering_support::is_integer_builtin(*builtin))
+    };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
         || types.get(wrapper) != Some(&UnitTypeKind::Nullable(payload))
@@ -204,6 +206,7 @@ pub(super) fn copyable_value_join(
     };
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
+    let indexed_lookup = inputs.typed.container_get_or_null(at(source));
     let mut local_slot = false;
     let field_projection = lookup_payload_supported()
         && inputs
@@ -214,8 +217,25 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
             });
+    // The integer operation builder evaluates its operands once and produces the
+    // nullable wrapper. ConvertOrNull also covers non-integer conversions.
+    let integer_temporary = integer(payload)
+        && inputs
+            .typed
+            .integer_operation(at(source))
+            .is_some_and(|op| {
+                op.expression() == at(source)
+                    && op.kind().has_nullable_result()
+                    && integer(op.receiver_type())
+                    && inputs.concrete(op.result_type()) == Some(wrapper)
+            });
+    if integer_temporary && !inputs.typed.expression_falls_through(at(left))? {
+        // An operand may return before the operation can produce a nullable value.
+        return Some(payload);
+    }
     let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper)
+            || integer_temporary
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
@@ -225,7 +245,7 @@ pub(super) fn copyable_value_join(
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
         // lowering 求值一次，结果是自有的 Copyable 可空值，汇合不需要额外清理。
-    } else if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
+    } else if let Some(lookup) = indexed_lookup {
         if !lookup_payload_supported()
             || lookup.expression() != at(source)
             || inputs.concrete(lookup.result_type()) != Some(wrapper)
@@ -293,13 +313,16 @@ pub(super) fn copyable_value_join(
         return None;
     }
     // The fallback cannot move or rebind any of the caller's locals.
+    let scalar_fallback = map_lookup.is_some()
+        || (indexed_lookup.is_some() && scalar)
+        || local_slot
+        || call_temporary
+        || field_projection;
     let source = ungroup(right)?;
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
         Expression::Prefix { .. }
-            if (map_lookup.is_some() || local_slot || call_temporary || field_projection)
-                && integer
-                && signed_integer_literal(source) =>
+            if scalar_fallback && integer(payload) && signed_integer_literal(source) =>
         {
             Some(payload)
         }
@@ -313,9 +336,7 @@ pub(super) fn copyable_value_join(
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
-            let scalar_arguments =
-                (map_lookup.is_some() || local_slot || call_temporary || field_projection)
-                    && scalar_call_arguments(inputs, source);
+            let scalar_arguments = scalar_fallback && scalar_call_arguments(inputs, source);
             // Reuse ordinary call lowering for a fresh borrowed String.
             // The normal planner must already close the borrow and retire
             // its temporary entirely inside the absent branch.

@@ -1246,9 +1246,10 @@
         "0840",
         "0961",
         "0945",
-        "0947"
+        "0947",
+        "1053"
       ],
-      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。SPEC-0961 让 Result 活动载荷等字段投影作 Borrow 方法 receiver 时就地借出字段；元素字段作调用实参归 E3，准入边界改报 L0164/L0136。SPEC-0945 接通具名 owned 局部 Result 活动 String? 载荷的直接判空借用。SPEC-0947 让 object 成员调用（如 `File.readText`）与 `?` 同处一个函数时走 Refine。原 config_parse 已通过双宿主、双入口及 Linux ASan/LSan 验收。"
+      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。SPEC-0961 让 Result 活动载荷等字段投影作 Borrow 方法 receiver 时就地借出字段；元素字段作调用实参归 E3，准入边界改报 L0164/L0136。SPEC-0945 接通具名 owned 局部 Result 活动 String? 载荷的直接判空借用。SPEC-0947 让 object 成员调用（如 `File.readText`）与 `?` 同处一个函数时走 Refine。原 config_parse 已通过双宿主、双入口及 Linux ASan/LSan 验收。 SPEC-1053 让有前缀的插值在 `?` 成功时继续，失败时交付错误并清理前缀。部分 for 循环中的传播仍待支持。"
     },
     {
       "id": "N09",
@@ -1329,7 +1330,7 @@
       "stage": "P3",
       "area": "text-io",
       "priority": "must",
-      "status": "partial",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -1340,9 +1341,10 @@
       "specs": [
         "0824",
         "0826",
-        "0751"
+        "0751",
+        "1053"
       ],
-      "note": "依赖 L1。SPEC-0824 使用普通活动字段读取及现有短共享调用接通标准 Copyable Result 的名义字段插值。SPEC-0826 接通普通 Copyable 枚举的内联值类及活动字段插值。SPEC-0839 接通原 text_log_summary 的受限可空 String 续流对照。原 text_log_summary 已通过双宿主、双入口及 Linux ASan/LSan 验收。SPEC-0751 接通具名自有标准 Result 的活动 Err 名义载荷插值。"
+      "note": "依赖 L1。SPEC-0824 使用普通活动字段读取及现有短共享调用接通标准 Copyable Result 的名义字段插值。SPEC-0826 接通普通 Copyable 枚举的内联值类及活动字段插值。SPEC-0839 接通原 text_log_summary 的受限可空 String 续流对照。原 text_log_summary 已通过双宿主、双入口及 Linux ASan/LSan 验收。SPEC-0751 接通具名自有标准 Result 的活动 Err 名义载荷插值。 SPEC-1053 验收显式 Display、嵌套插值、错误短路与逆序析构。"
     },
     {
       "id": "L3",
@@ -1656,9 +1658,10 @@
         "0682",
         "0817",
         "0819",
-        "0841"
+        "0841",
+        "1053"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。"
     },
     {
       "id": "L14",

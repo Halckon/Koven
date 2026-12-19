@@ -14,9 +14,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 47 | 8 | 2 | 1 | 0 | 0 | 58 |
+| Phase 2 名称/类型 | 48 | 7 | 2 | 1 | 0 | 0 | 58 |
 | Phase 3 所有权 | 29 | 5 | 3 | 1 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 39 | 8 | 3 | 1 | 0 | 0 | 51 |
+| Phase 4 SSA/native | 40 | 7 | 3 | 1 | 0 | 0 | 51 |
 | Phase 5 标准库 | 8 | 3 | 1 | 0 | 0 | 0 | 12 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
@@ -69,7 +69,7 @@
 | ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
-| ◐ 部分 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
+| ✅ 已交付 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 已定义 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L4 | IntRange/LongRange 可存储 Copyable 值、in / not in、升序基本 for | P3 | 已定义 |  |  | ● | ● | ● |  |  |

@@ -117,7 +117,6 @@ impl Builder<'_, '_> {
             || (pending_receiver_state
                 && !self.get_or_null_exit_covers_receivers(exit)
                 && !self.exit_covers_pending_temporaries(exit))
-            || !self.interpolation_owners.is_empty()
             || !self.result_source_loans.is_empty()
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
@@ -166,6 +165,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, span));
             }
         }
+        // return 只在失败边逆序清理插值前缀，成功边仍用原有前缀继续拼接。
         self.owner_return(expression, Some(returned), false, span)?;
         self.active_views = continuing_views;
         self.pending_call_loans = continuing_call_loans;
