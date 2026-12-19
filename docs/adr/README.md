@@ -63,6 +63,9 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 
 ## Proposed
 
+[0049 单个 Int 快照闭包的内部同步一跳移交](proposed/0049-scoped-owned-int-snapshot-relay.md)
+待评审，仅拟局部扩展 ADR-0034 §4.1；不改变现行直调用边界。
+
 [0025 递归 closure 环境句柄](proposed/0025-recursive-closure-environment-handles.md)仍为
 native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前提。
 

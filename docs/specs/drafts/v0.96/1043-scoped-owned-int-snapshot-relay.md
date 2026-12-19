@@ -11,7 +11,7 @@
 | 批准依据 | 待确认；本地实现评估、开启 draft PR 或测试通过均不等于批准 |
 | 前置 Spec | [SPEC-0364](../../../archive/specs/0364-refine-closures.md)（现行 Borrow 交付边界，不授权 owning 转发）；[SPEC-0649](../../../archive/specs/0649-f6-codegen-scoped-effect-gate-machine-proof.md)、[SPEC-0662](../../../archive/specs/0662-f6-codegen-scoped-worker-gate-machine-proof.md)（既有局部门禁，不证明本组合） |
 | 关联 ADR | [ADR-0009](../../../adr/accepted/0009-concrete-closure-internal-abi.md)、[ADR-0034 §4.1](../../../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) |
-| 阻塞项 | 待明确批准此内部 ABI 精确边界；未批准前不得把候选当作现行能力或合并 |
+| 阻塞项 | [ADR-0049](../../../adr/proposed/0049-scoped-owned-int-snapshot-relay.md) 待接受；实施 Spec 须单独批准，之前不得当作现行能力或合并 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、原生/CLI 定向回归 |
 | 语言语义变更 | 否：不改 Guide、语法、公开 ABI 或可用类型；仅验证既有语义的一种内部实现 |
 
@@ -64,7 +64,9 @@ ADR 已授权的普通转发；若认定它扩大已接受的物理合同，须�
 - 待签收：完成内部 ABI 裁决、按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
   取消与历史结果不作为新候选通过。当前未经批准、未启用、未合入。
 
-## 5. 开放问题
+## 5. 架构裁决状态
 
-是否接受严格一跳、同一逻辑/物理 backing 不延期的直达例外解释，还是先按项目治理另立 ADR 扩展？
-在明确裁决前保持 draft，不改 accepted ADR、Guide、oracle 或路线图。
+2026-12-19 已选择保留此候选并先补窄 ADR，不把转交解释成现行直调用的隐含特例。
+[ADR-0049](../../../adr/proposed/0049-scoped-owned-int-snapshot-relay.md) 仍为 proposed；
+架构记录的接受与实施 Spec 的批准分别记录。未获明确批准前保持 draft，
+不改 accepted ADR、Guide、oracle 或路线图。
