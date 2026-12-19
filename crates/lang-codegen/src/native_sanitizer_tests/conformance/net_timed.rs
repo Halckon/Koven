@@ -9,8 +9,8 @@
 //! - `timed`：超时报告（TimedOut「timed out」，operation 同无时限接口）、超时后数组不变、流与
 //!   socket 照常可用、writeAll 在共用截止时间内超时、空数组规则先于时限、已连接 UDP 共用接收入口；
 //!   进程总耗时不少于各时限之和。
-//! - `nonpositive`：零或负时长立即超时，不读时钟、不创建 socket、不 recv／send／recvmsg（垫片在退出时
-//!   报告计数）。
+//! - `nonpositive`：零或负时长立即超时，不读时钟、不创建 socket、不 recv／send／sendto／recvmsg（垫片在
+//!   退出时报告计数；SPEC-1044 的 UDP 发送含空区间）。
 use super::{ExportKind, NET, TestDirectory, export_unit_ir, fs};
 use std::{process::Command, time::Instant};
 
@@ -25,11 +25,11 @@ const MEMBERS: [(&str, &str); 4] = [
     ),
     (
         "public value class UdpSocket(private val handle: NetHandle) {\n",
-        "    public fun testReceiveFrom(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"UdpSocket.receiveFrom\")\n\n",
+        "    public fun testReceiveFrom(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"UdpSocket.receiveFrom\")\n\n    public fun testSendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> =\n        netTimedSendDatagram(this.handle, bytes, start, end, addr, timeoutNanos)\n\n",
     ),
     (
         "public value class ConnectedUdpSocket(private val handle: NetHandle) {\n",
-        "    public fun testReceive(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"ConnectedUdpSocket.receive\")\n\n",
+        "    public fun testReceive(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"ConnectedUdpSocket.receive\")\n\n    public fun testSend(bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Unit, NetError> =\n        netTimedSendConnected(this.handle, bytes, start, end, timeoutNanos)\n\n",
     ),
 ];
 
@@ -158,7 +158,7 @@ fun datagrams(): Result<Unit, NetError> {
     val socket = UdpSocket.bind(loopback())?
     val addr = socket.localAddr()?
     println(report(receiveKeeps(socket, 200000000L)))
-    socket.sendTo(arrayOf<UByte>(5u, 6u), addr)?
+    socket.testSendTo(arrayOf<UByte>(0u, 5u, 6u), 1, 3, addr, 5000000000L)?
     println(report(receiveKeeps(socket, 5000000000L)))
     println(report(emptyReceive(socket)))
     val connected = ConnectedUdpSocket.connect(addr)?
@@ -226,6 +226,10 @@ fun all(): Result<Unit, NetError> {
     println(report(receiveKeeps(socket, 0L)))
     val connected = ConnectedUdpSocket.connect(local)?
     println(report(connectedKeeps(connected, -1000000L)))
+    println(report(socket.testSendTo(arrayOf<UByte>(1u), 0, 1, local, 0L)))
+    println(report(socket.testSendTo(arrayOf<UByte>(1u), 1, 1, local, -1L)))
+    println(report(connected.testSend(arrayOf<UByte>(1u), 0, 1, -5L)))
+    println(report(connected.testSend(arrayOf<UByte>(1u), 0, 0, 0L)))
     connected.close()?
     socket.close()?
     client.close()?
@@ -252,13 +256,17 @@ datagram buffer 170\n\
 timed-out UdpSocket.receiveFrom timed out\n\
 connected buffer 170\n\
 timed-out ConnectedUdpSocket.receive timed out\n\
+timed-out UdpSocket.sendTo timed out\n\
+timed-out UdpSocket.sendTo timed out\n\
+timed-out ConnectedUdpSocket.send timed out\n\
+timed-out ConnectedUdpSocket.send timed out\n\
 ok\n";
 
 /// SPEC-1033 合流：带时限 connect 的 scope 检查是输入规则，先于时限（含正时限）——不读时钟、不建 socket。
 /// 垫片在退出时报告的计数：时钟一次都不读；socket 只有监听器、客户端、UDP 与已连接 UDP 四个；
 /// 唯一的 poll 来自无时限 accept（监听器非阻塞）；超时路径不 recv／send／recvmsg（无时限的
-/// connect／accept 不经这些调用）。
-const NONPOSITIVE_TRACE: &str = "trace clock=0 socket=4 poll=1 recv=0 send=0 recvmsg=0\n";
+/// connect／accept 不经这些调用）。SPEC-1044：UDP 发送的非正时长（含空区间）同样不 sendto／send。
+const NONPOSITIVE_TRACE: &str = "trace clock=0 socket=4 poll=1 recv=0 send=0 sendto=0 recvmsg=0\n";
 
 fn run(name: &str, body: &str) -> (std::process::Output, u128) {
     let temporary = TestDirectory::create();

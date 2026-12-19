@@ -8,7 +8,8 @@
 //! SPEC-1032（NET3）追加不取 token 的 `Resolve`：主机名为 String 共享 loan，地址数组为独占 loan。
 //! SPEC-1034（NET3 超时运行时）追加只取 Long 时长的 `Deadline` 与五个带绝对截止时间（Long 纳秒）的
 //! 形态：`TcpConnectTimed`、`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`；loan 规则
-//! 与各自的无时限形态相同，截止时间是最后一个值操作数。
+//! 与各自的无时限形态相同，截止时间是最后一个值操作数。SPEC-1044（NET3 其余超时）追加 UDP 发送的
+//! `SendToTimed`、`SendTimed`，loan 规则同 `SendToRange`／`Send`。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +128,27 @@ pub(crate) enum NetCall<L, V> {
         handle: L,
         buffer: L,
         raw: L,
+        deadline: V,
+    },
+    /// SPEC-1044 `netSendToTimed(handle, bytes, start, end, high, low, familyPort, deadline)`：同
+    /// `SendToRange`，到期返回 -11 且未发出报文。
+    SendToTimed {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
+        high: V,
+        low: V,
+        family_port: V,
+        deadline: V,
+    },
+    /// SPEC-1044 `netSendTimed(handle, bytes, start, end, deadline)`：同 `Send`，到期返回 -11 且未发出
+    /// 报文。
+    SendTimed {
+        handle: L,
+        bytes: L,
+        start: V,
+        end: V,
         deadline: V,
     },
 }
@@ -339,6 +361,38 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 raw: loan(raw)?,
                 deadline: value(deadline)?,
             },
+            Self::SendToTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+                deadline,
+            } => NetCall::SendToTimed {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+                high: value(high)?,
+                low: value(low)?,
+                family_port: value(family_port)?,
+                deadline: value(deadline)?,
+            },
+            Self::SendTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                deadline,
+            } => NetCall::SendTimed {
+                handle: loan(handle)?,
+                bytes: loan(bytes)?,
+                start: value(start)?,
+                end: value(end)?,
+                deadline: value(deadline)?,
+            },
         })
     }
 
@@ -414,7 +468,22 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 end,
                 deadline,
                 ..
+            }
+            | Self::SendTimed {
+                start,
+                end,
+                deadline,
+                ..
             } => vec![start, end, deadline],
+            Self::SendToTimed {
+                start,
+                end,
+                high,
+                low,
+                family_port,
+                deadline,
+                ..
+            } => vec![start, end, high, low, family_port, deadline],
             Self::LocalAddr { .. }
             | Self::Accept { .. }
             | Self::Read { .. }
@@ -442,7 +511,9 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::ReadRange { handle, buffer, .. } | Self::ReadTimed { handle, buffer, .. } => {
                 vec![handle, buffer]
             }
-            Self::WriteTimed { handle, bytes, .. } => vec![handle, bytes],
+            Self::WriteTimed { handle, bytes, .. }
+            | Self::SendToTimed { handle, bytes, .. }
+            | Self::SendTimed { handle, bytes, .. } => vec![handle, bytes],
             Self::ReceiveFrom {
                 handle,
                 buffer,
@@ -492,6 +563,8 @@ impl<L, V> NetCall<L, V> {
             Self::ReadTimed { .. } => "net.read_timed ",
             Self::WriteTimed { .. } => "net.write_timed ",
             Self::ReceiveFromTimed { .. } => "net.receive_from_timed ",
+            Self::SendToTimed { .. } => "net.send_to_timed ",
+            Self::SendTimed { .. } => "net.send_timed ",
         }
     }
 }

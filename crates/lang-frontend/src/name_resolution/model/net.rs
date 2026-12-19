@@ -5,6 +5,7 @@
 //! `netUdpConnect`、`netSend`；SPEC-1032（NET3）追加主机名解析的 `netResolve`。
 //! SPEC-1034（NET3 超时运行时，公开接口未启用）追加 `netDeadline` 与带绝对截止时间的
 //! `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`。
+//! SPEC-1044（NET3 其余超时）追加 UDP 发送的 `netSendToTimed` 与 `netSendTimed`。
 use super::{ExternalSymbolId, ExternalSymbolKind, NameEnvironment, Namespace};
 use crate::source::{SourceError, SourceId, SourceMap};
 
@@ -37,6 +38,8 @@ pub(crate) struct NetSymbols {
     pub(crate) read_timed: ExternalSymbolId,
     pub(crate) write_timed: ExternalSymbolId,
     pub(crate) receive_from_timed: ExternalSymbolId,
+    pub(crate) send_to_timed: ExternalSymbolId,
+    pub(crate) send_timed: ExternalSymbolId,
 }
 
 impl NameEnvironment {
@@ -72,6 +75,8 @@ impl NameEnvironment {
             write_timed: self.register_hidden("netWriteTimed", ExternalSymbolKind::Function),
             receive_from_timed: self
                 .register_hidden("netReceiveFromTimed", ExternalSymbolKind::Function),
+            send_to_timed: self.register_hidden("netSendToTimed", ExternalSymbolKind::Function),
+            send_timed: self.register_hidden("netSendTimed", ExternalSymbolKind::Function),
         };
         self.net_private.extend([
             symbols.handle,
@@ -100,6 +105,8 @@ impl NameEnvironment {
             symbols.read_timed,
             symbols.write_timed,
             symbols.receive_from_timed,
+            symbols.send_to_timed,
+            symbols.send_timed,
         ]);
         symbols
     }

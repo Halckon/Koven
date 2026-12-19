@@ -13,6 +13,9 @@
 //! 探测不挂起即失败（macOS CI 用 pf）。两者都没有时非 Linux 宿主打印 `skip:` 并通过，同
 //! `runtime::net::deadline` 的同名测试。
 //!
+//! SPEC-1044 的区间读写与 UDP 发送超时重载（`timeout_range`、`timeout_udp_send`）同一程序集：UDP 发送
+//! 正时限照常送达、非正时长立即 `TimedOut` 且对端收不到报文、输入错误先于时限。
+//!
 //! 每个子进程都在 `bounded_iteration_run` 的 30 秒看门狗下运行，超时即杀掉子进程并失败。
 use std::{
     ffi::OsStr,
@@ -68,6 +71,11 @@ fn connected_receive_timeout_keeps_the_buffer_and_the_later_peer_datagram_on_bot
 #[test]
 fn range_timeouts_check_the_range_first_and_touch_only_the_range_on_both_entries() {
     assert_program("timeout_range");
+}
+
+#[test]
+fn udp_send_timeouts_deliver_or_send_nothing_and_check_inputs_first_on_both_entries() {
+    assert_program("timeout_udp_send");
 }
 
 /// 低于 100 轮 connect 超时会累积的描述符数；stdin/stdout/stderr 之外只够少量同时打开的 socket。

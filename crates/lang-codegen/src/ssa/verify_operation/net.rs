@@ -17,7 +17,7 @@ use crate::ssa::model::{
 /// 区间端点；`SendToRange` 在 `SendTo` 的操作数上多取两个 Int 区间端点；`Resolve` 共享借用 String、
 /// 独占借用字节数组；结果均为 Long。SPEC-1034：`Deadline` 取一个 Long 时长；带时限形态的 loan 与
 /// 值操作数同各自的无时限形态（`ReadTimed`/`WriteTimed` 同区间形态），末尾再取一个 Long 截止时间；
-/// 结果均为 Long。
+/// 结果均为 Long。SPEC-1044：`SendToTimed`/`SendTimed` 同 `SendToRange`/`Send`，末尾再取 Long 截止时间。
 pub(super) fn net_call_contract(
     module: &Module,
     function: &Function,
@@ -221,6 +221,13 @@ pub(super) fn net_call_contract(
             start,
             end,
             deadline,
+        }
+        | NetCall::SendTimed {
+            handle,
+            bytes: array,
+            start,
+            end,
+            deadline,
         } => {
             let kind = if matches!(call, NetCall::ReadTimed { .. }) {
                 LoanKind::Exclusive
@@ -245,6 +252,28 @@ pub(super) fn net_call_contract(
                 && loan_is(function, handle, LoanKind::Shared, &is_handle)
                 && loan_is(function, buffer, LoanKind::Exclusive, &bytes)
                 && loan_is(function, raw, LoanKind::Exclusive, &bytes)
+                && value(deadline, &is_long)
+                && result.is_some_and(is_long)
+        }
+        NetCall::SendToTimed {
+            handle,
+            bytes,
+            start,
+            end,
+            high,
+            low,
+            family_port,
+            deadline,
+        } => {
+            loan_is(function, handle, LoanKind::Shared, &is_handle)
+                && loan_is(function, bytes, LoanKind::Shared, &|ty| {
+                    is_byte_array(module, ty)
+                })
+                && value(start, &int)
+                && value(end, &int)
+                && value(high, &is_long)
+                && value(low, &is_long)
+                && value(family_port, &is_long)
                 && value(deadline, &is_long)
                 && result.is_some_and(is_long)
         }

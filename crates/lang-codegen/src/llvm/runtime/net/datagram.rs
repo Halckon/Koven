@@ -27,6 +27,12 @@
 //!   `recvmsg`，直接返回 -11），就绪后一次带 `MSG_DONTWAIT` 的 recvmsg，EAGAIN 与 EINTR 回到等待。到期时
 //!   不取走报文、两个数组都不写。已连接 UDP 的接收复用同一 helper。
 //!
+//! - SPEC-1044 `i64 koven.net.send_to_timed(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 high,
+//!   i64 low, i64 family_port, i64 deadline)`：端点编码、区间与本端地址族检查同 `send_to_range`，都先于
+//!   时限；之后等 POLLOUT（截止时间已过时不调用 `poll`／`sendto`，直接返回 -11），就绪后一次带
+//!   `MSG_DONTWAIT` 的 sendto，前后临时打开 `O_NONBLOCK`（XNU 不理会 `MSG_DONTWAIT`，同 `write_timed`），
+//!   EAGAIN 与 EINTR 回到等待、不重置截止时间。整报语义与 errno 分类同无时限形态；到期时未发出报文。
+//!
 //! 这些 helper 都不保留指针，不改变数组长度，不修改进程信号配置（UDP 没有 SIGPIPE 路径）。
 
 use inkwell::types::BasicMetadataTypeEnum;
@@ -48,12 +54,15 @@ impl<'ctx> Natives<'ctx> {
     /// `i64 koven.net.send_to(i64 fd, ptr data, i64 length, i64 high, i64 low, i64 family_port)`，或
     /// NET3 的 `i64 koven.net.send_to_range(i64 fd, ptr data, i64 length, i32 start, i32 end, i64 high,
     /// i64 low, i64 family_port)`：区间形态先检查 `0 ≤ start ≤ end ≤ length`（越界返回 InvalidInput，
-    /// 不调用宿主），再把 `data[start, end)` 当作整个数组发送。
+    /// 不调用宿主），再把 `data[start, end)` 当作整个数组发送。SPEC-1044 的带时限形态
+    /// `koven.net.send_to_timed` 在区间形态的形参后再取 `i64 deadline`。
     pub(super) fn define_send_to(
         &self,
         llvm: &LlvmModule<'ctx>,
         ranged: bool,
+        timed: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        debug_assert!(ranged || !timed, "timed sends are ranged");
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
         let mut parameters: Vec<BasicMetadataTypeEnum<'ctx>> =
@@ -65,12 +74,15 @@ impl<'ctx> Natives<'ctx> {
         parameters.push(long.into());
         parameters.push(long.into());
         parameters.push(long.into());
+        if timed {
+            parameters.push(long.into());
+        }
         let function = self.function(
             llvm,
-            if ranged {
-                "koven.net.send_to_range"
-            } else {
-                "koven.net.send_to"
+            match (ranged, timed) {
+                (_, true) => "koven.net.send_to_timed",
+                (true, false) => "koven.net.send_to_range",
+                (false, false) => "koven.net.send_to",
             },
             long.fn_type(&parameters, false),
         );
@@ -111,7 +123,6 @@ impl<'ctx> Natives<'ctx> {
         let queried = block("queried");
         let mismatch = block("family_mismatch");
         let attempt = block("attempt");
-        let refused = block("sendto_failed");
         let returned = block("returned");
         let short = block("short_send");
         let sent = block("sent");
@@ -146,34 +157,53 @@ impl<'ctx> Natives<'ctx> {
         b.position_at_end(mismatch);
         self.return_status(b, self.constant(INVALID_INPUT))?;
 
-        b.position_at_end(attempt);
-        let count = self.call(
-            b,
-            self.sendto,
-            &[
-                fd.into(),
-                payload.into(),
-                length.into(),
-                self.constant(0).into(),
-                storage.into(),
-                address_length.into(),
-            ],
-            "count",
-        )?;
-        let error =
-            b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "sendto_error")?;
-        b.build_conditional_branch(error, refused, returned)?;
-
-        b.position_at_end(refused);
-        self.retry_on_interrupt_with(
-            b,
-            function,
-            attempt,
-            &[
-                (libc::EAFNOSUPPORT, INVALID_INPUT),
-                (libc::EMSGSIZE, DATAGRAM_TOO_LARGE),
-            ],
-        )?;
+        let overrides = [
+            (libc::EAFNOSUPPORT, INVALID_INPUT),
+            (libc::EMSGSIZE, DATAGRAM_TOO_LARGE),
+        ];
+        let send = |b: &Builder<'ctx>, flags: i32| {
+            self.call(
+                b,
+                self.sendto,
+                &[
+                    fd.into(),
+                    payload.into(),
+                    length.into(),
+                    self.constant(flags).into(),
+                    storage.into(),
+                    address_length.into(),
+                ],
+                "count",
+            )
+        };
+        // SPEC-1044：带时限形态先等可写（截止时间形参在区间形态的 8 个形参之后），就绪后一次不阻塞的
+        // sendto；EAGAIN／EINTR 回到等待。
+        let (call_block, retry) =
+            self.timed_prelude(b, function, attempt, fd, libc::POLLOUT, timed.then_some(8))?;
+        b.position_at_end(call_block);
+        let count = match retry {
+            Some(head) => {
+                let count = self.emit_nonblocking_send(b, function, fd, head, &overrides, |b| {
+                    send(b, libc::MSG_DONTWAIT)
+                })?;
+                b.build_unconditional_branch(returned)?;
+                count
+            }
+            None => {
+                let count = send(b, 0)?;
+                let error = b.build_int_compare(
+                    IntPredicate::SLT,
+                    count,
+                    long.const_zero(),
+                    "sendto_error",
+                )?;
+                let refused = block("sendto_failed");
+                b.build_conditional_branch(error, refused, returned)?;
+                b.position_at_end(refused);
+                self.retry_on_interrupt_with(b, function, attempt, &overrides)?;
+                count
+            }
+        };
 
         // 整报语义：宿主计数必须等于数组长度，否则不补发、报 Other。
         b.position_at_end(returned);
