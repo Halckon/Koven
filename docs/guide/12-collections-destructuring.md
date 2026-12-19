@@ -190,12 +190,13 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 
 #### 已启用的顺序容器操作一览
 
-以下为现行版本已启用的顺序容器内建成员与限制（`MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参；因容器 header 为内联独占 owner，对其执行变异操作需通过可变根，如 `var` 绑定或 `inout` 参数）：
+以下为现行版本已启用的顺序容器内建成员与限制（`Array` / `MutableList` 变异操作均要求独占 `Inout` receiver，且在存在活跃元素/容器借用时冲突，不接受额外类型实参；因容器 header 为内联独占 owner，对其执行变异操作需通过可变根，如 `var` 绑定或 `inout` 参数）：
 
 | 容器 | 成员 / 签名 | 契约与限制 |
 |---|---|---|
 | `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
 | `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `Array<T>` / `MutableList<T>` | `swap(i: Int, j: Int): Unit` | 就地交换 `0 <= i, j < size` 处的两个元素（零复制、零析构，支持 `MoveOnly`）；两下标相等且在界内为空操作，任一下标越界按 Abort 合同终止；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
 | `MutableList<T>` | `removeAt(index: Int): T` | 移出 `0 <= index < size` 位置的元素并按值交付；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` 实参标签） |
@@ -641,6 +642,7 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | `forEachIndexed` | `borrow fun <T> List<T>.forEachIndexed(action: (Int, T) -> Unit): Unit` | 同 `forEach`，另以 Borrow 交付从 `0` 起的索引（`View` 上为相对偏移） |
 | `any`、`all`、`none` | `borrow fun <T> List<T>.any(predicate: (T) -> Boolean): Boolean`（`all`、`none` 同形） | 按索引升序调用，结果一经确定即停止：`any` 遇首个 `true` 返回 `true`，`all` 遇首个 `false` 返回 `false`，`none` 遇首个 `true` 返回 `false`；空 receiver 依次为 `false`、`true`、`true` |
 | `count` | `borrow fun <T> List<T>.count(predicate: (T) -> Boolean): Int` | 对每个元素恰调用一次，返回结果为 `true` 的次数 |
+| `first`、`last` | `borrow fun <T> List<T>.first(): borrow T from this`（`last` 同形） | 返回首/尾元素的只读借用（O(1)，不复制或 retain）；空容器或空 `View` 按既定越界 Abort 合同终止（`index out of bounds`）；遵循普通借用结果规则，借用存活期间阻止同一容器的移动或变异 |
 
 - `contains`/`indexOf` 的 `element` 是 Borrow 实参，不消费调用者的值；比较两侧均以 Borrow 读取。
 - `fold` 的累加器沿 owned 交接（`own initial`、`(own R, T) -> R`），本版另限 `R : Copyable`；
@@ -657,6 +659,14 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | `isEmpty`、`isNotEmpty` | `borrow fun <K : Hashable, V> Map<K, V>.isEmpty(): Boolean`（`isNotEmpty` 同形） | 分别等价于 `size == 0`、`size != 0` |
 | `forEach` | `borrow fun <K : Hashable, V> Map<K, V>.forEach(action: (K, V) -> Unit): Unit` | 按[插入顺序](#整数-range-与-map-的独立迭代合同)对每个条目恰调用一次，键与值都以 Borrow 交付（与 `for ((key, value) in map)` 的分量借用相同）；nullable `V` 交付槽内可为 `null` 的值 |
 | `containsKey` | `borrow fun <K : Hashable, V> Map<K, V>.containsKey(key: K): Boolean` | 仅为既有 `map.contains(key)` 的别名，结果与借用效果完全相同 |
+
+### 原地可变集合算法
+
+`package koven.algorithms`（须显式 import）另通过 `inout` [可信扩展声明](05-declarations-callables.md#可信扩展声明)发布以下原地算法（复用既有 `size` 与 `swap(i, j)` 原语实现；receiver 要求可变根，如 `var` 绑定或 `inout` 参数，否则报 L0134；存在活跃借用时冲突报 L0135）：
+
+| 成员 | 签名 | 合同 |
+|---|---|---|
+| `reverse` | `inout fun <T> Array<T>.reverse(): Unit`、`inout fun <T> MutableList<T>.reverse(): Unit` | 就地反转元素顺序（零复制、零析构，支持 `MoveOnly`）；空或单元素容器为空操作 |
 
 ### 回调合同
 
@@ -679,6 +689,6 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 ### 非目标
 
-`filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`、`swap`）、
-借用结果的 `first`/`last`、`MoveOnly` 累加器的 `fold`、
+`filter`、`sorted()`、`reversed()`、其余原地算法（`sort` 系列、`retainAll`/`removeAll`）、
+`MoveOnly` 累加器的 `fold`、
 `String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。

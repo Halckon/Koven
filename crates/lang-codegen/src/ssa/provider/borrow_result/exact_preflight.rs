@@ -1,6 +1,16 @@
 //! Exact producer, independent callback, and post-loan expression checks.
 use super::*;
 
+pub(super) fn trusted_receiver_borrow(
+    callable: &UnitCallableSignature,
+    contract: lang_frontend::type_checking::BorrowReturnContract,
+) -> bool {
+    contract.origin() == BorrowReturnOrigin::Receiver
+        && callable
+            .trusted_extension()
+            .is_some_and(|ext| ext.receiver_mode() == ParameterMode::Borrow)
+}
+
 pub(super) fn checked_indexed_declaration(
     file: &ParsedFile,
     names: &ValidatedCompilationUnitNames,

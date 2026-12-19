@@ -493,3 +493,69 @@ pub(super) fn is_mutable_owner(module: &Module, function: &Function, owner: Enti
         )
     })
 }
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_container_swap(
+    module: &Module,
+    function: &Function,
+    owner: EntityId,
+    first_index: ValueId,
+    second_index: ValueId,
+    aliases: &AliasRoots,
+    reborrows: &ReborrowDependencies,
+    state: &BlockState,
+    location: VerifyLocation,
+    origin: &crate::ssa::model::Origin,
+    errors: &mut Vec<VerifyError>,
+) {
+    for index in [first_index, second_index] {
+        require_value(
+            module,
+            function,
+            index,
+            state,
+            location.clone(),
+            origin,
+            errors,
+        );
+    }
+    match owner {
+        EntityId::Value(owner) => {
+            if require_value(
+                module,
+                function,
+                owner,
+                state,
+                location.clone(),
+                origin,
+                errors,
+            ) && has_any_value_loan(owner, aliases, state)
+            {
+                errors.push(error(
+                    VerifyErrorKind::OwnerLoanConflict { value: owner },
+                    location,
+                    origin,
+                ));
+            }
+        }
+        EntityId::Loan(loan) => {
+            if !state.loans.contains(&loan) {
+                errors.push(error(
+                    VerifyErrorKind::LoanInactive { loan },
+                    location,
+                    origin,
+                ));
+            } else if let Some(dependent) = reborrows.active_descendant(loan, aliases, state) {
+                errors.push(error(
+                    VerifyErrorKind::LoanDependencyActive {
+                        parent: loan,
+                        dependent,
+                    },
+                    location,
+                    origin,
+                ));
+            }
+        }
+        EntityId::Place(_) => unreachable!("operation contract rejects a place owner"),
+    }
+}

@@ -10,6 +10,7 @@ pub struct TrustedExtensionBinding<C, T> {
     source: SourceId,
     callable: C,
     receiver_type: T,
+    receiver_mode: super::ParameterMode,
     receiver_span: Span,
     is_property: bool,
 }
@@ -21,6 +22,7 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
         source: SourceId,
         callable: C,
         receiver_type: T,
+        receiver_mode: super::ParameterMode,
         receiver_span: Span,
         is_property: bool,
     ) -> Option<Self> {
@@ -32,6 +34,7 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
             source,
             callable,
             receiver_type,
+            receiver_mode,
             receiver_span,
             is_property,
         })
@@ -55,10 +58,10 @@ impl<C: Copy, T: Copy> TrustedExtensionBinding<C, T> {
         self.receiver_type
     }
 
-    /// 可信扩展 receiver 一律以 Borrow 交付。
+    /// 返回可信扩展 receiver 的交付模式（`Borrow` 或限 `Array`/`MutableList` 的 `Inout`）。
     #[must_use]
     pub const fn receiver_mode(self) -> super::ParameterMode {
-        super::ParameterMode::Borrow
+        self.receiver_mode
     }
 
     /// 返回 receiver 类型的可追溯源码区间。

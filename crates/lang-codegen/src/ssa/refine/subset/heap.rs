@@ -578,13 +578,20 @@ impl Checker<'_, '_> {
             && self.symbol_type(symbol).is_some_and(|ty| {
                 self.storage_type(ty) && self.expression_type_of(value_id) == Some(ty)
             })
-            && self.inputs.owned.loans().iter().any(|loan| {
+            && (self.inputs.owned.loans().iter().any(|loan| {
                 loan.call() == call
                     && loan.argument() == value_id
                     && loan.kind() == lang_frontend::ownership_checking::LoanKind::Exclusive
                     && matches!(loan.target(), lang_frontend::ownership_checking::UnitLoanTarget::Place(place)
                         if place.is_root() && place.root() == symbol)
-            })
+            }) || self.inputs.owned.receiver_fact(call).is_some_and(|fact| {
+                fact.source()
+                    == lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(value_id)
+                    && fact.kind()
+                        == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::ExclusiveLoan
+                    && matches!(fact.target(), lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place)
+                        if place.is_root() && place.root() == symbol)
+            }))
     }
 
     pub(super) fn direct_place_symbol(
@@ -601,6 +608,9 @@ impl Checker<'_, '_> {
                 .ok()?;
             match node.payload() {
                 Expression::Name => return self.reference(expression),
+                Expression::This if self.inputs.receiver.is_none() => {
+                    return self.reference(expression);
+                }
                 Expression::Group { expression: inner } => expression = *inner,
                 _ => return None,
             }

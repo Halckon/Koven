@@ -279,7 +279,8 @@ impl RuntimeRequirements {
                     }
                     Operation::ContainerRemoveAt { .. }
                     | Operation::ContainerRemoveFirst { .. }
-                    | Operation::ContainerRemoveLast { .. } => {
+                    | Operation::ContainerRemoveLast { .. }
+                    | Operation::ContainerSwap { .. } => {
                         requirements.needs_abort = true;
                     }
                     Operation::ContainerReplace { owner, .. } => {

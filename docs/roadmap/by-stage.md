@@ -16,12 +16,12 @@
 | P0 止血 | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 2 | 8 | 0 | 0 | 0 | 0 | 10 |
-| P3 语言增量 | 19 | 6 | 0 | 1 | 0 | 0 | 26 |
+| P3 语言增量 | 20 | 5 | 0 | 1 | 0 | 0 | 26 |
 | P4 文本与 IO | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 2 | 3 | 1 | 1 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
 
-v1 范围内 84 项（必做 75，其中已交付 52）；X 阶段只列边界，不计入 v1。
+v1 范围内 84 项（必做 75，其中已交付 53）；X 阶段只列边界，不计入 v1。
 
 ## 最近一次实测
 
@@ -152,7 +152,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ✅ 已交付 | L13 | Map 插入序借用遍历（D8） | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0331](../archive/specs/0331-map-borrowed-iteration.md) | Map 双分量借用遍历已交付；单文件“局部声明夹在 put 与 for 之间”失败随 E2 消失。 |
 | ✅ 已交付 | L13b | MutableMap.consume 整体移交为只读 Map | v1 必做 | 集合与迭代 | 已定义 | 2,3,4 | [0291](../specs/active/0291-readonly-map-construction.md) | consume 已交付；SPEC-0291 §19 泛型 produce<T> 返回值 consume() 双入口闭合已在本机 macOS arm64 验证通过（远端 CI 待验）。 |
 | ✅ 已交付 | L15 | while 保守流事实：条件为真的 body 事实与写入/回边/break 失效 | v1 必做 | 控制流 | 已定义 | 2 | [0330](../archive/specs/0330-while-conservative-flow.md) | while 保守流事实已交付；`while (x != null)`（Int?，v13）已随 SPEC-0350 通过。 |
-| ◐ 部分 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | v1 必做 | 集合与迭代 | 已定义 | 2,3,4,5 | [0972](../archive/specs/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 S1 与 N04。Guide v0.91 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 已交付；first/last 仍待批次 C。 |
+| ✅ 已交付 | L16 | 同步、非逃逸 Borrow 回调的 forEach 与 List/Map 高层基础 API | v1 必做 | 集合与迭代 | 已定义 | 2,3,4,5 | [0972](../archive/specs/0972-foreach-high-level-api.md) [collection-api-followups](../proposals/collection-api-followups.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | 依赖 S1 与 N04。Guide v0.91 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 已交付；批次 C 的 Array/List/MutableList/View `first()`/`last()`（`borrow T from this`，含可信扩展借用返回准入与可信 View 下标）已在本机 macOS arm64 单文件/项目双入口验收通过，双宿主 CI 待验。 |
 | ✅ 已交付 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | v1 必做 | 空安全与错误值 | 已定义 | 2 | [0570](../archive/specs/0570-result-must-use.md) | PR #513 的最终双宿主 CI 已通过。传播由 N08 单独验收。 |
 | ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | v1 必做 | 类型、泛型与声明 | 已定义 | 1,2 | [0392](../specs/active/0392-compiler-layered-review.md) [12-collections-destructuring](../guide/12-collections-destructuring.md#解构与-componentn) | D15 已启用。SPEC-0392 §61、§62 和 §64 验收字段名绑定、可见性及退役自动 componentN。PR #512 的 macOS 和 Linux 均以单文件、项目两布局通过逆序正例 z09 和丢弃拒例 z04。 |
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | v1 必做 | 类、接口与成员 | 需新增 | 1,2 | [0342](../archive/specs/0342-companion-block-syntax.md) | — |

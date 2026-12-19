@@ -68,11 +68,13 @@ impl Checker<'_, '_> {
                 .reference(root)
                 .is_some_and(|symbol| self.known.contains(&symbol)),
             Expression::This => {
-                self.reference(root).is_none()
-                    && self
-                        .inputs
-                        .receiver
-                        .is_some_and(|receiver| receiver.mode == ParameterMode::Borrow)
+                self.reference(root)
+                    .is_some_and(|symbol| self.known.contains(&symbol))
+                    || (self.reference(root).is_none()
+                        && self
+                            .inputs
+                            .receiver
+                            .is_some_and(|receiver| receiver.mode == ParameterMode::Borrow))
             }
             _ => false,
         }
@@ -162,6 +164,7 @@ impl Checker<'_, '_> {
                         let recv_ty = self.c(receiver.ty());
                         let recv_expr = recv.expression();
                         if !(self.borrowed_move_only_name(recv_expr, recv_ty)
+                            || self.short_range_argument(recv_expr, recv_ty)
                             || self.result_place(recv_expr)
                             || self.expression(recv_expr))
                         {
@@ -229,6 +232,27 @@ impl Checker<'_, '_> {
                 .forwarded_source(id)
                 .copied()
                 .is_some_and(|source| self.result_call(actual, source)),
+            Expression::Index { .. } => {
+                let element = self
+                    .inputs
+                    .typed
+                    .element_place(id)
+                    .map(|d| (d.receiver(), d.index()))
+                    .or_else(|| {
+                        self.inputs
+                            .typed
+                            .range_element_place(id)
+                            .map(|d| (d.receiver(), d.index()))
+                    });
+                element.is_some_and(|(receiver, index)| {
+                    receiver.source_unit() == self.inputs.source_unit
+                        && index.source_unit() == self.inputs.source_unit
+                        && self
+                            .reference(receiver.expression())
+                            .is_some_and(|symbol| self.known.contains(&symbol))
+                        && self.expression(index.expression())
+                })
+            }
             _ => false,
         };
         self.migrated |= ok;

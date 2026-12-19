@@ -55,3 +55,20 @@ fun <T> dropLast(source: View<T>, count: Int): View<T> from source {
 borrow fun <T> List<T>.dropLast(count: Int): View<T> from this = dropLast(this, count)
 
 borrow fun <T> View<T>.dropLast(count: Int): View<T> from this = dropLast(this, count)
+
+// First and last element borrows for sequential containers and ranges.
+borrow fun <T> Array<T>.first(): borrow T from this = this[0]
+
+borrow fun <T> Array<T>.last(): borrow T from this = this[this.size - 1]
+
+borrow fun <T> List<T>.first(): borrow T from this = this[0]
+
+borrow fun <T> List<T>.last(): borrow T from this = this[this.size - 1]
+
+borrow fun <T> MutableList<T>.first(): borrow T from this = this[0]
+
+borrow fun <T> MutableList<T>.last(): borrow T from this = this[this.size - 1]
+
+borrow fun <T> View<T>.first(): borrow T from this = this[0]
+
+borrow fun <T> View<T>.last(): borrow T from this = this[this.size - 1]

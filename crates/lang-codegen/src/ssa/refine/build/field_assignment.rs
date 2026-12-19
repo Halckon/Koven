@@ -163,7 +163,7 @@ impl Builder<'_, '_> {
     /// SPEC-0952：为成员路径 `root.f1...fn` 从根开始逐层取得独占借用。
     /// 根沿用单层规则（局部借出、Inout 参数或 receiver 的既有借用），其后每层是
     /// `ExclusiveHeapFieldLoan`；返回顺序即获取顺序，调用方须逆序结束。
-    fn nested_owner_loans(
+    pub(in crate::ssa::refine::build) fn nested_owner_loans(
         &mut self,
         receiver: ExpressionId,
         span: Span,

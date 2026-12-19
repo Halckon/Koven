@@ -28,5 +28,5 @@ Set、开放Iterator/Iterable与视图分别选定，不捆入Map基础能力。
 
 ## 元素对换（2026-11-10 增补）
 
-用户已同意为 `Array` 与 `MutableList` 增加成员 `swap(i, j)`，用于 `MoveOnly` 元素的堆调整与原地排序（来源：[数据结构适配性检验](evolution-05-data-structure-fitness.md) §4 的 G5）。
-倾向：两下标相等时为空操作；越界按现行元素访问的规则处理。签名、诊断与验收由对应 Spec 确定，本条不构成启用。
+**状态：已启用。** 用户已同意为 `Array` 与 `MutableList` 增加成员 `swap(i, j)`，用于 `MoveOnly` 元素的堆调整与原地排序（来源：[数据结构适配性检验](evolution-05-data-structure-fitness.md) §4 的 G5）。
+该能力已在 [Guide 12](../guide/12-collections-destructuring.md#已启用的顺序容器操作一览) 启用，规范细则以 Guide 12 为准。

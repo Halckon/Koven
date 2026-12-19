@@ -185,6 +185,11 @@ impl BodyChecker<'_> {
             .element_places
             .iter()
             .any(|place| place.expression() == expression)
+            || self
+                .parts
+                .range_element_places
+                .iter()
+                .any(|place| place.expression() == expression)
         {
             return ExpressionCategory::Place;
         }

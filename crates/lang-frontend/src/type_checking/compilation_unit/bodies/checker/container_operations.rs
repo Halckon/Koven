@@ -2,6 +2,8 @@
 
 #[path = "container_members.rs"]
 mod container_members;
+#[path = "container_swap.rs"]
+mod container_swap;
 
 use crate::{
     ast::{ExpressionId, TypeRefId},

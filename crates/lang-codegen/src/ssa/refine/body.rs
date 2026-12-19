@@ -462,6 +462,12 @@ pub(super) enum ROp {
         index: Slot,
         value: Slot,
     },
+    /// Swaps elements at `first_index` and `second_index` of a mutable container `owner`.
+    ContainerSwap {
+        owner: Slot,
+        first_index: Slot,
+        second_index: Slot,
+    },
     /// Generates a runtime-length `Array<T>` or `List<T>` of `length` from `initializer`.
     ContainerGenerateBorrowed {
         container: SsaTypeId,
