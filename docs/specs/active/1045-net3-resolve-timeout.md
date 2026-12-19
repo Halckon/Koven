@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-1032、SPEC-1034、SPEC-1044 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md) |
-| 阻塞项 | Guide 启用待用户；Kani 与 macOS 待 CI |
+| 阻塞项 | Guide 启用待用户 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 启用时是：新增 `SocketAddr.resolve(host, port, timeout)`；带时限 `connectHost` 的解析受时限约束。不新增 `NetErrorKind` case |
 | 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），尚未开 PR |
@@ -81,8 +81,8 @@
       应答的查询同样到期且进程正常退出；100 ms 的查询、3 s 时限时解析成功并连上。
 - [x] `conformance::net_timed` 非正时长计数迹线含 `getaddrinfo=0 thread=0`。
 - [x] Linux ASan／LSan：timeout 程序集 10 程序 × 两入口 20／20 干净。
-- [ ] macOS：`net_timeout`、`net_timeout_leaks`（10 程序）与运行时注入：待 CI。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签 61）：待 CI。
+- [x] macOS：`net_timeout`、`net_timeout_leaks`（10 程序 0 泄漏）与运行时注入（3 个 `resolve_timed` 测试）：CI 通过（§10）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（标签 61）：CI 通过（§10）。
 - [ ] Guide 13／15 启用（下一个空号）：待用户。
 
 ## 6. 技术方案与边界
@@ -98,7 +98,7 @@
 
 1. [x] 原语、SSA、runtime、注入测试 → `runtime::net`、`resolve_timed_tests`
 2. [x] 标准源重载、`connectHost` 解析段、端到端与解析到期测试 → `native_cli net_`
-3. [ ] 两宿主证据（macOS、Kani）→ 待 CI
+3. [x] 两宿主证据（macOS、Kani）→ CI 通过
 4. [ ] Guide 启用 → 待用户
 
 ## 8. 提交计划
@@ -129,4 +129,5 @@
 | `phase2_replay`、`loan_kernel/rust`（`--offline`） | 567、124 passed，0 failed | — |
 | Linux ASan／LSan（timeout 程序集导出后按 `check_clean_llvm` 手动编译运行） | 20／20：10 程序 × 单文件／项目，均干净 | — |
 | `cargo fmt --all -- --check`、`cargo clippy --locked -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings`、`check_docs.py`、`check_rust_sizes.py --base origin/main` | 通过 | — |
-| macOS、Kani | 未运行 | **待 CI** |
+| 完整 CI（workflow_dispatch run 50520228725，头 `975e85c9a`） | 19 作业成功、1 个按条件跳过。macOS Targeted Tests：`net_timeout` 13 例（含 `timeout_resolve`）、`net_timeout_leaks`（10 程序 × 两入口 0 泄漏）、`resolve_timed` 3 个运行时测试通过；pf 步骤打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391` | — |
+| Kani（Parser Formal F6 run 50520230510）、Kernel Prototype（run 50520232415） | 均成功 | — |
