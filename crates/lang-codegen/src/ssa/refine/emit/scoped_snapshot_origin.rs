@@ -57,6 +57,7 @@ impl Emitted {
                     .or_insert(Some(instruction.id));
             }
         }
+        let mut used_ingresses = BTreeSet::new();
         for &(formation, plan) in &self.0 {
             let invalid = || error(LoweringErrorKind::InvalidModel, plan.span);
             let Some(&EntityId::Value(initializer)) = definitions.get(&plan.initializer) else {
@@ -75,6 +76,10 @@ impl Emitted {
                 relay: plan.relay,
                 thunk: plan.thunk,
             };
+            // Distinct physical formations may not claim the same written delivery.
+            if !used_ingresses.insert(origin.ingress) {
+                return Err(invalid());
+            }
             let Some(instruction) = function.instructions.get_mut(formation.index()) else {
                 return Err(invalid());
             };

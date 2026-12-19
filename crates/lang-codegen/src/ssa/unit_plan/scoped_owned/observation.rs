@@ -244,9 +244,12 @@ fun main(): Unit {
         );
     }
 
-    #[test]
-    fn scalar_relay_verifier_rejects_delivery_to_other_valid_relay() {
-        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+    fn twin_scalar_relays() -> (
+        crate::ssa::model::Program,
+        crate::ssa::model::FunctionId,
+        [crate::ssa::model::FunctionId; 2],
+    ) {
+        use crate::ssa::verify::verify_program;
 
         const TWO_RELAYS: &str = r#"fun terminalA(own task: move () -> Unit) { val used = task() }
 fun terminalB(own task: move () -> Unit) { val used = task() }
@@ -257,20 +260,20 @@ fun second(): Int { return 27 }
 fun main(): Unit {
     val a = first()
     val cbA: move () -> Unit = move { println("${a}") }
-    relayA(cbA)
     val b = second()
     val cbB: move () -> Unit = move { println("${b}") }
+    relayA(cbA)
     relayB(cbB)
 }
 "#;
         let unit = UnitSource::analyze("scoped-relay-source-delivery.ko", TWO_RELAYS).unwrap();
         unit.assert_frontend_clean();
-        let (mut program, entry) = unit
+        let (program, entry) = unit
             .lower_entry(unit.declaration("main", SymbolKind::Function))
             .expect("two independent ordinary scoped relays");
         verify_program(&program).unwrap();
 
-        let module = program.module_mut(entry.module()).unwrap();
+        let module = program.module(entry.module()).unwrap();
         let relay = [".relayA.d", ".relayB.d"].map(|stem| {
             module
                 .functions
@@ -279,6 +282,13 @@ fun main(): Unit {
                 .unwrap()
                 .id()
         });
+        (program, entry, relay)
+    }
+
+    #[test]
+    fn scalar_relay_verifier_rejects_delivery_to_other_valid_relay() {
+        let (mut program, entry, relay) = twin_scalar_relays();
+        let module = program.module_mut(entry.module()).unwrap();
         let driver = module.function_mut(entry).unwrap();
         let mut changed = 0;
         // All closures, capture operands, packs and in-block positions remain
@@ -292,7 +302,81 @@ fun main(): Unit {
             }
         }
         assert_eq!(changed, 2);
-        let failure = verify_program(&program).expect_err("whole closure at wrong written ingress");
+        require_wrong_relay_rejection(&program, relay);
+    }
+
+    #[test]
+    fn scalar_relay_verifier_rejects_exchanged_intact_pack_payloads() {
+        use crate::ssa::model::Definition;
+
+        let (mut program, entry, relay) = twin_scalar_relays();
+        let driver = program
+            .module_mut(entry.module())
+            .unwrap()
+            .function_mut(entry)
+            .unwrap();
+        let packs = driver
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction.operation {
+                Operation::PackScopedOwningCallable { payload } => Some((instruction.id, payload)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [(first, a), (second, b)] = packs.as_slice() else {
+            panic!("two independent owned packs");
+        };
+        assert_ne!(a, b);
+        let first_pack = driver.instruction(*first).unwrap();
+        assert_eq!(first_pack.block, driver.instruction(*second).unwrap().block);
+        let block = driver.block(first_pack.block).unwrap();
+        let position = |id| {
+            block
+                .instructions
+                .iter()
+                .position(|&row| row == id)
+                .unwrap()
+        };
+        for payload in [*a, *b] {
+            let Definition::InstructionResult { instruction, .. } =
+                driver.entity(EntityId::Value(payload)).unwrap().definition
+            else {
+                panic!("real authored formation");
+            };
+            let formation = driver.instruction(instruction).unwrap();
+            assert_eq!(formation.block, block.id);
+            assert!(matches!(
+                formation.operation,
+                Operation::ClosureConstruct { .. }
+            ));
+            assert!(position(instruction) < position(*first));
+            assert!(position(instruction) < position(*second));
+        }
+
+        // Exchange entire ClosureConstruct results, not the captures or call
+        // destinations. Both definitions dominate both uses and remain linear.
+        driver.instructions[first.index()].operation =
+            Operation::PackScopedOwningCallable { payload: *b };
+        driver.instructions[second.index()].operation =
+            Operation::PackScopedOwningCallable { payload: *a };
+        require_wrong_relay_rejection(&program, relay);
+    }
+
+    fn require_wrong_relay_rejection(
+        program: &crate::ssa::model::Program,
+        relay: [crate::ssa::model::FunctionId; 2],
+    ) {
+        use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+
+        let failure = verify_program(program).expect_err("whole closure at wrong written ingress");
+        assert!(
+            !failure.errors.iter().any(|error| matches!(
+                error.kind,
+                VerifyErrorKind::UseBeforeDefinition { .. }
+                    | VerifyErrorKind::NonDominatingUse { .. }
+            )),
+            "{failure:?}"
+        );
         for relay in relay {
             assert!(
                 failure.errors.iter().any(|error| matches!(
