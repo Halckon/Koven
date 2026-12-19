@@ -738,7 +738,7 @@ fn lowers_while_loop_break_continue_and_nested_loop_targets_unit_comparison() {
 }
 
 #[test]
-fn unit_elvis_keeps_the_unsupported_valued_return_out_of_missing_facts() {
+fn unit_elvis_lowers_valued_return_inside_short_circuit_condition() {
     let source = "fun choose(left: Boolean?): Int {
         var x: Int? = 7
         if (x != null && (left ?: return 0)) { return x }
@@ -746,17 +746,9 @@ fn unit_elvis_keeps_the_unsupported_valued_return_out_of_missing_facts() {
     }";
     let unit = analyze(source);
     let declaration = unit.declaration("choose", SymbolKind::Function);
-    let error = unit
+    let (program, _) = unit
         .lower_entry(declaration)
-        .err()
-        .expect("known native boundary: valued return inside a short-circuit condition");
-    assert_eq!(
-        error.kind,
-        super::LoweringErrorKind::UnsupportedNode,
-        "{error:?}"
-    );
-    assert_eq!(
-        error.span.and_then(|span| unit.sources().slice(span).ok()),
-        Some("left ?: return 0")
-    );
+        .expect("diverging Elvis inside short-circuit condition now lowers");
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
 }
