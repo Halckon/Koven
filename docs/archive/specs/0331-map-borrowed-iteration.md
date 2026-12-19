@@ -10,7 +10,7 @@
 | 基线 | PR117 正常合并后的 main `864b6423849156c36fdad5e342cbf4bd09c3868d`，tree `031f2ddf2e0dce4a5797b3e005bb11942f94fa52` |
 | 分支 | `feature/spec-0331-map-borrowed-iteration` |
 | 批准依据 | 用户同意 PR117 正常合并并保留分支，随后以新 Spec 推进 Map 借用遍历 |
-| 前置 Spec | [SPEC-0291 插入序共享存储与 consume](../../specs/active/0291-readonly-map-construction.md)，只承接已交付能力，不将其 active 待项改记完成 |
+| 前置 Spec | [SPEC-0291 插入序共享存储与 consume](0291-readonly-map-construction.md)，只承接已交付能力，不将其 active 待项改记完成 |
 | 语言规范 | [Guide12 Map 独立迭代合同](../../guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)、[provider 清理](../../guide/12-collections-destructuring.md#source-loan退出清理与冲突) |
 | 影响范围 | frontend typed/ownership、typed SSA/verifier、LLVM、普通与 CI-only 测试 |
 | 语言语义变更 | 否 |
@@ -1382,7 +1382,7 @@ Rust真实0通过/1失败/0忽略，finally逐字恢复。未执行本机故障�
   `5e5c21bed555beca0b04c94b0c8002a4c3b548835fbb106e373a0ecfa47c87b3`。
   首次编译两错、query的CFG/Span误断及wrapper helper eager索引越界均保留原失败；不把它们算支持。
 - 原direct泛型六源12观察仍9成功、3条Single Map在callee `result.consume()` Unsupported，
-  noFor同样失败。完整原source/golden保为真实fixture及身份断言，硬成功归属[0291 §19](../../specs/active/0291-readonly-map-construction.md#19-0331-收尾发现的独立泛型-consume-前置2026-10-19)；
+  noFor同样失败。完整原source/golden保为真实fixture及身份断言，硬成功归属[0291 §19](0291-readonly-map-construction.md#19-0331-收尾发现的独立泛型-consume-前置2026-10-19)；
   新wrapper不是改写这些原输入，也不表示一般泛型consume支持。
 - 原共享调用12源在main `a2a7e4b`、备份 `60512fda`、固定 `91e8be08` 三个独立target各24观察，
   共72观察；每头3个noFor Unit严格native，共9次。无For实际结果逐字一致，本有界集合没有

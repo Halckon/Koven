@@ -80,10 +80,10 @@
 | `SPEC-0350` | [0350-ownership-refinement-nullable-pilot.md](../docs/archive/specs/0350-ownership-refinement-nullable-pilot.md) | `archived` | 7 | `run_ok`: 7 | `p14_nullable`, `p14b_nullable_simple`, `p14c_nullable_int`, `q05_nullable_param`, `v03_join_nullable`, `v13_while_nullable_int`, `x02_string_nullable_return` |
 | `SPEC-0355` | [0355-abort-output.md](../docs/archive/specs/0355-abort-output.md) | `archived` | 3 | `runtime_abort`: 3 | `p04_overflow`, `p45_abort_message`, `v12_convert_abort` |
 | `SPEC-0356` | [0356-refine-when-family.md](../docs/archive/specs/0356-refine-when-family.md) | `archived` | 8 | `run_ok`: 8 | `e01_enum_when_bool_return`, `e02_enum_when_stmt_println`, `e03_enum_when_bool_val`, `p08_when_int`, `p49_when_enum_no_payload`, `p50_enum_method`, `v16_when_in_range`, `v19_stmt_when_mixed` |
-| `SPEC-0357` | [0357-string-when-ownership-facts.md](../docs/specs/active/0357-string-when-ownership-facts.md) | `active` | 1 | `run_ok`: 1 | `p41_when_string` |
+| `SPEC-0357` | [0357-string-when-ownership-facts.md](../docs/archive/specs/0357-string-when-ownership-facts.md) | `archived` | 1 | `run_ok`: 1 | `p41_when_string` |
 | `SPEC-0358` | [0358-refine-assignment-inout.md](../docs/archive/specs/0358-refine-assignment-inout.md) | `archived` | 3 | `run_ok`: 3 | `p12b_class_field_assign`, `p12c_inout_param`, `q09_inout_class_param` |
 | `SPEC-0359` | [0359-refine-rc.md](../docs/archive/specs/0359-refine-rc.md) | `archived` | 1 | `run_ok`: 1 | `p22_rc` |
-| `SPEC-0360` | [0360-string-when-refinement.md](../docs/specs/active/0360-string-when-refinement.md) | `active` | 1 | `run_ok`: 1 | `p41_when_string` |
+| `SPEC-0360` | [0360-string-when-refinement.md](../docs/archive/specs/0360-string-when-refinement.md) | `archived` | 1 | `run_ok`: 1 | `p41_when_string` |
 | `SPEC-0361` | [0361-refine-generic-value-class.md](../docs/archive/specs/0361-refine-generic-value-class.md) | `archived` | 1 | `run_ok`: 1 | `t03_vmethod_generic` |
 | `SPEC-0364` | [0364-refine-closures.md](../docs/archive/specs/0364-refine-closures.md) | `archived` | 4 | `run_ok`: 4 | `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `q02_lambda_arg_inline` |
 | `SPEC-0368` | [0368-text-byte-foundation.md](../docs/archive/specs/0368-text-byte-foundation.md) | `archived` | 1 | `run_ok`: 1 | `p16b_result_string` |

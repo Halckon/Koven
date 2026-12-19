@@ -2,17 +2,18 @@
 
 > **性质**：实现事实 · **状态**：current · **读取时机**：修改 `koven.algorithms` 只读集合算法或其标准源授权时 · **唯一真源**：`lang-std` 源码、CLI 宿主与测试
 
-`lang-std/koven/algorithms/transforms.ko`（[SPEC-0980](../archive/specs/0980-collection-algorithms-batch-a.md)）在
-Array/List/MutableList/View 上各声明 `map`、`fold`、`contains`、`indexOf` 可信扩展。CLI 宿主把它追加在全部常驻标准源之后，
-既有 descriptor 位置不变，只授予范围扩展身份（即可信扩展来源），不授予范围 producer 或文本原语。
+[SPEC-0980](../archive/specs/0980-collection-algorithms-batch-a.md) 的四类 receiver 都有
+`map`、`fold`、`contains`、`indexOf`。`transforms.ko` 只取得可信扩展身份。
+[View.map](../archive/specs/1050-view-map-initializer.md) 位于已获范围下标权限的 `ranges.ko`，
+直接借用 `this[index]`。导入规则不变，普通源码不能依此使用视图下标或存储视图。
 
-- fold/contains/indexOf 把 receiver 作普通 Borrow 实参转发给私有顶层 helper 迭代：native 尚不接受以扩展 receiver
-  `this` 作 `for` 源。contains 复用 indexOf 的 helper（`>= 0`）。
-- View 没有索引读取原语，`View.map` 在初始化闭包里以同包 `drop` 取得子视图的首元素。
-- 可信扩展的 receiver 模板也参与 lambda 结果补解第二段的部分解（与第一段同源），`map` 的 `R` 由此得出。
-- native：fold/contains/indexOf 四种 receiver 已运行。`map` 的初始化闭包须捕获函数形参 `transform`，而
-  [捕获 Fn 的环境尚无 concrete ABI](callable-instance-plans.md)；泛型被调方的可变捕获回调也无 ABI；
-  两者都在 build 时结构化报 UnsupportedNode，见[已知限制](../tutorials/known-limitations.md)。
+- `fold`、`contains`、`indexOf` 把 receiver 作为 Borrow 实参转交私有顶层函数。`contains` 检查 `indexOf` 的结果是否非负。
+- 可信扩展的 receiver 模板参与 lambda 结果类型补解。`map` 通过同步列表初始化器按升序调用回调，
+  对非零起点使用视图相对下标。源元素保持共享借用，回调返回的新元素归结果列表所有。
+- 验证器按 SSA 实际用途检查初始化闭包的两个共享捕获、唯一同步调用和环境的使用范围。
+  只有通过检查的范围引用和闭包槽位可用。转发、逃逸、复用环境、复用引用和 owned 捕获仍被拒绝。
+  旧 F6 的通用槽位禁用证明未覆盖此例外，直接证据为 [SSA 正反例](../../crates/lang-codegen/src/ssa/range_lowering_tests/view_initializer.rs)。
+- 修改外部计数器的回调仍有[原生限制](../tutorials/known-limitations.md)。
 
 ## 顺序容器包含性
 

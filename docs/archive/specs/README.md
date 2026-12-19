@@ -1,5 +1,18 @@
 # 完成 Specs
 
+- [SPEC-1051](1051-nullable-string-when.md)：可空 String 的多分支 when 与比较清理。
+- [SPEC-1050](1050-view-map-initializer.md)：同步列表初始化器中的 View.map 与视图捕获边界。
+- [SPEC-1047](1047-v1-value-and-io.md)：可空标量相等、文件写入错误、浮点进程入口和运行目录的定向验收。
+- [SPEC-1044](1044-net3-remaining-timeouts.md)：区间读写、connectHost 与 UDP 发送时限及输入错误优先级。
+- [SPEC-0360](0360-string-when-refinement.md)：String when 的字面量消费、p41 与混合调用清理。
+- [SPEC-0357](0357-string-when-ownership-facts.md)：String subject 的 Unit 清理事实与 21 项双宿主复核。
+
+- [SPEC-1034](1034-net3-timeouts-runtime.md)：socket 时限、非阻塞等待和两宿主超时验证。
+- [SPEC-1031](1031-net3-udp-connect-range-write.md)：已连接 UDP 与区间读写，双宿主、IPv6、macOS 泄漏与 Kani 证据。
+- [SPEC-0805](0805-preview-offline-verification.md)：双宿主 Preview 归档与独立安装的离线核验。
+- [SPEC-0750](0750-formal-release-lifecycle-gate.md)：正式候选必须包含两个宿主的版本管理前后状态。
+- [SPEC-0291](0291-readonly-map-construction.md)：只读 Map 插入序存储与消费移交，六份泛型实参源码通过双宿主的两种入口。
+
 - [SPEC-1022](1022-e3-loop-borrow-locals-native.md)：E3 循环体内借用局部（R-loop）的 native lowering；消费前端已发布所有权事实放通细化层准入，保持既有 no-carry 路径不变。
 
 - [SPEC-1021](1021-loop-borrow-locals-r-loop.md)：启用 Guide v0.95 循环体内的借用局部（R-loop）；前端按来源范围放开 L0164，影子恢复对照。
@@ -281,7 +294,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 650 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 895 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

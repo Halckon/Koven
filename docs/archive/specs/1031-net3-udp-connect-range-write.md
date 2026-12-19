@@ -1,25 +1,25 @@
 # SPEC-1031：NET3 已连接 UDP 与区间读写
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `ConnectedUdpSocket`、`TcpStream`／`UdpSocket` 的区间重载、NET3 socket 原语或其平台适配时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `ConnectedUdpSocket`、`TcpStream`／`UdpSocket` 的区间重载、NET3 socket 原语或其平台适配时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `ConnectedUdpSocket` 与区间读写，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `ConnectedUdpSocket` 与区间读写，见 [v0.94 启用账本](../migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
 | 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐（见候选稿 §6 题注）。本 Spec 只实施 A（已连接 UDP，决定 1–3）与 B（区间读写，决定 4–6）及决定 10 的 (a)(b)(c)(d)；C（带 scope 的 IPv6，决定 7–9）另开分支，不在本 Spec |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的 macOS、IPv6 与 Kani 证据项待按 `feature/net3` 的 CI 运行回填 |
+| 阻塞项 | 无，主干复核见 §11 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证） |
 
-前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
-[SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
-[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
+前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+[SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
+[SPEC-0992](0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
 
 ## 1. Goal
 
@@ -144,13 +144,13 @@ A（已连接 UDP）：
 - [x] 受控故障（Linux，单文件／项目）：`send` EINTR 1／3 次后整报到达一次；短发送（7／0 字节）为 Other 且不补发；
       ECONNREFUSED → `ConnectionRefused`、EMSGSIZE → `InvalidInput`「datagram too large」、ENOBUFS → Other，均不重试；
       `recvmsg` ECONNREFUSED／EIO 时数组不变、报文仍在队列，EINTR 1／3 次后重试取得原报文。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3；集成分支 `feature/net3` 与 SPEC-1032 合流后共 50 个，`NetResolve` 为标签 49）：待 CI（F6 Kani）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3；集成分支 `feature/net3` 与 SPEC-1032 合流后共 50 个，`NetResolve` 为标签 49）：见 §11（F6 Kani）。
 - [x] Linux ASan／LSan：sanitizer 导出 6 个程序 × 单文件／项目（`net_udp_connected_programs`）。
-- [ ] macOS arm64：`native_cli net_range`、`net_udp_connected*` 通过，含 ICMP 不可达在 `receive` 上报告、已连接 socket 的
-      `recvmsg` 填写来源端点、macOS `connect` 路径的 `FD_CLOEXEC` 与 `SO_SNDBUF`：**待 macOS CI**。
-- [ ] macOS 独立泄漏证据：`native_cli net_udp_connected_leaks` 在 `leaks --atExit` 下 6 程序 × 2 入口 0 泄漏：**待 macOS CI**。
-- [ ] IPv6：`[::1]` 上已连接收发、区间 `sendTo` 族不一致、v6 不可达报告（`net_udp_connected_ipv6` 2 例；本机无 IPv6 报
-      `environment blocked:`）：**待 CI**。
+- [x] macOS arm64：`native_cli net_range`、`net_udp_connected*` 通过，含 ICMP 不可达在 `receive` 上报告、已连接 socket 的
+      `recvmsg` 填写来源端点、macOS `connect` 路径的 `FD_CLOEXEC` 与 `SO_SNDBUF`：见 §11。
+- [x] macOS 独立泄漏证据：`native_cli net_udp_connected_leaks` 在 `leaks --atExit` 下 6 程序 × 2 入口 0 泄漏：见 §11。
+- [x] IPv6：`[::1]` 上已连接收发、区间 `sendTo` 族不一致、v6 不可达报告（`net_udp_connected_ipv6` 2 例；本机无 IPv6 报
+      `environment blocked:`）：见 §11。
 
 ## 6. 技术方案与边界
 
@@ -170,8 +170,8 @@ A（已连接 UDP）：
 1. [x] B：区间重载、三个区间原语与 helper → 验证：`native_cli net_range`、`net_frontend_types`、`net_range_operation_tests`
 2. [x] A：`ConnectedUdpSocket`、`netUdpConnect`／`netSend`、`koven.net.udp_connect`／`send` → 验证：`native_cli net_udp_connected`
 3. [x] 受控故障、IPv6 测试、leaks／sanitizer 程序集 → 验证：`net_udp_connected_faults`、sanitizer 导出
-4. [ ] 两宿主证据（macOS、IPv6、Kani）→ 待 CI
-5. [x] Guide 13 启用 → Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 15 新增 v0.94 启用边界
+4. [x] 两宿主证据（macOS、IPv6、Kani）→ 见 §11
+5. [x] Guide 13 启用 → Guide v0.94（[v0.94 启用账本](../migrations/v0.94-enablement.md)），Guide 15 新增 v0.94 启用边界
 
 ## 8. 提交计划
 
@@ -211,3 +211,12 @@ A（已连接 UDP）：
 | `cargo test -p lang-codegen --lib --no-fail-fast` | 4152 passed，0 failed，76 ignored | — |
 | `cargo test -p lang-frontend --lib` | 1275 passed，0 failed，15 ignored | — |
 | `cargo test -p lang-cli --bins --no-fail-fast` | 100 passed，2 failed：`project::tests` 的 2 例 `unreadable_*`（以 root 运行），环境失败 | — |
+
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 的 `net_range` 三项、`net_udp_connected`、`net_udp_connected_ipv6` 两项及
+`net_udp_connected_programs_report_zero_leaks_under_macos_leaks_on_both_entries` 逐名通过。
+最后一项使用六个共享程序的两个入口，环境不可测时会失败。[Linux x86_64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690827) 的 IPv6 回环与拒绝两项也通过。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。

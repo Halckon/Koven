@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，884 份）"]
+subgraph Garchive["已完成（archive，895 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -286,6 +286,7 @@ subgraph Garchive["已完成（archive，884 份）"]
   S0288["S0288<br/>Map 键值容器原生执行基础（SSA 原语、LLVM IR 代码生成与 Native Runtime 哈希表）"]
   S0289["S0289<br/>N1a 单来源范围描述符端到端交付"]
   S0290["S0290<br/>PR69 交付回归修复与验收边界一致"]
+  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0293["S0293<br/>PR 普通文档追加提交复用真实代码 CI"]
   S0294["S0294<br/>Map.put 参数 return 提前退出的清理与 Diverged 传播"]
   S0295["S0295<br/>两遍 argv Map 词频应用"]
@@ -341,8 +342,10 @@ subgraph Garchive["已完成（archive，884 份）"]
   S0354["S0354<br/>Conformance 种子集入库"]
   S0355["S0355<br/>abort 输出与 kovenc run 退出状态"]
   S0356["S0356<br/>E3 when 家族迁入所有权细化层"]
+  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
   S0358["S0358<br/>E3 赋值与 inout 家族迁入所有权细化层"]
   S0359["S0359<br/>E3 Rc 构造、share() 与 Rc.value 投影迁入所有权细化层"]
+  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
   S0361["S0361<br/>E3 泛型实例与 value class 迁入所有权细化层"]
   S0362["S0362<br/>E3 跳转放弃的待交付实参与 !! 的分支临时值"]
   S0363["S0363<br/>borrowed closure 的词法 scope 逃逸诊断"]
@@ -677,6 +680,7 @@ subgraph Garchive["已完成（archive，884 份）"]
   S0746["S0746<br/>活动 Result 字符串字段的显式复制"]
   S0747["S0747<br/>内建 Boolean 和 Char 的可空等值"]
   S0749["S0749<br/>直接读取 Result 传播后的值类字段"]
+  S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
   S0751["S0751<br/>活动 Result 错误载荷的名义 Display 插值"]
   S0752["S0752<br/>Copyable 值类的 Float 与 Double 字段投影"]
   S0756["S0756<br/>Result 后缀传播的非泛型 Copyable 枚举成功值"]
@@ -693,6 +697,7 @@ subgraph Garchive["已完成（archive，884 份）"]
   S0788["S0788<br/>浮点局部变量的复合赋值"]
   S0789["S0789<br/>可空 String 的 Result 传播沿用既有错误准入"]
   S0797["S0797<br/>复制 Result 的可空 Unit 成功值"]
+  S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0807["S0807<br/>Conformance 离线回执绑定入口命令"]
   S0808["S0808<br/>Conformance 离线回执重建项目变换"]
   S0809["S0809<br/>在 Conformance 主干核验预期 Abort 输出"]
@@ -885,6 +890,8 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1020["S1020<br/>所有权影子中 lambda 体内整值替换移动专属的 var 捕获"]
   S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
   S1022["S1022<br/>E3 循环体内借用局部的 native lowering"]
+  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
+  S1034["S1034<br/>NET3 socket 超时运行时"]
   S1035["S1035<br/>放开 lambda 体内的借用调用投影"]
   S1036["S1036<br/>放开循环体内移动专属元素下标 borrow val 投影"]
   S1037["S1037<br/>借用局部消费与显式 &amp; 独占借用投影"]
@@ -893,23 +900,19 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1040["S1040<br/>可变捕获在 lambda 体内的独占借用与字段/下标写入投影"]
   S1041["S1041<br/>不可变或共享捕获槽在 lambda 体内的直接赋值投影"]
   S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
+  S1044["S1044<br/>NET3 剩余超时重载"]
+  S1047["S1047<br/>v1 可空标量相等、文件写入与进程入口"]
+  S1050["S1050<br/>同步列表初始化器中的 View.map"]
+  S1051["S1051<br/>可空 String 的多分支 when"]
 end
 subgraph Gactive["现行 active"]
-  S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0357["S0357<br/>String subject when 的 Unit 清理事实"]
-  S0360["S0360<br/>String when 清理事实的 refinement 消费"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
-  S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
-  S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
-  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
-  S1034["S1034<br/>NET3 socket 超时运行时"]
-  S1044["S1044<br/>NET3 剩余超时重载"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2750,6 +2753,7 @@ S1041 --> S1042
 | SPEC-0288 | archive | [0288-map-native-execution.md](0288-map-native-execution.md) |
 | SPEC-0289 | archive | [0289-n1a-range-carrier.md](0289-n1a-range-carrier.md) |
 | SPEC-0290 | archive | [0290-pr69-regression-repair.md](0290-pr69-regression-repair.md) |
+| SPEC-0291 | archive | [0291-readonly-map-construction.md](0291-readonly-map-construction.md) |
 | SPEC-0293 | archive | [0293-pr-code-ci-reuse.md](0293-pr-code-ci-reuse.md) |
 | SPEC-0294 | archive | [0294-map-put-control-exit.md](0294-map-put-control-exit.md) |
 | SPEC-0295 | archive | [0295-map-argv-word-frequency.md](0295-map-argv-word-frequency.md) |
@@ -2805,8 +2809,10 @@ S1041 --> S1042
 | SPEC-0354 | archive | [0354-conformance-corpus.md](0354-conformance-corpus.md) |
 | SPEC-0355 | archive | [0355-abort-output.md](0355-abort-output.md) |
 | SPEC-0356 | archive | [0356-refine-when-family.md](0356-refine-when-family.md) |
+| SPEC-0357 | archive | [0357-string-when-ownership-facts.md](0357-string-when-ownership-facts.md) |
 | SPEC-0358 | archive | [0358-refine-assignment-inout.md](0358-refine-assignment-inout.md) |
 | SPEC-0359 | archive | [0359-refine-rc.md](0359-refine-rc.md) |
+| SPEC-0360 | archive | [0360-string-when-refinement.md](0360-string-when-refinement.md) |
 | SPEC-0361 | archive | [0361-refine-generic-value-class.md](0361-refine-generic-value-class.md) |
 | SPEC-0362 | archive | [0362-refine-pending-arguments.md](0362-refine-pending-arguments.md) |
 | SPEC-0363 | archive | [0363-closure-scope-escape.md](0363-closure-scope-escape.md) |
@@ -3141,6 +3147,7 @@ S1041 --> S1042
 | SPEC-0746 | archive | [0746-active-result-string-clone.md](0746-active-result-string-clone.md) |
 | SPEC-0747 | archive | [0747-inline-nullable-boolean-char-equality.md](0747-inline-nullable-boolean-char-equality.md) |
 | SPEC-0749 | archive | [0749-direct-result-value-field-projection.md](0749-direct-result-value-field-projection.md) |
+| SPEC-0750 | archive | [0750-formal-release-lifecycle-gate.md](0750-formal-release-lifecycle-gate.md) |
 | SPEC-0751 | archive | [0751-active-nominal-payload-display.md](0751-active-nominal-payload-display.md) |
 | SPEC-0752 | archive | [0752-refined-floating-value-field-projection.md](0752-refined-floating-value-field-projection.md) |
 | SPEC-0756 | archive | [0756-copyable-enum-result-success.md](0756-copyable-enum-result-success.md) |
@@ -3157,6 +3164,7 @@ S1041 --> S1042
 | SPEC-0788 | archive | [0788-floating-local-compound-assignment.md](0788-floating-local-compound-assignment.md) |
 | SPEC-0789 | archive | [0789-nullable-string-result-error-identity.md](0789-nullable-string-result-error-identity.md) |
 | SPEC-0797 | archive | [0797-copyable-nullable-unit-result.md](0797-copyable-nullable-unit-result.md) |
+| SPEC-0805 | archive | [0805-preview-offline-verification.md](0805-preview-offline-verification.md) |
 | SPEC-0807 | archive | [0807-conformance-entry-command-evidence.md](0807-conformance-entry-command-evidence.md) |
 | SPEC-0808 | archive | [0808-conformance-project-transform-evidence.md](0808-conformance-project-transform-evidence.md) |
 | SPEC-0809 | archive | [0809-conformance-abort-oracle.md](0809-conformance-abort-oracle.md) |
@@ -3349,6 +3357,8 @@ S1041 --> S1042
 | SPEC-1020 | archive | [1020-ownership-shadow-move-only-var-capture-replacement.md](1020-ownership-shadow-move-only-var-capture-replacement.md) |
 | SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
+| SPEC-1031 | archive | [1031-net3-udp-connect-range-write.md](1031-net3-udp-connect-range-write.md) |
+| SPEC-1034 | archive | [1034-net3-timeouts-runtime.md](1034-net3-timeouts-runtime.md) |
 | SPEC-1035 | archive | [1035-ownership-shadow-lambda-borrow-calls.md](1035-ownership-shadow-lambda-borrow-calls.md) |
 | SPEC-1036 | archive | [1036-ownership-shadow-loop-element-borrow-local.md](1036-ownership-shadow-loop-element-borrow-local.md) |
 | SPEC-1037 | archive | [1037-ownership-shadow-borrow-local-consume-and-inout.md](1037-ownership-shadow-borrow-local-consume-and-inout.md) |
@@ -3357,21 +3367,17 @@ S1041 --> S1042
 | SPEC-1040 | archive | [1040-ownership-shadow-mutating-capture-exclusive-uses.md](1040-ownership-shadow-mutating-capture-exclusive-uses.md) |
 | SPEC-1041 | archive | [1041-ownership-shadow-immutable-and-shared-capture-assign.md](1041-ownership-shadow-immutable-and-shared-capture-assign.md) |
 | SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
-| SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
+| SPEC-1044 | archive | [1044-net3-remaining-timeouts.md](1044-net3-remaining-timeouts.md) |
+| SPEC-1047 | archive | [1047-v1-value-and-io.md](1047-v1-value-and-io.md) |
+| SPEC-1050 | archive | [1050-view-map-initializer.md](1050-view-map-initializer.md) |
+| SPEC-1051 | archive | [1051-nullable-string-when.md](1051-nullable-string-when.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
-| SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |
-| SPEC-0360 | active | [0360-string-when-refinement.md](../../specs/active/0360-string-when-refinement.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
-| SPEC-0750 | active | [0750-formal-release-lifecycle-gate.md](../../specs/active/0750-formal-release-lifecycle-gate.md) |
-| SPEC-0805 | active | [0805-preview-offline-verification.md](../../specs/active/0805-preview-offline-verification.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
-| SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](../../specs/active/1031-net3-udp-connect-range-write.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
-| SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
-| SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

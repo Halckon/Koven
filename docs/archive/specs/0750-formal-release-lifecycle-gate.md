@@ -1,14 +1,14 @@
 # SPEC-0750：正式 v1 发布回执要求双宿主版本管理证据
 
-> **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：签发正式 v1 候选验收回执 · **唯一真源**：本片正式验收规则
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：签发正式 v1 候选验收回执 · **唯一真源**：本片正式验收规则
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 6 |
 | 当前验收 | `5cb2db629e392bb2886f794bbc9abf2a135da45d`，接续 SPEC-0745 |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0813](../../archive/specs/0813-actions-release-provenance.md)、[SPEC-0745](../../archive/specs/0745-preview-management-lifecycle-evidence.md) |
+| 前置 Spec | [SPEC-0813](0813-actions-release-provenance.md)、[SPEC-0745](0745-preview-management-lifecycle-evidence.md) |
 
 ## 合同
 
@@ -25,3 +25,10 @@ Linux sanitizer 开关。在全部覆盖门通过后，Actions 核验还须取�
 - 沿用 [PR #512 的历史部分回执](https://github.com/Halckon/Koven/actions/runs/46348861809/attempts/1)，
   SHA-256 为 `166bc4f363d10709d266c941b82ec4ddc365c652cd52a5262bc6b413f22bb633`。
   当前正式同次双宿主发布证据待新 CI。
+
+## 主干正式核验
+
+[主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 按四项内容开关完成[联合核验](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)，返回 0。
+原始 Actions 回执中的 `preview_management_sha256` 在 macOS 与 Linux 下分别包含
+`managed.list.before.json`、`managed.list.after.json` 的完整 SHA-256，共四项。
+本项验收覆盖版本管理证据门，未执行版本发布。

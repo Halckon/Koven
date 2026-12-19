@@ -148,7 +148,7 @@ environment 会在遍历前返回内部错误。
 ## Compilation-unit 类型链
 `type_checking::compilation_unit` 保留原身份门，按稳定 root/path 对齐一次 AST 借用供签名与 body 共享；先冻结全 unit 签名图，再检查 body：
 1. 收集 classifier、type parameter、field、variant、top-level/member/companion callable 与常量签名；
-2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境；
+2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。签名与构造的 `Equatable` 上界接受可空整数、Boolean、Char、Float、Double 和 String，Map 键准入独立。object 与 View 的值比较报 L0085，判空单独处理。
 3. 按稳定 source/declaration 顺序检查 initializer 和 callable body；
 4. 发布 source-qualified call、construction、projection、container、Rc、nullable、assignment、lambda、
    receiver、control-flow 和插值计划，计划保留文本、标准 Display 转换与提前退出步骤，供所有权清理消费；
