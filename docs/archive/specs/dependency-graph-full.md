@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，887 份）"]
+subgraph Garchive["已完成（archive，888 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -896,6 +896,7 @@ subgraph Garchive["已完成（archive，887 份）"]
   S1045["S1045<br/>所有权内核影子对照与 V2 接管前评估"]
   S1046["S1046<br/>V2 调用构图与迁移前实验"]
   S1048["S1048<br/>V2 调用借用与资源清理对照"]
+  S1049["S1049<br/>V2 借用返回与闭包捕获的影子覆盖"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -913,7 +914,6 @@ subgraph Gactive["现行 active"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
-  S1049["S1049<br/>V2 借用返回与闭包捕获的影子覆盖"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3368,6 +3368,7 @@ S1046 --> S1049
 | SPEC-1045 | archive | [1045-kernel-shadow-readiness.md](1045-kernel-shadow-readiness.md) |
 | SPEC-1046 | archive | [1046-v2-checked-calls.md](1046-v2-checked-calls.md) |
 | SPEC-1048 | archive | [1048-v2-loan-cleanup.md](1048-v2-loan-cleanup.md) |
+| SPEC-1049 | archive | [1049-v2-shadow-origins.md](1049-v2-shadow-origins.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |
@@ -3383,7 +3384,6 @@ S1046 --> S1049
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
-| SPEC-1049 | active | [1049-v2-shadow-origins.md](../../specs/active/1049-v2-shadow-origins.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -1,10 +1,10 @@
 # SPEC-1049：V2 借用返回与闭包捕获的影子覆盖
 
-> **性质**：变更合同与验收账本 · **状态**：in-progress · **读取时机**：核对借用逃逸或捕获来源的影子证据时 · **唯一真源**：本批范围及验收
+> **性质**：变更合同与验收账本 · **状态**：done · **读取时机**：核对借用逃逸或捕获来源的影子证据时 · **唯一真源**：本批范围及验收
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | Phase 3 只读影子及独立验证 |
 | 批准依据 | 用户要求按 V2 路线继续开发、接续工作树并本地合流 |
 | 前置 Spec | SPEC-1045、SPEC-1046 |
@@ -17,10 +17,10 @@
 
 ## 2. 验收
 
-- [ ] A02 针对 `z23_neg_borrow_escape.ko` 的局部根语义拒绝验证完整返回区间、声明来源和错误先后。须证明该值来自函数内独立持有的局部槽，不凭局部名称判断来源。无法证明的借用别名和未跟踪槽继续保守处理。
-- [ ] 复验第一组返回表达式中实测的五处分歧及复审新增的反例。穷尽条件与短路不得引入不可达出口，已移出实参的可用性错误保留名称区间。循环中的错误不得掩盖本轮有效的拒绝。确认正式诊断、退出码和输出不变。
-- [ ] A03、A04 复用集成树同一组捕获或转交输入。核对可比较的接受与拒绝、区间和根，区分前端拒绝、影子范围外和原生未支持。只在可达原生路径核对输出与释放。
-- [ ] 独立复核反例、定向回归并刷新合流树影子门禁。
+- [x] A02 针对 `z23_neg_borrow_escape.ko` 的局部根语义拒绝验证完整返回区间、声明来源和错误先后。须证明该值来自函数内独立持有的局部槽，不凭局部名称判断来源。无法证明的借用别名和未跟踪槽继续保守处理。
+- [x] 复验第一组返回表达式中实测的五处分歧及复审新增的反例。穷尽条件与短路不得引入不可达出口，已移出实参的可用性错误保留名称区间。循环中的错误不得掩盖本轮有效的拒绝。确认正式诊断、退出码和输出不变。
+- [x] A03、A04 复用集成树同一组捕获或转交输入。核对可比较的接受与拒绝、区间和根，区分前端拒绝、影子范围外和原生未支持。只在可达原生路径核对输出与释放。
+- [x] 独立复核反例、定向回归并刷新合流树影子门禁。
 
 ## 3. 非目标
 
@@ -51,3 +51,10 @@ macOS arm64，开发版 CLI 的 SHA-256 前缀为 `09599b53b1d2`。直接调用 
 | 前端 `ownership_borrow_origins`、内核 `return_origin::` 与 `ownership::loop_order::`、CLI `ownership_shadow_cli` | 分别通过 12、20、7、25 项，库测试仅运行指定过滤组 |
 | 离线 `phase2_replay` 和 `rust` 宿主 | 前者按来源、控制流、捕获和同调用预留选取 18 个测试目标，123 项通过，严格 Clippy 和宿主全目标编译通过。后者 `--test replay` 49 项通过 |
 | `python3 -B -m unittest scripts.tests.test_check_ownership_shadow` | 17 项通过。覆盖基准、已知例外和带报告的退出 2 单列 |
+
+### 合流门禁
+
+- `scripts/check_ownership_shadow.py --jobs 3` 复验 827 个文件。2,360 个函数中 2,354 个一致、6 个范围外、0 个前端未支持。另有 118 个未比较、21 个无报告，分歧和门禁错误均为 0。
+- 3 个文件有报告但 `kovenc check` 退出 2。分别为 [wrong_root](../../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/wrong_root.ko)、[cleanup-conditional-after-join](../../../scripts/loan_kernel/differential_cases/cleanup-conditional-after-join.ko) 和 [flow-loop-restored](../../../scripts/loan_kernel/differential_cases/flow-loop-restored.ko)。报告一致只说明已比较的判定一致，这三次检查均未成功退出。
+- `scripts/ownership_shadow_fuzz.py --seed 104900 --count 64` 中 58 个目标函数可比较、6 个未比较，含辅助函数共 754 次一致，失败 0。
+- 前端影子单元测试 13 项通过。`cargo fmt --all -- --check`、前端、内核与 CLI 相关库及定向测试的严格 Clippy、`cargo check --workspace --all-targets` 均通过。未运行全量测试、跨宿主发布验收或持有式实参的成功原生对照。
