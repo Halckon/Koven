@@ -20,7 +20,7 @@ impl Builder<'_, '_> {
             .typed
             .container_swap(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let receiver = descriptor.receiver().expression();
         let Some(first_index) = self.lower_index_with_receiver(
             descriptor.first_index().expression(),
             &[],
@@ -37,15 +37,28 @@ impl Builder<'_, '_> {
         else {
             return Ok(Lowered::Diverged);
         };
-        let owner = if let Some(loan) = self.inout_loan(symbol) {
-            self.end_views_of(symbol, span)?;
-            loan
-        } else {
-            *self
-                .bindings
-                .get(&symbol)
+        let (owner, field_loans) = if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            let owner = if let Some(loan) = self.inout_loan(symbol) {
+                self.end_views_of(symbol, span)?;
+                loan
+            } else {
+                *self
+                    .bindings
+                    .get(&symbol)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            };
+            (owner, Vec::new())
+        } else if self.inputs.is_field_projection(receiver) {
+            let loans = self.nested_owner_loans(receiver, span)?;
+            let leaf = loans
+                .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            (leaf, loans)
+        } else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
         };
+        let has_field_loans = !field_loans.is_empty();
         self.push(
             ROp::ContainerSwap {
                 owner,
@@ -55,6 +68,12 @@ impl Builder<'_, '_> {
             Vec::new(),
             span,
         )?;
+        for loan in field_loans.into_iter().rev() {
+            self.end_owner_loan(loan, span)?;
+        }
+        if has_field_loans {
+            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+        }
         self.drops(UnitDropPoint::AfterExpression(descriptor.first_index()))?;
         self.drops(UnitDropPoint::AfterExpression(descriptor.second_index()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;

@@ -23,9 +23,10 @@ impl Checker<'_, '_> {
             && first.source_unit() == self.inputs.source_unit
             && second.source_unit() == self.inputs.source_unit
             && self.container_element(container_ty) == Some(element_ty)
-            && self
+            && (self
                 .named_container_binding(receiver.expression(), container_ty)
                 .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+                || self.mutable_field_projection(receiver.expression(), container_ty))
             && self.is_int_index(first.expression())
             && self.expression(first.expression())
             && self.is_int_index(second.expression())

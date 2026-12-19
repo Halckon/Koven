@@ -240,3 +240,80 @@ fun main(): Unit {
         "expected L0091 for swap with type args, got: {stderr}"
     );
 }
+
+#[test]
+fn container_swap_on_mutable_field_receiver_builds_and_runs_in_both_modes() {
+    let program = r#"class Holder(var xs: Array<Int>) {
+    inout fun flipSelf(): Unit {
+        this.xs.swap(0, 1)
+    }
+}
+class ListHolder(var ys: MutableList<Int>)
+class Outer(var inner: Holder)
+
+fun flip(inout h: Holder): Unit {
+    h.xs.swap(0, 1)
+}
+
+fun flipList(inout h: ListHolder): Unit {
+    h.ys.swap(0, 2)
+}
+
+fun main(): Unit {
+    var h = Holder(arrayOf(10, 20, 30))
+    flip(&h)
+    println("${h.xs[0]},${h.xs[1]},${h.xs[2]}")
+    h.flipSelf()
+    println("${h.xs[0]},${h.xs[1]},${h.xs[2]}")
+    var lh = ListHolder(mutableListOf(1, 2, 3))
+    flipList(&lh)
+    println("${lh.ys[0]},${lh.ys[1]},${lh.ys[2]}")
+    var outer = Outer(Holder(arrayOf(1, 2)))
+    outer.inner.xs.swap(0, 1)
+    println("${outer.inner.xs[0]},${outer.inner.xs[1]}")
+}
+"#;
+    let expected = b"20,10,30\n10,20,30\n3,2,1\n2,1\n";
+    let directory = TestDirectory::create();
+    let single_src = directory.join("swap_field.ko");
+    fs::write(&single_src, program).expect("write single source");
+    let single_bin = directory.join("swap_field_single");
+    let built = run([
+        OsStr::new("build"),
+        single_src.as_os_str(),
+        OsStr::new("-o"),
+        single_bin.as_os_str(),
+    ]);
+    assert_eq!(built.status.code(), Some(0), "single build: {built:?}");
+    let ran = bounded_iteration_run::run(&single_bin);
+    assert_eq!(ran.status.code(), Some(0), "single run: {ran:?}");
+    assert_eq!(ran.stdout, expected, "single stdout: {ran:?}");
+
+    let project_root = directory.join("project");
+    fs::create_dir_all(project_root.join("src/app")).expect("create src/app");
+    fs::write(
+        project_root.join("src/app/Main.ko"),
+        format!("package app\n{program}"),
+    )
+    .expect("write project source");
+    let manifest = project_root.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"swap-field\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write manifest");
+    let project_bin = directory.join("swap_field_project");
+    let built = run([
+        OsStr::new("build"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("app.main"),
+        OsStr::new("-o"),
+        project_bin.as_os_str(),
+    ]);
+    assert_eq!(built.status.code(), Some(0), "project build: {built:?}");
+    let ran = bounded_iteration_run::run(&project_bin);
+    assert_eq!(ran.status.code(), Some(0), "project run: {ran:?}");
+    assert_eq!(ran.stdout, expected, "project stdout: {ran:?}");
+}
