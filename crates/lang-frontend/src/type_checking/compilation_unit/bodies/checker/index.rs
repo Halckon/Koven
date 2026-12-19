@@ -65,7 +65,22 @@ impl BodyChecker<'_> {
         deferred: usize,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
-        let Some((container, element)) = self.container_parts(receiver_result.ty) else {
+        let target = if let Some((container, element)) = self.container_parts(receiver_result.ty) {
+            Some((Some(container), element))
+        } else if self
+            .environment
+            .is_authorized_range_source(self.file(source).source_id())
+            && let Some(crate::type_checking::UnitTypeKind::Intrinsic {
+                constructor: crate::type_checking::IntrinsicTypeConstructor::View,
+                arguments,
+            }) = self.signatures.types().get(receiver_result.ty)
+            && arguments.len() == 1
+        {
+            Some((None, arguments[0]))
+        } else {
+            None
+        };
+        let Some((container, element)) = target else {
             let index_result = self.check_subscript_operand(
                 expression,
                 receiver,
@@ -133,15 +148,26 @@ impl BodyChecker<'_> {
                 falls_through,
             });
         }
-        self.parts
-            .element_places
-            .push(UnitElementPlaceDescriptor::new(
-                expression,
-                UnitExpressionId::new(source, receiver),
-                UnitExpressionId::new(source, index),
-                container,
-                element,
-            ));
+        if let Some(container) = container {
+            self.parts
+                .element_places
+                .push(UnitElementPlaceDescriptor::new(
+                    expression,
+                    UnitExpressionId::new(source, receiver),
+                    UnitExpressionId::new(source, index),
+                    container,
+                    element,
+                ));
+        } else {
+            self.parts.range_element_places.push(
+                crate::type_checking::UnitRangeElementPlaceDescriptor::new(
+                    expression,
+                    UnitExpressionId::new(source, receiver),
+                    UnitExpressionId::new(source, index),
+                    element,
+                ),
+            );
+        }
         Ok(ExpressionCheck {
             ty: element,
             falls_through,

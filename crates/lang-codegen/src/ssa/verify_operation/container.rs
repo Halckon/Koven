@@ -230,3 +230,35 @@ pub(super) fn container_replace_contract(
         value_type(function, value) == Some(element),
     )
 }
+
+pub(super) fn container_swap_contract(
+    module: &Module,
+    function: &Function,
+    owner: EntityId,
+    first_index: ValueId,
+    second_index: ValueId,
+    results: &[EntityType],
+) -> bool {
+    let Some(entity_ty) = function.entity(owner).map(|entity| entity.ty) else {
+        return false;
+    };
+    let owner_ty = match entity_ty {
+        EntityType::Value(ty)
+        | EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: ty,
+        } => ty,
+        EntityType::Loan {
+            kind: LoanKind::Shared,
+            ..
+        }
+        | EntityType::Place(_) => return false,
+    };
+    let Some((kind, _)) = module.sequential_container(owner_ty) else {
+        return false;
+    };
+    kind.elements_are_mutable()
+        && results.is_empty()
+        && value_type(function, first_index).is_some_and(|ty| is_koven_int(module, ty))
+        && value_type(function, second_index).is_some_and(|ty| is_koven_int(module, ty))
+}

@@ -148,7 +148,13 @@ fn loaded_std_ranges_prove_generic_return_caller_root_continuation_and_end() {
                 lang_frontend::type_checking::RangeSourceKind::View
             ]
         );
-        assert!(owned.borrow_return_origins().is_empty());
+        assert_eq!(owned.borrow_return_origins().len(), 8);
+        assert!(
+            owned
+                .borrow_return_origins()
+                .iter()
+                .all(|origin| origin.declaration_span().source_id() == standard)
+        );
         let call = typed
             .types()
             .calls()

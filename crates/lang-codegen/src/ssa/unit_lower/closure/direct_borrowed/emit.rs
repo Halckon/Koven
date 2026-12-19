@@ -156,7 +156,11 @@ impl Declaration {
             body,
             parameters: plan.parameter_symbols.clone(),
             modes: extension
-                .map(|_| ParameterMode::Borrow)
+                .map(|_| {
+                    signature
+                        .trusted_extension()
+                        .map_or(ParameterMode::Borrow, |binding| binding.receiver_mode())
+                })
                 .into_iter()
                 .chain(signature.parameters().iter().map(|p| p.mode()))
                 .collect(),

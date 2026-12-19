@@ -799,9 +799,15 @@ impl Checker<'_> {
         }
         let node = self.parsed.ast().expressions().get(expression)?;
         match node.payload() {
-            Expression::This => Ok(self.current_receiver.is_some_and(|receiver| {
-                receiver.mode == crate::type_checking::ParameterMode::Inout
-            })),
+            Expression::This => {
+                if let Some(symbol) = self.reference_symbol(node.span()) {
+                    return Ok(self.bindings.get(&symbol).map(|binding| binding.kind())
+                        == Some(OwnershipBindingKind::Exclusive));
+                }
+                Ok(self.current_receiver.is_some_and(|receiver| {
+                    receiver.mode == crate::type_checking::ParameterMode::Inout
+                }))
+            }
             Expression::Name => {
                 let Some(symbol) = self.reference_symbol(node.span()) else {
                     return Ok(false);

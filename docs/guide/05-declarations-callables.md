@@ -109,7 +109,7 @@ function_definition  = "fun", [ type_parameter_list ], function_head,
 borrow_return       = "borrow", type_ref, "from", ( Identifier | "this" ) ;
 carrier_return      = type_ref, "from", ( Identifier | "this" ) ;
 function_head       = Identifier | qualified_type, [ "?" ], ".", Identifier ;
-receiver_mode       = "borrow" ;
+receiver_mode       = "borrow" | "inout" ;
 local_borrow        = "borrow", "val", Identifier, [ type_annotation ], "=", expression ;
 
 value_parameter = [ parameter_mode ], Identifier, ":", type_ref ;
@@ -138,16 +138,14 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
 | receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`、`Map<K, V>`、`MutableMap<K, V>`（v0.91），以及仅限扩展属性的 `koven.time.Duration`（v0.96）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
 | 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.96；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
-| receiver mode | 只允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；receiver 以 Borrow 交付 |
-| 结果 | 普通 owned 值；或仅对 N1a 范围扩展函数使用的 `carrier_return`（`from this`） |
+| receiver mode | 允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；以及仅限 `Array<T>`、`MutableList<T>` 扩展函数且返回普通 owned 值的 `inout`（位于 `fun` 前）；`borrow` 以 Borrow 交付，`inout` 以独占 `Inout` 交付 |
+| 结果 | 普通 owned 值；对 N1a 范围扩展函数使用的 `carrier_return`（`from this`）；或仅对 `Array<T>`、`List<T>`、`MutableList<T>`、`View<T>` 的 `borrow` 扩展函数使用的 `borrow_return`（`borrow T from this`） |
 
-不支持 nullable receiver（`T?.f()`）、以裸类型参数为 receiver（`fun <T> T.f()`）、`borrow_return`
-结果、`inout`/`own` receiver 及按 mode 重载。普通 Identifier 函数头不能带 `receiver_mode`。既有 clone intrinsic
+不支持 nullable receiver（`T?.f()`）、以裸类型参数为 receiver（`fun <T> T.f()`）、非顺序容器/View receiver 或 `from <param>` 的 `borrow_return`、扩展属性的 `borrow_return`、非 `Array<T>`/`MutableList<T>` 或带借用返回的 `inout` receiver、`own` receiver 及按 mode 重载。普通 Identifier 函数头不能带 `receiver_mode`（在 Phase 1 报 L0076）。既有 clone intrinsic
 不因此改成一般扩展，各标准 package 的显式 import 规则不变。
 
-先按语法建树，再按来源拒绝：非可信标准源（用户源码）中的扩展声明，无论 receiver 与 mode，Phase 2 一律
-报 **L0176**（primary 为 receiver 类型），不形成可调用的扩展。`inout` receiver 仍在 Phase 1 报 L0076；
-可信标准源中超出上表集合的扩展声明仍报 L0164。用户源码声明扩展随 v2（X11）另行设计。
+先按语法建树，再按来源拒绝：非可信标准源（用户源码）中的扩展声明，无论 receiver 与 mode（含 `inout` 扩展函数），Phase 2 一律
+报 **L0176**（primary 为 receiver 类型），不形成可调用的扩展。可信标准源中超出上表集合的扩展声明仍报 L0164。用户源码声明扩展随 v2（X11）另行设计。
 
 调用 `receiver.name(args)` 与读取扩展属性 `receiver.name`（不带括号，每次读取求值一次 getter）的查找：
 

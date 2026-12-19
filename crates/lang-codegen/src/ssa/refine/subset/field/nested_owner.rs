@@ -29,6 +29,42 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// `receiver` 是一条以可 Inout 访问的普通 class 根开始、每一层都是普通 class 直接字段
+    /// 且末端字段类型为 `expected` 的投影链时返回 `true`（用于 `h.xs.swap(i, j)` 等容器独占操作）。
+    pub(in crate::ssa::refine::subset) fn mutable_field_projection(
+        &self,
+        receiver: ExpressionId,
+        expected: UnitTypeId,
+    ) -> bool {
+        let Some(projection) = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(receiver)))
+        else {
+            return false;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field {
+            return false;
+        }
+        let owner = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(inner) => {
+                if inner.source_unit() != self.inputs.source_unit {
+                    return false;
+                }
+                self.nested_field_owner(inner.expression()).or_else(|| {
+                    self.owner_type(Owner::Expression(inner.expression()), ParameterMode::Inout)
+                })
+            }
+            UnitAggregateProjectionReceiver::This(declaration) => {
+                self.owner_type(Owner::This(declaration), ParameterMode::Inout)
+            }
+        };
+        let Some(owner) = owner else {
+            return false;
+        };
+        self.class_field(owner, projection.field()) && self.c(projection.ty()) == expected
+    }
+
     /// `receiver` 是一条以可 Inout 访问的根开始、每一层都是普通 class 直接字段的投影链时，
     /// 返回链末端（即被赋值字段所在 owner）的类型；否则返回 `None`。
     fn nested_field_owner(&self, receiver: ExpressionId) -> Option<UnitTypeId> {

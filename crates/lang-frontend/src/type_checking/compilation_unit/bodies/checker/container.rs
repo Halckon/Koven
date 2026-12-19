@@ -143,6 +143,17 @@ impl BodyChecker<'_> {
             )? {
                 return Ok(Some(insert_at));
             }
+            if let Some(swap) = self.check_container_swap_call(
+                source,
+                expression,
+                call_span,
+                callee,
+                type_arguments,
+                arguments,
+                return_type,
+            )? {
+                return Ok(Some(swap));
+            }
             return self.check_container_remove_at_call(
                 source,
                 expression,

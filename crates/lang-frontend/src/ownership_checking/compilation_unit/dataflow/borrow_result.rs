@@ -410,7 +410,32 @@ impl<'a> Checker<'a> {
         let call = self.borrow_result_call(expression);
         let allowed = std::mem::replace(&mut self.allowed_borrow_call, call);
         let nested = self.enter_nested_borrow_return(expression, &state);
-        let checked = self.check_expression(expression, state, ExpressionUse::Read);
+        let receiver_element = if source.is_receiver && !source.new_range && source.symbol.is_some()
+        {
+            let mut inner = expression;
+            while let crate::parser::Expression::Group { expression: next } =
+                self.parsed.ast().expressions().get(inner)?.payload()
+            {
+                inner = *next;
+            }
+            let id = self.unit_expression(inner);
+            self.typed
+                .element_place(id)
+                .map(|d| d.receiver())
+                .or_else(|| self.typed.range_element_place(id).map(|d| d.receiver()))
+                .filter(|r| r.source_unit() == self.source_unit)
+                .map(|r| r.expression())
+        } else {
+            None
+        };
+        let usage = if receiver_element.is_some() {
+            ExpressionUse::Place {
+                parameter_span: None,
+            }
+        } else {
+            ExpressionUse::Read
+        };
+        let checked = self.check_expression(expression, state, usage);
         self.restore_nested_borrow_return(nested);
         self.checking_borrow_return = previous;
         self.allowed_borrow_call = allowed;
@@ -491,10 +516,18 @@ impl<'a> Checker<'a> {
         let origin = origin_expression(self.parsed, expression, |call| {
             self.borrowed_call_source(call)
         })?;
-        let place = origin
+        let mut place = origin
             .map(|origin| self.place(origin))
             .transpose()?
             .flatten();
+        if place.is_none()
+            && let Some(recv) = receiver_element
+            && let Some(recv_place) = self.place(recv)?
+            && recv_place.is_root()
+            && recv_place.root() == symbol
+        {
+            place = Some(recv_place);
+        }
         let needs_conversion = self
             .typed
             .type_ref_type(UnitTypeRefId::new(self.source_unit, source.type_ref))

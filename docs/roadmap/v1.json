@@ -1546,7 +1546,7 @@
       "stage": "P3",
       "area": "collections",
       "priority": "must",
-      "status": "partial",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -1559,7 +1559,7 @@
         "proposals/collection-api-followups.md",
         "proposals/v1-freeze-decisions.md"
       ],
-      "note": "依赖 S1 与 N04。Guide v0.91 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 已交付；first/last 仍待批次 C。",
+      "note": "依赖 S1 与 N04。Guide v0.91 启用除 first/last（批次 C）外的首批成员与回调合同，SPEC-0972 已交付；批次 C 的 Array/List/MutableList/View `first()`/`last()`（`borrow T from this`，含可信扩展借用返回准入与可信 View 下标）已在本机 macOS arm64 单文件/项目双入口验收通过，双宿主 CI 待验。",
       "specs": [
         "0972"
       ]

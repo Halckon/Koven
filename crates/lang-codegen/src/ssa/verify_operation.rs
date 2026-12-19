@@ -11,7 +11,7 @@ use container::{
     container_append_contract, container_clear_contract, container_construct_contract,
     container_element_place_contract, container_generate_contract, container_insert_at_contract,
     container_length_contract, container_remove_at_contract, container_remove_endpoint_contract,
-    container_replace_contract,
+    container_replace_contract, container_swap_contract,
 };
 pub(in crate::ssa) use storage::aggregate_explode_contract;
 use storage::{
@@ -567,6 +567,18 @@ pub(super) fn verify_operation(
             index,
             value,
         } => container_replace_contract(module, function, *owner, *index, *value, &results),
+        Operation::ContainerSwap {
+            owner,
+            first_index,
+            second_index,
+        } => container_swap_contract(
+            module,
+            function,
+            *owner,
+            *first_index,
+            *second_index,
+            &results,
+        ),
         Operation::MapIterationFirst { .. }
         | Operation::MapIterationHasNext { .. }
         | Operation::MapIterationNext { .. }
@@ -743,42 +755,20 @@ pub(super) fn verify_operation(
                 && entity_type(function, EntityId::Place(*place)).semantic_type()
                     == value_type(function, *value).expect("valid value")
         }
-        Operation::LoanMutate { loan, value } => {
+        Operation::LoanMutate { loan, value } | Operation::LoanReplace { loan, value } => {
             match entity_type(function, EntityId::Loan(*loan)) {
                 EntityType::Loan { kind, target } => {
                     let ownership = match module.type_ownership(target) {
-                        Some(super::model::Ownership::Copyable) => {
-                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Copyable
-                        }
-                        Some(super::model::Ownership::MoveOnly) => {
-                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::MoveOnly
-                        }
+                        Some(Ownership::Copyable) => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Copyable,
+                        Some(Ownership::MoveOnly) => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::MoveOnly,
                         None => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Other,
                     };
-                    lang_codegen_kernel::loan_mutation_contract::loan_mutate_contract_holds(
-                        results.is_empty(),
-                        kind == LoanKind::Exclusive,
-                        value_type(function, *value) == Some(target),
-                        is_first_class(module, target),
-                        ownership,
-                    )
-                }
-                _ => false,
-            }
-        }
-        Operation::LoanReplace { loan, value } => {
-            match entity_type(function, EntityId::Loan(*loan)) {
-                EntityType::Loan { kind, target } => {
-                    let ownership = match module.type_ownership(target) {
-                        Some(super::model::Ownership::Copyable) => {
-                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Copyable
-                        }
-                        Some(super::model::Ownership::MoveOnly) => {
-                            lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::MoveOnly
-                        }
-                        None => lang_codegen_kernel::loan_mutation_contract::LoanWriteOwnership::Other,
+                    let check = if matches!(instruction.operation, Operation::LoanMutate { .. }) {
+                        lang_codegen_kernel::loan_mutation_contract::loan_mutate_contract_holds
+                    } else {
+                        lang_codegen_kernel::loan_mutation_contract::loan_replace_contract_holds
                     };
-                    lang_codegen_kernel::loan_mutation_contract::loan_replace_contract_holds(
+                    check(
                         results.is_empty(),
                         kind == LoanKind::Exclusive,
                         value_type(function, *value) == Some(target),

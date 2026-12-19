@@ -22,6 +22,7 @@ use crate::ssa::{
 
 mod get_or_null;
 mod sequential_membership;
+mod swap;
 
 impl Builder<'_, '_> {
     pub(super) fn container_operation(
@@ -60,6 +61,9 @@ impl Builder<'_, '_> {
         }
         if typed.container_insert_at(id).is_some() {
             return self.container_insert_at(expression, span).map(Some);
+        }
+        if typed.container_swap(id).is_some() {
+            return self.container_swap(expression, span).map(Some);
         }
         if let Some(lowered) = self.sequential_membership(expression, span)? {
             return Ok(Some(lowered));
@@ -915,11 +919,20 @@ impl Builder<'_, '_> {
             match self.node(expression)?.0 {
                 Expression::Group { expression: inner } => expression = inner,
                 Expression::This => {
-                    // An extension receiver is a Borrow parameter named by `this`.
+                    // An extension receiver is a Borrow or Inout parameter named by `this`.
+                    // Only return a Shared loan directly; Exclusive `this` falls through to
+                    // `named_container_symbol` so callers emit a `SharedReborrow`.
                     if let Ok(symbol) = self.reference(self.span(expression))
                         && let Some(&loan) = self.borrowed.get(&symbol)
                     {
-                        return Ok(Some(loan));
+                        return Ok(matches!(
+                            self.body.slots[loan.0],
+                            EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                ..
+                            }
+                        )
+                        .then_some(loan));
                     }
                     return Ok(self.receiver);
                 }

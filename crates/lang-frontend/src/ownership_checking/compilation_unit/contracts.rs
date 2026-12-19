@@ -93,11 +93,12 @@ pub(super) fn collect_call_receiver_contracts(
             None,
         ));
     }
-    for append in typed.container_appends() {
-        let call_id = append.expression();
+    let mut push_inout_receiver = |call_id: UnitExpressionId,
+                                   receiver_expr: UnitExpressionId,
+                                   container_type: UnitTypeId|
+     -> Result<(), OwnershipCheckingError> {
         let parsed = parsed_for_call(inputs, names, call_id)?;
         let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = append.receiver();
         let receiver_span = parsed
             .ast()
             .expressions()
@@ -107,7 +108,7 @@ pub(super) fn collect_call_receiver_contracts(
             call_id,
             UnitCallTarget::FunctionValue,
             UnitCallReceiverOrigin::Expression(receiver_expr),
-            append.container_type(),
+            container_type,
             typed
                 .expression_category(receiver_expr)
                 .unwrap_or(ExpressionCategory::Place),
@@ -116,126 +117,48 @@ pub(super) fn collect_call_receiver_contracts(
             call_node.span(),
             None,
         ));
+        Ok(())
+    };
+    for append in typed.container_appends() {
+        push_inout_receiver(
+            append.expression(),
+            append.receiver(),
+            append.container_type(),
+        )?;
     }
     for clear in typed.container_clears() {
-        let call_id = clear.expression();
-        let parsed = parsed_for_call(inputs, names, call_id)?;
-        let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = clear.receiver();
-        let receiver_span = parsed
-            .ast()
-            .expressions()
-            .get(receiver_expr.expression())?
-            .span();
-        contracts.push(UnitCallReceiverOwnershipContract::new(
-            call_id,
-            UnitCallTarget::FunctionValue,
-            UnitCallReceiverOrigin::Expression(receiver_expr),
-            clear.container_type(),
-            typed
-                .expression_category(receiver_expr)
-                .unwrap_or(ExpressionCategory::Place),
-            ownership_kind(ParameterMode::Inout),
-            receiver_span,
-            call_node.span(),
-            None,
-        ));
+        push_inout_receiver(clear.expression(), clear.receiver(), clear.container_type())?;
     }
     for remove_at in typed.container_remove_ats() {
-        let call_id = remove_at.expression();
-        let parsed = parsed_for_call(inputs, names, call_id)?;
-        let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = remove_at.receiver();
-        let receiver_span = parsed
-            .ast()
-            .expressions()
-            .get(receiver_expr.expression())?
-            .span();
-        contracts.push(UnitCallReceiverOwnershipContract::new(
-            call_id,
-            UnitCallTarget::FunctionValue,
-            UnitCallReceiverOrigin::Expression(receiver_expr),
+        push_inout_receiver(
+            remove_at.expression(),
+            remove_at.receiver(),
             remove_at.container_type(),
-            typed
-                .expression_category(receiver_expr)
-                .unwrap_or(ExpressionCategory::Place),
-            ownership_kind(ParameterMode::Inout),
-            receiver_span,
-            call_node.span(),
-            None,
-        ));
+        )?;
     }
     for remove_last in typed.container_remove_lasts() {
-        let call_id = remove_last.expression();
-        let parsed = parsed_for_call(inputs, names, call_id)?;
-        let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = remove_last.receiver();
-        let receiver_span = parsed
-            .ast()
-            .expressions()
-            .get(receiver_expr.expression())?
-            .span();
-        contracts.push(UnitCallReceiverOwnershipContract::new(
-            call_id,
-            UnitCallTarget::FunctionValue,
-            UnitCallReceiverOrigin::Expression(receiver_expr),
+        push_inout_receiver(
+            remove_last.expression(),
+            remove_last.receiver(),
             remove_last.container_type(),
-            typed
-                .expression_category(receiver_expr)
-                .unwrap_or(ExpressionCategory::Place),
-            ownership_kind(ParameterMode::Inout),
-            receiver_span,
-            call_node.span(),
-            None,
-        ));
+        )?;
     }
     for remove_first in typed.container_remove_firsts() {
-        let call_id = remove_first.expression();
-        let parsed = parsed_for_call(inputs, names, call_id)?;
-        let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = remove_first.receiver();
-        let receiver_span = parsed
-            .ast()
-            .expressions()
-            .get(receiver_expr.expression())?
-            .span();
-        contracts.push(UnitCallReceiverOwnershipContract::new(
-            call_id,
-            UnitCallTarget::FunctionValue,
-            UnitCallReceiverOrigin::Expression(receiver_expr),
+        push_inout_receiver(
+            remove_first.expression(),
+            remove_first.receiver(),
             remove_first.container_type(),
-            typed
-                .expression_category(receiver_expr)
-                .unwrap_or(ExpressionCategory::Place),
-            ownership_kind(ParameterMode::Inout),
-            receiver_span,
-            call_node.span(),
-            None,
-        ));
+        )?;
     }
     for insert_at in typed.container_insert_ats() {
-        let call_id = insert_at.expression();
-        let parsed = parsed_for_call(inputs, names, call_id)?;
-        let call_node = parsed.ast().expressions().get(call_id.expression())?;
-        let receiver_expr = insert_at.receiver();
-        let receiver_span = parsed
-            .ast()
-            .expressions()
-            .get(receiver_expr.expression())?
-            .span();
-        contracts.push(UnitCallReceiverOwnershipContract::new(
-            call_id,
-            UnitCallTarget::FunctionValue,
-            UnitCallReceiverOrigin::Expression(receiver_expr),
+        push_inout_receiver(
+            insert_at.expression(),
+            insert_at.receiver(),
             insert_at.container_type(),
-            typed
-                .expression_category(receiver_expr)
-                .unwrap_or(ExpressionCategory::Place),
-            ownership_kind(ParameterMode::Inout),
-            receiver_span,
-            call_node.span(),
-            None,
-        ));
+        )?;
+    }
+    for swap in typed.container_swaps() {
+        push_inout_receiver(swap.expression(), swap.receiver(), swap.container_type())?;
     }
     for descriptor in typed.container_get_or_nulls() {
         contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.0);
@@ -452,6 +375,40 @@ pub(super) fn collect_call_argument_contracts(
             parameter_span: None,
             loan_begin_span: element_span,
         });
+    }
+    for swap in typed.container_swaps() {
+        let call_id = swap.expression();
+        if !seen_calls.insert(call_id) {
+            return Err(invalid_unit_call(call_id));
+        }
+        let parsed = parsed_for_call(inputs, names, call_id)?;
+        let call_node = parsed.ast().expressions().get(call_id.expression())?;
+        let int = typed
+            .types()
+            .builtin(BuiltinType::Int)
+            .ok_or_else(|| invalid_unit_call(call_id))?;
+        for (parameter_index, index_expr) in [(0, swap.first_index()), (1, swap.second_index())] {
+            let index_span = parsed
+                .ast()
+                .expressions()
+                .get(index_expr.expression())?
+                .span();
+            contracts.push(UnitCallArgumentOwnershipContract {
+                call: call_id,
+                argument: index_expr,
+                parameter_index,
+                parameter_type: int,
+                category: typed
+                    .expression_category(index_expr)
+                    .unwrap_or(ExpressionCategory::Temporary),
+                kind: ownership_kind(ParameterMode::Value),
+                crosses_thread: false,
+                argument_span: index_span,
+                call_span: call_node.span(),
+                parameter_span: None,
+                loan_begin_span: index_span,
+            });
+        }
     }
     for descriptor in typed.container_get_or_nulls() {
         if !seen_calls.insert(descriptor.expression()) {

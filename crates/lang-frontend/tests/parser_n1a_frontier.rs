@@ -118,20 +118,43 @@ fn receiver_type_and_mode_keep_their_own_source_spans() {
 }
 
 #[test]
-fn inout_extension_is_rejected_at_its_marker_until_its_contract_is_enabled() {
+fn inout_extension_function_preserves_its_marker_while_ordinary_inout_stays_l0076() {
     let mut sources = SourceMap::new();
-    let source = sources
+    let ext = sources
         .add_source(
             "inout_extension.ko",
-            "inout fun List<Int>.inspect(): Unit {}",
+            "inout fun Array<Int>.reverse(): Unit {}",
         )
         .unwrap();
-    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
-    let rejection = parsed
+    let parsed_ext = parse_file(&sources, &lex(&sources, ext).unwrap()).unwrap();
+    assert!(
+        parsed_ext.diagnostics().is_empty(),
+        "{:?}",
+        parsed_ext.diagnostics()
+    );
+    let Item::Modified { modifiers, .. } = parsed_ext
+        .ast()
+        .items()
+        .get(parsed_ext.roots()[0])
+        .unwrap()
+        .payload()
+    else {
+        panic!("mode wrapper")
+    };
+    let Some(ParameterModeMarker::Inout(span)) = modifiers.receiver_mode else {
+        panic!("expected Inout receiver_mode")
+    };
+    assert_eq!(sources.slice(span).unwrap(), "inout");
+
+    let ord = sources
+        .add_source("inout_ordinary.ko", "inout fun ordinary(): Unit {}")
+        .unwrap();
+    let parsed_ord = parse_file(&sources, &lex(&sources, ord).unwrap()).unwrap();
+    let rejection = parsed_ord
         .diagnostics()
         .iter()
         .find(|diagnostic| diagnostic.code().to_string() == "L0076")
-        .expect("N1a does not enable inout extension receivers");
+        .expect("ordinary top-level function cannot carry inout receiver modifier");
     assert_eq!(sources.slice(rejection.primary_span()).unwrap(), "inout");
 }
 

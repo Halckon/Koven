@@ -26,6 +26,7 @@ mod compound_drop_work;
 mod get_or_null;
 mod runtime_statement;
 mod standalone_array_for;
+mod swap;
 
 impl Checker<'_, '_> {
     /// A concrete sequential container (`Array<T>`, `List<T>`, `MutableList<T>`) whose
@@ -69,6 +70,7 @@ impl Checker<'_, '_> {
             || typed.container_remove_first(id).is_some()
             || typed.container_remove_last(id).is_some()
             || typed.container_insert_at(id).is_some()
+            || typed.container_swap(id).is_some()
             || self.has_map_fact(expression)
     }
 
@@ -104,6 +106,9 @@ impl Checker<'_, '_> {
         }
         if typed.container_insert_at(id).is_some() {
             return self.container_insert_at(expression);
+        }
+        if typed.container_swap(id).is_some() {
+            return self.container_swap(expression);
         }
         self.map_operation(expression)
     }

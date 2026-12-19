@@ -138,6 +138,54 @@ impl Builder<'_, '_> {
                 };
                 (loan, false)
             }
+            Expression::Index { .. } => {
+                let target = self.ssa_type(self.expression_type(actual)?, node_span)?;
+                let place = if let Some(desc) = self.inputs.typed.element_place(id) {
+                    let recv = self.ungrouped_expr(desc.receiver().expression())?;
+                    let symbol = self.reference(self.span(recv))?;
+                    let owner = *self
+                        .borrowed
+                        .get(&symbol)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, node_span))?;
+                    let Some(index) = self.required(desc.index().expression())? else {
+                        return Ok(Lowered::Diverged);
+                    };
+                    self.value(
+                        ROp::ContainerElementPlace { owner, index },
+                        EntityType::Place(target),
+                        node_span,
+                    )?
+                } else if let Some(desc) = self.inputs.typed.range_element_place(id) {
+                    let recv = self.ungrouped_expr(desc.receiver().expression())?;
+                    let symbol = self.reference(self.span(recv))?;
+                    let view = *self
+                        .borrowed
+                        .get(&symbol)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, node_span))?;
+                    let Some(index) = self.required(desc.index().expression())? else {
+                        return Ok(Lowered::Diverged);
+                    };
+                    self.value(
+                        ROp::RangeElementPlace { view, index },
+                        EntityType::Place(target),
+                        node_span,
+                    )?
+                } else {
+                    return Err(error(LoweringErrorKind::UnsupportedNode, node_span));
+                };
+                let loan = self.value(
+                    ROp::BorrowBegin {
+                        place,
+                        kind: LoanKind::Shared,
+                    },
+                    EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    },
+                    node_span,
+                )?;
+                (loan, false)
+            }
             Expression::Call { .. } => {
                 let indexed_source = indexed_entry.flatten();
                 let forwarded_entry = indexed_source.or_else(|| {

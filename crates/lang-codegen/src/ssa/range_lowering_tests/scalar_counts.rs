@@ -414,7 +414,7 @@ fn assert_memory_source_rejected(text: &str, fragment: &str) {
             concrete.push(*declaration);
         }
     }
-    assert_eq!(functions.len(), 15);
+    assert_eq!(functions.len(), 23);
     assert_eq!(
         functions.len(),
         index
