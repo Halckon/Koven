@@ -109,6 +109,8 @@ enum IndexReceiver {
     GetOrNull { temporary: Option<Slot> },
 }
 
+mod scoped_snapshot_origin;
+
 pub(super) struct Builder<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     owner_plan: Option<owner_consumer::OwnerPlan<'a>>,
@@ -134,6 +136,7 @@ pub(super) struct Builder<'i, 'a> {
     bindings: BTreeMap<UnitSymbolId, Slot>,
     /// Immutable nullable integer declarations; `bindings` determines active slots.
     initialized_int_vals: BTreeSet<UnitSymbolId>,
+    scoped_snapshots: scoped_snapshot_origin::Plans,
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,

@@ -311,24 +311,8 @@ impl EntityId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Definition {
-    BlockParameter {
-        block: BlockId,
-        index: usize,
-    },
-    InstructionResult {
-        instruction: InstructionId,
-        index: usize,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EntityData {
-    pub(crate) ty: EntityType,
-    pub(crate) definition: Definition,
-    pub(crate) origin: Origin,
-}
+mod definition;
+pub(crate) use definition::{Definition, EntityData, ScopedSnapshotOrigin};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BinaryOperator {
@@ -615,6 +599,7 @@ pub(crate) struct Function {
     pub(crate) places: Vec<EntityData>,
     pub(crate) loans: Vec<EntityData>,
     pub(crate) debug_locals: Vec<super::debug_locals::DebugLocal>,
+    pub(crate) scoped_snapshot_origins: BTreeMap<InstructionId, ScopedSnapshotOrigin>,
     pub(crate) origin: Origin,
 }
 
@@ -970,6 +955,7 @@ impl Module {
             places: Vec::new(),
             loans: Vec::new(),
             debug_locals: Vec::new(),
+            scoped_snapshot_origins: BTreeMap::new(),
             origin,
         });
         Ok(id)

@@ -65,6 +65,7 @@ pub(super) fn build_inner<'a>(
         block: None,
         bindings: BTreeMap::new(),
         initialized_int_vals: BTreeSet::new(),
+        scoped_snapshots: scoped_snapshot_origin::Plans::new(inputs)?,
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         borrowed_cases: Vec::new(),

@@ -203,6 +203,87 @@ fun main(): Unit {
     }
 
     #[test]
+    fn scalar_relay_verifier_rejects_other_result_of_same_initializer_callee() {
+        use crate::ssa::{
+            model::ClosureCaptureOperand,
+            verify::{VerifyErrorKind, VerifyLocation, verify_program},
+        };
+
+        let source = SOURCE.replace(
+            "    val snapshot = runtimeValue()",
+            "    val unrelated = runtimeValue()\n    val snapshot = runtimeValue()",
+        );
+        let unit = UnitSource::analyze("owned-scalar-exact-origin.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let (mut program, entry) = unit
+            .lower_entry(unit.declaration("main", SymbolKind::Function))
+            .expect("both ordinary calls and the authenticated relay");
+        verify_program(&program).unwrap();
+
+        let module = program.module_mut(entry.module()).unwrap();
+        let relay = module
+            .functions
+            .iter()
+            .find(|function| function.name.contains(".relay.d"))
+            .unwrap()
+            .id();
+        let driver = module.function_mut(entry).unwrap();
+        let initializer = no_argument_call_results(driver);
+        let [first, second] = initializer.as_slice() else {
+            panic!("both ordinary runtime Int values");
+        };
+        assert_ne!(first, second);
+        assert_eq!(
+            driver.entity(EntityId::Value(*first)).unwrap().ty,
+            driver.entity(EntityId::Value(*second)).unwrap().ty,
+        );
+        let construct = driver
+            .instructions
+            .iter_mut()
+            .find(|instruction| matches!(instruction.operation, Operation::ClosureConstruct { .. }))
+            .unwrap();
+        let Operation::ClosureConstruct { captures, .. } = &mut construct.operation else {
+            unreachable!("selected closure formation");
+        };
+        assert_eq!(captures.as_slice(), [ClosureCaptureOperand::Owned(*second)]);
+        captures[0] = ClosureCaptureOperand::Owned(*first);
+
+        let failure =
+            verify_program(&program).expect_err("the other same-type result is not the snapshot");
+        assert!(
+            failure.errors.iter().any(|error| matches!(
+                (&error.location, &error.kind),
+                (VerifyLocation::Function(function), VerifyErrorKind::OperationContract {
+                    reason: "scoped owning callable cannot escape its sealed pack or direct worker",
+                }) if *function == relay
+            )),
+            "{failure:?}"
+        );
+    }
+
+    fn no_argument_call_results(
+        driver: &crate::ssa::model::Function,
+    ) -> Vec<crate::ssa::model::ValueId> {
+        driver
+            .instructions
+            .iter()
+            .filter_map(|instruction| {
+                match (&instruction.operation, instruction.results.as_slice()) {
+                    (
+                        Operation::DirectCall {
+                            receiver: None,
+                            arguments,
+                            ..
+                        },
+                        [EntityId::Value(result)],
+                    ) if arguments.is_empty() => Some(*result),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
     fn owned_scalar_snapshot_observation_refuses_other_print_shapes() {
         for body in [
             r#"println("x${snapshot}")"#,

@@ -173,7 +173,24 @@ pub(super) fn exact_forward(
     let [capture] = captures.as_slice() else {
         return None;
     };
+    let origin = driver.scoped_snapshot_origins.get(&formation.id)?;
+    let Definition::InstructionResult {
+        instruction,
+        index: 0,
+    } = driver
+        .entity(EntityId::Value(origin.initializer))?
+        .definition
+    else {
+        return None;
+    };
+    let initializer = driver.instruction(instruction)?;
     (verify_pack(module, driver, payload, &[packed_entity.ty])
+        && *snapshot == origin.initializer
+        && initializer.origin.span() == origin.span
+        && initializer.results.as_slice() == [EntityId::Value(origin.initializer)]
+        && matches!(&initializer.operation,
+            Operation::DirectCall { callee, receiver: None, arguments }
+                if *callee == origin.callee && arguments.is_empty())
         && capture.mode == ClosureCaptureMode::Owned
         && driver.entity(EntityId::Value(*snapshot))?.ty == EntityType::Value(capture.ty)
         && module.type_kind(capture.ty)

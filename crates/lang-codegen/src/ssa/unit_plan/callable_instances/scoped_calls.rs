@@ -16,6 +16,25 @@ impl UnitCallablePlan {
         self.scoped_sites.get(&caller)?.get(&call).copied()
     }
 
+    pub(in crate::ssa) fn scoped_snapshot_selections(
+        &self,
+        caller: SourceToken,
+    ) -> impl Iterator<
+        Item = (
+            UnitExpressionId,
+            super::scoped_owned::ScalarSnapshotSelection,
+        ),
+    > + '_ {
+        self.scoped_sites
+            .get(&caller)
+            .into_iter()
+            .flat_map(|sites| sites.values())
+            .filter_map(|site| {
+                let delivery = site.at(0)?.delivery;
+                Some((delivery.formation, delivery.scalar_snapshot?))
+            })
+    }
+
     pub(in crate::ssa) fn has_scoped_calls(&self, caller: SourceToken) -> bool {
         self.scoped_sites.contains_key(&caller)
     }
