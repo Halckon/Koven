@@ -14,6 +14,8 @@ impl Checker<'_> {
         &mut self,
         type_facts_valid: bool,
     ) -> Result<super::super::drop_planner::Analysis, OwnershipCheckingError> {
+        // The per-source delivery suffix is finalized by this traversal.
+        self.relay_deliveries.take();
         for (item, _) in self.parsed.ast().items().iter() {
             self.collect_mutability(item)?;
         }

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     name_resolution::DeclarationId,
     ownership_checking::{UnitCallableOrigin, UnitValueDeliveryKind},
-    parser::{Expression, FunctionBody, FunctionForm, Item},
+    parser::Expression,
     type_checking::{
         BuiltinType, CompilationUnitTypes, ExpressionCategory, ParameterMode, UnitCallTarget,
         UnitCallableTarget, UnitTypeKind,
@@ -220,20 +220,7 @@ impl UnitThinOwnedDelivery {
         {
             return None;
         }
-        let ast = checker.parsed.ast();
-        let mut declarations = checker.names.index().declarations().iter().filter(|row| {
-            row.source_unit() == checker.source_unit
-                && ast.items().get(row.root()).is_ok_and(|node| {
-                    matches!(node.payload(), Item::Function {
-                        form: FunctionForm::Explicit { body: FunctionBody::Expression { expression, .. }, .. },
-                        ..
-                    } if *expression == call.expression())
-                })
-        });
-        let declaration = declarations.next()?.id();
-        if declarations.next().is_some() {
-            return None;
-        }
+        let declaration = checker.thin_relay_expression_owner(call)?;
         let signature = checker
             .typed
             .signatures()
@@ -243,13 +230,8 @@ impl UnitThinOwnedDelivery {
             return None;
         };
         let symbol = formal.symbol()?;
-        let mut deliveries = checker
-            .value_deliveries
-            .iter()
-            .filter(|fact| fact.call() == call && fact.argument() == argument);
-        let delivery = deliveries.next()?;
-        if deliveries.next().is_some()
-            || signature.target() != UnitCallableTarget::Declaration(declaration)
+        let delivery = checker.thin_relay_delivery(call, argument)?;
+        if signature.target() != UnitCallableTarget::Declaration(declaration)
             || !signature.type_parameters().is_empty()
             || signature.receiver().is_some()
             || signature.borrow_return().is_some()
@@ -302,7 +284,8 @@ pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_delive
             receipt.is_direct().then_some((call, *receipt))
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    for (call, pending) in indexed {
+    let mut relay_inputs = None;
+    for (&call, &pending) in &indexed {
         let Some(mut receipt) = pending else {
             continue;
         };
@@ -321,33 +304,64 @@ pub(in crate::ownership_checking::compilation_unit) fn publish_thin_owned_delive
         {
             continue;
         }
-        let mut origins = provenance
-            .origins
-            .iter()
-            .filter(|fact| fact.expression() == receipt.argument());
-        if !origins.next().is_some_and(|fact| {
-            fact.origin() == UnitCallableOrigin::Parameter(relay.formal)
-                && fact.span() == receipt.origin()
-        }) || origins.next().is_some()
+        let (origins, incoming) = relay_inputs.get_or_insert_with(|| {
+            let arguments = indexed
+                .values()
+                .flatten()
+                .filter(|row| row.relay.is_some())
+                .map(|row| row.argument())
+                .collect::<std::collections::BTreeSet<_>>();
+            let targets = indexed
+                .values()
+                .flatten()
+                .filter_map(|row| row.relay.map(|relay| relay.declaration))
+                .collect::<std::collections::BTreeSet<_>>();
+            let mut origins = std::collections::BTreeMap::new();
+            let mut incoming = std::collections::BTreeMap::new();
+            for fact in &provenance.origins {
+                let expression = fact.expression();
+                if arguments.contains(&expression) {
+                    origins
+                        .entry(expression)
+                        .and_modify(|prior| *prior = None)
+                        .or_insert(Some(fact));
+                }
+            }
+            for row in typed.calls() {
+                let UnitCallTarget::Declaration(target) = row.target() else {
+                    continue;
+                };
+                if targets.contains(&target)
+                    && provenance.entered_calls.contains(&row.expression())
+                    && provenance.call_dispatch.get(&row.expression()) == Some(&true)
+                {
+                    // Count even a dispatched call without its own receipt.
+                    incoming
+                        .entry(target)
+                        .and_modify(|prior| *prior = None)
+                        .or_insert(Some(row.expression()));
+                }
+            }
+            (origins, incoming)
+        });
+        if !origins
+            .get(&receipt.argument())
+            .copied()
+            .flatten()
+            .is_some_and(|fact| {
+                fact.origin() == UnitCallableOrigin::Parameter(relay.formal)
+                    && fact.span() == receipt.origin()
+            })
         {
             continue;
         }
-
-        // A valid normal removal in the relay is not a substitute for the
-        // independently issued incoming formation. More than one dispatch to
-        // this declaration stays ambiguous, even if another has no receipt.
-        let mut incoming = typed.calls().iter().filter(|row| {
-            row.target() == UnitCallTarget::Declaration(relay.declaration)
-                && provenance.entered_calls.contains(&row.expression())
-                && provenance.call_dispatch.get(&row.expression()) == Some(&true)
-        });
-        let Some(predecessor) = incoming.next() else {
+        let Some(predecessor) = incoming.get(&relay.declaration).copied().flatten() else {
             continue;
         };
-        if incoming.next().is_some() || predecessor.expression() == call {
+        if predecessor == call {
             continue;
         }
-        let Some(incoming_receipt) = published.get(&predecessor.expression()).filter(|previous| {
+        let Some(incoming_receipt) = published.get(&predecessor).filter(|previous| {
             previous.is_direct() && previous.destination() == (relay.declaration, relay.formal)
         }) else {
             continue;
@@ -545,6 +559,18 @@ mod tests {
             !publish_thin_owned_deliveries(vec![input, unpublished], &not_dispatched, typed)
                 .contains_key(&forward)
         );
+        let mut ambiguous_origin = provenance.clone();
+        let repeated_origin = ambiguous_origin
+            .origins
+            .iter()
+            .find(|fact| fact.expression() == operand)
+            .copied()
+            .expect("published source origin");
+        ambiguous_origin.origins.push(repeated_origin);
+        assert!(
+            !publish_thin_owned_deliveries(vec![input, unpublished], &ambiguous_origin, typed)
+                .contains_key(&forward)
+        );
         let mut wrong_formal = unpublished;
         wrong_formal.relay.as_mut().unwrap().formal = terminal_formal;
         assert!(
@@ -609,6 +635,48 @@ mod tests {
                 ownership.thin_owned_forward_at(forward).is_some(),
                 retains_hop
             );
+        }
+    }
+
+    #[test]
+    fn independent_relays_remain_exact_across_sources() {
+        let programs = (0..3)
+            .map(|source| {
+                let mut text = String::new();
+                for chain in source * 8..(source + 1) * 8 {
+                    use std::fmt::Write;
+                    writeln!(text, "fun terminal{chain}(own cb: move () -> Int): Int = cb()").unwrap();
+                    writeln!(text, "fun relay{chain}(own body: move () -> Int): Int = terminal{chain}(body)").unwrap();
+                    writeln!(text, "fun driver{chain}(): Int {{ val result = relay{chain}(move {{ 21 }})\nreturn result }}").unwrap();
+                }
+                text
+            })
+            .collect::<Vec<_>>();
+        let fixture = Fixture::new(&[
+            ("a.ko", &programs[0]),
+            ("b.ko", &programs[1]),
+            ("c.ko", &programs[2]),
+        ]);
+        let checked = fixture.shared().validate().expect("independent chains");
+        let ownership = checked.ownership();
+        for source in 0..3 {
+            let at = |text: &str| {
+                UnitExpressionId::new(fixture.source(source), fixture.expression(source, text))
+            };
+            for chain in source * 8..(source + 1) * 8 {
+                let input = at(&format!("relay{chain}(move {{ 21 }})"));
+                let output = at(&format!("terminal{chain}(body)"));
+                let incoming = ownership
+                    .thin_owned_delivery_at(input)
+                    .expect("direct transfer");
+                let (predecessor, formation, declaration, formal) = ownership
+                    .thin_owned_forward_at(output)
+                    .expect("source-qualified relay")
+                    .relay_source()
+                    .expect("published predecessor");
+                assert_eq!((predecessor, formation), (input, incoming.argument()));
+                assert_eq!((declaration, formal), incoming.destination());
+            }
         }
     }
 

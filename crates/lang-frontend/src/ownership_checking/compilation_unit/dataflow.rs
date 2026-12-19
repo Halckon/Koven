@@ -78,6 +78,7 @@ pub(super) mod finite_mode;
 mod loop_control;
 mod short_circuit;
 mod string;
+mod thin_relay_index;
 mod traversal;
 use super::{
     LoanKind, OwnershipBindingKind, OwnershipCheckingError, Transferability,
@@ -259,6 +260,7 @@ pub(super) fn analyze(
             .and_modify(|prior| *prior = None)
             .or_insert(Some(index));
     }
+    let relay_roots = std::cell::OnceCell::new();
     for source in names.index().source_units() {
         let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
             OwnershipCheckingError::InvalidUnitSource {
@@ -305,6 +307,7 @@ pub(super) fn analyze(
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
+        checker.unit_relay_roots = Some(&relay_roots);
         checker.constant_control = constant_control;
         {
             checker.mixed_loop = closure_inputs.mixed_loop;
@@ -947,6 +950,9 @@ struct Checker<'a> {
     // This Checker alone appends loans while analyzing one source.
     source_loan_base: usize,
     source_delivery_base: usize,
+    unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
+    relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
+    relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,
     fresh_list_body: fresh_list_body::Session,
     loans: &'a mut Vec<UnitLoanFact>,
     value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
