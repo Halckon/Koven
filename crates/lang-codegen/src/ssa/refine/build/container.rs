@@ -919,11 +919,20 @@ impl Builder<'_, '_> {
             match self.node(expression)?.0 {
                 Expression::Group { expression: inner } => expression = inner,
                 Expression::This => {
-                    // An extension receiver is a Borrow parameter named by `this`.
+                    // An extension receiver is a Borrow or Inout parameter named by `this`.
+                    // Only return a Shared loan directly; Exclusive `this` falls through to
+                    // `named_container_symbol` so callers emit a `SharedReborrow`.
                     if let Ok(symbol) = self.reference(self.span(expression))
                         && let Some(&loan) = self.borrowed.get(&symbol)
                     {
-                        return Ok(Some(loan));
+                        return Ok(matches!(
+                            self.body.slots[loan.0],
+                            EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                ..
+                            }
+                        )
+                        .then_some(loan));
                     }
                     return Ok(self.receiver);
                 }

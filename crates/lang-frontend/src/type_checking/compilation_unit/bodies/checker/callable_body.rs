@@ -18,7 +18,7 @@ impl BodyChecker<'_> {
         let previous_mode = self.current_receiver_mode;
         if callable.range_extension().is_some() || callable.trusted_extension().is_some() {
             self.current_receiver = callable.receiver().map(|r| r.ty());
-            self.current_receiver_mode = Some(ParameterMode::Borrow);
+            self.current_receiver_mode = callable.receiver().map(|r| r.mode());
         }
         self.callable_loop_bases.push(self.loop_depth);
         self.pending_callable_returns = PendingCallableReturns::for_callable(callable);

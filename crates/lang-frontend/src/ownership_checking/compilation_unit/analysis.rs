@@ -300,12 +300,15 @@ fn collect_callable_bindings(
     bindings: &mut BTreeMap<UnitSymbolId, UnitOwnershipBindingDescriptor>,
 ) -> Result<(), OwnershipCheckingError> {
     if let Some(symbol) = callable.extension_receiver_symbol() {
+        let mode = callable
+            .receiver()
+            .map_or(ParameterMode::Borrow, |receiver| receiver.mode());
         insert_binding(
             names,
             bindings,
             UnitOwnershipBindingDescriptor::new(
                 symbol,
-                OwnershipBindingKind::Shared,
+                binding_kind(mode),
                 unit_symbol_span(names, symbol)?,
             ),
         )?;

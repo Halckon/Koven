@@ -447,17 +447,16 @@ impl Parser<'_> {
             self.parse_declaration_modifiers(false, ReceiverModifierPolicy::Allowed)?;
         let declaration = self.parse_unmodified_declaration_item()?;
         if let Some(mode) = modifiers.receiver_mode
-            && (matches!(mode, ParameterModeMarker::Inout(_))
-                || !matches!(
-                    self.ast.items().get(declaration)?.payload(),
-                    Item::Function {
-                        extension_receiver: Some(ExtensionReceiverSyntax {
-                            is_property: false,
-                            ..
-                        }),
+            && !matches!(
+                self.ast.items().get(declaration)?.payload(),
+                Item::Function {
+                    extension_receiver: Some(ExtensionReceiverSyntax {
+                        is_property: false,
                         ..
-                    }
-                ))
+                    }),
+                    ..
+                }
+            )
         {
             let span = match mode {
                 ParameterModeMarker::Own(span)

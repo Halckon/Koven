@@ -660,6 +660,14 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | `forEach` | `borrow fun <K : Hashable, V> Map<K, V>.forEach(action: (K, V) -> Unit): Unit` | 按[插入顺序](#整数-range-与-map-的独立迭代合同)对每个条目恰调用一次，键与值都以 Borrow 交付（与 `for ((key, value) in map)` 的分量借用相同）；nullable `V` 交付槽内可为 `null` 的值 |
 | `containsKey` | `borrow fun <K : Hashable, V> Map<K, V>.containsKey(key: K): Boolean` | 仅为既有 `map.contains(key)` 的别名，结果与借用效果完全相同 |
 
+### 原地可变集合算法
+
+`package koven.algorithms`（须显式 import）另通过 `inout` [可信扩展声明](05-declarations-callables.md#可信扩展声明)发布以下原地算法（复用既有 `size` 与 `swap(i, j)` 原语实现；receiver 要求可变根，如 `var` 绑定或 `inout` 参数，否则报 L0134；存在活跃借用时冲突报 L0135）：
+
+| 成员 | 签名 | 合同 |
+|---|---|---|
+| `reverse` | `inout fun <T> Array<T>.reverse(): Unit`、`inout fun <T> MutableList<T>.reverse(): Unit` | 就地反转元素顺序（零复制、零析构，支持 `MoveOnly`）；空或单元素容器为空操作 |
+
 ### 回调合同
 
 本节全部回调形参（含今后同包只读算法）遵守：
@@ -681,6 +689,6 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 ### 非目标
 
-`filter`、`sorted()`、`reversed()`、原地算法（`sort` 系列、`reverse`、`retainAll`/`removeAll`）、
+`filter`、`sorted()`、`reversed()`、其余原地算法（`sort` 系列、`retainAll`/`removeAll`）、
 `MoveOnly` 累加器的 `fold`、
 `String` 的 `isEmpty` 及其他 Map 高层成员均不在本版。用户源码仍不能声明扩展（L0176）。

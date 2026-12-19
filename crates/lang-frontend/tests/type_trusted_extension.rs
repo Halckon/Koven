@@ -660,3 +660,90 @@ fun run(a: Array<String>, l: List<String>, m: MutableList<String>, v: View<Strin
         "user code must not record range_element_place or element_place"
     );
 }
+
+#[test]
+fn trusted_inout_extensions_admit_array_and_mutable_list_and_reject_other_shapes() {
+    use lang_frontend::type_checking::ParameterMode;
+
+    let std = r#"package koven.ext
+inout fun <T> Array<T>.flip(): Unit {
+    if (this.size > 1) {
+        this.swap(0, this.size - 1)
+    }
+}
+inout fun <T> MutableList<T>.flip(): Unit {
+    if (this.size > 1) {
+        this.swap(0, this.size - 1)
+    }
+}
+"#;
+    let app = r#"package app
+import koven.ext.*
+fun run(inout a: Array<Int>, inout m: MutableList<String>): Unit {
+    a.flip()
+    m.flip()
+}
+"#;
+    let checked = unit(&[std], app);
+    assert!(
+        checked.diagnostics().is_empty(),
+        "{:?}",
+        checked.diagnostics()
+    );
+    assert_eq!(receiver_call_names(&checked), ["flip", "flip"]);
+    for callable in checked
+        .signatures()
+        .declarations()
+        .iter()
+        .filter_map(|d| d.callable())
+        .filter(|c| c.receiver().is_some())
+    {
+        let binding = callable
+            .trusted_extension()
+            .unwrap_or_else(|| panic!("{} must bind", callable.name()));
+        assert_eq!(binding.receiver_mode(), ParameterMode::Inout);
+        assert!(!binding.is_property());
+    }
+
+    // Out-of-scope trusted inout receivers or borrow-return shapes report L0164.
+    for declaration in [
+        "inout fun <T> List<T>.bad(): Unit {}",
+        "inout fun <T> View<T>.bad(): Unit {}",
+        "inout fun Int.bad(): Unit {}",
+        "inout fun String.bad(): Unit {}",
+        "inout fun <K : Hashable, V> MutableMap<K, V>.bad(): Unit {}",
+        "inout fun <T> Array<T>.badBorrow(): borrow T from this = this[0]",
+    ] {
+        let rejected = unit(
+            &[&format!("package koven.ext\n{declaration}")],
+            "package app",
+        );
+        let diag_codes = codes(&rejected);
+        assert!(
+            diag_codes.contains(&"L0164".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+        assert!(
+            !diag_codes.contains(&"L0176".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+    }
+
+    // User-source inout extensions always report L0176 (not L0164).
+    for declaration in [
+        "inout fun <T> Array<T>.myFlip(): Unit {}",
+        "inout fun <T> MutableList<T>.myFlip(): Unit {}",
+        "inout fun Int.myFlip(): Unit {}",
+    ] {
+        let rejected = unit(&[], &format!("package app\n{declaration}"));
+        let diag_codes = codes(&rejected);
+        assert!(
+            diag_codes.contains(&"L0176".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+        assert!(
+            !diag_codes.contains(&"L0164".to_owned()),
+            "{declaration}: {diag_codes:?}"
+        );
+    }
+}

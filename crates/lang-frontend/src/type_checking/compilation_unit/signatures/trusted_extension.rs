@@ -5,9 +5,11 @@ use crate::type_checking::{
 };
 
 impl SignatureCollector<'_> {
-    /// 可信标准源中 `borrow` receiver 的扩展声明：
-    /// - owned 结果：receiver 属于 Guide 05 集合的扩展函数/属性一律可绑定；
-    /// - `borrow T from this` 结果（L16 批次 C）：非属性、receiver 为单参 `Array`/`List`/`MutableList`/`View` 的扩展函数可绑定。
+    /// 可信标准源中的扩展声明：
+    /// - `borrow` receiver：
+    ///   - owned 结果：receiver 属于 Guide 05 集合的扩展函数/属性一律可绑定；
+    ///   - `borrow T from this` 结果（L16 批次 C）：非属性、receiver 为单参 `Array`/`List`/`MutableList`/`View` 的扩展函数可绑定。
+    /// - `inout` receiver（S3 批次 B）：非属性、owned 结果、receiver 为单参 `Array<T>` 或 `MutableList<T>` 的扩展函数可绑定。
     ///
     /// 函数名、参数与具体结果类型不再参与准入。N1a carrier 扩展由范围绑定单独表达。
     pub(super) fn bind_trusted_extension(
@@ -18,21 +20,21 @@ impl SignatureCollector<'_> {
         contract: CallableResultSource,
         is_property: bool,
     ) -> Option<TrustedExtensionBinding<UnitCallableTarget, UnitTypeId>> {
-        let contract_allowed = match contract {
-            CallableResultSource::Owned => {
+        let contract_allowed = match (receiver.mode(), contract) {
+            (ParameterMode::Borrow, CallableResultSource::Owned) => {
                 self.is_trusted_extension_receiver(receiver.ty(), is_property)
             }
-            CallableResultSource::Borrow(borrow) => {
+            (ParameterMode::Borrow, CallableResultSource::Borrow(borrow)) => {
                 !is_property
                     && borrow.origin() == crate::type_checking::BorrowReturnOrigin::Receiver
                     && self.is_sequential_or_view_receiver(receiver.ty())
             }
-            CallableResultSource::Carrier(_) => false,
+            (ParameterMode::Inout, CallableResultSource::Owned) => {
+                !is_property && self.is_mutable_sequential_receiver(receiver.ty())
+            }
+            _ => false,
         };
-        if !matches!(target, UnitCallableTarget::Declaration(_))
-            || receiver.mode() != ParameterMode::Borrow
-            || !contract_allowed
-        {
+        if !matches!(target, UnitCallableTarget::Declaration(_)) || !contract_allowed {
             return None;
         }
         let source = self.inputs[source.index()].source_id();
@@ -41,8 +43,20 @@ impl SignatureCollector<'_> {
             source,
             target,
             receiver.ty(),
+            receiver.mode(),
             receiver.declaration_span(),
             is_property,
+        )
+    }
+
+    fn is_mutable_sequential_receiver(&self, ty: UnitTypeId) -> bool {
+        matches!(
+            self.types.get(ty),
+            Some(UnitTypeKind::Intrinsic {
+                constructor:
+                    IntrinsicTypeConstructor::Array | IntrinsicTypeConstructor::MutableList,
+                arguments,
+            }) if arguments.len() == 1
         )
     }
 

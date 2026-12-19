@@ -105,6 +105,9 @@ mod collection_first_last;
 // G5：Array<T>.swap(i, j) 与 MutableList<T>.swap(i, j)。
 #[path = "native_cli/collection_swap.rs"]
 mod collection_swap;
+// S3 批次 B：inout 可信扩展与 koven.algorithms 原地 reverse()。
+#[path = "native_cli/collection_reverse.rs"]
+mod collection_reverse;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]

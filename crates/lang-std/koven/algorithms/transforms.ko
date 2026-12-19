@@ -138,3 +138,24 @@ borrow fun <T : Equatable> View<T>.contains(element: T): Boolean = indexOfElemen
 private fun <T : Equatable> containsElement(source: View<T>, element: T): Boolean = indexOfElement(source, element) >= 0
 
 borrow fun <T : Equatable> View<T>.indexOf(element: T): Int = indexOfElement(this, element)
+
+// S3 批次 B：原地反转顺序容器，零拷贝、不 drop，适用于任意 T（含 MoveOnly）。
+inout fun <T> Array<T>.reverse(): Unit {
+    var left = 0
+    var right = this.size - 1
+    while (left < right) {
+        this.swap(left, right)
+        left = left + 1
+        right = right - 1
+    }
+}
+
+inout fun <T> MutableList<T>.reverse(): Unit {
+    var left = 0
+    var right = this.size - 1
+    while (left < right) {
+        this.swap(left, right)
+        left = left + 1
+        right = right - 1
+    }
+}

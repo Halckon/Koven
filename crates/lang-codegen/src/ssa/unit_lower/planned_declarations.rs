@@ -244,13 +244,23 @@ pub(super) fn declare(
         }
         let extension = callable
             .range_extension()
-            .map(|binding| (binding.receiver_type(), binding.receiver_span()))
+            .map(|binding| {
+                (
+                    binding.receiver_type(),
+                    binding.receiver_span(),
+                    ParameterMode::Borrow,
+                )
+            })
             .or_else(|| {
-                callable
-                    .trusted_extension()
-                    .map(|binding| (binding.receiver_type(), binding.receiver_span()))
+                callable.trusted_extension().map(|binding| {
+                    (
+                        binding.receiver_type(),
+                        binding.receiver_span(),
+                        binding.receiver_mode(),
+                    )
+                })
             });
-        if let Some((receiver_type, receiver_span)) = extension {
+        if let Some((receiver_type, receiver_span, receiver_mode)) = extension {
             let symbol = callable
                 .extension_receiver_symbol()
                 .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, instance.span()))?;
@@ -263,8 +273,14 @@ pub(super) fn declare(
             )?;
             let target = types.intern(module, typed, concrete, receiver_span)?;
             parameter_symbols.push(symbol);
+            if receiver_mode == ParameterMode::Inout {
+                inout_parameter.get_or_insert(receiver_span);
+            }
             parameter_types.push(EntityType::Loan {
-                kind: LoanKind::Shared,
+                kind: match receiver_mode {
+                    ParameterMode::Inout => LoanKind::Exclusive,
+                    _ => LoanKind::Shared,
+                },
                 target,
             });
         }
