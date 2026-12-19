@@ -55,6 +55,11 @@ H 为零时可用双表界。持有表测试中 B=14、S=1、H=3，三处借用�
 共 10,539 张图、22,223 条返回路径、14,102 次覆盖析构。未穷举操作排列或块号置换。
 [另测](../../crates/lang-frontend-kernel/tests/all_return_traces.rs)同目标分支与 4096 个可达路径前缀的预算边界。
 
+**C03 的源码对照。** [六份输入](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs)覆盖直线、条件移出、提前退出、重新初始化、覆盖和循环。
+[路径校验](../../scripts/loan_kernel/rust/tests/support/flow_paths.rs)按后继单独枚举返回路径，每块至多出现三次。
+在这 12 条路径上，重放器逐次核对构造实例，标志解释器检查覆盖、作用域终止和返回时的析构。
+删去一条中间路径或混入界外的合法路径都会失败。此对照限于词法资源和正常返回，未证明任意循环或宿主构图完备。
+
 ## 目录与 CI
 
 [独立工作流](../../.github/workflows/v2-kernel-formal.yml)按路径触发，使用

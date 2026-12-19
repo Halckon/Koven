@@ -32,6 +32,18 @@
 
 两例都新增了独立校验和故障注入，尚未移除任一生产分派点。下一步以消费者实际省去的检查和新增适配作比较，不能把表中位置数折算成已节省的工时。
 
+### 已核对的范围与缺口
+
+| 对照 | 可以验证 | 仍缺少的证据 |
+|---|---|---|
+| [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。跟踪声明与槽逐一对应，调用与初始化保持源码次序 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
+| [B06 清理](../../scripts/loan_kernel/phase2_replay/tests/b06.rs)和 [A06、C03 资源路径](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs) | 双根调用逐项核对移交和余下根。六份源码共 12 条返回路径，循环覆盖零至两轮。检查覆盖、提前返回、逆序释放与清理标志 | 普通具名析构表不提供动态轮次。条件消费原件仍延后。显式空假臂加返回只在一种声明顺序下通过原生对照 |
+| [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用目标 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
+
+[条件清理准入](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)单独核对普通检查延后后的 `prepared_resource_refine_view`。先声明条件根时，显式空假臂与公共返回能获得准入。交换声明后，[前端规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/partial_resource.rs)首先检查的是两臂都保留的根，无法构成相同凭据。准入与最终 E3 动作仍须分开验证。
+
+### 准入顺序
+
 1. **B04** 沿用 [Phase 2 重放](../../scripts/loan_kernel/phase2_replay/tests/general.rs) 和 [结构校验](../../scripts/loan_kernel/ir0_graph.py)，先用直线、分支、循环、隐式 receiver 和安全成员样例固定声明、实参求值顺序与源码区间。每轮关联同一个 Unit、解析后的声明和所选调用目标。删掉一条边或替换同签名目标必须能被发现。范围外、内核无效和未执行单列。
 2. **B05、B06** 在 B04 之后并行。B05 将复制、移出、借用开始、激活与结束显式落在操作或边上。B06 从[已有清理用例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)扩到替换、条件析构、提前退出和回边。每次初始化独立编号，逐条验证旧值被消费或释放一次，替换后的值单独追踪。
 3. **A05** 在 A04 和 B04 后检查诊断。**A06** 在 B05 和 B06 之后对照资源轨迹。**C03** 在 B06 之后验证清理路径。参考侧独立从已解析的名称与类型产生结论，之后再与同轮 E2 事实、E3 动作对照。检查接受与拒绝两侧，交换参数、删掉借用结束、漏清标志、改变析构顺序均须被对应检查发现。漏检、未解释差异和必测输入退回范围外都阻止切换。
