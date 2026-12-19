@@ -597,9 +597,9 @@ pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
 ///
 /// `bodies` 是（循环头，循环体入口）对：循环头到循环体入口之间的块是循环条件（SPEC-1006）。首轮中
 /// 循环之后的代码见一轮循环体中的移出，回边状态经整个条件送往循环出口；没有登记的循环只经循环头
-/// 一块。只影响拒绝位置，不改变判定。
+/// 一块。只影响拒绝位置，不改变判定。检查状态属于本次查询，多个查询可共享输入图。
 pub fn check_flow_in_loop_order(
-    input: Input,
+    input: &Input,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> Result<(), Failure> {
@@ -609,24 +609,24 @@ pub fn check_flow_in_loop_order(
 /// 同 [`check_flow_in_loop_order`]，另报告所选拒绝是否来自前端视角的首轮（循环体按循环前状态检查
 /// 的一轮；没有循环时总是首轮）。只经回边造成的拒绝与需要见证的判定为 false（SPEC-1012）。
 pub fn check_flow_in_loop_order_with_round(
-    input: Input,
+    input: &Input,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> (Result<(), Failure>, bool) {
-    if let Err(failure) = validate_locals(&input, true) {
+    if let Err(failure) = validate_locals(input, true) {
         return (Err(failure), false);
     }
     let mut first = None;
-    let needs_witness = match inspect_flow(&input, |block, state| {
-        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
+    let needs_witness = match inspect_flow(input, |block, state| {
+        transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
     }) {
         Ok(needs_witness) => needs_witness,
         Err(failure) => return (Err(failure), false),
     };
     if needs_witness {
-        return (checked_verdict(&input, first, needs_witness), false);
+        return (checked_verdict(input, first, needs_witness), false);
     }
-    match loop_order::reorder(&input, first, quiet, bodies) {
+    match loop_order::reorder(input, first, quiet, bodies) {
         Ok((rejection, first_round)) => (verdict(rejection), first_round),
         Err(failure) => (Err(failure), false),
     }

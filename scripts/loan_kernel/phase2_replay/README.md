@@ -32,7 +32,7 @@ python3 "$replay/measure.py" --example "$target/release/examples/measure_project
   常量和 ready 分组。文件读取在初始化计时之外，初始化含标准源码、名称检查、类型检查和最终类型准入。
   仅 ready 文件参与初始化分位数。离线宿主为取得包路径额外解析一次用户源，不执行 CLI 的 display 补全重试。
 - `projection_ns` 包括全部用户顶层函数的 `project_function`，含范围外尝试。`analysis_ns` 仅含
-  `tracked > 0` 的 `Projection::check`，包括输入复制、校验和 lambda 合并。内核拒绝按实计时；
+  `tracked > 0` 的 `Projection::check`，包括校验和 lambda 合并，D01–D02 的实现还包括输入复制。内核拒绝按实计时；
   无效或不支持的内核输入导致失败。形状统计、格式化和打印在两段计时之外。空格位表示未测。
 - `tracked` 是总槽数，含借用根、代理槽与各 lambda 体。仅 `Projection::single` 可读完整图时统计
   内核 CFG 的全部块、按不同后继计的边、`Root::Owned` 槽和静态 `BorrowOpen` 数。峰值是从入口
@@ -71,3 +71,39 @@ python3 "$replay/measure.py" --example "$target/release/examples/measure_project
 | external_loans | 686 / 716 / 858 | 655 / 688 / 924 | 55.04 / 55.33 |
 
 三个文件的开关耗时区间均重叠，波动大于中位差，无法据此确定净增耗。release 阶段耗时与 dev CLI 不作差。
+
+## D03 判定开销
+
+D01 的 1,592 个有跟踪槽的单图中，889 个至多两块。该组最大图是 `map_wordfreq.batch`，
+有 32 块、39 条边和 5 个拥有槽。196 块的最大图没有跟踪槽，影子不会为它运行判定。
+[measure_verdict](examples/measure_verdict.rs) 选两批各 8 个小函数，分别覆盖接受和混合拒绝，
+再单测上述 32 块图。固定源码和声明，先投影一次。每批预热 128 次，随后分别计时 8,192 次
+复制并销毁输入、8,192 次完整判定并与预期比较。两段独立计时，不能相减估算判定耗时。
+
+在 `902eb16ee` 只加相同的测量样例，和本批分别按下列命令构建并保留两份可执行文件。
+用 [schedule](../../bench_run.py) 对两份程序预热一轮，再交替 AB、BA 各五轮。每次都核对
+逐函数的名称、块数和完整判定，包括 5 个拒绝的代码、槽位与区间。每行 `batch` 依次为
+文件名、函数数、复制总纳秒、判定总纳秒。各总数除以函数数与 8,192 得到每函数耗时。
+
+```sh
+CARGO_INCREMENTAL=0 cargo build --locked --offline --release -j 3 \
+  --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml \
+  --target-dir .local-artifacts/perf-target --example measure_verdict
+.local-artifacts/perf-target/release/examples/measure_verdict
+```
+
+基线单独预热后重复三轮，每次复制的中位耗时为 331、334、2,795 ns，约为对应整次判定的
+23%–25%。循环次序查询只读输入图，改为借用后外层和每个 lambda 各少一次整图复制，
+查询状态仍逐次创建。本测量不含 lambda 多图、解析、投影、CLI 启动或用户程序执行。
+
+在相同的 macOS arm64 宿主上做三批各十对测量，保留第一批高负载下的全部记录。17 个函数的
+结果在全部轮次相同。下表的降幅取各对 `1 − 借用耗时 / 复制耗时` 的中位数。
+
+| 输入 | 原判定中位 ns | 借用后中位 ns | 配对降幅中位 | 借用更快的轮数 |
+|---|---:|---:|---:|---:|
+| node，全部接受 | 2,611 | 1,833 | 28.28% | 22/30 |
+| use-after-move，3 接受、5 拒绝 | 3,686 | 3,146 | 26.02% | 25/30 |
+| map_wordfreq，batch | 39,198 | 31,579 | 28.37% | 23/30 |
+
+三批分别统计时，各组的配对中位耗时都下降。宿主同时有其他构建，波动较大。例如 `batch`
+原判定为 19–139 µs，借用后为 13–73 µs。保留只读借用，端到端影响仍未确定。

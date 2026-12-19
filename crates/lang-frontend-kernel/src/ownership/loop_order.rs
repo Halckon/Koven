@@ -399,8 +399,8 @@ mod tests {
         for body in &sequences {
             for exit in sequences.iter().filter(|s| s.len() <= 1) {
                 let input = looped(body, exit);
-                let plain = check_flow(input.clone());
-                let ordered = check_flow_in_loop_order(input, &[], &[]);
+                let ordered = check_flow_in_loop_order(&input, &[], &[]);
+                let plain = check_flow(input);
                 let kind = |r: &Result<(), Failure>| match r {
                     Ok(()) => "accept".to_string(),
                     Err(Failure::Reject { .. }) => "reject".to_string(),
@@ -420,25 +420,28 @@ mod tests {
         let input = looped(&[Read, Take], &[]);
         assert_eq!(rejected_at(check_flow(input.clone())), Some(21));
         assert_eq!(
-            rejected_at(check_flow_in_loop_order(input, &[], &[])),
+            rejected_at(check_flow_in_loop_order(&input, &[], &[])),
             Some(31)
         );
         // 循环体 `take@20; read@30`：首轮 read 已失败，不再报更早的回边上的 take。
         let input = looped(&[Take, Read], &[]);
         assert_eq!(rejected_at(check_flow(input.clone())), Some(21));
         assert_eq!(
-            rejected_at(check_flow_in_loop_order(input, &[], &[])),
+            rejected_at(check_flow_in_loop_order(&input, &[], &[])),
             Some(31)
         );
         // 同块内 `take@20; init@30; take@40`：只有最后一次移出回到循环头。
         let input = looped(&[Take, Step::Init, Read, Take], &[]);
         assert_eq!(
-            rejected_at(check_flow_in_loop_order(input, &[], &[])),
+            rejected_at(check_flow_in_loop_order(&input, &[], &[])),
             Some(51)
         );
         // 每轮重新初始化：双方接受。
         let input = looped(&[Read, Take, Step::Init], &[]);
-        assert_eq!(rejected_at(check_flow_in_loop_order(input, &[], &[])), None);
+        assert_eq!(
+            rejected_at(check_flow_in_loop_order(&input, &[], &[])),
+            None
+        );
     }
 
     #[test]
@@ -447,7 +450,7 @@ mod tests {
         // SPEC-1012：首轮已失败（`take@20; read@30`）为 true；只经回边失败、改报在移出处（`read@20;
         // take@30`）为 false；没有拒绝时为 false。判定与 check_flow_in_loop_order 相同。
         let round = |input: Input| {
-            let (verdict, first_round) = check_flow_in_loop_order_with_round(input, &[], &[]);
+            let (verdict, first_round) = check_flow_in_loop_order_with_round(&input, &[], &[]);
             (rejected_at(verdict), first_round)
         };
         assert_eq!(round(looped(&[Take, Read], &[])), (Some(31), true));
@@ -461,13 +464,15 @@ mod tests {
         // SPEC-0996：循环头为块 1 的循环体内另有输入报了拒绝，回边造成的不可用不报；只有它时接受。
         let input = looped(&[Read, Take], &[]);
         let at = |input: &Input, quiet: &[usize]| {
-            rejected_at(check_flow_in_loop_order(input.clone(), quiet, &[]))
+            rejected_at(check_flow_in_loop_order(input, quiet, &[]))
         };
         assert_eq!(at(&input, &[1]), None);
         // 不是这个循环的头（入口块 0、循环体块 2、出口块 3）：照常报在移出处。
         assert_eq!(at(&input, &[0]), Some(31));
         assert_eq!(at(&input, &[2]), Some(31));
         assert_eq!(at(&input, &[3]), Some(31));
+        // 复用同一张图，前一次查询对回边的选择不能留在下一次判定中。
+        assert_eq!(at(&input, &[1]), None);
         // 首轮已有的拒绝照常报。
         assert_eq!(at(&looped(&[Take, Read], &[]), &[1]), Some(31));
         // 循环后的使用不经回边映射，照常报在使用处；循环体内的回边拒绝不报。

@@ -36,7 +36,7 @@ impl Projection {
         let bodies: Vec<_> = self
             .lambdas
             .iter()
-            .map(|lambda| check_flow_in_loop_order(lambda.input.clone(), &[], &lambda.bodies))
+            .map(|lambda| check_flow_in_loop_order(&lambda.input, &[], &lambda.bodies))
             .collect();
         let quiet: Vec<BlockId> = self
             .lambdas
@@ -51,7 +51,7 @@ impl Projection {
             )
             .collect();
         let (outer, first_round) =
-            check_flow_in_loop_order_with_round(self.input.clone(), &quiet, &self.bodies);
+            check_flow_in_loop_order_with_round(&self.input, &quiet, &self.bodies);
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
                 if matches!(
