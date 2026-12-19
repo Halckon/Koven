@@ -50,7 +50,7 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝及返回来源错误。
 pub struct Projection {
     input: Input,
-    /// 仅保留可达出口的形参来源错误。
+    /// 仅保留可达出口的借用返回来源错误。
     return_errors: Vec<ReturnError>,
     /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
@@ -132,10 +132,14 @@ struct Builder<'a> {
     enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
-    /// 形参来源错误及所在块，待 CFG 完整后去除不可达出口。
+    /// 借用返回函数中，已由同轮构造事实证明独立持有值的局部槽。
+    constructed_locals: Vec<LocalId>,
+    /// 借用返回来源错误及所在块，待 CFG 完整后去除不可达出口。
     return_errors: Vec<ReturnError>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
     allowed_borrow_call: Option<crate::ast::ExpressionId>,
+    /// 正在求值的普通借用返回调用的已解析根，实参需逐项保留读取位置。
+    return_call_root: Option<LocalId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
     straight: bool,
     /// Inout 形参；前端不把它们作为借用调用实参的来源根（独占绑定）。
@@ -297,8 +301,10 @@ impl<'a> Builder<'a> {
             enclosing_loop: false,
             pending: Vec::new(),
             borrow_return: None,
+            constructed_locals: Vec::new(),
             return_errors: Vec::new(),
             allowed_borrow_call: None,
+            return_call_root: None,
             straight: false,
             inout_parameters: Vec::new(),
             mutating_captures: Vec::new(),
@@ -310,7 +316,7 @@ impl<'a> Builder<'a> {
             loop_bodies: Vec::new(),
             shared_only: Vec::new(),
         };
-        builder.straight = builder.straight_function()?;
+        builder.straight = builder.straight_function(false)?;
         builder.exclusive_copyables = builder.exclusive_names()?;
         Ok(builder)
     }
@@ -468,6 +474,9 @@ impl Builder<'_> {
         }
         if self.touches_shared_only(&op) {
             self.fault = Some("general: operand touches a root reserved by the same call");
+        }
+        if self.uses_closed_capture(&op) {
+            self.fault = Some("general: reachable use after closure hold ended");
         }
         self.blocks[self.current].statements.push(Step { op, span });
     }
@@ -737,16 +746,7 @@ impl Builder<'_> {
             }
             Statement::While {
                 condition, body, ..
-            } => {
-                let header = self.block();
-                self.finish(Edge::Goto(header));
-                self.current = header;
-                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
-                let outer = std::mem::replace(&mut self.enclosing_loop, true);
-                self.read_expr(*condition)?;
-                self.enclosing_loop = outer;
-                self.looped(header, *body, None)
-            }
+            } => self.while_loop(*condition, *body),
             Statement::For {
                 binding,
                 source,
@@ -762,7 +762,7 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.looped(header, *body, provider)
+                self.looped(header, *body, true, provider)
             }
             Statement::Loop { body, .. } => {
                 let header = self.block();
@@ -812,12 +812,13 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。带 source 借用时，正常耗尽
+    /// 条件已求值，分出循环体与出口。带 source 借用时，正常耗尽
     /// 经单独的块结束它再到出口，`break` 自行结束后直达出口，两条路径不会重复关闭。
     fn looped(
         &mut self,
         header: BlockId,
         body: StatementId,
+        can_skip: bool,
         provider: Option<lang_frontend_kernel::input::BorrowId>,
     ) -> Result<(), String> {
         let entry = self.block();
@@ -827,7 +828,11 @@ impl Builder<'_> {
         } else {
             exit
         };
-        self.finish(Edge::Branch(entry, done));
+        self.finish(if can_skip {
+            Edge::Branch(entry, done)
+        } else {
+            Edge::Goto(entry)
+        });
         self.current = entry;
         self.loop_bodies.push((header, entry));
         self.loops.push(Loop {
@@ -947,7 +952,13 @@ impl Builder<'_> {
                 self.consume_loan(loan, *initializer, at)?;
                 self.push(Op::Init(local), span);
             }
-            Val::Other => self.push(Op::Init(local), span),
+            Val::Other => {
+                self.push(Op::Init(local), span);
+                // 借用局部的元素移出等拒绝路径也可能建槽，不作为自有来源。
+                if !matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                    self.record_constructed_local(local, class.0, *initializer)?;
+                }
+            }
         }
         Ok(())
     }

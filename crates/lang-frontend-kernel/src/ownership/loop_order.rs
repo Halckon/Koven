@@ -1,6 +1,6 @@
 //! 循环中的报告次序（SPEC-0978）。前端只用循环前的状态检查一次循环体；循环体没有错误时，循环体中
 //! 移出、在循环头仍活跃的值报在移出处。内核的不动点把回边并入循环头，判定相同，但首错会落在更早的
-//! 使用处。这里只重选拒绝的位置，不改变是否拒绝。
+//! 使用处。没有静音循环时只重选拒绝的位置，不改变是否拒绝。
 use super::slots::Availability;
 use super::visit_block;
 use super::{FlowEvent, FlowPass, FlowState, Rejection, keep_first, merge, transfer_block};
@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 /// 否则拒绝只来自回边，取被拒绝的值在循环体内的移出处，找不到时保留 `first`。另返回所选拒绝是否
 /// 来自首轮（没有循环时为 true，SPEC-1012）。
 ///
-/// `quiet` 是体内另有输入（其中形成的 lambda 的体）报告了拒绝的循环的头：前端的循环体有错误时不做
+/// `quiet` 是条件或循环体另有拒绝的循环头：前端的循环有错误时不做
 /// 该循环的回边检查（SPEC-0996），只经由这些循环造成的不可用不报，除非其中体内无错的内层循环在
 /// 循环头已见到该值不可用（前端的内层回边检查同样报此前的移出）；全部不报时返回 None。
 pub(super) fn reorder(
@@ -22,13 +22,15 @@ pub(super) fn reorder(
     first: Option<Rejection>,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
+    witnesses: &[(BlockId, Rejection)],
 ) -> Result<(Option<Rejection>, bool), Failure> {
-    let Some(first) = first else {
+    // 静音循环的条件若会重新初始化某槽，原不动点无错也须保留首轮移出后的正常出口。
+    if first.is_none() && (quiet.is_empty() || bodies.is_empty()) {
         return Ok((None, false));
-    };
+    }
     let back = back_edges(input);
     if back.is_empty() {
-        return Ok((Some(first), true));
+        return Ok((first, first.is_some()));
     }
     let predecessors = predecessors(input);
     let loops: Vec<(BlockId, Vec<bool>)> = back
@@ -45,7 +47,8 @@ pub(super) fn reorder(
         }
         inside
     };
-    let entries = round_entries(input, &back, &region, bodies)?;
+    let quiet_exits = quiet_exits(input, quiet, bodies, &predecessors);
+    let entries = round_entries(input, &back, &region, bodies, &quiet_exits)?;
     // 首轮检查，同时记下各块内的移出（语句序号、值、位置）。
     let mut round = None;
     let mut moves: Vec<Vec<(usize, LocalId, Span)>> = vec![Vec::new(); input.blocks.len()];
@@ -68,14 +71,23 @@ pub(super) fn reorder(
     if round.is_some() {
         return Ok((round, true));
     }
-    // 不动点中的拒绝连同所在块；与 check_flow 共用同一不动点与转移。
+    // 不动点中的拒绝连同所在块。只在静音循环禁用回边；其他循环仍迭代直至收敛。
     let mut rejected = Vec::new();
-    let fixpoint = flow_entries(
-        input,
-        FlowState::entry(input),
-        |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
-        merge,
-    )?;
+    let fixpoint = if quiet_exits.is_empty() {
+        flow_entries(
+            input,
+            FlowState::entry(input),
+            |id, state| transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
+            merge,
+        )?
+    } else {
+        let quiet_back: Vec<_> = back
+            .iter()
+            .copied()
+            .filter(|(_, to)| quiet_exits.iter().any(|(header, _)| header == to))
+            .collect();
+        round_entries(input, &quiet_back, &region, bodies, &quiet_exits)?
+    };
     for (id, entry) in fixpoint.iter().enumerate() {
         let Some(entry) = entry else { continue };
         let mut state = entry.clone();
@@ -86,13 +98,27 @@ pub(super) fn reorder(
             Some(&mut |_, error| rejected.push((id, error))),
         )?;
     }
+    let first = if quiet_exits.is_empty() {
+        first
+    } else {
+        rejected.iter().map(|&(_, rejection)| rejection).min()
+    };
     // 因不可用被拒绝的值，改报在包含该使用的循环（自然循环）内、会回到循环头的移出处：跳出循环的
     // 路径不在自然循环内，同块内随后重新赋值的移出不计；跨块的重新赋值不再细分。码沿用被拒绝的那次
     // 使用；多个候选按（移出处，使用处）取最前，保持确定。
     let mut dropped = false;
     let mut kept = Vec::new();
     let mut moved = Vec::new();
-    for (block, rejection) in rejected {
+    let witnesses = if quiet_exits.is_empty() {
+        &[][..]
+    } else {
+        witnesses
+    };
+    for ((block, rejection), witness) in rejected
+        .into_iter()
+        .map(|r| (r, false))
+        .chain(witnesses.iter().copied().map(|r| (r, true)))
+    {
         let (at, local, code, conflict) = rejection;
         if !matches!(code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") {
             kept.push(rejection);
@@ -126,6 +152,10 @@ pub(super) fn reorder(
                         .is_some_and(|entry| entry.values[local] != Availability::Present)
             })
         });
+        // 原不动点只能为内层循环首轮已经观察到的移出定位，不能恢复外层的下一轮读取。
+        if witness && !rescued {
+            continue;
+        }
         let searched: Vec<&Vec<bool>> = through
             .iter()
             .filter(|(header, _)| rescued || !quiet.contains(header))
@@ -157,9 +187,57 @@ pub(super) fn reorder(
     }
     // 没有丢弃时与原先相同，保留不动点首错；有丢弃时取余下拒绝中区间最前者。
     if !dropped {
-        return Ok((Some(first), false));
+        return Ok((first, false));
     }
     Ok((kept.into_iter().min(), false))
+}
+
+fn quiet_exits(
+    input: &Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+    predecessors: &[Vec<BlockId>],
+) -> Vec<(BlockId, Option<BlockId>)> {
+    // 已登记的循环体有唯一的条件末块前驱；它通往循环体以外的边才是正常耗尽。
+    // 静音循环只检查首轮，落尾和 continue 不能把移出再次送到条件中的提前退出。
+    bodies
+        .iter()
+        .filter(|(header, _)| quiet.contains(header))
+        .filter_map(|&(header, body)| {
+            let [condition] = predecessors.get(body)?.as_slice() else {
+                return None;
+            };
+            let exit = input.blocks[*condition]
+                .edge
+                .successors()
+                .find(|&to| to != body);
+            Some((header, exit))
+        })
+        .collect()
+}
+
+/// 两槽都为 Maybe 时改用具体状态。只改写静音回边，保留首次进入、break 和其他循环。
+pub(super) fn recovery_successor(
+    input: &Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+) -> impl Fn(BlockId, BlockId) -> Option<BlockId> {
+    let (back, exits) = if quiet.is_empty() || bodies.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            back_edges(input),
+            quiet_exits(input, quiet, bodies, &predecessors(input)),
+        )
+    };
+    move |from, to| {
+        if back.contains(&(from, to))
+            && let Some((_, exit)) = exits.iter().find(|(header, _)| *header == to)
+        {
+            return *exit;
+        }
+        Some(to)
+    }
 }
 
 /// 前端视角的首轮入口（SPEC-1004）：循环头与循环体按忽略回边的状态；回边不回到循环头，而把回边源的
@@ -168,12 +246,13 @@ pub(super) fn reorder(
 ///
 /// 登记了循环体入口的循环（`bodies`，SPEC-1006），回边状态经循环头到循环体入口之间的全部条件块
 /// 送往出口（`while (c && d)` 的条件为假出口不是循环头的直接后继）；`loop` 的条件为空，不经条件
-/// 出口。未登记的循环只经循环头一块。
+/// 出口。未登记的循环只经循环头一块。静音循环的 `quiet_exits` 直接给出正常出口，跳过条件重算。
 fn round_entries(
     input: &Input,
     back: &[(BlockId, BlockId)],
     region: &impl Fn(BlockId) -> Vec<bool>,
     bodies: &[(BlockId, BlockId)],
+    quiet_exits: &[(BlockId, Option<BlockId>)],
 ) -> Result<Vec<Option<FlowState>>, Failure> {
     let mut incoming: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
     let mut queued = vec![false; input.blocks.len()];
@@ -189,6 +268,12 @@ fn round_entries(
         for successor in input.blocks[id].edge.successors() {
             if !back.contains(&(id, successor)) {
                 out.push((successor, state.clone()));
+                continue;
+            }
+            if let Some((_, exit)) = quiet_exits.iter().find(|(header, _)| *header == successor) {
+                if let Some(exit) = exit {
+                    out.push((*exit, state.clone()));
+                }
                 continue;
             }
             let inside = region(successor);
@@ -456,6 +541,67 @@ mod tests {
         assert_eq!(round(looped(&[Take, Read], &[])), (Some(31), true));
         assert_eq!(round(looped(&[Read, Take], &[])), (Some(31), false));
         assert_eq!(round(looped(&[Read, Take, Step::Init], &[])), (None, false));
+    }
+
+    #[test]
+    fn quiet_condition_does_not_replay_an_early_exit_but_keeps_the_normal_exit() {
+        use Step::{Read, Take};
+        let mut input = looped(&[Take], &[]);
+        // 条件提前退出时读取，另一路总是进入循环体。
+        input.blocks[1].edge = Edge::Branch(4, 5);
+        input.blocks.push(Block {
+            statements: vec![statement(Read, 10)],
+            edge: Edge::Return,
+            span: input.blocks[1].span,
+        });
+        input.blocks.push(Block {
+            statements: vec![],
+            edge: Edge::Goto(2),
+            span: input.blocks[1].span,
+        });
+        let at = |input: &Input, quiet: &[usize]| {
+            rejected_at(check_flow_in_loop_order(input, quiet, &[(1, 2)]))
+        };
+        assert_eq!(at(&input, &[1]), None);
+        assert_eq!(at(&input, &[]), Some(11));
+        // 改为条件也可正常失配，循环后仍须看到一轮体内的移出。
+        input.blocks[5].edge = Edge::Branch(2, 3);
+        input.blocks[3].statements.push(statement(Read, 40));
+        assert_eq!(at(&input, &[1]), Some(41));
+    }
+
+    #[test]
+    fn quiet_body_early_return_does_not_read_a_previous_iterations_move() {
+        use Step::{Read, Take};
+        let mut input = looped(&[Take], &[Read]);
+        // 体内一臂直接读取并返回，另一臂移出并继续下一轮。
+        input.blocks[1].edge = Edge::Goto(2);
+        input.blocks.push(input.blocks[2].clone());
+        input.blocks[2].statements.clear();
+        input.blocks[2].edge = Edge::Branch(3, 4);
+        let at = |quiet: &[usize]| rejected_at(check_flow_in_loop_order(&input, quiet, &[(1, 2)]));
+        assert_eq!(at(&[1]), None);
+        assert_eq!(at(&[]), Some(21));
+    }
+
+    #[test]
+    fn an_active_nested_loop_still_observes_the_prior_move_in_a_quiet_loop() {
+        let mut input = looped(&[Step::Take], &[]);
+        // 内层循环头 4 首轮已见到体内的移出，外层静音不能掩盖此见证。
+        input.blocks[2].edge = Edge::Goto(4);
+        let span = input.blocks[1].span;
+        for edge in [Edge::Branch(5, 6), Edge::Goto(4), Edge::Goto(1)] {
+            input.blocks.push(Block {
+                statements: Vec::new(),
+                edge,
+                span,
+            });
+        }
+        let at = |quiet: &[usize]| {
+            rejected_at(check_flow_in_loop_order(&input, quiet, &[(1, 2), (4, 5)]))
+        };
+        assert_eq!(at(&[1]), Some(21));
+        assert_eq!(at(&[1, 4]), None);
     }
 
     #[test]

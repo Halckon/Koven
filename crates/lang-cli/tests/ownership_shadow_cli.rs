@@ -2,6 +2,9 @@
 //! 退出码；关闭时输出逐字节不变。影子模式的价值在于"零行为变化地收集分歧"，任何行为变化都会让
 //! 它不能在真实项目上默认试用。
 
+#[path = "ownership_shadow_cli/captures.rs"]
+mod captures;
+
 use std::{
     fs,
     path::PathBuf,
@@ -153,18 +156,38 @@ fn a_different_borrow_return_parameter_matches_the_source_diagnostic() {
 }
 
 #[test]
+fn returning_a_field_of_a_fresh_local_preserves_the_declared_source_label() {
+    let (off, on) = check_both(include_str!(
+        "../../../conformance/probes/z23_neg_borrow_escape.ko"
+    ));
+    assert_eq!(off.status.code(), Some(1));
+    let error = stderr(&off);
+    assert!(error.starts_with("error[L0162] "), "{error}");
+    assert!(error.contains("main.ko:5:12-5:15:"), "{error}");
+    assert!(error.contains("main.ko:3:9-3:10:"), "{error}");
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=2 agree=2 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+#[test]
 fn report_lists_out_of_scope_functions_in_source_order_deterministically() {
     // 名字逆字母序排列：报告须按源码位置而非名字或哈希顺序列出，才能跨运行逐行比较。
-    let walk =
-        |name: &str| format!("fun {name}(a: R): borrow R from a {{ val b = R(1); return b }}\n");
+    let walk = |name: &str| {
+        format!(
+            "fun {name}(a: R): borrow R from a {{ val b = R(1); borrow val inner = b; return inner }}\n"
+        )
+    };
     let text = format!(
         "class R(val id: Int)\nfun look(r: R) {{}}\n{}{}fun main(): Unit {{}}\n",
         walk("zeta"),
         walk("alpha")
     );
     let (off, on) = check_both(&text);
-    // 前端对两处局部来源报告 L0162，投影仍不证明局部来源。
-    assert!(!off.status.success());
+    // 两个独立构造经过借用别名再返回。别名没有可核对的自有槽。
+    assert_eq!(off.status.code(), Some(1));
+    assert_eq!(stderr(&off).matches("error[L0162]").count(), 2);
     let report = assert_only_report_added(&off, &on);
     let reason = "out-of-scope general: borrowed result without a proven source";
     let expected = format!(

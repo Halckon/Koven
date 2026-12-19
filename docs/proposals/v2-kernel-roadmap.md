@@ -8,7 +8,7 @@
 
 以 `main@c073a0695` 为起点。按 [ADR-0048](../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) 维持 Phase 3 只读影子。接续 `work/adr-0049-shadow-diag-span@1979b234a` 的两笔提交。另一条 V1 线已使用 ADR-0049，接管草案移到 [ADR-0050](../adr/proposed/0050-lang-frontend-kernel-production-takeover.md)，仍待决策。
 
-| 线 | 第一批交付及证据 | 下一项可独立推进的工作 |
+| 线 | 第一批交付及证据 | M1 评审时建议的后续工作 |
 |---|---|---|
 | A01–A04 影子 | [对照口径](../architecture/ownership-kernel-shadow.md)与[覆盖门禁](../../scripts/check_ownership_shadow.py)。原 817 个用户文件中 2,342 个函数，2,332 一致，10 个范围外。新增可证明的借用返回错误来源、完整主区间、诊断码及冲突来源对照 | A05 在同一声明上补多错、标签角色与顺序。A06 随 B05 和 B06 核对每条路径的资源实例 |
 | B01–B03 所有权图 | [IR0 归因和映射](ir0-ownership-graph-draft.md)。近期 25 笔修复中 4 笔可能受益，剔除只改影子的 17 笔后是 4/8。新样本不足以证明生产迁移净收益 | B04 复用现有 IR1 和投影做离线对照。与下一个无重叠的主干窗口交叉核对 |
@@ -36,6 +36,8 @@
 
 | 对照 | 可以验证 | 仍缺少的证据 |
 |---|---|---|
+| [A02 返回来源](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)与[控制流](../../scripts/loan_kernel/phase2_replay/tests/general_control_reachability.rs) | 同类型构造的自有局部、具名转发、完整区间、短路和穷尽路径。选择器按求值顺序处理 | 借用别名、复杂局部来源以及捕获结束后仍有普通控制流访问的路径需进一步证明 |
+| [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 逐臂捕获、未选环境清理、实参借用和两个静态调用点。局部 move 和共享回调有执行对照 | 合流后的动态来源和被选环境结束点尚未发布。持有式实参的原生构建仍失败 |
 | [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。跟踪声明与槽逐一对应，调用与初始化保持源码次序 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
 | [B06 清理](../../scripts/loan_kernel/phase2_replay/tests/b06.rs)和 [A06、C03 资源路径](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs) | 双根调用逐项核对移交和余下根。六份源码共 12 条返回路径，循环覆盖零至两轮。检查覆盖、提前返回、逆序释放与清理标志 | 普通具名析构表不提供动态轮次。条件消费原件仍延后。显式空假臂加返回只在一种声明顺序下通过原生对照 |
 | [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用目标 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
@@ -73,6 +75,7 @@
 ## 合流与 V1 对接
 
 - 每批先核对远端 main、开放 PR、工作树未提交差量和已合并的等价提交。V1 的 E2/E3 线以 `feature/spec-1043@91dd898e3` 为已检查快照，尚未并入上述主干。优先复用来源索引和独立校验工作，接口变化后重跑涉及的差分。
-- 这两个版本的四个共同投影文件可自动合并，合并后 [borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 中来自 V1 的 Map 直传分支漏掉 `Root::Captured`，触发 E0004。合流时在该处用 `Root::Exclusive | Root::Captured => false`，保留普通局部和共享形参的资格限制。随后重跑 `ownership_map_require` 的 `direct_argument` 组、捕获反例和更新语料的影子门禁。合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
+- SPEC-1049 与 [#922](https://github.com/Halckon/Koven/pull/922) 的四个共同投影文件中，[borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 和 [mod.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs) 发生三处文本冲突。隔离预演将直线判断拆为普通调用和 Map 直传两项。局部返回可单独允许显式返回及简单名称条件，Map 直传仍排除 lambda、独占和捕获根。补齐 `Root::Captured` 分支后，Map 直传 3 例与借用返回 12 例通过。仅预演前端，实际合流时要重跑涉及的反例及更新语料的影子门禁。
+- [#929](https://github.com/Halckon/Koven/pull/929) 的 `ba13133fe` 与本批在 `crates/`、`scripts/` 中没有共同修改的文件。该快照已用 SPEC-1050 和 SPEC-1051。合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
 - 六条线按依赖在独立工作树推进，主线维护接口、复核和账本。先在本地合流，累积同一目标的主要功能与反例后再发合并 PR，避免每个子任务单开 PR。CI 由轻量子任务跟进，开发线继续下一片离线工作。
 - 切换前按[宿主策略](../development/ci-host-policy.md)核对最新候选及独立门禁。日常按变更选测，完整回归留给退役和发布条件，Linux 单宿主结果不能代替发布验收。

@@ -552,6 +552,16 @@ impl Builder<'_> {
                 return Err("general: call arguments differ from the selected binding".into());
             }
             for (syntax, binding) in arguments.iter().zip(&by_argument) {
+                // 可空转换可能只复制实参，不能据原 place 假定借用持续到调用结束。
+                if self
+                    .return_call_root
+                    .is_some_and(|root| root >= self.parameters)
+                    && (syntax.mode_marker.is_some()
+                        || self.src.typed.expression_type(self.src.id(syntax.value))
+                            != Some(binding.parameter_type()))
+                {
+                    return Err(super::borrow_return::UNPROVEN_RETURN.into());
+                }
                 operands.push(Operand {
                     value: syntax.value,
                     mode: binding.mode(),
@@ -791,6 +801,16 @@ impl Builder<'_> {
                 self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
+                let name = match self.return_call_root {
+                    Some(_) if self.chain_root(operand.value)?.is_some() => {
+                        Some(self.return_read_span(operand.value)?)
+                    }
+                    // 局部来源返回不能把下标的读取位置或 size 的临时值借用折算为整根。
+                    Some(root) if root >= self.parameters => {
+                        return Err(super::borrow_return::UNPROVEN_RETURN.into());
+                    }
+                    _ => None,
+                };
                 parameters.push(Parameter {
                     ty: self.locals[local].ty,
                     mode,
@@ -800,7 +820,7 @@ impl Builder<'_> {
                     span: at,
                     field: None,
                     receiver: false,
-                    name: None,
+                    name,
                 });
                 folded.push(local);
                 // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。

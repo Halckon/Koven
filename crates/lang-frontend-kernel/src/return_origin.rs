@@ -216,11 +216,12 @@ impl<S> Input<S> {
     }
 }
 
-/// 核对一个正常返回的形参来源。宿主已将两者解析为同一函数中的形参身份，并提供
-/// `from` 所指形参的声明名区间与完整返回表达式区间。此项不证明字段、调用或流本身合法。
+/// 核对一个正常返回的实际根与 `from` 声明的形参。宿主须在同一函数的同一槽表中解析两者，
+/// 实际根可为形参或独立持有值的局部，不可用借用别名的槽替代其来源。区间分别为形参声明名
+/// 与完整返回表达式。此项不证明字段、调用或流本身合法。
 pub fn check_parameter(
-    (source, declared): (usize, Span),
-    (actual, span): (usize, Span),
+    (source, declared): (input::LocalId, Span),
+    (actual, span): (input::LocalId, Span),
 ) -> Result<(), Failure> {
     if source == actual {
         Ok(())

@@ -398,7 +398,7 @@ fn borrowed_result_bodies_read_their_declared_source() {
 }
 
 #[test]
-fn borrowed_results_check_the_actual_parameter_and_keep_both_complete_spans() {
+fn borrowed_results_check_the_actual_root_and_keep_both_complete_spans() {
     use lang_frontend_kernel::input::Span;
 
     for (function, expression) in [
@@ -413,11 +413,28 @@ fn borrowed_results_check_the_actual_parameter_and_keep_both_complete_spans() {
             "b.r",
         ),
         ("fun f(a: H, own b: H): borrow H from a = b", "b"),
+        (
+            "fun f(h: H): borrow R from h { val local = R(2); return local }",
+            "local",
+        ),
+        (
+            "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return b.r }; val t = R(1); return t }",
+            "b.r",
+        ),
+        (
+            "fun f(h: H): borrow R from h { val h = H(R(1), null, listOf()); return h.r }",
+            "h.r",
+        ),
+        (
+            "fun f(h: H): borrow R from h { val g = H(R(1), null, listOf()); return view(g) }",
+            "view(g)",
+        ),
     ] {
         let source = format!("{BORROW_RESULT}{function}\n");
         let projection = project(&source, "f").unwrap_or_else(|err| panic!("{function}: {err}"));
         let start = source.rfind(expression).unwrap();
-        let declared = source.rfind("a: H").unwrap();
+        // 每例均由首个形参声明来源，不能让同名局部取代它。
+        let declared = BORROW_RESULT.len() + "fun f(".len();
         assert!(projection.tracked > 0);
         assert_eq!(
             projection.check(),
@@ -474,24 +491,21 @@ fn a_wrong_return_origin_does_not_hide_flow_errors_or_reject_dead_returns() {
 
 #[test]
 fn borrowed_results_without_a_proven_source_stay_out_of_scope() {
-    // 前端以 L0162 或 L0164 拒绝这些返回：来源是局部、遮蔽同名形参的局部、借用局部、
+    // 前端以 L0162 或 L0164 拒绝这些返回。来源可能是借用别名、
     // 需要可空转换、元素下标、内建 `size`、借用调用结果的成员、表达式内控制流、嵌套借用调用，
     // 或 Inout 形参（前端尚不支持其延续）。未跟踪的形参没有槽身份，不能只以读取合法放行。
     // 即使已有其他出口不匹配，无法证明的出口仍令整个函数范围外。
     for function in [
-        "fun f(h: H): borrow R from h { val local = R(2); return local }",
-        "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return b.r }; val t = R(1); return t }",
+        "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return b.r }; borrow val t = view(a); return t }",
         "fun f(a: H, inout b: H): borrow R from a = b.r",
         "fun f(a: Int, b: Int): borrow Int from a = b",
         "fun f(h: H): borrow R from h { borrow val x = view(h); return x }",
         "fun f(inout h: H): borrow R from h { h = H(R(2), null, listOf()); return h.r }",
-        "fun f(h: H): borrow R from h { val h = H(R(1), null, listOf()); return h.r }",
         "fun f(h: H): borrow R? from h = h.r",
         "fun f(h: H): borrow R from h = h.l[0]",
         "fun f(h: H): borrow R from h = view(h).r",
         "fun f(h: H, c: Boolean): borrow R from h = if (c) h.r else h.r",
         "fun f(w: W): borrow R from w = view(inner(w))",
-        "fun f(h: H): borrow R from h { val g = H(R(1), null, listOf()); return view(g) }",
         "fun f(inout h: H): borrow R from h = h.r",
         "fun f(h: H): borrow Int from h = h.l.size",
         "fun f(h: H): borrow H? from h = viewn(h)",

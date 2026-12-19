@@ -63,7 +63,7 @@ pub fn common_prior_move(input: &Input) -> Result<Option<Span>, Failure> {
 fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Failure> {
     validate_flow_input(input)?;
     let mut reports = Vec::new();
-    let needs_witness = inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |_, block, state| {
         transfer_block(
             input,
             block,
@@ -74,9 +74,13 @@ fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Fa
     if needs_witness {
         // 粗略合流可能多报。只用具体入口的报告，同一失败实参可从多个入口到达。
         let mut sites = Vec::new();
-        inspect_recovery(input, |block, index, diagnostic| {
-            sites.push((block, index, diagnostic));
-        })?;
+        inspect_recovery(
+            input,
+            |_, to| Some(to),
+            |block, index, diagnostic| {
+                sites.push((block, index, diagnostic));
+            },
+        )?;
         sites.dedup();
         reports = sites
             .into_iter()

@@ -405,9 +405,16 @@ fn checked_verdict(
     if !needs_witness {
         return verdict(first);
     }
+    recovered_verdict(input, |_, to| Some(to))
+}
+
+fn recovered_verdict(
+    input: &Input,
+    successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
+) -> Result<(), Failure> {
     let mut first = None;
     let mut by_source = keep_first(&mut first);
-    inspect_recovery(input, move |_, index, diagnostic| {
+    inspect_recovery(input, successor, move |_, index, diagnostic| {
         by_source(index, diagnostic)
     })?;
     verdict(first)
@@ -415,6 +422,7 @@ fn checked_verdict(
 
 fn inspect_recovery(
     input: &Input,
+    successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
     mut report: impl FnMut(BlockId, usize, Rejection),
 ) -> Result<(), Failure> {
     // 每个不同的 (块, 入口状态) 按槽数计费，限制错误恢复在分支和回边上的存储开销。
@@ -438,8 +446,8 @@ fn inspect_recovery(
             &mut state,
             Some(&mut |index, diagnostic| report(id, index, diagnostic)),
         )?;
-        for successor in block.edge.successors() {
-            pending.push_back((successor, state.clone()));
+        for to in block.edge.successors().filter_map(|to| successor(id, to)) {
+            pending.push_back((to, state.clone()));
         }
     }
     Ok(())
@@ -582,22 +590,24 @@ fn validate_locals(input: &Input, copyable: bool) -> Result<(), Failure> {
 
 pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
     let mut first = None;
-    let needs_witness = inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |_, block, state| {
         transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
     })?;
     checked_verdict(input, first, needs_witness)
 }
 
-/// 与 [`check_flow`] 的判定相同，只按前端在循环中的报告次序重选拒绝位置（SPEC-0978）：首轮（忽略
+/// 按前端在循环中的报告次序选择拒绝位置（SPEC-0978）：首轮（忽略
 /// 回边）有拒绝时取其中区间最前者；否则拒绝只来自回边，报在被拒绝的值于循环体内的移出处。
-/// `check_flow` 仍按区间取首错，由离线 oracle 对照。需要联合路径见证时沿用 `check_flow` 的结果。
+/// `check_flow` 仍按区间取首错，由离线 oracle 对照。需要联合路径见证时，具体状态也遵循
+/// 下述循环出口规则，未指定静音循环时沿用 `check_flow` 的结果。
 ///
-/// `quiet` 是体内另有输入报告了拒绝的循环的头（如其中形成的 lambda 的体被拒绝）：前端不做这些循环
-/// 的回边检查（SPEC-0996），此时可能接受。为空时判定与 `check_flow` 相同。
+/// `quiet` 是条件或循环体另有拒绝的循环头（如返回来源或 lambda 体错误）：前端不做这些循环
+/// 的回边检查（SPEC-0996）。为空时判定与 `check_flow` 相同。
 ///
 /// `bodies` 是（循环头，循环体入口）对：循环头到循环体入口之间的块是循环条件（SPEC-1006）。首轮中
 /// 循环之后的代码见一轮循环体中的移出，回边状态经整个条件送往循环出口；没有登记的循环只经循环头
-/// 一块。只影响拒绝位置，不改变判定。检查状态属于本次查询，多个查询可共享输入图。
+/// 一块。已登记的静音循环只把首轮体末状态送至正常出口（如有），不重算条件。
+/// 检查状态属于本次查询，多个查询可共享输入图。
 pub fn check_flow_in_loop_order(
     input: &Input,
     quiet: &[BlockId],
@@ -617,16 +627,30 @@ pub fn check_flow_in_loop_order_with_round(
         return (Err(failure), false);
     }
     let mut first = None;
-    let needs_witness = match inspect_flow(input, |block, state| {
-        transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
+    // 静音外层循环时，正常检查的内层循环仍可能需要原不动点的移出见证。
+    let mut witnesses = Vec::new();
+    let needs_witness = match inspect_flow(input, |id, block, state| {
+        let mut report = keep_first(&mut first);
+        transfer_block(
+            input,
+            block,
+            state,
+            Some(&mut |index, error| {
+                report(index, error);
+                if !quiet.is_empty() && matches!(error.2, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") {
+                    witnesses.push((id, error));
+                }
+            }),
+        )
     }) {
         Ok(needs_witness) => needs_witness,
         Err(failure) => return (Err(failure), false),
     };
     if needs_witness {
-        return (checked_verdict(input, first, needs_witness), false);
+        let next = loop_order::recovery_successor(input, quiet, bodies);
+        return (recovered_verdict(input, next), false);
     }
-    match loop_order::reorder(input, first, quiet, bodies) {
+    match loop_order::reorder(input, first, quiet, bodies, &witnesses) {
         Ok((rejection, first_round)) => (verdict(rejection), first_round),
         Err(failure) => (Err(failure), false),
     }
@@ -635,7 +659,7 @@ pub fn check_flow_in_loop_order_with_round(
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。
 fn inspect_flow(
     input: &Input,
-    mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
+    mut inspect: impl FnMut(BlockId, &Block, &mut FlowState) -> Result<bool, Failure>,
 ) -> Result<bool, Failure> {
     let incoming = crate::graph::flow_entries(
         input,
@@ -647,7 +671,7 @@ fn inspect_flow(
     let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {
         if let Some(mut state) = state {
-            needs_witness |= inspect(&input.blocks[id], &mut state)?;
+            needs_witness |= inspect(id, &input.blocks[id], &mut state)?;
         }
     }
     Ok(needs_witness)

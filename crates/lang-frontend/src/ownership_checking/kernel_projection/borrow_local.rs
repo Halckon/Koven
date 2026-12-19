@@ -9,7 +9,9 @@ use super::{Builder, Val};
 use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
-    parser::{BinaryOperator, Expression, Item, Statement, StringPart, VariableKind},
+    parser::{
+        BinaryOperator, Expression, Item, Statement, StringPart, VariableKind, WhenCondition,
+    },
     type_checking::UnitCallTarget,
 };
 use lang_frontend_kernel::input::{
@@ -345,6 +347,9 @@ impl Builder<'_> {
         symbol: UnitSymbolId,
         rest: &[StatementId],
     ) -> Result<bool, String> {
+        let closure = self
+            .loan_of(&symbol)
+            .is_some_and(|id| self.loans[id].closure.is_some());
         for &statement in rest {
             let span = self.src.statement(statement)?.span();
             for (_, node) in self.src.ast.expressions().iter() {
@@ -358,9 +363,105 @@ impl Builder<'_> {
                         .references_at(self.src.unit, inner)
                         .iter()
                         .any(|r| r.target() == &UnitReferenceTarget::Symbol(symbol))
+                    && !(closure && self.skipped_closure_use(inner)?)
                 {
                     return Ok(true);
                 }
+            }
+        }
+        Ok(false)
+    }
+
+    /// 定型阶段已排除的嵌套条件可能仍留有普通控制流边。该边若能到达使用点，
+    /// 不能把已关闭的闭包持有交给内核。尚未接入的死块没有此限制。
+    pub(super) fn uses_closed_capture(&self, op: &Op) -> bool {
+        matches!(op, Op::BorrowUse(id) if !self.loans[*id].open
+            && self.loans[*id].closure.is_some()
+            && super::reachable_blocks(&self.blocks)[self.current])
+    }
+
+    /// 闭包只持有到最后一次可能的使用。名称落在不可达的分支或选择器内时，
+    /// 不延长持有；普通借用局部仍按本块的直线资格处理。
+    fn skipped_closure_use(&self, reference: crate::source::Span) -> Result<bool, String> {
+        let contains = |span: crate::source::Span| {
+            span.start() <= reference.start() && reference.end() <= span.end()
+        };
+        let diverges =
+            |expr| self.src.typed.expression_falls_through(self.src.id(expr)) == Some(false);
+        for (_, node) in self.src.ast.statements().iter() {
+            if let Statement::While {
+                condition, body, ..
+            } = node.payload()
+                && contains(self.src.statement(*body)?.span())
+                && !self.condition_outcomes(Some(*condition)).0
+            {
+                return Ok(true);
+            }
+        }
+        for (id, node) in self.src.ast.expressions().iter() {
+            if !contains(node.span()) {
+                continue;
+            }
+            match node.payload() {
+                Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    let (yes, no) = self.condition_outcomes(Some(*condition));
+                    if !yes && contains(self.src.statement(*then_branch)?.span()) {
+                        return Ok(true);
+                    }
+                    if !no
+                        && let Some(other) = else_branch
+                        && contains(self.src.statement(*other)?.span())
+                    {
+                        return Ok(true);
+                    }
+                }
+                Expression::When {
+                    subject, entries, ..
+                } => {
+                    let mut next = !subject.is_some_and(diverges);
+                    for (index, entry) in entries.iter().enumerate() {
+                        let limit = self
+                            .src
+                            .typed
+                            .when_final_selector_count(self.src.id(id), index);
+                        let mut matched = next && entry.else_span.is_some();
+                        for (i, selector) in entry.conditions.iter().enumerate() {
+                            next &= limit != Some(i);
+                            let (WhenCondition::Expression(expr)
+                            | WhenCondition::Contains {
+                                expression: expr, ..
+                            }) = selector
+                            else {
+                                matched |= next;
+                                continue;
+                            };
+                            if !next {
+                                if contains(self.src.expression(*expr)?.span()) {
+                                    return Ok(true);
+                                }
+                                continue;
+                            }
+                            // 先前选择器已经命中时，后续选择器退出也不会消掉到臂体的路径。
+                            let (hit, miss) = if diverges(*expr) {
+                                (false, false)
+                            } else {
+                                self.condition_outcomes(subject.is_none().then_some(*expr))
+                            };
+                            matched |= hit;
+                            next = miss;
+                        }
+                        if !matched && contains(self.src.statement(entry.body)?.span()) {
+                            return Ok(true);
+                        }
+                        next &= limit.is_none();
+                    }
+                }
+                _ => {}
             }
         }
         Ok(false)

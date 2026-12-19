@@ -28,6 +28,12 @@ impl Builder<'_> {
                     borrow,
                     source: Argument {
                         receiver: false,
+                        // BorrowOpen 在 source.span 报不可用，冲突来源仍取语句的完整实参。
+                        span: if self.return_call_root.is_some() {
+                            argument.name.unwrap_or(argument.span)
+                        } else {
+                            argument.span
+                        },
                         name: None,
                         ..*argument
                     },

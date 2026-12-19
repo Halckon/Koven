@@ -37,11 +37,9 @@ OPERATIONAL_FAILURE = 2
 # check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
 KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
-# SPEC-1045 的 2337 个函数，加上 SPEC-1046 两个分包的 dispatch。
-MIN_AGREEMENTS = 2339
+# SPEC-1046 的 2339 个函数，加上局部借用逃逸、CB-03 的 9 个和 CB-01 的 5 个函数。
+MIN_AGREEMENTS = 2354
 KNOWN_EXCLUSIONS = (
-    ("conformance/probes/z23_neg_borrow_escape.ko", "bad",
-     "general: borrowed result without a proven source"),
     ("crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko", "scan",
      "general: borrowed call result outside a proven return"),
     ("crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko", "view",
@@ -50,6 +48,11 @@ KNOWN_EXCLUSIONS = (
      "general: element assignment through an immutable binding"),
     ("crates/lang-frontend/tests/fixtures/phase3/ownership-pass/basic.ko", "containerPass",
      "general: element borrow through an immutable binding"),
+    # CB-01 的两个新输入在 if 中选择不同来源的闭包。叶来源可离线核对，生产投影尚不合流。
+    ("scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_escape_rejected.ko",
+     "escape", "general: closure local used outside a call"),
+    ("scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko",
+     "probe", "general: closure local used outside a call"),
 )
 
 
@@ -157,6 +160,7 @@ class Totals:
     no_report: int = 0
     exclusions: list[tuple[str, str, str]] = field(default_factory=list)
     skipped: list[tuple[str, str, int]] = field(default_factory=list, repr=False)
+    exit_2_with_report: list[str] = field(default_factory=list)
 
 
 def coverage_failures(totals, root=ROOT):
@@ -268,6 +272,9 @@ def check(cli, files, root, jobs=1):
             totals.not_compared += 1
             totals.skipped.append((name, "not_compared", result.returncode))
             continue
+        # 已有所有权报告的文件仍参与对照，另列 check 未成功的操作错误。
+        if result.returncode == OPERATIONAL_FAILURE:
+            totals.exit_2_with_report.append(name)
         if not report.functions:
             totals.skipped.append((name, "empty", result.returncode))
         totals.functions += report.functions
@@ -303,8 +310,11 @@ if __name__ == "__main__":
     print(
         f"ownership shadow: files={totals.files} functions={totals.functions} agree={totals.agree} "
         f"out_of_scope={totals.out_of_scope} frontend_unsupported={totals.frontend_unsupported} "
-        f"not_compared={totals.not_compared} no_report={totals.no_report} divergences_or_errors={len(failures)}"
+        f"not_compared={totals.not_compared} no_report={totals.no_report} divergences_or_errors={len(failures)} "
+        f"exit_2_with_report={len(totals.exit_2_with_report)}"
     )
+    for name in totals.exit_2_with_report:
+        print(f"NOTE {name}: kovenc check exited 2 with a shadow report")
     for failure in failures:
         print(f"FAIL {failure}")
     raise SystemExit(1 if failures else 0)

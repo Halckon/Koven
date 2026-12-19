@@ -1,6 +1,6 @@
 //! 借用返回函数体（跨语句借用 P1）：`: borrow T from p` 的返回值只是对 Borrow 形参 `p` 的共享读取。
 //!
-//! 对以形参为根的字段链及一层借用调用，向内核提交声明来源与实际来源，另投影读取。
+//! 对以形参或已证实的自有局部为根的字段链及一层借用调用，向内核提交声明来源与实际来源，另投影读取。
 //! 来源不可证明时仍报告范围外，不能仅凭读取合法而接受。
 use super::source::bytes;
 use super::{Builder, ReturnError, Val};
@@ -17,8 +17,10 @@ use crate::{
         UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
-use lang_frontend_kernel::input::{Root, Span};
+use lang_frontend_kernel::input::{LocalId, Root, Span};
 use lang_frontend_kernel::return_origin;
+
+pub(super) const UNPROVEN_RETURN: &str = "general: borrowed result without a proven source";
 
 /// 作 Borrow 实参的借用调用（见 `borrow_argument`）。
 pub(super) struct BorrowArgument {
@@ -102,6 +104,25 @@ impl Builder<'_> {
         })
     }
 
+    /// 只对普通借用返回登记由同轮、同类型构造直接初始化的 MoveOnly 局部。
+    pub(super) fn record_constructed_local(
+        &mut self,
+        local: LocalId,
+        ty: UnitTypeId,
+        initializer: ExpressionId,
+    ) -> Result<(), String> {
+        let typed = self.src.typed;
+        if self.borrow_return.is_some_and(|contract| !contract.carrier)
+            && typed.copyability(ty) == Copyability::MoveOnly
+            && typed
+                .construction(self.src.id(self.ungroup(initializer)?))
+                .is_some_and(|construction| construction.result_type() == ty)
+        {
+            self.constructed_locals.push(local);
+        }
+        Ok(())
+    }
+
     /// 投影一个返回值：普通函数整值交付，借用返回函数只读取已证明的来源。
     pub(super) fn returned(&mut self, expr: ExpressionId) -> Result<(), String> {
         let Some(contract) = self.borrow_return else {
@@ -119,25 +140,42 @@ impl Builder<'_> {
             self.src.expression(inner)?.payload(),
             Expression::Call { .. }
         );
-        let proven = match contract.source {
+        let local = match contract.source {
             _ if contract.carrier => {
-                is_call
-                    && self.produces_from(inner, contract.source)?
-                    && self.proven_producer(inner, &mut Vec::new())?
+                if !is_call
+                    || !self.produces_from(inner, contract.source)?
+                    || !self.proven_producer(inner, &mut Vec::new())?
+                {
+                    return Err(UNPROVEN_RETURN.into());
+                }
+                None
             }
             ReturnSource::Parameter(source, declared) => {
                 self.parameter_return(expr, is_call.then_some(inner), source, declared)?
             }
-            ReturnSource::Receiver => false,
+            ReturnSource::Receiver => return Err(UNPROVEN_RETURN.into()),
         };
-        if !proven {
-            return Err("general: borrowed result without a proven source".into());
+        if !is_call && let Some(local) = local {
+            self.read(local, self.return_read_span(inner)?);
+            return Ok(());
         }
         // 只放行这一个调用；它的其余实参里若再有借用调用，仍按范围外处理（前端 L0163/L0164）。
         self.allowed_borrow_call = is_call.then_some(inner);
+        let previous = std::mem::replace(&mut self.return_call_root, local);
         let read = self.read_expr(expr);
+        self.return_call_root = previous;
         self.allowed_borrow_call = None;
         read
+    }
+
+    /// 读取已解析的字段链时，L0131 指向末级字段名或括号内的根名。
+    /// L0162 使用的完整返回区间不能替代这里的读取位置。
+    pub(super) fn return_read_span(&self, expr: ExpressionId) -> Result<Span, String> {
+        let node = self.src.expression(self.ungroup(expr)?)?;
+        Ok(bytes(match node.payload() {
+            Expression::Member { name_span, .. } => *name_span,
+            _ => node.span(),
+        }))
     }
 
     pub(super) fn ungroup(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
@@ -147,39 +185,44 @@ impl Builder<'_> {
         Ok(expr)
     }
 
-    /// 只比较当前函数的形参槽。未跟踪值及 receiver 调用仅沿用原有的同源证明。
+    /// 在同一函数的槽表中比较声明形参与实际根，返回可跟踪的实际槽。
+    /// 自有局部只能证明来源不符。
+    /// 未跟踪值及 receiver 调用仅沿用原有的同源证明。
     fn parameter_return(
         &mut self,
         expr: ExpressionId,
         call: Option<ExpressionId>,
         source: UnitSymbolId,
         declared: Span,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<LocalId>, String> {
         let argument = match call {
-            Some(call) => {
-                let Some(argument) = self.borrow_call_source(call)? else {
-                    return Ok(false);
-                };
-                argument
-            }
+            Some(call) => self.borrow_call_source(call)?.ok_or(UNPROVEN_RETURN)?,
             None => expr,
         };
-        let Some(root) = self.chain_root(argument)? else {
-            return Ok(false);
+        let root = self.chain_root(argument)?.ok_or(UNPROVEN_RETURN)?;
+        let actual = self.symbol_of(root)?.ok_or(UNPROVEN_RETURN)?;
+        let same_source = || {
+            if actual == source {
+                Ok(None)
+            } else {
+                Err(UNPROVEN_RETURN.into())
+            }
         };
-        let Some(actual) = self.symbol_of(root)? else {
-            return Ok(false);
-        };
-        let parameter = |symbol| {
+        let slot = |symbol| {
             self.symbols.iter().find_map(|&(s, id)| {
                 (s == symbol
-                    && id < self.parameters
-                    && matches!(self.locals[id].root, Root::Shared | Root::Owned))
+                    && match self.locals[id].root {
+                        Root::Shared => id < self.parameters,
+                        Root::Owned => {
+                            id < self.parameters || self.constructed_locals.contains(&id)
+                        }
+                        Root::Exclusive | Root::Captured => false,
+                    })
                 .then_some(id)
             })
         };
-        let (Some(expected), Some(local)) = (parameter(source), parameter(actual)) else {
-            return Ok(actual == source);
+        let (Some(expected), Some(local)) = (slot(source), slot(actual)) else {
+            return same_source();
         };
         if let Some(call) = call
             && (self
@@ -189,7 +232,10 @@ impl Builder<'_> {
                 .is_some_and(|c| c.receiver().is_some())
                 || self.has_nothing(expr)?)
         {
-            return Ok(actual == source);
+            return same_source();
+        }
+        if local >= self.parameters && !self.straight_function(true)? {
+            return Err(UNPROVEN_RETURN.into());
         }
         let span = bytes(self.src.expression(expr)?.span());
         if let Err(failure) = return_origin::check_parameter((expected, declared), (local, span)) {
@@ -199,7 +245,7 @@ impl Builder<'_> {
                 failure,
             });
         }
-        Ok(true)
+        Ok(Some(local))
     }
 
     /// 名称或字段链（括号透明）的根名称表达式；其他形状返回 None。
@@ -343,22 +389,36 @@ impl Builder<'_> {
         }))
     }
 
-    /// 函数体是否为前端意义上的直线：函数区间内没有 `if`、`when`、`return`、二元运算与循环。
-    /// 前端以包含调用的最内层函数为准；投影只处理顶层函数，按整个函数区间判断只会更严。
-    pub(super) fn straight_function(&self) -> Result<bool, String> {
+    /// 普通借用实参限于直线函数。局部返回另允许显式 return 和两个出口均可达的名称条件。
+    /// 其余条件、穷尽 when 及循环的投影可能多出到达局部返回的边。
+    pub(super) fn straight_function(&self, allow_returns: bool) -> Result<bool, String> {
         let within = |inner: crate::source::Span| {
             self.span.start <= inner.start() && inner.end() <= self.span.end
         };
-        let branching = self.src.ast.expressions().iter().any(|(_, node)| {
-            within(node.span())
-                && matches!(
-                    node.payload(),
-                    Expression::If { .. }
-                        | Expression::When { .. }
-                        | Expression::Return { .. }
-                        | Expression::Binary { .. }
-                )
-        });
+        for (_, node) in self
+            .src
+            .ast
+            .expressions()
+            .iter()
+            .filter(|(_, n)| within(n.span()))
+        {
+            match node.payload() {
+                Expression::Return { .. } if allow_returns => {}
+                Expression::If { condition, .. }
+                    if allow_returns
+                        && self.symbol_of(*condition)?.is_some()
+                        && self
+                            .src
+                            .typed
+                            .ordinary_boolean_outcomes(self.src.id(*condition))
+                            == (true, true) => {}
+                Expression::If { .. }
+                | Expression::When { .. }
+                | Expression::Return { .. }
+                | Expression::Binary { .. } => return Ok(false),
+                _ => {}
+            }
+        }
         let looping = self.src.ast.statements().iter().any(|(_, node)| {
             within(node.span())
                 && matches!(
@@ -366,7 +426,7 @@ impl Builder<'_> {
                     Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
                 )
         });
-        Ok(!branching && !looping)
+        Ok(!looping)
     }
 
     /// 被整体跳过、不逐项投影的子树（表达式 `if`/`when` 与成员/下标链）中若有借用

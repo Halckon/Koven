@@ -158,6 +158,27 @@ fn a_move_lambda_copies_or_moves_its_captures_when_formed() {
 }
 
 #[test]
+fn a_move_capture_names_the_held_borrow_as_the_conflict() {
+    let source = format!(
+        "{PRE}fun f() {{ {H} borrow val held = h; keepm(move {{ look(h) }}); look(held) }}"
+    );
+    let projection = project(&source, "f").unwrap();
+    let Err(Failure::Reject {
+        code: "LOAN_CONFLICT",
+        local: 0,
+        span,
+        conflict: Some(origin),
+    }) = projection.check()
+    else {
+        panic!("the captured root must point to the live loan");
+    };
+    let capture = source.rfind("look(h)").unwrap() + "look(".len();
+    let loan = source.rfind("borrow val held").unwrap();
+    assert_eq!((span.start, span.end), (capture, capture + 1));
+    assert_eq!((origin.start, origin.end), (loan, loan + "borrow".len()));
+}
+
+#[test]
 fn unproven_captures_stay_out_of_scope() {
     // 捕获借用局部（L0164）与 move 闭包捕获借用局部
     // （L0138/L0164）报告范围外。
@@ -321,9 +342,8 @@ fn a_field_write_through_a_shared_capture_is_rejected_in_the_body() {
         ),
     ]);
     // move lambda 的捕获仍为范围外（下标目标见 SPEC-1014，体内自己局部的字段目标见 SPEC-1016）。
-    for function in ["fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }"] {
-        assert!(projected(function).is_err(), "{function}");
-    }
+    let function = "fun f() { var b = Box2(Res(1), 2); keep(move { b.n = 3 }) }";
+    assert!(projected(function).is_err(), "{function}");
 }
 
 #[test]

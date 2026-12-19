@@ -117,6 +117,8 @@ class CheckTest(unittest.TestCase):
             totals, failures = gate.check(cli, ["a.ko", "b.ko", "c.ko"], root, jobs=2)
         self.assertEqual([failure.split(":")[0] for failure in failures], ["a.ko", "b.ko"])
         self.assertEqual(totals.functions, 3)
+        # 对照完成后的下游错误仍须可见，不能让一致数被误读为 check 成功数。
+        self.assertEqual(totals.exit_2_with_report, ["c.ko"])
 
     def test_unknown_exit_code_fails_even_with_a_report(self):
         # check 只约定 0、1、2；新增的退出码不能被当成正常结果静默计数。
