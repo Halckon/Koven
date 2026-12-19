@@ -1,9 +1,9 @@
 # V2 标准库与编译器的职责边界
 
-> **性质**：非规范候选设计 · **状态**：未启用 · **读取时机**：评估集合与文本的编译器特判或标准库迁移时 · **唯一真源**：本页维护 E01 的代码清单和 E02 的最小原语候选，现行语义见 [Guide 12](../guide/12-collections-destructuring.md) 与 [Guide 13](../guide/13-program-runtime-standard-library.md)
+> **性质**：非规范候选设计 · **状态**：未启用 · **读取时机**：评估集合与文本的编译器特判或标准库迁移时 · **唯一真源**：本页维护 E01 的代码清单和 E02 的最小原语候选与隔离对照，现行语义见 [Guide 12](../guide/12-collections-destructuring.md) 与 [Guide 13](../guide/13-program-runtime-standard-library.md)
 
 建议先用现有安全操作表达算法，再单独验证存储与析构能否下移。首个实验只替换非可空 `Copyable` 元素的 `getOrNull` 实现。
-本页以 `main@c073a0695` 为快照，仅记录候选方案和探针结果，不改变 Phase 边界，也不授权实现。
+E01 清单和普通函数探针基于 `main@c073a0695`，E02 隔离对照基于 `902eb16ee`。两者均不改变 Phase 边界或授权生产切换。
 
 ## E01 现有特判与已在标准库中的部分
 
@@ -80,5 +80,30 @@
 另测 `MutableList<String>` 的 `removeFirst()` 与直接 `removeAt(0)` 均能取首项并读取余项。通过 `inout` 形参返回 `xs.removeAt(0)` 时，具体类型和泛型函数均通过检查，原生构建均报 `UnsupportedNode`。
 [`named_container_owner`](../../crates/lang-codegen/src/ssa/refine/subset/container.rs) 对此路径排除 `Inout`。暂缓首尾移除迁移，后续还须保留空表专用 Abort 信息。
 
-进入实现前需独立 Spec 固定性能阈值与语料，补齐可空实例、借用冲突、带副作用的索引、提前退出、伪造来源和跨文件调用。
+### E02 隔离对照（SPEC-1046）
+
+[复跑脚本](../../scripts/loan_kernel/stdlib_get_or_null.py)在临时工作区串行构建同源开发版 `kovenc`。需有本地主机 LLVM、链接器和已缓存的 Cargo 依赖。
+
+```sh
+python3 -m unittest scripts.tests.test_stdlib_get_or_null
+CARGO_BUILD_JOBS=2 python3 -m scripts.loan_kernel.stdlib_get_or_null
+```
+
+脚本默认自行构建基线，也可用 `--compiler` 指定已核对的同源开发版。本轮在 macOS arm64 上用 `replay` 复用独立增量目录，基线为 SPEC-1045 开发版，SHA-256 为 `6b8fb1eaeb737d9d712e5adb028fd683a1497d91175052c9ac5958750c1c2f9d`，候选为 `f5a64f95f489f3083fcfd0744ae79029039ad9e8fecf43d40074bab4d44c3f12`。
+在 CLI 实际装配的 `transforms.ko` 副本内，为三种容器各追加一个私有泛型扩展 `e02Read(own index: Int): T?`。
+[调用绑定](../../scripts/loan_kernel/stdlib_get_or_null/bind.rs)放在原成员的参数映射、类型和复制能力检查之后。只对已确定的非可空元素选取唯一受信私有声明，核对实际源码身份、接收者、实参和结果，再复用泛型实例化与普通调用登记。调用方继续写 `xs.getOrNull(index = i)`，不增加 import。可空元素、未闭合泛型以及静态确认不会抵达分派的调用保留原内建分支。
+
+**直接调用与提前退出走不同路径。** 仅切换私有调用时，[最小反例](../../scripts/loan_kernel/stdlib_get_or_null/elvis.ko.in) 的 `xs.getOrNull(index) ?: 0` 通过检查，原生构建退出 2，报 `UnsupportedNode`。无需字符串模板就能复现。
+[Refine 的 Copyable 合流](../../crates/lang-codegen/src/ssa/refine/elvis.rs)找不到原内建描述符，普通调用的 `copyable_call_temporary` 又要求无接收者且无类型实参。[隔离适配](../../scripts/loan_kernel/stdlib_get_or_null/elvis.rs)只对该受信目标的已确认调用复用原有合流和普通调用降低。在同一候选编译器中关闭适配可复现失败，开启后输出 `11 0`。另测 [索引直接返回](../../crates/lang-cli/tests/native_cli/nullable_elvis.rs)的 `receiver().getOrNull(return 42) ?: fallback()`，调用在分派前已退出，初版同样报 `UnsupportedNode`。因此绑定前须先检查 `falls_through`。
+
+**诊断须比较辅助标签。** 在 `val moved = xs` 后调用 `xs.getOrNull(0)`，或在 `val moved = item` 后用 `item.i` 作索引，初版仍报 L0131 且主位置相同，却分别多指向私有函数的 `borrow` 和 `own index`。
+内建的[接收者与索引合同](../../crates/lang-frontend/src/ownership_checking/compilation_unit/contracts.rs)均无参数声明位置。隔离副本复用上述受信身份判断，仅对实际绑定到该私有实现的调用将这两处声明位置置空，保留用户同名函数的参数标签。15 份完整 JSON 诊断均与基线相同。除三组接收者和索引对象被移走的错误外，还包括同名普通函数的 L0131、三种容器的 L0136，以及标签 L0120、实参标记 L0122、索引内修改 L0135、访问私有扩展 L0165 和冒用标准包与路径 L0176。
+
+[边界与副作用样例](../../scripts/loan_kernel/stdlib_get_or_null/bounds.ko.in)用两元素容器读取 `Int.MIN_VALUE,-1,0,1,2,Int.MAX_VALUE` 和空容器的 `0`，逐行核对接收者、索引、仅在缺值时执行的回退，以及正常、索引提前返回、索引提前返回并附带 Elvis 三条路径上局部 `Trace` 的析构。另覆盖 `Point` 复制及 `Int?` 原路径。三种容器、Elvis 最小反例、模板内直接使用及读取结束后追加元素共六份程序，两版检查均成功且原生输出逐字节相同。
+第七份程序[核验实际分派](../../scripts/loan_kernel/stdlib_get_or_null/dispatch.ko.in)，两版均输出 `7 11 13 17 19`。再让私有实现故意拒绝索引 `0`，输出变为 `0 0 0 17 19`，只有前三个非空具体实例改变，可空和泛型两项保留原结果。
+单列的 `List<T?>` 普通函数探针仍然两版均通过检查、原生构建退出 2 并报 `UnsupportedNode`，不计入七份一致的原生程序。脚本在其恢复正确输出时会报告改善。
+
+脚本外另验双文件项目。在 `Read.ko` 声明恒返 `99` 的用户同名私有普通函数 `e02Read` 及 `read(xs: List<Int>, index: Int)`，后者使用 `xs.getOrNull(index = index) ?: 0`。`Main.ko` 调用后者读取 `7,11` 的索引 `1,2`，两版 `check --project` 无诊断，`run --project` 均输出 `11 0`。
+
+切换前仍需独立 Spec 固定性能阈值与语料，补齐其余类型、字段和更复杂的跨文件调用。
 用同一源码对照诊断及位置、SSA 验证、原生输出、Abort 和析构次数。任何差异都保留旧路径。只有全量适用实例等价并达标，才能删除专用分支并核查关联的 [Elvis 降级](../../crates/lang-codegen/src/ssa/refine/elvis.rs)。
