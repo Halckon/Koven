@@ -14,9 +14,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 39 | 15 | 3 | 1 | 0 | 0 | 58 |
-| Phase 3 所有权 | 25 | 8 | 4 | 1 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 29 | 17 | 4 | 1 | 0 | 0 | 51 |
+| Phase 2 名称/类型 | 42 | 12 | 3 | 1 | 0 | 0 | 58 |
+| Phase 3 所有权 | 28 | 5 | 4 | 1 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 32 | 14 | 4 | 1 | 0 | 0 | 51 |
 | Phase 5 标准库 | 5 | 6 | 1 | 0 | 0 | 0 | 12 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
@@ -58,13 +58,13 @@
 | ▶ 进行中 | E5 | 编译器分层独立复审：先 R0–R3 前端与交接，再结构收口全链路及发布复审 | P1 | — | ● | ● | ● | ● | ● | ● | ● |
 | ▶ 进行中 | E2 | 管线合并：单文件走 compilation-unit 管线，删除重复的 checker/lower_frontend（D10） | P1 | — |  |  | ● | ● | ● |  |  |
 | ▶ 进行中 | E3 | 通用所有权细化层：typed + ownership facts → 显式 move/drop/loan 指令 + CFG → SSA（D10） | P1 | — |  |  |  | ● | ● |  |  |
-| ◐ 部分 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N02 | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 | 已定义 |  |  |  |  | ● |  |  |
-| ◐ 部分 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
