@@ -2,6 +2,9 @@
 mod call_graph;
 #[allow(dead_code)]
 mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
 
 use call_graph::{Guard, Kind, with_source, with_standard_source};
 use lang_frontend::type_checking::{UnitCallReceiverOrigin, UnitCallTarget, UnitCallableTarget};
@@ -412,6 +415,17 @@ fn whole_value_pairs_keep_the_branch_and_backedge_before_either_verdict() -> Res
                 Err(other) => return Err(format!("unexpected kernel failure: {other:?}")),
             };
             assert_eq!(rejected, expected);
+            let observed = unit.observe()?;
+            if expected {
+                let [error] = observed.diagnostics() else {
+                    return Err("expected one frontend rejection".into());
+                };
+                assert_eq!(error.code().to_string(), "L0131");
+            } else {
+                observed
+                    .validate()
+                    .map_err(|_| "expected complete ownership facts")?;
+            }
             Ok(())
         })?;
     }

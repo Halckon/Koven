@@ -6,11 +6,14 @@ mod call_graph;
 mod compare;
 #[allow(dead_code)]
 mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
 
 use call_graph::{Body, Graph, Kind};
 use compare::Comparison;
 use lang_frontend::{
-    ownership_checking::{check_compilation_unit_ownership, kernel_projection::project_function},
+    ownership_checking::kernel_projection::project_function,
     type_checking::{ParameterMode, UnitCallTarget},
 };
 use lang_frontend_kernel::{
@@ -152,15 +155,7 @@ fn replay(
         }
         edit(&mut expected);
         // 先完成参考判定，再从同一轮 Phase 2 读取前端诊断。不得重新解析。
-        let snapshot = unit.snapshot;
-        let owned = check_compilation_unit_ownership(
-            snapshot.sources(),
-            &snapshot.inputs(),
-            snapshot.validated_names().ok_or("invalid names")?,
-            unit.environment,
-            unit.validated,
-        )
-        .map_err(host::message)?;
+        let owned = unit.observe()?;
         compare::compare_observed(owned, facts.ast.source_id(), expected.into_iter())
     })
 }

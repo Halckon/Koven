@@ -1,15 +1,13 @@
 //! 只在离线测试内构造带来源的求值图，生产投影与所有权检查均不作为输入。
 mod project;
-#[allow(dead_code)]
-#[path = "../host/source.rs"]
-mod source;
 mod verify;
 
-use crate::host;
+use crate::{host, output_host::Source};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
     ast::ItemId,
     name_resolution::{SymbolKind, UnitDeclaration},
+    ownership_checking::{CompilationUnitOwnership, check_compilation_unit_ownership},
     parser::{FunctionBody, FunctionForm, Item, NameMarker},
     source::{SourceId, SourceMap, Span},
     type_checking::{
@@ -20,7 +18,6 @@ use lang_frontend::{
     },
 };
 use lang_frontend_kernel::input::{BlockId, Edge};
-use source::Source;
 
 pub(crate) struct Unit<'a> {
     pub(crate) snapshot: &'a UnitNameSnapshot,
@@ -102,6 +99,18 @@ pub(crate) struct Body<'a> {
 }
 
 impl Unit<'_> {
+    /// 参考图和预期轨迹建立完成后，再取同轮前端的判定与清理事实。
+    pub(crate) fn observe(&self) -> Result<CompilationUnitOwnership, String> {
+        check_compilation_unit_ownership(
+            self.snapshot.sources(),
+            &self.snapshot.inputs(),
+            self.snapshot.validated_names().ok_or("invalid names")?,
+            self.environment,
+            self.validated,
+        )
+        .map_err(host::message)
+    }
+
     pub(crate) fn function(&self, name: &str) -> Result<Body<'_>, String> {
         let f = &self.facts;
         let decl = host::function_in_source(f.names, f.ast.source_id(), name)?;
