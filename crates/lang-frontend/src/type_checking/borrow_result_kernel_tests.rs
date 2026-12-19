@@ -123,10 +123,12 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetReadTimed,
         StandardPrimitiveKind::NetWriteTimed,
         StandardPrimitiveKind::NetReceiveFromTimed,
+        StandardPrimitiveKind::NetSendToTimed,
+        StandardPrimitiveKind::NetSendTimed,
     ] {
         let (params, result) = kind.signature();
-        // NET3 的 `netSendToRange` 取 token、数组、两个区间端点与三个地址标量。
-        assert!(!params.is_empty() && params.len() <= 7);
+        // SPEC-1044 的 `netSendToTimed` 取 token、数组、两个区间端点、三个地址标量与截止时间。
+        assert!(!params.is_empty() && params.len() <= 8);
         let local_addr = matches!(
             kind,
             StandardPrimitiveKind::NetLocalAddr | StandardPrimitiveKind::NetPeerAddr
@@ -155,6 +157,8 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                 | StandardPrimitiveKind::NetSendToRange
                 | StandardPrimitiveKind::NetSend
                 | StandardPrimitiveKind::NetWriteTimed
+                | StandardPrimitiveKind::NetSendToTimed
+                | StandardPrimitiveKind::NetSendTimed
         );
         assert_eq!(
             params.iter().any(|param| matches!(param, Bytes)),
@@ -190,6 +194,8 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
                     | StandardPrimitiveKind::NetReadTimed
                     | StandardPrimitiveKind::NetWriteTimed
                     | StandardPrimitiveKind::NetReceiveFromTimed
+                    | StandardPrimitiveKind::NetSendToTimed
+                    | StandardPrimitiveKind::NetSendTimed
             )
         );
         assert_eq!(
@@ -216,4 +222,20 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
     let (timed, _) = StandardPrimitiveKind::NetTcpConnectTimed.signature();
     assert!(matches!(plain[2], B(Long)));
     assert!(matches!(timed[2], B(Long)) && matches!(timed[3], B(Long)));
+    // SPEC-1044：UDP 发送的带时限形态是无时限区间形态加末尾的 Long 截止时间。
+    for (plain, timed) in [
+        (
+            StandardPrimitiveKind::NetSendToRange,
+            StandardPrimitiveKind::NetSendToTimed,
+        ),
+        (
+            StandardPrimitiveKind::NetSend,
+            StandardPrimitiveKind::NetSendTimed,
+        ),
+    ] {
+        let (plain, _) = plain.signature();
+        let (timed, _) = timed.signature();
+        assert_eq!(timed.len(), plain.len() + 1);
+        assert!(matches!(timed[plain.len()], B(Long)));
+    }
 }

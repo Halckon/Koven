@@ -10,32 +10,44 @@
 //!   ConnectionRefused，其余同公共表。Linux 带 `MSG_NOSIGNAL`（UDP 没有 SIGPIPE 路径，只为与 TCP 写
 //!   一致）；macOS 不设标志、也不设 `SO_NOSIGPIPE`（同 NET2 的 UDP socket）。
 //!
+//! - SPEC-1044 `i64 koven.net.send_timed(i64 fd, ptr data, i64 length, i32 start, i32 end,
+//!   i64 deadline)`：区间检查同上、先于时限；之后等 POLLOUT（截止时间已过时不调用 `poll`／`send`，直接
+//!   返回 -11），就绪后一次带 `MSG_DONTWAIT` 的 send，前后临时打开 `O_NONBLOCK`（同 `write_timed`），
+//!   EAGAIN 与 EINTR 回到等待、不重置截止时间。整报语义与 errno 分类同无时限形态；到期时未发出报文。
+//!
 //! 接收复用 NET2 的 `koven.net.receive_from`（已连接 socket 的 `recvmsg` 同样填写来源端点，即对端），
 //! 对端查询复用 `koven.net.peer_addr`。helper 不保留指针，不改变数组长度。
 
 use super::*;
 
 impl<'ctx> Natives<'ctx> {
-    /// `i64 koven.net.send(i64 fd, ptr data, i64 length, i32 start, i32 end)`。
+    /// `i64 koven.net.send(i64 fd, ptr data, i64 length, i32 start, i32 end)`，或 SPEC-1044 的
+    /// `i64 koven.net.send_timed(..., i64 deadline)`。
     pub(super) fn define_send(
         &self,
         llvm: &LlvmModule<'ctx>,
+        timed: bool,
     ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let (int, long) = (self.int, self.long);
         let pointer = self.context.ptr_type(AddressSpace::default());
+        let mut parameters: Vec<inkwell::types::BasicMetadataTypeEnum<'ctx>> = vec![
+            long.into(),
+            pointer.into(),
+            long.into(),
+            int.into(),
+            int.into(),
+        ];
+        if timed {
+            parameters.push(long.into());
+        }
         let function = self.function(
             llvm,
-            "koven.net.send",
-            long.fn_type(
-                &[
-                    long.into(),
-                    pointer.into(),
-                    long.into(),
-                    int.into(),
-                    int.into(),
-                ],
-                false,
-            ),
+            if timed {
+                "koven.net.send_timed"
+            } else {
+                "koven.net.send"
+            },
+            long.fn_type(&parameters, false),
         );
         let param = |index: u32| function.get_nth_param(index).expect("send parameter");
         let descriptor = param(0).into_int_value();
@@ -45,7 +57,6 @@ impl<'ctx> Natives<'ctx> {
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
         let attempt = block("attempt");
-        let refused = block("send_failed");
         let returned = block("returned");
         let short = block("short_send");
         let sent = block("sent");
@@ -70,33 +81,47 @@ impl<'ctx> Natives<'ctx> {
             .into_pointer_value();
         b.build_unconditional_branch(attempt)?;
 
-        b.position_at_end(attempt);
         #[cfg(target_os = "linux")]
         let flags = libc::MSG_NOSIGNAL;
         #[cfg(target_os = "macos")]
         let flags = 0;
-        let count = self.call(
-            b,
-            self.send,
-            &[
-                fd.into(),
-                payload.into(),
-                span.into(),
-                self.constant(flags).into(),
-            ],
-            "count",
-        )?;
-        let error =
-            b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "send_error")?;
-        b.build_conditional_branch(error, refused, returned)?;
-
-        b.position_at_end(refused);
-        self.retry_on_interrupt_with(
-            b,
-            function,
-            attempt,
-            &[(libc::EMSGSIZE, DATAGRAM_TOO_LARGE)],
-        )?;
+        let overrides = [(libc::EMSGSIZE, DATAGRAM_TOO_LARGE)];
+        let send = |b: &Builder<'ctx>, flags: i32| {
+            self.call(
+                b,
+                self.send,
+                &[
+                    fd.into(),
+                    payload.into(),
+                    span.into(),
+                    self.constant(flags).into(),
+                ],
+                "count",
+            )
+        };
+        // SPEC-1044：带时限形态先等可写，就绪后一次不阻塞的 send；EAGAIN／EINTR 回到等待。
+        let (call_block, retry) =
+            self.timed_prelude(b, function, attempt, fd, libc::POLLOUT, timed.then_some(5))?;
+        b.position_at_end(call_block);
+        let count = match retry {
+            Some(head) => {
+                let count = self.emit_nonblocking_send(b, function, fd, head, &overrides, |b| {
+                    send(b, flags | libc::MSG_DONTWAIT)
+                })?;
+                b.build_unconditional_branch(returned)?;
+                count
+            }
+            None => {
+                let count = send(b, flags)?;
+                let error =
+                    b.build_int_compare(IntPredicate::SLT, count, long.const_zero(), "send_error")?;
+                let refused = block("send_failed");
+                b.build_conditional_branch(error, refused, returned)?;
+                b.position_at_end(refused);
+                self.retry_on_interrupt_with(b, function, attempt, &overrides)?;
+                count
+            }
+        };
 
         // 整报语义：宿主计数必须等于区间长度，否则不补发、报 Other。
         b.position_at_end(returned);

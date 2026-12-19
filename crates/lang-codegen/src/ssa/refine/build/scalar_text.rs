@@ -627,6 +627,29 @@ impl Builder<'_, '_> {
                     deadline: self.text_index_slot(*deadline, span)?,
                 })
             }
+            // SPEC-1044：UDP 发送的带时限形态，loan 同 `NetSendToRange`／`NetSend`。
+            (
+                StandardPrimitiveKind::NetSendToTimed,
+                [handle, bytes, start, end, high, low, family_port, deadline],
+            ) => ROp::Net(NetCall::SendToTimed {
+                handle: *handle,
+                bytes: *bytes,
+                start: self.text_index_slot(*start, span)?,
+                end: self.text_index_slot(*end, span)?,
+                high: self.text_index_slot(*high, span)?,
+                low: self.text_index_slot(*low, span)?,
+                family_port: self.text_index_slot(*family_port, span)?,
+                deadline: self.text_index_slot(*deadline, span)?,
+            }),
+            (StandardPrimitiveKind::NetSendTimed, [handle, bytes, start, end, deadline]) => {
+                ROp::Net(NetCall::SendTimed {
+                    handle: *handle,
+                    bytes: *bytes,
+                    start: self.text_index_slot(*start, span)?,
+                    end: self.text_index_slot(*end, span)?,
+                    deadline: self.text_index_slot(*deadline, span)?,
+                })
+            }
             // SPEC-0879：浮点数学原语的借用实参读出为值，落到同位宽 FloatArithmetic。
             (StandardPrimitiveKind::Math { operation, .. }, operands) => {
                 let operator = math_operator(operation);

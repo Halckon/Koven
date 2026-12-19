@@ -508,3 +508,44 @@ fn timeout_primitives_borrow_the_token_and_take_a_long_deadline() {
         assert!(!codes.is_empty(), "{body} must be rejected");
     }
 }
+
+/// SPEC-1044（NET3 其余超时）：用户源不能命名 UDP 发送的两个超时原语；它们与无时限的区间发送形态一样
+/// 共享借用 token 与数组（传 `&` 无需），末尾取 `Long` 截止时间；原始描述符不是 token，关闭后不能再借。
+#[test]
+fn udp_send_timeout_primitives_are_private_and_borrow_shared() {
+    let user = "import koven.net.*\n\
+fun sendTo(h: NetHandle, b: Array<UByte>): Long = netSendToTimed(h, b, 0, 1, 0L, 2130706433L, 262153L, 1L)\n\
+fun send(h: NetHandle, b: Array<UByte>): Long = netSendTimed(h, b, 0, 1, 1L)\n\
+fun main(): Unit {}\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    for name in ["netSendToTimed", "netSendTimed"] {
+        assert!(has(&codes, "L0080", name), "{name}: {codes:?}");
+    }
+
+    let ok = format!(
+        "{NET_FIXTURE}\nfun roundTrip(fd: Long): Long {{\n    val d = netDeadline(1000000L)\n    val h = netAdopt(fd)\n    val bytes = Array<UByte>(3, {{ index -> 1u }})\n    val a = netSendToTimed(h, bytes, 0, 2, 0L, 2130706433L, 262153L, d)\n    val b = netSendTimed(h, bytes, 1, 3, d)\n    val s = netClose(h)\n    return a + b\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    let late = format!(
+        "{NET_FIXTURE}\nfun late(fd: Long): Long {{\n    val h = netAdopt(fd)\n    val s = netClose(h)\n    val bytes = Array<UByte>(1, {{ index -> 1u }})\n    return netSendTimed(h, bytes, 0, 1, 1L)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &late, true);
+    assert!(has(&codes, "L0131", "h"), "{codes:?}");
+
+    for body in [
+        // 原始描述符不是 token。
+        "    val bytes = Array<UByte>(1, { index -> 1u })\n    return netSendTimed(fd, bytes, 0, 1, 1L)",
+        "    val bytes = Array<UByte>(1, { index -> 1u })\n    return netSendToTimed(fd, bytes, 0, 1, 0L, 1L, 262153L, 1L)",
+        // 截止时间必须是 Long（整数字面量按上下文取 Long，所以用 Int 变量）。
+        "    val h = netAdopt(fd)\n    val i: Int = 1\n    val bytes = Array<UByte>(1, { index -> 1u })\n    val n = netSendTimed(h, bytes, 0, 1, i)\n    val s = netClose(h)\n    return n",
+        "    val h = netAdopt(fd)\n    val i: Int = 1\n    val bytes = Array<UByte>(1, { index -> 1u })\n    val n = netSendToTimed(h, bytes, 0, 1, 0L, 1L, 262153L, i)\n    val s = netClose(h)\n    return n",
+        // 少一个形参（无时限形态的元数）。
+        "    val h = netAdopt(fd)\n    val bytes = Array<UByte>(1, { index -> 1u })\n    val n = netSendTimed(h, bytes, 0, 1)\n    val s = netClose(h)\n    return n",
+    ] {
+        let source = format!("{NET_FIXTURE}\nfun bad(fd: Long): Long {{\n{body}\n}}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{body} must be rejected");
+    }
+}

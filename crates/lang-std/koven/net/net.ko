@@ -18,6 +18,8 @@ import koven.time.Duration
 // UdpSocket.receiveFrom、ConnectedUdpSocket.receive 末尾加 `timeout: koven.time.Duration` 的重载（Guide
 // v0.97 启用），以 inWholeNanoseconds 转调文件末尾的 netTimed* 私有函数；内部状态 -11 映射为
 // NetErrorKind.TimedOut（只表示调用方时限到期，宿主 ETIMEDOUT 仍归 Other）。
+// SPEC-1044：TcpStream.read/write/writeAll 的区间重载与 UdpSocket.sendTo、ConnectedUdpSocket.send（整数组与
+// 区间）也有末尾 `timeout: Duration` 的重载；输入规则（区间、目标端口 0、scope）都先于时限检查。
 
 // 以后仍可能追加 case，穷尽 when 应保留 else。
 public enum class IpAddr : Display {
@@ -583,6 +585,12 @@ public value class TcpStream(private val handle: NetHandle) {
             }
             return Ok(TcpStream(netAdopt(fd)))
         }
+
+        // SPEC-1044：一个截止时间覆盖整次调用，从调用开始计。主机名规则先于时限；非正时长立即 TimedOut，
+        // 不解析。解析不可中途打断，结束时若已到期则不再连接。第 k 次尝试分到「剩余时间 ÷ 剩余地址数」，
+        // 最后一个地址分到全部剩余；某次尝试超时而后面还有地址时继续试下一个。其余同 connectHost(host, port)。
+        public fun connectHost(host: String, port: UShort, timeout: Duration): Result<TcpStream, NetError> =
+            netTimedConnectHost(host, port, timeout.inWholeNanoseconds)
     }
 
     // 读到调用方数组；只写元素，不改长度。0 表示有序 EOF（数组非空时）。
@@ -596,6 +604,11 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun read(inout buffer: Array<UByte>, timeout: Duration): Result<Int, NetError> =
         netTimedReadInto(this.handle, &buffer, timeout.inWholeNanoseconds)
 
+    // NET3：区间规则同 read(buffer, start, end)，时限规则同 read(buffer, timeout)；越界先于时限返回
+    // InvalidInput，空区间返回 Ok(0)、不等待；到期时数组（区间内外）都不变、不消费字节。
+    public fun read(inout buffer: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Int, NetError> =
+        netTimedReadRangeInto(this.handle, &buffer, start, end, timeout.inWholeNanoseconds)
+
     // 一次发送，可能短写；成功必有正进度。空数组返回 Ok(0)，不调用宿主。
     public fun write(bytes: Array<UByte>): Result<Int, NetError> = netWriteOnce(this.handle, bytes)
 
@@ -607,6 +620,10 @@ public value class TcpStream(private val handle: NetHandle) {
     public fun write(bytes: Array<UByte>, timeout: Duration): Result<Int, NetError> =
         netTimedWriteOnce(this.handle, bytes, timeout.inWholeNanoseconds)
 
+    // NET3：只发送 bytes[start, end)，其余同 write(bytes, timeout)；越界先于时限，空区间返回 Ok(0)。
+    public fun write(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Int, NetError> =
+        netTimedWriteRangeOnce(this.handle, bytes, start, end, timeout.inWholeNanoseconds)
+
     // 发送全部字节；Err 时可能已有前缀交给宿主，调用方不能据此整块重发。
     public fun writeAll(bytes: Array<UByte>): Result<Unit, NetError> = netWriteEvery(this.handle, bytes)
 
@@ -617,6 +634,10 @@ public value class TcpStream(private val handle: NetHandle) {
     // NET3：时限覆盖整个调用；TimedOut 时可能已有前缀交给宿主，长度不报告。
     public fun writeAll(bytes: Array<UByte>, timeout: Duration): Result<Unit, NetError> =
         netTimedWriteEvery(this.handle, bytes, timeout.inWholeNanoseconds)
+
+    // NET3：发送 bytes[start, end) 的全部字节，其余同 writeAll(bytes, timeout)；越界先于时限，空区间返回 Ok。
+    public fun writeAll(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Unit, NetError> =
+        netTimedWriteRangeEvery(this.handle, bytes, start, end, timeout.inWholeNanoseconds)
 
     // 只关写方向；流仍可读，不代替 close。
     public fun shutdownWrite(): Result<Unit, NetError> = netShutdownWriting(this.handle)
@@ -721,6 +742,14 @@ public value class UdpSocket(private val handle: NetHandle) {
     public fun sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr): Result<Unit, NetError> =
         netSendDatagramRange(this.handle, bytes, start, end, addr)
 
+    // NET3：时限内不可写返回 TimedOut，未发出报文；输入错误（目标端口 0、scope）仍为 InvalidInput（先于时限检查）。
+    public fun sendTo(bytes: Array<UByte>, addr: SocketAddr, timeout: Duration): Result<Unit, NetError> =
+        netTimedSendDatagram(this.handle, bytes, 0, bytes.size, addr, timeout.inWholeNanoseconds)
+
+    // NET3：区间形态的带时限发送；区间检查同样先于时限。
+    public fun sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeout: Duration): Result<Unit, NetError> =
+        netTimedSendDatagram(this.handle, bytes, start, end, addr, timeout.inWholeNanoseconds)
+
     // 阻塞到取走一个数据报；只写元素，不改长度。count 0 表示空报文，不是 EOF。
     public fun receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError> =
         netReceiveDatagram(this.handle, &buffer, "UdpSocket.receiveFrom")
@@ -783,6 +812,14 @@ public value class ConnectedUdpSocket(private val handle: NetHandle) {
     // 把 bytes[start, end) 作为一个数据报发往对端。
     public fun send(bytes: Array<UByte>, start: Int, end: Int): Result<Unit, NetError> =
         netSendConnected(this.handle, bytes, start, end)
+
+    // NET3：时限内不可写返回 TimedOut，未发出报文；空数组同样发出零长度数据报。
+    public fun send(bytes: Array<UByte>, timeout: Duration): Result<Unit, NetError> =
+        netTimedSendConnected(this.handle, bytes, 0, bytes.size, timeout.inWholeNanoseconds)
+
+    // NET3：区间形态的带时限发送；区间检查先于时限。
+    public fun send(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration): Result<Unit, NetError> =
+        netTimedSendConnected(this.handle, bytes, start, end, timeout.inWholeNanoseconds)
 
     // 阻塞到取走一个来自对端的数据报；规则同 UdpSocket.receiveFrom，source 恒为对端。
     public fun receive(inout buffer: Array<UByte>): Result<Datagram, NetError> =
@@ -855,16 +892,24 @@ private fun netTimedAccept(handle: NetHandle, timeoutNanos: Long): Result<TcpStr
 
 // 到期时数组不变、不消费字节；空数组返回 Ok(0)，不等待。
 private fun netTimedReadInto(handle: NetHandle, inout buffer: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> {
-    if (buffer.size == 0) {
+    // 区间端点先读出：独占借用数组期间不能再读它的 size。
+    val size = buffer.size
+    return netTimedReadRangeInto(handle, &buffer, 0, size, timeoutNanos)
+}
+
+// 区间检查先于时限；空区间返回 Ok(0)，不等待；到期时区间内外都不变。
+private fun netTimedReadRangeInto(handle: NetHandle, inout buffer: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Int, NetError> {
+    if (!netRangeValid(buffer.size, start, end)) {
+        return Err(netRangeError("TcpStream.read", null))
+    }
+    if (start == end) {
         return Ok(0)
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.read", null))
     }
-    // 区间端点先读出：独占借用数组期间不能再读它的 size。
-    val size = buffer.size
-    val count = netReadTimed(handle, &buffer, 0, size, deadline)
+    val count = netReadTimed(handle, &buffer, start, end, deadline)
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "TcpStream.read", null))
     }
@@ -872,15 +917,22 @@ private fun netTimedReadInto(handle: NetHandle, inout buffer: Array<UByte>, time
 }
 
 // 一旦有进度即返回 Ok(n)（短写合法）；到期且无进度时未发送任何字节。空数组返回 Ok(0)。
-private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> {
-    if (bytes.size == 0) {
+private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> =
+    netTimedWriteRangeOnce(handle, bytes, 0, bytes.size, timeoutNanos)
+
+// 区间检查先于时限；空区间返回 Ok(0)，不等待。
+private fun netTimedWriteRangeOnce(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Int, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("TcpStream.write", null))
+    }
+    if (start == end) {
         return Ok(0)
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.write", null))
     }
-    val count = netWriteTimed(handle, bytes, 0, bytes.size, deadline)
+    val count = netWriteTimed(handle, bytes, start, end, deadline)
     if (count < 0L) {
         return Err(netStatusError(count.toInt(), "TcpStream.write", null))
     }
@@ -888,17 +940,24 @@ private fun netTimedWriteOnce(handle: NetHandle, bytes: Array<UByte>, timeoutNan
 }
 
 // 时限覆盖整个调用：各次发送共用同一截止时间；到期时可能已有前缀交给宿主，长度不报告。
-private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Unit, NetError> {
-    if (bytes.size == 0) {
+private fun netTimedWriteEvery(handle: NetHandle, bytes: Array<UByte>, timeoutNanos: Long): Result<Unit, NetError> =
+    netTimedWriteRangeEvery(handle, bytes, 0, bytes.size, timeoutNanos)
+
+// 区间检查先于时限；空区间返回 Ok，不等待。从 start 起只推进已确认的字节数。
+private fun netTimedWriteRangeEvery(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Unit, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("TcpStream.writeAll", null))
+    }
+    if (start == end) {
         return Ok(netClosed())
     }
     val deadline = netTimedDeadline(timeoutNanos)
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.writeAll", null))
     }
-    var sent = 0
-    while (sent < bytes.size) {
-        val count = netWriteTimed(handle, bytes, sent, bytes.size, deadline)
+    var sent = start
+    while (sent < end) {
+        val count = netWriteTimed(handle, bytes, sent, end, deadline)
         if (count < 0L) {
             return Err(netStatusError(count.toInt(), "TcpStream.writeAll", null))
         }
@@ -924,4 +983,103 @@ private fun netTimedReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte
         return Err(netStatusError(count.toInt(), operation, null))
     }
     return Ok(Datagram(count.toInt(), netDecodeAddr(raw), raw[23] == 1u))
+}
+
+// SPEC-1044：带时限的 UdpSocket.sendTo（整数组以 [0, size) 调用）。规则顺序同 netSendDatagramRange：区间、
+// 目标端口 0、scope 都先于时限检查；之后非正时长立即 TimedOut、不调用宿主。空区间不短路：UDP 照常发出
+// 零长度数据报（同无时限形态），所以空区间也要等可写、也会超时。到期时未发出报文。
+private fun netTimedSendDatagram(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("UdpSocket.sendTo", addr))
+    }
+    if (addr.port.toInt() == 0) {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
+    }
+    val rejection = netScopeRejection(addr.ip)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
+    }
+    val deadline = netTimedDeadline(timeoutNanos)
+    if (deadline < 0L) {
+        return Err(netStatusError(deadline.toInt(), "UdpSocket.sendTo", addr))
+    }
+    val count = netSendToTimed(handle, bytes, start, end, netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr), deadline)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "UdpSocket.sendTo", addr))
+    }
+    return Ok(netClosed())
+}
+
+// SPEC-1044：带时限的 ConnectedUdpSocket.send（整数组以 [0, size) 调用）。区间检查先于时限；空区间不短路
+// （零长度数据报），到期时未发出报文。
+private fun netTimedSendConnected(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, timeoutNanos: Long): Result<Unit, NetError> {
+    if (!netRangeValid(bytes.size, start, end)) {
+        return Err(netRangeError("ConnectedUdpSocket.send", null))
+    }
+    val deadline = netTimedDeadline(timeoutNanos)
+    if (deadline < 0L) {
+        return Err(netStatusError(deadline.toInt(), "ConnectedUdpSocket.send", null))
+    }
+    val count = netSendTimed(handle, bytes, start, end, deadline)
+    if (count < 0L) {
+        return Err(netStatusError(count.toInt(), "ConnectedUdpSocket.send", null))
+    }
+    return Ok(netClosed())
+}
+
+// SPEC-1044：单调时钟的当前读数（纳秒）；时钟失败时为负状态码。netDeadline 只接受正时长，取 1 再减回。
+private fun netNow(): Long {
+    val later = netDeadline(1L)
+    if (later < 0L) {
+        return later
+    }
+    return later - 1L
+}
+
+// SPEC-1044：connectHost 的带时限形态。截止时间在解析之前取；每次尝试的截止时间为
+// now + (deadline - now) / 剩余地址数（最后一个地址即 deadline）。到期时不再尝试后面的地址：该地址记为一次
+// TimedOut，不调用宿主。循环只携带标量；描述符在循环之后才收进 token，同无时限 connectHost。
+private fun netTimedConnectHost(host: String, port: UShort, timeoutNanos: Long): Result<TcpStream, NetError> {
+    val rejection = netHostRejection(host)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "TcpStream.connectHost", null, rejection))
+    }
+    val deadline = netTimedDeadline(timeoutNanos)
+    if (deadline < 0L) {
+        return Err(netStatusError(deadline.toInt(), "TcpStream.connectHost", null))
+    }
+    val addrs = netResolveAll(host, port, "TcpStream.connectHost")?
+    var fd = -6L
+    var last = 0
+    var index = 0
+    while (index < addrs.size) {
+        val addr = addrs[index]
+        last = index
+        val now = netNow()
+        if (now < 0L) {
+            fd = now
+            index = addrs.size
+        } else if (now >= deadline) {
+            fd = -11L
+            index = addrs.size
+        } else {
+            val share = (deadline - now) / (addrs.size - index).toLong()
+            var attempt = now + share
+            if (index == addrs.size - 1) {
+                attempt = deadline
+            }
+            fd = -1L
+            if (netScopeRejection(addr.ip) == "") {
+                fd = netTcpConnectTimed(netHighWord(addr.ip), netLowWord(addr.ip), netEndpointWord(addr), attempt)
+            }
+            index = index + 1
+            if (fd >= 0L) {
+                index = addrs.size
+            }
+        }
+    }
+    if (fd < 0L) {
+        return Err(netStatusError(fd.toInt(), "TcpStream.connectHost", addrs[last]))
+    }
+    return Ok(TcpStream(netAdopt(fd)))
 }

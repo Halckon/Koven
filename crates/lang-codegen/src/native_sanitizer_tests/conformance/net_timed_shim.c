@@ -1,5 +1,5 @@
 /* SPEC-1034：NET3 超时端到端测试的计数垫片（由 net_timed.rs 与导出的 IR 一起链接）。
- * 定义 clock_gettime、socket、poll、recv、send、recvmsg：计数后经 dlsym(RTLD_NEXT) 转给宿主，
+ * 定义 clock_gettime、socket、poll、recv、send、sendto（SPEC-1044）、recvmsg：计数后经 dlsym(RTLD_NEXT) 转给宿主，
  * 进程退出时把计数写到 stderr。不注入故障。 */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -10,7 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_recvmsg;
+static int calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto, calls_recvmsg;
 
 static void *next_symbol(const char *name) {
     void *symbol = dlsym(RTLD_NEXT, name);
@@ -56,6 +56,17 @@ ssize_t send(int fd, const void *data, size_t length, int flags) {
     return real(fd, data, length, flags);
 }
 
+/* SPEC-1044：UDP 的 sendTo 经 sendto。 */
+ssize_t sendto(int fd, const void *data, size_t length, int flags, const struct sockaddr *address,
+               socklen_t address_length) {
+    static ssize_t (*real)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+    if (real == NULL)
+        real = (ssize_t (*)(int, const void *, size_t, int, const struct sockaddr *,
+                            socklen_t))next_symbol("sendto");
+    calls_sendto++;
+    return real(fd, data, length, flags, address, address_length);
+}
+
 ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
     static ssize_t (*real)(int, struct msghdr *, int);
     if (real == NULL) real = (ssize_t (*)(int, struct msghdr *, int))next_symbol("recvmsg");
@@ -67,6 +78,7 @@ ssize_t recvmsg(int fd, struct msghdr *message, int flags) {
 __attribute__((constructor)) static void watchdog(void) { alarm(90); }
 
 __attribute__((destructor)) static void report(void) {
-    fprintf(stderr, "trace clock=%d socket=%d poll=%d recv=%d send=%d recvmsg=%d\n", calls_clock,
-            calls_socket, calls_poll, calls_recv, calls_send, calls_recvmsg);
+    fprintf(stderr, "trace clock=%d socket=%d poll=%d recv=%d send=%d sendto=%d recvmsg=%d\n",
+            calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto,
+            calls_recvmsg);
 }

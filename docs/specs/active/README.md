@@ -18,3 +18,4 @@
 - [SPEC-1032：NET3 主机名解析](1032-net3-host-resolution.md)
 - [SPEC-1033：NET3 带 scope 的 IPv6 地址](1033-net3-scoped-ipv6.md)
 - [SPEC-1034：NET3 socket 超时运行时](1034-net3-timeouts-runtime.md)
+- [SPEC-1044：NET3 剩余超时重载](1044-net3-remaining-timeouts.md)

@@ -1,6 +1,7 @@
 //! SPEC-1034（NET3 超时）：`Deadline` 与五个带时限形态的类型合同、loan 边界与渲染。截止时间是
 //! Koven Long 值；`ReadTimed`/`ReceiveFromTimed` 独占借用数组（接收的两个数组必须不同），
-//! `WriteTimed` 共享借用，token 一律共享借用。
+//! `WriteTimed` 共享借用，token 一律共享借用。SPEC-1044 的 `SendToTimed`/`SendTimed` 同 `WriteTimed`
+//! 共享借用数组。
 use super::{
     model::{
         EntityType, Function, LoanKind, NetCall, Operation, Program, ScalarConstant,
@@ -17,7 +18,8 @@ fn pick<T>(shape: &str, broken: &str, bad: T, good: T) -> T {
     if shape == broken { bad } else { good }
 }
 
-/// deadline → connect_timed → adopt → accept/write/read/receive_from（各自借用 token 与数组）→ close；
+/// deadline → connect_timed → adopt → accept/write/send_to/send/read/receive_from（各自借用 token 与
+/// 数组）→ close；
 /// `shape` 指定一处破坏。
 fn timed_program(shape: &str) -> Program {
     let origin = origin();
@@ -162,6 +164,51 @@ fn timed_program(shape: &str) -> Program {
         vec![result("write-int-result")],
         &origin,
     );
+    // SPEC-1044：UDP 发送的带时限形态与 `WriteTimed` 共用同一个共享 loan。
+    let send_to_port = constant(
+        function,
+        pick(shape, "send-to-int-port", int, long),
+        (4 << 16) | 9,
+    );
+    let send_to_deadline = if shape == "send-to-int-deadline" {
+        constant(function, int, 1)
+    } else {
+        deadline
+    };
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::SendToTimed {
+            handle: token,
+            bytes: shared,
+            start,
+            end: stop,
+            high,
+            low,
+            family_port: send_to_port,
+            deadline: send_to_deadline,
+        }),
+        vec![result("send-to-int-result")],
+        &origin,
+    );
+    let send_start = if shape == "send-long-start" {
+        high
+    } else {
+        start
+    };
+    append(
+        function,
+        entry,
+        Operation::Net(NetCall::SendTimed {
+            handle: token,
+            bytes: shared,
+            start: send_start,
+            end: stop,
+            deadline,
+        }),
+        vec![result("send-int-result")],
+        &origin,
+    );
     if shape != "ended-shared" {
         end(function, entry, shared, &origin);
     }
@@ -233,6 +280,8 @@ fn timed_operations_verify_and_render_deterministically() {
         "net.tcp_connect_timed ",
         "net.accept_timed ",
         "net.write_timed ",
+        "net.send_to_timed ",
+        "net.send_timed ",
         "net.read_timed ",
         "net.receive_from_timed ",
     ] {
@@ -253,6 +302,11 @@ fn timed_contract_rejects_wrong_scalars_loans_and_results() {
         "accept-int-result",
         "write-exclusive-bytes",
         "write-int-result",
+        "send-to-int-port",
+        "send-to-int-deadline",
+        "send-to-int-result",
+        "send-long-start",
+        "send-int-result",
         "read-shared-buffer",
         "read-int-result",
         "receive-shared-raw",

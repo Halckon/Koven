@@ -106,6 +106,13 @@ pub enum StandardPrimitiveKind {
     /// SPEC-1034: `netReceiveFromTimed(handle, &buffer, &raw, deadline)`：同 `NetReceiveFrom`，就绪后
     /// 一次 `MSG_DONTWAIT` recvmsg；到期返回 -11，不取走报文、两个数组不变。
     NetReceiveFromTimed,
+    /// SPEC-1044: `netSendToTimed(handle, bytes, start, end, high, low, familyPort, deadline)`：区间与
+    /// 端点规则同 `NetSendToRange`（均先于时限）；就绪后一次不阻塞的 sendto，整报语义不变，到期返回 -11
+    /// 且未发出报文。
+    NetSendToTimed,
+    /// SPEC-1044: `netSendTimed(handle, bytes, start, end, deadline)`：区间规则同 `NetSend`；就绪后一次
+    /// 不阻塞的 send，整报语义不变，到期返回 -11 且未发出报文。
+    NetSendTimed,
 }
 
 /// `koven.io.File` 的宿主原语；公开合同见 Guide 13 便利文件读写。
@@ -303,9 +310,22 @@ impl StandardPrimitiveKind {
             Self::NetDeadline => (&[B(Long)], B(Long)),
             Self::NetTcpConnectTimed => (&[B(Long), B(Long), B(Long), B(Long)], B(Long)),
             Self::NetAcceptTimed => (&[NetHandle, B(Long)], B(Long)),
-            Self::NetReadTimed | Self::NetWriteTimed => {
+            Self::NetReadTimed | Self::NetWriteTimed | Self::NetSendTimed => {
                 (&[NetHandle, Bytes, B(Int), B(Int), B(Long)], B(Long))
             }
+            Self::NetSendToTimed => (
+                &[
+                    NetHandle,
+                    Bytes,
+                    B(Int),
+                    B(Int),
+                    B(Long),
+                    B(Long),
+                    B(Long),
+                    B(Long),
+                ],
+                B(Long),
+            ),
             Self::NetReceiveFromTimed => (&[NetHandle, Bytes, Bytes, B(Long)], B(Long)),
         }
     }
@@ -373,7 +393,9 @@ impl StandardPrimitiveKind {
             | Self::NetAcceptTimed
             | Self::NetReadTimed
             | Self::NetWriteTimed
-            | Self::NetReceiveFromTimed => environment.primitive_sources.net == Some(source),
+            | Self::NetReceiveFromTimed
+            | Self::NetSendToTimed
+            | Self::NetSendTimed => environment.primitive_sources.net == Some(source),
             _ => environment.is_authorized_text_source(source),
         }
     }

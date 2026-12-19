@@ -117,7 +117,8 @@ case `NetErrorKind.TimedOut`，没有动运行时（§3.4），Guide v0.97 启�
 `koven.time.Duration` 本身（L6b，Guide v0.96）；`sendTo`／`send` 的超时（决定 5）；
 `TcpStream.connectHost` 的超时（候选稿未定义：可由标准源在解析结果上复用 `netTcpConnectTimed` 并共用一个截止时间，
 不需要新原语，留作公开步骤的后续项）；区间读写的公开超时重载（原语已是区间形态）；取消、异步、socket 级默认超时；
-挂起期间的计时语义；Windows。
+挂起期间的计时语义；Windows。其中区间读写、`connectHost` 与 `sendTo`／`send` 的超时已由
+[SPEC-1044](1044-net3-remaining-timeouts.md) 补齐（Guide v0.98）。
 
 ## 5. 验收标准
 

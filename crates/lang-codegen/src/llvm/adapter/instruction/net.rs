@@ -306,6 +306,43 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 ];
                 self.call_with_bytes(helper, handle, buffer, &extra, &name)?
             }
+            // SPEC-1044：UDP 发送的带时限形态，实参同各自的无时限区间形态，末尾加截止时间。
+            NetCall::SendToTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                high,
+                low,
+                family_port,
+                deadline,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send_to_timed;
+                let extra = [
+                    self.int_value(start)?.into(),
+                    self.int_value(end)?.into(),
+                    self.int_value(high)?.into(),
+                    self.int_value(low)?.into(),
+                    self.int_value(family_port)?.into(),
+                    self.int_value(deadline)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
+            NetCall::SendTimed {
+                handle,
+                bytes,
+                start,
+                end,
+                deadline,
+            } => {
+                let helper = self.dependencies.runtime.nets()?.send_timed;
+                let extra = [
+                    self.int_value(start)?.into(),
+                    self.int_value(end)?.into(),
+                    self.int_value(deadline)?.into(),
+                ];
+                self.call_with_bytes(helper, handle, bytes, &extra, &name)?
+            }
         };
         self.values.insert(*result, value.into());
         Ok(())

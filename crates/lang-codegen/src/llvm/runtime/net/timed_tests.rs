@@ -33,6 +33,9 @@ fn build_driver() -> (TestDirectory, PathBuf) {
         ("koven_test_write_timed", runtime.write_timed),
         ("koven_test_receive_from_timed", runtime.receive_from_timed),
         ("koven_test_udp_open", runtime.udp_open),
+        ("koven_test_udp_connect", runtime.udp_connect),
+        ("koven_test_send_to_timed", runtime.send_to_timed),
+        ("koven_test_send_timed", runtime.send_timed),
         ("koven_test_local_addr", runtime.local_addr),
         ("koven_test_close", runtime.close),
     ];
@@ -130,4 +133,11 @@ fn timed_connect_carries_the_scope_through_encode_endpoint() {
 #[test]
 fn timed_receive_from_leaves_queued_datagrams_and_arrays_untouched() {
     run_modes(&["udp"]);
+}
+
+/// SPEC-1044：UDP 发送的带时限形态：到期不发出报文、EINTR 与虚假就绪不重置截止时间、截止时间已过不调用
+/// 宿主、输入检查先于时限、空区间发出零长度数据报。
+#[test]
+fn timed_udp_sends_wait_for_writability_and_send_whole_datagrams() {
+    run_modes(&["udp-send-to", "udp-send"]);
 }

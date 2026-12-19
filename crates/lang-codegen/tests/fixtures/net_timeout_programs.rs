@@ -5,7 +5,8 @@
 //!
 //! 程序不需要宿主对端，输出不含随机端口。「不早返回」由程序自己用 `koven.time.markNow` 计时（与运行时
 //! 截止时间同为 `CLOCK_MONOTONIC`）；`operation` 同无时限接口。connect 超时需要测试进程持有的
-//! backlog 填满的监听器，不在本程序集（见 `native_cli::net_timeout`）。
+//! backlog 填满的监听器，不在本程序集（见 `native_cli::net_timeout`）。SPEC-1044 追加区间读写与 UDP 发送
+//! 的超时程序（`timeout_range`、`timeout_udp_send`）。
 
 pub(crate) const PRELUDE: &str = r#"import koven.net.*
 import koven.time.*
@@ -34,7 +35,7 @@ fun untouched(buffer: Array<UByte>): Boolean {
 }
 "#;
 
-pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 6] = [
+pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 9] = [
     ("timeout_accept", ACCEPT, b"TimedOut TcpListener.accept: timed out\nnot early\nlater connection accepted\nok\n"),
     ("timeout_read", READ, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\nlater data in order\nok\n"),
     ("timeout_write_prefix", WRITE_PREFIX, b"write progressed partially\npeer got exactly the written prefix\n\
@@ -50,6 +51,30 @@ receive buffer is empty\nok\n"),
 TimedOut ConnectedUdpSocket.receive: timed out\nbuffer unchanged\n\
 TimedOut ConnectedUdpSocket.receive: timed out\nbuffer unchanged\nlater datagram from the peer received\n\
 receive buffer is empty\nok\n"),
+    ("timeout_range", RANGE, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\n\
+InvalidInput TcpStream.read: invalid byte range\nInvalidInput TcpStream.write: invalid byte range\n\
+InvalidInput TcpStream.writeAll: invalid byte range\nempty 0 0\n\
+TimedOut TcpStream.read: timed out\nbuffer unchanged\nTimedOut TcpStream.write: timed out\n\
+TimedOut TcpStream.writeAll: timed out\nnothing was sent\n\
+range data in order\noutside untouched\n\
+TimedOut TcpStream.writeAll: timed out\nnot early\npeer got a prefix of the range\nok\n"),
+    ("timeout_udp_send", UDP_SEND, b"sendTo whole datagram\nsendTo range datagram\nempty datagrams 0 0\n\
+TimedOut UdpSocket.sendTo: timed out\nTimedOut UdpSocket.sendTo: timed out\nTimedOut UdpSocket.sendTo: timed out\n\
+TimedOut UdpSocket.sendTo: timed out\nsame display\nnothing was sent\n\
+InvalidInput UdpSocket.sendTo 127.0.0.1:0: destination port is 0\n\
+InvalidInput UdpSocket.sendTo 127.0.0.1:0: destination port is 0\n\
+InvalidInput UdpSocket.sendTo [fe80::1]:9: link-local address requires a scope\n\
+InvalidInput UdpSocket.sendTo: invalid byte range\nInvalidInput UdpSocket.sendTo: invalid byte range\n\
+same display\nsame display\nsame display\n\
+send whole datagram\nsend range datagram\nempty datagrams 0 0\n\
+TimedOut ConnectedUdpSocket.send: timed out\nTimedOut ConnectedUdpSocket.send: timed out\n\
+TimedOut ConnectedUdpSocket.send: timed out\nTimedOut ConnectedUdpSocket.send: timed out\n\
+nothing was sent\n\
+InvalidInput ConnectedUdpSocket.send: invalid byte range\nInvalidInput ConnectedUdpSocket.send: invalid byte range\n\
+same display\nok\n"),
+    ("timeout_connect_host", CONNECT_HOST, b"connected through the host name\n\
+TimedOut TcpStream.connectHost: timed out\nTimedOut TcpStream.connectHost: timed out\nno connection was attempted\n\
+InvalidInput TcpStream.connectHost: host name is empty\nInvalidInput TcpStream.connectHost: host name starts with a bracket\nok\n"),
 ];
 
 /// accept 超时不取走连接，监听器照常可用：之后的连接由下一次 accept 取得。
@@ -302,6 +327,295 @@ fun connected(): Result<Unit, NetError> {
 
 fun main(): Unit {
     val r = connected()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// 区间重载（SPEC-1044）：区间检查先于时限（越界为 InvalidInput，即使时长非正）；空区间不等待；非正时长
+/// 对非空区间立即 TimedOut、不调用宿主；read 超时后区间内外都不变；正常时限内 write／writeAll 只发区间内
+/// 字节，read 只写 buffer[start, start + n)；writeAll 区间形态到期时对端收到的是区间的前缀。
+const RANGE: &str = r#"
+fun rangeKind(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    NetErrorKind.InvalidInput -> "InvalidInput"
+    else -> "other"
+}
+
+fun report(error: NetError): Unit {
+    println(rangeKind(error) + " " + error.operation + ": " + error.description)
+}
+
+fun pattern(): Array<UByte> = Array<UByte>(33554432, { index -> (index % 251).toUByte() })
+
+fun drainFrom(stream: TcpStream, first: Int): Result<Int, NetError> {
+    var total = 0
+    var prefix = true
+    var reading = true
+    while (reading) {
+        var chunk = Array<UByte>(65536, { index -> 0u })
+        val r = stream.read(&chunk, 0, 65536, 300.milliseconds)
+        if (r is Ok) {
+            val n = r.success
+            if (n == 0) { reading = false }
+            var at = 0
+            while (at < n) {
+                if (chunk[at].toInt() != (first + total + at) % 251) { prefix = false }
+                at = at + 1
+            }
+            total = total + n
+        } else {
+            reading = false
+        }
+    }
+    if (prefix) { return Ok(total) }
+    return Ok(-1)
+}
+
+fun rangeTimeouts(): Result<Unit, NetError> {
+    val zero = 0.seconds
+    val negative = (0 - 5).milliseconds
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val client = TcpStream.connect(addr, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    var buffer = filled(8)
+    val mark = markNow()
+    val first = server.read(&buffer, 2, 6, 60.milliseconds)
+    val waited = mark.elapsedNow().inWholeMilliseconds
+    if (first is Err) { report(first.error) } else { println("unexpected data") }
+    if (waited >= 60L) { println("not early") } else { println("early") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val bytes = arrayOf<UByte>(1u, 2u, 3u, 4u, 5u)
+    val badRead = server.read(&buffer, 5, 4, zero)
+    if (badRead is Err) { report(badRead.error) } else { println("read") }
+    val badWrite = client.write(bytes, 0, 6, negative)
+    if (badWrite is Err) { report(badWrite.error) } else { println("wrote") }
+    val badAll = client.writeAll(bytes, 0 - 1, 2, zero)
+    if (badAll is Err) { report(badAll.error) } else { println("wrote all") }
+    val emptyRead = server.read(&buffer, 3, 3, zero)?
+    val emptyWrite = client.write(bytes, 2, 2, negative)?
+    client.writeAll(bytes, 5, 5, zero)?
+    println("empty ${emptyRead} ${emptyWrite}")
+    val read = server.read(&buffer, 0, 8, zero)
+    if (read is Err) { report(read.error) } else { println("read") }
+    if (untouched(buffer)) { println("buffer unchanged") } else { println("buffer changed") }
+    val wrote = client.write(bytes, 1, 3, negative)
+    if (wrote is Err) { report(wrote.error) } else { println("wrote") }
+    val wroteAll = client.writeAll(bytes, 0, 2, zero)
+    if (wroteAll is Err) { report(wroteAll.error) } else { println("wrote all") }
+    val nothing = server.read(&buffer, 0, 8, 100.milliseconds)
+    if (nothing is Err) { println("nothing was sent") } else { println("something was sent") }
+    val sent = client.write(bytes, 1, 3, 5.seconds)?
+    client.writeAll(bytes, 3, 5, 5.seconds)?
+    var total = 0
+    var ordered = sent == 2
+    var outside = true
+    while (total < 4) {
+        var chunk = filled(8)
+        val n = server.read(&chunk, 2, 6, 5.seconds)?
+        var at = 0
+        while (at < n) {
+            if (chunk[2 + at].toInt() != total + at + 2) { ordered = false }
+            at = at + 1
+        }
+        if (chunk[0] != 255u || chunk[1] != 255u || chunk[6] != 255u || chunk[7] != 255u) { outside = false }
+        if (n == 0) { total = 4; ordered = false }
+        total = total + n
+    }
+    if (ordered) { println("range data in order") } else { println("range data mismatch") }
+    if (outside) { println("outside untouched") } else { println("outside changed") }
+    val big = pattern()
+    val writer = TcpStream.connect(addr, 5.seconds)?
+    val reader = listener.accept(5.seconds)?
+    val start = markNow()
+    val all = writer.writeAll(big, 1, big.size, 200.milliseconds)
+    val spent = start.elapsedNow().inWholeMilliseconds
+    if (all is Err) { report(all.error) } else { println("wrote everything") }
+    if (spent >= 200L) { println("not early") } else { println("early") }
+    val got = drainFrom(reader, 1)?
+    if (got > 0 && got < big.size - 1) { println("peer got a prefix of the range") } else { println("peer got ${got}") }
+    return Ok(done())
+}
+
+fun main(): Unit {
+    val r = rangeTimeouts()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// UDP 发送的超时重载（SPEC-1044）：正时限的 sendTo／send 照常送达（区间形态只发区间，空区间与空数组发出
+/// 零长度数据报）；零与负时长对非空与空区间都立即 TimedOut、对端什么也收不到（以带时限的接收确认）；
+/// 目标端口 0、scope 与越界区间即使时长非正也是 InvalidInput，且区间检查在端口检查之前；Display 与
+/// operation 同无时限接口（以字符串相等比较，输出不含随机端口）。
+const UDP_SEND: &str = r#"
+fun udpKind(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    NetErrorKind.InvalidInput -> "InvalidInput"
+    else -> "other"
+}
+
+fun brief(error: NetError): Unit {
+    println(udpKind(error) + " " + error.operation + ": " + error.description)
+}
+
+fun report(error: NetError): Unit {
+    println(udpKind(error) + " " + error.toString())
+}
+
+fun sameText(timed: NetError, plain: NetError): Unit {
+    if (timed.toString() == plain.toString()) { println("same display") } else { println("display differs") }
+}
+
+fun nothingArrives(socket: UdpSocket): Boolean {
+    var probe = filled(8)
+    val r = socket.receiveFrom(&probe, 60.milliseconds)
+    if (r is Err) { return udpKind(r.error) == "TimedOut" }
+    return false
+}
+
+fun udpSend(): Result<Unit, NetError> {
+    val zero = 0.seconds
+    val negative = (0 - 5).milliseconds
+    val receiver = UdpSocket.bind(loopback())?
+    val to = receiver.localAddr()?
+    val sender = UdpSocket.bind(loopback())?
+    val bytes = arrayOf<UByte>(1u, 2u, 3u, 4u, 5u)
+    sender.sendTo(bytes, to, 5.seconds)?
+    var buffer = filled(8)
+    val whole = receiver.receiveFrom(&buffer, 5.seconds)?
+    if (whole.count == 5 && buffer[0] == 1u && buffer[4] == 5u && buffer[5] == 255u && !whole.truncated) {
+        println("sendTo whole datagram")
+    } else {
+        println("sendTo mismatch")
+    }
+    sender.sendTo(bytes, 1, 3, to, 5.seconds)?
+    var ranged = filled(8)
+    val part = receiver.receiveFrom(&ranged, 5.seconds)?
+    if (part.count == 2 && ranged[0] == 2u && ranged[1] == 3u && ranged[2] == 255u) {
+        println("sendTo range datagram")
+    } else {
+        println("sendTo range mismatch")
+    }
+    sender.sendTo(bytes, 4, 4, to, 5.seconds)?
+    sender.sendTo(filled(0), to, 5.seconds)?
+    var empty = filled(8)
+    val firstEmpty = receiver.receiveFrom(&empty, 5.seconds)?
+    val secondEmpty = receiver.receiveFrom(&empty, 5.seconds)?
+    println("empty datagrams ${firstEmpty.count} ${secondEmpty.count}")
+    val timedZero = sender.sendTo(bytes, to, zero)
+    if (timedZero is Err) { brief(timedZero.error) } else { println("sent") }
+    val timedNegative = sender.sendTo(bytes, 1, 3, to, negative)
+    if (timedNegative is Err) { brief(timedNegative.error) } else { println("sent") }
+    val emptyRange = sender.sendTo(bytes, 2, 2, to, zero)
+    if (emptyRange is Err) { brief(emptyRange.error) } else { println("sent") }
+    val emptyArray = sender.sendTo(filled(0), to, negative)
+    if (emptyArray is Err) { brief(emptyArray.error) } else { println("sent") }
+    if (timedZero is Err) { sameText(timedZero.error, NetError(NetErrorKind.TimedOut, "UdpSocket.sendTo", to, "timed out")) }
+    if (nothingArrives(receiver)) { println("nothing was sent") } else { println("something was sent") }
+    val portZero = sender.sendTo(bytes, loopback(), zero)
+    if (portZero is Err) { report(portZero.error) } else { println("sent") }
+    val portZeroLive = sender.sendTo(bytes, 0, 2, loopback(), 5.seconds)
+    if (portZeroLive is Err) { report(portZeroLive.error) } else { println("sent") }
+    val linkLocal = SocketAddr(IpAddr.V6(0xfe80u, 0u, 0u, 0u, 0u, 0u, 0u, 1u), 9u)
+    val scoped = sender.sendTo(bytes, linkLocal, negative)
+    if (scoped is Err) { report(scoped.error) } else { println("sent") }
+    val badRange = sender.sendTo(bytes, 3, 9, to, negative)
+    if (badRange is Err) { brief(badRange.error) } else { println("sent") }
+    val rangeBeforePort = sender.sendTo(bytes, 0 - 1, 2, loopback(), zero)
+    if (rangeBeforePort is Err) { brief(rangeBeforePort.error) } else { println("sent") }
+    val plainRange = sender.sendTo(bytes, 3, 9, to)
+    if (badRange is Err) { if (plainRange is Err) { sameText(badRange.error, plainRange.error) } }
+    val plainPort = sender.sendTo(bytes, loopback())
+    if (portZero is Err) { if (plainPort is Err) { sameText(portZero.error, plainPort.error) } }
+    val plainScoped = sender.sendTo(bytes, linkLocal)
+    if (scoped is Err) { if (plainScoped is Err) { sameText(scoped.error, plainScoped.error) } }
+
+    val client = ConnectedUdpSocket.connect(to)?
+    client.send(bytes, 5.seconds)?
+    var got = filled(8)
+    val sentWhole = receiver.receiveFrom(&got, 5.seconds)?
+    if (sentWhole.count == 5 && got[0] == 1u && got[4] == 5u && got[5] == 255u) {
+        println("send whole datagram")
+    } else {
+        println("send mismatch")
+    }
+    client.send(bytes, 3, 5, 5.seconds)?
+    var gotRange = filled(8)
+    val sentRange = receiver.receiveFrom(&gotRange, 5.seconds)?
+    if (sentRange.count == 2 && gotRange[0] == 4u && gotRange[1] == 5u && gotRange[2] == 255u) {
+        println("send range datagram")
+    } else {
+        println("send range mismatch")
+    }
+    client.send(filled(0), 5.seconds)?
+    client.send(bytes, 1, 1, 5.seconds)?
+    val emptyOne = receiver.receiveFrom(&got, 5.seconds)?
+    val emptyTwo = receiver.receiveFrom(&got, 5.seconds)?
+    println("empty datagrams ${emptyOne.count} ${emptyTwo.count}")
+    val sendZero = client.send(bytes, zero)
+    if (sendZero is Err) { report(sendZero.error) } else { println("sent") }
+    val sendNegative = client.send(bytes, 0, 2, negative)
+    if (sendNegative is Err) { report(sendNegative.error) } else { println("sent") }
+    val sendEmpty = client.send(filled(0), zero)
+    if (sendEmpty is Err) { report(sendEmpty.error) } else { println("sent") }
+    val sendEmptyRange = client.send(bytes, 2, 2, negative)
+    if (sendEmptyRange is Err) { report(sendEmptyRange.error) } else { println("sent") }
+    if (nothingArrives(receiver)) { println("nothing was sent") } else { println("something was sent") }
+    val sendCrossed = client.send(bytes, 2, 1, zero)
+    if (sendCrossed is Err) { report(sendCrossed.error) } else { println("sent") }
+    val sendBeyond = client.send(bytes, 0, 6, 5.seconds)
+    if (sendBeyond is Err) { report(sendBeyond.error) } else { println("sent") }
+    val plainCrossed = client.send(bytes, 2, 1)
+    if (sendCrossed is Err) { if (plainCrossed is Err) { sameText(sendCrossed.error, plainCrossed.error) } }
+    client.close()?
+    sender.close()?
+    return receiver.close()
+}
+
+fun main(): Unit {
+    val r = udpSend()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// connectHost 带时限（SPEC-1044）：正常时限内经主机名连上；零与负时长立即 TimedOut、不解析也不连接
+/// （监听器上没有排队连接）；主机名规则先于时限（即使时长非正也是 InvalidInput）。stall 下的到期与
+/// 「不早返回」需要测试进程持有的挂起端口，见 `native_cli::net_timeout`。
+const CONNECT_HOST: &str = r#"
+fun hostKind(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    NetErrorKind.InvalidInput -> "InvalidInput"
+    else -> "other"
+}
+
+fun hostReport(error: NetError): Unit {
+    println(hostKind(error) + " " + error.operation + ": " + error.description)
+}
+
+fun connectHostTimeouts(): Result<Unit, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val port = addr.port
+    val client = TcpStream.connectHost("localhost", port, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    println("connected through the host name")
+    val zero = TcpStream.connectHost("localhost", port, 0.seconds)
+    if (zero is Err) { hostReport(zero.error) } else { println("connected") }
+    val negative = TcpStream.connectHost("localhost", port, (0 - 5).milliseconds)
+    if (negative is Err) { hostReport(negative.error) } else { println("connected") }
+    val nothing = listener.accept(50.milliseconds)
+    if (nothing is Err) { println("no connection was attempted") } else { println("a connection was attempted") }
+    val empty = TcpStream.connectHost("", port, 0.seconds)
+    if (empty is Err) { hostReport(empty.error) } else { println("connected") }
+    val bracket = TcpStream.connectHost("[::1]", port, (0 - 1).seconds)
+    if (bracket is Err) { hostReport(bracket.error) } else { println("connected") }
+    server.close()?
+    client.close()?
+    return listener.close()
+}
+
+fun main(): Unit {
+    val r = connectHostTimeouts()
     if (r is Ok) { println("ok") } else { println("err") }
 }
 "#;
