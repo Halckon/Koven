@@ -281,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 888 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 889 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1124,3 +1124,4 @@
 - [SPEC-1046](1046-v2-checked-calls.md)：V2 调用构图与迁移前实验
 - [SPEC-1048](1048-v2-loan-cleanup.md)：V2 调用借用与资源清理对照
 - [SPEC-1049](1049-v2-shadow-origins.md)：V2 借用返回与闭包捕获的影子覆盖
+- [SPEC-1054](1054-v2-element-access.md)：V2 顺序容器元素访问的影子对照
