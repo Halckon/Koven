@@ -20,6 +20,8 @@ fun mut2(inout a: Res, inout b: Res): Unit {}\n\
 fun mutl(inout a: Res, b: Res): Unit {}\n\
 fun lkl(l: MutableList<Res>): Int = 0\n\
 fun mutn(inout n: Int): Unit {}\n\
+fun peek(r: Res): Unit {}\n\
+fun mutni(inout n: Int, r: Res): Unit {}\n\
 fun boom(): Nothing = boom()\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
@@ -98,4 +100,17 @@ fn element_borrows_beyond_the_root_model_stay_out_of_scope() {
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn copyable_tracked_index_is_projected_unless_exclusively_reserved() {
+    assert_eq!(
+        projected(
+            "fun f() { var xs = mutableListOf(Res(1)); var i = 0; while (i < xs.size) { peek(xs[i]); mut(&xs[i]); i = i + 1 } }"
+        ),
+        Ok(None)
+    );
+    assert!(
+        projected("fun f() { var xs = mutableListOf(Res(1)); var i = 0; mutni(&i, xs[i]) }").is_err()
+    );
 }

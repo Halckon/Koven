@@ -40,7 +40,11 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        self.write(target, local, Some(place), rhs, span)?;
+        if self.mutating_captures.contains(&local) {
+            self.reject_mutating_capture_write(target, rhs, span)?;
+        } else {
+            self.write(target, local, Some(place), rhs, span)?;
+        }
         Ok(true)
     }
 
@@ -122,7 +126,11 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        self.write(target, local, Some(first), rhs, span)?;
+        if self.mutating_captures.contains(&local) {
+            self.reject_mutating_capture_write(target, rhs, span)?;
+        } else {
+            self.write(target, local, Some(first), rhs, span)?;
+        }
         Ok(true)
     }
 
@@ -174,5 +182,17 @@ impl Builder<'_> {
         };
         self.push(Op::Write(place), span);
         Ok(())
+    }
+
+    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经 Copyable `Root::Shared` 代理槽以
+    /// `Op::Write` 交给内核，在右值无错时于目标区间报 `LOAN_IMMUTABLE`（前端 L0135）（SPEC-1040、SPEC-1041）。
+    fn reject_mutating_capture_write(
+        &mut self,
+        target: ExpressionId,
+        rhs: Val,
+        span: Span,
+    ) -> Result<(), String> {
+        let proxy = self.copyable_shared_proxy();
+        self.write(target, proxy, None, rhs, span)
     }
 }

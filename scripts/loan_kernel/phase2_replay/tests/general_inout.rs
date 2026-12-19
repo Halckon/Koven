@@ -98,22 +98,38 @@ fn conflicts_and_moved_sources_are_judged_by_the_kernel() {
 }
 
 #[test]
-fn moving_out_of_an_inout_parameter_stays_out_of_scope() {
-    // 前端在移出处报 L0133，内核没有对应规则；投影若照常发出移动，内核会静默接受。
-    for function in [
-        "fun f(inout p: R) { take(p) }",
-        "fun f(inout p: R) { val k = p }",
-        "fun f(inout p: R): R { return p }",
-        "fun f(inout p: R) { p = p }",
-        "fun f(inout h: H) { takeh(h) }",
-        // Borrow 形参不可赋值（L0134）。
-        "fun f(p: R) { p = R(1) }",
+fn moving_out_of_an_inout_parameter_is_rejected_by_the_kernel() {
+    // SPEC-1038：内核已按 `Root::Exclusive` 拒绝从 `inout` 形参移出（`MOVE_BORROWED`，对应前端 L0133），
+    // 不再记为范围外。
+    for (function, expected) in [
+        ("fun f(inout p: R) { take(p) }", Some(("MOVE_BORROWED", 25))),
+        (
+            "fun f(inout p: R) { val k = p }",
+            Some(("MOVE_BORROWED", 28)),
+        ),
+        (
+            "fun f(inout p: R): R { return p }",
+            Some(("MOVE_BORROWED", 30)),
+        ),
+        ("fun f(inout p: R) { p = p }", Some(("MOVE_BORROWED", 24))),
+        (
+            "fun f(inout h: H) { takeh(h) }",
+            Some(("MOVE_BORROWED", 26)),
+        ),
     ] {
-        assert!(
-            project(&format!("{PRE}{function}\n"), "f").is_err(),
-            "{function}"
-        );
+        assert_eq!(judged(function), expected, "{function}");
     }
+    // SPEC-1041：Borrow 形参（`Root::Shared`）直接赋值由内核报 LOAN_IMMUTABLE（前端 L0134）。
+    assert_eq!(
+        judged("fun f(p: R) { p = R(1) }"),
+        Some(("LOAN_IMMUTABLE", 14))
+    );
+    // 不可变写入代理（copyable_shared_proxy）追加合成 Copyable 类型时须同步对齐 type_ids，
+    // 避免后续新移动专属类型 `H` 在连续初始化 `val b = a` 时索引错位或越界 panic。
+    assert_eq!(
+        judged("fun f(p: R) { p = R(1); val a = H(R(2), R(3)); val b = a }"),
+        Some(("LOAN_IMMUTABLE", 14))
+    );
 }
 
 #[test]

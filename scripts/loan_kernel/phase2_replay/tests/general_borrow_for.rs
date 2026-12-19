@@ -271,6 +271,15 @@ fn the_source_loan_spans_the_whole_loop_until_it_is_left() {
 }
 
 #[test]
+fn element_inout_is_rejected_by_the_kernel() {
+    // SPEC-1037：L0134，借用元素不是可变 place，`&r` 由内核报 LOAN_IMMUTABLE。
+    assert_eq!(
+        judged("fun f(own l: MutableList<R>) { for (r in l) { poke(&r) } }"),
+        Some(("LOAN_IMMUTABLE", 51))
+    );
+}
+
+#[test]
 fn element_uses_the_kernel_cannot_check_stay_out_of_scope() {
     for function in [
         // L0133：交付借用元素或 Map 分量，或用它初始化 owned 局部。
@@ -279,8 +288,6 @@ fn element_uses_the_kernel_cannot_check_stay_out_of_scope() {
         "fun f(own m: Map<Int, R>) { for ((k, v) in m) { take(v) } }",
         // u5: L0133 "b"，`_` 旁的分量仍是借用值。
         "fun f(own l: List<P>) { for ((_, b) in l) { take(b) } }",
-        // L0134：借用元素不是可变 place。
-        "fun f(own l: MutableList<R>) { for (r in l) { poke(&r) } }",
         // 下标、`?:` 与 `if` 表达式的 source 是已有 place，不是 temporary（前端 L0135、L0131）。
         "fun takell(own ls: List<List<R>>) {}\nfun f(own ls: List<List<R>>) { for (r in ls[0]) { takell(ls); break } }",
         "fun f(own a: List<R>?, own b: List<R>) { for (r in (a ?: b)) { takel(b); break } }",

@@ -234,15 +234,6 @@ fn unprojectable_writes_stay_out_of_scope() {
             "fun f(inout x: Int) { borrow val y = x; x = y }",
             "stores a borrow local",
         ),
-        // L0133 `y`：从借用局部提取（根为 Borrow 形参或跟踪槽）。
-        (
-            "fun f(x: C?) { borrow val y = x; val d = y!!; look(d) }",
-            "consumes a borrow local",
-        ),
-        (
-            "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
-            "consumes a borrow local",
-        ),
         // 多级字段链的可写规则与一级字段自身的规则不同（SPEC-1015）：L0134 `h.c.k`、前端接受。
         (
             "fun f() { val h = H(C(1, 2, R(1))); h.c.k = 5 }",
@@ -279,7 +270,7 @@ fn nullable_extraction_of_written_locals_is_judged() {
             "fun f() { var c: C? = C(1, 2, R(1)); val d = c!!; look(c!!) }",
             Some(("MOVE_UNAVAILABLE", 55)),
         ),
-        // L0133 `c`：从 Borrow 形参提取。
+        // L0133 `c` / `y`：从 Borrow 形参或借用局部提取（SPEC-1037）。
         (
             "fun f(c: C?) { val d = c!!; look(d) }",
             Some(("MOVE_BORROWED", 23)),
@@ -287,6 +278,14 @@ fn nullable_extraction_of_written_locals_is_judged() {
         (
             "fun f(borrow c: C?) { val d = c ?: C(1, 2, R(1)); look(d) }",
             Some(("MOVE_BORROWED", 30)),
+        ),
+        (
+            "fun f(x: C?) { borrow val y = x; val d = y!!; look(d) }",
+            Some(("MOVE_BORROWED", 41)),
+        ),
+        (
+            "fun f() { val c: C? = C(1, 2, R(1)); borrow val y = c; val d = y!!; look(d) }",
+            Some(("MOVE_BORROWED", 63)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

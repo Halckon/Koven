@@ -125,15 +125,12 @@ impl Builder<'_> {
                 // 嵌套 lambda 的捕获已在上面一并收集，其体由外层体的投影再按 lambda 规则处理（SPEC-1010）。
                 Expression::Lambda { .. } => nested.push((inner.start(), inner.end())),
                 Expression::This => return Err("general: lambda captures this".into()),
-                // 前端把经嵌套 lambda 传递的捕获视为不可变（L0135），体的投影看不到这一层，
-                // 嵌套 lambda 内的赋值报告范围外。
+                // 嵌套 lambda 内的赋值不属于外层 lambda 的直接赋值，交由嵌套 lambda 自身按捕获规则
+                // 投影与判定（SPEC-1039）。
                 Expression::Assignment { .. }
                     if nested
                         .iter()
-                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) =>
-                {
-                    return Err("general: assignment in a nested lambda".into());
-                }
+                        .any(|&(start, end)| start <= inner.start() && inner.end() <= end) => {}
                 Expression::Assignment { target, .. } => targets.push(*target),
                 Expression::Name => {
                     let Some(value) = self.name(id)? else {
@@ -186,17 +183,19 @@ impl Builder<'_> {
                 return Err("general: lambda writes a captured place".into());
             };
             let slot = &self.locals[local];
-            // 可变的自有局部才能作 mutating 捕获；移动专属的捕获在体内是独占槽（SPEC-1020）。
-            if !slot.mutable
-                || slot.root != Root::Owned
-                || !matches!(
-                    self.types[slot.ty],
-                    TypeClass::Copyable | TypeClass::PureMoveOnly | TypeClass::LexicalResource
-                )
-            {
+            if !matches!(
+                self.types[slot.ty],
+                TypeClass::Copyable | TypeClass::PureMoveOnly | TypeClass::LexicalResource
+            ) {
                 return Err("general: lambda writes a captured place".into());
             }
-            capture.exclusive = true;
+            // 可变的自有局部才能作 mutating 捕获（外层 lambda 的 mutating 捕获不能再被嵌套 lambda
+            // 提升为独占捕获）；移动专属的捕获在体内是独占槽（SPEC-1020）。不可变局部、`inout` 形参、
+            // 外层共享捕获与外层 mutating 捕获保持共享捕获，由体内投影报 LOAN_IMMUTABLE（SPEC-1041）。
+            if slot.mutable && slot.root == Root::Owned && !self.mutating_captures.contains(&local)
+            {
+                capture.exclusive = true;
+            }
         }
         Ok(captures)
     }
@@ -225,12 +224,12 @@ impl Builder<'_> {
         self.field_chain_root(target)
     }
 
-    /// 体的输入看不到的两类写法报告范围外：体内的借用调用结果（沿用外层的闸门），以及 Copyable
-    /// 捕获作内建操作的 receiver——内建的 Inout receiver 不在 `exclusive_places` 中，体的输入又不跟踪
-    /// 只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端对捕获的独占使用报 L0135）。目前没有
-    /// 带 Inout receiver 内建操作的 Copyable 类型，后者实测不可达，作为防线保留。move lambda 的捕获
-    /// 同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07“move 捕获是快照”
-    /// 待查），体内按不可变局部建槽会更严。
+    /// 体的输入看不到的写法报告范围外：Copyable 捕获作内建操作的 receiver——内建的 Inout receiver 不在
+    /// `exclusive_places` 中，体的输入又不跟踪只读的 Copyable 捕获，只接受已证明的 Borrow receiver（前端
+    /// 对捕获的独占使用报 L0135）。目前没有带 Inout receiver 内建操作的 Copyable 类型，实测不可达，作为
+    /// 防线保留。move lambda 的捕获同理：前端接受 `var` 来源的 move 捕获作内建 Inout receiver（与 Guide 07
+    /// “move 捕获是快照”待查），体内按不可变局部建槽会更严。体内的借用调用结果交由 `project_lambda_body`
+    /// 按普通函数体规则逐项投影与校验（SPEC-1035）。
     fn check_lambda_body(
         &self,
         lambda: ExpressionId,
@@ -238,7 +237,6 @@ impl Builder<'_> {
         moved: bool,
     ) -> Result<(), String> {
         let span = self.src.expression(lambda)?.span();
-        self.reject_hidden_borrow_calls(lambda)?;
         let borrowed = self.borrow_positions((span.start(), span.end()))?;
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();

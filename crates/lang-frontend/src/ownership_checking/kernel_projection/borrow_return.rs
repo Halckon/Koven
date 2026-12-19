@@ -329,7 +329,7 @@ impl Builder<'_> {
         Ok(!branching && !looping)
     }
 
-    /// 被整体跳过、不逐项投影的子树（不触及跟踪值的表达式 `if`/`when` 与 lambda）中若有借用
+    /// 被整体跳过、不逐项投影的子树（表达式 `if`/`when` 与成员/下标链）中若有借用
     /// 结果调用，前端会按其用途报 L0163/L0164，投影无法核对，报告范围外。
     pub(super) fn reject_hidden_borrow_calls(&self, expr: ExpressionId) -> Result<(), String> {
         let span = self.src.expression(expr)?.span();

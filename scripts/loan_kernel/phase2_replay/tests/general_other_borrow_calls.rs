@@ -73,6 +73,11 @@ fn a_required_map_value_holds_the_map() {
             "fun f() { var map = mutableMapOf<Int, IntRange>(); map.put(1, 1..3); borrow val item = map.requireValue(1); map.put(2, 1..2); val copy = item }",
             Some(("LOAN_CONFLICT", 108)),
         ),
+        // L0133 `item`：移出借用局部（SPEC-1037）。
+        (
+            "fun f() { $M borrow val item = map.requireValue(1); eatr(item) }",
+            Some(("MOVE_BORROWED", 106)),
+        ),
     ]);
 }
 
@@ -105,12 +110,11 @@ fn a_copyable_result_converted_to_nullable_is_copied_at_the_argument() {
 
 #[test]
 fn other_continuations_stay_out_of_scope() {
-    // 移动专属结果的可空转换、立即使用的 `requireValue`、Own 实参与可空局部前端报 L0163/L0164；
-    // 交出借用局部 L0133。宿主不复制这些准入规则。
+    // 移动专属结果的可空转换、立即使用的 `requireValue`、Own 实参与可空局部前端报 L0163/L0164。
+    // 宿主不复制这些准入规则。
     for function in [
         "fun f() { val h = Hr(R(1), 2); observer(viewr(h)) }",
         "fun f() { $M lookr(map.requireValue(1)); map.put(2, R(2)) }",
-        "fun f() { $M borrow val item = map.requireValue(1); eatr(item) }",
         "fun f() { $B val k: Int? = view(boxed, aux); eatb(boxed) }",
         // 来源经借用局部回到 Inout 形参：前端把借用局部换成其来源后报 L0164（不放行独占根上的
         // 借用调用来源）。
