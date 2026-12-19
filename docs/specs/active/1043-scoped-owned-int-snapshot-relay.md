@@ -1,17 +1,17 @@
 # SPEC-1043：单个 Int 快照闭包的同步一跳移交与可观察原生验收
 
-> **性质**：待批准的实现合同草案 · **状态**：draft · **读取时机**：评审 CB-03 一跳候选及合入条件 · **唯一真源**：本草案的候选切片范围，不是现行规范
+> **性质**：实施合同 · **状态**：in-progress · **读取时机**：评审 CB-03 一跳候选及合入条件 · **唯一真源**：本实施切片的范围和验收，语言语义仍以现行 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | draft |
+| 状态 | in-progress |
 | Goal ID | `KOV-P4-1043` |
 | 所属 Phase | Phase 4（消费现有 Phase 3 来源及清理证据） |
-| 语言规范 | 起草基线 [Guide v0.96](../../../archive/guides/v0.96/README.md)：[调用与闭包](../../../archive/guides/v0.96/07-calls-lambdas-closures.md)、[插值](../../../archive/guides/v0.96/04-expressions-operators.md)、[程序输出](../../../archive/guides/v0.96/13-program-runtime-standard-library.md)；交付仍以合并候选的[现行 Guide](../../../guide/README.md)为准。 |
-| 批准依据 | 待确认；本地实现评估、开启 draft PR 或测试通过均不等于批准 |
-| 前置 Spec | [SPEC-0364](../../../archive/specs/0364-refine-closures.md)（现行 Borrow 交付边界，不授权 owning 转发）；[SPEC-0649](../../../archive/specs/0649-f6-codegen-scoped-effect-gate-machine-proof.md)、[SPEC-0662](../../../archive/specs/0662-f6-codegen-scoped-worker-gate-machine-proof.md)（既有局部门禁，不证明本组合） |
-| 关联 ADR | [ADR-0009](../../../adr/accepted/0009-concrete-closure-internal-abi.md)、[ADR-0034 §4.1](../../../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) |
-| 阻塞项 | [ADR-0049](../../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md) 已接受架构边界；实施 Spec 待单独批准，之前不得当作现行能力或合并 |
+| 语言规范 | 起草基线 [Guide v0.96](../../archive/guides/v0.96/README.md)：[调用与闭包](../../archive/guides/v0.96/07-calls-lambdas-closures.md)、[插值](../../archive/guides/v0.96/04-expressions-operators.md)、[程序输出](../../archive/guides/v0.96/13-program-runtime-standard-library.md)；交付仍以合并候选的[现行 Guide](../../guide/README.md)为准。 |
+| 批准依据 | 2026-12-19 11:09 SGT 用户「同意」：批准 CB-03 单不可变 Int 快照、原样一次同步转发、终点调用及析构各一次的有界实现合同；不改变 Guide 或公开 ABI |
+| 前置 Spec | [SPEC-0364](../../archive/specs/0364-refine-closures.md)（现行 Borrow 交付边界，不授权 owning 转发）；[SPEC-0649](../../archive/specs/0649-f6-codegen-scoped-effect-gate-machine-proof.md)、[SPEC-0662](../../archive/specs/0662-f6-codegen-scoped-worker-gate-machine-proof.md)（既有局部门禁，不证明本组合） |
+| 关联 ADR | [ADR-0009](../../adr/accepted/0009-concrete-closure-internal-abi.md)、[ADR-0034 §4.1](../../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) |
+| 阻塞项 | [ADR-0049](../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md) 已接受；正式 CI 与本批交付验收尚未完成 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、原生/CLI 定向回归 |
 | 语言语义变更 | 否：不改 Guide、语法、公开 ABI 或可用类型；仅验证既有语义的一种内部实现 |
 
@@ -27,7 +27,7 @@ Owned+Copy 快照，经唯一直接同步 relay 移交到唯一终端，由终�
 寿命。ADR-0049 已接受一个严格的内部子形：第一接收者只能把同一 owner 通过唯一非尾同步实参
 移交给已认证的终端，最外层调用回到原 caller 后才能结束原始 backing。不能把它解释成现行
 ADR 已授权的普通转发。除此局部扩展外，原有边界均保留。Guide
-无需启用新版本。草案只供现有本地/PR 评估，不把这一实现变成发布承诺。
+无需启用新版本。本合同不把这一内部切片扩大为新语言语义或公开 ABI。
 
 ## 3. 范围与需求
 
@@ -67,11 +67,11 @@ ADR 已授权的普通转发。除此局部扩展外，原有边界均保留。G
 - CI 对账（2026-12-19）：远端 `250cda8b` 的 Linux/macOS Clippy 与 Targeted Tests 及独立
   F6 通过；Code CI 因 macOS D10/E2 与 Preview Independent Consumer 被取消，总门禁未过。
   此状态仅属该候选，不是当前文档提交或未来合并候选的验收证据。
-- 待签收：单独批准实施 Spec、按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
-  取消与历史结果不作为新候选通过。当前未经批准、未启用、未合入。
+- 审阅修正：`a8e48e7e2` 本地前端 5/5、SSA 3/3 与两 crate Clippy 通过。包括无关重载不阻断合法转发、重复 owning 入口拒绝，以及多源独立转发对照；这不是远端 CI。
+- 待签收：按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
+  取消与历史结果不作为新候选通过。实施合同已获准，候选尚未合入。
 
 ## 5. 架构裁决状态
 
-2026-12-19 用户明确接受 [ADR-0049](../../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md)，
-不把转交解释成原直调用合同的隐含特例。实施 Spec 单独评审；未获实施批准前仍为 draft，
-不启用能力，不改 Guide、oracle 或路线图。
+2026-12-19 用户明确接受 [ADR-0049](../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md)，
+不把转交解释成原直调用合同的隐含特例。随后单独批准本 Spec；不改 Guide、oracle 或路线图。

@@ -50,5 +50,5 @@ ADR-0034 §4.1 要求直接接收者在正常返回前调用并析构；ADR-0009
 
 - 局部扩展：[ADR-0034 §4.1](0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外)。
 - [ADR-0009](0009-concrete-closure-internal-abi.md) 的 concrete closure 与非擦除边界保留。
-- 相关实施草案：[SPEC-1043](../../specs/drafts/v0.96/1043-scoped-owned-int-snapshot-relay.md)。
+- 相关实施合同：[SPEC-1043](../../specs/active/1043-scoped-owned-int-snapshot-relay.md)。
 - 取代的 ADR：无。被以下 ADR 取代：无。

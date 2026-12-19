@@ -24,6 +24,7 @@ subgraph Gactive["现行 active"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
+  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -36,9 +37,6 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0338["S0338<br/>Never 条件的普通求值与 provider 不获取"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
-end
-subgraph Gdrafts_v096["v0.96（draft）"]
-  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
 end
 S0567 --> S0805
 S0927 --> S1031
@@ -84,6 +82,7 @@ ARCH --> S1043
 | SPEC-1032 | active | [1032-net3-host-resolution.md](active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](active/1033-net3-scoped-ipv6.md) |
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](active/1034-net3-timeouts-runtime.md) |
+| SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -92,5 +91,4 @@ ARCH --> S1043
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| SPEC-1043 | drafts/v0.96 | [1043-scoped-owned-int-snapshot-relay.md](drafts/v0.96/1043-scoped-owned-int-snapshot-relay.md) |
 | 已完成 Spec（884 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
