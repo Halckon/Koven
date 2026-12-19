@@ -38,6 +38,18 @@ impl DropPlanner<'_, '_> {
             == Some(&UnitTypeKind::Builtin(BuiltinType::String))
     }
 
+    pub(super) fn is_nullable_string_expression(&self, expression: ExpressionId) -> bool {
+        let Some(UnitTypeKind::Nullable(inner)) = self
+            .checker
+            .typed
+            .expression_type(self.checker.unit_expression(expression))
+            .and_then(|ty| self.checker.typed.types().get(ty))
+        else {
+            return false;
+        };
+        self.checker.typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+    }
+
     pub(super) fn string_binary(
         &mut self,
         left: ExpressionId,

@@ -132,6 +132,57 @@ fn literal_candidates_have_comparison_completed_identity_in_both_source_orders()
 }
 
 #[test]
+fn nullable_null_tests_have_edges_but_only_string_candidates_need_drops() {
+    let body = r#"fun entry(): Unit {
+    val subject: String? = "value"
+    when ((subject)) { (null), ("early") -> {}
+        "late" -> {}
+    }
+}"#;
+    for reverse in [false, true] {
+        let (sources, owned) = analyze(body, reverse);
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert!(owned.clone().validate().is_ok());
+        let mut comparisons = Vec::new();
+        let mut null_matches = 0;
+        for fact in owned.drops() {
+            match fact.point() {
+                UnitDropPoint::WhenComparisonCompleted {
+                    entry, alternative, ..
+                } => {
+                    assert!(matches!(fact.target(), UnitDropTarget::Temporary(_)));
+                    comparisons.push((
+                        entry,
+                        alternative,
+                        sources.sources().slice(fact.value_origin()).unwrap(),
+                    ));
+                }
+                UnitDropPoint::WhenAlternativeMatch {
+                    entry: 0,
+                    alternative: 0,
+                    ..
+                } if matches!(fact.target(), UnitDropTarget::Named(_)) => null_matches += 1,
+                _ => {}
+            }
+        }
+        comparisons.sort_unstable();
+        assert_eq!(
+            comparisons,
+            [
+                (0, 1, r#""early""#),
+                (0, 1, r#""early""#),
+                (1, 0, r#""late""#),
+                (1, 0, r#""late""#)
+            ]
+        );
+        assert_eq!(
+            null_matches, 2,
+            "each source must release its owner on the null edge"
+        );
+    }
+}
+
+#[test]
 fn subject_temporaries_end_on_selected_edges_before_body_transfers() {
     for body in ["{}", "{ return }"] {
         let (sources, owned) = analyze(

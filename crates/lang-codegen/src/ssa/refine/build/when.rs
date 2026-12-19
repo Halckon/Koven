@@ -101,7 +101,7 @@ impl Builder<'_, '_> {
                 matches!(
                     self.inputs.typed.types().get(ty),
                     Some(UnitTypeKind::Builtin(BuiltinType::String))
-                )
+                ) || self.inputs.is_nullable_string(ty)
             })
         });
         let subject_expression = subject
@@ -663,23 +663,38 @@ impl Builder<'_, '_> {
         };
         let condition_span = self.span(condition);
         let boolean = self.boolean_type(condition_span)?;
-        let Some(candidate) = self.required(condition)? else {
-            return Ok(());
-        };
-        let operation = if completed.is_some() {
-            ROp::StringEqual {
-                left: subject,
-                right: candidate,
+        // A null selector observes the existing owner or loan. It allocates no
+        // String candidate and therefore has no comparison-completion drop.
+        let null = completed.is_some()
+            && matches!(
+                self.node(condition)?.0,
+                Expression::Literal(lang_frontend::parser::LiteralKind::Null)
+            );
+        let operation = if null {
+            match self.body.slots[subject.0] {
+                EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
+                EntityType::Loan { .. } => ROp::NullableLoanIsNull { source: subject },
+                EntityType::Place(_) => return Err(error(LoweringErrorKind::MissingFact, span)),
             }
         } else {
-            ROp::Compare {
-                operator: ComparisonOperator::Equal,
-                left: subject,
-                right: candidate,
+            let Some(candidate) = self.required(condition)? else {
+                return Ok(());
+            };
+            if completed.is_some() {
+                ROp::StringEqual {
+                    left: subject,
+                    right: candidate,
+                }
+            } else {
+                ROp::Compare {
+                    operator: ComparisonOperator::Equal,
+                    left: subject,
+                    right: candidate,
+                }
             }
         };
         let equal = self.value(operation, EntityType::Value(boolean), condition_span)?;
-        if let Some(completed) = completed {
+        if let Some(completed) = completed.filter(|_| !null) {
             self.drops(completed)?;
         }
         self.terminate(
