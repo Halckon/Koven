@@ -30,7 +30,7 @@ class V1FreezeAuditTests(unittest.TestCase):
         self.assertTrue(reg_path.is_file())
         registry = json.loads(reg_path.read_text(encoding="utf-8"))
         self.assertEqual(registry.get("schema"), "koven.conformance-known-unimplemented.v1")
-        self.assertEqual(list(registry.get("probes", {}).keys()), ["z37_nullable_scalar_field"])
+        self.assertEqual(registry.get("probes", {}), {})
         self.assertEqual(registry.get("programs", {}), {})
 
         dirty_matrix = {
