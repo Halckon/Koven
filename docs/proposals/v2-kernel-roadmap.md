@@ -2,7 +2,7 @@
 
 > **性质**：非规范工程候选 · **状态**：未启用 · **读取时机**：协调 V2 与 V1 的开发顺序、评估下一批离线实验或生产接管时 · **唯一真源**：本页维护建议的批次、依赖和停止条件
 
-**建议先验证两类会重复返工的真实构造，再决定所有权图的生产范围。** 先做隐式接收者和安全成员调用的离线对照，找出重复去糖的实际成本。继续让现行前端独立给出诊断和降低事实。暂缓全面迁移和内核数据结构重写。
+**先核对调用的真实求值路径，再追踪每个值的交付和清理。** 现行前端继续给出诊断和降低事实。离线图能否节省维护工作，取决于后续消费者能复用哪些已验证的事实。
 
 ## M1 可行性结论
 
@@ -21,9 +21,16 @@
 
 ## M2 从同一源码验证所有权和清理
 
-**B04 先复用两笔修复的测试输入。** 从 [隐式接收者转发](../../crates/lang-cli/tests/receiver_borrow_return_cli.rs) 的 `generic_receiver_borrow_return_runs_in_single_and_project_modes` 和 [安全属性访问](../../crates/lang-cli/tests/native_cli/time_and_math_props.rs) 的 `safe_call_extension_properties_short_circuit_and_evaluate_receiver_once` 取出三段源码。以单文件运行 `kovenc check`，主干和本批各有 12 个顶层函数一致。用[投影测量工具](../../scripts/loan_kernel/phase2_replay/examples/measure_projection.rs)按声明起点复核两个版本，第一段的 12 个成员方法均未独立计入，后两段的 8 个函数都没有跟踪槽。四个直接读取属性的函数各只有一个块、零条边。
+**B04 复用两笔修复的测试输入。** 从 [隐式接收者转发](../../crates/lang-cli/tests/receiver_borrow_return_cli.rs) 的 `generic_receiver_borrow_return_runs_in_single_and_project_modes` 和 [安全属性访问](../../crates/lang-cli/tests/native_cli/time_and_math_props.rs) 的 `safe_call_extension_properties_short_circuit_and_evaluate_receiver_once` 取出三段源码。以单文件运行 `kovenc check`，主干和 SPEC-1045 各有 12 个顶层函数一致。用[投影测量工具](../../scripts/loan_kernel/phase2_replay/examples/measure_projection.rs)按声明起点复核两个版本，第一段的 12 个成员方法均未独立计入，后两段的 8 个函数都没有跟踪槽。四个直接读取属性的函数各只有一个块、零条边。
 
-这组计数无法回答隐式 `get()` 指向哪个方法或空值分支是否跳过 getter。构图时先验证这两项，再核对有副作用的接收者只求值一次。
+在 [B04 重放](../../scripts/loan_kernel/phase2_replay/tests/b04.rs)中，三份输入逐个核对 4、6、2 个顶层函数和第一份的 12 个成员方法。[构图器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/project.rs)沿语法产生求值步骤，[校验器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/verify.rs)独立按源码区间和同轮的名称、类型事实核销步骤与边。换一轮分析，即使源码相同，原图也不能作为证据。常量单元、短路逻辑、间接调用、闭包和未支持的控制流仍在该实验范围外。
+
+| 原修复及当时的分派位置 | 离线图可核对的共同事实 | 尚需保留的工作 |
+|---|---|---|
+| `dc9a27f5a` 的隐式 `this`。前端的 `borrowed_call_implicit_this`、Refine 的借用返回准入和槽位生成各自处理接收者 | 核对隐式 `get()` 的接收者来源、实际方法和声明区间，调换同签名目标须失败 | 借用来源是否合法、接收者占哪个 ABI 槽、单返回块能否降低仍需分别证明 |
+| `93fa35261` 的安全扩展属性。类型检查决定结果类型，Refine 的准入和构建各有 `safe_extension_property` | 核对接收者只求值一次，只有非空路径调 getter。互换两条边或漏掉求值须失败 | 类型与受信来源、可空包装和实际调用仍由原阶段负责 |
+
+两例都新增了独立校验和故障注入，尚未移除任一生产分派点。下一步以消费者实际省去的检查和新增适配作比较，不能把表中位置数折算成已节省的工时。
 
 1. **B04** 沿用 [Phase 2 重放](../../scripts/loan_kernel/phase2_replay/tests/general.rs) 和 [结构校验](../../scripts/loan_kernel/ir0_graph.py)，先用直线、分支、循环、隐式 receiver 和安全成员样例固定声明、实参求值顺序与源码区间。每轮关联同一个 Unit、解析后的声明和所选调用目标。删掉一条边或替换同签名目标必须能被发现。范围外、内核无效和未执行单列。
 2. **B05、B06** 在 B04 之后并行。B05 将复制、移出、借用开始、激活与结束显式落在操作或边上。B06 从[已有清理用例](../../scripts/loan_kernel/phase2_replay/tests/source_cleanup.rs)扩到替换、条件析构、提前退出和回边。每次初始化独立编号，逐条验证旧值被消费或释放一次，替换后的值单独追踪。
