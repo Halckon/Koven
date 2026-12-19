@@ -2,6 +2,9 @@
 use super::*;
 use lang_frontend::{name_resolution::DeclarationId, type_checking::UnitCallTarget};
 
+mod ingress;
+pub(super) use ingress::IngressIndex;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ssa) struct Forward {
     pub(in crate::ssa) actual: UnitExpressionId,
@@ -122,10 +125,10 @@ pub(in crate::ssa::unit_plan) fn nominate<'a>(
         || !owned.call_argument_completed(actual)
         || !matches!(owned.callable_origin(actual).map(|fact| fact.origin()),
             Some(UnitCallableOrigin::Parameter(symbol)) if symbol == formal)
-        || owned
-            .drops()
-            .iter()
-            .any(|drop| drop.target() == UnitDropTarget::Named(formal))
+        || proof
+            .evidence
+            .named_rows(owned.drops())
+            .contains_key(&formal)
     {
         return None;
     }
@@ -171,97 +174,18 @@ fn unique_ingress(
     callee: DeclarationId,
     expected: UnitExpressionId,
 ) -> bool {
-    use lang_frontend::name_resolution::UnitReferenceTarget;
-    let target = UnitCallTarget::Declaration(callee);
-    let mut calls = proof
-        .typed
-        .calls()
-        .iter()
-        .filter(|call| call.target() == target);
-    if calls
-        .next()
-        .is_none_or(|call| call.expression() != expected)
-        || calls.next().is_some()
-        || proof.owned.call_may_dispatch(expected) != Some(true)
-    {
-        return false;
-    }
-    let direct_name = |call: UnitExpressionId| {
-        let ast = sources.get(call.source_unit().index())?.ast();
-        let Expression::Call { callee, .. } =
-            ast.expressions().get(call.expression()).ok()?.payload()
-        else {
-            return None;
-        };
-        let node = ast.expressions().get(*callee).ok()?;
-        matches!(node.payload(), Expression::Name).then_some((
-            UnitExpressionId::new(call.source_unit(), *callee),
-            node.span(),
-        ))
-    };
-    let Some((name, span)) = direct_name(expected) else {
+    let index = proof
+        .evidence
+        .relay_ingress
+        .get_or_init(|| IngressIndex::build(proof.typed, names, sources));
+    let Some(name) = index.unique_direct_name(names, callee, expected) else {
         return false;
     };
-    let names = names.names();
-    let Some(symbol) = names.declaration_symbol(callee) else {
-        return false;
-    };
-    // Most relays have no competing overload reference. Build the index
-    // only on the first such reference, not once for every matching name.
-    let direct_selections = std::cell::OnceCell::new();
-    let mut resolved_at_callee = false;
-    if names.references().iter().any(|reference| {
-        let aliases = match reference.target() {
-            UnitReferenceTarget::Declaration(candidate) => *candidate == callee,
-            UnitReferenceTarget::OverloadSet(candidates) => candidates.contains(&callee),
-            UnitReferenceTarget::Symbol(candidate) => *candidate == symbol,
-            UnitReferenceTarget::Symbols(candidates) => candidates.contains(&symbol),
-            _ => false,
-        };
-        if !aliases {
-            return false;
-        }
-        if (reference.source_unit(), reference.span()) == (expected.source_unit(), span) {
-            resolved_at_callee = true;
-            false
-        } else if let UnitReferenceTarget::OverloadSet(candidates) = reference.target() {
-            // A sole typed direct call at this qualified name can discharge its
-            // overload candidates only when the selected declaration is in the set.
-            let selected = direct_selections.get_or_init(|| {
-                let mut selected = std::collections::BTreeMap::new();
-                for call in proof.typed.calls() {
-                    let Some((name, span)) = direct_name(call.expression()) else {
-                        continue;
-                    };
-                    let declaration = match call.target() {
-                        UnitCallTarget::Declaration(target) => Some(target),
-                        _ => None,
-                    };
-                    selected
-                        .entry((name.source_unit(), span.start(), span.end()))
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(declaration);
-                }
-                selected
-            });
-            let span = reference.span();
-            !selected
-                .get(&(reference.source_unit(), span.start(), span.end()))
-                .copied()
-                .flatten()
-                .is_some_and(|target| target != callee && candidates.contains(&target))
-        } else {
-            true
-        }
-    }) || !resolved_at_callee
-    {
-        return false;
-    }
-    // The exact typed direct callee and resolved name reference establish
-    // identity even if this direct use was not recorded as a first-class value.
-    proof.owned.callable_origin(name).is_none_or(|fact| {
-        fact.origin() == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
-    })
+    proof.owned.call_may_dispatch(expected) == Some(true)
+        && proof.owned.callable_origin(name).is_none_or(|fact| {
+            fact.origin()
+                == UnitCallableOrigin::KnownFunction(UnitCallableTarget::Declaration(callee))
+        })
 }
 
 #[cfg(test)]
@@ -309,6 +233,76 @@ fun main(): Unit {
                 .is_err(),
             "a second call selecting the same owning overload still blocks the relay",
         );
+    }
+
+    #[test]
+    fn scalar_relay_ingress_index_handles_independent_groups_and_one_ambiguity() {
+        use std::fmt::Write;
+
+        const GROUPS: usize = 24;
+        let mut source = String::from("fun runtimeValue(): Int { return 42 }\n");
+        let mut body = String::from("    val snapshot = runtimeValue()\n");
+        for n in 0..GROUPS {
+            writeln!(
+                source,
+                "fun terminal{n}(own task: move () -> Unit) {{ val used = task() }}"
+            )
+            .unwrap();
+            writeln!(
+                source,
+                "fun relay{n}(own cb: move () -> Unit): Unit {{ terminal{n}(cb) }}"
+            )
+            .unwrap();
+            writeln!(source, "fun terminal{n}(n: Int): Unit {{}}").unwrap();
+            writeln!(source, "fun relay{n}(n: Int): Unit {{}}").unwrap();
+            writeln!(
+                body,
+                "    val cb{n}: move () -> Unit = move {{ val seen = snapshot }}"
+            )
+            .unwrap();
+            writeln!(
+                body,
+                "    relay{n}(7)\n    terminal{n}(8)\n    relay{n}(cb{n})"
+            )
+            .unwrap();
+        }
+        // There are distinct closure values; only relay0
+        // receives a second call selecting its owning overload.
+        source.push_str("fun main(): Unit {\n");
+        source.push_str(&body);
+        source.push_str(
+            "    val extra: move () -> Unit = move { val seen = snapshot }\n    relay0(extra)\n}\n",
+        );
+        let unit = UnitSource::analyze("scoped-copy-relay-index.ko", &source).unwrap();
+        unit.assert_frontend_clean();
+        let names = unit.names();
+        let typed = unit.types();
+        let index = IngressIndex::build(typed, names, &[unit.parsed()]);
+        let mut owning_calls = HashMap::new();
+        for call in typed.calls() {
+            let UnitCallTarget::Declaration(callee) = call.target() else {
+                continue;
+            };
+            if !can_receive(typed, &UnitFunctionInstanceKey::for_entry(callee)) {
+                continue;
+            }
+            let incoming = owning_calls.entry(callee).or_insert_with(Vec::new);
+            incoming.push(call.expression());
+        }
+        assert_eq!(owning_calls.len(), GROUPS * 2);
+        let mut ambiguous = 0;
+        for (callee, incoming) in owning_calls {
+            match incoming.as_slice() {
+                [call] => assert!(index.unique_direct_name(names, callee, *call).is_some()),
+                [first, second] => {
+                    ambiguous += 1;
+                    assert!(index.unique_direct_name(names, callee, *first).is_none());
+                    assert!(index.unique_direct_name(names, callee, *second).is_none());
+                }
+                _ => panic!("unexpected owning ingress count"),
+            }
+        }
+        assert_eq!(ambiguous, 1);
     }
 
     #[test]

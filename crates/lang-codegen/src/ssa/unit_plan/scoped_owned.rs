@@ -110,6 +110,7 @@ type MoveKey = (UnitExpressionId, UnitExpressionId);
 #[derive(Default)]
 pub(super) struct Evidence {
     drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
+    relay_ingress: OnceCell<relay::IngressIndex>,
     moves: OnceCell<HashMap<MoveKey, Option<usize>>>,
     captures: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     local_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
@@ -129,7 +130,13 @@ impl Evidence {
         rows: &'a [UnitDropFact],
         symbol: UnitSymbolId,
     ) -> Option<(usize, &'a UnitDropFact)> {
-        let indexed = self.drops.get_or_init(|| {
+        let indexed = self.named_rows(rows);
+        let ordinal = (*indexed.get(&symbol)?)?;
+        Some((ordinal, rows.get(ordinal)?))
+    }
+
+    fn named_rows(&self, rows: &[UnitDropFact]) -> &HashMap<UnitSymbolId, Option<usize>> {
+        self.drops.get_or_init(|| {
             let mut index = HashMap::new();
             for (ordinal, drop) in rows.iter().enumerate() {
                 if let UnitDropTarget::Named(owner) = drop.target() {
@@ -140,9 +147,7 @@ impl Evidence {
                 }
             }
             index
-        });
-        let ordinal = (*indexed.get(&symbol)?)?;
-        Some((ordinal, rows.get(ordinal)?))
+        })
     }
 
     fn unique_move<'a>(
