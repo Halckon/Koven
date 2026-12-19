@@ -2,6 +2,113 @@
 //! 失败边与 `return` 一样结束它们；成功边继续持有，所以每个 owner 在所有路径上恰好析构一次。
 use super::assert_both_native_entries;
 
+#[test]
+fn propagated_string_argument_is_kept_until_dispatch_or_later_failure() {
+    let source = r#"class Guard { deinit() { println("closed") } }
+fun part(index: Int, stop: Int): Result<String, String> {
+    println("part ${index}")
+    if (index == stop) { return Err("bad ${index}") }
+    return Ok("v${index}")
+}
+fun join(a: String, b: String): String { println("join"); return a + b }
+fun format(stop: Int): Result<String, String> {
+    val guard = Guard()
+    return Ok(join(part(1, stop)?, part(2, stop)?))
+}
+fun show(stop: Int): Unit {
+    val result = format(stop)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println(result.error)
+    }
+}
+fun main(): Unit { show(0); show(1); show(2) }
+"#;
+    let expected = "part 1\npart 2\njoin\nclosed\nv1v2\npart 1\nclosed\nbad 1\npart 1\npart 2\nclosed\nbad 2\n";
+    assert_both_native_entries(source, expected.as_bytes());
+    let interpolated = source.replace("part(2, stop)?", r#""=${part(2, stop)?}""#);
+    assert_both_native_entries(&interpolated, expected.replace("v1v2", "v1=v2").as_bytes());
+}
+
+#[test]
+fn propagation_in_a_later_argument_releases_its_temporary_iteration_before_dispatch() {
+    assert_both_native_entries(
+        r#"class Item(val id: Int) { deinit() { println("drop ${this.id}") } }
+fun part(index: Int, stop: Int): Result<String, String> {
+    println("part ${index}")
+    if (index == stop) { return Err("bad ${index}") }
+    return Ok("v${index}")
+}
+fun join(a: String, b: String): String { println("join"); return a + b }
+fun format(stop: Int): Result<String, String> {
+    val guard = Item(9)
+    return Ok(join(part(1, stop)?, if (stop != 4) {
+        for (item in listOf(Item(2), Item(3))) {
+            val body = Item(8)
+            if (stop == 5 && item.id == 2) { continue }
+            if (stop == 6) { return Err("early") }
+            val text = part(item.id, stop)?
+            println(text)
+            if (stop == 7) { break }
+        }
+        "ok"
+    } else "skip"))
+}
+fun show(stop: Int): Unit {
+    val result = format(stop)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println(result.error)
+    }
+}
+fun main(): Unit { show(0); show(1); show(2); show(3); show(4); show(5); show(6); show(7) }
+"#,
+        b"part 1\npart 2\nv2\ndrop 8\npart 3\nv3\ndrop 8\ndrop 3\ndrop 2\njoin\ndrop 9\nv1ok\n\
+          part 1\ndrop 9\nbad 1\npart 1\npart 2\ndrop 8\ndrop 3\ndrop 2\ndrop 9\nbad 2\n\
+          part 1\npart 2\nv2\ndrop 8\npart 3\ndrop 8\ndrop 3\ndrop 2\ndrop 9\nbad 3\n\
+          part 1\njoin\ndrop 9\nv1skip\n\
+          part 1\ndrop 8\npart 3\nv3\ndrop 8\ndrop 3\ndrop 2\njoin\ndrop 9\nv1ok\n\
+          part 1\ndrop 8\ndrop 3\ndrop 2\ndrop 9\nearly\n\
+          part 1\npart 2\nv2\ndrop 8\ndrop 3\ndrop 2\njoin\ndrop 9\nv1ok\n",
+    );
+}
+
+#[test]
+fn propagation_in_sequential_iteration_cleans_body_then_source_then_outer_scope() {
+    let source = r#"class Item(val id: Int) { deinit() { println("drop ${this.id}") } }
+fun read(item: Item, stop: Int): Result<Int, String> {
+    println("read ${item.id}")
+    if (item.id == stop) { return Err("bad ${item.id}") }
+    return Ok(item.id + 10)
+}
+fun scan(stop: Int): Result<String, String> {
+    val outer = Item(90)
+    for (item in listOf(Item(1), Item(2), Item(3))) {
+        val first = Item(70)
+        val last = Item(80)
+        val n = read(item, stop)?
+        println("kept ${item.id}=${n}")
+    }
+    return Ok("done")
+}
+fun show(stop: Int): Unit {
+    val result = scan(stop)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println(result.error)
+    }
+}
+fun main(): Unit { show(0); show(2) }
+"#;
+    let expected = b"read 1\nkept 1=11\ndrop 80\ndrop 70\nread 2\nkept 2=12\ndrop 80\ndrop 70\n\
+        read 3\nkept 3=13\ndrop 80\ndrop 70\ndrop 3\ndrop 2\ndrop 1\ndrop 90\ndone\n\
+        read 1\nkept 1=11\ndrop 80\ndrop 70\nread 2\ndrop 80\ndrop 70\n\
+        drop 3\ndrop 2\ndrop 1\ndrop 90\nbad 2\n";
+    for provider in ["listOf", "arrayOf", "mutableListOf"] {
+        assert_both_native_entries(&source.replace("listOf", provider), expected);
+    }
+}
+
 /// 同一实参表中的两个 `?`：第二个失败时，已借给外层调用的 `r` 先结束借用再析构一次。
 #[test]
 fn second_propagation_in_one_argument_list_ends_the_pending_call_loans() {
