@@ -54,6 +54,84 @@ fn object_member_call_and_propagation_share_the_refine_route() {
     }
 }
 
+#[test]
+fn result_propagation_preserves_or_drops_nested_interpolation_prefixes_per_edge() {
+    use crate::ssa::model::{Edge, TerminatorKind};
+
+    // Both accumulators own dynamic text before the split. Failure must free the inner
+    // one first, while success appends to each one without dropping either prefix.
+    let source = r#"package p
+fun f(own input: Result<Int, String>, n: Int): Result<String, String> {
+    return Ok("outer=${n}${"inner=${n}${input?}"}")
+}
+"#;
+    for source in [source, &source.replace("Result<Int", "Result<String")] {
+        let function = lower_owned_result_refine(source);
+        let entry = &function.blocks[0];
+        let prefixes: Vec<_> = entry
+            .instructions
+            .iter()
+            .map(|id| function.instruction(*id).unwrap())
+            .filter(|i| matches!(i.operation, Operation::StringAppend { .. }))
+            .map(|i| i.results[0])
+            .collect();
+        assert_eq!(prefixes.len(), 2);
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &entry.terminator.as_ref().unwrap().kind
+        else {
+            panic!("expected a split on the Result tag");
+        };
+        let follow = |edge: &Edge, owners: &mut [EntityId]| {
+            let block = function.block(edge.target).unwrap();
+            for owner in owners {
+                let index = edge
+                    .arguments
+                    .iter()
+                    .position(|arg| *arg == *owner)
+                    .unwrap();
+                *owner = block.parameters[index];
+            }
+            block
+        };
+        for (edge, success) in [(when_true, true), (when_false, false)] {
+            let mut expected: Vec<_> = prefixes.iter().rev().copied().collect();
+            let mut block = follow(edge, &mut expected);
+            // A different success type requires confirming Err before taking the error payload.
+            if !success
+                && let TerminatorKind::Conditional { when_true, .. } =
+                    &block.terminator.as_ref().unwrap().kind
+            {
+                block = follow(when_true, &mut expected);
+            }
+            let consumed: Vec<_> = block
+                .instructions
+                .iter()
+                .filter_map(|id| match function.instruction(*id).unwrap().operation {
+                    Operation::StringAppend { owner, .. } if success => {
+                        Some(EntityId::Value(owner))
+                    }
+                    Operation::Drop { owner } if !success => Some(EntityId::Value(owner)),
+                    _ => None,
+                })
+                .filter(|owner| expected.contains(owner))
+                .collect();
+            assert_eq!(consumed, expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn result_propagation_of_long_uses_the_same_display_path_with_and_without_a_prefix() {
+    let source = r#"package p
+fun f(own input: Result<Long, String>): Result<String, String> = Ok("value=${input?}")
+"#;
+    lower_owned_result_refine(&source.replace("value=", ""));
+    lower_owned_result_refine(source);
+}
+
 fn assert_owned_result_refine(source: &str) {
     let function = lower_owned_result_refine(source);
     let taken: Vec<_> = function

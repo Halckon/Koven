@@ -273,7 +273,7 @@ impl Checker<'_, '_> {
         {
             let accepted = self.copyability_of(access.payload) == Copyability::Copyable
                 && self.storage_type(access.payload)
-                && self.expression(access.receiver);
+                && (access.borrowed() || self.expression(access.receiver));
             self.migrated |= accepted;
             return accepted;
         }

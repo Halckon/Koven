@@ -148,7 +148,7 @@ impl CompilationUnitSignatures {
 
     fn non_equatable_leaf(&self, ty: UnitTypeId) -> bool {
         use crate::type_checking::IntrinsicTypeConstructor::{
-            Map, MutableMap, Rc, Receiver, Sender, Thread,
+            Map, MutableMap, Rc, Receiver, Sender, Thread, View,
         };
         match self.types().get(ty) {
             Some(UnitTypeKind::Function { .. }) => true,
@@ -156,12 +156,12 @@ impl CompilationUnitSignatures {
                 self.declaration(*declaration)
                     .and_then(|declaration| declaration.nominal())
                     .map(|nominal| nominal.kind()),
-                Some(NominalKind::Class)
+                Some(NominalKind::Class | NominalKind::Object)
             ),
             Some(UnitTypeKind::Intrinsic { constructor, .. }) => {
                 matches!(
                     constructor,
-                    Rc | Map | MutableMap | Thread | Sender | Receiver
+                    Rc | Map | MutableMap | Thread | Sender | Receiver | View
                 )
             }
             Some(UnitTypeKind::TypeParameter(parameter)) => !matches!(
@@ -202,8 +202,8 @@ impl CompilationUnitSignatures {
     }
 }
 
-/// Guide 03 的 Equatable 上界按已有原生等值能力准入。结构类型按字段和载荷的
-/// 实际布局检查；Hashable 与 Comparable 上界都能证明 Equatable。
+/// Guide 03 的 Equatable 上界按已有原生等值能力准入。结构类型按字段和载荷的实际布局检查。
+/// 顶层可空类型只接受已有比较实现的具体标量与 String，不能从任意可哈希载荷推导出其可空布局也能比较。
 pub(super) fn is_equatable_type<'a>(
     types: &UnitTypeTable,
     ty: UnitTypeId,
@@ -213,6 +213,13 @@ pub(super) fn is_equatable_type<'a>(
 ) -> bool {
     match types.get(ty) {
         Some(UnitTypeKind::Builtin(builtin)) => builtin.has_equatable_implementation(),
+        Some(UnitTypeKind::Nullable(inner)) => matches!(
+            types.get(*inner),
+            Some(UnitTypeKind::Builtin(builtin))
+                if is_integer_builtin(*builtin)
+                    || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char
+                        | BuiltinType::Float | BuiltinType::Double | BuiltinType::String)
+        ),
         Some(UnitTypeKind::TypeParameter(parameter)) => matches!(
             bound_of(*parameter),
             Some(UnitTypeParameterBound::Capability(

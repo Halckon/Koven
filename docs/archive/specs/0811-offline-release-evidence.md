@@ -7,12 +7,12 @@
 | 状态 | done |
 | 所属 Phase | 6 |
 | 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` |
-| 前置 Spec | [0567](../../specs/active/0567-v1-release-evidence.md)、[0805](../../specs/active/0805-preview-offline-verification.md)、[0807](0807-conformance-entry-command-evidence.md)、[0808](0808-conformance-project-transform-evidence.md)、[0809](0809-conformance-abort-oracle.md) |
+| 前置 Spec | [0567](../../specs/active/0567-v1-release-evidence.md)、[0805](0805-preview-offline-verification.md)、[0807](0807-conformance-entry-command-evidence.md)、[0808](0808-conformance-project-transform-evidence.md)、[0809](0809-conformance-abort-oracle.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 ## 使用
 
-在持有候选和测试提交 Git 对象的可信本地仓库使用。先按 [SPEC-0805](../../specs/active/0805-preview-offline-verification.md) 核验
+在持有候选和测试提交 Git 对象的可信本地仓库使用。先按 [SPEC-0805](0805-preview-offline-verification.md) 核验
 两宿主 Preview 包和独立消费者回执，保存其 JSON。保留同一次可信 CI 的两宿主 Conformance 产物和 Linux sanitizer 产物。
 
 ```sh

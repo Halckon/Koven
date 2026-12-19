@@ -170,8 +170,10 @@ fun main(): Unit {
   [put](../../crates/lang-codegen/tests/fixtures/map-provider-scope-0331/P21-for.ko)
   的双入口回归分别核真实交付、successor owner 与更新后的 SSA owner。
   这些有限代表不构成所有 source、payload、条件或返回 ABI 组合的支持；具体调用/ABI 前置见矩阵。
-- 集合 `forEach`/`map`/`filter` 与未列出的集合/格式化 API 仍未交付。词频里的 `decimal`
-  是本页实现的普通函数，不是标准库格式化接口。
+- 导入 `koven.algorithms.*` 后，对 `listOf(1, 2, 3)` 的结果 `xs` 调用
+  `xs.drop(1).map { it * 2 }`，新列表依次保存 `4` 和 `6`。空视图不调用回调。
+  见[双入口测试](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)和[可变捕获限制](known-limitations.md)。
+  词频里的 `decimal` 是本页实现的普通函数。
 
 ### 普通返回与借用返回不同
 

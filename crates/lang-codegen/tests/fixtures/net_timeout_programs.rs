@@ -64,6 +64,8 @@ TimedOut UdpSocket.sendTo: timed out\nsame display\nnothing was sent\n\
 InvalidInput UdpSocket.sendTo 127.0.0.1:0: destination port is 0\n\
 InvalidInput UdpSocket.sendTo 127.0.0.1:0: destination port is 0\n\
 InvalidInput UdpSocket.sendTo [fe80::1]:9: link-local address requires a scope\n\
+InvalidInput UdpSocket.sendTo [::1]:9: invalid argument\n\
+InvalidInput UdpSocket.sendTo [::1]:9: invalid argument\n\
 InvalidInput UdpSocket.sendTo: invalid byte range\nInvalidInput UdpSocket.sendTo: invalid byte range\n\
 same display\nsame display\nsame display\n\
 send whole datagram\nsend range datagram\nempty datagrams 0 0\n\
@@ -445,7 +447,7 @@ fun main(): Unit {
 
 /// UDP 发送的超时重载（SPEC-1044）：正时限的 sendTo／send 照常送达（区间形态只发区间，空区间与空数组发出
 /// 零长度数据报）；零与负时长对非空与空区间都立即 TimedOut、对端什么也收不到（以带时限的接收确认）；
-/// 目标端口 0、scope 与越界区间即使时长非正也是 InvalidInput，且区间检查在端口检查之前；Display 与
+/// 目标端口 0、scope、地址族与越界区间即使时长非正也是 InvalidInput，且区间检查在端口检查之前；Display 与
 /// operation 同无时限接口（以字符串相等比较，输出不含随机端口）。
 const UDP_SEND: &str = r#"
 fun udpKind(error: NetError): String = when (error.kind) {
@@ -519,6 +521,12 @@ fun udpSend(): Result<Unit, NetError> {
     val linkLocal = SocketAddr(IpAddr.V6(0xfe80u, 0u, 0u, 0u, 0u, 0u, 0u, 1u), 9u)
     val scoped = sender.sendTo(bytes, linkLocal, negative)
     if (scoped is Err) { report(scoped.error) } else { println("sent") }
+    // IPv4 绑定不能发往 IPv6，整数组与空区间都先拒绝目标再检查时限。
+    val otherFamily = SocketAddr(IpAddr.V6(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u), 9u)
+    val mismatch = sender.sendTo(bytes, otherFamily, zero)
+    if (mismatch is Err) { report(mismatch.error) } else { println("sent") }
+    val emptyMismatch = sender.sendTo(bytes, 1, 1, otherFamily, negative)
+    if (emptyMismatch is Err) { report(emptyMismatch.error) } else { println("sent") }
     val badRange = sender.sendTo(bytes, 3, 9, to, negative)
     if (badRange is Err) { brief(badRange.error) } else { println("sent") }
     val rangeBeforePort = sender.sendTo(bytes, 0 - 1, 2, loopback(), zero)

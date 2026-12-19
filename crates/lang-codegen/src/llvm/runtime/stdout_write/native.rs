@@ -123,7 +123,13 @@ pub(in super::super) fn define<'ctx>(
     let one_signal = signal_set(context, b, "one_signal")?;
     let observed = entry_alloca(b, int, "observed_signal")?;
     let status = entry_alloca(b, int, "status")?;
-    b.build_store(status, constant(OTHER))?;
+    // 未取得 write errno（如零进展或信号掩码失败）时，文件侧按 EIO 归为 Other。
+    let other = constant(if stream == StandardStream::Descriptor {
+        libc::EIO
+    } else {
+        OTHER
+    });
+    b.build_store(status, other)?;
     call(sigemptyset, &[blocked.into()], "empty_mask")?;
     for signal in [libc::SIGPIPE, libc::SIGXFSZ] {
         call(
@@ -145,7 +151,7 @@ pub(in super::super) fn define<'ctx>(
     b.build_conditional_branch(mask_ok, inspect_before, setup_failed)?;
 
     b.position_at_end(setup_failed);
-    b.build_return(Some(&constant(OTHER)))?;
+    b.build_return(Some(&other))?;
 
     b.position_at_end(inspect_before);
     let pending = call(sigpending, &[pending_before.into()], "read_pending_before")?;
@@ -206,29 +212,30 @@ pub(in super::super) fn define<'ctx>(
     b.build_conditional_branch(interrupted, loop_head, failed)?;
 
     b.position_at_end(failed);
-    let denied = b.build_or(
-        same(errno, libc::EACCES, "access")?,
-        same(errno, libc::EPERM, "permission")?,
-        "denied",
-    )?;
     let too_large = same(errno, libc::EFBIG, "file_limit")?;
-    let quota = same(errno, libc::EDQUOT, "quota")?;
-    let limited = b.build_or(too_large, quota, "limited")?;
-    let limit_or_other = b
-        .build_select(
-            limited,
-            constant(LIMIT_EXCEEDED),
-            constant(OTHER),
-            "limit_or_other",
+    // 文件与标准流的分类不同。保留写入时的 errno，后续信号处理可能改写它。
+    let failure = if stream == StandardStream::Descriptor {
+        errno
+    } else {
+        let denied = b.build_or(
+            same(errno, libc::EACCES, "access")?,
+            same(errno, libc::EPERM, "permission")?,
+            "denied",
+        )?;
+        let quota = same(errno, libc::EDQUOT, "quota")?;
+        let limited = b.build_or(too_large, quota, "limited")?;
+        let limit_or_other = b
+            .build_select(limited, constant(LIMIT_EXCEEDED), other, "limit_or_other")?
+            .into_int_value();
+        b.build_select(
+            denied,
+            constant(PERMISSION_DENIED),
+            limit_or_other,
+            "category",
         )?
-        .into_int_value();
-    let category = b.build_select(
-        denied,
-        constant(PERMISSION_DENIED),
-        limit_or_other,
-        "category",
-    )?;
-    b.build_store(status, category)?;
+        .into_int_value()
+    };
+    b.build_store(status, failure)?;
     let broken_pipe = same(errno, libc::EPIPE, "broken_pipe")?;
     let could_signal = b.build_or(too_large, broken_pipe, "could_signal")?;
     let signal = b
@@ -298,7 +305,7 @@ pub(in super::super) fn define<'ctx>(
     )?;
     let current = b.build_load(int, status, "final_status")?.into_int_value();
     let mask_ok = same(restored, 0, "restored")?;
-    let result = b.build_select(mask_ok, current, constant(OTHER), "result")?;
+    let result = b.build_select(mask_ok, current, other, "result")?;
     b.build_return(Some(&result))?;
     Ok(helper)
 }

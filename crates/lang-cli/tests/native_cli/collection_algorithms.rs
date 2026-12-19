@@ -1,6 +1,4 @@
-//! SPEC-0980（Guide v0.91 只读集合算法批次 A）：`koven.algorithms` 的 `fold`、`contains`、`indexOf`
-//! 经真实标准源在四种 receiver 上原生运行；`map` 与泛型被调方的可变捕获回调暂无 native ABI，
-//! 必须以 UnsupportedNode 结构化失败（见已知限制页），前端合同与所有权诊断照常发布。
+//! Guide 12 只读集合算法的真实标准源、双入口原生执行与借用边界。
 use std::{ffi::OsStr, fs};
 
 use super::{TestDirectory, assert_both_native_entries, run};
@@ -169,10 +167,9 @@ fun main(): Unit {
     );
 }
 
-/// `map`（`List<String>` 元素经标准库初始化闭包）与可变捕获 `fold` 都已原生运行；
-/// `View.map` 要把视图捕获进闭包环境，仍以 UnsupportedNode 结构化拒绝（已知限制 `collection-map`）。
+/// `map` 的 `List<String>` 元素经标准库初始化闭包交付，`fold` 可变捕获调用计数。
 #[test]
-fn map_and_mutating_fold_run_natively_but_view_map_is_refused() {
+fn map_and_mutating_fold_run_natively() {
     assert_both_native_entries(
         r#"import koven.algorithms.map
 import koven.algorithms.fold
@@ -190,9 +187,66 @@ fun main(): Unit {
 "#,
         b"2 2 3 2\n",
     );
+}
+
+#[test]
+fn view_map_borrows_each_selected_element_once_and_preserves_the_owner() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    val ys = xs.drop(1).map { it * 2 }
+    println("${ys[1]}")
+    val words = listOf("excluded", "red", "green", "blue")
+    val mapped = words.drop(1).take(2).map { item ->
+        println(item)
+        "mapped ${item}"
+    }
+    println(mapped[0])
+    println(mapped[1])
+    println(words[1])
+    val empty = words.take(0).map { item ->
+        println(item)
+        true
+    }
+    println("${empty.size}")
+}
+"#,
+        b"6\nred\ngreen\nmapped red\nmapped green\nred\n0\n",
+    );
+}
+
+#[test]
+fn view_map_borrows_a_captured_offset_and_keeps_resource_drop_order() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun main() {
+    val xs = listOf(Item(1), Item(2), Item(3))
+    val offset = 10
+    val ys = xs.drop(1).map { it.n + offset }
+    println("${ys[0]} ${ys[1]}")
+    val zs = xs.drop(1).map { Item(it.n + offset) }
+    println("${zs.size}")
+    println("${xs.size}")
+}
+"#,
+        b"12 13\n2\n3\ndrop 13\ndrop 12\ndrop 3\ndrop 2\ndrop 1\n",
+    );
+}
+
+#[test]
+fn view_map_does_not_enable_user_indexing_or_view_captures() {
+    assert_rejected_with(
+        r#"import koven.algorithms.*
+fun bad(v: View<Int>): Int = v[0]
+"#,
+        "L0165",
+    );
     assert_checked_but_native_unsupported(
         r#"import koven.algorithms.*
-fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; println("${ys[1]}") }
+fun generated(v: View<Int>): List<Int> = List<Int>(v.size) { index -> v.size + index }
+fun main() { val xs = listOf(7, 8); println("${generated(xs.take(2))[1]}") }
 "#,
     );
 }

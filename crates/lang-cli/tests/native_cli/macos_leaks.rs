@@ -209,7 +209,7 @@ fn run_under_leaks(
 const MANIFEST: &str = "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n";
 
 /// 与 `assert_both_native_streams` 相同的两个入口构建；返回可执行文件路径。
-fn build_entry(directory: &TestDirectory, entry: &str, source_text: &str) -> PathBuf {
+pub(super) fn build_entry(directory: &TestDirectory, entry: &str, source_text: &str) -> PathBuf {
     let source = directory.join("src/main.ko");
     let manifest = directory.join("project.toml");
     if !source.exists() {

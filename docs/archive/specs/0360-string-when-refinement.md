@@ -1,15 +1,15 @@
 # SPEC-0360: String when 清理事实的 refinement 消费
 
-> **性质**：有界后端变更合同 · **状态**：in-progress · **读取时机**：修改或验收 String when refinement 时 · **唯一真源**：本 Spec
+> **性质**：有界后端变更合同 · **状态**：done · **读取时机**：修改或验收 String when refinement 时 · **唯一真源**：本 Spec
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P4-0360` |
 | 所属 Phase | Phase 4/5；不变更 Phase 3 合同 |
 | 语言规范 | [Guide v0.46](../../guide/README.md) |
 | 批准依据 | 2026-10-27 用户“继续推进”；独立实现 p41、Draft PR 与官方 CI，禁止本地动态验证 |
-| 前置 Spec | [0357](0357-string-when-ownership-facts.md)、[0356](../../archive/specs/0356-refine-when-family.md) |
+| 前置 Spec | [0357](0357-string-when-ownership-facts.md)、[0356](0356-refine-when-family.md) |
 | 关联 ADR | [0032](../../adr/accepted/0032-ownership-refinement-layer.md)、[0018](../../adr/accepted/0018-string-owner-runtime-abi.md) |
 | 影响范围 | refinement subset / when CFG、真实源测试、p41 oracle 与事实文档 |
 | 语言语义变更 | 否 |
@@ -151,3 +151,16 @@ Mac 的 `mixed_string_when` 定向（同 Targeted feature）8/8；本次未运�
 逐身份一次释放。若将这对尾部语句一起移入显式块，前端仍发布精确的两条清理事实，
 但不满足现行顶层范围，现有混合降低仍报 `UnsupportedNode`。Mac 定向 9/9，
 未改变语法或生产准入，未运行 Linux 或 hosted CI。
+
+## 9. 官方双宿主复核
+
+[PR 190](https://github.com/Halckon/Koven/pull/190) 的合入头 `bbac651eb15820221d6b35f1f15f8a375e3f1cd7`
+对应 [CI 40460863545](https://github.com/Halckon/Koven/actions/runs/40460863545)，
+macOS 与 Ubuntu 的 Targeted Tests 和 CI Passed 均成功。
+
+[主干联合核验](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)的两个宿主各逐名核对 19 项。
+原测试模块已移至 [nullable_map_consume_fixture_tests.rs](../../../crates/lang-codegen/src/ssa/nullable_map_consume_fixture_tests.rs)
+内的 `refine_string_when_tests`，10 项包含 p41 原文件、求值次序、借用来源与早退清理。
+[混合调用](../../../crates/lang-codegen/src/ssa/refine_subset_tests/mixed_string_when.rs) 8 项
+与 `mixed_string_when_rc_argument_return_refines_and_preserves_both_cleanup_edges` 各自通过。
+上述九种尾部形状的准入及拒绝边界不变。新可空主体见 [1051](1051-nullable-string-when.md)。

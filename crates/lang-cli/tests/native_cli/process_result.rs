@@ -22,6 +22,13 @@ fn process_result_scalar_errors_use_existing_display_in_both_entries() {
         ("UShort", "65535u.toUShort()", "65535"),
         ("UInt", "4294967295u", "4294967295"),
         ("ULong", "18446744073709551615uL", "18446744073709551615"),
+        // Float must round-trip at its own width even though the formatter accepts double.
+        ("Float", "0.1f", "0.1"),
+        ("Float", "-0.0f", "-0.0"),
+        ("Float", "1.0f / 0.0f", "Infinity"),
+        ("Double", "0.1 + 0.2", "0.30000000000000004"),
+        ("Double", "10000000.0", "1.0E7"),
+        ("Double", "0.0 / 0.0", "NaN"),
         ("Boolean", "true", "true"),
         ("Boolean", "false", "false"),
         ("Char", "'🚲'", "🚲"),

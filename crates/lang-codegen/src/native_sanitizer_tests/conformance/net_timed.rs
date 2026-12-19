@@ -24,8 +24,8 @@ const MEMBERS: [(&str, &str); 4] = [
         "    public fun testRead(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> =\n        netTimedReadInto(this.handle, &buffer, timeoutNanos)\n\n    public fun testWrite(bytes: Array<UByte>, timeoutNanos: Long): Result<Int, NetError> =\n        netTimedWriteOnce(this.handle, bytes, timeoutNanos)\n\n    public fun testWriteAll(bytes: Array<UByte>, timeoutNanos: Long): Result<Unit, NetError> =\n        netTimedWriteEvery(this.handle, bytes, timeoutNanos)\n\n",
     ),
     (
-        "public value class UdpSocket(private val handle: NetHandle) {\n",
-        "    public fun testReceiveFrom(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"UdpSocket.receiveFrom\")\n\n    public fun testSendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> =\n        netTimedSendDatagram(this.handle, bytes, start, end, addr, timeoutNanos)\n\n",
+        "public value class UdpSocket(private val handle: NetHandle, private val family: Int) {\n",
+        "    public fun testReceiveFrom(inout buffer: Array<UByte>, timeoutNanos: Long): Result<Datagram, NetError> =\n        netTimedReceiveDatagram(this.handle, &buffer, timeoutNanos, \"UdpSocket.receiveFrom\")\n\n    public fun testSendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> =\n        netTimedSendDatagram(this.handle, this.family, bytes, start, end, addr, timeoutNanos)\n\n",
     ),
     (
         "public value class ConnectedUdpSocket(private val handle: NetHandle) {\n",
@@ -228,6 +228,10 @@ fun all(): Result<Unit, NetError> {
     println(report(connectedKeeps(connected, -1000000L)))
     println(report(socket.testSendTo(arrayOf<UByte>(1u), 0, 1, local, 0L)))
     println(report(socket.testSendTo(arrayOf<UByte>(1u), 1, 1, local, -1L)))
+    val ipv6 = SocketAddr(IpAddr.V6(0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u), 9u)
+    println(report(socket.sendTo(arrayOf<UByte>(1u), ipv6)))
+    println(report(socket.sendTo(arrayOf<UByte>(1u), 0, 1, ipv6)))
+    println(report(socket.testSendTo(arrayOf<UByte>(1u), 0, 1, ipv6, 1000000000L)))
     println(report(connected.testSend(arrayOf<UByte>(1u), 0, 1, -5L)))
     println(report(connected.testSend(arrayOf<UByte>(1u), 0, 0, 0L)))
     connected.close()?
@@ -258,6 +262,9 @@ connected buffer 170\n\
 timed-out ConnectedUdpSocket.receive timed out\n\
 timed-out UdpSocket.sendTo timed out\n\
 timed-out UdpSocket.sendTo timed out\n\
+invalid UdpSocket.sendTo invalid argument\n\
+invalid UdpSocket.sendTo invalid argument\n\
+invalid UdpSocket.sendTo invalid argument\n\
 timed-out ConnectedUdpSocket.send timed out\n\
 timed-out ConnectedUdpSocket.send timed out\n\
 ok\n";
@@ -266,7 +273,9 @@ ok\n";
 /// 垫片在退出时报告的计数：时钟一次都不读；socket 只有监听器、客户端、UDP 与已连接 UDP 四个；
 /// 唯一的 poll 来自无时限 accept（监听器非阻塞）；超时路径不 recv／send／recvmsg（无时限的
 /// connect／accept 不经这些调用）。SPEC-1044：UDP 发送的非正时长（含空区间）同样不 sendto／send。
-const NONPOSITIVE_TRACE: &str = "trace clock=0 socket=4 poll=1 recv=0 send=0 sendto=0 recvmsg=0\n";
+/// 两次 getsockname 来自监听器和 UDP 显式 localAddr。发送目标地址族不符时不能再查询宿主。
+const NONPOSITIVE_TRACE: &str =
+    "trace clock=0 socket=4 getsockname=2 poll=1 recv=0 send=0 sendto=0 recvmsg=0\n";
 
 fn run(name: &str, body: &str) -> (std::process::Output, u128) {
     let temporary = TestDirectory::create();

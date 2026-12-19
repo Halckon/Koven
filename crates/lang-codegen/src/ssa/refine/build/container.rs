@@ -615,15 +615,22 @@ impl Builder<'_, '_> {
             root = inner;
         }
         let id = self.unit(root);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some(descriptor) = self.inputs.borrowed_element(id) else {
             return Ok(None);
         };
-        if self.c(descriptor.element_type()) != parameter {
+        if self.c(descriptor.element) != parameter {
             return Ok(None);
         }
-        let receiver = descriptor.receiver().expression();
+        let receiver = descriptor.receiver.expression();
         let receiver_root = self.ungrouped_expr(receiver)?;
-        let (owner, mut created, mut reads) = if self.is_enum_projection(receiver_root) {
+        let (owner, mut created, mut reads) = if descriptor.range {
+            let symbol = self.named_container_symbol(receiver, span)?;
+            let view = *self
+                .borrowed
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            (view, Vec::new(), Vec::new())
+        } else if self.is_enum_projection(receiver_root) {
             let container_ty = self.expression_type(receiver)?;
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
@@ -645,7 +652,7 @@ impl Builder<'_, '_> {
             (owner, Vec::new(), Vec::new())
         };
         let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
+            descriptor.index.expression(),
             &created,
             IndexReceiver::Other,
         )?
@@ -655,7 +662,11 @@ impl Builder<'_, '_> {
         let element = self.ssa_type(parameter, span)?;
         let arg_span = self.span(expression);
         let place = self.value(
-            ROp::ContainerElementPlace { owner, index },
+            if descriptor.range {
+                ROp::RangeElementPlace { view: owner, index }
+            } else {
+                ROp::ContainerElementPlace { owner, index }
+            },
             EntityType::Place(element),
             arg_span,
         )?;

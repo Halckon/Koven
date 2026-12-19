@@ -17530,3 +17530,15 @@ Single（`crates/lang-frontend/src/type_checking/checker/flow.rs::check_elvis`�
 - `cargo test --locked --offline -p lang-frontend --test multifile_type_checking --test type_checking --test final_type_admission --test multifile_ownership_checking --test while_flow_facts`：71 + 169 + 320 + 147 + 29 = 736 passed、0 failed；
 - `cargo clippy --locked --offline -p lang-frontend --lib --test type_checking -- -D warnings`：通过；
 - `python3 scripts/check_docs.py`：通过。
+
+## 655. E5 有主体的 `when` 选择条件诊断
+
+Guide 06 要求 L0107 标识条件及主体。对象、视图和 `when (subject) { null, Node() -> … }`
+在两种 Unit 入口均可复现标签丢失。类型检查沿用本次求值的主体和类型，条件保留主范围，
+附加源主体标签。无主体时无该标签，分组 `null` 及满足 Equatable 的条件仍有效。
+
+基点 `ba13133fe` 在双宿主 `CI 50519464187` 的 `complex-alternatives` 保留旧后端预期。
+原 17 个负例源码全部保留，现精确要求该例只报一次 L0107，主范围 `75..81` 对应 `Node()`，
+止于类型阶段。macOS arm64 本地 `multifile_type_capability_graph` 选择条件测试先红后绿，
+`type_checking` 的 `flow_e5`、`control_join_regressions` 和 `nullable_when_unit::flow` 共 16 项，
+`lang-codegen --lib` 的负例、普通类 / Box / Rc 原生与严格类型拒绝对照共 3 项通过。

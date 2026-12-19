@@ -30,7 +30,21 @@ impl Builder<'_, '_> {
         let receiver_type = self.c(fact.receiver_type());
         let inner_type = self.c(fact.inner_type());
         let non_null = receiver_type == inner_type;
+        let mut projection = None;
         let owner = match self.node(receiver)? {
+            // 隐式 this 的字段拼写是 Name，须按已绑定的投影身份处理。
+            _ if self.move_only(receiver_type)
+                && self
+                    .inputs
+                    .typed
+                    .aggregate_projection(self.unit(receiver))
+                    .is_some() =>
+            {
+                let field = self.field_projection_loan(receiver, span)?;
+                let loan = field.0;
+                projection = Some(field);
+                loan
+            }
             (Expression::Name, receiver_span) => {
                 if non_null && let Some(view) = self.narrowed_view(receiver)? {
                     view
@@ -112,7 +126,7 @@ impl Builder<'_, '_> {
                 }
             };
             let wrapped = self.wrap_safe_result(value, field_value, nullable, span)?;
-            self.receiver_drops(fact.receiver().expression())?;
+            self.receiver_drops(fact.receiver().expression(), projection, span)?;
             return Ok(Some(Lowered::Value(wrapped)));
         }
 
@@ -151,7 +165,7 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(join);
-        self.receiver_drops(fact.receiver().expression())?;
+        self.receiver_drops(fact.receiver().expression(), projection, span)?;
         Ok(Some(Lowered::Value(result)))
     }
 
@@ -233,18 +247,30 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// receiver 的最后使用落在本表达式时，前端在其后安排 drop；连同外层分组一并发出。
-    fn receiver_drops(&mut self, mut operand: ExpressionId) -> Result<(), LoweringError> {
+    /// 判空汇合后从叶到根归还借用，再消费 receiver、分组与父级读取的最后使用事实。
+    fn receiver_drops(
+        &mut self,
+        mut operand: ExpressionId,
+        projection: Option<super::callable::ProjectionLoan>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let mut parents = Vec::new();
+        if let Some((_, loans, reads)) = projection {
+            for loan in loans.into_iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            parents = reads;
+        }
         loop {
-            self.drops(
-                lang_frontend::ownership_checking::UnitDropPoint::AfterExpression(
-                    self.unit(operand),
-                ),
-            )?;
+            self.drops(UnitDropPoint::AfterExpression(self.unit(operand)))?;
             match self.node(operand)? {
                 (Expression::Group { expression: inner }, _) => operand = inner,
-                _ => return Ok(()),
+                _ => break,
             }
         }
+        for parent in parents {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+        }
+        Ok(())
     }
 }

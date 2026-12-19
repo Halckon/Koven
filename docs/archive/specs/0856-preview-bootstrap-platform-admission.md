@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | done |
 | 所属 Phase | 6 |
-| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0805](../../specs/active/0805-preview-offline-verification.md) |
+| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0805](0805-preview-offline-verification.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 Preview 的 Linux 依赖入口确认宿主是 Ubuntu 24.04 x86_64 后，再委派给包内 LLVM 安装器。

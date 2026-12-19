@@ -13,18 +13,36 @@
 
 ## `View` 上的 `koven.algorithms` 的 `map`
 
-`List`／`Array`／`MutableList` 上的 `xs.map { ... }` 已能原生运行；`View` receiver 的标准库实现要把视图 `this`
-捕获进 `List(size) { ... }` 的初始化闭包，而原生后端不允许把视图存进闭包环境，构建以 `UnsupportedNode` 失败。
+原来的 `xs.drop(1).map { it * 2 }` 已能运行。见 [SPEC-1050](../archive/specs/1050-view-map-initializer.md)。
+如果回调还修改外部的 `var`，以下程序在构建时仍会报 `UnsupportedNode`。将视图换成 `List` 也有同样的限制。
 
-```koven limit-collection-map
+```koven limit-map-captured-counter
 import koven.algorithms.*
-fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; println("${ys[1]}") }
+fun main() {
+  val xs = listOf(1, 2, 3)
+  var calls = 0
+  val ys = xs.drop(1).map { x ->
+      calls = calls + 1
+      x * 2
+  }
+  println("${ys[0]} ${ys[1]} ${calls}")
+}
 ```
 
-绕行：直接用 `List(size) { index -> ... }` 按索引构造。
+需要计数时，可以用 `for` 按视图顺序处理每个元素，将计算结果追加到可变列表。
 
-```koven fix-collection-map
-fun main() { val xs = listOf(1, 2, 3); val ys = List<Int>(xs.size - 1) { index -> xs[index + 1] * 2 }; println("${ys[1]}") }
+```koven fix-map-captured-counter
+import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    var calls = 0
+    var ys = mutableListOf<Int>()
+    for (x in xs.drop(1)) {
+        calls = calls + 1
+        ys.add(x * 2)
+    }
+    println("${ys[0]} ${ys[1]} ${calls}")
+}
 ```
 
 ## 循环体内的借用局部

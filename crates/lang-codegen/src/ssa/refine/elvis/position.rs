@@ -1,11 +1,11 @@
-//! Statement positions where the owned Elvis joins are admitted (SPEC-0920/0922/0964).
+//! Statement positions and call operands supported by Elvis joins.
 use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{Expression, Item, Statement, VariableKind},
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, ParameterMode, UnitCallTarget,
-        UnitExpressionId, UnitTypeId,
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -146,6 +146,50 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// SPEC-1052: the single named class root is lent to the left call only.
+pub(super) fn shared_class_argument(inputs: &RefineInputs<'_>, source: ExpressionId) -> Option<()> {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ast = inputs.parsed.ast();
+    let Expression::Call { arguments, .. } = ast.expressions().get(source).ok()?.payload() else {
+        return None;
+    };
+    let ([actual], [arg]) = (
+        arguments.as_slice(),
+        inputs.typed.call(at(source))?.arguments(),
+    ) else {
+        return None;
+    };
+    let operand = at(actual.value);
+    let root = crate::ssa::borrow_result_support::ungroup(inputs.parsed, actual.value, inputs.span)
+        .ok()?;
+    let node = ast.expressions().get(root).ok()?;
+    let span = node.span();
+    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
+    let ty = inputs.concrete(arg.parameter_type())?;
+    let UnitTypeKind::Nominal { declaration, .. } = inputs.typed.types().get(ty)? else {
+        return None;
+    };
+    (inputs
+        .typed
+        .signatures()
+        .declaration(*declaration)?
+        .nominal()?
+        .kind()
+        == NominalKind::Class
+        && matches!(node.payload(), Expression::Name)
+        && actual.mode_marker.is_none()
+        && arg.argument_index() == 0
+        && arg.parameter_index() == 0
+        && arg.mode() == ParameterMode::Borrow
+        && !arg.crosses_thread()
+        && inputs.concrete(inputs.typed.symbol_type(symbol)?) == Some(ty)
+        && inputs.concrete(inputs.typed.expression_type(operand)?) == Some(ty)
+        && inputs.typed.expression_falls_through(operand) == Some(true)
+        && inputs.owned.call_argument_completed(operand)
+        && inputs.has_shared_call_place(at(source), operand, symbol, &[]))
+    .then_some(())
 }
 
 /// N03: 安全方法调用（`r?.method(...)`）或安全扩展属性（`r?.prop`）同样产生一次求值的自有可空临时值。

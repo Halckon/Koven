@@ -201,7 +201,7 @@ impl BodyChecker<'_> {
                     let checked = self.check_loop_paths(ordinary, reachable, |checker| {
                         checker.check_when_condition(
                             source,
-                            subject_type,
+                            subject.zip(subject_type),
                             subject_key,
                             domain.as_deref(),
                             condition,

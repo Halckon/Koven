@@ -120,7 +120,7 @@ python3 scripts/check_preview_release.py \
 
 启用依赖准备要求时，两份安装回执必须记录成功执行归档内的依赖脚本。已在本机预先准备依赖的安装回执可省略此开关。
 核验使用原始加载器记录、安装后命令和清理证据，成功只输出候选 JSON。保存原始 ZIP 的可信来源和作业身份供随后联合验收。
-具体合同和离线验收见 [SPEC-0805](../specs/active/0805-preview-offline-verification.md)。
+具体合同和离线验收见 [SPEC-0805](../archive/specs/0805-preview-offline-verification.md)。
 需要由 GitHub Actions 的上传、下载、checkout 与成功步骤证明同次归档来源时，使用 [SPEC-0813](../archive/specs/0813-actions-release-provenance.md) 的入口。
 
 ## 6. 正式候选联合验收
@@ -147,4 +147,4 @@ macOS 和 Linux 的正式验收命令可加 `--stage-dir "$stage_dir"`。输出�
 `check_preview_install.py` 和 `preview_manager.py`。选择宿主对应的子目录，使用其中的脚本和归档运行
 [独立安装](#2-消费同一运行的包)或[本地版本管理](#4-本地版本管理)命令。
 根目录保存 `preview-release.json` 和与 stdout 一致的 `actions-evidence.json`。省略 `--stage-dir` 时只输出回执。
-[来源核验](../archive/specs/0813-actions-release-provenance.md) · [正式回执要求](../specs/active/0750-formal-release-lifecycle-gate.md)
+[来源核验](../archive/specs/0813-actions-release-provenance.md) · [正式回执要求](../archive/specs/0750-formal-release-lifecycle-gate.md)

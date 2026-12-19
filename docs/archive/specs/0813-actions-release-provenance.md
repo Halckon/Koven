@@ -7,7 +7,7 @@
 | 状态 | done |
 | 所属 Phase | 6 |
 | 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5`，联合候选 tree `0f52a94398a6399cf455166ad5b6441948d51da7`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
-| 前置 Spec | [0805 Preview 离线验收](../../specs/active/0805-preview-offline-verification.md)、[0811 候选离线证据](0811-offline-release-evidence.md)、[0812 Linux 程序归档](0812-linux-program-sanitizer-evidence.md) |
+| 前置 Spec | [0805 Preview 离线验收](0805-preview-offline-verification.md)、[0811 候选离线证据](0811-offline-release-evidence.md)、[0812 Linux 程序归档](0812-linux-program-sanitizer-evidence.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 ## 使用
@@ -33,11 +33,11 @@ python3 scripts/check_release_actions.py \
 - 当前工作流按测试提交及 `run_attempt` 命名 Conformance 与 Linux sanitizer 归档。核验器读取候选 Git tree
   中的命名合同，新模式只接受所请求 attempt 的名字。历史候选按其原命名继续读取。
 - 从成功上传步骤读取七份 artifact 的名称、ID、摘要，并与 GitHub REST 返回的运行身份、摘要和下载 ZIP 大小及字节对账。
-  结合 [0805](../../specs/active/0805-preview-offline-verification.md) 核对两端依赖准备与安装，再执行 [0811](0811-offline-release-evidence.md) 身份核验。
+  结合 [0805](0805-preview-offline-verification.md) 核对两端依赖准备与安装，再执行 [0811](0811-offline-release-evidence.md) 身份核验。
 - 包内工具和外层实际执行的 bootstrap 均绑定候选 Git blob；parameter-report 文件及管理命令输出绑定候选提交内的教程源与 oracle。
   生产和复核复用同一渲染器；读取历史候选时使用其教程清单，当前 checkout 的案例总量由本地教程工具核对。
   两端声明现代管理步时，额外校验各自的安装后和移除后状态。四项内容检查均启用且通过后，
-  [SPEC-0750](../../specs/active/0750-formal-release-lifecycle-gate.md) 要求回执包含两端的生命周期摘要。历史部分验收可沿用旧步骤。
+  [SPEC-0750](0750-formal-release-lifecycle-gate.md) 要求回执包含两端的生命周期摘要。历史部分验收可沿用旧步骤。
 - 通过时输出 `koven.release.actions-evidence.v1`。身份、来源或内容错误退出 1；证据可信且请求的覆盖不足退出 3。
   两种错误的 stdout 均为空。信任边界包含 GitHub HTTPS、可信并经审阅的 CI workflow 及选定候选。
   正式发行还需完整探针与预期 Abort sanitizer 覆盖、双宿主管理生命周期和发行验收。
