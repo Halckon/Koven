@@ -20,27 +20,32 @@ impl Checker<'_, '_> {
         }
         let root = self.ungrouped(value);
         let id = self.id(root);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some(descriptor) = self.inputs.borrowed_element(id) else {
             return false;
         };
-        let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
+        let Some(container_ty) = self.expression_type_of(descriptor.receiver) else {
             return false;
         };
-        let element_ty = self.c(descriptor.element_type());
-        if descriptor.expression() != id
-            || descriptor.receiver().source_unit() != self.inputs.source_unit
-            || descriptor.index().source_unit() != self.inputs.source_unit
-            || element_ty != parameter
+        let element_ty = self.c(descriptor.element);
+        let expected = if descriptor.range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
+        if element_ty != parameter
             || self.unit(element_ty)
-            || self.container_element(container_ty) != Some(element_ty)
+            || expected != Some(element_ty)
             || self.expression_type_of(id) != Some(element_ty)
         {
             return false;
         }
-        let receiver = descriptor.receiver().expression();
+        let receiver = descriptor.receiver.expression();
         let symbol = self.named_container_owner(receiver, container_ty, true);
+        if descriptor.range && symbol.is_none() {
+            return false;
+        }
         let projected = self.borrowed_container_enum_field(receiver);
-        let index = descriptor.index().expression();
+        let index = descriptor.index.expression();
         if projected.is_some() {
             let Ok(node) = self.inputs.parsed.ast().expressions().get(index) else {
                 return false;

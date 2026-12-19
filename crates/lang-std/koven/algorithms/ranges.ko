@@ -72,3 +72,7 @@ borrow fun <T> MutableList<T>.last(): borrow T from this = this[this.size - 1]
 borrow fun <T> View<T>.first(): borrow T from this = this[0]
 
 borrow fun <T> View<T>.last(): borrow T from this = this[this.size - 1]
+
+// Only this source can index ranges. Each element loan ends with the callback.
+borrow fun <T, R> View<T>.map(transform: (T) -> R): List<R> =
+    List<R>(this.size) { index -> transform(this[index]) }

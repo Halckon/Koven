@@ -314,7 +314,31 @@ pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNes
 pub(crate) use route::with_per_family_lowering;
 pub(in crate::ssa) use route::{CallableRoute, route};
 
+struct BorrowedElement {
+    receiver: UnitExpressionId,
+    index: UnitExpressionId,
+    element: UnitTypeId,
+    range: bool,
+}
+
 impl RefineInputs<'_> {
+    /// Keep a range element distinct from an owning container index all the way to emission.
+    fn borrowed_element(&self, id: UnitExpressionId) -> Option<BorrowedElement> {
+        let (receiver, index, element, range) = if let Some(d) = self.typed.element_place(id) {
+            (d.receiver(), d.index(), d.element_type(), false)
+        } else {
+            let d = self.typed.range_element_place(id)?;
+            (d.receiver(), d.index(), d.element_type(), true)
+        };
+        (receiver.source_unit() == self.source_unit && index.source_unit() == self.source_unit)
+            .then_some(BorrowedElement {
+                receiver,
+                index,
+                element,
+                range,
+            })
+    }
+
     /// No member operation follows a receiver whose verified evaluation never continues.
     fn non_completing_projection_receiver(
         &self,

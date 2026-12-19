@@ -6,6 +6,7 @@ package koven.algorithms
 // （与 ranges.ko 的 take/drop 同一形状）。
 
 // map：按索引升序经预声明 List(size, initializer) 逐个调用 transform。
+// View.map 使用仅在 ranges.ko 中授权的范围下标。
 borrow fun <T, R> Array<T>.map(transform: (T) -> R): List<R> =
     List<R>(this.size) { index -> transform(this[index]) }
 
@@ -14,15 +15,6 @@ borrow fun <T, R> List<T>.map(transform: (T) -> R): List<R> =
 
 borrow fun <T, R> MutableList<T>.map(transform: (T) -> R): List<R> =
     List<R>(this.size) { index -> transform(this[index]) }
-
-// View 没有索引读取原语：以同包 drop 取得从 index 起的子视图，交付其首元素。
-borrow fun <T, R> View<T>.map(transform: (T) -> R): List<R> =
-    List<R>(this.size) { index ->
-        for (element in drop(this, index)) {
-            return transform(element)
-        }
-        error("map index out of view")
-    }
 
 // fold：累加器沿 owned 交接；本版限 R : Copyable（MoveOnly 累加器延后）。
 private fun <T, R : Copyable> foldElements(source: Array<T>, own initial: R, operation: (own R, T) -> R): R {

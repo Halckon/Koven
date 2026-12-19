@@ -7,8 +7,11 @@ use super::{
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
 
+mod range_initializer;
+
 pub(super) fn verify_types(module: &Module, errors: &mut Vec<VerifyError>) {
     let mut named_types = BTreeMap::new();
+    let scoped_ranges = range_initializer::verified_slots(module);
     for (index, kind) in module.types.iter().enumerate() {
         let id = SsaTypeId {
             module: module.id,
@@ -40,7 +43,7 @@ pub(super) fn verify_types(module: &Module, errors: &mut Vec<VerifyError>) {
             });
         }
         verify_named_identity(module, id, kind, &mut named_types, errors);
-        verify_type_definition(module, id, kind, errors);
+        verify_type_definition(module, id, kind, &scoped_ranges, errors);
     }
     verify_inline_type_cycles(module, errors);
     verify_container_type_cycles(module, errors);
@@ -163,6 +166,7 @@ fn verify_type_definition(
     module: &Module,
     id: SsaTypeId,
     kind: &SsaTypeKind,
+    scoped_ranges: &BTreeSet<SsaTypeId>,
     errors: &mut Vec<VerifyError>,
 ) {
     let is_view = |ty| matches!(module.type_kind(ty), Some(SsaTypeKind::CallableView { .. }));
@@ -257,7 +261,9 @@ fn verify_type_definition(
             }
             _ => false,
         };
-    if embeds_range {
+    // A checked initializer reborrows the caller's descriptor for one synchronous List
+    // generation. No other shared reference or capture may contain range metadata.
+    if embeds_range && !scoped_ranges.contains(&id) {
         push_type_error(
             errors,
             id,
