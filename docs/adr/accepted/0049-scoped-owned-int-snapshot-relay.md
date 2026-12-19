@@ -1,15 +1,15 @@
 # ADR-0049：单个 Int 快照闭包的内部同步一跳移交
 
-> **性质**：架构决策草案 · **状态**：proposed · **读取时机**：评审 CB-03 的内部 owning 调用边界时 · **唯一真源**：本候选边界，不是现行规范
+> **性质**：架构决策记录 · **状态**：accepted · **读取时机**：评审 CB-03 的内部 owning 调用边界时 · **唯一真源**：本 ADR
 
 ## 状态
 
-proposed
+accepted
 
 ## 接受依据
 
-不适用。2026-12-19 已确认保留 CB-03 并先补窄 ADR；该选择不等于接受本正文、
-批准 SPEC-1043 或启用实现。接受时分别记录架构决定和实施批准。
+2026-12-19 用户在单独架构评审中明确选择“接受 ADR‑0049，Spec 单独评审”。
+该确认仅接受此处的架构边界，不批准 SPEC-1043 或启用实现。
 
 ## 背景
 
@@ -44,11 +44,11 @@ ADR-0034 §4.1 要求直接接收者在正常返回前调用并析构；ADR-0009
 
 - 明确同一个描述符及原始栈槽的责任，不把一次同步移交推广到其他闭包组合。
 - 编译器须在生产者和 SSA 验证层独立保留身份与清理检查，证明失败必须拒绝。
-- 只在本 ADR 接受且 SPEC-1043 单独获准后，才可按正常门禁交付候选。
+- SPEC-1043 须单独获准后，候选才可按正常门禁交付。
 
 ## 关联
 
-- 局部扩展（待接受）：[ADR-0034 §4.1](../accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外)。
-- [ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的 concrete closure 与非擦除边界保留。
+- 局部扩展：[ADR-0034 §4.1](0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外)。
+- [ADR-0009](0009-concrete-closure-internal-abi.md) 的 concrete closure 与非擦除边界保留。
 - 相关实施草案：[SPEC-1043](../../specs/drafts/v0.96/1043-scoped-owned-int-snapshot-relay.md)。
 - 取代的 ADR：无。被以下 ADR 取代：无。

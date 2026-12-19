@@ -61,10 +61,10 @@ scope 逃逸修复由 0363 维护，闭包家族实施由 0364 维护。
 [0048 新增 lang-frontend-kernel 所有权内核成员并以影子模式接入](accepted/0048-lang-frontend-kernel-ownership-shadow.md)
 于 2026-12-13 经用户明确授权接受，局部扩展 0002、0042 与 0043，调整 J30 启动时机，由 SPEC-0960 实施。
 
-## Proposed
+[0049 单个 Int 快照闭包的内部同步一跳移交](accepted/0049-scoped-owned-int-snapshot-relay.md)
+于 2026-12-19 经用户明确接受，局部扩展 ADR-0034 §4.1；SPEC-1043 单独评审。
 
-[0049 单个 Int 快照闭包的内部同步一跳移交](proposed/0049-scoped-owned-int-snapshot-relay.md)
-待评审，仅拟局部扩展 ADR-0034 §4.1；不改变现行直调用边界。
+## Proposed
 
 [0025 递归 closure 环境句柄](proposed/0025-recursive-closure-environment-handles.md)仍为
 native ABI 提议；SPEC-0211 的 Phase 3 事实运输不以其被接受为前提。

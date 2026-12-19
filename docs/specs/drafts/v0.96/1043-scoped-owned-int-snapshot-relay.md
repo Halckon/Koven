@@ -11,7 +11,7 @@
 | 批准依据 | 待确认；本地实现评估、开启 draft PR 或测试通过均不等于批准 |
 | 前置 Spec | [SPEC-0364](../../../archive/specs/0364-refine-closures.md)（现行 Borrow 交付边界，不授权 owning 转发）；[SPEC-0649](../../../archive/specs/0649-f6-codegen-scoped-effect-gate-machine-proof.md)、[SPEC-0662](../../../archive/specs/0662-f6-codegen-scoped-worker-gate-machine-proof.md)（既有局部门禁，不证明本组合） |
 | 关联 ADR | [ADR-0009](../../../adr/accepted/0009-concrete-closure-internal-abi.md)、[ADR-0034 §4.1](../../../adr/accepted/0034-refine-closures-and-callable-views.md#41-内部同步直调用的封闭-owning-例外) |
-| 阻塞项 | [ADR-0049](../../../adr/proposed/0049-scoped-owned-int-snapshot-relay.md) 待接受；实施 Spec 须单独批准，之前不得当作现行能力或合并 |
+| 阻塞项 | [ADR-0049](../../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md) 已接受架构边界；实施 Spec 待单独批准，之前不得当作现行能力或合并 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、原生/CLI 定向回归 |
 | 语言语义变更 | 否：不改 Guide、语法、公开 ABI 或可用类型；仅验证既有语义的一种内部实现 |
 
@@ -21,12 +21,12 @@
 Owned+Copy 快照，经唯一直接同步 relay 移交到唯一终端，由终端调用并析构恰好一次。用回调内
 `println("${snapshot}")` 的输出核验捕获值实际经过了这个边，而不是由调用方打印原值。
 
-## 2. 背景与待裁决边界
+## 2. 背景与已裁决的架构边界
 
 现行 ADR 的封闭 owning 例外写的是直达接收者在同一作用域调用并析构；不允许借转发延长原栈槽
-寿命。本草案请裁决一个严格的内部子形：第一接收者只能把同一 owner 通过唯一非尾同步实参
+寿命。ADR-0049 已接受一个严格的内部子形：第一接收者只能把同一 owner 通过唯一非尾同步实参
 移交给已认证的终端，最外层调用回到原 caller 后才能结束原始 backing。不能把它解释成现行
-ADR 已授权的普通转发；若认定它扩大已接受的物理合同，须先有明确的 ADR 扩展决定。Guide
+ADR 已授权的普通转发。除此局部扩展外，原有边界均保留。Guide
 无需启用新版本。草案只供现有本地/PR 评估，不把这一实现变成发布承诺。
 
 ## 3. 范围与需求
@@ -61,12 +61,11 @@ ADR 已授权的普通转发；若认定它扩大已接受的物理合同，须�
   `5cd4b14d4c08db4004fc99e0912805f59d8308345d58da44db16de24b16d8baf`。
   Project `build` 退出 0、输出流为空；实际可执行文件退出 0、stdout 精确为 `-37\n`、stderr 为空。
   这是一份同构建产物的原始 Project 验证，不是重编、额外 CI 或通用 Project 覆盖。
-- 待签收：完成内部 ABI 裁决、按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
+- 待签收：单独批准实施 Spec、按最新候选核验适用 CI/正式证据，并更新验收账本。未运行、失败、
   取消与历史结果不作为新候选通过。当前未经批准、未启用、未合入。
 
 ## 5. 架构裁决状态
 
-2026-12-19 已选择保留此候选并先补窄 ADR，不把转交解释成现行直调用的隐含特例。
-[ADR-0049](../../../adr/proposed/0049-scoped-owned-int-snapshot-relay.md) 仍为 proposed；
-架构记录的接受与实施 Spec 的批准分别记录。未获明确批准前保持 draft，
-不改 accepted ADR、Guide、oracle 或路线图。
+2026-12-19 用户明确接受 [ADR-0049](../../../adr/accepted/0049-scoped-owned-int-snapshot-relay.md)，
+不把转交解释成原直调用合同的隐含特例。实施 Spec 单独评审；未获实施批准前仍为 draft，
+不启用能力，不改 Guide、oracle 或路线图。

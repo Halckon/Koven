@@ -81,6 +81,8 @@ drop glue 和 LLVM adapter 中，同一源码函数类型可能获得互不兼�
   可验证的一次内部同步直达 owning 调用可使用密封的调用方栈槽及配对 invoke/dispose。
   它不是可储存、返回、转发或跨布局合流的 existential 值，不改变上述限制或公开 ABI。
 
+[ADR-0049](0049-scoped-owned-int-snapshot-relay.md) 只扩展 ADR-0034 §4.1 的内部同步例外，不引入可转发的一等存在值，不改变 concrete closure 或公开 ABI。
+
 ## 替代方案
 
 ### 统一 heap-allocated type-erased environment
