@@ -2,6 +2,64 @@ use super::routing::routes_from_entry;
 use crate::ssa::model::{EntityId, Operation};
 
 #[test]
+fn interface_override_prints_only_borrow_each_field_until_its_call_returns() {
+    let (result, routes) = routes_from_entry(
+        r#"interface View {
+    fun print(): Unit
+    fun twice(): Unit { this.print(); this.print() }
+}
+class Label(val prefix: String, val text: String): View {
+    override fun print(): Unit { println(this.text); println(prefix) }
+}
+fun entry(label: Label): Unit { label.twice() }
+"#,
+        "entry",
+    );
+    let program = result.expect("default dispatch reaches a borrowed receiver's field prints");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let method = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".Label.print.s"))
+        .expect("the selected override");
+    assert!(routes.contains(&method.name), "{routes:?}");
+    let [EntityId::Loan(parent)] = method
+        .block(method.entry_block().unwrap())
+        .unwrap()
+        .parameters
+        .as_slice()
+    else {
+        panic!("the only parameter is the borrowed receiver");
+    };
+    // Both forms of this borrow the exact field in place. The parent stays live.
+    let mut ops = method.instructions.iter();
+    for field in [1, 0] {
+        let projection = ops.next().unwrap();
+        assert_eq!(
+            projection.operation,
+            Operation::SharedHeapFieldLoan {
+                base: *parent,
+                field
+            }
+        );
+        let [EntityId::Loan(child)] = projection.results.as_slice() else {
+            panic!("each field supplies its own loan");
+        };
+        assert_ne!(parent, child);
+        assert_eq!(
+            ops.next().unwrap().operation,
+            Operation::PrintString { value: *child }
+        );
+        assert_eq!(
+            ops.next().unwrap().operation,
+            Operation::BorrowEnd { loan: *child }
+        );
+    }
+    assert!(ops.next().is_none());
+}
+
+#[test]
 fn ordinary_borrowed_class_field_argument_closes_only_the_child() {
     let (result, routes) = routes_from_entry(
         r#"class C(val s: String) {

@@ -408,7 +408,8 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
 }
 
 /// SPEC-0921: the left operand is a direct call to a top-level declaration whose owned
-/// result is exactly the Copyable nullable wrapper; its actuals are scalar reads.
+/// result is exactly the Copyable nullable wrapper. A shared class argument must
+/// finish its ordinary synchronous call before we branch on that result.
 fn copyable_call_temporary(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -429,7 +430,9 @@ fn copyable_call_temporary(
         && call.result_source() == CallableResultSource::Owned
         && call.return_type() == wrapper
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
+        && (call.arguments().is_empty()
+            || scalar_call_arguments(inputs, source)
+            || position::shared_class_argument(inputs, source).is_some())
 }
 
 pub(super) fn initialized_int_val(
