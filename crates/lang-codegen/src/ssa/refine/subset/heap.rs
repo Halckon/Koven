@@ -607,10 +607,8 @@ impl Checker<'_, '_> {
                 .get(expression)
                 .ok()?;
             match node.payload() {
-                Expression::Name => return self.reference(expression),
-                Expression::This if self.inputs.receiver.is_none() => {
-                    return self.reference(expression);
-                }
+                Expression::This if self.inputs.receiver.is_some() => return None,
+                Expression::Name | Expression::This => return self.reference(expression),
                 Expression::Group { expression: inner } => expression = *inner,
                 _ => return None,
             }
