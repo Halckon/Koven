@@ -524,8 +524,19 @@ impl Checker<'_, '_> {
                         ));
                 accepted
             }
-            Expression::Call { arguments, .. } => {
+            Expression::Call {
+                callee, arguments, ..
+            } => {
                 let values: Vec<_> = arguments.iter().map(|argument| argument.value).collect();
+                if let Ok(callee_node) = self.inputs.parsed.ast().expressions().get(callee)
+                    && let Expression::Member {
+                        receiver,
+                        safe: true,
+                        ..
+                    } = *callee_node.payload()
+                {
+                    return self.safe_call(expression, receiver, &values);
+                }
                 if self
                     .inputs
                     .owned

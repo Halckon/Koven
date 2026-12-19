@@ -3,7 +3,10 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{Expression, Item, Statement, VariableKind},
-    type_checking::{Copyability, ParameterMode, UnitCallTarget, UnitExpressionId},
+    type_checking::{
+        CallableResultSource, Copyability, ExpressionCategory, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitTypeId,
+    },
 };
 
 /// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
@@ -143,4 +146,46 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// N03: 安全方法调用（`r?.method(...)`）同样产生一次求值的自有可空临时值。
+pub(super) fn is_safe_call_temporary(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    left: ExpressionId,
+    wrapper: UnitTypeId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(node) = ast.expressions().get(source) else {
+        return false;
+    };
+    let Expression::Call { callee, .. } = node.payload() else {
+        return false;
+    };
+    let is_safe = ast
+        .expressions()
+        .get(*callee)
+        .is_ok_and(|n| matches!(n.payload(), Expression::Member { safe: true, .. }));
+    if !is_safe {
+        return false;
+    }
+    let Some(call) = inputs.typed.call(at(source)) else {
+        return false;
+    };
+    inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+        && matches!(
+            call.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        )
+        && call.receiver().is_some()
+        && !call.aborts()
+        && call.result_source() == CallableResultSource::Owned
+        && inputs
+            .typed
+            .expression_type(at(source))
+            .and_then(|ty| inputs.concrete(ty))
+            == Some(wrapper)
 }

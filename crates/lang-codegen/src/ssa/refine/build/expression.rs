@@ -329,7 +329,22 @@ impl Builder<'_, '_> {
             Expression::When {
                 subject, entries, ..
             } => self.when_expression(expression, subject, &entries, span),
-            Expression::Call { arguments, .. } => self.call(expression, &arguments, span),
+            Expression::Call {
+                callee, arguments, ..
+            } => {
+                if let (
+                    Expression::Member {
+                        receiver,
+                        safe: true,
+                        ..
+                    },
+                    _,
+                ) = self.node(callee)?
+                {
+                    return self.safe_call(expression, receiver, &arguments, span);
+                }
+                self.call(expression, &arguments, span)
+            }
             Expression::Assignment {
                 target,
                 operator: AssignmentOperator::Assign,

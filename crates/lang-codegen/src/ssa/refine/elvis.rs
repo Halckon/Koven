@@ -14,7 +14,7 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
-use position::top_level_value;
+use position::{is_safe_call_temporary, top_level_value};
 
 /// A checked bottom-nullable has no non-null payload to store.
 pub(super) fn is_null_only(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
@@ -246,6 +246,7 @@ pub(super) fn copyable_value_join(
             });
     let call_temporary = scalar
         && (copyable_call_temporary(inputs, source, left, wrapper)
+            || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
                 .typed
@@ -798,19 +799,21 @@ pub(super) fn owned_call_temporary_join(
         .drops()
         .iter()
         .any(|drop| drop.target() == UnitDropTarget::Temporary(at(source)));
-    (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
-        && inputs.typed.expression_type(at(right)) == Some(payload)
-        && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
-        && inputs.typed.expression_falls_through(at(source)) == Some(true)
-        && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && matches!(call.target(), UnitCallTarget::Declaration(_))
+    let ordinary_call = matches!(call.target(), UnitCallTarget::Declaration(_))
         && call.receiver().is_none()
         && call.instance().type_arguments().is_empty()
         && !call.aborts()
         && call.result_source() == CallableResultSource::Owned
         && call.return_type() == nullable
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source));
+    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
+    (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
+        && inputs.typed.expression_type(at(right)) == Some(payload)
+        && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && inputs.typed.expression_falls_through(at(left)) == Some(true)
+        && (ordinary_call || safe_call)
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
         && !fallback_moves_place(inputs, right)

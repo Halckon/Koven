@@ -45,25 +45,27 @@ impl Checker<'_, '_> {
                     self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
                 }
             });
-        // 调用临时值只在可空时准入：判空后在非空边借用读取，汇合后按其临时值 drop 析构。
-        let temporary = !non_null
-            && matches!(
-                self.inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(receiver)
-                    .map(|node| node.payload()),
-                Ok(Expression::Call { .. })
-            )
-            && self.inputs.typed.expression_category(self.id(receiver))
-                == Some(ExpressionCategory::Temporary)
-            && self.class(inner_type)
-            // 前端只为直接声明调用的 owned 结果发布汇合后的临时值 drop；没有该事实即不准入。
-            && self.inputs.owned.drops().iter().any(|drop| {
-                drop.point() == UnitDropPoint::AfterExpression(fact.receiver())
-                    && drop.target() == UnitDropTarget::Temporary(self.id(receiver))
-            });
+        // 调用临时值（含非空调用、构造调用、方法调用与链式 `?.`）均可作 receiver：
+        // 可空时判空后在非空边借用读取，汇合后按其临时值 drop 析构；非空时直接读取后析构。
+        let receiver_type = self.c(fact.receiver_type());
+        let temporary = matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(receiver)
+                .map(|node| node.payload()),
+            Ok(Expression::Call { .. })
+        ) && self.inputs.typed.expression_category(self.id(receiver))
+            == Some(ExpressionCategory::Temporary)
+            && (self.class(inner_type)
+                || self.value_class(inner_type)
+                || self.move_value_class(inner_type))
+            && (self.copyability_of(receiver_type) == Copyability::Copyable
+                || self.inputs.owned.drops().iter().any(|drop| {
+                    drop.point() == UnitDropPoint::AfterExpression(fact.receiver())
+                        && drop.target() == UnitDropTarget::Temporary(self.id(receiver))
+                }));
         let field_type = self.c(fact.field_type());
         let shape = (named || temporary)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))

@@ -33,8 +33,8 @@ impl Builder<'_, '_> {
             (Expression::Name, receiver_span) => {
                 self.named_safe_receiver(receiver_span, inner_type, non_null, span)?
             }
-            (Expression::Call { .. }, _) if !non_null => {
-                // 不经 `required`：其 AfterExpression drop 须推迟到两条边汇合之后。
+            (Expression::Call { .. }, _) => {
+                // 不经 `required`：其 AfterExpression drop 须推迟到读取完成或两条边汇合之后。
                 let source = fact.receiver().expression();
                 let owner = match self.expression_inner(source)? {
                     Lowered::Value(owner) => owner,
@@ -42,7 +42,9 @@ impl Builder<'_, '_> {
                     Lowered::Unit => return Err(invalid()),
                 };
                 self.register_temporary(source, owner)?;
-                if self.temporaries.get(&fact.receiver()) != Some(&owner) {
+                if self.move_only(self.c(fact.receiver_type()))
+                    && self.temporaries.get(&fact.receiver()) != Some(&owner)
+                {
                     return Err(invalid());
                 }
                 owner

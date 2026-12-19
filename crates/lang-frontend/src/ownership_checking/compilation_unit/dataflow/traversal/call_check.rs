@@ -133,6 +133,22 @@ impl Checker<'_> {
                 Flows::next(state)
             }
         };
+        let safe_null_branch = if let Some(callee) = callee
+            && let Expression::Member {
+                receiver,
+                safe: true,
+                ..
+            } = self.parsed.ast().expressions().get(callee)?.payload()
+            && self
+                .typed
+                .expression_type(self.unit_expression(*receiver))
+                .and_then(|ty| self.typed.types().get(ty))
+                .is_some_and(|kind| matches!(kind, crate::type_checking::UnitTypeKind::Nullable(_)))
+        {
+            flows.next.clone()
+        } else {
+            None
+        };
         let mut normal_member = None;
         if receiver_admitted
             && self.diagnostics.len() == diagnostic_count
@@ -600,6 +616,9 @@ impl Checker<'_> {
         }
         if self.is_nothing_expression(call) {
             flows.next = None;
+        }
+        if let Some(null_state) = safe_null_branch {
+            flows.merge(Flows::next(null_state));
         }
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         self.research_complete_consumer(consumer_return, &flows);
