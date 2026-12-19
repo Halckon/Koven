@@ -79,7 +79,8 @@ impl BodyChecker<'_> {
                 let result =
                     self.check_expression(source, *expression, expected, None, return_type)?;
                 let valid = if let Some(subject) = subject {
-                    self.assignable(result.ty, subject) || self.assignable(subject, result.ty)
+                    (self.assignable(result.ty, subject) || self.assignable(subject, result.ty))
+                        && (is_null || !self.signatures.rejects_equality(subject, result.ty))
                 } else {
                     self.is_builtin(result.ty, BuiltinType::Boolean)
                 };
