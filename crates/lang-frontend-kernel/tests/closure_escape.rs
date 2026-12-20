@@ -18,6 +18,7 @@ fn escape(start: usize) -> Op {
             end: start + 3,
         },
         field: None,
+        element: None,
         receiver: false,
         name: None,
     })

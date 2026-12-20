@@ -1,0 +1,6 @@
+schema = "koven.project"
+version = 1
+[project]
+language-version = "1"
+name = "abi01-same-basename-generics"
+source-roots = ["app-src", "left-src", "right-src"]

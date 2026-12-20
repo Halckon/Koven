@@ -241,7 +241,7 @@ fn project_body(
 }
 
 impl Source<'_> {
-    fn iteration_step(
+    pub(super) fn iteration_step(
         &self,
         id: StatementId,
         slots: &mut Slots,

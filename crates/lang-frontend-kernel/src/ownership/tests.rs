@@ -2,7 +2,8 @@
 use super::*;
 use crate::graph::validate;
 use crate::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
+    TypeClass,
 };
 use std::rc::Rc;
 
@@ -47,6 +48,7 @@ fn call(callee: usize, args: &[(usize, usize)]) -> Op {
                 local,
                 span: span(pos),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             })
@@ -350,6 +352,157 @@ fn move_in_one_arm_reaches_every_argument_mode_after_join() {
     }
 }
 
+// 入口借用槽 0，跨块持有至调用结束。两个实参中仅第二个固定为 Own。
+fn held_call(first: usize, mode: Mode, second: usize) -> Input {
+    let open = Op::BorrowOpen {
+        tail: Box::default(),
+        borrow: 0,
+        source: Argument {
+            local: 0,
+            span: span(10),
+            field: None,
+            element: None,
+            receiver: false,
+            name: None,
+        },
+        kind: BorrowKind::Shared,
+    };
+    let mut input = scoped_input(vec![
+        block(
+            &[(Op::Init(0), 1), (Op::Init(1), 2), (open, 10)],
+            Edge::Goto(1),
+        ),
+        block(
+            &[(call(0, &[(first, 21), (second, 25)]), 20)],
+            Edge::Goto(2),
+        ),
+        block(
+            &[(Op::BorrowUse(0), 30), (Op::BorrowClose(0), 31)],
+            Edge::Return,
+        ),
+    ]);
+    input.locals[1].scoped = false;
+    input.callees[0][0].mode = mode;
+    input.callees[0][1].mode = Mode::Own;
+    input
+}
+
+#[test]
+fn held_call_checks_move_permission_before_conflicts() {
+    // 同时存在此前开启的持有和本次调用的共享实参。只有自有根可以尝试交付。
+    for root in [Root::Shared, Root::Exclusive, Root::Captured, Root::Owned] {
+        let mut input = held_call(0, Mode::Shared, 0);
+        input.locals[0].root = root;
+        input.locals[0].mutable = root != Root::Shared;
+        let (code, conflict) = if root == Root::Owned {
+            ("LOAN_CONFLICT", Some(span(10)))
+        } else {
+            ("MOVE_BORROWED", None)
+        };
+        assert_eq!(
+            check_flow(input),
+            Err(Failure::Reject {
+                code,
+                local: 0,
+                span: span(25),
+                conflict
+            }),
+            "{root:?}"
+        );
+    }
+}
+
+#[test]
+fn held_call_reports_the_earlier_moved_argument_then_the_conflict() {
+    let mut input = held_call(1, Mode::Shared, 0);
+    input.blocks[0].statements.push(Statement {
+        op: Op::Move(1),
+        span: span(15),
+    });
+    let first = (span(21), 1, "LOAN_UNAVAILABLE", None);
+    let later = (span(25), 0, "LOAN_CONFLICT", Some(span(10)));
+    assert_eq!(
+        check_flow_in_loop_order_with_round(&input, &[], &[]),
+        (verdict(Some(first)), true)
+    );
+    let mut errors = Vec::new();
+    let mut state = FlowState::entry(&input);
+    for block in &input.blocks {
+        transfer_block(
+            &input,
+            block,
+            &mut state,
+            Some(&mut |_, error| errors.push(error)),
+        )
+        .unwrap();
+    }
+    assert_eq!(errors, [first, later]);
+}
+
+#[test]
+fn only_a_reachable_rhs_rejection_precedes_a_registered_replacement() {
+    let mut input = held_call(1, Mode::Shared, 0);
+    // 汇合块的编号早于右值调用块。即使先遍历汇合块，目标冲突也须等两臂检查后再选。
+    input.blocks.swap(1, 2);
+    input.blocks[0].edge = Edge::Branch(2, 1);
+    input.blocks[2].edge = Edge::Goto(1);
+    input.blocks[1].statements.insert(
+        0,
+        Statement {
+            op: Op::ReplaceFresh(0),
+            span: span(15),
+        },
+    );
+    let target = verdict(Some((span(15), 0, "LOAN_CONFLICT", Some(span(10)))));
+    let argument = verdict(Some((span(25), 0, "LOAN_CONFLICT", Some(span(10)))));
+    let rhs = input.blocks[2].statements[0].span;
+    let check = |input: &Input, registered| {
+        check_flow_in_evaluation_order(input, &[], &[], &[registered]).0
+    };
+    assert_eq!(check_flow(input.clone()), target);
+    assert_eq!(check_flow_in_loop_order(&input, &[], &[]), target);
+    assert_eq!(check(&input, (span(14), rhs)), target);
+    assert_eq!(check(&input, (span(15), span(21))), target);
+    let off_source = Span {
+        end: input.source_len + 1,
+        ..rhs
+    };
+    assert_eq!(check(&input, (span(15), off_source)), target);
+    assert_eq!(check(&input, (span(15), rhs)), argument);
+    // 同名位置的其他操作不属于替换。不可达的右值拒绝也不能抢先。
+    input.blocks[1].statements[0].op = Op::Move(0);
+    assert_eq!(check(&input, (span(15), rhs)), target);
+    input.blocks[1].statements[0].op = Op::ReplaceFresh(0);
+    input.blocks[0].edge = Edge::Goto(1);
+    assert_eq!(check(&input, (span(15), rhs)), target);
+}
+
+#[test]
+fn held_call_moves_only_the_unblocked_argument_on_either_side() {
+    for (first, second, moved, blocked) in [(1, 0, 21, 25), (0, 1, 25, 21)] {
+        let mut input = held_call(first, Mode::Own, second);
+        // 后继可重新初始化槽 1，传播若丢了成功移出将在这里误报 Invalid。
+        input.blocks[2].statements.push(Statement {
+            op: Op::Init(1),
+            span: span(32),
+        });
+        let error = (span(blocked), 0, "LOAN_CONFLICT", Some(span(10)));
+        assert_eq!(check_flow(input.clone()), verdict(Some(error)));
+        let mut moves = Vec::new();
+        let mut state = FlowState::entry(&input);
+        for block in &input.blocks {
+            visit_block(&input, block, &mut state, FlowPass::Check, |_, event| {
+                if let FlowEvent::Moved(local, at) = event {
+                    moves.push((local, at));
+                }
+            })
+            .unwrap();
+        }
+        assert_eq!(moves, [(1, span(moved))]);
+        assert!(state.values[0] == Availability::Present);
+    }
+}
+
 #[test]
 fn immutable_inout_has_priority_and_diagnostics_use_argument_positions() {
     use Mode::{Inout, Own, Shared};
@@ -535,7 +688,7 @@ fn thread_capture_checks_the_argument_without_rereading_the_moved_source() {
         conflict: None,
     });
     assert_eq!(check_flow(input.clone()), expected);
-    assert_eq!(check_flow_in_loop_order(input, &[], &[]), expected);
+    assert_eq!(check_flow_in_loop_order(&input, &[], &[]), expected);
 
     let mut allowed = thread_capture_input(&formation, true);
     assert_eq!(check_flow(allowed.clone()), Ok(()));
@@ -579,10 +732,12 @@ fn thread_capture_preserves_formation_errors_even_on_another_capture() {
             local: 0,
             span: span(5),
             field: None,
+            element: None,
             receiver: false,
             name: None,
         },
-        exclusive: false,
+        tail: Box::new([]),
+        kind: BorrowKind::Shared,
     };
     let mut input =
         thread_capture_input(&[(Op::Init(0), 1), (borrow, 5), (Op::Move(0), 30)], false);
@@ -698,5 +853,91 @@ fn t2_worklist_transfer_count_respects_b_times_1_plus_2s_bound() {
     assert!(
         max_transfers > 4,
         "expected multi-pass worklist convergence, got max_transfers={max_transfers}"
+    );
+}
+
+/// 每个借用都可经捷径绕开，或开启后带入共同尾段。回边会把迟到的持有状态带回分支。
+/// 这里测传播阶段，包括之后因持有表不一致而拒绝的结构合法输入。
+#[test]
+fn t2_held_slots_count_as_independent_worklist_updates() {
+    use Availability::{Empty, Maybe};
+
+    let mut dual_bound_exceeded = false;
+    for holds in 0..=5 {
+        for live in 0..1 << holds {
+            let tail = 2 + holds;
+            let exit = tail + 8;
+            let mut blocks = vec![
+                block(&[(Op::Init(0), 1)], Edge::Goto(1)),
+                block(&[], Edge::Branch(tail, 2)),
+            ];
+            let mut expected = Vec::new();
+            for borrow in 0..holds {
+                let open = Op::BorrowOpen {
+                    tail: Box::default(),
+                    borrow,
+                    source: Argument {
+                        local: 0,
+                        span: span(10),
+                        field: None,
+                        element: None,
+                        receiver: false,
+                        name: None,
+                    },
+                    kind: BorrowKind::Shared,
+                };
+                let mut ops = vec![(open, 10)];
+                if live & (1 << borrow) == 0 {
+                    ops.push((Op::BorrowClose(borrow), 11));
+                    expected.push(Empty);
+                } else {
+                    expected.push(Maybe);
+                }
+                blocks.push(block(&ops, Edge::Branch(tail, borrow + 3)));
+            }
+            for id in tail..exit - 1 {
+                blocks.push(block(&[], Edge::Goto(id + 1)));
+            }
+            blocks.push(block(&[], Edge::Branch(1, exit)));
+            blocks.push(block(&[], Edge::Return));
+            let mut input = scoped_input(blocks);
+            input.locals.truncate(1);
+            validate_locals(&input, true).unwrap();
+
+            let mut transfers = 0;
+            let mut updates = 1; // 入口的首次入队。
+            let incoming = crate::graph::flow_entries(
+                &input,
+                FlowState::entry(&input),
+                |id, state| {
+                    transfers += 1;
+                    transfer_block(&input, &input.blocks[id], state, None).map(|_| ())
+                },
+                |prior, outgoing| {
+                    let old = prior.clone();
+                    let changed = merge(prior, outgoing);
+                    assert_eq!(changed, *prior != old);
+                    updates += usize::from(changed);
+                    changed
+                },
+            )
+            .unwrap();
+            let blocks = input.blocks.len();
+            assert!(incoming.iter().all(Option::is_some));
+            assert_eq!(*incoming[exit].as_ref().unwrap().held, expected);
+            let dual = blocks * (1 + 2 * input.locals.len());
+            assert!(transfers <= updates);
+            assert!(updates <= dual + blocks * holds);
+            dual_bound_exceeded |= transfers > dual;
+            if live == 0 {
+                assert_eq!(check_flow(input), Ok(()));
+            } else {
+                assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
+            }
+        }
+    }
+    assert!(
+        dual_bound_exceeded,
+        "当前 FIFO 调度应能复现遗漏持有表的反例"
     );
 }

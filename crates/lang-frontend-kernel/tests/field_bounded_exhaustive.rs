@@ -13,8 +13,8 @@
 //! 开启独占持有与任何持有冲突。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
-    Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
+    Parameter, Root, Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::check_flow;
 
@@ -215,6 +215,7 @@ fn input(steps: &[Step]) -> Input {
             end: start + 3,
         },
         field: field(place),
+        element: None,
         receiver: false,
         name: None,
     };
@@ -225,8 +226,13 @@ fn input(steps: &[Step]) -> Input {
             Step::Open(borrow, place, exclusive) => {
                 open[*borrow] = true;
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: *borrow,
-                    exclusive: *exclusive,
+                    kind: if *exclusive {
+                        BorrowKind::Exclusive
+                    } else {
+                        BorrowKind::Shared
+                    },
                     source: argument(*place, at + 1),
                 }
             }
