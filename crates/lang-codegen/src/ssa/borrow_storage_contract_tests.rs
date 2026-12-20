@@ -587,6 +587,78 @@ pub(super) fn unit(text: &str) -> Result<Program, super::LoweringError> {
 }
 
 #[test]
+fn safe_member_returns_the_projected_loans_before_dropping_the_temporary_parent() {
+    let text = "class User(val score: Int)\nclass Holder(val user: User?)\nclass Outer(val holder: Holder)\nfun make(): Outer = Outer(Holder(User(7)))\nfun entry() { val score = (((make()).holder).user)?.score }";
+    for lower in [single, unit] {
+        let program = lower(text).unwrap();
+        verify_program(&program).unwrap();
+        let entry = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".entry."))
+            .unwrap();
+        let ops = || entry.instructions.iter().map(|i| &i.operation);
+        assert_eq!(
+            ops()
+                .filter(|op| matches!(op, Operation::DirectCall { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            ops()
+                .filter(|op| matches!(op, Operation::Drop { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(
+            ops()
+                .filter(|op| matches!(op, Operation::SharedHeapFieldLoan { .. }))
+                .count(),
+            3
+        );
+        let branch = entry
+            .blocks
+            .iter()
+            .find_map(|b| match &b.terminator.as_ref()?.kind {
+                TerminatorKind::NullableLoanBranch {
+                    when_null,
+                    when_non_null,
+                    ..
+                } => Some((when_null, when_non_null)),
+                _ => None,
+            })
+            .expect("the nullable field stays borrowed");
+        let join = |edge: &Edge| {
+            let block = entry.block(edge.target).unwrap();
+            let TerminatorKind::Branch(next) = &block.terminator.as_ref().unwrap().kind else {
+                panic!("both read paths must reach the same cleanup");
+            };
+            next.target
+        };
+        assert_eq!(join(branch.0), join(branch.1));
+        let cleanup = entry
+            .block(join(branch.0))
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|id| &entry.instruction(*id).unwrap().operation)
+            .collect::<Vec<_>>();
+        assert!(
+            matches!(
+                cleanup.as_slice(),
+                [
+                    Operation::BorrowEnd { .. },
+                    Operation::BorrowEnd { .. },
+                    Operation::BorrowEnd { .. },
+                    Operation::Drop { .. }
+                ]
+            ),
+            "{cleanup:?}"
+        );
+    }
+}
+
+#[test]
 fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_presence() {
     let text = "class Token(val n: Int)\nfun consume(own source: Token?) { if (source == null) { println(\"null\") } else { println(\"present\") } }\nfun entry() { val source: Token? = null; consume(source) }";
     for (label, program) in [("single", single(text)), ("unit", unit(text))] {
