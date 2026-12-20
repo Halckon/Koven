@@ -1179,3 +1179,6 @@
 - [SPEC-1129](1129-v2-linear-and-prior-move-contract.md)：v2 `linear_diagnostics`、`prior_move` 与 `loop_order` 契约验证
 - [SPEC-1130](1130-v2-cleanup-uniform-conditional-contract.md)：v2 `uniform_returns` 与 `conditional_returns` 契约验证
 - [SPEC-1131](1131-v2-cleanup-origins-contract.md)：v2 `cleanup::return_resources` 来源并集与摘要一致性契约验证
+- [SPEC-1132](1132-v2-ownership-borrows-and-fields-contract.md)：v2 `ownership::check_flow` 借用与字段交互契约验证
+- [SPEC-1133](1133-v2-cleanup-flags-and-verify-contract.md)：v2 `cleanup::verify` 与 `dag_flags`/`flow_flags`/`return_flags` 契约验证
+- [SPEC-1134](1134-v2-field-reborrow-and-values-contract.md)：v2 `field_reborrow` 与 `field_values` 诊断及排列契约验证

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，941 份）"]
+subgraph Garchive["已完成（archive，944 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -950,6 +950,9 @@ subgraph Garchive["已完成（archive，941 份）"]
   S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
   S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
   S1131["S1131<br/>v2 cleanup::return_resources 来源并集与摘要一致性契约验证"]
+  S1132["S1132<br/>v2 ownership::check_flow 借用与字段交互契约验证"]
+  S1133["S1133<br/>v2 cleanup::verify 与 dag_flags/flow_flags/return_flags 契约验证"]
+  S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3465,6 +3468,9 @@ S1044 --> S1045
 | SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
 | SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
 | SPEC-1131 | archive | [1131-v2-cleanup-origins-contract.md](1131-v2-cleanup-origins-contract.md) |
+| SPEC-1132 | archive | [1132-v2-ownership-borrows-and-fields-contract.md](1132-v2-ownership-borrows-and-fields-contract.md) |
+| SPEC-1133 | archive | [1133-v2-cleanup-flags-and-verify-contract.md](1133-v2-cleanup-flags-and-verify-contract.md) |
+| SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
