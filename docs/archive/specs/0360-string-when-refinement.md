@@ -158,7 +158,7 @@ Mac 的 `mixed_string_when` 定向（同 Targeted feature）8/8；本次未运�
 对应 [CI 40460863545](https://github.com/Halckon/Koven/actions/runs/40460863545)，
 macOS 与 Ubuntu 的 Targeted Tests 和 CI Passed 均成功。
 
-[主干联合核验](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)的两个宿主各逐名核对 19 项。
+[主干联合核验](0567-v1-release-evidence.md#主干-c073a0695-联合核验)的两个宿主各逐名核对 19 项。
 原测试模块已移至 [nullable_map_consume_fixture_tests.rs](../../../crates/lang-codegen/src/ssa/nullable_map_consume_fixture_tests.rs)
 内的 `refine_string_when_tests`，10 项包含 p41 原文件、求值次序、借用来源与早退清理。
 [混合调用](../../../crates/lang-codegen/src/ssa/refine_subset_tests/mixed_string_when.rs) 8 项

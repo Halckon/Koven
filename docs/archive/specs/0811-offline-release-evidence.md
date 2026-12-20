@@ -7,7 +7,7 @@
 | 状态 | done |
 | 所属 Phase | 6 |
 | 基点 | `9ffb63d766cabfa755d38098b565d8d33eedc2f5` |
-| 前置 Spec | [0567](../../specs/active/0567-v1-release-evidence.md)、[0805](0805-preview-offline-verification.md)、[0807](0807-conformance-entry-command-evidence.md)、[0808](0808-conformance-project-transform-evidence.md)、[0809](0809-conformance-abort-oracle.md) |
+| 前置 Spec | [0567](0567-v1-release-evidence.md)、[0805](0805-preview-offline-verification.md)、[0807](0807-conformance-entry-command-evidence.md)、[0808](0808-conformance-project-transform-evidence.md)、[0809](0809-conformance-abort-oracle.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 ## 使用

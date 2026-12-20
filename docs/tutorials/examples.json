@@ -754,12 +754,12 @@
       },
       "artifact": {
         "exit": 0,
-        "stdout": "true false true\ntrue false\n2\n1\ntrue false\n",
+        "stdout": "true false true\ntrue false\n2\n1\ntrue false\ntrue false false\n",
         "stderr": ""
       },
       "run": {
         "exit": 0,
-        "stdout": "true false true\ntrue false\n2\n1\ntrue false\n",
+        "stdout": "true false true\ntrue false\n2\n1\ntrue false\ntrue false false\n",
         "stderr": ""
       }
     },

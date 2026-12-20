@@ -222,7 +222,7 @@ macOS、Ubuntu 的 Targeted Tests 和 CI Passed 均成功。上述复验记录�
 [PR 912](https://github.com/Halckon/Koven/pull/912)，头 `a39c2da27c19a02526db2e8ff7ad5fd7ef0f4271` 的
 [CI 50097865943](https://github.com/Halckon/Koven/actions/runs/50097865943) 同样通过两个宿主和 CI Passed。
 
-逐名重读[主干双宿主日志](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
+逐名重读[主干双宿主日志](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
 两端均有 `string_when::` 前端集成测试 19 项、清理事实拒绝单测 1 项、未消费事实拒绝测试 1 项。
 另核对 `unit_borrow_string_binary_native_preserves_complete_bytes_and_source_reuse`、
 `borrowed_nullable_string_result_narrows_inside_a_nested_short_circuit` 和

@@ -28,7 +28,7 @@ Linux sanitizer 开关。在全部覆盖门通过后，Actions 核验还须取�
 
 ## 主干正式核验
 
-[主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 按四项内容开关完成[联合核验](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)，返回 0。
+[主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 按四项内容开关完成[联合核验](0567-v1-release-evidence.md#主干-c073a0695-联合核验)，返回 0。
 原始 Actions 回执中的 `preview_management_sha256` 在 macOS 与 Linux 下分别包含
 `managed.list.before.json`、`managed.list.after.json` 的完整 SHA-256，共四项。
 本项验收覆盖版本管理证据门，未执行版本发布。

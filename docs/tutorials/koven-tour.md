@@ -534,8 +534,9 @@ fun main(): Unit {
 传入普通 `class` 会报 L0161。未加上界的 `T` 也不能直接用 `==` 比较。
 
 下面的 `Sample` 按 `Double` 字段比较。正零和负零相等，NaN 与自身比较仍为假，
-所以第二行输出 `true false`。最后一行先比较两次测量，再把读数与缺测比较。
-两个 `Measured` 的读数相等。`Measured` 和 `Missing` 属于不同变体，即使读数为零也不会被当作缺测。
+所以第二行输出 `true false`。枚举先比较变体，再比较该变体的载荷。
+`Measured` 把读数装进 `Sample`，`Estimated` 直接携带 `Double`，两者都遵循相同的浮点比较规则。
+即使实测值和估计值都是零，`Measured` 和 `Estimated` 也不相等。两者都与缺测的 `Missing` 不同。
 
 ```koven equatable-bound
 fun <T : Equatable> same(left: T, right: T): Boolean = left == right
@@ -550,7 +551,7 @@ fun <T : Equatable> countOf(target: T, values: List<T>): Int {
 
 value class Point(val x: Int, val y: Int)
 value class Sample(val reading: Double)
-enum class Reading { Measured(value: Sample), Missing }
+enum class Reading { Measured(value: Sample), Estimated(value: Double), Missing }
 
 fun main(): Unit {
     println("${same(1, 1)} ${same("a", "b")} ${same(Point(1, 2), Point(1, 2))}")
@@ -561,6 +562,9 @@ fun main(): Unit {
     val zero = Reading.Measured(Sample(0.0))
     val minusZero = Reading.Measured(Sample(-0.0))
     println("${same(zero, minusZero)} ${same(zero, Reading.Missing)}")
+    val estimate = Reading.Estimated(0.0)
+    val unknown = Reading.Estimated(nan)
+    println("${same(estimate, Reading.Estimated(-0.0))} ${same(unknown, unknown)} ${same(zero, estimate)}")
 }
 ```
 

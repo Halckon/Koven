@@ -7,7 +7,7 @@
 | 状态 | done |
 | 所属 Phase | 4（sanitizer 证据），6（发布证据对账） |
 | 路线图 | [V1、V3](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 | [SPEC-0567](../../specs/active/0567-v1-release-evidence.md)、[SPEC-0812](0812-linux-program-sanitizer-evidence.md)、[SPEC-0857](0857-map-membership.md) |
+| 前置 | [SPEC-0567](0567-v1-release-evidence.md)、[SPEC-0812](0812-linux-program-sanitizer-evidence.md)、[SPEC-0857](0857-map-membership.md) |
 | 语言语义变更 | 无 |
 
 ## 背景

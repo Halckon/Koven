@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，928 份）"]
+subgraph Garchive["已完成（archive，931 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -551,6 +551,7 @@ subgraph Garchive["已完成（archive，928 份）"]
   S0564["S0564<br/>F6 第六十二片 type_checking/constant_evaluation 逻辑二元短路、负整数字面量直通与求值步进分流双轨证明"]
   S0565["S0565<br/>F6 第六十三片 type_checking/map_iteration 与 map_iteration_validation 构造器双射、来源一致性及分量校验双轨证明"]
   S0566["S0566<br/>F6 第六十四片 declaration_index 顶层普通函数准入、函数形态投影与签名终点短路解析双轨证明"]
+  S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0568["S0568<br/>F6 第六十六片 lang-lsp/semantic_tokens 增量 Delta 编码、差异窗口缩放与符号分类双轨证明"]
   S0569["S0569<br/>F6 第六十七片 lang-lsp/rename 偏移平移短路、编辑区间非重叠与切片边界双轨证明"]
   S0570["S0570<br/>Result 丢弃诊断"]
@@ -937,11 +938,12 @@ subgraph Garchive["已完成（archive，928 份）"]
   S1100["S1100<br/>非空断言操作数提前退出"]
   S1101["S1101<br/>后续实参提前退出时归还 clone 结果的借用"]
   S1102["S1102<br/>下标提前退出时保留 MoveOnly 元素"]
+  S1107["S1107<br/>顺序容器字段下标的部分分支退出"]
+  S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
@@ -3054,6 +3056,7 @@ S1044 --> S1045
 | SPEC-0564 | archive | [0564-f6-constant-evaluation-machine-proof.md](0564-f6-constant-evaluation-machine-proof.md) |
 | SPEC-0565 | archive | [0565-f6-map-iteration-machine-proof.md](0565-f6-map-iteration-machine-proof.md) |
 | SPEC-0566 | archive | [0566-f6-declaration-index-machine-proof.md](0566-f6-declaration-index-machine-proof.md) |
+| SPEC-0567 | archive | [0567-v1-release-evidence.md](0567-v1-release-evidence.md) |
 | SPEC-0568 | archive | [0568-f6-lsp-semantic-tokens-machine-proof.md](0568-f6-lsp-semantic-tokens-machine-proof.md) |
 | SPEC-0569 | archive | [0569-f6-lsp-rename-machine-proof.md](0569-f6-lsp-rename-machine-proof.md) |
 | SPEC-0570 | archive | [0570-result-must-use.md](0570-result-must-use.md) |
@@ -3440,9 +3443,10 @@ S1044 --> S1045
 | SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
 | SPEC-1101 | archive | [1101-v1-temporary-clone-arguments.md](1101-v1-temporary-clone-arguments.md) |
 | SPEC-1102 | archive | [1102-v1-diverging-move-only-element-index.md](1102-v1-diverging-move-only-element-index.md) |
+| SPEC-1107 | archive | [1107-v1-field-index-branch-exit.md](1107-v1-field-index-branch-exit.md) |
+| SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
-| SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |

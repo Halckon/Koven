@@ -148,7 +148,7 @@ environment 会在遍历前返回内部错误。
 ## Compilation-unit 类型链
 `type_checking::compilation_unit` 保留原身份门，按稳定 root/path 对齐一次 AST 借用供签名与 body 共享；先冻结全 unit 签名图，再检查 body：
 1. 收集 classifier、type parameter、field、variant、top-level/member/companion callable 与常量签名；
-2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。签名与构造的 `Equatable` 上界接受可空整数、Boolean、Char、Float、Double 和 String。Copyable 值类中的[闭合泛型枚举字段](../archive/specs/1069-v1-concrete-enum-field-equality.md)按实际整数、Boolean 和 Char 载荷判等。[可空值类或枚举字段](../archive/specs/1075-v1-optional-equatable-fields.md)在外层 Copyable 值类判等时复用非空字段的结构检查，Map 键准入独立。[枚举的等值上界](../archive/specs/1091-v1-enum-equatable-bounds.md)按实际载荷判断，支持含浮点字段的内联值类和只展开一次的标量子枚举。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。
+2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。签名与构造的 `Equatable` 上界接受可空整数、Boolean、Char、Float、Double 和 String。Copyable 值类中的[闭合泛型枚举字段](../archive/specs/1069-v1-concrete-enum-field-equality.md)按实际整数、Boolean 和 Char 载荷判等。[可空值类或枚举字段](../archive/specs/1075-v1-optional-equatable-fields.md)在外层 Copyable 值类判等时复用非空字段的结构检查，Map 键准入独立。[枚举的等值上界](../archive/specs/1091-v1-enum-equatable-bounds.md)按实际载荷判断，支持含浮点字段的内联值类和只展开一次的标量子枚举。非泛型 Copyable 枚举作为比较根时，[直接浮点载荷](../archive/specs/1108-v1-enum-floating-payload-equality.md)也支持等值比较与 Equatable 上界。先比较变体，再按字段类型比较活动载荷。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。
 3. 按稳定 source/declaration 顺序检查 initializer 和 callable body；
 4. 发布 source-qualified call、construction、projection、container、Rc、nullable、assignment、lambda、
    receiver、control-flow 和插值计划，计划保留文本、标准 Display 转换与提前退出步骤，供所有权清理消费；

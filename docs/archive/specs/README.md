@@ -1166,3 +1166,6 @@
 - [SPEC-0935](0935-enum-payload-consume.md)：MoveOnly enum 的消费式匹配
 - [SPEC-1101](1101-v1-temporary-clone-arguments.md)：后续实参提前退出时归还 clone 结果的借用
 - [SPEC-1102](1102-v1-diverging-move-only-element-index.md)：下标提前退出时保留 MoveOnly 元素
+- [SPEC-0567](0567-v1-release-evidence.md)：v1 双宿主验收证据首片
+- [SPEC-1108](1108-v1-enum-floating-payload-equality.md)：直接携带浮点数的 Copyable 枚举判等
+- [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出

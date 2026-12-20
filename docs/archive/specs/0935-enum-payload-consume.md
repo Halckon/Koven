@@ -95,7 +95,7 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 
 ## 双宿主补验
 
-逐名核对[主干 c073a0695 的两个宿主](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
+逐名核对[主干 c073a0695 的两个宿主](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
 每端均有 `when_resource::tests::` 7 项、`enum_payload_consume::` 23 项（前端 6 项和原生 17 项），
 以及 `when_resource_prior_slots_exclude_aliases_and_duplicate_origins` 与
 `when_resource_bound_result_requires_both_real_inner_exits`，共 32 项通过。

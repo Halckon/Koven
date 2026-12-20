@@ -8,7 +8,7 @@
 | 所属 Phase | 6 |
 | 基点 | `ae329ae25ac2f08a2c4b82f64d23bd47a553fb88` |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0345](0345-preview-version-manager.md)、[SPEC-0567](../../specs/active/0567-v1-release-evidence.md) |
+| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0345](0345-preview-version-manager.md)、[SPEC-0567](0567-v1-release-evidence.md) |
 
 ## 合同
 
@@ -80,4 +80,4 @@ Linux 安装与离线复核共享同一个 `ldd` 解析器，每个依赖名称�
 从 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 下载 `c073a0695` 的两份 Preview 包和两份独立安装记录。
 `python3 scripts/check_preview_release.py` 按两宿主原件核查包、示例、实际加载依赖与各 12 条命令，
 退出 0，回执 SHA-256 为 `1d22f92d329378611dc7a8112b22bfec8c5df9f49fea305fdc0c94fdac3e7301`。
-同提交 Actions 来源与四开关结果见[联合核验](../../specs/active/0567-v1-release-evidence.md#主干-c073a0695-联合核验)。本项覆盖离线验收，正式发布另计。
+同提交 Actions 来源与四开关结果见[联合核验](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。本项覆盖离线验收，正式发布另计。

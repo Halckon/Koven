@@ -8,11 +8,10 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 928 份"))
+ARCH(("已完成<br/>archive 931 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
-  S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
@@ -54,7 +53,6 @@ ARCH --> S1045
 |---|---|---|
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](active/0392-compiler-layered-review.md) |
-| SPEC-0567 | active | [0567-v1-release-evidence.md](active/0567-v1-release-evidence.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](active/0927-net0-socket-owner-adapter.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](active/1033-net3-scoped-ipv6.md) |
@@ -67,4 +65,4 @@ ARCH --> S1045
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（928 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（931 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
