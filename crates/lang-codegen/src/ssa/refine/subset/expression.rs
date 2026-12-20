@@ -27,7 +27,7 @@ impl Checker<'_, '_> {
         };
         let floating = matches!(self.kind(target_ty),
             Some(UnitTypeKind::Builtin(kind)) if crate::ssa::lowering_support::is_float_builtin(*kind));
-        let inout = !floating && self.parameter_mode(symbol) == Some(ParameterMode::Inout);
+        let inout = self.parameter_mode(symbol) == Some(ParameterMode::Inout);
         if !self.known.contains(&symbol)
             || self.callables.contains(&symbol)
             || self.for_borrowed.contains(&symbol)

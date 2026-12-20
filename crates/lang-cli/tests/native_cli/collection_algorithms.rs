@@ -879,3 +879,40 @@ fun main() { val xs = listOf(7, 8); println("${generated(xs.take(2))[1]}") }
 "#,
     );
 }
+
+#[test]
+fn mutating_sequence_map_supports_floating_compound_assignment_accumulators() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun bump(inout acc: Double, step: Double) {
+    acc += step
+    acc *= 2.0
+}
+fun main() {
+    val xs = listOf(1.5, 2.5, 4.0)
+    var total = 0.0
+    val ys = xs.drop(1).map { x ->
+        total += x
+        x * 2.0
+    }
+    var arr = Array<Float>(2) { i -> if (i == 0) 1.0f else 2.5f }
+    var fsum = 0.0f
+    val zs = arr.map { x ->
+        fsum += x
+        x + 0.5f
+    }
+    val ml = mutableListOf(0.5, 1.5)
+    var msum = 1.0
+    val ws = ml.map { x ->
+        msum += x
+        x >= 1.0
+    }
+    bump(&msum, 0.5)
+    if (ys[0] == 5.0 && ys[1] == 8.0 && total == 6.5 && zs[0] == 1.5f && zs[1] == 3.0f && fsum == 3.5f && !ws[0] && ws[1] && msum == 7.0) {
+        println("ok")
+    }
+}
+"#,
+        b"ok\n",
+    );
+}

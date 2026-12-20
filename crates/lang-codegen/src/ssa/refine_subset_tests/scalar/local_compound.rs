@@ -92,3 +92,57 @@ fun main(): Unit {
     let output = crate::native_tests::emit_link_and_run("inout-compound-refine.ko", source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"ok\n");
 }
+
+#[test]
+fn inout_floating_compound_assignment_reads_computes_and_mutates_the_loan() {
+    use crate::ssa::model::Operation;
+
+    let source = r#"
+fun f(inout x: Double, delta: Double): Unit {
+    x += delta
+    x *= 2.0
+    x -= 1.0
+    x /= 2.0
+    x %= 3.0
+}
+fun bumpFloat(inout y: Float, delta: Float): Unit {
+    y += delta
+    y *= 2.0f
+}
+fun main(): Unit {
+    var a = 2.0
+    f(&a, 1.5)
+    var b = 1.5f
+    bumpFloat(&b, 0.5f)
+    if (a == 0.0 && b == 4.0f) {
+        println("ok")
+    }
+}
+"#;
+    let (result, routed) = route(source);
+    let program = result.expect("inout floating compound assignment must lower");
+    assert!(
+        routed,
+        "inout floating compound assignment must route through refine"
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".f.d"))
+        .unwrap();
+    assert_eq!(
+        f.instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::LoanMutate { .. }))
+            .count(),
+        5
+    );
+    let output =
+        crate::native_tests::emit_link_and_run("inout-float-compound-refine.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(
+        &output, b"ok
+",
+    );
+}
