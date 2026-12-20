@@ -1,9 +1,10 @@
 //! Per-edge availability of lowered Copyable nullable payloads.
-use lang_frontend::{name_resolution::UnitSymbolId, source::Span};
+use lang_frontend::{name_resolution::UnitSymbolId, source::Span, type_checking::UnitTypeId};
 
 use super::Builder;
 use crate::ssa::{
-    lowering_support::LoweringError,
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::EntityType,
     refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
@@ -55,5 +56,38 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: value }, vec![target], span)?;
         self.narrowed.entry(block).or_default().insert(symbol);
         Ok(())
+    }
+
+    pub(super) fn narrowed_or_copyable_read(
+        &mut self,
+        symbol: UnitSymbolId,
+        expected: UnitTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        if self.symbol_type(symbol) != Some(expected)
+            && let Some(slot) = self.narrowed_value(symbol)
+        {
+            self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span)
+        } else {
+            self.copyable_read(symbol, span)
+        }
+    }
+
+    /// A Copyable binding or Borrow parameter read by value.
+    pub(super) fn copyable_read(
+        &mut self,
+        symbol: UnitSymbolId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        if let Some(loan) = self.borrowed.get(&symbol).copied() {
+            let EntityType::Loan { target, .. } = self.body.slots[loan.0] else {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            };
+            return self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span);
+        }
+        self.bindings
+            .get(&symbol)
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
     }
 }

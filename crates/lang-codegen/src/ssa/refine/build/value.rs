@@ -454,8 +454,11 @@ impl Builder<'_, '_> {
                         let symbol = self.reference(receiver_span)?;
                         match self.borrowed.get(&symbol).copied() {
                             Some(loan)
-                                if let EntityType::Loan { kind, .. } = self.body.slots[loan.0]
-                                    && (kind == LoanKind::Shared || non_null_use.is_none()) =>
+                                if non_null_use.is_none()
+                                    && matches!(
+                                        self.body.slots[loan.0],
+                                        EntityType::Loan { .. }
+                                    ) =>
                             {
                                 loan
                             }

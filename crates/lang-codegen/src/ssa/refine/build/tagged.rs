@@ -443,7 +443,7 @@ impl Builder<'_, '_> {
                     Expression::This => self.this_value_of(root, receiver_span)?,
                     Expression::Name => {
                         let symbol = self.reference(receiver_span)?;
-                        self.copyable_read(symbol, receiver_span)?
+                        self.narrowed_or_copyable_read(symbol, root, receiver_span)?
                     }
                     _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
                 };
@@ -536,20 +536,6 @@ impl Builder<'_, '_> {
             ),
             EntityType::Place(_) => Err(error(LoweringErrorKind::InvalidModel, span)),
         }
-    }
-
-    /// A Copyable binding or Borrow parameter read by value.
-    fn copyable_read(&mut self, symbol: UnitSymbolId, span: Span) -> Result<Slot, LoweringError> {
-        if let Some(loan) = self.borrowed.get(&symbol).copied() {
-            let EntityType::Loan { target, .. } = self.body.slots[loan.0] else {
-                return Err(error(LoweringErrorKind::InvalidModel, span));
-            };
-            return self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span);
-        }
-        self.bindings
-            .get(&symbol)
-            .copied()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
     }
 }
 

@@ -18,6 +18,8 @@ mod nullable_elvis_extended;
 mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
+#[path = "native_cli/nullable_when_copyable.rs"]
+mod nullable_when_copyable;
 #[path = "native_cli/safe_member.rs"]
 mod safe_member;
 

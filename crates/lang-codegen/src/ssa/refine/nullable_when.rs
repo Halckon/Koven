@@ -19,7 +19,7 @@ use lang_frontend::{
     },
     parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition, WhenEntry},
     type_checking::{
-        BuiltinType, CallableResultSource, CompilationUnitTypes, ExpressionCategory,
+        BuiltinType, CallableResultSource, CompilationUnitTypes, Copyability, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, NullableWhenSubjectCategory, ParameterMode,
         UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitNullableWhenDescriptor,
         UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
@@ -338,14 +338,32 @@ pub(super) fn source<'i, 'a>(
     {
         return Err(missing());
     }
-    let copyable_scalar = inputs
-        .concrete(descriptor.inner_type())
-        .is_some_and(|inner| {
-            matches!(inputs.typed.types().get(inner), Some(UnitTypeKind::Builtin(builtin))
-            if *builtin == BuiltinType::Boolean
-                || super::subset::integer(*builtin)
-                || crate::ssa::lowering_support::is_float_builtin(*builtin))
-        });
+    let copyable_scalar =
+        inputs
+            .concrete(descriptor.inner_type())
+            .is_some_and(|inner| match inputs.typed.types().get(inner) {
+                Some(UnitTypeKind::Builtin(builtin)) => {
+                    *builtin == BuiltinType::Boolean
+                        || *builtin == BuiltinType::Char
+                        || super::subset::integer(*builtin)
+                        || crate::ssa::lowering_support::is_float_builtin(*builtin)
+                }
+                Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                    inputs.typed.copyability(inner) == Copyability::Copyable
+                        && inputs
+                            .typed
+                            .signatures()
+                            .declaration(*declaration)
+                            .and_then(|sig| sig.nominal())
+                            .is_some_and(|nominal| {
+                                matches!(
+                                    nominal.kind(),
+                                    NominalKind::ValueClass | NominalKind::EnumClass
+                                )
+                            })
+                }
+                _ => false,
+            });
     let mut operands = Vec::new();
     let mut current = descriptor.subject();
     loop {

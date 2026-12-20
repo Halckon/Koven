@@ -361,3 +361,46 @@ fun entry(): Unit { val subject: Node? = Node(); scan(subject) }
         );
     }
 }
+
+#[test]
+fn copyable_char_value_class_and_enum_nullable_when_route_through_refine() {
+    for source in [
+        r#"
+fun f(c: Char?): Int = when (c) {
+    null -> -1
+    else -> if (c == 'a') { 1 } else { 2 }
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int = when (p) {
+    null -> -1
+    else -> p.x + p.y
+}
+"#,
+        r#"
+enum class Code { Empty, Value(v: Int) }
+fun f(c: Code?): Int = when (c) {
+    null -> -1
+    else -> when (c) {
+        is Code.Empty -> 0
+        is Code.Value -> c.v
+    }
+}
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
