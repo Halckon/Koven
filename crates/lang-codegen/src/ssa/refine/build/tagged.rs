@@ -139,7 +139,7 @@ impl Builder<'_, '_> {
             {
                 self.required_unit(value_expression)
             } else {
-                self.required(value_expression)
+                self.with_expected_nullable(param_ty, span, |this| this.required(value_expression))
             };
             let Some(value) = value? else {
                 return Ok(Lowered::Diverged);

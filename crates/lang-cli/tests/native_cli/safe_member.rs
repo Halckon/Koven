@@ -716,3 +716,43 @@ fun main(): Unit {
         b"",
     );
 }
+
+#[test]
+fn constructor_null_literal_arguments_run_on_both_entries() {
+    let source = r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+class Holder(val inner: Point?, val tag: String?)
+enum class Opt { Some(tag: String?, p: Point?) }
+
+fun readOpt(o: Opt): Int = when (o) {
+    is Opt.Some -> {
+        val p = o.p
+        p?.x ?: -3
+    }
+}
+
+fun main(): Unit {
+    val o1: Outer? = Outer(null)
+    val o2: Outer? = Outer(Point(12, 34))
+    println("${o1?.inner?.x ?: -1} ${o2?.inner?.x ?: -1}")
+    val h = Holder(null, null)
+    val tagNull = if (h.tag == null) -9 else 1
+    println("${h.inner?.x ?: -2} ${tagNull}")
+    val e1 = Opt.Some(null, null)
+    val e2 = Opt.Some("ok", Point(55, 0))
+    println("${readOpt(e1)} ${readOpt(e2)}")
+    val b = Box(Outer(null))
+    println("${b.value.inner?.x ?: -4}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1 12
+-2 -9
+-3 55
+-4
+",
+        b"",
+    );
+}

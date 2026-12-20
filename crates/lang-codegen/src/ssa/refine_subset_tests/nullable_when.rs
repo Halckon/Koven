@@ -461,3 +461,60 @@ fun f(inout p: Point): Int = p?.y ?: -6
         }
     }
 }
+
+#[test]
+fn constructor_null_literal_arguments_route_through_refine() {
+    for source in [
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(): Int {
+    val o = Outer(null)
+    return o.inner?.x ?: -1
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+class Holder(val inner: Point?)
+fun f(): Int {
+    val h = Holder(null)
+    return h.inner?.x ?: -2
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+enum class Opt { Some(tag: String?, p: Point?) }
+fun f(): Int {
+    val o = Opt.Some(null, null)
+    return when (o) {
+        is Opt.Some -> {
+            val p = o.p
+            p?.x ?: -3
+        }
+    }
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(): Int {
+    val b = Box(Outer(null))
+    return b.value.inner?.x ?: -4
+}
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}

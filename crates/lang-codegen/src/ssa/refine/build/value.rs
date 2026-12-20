@@ -291,10 +291,14 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required_element(value_expression)? else {
+            let param_ty = self.c(argument.parameter_type());
+            let Some(value) = self.with_expected_nullable(param_ty, span, |this| {
+                this.required_element(value_expression)
+            })?
+            else {
                 return Ok(Lowered::Diverged);
             };
-            let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            let value = self.adapt(value, value_expression, param_ty)?;
             let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);
