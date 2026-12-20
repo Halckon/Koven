@@ -7,7 +7,7 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{UnitDropPoint, UnitDropTarget},
-    parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart, VariableKind},
+    parser::{BinaryOperator, Expression, Item, LiteralKind, Statement, StringPart, VariableKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
         ParameterMode, UnitAggregateProjectionKind, UnitCallTarget, UnitExpressionId, UnitTypeId,
@@ -127,7 +127,7 @@ pub(super) fn returning_scalar_parameter(
 }
 
 /// A Copyable join using an existing nullable representation and a checked fallback:
-/// a parameter, a local slot, a completed Map lookup, or a checked `getOrNull`.
+/// a parameter, a local slot, a field, a lookup, or a completed nullable call.
 pub(super) fn copyable_value_join(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
@@ -137,32 +137,13 @@ pub(super) fn copyable_value_join(
 ) -> Option<UnitTypeId> {
     let ast = inputs.parsed.ast();
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ungroup = |mut expr| {
-        while let Expression::Group { expression } = ast.expressions().get(expr).ok()?.payload() {
-            expr = *expression;
-        }
-        Some(expr)
-    };
+    let ungroup =
+        |expr| crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).ok();
     let signed_integer_literal = |expr| {
-        let Some(expr) = ungroup(expr) else {
-            return false;
-        };
-        let Ok(node) = ast.expressions().get(expr) else {
-            return false;
-        };
-        let Expression::Prefix {
-            operator: PrefixOperator::Plus | PrefixOperator::Minus,
-            operand,
-            ..
-        } = node.payload()
-        else {
-            return false;
-        };
-        ungroup(*operand).is_some_and(|operand| {
-            ast.expressions().get(operand).is_ok_and(|node| {
-                matches!(node.payload(), Expression::Literal(LiteralKind::Integer(_)))
-            })
-        })
+        matches!(
+            ungroup(expr).and_then(|root| position::signed_literal(inputs, root)),
+            Some(LiteralKind::Integer(_))
+        )
     };
     let is_scalar = |kind: &UnitTypeKind| {
         matches!(kind, UnitTypeKind::Builtin(builtin)
@@ -175,8 +156,10 @@ pub(super) fn copyable_value_join(
     let types = inputs.typed.types();
     let kind = types.get(payload)?;
     let scalar = is_scalar(kind);
-    let integer = matches!(kind, UnitTypeKind::Builtin(builtin)
-        if crate::ssa::lowering_support::is_integer_builtin(*builtin));
+    let integer = |ty| {
+        matches!(types.get(ty), Some(UnitTypeKind::Builtin(builtin))
+            if crate::ssa::lowering_support::is_integer_builtin(*builtin))
+    };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
         || types.get(wrapper) != Some(&UnitTypeKind::Nullable(payload))
@@ -204,6 +187,7 @@ pub(super) fn copyable_value_join(
     };
     let source = ungroup(left)?;
     let map_lookup = inputs.typed.map_get(at(source));
+    let indexed_lookup = inputs.typed.container_get_or_null(at(source));
     let mut local_slot = false;
     let field_projection = lookup_payload_supported()
         && inputs
@@ -214,8 +198,24 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(projection.ty()) == Some(wrapper)
                     && inputs.typed.expression_falls_through(at(left)) == Some(true)
             });
+    // The validated operation fixes the receiver and target types, including
+    // float-to-integer and Int-to-Char conversions. Reuse its nullable result.
+    let nullable_operation = scalar
+        && inputs
+            .typed
+            .integer_operation(at(source))
+            .is_some_and(|op| {
+                op.expression() == at(source)
+                    && op.kind().has_nullable_result()
+                    && inputs.concrete(op.result_type()) == Some(wrapper)
+            });
+    if nullable_operation && !inputs.typed.expression_falls_through(at(left))? {
+        // An operand may return before the operation can produce a nullable value.
+        return Some(payload);
+    }
     let call_temporary = lookup_payload_supported()
-        && (copyable_call_temporary(inputs, source, left, wrapper)
+        && (copyable_call_temporary(inputs, source, left, wrapper, true)
+            || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
             || inputs
@@ -225,7 +225,7 @@ pub(super) fn copyable_value_join(
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
         // lowering 求值一次，结果是自有的 Copyable 可空值，汇合不需要额外清理。
-    } else if let Some(lookup) = inputs.typed.container_get_or_null(at(source)) {
+    } else if let Some(lookup) = indexed_lookup {
         if !lookup_payload_supported()
             || lookup.expression() != at(source)
             || inputs.concrete(lookup.result_type()) != Some(wrapper)
@@ -269,11 +269,21 @@ pub(super) fn copyable_value_join(
                     && signed_integer_literal(right))
                 .then_some(payload);
             }
-            let RefineBody::Expression(body) = inputs.body else {
-                return None;
-            };
-            if ungroup(body)? != expression
-                || inputs.return_type != payload
+            // Only follow the returned value's Elvis chain, never a nested
+            // argument, initializer or arithmetic operand.
+            let mut tail = ungroup(position::direct_return_value(inputs)?)?;
+            while tail != expression {
+                let Expression::Binary {
+                    operator: BinaryOperator::Elvis,
+                    right,
+                    ..
+                } = ast.expressions().get(tail).ok()?.payload()
+                else {
+                    return None;
+                };
+                tail = ungroup(*right)?;
+            }
+            if inputs.return_type != payload
                 || !inputs
                     .parameters
                     .iter()
@@ -293,13 +303,30 @@ pub(super) fn copyable_value_join(
         return None;
     }
     // The fallback cannot move or rebind any of the caller's locals.
+    let scalar_fallback = map_lookup.is_some()
+        || (indexed_lookup.is_some() && scalar)
+        || local_slot
+        || call_temporary
+        || field_projection;
     let source = ungroup(right)?;
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
+        // Both callers check the inner join recursively. Its left side now runs
+        // conditionally too, so it must leave the caller's storage untouched.
+        Expression::Binary {
+            left,
+            operator: BinaryOperator::Elvis,
+            right,
+            ..
+        } if scalar
+            && inputs.typed.expression_falls_through(at(*left)) == Some(true)
+            && inputs.typed.expression_falls_through(at(*right)) == Some(true)
+            && position::nested_scalar_source(inputs, ungroup(*left)?) =>
+        {
+            Some(payload)
+        }
         Expression::Prefix { .. }
-            if (map_lookup.is_some() || local_slot || call_temporary || field_projection)
-                && integer
-                && signed_integer_literal(source) =>
+            if scalar_fallback && integer(payload) && signed_integer_literal(source) =>
         {
             Some(payload)
         }
@@ -313,9 +340,7 @@ pub(super) fn copyable_value_join(
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
-            let scalar_arguments =
-                (map_lookup.is_some() || local_slot || call_temporary || field_projection)
-                    && scalar_call_arguments(inputs, source);
+            let scalar_arguments = scalar_fallback && scalar_call_arguments(inputs, source);
             // Reuse ordinary call lowering for a fresh borrowed String.
             // The normal planner must already close the borrow and retire
             // its temporary entirely inside the absent branch.
@@ -407,13 +432,14 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
             })
 }
 
-/// SPEC-0921: the left operand is a direct call to a top-level declaration whose owned
-/// result is exactly the Copyable nullable wrapper; its actuals are scalar reads.
+/// A direct call with a Copyable result. Only an unconditional operand can
+/// borrow a class root whose last use might retire it in the caller.
 fn copyable_call_temporary(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
     left: ExpressionId,
-    wrapper: UnitTypeId,
+    result: UnitTypeId,
+    allow_shared_class: bool,
 ) -> bool {
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let Some(call) = inputs.typed.call(at(source)) else {
@@ -427,9 +453,11 @@ fn copyable_call_temporary(
         && call.instance().type_arguments().is_empty()
         && !call.aborts()
         && call.result_source() == CallableResultSource::Owned
-        && call.return_type() == wrapper
+        && call.return_type() == result
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
+        && (call.arguments().is_empty()
+            || scalar_call_arguments(inputs, source)
+            || (allow_shared_class && position::shared_class_argument(inputs, source).is_some()))
 }
 
 pub(super) fn initialized_int_val(

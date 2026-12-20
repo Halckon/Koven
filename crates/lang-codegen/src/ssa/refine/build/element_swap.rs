@@ -198,13 +198,9 @@ impl Builder<'_, '_> {
             self.finish_drops(&replaced);
             return Ok(Lowered::Diverged);
         };
-        let index = if inout_array.is_some() {
-            // Capture a named index before any RHS call can update that binding.
-            self.snapshot_binding_if_name(index_expr, index)?
-        } else {
-            index
-        };
-        let Some(replacement) = self.required(value)? else {
+        // RHS calls can change the index binding for either a local or an inout receiver.
+        let index = self.snapshot_binding_if_name(index_expr, index)?;
+        let Some(replacement) = self.required_element(value)? else {
             let replaced =
                 self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
             self.finish_drops(&replaced);

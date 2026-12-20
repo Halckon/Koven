@@ -757,6 +757,7 @@ fn generated_container_requires_int_to_element_initializer_contract() {
             container: list,
             length: parameters[0],
             initializer,
+            arguments: Vec::new(),
         },
         &[list],
         &origin,

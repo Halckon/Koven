@@ -16,10 +16,8 @@ use super::{BodyChecker, UnitExpressionId, flow::FlowKey, when::WhenFlowDomain};
 
 #[derive(Clone)]
 pub(super) struct ActiveWhenFrame {
-    control: UnitExpressionId,
     subject: UnitExpressionId,
-    entry_index: usize,
-    body: UnitStatementId,
+    descriptor_arm: Option<(UnitExpressionId, usize, UnitStatementId)>,
     symbol: UnitSymbolId,
     generation: u64,
     nullable_type: UnitTypeId,
@@ -111,10 +109,12 @@ impl BodyChecker<'_> {
             return base;
         }
         self.active_nullable_whens.push(ActiveWhenFrame {
-            control: descriptor.expression(),
             subject: descriptor.subject(),
-            entry_index,
-            body: UnitStatementId::new(descriptor.expression().source_unit(), entry.body),
+            descriptor_arm: Some((
+                descriptor.expression(),
+                entry_index,
+                UnitStatementId::new(descriptor.expression().source_unit(), entry.body),
+            )),
             symbol,
             generation,
             nullable_type: descriptor.nullable_type(),
@@ -124,6 +124,32 @@ impl BodyChecker<'_> {
         base
     }
 
+    /// Ordinary String matches share the generation check without publishing
+    /// a two-arm descriptor or one of its ownership witnesses.
+    pub(super) fn push_string_when_frame(
+        &mut self,
+        subject: UnitExpressionId,
+        symbol: UnitSymbolId,
+        generation: u64,
+        nullable_type: UnitTypeId,
+        inner_type: UnitTypeId,
+    ) {
+        let Some(subject) =
+            self.nullable_when_reference(subject.source_unit(), subject.expression())
+        else {
+            return;
+        };
+        self.active_nullable_whens.push(ActiveWhenFrame {
+            subject,
+            descriptor_arm: None,
+            symbol,
+            generation,
+            nullable_type,
+            inner_type,
+            callable_depth: self.callable_loop_bases.len(),
+        });
+    }
+
     pub(super) fn record_nullable_when_use(
         &mut self,
         source: SourceUnitId,
@@ -131,20 +157,19 @@ impl BodyChecker<'_> {
         symbol: UnitSymbolId,
         nullable_type: UnitTypeId,
         inner_type: UnitTypeId,
-    ) {
-        let Some(reference) = self.nullable_when_reference(source, expression) else {
-            return;
-        };
+    ) -> Option<UnitExpressionId> {
+        let reference = self.nullable_when_reference(source, expression)?;
         let generation = self.flow_version(FlowKey::Symbol(symbol));
-        let Some(frame) = self.active_nullable_whens.iter().rev().find(|frame| {
+        let frame = self.active_nullable_whens.iter().rev().find(|frame| {
             frame.symbol == symbol
                 && frame.generation == generation
                 && generation != u64::MAX
                 && frame.nullable_type == nullable_type
                 && frame.inner_type == inner_type
                 && frame.callable_depth == self.callable_loop_bases.len()
-        }) else {
-            return;
+        })?;
+        let Some((control, entry_index, body)) = frame.descriptor_arm else {
+            return Some(frame.subject);
         };
         self.parts
             .nullable
@@ -152,15 +177,16 @@ impl BodyChecker<'_> {
             .push(UnitNullableWhenUseWitness {
                 expression: UnitExpressionId::new(source, expression),
                 reference,
-                control: frame.control,
+                control,
                 subject: frame.subject,
-                entry_index: frame.entry_index,
-                body: frame.body,
+                entry_index,
+                body,
                 symbol,
                 source_generation: generation,
                 nullable_type,
                 inner_type,
             });
+        None
     }
 
     fn nullable_when_reference(

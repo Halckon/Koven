@@ -49,15 +49,13 @@ impl BodyChecker<'_> {
                 .rejected_iteration_headers
                 .push(UnitStatementId::new(source_unit, statement));
         }
-        self.check_repeating_flow(source_unit, None, body, return_type, return_span, true)?;
-        if header_is_valid
-            && let Some([key_binding, value_binding]) = symbols
-            && let Some(kind) = MapIterationKind::from_constructor(constructor)
-        {
-            self.parts
-                .map_descriptors
-                .iterations
-                .push(UnitMapIterationDescriptor {
+        let descriptor = match (
+            header_is_valid,
+            symbols,
+            MapIterationKind::from_constructor(constructor),
+        ) {
+            (true, Some([key_binding, value_binding]), Some(kind)) => {
+                Some(UnitMapIterationDescriptor {
                     statement: UnitStatementId::new(source_unit, statement),
                     source: UnitExpressionId::new(source_unit, source),
                     source_type,
@@ -66,7 +64,25 @@ impl BodyChecker<'_> {
                     value_type,
                     key_binding,
                     value_binding,
-                });
+                })
+            }
+            _ => None,
+        };
+        if let Some(descriptor) = &descriptor {
+            self.active_map_presence.push((
+                *descriptor,
+                self.callable_loop_bases.len(),
+                self.loop_depth + 1,
+            ));
+        }
+        let checked =
+            self.check_repeating_flow(source_unit, None, body, return_type, return_span, true);
+        if let Some(descriptor) = descriptor {
+            self.active_map_presence.pop();
+            checked?;
+            self.parts.map_descriptors.iterations.push(descriptor);
+        } else {
+            checked?;
         }
         Ok(())
     }

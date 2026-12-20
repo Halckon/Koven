@@ -5,9 +5,9 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitSymbolId,
     ownership_checking::UnitShortCircuitRhs,
-    parser::{BinaryOperator, Expression, Item, PrefixOperator, Statement},
+    parser::{BinaryOperator, Expression, PrefixOperator, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitStatementId, UnitTypeKind},
+    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeKind},
 };
 
 use super::super::{Checker, RefineInputs, accepts_with_loop_route};
@@ -128,6 +128,28 @@ impl Checker<'_, '_> {
             )
         });
         let mut result = [BTreeSet::new(), BTreeSet::new()];
+        if let Some((fact, statement)) = self.inputs.typed.map_value_presence(id) {
+            use lang_frontend::ownership_checking::MapIterationComponent;
+            let descriptor = self.inputs.typed.map_iteration(statement)?;
+            let plan = self.inputs.owned.map_iteration(statement)?;
+            let value = plan.loan(MapIterationComponent::Value);
+            if !boolean
+                || !self.known.contains(&fact.symbol())
+                || !self.for_borrowed.contains(&fact.symbol())
+                || plan.descriptor() != descriptor
+                || descriptor.value_binding() != fact.symbol()
+                || descriptor.value_type() != fact.nullable_type()
+                || value.statement() != statement
+                || value.source() != descriptor.source()
+                || value.binding() != fact.symbol()
+                || Some(value.origin()) != plan.source()
+            {
+                return None;
+            }
+            self.branch_form.insert(id);
+            self.note_nullable(self.c(fact.nullable_type()));
+            return Some(result);
+        }
         if let Some(fact) = self.inputs.typed.null_comparison(id) {
             self.branch_form.insert(id);
             if !boolean || !self.known.contains(&fact.symbol()) {
@@ -135,6 +157,15 @@ impl Checker<'_, '_> {
             }
             let nullable = self.c(fact.nullable_type());
             self.note_nullable(nullable);
+            if let Some(UnitTypeKind::Nullable(inner)) = self.kind(nullable)
+                && self.for_borrowed.contains(&fact.symbol())
+                && self
+                    .inputs
+                    .lexical_recursive_null_test(id, fact.symbol(), *inner)
+            {
+                result[1].insert(fact.symbol());
+                return Some(result);
+            }
             if let Some(supported) = self.borrowed_nullable_presence(fact.symbol(), nullable) {
                 if matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(inner))
                     if self.string(*inner) || self.rc_payload(*inner).is_some()
@@ -294,13 +325,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn expression_may_continue(&self, expression: ExpressionId) -> bool {
-        self.inputs
-            .typed
-            .expression_falls_through(self.id(expression))
-            != Some(false)
-    }
-
     /// A Boolean leaf may take either normal edge unless the frontend proved it exits.
     pub(in crate::ssa::refine::subset) fn condition_outcomes(
         &self,
@@ -344,6 +368,9 @@ impl Checker<'_, '_> {
         &self,
         statement: StatementId,
     ) -> bool {
+        if self.inputs.statement_falls_through(statement) == Some(false) {
+            return false;
+        }
         let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
             return true;
         };
@@ -353,28 +380,10 @@ impl Checker<'_, '_> {
             | Statement::LambdaBody { elements } => elements
                 .iter()
                 .all(|&element| self.statement_may_continue(element)),
-            Statement::Loop { .. } | Statement::While { .. } => {
-                self.inputs
-                    .typed
-                    .loop_falls_through(UnitStatementId::new(self.inputs.source_unit, statement))
-                    != Some(false)
-            }
-            Statement::LocalVariable { declaration } => {
-                let Ok(item) = self.inputs.parsed.ast().items().get(*declaration) else {
-                    return true;
-                };
-                match item.payload() {
-                    Item::Variable { initializer, .. } => {
-                        self.expression_may_continue(*initializer)
-                    }
-                    _ => true,
-                }
-            }
             Statement::Expression { expression } => {
-                if !self.expression_may_continue(*expression)
-                    || self
-                        .expression_type(*expression)
-                        .is_some_and(|ty| self.nothing(ty))
+                if self
+                    .expression_type(*expression)
+                    .is_some_and(|ty| self.nothing(ty))
                 {
                     return false;
                 }

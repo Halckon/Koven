@@ -200,14 +200,14 @@ fn replay_events<T>(
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
             } => call(*callee, arguments)?,
-            // 入口已按范围外拒绝借用局部。
-            // 入口已按范围外拒绝写入。
+            // 入口已按范围外拒绝借用局部、写入、分量移出与闭包交付检查。
             Op::BorrowOpen { .. }
             | Op::BorrowUse(_)
             | Op::BorrowClose(_)
             | Op::Write(_)
             | Op::MoveComponent { .. }
-            | Op::Escape(_) => {}
+            | Op::Escape(_)
+            | Op::ThreadCapture { .. } => {}
         }
     }
     Ok(())

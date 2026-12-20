@@ -132,6 +132,56 @@ fn literal_candidates_have_comparison_completed_identity_in_both_source_orders()
 }
 
 #[test]
+fn nullable_null_and_borrowed_tests_have_edges_but_only_literal_candidates_need_drops() {
+    let body = r#"fun entry(key: String): Unit {
+    val subject: String? = "value"
+    when ((subject)) { (null), ("early"), ((key)) -> {}
+        "late" -> {}
+    }
+}"#;
+    for reverse in [false, true] {
+        let (sources, owned) = analyze(body, reverse);
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert!(owned.clone().validate().is_ok());
+        for source in sources.names().source_units() {
+            let mut comparisons = Vec::new();
+            let mut matches = Vec::new();
+            for fact in owned.drops() {
+                match fact.point() {
+                    UnitDropPoint::WhenComparisonCompleted {
+                        control,
+                        entry,
+                        alternative,
+                    } if control.source_unit() == source.source_unit() => {
+                        assert!(matches!(fact.target(), UnitDropTarget::Temporary(_)));
+                        comparisons.push((
+                            entry,
+                            alternative,
+                            sources.sources().slice(fact.value_origin()).unwrap(),
+                        ));
+                    }
+                    UnitDropPoint::WhenAlternativeMatch {
+                        control,
+                        entry,
+                        alternative,
+                    } if control.source_unit() == source.source_unit() => {
+                        assert!(matches!(fact.target(), UnitDropTarget::Named(_)));
+                        matches.push((entry, alternative));
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(comparisons, [(0, 1, r#""early""#), (1, 0, r#""late""#)]);
+            assert_eq!(
+                matches,
+                [(0, 0), (0, 1), (0, 2), (1, 0)],
+                "each source releases only its subject on every matched edge"
+            );
+        }
+    }
+}
+
+#[test]
 fn subject_temporaries_end_on_selected_edges_before_body_transfers() {
     for body in ["{}", "{ return }"] {
         let (sources, owned) = analyze(

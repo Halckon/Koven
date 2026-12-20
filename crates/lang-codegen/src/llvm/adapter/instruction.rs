@@ -84,8 +84,14 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 receiver: None,
                 callee,
                 arguments,
-            } if self.scoped_slots[0].is_some() => {
-                self.lower_scoped_direct_call(*callee, arguments, &results)?;
+            } => {
+                if self.scoped_slots[0].is_some() {
+                    self.lower_scoped_direct_call(*callee, arguments, &results)?;
+                } else if let Some(owner) = self.dependencies.copy_relays.owner(instruction.id) {
+                    self.lower_scoped_copy_relay_call(*callee, arguments, &results, owner)?;
+                } else {
+                    self.lower_instruction_call(instruction, results)?;
+                }
             }
             Operation::CallableInvoke { callable, .. } if self.is_scoped_owner(*callable) => {
                 self.lower_scoped_worker_use(*callable, false)?;

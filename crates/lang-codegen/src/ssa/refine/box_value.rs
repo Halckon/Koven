@@ -8,7 +8,7 @@ use lang_frontend::{
     },
     parser::Expression,
     type_checking::{
-        ExpressionCategory, IntrinsicTypeConstructor, UnitCallReceiverOrigin,
+        ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
         UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
@@ -21,11 +21,30 @@ pub(super) struct BoxUnboxAccess {
     pub(super) payload: UnitTypeId,
 }
 
+pub(super) enum BoxValueOwner {
+    Owned(UnitSymbolId),
+    SharedParameter(UnitSymbolId),
+    Temporary,
+}
+
 pub(super) struct BoxValueAccess {
     pub(super) receiver: ExpressionId,
-    pub(super) owner: Option<UnitSymbolId>,
+    pub(super) owner: BoxValueOwner,
     pub(super) box_type: UnitTypeId,
     pub(super) payload: UnitTypeId,
+}
+
+impl BoxValueAccess {
+    pub(super) fn borrowed(&self) -> bool {
+        matches!(self.owner, BoxValueOwner::SharedParameter(_))
+    }
+
+    pub(super) fn named_owner(&self) -> Option<UnitSymbolId> {
+        match self.owner {
+            BoxValueOwner::Owned(symbol) | BoxValueOwner::SharedParameter(symbol) => Some(symbol),
+            BoxValueOwner::Temporary => None,
+        }
+    }
 }
 
 impl RefineInputs<'_> {
@@ -127,16 +146,27 @@ impl RefineInputs<'_> {
             Expression::Name => {
                 let span = node.span();
                 let symbol = *self.references.get(&(span.start(), span.end()))?;
-                if self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Owned)
-                    && self
+                let binding = self.owned.binding_kind(symbol);
+                if binding == Some(OwnershipBindingKind::Owned)
+                    || self
                         .owned
                         .formed_owned_locals()
                         .binary_search(&symbol)
-                        .is_err()
+                        .is_ok()
                 {
+                    BoxValueOwner::Owned(symbol)
+                } else if binding == Some(OwnershipBindingKind::Shared)
+                    && self
+                        .parameters
+                        .iter()
+                        .zip(&self.modes)
+                        .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+                    && self.concrete(self.typed.symbol_type(symbol)?)? == box_type
+                {
+                    BoxValueOwner::SharedParameter(symbol)
+                } else {
                     return None;
                 }
-                Some(symbol)
             }
             _ if self
                 .typed
@@ -146,7 +176,7 @@ impl RefineInputs<'_> {
                         && self.concrete(descriptor.result_type()) == Some(box_type)
                 }) =>
             {
-                None
+                BoxValueOwner::Temporary
             }
             _ => return None,
         };
@@ -174,11 +204,14 @@ impl RefineInputs<'_> {
             .loans()
             .iter()
             .find(|loan| loan.call() == id(call) && loan.argument() == id(argument))?;
-        let matches_owner = match (access.owner, loan.target()) {
-            (Some(root), UnitLoanTarget::Place(place)) => {
-                place.root() == root && place.fields().is_empty() && place.elements().is_empty()
+        let matches_owner = match (&access.owner, loan.target()) {
+            (
+                BoxValueOwner::Owned(root) | BoxValueOwner::SharedParameter(root),
+                UnitLoanTarget::Place(place),
+            ) => place.root() == *root && place.is_root(),
+            (BoxValueOwner::Temporary, UnitLoanTarget::Temporary(owner)) => {
+                *owner == id(access.receiver)
             }
-            (None, UnitLoanTarget::Temporary(owner)) => *owner == id(access.receiver),
             _ => false,
         };
         (matches_owner && loan.kind() == LoanKind::Shared).then_some(access)

@@ -15,7 +15,7 @@ from check_native_sanitizers import ROOT, assert_export_ran, checked, function_b
 from check_preview_install import load_json
 from conformance_expectations import load_expectations, sha256_bytes
 from conformance_runner import build_project_source
-from release_program_sanitizers import rooted_entry
+from release_sanitizer_common import rooted_entry
 
 EXPORT_TEST = "native_sanitizer_tests::conformance::v1_abort_probes_export_verified_sanitizer_ir"
 PROBE_EXPRESSIONS = {

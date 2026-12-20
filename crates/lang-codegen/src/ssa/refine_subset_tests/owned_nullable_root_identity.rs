@@ -12,6 +12,77 @@ use lang_frontend::{
 use std::collections::BTreeSet;
 
 #[test]
+fn owned_nullable_class_when_field_reads_borrow_only_the_present_owner() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for body in [
+        "fun inspect(own x: Node?): Int = when (x) { null -> 0; else -> x.id }",
+        "fun inspect(own input: Node?): Int { val x = input; when ((x)) { null -> return 0; else -> return ((x)).id } }",
+    ] {
+        let text = format!("class Node(val id: Int)\n{body}");
+        let unit = UnitSource::analyze("owned-field.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("inspect", SymbolKind::Function))
+            .expect("a direct Copyable field read borrows the same owner as a shared call");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let f = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let block = f.block(f.entry_block().unwrap()).unwrap();
+        let TerminatorKind::NullableBranch {
+            owner,
+            when_non_null,
+            view,
+            ..
+        } = &block.terminator.as_ref().unwrap().kind
+        else {
+            panic!("branch on the original nullable owner")
+        };
+        assert_eq!(block.parameters, [EntityId::Value(*owner)]);
+        let mut events = Vec::new();
+        let mut drops = 0;
+        for instruction in &f.instructions {
+            match instruction.operation {
+                Operation::HeapFieldRead { receiver, field } => {
+                    assert_eq!(
+                        (instruction.block, receiver, field),
+                        (when_non_null.target, *view, 0)
+                    );
+                    events.push("read");
+                }
+                Operation::BorrowEnd { loan } if loan == *view => {
+                    assert_eq!(instruction.block, when_non_null.target);
+                    events.push("end");
+                }
+                Operation::Drop { owner: dropped } => {
+                    assert!(transported(
+                        f,
+                        EntityId::Value(dropped),
+                        EntityId::Value(*owner),
+                        &mut BTreeSet::new()
+                    ));
+                    drops += 1;
+                    if instruction.block == when_non_null.target {
+                        events.push("drop");
+                    }
+                }
+                Operation::NullableTake { .. } | Operation::SharedRetain { .. } => {
+                    panic!("reading a field cannot transfer or duplicate the owner")
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(events, ["read", "end", "drop"]);
+        assert_eq!(drops, 2, "one last-use cleanup for each incoming path");
+    }
+}
+
+#[test]
 fn original_owned_nullable_when_read_reuses_one_owner_and_take_consumes_only_present_arm() {
     let read = "class Node()\nvalue class Token(val item: Int)\n\
              fun observe(node: Node): Unit {}\n\

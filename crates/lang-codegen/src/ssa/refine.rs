@@ -58,6 +58,7 @@ mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
+mod thin_owned;
 mod unit_argument;
 mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
@@ -143,6 +144,8 @@ pub(in crate::ssa) struct RefineReceiver {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ssa) struct RefineCapture {
     pub(in crate::ssa) symbol: UnitSymbolId,
+    /// Concrete source type carried by the layout planner, not inferred from storage.
+    pub(in crate::ssa) unit_ty: UnitTypeId,
     /// The captured binding's SSA type.
     pub(in crate::ssa) ty: SsaTypeId,
     pub(in crate::ssa) checked_callable_layout: bool,
@@ -220,6 +223,7 @@ pub(in crate::ssa) struct DirectCaptureWorker {
     pub(in crate::ssa) formation: UnitExpressionId,
     pub(in crate::ssa) worker: FunctionId,
     pub(in crate::ssa) thunk: FunctionId,
+    pub(in crate::ssa) initializer: Option<FunctionId>,
     /// `None` for the outer worker; otherwise the forwarding call whose private
     /// helper variant this body is.
     pub(in crate::ssa) hop: Option<UnitExpressionId>,
@@ -314,7 +318,31 @@ pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNes
 pub(crate) use route::with_per_family_lowering;
 pub(in crate::ssa) use route::{CallableRoute, route};
 
+struct BorrowedElement {
+    receiver: UnitExpressionId,
+    index: UnitExpressionId,
+    element: UnitTypeId,
+    range: bool,
+}
+
 impl RefineInputs<'_> {
+    /// Keep a range element distinct from an owning container index all the way to emission.
+    fn borrowed_element(&self, id: UnitExpressionId) -> Option<BorrowedElement> {
+        let (receiver, index, element, range) = if let Some(d) = self.typed.element_place(id) {
+            (d.receiver(), d.index(), d.element_type(), false)
+        } else {
+            let d = self.typed.range_element_place(id)?;
+            (d.receiver(), d.index(), d.element_type(), true)
+        };
+        (receiver.source_unit() == self.source_unit && index.source_unit() == self.source_unit)
+            .then_some(BorrowedElement {
+                receiver,
+                index,
+                element,
+                range,
+            })
+    }
+
     /// No member operation follows a receiver whose verified evaluation never continues.
     fn non_completing_projection_receiver(
         &self,
@@ -390,7 +418,12 @@ pub(in crate::ssa) fn lower_routed(
             inputs.span,
         ));
     }
-    let pending_owned_formal = if let Some(key) = inputs.source_plan.source(inputs.source_token)
+    let thin_owned_worker = inputs.thin_owned_worker();
+    let pending_owned_formal = if let Some(thin) = thin_owned_worker {
+        Some(thin_owned::physical_formal(
+            inputs, function, entry, parameters, types, thin,
+        )?)
+    } else if let Some(key) = inputs.source_plan.source(inputs.source_token)
         && inputs.source_plan.is_pending_owned_instance(key)
     {
         let missing = || {
@@ -468,6 +501,9 @@ pub(in crate::ssa) fn lower_routed(
             crate::ssa::lowering_support::LoweringErrorKind::InvalidModel,
             inputs.span,
         ));
+    }
+    if let Some(thin) = thin_owned_worker {
+        thin_owned::checked_body(inputs, thin, &body)?;
     }
     #[cfg(test)]
     two_receiver_plan_test_support::record(function.id(), &body);

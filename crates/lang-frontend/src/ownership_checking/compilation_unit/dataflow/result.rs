@@ -10,6 +10,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
     pub(in crate::ownership_checking::compilation_unit) indexed_copy_reads:
         BTreeMap<UnitExpressionId, UnitSymbolId>,
+    pub(in crate::ownership_checking::compilation_unit) thin_owned_deliveries:
+        Vec<super::drop_planner::UnitThinOwnedDelivery>,
     pub(in crate::ownership_checking::compilation_unit) pending_owned_aborts:
         Vec<super::drop_planner::pending_owned_abort::UnitPendingOwnedCallable>,
     pub(in crate::ownership_checking::compilation_unit) conditional_break_pending:
@@ -43,6 +45,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::conditional_alias_cleanup::NestedReceipt>,
     pub(in crate::ownership_checking::compilation_unit) conditional_aliases:
         Vec<super::drop_planner::conditional_alias_cleanup::Receipt>,
+    pub(in crate::ownership_checking::compilation_unit) map_callback_choices:
+        BTreeMap<UnitExpressionId, crate::ownership_checking::UnitMapCallbackChoice>,
     pub(in crate::ownership_checking::compilation_unit) callback_prefixes:
         Vec<super::drop_planner::callback_prefix_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) named_callable_prefixes:
@@ -163,6 +167,7 @@ impl Analysis {
         diagnostic: Diagnostic,
     ) -> Self {
         Self {
+            thin_owned_deliveries: Vec::new(),
             pending_owned_aborts: Vec::new(),
             conditional_break_pending: Default::default(),
             named_direct: Default::default(),
@@ -179,6 +184,7 @@ impl Analysis {
             owned_conditional_aliases: Default::default(),
             nested_callable_choices: Default::default(),
             conditional_aliases: Default::default(),
+            map_callback_choices: Default::default(),
             callback_prefixes: Default::default(),
             named_callable_prefixes: Default::default(),
             computed_callee_retirements: Default::default(),

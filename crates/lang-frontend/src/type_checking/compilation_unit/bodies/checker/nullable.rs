@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use crate::{
     ast::ExpressionId,
     name_resolution::SourceUnitId,
-    parser::{BinaryOperator, Expression, LiteralKind},
+    parser::{BinaryOperator, Expression, LiteralKind, PrefixOperator},
     type_checking::{
-        CompilationUnitTypeError, TypeCheckingError, UnitNonNullUseDescriptor,
-        UnitNullComparisonDescriptor, UnitTypeId, UnitTypeKind,
+        BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitMapIterationDescriptor,
+        UnitNonNullUseDescriptor, UnitNullComparisonDescriptor, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -113,6 +113,8 @@ impl BodyChecker<'_> {
         if *inner != narrowed_type || active_type != narrowed_type {
             return;
         }
+        let string_when_subject =
+            self.record_nullable_when_use(source, expression, symbol, declared_type, narrowed_type);
         self.parts
             .nullable
             .non_null_uses
@@ -121,8 +123,8 @@ impl BodyChecker<'_> {
                 symbol,
                 declared_type,
                 narrowed_type,
+                string_when_subject,
             ));
-        self.record_nullable_when_use(source, expression, symbol, declared_type, narrowed_type);
     }
 
     fn record_null_comparison(&mut self, source: SourceUnitId, expression: ExpressionId) {
@@ -176,6 +178,124 @@ impl BodyChecker<'_> {
                 nullable_type,
                 *operator == BinaryOperator::NotEqual,
             ));
+    }
+
+    /// Record observations only on Boolean branch leaves of If or subjectless When.
+    pub(super) fn record_map_value_presence(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+    ) {
+        let Some((iteration, callable_depth, loop_depth)) = self.active_map_presence.last() else {
+            return;
+        };
+        if *callable_depth != self.callable_loop_bases.len()
+            || *loop_depth != self.loop_depth
+            || iteration.statement().source_unit() != source
+        {
+            return;
+        }
+        let iteration = *iteration;
+        let mut pending = vec![expression];
+        while let Some(expression) = pending.pop() {
+            let Ok(node) = self.file(source).ast().expressions().get(expression) else {
+                continue;
+            };
+            match node.payload() {
+                Expression::Group { expression: inner }
+                | Expression::Prefix {
+                    operator: PrefixOperator::Not,
+                    operand: inner,
+                    ..
+                } => pending.push(*inner),
+                Expression::Binary {
+                    left,
+                    operator: operator @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
+                    right,
+                    ..
+                } => {
+                    if self
+                        .parts
+                        .expression_falls_through
+                        .get(&UnitExpressionId::new(source, *left))
+                        != Some(&false)
+                        && !self.indexes.syntactic_boolean_outcomes[source.index()]
+                            .rhs_is_bypassed(*left, *operator)
+                    {
+                        pending.push(*right);
+                    }
+                    pending.push(*left);
+                }
+                _ => self.record_map_value_presence_leaf(source, expression, iteration),
+            }
+        }
+    }
+
+    fn record_map_value_presence_leaf(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        iteration: UnitMapIterationDescriptor,
+    ) {
+        let file = self.file(source);
+        let Ok(node) = file.ast().expressions().get(expression) else {
+            return;
+        };
+        let Expression::Binary {
+            left,
+            operator,
+            right,
+            ..
+        } = node.payload()
+        else {
+            return;
+        };
+        if !matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+            return;
+        }
+        let operand = match (
+            file.ast()
+                .expressions()
+                .get(*left)
+                .ok()
+                .map(|node| node.payload()),
+            file.ast()
+                .expressions()
+                .get(*right)
+                .ok()
+                .map(|node| node.payload()),
+        ) {
+            (Some(Expression::Literal(LiteralKind::Null)), Some(Expression::Name)) => *right,
+            (Some(Expression::Name), Some(Expression::Literal(LiteralKind::Null))) => *left,
+            _ => return,
+        };
+        let Ok(operand_node) = file.ast().expressions().get(operand) else {
+            return;
+        };
+        if !matches!(operand_node.payload(), Expression::Name)
+            || self.flow_root(source, operand) != Some(FlowKey::Symbol(iteration.value_binding()))
+            || self
+                .parts
+                .expression_types
+                .get(&UnitExpressionId::new(source, operand))
+                != Some(&iteration.value_type())
+            || !matches!(self.signatures.types().get(iteration.value_type()), Some(UnitTypeKind::Nullable(inner))
+                if matches!(self.signatures.types().get(*inner), Some(UnitTypeKind::Builtin(BuiltinType::String))))
+        {
+            return;
+        }
+        self.parts.nullable.map_value_presence.insert(
+            UnitExpressionId::new(source, expression),
+            (
+                UnitNullComparisonDescriptor::new(
+                    UnitExpressionId::new(source, expression),
+                    iteration.value_binding(),
+                    iteration.value_type(),
+                    *operator == BinaryOperator::NotEqual,
+                ),
+                iteration.statement(),
+            ),
+        );
     }
 
     pub(super) fn null_comparison_facts(

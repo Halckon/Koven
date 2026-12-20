@@ -1,3 +1,5 @@
+import koven.concurrent.*
+
 class Payload(val label: String) {
     deinit() {
         println("drop " + this.label)

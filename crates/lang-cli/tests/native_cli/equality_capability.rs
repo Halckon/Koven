@@ -49,3 +49,38 @@ fun main(): Unit {
         b"true true\ntrue true false\n",
     );
 }
+
+#[test]
+fn equatable_bound_preserves_nullable_scalar_presence_and_payload() {
+    assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(left: T, right: T): Boolean = left == right
+fun <T : Equatable> different(left: T, right: T): Boolean = left != right
+
+fun inferred(left: Int?, right: Int?): Boolean = same(left, right)
+fun token(id: Int): String? = "token${id}"
+
+fun main(): Unit {
+    if (!inferred(null, null) || inferred(null, 0) || !inferred(1, 1) || inferred(1, 2)) {
+        error("inferred Int? presence or payload")
+    }
+    if (same<Byte?>(null, 0) || !same<Short?>(-32768, -32768) ||
+        !different<Int?>(0, null) || !different<Long?>(0L, 4294967296L) ||
+        !same<UByte?>(255u, 255u) || !different<UShort?>(65535u, null) ||
+        !different<UInt?>(0u, 4294967295u) || !same<ULong?>(null, null)) {
+        error("nullable integer width")
+    }
+    if (same<Boolean?>(false, null) || !different<Char?>('𐀀', '𠀀') ||
+        !same<Float?>(0.0f, -0.0f) || !different<Double?>(null, 0.0)) {
+        error("nullable scalar equality")
+    }
+    val word = token(7)
+    if (!same(word, token(7)) || !different(word, token(8)) || !different<String?>(word, null)) {
+        error("nullable text equality")
+    }
+    println("nullable scalar equality")
+}
+"#,
+        b"nullable scalar equality\n",
+    );
+}

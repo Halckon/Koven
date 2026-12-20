@@ -921,6 +921,9 @@ fn unsupported_closure_surfaces_remain_atomic_boundaries() {
                 &sources,
                 &parsed,
             );
+        } else if path.ends_with("unit-borrow-parameter.ko") {
+            let (program, _) = result.expect("a move closure can declare a shared Unit parameter");
+            crate::ssa::verify::verify_program(&program).unwrap();
         } else if path.ends_with("callable-argument-internal-loop.ko") {
             // SPEC-0397 routes callable arguments to the refinement layer, which now
             // lowers an argument-internal loop instead of rejecting the surface.

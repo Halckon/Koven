@@ -26,6 +26,7 @@ pub(super) fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
         marker: None,
         receiver: false,
         two_phase: false,
+        crosses_thread: false,
         borrow_argument: None,
     }
 }
@@ -41,6 +42,8 @@ pub(super) struct Operand {
     /// 是否为方法调用（用户方法或内建操作）的 receiver：Inout 时按 Guide 10 两阶段借用投影。索引赋值
     /// `m[k] = v` 的 receiver 不是方法调用，不适用。
     pub(super) two_phase: bool,
+    /// 只有 Phase 2 选定的跨线程实参才需要检查交付，不能凭 move 语法推断。
+    pub(super) crosses_thread: bool,
     /// 同轮证明的可空字段复制，或允许核对内层借用调用来源的普通调用。
     pub(super) borrow_argument: Option<BorrowOperand>,
 }
@@ -208,6 +211,11 @@ impl Builder<'_> {
 
     /// 按求值次序投影表达式的效果。直接名称不产生效果，由调用方决定读取或移出。
     pub(super) fn value(&mut self, expr: ExpressionId) -> Result<Val, String> {
+        self.operand_value(expr, None)
+    }
+
+    /// 交付点只穿过透明分组。内层其他表达式仍按自身的调用绑定求值。
+    fn operand_value(&mut self, expr: ExpressionId, delivery: Option<Span>) -> Result<Val, String> {
         if let Some(val) = self.name(expr)? {
             return Ok(val);
         }
@@ -220,7 +228,7 @@ impl Builder<'_> {
             | Expression::Literal(_)
             | Expression::CallableReference { .. }
             | Expression::SuperMember { .. } => {}
-            Expression::Group { expression } => return self.value(*expression),
+            Expression::Group { expression } => return self.operand_value(*expression, delivery),
             Expression::String { parts } => {
                 for part in parts.clone() {
                     if let StringPart::Interpolation { expression, .. } = part {
@@ -228,15 +236,21 @@ impl Builder<'_> {
                     }
                 }
             }
-            Expression::Lambda {
-                move_span: Some(_), ..
-            } if self.touches(expr)? => return self.form_move_lambda(expr).map(|()| Val::Other),
-            Expression::Lambda { .. } => {
+            Expression::Lambda { move_span, .. } => {
                 if self.touches(expr)? {
-                    return Err("general: lambda captures a tracked value".into());
+                    if move_span.is_none() {
+                        return Err("general: lambda captures a tracked value".into());
+                    }
+                    self.form_move_lambda(expr)?;
+                } else {
+                    // 闭包捕获 L3：体作为独立的 callable 单独投影，体内借用调用由体自身校验（SPEC-1035）。
+                    self.project_lambda_body(expr, &[])?;
                 }
-                // 闭包捕获 L3：体作为独立的 callable 单独投影，体内借用调用由体自身校验（SPEC-1035）。
-                self.project_lambda_body(expr, &[])?;
+                if move_span.is_some()
+                    && let Some(at) = delivery
+                {
+                    self.thread_captures(expr, at)?;
+                }
             }
             Expression::Prefix { operand, .. } => self.read_expr(*operand)?,
             // Guide 09：`!!` 是 Value extraction，读取位置（成员 receiver、Borrow 实参、条件）同样
@@ -502,6 +516,7 @@ impl Builder<'_> {
                         marker: None,
                         receiver: true,
                         two_phase: true,
+                        crosses_thread: false,
                         borrow_argument: None,
                     });
                 }
@@ -554,10 +569,20 @@ impl Builder<'_> {
                     },
                     receiver: false,
                     two_phase: false,
+                    crosses_thread: binding.crosses_thread(),
+                    // Only the typed, trusted print can join this Map-specific path.
+                    // Do not expose unrelated external consumers to borrow_argument.
                     borrow_argument: self.borrow_operand(
                         syntax.value,
                         *binding,
-                        free.then_some(expr),
+                        (free
+                            || (call.prints_line()
+                                && self
+                                    .src
+                                    .typed
+                                    .map_require_value(self.src.id(syntax.value))
+                                    .is_some()))
+                        .then_some(expr),
                     )?,
                 });
             }
@@ -571,6 +596,7 @@ impl Builder<'_> {
                     marker: None,
                     receiver: false,
                     two_phase: false,
+                    crosses_thread: false,
                     borrow_argument: None,
                 });
             }
@@ -903,7 +929,12 @@ impl Builder<'_> {
                 }
                 continue;
             }
-            match self.value(operand.value)? {
+            let delivery = if operand.crosses_thread {
+                Some(bytes(self.src.expression(operand.value)?.span()))
+            } else {
+                None
+            };
+            match self.operand_value(operand.value, delivery)? {
                 Val::Place(local, mut at) => {
                     // Guide 08：普通 class 的不可变 handle 可在 owner 可独占时调用 Inout method，
                     // 由内核按根能力判定（K3）；其余 receiver 与显式 `&p` 按整根可变性判定。

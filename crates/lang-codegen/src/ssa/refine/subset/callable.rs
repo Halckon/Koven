@@ -704,9 +704,8 @@ impl Checker<'_, '_> {
             .source_plan
             .call_site(self.inputs.source_token, id);
         let prefix_only = site.is_some_and(|site| site.dispatch_key().is_none());
-        let unit_site = site.is_some_and(|site| {
-            self.inputs.owned.call_may_dispatch(id) == Some(site.dispatch_key().is_some())
-        });
+        let function_prefix = descriptor.target() == UnitCallTarget::FunctionValue
+            && self.inputs.owned.call_may_dispatch(id) == Some(false);
         let mut unit_prefix = false;
         let borrow_prefix =
             descriptor.borrow_return().is_some() && self.inputs.abandoned_borrow_result_call(id);
@@ -745,6 +744,10 @@ impl Checker<'_, '_> {
                 }
             }
         }
+        let thin_owned = self
+            .inputs
+            .source_plan
+            .thin_owned_site(self.inputs.source_token, id);
         let simple = (descriptor.receiver().is_none()
             || is_extension
             || self.receiver_call(expression)
@@ -755,28 +758,51 @@ impl Checker<'_, '_> {
                 .arguments()
                 .iter()
                 .filter(|argument| {
-                    !prefix_only
+                    let function_unit_prefix = function_prefix
+                        && argument.mode() != ParameterMode::Inout
+                        && self.unit(self.c(argument.parameter_type()));
+                    !(prefix_only || function_unit_prefix)
                         || values.get(argument.argument_index()).is_some_and(|&value| {
                             self.inputs.owned.call_argument_completed(self.id(value))
                         })
                 })
                 .all(|argument| {
                     let parameter = self.c(argument.parameter_type());
-                    scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
+                    (thin_owned.is_some()
+                        && values.get(argument.argument_index()).is_some_and(|&value| {
+                            self.inputs
+                                .thin_owned_argument(
+                                    descriptor,
+                                    self.id(value),
+                                    argument.parameter_index(),
+                                )
+                                .is_some()
+                                || self
+                                    .inputs
+                                    .thin_owned_forward_argument(
+                                        descriptor,
+                                        self.id(value),
+                                        argument.parameter_index(),
+                                    )
+                                    .is_some_and(|formal| {
+                                        self.reference(value) == Some(formal)
+                                            && self.known.contains(&formal)
+                                    })
+                        }))
+                        || scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
                         || self.storage_type(parameter)
                         || (argument.mode() == ParameterMode::Borrow
                             && self.view_function(parameter))
-                        || (unit_site
-                            && argument.mode() != ParameterMode::Inout
-                            && values.get(argument.argument_index()).is_some_and(|&value| {
-                                let supported = self.inputs.direct_unit_argument(
-                                    descriptor,
-                                    self.id(value),
-                                    parameter,
-                                );
-                                unit_prefix |= supported && prefix_only;
-                                supported
-                            }))
+                        || values.get(argument.argument_index()).is_some_and(|&value| {
+                            let supported = self.inputs.completed_unit_argument(
+                                descriptor,
+                                self.id(value),
+                                parameter,
+                                argument.mode(),
+                            );
+                            unit_prefix |= supported && prefix_only;
+                            supported
+                        })
                 });
         // A call through a function value is further restricted to view parameters.
         let target = descriptor.prints_line()
@@ -811,6 +837,7 @@ impl Checker<'_, '_> {
         let ok = simple && target;
         self.migrated |= ok
             && (scoped.is_some()
+                || thin_owned.is_some()
                 || self
                     .inputs
                     .direct_capture_calls

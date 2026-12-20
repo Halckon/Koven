@@ -326,6 +326,14 @@ pub enum Op {
     /// L0131），再拒绝为 CLOSURE_ESCAPE（L0137）；不改变可用性，之后的交付照常。宿主负责识别借用闭包
     /// 与逃逸位置。只由 `check_flow` 检查。
     Escape(Argument),
+    /// 跨线程实参中 move 闭包的一个捕获（Guide 07）。全部捕获在同一块中完成移动或复制后，
+    /// 按整个实参区间检查能力；不再访问来源值。只由 `check_flow` 检查。
+    ThreadCapture {
+        /// 已形成捕获的来源槽。
+        local: LocalId,
+        /// 宿主由捕获来源类型查得的 Transferable 能力。
+        transferable: bool,
+    },
 }
 
 /// 带源码区间的操作。

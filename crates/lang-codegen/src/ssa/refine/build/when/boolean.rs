@@ -58,7 +58,7 @@ impl Builder<'_, '_> {
         {
             self.expected_nullable = Some(ssa_ty);
         }
-        let value = self.branch_value(branch)?;
+        let value = self.branch_value(branch, ty)?;
         self.expected_nullable = saved_expected;
         self.leave(mark, span)?;
         if let Some(value) = value {
@@ -189,7 +189,7 @@ impl Builder<'_, '_> {
             {
                 self.expected_nullable = Some(ssa_ty);
             }
-            let value = self.branch_value(branch)?;
+            let value = self.branch_value(branch, ty)?;
             self.expected_nullable = saved_expected;
             self.leave(mark, span)?;
             let Some(value) = value else {

@@ -2,11 +2,12 @@
 //! No syntax-derived ownership facts, Refine selection, or cleanup emission.
 
 use lang_frontend::{
+    ast::StatementId,
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     ownership_checking::{
         MixedLoopCleanupProof, MixedLoopTransfer, UnitDropFact, UnitDropPoint, UnitDropTarget,
     },
-    parser::{Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement},
+    parser::{Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement, VariableKind},
     source::Span,
     type_checking::{
         BuiltinType, ExpressionCategory, ParameterMode, UnitCallTarget, UnitExpressionId,
@@ -45,6 +46,15 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     transfer: MixedLoopTransfer,
     points: [UnitDropPoint; 2],
     ordinary: [&'proof [UnitDropFact]; 2],
+    ordered_peer: Option<OrderedPeer>,
+}
+
+pub(super) struct OrderedPeer {
+    pub(super) root: UnitSymbolId,
+    pub(super) birth: UnitExpressionId,
+    pub(super) marker: Span,
+    pub(super) formation_span: Span,
+    rows: [UnitDropFact; 2],
 }
 
 impl<'proof> MixedLoopInput<'proof> {
@@ -356,6 +366,81 @@ impl<'proof> MixedLoopInput<'proof> {
             }
         }
 
+        let ordered_peer = if let Some((peer, birth, rows)) = plan.ordered_peer {
+            let Statement::Block { elements } = body_row.payload() else {
+                return None;
+            };
+            let [first, second, ..] = elements.as_slice() else {
+                return None;
+            };
+            let names = input
+                .names
+                .names()
+                .source_units()
+                .iter()
+                .find(|row| row.source_unit() == source)?;
+            let declared = |statement: StatementId, root: UnitSymbolId| {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(statement).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    kind: VariableKind::Val,
+                    name: NameMarker::Present(marker),
+                    initializer,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                let symbol = names.resolution().symbols().get(root.symbol().index())?;
+                if root.source_unit() != source
+                    || symbol.id() != root.symbol()
+                    || symbol.span() != *marker
+                    || symbol.kind() != SymbolKind::Variable
+                    || symbol.is_synthetic()
+                {
+                    return None;
+                }
+                Some((*marker, UnitExpressionId::new(source, *initializer)))
+            };
+            let (older_marker, older_birth) = declared(*first, peer)?;
+            let (newer_marker, newer_birth) = declared(*second, root)?;
+            if peer == root
+                || birth.source_unit() != source
+                || older_birth != birth
+                || input.typed.symbol_type(peer) != Some(resource)
+                || input.typed.expression_type(birth) != Some(resource)
+                || newer_birth != formed
+                || newer_marker != original
+                || older_marker.start() >= newer_marker.start()
+                || retained.is_none()
+                || !matches!(plan.transfer, MixedLoopTransfer::Continue)
+                || !rows
+                    .iter()
+                    .zip(plan.points)
+                    .zip(ordinary)
+                    .all(|((row, point), actions)| {
+                        row.point() == point
+                            && row.target() == UnitDropTarget::Named(peer)
+                            && row.value_origin() == older_marker
+                            && actions == [*row]
+                    })
+            {
+                return None;
+            }
+            Some(OrderedPeer {
+                root: peer,
+                birth,
+                marker: older_marker,
+                formation_span: span(birth)?,
+                rows,
+            })
+        } else {
+            None
+        };
+
         Some(Self {
             carrier: LoopResourceInput {
                 statement,
@@ -381,6 +466,7 @@ impl<'proof> MixedLoopInput<'proof> {
             transfer: plan.transfer,
             points: plan.points,
             ordinary,
+            ordered_peer,
         })
     }
 
@@ -400,6 +486,18 @@ impl<'proof> MixedLoopInput<'proof> {
         MixedLoopTransfer,
     ) {
         (self.guard, self.transfer)
+    }
+
+    pub(super) fn peer_birth(&self) -> Option<&OrderedPeer> {
+        self.ordered_peer.as_ref()
+    }
+
+    pub(super) fn peer_at(&self, point: UnitDropPoint) -> Option<(UnitSymbolId, UnitDropFact)> {
+        let peer = self.peer_birth()?;
+        peer.rows
+            .into_iter()
+            .find(|row| row.point() == point)
+            .map(|row| (peer.root, row))
     }
 
     /// Return the planner's ordered actions only at the authenticated point.

@@ -14,7 +14,10 @@ use inkwell::{
 };
 
 pub(in crate::llvm) enum Initializer<'ctx, 'ssa> {
-    Static(FunctionValue<'ctx>),
+    Static {
+        function: FunctionValue<'ctx>,
+        arguments: Vec<BasicMetadataValueEnum<'ctx>>,
+    },
     Borrowed {
         module: &'ssa Module,
         ty: SsaTypeId,
@@ -23,7 +26,11 @@ pub(in crate::llvm) enum Initializer<'ctx, 'ssa> {
 }
 
 enum Prepared<'ctx> {
-    Static(FunctionValue<'ctx>),
+    Static {
+        function: FunctionValue<'ctx>,
+        arguments: Vec<BasicMetadataValueEnum<'ctx>>,
+        index: Option<PointerValue<'ctx>>,
+    },
     Borrowed {
         callable: closure::PreparedCallable<'ctx>,
         index: PointerValue<'ctx>,
@@ -49,19 +56,32 @@ pub(in crate::llvm) fn lower<'ctx>(
     let preheader = builder
         .get_insert_block()
         .ok_or_else(|| LlvmAdapterError::Build("容器生成缺少 preheader".to_owned()))?;
+    let index_slot = || {
+        super::super::stack_slot::entry_alloca(
+            builder,
+            context.i32_type(),
+            &format!("{name}.index.storage"),
+        )
+    };
     let initializer = match initializer {
-        Initializer::Static(function) => Prepared::Static(function),
+        Initializer::Static {
+            function,
+            arguments,
+        } => {
+            let index = (!arguments.is_empty()).then(index_slot).transpose()?;
+            Prepared::Static {
+                function,
+                arguments,
+                index,
+            }
+        }
         Initializer::Borrowed {
             module,
             ty,
             callable,
         } => {
             let callable = closure::prepare(builder, module, types, ty, callable, name)?;
-            let index = super::super::stack_slot::entry_alloca(
-                builder,
-                context.i32_type(),
-                &format!("{name}.index.storage"),
-            )?;
+            let index = index_slot()?;
             Prepared::Borrowed { callable, index }
         }
     };
@@ -93,29 +113,35 @@ pub(in crate::llvm) fn lower<'ctx>(
             builder.build_int_truncate(current, context.i32_type(), &format!("{name}.index.int"))?
         }
     };
-    let element = match &initializer {
-        Prepared::Static(initializer) => match builder
-            .build_call(
-                *initializer,
-                &[BasicMetadataValueEnum::from(initializer_index)],
-                &format!("{name}.element"),
-            )?
-            .try_as_basic_value()
-        {
-            ValueKind::Basic(value) => value,
-            ValueKind::Instruction(_) => {
+    let element = match initializer {
+        Prepared::Static {
+            function,
+            mut arguments,
+            index,
+        } => {
+            if let Some(index) = index {
+                builder.build_store(index, initializer_index)?;
+                arguments.push(index.into());
+            } else {
+                arguments.push(initializer_index.into());
+            }
+            let ValueKind::Basic(value) = builder
+                .build_call(function, &arguments, &format!("{name}.element"))?
+                .try_as_basic_value()
+            else {
                 return Err(LlvmAdapterError::Build(
                     "容器 initializer 未返回元素值".to_owned(),
                 ));
-            }
-        },
+            };
+            value
+        }
         Prepared::Borrowed { callable, index } => {
-            builder.build_store(*index, initializer_index)?;
+            builder.build_store(index, initializer_index)?;
             // The operation verifier permits a void result only for logical Unit storage.
             closure::invoke_prepared(
                 builder,
-                callable,
-                &[(*index).into()],
+                &callable,
+                &[index.into()],
                 &format!("{name}.element"),
             )?
             .unwrap_or_else(|| layout.element.const_zero())

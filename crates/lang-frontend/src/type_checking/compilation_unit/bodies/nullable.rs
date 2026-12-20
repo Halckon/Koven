@@ -8,6 +8,7 @@ pub struct UnitNonNullUseDescriptor {
     symbol: UnitSymbolId,
     declared_type: UnitTypeId,
     narrowed_type: UnitTypeId,
+    string_when_subject: Option<UnitExpressionId>,
 }
 
 impl UnitNonNullUseDescriptor {
@@ -16,12 +17,14 @@ impl UnitNonNullUseDescriptor {
         symbol: UnitSymbolId,
         declared_type: UnitTypeId,
         narrowed_type: UnitTypeId,
+        string_when_subject: Option<UnitExpressionId>,
     ) -> Self {
         Self {
             expression,
             symbol,
             declared_type,
             narrowed_type,
+            string_when_subject,
         }
     }
 
@@ -47,6 +50,12 @@ impl UnitNonNullUseDescriptor {
     #[must_use]
     pub const fn narrowed_type(self) -> UnitTypeId {
         self.narrowed_type
+    }
+
+    /// 多分支 String? 的 else 中仍与本次读取同代的具名主体（去括号）。
+    #[must_use]
+    pub const fn string_when_subject(self) -> Option<UnitExpressionId> {
+        self.string_when_subject
     }
 }
 
@@ -107,11 +116,24 @@ pub(crate) struct UnitNullableFacts {
     pub(crate) non_null_assertions: Vec<super::UnitNonNullAssertionDescriptor>,
     pub(crate) non_null_uses: Vec<UnitNonNullUseDescriptor>,
     pub(crate) null_comparisons: Vec<UnitNullComparisonDescriptor>,
+    pub(crate) map_value_presence: std::collections::BTreeMap<
+        UnitExpressionId,
+        (UnitNullComparisonDescriptor, super::UnitStatementId),
+    >,
     /// SPEC-0931：`r?.field` 的 Copyable 字段读取事实。
     pub(crate) safe_members: Vec<super::UnitSafeMemberDescriptor>,
 }
 
 impl CompilationUnitTypes {
+    /// Compiler-only observation of the value loan in the source-qualified Map provider.
+    /// This is deliberately not a flow proof or an ordinary comparison descriptor.
+    pub fn map_value_presence(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<(UnitNullComparisonDescriptor, super::UnitStatementId)> {
+        self.nullable.map_value_presence.get(&expression).copied()
+    }
+
     /// 返回源码稳定顺序的已证明非空 symbol 使用点。
     #[must_use]
     pub fn non_null_uses(&self) -> &[UnitNonNullUseDescriptor] {

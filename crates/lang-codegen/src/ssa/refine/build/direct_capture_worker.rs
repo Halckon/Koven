@@ -1,7 +1,7 @@
 //! Bind caller-owned hidden loans only for the exact worker variant.
 use super::*;
 use crate::ssa::model::{EntityId, FunctionId, LoanKind};
-use lang_frontend::ownership_checking::LoanKind as CheckedLoanKind;
+use lang_frontend::ownership_checking::{LoanKind as CheckedLoanKind, UnitLoanTarget};
 
 pub(super) struct Worker {
     pub(super) formal: UnitSymbolId,
@@ -54,6 +54,33 @@ impl Builder<'_, '_> {
             }
         };
         let expected = expected.ok_or_else(invalid)?;
+        let invokes = match (proof.initializer, input.initializer, &self.inputs.body) {
+            (Some((_, lambda)), Some(id), RefineBody::Lambda(thunk))
+                if input.worker == id
+                    && input.hop.is_none()
+                    && thunk.expression == lambda
+                    && thunk.environment.is_none()
+                    && thunk.captures.is_empty()
+                    && thunk.direct_capture_call.is_none()
+                    && self.inputs.function_item.is_none() =>
+            {
+                invokes.clone()
+            }
+            (Some((call, _)), Some(id), RefineBody::Expression(body))
+                if input.worker != id
+                    && input.hop.is_none()
+                    && call == self.unit(*body)
+                    && self.inputs.function_item.is_some() =>
+            {
+                BTreeSet::from([call])
+            }
+            (None, None, RefineBody::Block(_) | RefineBody::Expression(_))
+                if self.inputs.function_item.is_some() =>
+            {
+                invokes.clone()
+            }
+            _ => return Err(invalid()),
+        };
         let forwards = forwards
             .iter()
             .map(|hop| {
@@ -85,7 +112,6 @@ impl Builder<'_, '_> {
             || capture_count == 0
             || entities.len() != expected_count
             || self.inputs.receiver.is_some()
-            || self.inputs.function_item.is_none()
             || self.inputs.partial_resource.is_some()
             || self.inputs.loop_resource.is_some()
             || self.inputs.borrow_return.is_some()
@@ -107,7 +133,6 @@ impl Builder<'_, '_> {
             })
             .collect::<Result<Vec<_>, LoweringError>>()?;
         let thunk = input.thunk;
-        let invokes = invokes.clone();
         let slots =
             self.bind_parameters_with_hidden(entities, &[], Some((index, &capture_types)))?;
         self.direct_capture_worker = Some(Worker {
@@ -119,6 +144,76 @@ impl Builder<'_, '_> {
             forwarded: BTreeSet::new(),
             capture_slots: slots,
         });
+        Ok(())
+    }
+
+    pub(super) fn check_direct_worker_uses(&self) -> Result<(), LoweringError> {
+        if self.direct_capture_worker.as_ref().is_some_and(|worker| {
+            worker.invokes != worker.emitted || worker.forwards.keys().ne(worker.forwarded.iter())
+        }) {
+            return Err(error(LoweringErrorKind::MissingFact, self.inputs.span));
+        }
+        Ok(())
+    }
+
+    /// The inline initializer is a virtual temporary. Its original shared loan
+    /// and cleanup must still be present at the constructor, never on a later edge.
+    pub(super) fn direct_list_initializer(
+        &mut self,
+        call: UnitExpressionId,
+        formation: UnitExpressionId,
+        span: Span,
+    ) -> Result<Option<FunctionId>, LoweringError> {
+        let Some(input) = self.inputs.direct_capture_worker.as_ref() else {
+            return Ok(None);
+        };
+        let Some(init) = input.initializer else {
+            return Ok(None);
+        };
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let proof = self
+            .inputs
+            .source_plan
+            .direct_capture_custody(input.caller, input.outer_call, input.formation)
+            .ok_or_else(missing)?;
+        // A constructor in the size expression keeps its ordinary initializer.
+        let (constructor, lambda) = proof.initializer.ok_or_else(missing)?;
+        if call != constructor {
+            return Ok(None);
+        }
+        let loan = self
+            .inputs
+            .drop_index
+            .and_then(|index| index.exact_call_loan(call, formation, self.inputs.owned.loans()))
+            .ok_or_else(missing)?;
+        if lambda != formation
+            || init == input.worker
+            || loan.kind() != CheckedLoanKind::Shared
+            || loan.target() != &UnitLoanTarget::Temporary(formation)
+        {
+            return Err(missing());
+        }
+        let worker = self.direct_capture_worker.as_mut().ok_or_else(missing)?;
+        if !worker.invokes.contains(&call) || !worker.emitted.insert(call) {
+            return Err(missing());
+        }
+        Ok(Some(init))
+    }
+
+    pub(super) fn finish_list_initializer(
+        &mut self,
+        call: UnitExpressionId,
+        formation: UnitExpressionId,
+    ) -> Result<(), LoweringError> {
+        let point = UnitDropPoint::CallReturn(call);
+        self.end_result_bindings(point)?;
+        let rows = self.collect_drops(point);
+        let span = self.span(formation.expression());
+        if !matches!(rows.as_slice(), [(_, UnitDropTarget::Temporary(actual), origin)] if *actual == formation && *origin == span)
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        self.finish_drops(&rows);
         Ok(())
     }
 

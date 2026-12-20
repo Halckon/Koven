@@ -106,6 +106,7 @@ pub(in crate::ssa::unit_lower) fn lower(
             .iter()
             .map(|row| RefineCapture {
                 symbol: row.symbol,
+                unit_ty: row.unit_ty,
                 ty: row.ty,
                 checked_callable_layout: row.callable_view.is_some(),
                 captured_view: None,

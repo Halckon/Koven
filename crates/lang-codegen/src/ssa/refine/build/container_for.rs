@@ -314,6 +314,33 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Group expressions register aliases of one slot, but the provider has
+    /// only one hidden owner. Its checked identity can be the outer Group
+    /// (sequential) or the inner expression (Map).
+    fn temporary_iteration_owner(
+        &mut self,
+        source: ExpressionId,
+        target: Option<&UnitLoanTarget>,
+        span: Span,
+    ) -> Result<Option<super::Slot>, LoweringError> {
+        let Some(UnitLoanTarget::Temporary(owner)) = target else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let slot = match self.expression_inner(source)? {
+            Lowered::Value(slot) => slot,
+            Lowered::Diverged => return Ok(None),
+            Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, span)),
+        };
+        self.register_temporary(source, slot)?;
+        if self.temporaries.get(owner) != Some(&slot)
+            || (*owner != self.unit(source) && *owner != self.unit(self.ungrouped_expr(source)?))
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        self.clear_temporary_group_aliases(source, *owner, slot)?;
+        Ok(Some(slot))
+    }
+
     pub(super) fn sequential_for(
         &mut self,
         statement: StatementId,
@@ -417,12 +444,11 @@ impl Builder<'_, '_> {
                     }
                 }
                 UnitIterationSourceAccess::Temporary => {
-                    let owner = match self.expression_inner(source)? {
-                        Lowered::Value(slot) => slot,
-                        Lowered::Diverged => return Ok(Lowered::Diverged),
-                        Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, span)),
+                    let Some(owner) =
+                        self.temporary_iteration_owner(source, plan.source(), span)?
+                    else {
+                        return Ok(Lowered::Diverged);
                     };
-                    self.register_temporary(source, owner)?;
                     let place =
                         self.value(ROp::RootPlace { owner }, EntityType::Place(container), span)?;
                     self.value(
@@ -686,18 +712,10 @@ impl Builder<'_, '_> {
                 }
             }
             UnitIterationSourceAccess::Temporary => {
-                let owner = match self.expression_inner(source)? {
-                    Lowered::Value(slot) => slot,
-                    Lowered::Diverged => return Ok(Lowered::Diverged),
-                    Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, span)),
+                let Some(owner) = self.temporary_iteration_owner(source, plan.source(), span)?
+                else {
+                    return Ok(Lowered::Diverged);
                 };
-                self.register_temporary(source, owner)?;
-                if let Some(lang_frontend::ownership_checking::UnitLoanTarget::Temporary(
-                    temp_expr,
-                )) = plan.source()
-                {
-                    self.temporaries.insert(*temp_expr, owner);
-                }
                 let place =
                     self.value(ROp::RootPlace { owner }, EntityType::Place(container), span)?;
                 let loan = self.value(

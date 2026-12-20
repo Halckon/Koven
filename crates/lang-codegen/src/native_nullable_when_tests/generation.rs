@@ -738,6 +738,27 @@ fn assert_label_product_identity(
 }
 
 #[test]
+fn owned_nullable_class_when_field_read_after_replacement_requires_a_new_proof() {
+    let text = r#"class Node(val id: Int)
+fun entry(own input: Node?): Int {
+    var x = input
+    return when (x) { null -> 0; else -> { val before = x.id; x = null; x.id + before } }
+}
+"#;
+    let rejection = UnitSource::analyze("stale-field.ko", text)
+        .err()
+        .expect("the first field read must not authorize a read of the new value");
+    let [(stage, diagnostic)] = rejection.report.diagnostics.as_slice() else {
+        panic!("one nullable receiver diagnostic")
+    };
+    assert_eq!(*stage, "types");
+    assert_eq!(diagnostic.code().to_string(), "L0165");
+    let span = diagnostic.primary_span();
+    assert_eq!(span.start(), text.rfind("x.id").unwrap());
+    assert_eq!(rejection.sources.slice(span), Ok("x.id"));
+}
+
+#[test]
 fn nullable_when_replacement_without_reproof_keeps_exact_type_error() {
     let rejection = match UnitSource::analyze("stale-use-after-replacement", STALE) {
         Err(rejection) => rejection,

@@ -356,6 +356,24 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<Option<UnitOwnershipPlace>, OwnershipCheckingError> {
+        // Only the typed range receiver projection can lend this element. Do not
+        // turn it into a general addressable, movable or mutable container place.
+        let id = self.unit_expression(expression);
+        if let Some(range) = self.typed.range_element_place(id)
+            && range.expression() == id
+            && range.receiver().source_unit() == self.source_unit
+            && range.index().source_unit() == self.source_unit
+            && self.is_this_receiver(range.receiver().expression())?
+            && let Some(mut place) = self.place(range.receiver().expression())?
+        {
+            let index = crate::ownership_checking::element_index::element_index_identity(
+                self.sources,
+                self.parsed,
+                range.index().expression(),
+            )?;
+            place.push_element(index);
+            return Ok(Some(place));
+        }
         if let Some(receiver) = self.box_value_owner(expression)? {
             return self.loan_place(receiver);
         }

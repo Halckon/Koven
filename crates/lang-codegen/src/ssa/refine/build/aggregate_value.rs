@@ -86,7 +86,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required(value_expression)? else {
+            let Some(value) = self.required_element(value_expression)? else {
                 for skipped in arguments {
                     self.unreachable_drop_scopes
                         .push(self.span(skipped.argument().expression()));
@@ -94,6 +94,7 @@ impl Builder<'_, '_> {
                 return Ok(Lowered::Diverged);
             };
             let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);
             let slot = fields
@@ -127,6 +128,23 @@ impl Builder<'_, '_> {
             EntityType::Value(owner),
             span,
         )?))
+    }
+
+    /// Copy the leaf while all projection loans are live, then release them from leaf to root.
+    pub(super) fn read_projected_field(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let (loan, created, drops) = self.field_projection_loan(expression, span)?;
+        let result = self.typed_value(ROp::ReadLoan { loan }, expression)?;
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for receiver in drops {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
+        }
+        Ok(Lowered::Value(result))
     }
 
     /// A Copyable field read through a shared loan: the receiver's proof view, the loan a
@@ -178,7 +196,6 @@ impl Builder<'_, '_> {
                 return Ok(Lowered::Diverged);
             }
         }
-        let result_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let is_nested = if let UnitAggregateProjectionReceiver::Expression(receiver) =
             projection.receiver()
             && receiver.source_unit() == self.inputs.source_unit
@@ -203,20 +220,9 @@ impl Builder<'_, '_> {
             UnitAggregateProjectionReceiver::This(_) => false,
         };
         if is_nested || direct_field {
-            let (leaf_loan, created, drops) = self.field_projection_loan(expression, span)?;
-            let result = self.value(
-                ROp::ReadLoan { loan: leaf_loan },
-                EntityType::Value(result_type),
-                span,
-            )?;
-            for loan in created.into_iter().rev() {
-                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-            }
-            for receiver_expr in drops {
-                self.drops(UnitDropPoint::AfterExpression(self.unit(receiver_expr)))?;
-            }
-            return Ok(Lowered::Value(result));
+            return self.read_projected_field(expression, span);
         }
+        let result_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let (owner, owner_type, receiver) = self.projection_owner(projection.receiver(), span)?;
         let field = self
             .types
@@ -414,15 +420,11 @@ impl Builder<'_, '_> {
         let plan = self.inputs.owned.non_null_assertion(id);
         let inner_ty = self.c(descriptor.inner_type());
         let null_only = self.is_nothing(inner_ty);
+        let operand = descriptor.operand();
+        let stops = self.inputs.typed.expression_falls_through(operand) == Some(false);
         if plan.is_some_and(|plan| plan.descriptor() != &descriptor)
-            || descriptor.operand().source_unit() != self.inputs.source_unit
-            || (plan.is_none()
-                && !(null_only
-                    && self
-                        .inputs
-                        .typed
-                        .expression_falls_through(descriptor.operand())
-                        == Some(false)))
+            || operand.source_unit() != self.inputs.source_unit
+            || (plan.is_none() && !stops)
             || !matches!(
                 self.inputs.typed.types().get(self.c(descriptor.nullable_type())),
                 Some(UnitTypeKind::Nullable(inner)) if *inner == inner_ty
@@ -430,8 +432,8 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
-        let operand = descriptor.operand().expression();
-        let lowered = if null_only {
+        let operand = operand.expression();
+        let lowered = if null_only || stops {
             // Complete the operand's own evaluation, including temporary receivers.
             self.expression(operand)?
         } else {
@@ -503,6 +505,11 @@ impl Builder<'_, '_> {
             self.deliver(operand);
         }
         self.drops(UnitDropPoint::AfterExpression(self.unit(operand)))?;
-        Ok(Lowered::Value(value))
+        // The take consumes the proof even for Unit. Only storage users need a Unit slot.
+        Ok(if self.is_unit(inner_ty) {
+            Lowered::Unit
+        } else {
+            Lowered::Value(value)
+        })
     }
 }

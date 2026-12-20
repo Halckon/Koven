@@ -335,9 +335,16 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         if let Some(subject) = subject
-            && self.is_string_expression(subject)
+            && (self.is_string_expression(subject)
+                || self.is_nullable_string_expression(subject)
+                    && self
+                        .checker
+                        .typed
+                        .nullable_when(self.checker.unit_expression(id))
+                        .is_none())
+            && let Some(continues) = self.try_string_when(id, subject, entries, state)?
         {
-            return self.string_when(id, subject, entries, state);
+            return Ok(continues);
         }
         let usage = self.control_result_usage(id);
         if let Some(subject) = subject {

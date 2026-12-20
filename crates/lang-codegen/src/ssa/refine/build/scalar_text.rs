@@ -64,11 +64,14 @@ impl Builder<'_, '_> {
                 )?));
             }
         }
-        let Some(operand) = self.required(operand)? else {
+        let Some(value) = self.required(operand)? else {
             return Ok(Lowered::Diverged);
         };
         match operator {
-            PrefixOperator::Plus => Ok(Lowered::Value(operand)),
+            // Unary plus produces a value even when a later operand rewrites its source.
+            PrefixOperator::Plus => self
+                .snapshot_binding_if_name(operand, value)
+                .map(Lowered::Value),
             PrefixOperator::Minus => {
                 if matches!(
                     self.types.ssa_types.get(ty.index()),
@@ -80,7 +83,7 @@ impl Builder<'_, '_> {
                     return Ok(Lowered::Value(self.typed_value(
                         ROp::FloatArithmetic {
                             operator: crate::ssa::model::FloatOperator::Negate,
-                            left: operand,
+                            left: value,
                             right: None,
                         },
                         expression,
@@ -104,7 +107,7 @@ impl Builder<'_, '_> {
                     ROp::CheckedArithmetic {
                         operator: CheckedArithmeticOperator::Subtract,
                         left: zero,
-                        right: operand,
+                        right: value,
                     },
                     vec![result, failed],
                     span,
@@ -123,7 +126,7 @@ impl Builder<'_, '_> {
                 self.terminate(
                     RTerm::Abort(RAbort::CheckedArithmetic {
                         operator: CheckedArithmeticOperator::Subtract,
-                        divisor: operand,
+                        divisor: value,
                     }),
                     span,
                 )?;
@@ -292,10 +295,11 @@ impl Builder<'_, '_> {
             .integer_range_operation(id)
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let Some(left) = self.required(descriptor.left().expression())? else {
-            return Ok(Lowered::Diverged);
-        };
-        let Some(right) = self.required(descriptor.right().expression())? else {
+        let Some((left, right)) = self.required_binary_operands(
+            descriptor.left().expression(),
+            descriptor.right().expression(),
+        )?
+        else {
             return Ok(Lowered::Diverged);
         };
         let (op, negate) = match descriptor.kind() {

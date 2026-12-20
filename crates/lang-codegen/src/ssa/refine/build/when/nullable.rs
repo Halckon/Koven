@@ -33,14 +33,11 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if source.copyable_scalar {
             let inner = self.ssa_type(self.c(descriptor.inner_type()), span)?;
-            return Ok(self
-                .required(descriptor.subject().expression())?
-                .map(|owner| WhenSubject::CopyableNullable {
-                    owner,
-                    inner,
-                    symbol: descriptor.stable_symbol(),
-                    payload_on_miss: None,
-                }));
+            return self.copyable_when_subject(
+                descriptor.subject().expression(),
+                inner,
+                descriptor.stable_symbol(),
+            );
         }
         let nullable = self.ssa_type(self.c(descriptor.nullable_type()), span)?;
         let inner = self.ssa_type(self.c(descriptor.inner_type()), span)?;
@@ -122,14 +119,28 @@ impl Builder<'_, '_> {
             None
         };
         let inner = self.ssa_type(inner, span)?;
-        Ok(self
-            .required(subject)?
-            .map(|owner| WhenSubject::CopyableNullable {
-                owner,
-                inner,
-                symbol,
-                payload_on_miss: None,
-            }))
+        self.copyable_when_subject(subject, inner, symbol)
+    }
+
+    fn copyable_when_subject(
+        &mut self,
+        subject: ExpressionId,
+        inner: SsaTypeId,
+        symbol: Option<UnitSymbolId>,
+    ) -> Result<Option<WhenSubject>, LoweringError> {
+        let Some(owner) = self.required(subject)? else {
+            return Ok(None);
+        };
+        // A fresh subject must not reuse a proof from an outer when or a prior iteration.
+        if let Some(root) = symbol {
+            self.forget_narrowing(root);
+        }
+        Ok(Some(WhenSubject::CopyableNullable {
+            owner,
+            inner,
+            symbol,
+            payload_on_miss: None,
+        }))
     }
 
     /// Copy the payload on the non-null edge of the already evaluated subject.
@@ -144,12 +155,17 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Option<Slot>, LoweringError> {
         let (matched, next) = edges;
-        if let Some(root) = symbol {
-            self.forget_narrowing(root);
-        }
-        let when_null = match selector {
-            CopyableWhenSelector::Null => matched,
-            CopyableWhenSelector::Boolean(_) | CopyableWhenSelector::Value(_) => next,
+        // A reached equality selector runs even for a null subject. Only the
+        // payload read and comparison depend on the subject being present.
+        let (when_null, candidate) = match selector {
+            CopyableWhenSelector::Null => (matched, None),
+            CopyableWhenSelector::Boolean(_) => (next, None),
+            CopyableWhenSelector::Value(expression) => {
+                let Some(value) = self.required(expression)? else {
+                    return Ok(None);
+                };
+                (next, Some(value))
+            }
         };
         let Some(&EntityType::Value(wrapper)) = self.body.slots.get(owner.0) else {
             return Err(error(LoweringErrorKind::MissingFact, span));
@@ -205,11 +221,46 @@ impl Builder<'_, '_> {
                 span,
             )?
         };
-        if let Some(symbol) = symbol {
+        // A selector can rebind the local and prove its new value non-null.
+        // Preserve that proof on both edges. The payload still tests the original subject.
+        if let Some(symbol) = symbol
+            && self.narrowed_value(symbol).is_none()
+        {
             self.record_narrowing(symbol, payload, span)?;
         }
-        self.branch_copied_selector(selector, payload, edges, span)?;
+        if let Some(candidate) = candidate {
+            self.branch_payload_equality(payload, candidate, edges, span)?;
+        } else {
+            self.branch_copied_selector(selector, payload, edges, span)?;
+        }
         Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
+    }
+
+    fn branch_payload_equality(
+        &mut self,
+        payload: Slot,
+        candidate: Slot,
+        (matched, next): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let boolean = self.boolean_type(span)?;
+        let condition = self.value(
+            ROp::Compare {
+                operator: crate::ssa::model::ComparisonOperator::Equal,
+                left: payload,
+                right: candidate,
+            },
+            EntityType::Value(boolean),
+            span,
+        )?;
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: matched,
+                when_false: next,
+            },
+            span,
+        )
     }
 
     pub(super) fn branch_copied_selector(
@@ -222,29 +273,12 @@ impl Builder<'_, '_> {
         let expected = match selector {
             CopyableWhenSelector::Null => return self.goto(next, span),
             CopyableWhenSelector::Boolean(expected) => expected,
-            // SPEC-0954：非空边上把已取出的载荷与 selector 值按值比较。
+            // An earlier explicit null selector already established the payload.
             CopyableWhenSelector::Value(candidate) => {
                 let Some(candidate) = self.required(candidate)? else {
                     return Ok(());
                 };
-                let boolean = self.boolean_type(span)?;
-                let condition = self.value(
-                    ROp::Compare {
-                        operator: crate::ssa::model::ComparisonOperator::Equal,
-                        left: condition,
-                        right: candidate,
-                    },
-                    EntityType::Value(boolean),
-                    span,
-                )?;
-                return self.terminate(
-                    RTerm::Branch {
-                        condition,
-                        when_true: matched,
-                        when_false: next,
-                    },
-                    span,
-                );
+                return self.branch_payload_equality(condition, candidate, (matched, next), span);
             }
         };
         let (when_true, when_false) = if expected {
@@ -315,6 +349,7 @@ impl Builder<'_, '_> {
                 symbol,
                 slot: proof,
                 target,
+                borrowed_source: None,
                 when_scope: Some((control, owner)),
             });
         } else {

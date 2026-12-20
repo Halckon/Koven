@@ -233,7 +233,10 @@ impl Selection {
 impl Projection {
     /// 在交出图之前分别检查两条真实路径。切换的只有入口边，恢复原边后才核对结果。
     pub(in super::super) fn prove_selected_conflicts(&mut self, site: Site) -> Result<(), String> {
-        if !self.bodies.is_empty() || self.lambdas.len() != 2 {
+        if !self.bodies.is_empty()
+            || self.lambdas.len() != 2
+            || self.lambdas.iter().any(|l| !l.projection.lambdas.is_empty())
+        {
             return Err(UNPROVEN.into());
         }
         let input = &mut self.input;

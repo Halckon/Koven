@@ -62,6 +62,32 @@ pub(super) fn record_call(
             arguments,
             ..
         } => (*receiver, arguments),
+        Operation::ContainerGenerate { arguments, .. } => {
+            // The worker lends exactly its entry arguments in order. Resolve
+            // block parameters first so equally typed captures cannot be swapped.
+            let inputs = &function.blocks[0].parameters;
+            if !arguments.is_empty()
+                && (inputs.len() != arguments.len()
+                    || !arguments.iter().zip(inputs).all(|(arg, original)| {
+                        let (EntityId::Loan(arg), EntityId::Loan(original)) = (arg, original)
+                        else {
+                            return false;
+                        };
+                        reborrows
+                            .flows
+                            .origins
+                            .get(arg)
+                            .is_some_and(|roots| roots.len() == 1 && roots.contains(original))
+                    }))
+            {
+                reject(
+                    instruction,
+                    errors,
+                    "initializer loans must match the ordered worker inputs",
+                );
+            }
+            (None, arguments)
+        }
         Operation::BorrowCall { arguments, .. }
         | Operation::RangeCall { arguments, .. }
         | Operation::CallableInvoke { arguments, .. }

@@ -2,8 +2,8 @@
 
 use super::{
     super::model::{
-        EntityId, EntityType, Function, FunctionId, LoanKind, Module, SequentialContainerKind,
-        SsaTypeId, ValueId,
+        Definition, EntityId, EntityType, Function, FunctionId, LoanKind, Module, Operation,
+        PlaceAccess, SequentialContainerKind, SsaTypeId, SsaTypeKind, TerminatorKind, ValueId,
     },
     is_koven_int, single_value_result, value_type,
 };
@@ -31,9 +31,10 @@ pub(super) fn container_generate_contract(
     container: SsaTypeId,
     length: ValueId,
     initializer: FunctionId,
+    arguments: &[EntityId],
     results: &[EntityType],
 ) -> bool {
-    let Some((_, element)) = module.sequential_container(container) else {
+    let Some((kind, element)) = module.sequential_container(container) else {
         return false;
     };
     let Some(initializer) = module.function(initializer) else {
@@ -42,13 +43,128 @@ pub(super) fn container_generate_contract(
     let Some(entry) = initializer.blocks.first() else {
         return false;
     };
-    value_type(function, length).is_some_and(|ty| is_koven_int(module, ty))
-        && single_value_result(results) == Some(container)
-        && initializer.return_types == [element]
-        && entry.parameters.len() == 1
-        && entry.parameters.first().is_some_and(|parameter| {
-            matches!(initializer.entity(*parameter).map(|data| data.ty), Some(EntityType::Value(ty)) if is_koven_int(module, ty))
-        })
+    let Some((&index, formals)) = entry.parameters.split_last() else {
+        return false;
+    };
+    if !value_type(function, length).is_some_and(|ty| is_koven_int(module, ty))
+        || single_value_result(results) != Some(container)
+        || initializer.return_types != [element]
+        || initializer.receiver.is_some()
+        || initializer.never_returns
+        || initializer.borrow_return.is_some()
+        || initializer.carrier_return.is_some()
+        || arguments.len() != formals.len()
+    {
+        return false;
+    }
+    let index = initializer.entity(index).map(|data| data.ty);
+    if arguments.is_empty() {
+        return matches!(index, Some(EntityType::Value(ty)) if is_koven_int(module, ty));
+    }
+    // A synchronous list initializer may only borrow the source and scalar
+    // captures. In particular it cannot receive or return a callable owner.
+    if kind != SequentialContainerKind::List
+        || !is_koven_int(module, element)
+        || index
+            != Some(EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: element,
+            })
+    {
+        return false;
+    }
+    let mut exclusive = false;
+    for (i, (&argument, &formal)) in arguments.iter().zip(formals).enumerate() {
+        let Some(ty @ EntityType::Loan { kind, target }) = function.entity(argument).map(|d| d.ty)
+        else {
+            return false;
+        };
+        if initializer.entity(formal).map(|d| d.ty) != Some(ty) {
+            return false;
+        }
+        if i == 0 {
+            let source = match module.type_kind(target) {
+                Some(SsaTypeKind::RangeView { source }) => *source,
+                _ => target,
+            };
+            if kind != LoanKind::Shared
+                || module.sequential_container(source)
+                    != Some((SequentialContainerKind::List, element))
+            {
+                return false;
+            }
+        } else if target == element {
+            exclusive |= kind == LoanKind::Exclusive;
+        } else {
+            return false;
+        }
+    }
+    exclusive && list_initializer_thunk(initializer).is_some()
+}
+
+/// The private initializer forwards the exact capture loans in order. Its last
+/// operand is a fresh element loan, never the index or a same-typed capture.
+pub(in crate::ssa) fn list_initializer_thunk(init: &Function) -> Option<FunctionId> {
+    let [block] = init.blocks.as_slice() else {
+        return None;
+    };
+    let [
+        EntityId::Loan(source),
+        captures @ ..,
+        EntityId::Loan(index_param),
+    ] = block.parameters.as_slice()
+    else {
+        return None;
+    };
+    let mut calls = init
+        .instructions
+        .iter()
+        .filter_map(|row| match &row.operation {
+            Operation::DirectCall {
+                callee,
+                receiver,
+                arguments,
+            } => Some((*callee, receiver, arguments, row.results.as_slice())),
+            _ => None,
+        });
+    let (thunk, None, arguments, [EntityId::Value(result)]) = calls.next()? else {
+        return None;
+    };
+    if !matches!(&block.terminator.as_ref()?.kind,
+        TerminatorKind::Return { values } if values.as_slice() == [*result])
+    {
+        return None;
+    }
+    let (&element, prefix) = arguments.split_last()?;
+    if calls.next().is_some() || prefix != captures {
+        return None;
+    }
+    let operation = |entity| {
+        let Definition::InstructionResult { instruction, .. } = init.entity(entity)?.definition
+        else {
+            return None;
+        };
+        Some(&init.instruction(instruction)?.operation)
+    };
+    let Operation::BorrowBegin {
+        place,
+        kind: LoanKind::Shared,
+    } = operation(element)?
+    else {
+        return None;
+    };
+    let (owner, index) = match operation(EntityId::Place(*place))? {
+        Operation::ContainerElementPlace {
+            owner: EntityId::Loan(owner),
+            index,
+        }
+        | Operation::RangeElementPlace { view: owner, index } => (owner, index),
+        _ => return None,
+    };
+    (owner == source
+        && matches!(operation(EntityId::Value(*index))?,
+        Operation::Read { source: PlaceAccess::Loan(loan) } if loan == index_param))
+    .then_some(thunk)
 }
 
 pub(super) fn container_length_contract(

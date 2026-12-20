@@ -95,6 +95,7 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
                 Op::MoveCapture(_) => panic!("此整值重放桥不编码闭包捕获"),
                 Op::MoveComponent { .. } => panic!("此整值重放桥不编码分量移出"),
                 Op::Escape(_) => panic!("此整值重放桥不编码逃逸"),
+                Op::ThreadCapture { .. } => panic!("此整值重放桥不编码跨线程捕获"),
                 Op::CallUnit {
                     callee, arguments, ..
                 } => {

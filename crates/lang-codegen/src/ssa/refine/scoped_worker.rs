@@ -90,6 +90,65 @@ pub(in crate::ssa) fn lower_scoped_worker(
     {
         return Err(refused());
     }
+    if let Some(forward) = receipt.forward {
+        use crate::ssa::model::{Operation, Origin, TerminatorKind};
+        use crate::ssa::unit_plan::UnitFunctionInstanceKey;
+        use lang_frontend::ownership_checking::UnitCallableOrigin;
+        use lang_frontend::type_checking::UnitCallTarget;
+        let key = UnitFunctionInstanceKey::for_entry(forward.target);
+        let callee = *inputs.function_ids.get(&key).ok_or_else(refused)?;
+        let route = inputs
+            .source_plan
+            .call_site(inputs.source_token, receipt.invoke)
+            .ok_or_else(refused)?;
+        let terminal = inputs.source_plan.scoped_worker(&key).ok_or_else(refused)?;
+        let descriptor = inputs.typed.call(receipt.invoke).ok_or_else(refused)?;
+        let invocation = inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(receipt.invoke.expression())
+            .map_err(|_| refused())?;
+        if primary != 0
+            || receipt.owners() != 1
+            || receipt.invariant_provider.is_some()
+            || receipt.rhs.is_some()
+            || receipt.nested.is_some()
+            || inputs.parameters.as_slice() != [receipt.formal]
+            || parameters != [*parameter]
+            || route.dispatch_key() != Some(&key)
+            || !route.delegation().is_empty()
+            || terminal.forward.is_some()
+            || terminal.owners() != 1
+            || terminal.invariant_provider.is_some()
+            || terminal.rhs.is_some()
+            || terminal.nested.is_some()
+            || descriptor.target() != UnitCallTarget::Declaration(forward.target)
+            || receipt.invoke.source_unit() != inputs.source_unit
+            || forward.actual.source_unit() != inputs.source_unit
+            || !matches!(inputs.owned.callable_origin(forward.actual).map(|fact| fact.origin()),
+                Some(UnitCallableOrigin::Parameter(symbol)) if symbol == receipt.formal)
+        {
+            return Err(refused());
+        }
+        let origin = Origin::Source(invocation.span());
+        function
+            .append_instruction(
+                entry,
+                Operation::DirectCall {
+                    callee,
+                    receiver: None,
+                    arguments: vec![*parameter],
+                },
+                Vec::new(),
+                origin.clone(),
+            )
+            .map_err(|_| refused())?;
+        function
+            .set_terminator(entry, TerminatorKind::Return { values: Vec::new() }, origin)
+            .map_err(|_| refused())?;
+        return Ok(());
+    }
     let mut owned_formals = [(receipt.formal, physical); 2];
     for (ordinal, binding) in owned_formals.iter_mut().take(receipt.owners()).enumerate() {
         let index = receipt.argument_ordinal(ordinal).ok_or_else(refused)?;
@@ -184,9 +243,12 @@ impl RefineInputs<'_> {
         };
         let key = UnitFunctionInstanceKey::for_entry(target);
         let route = self.source_plan.call_site(self.source_token, site)?;
+        let worker = self.source_plan.scoped_worker(&key)?;
+        let formal = worker.at_argument(ordinal)?.formal;
         let mapping = call.arguments().get(ordinal)?;
         let expected = mapping.parameter_type();
         if route.dispatch_key() != Some(&key)
+            || receipt.delivery.formal != formal
             || !route.delegation().is_empty()
             || !self.function_ids.contains_key(&key)
             || call.receiver().is_some()
@@ -226,7 +288,77 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        let callable = self.callables.get(formation)?.callable;
-        Some((receipt.delivery.moved, callable))
+        let callable = self.callables.get(formation)?;
+        if let Some(source) = receipt.delivery.single_capture {
+            use lang_frontend::ownership_checking::UnitClosureCaptureSource;
+            let [capture] = callable.captures.as_slice() else {
+                return None;
+            };
+            if source.lambda() != *formation
+                || source.source() != UnitClosureCaptureSource::Symbol(capture.symbol)
+                || self.concrete(source.ty()) != Some(capture.unit_ty)
+                || source.mode() != capture.mode
+                || source.effect() != capture.effect
+                || capture.borrow_kind.is_some()
+            {
+                return None;
+            }
+        }
+        Some((receipt.delivery.moved, callable.callable))
+    }
+
+    /// Selection does not mint a pack. Recheck the concrete closure and its
+    /// exact scalar capture at the existing fresh-pack emission boundary.
+    /// There is no provisional relay route.
+    pub(super) fn scoped_snapshot_pack_layout(
+        &self,
+        site: lang_frontend::type_checking::UnitExpressionId,
+        ordinal: usize,
+        payload: SsaTypeId,
+        types: &RefineTypes<'_>,
+    ) -> bool {
+        use crate::ssa::model::{ClosureCaptureMode, SsaTypeKind};
+        let Some(receipt) = self
+            .source_plan
+            .scoped_site(self.source_token, site)
+            .and_then(|scope| scope.at(ordinal))
+        else {
+            return false;
+        };
+        let Some(selection) = receipt.delivery.scalar_snapshot else {
+            return true;
+        };
+        let Some(callable) = self.callables.get(&receipt.delivery.formation) else {
+            return false;
+        };
+        let [planned] = callable.captures.as_slice() else {
+            return false;
+        };
+        let Some(SsaTypeKind::ConcreteClosure {
+            environment,
+            captures,
+            ..
+        }) = types.ssa_types.get(payload.index())
+        else {
+            return false;
+        };
+        let [capture] = captures.as_slice() else {
+            return false;
+        };
+        callable.callable == payload
+            && selection.initializer.source_unit() == self.source_unit
+            && self.typed.expression_type(selection.initializer) == Some(selection.ty)
+            && self.owned.call_may_dispatch(selection.initializer) == Some(true)
+            && planned.symbol == selection.root
+            && self.concrete(selection.ty) == Some(planned.unit_ty)
+            && capture.mode == ClosureCaptureMode::Owned
+            && capture.ty == planned.ty
+            && types.ssa_types.get(capture.ty.index())
+                == Some(&SsaTypeKind::Integer {
+                    bits: 32,
+                    signed: true,
+                })
+            && matches!(types.ssa_types.get(environment.index()),
+                Some(SsaTypeKind::Aggregate { fields, .. }) if fields.as_slice() == [capture.ty])
     }
 }

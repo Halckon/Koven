@@ -1,6 +1,6 @@
-//! SPEC-0980（Guide v0.91 只读集合算法）：真实 `koven/algorithms/transforms.ko` 的类型阶段准入与选择。
+//! Guide 12 只读集合算法的标准源类型准入与选择。
 //!
-//! 标准源按 CLI 宿主同样方式只授予范围扩展身份；四种 receiver 各自声明同名成员，
+//! 标准源按 CLI 宿主同样方式授权；四种 receiver 各自声明同名成员，
 //! 调用按 receiver 结构精确选择，上界违例沿用既有诊断。
 use lang_frontend::{
     lexer::lex,
@@ -16,7 +16,7 @@ use lang_frontend::{
 const RANGES: &str = include_str!("../../lang-std/koven/algorithms/ranges.ko");
 const TRANSFORMS: &str = include_str!("../../lang-std/koven/algorithms/transforms.ko");
 
-/// 同包 ranges/transforms 标准源 + 用户源组成的编译单元（`View.map` 复用同包 `drop`），授权方式与 CLI
+/// 同包 ranges/transforms 标准源 + 用户源组成的编译单元，授权方式与 CLI
 /// 宿主一致；返回类型产物与 SourceMap（用于切出 receiver 声明文本）。
 fn unit(application: &str) -> (CompilationUnitTypes, SourceMap) {
     let mut sources = SourceMap::new();
@@ -83,7 +83,13 @@ fn selected(unit: &CompilationUnitTypes, sources: &SourceMap) -> Vec<String> {
         })
         .map(|callable| {
             let receiver = callable.receiver().unwrap().declaration_span();
-            format!("{}.{}", sources.slice(receiver).unwrap(), callable.name())
+            let selected = format!("{}.{}", sources.slice(receiver).unwrap(), callable.name());
+            if selected == "View<T>.map" {
+                let source = receiver.source_id();
+                assert_eq!(callable.trusted_extension().unwrap().source(), source);
+                assert_eq!(sources.source_text(source).unwrap(), RANGES);
+            }
+            selected
         })
         .collect()
 }
@@ -154,7 +160,10 @@ fun run(a: Array<Int>, l: List<Int>, m: MutableList<Int>, v: View<Int>): Int {{\
 
 #[test]
 fn members_are_invisible_until_imported() {
-    let (hidden, sources) = unit("package app\nfun run(l: List<Int>): Int = l.indexOf(1)");
+    let (hidden, sources) = unit(
+        "package app\nfun run(l: List<Int>): Int = l.indexOf(1)\n\
+         fun hidden(v: View<Int>): List<Int> = v.map { it + 1 }",
+    );
     // 未 import 时与不存在相同：不发布 receiver 调用（恢复沿既有 deferred 路径）。
     assert!(selected(&hidden, &sources).is_empty());
     let (visible, sources) =

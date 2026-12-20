@@ -350,7 +350,10 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
                     }
                 }
-                Op::Init(id) | Op::Move(id) | Op::MoveCapture(id) => {
+                Op::Init(id)
+                | Op::Move(id)
+                | Op::MoveCapture(id)
+                | Op::ThreadCapture { local: id, .. } => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
                     }
@@ -522,9 +525,9 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
     if crate::ownership::borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
-    if crate::ownership::has_writes(input) {
+    if crate::ownership::has_writes_or_checks(input) {
         return Err(Failure::Unsupported(
-            "写入、分量移出与逃逸只由 check_flow 检查",
+            "写入、分量移出、逃逸与跨线程捕获只由 check_flow 检查",
         ));
     }
     crate::ownership::validate_own_arguments(input, false)?;

@@ -109,9 +109,7 @@ impl Builder<'_, '_> {
         let ranges = self.short_ranges.clone();
         let temporaries = self.temporaries.clone();
         self.block = Some(null);
-        if self.expression(right)? != Lowered::Diverged {
-            return Err(invalid());
-        }
+        self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
         self.active_views = views;
         for (frame, views) in self.loops.iter_mut().zip(loop_views) {
             frame.views = views;
@@ -193,9 +191,7 @@ impl Builder<'_, '_> {
             self.push(ROp::Drop { owner }, Vec::new(), span)?;
             self.temporaries.retain(|_, slot| *slot != owner);
         }
-        if self.expression(right)? != Lowered::Diverged {
-            return Err(reject());
-        }
+        self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
 
         self.active_views = views;
         for (frame, views) in self.loops.iter_mut().zip(loop_views) {

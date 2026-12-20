@@ -16,6 +16,8 @@ impl CompilationUnitOwnership {
         let Some(position) = self.observed_mixed_loop_position(source, &drops) else {
             return false;
         };
+        self.named_drop_targets
+            .extend(Self::index_named_drop_targets(&drops));
         self.drops.splice(position..position, drops);
         true
     }

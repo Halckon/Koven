@@ -119,9 +119,10 @@ fun entry(own subject: Cell?): Unit { when (subject) { null -> {}; else -> {} } 
         text: r#"class Node {}
 fun entry(own subject: Node?): Unit { when (subject) { null, Node() -> {}; else -> {} } }
 "#,
-        stage: "lower",
-        code: "UnsupportedNode",
-        green_span: (52, 101),
+        // Guide 06 checks each alternative as equality. Only null can match a plain class.
+        stage: "types",
+        code: "L0107",
+        green_span: (75, 81),
     },
     Negative {
         name: "return-extraction",

@@ -97,6 +97,7 @@ impl Builder<'_> {
         }
         inner.current = inner.block();
         inner.enclosing_loop = self.within_loop();
+        inner.map_argument_straight = false;
         for (name, parameter) in names.iter().zip(types) {
             let symbol = inner.src.symbol_at(*name, SymbolKind::LambdaParameter)?;
             inner.bind_parameter(symbol, parameter.mode(), bytes(*name))?;
@@ -133,24 +134,10 @@ impl Builder<'_> {
             Lambda {
                 formed: bytes(span),
                 looped,
-                loops: loops.clone(),
-                input: projection.input,
-                bodies: projection.bodies,
-                replacements: projection.replacements,
-                field_reads: projection.field_reads,
+                loops,
+                projection,
             },
         ));
-        // 嵌套 lambda 的体出错同样属于这些循环的体。
-        self.lambdas
-            .extend(projection.lambdas.into_iter().map(|lambda| {
-                (
-                    block,
-                    Lambda {
-                        loops: loops.clone(),
-                        ..lambda
-                    },
-                )
-            }));
         Ok(())
     }
 

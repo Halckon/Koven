@@ -713,6 +713,53 @@ fun entry(): Unit {
 }
 
 #[test]
+fn borrowed_box_value_reborrows_for_calls_and_copies_only_the_payload() {
+    use crate::ssa::model::{EntityId, Operation};
+    use lang_frontend::name_resolution::SymbolKind;
+    let source = r#"
+class Guard(val id: Int) { deinit() { println("drop") } }
+value class Item(val guard: Guard, val number: Int)
+value class Point(val n: Int)
+fun inspect(item: Item): Unit { if (item.number == 17) { println("item") } }
+fun relay(boxed: Box<Item>): Unit {
+    inspect((boxed).value)
+    inspect(boxed.value)
+}
+fun copyPoint(boxed: Box<Point>): Point = boxed.value
+fun entry(): Unit {
+    val point = Box(Point(13))
+    val copied = copyPoint(point)
+    val original = point.unbox()
+    if (copied.n == 13 && original.n == 13) { println("copy") }
+    val boxed = Box(Item(Guard(1), 17))
+    relay(boxed)
+    println("returned")
+    val item = boxed.unbox()
+    inspect(item)
+    println("done")
+}
+"#;
+    let unit = unit_source::UnitSource::analyze("borrowed-box-value.ko", source).unwrap();
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("entry", SymbolKind::Function))
+        .expect("a shared Box parameter can lend its payload without moving the handle");
+    let mut projections = 0;
+    for function in &program.module(entry.module()).unwrap().functions {
+        for instruction in &function.instructions {
+            if let Operation::SharedHeapPayloadLoan { source } = instruction.operation {
+                assert_eq!(function.blocks[0].parameters, [EntityId::Loan(source)]);
+                projections += 1;
+            }
+        }
+    }
+    assert_eq!(projections, 3);
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    // Only the caller's unbox operations free the two shells. Guard stays in the extracted Item.
+    let run = run_counted_allocations_in_order(&llvm, &[0, 2, 1]);
+    assert_success(&run, b"copy\nitem\nitem\nreturned\nitem\ndone\ndrop\n");
+}
+
+#[test]
 fn box_unbox_releases_only_the_shell_and_delivers_the_payload() {
     let source = r#"
 value class Point(val x: Int)

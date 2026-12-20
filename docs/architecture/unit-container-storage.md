@@ -12,26 +12,26 @@
 `LoweredValue::Unit` 时核对 resolved frontend element / expression 的内建 Unit identity，
 取得 canonical SSA type，再追加 `Constant(Unit)` 作为 container operand。
 Diverged 保留已执行前缀并终止构造，不生成后续 operand 或 ContainerConstruct。
-普通 Unit expression 仍使用原无结果表示；Unit 是 Copyable，不引入 element owner/drop。
+Unit 表达式本身不交付载荷。普通类与值类的 [Unit? 字段](../archive/specs/1090-nullable-unit-constructor-fields.md)在下标检查完成后才物化 Unit 并包装存在位。赋给可写字段时沿用同一表示。Unit 是 Copyable，不引入 element owner/drop。
 
 ## 独立 element storage 与 ABI
 
 `llvm/layout.rs` 用目标 DataLayout 查询空 literal struct `{}` 的 size/alignment，再进入
 既有 checked plan；size=0、stride=0，alignment 不从宿主常量表推断。
-`llvm/layout.rs` 的 TypeMap 将 Unit 存在独立 `unit_storage` 表，提供给容器元素和已登记的
-tagged case 字段，普通 `basic_type` 仍拒绝 Unit。
+`llvm/layout.rs` 的 TypeMap 将 Unit 存在独立 `unit_storage` 表，容器元素、已登记的 tagged case 字段和
+[函数值的按值实参](../archive/specs/1077-v1-unit-by-value-call.md)使用同一零大小布局。普通 `basic_type` 仍拒绝 Unit。
 非 Unit element 复用原 basic type，foreign/unknown/Opaque identity 没有空表示 fallback。
 
 三种 container header 保持原 shape、size、field offsets 与 target alignment。
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
-普通聚合、shared-control payload、一般 Value(Unit) 参数和显式 SSA Unit return 仍沿既有验证边界。
+有无环境指针的间接调用均保留 Value(Unit) 形参槽。[移动闭包](../archive/specs/1084-v1-move-closure-unit-borrow.md)的共享 Unit 实参沿用普通共享借用，调用期间环境仍由闭包持有。普通聚合、shared-control payload 和显式 SSA Unit return 仍沿既有边界。
 tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858](../archive/specs/0858-unit-result-carrier.md)。
 
 ## 逻辑读取与 CFG
 
-element place 仍先执行 signed Int 的负数和 `index >= length` guard。
+下标正常产值后，element place 先检查 signed Int 负数和 `index >= length`。若[下标和整个读取都没有正常后继](../archive/specs/1102-v1-diverging-move-only-element-index.md)，则求接收者后先结束本次字段投影借用，再求下标，允许退出路径交付或替换父对象。此时不生成元素位置，正常读取仍要求元素可复制。若[仅部分下标分支退出](../archive/specs/1107-v1-field-index-branch-exit.md)，已证明不继续的分支体和 Elvis 空值臂在交付或替换父对象前结束本次投影借用，正常臂继续持有到读取完成。若[条件调用在实参中退出](../archive/specs/1110-v1-field-index-predicate-exits.md)，只在实际进入且确认不会派发的路径归还借用，短路跳过的路径保持原借用。
 直接零大小 place 的 Read 可使用 Unit 常量；loan 跨 CFG 由 pointer phi 携带时，LLVM 可产生
 合法的 `load {}`。该 load 的 store/ABI size 均为 0，alignment 来自同一 DataLayout，且仅能从
 bounds-success block 进入；不能据此泛称所有 Unit Read 均无 load。

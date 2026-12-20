@@ -7,6 +7,7 @@ mod scalar;
 mod storage;
 mod text;
 mod thread;
+pub(in crate::ssa) use container::list_initializer_thunk;
 use container::{
     container_append_contract, container_clear_contract, container_construct_contract,
     container_element_place_contract, container_generate_contract, container_insert_at_contract,
@@ -506,12 +507,14 @@ pub(super) fn verify_operation(
             container,
             length,
             initializer,
+            arguments,
         } => container_generate_contract(
             module,
             function,
             *container,
             *length,
             *initializer,
+            arguments,
             &results,
         ),
         Operation::ContainerGenerateBorrowed {

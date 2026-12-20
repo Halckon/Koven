@@ -2,9 +2,10 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget,
-        UnitLoweringFacts, UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact,
-        UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget, UnitLoanFact,
+        UnitLoweringFacts, UnitOwnershipBindingDescriptor, UnitReceiverCallPrefixEndFact,
+        UnitReceiverCallReturnEndFact, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
     },
     type_checking::{UnitCallReceiverOrigin, UnitExpressionId},
 };
@@ -22,9 +23,9 @@ struct ScalarReturnReceiverRows {
     normal: HashMap<UnitExpressionId, Option<usize>>,
 }
 
-fn unique_rows(
-    keys: impl Iterator<Item = UnitExpressionId>,
-) -> HashMap<UnitExpressionId, Option<usize>> {
+fn unique_rows<K: Eq + std::hash::Hash>(
+    keys: impl Iterator<Item = K>,
+) -> HashMap<K, Option<usize>> {
     let mut index = HashMap::new();
     for (ordinal, key) in keys.enumerate() {
         index
@@ -46,6 +47,8 @@ struct NormalMemberTransports {
 pub(in crate::ssa) struct SingleReceiverFacts {
     normal_member_transports: OnceCell<NormalMemberTransports>,
     scalar_returns: OnceCell<ScalarReturnReceiverRows>,
+    propagation_ends: OnceCell<HashMap<(UnitExpressionId, UnitDropPoint), Option<usize>>>,
+    temporary_receivers: OnceCell<HashMap<Option<UnitExpressionId>, Option<usize>>>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
     conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -140,6 +143,61 @@ impl SingleReceiverFacts {
             && early.preceding_call_loan_ends() == 0
             && early.preceding_receiver_loan_ends() == 0)
             .then_some(receiver)
+    }
+
+    pub(super) fn propagation_ends_argument(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        transfer: UnitExpressionId,
+        loan: &UnitLoanFact,
+    ) -> bool {
+        self.propagation_end(owned, transfer, loan.call())
+            .is_some_and(|end| end.propagation_arguments().contains(loan))
+    }
+
+    /// A nested receiver is lent before the enclosing argument has produced its value.
+    /// Use the receiver's own identity, independent of the outer operand's span.
+    pub(super) fn propagating_temporary_receiver<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        transfer: UnitExpressionId,
+        owner: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverOwnershipFact> {
+        let receivers = owned.receiver_facts();
+        let index = self.temporary_receivers.get_or_init(|| {
+            unique_rows(receivers.iter().map(|receiver| match receiver.target() {
+                UnitReceiverOwnershipTarget::Temporary(origin) => Some(*origin),
+                _ => None,
+            }))
+        });
+        let receiver = receivers.get((*index.get(&Some(owner))?)?)?;
+        (receiver.kind() == UnitReceiverOwnershipKind::SharedLoan
+            && receiver.source() == UnitCallReceiverOrigin::Expression(owner)
+            && self
+                .propagation_end(owned, transfer, receiver.call())?
+                .receiver()
+                == receiver)
+            .then_some(receiver)
+    }
+
+    /// Match the same receiver on the normal path and this particular `?` exit.
+    fn propagation_end<'a>(
+        &self,
+        owned: &'a dyn UnitLoweringFacts,
+        transfer: UnitExpressionId,
+        call: UnitExpressionId,
+    ) -> Option<&'a UnitReceiverCallPrefixEndFact> {
+        let ends = owned.receiver_call_prefix_ends();
+        let exit = UnitDropPoint::ControlTransfer(transfer);
+        let index = self.propagation_ends.get_or_init(|| {
+            unique_rows(ends.iter().map(|end| (end.receiver().call(), end.point())))
+        });
+        let end = ends.get((*index.get(&(call, exit))?)?)?;
+        (end.point() == exit
+            && end.preceding_drops() == 0
+            && self.receiver(owned, call)? == end.receiver()
+            && self.unique_call_return_end(owned, call)?.receiver() == end.receiver())
+        .then_some(end)
     }
 
     pub(super) fn binding<'a>(
@@ -322,8 +380,7 @@ mod tests {
     use super::*;
     use crate::ssa::unit_lower_test_support;
     use lang_frontend::{
-        name_resolution::SourceUnitInput, ownership_checking::UnitReceiverOwnershipTarget,
-        source::SourceMap, type_checking::standard_environments,
+        name_resolution::SourceUnitInput, source::SourceMap, type_checking::standard_environments,
     };
 
     #[test]

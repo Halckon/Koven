@@ -161,12 +161,12 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - [x] Linux ASan／LSan：5 个程序 × 单文件／项目导出 IR（`net_resolve_programs_export_verified_sanitizer_ir`）
       后编译运行，10 例均无报告（§10）。
 
-两宿主证据（待回填）与启用（已完成）：
+两宿主证据（复核见 §11）与启用（已完成）：
 
-- [ ] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正）——待 macOS CI。
-- [ ] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序）——待 macOS CI。
-- [ ] macOS：`native_cli net_resolve_leaks`（`leaks --atExit`，5 程序 × 2 入口，含 100 轮重复解析）——待 macOS CI。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49）——待 CI（`F6 Kani (lang-frontend rest)`）。
+- [x] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正），见 §11。
+- [x] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序），见 §11。
+- [x] macOS：`native_cli net_resolve_leaks`（`leaks --atExit`，5 程序 × 2 入口，含 100 轮重复解析），见 §11。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49），见 §11。
 - [ ] Ubuntu CI：同一组 `net_resolve*` 与 sanitizer 导出（含 systemd-resolved 是否启用的观察）——待 CI。
 - [ ] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
       命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。
@@ -243,3 +243,20 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 | `python3 scripts/check_docs.py` | 通过 | — |
 | Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49） | 未运行 | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
 | macOS arm64：`resolve_tests`、`native_cli net_resolve*`、`net_resolve_leaks` | 未运行 | 待 macOS CI |
+
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 与 [Linux x86_64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690827) 的 `addrinfo_layout_and_eai_codes_match_the_host_headers`、
+`net_resolve::` 双入口两项和 `net_resolve_programs_export_verified_sanitizer_ir` 通过。
+macOS 的 `net_resolve_leaks` 实测通过。仅有测试名与状态不能还原宿主解析器配置及地址顺序，
+受控 hosts 或 DNS 路径亦未据此验收。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。
+
+### 本机回环补验
+
+macOS arm64 以 AF_UNSPEC、SOCK_STREAM 和 flags 0 调用 `getaddrinfo`，本次 localhost 先返回
+`::1` 再返回 `127.0.0.1`。以 `net_resolve_programs.rs` 的 LOCALHOST 增加逐项输出，两个入口
+均为 `[::1]:8080`、`127.0.0.1:8080`，100 轮通过。NUMERIC、CONNECT_HOST 的原语料在两种入口
+另有 4 次运行符合各自期望。顺序只描述这台宿主，受控 hosts 和 DNS 路径未覆盖。

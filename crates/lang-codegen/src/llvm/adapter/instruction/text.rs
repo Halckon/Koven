@@ -126,28 +126,12 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 ));
             }
         };
-        // Float 到 double 的扩展无损；位宽由 `single` 交给回读判定。
-        let value = if single {
-            self.builder
-                .build_float_ext(value, self.context.f64_type(), &format!("{name}.wide"))?
-        } else {
-            value
-        };
-        let scratch = self.entry_alloca(
-            self.context
-                .i8_type()
-                .array_type(float_display::BUFFER_BYTES)
-                .into(),
-            &format!("{name}.float"),
-        )?;
-        let length =
-            float_display::format_into(self.llvm, &self.builder, scratch, value, single, &name)?;
-        let length =
-            self.builder
-                .build_int_cast(length, runtime.size_type(), &format!("{name}.length"))?;
+        let text = float_display::view(self.llvm, &self.builder, runtime, value, single, &name)?;
+        let length = text.length();
         let owned =
             runtime.allocate_string_bytes(&self.builder, self.llvm_function, length, &name)?;
-        self.builder.build_memcpy(owned, 1, scratch, 1, length)?;
+        self.builder
+            .build_memcpy(owned, 1, text.bytes(), 1, length)?;
         let string = string::build_owner(&self.builder, string_type, owned, length, length, &name)?;
         self.values.insert(result, string.into());
         Ok(())

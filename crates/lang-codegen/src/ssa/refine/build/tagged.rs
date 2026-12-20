@@ -156,6 +156,7 @@ impl Builder<'_, '_> {
                     self.span(value_expression),
                 )?;
             } else {
+                value = self.snapshot_binding_if_name(value_expression, value)?;
                 self.repoint_temporary(value_expression, value);
                 delivered.push(value_expression);
             }

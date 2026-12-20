@@ -141,7 +141,12 @@ pub(crate) mod analysis_support {
              val action: move (borrow p.Bundle) -> Unit = move { message -> }\n\
              val invoked = action(p.makeBundle())\n\
          }\n\
-         fun unsupportedBorrow(): Unit {\n\
+         fun unsupportedCapture(): Unit {\n\
+             var text = \"old\"\n\
+             val update: () -> Unit = { text = \"new\" }\n\
+             update()\n\
+         }\n\
+         fun supportedUnitBorrow(): Unit {\n\
              val action: move (borrow Unit) -> Unit = move { message -> }\n\
              val invoked = action(inspect(\"unsupported\"))\n\
          }",

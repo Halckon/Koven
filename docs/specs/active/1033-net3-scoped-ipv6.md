@@ -20,7 +20,7 @@
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、
 [SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `send_to`、`receive_from` 与数组覆盖例外）、
-[SPEC-1031](1031-net3-udp-connect-range-write.md)（NET3 `udp_connect`、`send_to_range`）、
+[SPEC-1031](../../archive/specs/1031-net3-udp-connect-range-write.md)（NET3 `udp_connect`、`send_to_range`）、
 [SPEC-1032](1032-net3-host-resolution.md)（NET3 `resolve` 跳过带 scope 的结果、`connectHost`）。
 
 ## 1. Goal
@@ -128,14 +128,14 @@ Linux 本机（无 IPv6）：
 - [x] connectHost（`net_resolve_faults` 垫片）：不带 scope 的链路本地解析结果不调用 `connect`，其后地址照常连接；
       它是最后一个地址时为 `InvalidInput`、`endpoint` 为该地址。
 
-两宿主证据（待回填）与启用（已完成）：
+两宿主证据（复核见 §11）与启用（已完成）：
 
-- [ ] Ubuntu CI：`native_cli net_scope_ipv6`（`getifaddrs` 找到的链路本地地址上 UDP、已连接 UDP、TCP 往返；找不到时
-      `environment blocked:`）——待 CI。
-- [ ] macOS：同一测试在 `fe80::1%lo0` 上（`getsockname`／`recvmsg` 返回的地址内部嵌入 scope 已清除、`sin6_scope_id`
-      已填）——待 macOS CI。
-- [ ] 宿主对不存在接口的 errno（Linux 预期 bind 为 ENODEV；connect、macOS 未知）——待 CI 补探针。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long）——待 CI。
+- [x] Ubuntu CI：`native_cli net_scope_ipv6`（`getifaddrs` 找到的链路本地地址上 UDP、已连接 UDP、TCP 往返；找不到时
+      `environment blocked:`），见 §11。
+- [x] macOS：同一测试在 `fe80::1%lo0` 上（`getsockname`／`recvmsg` 返回的地址内部嵌入 scope 已清除、`sin6_scope_id`
+      已填），见 §11。
+- [ ] 宿主对不存在接口的 errno。macOS 实测见 §11，Linux 的 bind 与 connect 仍待实际观测。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long），见 §11。
 - [x] Guide 启用：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；Guide 13 的 scope 输出规则改为返回 `V6Scoped`，
       数据报接收的覆盖例外删去「来源带非零 scope」，Guide 15 新增 v0.94 启用边界。
 
@@ -161,7 +161,7 @@ Linux 本机（无 IPv6）：
 1. [x] 端点字加宽与 runtime scope 编码、地址数组扩展 → 验证：`net_scope_faults`
 2. [x] `V6Scoped`、Display、输入检查、解码 → 验证：`net_scope`、`net_scope_faults`、`net_udp_faults`
 3. [x] connectHost 与 resolve 的配合 → 验证：`net_resolve_faults`
-4. [ ] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：CI
+4. [x] 两宿主证据（Ubuntu IPv6、macOS、Kani）见 §11
 5. [x] Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
@@ -205,3 +205,21 @@ Linux 本机（无 IPv6）：
 | Kani `verify_text_primitive_signatures_exhaustive` | 未运行（未新增标签，只把六个端点参数断言改为 Long） | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
 | 真实链路本地往返 `net_scope_ipv6`（UDP、已连接 UDP、TCP） | 未运行（本机无 IPv6） | 待 Ubuntu CI（需要带 scope 的 fe80:: 地址）与 macOS CI（`fe80::1%lo0`，KAME 内嵌 scope 由内核处理） |
 | macOS arm64：`net_scope`、`net_scope_ipv6`、主机对不存在接口的 errno | 未运行 | 待 macOS CI；`net_scope_faults` 只在 Linux 运行 |
+
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 与 [Linux 独立 IPv6 作业](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690716)
+中的 `net_scope_ipv6::scoped_link_local_endpoints_work_end_to_end_on_both_entries` 均实际运行通过。
+没有据此推断不存在的接口在两宿主上的 errno。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。
+
+### macOS 不存在接口的实际返回值
+
+macOS arm64 上先用接口名和编号双向核对，lo0 编号 1，编号 99 不存在。
+以 `fe80::1%1` 的 TCP 和 UDP 绑定为正对照，同一地址改为 `%99`，实际 TCP/UDP
+的 bind 和 connect 均返回 EINVAL（22）。复用 `net_scope_faults.rs` 的地址与操作构造，
+替换为本机地址、端口并在没有模拟垫片的条件下运行。单文件和项目各四项均为 InvalidInput，
+错误保留目标端点。以 `fe80::1%1` 运行 `net_scope_ipv6` 的两种入口，UDP、已连接 UDP 与 TCP
+均成功往返。该观测只覆盖这台 macOS 主机。Linux 模拟错误码仍按 §10 单列。

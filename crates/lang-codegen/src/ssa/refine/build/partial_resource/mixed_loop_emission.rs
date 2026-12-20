@@ -3,8 +3,8 @@ use super::super::LoopFrame;
 use super::{Builder, LoopResourcePhase, mixed_loop_input::MixedLoopInput};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::LoanKind,
-    refine::body::{BlockRef, ROp, RTerm, Slot},
+    model::{EntityType, LoanKind},
+    refine::body::{BlockRef, ROp, RStmt, RTerm, Slot},
 };
 use lang_frontend::{
     ast::StatementId,
@@ -19,13 +19,112 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     explicit: Option<BlockRef>,
     natural: Option<BlockRef>,
     pending: Option<Exit>,
-    seen_cleanup: [bool; 2],
+    seen_cleanup: OrdinaryCompletion,
     retained_seen: bool,
+    peer_drops: [Option<PeerDrop>; 2],
+    peer_owner: Option<Slot>,
 }
 
 enum Exit {
     Goto(BlockRef),
     Return,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhysicalEdge {
+    Natural,
+    Explicit,
+}
+
+impl PhysicalEdge {
+    fn index(self) -> usize {
+        match self {
+            Self::Natural => 0,
+            Self::Explicit => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PeerDrop {
+    point: UnitDropPoint,
+    block: BlockRef,
+    start: usize,
+    owner: Slot,
+    origin: Span,
+}
+
+impl PeerDrop {
+    fn matches(&self, row: &RStmt) -> bool {
+        matches!(row.op, ROp::Drop { owner } if owner == self.owner)
+            && row.span == self.origin
+            && row.results.is_empty()
+            && row.loop_tag.is_none()
+            && row.fresh_loop_tag.is_none()
+            && row.loan_tag.is_none()
+    }
+
+    fn place_carrier_first(
+        self,
+        point: UnitDropPoint,
+        block: BlockRef,
+        carrier: Slot,
+        rows: &mut [RStmt],
+    ) -> bool {
+        if self.point != point || self.block != block || self.owner == carrier {
+            return false;
+        }
+        let Some([peer, tail]) = rows.get(self.start..) else {
+            return false;
+        };
+        if !self.matches(peer)
+            || !matches!(tail.op, ROp::Drop { owner } if owner == carrier)
+            || !tail.results.is_empty()
+            || tail.loop_tag.is_some()
+            || tail.fresh_loop_tag.is_some()
+            || tail.loan_tag.is_some()
+        {
+            return false;
+        }
+        rows.swap(self.start, self.start + 1);
+        true
+    }
+}
+
+#[derive(Default)]
+struct OrdinaryCompletion {
+    natural: bool,
+    explicit: bool,
+}
+
+impl OrdinaryCompletion {
+    fn at(&mut self, edge: PhysicalEdge) -> &mut bool {
+        match edge {
+            PhysicalEdge::Natural => &mut self.natural,
+            PhysicalEdge::Explicit => &mut self.explicit,
+        }
+    }
+
+    fn seen(&self, edge: PhysicalEdge) -> bool {
+        match edge {
+            PhysicalEdge::Natural => self.natural,
+            PhysicalEdge::Explicit => self.explicit,
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.natural && self.explicit
+    }
+}
+
+/// Bind the ordinary emission to its authenticated source point and physical block.
+/// Carrier emission is still checked separately on this path.
+struct OrdinaryCleanup {
+    edge: PhysicalEdge,
+    point: UnitDropPoint,
+    block: BlockRef,
+    start: usize,
+    peer: Option<PeerDrop>,
 }
 
 impl<'proof> State<'proof> {
@@ -36,8 +135,10 @@ impl<'proof> State<'proof> {
             explicit: None,
             natural: None,
             pending: None,
-            seen_cleanup: [false; 2],
+            seen_cleanup: OrdinaryCompletion::default(),
             retained_seen: false,
+            peer_drops: [None; 2],
+            peer_owner: None,
         }
     }
 
@@ -47,7 +148,8 @@ impl<'proof> State<'proof> {
             || self.explicit.is_none()
             || self.natural.is_none()
             || self.explicit == self.natural
-            || self.seen_cleanup != [true; 2]
+            || !self.seen_cleanup.complete()
+            || self.peer_drops.iter().any(Option::is_some)
         {
             return Err(invalid(span));
         }
@@ -64,6 +166,69 @@ fn invalid(span: Span) -> LoweringError {
 }
 
 impl Builder<'_, '_> {
+    /// Authenticate the older live slot at its actual lexical initialization,
+    /// before any jump can attach its ordinary peer Drop to an edge.
+    pub(super) fn bind_mixed_peer_birth(
+        &mut self,
+        formed: UnitExpressionId,
+        root: lang_frontend::name_resolution::UnitSymbolId,
+        marker: Span,
+        value: Slot,
+        owner: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(state) = self.mixed_loop_cleanup.as_ref() else {
+            return Ok(());
+        };
+        let Some(peer) = state.plan.peer_birth().filter(|peer| peer.root == root) else {
+            return Ok(());
+        };
+        let block = self.current(span)?;
+        let rows = &self.body.blocks[block.0].statements;
+        let Some(EntityType::Value(ty)) = self.body.slots.get(owner.0) else {
+            return Err(invalid(span));
+        };
+        if state.peer_owner.is_some()
+            || !matches!(self.loop_resource, LoopResourcePhase::Entered { .. })
+            || peer.birth != formed
+            || peer.marker != marker
+            || value == owner
+            || self.bindings.get(&root) != Some(&owner)
+            || !matches!(rows.last(), Some(alias)
+                if matches!(alias.op, ROp::Alias { source } if source == value)
+                    && alias.results.as_slice() == [owner])
+        {
+            return Err(invalid(span));
+        }
+        let mut births = rows.iter().filter(|row| row.results.as_slice() == [value]);
+        if !births.next().is_some_and(|row| {
+            row.span == peer.formation_span
+                && matches!(row.op, ROp::HeapAllocate { owner, .. } if owner == *ty)
+        }) || births.next().is_some()
+        {
+            return Err(invalid(span));
+        }
+        self.mixed_loop_cleanup
+            .as_mut()
+            .ok_or_else(|| invalid(span))?
+            .peer_owner = Some(owner);
+        Ok(())
+    }
+
+    /// Emit ordinary planner drops before the separately accounted carrier.
+    pub(in crate::ssa::refine::build) fn emit_exit_ordinary_cleanup(
+        &mut self,
+        point: UnitDropPoint,
+        selected: &[(usize, UnitDropTarget, Span)],
+    ) -> Result<(), LoweringError> {
+        let receipt = self.begin_mixed_ordinary_cleanup(point, selected)?;
+        self.emit_drops(selected)?;
+        if let Some(receipt) = receipt {
+            self.finish_mixed_ordinary_cleanup(receipt)?;
+        }
+        Ok(())
+    }
+
     // Inspect the ordinary emitted instructions, never manufacture a new loan
     // or a synthetic drop. This runs before the nullable join changes either arm.
     pub(super) fn verify_retained_callback(
@@ -165,18 +330,18 @@ impl Builder<'_, '_> {
     }
 
     /// Snapshot one physically reached cleanup before its normal emitter runs.
-    pub(in crate::ssa::refine::build) fn begin_mixed_ordinary_cleanup(
+    fn begin_mixed_ordinary_cleanup(
         &self,
         point: UnitDropPoint,
         selected: &[(usize, UnitDropTarget, Span)],
-    ) -> Result<Option<(usize, BlockRef, usize)>, LoweringError> {
+    ) -> Result<Option<OrdinaryCleanup>, LoweringError> {
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(None);
         };
-        let row = if point == state.plan.carrier().cleanup {
-            0
+        let edge = if point == state.plan.carrier().cleanup {
+            PhysicalEdge::Natural
         } else if point == state.explicit_point() {
-            1
+            PhysicalEdge::Explicit
         } else {
             return Ok(None);
         };
@@ -193,24 +358,61 @@ impl Builder<'_, '_> {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| invalid(self.inputs.span))?;
-        if state.seen_cleanup[row]
-            || (row == 1 && state.guard != Some(block))
+        if state.seen_cleanup.seen(edge)
+            || (edge == PhysicalEdge::Explicit && state.guard != Some(block))
             || !state.plan.matches_ordinary(point, &observed)
         {
             return Err(invalid(self.inputs.span));
         }
-        Ok(Some((
-            row,
+        let start = self.body.blocks[block.0].statements.len();
+        let peer = if let Some((root, fact)) = state.plan.peer_at(point) {
+            let LoopResourcePhase::Joined {
+                original, carrier, ..
+            } = self.loop_resource
+            else {
+                return Err(invalid(self.inputs.span));
+            };
+            let owner = *self
+                .bindings
+                .get(&root)
+                .ok_or_else(|| invalid(self.inputs.span))?;
+            if owner == original
+                || owner == carrier
+                || state.peer_owner != Some(owner)
+                || observed.as_slice() != [fact]
+                || self.dead.contains(&root)
+            {
+                return Err(invalid(self.inputs.span));
+            }
+            Some(PeerDrop {
+                point,
+                block,
+                start,
+                owner,
+                origin: fact.value_origin(),
+            })
+        } else {
+            None
+        };
+        Ok(Some(OrdinaryCleanup {
+            edge,
+            point,
             block,
-            self.body.blocks[block.0].statements.len(),
-        )))
+            start,
+            peer,
+        }))
     }
 
     /// The authenticated ordinary actions must really emit, in order, on this edge.
-    pub(in crate::ssa::refine::build) fn finish_mixed_ordinary_cleanup(
+    fn finish_mixed_ordinary_cleanup(
         &mut self,
-        point: UnitDropPoint,
-        (row, block, start): (usize, BlockRef, usize),
+        OrdinaryCleanup {
+            edge,
+            point,
+            block,
+            start,
+            peer,
+        }: OrdinaryCleanup,
     ) -> Result<(), LoweringError> {
         let span = self.inputs.span;
         if self.current(span)? != block {
@@ -228,8 +430,50 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
-        state.seen_cleanup[row] = true;
+        if let Some(peer) = peer {
+            let [row] = &self.body.blocks[block.0].statements[start..] else {
+                return Err(invalid(span));
+            };
+            if !peer.matches(row)
+                || state.peer_owner != Some(peer.owner)
+                || state.peer_drops[edge.index()].replace(peer).is_some()
+            {
+                return Err(invalid(span));
+            }
+        }
+        *state.seen_cleanup.at(edge) = true;
         Ok(())
+    }
+
+    // The ordinary row has already performed its own accounting. Only move a
+    // verified, bare carrier Drop across that single bare peer Drop in this block.
+    fn order_mixed_peer_drop(
+        &mut self,
+        edge: PhysicalEdge,
+        point: UnitDropPoint,
+        block: BlockRef,
+        carrier: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let state = self
+            .mixed_loop_cleanup
+            .as_mut()
+            .ok_or_else(|| invalid(span))?;
+        let anchor = state.peer_drops[edge.index()].take();
+        match (state.plan.peer_at(point), anchor) {
+            (None, None) => Ok(()),
+            (Some(_), Some(anchor))
+                if anchor.place_carrier_first(
+                    point,
+                    block,
+                    carrier,
+                    &mut self.body.blocks[block.0].statements,
+                ) =>
+            {
+                Ok(())
+            }
+            _ => Err(invalid(span)),
+        }
     }
 
     pub(in crate::ssa::refine::build) fn arm_mixed_loop_goto(
@@ -294,7 +538,7 @@ impl Builder<'_, '_> {
         if state.guard != Some(block)
             || state.explicit.is_some()
             || state.pending.is_some()
-            || !state.seen_cleanup[1]
+            || !state.seen_cleanup.explicit
         {
             return Err(invalid(span));
         }
@@ -335,7 +579,9 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
+        let point = state.explicit_point();
         self.push(ROp::Drop { owner: carrier }, Vec::new(), span)?;
+        self.order_mixed_peer_drop(PhysicalEdge::Explicit, point, block, carrier, span)?;
         let state = self
             .mixed_loop_cleanup
             .as_mut()
@@ -365,7 +611,7 @@ impl Builder<'_, '_> {
             .mixed_loop_cleanup
             .as_ref()
             .ok_or_else(|| invalid(span))?;
-        if !state.seen_cleanup[0]
+        if !state.seen_cleanup.natural
             || state.explicit.is_none()
             || state.explicit == Some(block)
             || state.natural.is_some()
@@ -374,11 +620,95 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
+        let LoopResourcePhase::Joined { carrier, .. } = self.loop_resource else {
+            return Err(invalid(span));
+        };
         self.finish_loop_resource_body(point)?;
+        self.order_mixed_peer_drop(PhysicalEdge::Natural, point, block, carrier, span)?;
         self.mixed_loop_cleanup
             .as_mut()
             .ok_or_else(|| invalid(span))?
             .natural = Some(block);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, index_compilation_unit},
+        source::SourceMap,
+        type_checking::UnitStatementId,
+    };
+
+    #[test]
+    fn ordered_mixed_peer_drop_refuses_cross_edge_or_extra_actions() {
+        let text = "fun work(): Unit { while (true) { continue } }";
+        let mut sources = SourceMap::new();
+        let file = sources.add_source("peer.ko", text).unwrap();
+        let lexed = lang_frontend::lexer::lex(&sources, file).unwrap();
+        let parsed = lang_frontend::parser::parse_file(&sources, &lexed).unwrap();
+        let inputs = [SourceUnitInput::new("root", "peer.ko", file, &parsed)];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let source = index.source_units()[0].id();
+        let ast = parsed.ast();
+        let (body, jump) = ast
+            .statements()
+            .iter()
+            .find_map(|(_, node)| match node.payload() {
+                lang_frontend::parser::Statement::While { body, .. } => {
+                    ast.expressions().iter().find_map(|(id, node)| {
+                        matches!(
+                            node.payload(),
+                            lang_frontend::parser::Expression::Continue { .. }
+                        )
+                        .then_some((*body, id))
+                    })
+                }
+                _ => None,
+            })
+            .unwrap();
+        let points = [
+            UnitDropPoint::AfterStatement(UnitStatementId::new(source, body)),
+            UnitDropPoint::ControlTransfer(UnitExpressionId::new(source, jump)),
+        ];
+        let marker = sources.span(file, 4, 8).unwrap();
+        let [older, carrier, unrelated] = [Slot(2), Slot(3), Slot(4)];
+        let block = BlockRef(1);
+        let bare = |owner| RStmt {
+            loop_tag: None,
+            fresh_loop_tag: None,
+            loan_tag: None,
+            op: ROp::Drop { owner },
+            results: vec![],
+            span: marker,
+        };
+        for i in 0..2 {
+            let anchor = PeerDrop {
+                point: points[i],
+                block,
+                start: 1,
+                owner: older,
+                origin: marker,
+            };
+            let owner = |row: &RStmt| match row.op {
+                ROp::Drop { owner } => owner,
+                _ => panic!("expected actual drop"),
+            };
+            let mut rows = [bare(unrelated), bare(older), bare(carrier)];
+            assert!(!anchor.place_carrier_first(points[1 - i], block, carrier, &mut rows));
+            assert!(!anchor.place_carrier_first(points[i], BlockRef(9), carrier, &mut rows));
+            assert_eq!(rows.each_ref().map(owner), [unrelated, older, carrier]);
+            assert!(anchor.place_carrier_first(points[i], block, carrier, &mut rows));
+            assert_eq!(rows.each_ref().map(owner), [unrelated, carrier, older]);
+            assert!(!anchor.place_carrier_first(points[i], block, carrier, &mut rows));
+            let mut extra = [bare(unrelated), bare(older), bare(unrelated), bare(carrier)];
+            assert!(!anchor.place_carrier_first(points[i], block, carrier, &mut extra));
+            assert_eq!(
+                extra.each_ref().map(owner),
+                [unrelated, older, unrelated, carrier]
+            );
+        }
     }
 }

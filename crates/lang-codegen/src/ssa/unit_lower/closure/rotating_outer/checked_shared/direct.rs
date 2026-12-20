@@ -236,6 +236,7 @@ pub(super) fn declare_shared_arm(
             thunk,
             captures: vec![RefineCapture {
                 symbol: root,
+                unit_ty: capture.ty(),
                 ty,
                 mode: capture.mode(),
                 borrow_kind: capture.borrow_kind(),
