@@ -63,6 +63,27 @@ fn assert_index_abort(program: &str, stdout: &[u8], invalid: i32) {
     }
 }
 
+fn assert_null_assertion_abort(program: &str, stdout: &[u8], line: usize, column: usize) {
+    assert_checks(program);
+    let locations = [
+        format!("single.ko:{line}:{column}\n"),
+        format!("src/app/Main.ko:{}:{column}\n", line + 1),
+    ];
+    for (output, location) in run_single_and_project("run", program)
+        .into_iter()
+        .zip(locations)
+    {
+        assert_eq!(output.status.code(), Some(134), "{output:?}");
+        assert_eq!(output.stdout, stdout, "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("abort: null assertion failed\n  at "),
+            "{stderr}"
+        );
+        assert!(stderr.ends_with(&location), "{stderr}");
+    }
+}
+
 /// 两入口 `run` 均以 0 退出，stdout 逐字节相等且 stderr 为空。
 fn assert_runs(program: &str, stdout: &[u8]) {
     for output in run_single_and_project("run", program) {
@@ -163,6 +184,113 @@ fun main() {
 "#,
         b"source\nindex\nrhs\npresent\nnull\npresent\nindex\npresent\npresent\n",
     );
+}
+
+#[test]
+fn nullable_unit_assertion_checks_the_index_once_before_testing_presence() {
+    let program = r#"fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf<Unit?>(println("source"))
+    xs[index()]!!
+    println("after")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nindex\nafter\n");
+    let empty = program.replace("println(\"source\")", "null");
+    assert_null_assertion_abort(&empty, b"index\n", 4, 5);
+    assert_index_abort(&empty.replace("return 0", "return 1"), b"index\n", 1);
+}
+
+#[test]
+fn copyable_element_assertion_reads_a_borrowed_list_without_consuming_it() {
+    let program = r#"fun extract(xs: List<Int?>): Int {
+    val value = (xs[0])!!
+    if (xs[0] == null) { error("lost value") }
+    return value
+}
+fun main() { println("${extract(listOf<Int?>(42))}") }
+"#;
+    assert_checks(program);
+    assert_runs(program, b"42\n");
+    let empty = program.replace("42", "null");
+    assert_null_assertion_abort(&empty, b"", 2, 17);
+}
+
+#[test]
+fn copyable_element_assertion_still_rejects_nonnullable_and_move_only_elements() {
+    assert_check_rejects(
+        "fun main() { val xs = listOf(1); xs[0]!! }",
+        "L0085",
+        "non-null assertion requires a nullable operand",
+    );
+    assert_check_rejects(
+        "fun main() { val xs = listOf<String?>(\"item\"); (xs[0])!! }",
+        "L0136",
+        "cannot move a non-Copyable element out of a sequential container",
+    );
+}
+
+#[test]
+fn nullable_unit_assertion_copies_grouped_places_and_returns_present_unit() {
+    let program = r#"class Holder(val item: Unit?)
+value class Wrapped(val item: Unit?)
+fun requireSome(input: Unit?) { input!! }
+fun main() {
+    val xs = listOf<Unit?>(println("source"))
+    val h = Holder(((xs[0]))!!)
+    val v = Wrapped(h.item!!)
+    val u: Unit? = (v.item)!!
+    ((u))!!
+    requireSome(u)
+    if (xs[0] == null || h.item == null || v.item == null) { error("lost value") }
+    println("after")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nafter\n");
+}
+
+#[test]
+fn nullable_unit_assertion_accepts_a_borrowed_unit_from_a_plain_caller() {
+    let program = r#"fun requireSome(input: Unit?) { input!! }
+fun main() {
+    requireSome(println("source"))
+    println("after")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nafter\n");
+}
+
+#[test]
+fn nullable_unit_assertion_precedes_a_later_argument_return() {
+    let program = r#"class Guard() { deinit() { println("drop") } }
+fun index(): Int { println("index"); return 0 }
+fun consume(own first: Unit, second: Unit) { println("unexpected") }
+fun prefix() {
+    val guard = Guard()
+    val xs = listOf<Unit?>(println("source"))
+    consume(xs[index()]!!, return)
+}
+fun main() { prefix(); println("after") }
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nindex\ndrop\nafter\n");
+    let empty = program.replace("println(\"source\")", "null");
+    assert_null_assertion_abort(&empty, b"index\n", 7, 13);
+}
+
+#[test]
+fn nullable_unit_assertion_releases_the_temporary_receiver_once() {
+    let program = r#"class Holder(val item: Unit?) { deinit() { println("drop") } }
+fun main() {
+    (Holder(println("source")).item)!!
+    println("after")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\ndrop\nafter\n");
 }
 
 #[test]

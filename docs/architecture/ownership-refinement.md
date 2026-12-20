@@ -63,7 +63,7 @@ Map-for 与已退休整数内建/Range operation 的组合以同函数的 typed 
 Copyable 非空值的可用性随 CFG 边传播，合流只保留所有入边已证实的符号。
 每条证明边定义该符号的同一逻辑槽，SSA 构造为不同入边定义建立块参数。
 赋值与写回结束当前路径上的窄化，已读取的表达式值保留求值时的结果。
-非空提取使用已登记布局对应的 `NullableTake` 或 `MapResultUnwrap`。
+非空提取使用已登记布局对应的 `NullableTake` 或 `MapResultUnwrap`。[顺序容器的可复制元素](../archive/specs/1095-nullable-unit-assertion.md)先按前端记录的元素位置检查下标，再对读取结果执行 `!!`。Unit 在存在边消耗证明，只有存储时才需要实体槽。
 前端仍负责发布非空使用事实，并核对循环回边上的写入失效。
 
 调用后双 Abort 的测试 oracle 按 edge arguments 与目标参数的配对位置追踪入口 owner，

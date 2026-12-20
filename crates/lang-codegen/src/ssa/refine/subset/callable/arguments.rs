@@ -251,9 +251,15 @@ impl Checker<'_, '_> {
                 let admitted = self.expression(value);
                 if admitted
                     && mode == ParameterMode::Borrow
-                    && self.wraps_string_borrow_argument(value, parameter)
+                    && (self.wraps_string_borrow_argument(value, parameter)
+                        || self.inputs.completed_unit_argument(
+                            descriptor,
+                            self.id(value),
+                            parameter,
+                            mode,
+                        ))
                 {
-                    // The caller creates the nullable wrapper for this temporary String.
+                    // The wrapper can be the caller's only nullable operation.
                     self.note_nullable(parameter);
                 }
                 admitted

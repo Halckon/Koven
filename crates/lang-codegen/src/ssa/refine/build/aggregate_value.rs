@@ -509,6 +509,11 @@ impl Builder<'_, '_> {
             self.deliver(operand);
         }
         self.drops(UnitDropPoint::AfterExpression(self.unit(operand)))?;
-        Ok(Lowered::Value(value))
+        // The take consumes the proof even for Unit. Only storage users need a Unit slot.
+        Ok(if self.is_unit(inner_ty) {
+            Lowered::Unit
+        } else {
+            Lowered::Value(value)
+        })
     }
 }

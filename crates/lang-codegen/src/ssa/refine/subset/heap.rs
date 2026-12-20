@@ -438,8 +438,8 @@ impl Checker<'_, '_> {
             })
     }
 
-    /// `operand!!` consuming a MoveOnly nullable owner or unwrapping a Copyable nullable:
-    /// a (grouped) named root or a temporary call, index, or `if` result.
+    /// `operand!!` consumes a MoveOnly nullable owner or copies a nullable payload.
+    /// Field and sequential element places permit only a checked copy.
     pub(super) fn non_null_assertion(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.non_null_assertion(id) else {
@@ -464,16 +464,17 @@ impl Checker<'_, '_> {
         let Some(plan) = self.inputs.owned.non_null_assertion(id) else {
             return false;
         };
-        let transfer_ok = (plan.non_null_transfer() == NonNullAssertionTransferKind::Consume
-            && self.view_inner(inner))
-            || (plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-                && self.copyability_of(inner) == Copyability::Copyable
-                && self.storage_type(inner));
+        let copy = plan.non_null_transfer() == NonNullAssertionTransferKind::Copy;
+        let transfer_ok = (copy
+            && self.copyability_of(inner) == Copyability::Copyable
+            && (self.unit(inner) || self.storage_type(inner)))
+            || (plan.non_null_transfer() == NonNullAssertionTransferKind::Consume
+                && self.view_inner(inner));
         let shape = plan.descriptor() == &descriptor
             && operand.source_unit() == self.inputs.source_unit
             && transfer_ok
             && matches!(
-                self.kind(self.c(descriptor.nullable_type())),
+                self.kind(nullable),
                 Some(UnitTypeKind::Nullable(nullable_inner)) if *nullable_inner == inner
             )
             && self.expression_type(expression) == Some(inner);
@@ -485,23 +486,22 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
+        let category = descriptor.source_category();
         let source = match node.payload() {
             Expression::Name => {
-                (plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-                    || descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot)
+                (copy || category == NullableWhenSubjectCategory::OwnedRoot)
                     && self.inputs.typed.non_null_use(self.id(root)).is_none()
             }
-            // Temporaries, including branch results whose other branches leave the
-            // enclosing call, loop or function before the assertion.
+            Expression::Index { .. }
+                if category == NullableWhenSubjectCategory::ContainerElement =>
+            {
+                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+            }
             Expression::Call { .. }
             | Expression::If { .. }
             | Expression::When { .. }
-            | Expression::Index { .. } => {
-                descriptor.source_category() == NullableWhenSubjectCategory::Temporary
-            }
-            Expression::Member { .. } => {
-                plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-            }
+            | Expression::Index { .. } => category == NullableWhenSubjectCategory::Temporary,
+            Expression::Member { .. } => copy,
             _ => false,
         };
         self.migrated |= source && matches!(node.payload(), Expression::Member { .. });

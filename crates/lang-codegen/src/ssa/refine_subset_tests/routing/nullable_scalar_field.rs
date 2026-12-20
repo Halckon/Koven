@@ -54,6 +54,87 @@ fun f(): Long {
 }
 
 #[test]
+fn nullable_unit_assertion_only_takes_the_checked_element_on_the_present_edge() {
+    use crate::ssa::model::{AbortReason, EntityId, Operation, PlaceAccess, TerminatorKind};
+
+    let (program, refined) = route("fun f(xs: List<Unit?>) { (xs[0])!! }");
+    let program = program.expect("the nullable element lowers");
+    assert!(refined);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = &program.modules[0];
+    let function = module
+        .functions
+        .iter()
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let mut places = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ContainerElementPlace { .. }));
+    let [EntityId::Place(place)] = places.next().unwrap().results.as_slice() else {
+        panic!("checked index produces an element place")
+    };
+    assert!(places.next().is_none());
+    let read = function
+        .instructions
+        .iter()
+        .find(|i| {
+            matches!(
+                i.operation,
+                Operation::Read { source: PlaceAccess::Place(id) } if id == *place
+            )
+        })
+        .unwrap();
+    let [value @ EntityId::Value(result)] = read.results.as_slice() else {
+        panic!("element read preserves presence")
+    };
+    let ty = function.entity(*value).unwrap().ty.semantic_type();
+    assert!(matches!(
+        module.type_kind(ty),
+        Some(SsaTypeKind::InlineNullable { inner, niche: false })
+            if module.type_kind(*inner) == Some(&SsaTypeKind::Unit)
+    ));
+    let branch = function
+        .block(read.block)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap();
+    let TerminatorKind::NullableBranch {
+        owner,
+        when_null,
+        when_non_null,
+        view,
+    } = &branch.kind
+    else {
+        panic!("test the original nullable read")
+    };
+    assert_eq!(owner, result);
+    let absent = function.block(when_null.target).unwrap();
+    assert!(absent.instructions.is_empty());
+    assert_eq!(
+        absent.terminator.as_ref().unwrap().abort,
+        Some(AbortReason::Text("null assertion failed".to_owned()))
+    );
+    let mut takes = function
+        .instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::NullableTake { owner, proof } => Some((i.block, owner, proof)),
+            _ => None,
+        });
+    let (block, owner, proof) = takes.next().expect("successful extraction");
+    assert!(takes.next().is_none());
+    assert_eq!((block, proof), (when_non_null.target, *view));
+    assert!(super::from_same_producer(
+        function,
+        EntityId::Value(owner),
+        *value
+    ));
+    crate::llvm::render_verified_program(&program).expect("nullable Unit assertion LLVM verifies");
+}
+
+#[test]
 fn nullable_unit_constructor_wraps_the_completed_read_before_storing_the_field() {
     use crate::ssa::model::{EntityId, Operation};
 

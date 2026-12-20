@@ -1159,3 +1159,4 @@
 - [SPEC-1090](1090-nullable-unit-constructor-fields.md)：名义构造中的可空 Unit 字段
 - [SPEC-1091](1091-v1-enum-equatable-bounds.md)：枚举的直接比较与 Equatable 上界
 - [SPEC-1092](1092-v1-nested-get-or-null.md)：可空标量回退链中的顺序容器查询
+- [SPEC-1095](1095-nullable-unit-assertion.md)：可空 Unit 与可复制集合元素的非空断言
