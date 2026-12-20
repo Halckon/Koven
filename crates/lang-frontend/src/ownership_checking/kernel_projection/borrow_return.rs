@@ -8,17 +8,20 @@ use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{
-        BorrowReturnSource, CallArgument, Expression, FunctionResultSource, NameMarker,
-        ParameterModeMarker, PrefixOperator, Statement, StringPart, ValueParameter,
+        BorrowReturnSource, CallArgument, Expression, FunctionResultSource, Item, LiteralKind,
+        NameMarker, ParameterModeMarker, PrefixOperator, Statement, StringPart, ValueParameter,
+        VariableKind,
     },
     type_checking::{
         BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ParameterMode,
-        UnitAggregateProjectionKind, UnitCallArgumentDescriptor, UnitCallDescriptor,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallArgumentDescriptor,
+        UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind, UnitTypeRefId,
     },
 };
 use lang_frontend_kernel::input::{LocalId, Root, Span};
 use lang_frontend_kernel::return_origin;
+use std::collections::BTreeSet;
 
 pub(super) const UNPROVEN_RETURN: &str = "general: borrowed result without a proven source";
 
@@ -39,7 +42,7 @@ pub(super) struct BorrowReturn {
     ty: UnitTypeId,
     carrier: bool,
     /// 扩展到直调和字面量前，要求函数内各次调用都保留实参交付及读取位置。
-    exact_call_arguments: bool,
+    pub(super) exact_call_arguments: bool,
 }
 
 /// 借用返回的来源：具名 Borrow 形参，或（只对 carrier 结果）Borrow receiver `this`。
@@ -111,14 +114,89 @@ impl Builder<'_> {
     /// 内层或相邻调用的临时值若被折算为整根借用，伪冲突会掩盖真正的来源错误。
     /// 普通调用中带括号的名称也可能丢失已移动值的精确读取位置。
     fn exact_call_arguments(&self) -> Result<bool, String> {
+        // 需要父节点证明的表达式按同轮身份核对，不依赖 AST 插入次序。
+        let mut required = BTreeSet::new();
+        let mut proven = BTreeSet::new();
+        let mut indexed = false;
+        let mut direct_operands = true;
         for (expr, node) in self.src.ast.expressions().iter() {
-            let Expression::Call { arguments, .. } = node.payload() else {
-                continue;
-            };
             if node.span().start() < self.span.start || node.span().end() > self.span.end {
                 continue;
             }
-            let call = self.src.typed.call(self.src.id(expr));
+            let id = self.src.id(expr);
+            let (callee, arguments) = match node.payload() {
+                Expression::Name
+                | Expression::Literal(_)
+                | Expression::Group { .. }
+                | Expression::If { .. } => continue,
+                Expression::String { parts }
+                    if parts.iter().all(|p| matches!(p, StringPart::Text(_))) =>
+                {
+                    continue;
+                }
+                Expression::Return {
+                    value: Some(result),
+                    ..
+                } => {
+                    let result = self.ungroup(*result)?;
+                    if matches!(
+                        self.src.expression(result)?.payload(),
+                        Expression::Call { .. }
+                    ) {
+                        proven.insert(self.src.id(result));
+                    }
+                    continue;
+                }
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } if matches!(self.src.expression(*receiver)?.payload(), Expression::Name) => {
+                    if !self.exact_member_read(id, self.src.id(*receiver)) {
+                        // 其余成员只接受下方有显式接收者的已选方法。
+                        required.insert(id);
+                    }
+                    continue;
+                }
+                Expression::Index { .. } => {
+                    required.insert(id);
+                    continue;
+                }
+                Expression::Call {
+                    callee, arguments, ..
+                } => (*callee, arguments),
+                _ => {
+                    direct_operands = false;
+                    continue;
+                }
+            };
+            let call = self.src.typed.call(id);
+            match self.src.expression(callee)?.payload() {
+                Expression::Name
+                    if self.src.typed.construction(id).is_some()
+                        || call.is_some_and(|c| {
+                            matches!(c.target(), UnitCallTarget::Declaration(_))
+                                && c.receiver().is_none()
+                        }) => {}
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } if call.is_some_and(|c| {
+                    matches!(
+                        c.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    ) && c.receiver().is_some_and(|r| {
+                        r.mode() == ParameterMode::Borrow
+                            && r.origin()
+                                == UnitCallReceiverOrigin::Expression(self.src.id(*receiver))
+                    })
+                }) =>
+                {
+                    proven.insert(self.src.id(callee));
+                }
+                _ => direct_operands = false,
+            }
             if call.is_some_and(|call| {
                 call.arguments()
                     .iter()
@@ -126,13 +204,19 @@ impl Builder<'_> {
             }) {
                 return Ok(false);
             }
-            for argument in arguments {
+            for (position, argument) in arguments.iter().enumerate() {
                 let value = self.ungroup(argument.value)?;
                 match self.src.expression(value)?.payload() {
-                    Expression::Member { .. } | Expression::Index { .. }
-                        if self.chain_root(value)?.is_none() =>
-                    {
+                    Expression::Member { .. } if self.chain_root(value)?.is_none() => {
                         return Ok(false);
+                    }
+                    Expression::Index { .. } => {
+                        if !self.indexed_auxiliaries(call, arguments, &mut proven)? {
+                            return Ok(false);
+                        }
+                        indexed = true;
+                        required.insert(id);
+                        break;
                     }
                     Expression::Name
                         if value != argument.value
@@ -142,9 +226,100 @@ impl Builder<'_> {
                     {
                         return Ok(false);
                     }
-                    _ => {}
+                    Expression::Member { .. } => {
+                        // 按值交付字段可能与先前借用冲突，不能直接按分量移出处理。
+                        direct_operands &= call.is_some_and(|c| {
+                            c.arguments().iter().any(|b| {
+                                b.argument_index() == position && b.mode() == ParameterMode::Borrow
+                            })
+                        });
+                    }
+                    Expression::Name | Expression::Literal(_) => {}
+                    Expression::String { parts }
+                        if parts.iter().all(|p| matches!(p, StringPart::Text(_))) => {}
+                    _ => direct_operands = false,
                 }
             }
+        }
+        if !indexed {
+            return Ok(true);
+        }
+        // 同一函数其他出口的来源也依赖此证明。嵌套实参与捕获的隐式持有可能抢先报冲突，
+        // 借用局部可能只读已有 loan，均不能借另一个出口的形参转发放行。
+        Ok(direct_operands
+            && required.is_subset(&proven)
+            && !self.src.ast.items().iter().any(|(_, node)| {
+                self.span.start <= node.span().start()
+                    && node.span().end() <= self.span.end
+                    && matches!(
+                        node.payload(),
+                        Item::Variable {
+                            kind: VariableKind::BorrowVal(_),
+                            ..
+                        }
+                    )
+            }))
+    }
+
+    /// 已确认的字段在字段名处读取，容器与 Map 长度则在根名处读取。
+    fn exact_member_read(&self, id: UnitExpressionId, receiver: UnitExpressionId) -> bool {
+        let typed = self.src.typed;
+        typed.aggregate_projection(id).is_some_and(|p| {
+            p.kind() == UnitAggregateProjectionKind::Field
+                && p.receiver() == UnitAggregateProjectionReceiver::Expression(receiver)
+        }) || typed
+            .container_size(id)
+            .is_some_and(|p| p.receiver() == receiver)
+            || typed.map_size(id).is_some_and(|p| p.receiver() == receiver)
+    }
+
+    /// 实参已按选中的绑定逐一排除转换。只允许整次调用为直接共享读取，
+    /// 防止后续实参的交付或嵌套冲突掩盖先前已移动的根。元素不能提供返回来源。
+    fn indexed_auxiliaries(
+        &self,
+        call: Option<&UnitCallDescriptor>,
+        arguments: &[CallArgument],
+        proven: &mut BTreeSet<UnitExpressionId>,
+    ) -> Result<bool, String> {
+        let Some(call) = call else {
+            return Ok(false);
+        };
+        let Some(BorrowReturnOrigin::Parameter(source)) = call.borrow_return().map(|c| c.origin())
+        else {
+            return Ok(false);
+        };
+        if call.receiver().is_some()
+            || !matches!(call.target(), UnitCallTarget::Declaration(_))
+            || call.arguments().len() != arguments.len()
+        {
+            return Ok(false);
+        }
+        for binding in call.arguments() {
+            let Some(argument) = self.unconverted_argument(arguments, binding) else {
+                return Ok(false);
+            };
+            if binding.mode() != ParameterMode::Borrow {
+                return Ok(false);
+            }
+            if self.chain_root(argument)?.is_some() {
+                continue;
+            }
+            let element = self.src.id(self.ungroup(argument)?);
+            let Some(place) = self.src.typed.element_place(element) else {
+                return Ok(false);
+            };
+            let index = self.ungroup(place.index().expression())?;
+            if binding.parameter_index() == source
+                || place.element_type() != binding.parameter_type()
+                || !self.local_name(self.ungroup(place.receiver().expression())?)?
+                || !matches!(
+                    self.src.expression(index)?.payload(),
+                    Expression::Name | Expression::Literal(LiteralKind::Integer(_))
+                )
+            {
+                return Ok(false);
+            }
+            proven.insert(element);
         }
         Ok(true)
     }

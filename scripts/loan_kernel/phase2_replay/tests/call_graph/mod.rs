@@ -5,19 +5,21 @@ mod verify;
 use crate::{host, output_host::Source};
 use lang_frontend::{
     analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names},
-    ast::ItemId,
+    ast::{ExpressionId, ItemId},
     name_resolution::{SymbolKind, UnitDeclaration},
     ownership_checking::{CompilationUnitOwnership, check_compilation_unit_ownership},
-    parser::{FunctionBody, FunctionForm, Item, NameMarker},
+    parser::{Expression, FunctionBody, FunctionForm, Item, LiteralKind, NameMarker, VariableKind},
     source::{SourceId, SourceMap, Span},
     type_checking::{
-        CompilationUnitTypes, TypeEnvironment, UnitCallArgumentDescriptor,
-        UnitCallReceiverDescriptor, UnitCallTarget, UnitCallableSignature, UnitCallableTarget,
-        UnitConstructionTarget, UnitExpressionId, UnitTypeId, ValidatedCompilationUnitTypes,
+        BorrowReturnOrigin, BuiltinType, CompilationUnitTypes, ParameterMode, TypeEnvironment,
+        UnitCallArgumentDescriptor, UnitCallReceiverDescriptor, UnitCallTarget,
+        UnitCallableSignature, UnitCallableTarget, UnitConstructionTarget,
+        UnitElementPlaceDescriptor, UnitExpressionId, UnitTypeId, ValidatedCompilationUnitTypes,
         standard_environments,
     },
 };
 use lang_frontend_kernel::input::{BlockId, Edge};
+use std::collections::BTreeMap;
 
 pub(crate) struct Unit<'a> {
     pub(crate) snapshot: &'a UnitNameSnapshot,
@@ -213,6 +215,108 @@ impl<'a> Body<'a> {
     pub(crate) fn project(&self) -> Result<Graph<'a>, String> {
         project::build(self)
     }
+
+    fn contains(&self, span: Span) -> bool {
+        span.source_id() == self.span.source_id()
+            && self.span.start() <= span.start()
+            && span.end() <= self.span.end()
+    }
+
+    // 隐式字段和 borrow val 也能解析成名称，不能把它们当成直接根。
+    fn direct_name(&self, id: ExpressionId) -> bool {
+        let f = self.facts;
+        let Ok(symbol) = f.named_symbol(id) else {
+            return false;
+        };
+        self.signature
+            .parameters()
+            .iter()
+            .any(|p| p.symbol() == Some(symbol))
+            || f.ast.items().iter().any(|(_, node)| {
+                self.contains(node.span())
+                    && matches!(node.payload(), Item::Variable {
+                    name: NameMarker::Present(at), kind: VariableKind::Val | VariableKind::Var, ..
+                } if f.symbol_at(*at, SymbolKind::Variable) == Ok(symbol))
+            })
+    }
+
+    // 限定可对照的语法位置。普通调用、返回来源和写入都不凭下标的形状进入图。
+    fn indexed_arguments(
+        &self,
+    ) -> Result<BTreeMap<UnitExpressionId, UnitElementPlaceDescriptor>, String> {
+        let mut reads = BTreeMap::new();
+        if self.signature.borrow_return().is_none() {
+            return Ok(reads);
+        }
+        let f = self.facts;
+        let mut returned = |value| -> Result<(), String> {
+            let id = f.ungroup(value)?;
+            let Expression::Call { arguments, .. } = f.expression(id)?.payload() else {
+                return Ok(());
+            };
+            let Some(call) = f.typed.call(f.id(id)) else {
+                return Ok(());
+            };
+            let Some(BorrowReturnOrigin::Parameter(source)) =
+                call.borrow_return().map(|r| r.origin())
+            else {
+                return Ok(());
+            };
+            for (i, arg) in arguments.iter().enumerate() {
+                let inner = f.ungroup(arg.value)?;
+                let Expression::Index { receiver, index } = *f.expression(inner)?.payload() else {
+                    continue;
+                };
+                let binding = call.arguments().get(i).ok_or("missing argument binding")?;
+                let subscript = f.ungroup(index)?;
+                let place = f
+                    .typed
+                    .element_place(f.id(inner))
+                    .ok_or("B04: unsupported subscript")?;
+                if !matches!(call.target(), UnitCallTarget::Declaration(_))
+                    || call.receiver().is_some()
+                    || arg.mode_marker.is_some()
+                    || binding.argument_index() != i
+                    || binding.parameter_index() == source
+                    || binding.mode() != ParameterMode::Borrow
+                    || binding.parameter_type() != place.element_type()
+                    || f.typed.expression_type(f.id(arg.value)) != Some(binding.parameter_type())
+                    || f.typed.expression_type(f.id(index)) != Some(f.builtin(BuiltinType::Int)?)
+                    || !self.direct_name(f.ungroup(receiver)?)
+                    || !(matches!(
+                        f.expression(subscript)?.payload(),
+                        Expression::Literal(LiteralKind::Integer(_))
+                    ) || self.direct_name(subscript))
+                {
+                    return Err("B04: unsupported indexed argument".into());
+                }
+                reads.insert(f.id(inner), place);
+            }
+            Ok(())
+        };
+        if let FunctionBody::Expression { expression, .. } = self.body {
+            returned(expression)?;
+        }
+        for (_, node) in f.ast.expressions().iter() {
+            if let Expression::Return {
+                value: Some(value), ..
+            } = *node.payload()
+                && self.contains(node.span())
+            {
+                returned(value)?;
+            }
+        }
+        Ok(reads)
+    }
+}
+
+impl Source<'_> {
+    fn ungroup(&self, mut id: ExpressionId) -> Result<ExpressionId, String> {
+        while let Expression::Group { expression } = *self.expression(id)?.payload() {
+            id = expression;
+        }
+        Ok(id)
+    }
 }
 
 #[derive(Clone)]
@@ -267,4 +371,5 @@ pub(crate) struct Argument {
     pub(crate) id: UnitExpressionId,
     pub(crate) span: Span,
     pub(crate) selected: UnitCallArgumentDescriptor,
+    pub(crate) element: Option<UnitElementPlaceDescriptor>,
 }

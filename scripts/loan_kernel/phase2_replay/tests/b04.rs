@@ -335,6 +335,201 @@ fn named_arguments_keep_nested_calls_in_source_order() -> Result<(), String> {
 }
 
 #[test]
+fn indexed_auxiliary_follows_the_named_source_before_the_borrowing_call() -> Result<(), String> {
+    let text = r#"class Box1(val v: String)
+fun pick(aux: Box1, source: Box1): borrow String from source = source.v
+fun copyOf(x: Box1): Box1 = Box1("z")
+fun f(a: Box1, flag: Boolean, xs: List<Box1>): borrow String from a { val b = copyOf(a); return pick(source=b,aux=xs[0]) }
+"#;
+    for container in ["List", "MutableList", "Array"] {
+        let text = text.replace("List<", &format!("{container}<"));
+        with_source(&text, |unit| {
+            let body = unit.function("f")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            let steps = &graph.blocks[graph.entry].steps;
+            let [_, _, source, root, index, read, site, _] = steps.as_slice() else {
+                panic!("初值和两个实参必须各求值一次")
+            };
+            assert_eq!(
+                [source, root, index, read, site].map(|s| &text[s.span.start()..s.span.end()]),
+                ["b", "xs", "0", "xs[0]", "pick(source=b,aux=xs[0])"]
+            );
+            let Kind::Call(call) = &site.kind else {
+                panic!("缺少借用返回调用")
+            };
+            let [first, second] = call.arguments.as_slice() else {
+                panic!("两个实参")
+            };
+            assert_eq!((first.id, first.selected.parameter_index()), (source.id, 1));
+            assert_eq!((second.id, second.selected.parameter_index()), (read.id, 0));
+            let place = body.facts().typed.element_place(read.id).unwrap();
+            assert_eq!((place.receiver(), place.index()), (root.id, index.id));
+            assert_eq!(place.element_type(), second.selected.parameter_type());
+            assert_eq!(first.element, None);
+            assert_eq!(second.element, Some(place));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn same_typed_indexed_arguments_cannot_exchange_evaluations_or_bindings() -> Result<(), String> {
+    let text = r#"class Box1(val v: String)
+fun pick(left: Box1, source: Box1, right: Box1): borrow String from source = source.v
+fun f(a: Box1, xs: List<Box1>, ys: List<Box1>, i: Int, j: Int): borrow String from a =
+    pick(right=ys[j], source=a, left=xs[i])
+"#;
+    with_source(text, |unit| {
+        let body = unit.function("f")?;
+        let graph = body.project()?;
+        body.verify(&graph)?;
+        let steps = &graph.blocks[graph.entry].steps;
+        assert_eq!(
+            steps
+                .iter()
+                .map(|s| &text[s.span.start()..s.span.end()])
+                .collect::<Vec<_>>(),
+            [
+                "ys",
+                "j",
+                "ys[j]",
+                "a",
+                "xs",
+                "i",
+                "xs[i]",
+                "pick(right=ys[j], source=a, left=xs[i])"
+            ]
+        );
+        let Kind::Call(call) = &steps[7].kind else {
+            panic!()
+        };
+        assert_eq!(
+            call.arguments
+                .iter()
+                .map(|a| a.selected.parameter_index())
+                .collect::<Vec<_>>(),
+            [2, 1, 0]
+        );
+        for (i, step) in steps.iter().enumerate() {
+            let mut missing = graph.clone();
+            missing.blocks[missing.entry].steps.remove(i);
+            assert!(body.verify(&missing).is_err(), "漏求值 {i}");
+            let mut repeated = graph.clone();
+            repeated.blocks[repeated.entry]
+                .steps
+                .insert(i, step.clone());
+            assert!(body.verify(&repeated).is_err(), "重复求值 {i}");
+        }
+        for (first, second) in [(0, 4), (1, 5), (2, 6), (0, 1), (2, 3), (6, 7)] {
+            let mut swapped = graph.clone();
+            swapped.blocks[swapped.entry].steps.swap(first, second);
+            assert!(body.verify(&swapped).is_err(), "次序 {first} {second}");
+        }
+        for fault in [
+            "mapping",
+            "operand",
+            "selected",
+            "argument-span",
+            "missing-place",
+            "other-place",
+            "extra-place",
+        ] {
+            let mut bad = graph.clone();
+            let Kind::Call(call) = &mut bad.blocks[bad.entry].steps[7].kind else {
+                panic!()
+            };
+            match fault {
+                "mapping" => call.arguments.swap(0, 2),
+                "operand" => call.arguments[0].id = call.arguments[2].id,
+                "selected" => call.arguments[0].selected = call.arguments[2].selected,
+                "argument-span" => call.arguments[0].span = call.arguments[2].span,
+                "missing-place" => call.arguments[0].element = None,
+                "other-place" => call.arguments[0].element = call.arguments[2].element,
+                "extra-place" => call.arguments[1].element = call.arguments[2].element,
+                _ => unreachable!(),
+            }
+            assert!(body.verify(&bad).is_err(), "{fault}");
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn only_direct_shared_element_reads_can_be_indexed_auxiliaries() -> Result<(), String> {
+    let text = r#"class R(val v: String)
+fun pick(aux: R, source: R): borrow String from source = source.v
+fun maybe(aux: R?, s: R): borrow String from s = s.v
+fun ownAux(own aux: R, s: R): borrow String from s = s.v
+fun mutAux(inout aux: R, s: R): borrow String from s = s.v
+fun next(): Int = 0
+fun copyOf(x: R): R = R("x")
+fun numbered(aux: Int?, s: R): borrow String from s = s.v
+class Holder(val xs: Array<R>) { fun field(x: R): borrow String from x = pick(xs[0], x) }
+fun grouped(x: R, xs: Array<R>): borrow String from x = (pick(((xs)[(0)]), (x)))
+fun local(x: R, own xs: Array<R>): borrow String from x { val root = xs; val i = 0; return pick(root[i], x) }
+fun origin(x: R, xs: Array<R>): borrow String from x = pick(x, xs[0])
+fun converted(x: R, xs: Array<R>): borrow String from x = maybe(xs[0], x)
+fun owned(x: R, xs: Array<R>): borrow String from x = ownAux(xs[0], x)
+fun exclusive(x: R, inout xs: Array<R>): borrow String from x = mutAux(&xs[0], x)
+fun computed(x: R, xs: Array<R>): borrow String from x = pick(xs[next()], x)
+fun nested(x: R, xs: Array<Array<R>>): borrow String from x = pick(xs[0][0], x)
+fun indirect(x: R, xs: Array<R>): borrow String from x = pick(copyOf(xs[0]), x)
+fun alias(x: R, xs: Array<R>): borrow String from x { borrow val view = xs; return pick(view[0], x) }
+fun mapped(x: R, xs: Map<Int, Int>): borrow String from x = numbered(xs[0], x)
+fun ordinary(xs: Array<R>): R = copyOf(xs[0])
+fun write(inout xs: Array<R>) { xs[0] = R("x") }
+"#;
+    with_source(text, |unit| {
+        let local = unit.function("local")?;
+        local.verify(&local.project()?)?;
+        let grouped = unit.function("grouped")?;
+        let graph = grouped.project()?;
+        grouped.verify(&graph)?;
+        let steps = &graph.blocks[graph.entry].steps;
+        let Kind::Call(call) = &steps[8].kind else {
+            panic!()
+        };
+        let arg = &call.arguments[0];
+        let place = arg.element.unwrap();
+        assert_eq!(arg.id, steps[5].id);
+        assert_eq!(place.expression(), steps[4].id);
+        assert_eq!(
+            (place.receiver(), place.index()),
+            (steps[1].id, steps[3].id)
+        );
+        for name in [
+            "origin",
+            "converted",
+            "owned",
+            "exclusive",
+            "computed",
+            "nested",
+            "indirect",
+            "mapped",
+            "field",
+            "alias",
+            "ordinary",
+            "write",
+        ] {
+            let body = if name == "field" {
+                unit.method("Holder", name)?
+            } else {
+                unit.function(name)?
+            };
+            assert!(body.project().is_err(), "{name}");
+            let mut bad = graph.clone();
+            bad.caller = body.signature().target();
+            bad.span = body.span();
+            let reason = body.verify(&bad).expect_err(name);
+            assert!(reason.contains("unsupported"), "{name}: {reason}");
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn short_circuit_calls_follow_the_left_result_before_later_arguments() -> Result<(), String> {
     for op in ["&&", "||"] {
         let text = format!(

@@ -71,6 +71,10 @@ fn parameters(
             .and_then(|d| d.callable())
             .ok_or("missing selected signature")?;
         for ((actual, mode), arg) in arguments.iter().zip(modes).zip(&call.arguments) {
+            // 只接收整根交付。即使投影抹掉了元素和根名，B04 仍保留源码的下标身份。
+            if arg.element.is_some() {
+                return Err("expected a whole-root argument".into());
+            }
             let operand = host::bytes(facts.expression(arg.id.expression())?.span());
             let formal = signature
                 .parameters()
@@ -216,6 +220,31 @@ fn a_conditional_handoff_cannot_be_counted_as_a_linear_match() {
             Err("expected a straight-line body".into())
         );
     }
+}
+
+#[test]
+fn erasing_an_element_projection_cannot_turn_a_subscript_into_a_whole_root() {
+    let text = "class Box1(val v: String)\n\
+                fun pick(aux: Box1, source: Box1): borrow String from source = source.v\n\
+                fun transfer(a: Box1, xs: List<Box1>): borrow String from a = pick(xs[0], a)";
+    let erased = replay(
+        text,
+        |input| {
+            let argument = input.blocks[input.entry]
+                .statements
+                .iter_mut()
+                .find_map(|s| match &mut s.op {
+                    Op::CallUnit { arguments, .. } => Some(&mut arguments[0]),
+                    _ => None,
+                })
+                .expect("缺少 pick 调用");
+            assert_eq!(argument.element.take(), Some(ElementIndex::Known(0)));
+            assert!(argument.name.take().is_some());
+        },
+        |_| {},
+    );
+    assert_eq!(erased, Err("expected a whole-root argument".into()));
+    assert_eq!(replay(text, |_| {}, |_| {}), erased);
 }
 
 #[test]

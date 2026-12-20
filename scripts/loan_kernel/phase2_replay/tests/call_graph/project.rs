@@ -3,13 +3,17 @@ use super::{Argument, Block, Body, Call, Graph, Guard, Kind, Source, Step};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{BinaryOperator, CallArgument, Expression, FunctionBody, Item, Statement, StringPart},
-    type_checking::{BuiltinType, UnitCallTarget, UnitTypeKind},
+    type_checking::{
+        BuiltinType, UnitCallTarget, UnitElementPlaceDescriptor, UnitExpressionId, UnitTypeKind,
+    },
 };
 use lang_frontend_kernel::input::{BlockId, Edge};
+use std::collections::BTreeMap;
 
 pub(super) fn build<'a>(body: &Body<'a>) -> Result<Graph<'a>, String> {
     let mut b = Builder {
         f: body.facts,
+        indexed: body.indexed_arguments()?,
         blocks: vec![],
         current: None,
     };
@@ -30,6 +34,7 @@ pub(super) fn build<'a>(body: &Body<'a>) -> Result<Graph<'a>, String> {
 
 struct Builder<'a> {
     f: &'a Source<'a>,
+    indexed: BTreeMap<UnitExpressionId, UnitElementPlaceDescriptor>,
     blocks: Vec<Block>,
     current: Option<BlockId>,
 }
@@ -200,6 +205,17 @@ impl Builder<'_> {
                 self.expression(left)?;
                 self.expression(right)?;
             }
+            Expression::Index { receiver, index } => {
+                let place = self
+                    .indexed
+                    .get(&f.id(id))
+                    .ok_or("B04: unsupported subscript")?;
+                if place.receiver() != f.id(receiver) || place.index() != f.id(index) {
+                    return Err("B04: different element operands".into());
+                }
+                self.expression(receiver)?;
+                self.expression(index)?;
+            }
             Expression::Assignment {
                 target,
                 value,
@@ -266,12 +282,15 @@ impl Builder<'_> {
         let arguments = args
             .iter()
             .zip(selected.arguments())
-            .map(|(arg, &selected)| Argument {
-                id: f.id(arg.value),
-                span: arg.span,
-                selected,
+            .map(|(arg, &selected)| {
+                Ok(Argument {
+                    id: f.id(arg.value),
+                    span: arg.span,
+                    selected,
+                    element: self.indexed.get(&f.id(f.ungroup(arg.value)?)).copied(),
+                })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         self.step(
             id,
             Kind::Call(Box::new(Call {

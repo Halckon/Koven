@@ -640,10 +640,14 @@ impl Builder<'_> {
                 ParameterMode::Inout => Mode::Inout,
             };
             if let Some(element) = self.element_argument(&operand, mode)? {
-                // 下标可分离不证明局部返回来源稳定，沿用成员实参的来源限制。
+                // 局部来源旁的元素必须是已核对的辅助共享实参。下标求值失败不能
+                // 当作成功借用，原有的非元素操作数（如按值复制）仍走下方路径。
                 if self
                     .return_call_root
                     .is_some_and(|root| root >= self.parameters)
+                    && !(mode == Mode::Shared
+                        && self.borrow_return.is_some_and(|c| c.exact_call_arguments)
+                        && matches!(element, ElementOperand::Access(_)))
                 {
                     return Err(super::borrow_return::UNPROVEN_RETURN.into());
                 }

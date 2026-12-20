@@ -28,16 +28,11 @@ enum Event {
 }
 
 impl Body<'_> {
-    fn contains(&self, span: Span) -> bool {
-        span.source_id() == self.span.source_id()
-            && self.span.start() <= span.start()
-            && span.end() <= self.span.end()
-    }
-
     // 支持的表达式都从左到右求值。相同终点先完成内层；相同起点的 receiver 先于 ?. 判别。
     // 调用的 callee 名不是一次值求值，显式 receiver、实参和嵌套调用则各有独立的记录。
     fn source_order(&self) -> Result<Vec<Event>, String> {
         let f = self.facts;
+        let indexed = self.indexed_arguments()?;
         let mut events = vec![];
         let mut push = |owner: Span, at: usize, event| {
             events.push(((at, Reverse(owner.start()), owner.end()), event));
@@ -177,6 +172,7 @@ impl Body<'_> {
                     operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
                     ..
                 } => {}
+                Expression::Index { .. } if indexed.contains_key(&f.id(id)) => {}
                 Expression::Assignment {
                     target,
                     operator: AssignmentOperator::Assign,
@@ -413,6 +409,21 @@ impl Body<'_> {
                         || a.selected != expected.arguments()[i]
                     {
                         return Err(format!("different operand {i} at {:?}", step.span));
+                    }
+                    // 括号属于实参区间。元素描述符必须指向其中实际求值的下标节点。
+                    let inner = f.ungroup(arg.value)?;
+                    if let Expression::Index { receiver, index } = *f.expression(inner)?.payload() {
+                        let place = a.element.ok_or("missing indexed argument")?;
+                        if place.expression() != f.id(inner)
+                            || place.receiver() != f.id(receiver)
+                            || place.index() != f.id(index)
+                            || place.element_type() != a.selected.parameter_type()
+                            || !f.typed.element_places().contains(&place)
+                        {
+                            return Err("different indexed argument".into());
+                        }
+                    } else if a.element.is_some() {
+                        return Err("unexpected indexed argument".into());
                     }
                 }
                 Ok(())

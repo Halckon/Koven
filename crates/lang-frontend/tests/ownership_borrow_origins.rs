@@ -90,6 +90,10 @@ fn assert_locations(diagnostic: &lang_frontend::diagnostic::Diagnostic, span: Sp
 }
 
 fn assert_local_rejection(text: &str, expression: &str) {
+    assert_rejected_origin(text, expression, 1);
+}
+
+fn assert_rejected_origin(text: &str, expression: &str, local: usize) {
     let declared = text.find("a: Box1").unwrap();
     let start = text.rfind(expression).unwrap();
     let span = Span {
@@ -113,7 +117,7 @@ fn assert_local_rejection(text: &str, expression: &str) {
             projection.check(),
             Err(Failure::Reject {
                 code: "L0162",
-                local: 1,
+                local,
                 span,
                 conflict: Some(conflict),
             })
@@ -335,32 +339,16 @@ fn a_closed_capture_cannot_be_reused_on_a_conservative_when_edge() {
 }
 
 #[test]
-fn shadow_local_return_does_not_treat_element_or_size_arguments_as_stable_fields() {
-    for (function, codes) in [
-        (
-            "fun takeList(own xs: List<Box1>) {}\n\
-          fun bad(a: Box1, own xs: List<Box1>): borrow String from a { val b = Box1(\"x\"); takeList(xs); return pick(source = b, aux = xs[0]) }",
-            &["L0162", "L0131"][..],
-        ),
-        (
-            "fun pickSize(n: Int, own x: List<Int>, source: Box1): borrow String from source = source.v\n\
-          fun bad(a: Box1, own xs: List<Int>): borrow String from a { val b = Box1(\"x\"); return pickSize(xs.size, xs, b) }",
-            &["L0162"][..],
-        ),
+fn shadow_indexed_auxiliary_keeps_the_selected_borrow_source() {
+    for (container, expression) in [
+        ("List", "pick(source = b, aux = xs[0])"),
+        ("MutableList", "(pick(aux = ((xs)[(0)]), source = (b)))"),
+        ("Array", "pick(xs[i], b)"),
     ] {
-        for (projection, owned) in shadow(&format!("{PREFIX}{function}")) {
-            let actual: Vec<_> = owned
-                .diagnostics()
-                .iter()
-                .map(|d| d.code().to_string())
-                .collect();
-            assert_eq!(actual, codes, "{function}");
-            assert_eq!(
-                projection.err().as_deref(),
-                Some("general: borrowed result without a proven source"),
-                "{function}"
-            );
-        }
+        let text = format!(
+            "{PREFIX}fun bad(a: Box1, xs: {container}<Box1>, i: Int): borrow String from a {{ val b = copyOf(a); return {expression} }}"
+        );
+        assert_rejected_origin(&text, expression, 2);
     }
     // 保留原有的形参转发范围。
     let text = format!(
@@ -369,6 +357,315 @@ fn shadow_local_return_does_not_treat_element_or_size_arguments_as_stable_fields
     for (projection, owned) in shadow(&text) {
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
         assert_eq!(projection.unwrap().check(), Ok(()));
+    }
+}
+
+#[test]
+fn shadow_indexed_return_checks_moved_operands_in_source_order_before_the_origin() {
+    for (setup, expression, moved) in [
+        (
+            r#"val b = Box1("x")"#,
+            "pick(source = b, aux = xs[0])",
+            "xs",
+        ),
+        ("val b = copyOf(a); take(b)", "pick((xs)[0], b)", "xs"),
+        (
+            "val b = copyOf(a); take(b)",
+            "pick(source = (b), aux = xs[0])",
+            "b",
+        ),
+    ] {
+        let text = format!(
+            "{PREFIX}fun takeList(own xs: List<Box1>) {{}}\n\
+             fun bad(a: Box1, own xs: List<Box1>): borrow String from a {{ {setup}; takeList(xs); return {expression} }}"
+        );
+        for (projection, owned) in shadow(&text) {
+            let codes: Vec<_> = owned
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect();
+            if setup.contains("take(b)") {
+                assert_eq!(codes, ["L0162", "L0131", "L0131"]);
+            } else {
+                assert_eq!(codes, ["L0162", "L0131"]);
+            }
+            let first = owned.diagnostics()[1].primary_span();
+            assert_eq!(&text[first.start()..first.end()], moved);
+            let verdict = projection.unwrap().check();
+            let Err(Failure::Reject {
+                code: "LOAN_UNAVAILABLE",
+                span,
+                ..
+            }) = verdict
+            else {
+                panic!("{expression}: {verdict:?}");
+            };
+            assert_eq!((span.start, span.end), (first.start(), first.end()));
+        }
+    }
+}
+
+#[test]
+fn shadow_indexed_return_preserves_only_the_existing_constructor_fallbacks() {
+    // 借用别名和按值复制都没有独立的元素借用。仅保留原有构造初值的来源证明。
+    for (parameter, setup, expression) in [
+        ("List<Box1>", "borrow val y = xs; ", "pick(y[0], b)"),
+        ("List<Int>", "", "copyAux(xs[0], b)"),
+    ] {
+        let text = format!(
+            "{PREFIX}fun copyAux(own aux: Int, source: Box1): borrow String from source = source.v\n\
+             fun bad(a: Box1, xs: {parameter}): borrow String from a {{ val b = Box1(\"x\"); {setup}return {expression} }}"
+        );
+        assert_rejected_origin(&text, expression, 2);
+        for (projection, _) in shadow(&text.replace("Box1(\"x\")", "copyOf(a)")) {
+            assert_eq!(
+                projection.err().as_deref(),
+                Some("general: borrowed result without a proven source"),
+                "{expression}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shadow_indexed_return_requires_a_direct_unconverted_shared_auxiliary() {
+    for function in [
+        "fun bad(a: Box1, flag: Boolean, xs: List<Box1>): borrow String from a { borrow val y = xs; val b = copyOf(a); if (flag) { return pick(y[0], a) }; return b.v }",
+        "fun bad(a: Box1, xs: List<Box1>): borrow String from a = pick(aux = a, source = xs[0])",
+        "fun next(): Int = 0\nfun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = copyOf(a); return pick(xs[next()], b) }",
+        "fun bad(a: Box1, xs: List<List<Box1>>): borrow String from a { val b = copyOf(a); return pick(xs[0][0], b) }",
+        "fun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = Box1(\"x\"); return pick(copyOf(xs[0]), b) }",
+        "fun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = copyOf(a); borrow val y = pick(xs[0], a); return b.v }",
+        "fun bump(inout aux: Box1, s: Box1): borrow String from s = s.v\nfun bad(a: Box1, inout xs: MutableList<Box1>): borrow String from a { val b = copyOf(a); return bump(&xs[0], b) }",
+        "fun nullable(aux: Box1?, s: Box1): borrow String from s = s.v\nfun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = copyOf(a); return nullable(xs[0], b) }",
+        "fun ownAux(own aux: Box1, s: Box1): borrow String from s = s.v\nfun bad(a: Box1, xs: List<Box1>): borrow String from a { val b = copyOf(a); return ownAux(xs[0], b) }",
+        "fun pickSize(n: Int, own x: List<Int>, source: Box1): borrow String from source = source.v\n\
+         fun bad(a: Box1, own xs: List<Int>): borrow String from a { val b = Box1(\"x\"); return pickSize(xs.size, xs, b) }",
+    ] {
+        for (projection, _) in shadow(&format!("{PREFIX}{function}")) {
+            assert_eq!(
+                projection.err().as_deref(),
+                Some("general: borrowed result without a proven source"),
+                "{function}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shadow_indexed_return_requires_precise_member_receiver_reads() {
+    let methods = "class Box1(val v: String) { fun read(): Int = 1 }\n\
+        fun pick(aux: Box1, source: Box1): borrow String from source = source.v\n\
+        fun copyOf(x: Box1): Box1 = Box1(\"z\")\n\
+        fun takeList(own xs: List<Box1>) {}\nfun take(own x: Box1) {}\n\
+        fun takeString(own z: String) {}\nfun takeMaybe(own z: List<Box1>?) {}\n\
+        fun takeMap(own z: Map<Int, Int>) {}\n";
+    for (prefix, parameters, setup, first, comparable) in [
+        (
+            methods,
+            "own z: String",
+            "takeString(z); z.length; val b = copyOf(a)",
+            "z",
+            false,
+        ),
+        (
+            methods,
+            "own z: List<Box1>?",
+            "takeMaybe(z); z?.size; val b = copyOf(a)",
+            "z",
+            false,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "take(c); c::read; val b = copyOf(a)",
+            "c",
+            false,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "take(c); val m = (c)::read; val b = copyOf(a)",
+            "c",
+            false,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "take(c); ((c)); val b = copyOf(a)",
+            "c",
+            true,
+        ),
+        (
+            methods,
+            "own z: Map<Int, Int>",
+            "takeMap(z); z.size; val b = copyOf(a)",
+            "z",
+            true,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "takeList(xs); xs.size; val b = copyOf(a)",
+            "xs",
+            true,
+        ),
+        (
+            PREFIX,
+            "own w: Wrap",
+            "takeWrap(w); val b = copyOf((w).inner)",
+            "inner",
+            false,
+        ),
+        (
+            PREFIX,
+            "own w: Wrap",
+            "takeWrap(w); (w).inner; val b = copyOf(a)",
+            "inner",
+            false,
+        ),
+        (
+            PREFIX,
+            "own w: Wrap",
+            "takeWrap(w); val b = copyOf((w.inner))",
+            "inner",
+            true,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "val b = copyOf(a); takeList(xs); xs[0].read()",
+            "xs",
+            false,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "val b = copyOf(a); take(c); (c).read()",
+            "c",
+            false,
+        ),
+        (
+            methods,
+            "own c: Box1",
+            "val b = copyOf(a); take(c); c.read()",
+            "c",
+            true,
+        ),
+    ] {
+        let text = format!(
+            "{prefix}fun bad(a: Box1, own xs: List<Box1>, {parameters}): borrow String from a {{ {setup}; return pick(xs[0], b) }}"
+        );
+        for (projection, owned) in shadow(&text) {
+            let diagnostic = &owned.diagnostics()[0];
+            assert_eq!(diagnostic.code().to_string(), "L0131");
+            let primary = diagnostic.primary_span();
+            assert_eq!(&text[primary.start()..primary.end()], first);
+            if comparable {
+                let verdict = projection.unwrap().check();
+                let Err(Failure::Reject {
+                    code: "LOAN_UNAVAILABLE",
+                    span,
+                    ..
+                }) = verdict
+                else {
+                    panic!("{setup}: {verdict:?}");
+                };
+                assert_eq!((span.start, span.end), (primary.start(), primary.end()));
+            } else {
+                assert_eq!(
+                    projection.err().as_deref(),
+                    Some("general: borrowed result without a proven source"),
+                    "{setup}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shadow_indexed_return_does_not_hide_a_borrowed_fields_conflict_on_value_delivery() {
+    let text = format!(
+        "{PREFIX}fun left(x: Box1, own y: Box1): Box1 = Box1(\"v\")\n\
+         fun bad(a: Box1, xs: List<Box1>, own w: Wrap): borrow String from a {{ \
+         val b = left(w.inner, w.inner); return pick(xs[0], b) }}"
+    );
+    for (projection, owned) in shadow(&text) {
+        let first = &owned.diagnostics()[0];
+        assert_eq!(first.code().to_string(), "L0135");
+        assert_eq!(first.primary_span().start(), text.rfind("inner").unwrap());
+        assert_eq!(
+            projection.err().as_deref(),
+            Some("general: borrowed result without a proven source")
+        );
+    }
+}
+
+#[test]
+fn shadow_indexed_return_keeps_unproven_initializer_holds_out_of_scope() {
+    for setup in [
+        "val b = make(xs, consumeList(xs))",
+        "val hold = { xs.size }; val b = consumeList(xs); hold()",
+    ] {
+        let text = format!(
+            "{PREFIX}fun consumeList(own x: List<Box1>): Box1 = Box1(\"x\")\n\
+             fun make(x: List<Box1>, y: Box1): Box1 = Box1(\"y\")\n\
+             fun bad(a: Box1, xs: List<Box1>): borrow String from a {{ {setup}; return pick(xs[0], b) }}"
+        );
+        for (projection, owned) in shadow(&text) {
+            let first = &owned.diagnostics()[0];
+            assert_eq!(first.code().to_string(), "L0133");
+            let span = first.primary_span();
+            assert_eq!(&text[span.start()..span.end()], "xs");
+            assert_eq!(
+                projection.err().as_deref(),
+                Some("general: borrowed result without a proven source"),
+                "{setup}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shadow_indexed_return_does_not_mask_moved_or_borrowed_roots_with_a_conflict() {
+    let probe = "fun probe(source: Box1, aux: Box1, own x: List<Box1>, keep: List<Box1>): borrow String from source = source.v";
+    for (declaration, body, codes) in [
+        (
+            probe,
+            "own xs: List<Box1>): borrow String from a { val b = copyOf(a); take(b); borrow val live = xs; return probe(b, xs[0], xs, live) }",
+            &["L0162", "L0131", "L0135"][..],
+        ),
+        (
+            probe,
+            "xs: List<Box1>): borrow String from a { val b = copyOf(a); borrow val live = xs; return probe(b, xs[0], xs, live) }",
+            &["L0162", "L0133"][..],
+        ),
+        (
+            "fun consumeList(own x: List<Box1>): Box1 = Box1(\"x\")\nfun probe(source: Box1, aux: Box1, extra: Box1): borrow String from source = source.v",
+            "xs: List<Box1>): borrow String from a { val b = copyOf(a); return probe(b, xs[0], consumeList(xs)) }",
+            &["L0162", "L0133"][..],
+        ),
+    ] {
+        let text = format!("{PREFIX}{declaration}\nfun bad(a: Box1, {body}");
+        for (projection, owned) in shadow(&text) {
+            let actual: Vec<_> = owned
+                .diagnostics()
+                .iter()
+                .map(|d| d.code().to_string())
+                .collect();
+            assert_eq!(actual, codes);
+            let first = owned.diagnostics()[1].primary_span();
+            assert_eq!(
+                &text[first.start()..first.end()],
+                if codes[1] == "L0131" { "b" } else { "xs" }
+            );
+            assert_eq!(
+                projection.err().as_deref(),
+                Some("general: borrowed result without a proven source"),
+                "{body}"
+            );
+        }
     }
 }
 
