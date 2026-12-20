@@ -478,3 +478,30 @@ fn mutating_view_initializer_rejects_substitution_at_the_thunk_call() {
         );
     }
 }
+
+/// Scalar inputs, outputs, and exclusive captures may differ in type while the
+/// generated container remains List<R> and the loop index remains Koven Int.
+#[test]
+fn mutating_sequence_map_supports_mixed_scalar_elements_and_captures() {
+    let source = r#"package app
+import koven.algorithms.*
+fun main() {
+    val xs = listOf(10L, 20L, 30L)
+    var sum = 0L
+    val ys = xs.drop(1).map { x ->
+        sum += x
+        x >= 25L
+    }
+    println("${ys[0]},${ys[1]},$sum")
+}
+"#;
+    let mut program = unit(source);
+    let module = &mut program.modules[0];
+    let (_id, target, element) = generation_source(module);
+    assert_eq!(module.type_kind(element), Some(&SsaTypeKind::Boolean));
+    assert!(matches!(
+        module.type_kind(target),
+        Some(SsaTypeKind::RangeView { .. })
+    ));
+    verify_program(&program).expect("mixed scalar synchronous map verifies");
+}

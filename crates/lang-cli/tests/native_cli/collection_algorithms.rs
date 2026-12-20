@@ -598,6 +598,39 @@ fun main() {
     );
 }
 
+/// 同步映射回调支持通用标量输入、输出与独占捕获（如 Long、Double、Boolean 及异型映射）。
+#[test]
+fn mutating_sequence_map_supports_general_scalar_elements_and_captures() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val longs = listOf(10L, 20L, 30L)
+    var sum = 0L
+    var anyLarge = false
+    val flags = longs.drop(1).map { x ->
+        sum += x
+        if (x >= 25L) { anyLarge = true }
+        x >= 25L
+    }
+    var acc = 1.5
+    val scaled = arrayOf(2.0, 4.0).map { d ->
+        acc = acc + d
+        acc
+    }
+    var count = 0L
+    val widened = mutableListOf(3, 5).map { n ->
+        count += 1L
+        n.toLong() + count
+    }
+    println("${flags[0]} ${flags[1]} ${sum} ${anyLarge}")
+    println("${scaled[0]} ${scaled[1]} ${acc}")
+    println("${widened[0]} ${widened[1]} ${count}")
+}
+"#,
+        b"false true 50 true\n3.5 7.5 7.5\n4 7 2\n",
+    );
+}
+
 #[test]
 fn mutating_sequence_map_does_not_authorize_an_ordinary_borrow_formal() {
     for (ty, factory) in [("Array", "arrayOf"), ("MutableList", "mutableListOf")] {

@@ -334,7 +334,7 @@ impl CallablePlanner<'_> {
         // Generic callees are monomorphized per instance: compare against the formal's
         // concrete type under this worker's own substitutions.
         let worker_substitutions = self.substitutions(worker, template.span).ok()?;
-        // The only owned result admitted here is an Int list. Neither its elements
+        // The only owned result admitted here is a scalar List. Neither its elements
         // nor the callback's scalar result can retain a caller capture loan.
         let worker_return = resolve_concrete_type(
             self.typed,
@@ -344,10 +344,17 @@ impl CallablePlanner<'_> {
             template.span,
         )
         .ok()?;
-        let int = self.typed.types().builtin(BuiltinType::Int)?;
-        let list = matches!(self.typed.types().get(worker_return), Some(UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::List, arguments,
-        }) if arguments.as_slice() == [int]);
+        let list_element = match self.typed.types().get(worker_return) {
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::List,
+                arguments,
+            }) => match arguments.as_slice() {
+                [elem] if self.scalar_primitive(*elem) => Some(*elem),
+                _ => None,
+            },
+            _ => None,
+        };
+        let list = list_element.is_some();
         if worker_return != call.return_type()
             || !(list || self.scalar_or_unit(worker_return, unit))
         {
@@ -433,8 +440,8 @@ impl CallablePlanner<'_> {
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, parameters,
                 }) if self.scalar_or_unit(*return_type, unit)
-                    && (!list || (*return_type == int && matches!(parameters.as_slice(),
-                       [p] if p.mode() == ParameterMode::Borrow && p.ty() == int))))
+                    && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
+                       [p] if p.mode() == ParameterMode::Borrow && self.scalar_primitive(p.ty())))))
                 || !matches!(
                     expressions.get(formation.expression()).ok()?.payload(),
                     Expression::Lambda {
@@ -455,10 +462,12 @@ impl CallablePlanner<'_> {
                         (invokes, forwards, None)
                     }
                     None if list => {
-                        if captures
-                            .keys()
-                            .any(|&s| self.typed.symbol_type(s) != Some(int))
-                        {
+                        if captures.keys().any(|&s| {
+                            !self
+                                .typed
+                                .symbol_type(s)
+                                .is_some_and(|ty| self.scalar_primitive(ty))
+                        }) {
                             return None;
                         }
                         let (constructor, lambda, invoke) =
@@ -529,7 +538,6 @@ impl CallablePlanner<'_> {
         };
         let substitutions = self.substitutions(worker, template.span).ok()?;
         let ty = resolve_concrete_type(self.typed, ty, &substitutions, None, template.span).ok()?;
-        let int = self.typed.types().builtin(BuiltinType::Int)?;
         let Some(UnitTypeKind::Intrinsic {
             constructor,
             arguments,
@@ -549,7 +557,7 @@ impl CallablePlanner<'_> {
             }
             _ => false,
         };
-        if !supported || arguments.as_slice() != [int] {
+        if !supported || !matches!(arguments.as_slice(), [elem] if self.scalar_primitive(*elem)) {
             return None;
         }
 
@@ -772,24 +780,27 @@ impl CallablePlanner<'_> {
         Some((invokes, forwards))
     }
 
+    fn scalar_primitive(&self, ty: UnitTypeId) -> bool {
+        matches!(
+            self.typed.types().get(ty),
+            Some(UnitTypeKind::Builtin(
+                BuiltinType::Boolean
+                    | BuiltinType::Char
+                    | BuiltinType::Byte
+                    | BuiltinType::Short
+                    | BuiltinType::Int
+                    | BuiltinType::Long
+                    | BuiltinType::UByte
+                    | BuiltinType::UShort
+                    | BuiltinType::UInt
+                    | BuiltinType::ULong
+                    | BuiltinType::Float
+                    | BuiltinType::Double
+            ))
+        )
+    }
+
     fn scalar_or_unit(&self, ty: UnitTypeId, unit: UnitTypeId) -> bool {
-        ty == unit
-            || matches!(
-                self.typed.types().get(ty),
-                Some(UnitTypeKind::Builtin(
-                    BuiltinType::Boolean
-                        | BuiltinType::Char
-                        | BuiltinType::Byte
-                        | BuiltinType::Short
-                        | BuiltinType::Int
-                        | BuiltinType::Long
-                        | BuiltinType::UByte
-                        | BuiltinType::UShort
-                        | BuiltinType::UInt
-                        | BuiltinType::ULong
-                        | BuiltinType::Float
-                        | BuiltinType::Double
-                ))
-            )
+        ty == unit || self.scalar_primitive(ty)
     }
 }
