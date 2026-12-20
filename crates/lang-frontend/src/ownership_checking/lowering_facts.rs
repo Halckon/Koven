@@ -1,6 +1,7 @@
 //! Sealed, read-only original facts shared by Unit planning and body emission.
 //! A query provider is not source identity, a plan, or permission to publish a Program.
 use super::*;
+use crate::name_resolution::UnitSymbolId;
 use crate::type_checking::{
     UnitCallableTarget, UnitExpressionId, UnitStatementId, ValidatedCompilationUnitTypes,
 };

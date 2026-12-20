@@ -1,5 +1,6 @@
 //! Forward validated ordinary Unit ownership facts to the sealed lowering interface.
 use super::*;
+use crate::name_resolution::UnitSymbolId;
 
 impl UnitLoweringFacts for CompilationUnitOwnership {
     fn box_shared_argument(&self, call: UnitExpressionId) -> Option<&UnitBoxSharedArgumentFact> {
