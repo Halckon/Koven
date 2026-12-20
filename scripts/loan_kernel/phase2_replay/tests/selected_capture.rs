@@ -5,6 +5,8 @@ mod call_graph;
 mod entry;
 #[allow(dead_code)]
 mod host;
+#[path = "selected_capture/origin_order.rs"]
+mod origin_order;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
@@ -143,8 +145,9 @@ fn a_second_false_arm_root_with_a_later_loan_cannot_guess_conflict_order() -> Re
             "invoke(times, selected)",
             "take(b)\n    invoke(times, selected)\n    emit(held)",
         );
+    compare(&swapped, "probe", Some("L0135"))?;
+    unproven(&later, Some("L0135"))?;
     for input in [swapped, later] {
-        unproven(&input, Some("L0135"))?;
         compare(&input.replace("    take(", "    emit("), "probe", None)?;
     }
     Ok(())
@@ -862,7 +865,7 @@ fn overlapping_captures_and_unrelated_loans_keep_the_first_origin() -> Result<()
             "invoke(times, selected)\n    println(token)",
         );
     compare(&held, "probe", Some("L0135"))?;
-    // 同一访问有多个冲突来源时，前端在合流后优先真臂；逐路径计算的最早位置不一定相同。
+    // 同一访问在两臂都冲突时，合流保留真臂的第一笔。仅假臂冲突而有另一个持有时仍未证。
     let swapped = same.replace("onLeft else onRight", "onRight else onLeft");
     let later = source
         .replace("val selected", "borrow val held = b\n    val selected")
@@ -870,8 +873,9 @@ fn overlapping_captures_and_unrelated_loans_keep_the_first_origin() -> Result<()
             "invoke(times, selected)",
             "take(b)\n    invoke(times, selected)\n    emit(held)",
         );
+    compare(&swapped, "probe", Some("L0135"))?;
+    unproven(&later, Some("L0135"))?;
     for input in [swapped, later] {
-        unproven(&input, Some("L0135"))?;
         // 只读同一根无需在多个冲突来源间排序。
         compare(&input.replace("    take(", "    emit("), "probe", None)?;
     }

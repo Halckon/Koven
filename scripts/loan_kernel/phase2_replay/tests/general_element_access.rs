@@ -403,3 +403,541 @@ fn moving_the_receiver_during_index_evaluation_invalidates_the_element() {
         );
     }
 }
+
+fn assert_moved_index_with_root(source: &str, name: &str, index: &str, root: &str) {
+    let owned = check(source, name, ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let span = first.primary_span();
+    let start = source.find(index).unwrap();
+    assert_eq!((span.start(), span.end()), (start, start + index.len()));
+    let Some(lang_frontend::diagnostic::DiagnosticDetail::Label(label)) = first.details().first()
+    else {
+        panic!("缺少移出来源：{first:?}");
+    };
+    let needle = format!("({root})");
+    let moved = source.rfind(&needle).unwrap() + 1;
+    assert_eq!(
+        (label.span().start(), label.span().end()),
+        (moved, moved + root.len())
+    );
+}
+
+fn assert_moved_index(source: &str, name: &str, index: &str) {
+    assert_moved_index_with_root(source, name, index, "h");
+}
+
+fn assert_moved_direct_index(source: &str, name: &str, index: &str) {
+    assert_moved_index_with_root(source, name, index, "xs");
+}
+
+#[test]
+fn moving_the_parent_during_index_evaluation_invalidates_the_field_read() {
+    let source = "class H(val xs: List<Int>)
+fun take(own h: H): Int = 0
+fun f(own h: H) { val v = h.xs[take(h)] }
+";
+    assert_moved_index(source, "f", "h.xs[take(h)]");
+    let grouped = source.replace("h.xs", "((h.xs))");
+    assert_moved_index(&grouped, "f", "((h.xs))[take(h)]");
+    let nested = source
+        .replace("fun take", "class Outer(val h: H)\nfun take")
+        .replace("own h: H", "own h: Outer")
+        .replace("h.xs", "h.h.xs");
+    assert_moved_index(&nested, "f", "h.h.xs[take(h)]");
+}
+
+#[test]
+fn the_field_read_needs_the_parent_only_on_edges_that_complete_the_index() {
+    // SPEC-1107 原输入。退出臂可交付 h；将 return 换成 0 后，该臂也会读取元素。
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder) { println("consume") }
+fun show(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    h.xs[if (b) { consume(h); return } else 0]!!
+    println("after")
+}
+fun main() { show(true); show(false) }
+"#;
+    compare(source, "show", false);
+    assert_moved_index(
+        &source.replace("return }", "0 }"),
+        "show",
+        "h.xs[if (b) { consume(h); 0 } else 0]",
+    );
+}
+
+#[test]
+fn reading_a_field_after_a_different_move_or_reinitialization_keeps_the_parent() {
+    compare(
+        "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+         fun f(own h: H, own g: H) { val v = h.xs[take(g)] }",
+        "f",
+        false,
+    );
+    compare(
+        "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+         fun f(b: Boolean) { var h = H(listOf(1)); val v = h.xs[if (b) { take(h); h = H(listOf(2)); 0 } else 0] }",
+        "f",
+        false,
+    );
+}
+
+#[test]
+fn earlier_field_or_argument_errors_precede_the_index_recheck() {
+    let moved = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                 fun f(own h: H) { take(h); val v = h.xs[take(h)] }";
+    let owned = check(moved, "f", ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let span = first.primary_span();
+    assert_eq!(&moved[span.start()..span.end()], "xs");
+
+    let loan = r#"class Holder(val xs: List<Int?>)
+fun use(h: Holder, n: Int) {}
+fun consume(own h: Holder) {}
+fun show(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    use(h, h.xs[if (b) { consume(h); return } else 0]!!)
+}
+fun main() { show(true) }
+"#;
+    let owned = check(loan, "show", ShadowOutcome::Agree { rejected: true });
+    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+}
+
+#[test]
+fn field_rechecks_do_not_hide_a_failed_argument_inside_the_index() {
+    let source = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                  fun f(own h: H, b: Boolean) { h.xs[if (b) { take(h); take(h) } else 0] }";
+    assert_second_move_rejected(source);
+}
+
+fn assert_second_move_rejected(source: &str) {
+    let owned = check(source, "f", ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let at = source.rfind("(h)").unwrap() + 1;
+    let span = first.primary_span();
+    assert_eq!((span.start(), span.end()), (at, at + 1));
+}
+
+#[test]
+fn indexed_field_reads_keep_their_own_site_in_nested_lambda_bodies() {
+    let source = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                  fun f() { val g = { val k = { val h = H(listOf(1)); h.xs[take(h)] }; k() }; g() }";
+    assert_moved_index(source, "f", "h.xs[take(h)]");
+}
+
+fn field_chain(element: &str, read: &str) -> String {
+    format!(
+        "class E(val n: Int, val ys: List<Int>)\nclass H(val xs: List<{element}>)\n\
+         fun take(own h: H): Int = 0\nfun f(own h: H) {{ val v = {read} }}\n"
+    )
+}
+
+#[test]
+fn a_projected_field_only_evaluates_the_intermediate_element_address() {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+
+    let source = field_chain("E", "h.xs[take(h)].n");
+    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+    assert!(
+        owned
+            .deferred()
+            .iter()
+            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
+    );
+
+    for read in [
+        "(h.xs[take(h)]).n",
+        "h.xs[take(h)].ys[0]",
+        "h.xs[0].ys[take(h)]",
+    ] {
+        compare(&field_chain("E", read), "f", false);
+    }
+}
+
+#[test]
+fn nested_field_indices_read_the_parent_only_at_the_terminal_element() {
+    for read in ["h.xs[take(h)][0]", "(h.xs[take(h)])[0]", "h.xs[0][take(h)]"] {
+        assert_moved_index(&field_chain("List<Int>", read), "f", read);
+    }
+}
+
+#[test]
+fn the_outer_index_argument_precedes_the_field_read() {
+    for (ty, read) in [
+        ("List<Int>", "h.xs[take(h)][take(h)]"),
+        ("E", "h.xs[take(h)].ys[take(h)]"),
+    ] {
+        assert_second_move_rejected(&field_chain(ty, read));
+    }
+}
+
+#[test]
+fn an_index_operand_or_size_receiver_reads_the_intermediate_element() {
+    for (ty, read) in [
+        ("Int", "h.xs[h.xs[take(h)]]"),
+        ("List<Int>", "h.xs[take(h)].size"),
+    ] {
+        assert_moved_index(&field_chain(ty, read), "f", "h.xs[take(h)]");
+    }
+}
+
+#[test]
+fn exiting_the_outer_index_skips_the_field_read_without_deferring_it() {
+    for body in [
+        "fun f(own h: H) { h.xs[take(h)][return] }",
+        "fun f(own h: H, b: Boolean) { h.xs[take(h)][if (b) return else return] }",
+        "fun f(own h: H) { loop { h.xs[take(h)][break] } }",
+        r#"fun f(own h: H) { h.xs[take(h)][error("x")] }"#,
+    ] {
+        let source =
+            format!("class H(val xs: List<List<Int>>)\nfun take(own h: H): Int = 0\n{body}\n");
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+        assert!(owned.deferred().is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn size_borrows_the_whole_grouped_field_receiver() {
+    for (ty, receiver) in [
+        ("List<Int>", "h.xs[take(h)]"),
+        ("List<Int>", "(h.xs[take(h)])"),
+        ("List<Int>", "((h.xs[take(h)]))"),
+        ("List<Int>", "(((h.xs))[take(h)])"),
+        ("List<List<Int>>", "(h.xs[take(h)][0])"),
+        ("List<List<Int>>", "(h.xs[0][take(h)])"),
+        ("List<List<Int>>", "((h.xs[take(h)]))[0]"),
+        ("Map<Int, Int>", "h.xs[take(h)]"),
+        ("Map<Int, Int>", "(h.xs[take(h)])"),
+    ] {
+        let source = format!(
+            "class H(val xs: List<{ty}>)\nfun take(own h: H): Int = 0\n\
+             fun f(own h: H) {{ val v = {receiver}.size }}\n"
+        );
+        assert_moved_index(&source, "f", receiver);
+    }
+}
+
+#[test]
+fn nested_size_uses_the_first_failing_receiver_without_changing_ordinary_reads() {
+    let size = "class H(val xs: List<List<Int>>)\nfun take(own h: H): Int = 0\n\
+                fun f(own h: H) { val v = h.xs[(h.xs[take(h)]).size].size }\n";
+    assert_moved_index(size, "f", "(h.xs[take(h)])");
+    let own = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\nfun eat(own i: Int) {}\n\
+               fun f(own h: H) { eat((h.xs[take(h)])) }\n";
+    assert_moved_index(own, "f", "h.xs[take(h)]");
+    assert_moved_index(&field_chain("Int", "(h.xs[take(h)])"), "f", "h.xs[take(h)]");
+    // 同名用户字段不建立内建 size 的共享借用。
+    let named = field_chain("E", "(h.xs[take(h)]).size").replace("val n:", "val size:");
+    compare(&named, "f", false);
+}
+
+fn direct_chain(element: &str, read: &str) -> String {
+    format!(
+        "class E(val n: Int, val ys: List<Int>)\n\
+         fun take(own xs: List<{element}>): Int = 0\n\
+         fun f(own xs: List<{element}>) {{ val v = {read} }}\n"
+    )
+}
+
+#[test]
+fn direct_root_projected_field_only_evaluates_the_intermediate_element_address() {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+
+    let source = direct_chain("E", "xs[take(xs)].n");
+    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+    assert!(
+        owned
+            .deferred()
+            .iter()
+            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
+    );
+
+    for read in [
+        "(xs[take(xs)]).n",
+        "xs[take(xs)].ys[0]",
+        "xs[0].ys[take(xs)]",
+    ] {
+        compare(&direct_chain("E", read), "f", false);
+    }
+}
+
+#[test]
+fn direct_root_nested_indices_read_only_at_the_terminal_element() {
+    for read in ["xs[take(xs)][0]", "(xs[take(xs)])[0]", "xs[0][take(xs)]"] {
+        assert_moved_direct_index(&direct_chain("List<Int>", read), "f", read);
+    }
+    let array = "fun take(own xs: Array<Array<Int>>): Int = 0\n\
+                 fun f(own xs: Array<Array<Int>>) { val v = xs[take(xs)][0] }\n";
+    assert_moved_direct_index(array, "f", "xs[take(xs)][0]");
+}
+
+#[test]
+fn direct_root_outer_index_argument_precedes_the_element_read() {
+    for (ty, read) in [
+        ("List<Int>", "xs[take(xs)][take(xs)]"),
+        ("E", "xs[take(xs)].ys[take(xs)]"),
+    ] {
+        let source = direct_chain(ty, read);
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: true });
+        let first = &owned.diagnostics()[0];
+        assert_eq!(first.code().to_string(), "L0131");
+        let at = source.rfind("(xs)").unwrap() + 1;
+        let span = first.primary_span();
+        assert_eq!((span.start(), span.end()), (at, at + 2), "{read}");
+    }
+}
+
+#[test]
+fn direct_root_index_operand_and_grouped_size_receiver_keep_exact_spans() {
+    assert_moved_direct_index(
+        &direct_chain("Int", "xs[xs[take(xs)]]"),
+        "f",
+        "xs[take(xs)]",
+    );
+
+    for (ty, receiver) in [
+        ("List<Int>", "xs[take(xs)]"),
+        ("List<Int>", "(xs[take(xs)])"),
+        ("List<Int>", "((xs[take(xs)]))"),
+        ("List<Int>", "(((xs))[take(xs)])"),
+        ("List<List<Int>>", "(xs[take(xs)][0])"),
+        ("List<List<Int>>", "(xs[0][take(xs)])"),
+        ("List<List<Int>>", "((xs[take(xs)]))[0]"),
+        ("Map<Int, Int>", "xs[take(xs)]"),
+        ("Map<Int, Int>", "(xs[take(xs)])"),
+    ] {
+        let source = format!(
+            "fun take(own xs: List<{ty}>): Int = 0\n\
+             fun f(own xs: List<{ty}>) {{ val v = {receiver}.size }}\n"
+        );
+        assert_moved_direct_index(&source, "f", receiver);
+    }
+
+    let nested_size = "fun take(own xs: List<List<Int>>): Int = 0\n\
+                       fun f(own xs: List<List<Int>>) { val v = xs[(xs[take(xs)]).size].size }\n";
+    assert_moved_direct_index(nested_size, "f", "(xs[take(xs)])");
+    let own_arg = "fun take(own xs: List<Int>): Int = 0\nfun eat(own i: Int) {}\n\
+                   fun f(own xs: List<Int>) { eat((xs[take(xs)])) }\n";
+    assert_moved_direct_index(own_arg, "f", "xs[take(xs)]");
+    assert_moved_direct_index(&direct_chain("Int", "(xs[take(xs)])"), "f", "xs[take(xs)]");
+    let named = direct_chain("E", "(xs[take(xs)]).size").replace("val n:", "val size:");
+    compare(&named, "f", false);
+}
+
+#[test]
+fn direct_root_exiting_the_outer_index_skips_the_read_without_deferring_it() {
+    for body in [
+        "fun f(own xs: List<List<Int>>) { xs[take(xs)][return] }",
+        "fun f(own xs: List<List<Int>>, b: Boolean) { xs[take(xs)][if (b) return else return] }",
+        "fun f(own xs: List<List<Int>>) { loop { xs[take(xs)][break] } }",
+        r#"fun f(own xs: List<List<Int>>) { xs[take(xs)][error("x")] }"#,
+    ] {
+        let source = format!("fun take(own xs: List<List<Int>>): Int = 0\n{body}\n");
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+        assert!(owned.deferred().is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn exclusive_capture_checks_element_read_at_the_terminal_site() {
+    for source in [
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); val g = { xs = mutableListOf(mutableListOf(2)) }; val v = xs[0][0]; g() }",
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); val g = { xs = mutableListOf(mutableListOf(2)) }; val v = (xs[0]).size; g() }",
+        "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0][0]; g() }",
+        "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0].size; g() }",
+        "fun take(own y: List<Int>): Int = 0\nfun f(own y: List<Int>) { val _ = take(y); var xs = mutableListOf(1); val g = { xs = mutableListOf(2) }; val v = xs[take(y)]; g() }",
+    ] {
+        compare(source, "f", true);
+    }
+    for source in [
+        "class Box(val n: Int)\nfun f() { var xs = mutableListOf(Box(1)); val g = { xs = mutableListOf(Box(2)) }; val v = xs[0].n; g() }",
+        "class Box(val n: Int)\nclass H(var xs: MutableList<Box>)\nfun f() { var h = H(mutableListOf(Box(1))); val g = { h = H(mutableListOf(Box(2))) }; val v = h.xs[0].n; g() }",
+    ] {
+        compare(source, "f", false);
+    }
+}
+
+#[test]
+fn element_assignment_revisiting_its_root_matches_formal_order_and_spans() {
+    for source in [
+        "fun f(own xs: MutableList<Int>) { xs[xs[0]] = 42 }",
+        "fun f(own xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "fun f(own xs: MutableList<Int>) { xs[0] += xs[1] }",
+        "fun f(inout xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "class Box(val n: Int)
+fun f(own xs: MutableList<Box>, own b: Box) { xs[xs.size - 1] = b }",
+    ] {
+        compare(source, "f", false);
+    }
+
+    for source in [
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { (xs)[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] += 1 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[xs[take(xs)]] = 42 }",
+        "class Box(val n: Int)
+fun take(own xs: MutableList<Box>): Box = Box(0)
+fun f(own xs: MutableList<Box>) { xs[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>) {}
+fun f(own xs: MutableList<Int>) { take(xs); xs[xs[0]] = 42 }",
+        "fun take(own xs: MutableList<Int>) {}
+fun f(own xs: MutableList<Int>) { take(xs); xs[0] = xs[1] }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { val _ = take(xs); xs[take(xs)] = 42 }",
+        "fun f(xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "fun f(xs: MutableList<Int>) { xs[xs[0]] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(inout xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun f(own xs: MutableList<Int>) { for (x in xs) { xs[0] = xs[1] } }",
+        "fun f(own xs: MutableList<Int>) { for (x in xs) { xs[xs[0]] = 42 } }",
+        "fun f() { var xs = mutableListOf(1, 2); val g = { xs = mutableListOf(3) }; xs[0] = xs[1]; g() }",
+        "fun f() { var xs = mutableListOf(1, 2); val g = { xs = mutableListOf(3) }; xs[xs[0]] = 42; g() }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    let branching = "fun take(own xs: MutableList<Int>): Int = 0
+                     fun f(own xs: MutableList<Int>, b: Boolean) { xs[0] = if (b) take(xs) else 1 }";
+    check(
+        branching,
+        "f",
+        ShadowOutcome::OutOfScope {
+            reason: "general: guarded element assignment with a branching value".into(),
+        },
+    );
+}
+
+#[test]
+fn borrow_local_element_mutations_align_with_formal_conflict_code() {
+    for source in [
+        "fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; b[0] = 3 }",
+        "fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; b[0] = b[1] }",
+        "class Res(val n: Int)
+fun f(own r: Res) { var xs = mutableListOf(Res(1)); borrow val b = xs; b[0] = r }",
+        "class Res(val n: Int)
+fun look(r: Res) {}
+fun f(own r: Res) { var xs = mutableListOf(Res(1)); borrow val b = xs; b[0] = r; look(b[0]) }",
+        "fun mut_i(inout x: Int) {}
+fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; mut_i(&b[0]) }",
+        "class H(var xs: MutableList<Int>)
+fun f(own h: H) { borrow val b = h.xs; b[0] = 3 }",
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); for (y in xs) { y[0] = 2 } }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    for source in [
+        "fun f(xs: MutableList<Int>) { borrow val b = xs; b[0] = 3 }",
+        "fun f(xs: MutableList<Int>) { borrow val b = xs; b[0] = b[1] }",
+        "fun mut_i(inout x: Int) {}
+fun f(xs: MutableList<Int>) { borrow val b = xs; mut_i(&b[0]) }",
+    ] {
+        check(
+            source,
+            "f",
+            ShadowOutcome::OutOfScope {
+                reason: "general: element mutation through a borrow of a shared root".into(),
+            },
+        );
+    }
+}
+
+#[test]
+fn field_chain_element_assignments_match_formal_verdicts_and_spans() {
+    for source in [
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>, var n: Int)
+fun f(own h: VH, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun f(own h: H, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class RO(val xs: MutableList<Res>)
+fun f(own h: RO, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>, var n: Int)
+fun f(inout h: VH, own r: Res) { h.xs[0] = r }",
+        "value class VHInt(var xs: MutableList<Int>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own h: VHInt) { borrow val p = h.n; h.xs[0] = 1; use_i(p) }",
+        "class HInt(var xs: MutableList<Int>, var n: Int)
+fun f(own h: HInt) { h.xs[0] = h.xs[1] }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+class Outer(var inner: H)
+fun f(own o: Outer, own r: Res) { o.inner.xs[0] = r }",
+        "class H2(var xs: MutableList<MutableList<Int>>)
+fun f(own h: H2) { h.xs[0][1] = 2 }",
+    ] {
+        compare(source, "f", false);
+    }
+
+    for source in [
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(h: H, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>)
+fun f(h: VH, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(own h: H) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+        "value class VHInt(var xs: MutableList<Int>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own h: VHInt) { borrow val p = h.xs; h.xs[0] = 1; use_i(p[0]) }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(own h: H, own r: Res) { val g = h; h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+class Outer(var inner: H)
+fun f(own o: Outer, own r: Res) { val g = o; o.inner.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun eat_h(own h: H): Int = 0
+fun f(own h: H, own r: Res) { h.xs[eat_h(h)] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun take_h(own h: H): Res = Res(0)
+fun f(own h: H) { h.xs[0] = take_h(h) }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun f(own r: Res) { var h = H(mutableListOf(Res(1)), 0); val g = { h = H(mutableListOf(Res(2)), 0) }; h.xs[0] = r; g() }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own r: Res) { var h = H(mutableListOf(Res(1)), 0); val g = { use_i(h.n) }; h.xs[0] = r; g() }",
+        "class HInt(var xs: MutableList<Int>, var n: Int)
+class OuterInt(var inner: HInt)
+fun use_i(x: Int) {}
+fun f(own o: OuterInt) { borrow val p = o.inner; o.inner.xs[0] = 1; use_i(p.n) }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    let deep_sibling = "class HInt(var xs: MutableList<Int>, var n: Int)
+class OuterInt(var inner: HInt)
+fun use_i(x: Int) {}
+fun f(own o: OuterInt) { borrow val p = o.inner.n; o.inner.xs[0] = 1; use_i(p) }";
+    check(
+        deep_sibling,
+        "f",
+        ShadowOutcome::OutOfScope {
+            reason: "general: nested field element write under a deeper borrow".into(),
+        },
+    );
+}

@@ -1162,8 +1162,8 @@
         "1084",
         "1109",
         "1113",
-        "1114",
-        "1115",
+        "1135",
+        "1136",
         "1116",
         "1117"
       ],
@@ -1171,7 +1171,7 @@
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1114 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1115 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1135 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1136 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。"
     },
     {
       "id": "N05",
@@ -1768,7 +1768,7 @@
         5
       ],
       "title": "集合算法 map、fold、contains、indexOf、reverse 与后续原地算法",
-      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。sort 系列与 retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1114 支持在回调内使用复合赋值更新计数器。 SPEC-1115 将同步 map 的独占捕获与结果生成扩展到全部非 Unit 标量基元并支持跨类型映射。 SPEC-1116 支持在同步回调内使用 Float/Double 复合赋值累加器。 SPEC-1117 支持在同步 map 独占捕获中共享借用 String、MoveOnly class 与 value class 输入元素并生成标量 List。",
+      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。sort 系列与 retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1135 支持在回调内使用复合赋值更新计数器。 SPEC-1136 将同步 map 的独占捕获与结果生成扩展到全部非 Unit 标量基元并支持跨类型映射。 SPEC-1116 支持在同步回调内使用 Float/Double 复合赋值累加器。 SPEC-1117 支持在同步 map 独占捕获中共享借用 String、MoveOnly class 与 value class 输入元素并生成标量 List。",
       "links": [
         "proposals/collection-algorithm-ownership-r3.md",
         "proposals/v1-freeze-decisions.md"
@@ -1782,8 +1782,8 @@
         "1090",
         "1109",
         "1113",
-        "1114",
-        "1115",
+        "1135",
+        "1136",
         "1116",
         "1117"
       ]

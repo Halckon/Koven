@@ -91,6 +91,10 @@ impl Builder<'_> {
             unit: self.src.unit,
         };
         let mut inner = Builder::new(src, self.text, bytes(span), self.borrowed_receiver)?;
+        // 嵌套体也要收集自己的初始化调用，逐层投影成功后才交回外层。
+        if self.selection.is_some() || self.bound_borrow_calls.is_some() {
+            inner.bound_borrow_calls = Some(Vec::new());
+        }
         inner.current = inner.block();
         inner.enclosing_loop = self.within_loop();
         inner.map_argument_straight = false;
@@ -111,7 +115,14 @@ impl Builder<'_> {
         inner.statements(elements, true)?;
         inner.close_loans(0);
         inner.finish(Edge::Return);
+        let bound = inner.bound_borrow_calls.take();
         let projection = inner.into_projection()?;
+        // 声明或闭包体投影失败时，局部记录不能成为外层的来源证明。
+        if let Some(calls) = bound {
+            self.bound_borrow_calls
+                .get_or_insert_default()
+                .extend(calls);
+        }
         let block = self.current;
         // 循环内形成的 lambda 只在外层首轮的拒绝上参与捕获检查的合并规则（SPEC-0990/1012，见
         // `Projection::check`）。

@@ -16,7 +16,7 @@
 已解除：[视图映射](../archive/specs/1050-view-map-initializer.md)支持只读回调；
 `List<Int>` 与其借出视图（见 [SPEC-1109](../archive/specs/1109-synchronous-list-callback-captures.md)）、
 `Array<Int>` 与 `MutableList<Int>`（见 [SPEC-1113](../archive/specs/1113-array-mutable-list-map-captures.md)）
-的内联 `map` 回调均已支持通过直接赋值或复合赋值（见 [SPEC-1114](../archive/specs/1114-inout-and-callback-compound-assignment.md)）
+的内联 `map` 回调均已支持通过直接赋值或复合赋值（见 [SPEC-1135](../archive/specs/1135-inout-and-callback-compound-assignment.md)）
 更新局部 `Int` 计数器并返回 `Int`。本节只保留供旧链接定位，不再有限制条目。
 
 ## 循环体内的借用局部

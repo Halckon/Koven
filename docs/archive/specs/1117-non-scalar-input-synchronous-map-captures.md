@@ -9,7 +9,7 @@
 | 路线图 | [N04、S3](../../roadmap/by-stage.md) |
 | 所属 Phase | 4、5 |
 | 规范 | [Guide 07](../../guide/07-calls-lambdas-closures.md#mutating-closure)、[Guide 12](../../guide/12-collections-destructuring.md#回调合同) |
-| 前置 | [SPEC-1115](../../archive/specs/1115-scalar-synchronous-map-captures.md)、[SPEC-1116](../../archive/specs/1116-floating-inout-and-callback-compound-assignment.md) |
+| 前置 | [SPEC-1136](../../archive/specs/1136-scalar-synchronous-map-captures.md)、[SPEC-1116](../../archive/specs/1116-floating-inout-and-callback-compound-assignment.md) |
 
 ## 目标与边界
 

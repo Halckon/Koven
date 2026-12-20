@@ -94,12 +94,12 @@ fn short_guard_preserves_static_calls_and_the_two_actual_returns() -> Result<(),
         ("||", true, [4, 4]),
         ("||", false, [4, 5]),
     ] {
-        let source = short_circuit::guarded(op, result);
-        call_graph::with_source(&source, |unit| {
+        short_circuit::with_guards(op, result, |unit| {
             let body = unit.function("atJoin")?;
             let graph = body.project()?;
             let mut loans = call_loans::conditional::reference(&body, &graph)?;
             assert_eq!(loans.paths, [vec![0, 1, 3, yes, 6], vec![0, 2, 3, no, 6]]);
+            assert_eq!(loans.slots.len(), 2);
             let moves = loans.calls.moves().collect::<Vec<_>>();
             assert_eq!(moves.len(), 2);
             for ((site, arg, root), (name, slot, result)) in moves.into_iter().zip([

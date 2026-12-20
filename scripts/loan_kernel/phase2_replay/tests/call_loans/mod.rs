@@ -223,7 +223,7 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Trace<
         return Err("B05: unsupported control flow".into());
     }
     let f = body.facts();
-    let roots = source::roots(body, None)?;
+    let roots = source::roots(body, &[])?;
     let operands = source::operands(body, &graph.blocks[graph.entry].steps, &roots)?;
     let mut state = State::default();
     let mut calls = BTreeSet::new();

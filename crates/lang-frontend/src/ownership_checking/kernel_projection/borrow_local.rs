@@ -96,6 +96,9 @@ impl Builder<'_> {
             let read = self.read_expr(initializer);
             self.allowed_borrow_call = None;
             read?;
+            if let Some(calls) = &mut self.bound_borrow_calls {
+                calls.push(inner);
+            }
             source
         } else {
             initializer

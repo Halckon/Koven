@@ -161,9 +161,11 @@ impl Builder<'_> {
             Op::BorrowOpen { source, kind, .. } => {
                 *kind == BorrowKind::Exclusive && guarded(&source.local)
             }
-            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
-                false
-            }
+            Op::BorrowUse(_)
+            | Op::BorrowClose(_)
+            | Op::StorageLive(_)
+            | Op::StorageDead(_)
+            | Op::ThreadCapture { .. } => false,
             Op::Init(local)
             | Op::ReplaceFresh(local)
             | Op::Move(local)
@@ -175,7 +177,6 @@ impl Builder<'_> {
             }
             Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
             Op::MoveComponent { place, .. } => guarded(&place.local),
-            Op::ThreadCapture { local, .. } => guarded(local),
         }
     }
 

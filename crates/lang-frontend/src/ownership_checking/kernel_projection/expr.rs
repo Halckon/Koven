@@ -177,11 +177,11 @@ impl Builder<'_> {
                     Some(Val::Place(local, _)) if !builtin_size => {
                         self.read(local, bytes(name_span))
                     }
-                    _ => self.read_expr(receiver)?,
+                    _ => self.read_member_receiver(id, receiver)?,
                 }
             }
             Expression::Index { receiver, index } => {
-                self.read_index(expr, *receiver, *index, span)?;
+                self.read_index(expr, *receiver, *index)?;
             }
             Expression::Assignment {
                 target,

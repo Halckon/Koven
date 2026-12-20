@@ -114,3 +114,9 @@ bash scripts/run_codegen_default_tests.sh same_basename_generic_calls_keep_targe
 ```
 
 本轮只覆盖单个 Unit 中的这组标量直接调用。间接调用、资源交付与析构、跨宿主布局和生产属性发射仍需独立验证。
+
+### F02 资源交付与析构
+
+[资源回归](../../crates/lang-codegen/src/ssa/unit_lower_tests/direct_resource_abi.rs)沿用两个 Dispatch.ko 和包别名，分别传递带析构的 Ticket(17) 和 Ticket(23)。按两种输入顺序独立检查交付来源、目标声明、SSA 实参和返回实体。两个直接调用具有相同签名，单独调换目标或调换同型实参仍能通过通用 SSA 校验。同时调换实参与字段值时，两个调用点读到的整数仍和预期相同。回归逐个核对调用点、目标声明、构造表达式的完整区间和实例字段，能识别上述替换及单独互换分配来源的情况。把返回值提前析构再读取时，校验器报告 `ValueUnavailable`。
+
+原始 LLVM 产物在本机两次均输出相同的包标记和实例值，随后依次析构 23、17，各一次。前端保留已移出根的 L0131 及移出来源。此验证只覆盖具体类型的按值直调，不据此启用通用 ABI 或推断其他平台的物理布局。见 [SPEC-1106](../archive/specs/1106-v2-direct-resource-abi.md)。

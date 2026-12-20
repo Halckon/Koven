@@ -1,4 +1,4 @@
-# SPEC-1115：同步 map 独占捕获与生成扩展到全部标量基元类型
+# SPEC-1136：同步 map 独占捕获与生成扩展到全部标量基元类型
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护同步映射闭包独占捕获与通用标量 `ContainerGenerate` 时 · **唯一真源**：本片范围与验收
 
@@ -9,7 +9,7 @@
 | 路线图 | [N04、S3](../../roadmap/by-stage.md) |
 | 所属 Phase | 4、5 |
 | 规范 | [Guide 07](../../guide/07-calls-lambdas-closures.md#mutating-closure)、[Guide 12](../../guide/12-collections-destructuring.md#回调合同) |
-| 前置 | [SPEC-1109](../../archive/specs/1109-synchronous-list-callback-captures.md)、[SPEC-1113](../../archive/specs/1113-array-mutable-list-map-captures.md)、[SPEC-1114](../../archive/specs/1114-inout-and-callback-compound-assignment.md) |
+| 前置 | [SPEC-1109](../../archive/specs/1109-synchronous-list-callback-captures.md)、[SPEC-1113](../../archive/specs/1113-array-mutable-list-map-captures.md)、[SPEC-1135](../../archive/specs/1135-inout-and-callback-compound-assignment.md) |
 
 ## 目标与边界
 
