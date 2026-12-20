@@ -6,6 +6,7 @@ use lang_frontend::{
 };
 
 use super::model::{EntityId, LoanKind, Operation, TerminatorKind};
+use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 
 #[path = "unit_lower_nullable_tests/x01.rs"]
 mod x01;
@@ -24,8 +25,6 @@ fn derived_nullable_class_null_path_skips_read_and_physical_release() {
 // through sixteen independent Unit roots, including unreachable helpers.
 // This does not assert whole-file/native or exact CFG equivalence.
 fn verify_original_assertion_roots(case: &str, text: &str, roots: &[&str], callees: &[&str]) {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
-
     let source = UnitSource::analyze("lowering.ko", text)
         .unwrap_or_else(|error| panic!("original assertion source admission: {error:?}\n{text}"));
     source.assert_frontend_clean();
@@ -550,91 +549,86 @@ fn original_nullable_node_tail_move_stops_at_unsupported_result() {
     let original = include_str!(
         "../../../lang-frontend/tests/ownership_nullable_when/fixtures/move-node-root.ko"
     );
-    assert_original_nullable_boundary(
-        original,
-        "nullable-node-move.ko",
-        "extract(item)",
-        "when (x) { null -> Node(); else -> x }",
-    );
+    with_original_nullable_inputs(original, "nullable-node-move.ko", "extract(item)", |unit| {
+        let entry = unit.declaration("entry", SymbolKind::Function);
+        let error = unit
+            .lower_entry(entry)
+            .err()
+            .expect("moving the payload is unsupported");
+        assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
+        let span = error.span.expect("the exact original expression");
+        assert_eq!(span.source_id(), unit.parsed().source_id());
+        assert_eq!(span.start(), original.find("when").unwrap());
+        assert_eq!(span.end(), original.len());
+        assert_eq!(
+            unit.sources().slice(span),
+            Ok("when (x) { null -> Node(); else -> x }")
+        );
+    });
 }
 
 #[test]
-fn original_nullable_named_borrow_stops_at_unsupported_subject() {
+fn original_nullable_named_borrow_calls_read_only_on_the_present_edge() {
     let original = include_str!(
         "../../../lang-frontend/tests/ownership_nullable_when/fixtures/named-borrow-read.ko"
     );
-    assert_original_nullable_boundary(
-        original,
-        "named-borrow-read.ko",
-        "test(item)",
-        "when (x) { null -> {}; else -> read(x) }",
-    );
+    with_original_nullable_inputs(original, "named-borrow-read.ko", "test(item)", |unit| {
+        let entry = unit.declaration("entry", SymbolKind::Function);
+        let (program, entry) = unit.lower_entry(entry).expect("shared nullable subject");
+        crate::llvm::render_verified_program(&program).unwrap();
+        let span = unit.declaration_span(unit.declaration("test", SymbolKind::Function));
+        let module = program.module(entry.module()).unwrap();
+        let test = module
+            .functions
+            .iter()
+            .find(|f| f.origin.span() == span)
+            .unwrap();
+        let (present, view) = super::lower_frontend_tests::assert_borrowed_class_when(test);
+        let mut calls = test
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::DirectCall { .. }));
+        let call = calls.next().expect("read(x) is reachable");
+        assert!(calls.next().is_none());
+        assert_eq!(unit.sources().slice(call.origin.span()), Ok("read(x)"));
+        assert_eq!(call.block, present);
+        assert!(
+            matches!(&call.operation, Operation::DirectCall { arguments, .. }
+            if arguments == &[EntityId::Loan(view)])
+        );
+    });
 }
 
-fn assert_original_nullable_boundary(
+fn with_original_nullable_inputs(
     original: &str,
     path: &str,
     invocation: &str,
-    expected_expression: &str,
+    check: impl Fn(&UnitSource),
 ) {
-    use super::{
-        lowering_support::LoweringErrorKind,
-        unit_lower::lower_scalar_unit_with_entry,
-        unit_lower_test_support::{analyze, parsed},
-    };
-    use lang_frontend::name_resolution::SourceUnitKey;
-
     // Keep the accepted original declaration untouched. The wrapper only makes it reachable.
     for rooted in [false, true] {
         for initializer in ["null", "Node()"] {
             let text = format!(
                 "{original}\nfun entry(): Unit {{ val item: Node? = {initializer}; val result = {invocation} }}"
             );
-            let mut sources = SourceMap::new();
-            let (source, file) = parsed(&mut sources, path, &text);
-            assert_eq!(
-                sources.source_text(source).unwrap().get(..original.len()),
-                Some(original)
-            );
-            let inputs = [if rooted {
-                SourceUnitInput::new("root", path, source, &file)
+            let unit = if rooted {
+                UnitSource::analyze_rooted(path, &text)
             } else {
-                SourceUnitInput::memory_document(source, &file)
-            }];
-            let (name_environment, environment) = standard_environments();
-            let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
-            let index = names.names().index();
-            let [source_entry] = index.source_units() else {
+                UnitSource::analyze(path, &text)
+            }
+            .expect("original source admission");
+            unit.assert_frontend_clean();
+            let source = unit.parsed().source_id();
+            assert_eq!(unit.sources().source_text(source), Ok(text.as_str()));
+            let [document] = unit.names().names().index().source_units() else {
                 panic!("one original source");
             };
-            assert_eq!(source_entry.source_id(), source);
+            assert_eq!(document.source_id(), source);
             assert_eq!(
-                matches!(source_entry.key(), SourceUnitKey::MemoryDocument),
+                matches!(document.key(), SourceUnitKey::MemoryDocument),
                 !rooted
             );
-            let entry = index
-                .declarations()
-                .iter()
-                .find(|declaration| declaration.name() == "entry")
-                .expect("real reachable entry")
-                .id();
-            let error = lower_scalar_unit_with_entry(
-                &sources,
-                &inputs,
-                &names,
-                &environment,
-                &typed,
-                &owned,
-                entry,
-            )
-            .err()
-            .expect("boxed nullable When shape is not admitted to Unit SSA");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-            let span = error.span.expect("the exact original expression");
-            assert_eq!(span.source_id(), source);
-            assert_eq!(span.start(), original.find("when").unwrap());
-            assert_eq!(span.end(), original.len());
-            assert_eq!(sources.slice(span), Ok(expected_expression));
+            check(&unit);
         }
     }
 }
@@ -737,7 +731,6 @@ fn copyable_integer_elvis_calls_the_scalar_fallback_only_on_the_absent_edge() {
 }
 
 pub(super) fn assert_copyable_elvis_edges(text: &str) {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     let source = UnitSource::analyze("lookup.ko", text).expect("typed source");
     source.assert_frontend_clean();
     let read = source.declaration("read", SymbolKind::Function);
@@ -790,8 +783,6 @@ pub(super) fn assert_copyable_elvis_edges(text: &str) {
 
 #[test]
 fn projected_get_or_null_borrows_the_field_and_reads_only_the_in_bounds_edge() {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
-
     let source = UnitSource::analyze(
         "field_lookup.ko",
         r#"

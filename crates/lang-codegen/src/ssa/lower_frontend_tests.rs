@@ -453,7 +453,7 @@ fn nullable_when_inout_class_subject_rejects_at_unit_parameter() {
 
 #[test]
 fn nullable_when_borrowed_class_subject_reads_only_the_present_view() {
-    use super::model::{EntityId, TerminatorKind};
+    use super::model::EntityId;
     use lang_frontend::type_checking::NullableWhenSubjectCategory::BorrowRoot;
     let original = "class Node {}\n\
          fun inspect(node: Node?): Unit {\n\
@@ -473,39 +473,46 @@ fn nullable_when_borrowed_class_subject_reads_only_the_present_view() {
             .unwrap()
             .function(entry)
             .unwrap();
-        let block = f.block(f.entry_block().unwrap()).unwrap();
-        let TerminatorKind::NullableLoanBranch {
-            source: parent,
-            when_non_null,
-            view,
-            ..
-        } = &block.terminator.as_ref().unwrap().kind
-        else {
-            panic!("branch on the original loan")
-        };
-        assert_eq!(block.parameters, [EntityId::Loan(*parent)]);
-        assert!(f.instructions.iter().all(|i| !matches!(
-            i.operation,
-            Operation::NullableTake { .. }
-                | Operation::Drop { .. }
-                | Operation::SharedRetain { .. }
-        )));
-        let ends: Vec<_> = f
-            .instructions
-            .iter()
-            .filter_map(|i| match i.operation {
-                Operation::BorrowEnd { loan } => Some((i.block, loan)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(ends, [(when_non_null.target, *view)]);
+        let (_, view) = assert_borrowed_class_when(f);
         if source == reads {
             assert!(f.instructions.iter().any(|i| matches!(&i.operation,
-                Operation::DirectCall { arguments, .. } if arguments == &[EntityId::Loan(*view)])));
+                Operation::DirectCall { arguments, .. } if arguments == &[EntityId::Loan(view)])));
             assert!(f.instructions.iter().any(|i| matches!(i.operation,
-                Operation::HeapFieldRead { receiver, field: 0 } if receiver == *view)));
+                Operation::HeapFieldRead { receiver, field: 0 } if receiver == view)));
         }
     }
+}
+
+/// The caller retains the nullable root. Only the present edge owns a child loan.
+pub(super) fn assert_borrowed_class_when(
+    f: &super::model::Function,
+) -> (super::model::BlockId, super::model::LoanId) {
+    use super::model::{EntityId, TerminatorKind};
+    let block = f.block(f.entry_block().unwrap()).unwrap();
+    let TerminatorKind::NullableLoanBranch {
+        source: parent,
+        when_non_null,
+        view,
+        ..
+    } = &block.terminator.as_ref().unwrap().kind
+    else {
+        panic!("branch on the original loan")
+    };
+    assert_eq!(block.parameters, [EntityId::Loan(*parent)]);
+    assert!(f.instructions.iter().all(|i| !matches!(
+        i.operation,
+        Operation::NullableTake { .. } | Operation::Drop { .. } | Operation::SharedRetain { .. }
+    )));
+    let ends: Vec<_> = f
+        .instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::BorrowEnd { loan } => Some((i.block, loan)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, [(when_non_null.target, *view)]);
+    (when_non_null.target, *view)
 }
 
 fn class_loan_subject(
