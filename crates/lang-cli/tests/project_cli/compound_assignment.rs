@@ -104,3 +104,107 @@ fun main(): Unit {
         assert!(result.stderr.is_empty(), "{project}: {result:?}");
     }
 }
+
+#[test]
+fn container_element_compound_assignment_supports_floats_and_inout_arrays() {
+    let provider = r#"
+fun bumpInoutInt(inout xs: Array<Int>, i: Int): Unit {
+    xs[i] += 5
+    xs[i] *= 2
+    xs[i] -= 4
+}
+
+fun bumpInoutDouble(inout xs: Array<Double>, i: Int): Unit {
+    xs[i] += 0.5
+    xs[i] *= 4.0
+    xs[i] /= 2.0
+}
+
+fun shiftIndex(inout idx: Int): Int {
+    idx = 1
+    return 10
+}
+
+fun snapshotInoutIndex(inout xs: Array<Int>): Unit {
+    var i = 0
+    xs[i] += shiftIndex(&i)
+}
+
+fun rhsSideEffect(): Double {
+    println("rhs-should-not-run")
+    return 1.0
+}
+
+fun oobInout(inout xs: Array<Double>): Unit {
+    xs[5] += rhsSideEffect()
+}
+"#;
+    let entry = r#"
+fun main(): Unit {
+    var ints = arrayOf<Int>(3, 20)
+    bumpInoutInt(&ints, 0)
+    // ((3 + 5) * 2) - 4 = 12
+    println("${ints[0]}")
+
+    var doubles = arrayOf<Double>(1.5, 4.0)
+    bumpInoutDouble(&doubles, 0)
+    // ((1.5 + 0.5) * 4.0) / 2.0 = 4.0
+    if (doubles[0] == 4.0) { println("inout-double-ok") }
+
+    var snap = arrayOf<Int>(5, 100)
+    snapshotInoutIndex(&snap)
+    // snap[0] = 5 + 10 = 15, snap[1] stays 100
+    println("${snap[0]},${snap[1]}")
+
+    var floats = mutableListOf<Float>(2.0f, 5.0f)
+    floats[0] += 1.5f
+    floats[0] *= 2.0f
+    floats[1] -= 2.5f
+    floats[1] /= 0.5f
+    if (floats[0] == 7.0f && floats[1] == 5.0f) { println("mlist-float-ok") }
+
+    var localDoubles = arrayOf<Double>(7.5)
+    localDoubles[0] %= 2.0
+    if (localDoubles[0] == 1.5) { println("array-double-rem-ok") }
+}
+"#;
+    for project in [false, true] {
+        let dir = TestProject::create("container-element-compound");
+        let result = if project {
+            let manifest = dir.manifest(&["src"]);
+            dir.write("src/app/Ops.ko", &format!("package app\n{provider}"));
+            dir.write("src/app/Main.ko", &format!("package app\n{entry}"));
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ])
+        } else {
+            let source = dir.join("main.ko");
+            dir.write("main.ko", &format!("{provider}{entry}"));
+            run([OsStr::new("run"), source.as_os_str()])
+        };
+        assert!(result.status.success(), "{project}: {result:?}");
+        assert_eq!(
+            result.stdout, b"12\ninout-double-ok\n15,100\nmlist-float-ok\narray-double-rem-ok\n",
+            "{project}: {result:?}",
+        );
+        assert!(result.stderr.is_empty(), "{project}: {result:?}");
+    }
+
+    // Out-of-bounds abort must occur before RHS side effects on inout Array<Double>.
+    let dir = TestProject::create("container-element-compound-oob");
+    let source = dir.join("main.ko");
+    dir.write(
+        "main.ko",
+        &format!("{provider}\nfun main(): Unit {{ var xs = arrayOf<Double>(1.0); oobInout(&xs) }}"),
+    );
+    let oob = run([OsStr::new("run"), source.as_os_str()]);
+    assert!(!oob.status.success(), "oob must abort: {oob:?}");
+    assert!(
+        oob.stdout.is_empty(),
+        "RHS side effect must not run before OOB abort: {oob:?}"
+    );
+}

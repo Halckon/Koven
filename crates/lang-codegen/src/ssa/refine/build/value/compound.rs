@@ -154,6 +154,18 @@ impl Builder<'_, '_> {
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let inout_array = if let Some(parent) = self.inout_loan(symbol) {
+            if self
+                .inputs
+                .inout_array_element_formal(self.unit(root_target))
+                != Some(symbol)
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            Some(parent)
+        } else {
+            None
+        };
         let Some(index) = self.lower_index_with_receiver(
             descriptor.index().expression(),
             &[],
@@ -167,23 +179,35 @@ impl Builder<'_, '_> {
         };
         let index = self.snapshot_binding_if_name(descriptor.index().expression(), index)?;
         // 元素槽位定位与边界检查必须先于 RHS 求值，否则 RHS 副作用会在越界 abort 前生效。
-        let initial_owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let element_ty = self.c(descriptor.element_type());
         let ssa_element_ty = self.ssa_type(element_ty, span)?;
-        let place = self.body.slot(EntityType::Place(ssa_element_ty));
-        self.push(
-            ROp::ContainerElementPlace {
-                owner: initial_owner,
-                index,
-            },
-            vec![place],
-            span,
-        )?;
-        let current = self.body.slot(EntityType::Value(ssa_element_ty));
-        self.push(ROp::ReadPlace { place }, vec![current], span)?;
+        let current = if let Some(parent) = inout_array {
+            let read_loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
+            let value = self.value(
+                ROp::ReadLoan { loan: read_loan },
+                EntityType::Value(ssa_element_ty),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan: read_loan }, Vec::new(), span)?;
+            value
+        } else {
+            let initial_owner = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let place = self.body.slot(EntityType::Place(ssa_element_ty));
+            self.push(
+                ROp::ContainerElementPlace {
+                    owner: initial_owner,
+                    index,
+                },
+                vec![place],
+                span,
+            )?;
+            let value = self.body.slot(EntityType::Value(ssa_element_ty));
+            self.push(ROp::ReadPlace { place }, vec![value], span)?;
+            value
+        };
         let Some(right) = self.required(value)? else {
             let replaced =
                 self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
@@ -192,20 +216,33 @@ impl Builder<'_, '_> {
         };
         self.deliver(value);
         let result = self.scalar_compound_arithmetic(current, right, element_ty, operator, span)?;
-        // RHS 可能重新绑定容器变量，写回必须使用 RHS 之后的绑定。
-        let write_owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::ContainerReplace {
-                owner: write_owner,
-                index,
-                value: result,
-            },
-            Vec::new(),
-            span,
-        )?;
+        if let Some(parent) = inout_array {
+            let loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else {
+            // RHS 可能重新绑定容器变量，写回必须使用 RHS 之后的绑定。
+            let write_owner = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.push(
+                ROp::ContainerReplace {
+                    owner: write_owner,
+                    index,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+        }
         let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
         Ok(Lowered::Unit)
