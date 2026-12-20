@@ -2,7 +2,7 @@
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
-        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget,
+        LoanKind, UnitConditionalReceiverDeliveryFact, UnitDropPoint, UnitDropTarget, UnitLoanFact,
         UnitLoweringFacts, UnitOwnershipBindingDescriptor, UnitReceiverCallReturnEndFact,
         UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
     },
@@ -22,9 +22,9 @@ struct ScalarReturnReceiverRows {
     normal: HashMap<UnitExpressionId, Option<usize>>,
 }
 
-fn unique_rows(
-    keys: impl Iterator<Item = UnitExpressionId>,
-) -> HashMap<UnitExpressionId, Option<usize>> {
+fn unique_rows<K: Eq + std::hash::Hash>(
+    keys: impl Iterator<Item = K>,
+) -> HashMap<K, Option<usize>> {
     let mut index = HashMap::new();
     for (ordinal, key) in keys.enumerate() {
         index
@@ -46,6 +46,7 @@ struct NormalMemberTransports {
 pub(in crate::ssa) struct SingleReceiverFacts {
     normal_member_transports: OnceCell<NormalMemberTransports>,
     scalar_returns: OnceCell<ScalarReturnReceiverRows>,
+    propagation_ends: OnceCell<HashMap<(UnitExpressionId, UnitDropPoint), Option<usize>>>,
     bindings: OnceCell<HashMap<UnitSymbolId, usize>>,
     receivers: OnceCell<HashMap<UnitExpressionId, usize>>,
     conditional_deliveries: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -140,6 +141,34 @@ impl SingleReceiverFacts {
             && early.preceding_call_loan_ends() == 0
             && early.preceding_receiver_loan_ends() == 0)
             .then_some(receiver)
+    }
+
+    /// Each `?` can abandon a different prefix of the same method call. Match the
+    /// exact receiver on both paths and the argument loan on this exit only.
+    pub(super) fn propagation_ends_argument(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        transfer: UnitExpressionId,
+        loan: &UnitLoanFact,
+    ) -> bool {
+        let ends = owned.receiver_call_prefix_ends();
+        let call = loan.call();
+        let exit = UnitDropPoint::ControlTransfer(transfer);
+        let index = self.propagation_ends.get_or_init(|| {
+            unique_rows(ends.iter().map(|end| (end.receiver().call(), end.point())))
+        });
+        let Some(&Some(row)) = index.get(&(call, exit)) else {
+            return false;
+        };
+        ends.get(row).is_some_and(|end| {
+            end.point() == exit
+                && end.preceding_drops() == 0
+                && self.receiver(owned, call) == Some(end.receiver())
+                && self
+                    .unique_call_return_end(owned, call)
+                    .is_some_and(|normal| normal.receiver() == end.receiver())
+                && end.propagation_arguments().contains(loan)
+        })
     }
 
     pub(super) fn binding<'a>(

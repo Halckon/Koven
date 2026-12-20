@@ -30,6 +30,59 @@ fun main(): Unit { show(0); show(1); show(2) }
     assert_both_native_entries(&interpolated, expected.replace("v1v2", "v1=v2").as_bytes());
 }
 
+/// 实参从左到右求值，按名字交付。失败使方法停止派发，并按定义的逆序清理接收者和外层资源。
+#[test]
+fn method_propagation_keeps_the_receiver_until_argument_cleanup() {
+    let source = r#"class Guard { deinit() { println("closed") } }
+class Joiner {
+    fun join(a: String, b: String): String { println("join"); return a + b }
+    deinit() { println("drop joiner") }
+}
+fun part(i: Int, stop: Int): Result<String, String> {
+    println("part ${i}")
+    if (i == stop) return Err("bad ${i}")
+    return Ok("v${i}")
+}
+fun format(stop: Int): Result<String, String> {
+    val guard = Guard()
+    val j = Joiner()
+    return Ok(j.join(part(1, stop)?, part(2, stop)?))
+}
+fun show(stop: Int) {
+    val result = format(stop)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println(result.error)
+    }
+}
+fun main() { show(0); show(1); show(2) }
+"#;
+    let expected = concat!(
+        "part 1\npart 2\njoin\ndrop joiner\nclosed\nv1v2\n",
+        "part 1\ndrop joiner\nclosed\nbad 1\n",
+        "part 1\npart 2\ndrop joiner\nclosed\nbad 2\n",
+    );
+    assert_both_native_entries(source, expected.as_bytes());
+    let named = source.replace(
+        "j.join(part(1, stop)?, part(2, stop)?)",
+        "j.join(b = part(1, stop)?, a = part(2, stop)?)",
+    );
+    assert_both_native_entries(&named, expected.replace("v1v2", "v2v1").as_bytes());
+    let literal = source.replace("part(1, stop)?", r#""first""#);
+    // 括号是完整实参的一部分，常量的临时值仍由括号内的 FIRST 物化。
+    let grouped = format!(
+        "const val FIRST: String = \"first\"\n{}",
+        source.replace("part(1, stop)?", "(FIRST)")
+    );
+    let expected_first = concat!(
+        "part 2\njoin\ndrop joiner\nclosed\nfirstv2\n",
+        "part 2\njoin\ndrop joiner\nclosed\nfirstv2\n",
+        "part 2\ndrop joiner\nclosed\nbad 2\n",
+    );
+    assert_both_native_entries(&literal, expected_first.as_bytes());
+    assert_both_native_entries(&grouped, expected_first.as_bytes());
+}
+
 #[test]
 fn propagation_in_a_later_argument_releases_its_temporary_iteration_before_dispatch() {
     assert_both_native_entries(

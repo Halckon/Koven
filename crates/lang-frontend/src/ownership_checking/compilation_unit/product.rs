@@ -885,7 +885,7 @@ impl CompilationUnitOwnership {
     }
 
     /// owned/Borrow/Inout 具名根、字段、具体 this 及首层直接根/字段来源借用绑定的 Shared receiver 实际 unwind 观测。
-    /// 只观察 return/break/continue 退休的子 token，不结束绑定的来源 lease 或父 loan。
+    /// 观察 return/break/continue 和具名普通类方法实参中 `?` 退出的子 token，不结束来源 lease 或父 loan。
     /// 不提供正常返回、reservation 或完整 receiver loan-end 流。
     #[must_use]
     pub fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
