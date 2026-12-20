@@ -1,6 +1,23 @@
 use super::checked_entries;
 
 #[test]
+fn enum_equatable_bounds_accept_direct_floating_payloads_and_supported_siblings() {
+    let source = r#"
+        enum class Reading { Sample(single: Float, wide: Double), Empty }
+        value class Measure(val x: Double)
+        enum class Cause { Invalid(offset: Long), Other }
+        enum class Mixed { Sample(x: Double, detail: Measure), Failed(cause: Cause), Empty }
+        class Holder<T: Equatable>(val item: T)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun compare(x: Holder<Reading>, y: Reading): Boolean = same(x.item, y)
+        fun mixed(x: Holder<Mixed>, y: Mixed): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
 fn enum_equatable_bounds_accept_inline_floating_value_payloads() {
     let source = r#"
         value class Measure(val x: Float, val y: Double, val range: IntRange)
@@ -59,16 +76,20 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
         enum class Repeated { First(x: Cause), Second(y: Cause), Sample(item: Measure) }
         enum class Nested { Wrapped(cause: Cause), Other }
         enum class TooDeep { Failed(n: Nested), Sample(item: Measure) }
-        enum class Unsupported { Floating(f: Float), Other }
+        enum class Floating { Sample(f: Float), Other }
+        enum class Labelled { Sample(x: Double), Label(text: String) }
+        enum class Duplicate { First(x: Cause), Second(y: Cause), Sample(x: Float) }
         enum class Response<T, E> { Hit(value: T), Miss(error: E) }
         enum class Twice<T> { First(x: T), Second(y: T) }
         class Holder<T: Equatable>(val item: T)
         fun <T: Equatable> same(item: T): Boolean = item == item
         fun <K: Hashable> hash(key: K): Unit {}
         fun badMap(a: Map<Reading, Int>, b: MutableMap<Response<Long, Cause>, Int>) {}
+        fun badKeys(a: Map<Floating, Int>) { val other = mutableMapOf<Floating, Int>() }
         fun repeated(x: Holder<Response<Cause, Cause>>) {}
         fun bad(a: Reading, b: Response<Long, Cause>, owned: Owned, mixed: Repeated, deep: TooDeep,
-                dup: Response<Cause, Cause>, twice: Twice<Cause>, unsupported: Response<Long, Unsupported>) {
+                dup: Response<Cause, Cause>, twice: Twice<Cause>, unsupported: Response<Long, Floating>,
+                labelled: Labelled, duplicate: Duplicate, generic: Response<Long, Double>) {
             hash(a)
             hash(b)
             same(owned)
@@ -77,6 +98,9 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
             same(dup)
             same(twice)
             same(unsupported)
+            same(labelled)
+            same(duplicate)
+            same(generic)
         }
     "#;
     let (sources, entries) = checked_entries(source);
@@ -85,6 +109,8 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
         let expected = [
             "Reading",
             "Response<Long, Cause>",
+            "Floating",
+            "Floating",
             "Response<Cause, Cause>",
             "a",
             "b",
@@ -94,6 +120,9 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
             "dup",
             "twice",
             "unsupported",
+            "labelled",
+            "duplicate",
+            "generic",
         ];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {

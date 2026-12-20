@@ -5,6 +5,19 @@ use crate::ssa::{
 };
 
 #[test]
+fn direct_floating_enum_equality_compares_both_widths_with_ordered_equality() {
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "floating-enum.ko",
+        r#"enum class Reading { Sample(single: Float, wide: Double), Empty }
+fun same(left: Reading, right: Reading): Boolean = left == right
+fun entry(): Unit { if (same(Reading.Sample(0f, 0.0), Reading.Empty)) { error("tag") } }
+"#,
+    );
+    assert!(llvm.contains("fcmp oeq float"));
+    assert!(llvm.contains("fcmp oeq double"));
+}
+
+#[test]
 fn copyable_enum_equality_reads_payloads_after_both_positive_tags() {
     let mut sources = SourceMap::new();
     let (source, file) = parsed(

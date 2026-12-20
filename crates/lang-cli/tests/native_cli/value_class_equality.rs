@@ -248,6 +248,34 @@ fun main(): Unit {
 }
 
 #[test]
+fn copyable_enum_equality_uses_ieee_for_direct_floating_payloads() {
+    assert_both_native_entries(
+        r#"enum class Reading { Pair(x: Float, y: Double), Other(x: Float, y: Double), Empty }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun <T: Equatable> different(x: T, y: T): Boolean = x != y
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main() {
+    val plus = Reading.Pair(0f, 0.0)
+    val minus = Reading.Pair(-0f, -0.0)
+    val nanF = Reading.Pair(nanFloat(0f), 0.0)
+    val nanD = Reading.Pair(0f, nanDouble(0.0))
+    val other = Reading.Other(0f, 0.0)
+    if (plus != minus || !same(plus, minus) || different(plus, minus)) { error("signed zero") }
+    if (nanF == nanF || same(nanF, nanF) || !different(nanF, nanF)) { error("Float NaN") }
+    if (!(nanD != nanD) || same(nanD, nanD) || !different(nanD, nanD)) { error("Double NaN") }
+    if (plus == Reading.Pair(1f, 0.0) || same(plus, Reading.Pair(0f, 1.0))) { error("field") }
+    if (plus == other || !different(plus, other) || same(plus, Reading.Empty) ||
+        Reading.Empty != Reading.Empty) { error("tag") }
+    println("direct floating payloads")
+}
+"#,
+        b"direct floating payloads\n",
+    );
+}
+
+#[test]
 fn copyable_enum_equality_uses_ieee_for_inline_value_class_payloads() {
     assert_both_native_entries(
         r#"value class Measure(val single: Float, val double: Double)
@@ -436,8 +464,16 @@ fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
             "Outer.Second(Inner.Empty)",
         ),
         (
-            "enum class Outer { Number(number: Float), Empty }",
-            "Outer.Number(1f)",
+            "enum class Inner { Number(number: Float), Empty }\n\
+             enum class Outer { Nested(value: Inner), Empty }",
+            "Outer.Nested(Inner.Number(1f))",
+            "Outer.Empty",
+        ),
+        (
+            "enum class Inner { Number(number: Long), Empty }\n\
+             enum class Middle { Nested(value: Inner), Empty }\n\
+             enum class Outer { Number(x: Double), Nested(value: Middle), Empty }",
+            "Outer.Number(1.0)",
             "Outer.Empty",
         ),
         (

@@ -304,13 +304,14 @@ fn supports_structural_capability<'a>(
     let copyable_equality = std::cell::LazyCell::new(|| {
         capability == Capability::Equatable && copyability(ty) == Copyability::Copyable
     });
-    // Only the new floating payload path needs this sibling check. The ordinary
-    // worklist checks the value classes themselves and deduplicates repeated fields.
+    // Direct floats and inline floating value classes share the same root check.
+    // Child enums still use the narrower scalar layout, with one expansion each.
     let floating_enum_payload = std::cell::LazyCell::new(|| {
         let mut expanded = BTreeSet::new();
         *copyable_equality
             && layout_components(root).all(|payload| {
                 scalar_payload(payload)
+                    || matches!(types.get(payload), Some(UnitTypeKind::Builtin(b)) if floating(*b))
                     || value_payload(payload)
                     || admit_scalar_enum(payload, &mut expanded)
             })
@@ -326,6 +327,7 @@ fn supports_structural_capability<'a>(
             Some(UnitTypeKind::Builtin(builtin)) => {
                 let supported = match context {
                     PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
+                    PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
                     PayloadContext::EmbeddedEnum => enum_scalar(*builtin),
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()

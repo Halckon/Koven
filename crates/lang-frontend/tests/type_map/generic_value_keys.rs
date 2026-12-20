@@ -71,7 +71,7 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
         fun invalid(measure: Measure, named: Named, choice: Choice, labelled: Labelled): Unit {
             hashed(measure)
             compare(named)
-            compare(choice)
+            hashed(choice)
             compare(labelled)
         }
     "#;
