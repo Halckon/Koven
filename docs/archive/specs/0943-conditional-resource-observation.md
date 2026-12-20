@@ -51,3 +51,11 @@ C1 在一个已认证的调用方内跟踪同一资源。既有条件消费支�
 基于 main `aa33e311` 的 macOS 默认 CLI 定向验证：`cargo test -p lang-cli --test native_cli conditional_resource` 对应 5 项分别通过（同名路径对照修正后单项重跑），`cargo test -p lang-cli --test project_cli conditional_resource::` 12/12。真实标准资源在两个入口均能于显式消费、词法释放后重新绑定同一端口；可观察析构顺序和消费错误由可控资源对照验证。另以默认 `check` 确认条件消费后再次使用报 L0131、窄化后移出载荷仍 deferred，双用户源项目可调用标准资源、第三个用户源不准入。不是原始 NET0 语料复测或 Linux、CI 证据。
 
 基于 main `8c7993330` 的 C1 独立候选，macOS 默认 `run` 的原始形参传入用例在单文件和项目入口均输出两行 `join`；项目移后复用仍报 L0131。另一个 `when` 用例在消费活动 `Result.success` 时仍缺所有权产物，单独登记，不属于此切片。
+
+### 2026-12-18 Linux fd 严格验收（#896）
+
+按上方「验收计划」的固定语料与口径，在 main `d01aad7a5`（#918 合并提交，含 #896 `de288bb44`）上以 `strace` 逐代核对：
+26 个原本（`a2_when` 两个同字节别名只核身份）× 单文件／项目入口，**52/52 通过**。962 个 socket／accept 描述符代际各恰好一次
+`close() = 0`，无泄漏、无重复关闭、无失败的 close、无 dup；s3、s4、s5 的关闭次序与源码一致；输出全为成功路径，stderr 为空。
+记录、脚本与逐行结果见 [#896 Linux fd 严格验收](../../reviews/2026-12-18-pr896-linux-fd-acceptance.md)。macOS `leaks`、
+ASan／LSan 与双宿主 CI 不由此替代。

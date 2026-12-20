@@ -17,7 +17,7 @@
 | 语言语义变更 | 是（Guide v0.93） |
 | 开发分支 | `feature/net2-udp`（第 1、2 步与 Guide v0.93 启用，尚未开 PR） |
 
-前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流：借用 token 的原语形态、独占缓冲区借用、错误分类表）。
 
 ## 1. Goal

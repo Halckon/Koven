@@ -328,7 +328,7 @@ fun copyLines(input: String, output: String): Result<Unit, IoError> {
   `ExplicitConsume`（D11 预留）才能强制 close。
 
 **依赖**：`own` receiver 方法与资源类型的词法析构（NET0 已走通相同路径，见
-[SPEC-0927](../specs/active/0927-net0-socket-owner-adapter.md)）；新增 runtime 系统调用须遵守 Z3。
+[SPEC-0927](../archive/specs/0927-net0-socket-owner-adapter.md)）；新增 runtime 系统调用须遵守 Z3。
 不新增诊断码。**规模**：M。
 
 ---

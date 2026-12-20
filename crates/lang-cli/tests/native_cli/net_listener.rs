@@ -2,6 +2,10 @@
 //!
 //! 低 `RLIMIT_NOFILE` 循环放大 drop 与 bind 失败时的描述符泄漏。
 //! lifecycle 在两个入口逐步观察显式关闭、同号复用及作用域结束后的描述符集合。
+//!
+//! NET0 共用程序集（`lang-codegen/tests/fixtures/net_listener_programs.rs`，与 sanitizer 导出、macOS
+//! `leaks` 共用）在两个入口上运行；其中 bind 失败经 `?` 传播的程序另在低描述符上限下运行。活动借用
+//! 期间 close 的三种写法在两个入口上都报 L0135。
 use std::{
     ffi::OsStr,
     fs,
@@ -11,7 +15,12 @@ use std::{
     process::{Command, Output},
 };
 
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::{
+    TestDirectory, assert_both_native_entries,
+    net_listener_leaks::net_listener_programs::{PRELUDE, PROGRAMS},
+    net_timeout::build_both_entries,
+    run,
+};
 
 #[path = "net_listener/lifecycle.rs"]
 mod lifecycle;
@@ -38,7 +47,12 @@ fn build(source_text: &str) -> (TestDirectory, PathBuf) {
 /// 构建单文件程序，在 `RLIMIT_NOFILE = DESCRIPTOR_LIMIT` 下运行。
 fn run_with_descriptor_limit(source_text: &str) -> Output {
     let (_directory, executable) = build(source_text);
-    let mut command = Command::new(&executable);
+    run_executable_with_descriptor_limit(&executable)
+}
+
+/// 在 `RLIMIT_NOFILE = DESCRIPTOR_LIMIT` 下运行已构建的程序。
+fn run_executable_with_descriptor_limit(executable: &std::path::Path) -> Output {
+    let mut command = Command::new(executable);
     // SAFETY: setrlimit is async-signal-safe and only touches the child process.
     unsafe {
         command.pre_exec(|| {
@@ -530,4 +544,108 @@ fun main(): Unit {
 "#
     .replace("PORT", &port.to_string());
     assert_standard_resource_runs(&source, b"join\njoin\njoin\n");
+}
+
+/// NET0 共用程序集（与 sanitizer 导出、macOS `leaks` 同一组）在两个入口上的输出。
+#[test]
+fn the_shared_net0_programs_print_their_expected_output_on_both_entries() {
+    for (name, body, expected) in PROGRAMS {
+        eprintln!("program {name}");
+        assert_both_native_entries(&format!("{PRELUDE}{body}"), expected);
+    }
+}
+
+/// SPEC-0927 §5：`TcpListener.bind(addr)?` 的 `AddressInUse` 经 `?` 传播到调用方（kind、operation、
+/// endpoint 与描述），未发布的描述符被关闭。两个入口都在 `RLIMIT_NOFILE = 32` 下运行 100 轮以上：
+/// 失败路径每轮漏一个描述符就会在几十轮内遇到 EMFILE（Other），计数不再是 100。
+#[test]
+fn bind_failure_propagates_through_question_mark_without_leaking_on_both_entries() {
+    let (_, body, expected) = PROGRAMS
+        .iter()
+        .find(|(name, _, _)| *name == "net0_bind_error_propagates")
+        .expect("the program set has the propagation program");
+    let directory = TestDirectory::create();
+    for (label, executable) in build_both_entries(&directory, &format!("{PRELUDE}{body}")) {
+        let output = run_executable_with_descriptor_limit(&executable);
+        assert_eq!(output.status.code(), Some(0), "{label}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(expected),
+            "{label}: {output:?}"
+        );
+        assert!(output.stderr.is_empty(), "{label}: {output:?}");
+    }
+}
+
+/// `kovenc check` 单文件与 `--project` 两个入口；返回各自的退出码与 stderr。
+fn check_both_entries(source_text: &str) -> [(&'static str, Option<i32>, String); 2] {
+    let directory = TestDirectory::create();
+    let single = directory.join("main.ko");
+    fs::write(&single, source_text).unwrap();
+    fs::create_dir(directory.join("src")).unwrap();
+    fs::write(directory.join("src/main.ko"), source_text).unwrap();
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"net0-check\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let single = run([OsStr::new("check"), single.as_os_str()]);
+    let project = run([
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    [("single", single), ("project", project)].map(|(label, output)| {
+        (
+            label,
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    })
+}
+
+/// SPEC-0927 §5 compile-fail：活动借用期间 close（消费 `own this`）报 L0135，标出冲突借用的起点。
+/// 三种借用：`borrow` 返回值仍在之后使用、同一调用里先借用的实参、捕获 listener 的 lambda 之后仍被
+/// 调用。对照：借用在 close 之前结束时两个入口都通过检查。
+#[test]
+fn close_during_an_active_borrow_is_rejected_on_both_entries() {
+    for (name, body) in [
+        (
+            "borrow return",
+            "fun view(borrow owner: TcpListener): borrow TcpListener from owner = owner\n\
+             fun f(own l: TcpListener): Unit {\n    borrow val v = view(l)\n    val c = l.close()\n    val a = v.localAddr()\n}",
+        ),
+        (
+            "borrowed argument",
+            "fun both(borrow a: TcpListener, own b: Result<Unit, NetError>): Unit {}\n\
+             fun f(own l: TcpListener): Unit {\n    both(l, l.close())\n}",
+        ),
+        (
+            "captured by a lambda",
+            "fun f(own l: TcpListener): Unit {\n    val show = { -> l.localAddr() }\n    val c = l.close()\n    val a = show()\n}",
+        ),
+    ] {
+        let source = format!("import koven.net.*\n{body}\nfun main(): Unit {{}}\n");
+        for (entry, code, stderr) in check_both_entries(&source) {
+            assert_eq!(code, Some(1), "{name} ({entry}): {stderr}");
+            assert!(
+                stderr.contains("error[L0135]")
+                    && stderr.contains("move conflicts with an active loan")
+                    && stderr.contains("conflicting loan starts here"),
+                "{name} ({entry}): {stderr}"
+            );
+        }
+    }
+    let ended = "import koven.net.*\n\
+        fun view(borrow owner: TcpListener): borrow TcpListener from owner = owner\n\
+        fun f(own l: TcpListener): Unit {\n    borrow val v = view(l)\n    val a = v.localAddr()\n    val c = l.close()\n}\n\
+        fun main(): Unit {}\n";
+    for (entry, code, stderr) in check_both_entries(ended) {
+        assert_eq!(
+            code,
+            Some(0),
+            "borrow ended before close ({entry}): {stderr}"
+        );
+    }
 }
