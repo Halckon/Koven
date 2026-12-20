@@ -340,6 +340,9 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
     fn drops(&self) -> &[UnitDropFact] {
         CompilationUnitOwnership::drops(self)
     }
+    fn has_named_drop(&self, symbol: UnitSymbolId) -> bool {
+        CompilationUnitOwnership::has_named_drop(self, symbol)
+    }
     fn field_replacement(
         &self,
         expression: UnitExpressionId,

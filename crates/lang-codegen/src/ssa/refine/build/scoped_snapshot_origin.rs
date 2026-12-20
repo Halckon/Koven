@@ -11,6 +11,7 @@ struct SourceDelivery {
     snapshot: ScalarSnapshotSelection,
     call_span: Span,
     relay: FunctionId,
+    terminal: FunctionId,
 }
 
 struct Initializer {
@@ -31,7 +32,7 @@ impl Plans {
             roots: BTreeMap::new(),
             formations: BTreeMap::new(),
         };
-        for (formation, call, selection) in inputs
+        for (formation, call, selection, terminal_key) in inputs
             .source_plan
             .scoped_snapshot_selections(inputs.source_token)
         {
@@ -65,6 +66,11 @@ impl Plans {
                 .and_then(|key| inputs.function_ids.get(key))
                 .copied()
                 .ok_or_else(fail)?;
+            let terminal = inputs
+                .function_ids
+                .get(&terminal_key)
+                .copied()
+                .ok_or_else(fail)?;
             let call_span = inputs
                 .parsed
                 .ast()
@@ -76,6 +82,7 @@ impl Plans {
                 snapshot: selection,
                 call_span,
                 relay,
+                terminal,
             };
             let origin = this.roots.entry(selection.root).or_insert(Initializer {
                 expression: initializer,
@@ -140,6 +147,7 @@ impl Plans {
             span: origin.span,
             call_span: delivery.call_span,
             relay: delivery.relay,
+            terminal: delivery.terminal,
             thunk,
         }))
     }

@@ -554,6 +554,7 @@ impl CompilationUnitOwnership {
             value_deliveries: dataflow.value_deliveries,
             rc_effects: dataflow.rc_effects,
             construction_plans: dataflow.construction_plans,
+            named_drop_targets: Self::index_named_drop_targets(&dataflow.drops),
             drops: dataflow.drops,
             indexed_copy_reads: dataflow.indexed_copy_reads,
             conditional_receiver_drops: dataflow.conditional_receiver_drops,
@@ -959,6 +960,21 @@ impl CompilationUnitOwnership {
     #[must_use]
     pub fn construction_plans(&self) -> &[UnitConstructionOwnershipPlan] {
         &self.construction_plans
+    }
+
+    pub(super) fn index_named_drop_targets(
+        rows: &[UnitDropFact],
+    ) -> std::collections::BTreeSet<UnitSymbolId> {
+        rows.iter()
+            .filter_map(|row| match row.target() {
+                UnitDropTarget::Named(symbol) => Some(symbol),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(in crate::ownership_checking) fn has_named_drop(&self, symbol: UnitSymbolId) -> bool {
+        self.named_drop_targets.contains(&symbol)
     }
 
     /// 返回 source/control-flow 顺序稳定的 ASAP drop facts。

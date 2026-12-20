@@ -178,6 +178,7 @@ pub(super) fn exact_forward(
         || origin.call_span != ingress.origin.span()
         || origin.call_span != pack.origin.span()
         || origin.relay != relay.id()
+        || origin.terminal != *callee
         || origin.thunk != *thunk
     {
         return None;

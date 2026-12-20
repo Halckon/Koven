@@ -29,5 +29,6 @@ pub(crate) struct ScopedSnapshotOrigin {
     pub(crate) call_span: Span,
     pub(crate) ingress: InstructionId,
     pub(crate) relay: FunctionId,
+    pub(crate) terminal: FunctionId,
     pub(crate) thunk: FunctionId,
 }

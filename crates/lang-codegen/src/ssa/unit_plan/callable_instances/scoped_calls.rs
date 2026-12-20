@@ -24,6 +24,7 @@ impl UnitCallablePlan {
             UnitExpressionId,
             UnitExpressionId,
             super::scoped_owned::ScalarSnapshotSelection,
+            UnitFunctionInstanceKey,
         ),
     > + '_ {
         self.scoped_sites
@@ -32,9 +33,14 @@ impl UnitCallablePlan {
             .flat_map(|sites| sites.iter())
             .filter_map(move |(&call, site)| {
                 let route = self.call_site(caller, call)?.dispatch_key()?;
-                self.scoped_worker(route)?.forward?;
+                let forward = self.scoped_worker(route)?.forward?;
                 let delivery = site.at(0)?.delivery;
-                Some((delivery.formation, call, delivery.scalar_snapshot?))
+                Some((
+                    delivery.formation,
+                    call,
+                    delivery.scalar_snapshot?,
+                    UnitFunctionInstanceKey::for_entry(forward.target),
+                ))
             })
     }
 

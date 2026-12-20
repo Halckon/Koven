@@ -10,6 +10,7 @@ pub(in crate::ssa::refine) struct Planned {
     pub(in crate::ssa::refine) span: Span,
     pub(in crate::ssa::refine) call_span: Span,
     pub(in crate::ssa::refine) relay: FunctionId,
+    pub(in crate::ssa::refine) terminal: FunctionId,
     pub(in crate::ssa::refine) thunk: FunctionId,
 }
 
@@ -74,6 +75,7 @@ impl Emitted {
                     .flatten()
                     .ok_or_else(invalid)?,
                 relay: plan.relay,
+                terminal: plan.terminal,
                 thunk: plan.thunk,
             };
             // Distinct physical formations may not claim the same written delivery.

@@ -2,7 +2,7 @@
 use super::*;
 use lang_frontend::{
     ast::ItemId,
-    ownership_checking::{UnitDropFact, UnitDropPoint, UnitDropTarget, UnitThinOwnedDelivery},
+    ownership_checking::{UnitDropFact, UnitDropPoint, UnitThinOwnedDelivery},
     parser::{FunctionBody, FunctionForm, NameMarker},
     type_checking::BuiltinType,
 };
@@ -308,11 +308,7 @@ impl CallablePlanner<'_> {
                 || forward.relay_source() != Some((site, argument, declaration, symbol))
                 || inner.target() != UnitCallTarget::Declaration(forward.destination().0)
                 || !matches!(arguments.as_slice(), [operand] if operand.value == forward.argument().expression())
-                || self
-                    .owned
-                    .drops()
-                    .iter()
-                    .any(|row| row.target() == UnitDropTarget::Named(symbol))
+                || self.owned.has_named_drop(symbol)
             {
                 return Err(refused());
             }

@@ -345,6 +345,12 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     }
     /// Original drops query.
     fn drops(&self) -> &[UnitDropFact];
+    /// Whether any original drop row names this symbol, including duplicate rows.
+    fn has_named_drop(&self, symbol: UnitSymbolId) -> bool {
+        self.drops()
+            .iter()
+            .any(|row| row.target() == UnitDropTarget::Named(symbol))
+    }
     /// Original field replacement query.
     fn field_replacement(
         &self,

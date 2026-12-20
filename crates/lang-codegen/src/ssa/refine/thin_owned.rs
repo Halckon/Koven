@@ -121,10 +121,7 @@ pub(super) fn physical_formal(
             } => inputs.owned.drops().get(drop_ordinal) != Some(&drop),
             ThinOwnedExit::Relay { forward, .. } => {
                 inputs.owned.thin_owned_forward_at(forward.call()) != Some(&forward)
-                    || inputs.owned.drops().iter().any(|row| {
-                        row.target()
-                            == lang_frontend::ownership_checking::UnitDropTarget::Named(formal)
-                    })
+                    || inputs.owned.has_named_drop(formal)
             }
         }
         || !matches!(types.ssa_types.get(physical.index()),

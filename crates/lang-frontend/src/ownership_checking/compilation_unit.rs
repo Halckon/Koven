@@ -620,6 +620,7 @@ pub struct CompilationUnitOwnership {
     string_clone_loan_ends: Vec<UnitStringCloneLoanEndFact>,
     construction_plans: Vec<UnitConstructionOwnershipPlan>,
     drops: Vec<UnitDropFact>,
+    named_drop_targets: std::collections::BTreeSet<UnitSymbolId>,
     conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     captures: Vec<UnitClosureCaptureDescriptor>,
     closures: Vec<UnitClosureDescriptor>,
