@@ -281,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 893 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 894 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1129,3 +1129,4 @@
 - [SPEC-1061](1061-v2-conditional-handoff.md)：V2 条件交付的调用目标与资源路径核对
 - [SPEC-1064](1064-v2-prepared-resource-evidence.md)：V2 条件资源的实际 SSA 与离线路径对照
 - [SPEC-1066](1066-v2-indexed-arguments.md)：V2 借用返回调用中的下标实参
+- [SPEC-1068](1068-v2-held-call-order.md)：V2 影子调用中已持有借用与实参首错次序

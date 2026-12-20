@@ -6,7 +6,7 @@
   </defs>
   <rect width="72432" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="68128" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，893 份）</text>
+  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，894 份）</text>
   <rect x="68232" y="30" width="1864" height="8218" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="69164" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="70160" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1569,10 +1569,10 @@
   <path d="M 9156 432 C 9156 464, 3612 812, 3612 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9420 450 C 9420 482, 4668 500, 4668 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 450 C 9684 482, 4140 656, 4140 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 9804 413 C 39028 413, 39028 725, 68252 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9684 450 C 9684 482, 4404 656, 4404 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 606 C 4668 638, 3876 656, 3876 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 606 C 4668 638, 4140 656, 4140 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 4788 569 C 36520 569, 36520 725, 68252 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4668 606 C 4668 638, 4404 656, 4404 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4788 569 C 36520 569, 36520 1028, 68252 1028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3876 762 C 3876 794, 3612 812, 3612 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3996 725 C 36124 725, 36124 1028, 68252 1028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5555,10 +5555,10 @@
   <text x="4140" y="711" text-anchor="middle" font-size="13">SPEC-1066</text>
   <text x="4140" y="729" text-anchor="middle" font-size="13">V2 借用返回调用中的下标实</text>
   <text x="4140" y="747" text-anchor="middle" font-size="13">参</text>
-  <rect x="68252" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="68372" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1068</text>
-  <text x="68372" y="729" text-anchor="middle" font-size="13">V2 影子调用中已持有借用与</text>
-  <text x="68372" y="747" text-anchor="middle" font-size="13">实参首错次序</text>
+  <rect x="4284" y="688" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4404" y="711" text-anchor="middle" font-size="13">SPEC-1068</text>
+  <text x="4404" y="729" text-anchor="middle" font-size="13">V2 影子调用中已持有借用与</text>
+  <text x="4404" y="747" text-anchor="middle" font-size="13">实参首错次序</text>
   <rect x="68252" y="1000" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="68372" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-1070</text>
   <text x="68372" y="1041" text-anchor="middle" font-size="13">V2 布尔短路右侧的资源交付</text>
