@@ -1171,3 +1171,5 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1118](1118-v1-generic-enum-floating-payload-equality.md)：闭合泛型 Copyable 枚举的直接浮点载荷判等
+- [SPEC-1119](1119-v1-value-class-embedded-floating-enum-equality.md)：值类嵌套直接浮点 Copyable 枚举字段判等
