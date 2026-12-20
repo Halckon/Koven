@@ -344,7 +344,9 @@ impl Checker<'_, '_> {
             return self.construction(expression);
         }
         if self.inputs.typed.aggregate_projection(id).is_some() {
-            return self.projection(expression)
+            return (self.copyability_of(ty) == Copyability::Copyable
+                && self.box_field_read_type(expression) == Some(ty))
+                || self.projection(expression)
                 || self.enum_projection(expression)
                 || self.value_projection(expression);
         }

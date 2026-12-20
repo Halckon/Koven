@@ -102,8 +102,9 @@ impl Checker<'_, '_> {
             .aggregate_projection(self.id(receiver))
             .is_some()
             && self.class(inner_type)
-            && self.shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
-                == Some(receiver_type);
+            && (self.shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
+                == Some(receiver_type)
+                || self.box_field_read_type(receiver) == Some(receiver_type));
         let field_type = self.c(fact.field_type());
         let shape = (narrowed || named || temporary || copyable_expr || projected)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))

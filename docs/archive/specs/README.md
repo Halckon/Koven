@@ -1140,3 +1140,4 @@
 - [SPEC-1060](1060-v1-nullable-conversion-elvis.md)：浮点与码点转换的可恢复回退
 - [SPEC-1059](1059-v1-temporary-parent-field.md)：临时父对象字段的安全读取
 - [SPEC-1057](1057-v1-nullable-string-narrowing.md)：可空字符串多分支匹配中的非空读取
+- [SPEC-1063](1063-v1-nullable-box-fields.md)：Box 只读载荷的可空字段读取

@@ -424,6 +424,14 @@ impl Builder<'_, '_> {
                 while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
                     receiver = inner;
                 }
+                if self
+                    .inputs
+                    .typed
+                    .box_value_receiver(self.unit(receiver))
+                    .is_some()
+                {
+                    return self.read_projected_field(expression, span);
+                }
                 let non_null_use = self.inputs.typed.non_null_use(self.unit(receiver));
                 let owner_type = match non_null_use {
                     Some(fact) => self.c(fact.narrowed_type()),
