@@ -50,7 +50,7 @@
 | 对照 | 可以验证 | 仍缺少的证据 |
 |---|---|---|
 | [A02 返回来源](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)与[控制流](../../scripts/loan_kernel/phase2_replay/tests/general_control_reachability.rs) | 同类型构造、纯字符串和自有结果直调的局部来源，具名转发、完整区间、短路和穷尽路径。直接返回调用可在来源旁共享读取顺序容器元素。B04 另核对根、下标、元素与形参绑定的身份和次序 | 以元素为返回来源、借用别名、含临时转换的局部来源以及捕获结束后仍有普通控制流访问的路径需进一步证明 |
-| [同调用字段访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments.rs)和[分量移出](../../crates/lang-frontend-kernel/tests/component_moves.rs) | 核对跨语句持有、同调用实参与嵌套求值的冲突次序。按声明路径区分前缀和深层兄弟字段，字段移出失败保留根 | 同根已独占或已交付后嵌套求值、混合下标与字段的来源、复杂右值失败后的目标检查顺序仍有边界 |
+| [同调用字段访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments.rs)和[分量移出](../../crates/lang-frontend-kernel/tests/component_moves.rs) | 核对跨语句持有、同调用实参与嵌套求值的冲突次序。按声明路径区分前缀和深层兄弟字段，字段移出失败保留根 | 同根已独占或已交付后嵌套求值、混合下标与字段的来源、嵌套赋值与跨轮恢复仍有边界 |
 | [元素访问](../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)与[根能力](../../crates/lang-frontend-kernel/tests/element_access.rs) | 同调用下标重叠、根可用性、右值消费、写入和捕获冲突。两份既有顺序容器输入都能对照 | 跨层调用的元素分离、替换中再次使用目标根及借用转换仍缺证明。整根赋值与变异成员分别验收 |
 | [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 按布尔臂保留直接共享捕获，区分未选环境释放、同步实参归还、零至多次回调和非法返回。局部 move 和共享回调另有执行对照 | 正式动作未发布所选环境的动态来源和结束点。多个捕获根、任意跳转、间接转发及持有式实参的原生构建仍待验证 |
 | [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。[持有借用](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)的调用另按源码顺序核对首错与最早冲突来源。跟踪声明与槽逐一对应。单个具名条件的两臂分别检查按值交付，同臂重复交付核对 L0131 及两个来源 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
@@ -58,6 +58,8 @@
 | [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用目标 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
 
 普通影子允许内核拒绝匹配同一函数的任一正式诊断。[调用首错回归](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)另取正式列表的第一条，核对主区间、诊断码和冲突来源。移动借用根、交付已借出的自有根以及读取已移出根分别验收。接收者预留和迭代来源须保留到各自的结束点，不能用普通共享借用替代。
+
+[整根替换的首错](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments/assignment.rs)按右值实际求值、目标冲突的顺序核对。借用字段后给整根重新赋值时，原先有 6 份样本把右侧调用或分支的错误标到目标上。修复后原组 84 份中 82 份一致、2 份仍在范围外。右值内形成的闭包只纳入实际检查过的体。联合路径恢复不能把下一轮的拒绝提前到首轮。
 
 [条件清理准入](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)单独核对普通检查延后后的 `prepared_resource_refine_view`。先声明条件根时，显式空假臂与公共返回能获得准入。交换声明后，[前端规划](../../crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/partial_resource.rs)首先检查的是两臂都保留的根，无法构成相同凭据。普通检查可能只发布无条件根的清理，也可能没有动作目录。
 

@@ -5,9 +5,48 @@
 //! 按借用局部的规则随作用域关闭。
 use super::{Builder, borrow_local::Loan, expr::Operand};
 use crate::ast::ExpressionId;
-use lang_frontend_kernel::input::{Argument, BorrowId, BorrowKind, LocalId, Mode, Op, Parameter};
+use lang_frontend_kernel::input::{
+    Argument, BorrowId, BorrowKind, LocalId, Mode, Op, Parameter, TypeClass,
+};
 
 impl Builder<'_> {
+    /// `op` 是否以共享使用之外的方式触及指定的根：只有 Shared 实参、按值复制的字段实参
+    /// 与非独占借用算共享使用（SPEC-1005）。
+    pub(super) fn exceeds_shared_use(&self, op: &Op, roots: &[LocalId]) -> bool {
+        let guarded = |local: &LocalId| roots.contains(local);
+        match op {
+            Op::CallUnit {
+                callee, arguments, ..
+            } => arguments
+                .iter()
+                .zip(&self.callees[*callee])
+                .any(|(argument, parameter)| {
+                    guarded(&argument.local)
+                        && !(parameter.mode == Mode::Shared
+                            || parameter.mode == Mode::Own
+                                && argument.field.is_some()
+                                && self.types[parameter.ty] == TypeClass::Copyable)
+                }),
+            Op::BorrowOpen { source, kind, .. } => {
+                *kind == BorrowKind::Exclusive && guarded(&source.local)
+            }
+            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
+                false
+            }
+            Op::Init(local)
+            | Op::ReplaceFresh(local)
+            | Op::Move(local)
+            | Op::MoveCapture(local) => guarded(local),
+            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
+            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
+            Op::CallSharedFieldOwn { arguments, .. } => {
+                arguments.iter().any(|argument| guarded(&argument.local))
+            }
+            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
+            Op::MoveComponent { place, .. } => guarded(&place.local),
+        }
+    }
+
     /// 已预留的接收者允许复制，仍保留至调用。前序整根交付与普通独占后的字段访问
     /// 必须由 CallUnit 按实参顺序检查，不能提前读取。
     pub(super) fn copy_before_reuse(

@@ -28,6 +28,7 @@
   <path d="M 788 450 C 788 482, 524 602, 524 634" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 570 C 524 602, 524 602, 524 634" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1844 294 C 1844 326, 1052 344, 1052 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1844 294 C 1844 326, 1316 344, 1316 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1316 92, 1316 257, 2332 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1488 92, 1488 266, 2676 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1620 92, 1620 266, 2940 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -156,6 +157,10 @@
   <text x="1052" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1088</text>
   <text x="1052" y="417" text-anchor="middle" font-size="13">V2 字段复制与后续嵌套实参</text>
   <text x="1052" y="435" text-anchor="middle" font-size="13">的次序</text>
+  <rect x="1196" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1316" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1089</text>
+  <text x="1316" y="417" text-anchor="middle" font-size="13">V2 整根替换时右值错误的诊</text>
+  <text x="1316" y="435" text-anchor="middle" font-size="13">断次序</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，898 份</text>

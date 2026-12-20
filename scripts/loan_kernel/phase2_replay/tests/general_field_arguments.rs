@@ -2,6 +2,8 @@
 //! 以字段身份交给内核：不同字段不重叠，同一字段与整根重叠（Guide 10）。字段的可写性（K2）见
 //! `general_field_writability`。期望值与固定前端（`analyze_basic_unit_ownership`）逐例对照，注释为
 //! 前端诊断；偏移从 `fun f` 起算，None 为双方接受。
+#[path = "general_field_arguments/assignment.rs"]
+mod assignment;
 #[allow(dead_code)]
 mod call_graph;
 mod general_input;

@@ -110,6 +110,55 @@ fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(usize, Rejection) + '
     |_, diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
 }
 
+/// 投影先求值右侧，再提交整根替换。跨块时汇合块可能比右值的某个分支先被访问，
+/// 暂存已登记的目标冲突，等可达块检查结束再决定是否采纳。
+struct EvaluationOrder {
+    first: Option<Rejection>,
+    replacements: Vec<(Span, Span, Option<Rejection>)>,
+}
+
+impl EvaluationOrder {
+    fn new(input: &Input, replacements: &[(Span, Span)]) -> Self {
+        Self {
+            first: None,
+            replacements: replacements
+                .iter()
+                .filter(|(name, rhs)| {
+                    name.end <= rhs.start && rhs.start < rhs.end && rhs.end <= input.source_len
+                })
+                .map(|&(name, rhs)| (name, rhs, None))
+                .collect(),
+        }
+    }
+
+    fn report(&mut self, block: &Block, index: usize, error: Rejection) {
+        if error.2 == "LOAN_CONFLICT"
+            && matches!(block.statements[index].op, Op::ReplaceFresh(_))
+            && let Some((_, _, target)) = self
+                .replacements
+                .iter_mut()
+                .find(|(name, ..)| *name == error.0)
+        {
+            keep_first(target)(index, error);
+        } else {
+            keep_first(&mut self.first)(index, error);
+        }
+    }
+
+    fn finish(mut self) -> Option<Rejection> {
+        // 内层替换先登记。只有本次右值中的拒绝能阻止检查目标，保留原始拒绝及持有来源。
+        for (_, rhs, target) in self.replacements {
+            if !self
+                .first
+                .is_some_and(|(at, ..)| rhs.start <= at.start && at.end <= rhs.end)
+            {
+                self.first = self.first.into_iter().chain(target).min();
+            }
+        }
+        self.first
+    }
+}
+
 fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
     match first {
         Some((span, local, code, conflict)) => Err(Failure::Reject {
@@ -410,32 +459,59 @@ fn checked_verdict(
     if !needs_witness {
         return verdict(first);
     }
-    recovered_verdict(input, |_, to| Some(to))
+    recovered_verdict(input, |_, to| Some(to), &[])
 }
 
 fn recovered_verdict(
     input: &Input,
     successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
+    replacements: &[(Span, Span)],
 ) -> Result<(), Failure> {
-    let mut first = None;
-    let mut by_source = keep_first(&mut first);
-    inspect_recovery(input, successor, move |_, index, diagnostic| {
-        by_source(index, diagnostic)
+    let mut order = EvaluationOrder::new(input, replacements);
+    let back = if order.replacements.is_empty() {
+        Vec::new()
+    } else {
+        crate::graph::back_edges(input)
+    };
+    let mut original = None;
+    inspect_recovery(input, successor, &back, |id, index, diagnostic, initial| {
+        if !back.is_empty() {
+            keep_first(&mut original)(index, diagnostic);
+        }
+        if initial {
+            order.report(&input.blocks[id], index, diagnostic);
+        }
     })?;
-    verdict(first)
+    // 只有原首错确为首轮已见的替换冲突时，才允许同轮右值拒绝取代它。
+    if let Some(prior) = original
+        && !order
+            .replacements
+            .iter()
+            .any(|(.., target)| *target == Some(prior))
+    {
+        return verdict(original);
+    }
+    verdict(order.finish())
 }
 
 fn inspect_recovery(
     input: &Input,
     successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
-    mut report: impl FnMut(BlockId, usize, Rejection),
+    back: &[(BlockId, BlockId)],
+    mut report: impl FnMut(BlockId, usize, Rejection, bool),
 ) -> Result<(), Failure> {
     // 每个不同的 (块, 入口状态) 按槽数计费，限制错误恢复在分支和回边上的存储开销。
     const MAX_RECOVERY_SLOTS: usize = 4096;
     let max_states = MAX_RECOVERY_SLOTS / input.locals.len().max(1);
     let mut seen = HashSet::new();
     let mut pending = VecDeque::from([(input.entry, FlowState::entry(input))]);
-    while let Some((id, mut state)) = pending.pop_front() {
+    // 同一状态若也能不经回边到达，先把它计入首轮。两批共用去重表和槽预算。
+    let mut deferred = VecDeque::new();
+    let mut initial = true;
+    while let Some((id, mut state)) = pending.pop_front().or_else(|| {
+        initial = false;
+        deferred.pop_front()
+    }) {
         if !seen.insert((id, state.clone())) {
             continue;
         }
@@ -449,10 +525,14 @@ fn inspect_recovery(
             input,
             block,
             &mut state,
-            Some(&mut |index, diagnostic| report(id, index, diagnostic)),
+            Some(&mut |index, diagnostic| report(id, index, diagnostic, initial)),
         )?;
         for to in block.edge.successors().filter_map(|to| successor(id, to)) {
-            pending.push_back((to, state.clone()));
+            if initial && back.contains(&(id, to)) {
+                deferred.push_back((to, state.clone()));
+            } else {
+                pending.push_back((to, state.clone()));
+            }
         }
     }
     Ok(())
@@ -638,20 +718,30 @@ pub fn check_flow_in_loop_order_with_round(
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> (Result<(), Failure>, bool) {
+    check_flow_in_evaluation_order(input, quiet, bodies, &[])
+}
+
+/// 同 [`check_flow_in_loop_order_with_round`]。另接收投影按求值完成次序登记的
+/// `ReplaceFresh` 目标名称与右值区间。右值有拒绝时只忽略本次目标冲突，未登记时沿用原次序。
+pub fn check_flow_in_evaluation_order(
+    input: &Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+    replacements: &[(Span, Span)],
+) -> (Result<(), Failure>, bool) {
     if let Err(failure) = validate_locals(input, true) {
         return (Err(failure), false);
     }
-    let mut first = None;
+    let mut order = EvaluationOrder::new(input, replacements);
     // 静音外层循环时，正常检查的内层循环仍可能需要原不动点的移出见证。
     let mut witnesses = Vec::new();
     let needs_witness = match inspect_flow(input, |id, block, state| {
-        let mut report = keep_first(&mut first);
         transfer_block(
             input,
             block,
             state,
             Some(&mut |index, error| {
-                report(index, error);
+                order.report(block, index, error);
                 if !quiet.is_empty() && matches!(error.2, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") {
                     witnesses.push((id, error));
                 }
@@ -663,9 +753,16 @@ pub fn check_flow_in_loop_order_with_round(
     };
     if needs_witness {
         let next = loop_order::recovery_successor(input, quiet, bodies);
-        return (recovered_verdict(input, next), false);
+        return (recovered_verdict(input, next, replacements), false);
     }
-    match loop_order::reorder(input, first, quiet, bodies, &witnesses) {
+    match loop_order::reorder(
+        input,
+        order.finish(),
+        quiet,
+        bodies,
+        &witnesses,
+        replacements,
+    ) {
         Ok((rejection, first_round)) => (verdict(rejection), first_round),
         Err(failure) => (Err(failure), false),
     }

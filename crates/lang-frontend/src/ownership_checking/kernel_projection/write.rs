@@ -19,8 +19,7 @@ use lang_frontend_kernel::input::{
 };
 
 impl Builder<'_> {
-    /// 先前的字段链实参在此处仍持有目标。若右值另有跟踪值的求值，ReplaceFresh 无法
-    /// 判定它是否已失败，保留该类嵌套写入的原范围外边界。
+    /// 右值先求值，成功后才替换整根。保留同调用内字段链实参仍持有目标时的嵌套写入边界。
     pub(super) fn replace_fresh(
         &mut self,
         to: LocalId,
@@ -38,6 +37,11 @@ impl Builder<'_> {
             && self.touches(value)?
         {
             return Err("general: operand touches a root reserved by the same call".into());
+        }
+        // 仅目标仍被借用时可能报冲突。右值可能跨多个块，内核按其完整区间核对本次求值的拒绝。
+        if self.loans.iter().any(|loan| loan.open && loan.root == to) {
+            let rhs = bytes(self.src.expression(value)?.span());
+            self.replacements.push((name, rhs));
         }
         self.push(Op::ReplaceFresh(to), name);
         Ok(())

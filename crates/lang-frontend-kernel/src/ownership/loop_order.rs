@@ -3,7 +3,7 @@
 //! 使用处。没有静音循环时只重选拒绝的位置，不改变是否拒绝。
 use super::slots::Availability;
 use super::visit_block;
-use super::{FlowEvent, FlowPass, FlowState, Rejection, keep_first, merge, transfer_block};
+use super::{EvaluationOrder, FlowEvent, FlowPass, FlowState, Rejection, merge, transfer_block};
 use crate::Failure;
 use crate::graph::{back_edges, flow_entries};
 use crate::input::{BlockId, Input, LocalId, Op, Span};
@@ -23,6 +23,7 @@ pub(super) fn reorder(
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
     witnesses: &[(BlockId, Rejection)],
+    replacements: &[(Span, Span)],
 ) -> Result<(Option<Rejection>, bool), Failure> {
     // 静音循环的条件若会重新初始化某槽，原不动点无错也须保留首轮移出后的正常出口。
     if first.is_none() && (quiet.is_empty() || bodies.is_empty()) {
@@ -50,26 +51,25 @@ pub(super) fn reorder(
     let quiet_exits = quiet_exits(input, quiet, bodies, &predecessors);
     let entries = round_entries(input, &back, &region, bodies, &quiet_exits)?;
     // 首轮检查，同时记下各块内的移出（语句序号、值、位置）。
-    let mut round = None;
+    let mut round = EvaluationOrder::new(input, replacements);
     let mut moves: Vec<Vec<(usize, LocalId, Span)>> = vec![Vec::new(); input.blocks.len()];
     for (id, entry) in entries.iter().enumerate() {
         let Some(entry) = entry else { continue };
         let mut state = entry.clone();
-        let mut report = keep_first(&mut round);
         visit_block(
             input,
             &input.blocks[id],
             &mut state,
             FlowPass::Check,
             |index, event| match event {
-                FlowEvent::Rejected(error) => report(index, error),
+                FlowEvent::Rejected(error) => round.report(&input.blocks[id], index, error),
                 FlowEvent::Moved(local, span) => moves[id].push((index, local, span)),
                 FlowEvent::Forget(_) => {}
             },
         )?;
     }
-    if round.is_some() {
-        return Ok((round, true));
+    if let Some(first) = round.finish() {
+        return Ok((Some(first), true));
     }
     // 不动点中的拒绝连同所在块。只在静音循环禁用回边；其他循环仍迭代直至收敛。
     let mut rejected = Vec::new();

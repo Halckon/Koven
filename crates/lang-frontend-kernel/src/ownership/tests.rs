@@ -436,6 +436,44 @@ fn held_call_reports_the_earlier_moved_argument_then_the_conflict() {
 }
 
 #[test]
+fn only_a_reachable_rhs_rejection_precedes_a_registered_replacement() {
+    let mut input = held_call(1, Mode::Shared, 0);
+    // 汇合块的编号早于右值调用块。即使先遍历汇合块，目标冲突也须等两臂检查后再选。
+    input.blocks.swap(1, 2);
+    input.blocks[0].edge = Edge::Branch(2, 1);
+    input.blocks[2].edge = Edge::Goto(1);
+    input.blocks[1].statements.insert(
+        0,
+        Statement {
+            op: Op::ReplaceFresh(0),
+            span: span(15),
+        },
+    );
+    let target = verdict(Some((span(15), 0, "LOAN_CONFLICT", Some(span(10)))));
+    let argument = verdict(Some((span(25), 0, "LOAN_CONFLICT", Some(span(10)))));
+    let rhs = input.blocks[2].statements[0].span;
+    let check = |input: &Input, registered| {
+        check_flow_in_evaluation_order(input, &[], &[], &[registered]).0
+    };
+    assert_eq!(check_flow(input.clone()), target);
+    assert_eq!(check_flow_in_loop_order(&input, &[], &[]), target);
+    assert_eq!(check(&input, (span(14), rhs)), target);
+    assert_eq!(check(&input, (span(15), span(21))), target);
+    let off_source = Span {
+        end: input.source_len + 1,
+        ..rhs
+    };
+    assert_eq!(check(&input, (span(15), off_source)), target);
+    assert_eq!(check(&input, (span(15), rhs)), argument);
+    // 同名位置的其他操作不属于替换。不可达的右值拒绝也不能抢先。
+    input.blocks[1].statements[0].op = Op::Move(0);
+    assert_eq!(check(&input, (span(15), rhs)), target);
+    input.blocks[1].statements[0].op = Op::ReplaceFresh(0);
+    input.blocks[0].edge = Edge::Goto(1);
+    assert_eq!(check(&input, (span(15), rhs)), target);
+}
+
+#[test]
 fn held_call_moves_only_the_unblocked_argument_on_either_side() {
     for (first, second, moved, blocked) in [(1, 0, 21, 25), (0, 1, 25, 21)] {
         let mut input = held_call(first, Mode::Own, second);

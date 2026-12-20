@@ -41,8 +41,8 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Argument, Block, BlockId, BorrowKind, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root,
-    Span, Statement as Step, TypeClass,
+    Argument, Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Statement as Step, TypeClass,
 };
 use source::{Source, bytes, type_class};
 
@@ -59,6 +59,8 @@ pub struct Projection {
     lambdas: Vec<Lambda>,
     /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
     bodies: Vec<(BlockId, BlockId)>,
+    /// 持有借用时的整根替换，按右值求值完成的次序登记目标名与右值区间。
+    replacements: Vec<(Span, Span)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -94,6 +96,7 @@ struct Lambda {
     input: Input,
     /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
     bodies: Vec<(BlockId, BlockId)>,
+    replacements: Vec<(Span, Span)>,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -163,6 +166,7 @@ struct Builder<'a> {
     owned_captures: Vec<LocalId>,
     /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
     loop_bodies: Vec<(BlockId, BlockId)>,
+    replacements: Vec<(Span, Span)>,
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
@@ -321,6 +325,7 @@ impl<'a> Builder<'a> {
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
             loop_bodies: Vec::new(),
+            replacements: Vec::new(),
             shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function(false)?;
@@ -419,6 +424,7 @@ impl<'a> Builder<'a> {
                 .filter(|error| reachable[error.block])
                 .collect(),
             bodies: self.loop_bodies,
+            replacements: self.replacements,
             tracked,
         })
     }
@@ -489,43 +495,6 @@ impl Builder<'_> {
             self.fault = Some("general: reachable use after closure hold ended");
         }
         self.blocks[self.current].statements.push(Step { op, span });
-    }
-
-    /// `op` 是否以共享使用之外的方式触及指定的根：只有 Shared 实参、按值复制的字段实参
-    /// 与非独占借用算共享使用（SPEC-1005）。
-    fn exceeds_shared_use(&self, op: &Op, roots: &[LocalId]) -> bool {
-        let guarded = |local: &LocalId| roots.contains(local);
-        match op {
-            Op::CallUnit {
-                callee, arguments, ..
-            } => arguments
-                .iter()
-                .zip(&self.callees[*callee])
-                .any(|(argument, parameter)| {
-                    guarded(&argument.local)
-                        && !(parameter.mode == Mode::Shared
-                            || parameter.mode == Mode::Own
-                                && argument.field.is_some()
-                                && self.types[parameter.ty] == TypeClass::Copyable)
-                }),
-            Op::BorrowOpen { source, kind, .. } => {
-                *kind == BorrowKind::Exclusive && guarded(&source.local)
-            }
-            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
-                false
-            }
-            Op::Init(local)
-            | Op::ReplaceFresh(local)
-            | Op::Move(local)
-            | Op::MoveCapture(local) => guarded(local),
-            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
-            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
-            Op::CallSharedFieldOwn { arguments, .. } => {
-                arguments.iter().any(|argument| guarded(&argument.local))
-            }
-            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
-            Op::MoveComponent { place, .. } => guarded(&place.local),
-        }
     }
 
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。

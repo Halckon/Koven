@@ -3,13 +3,11 @@
 use super::Projection;
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{BlockId, Input, Span};
-use lang_frontend_kernel::ownership::{
-    check_flow_in_loop_order, check_flow_in_loop_order_with_round,
-};
+use lang_frontend_kernel::ownership::check_flow_in_evaluation_order;
 
 impl Projection {
     /// 没有 lambda 体或来源错误时的唯一内核输入；否则须改用 [`Projection::check`]。只有需要
-    /// 轨迹的测试使用。
+    /// 轨迹的测试使用。中立输入不携带循环与整根替换的报告次序，首错以 [`Projection::check`] 为准。
     pub fn single(&self) -> Result<&Input, String> {
         if !self.return_errors.is_empty() {
             Err("general: projection has a return-origin error; use the combined verdict".into())
@@ -21,7 +19,7 @@ impl Projection {
     }
 
     /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
-    /// 取区间最靠前者（前端按遍历次序报告，近似源码次序）。
+    /// 取区间最靠前者。整根替换前，右值内实际检查过的 lambda 体拒绝也先于目标冲突。
     ///
     /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
     /// （SPEC-0990）；捕获与持有中的借用冲突时同样（SPEC-1017）：外层因不可用或冲突被拒绝在某个
@@ -36,7 +34,15 @@ impl Projection {
         let bodies: Vec<_> = self
             .lambdas
             .iter()
-            .map(|lambda| check_flow_in_loop_order(&lambda.input, &[], &lambda.bodies))
+            .map(|lambda| {
+                check_flow_in_evaluation_order(
+                    &lambda.input,
+                    &[],
+                    &lambda.bodies,
+                    &lambda.replacements,
+                )
+                .0
+            })
             .collect();
         let quiet: Vec<BlockId> = self
             .lambdas
@@ -51,7 +57,7 @@ impl Projection {
             )
             .collect();
         let (mut outer, first_round) =
-            check_flow_in_loop_order_with_round(&self.input, &quiet, &self.bodies);
+            check_flow_in_evaluation_order(&self.input, &quiet, &self.bodies, &self.replacements);
         // 仅为内核独立拒绝的这次交付补充来源，保留更早的移动或捕获错误。
         if let Err(Failure::Reject {
             code: "CLOSURE_ESCAPE",
@@ -112,27 +118,34 @@ impl Projection {
             .map(|lambda| lambda.formed)
             .collect();
         let mut first: Option<Failure> = None;
+        let mut target_rhs: Option<Span> = None;
         let lambdas = self.lambdas.iter().zip(bodies).map(|(lambda, body)| {
             let formed = lambda.formed;
             let skipped = unchecked
                 .iter()
                 .any(|outer| outer.start <= formed.start && formed.end <= outer.end);
-            (body, skipped)
+            (body, skipped, Some(formed), &lambda.replacements)
         });
-        for (verdict, unchecked) in std::iter::once((outer.clone(), false)).chain(lambdas) {
+        let outer = (outer, false, None, &self.replacements);
+        for (verdict, unchecked, formed, replacements) in std::iter::once(outer).chain(lambdas) {
             // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
             match verdict {
                 Ok(()) => {}
                 Err(Failure::Reject { .. }) if unchecked => {}
-                Err(reject @ Failure::Reject { .. }) => {
-                    let earlier = match (&first, &reject) {
-                        (None, _) => true,
-                        (Some(Failure::Reject { span: old, .. }), Failure::Reject { span, .. }) => {
-                            span.start < old.start
-                        }
+                Err(reject @ Failure::Reject { code, span, .. }) => {
+                    let earlier = match &first {
+                        None => true,
+                        Some(Failure::Reject { span: old, .. }) => span.start < old.start,
                         _ => false,
                     };
-                    if earlier {
+                    // 外层先于体，父体先于嵌套体。仅当当前首错确是该形成处所在赋值的目标时让位。
+                    let in_rhs = target_rhs
+                        .zip(formed)
+                        .is_some_and(|(rhs, at)| rhs.start <= at.start && at.end <= rhs.end);
+                    if earlier || in_rhs {
+                        target_rhs = replacements.iter().find_map(|&(name, rhs)| {
+                            (code == "LOAN_CONFLICT" && name == span).then_some(rhs)
+                        });
                         first = Some(reject);
                     }
                 }

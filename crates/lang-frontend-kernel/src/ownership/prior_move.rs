@@ -77,7 +77,8 @@ fn query(input: &Input, require_single_failure: bool) -> Result<Option<Span>, Fa
         inspect_recovery(
             input,
             |_, to| Some(to),
-            |block, index, diagnostic| {
+            &[],
+            |block, index, diagnostic, _| {
                 sites.push((block, index, diagnostic));
             },
         )?;
