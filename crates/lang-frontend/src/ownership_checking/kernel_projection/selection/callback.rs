@@ -212,7 +212,7 @@ impl Builder<'_> {
     }
 
     /// 同一整数未被改写。前一个条件为假时，后面更严格的条件都为假，直接到归还点。
-    pub(super) fn callback_paths(&mut self, sites: &[Site], call: BorrowId, capture: BorrowId) {
+    pub(super) fn callback_paths(&mut self, sites: &[Site], call: BorrowId, captures: &[BorrowId]) {
         let done = self.block();
         for site in sites {
             if let Some(condition) = site.guard {
@@ -224,7 +224,7 @@ impl Builder<'_> {
                 self.current = invoke;
             }
             self.push(Op::BorrowUse(call), site.call);
-            self.push(Op::BorrowUse(capture), site.call);
+            self.use_captures(captures, site.call);
         }
         self.finish(Edge::Goto(done));
         self.current = done;

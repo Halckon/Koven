@@ -1,6 +1,8 @@
-//! A03 的 CB-01 原件。投影先作判定，再与同轮公开事实对照。
+//! A03 的 CB-01 原件和多根变体。投影先作判定，再与同轮公开事实对照。
 #[allow(dead_code)]
 mod call_graph;
+#[path = "selected_capture/entry.rs"]
+mod entry;
 #[allow(dead_code)]
 mod host;
 #[allow(dead_code)]
@@ -34,17 +36,131 @@ use lang_frontend_kernel::Failure;
 const REPEAT: &str = include_str!("selected_capture/cb01_selected_capture_repeat.ko");
 const ESCAPE: &str = include_str!("selected_capture/cb01_selected_capture_escape_rejected.ko");
 
+// 首次引用次序与根声明次序不同，重复引用 c 仍只建一次借用。
+fn multiple_roots(source: &str) -> String {
+    source
+        .replace(
+            "val onLeft",
+            "val c = Payload(\"third\")\n    val d = Payload(\"fourth\")\n    val onLeft",
+        )
+        .replace("emit(a)", "emit(c); emit(a); emit(c)")
+        .replace("emit(b)", "emit(d); emit(b)")
+        .replace("${b.marker}", "${b.marker}/${c.marker}/${d.marker}")
+}
+
+#[test]
+fn multiple_roots_survive_the_synchronous_callback() -> Result<(), String> {
+    let source = multiple_roots(REPEAT);
+    for text in [
+        &source,
+        &source.replace("emit(d); ", ""),
+        &source
+            .replace("emit(d); ", "")
+            .replace("emit(a)", "emit(d); emit(a)"),
+        &source.replace("emit(b)", "emit(a)"),
+        &REPEAT.replace("emit(a)", "emit(a); emit(b)"),
+    ] {
+        check(text, "probe", |_| {})?;
+        let swapped = text.replace("onLeft else onRight", "onRight else onLeft");
+        check(&swapped, "probe", |_| {})?;
+    }
+    compare(
+        &source.replace("invoke(times, selected)", "selected()"),
+        "probe",
+        None,
+    )
+}
+
+#[test]
+fn escaping_multiple_roots_uses_the_actual_later_formation() -> Result<(), String> {
+    let source = multiple_roots(ESCAPE);
+    let reversed = source.replace(
+        "val onLeft: () -> Unit = { emit(c); emit(a); emit(c) }\n    val onRight: () -> Unit = { emit(d); emit(b) }",
+        "val onRight: () -> Unit = { emit(d); emit(b) }\n    val onLeft: () -> Unit = { emit(c); emit(a); emit(c) }",
+    );
+    assert_ne!(reversed, source);
+    for text in [&source, &reversed, &source.replace("emit(b)", "emit(a)")] {
+        check(text, "escape", |_| {})?;
+        let swapped = text.replace("onLeft else onRight", "onRight else onLeft");
+        check(&swapped, "escape", |_| {})?;
+    }
+    Ok(())
+}
+
+#[test]
+fn each_root_reports_its_first_reference_until_normal_return() -> Result<(), String> {
+    let source = format!(
+        "fun take(own x: Payload): Unit {{}}\nfun write(inout x: Payload): Unit {{}}\n{}",
+        multiple_roots(REPEAT)
+    );
+    for root in ["a", "b", "c", "d"] {
+        let source = source.replace(&format!("val {root} ="), &format!("var {root} ="));
+        let before = |use_site: &str| {
+            source.replace(
+                "invoke(times, selected)",
+                &format!("{use_site}\n    invoke(times, selected)"),
+            )
+        };
+        compare(&before(&format!("emit({root})")), "probe", None)?;
+        for site in [format!("take({root})"), format!("write(&{root})")] {
+            let input = before(&site);
+            let first = input.find(&format!("emit({root})")).unwrap() + "emit(".len();
+            compare_at(
+                &input,
+                "probe",
+                Some("L0135"),
+                Some((first, first + root.len())),
+            )?;
+        }
+        let moved = source.replace("val onLeft", &format!("take({root})\n    val onLeft"));
+        compare(&moved, "probe", Some("L0131"))?;
+        let inside = source.replace(&format!("emit({root})"), &format!("take({root})"));
+        compare(&inside, "probe", Some("L0133"))?;
+        let after = source.replace(
+            "invoke(times, selected)",
+            &format!("invoke(times, selected)\n    write(&{root})"),
+        );
+        compare(&after, "probe", None)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_false_arm_root_with_a_later_loan_cannot_guess_conflict_order() -> Result<(), String> {
+    let source = format!(
+        "fun take(own x: Payload): Unit {{}}\n{}",
+        multiple_roots(REPEAT)
+    );
+    let overlap = source.replace("emit(b)", "emit(a)").replace(
+        "invoke(times, selected)",
+        "take(a)\n    invoke(times, selected)",
+    );
+    compare(&overlap, "probe", Some("L0135"))?;
+    let swapped = overlap.replace("onLeft else onRight", "onRight else onLeft");
+    let later = source
+        .replace("val selected", "borrow val held = b\n    val selected")
+        .replace(
+            "invoke(times, selected)",
+            "take(b)\n    invoke(times, selected)\n    emit(held)",
+        );
+    for input in [swapped, later] {
+        unproven(&input, Some("L0135"))?;
+        compare(&input.replace("    take(", "    emit("), "probe", None)?;
+    }
+    Ok(())
+}
+
 struct Arm {
-    root: UnitSymbolId,
+    captures: Vec<(UnitSymbolId, Span)>,
     holder: UnitSymbolId,
     lambda: UnitExpressionId,
-    reference: Span,
     leaf: ExpressionId,
 }
 
 struct Selection {
     split: UnitExpressionId,
     arms: [Arm; 2],
+    last_formation: Span,
     selected: UnitSymbolId,
     consumer: ExpressionId,
 }
@@ -65,12 +181,9 @@ fn statements<'a>(body: &Body<'a>) -> Result<&'a [StatementId], String> {
     f.block(*block)
 }
 
-// 原件依次声明两个根、两个 holder 与选择结果。用实际绑定和有序分支建立参考关系。
+// 原件与变体依次声明各根、两个 holder 与选择结果。按分支和实际绑定建立参考关系。
 fn selection(body: &Body<'_>) -> Result<Selection, String> {
     let f = body.facts();
-    let [a, b, left, right, choice, tail @ ..] = statements(body)? else {
-        return Err("missing declarations".into());
-    };
     let local = |statement| -> Result<_, String> {
         let Statement::LocalVariable { declaration } = f.statement(statement)?.payload() else {
             return Err("expected local".into());
@@ -86,6 +199,20 @@ fn selection(body: &Body<'_>) -> Result<Selection, String> {
         };
         Ok((f.symbol_at(*name, SymbolKind::Variable)?, *initializer))
     };
+    let mut roots = Vec::new();
+    let mut rest = statements(body)?;
+    while let [statement, more @ ..] = rest {
+        let (root, init) = local(*statement)?;
+        if matches!(f.expression(init)?.payload(), Expression::Lambda { .. }) {
+            break;
+        }
+        roots.push(root);
+        rest = more;
+    }
+    let [left, right, choice, tail @ ..] = rest else {
+        return Err("missing declarations".into());
+    };
+    let holders = [local(*left)?, local(*right)?];
     let (selected, split) = local(*choice)?;
     let Expression::If {
         condition,
@@ -101,11 +228,13 @@ fn selection(body: &Body<'_>) -> Result<Selection, String> {
         body.signature().parameters()[0].symbol()
     );
     let emitter = host::function(f.names, "emit")?;
-    let arm = |root, holder, branch| -> Result<Arm, String> {
-        let (root, _) = local(root)?;
-        let (holder, lambda) = local(holder)?;
+    let arm = |branch| -> Result<Arm, String> {
         let leaf = f.expr_statement(branch)?;
-        assert_eq!(f.named_symbol(leaf)?, holder);
+        let holder = f.named_symbol(leaf)?;
+        let &(_, lambda) = holders
+            .iter()
+            .find(|(s, _)| *s == holder)
+            .ok_or("missing holder")?;
         let Expression::Lambda {
             body,
             move_span: None,
@@ -117,24 +246,28 @@ fn selection(body: &Body<'_>) -> Result<Selection, String> {
         let Statement::LambdaBody { elements } = f.statement(*body)?.payload() else {
             return Err("missing lambda body".into());
         };
-        let [only] = elements.as_slice() else {
-            return Err("expected one body statement".into());
-        };
-        let emit = f.expr_statement(*only)?;
-        let target = f.typed.call(f.id(emit)).ok_or("missing emit target")?;
-        assert_eq!(target.target(), UnitCallTarget::Declaration(emitter.id()));
-        let Expression::Call { arguments, .. } = f.expression(emit)?.payload() else {
-            return Err("expected capture use".into());
-        };
-        let [arg] = arguments.as_slice() else {
-            return Err("expected one argument".into());
-        };
-        assert_eq!(f.named_symbol(arg.value)?, root);
+        let mut captures = Vec::new();
+        for &statement in elements {
+            let emit = f.expr_statement(statement)?;
+            let target = f.typed.call(f.id(emit)).ok_or("missing emit target")?;
+            assert_eq!(target.target(), UnitCallTarget::Declaration(emitter.id()));
+            let Expression::Call { arguments, .. } = f.expression(emit)?.payload() else {
+                return Err("expected capture use".into());
+            };
+            let [arg] = arguments.as_slice() else {
+                return Err("expected one argument".into());
+            };
+            let root = f.named_symbol(arg.value)?;
+            assert!(roots.contains(&root));
+            if !captures.iter().any(|(s, _)| *s == root) {
+                captures.push((root, f.expression(arg.value)?.span()));
+            }
+        }
+        assert!(!captures.is_empty());
         Ok(Arm {
-            root,
+            captures,
             holder,
             lambda: f.id(lambda),
-            reference: f.expression(arg.value)?.span(),
             leaf,
         })
     };
@@ -144,7 +277,8 @@ fn selection(body: &Body<'_>) -> Result<Selection, String> {
     };
     Ok(Selection {
         split: f.id(split),
-        arms: [arm(*a, *left, *then_branch)?, arm(*b, *right, *other)?],
+        arms: [arm(*then_branch)?, arm(*other)?],
+        last_formation: f.expression(holders[1].1)?.span(),
         selected,
         consumer,
     })
@@ -257,14 +391,16 @@ fn check_call(
             branch,
         };
         let actions = cleanup(at);
-        let [
-            Cleanup::EndCaptureLoan { closure, source },
-            Cleanup::Drop(drop),
-        ] = actions.as_slice()
-        else {
+        let [ends @ .., Cleanup::Drop(drop)] = actions.as_slice() else {
             return Err("missing skipped environment cleanup".into());
         };
-        assert_eq!((*closure, *source), (skipped.lambda, Symbol(skipped.root)));
+        assert_eq!(ends.len(), skipped.captures.len());
+        for (action, &(root, _)) in ends.iter().zip(skipped.captures.iter().rev()) {
+            let Cleanup::EndCaptureLoan { closure, source } = action else {
+                return Err("missing skipped capture end".into());
+            };
+            assert_eq!((*closure, *source), (skipped.lambda, Symbol(root)));
+        }
         assert_eq!((drop.point(), drop.target()), (at, Named(skipped.holder)));
     }
     // 当前仅两个未选环境发布捕获结束。所选捕获的结束由影子推导，不能冒充已发布动作。
@@ -280,7 +416,11 @@ fn check_call(
                 }
             ))
             .count(),
-        2
+        choice
+            .arms
+            .iter()
+            .map(|arm| arm.captures.len())
+            .sum::<usize>()
     );
     let at = Point::CallReturn(call);
     // 只对同一实参和它的正常返回点检查表内顺序，不给不同分支排序。
@@ -395,10 +535,7 @@ fn check(source: &str, function: &str, edit: impl FnOnce(&mut [Arm; 2])) -> Resu
                 (origin.span().start(), origin.span().end())
             );
             assert_eq!(origin.message(), "borrowed closure formed here");
-            assert_eq!(
-                origin.span(),
-                f.expression(choice.arms[1].lambda.expression())?.span()
-            );
+            assert_eq!(origin.span(), choice.last_formation);
             assert!(owned.captures().is_empty() && owned.callable_origins().is_empty());
             assert!(owned.loans().is_empty() && owned.drops().is_empty());
             assert!(owned.loan_action_observations().is_empty());
@@ -416,17 +553,19 @@ fn check(source: &str, function: &str, edit: impl FnOnce(&mut [Arm; 2])) -> Resu
             assert_eq!(origin.span(), f.expression(arm.leaf)?.span());
             assert!(owned.lambda_was_entered(arm.lambda));
             let captures = owned.captures_of(arm.lambda).collect::<Vec<_>>();
-            let [capture] = captures.as_slice() else {
-                return Err("expected one capture".into());
-            };
-            if capture.source() != Symbol(arm.root) {
-                return Err("different capture root".into());
+            if captures.len() != arm.captures.len() {
+                return Err("missing capture root".into());
             }
-            assert_eq!(capture.reference_span(), arm.reference);
-            assert_eq!(Some(capture.ty()), f.typed.symbol_type(arm.root));
-            assert_eq!(capture.mode(), ClosureCaptureMode::Shared);
-            assert_eq!(capture.effect(), ClosureCaptureEffect::Borrow);
-            assert_eq!(capture.borrow_kind(), Some(LoanKind::Shared));
+            for (capture, &(root, reference)) in captures.iter().zip(&arm.captures) {
+                if capture.source() != Symbol(root) {
+                    return Err("different capture root".into());
+                }
+                assert_eq!(capture.reference_span(), reference);
+                assert_eq!(Some(capture.ty()), f.typed.symbol_type(root));
+                assert_eq!(capture.mode(), ClosureCaptureMode::Shared);
+                assert_eq!(capture.effect(), ClosureCaptureEffect::Borrow);
+                assert_eq!(capture.borrow_kind(), Some(LoanKind::Shared));
+            }
         }
         check_call(unit, &choice, &owned)?;
         owned.validate().map_err(|_| "invalid ownership")?;
@@ -448,7 +587,19 @@ fn returning_the_selection_reports_the_exact_use_and_formation() -> Result<(), S
 fn ordinary_acceptance_does_not_prove_the_expected_root_or_arm_order() {
     // 只改参考关系，原件与同轮所有权检查保持不变。
     assert_eq!(
-        check(REPEAT, "probe", |[left, right]| left.root = right.root),
+        check(REPEAT, "probe", |[left, right]| left.captures[0].0 =
+            right.captures[0].0),
+        Err("different capture root".into())
+    );
+    let multi = multiple_roots(REPEAT);
+    assert_eq!(
+        check(&multi, "probe", |[arm, _]| {
+            arm.captures.pop();
+        }),
+        Err("missing capture root".into())
+    );
+    assert_eq!(
+        check(&multi, "probe", |[_, arm]| arm.captures.swap(0, 1)),
         Err("different capture root".into())
     );
     assert_eq!(
@@ -461,9 +612,30 @@ fn ordinary_acceptance_does_not_prove_the_expected_root_or_arm_order() {
 }
 
 fn compare(source: &str, name: &str, expected: Option<&str>) -> Result<(), String> {
+    compare_at(source, name, expected, None)
+}
+
+fn compare_at(
+    source: &str,
+    name: &str,
+    expected: Option<&str>,
+    conflict: Option<(usize, usize)>,
+) -> Result<(), String> {
     call_graph::with_source(source, |unit| {
         let body = unit.function(name)?;
         let f = body.facts();
+        if let Some(reference) = conflict {
+            let projection = project_function(source, f.ast, f.names, f.typed, body.declaration())?;
+            let Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                conflict: Some(origin),
+                ..
+            }) = projection.check()
+            else {
+                return Err("missing capture conflict".into());
+            };
+            assert_eq!((origin.start, origin.end), reference);
+        }
         let shadow = kernel_verdicts(
             unit.snapshot.sources(),
             &unit.snapshot.inputs(),
@@ -599,28 +771,36 @@ fn unproven(input: &str, code: Option<&str>) -> Result<(), String> {
 
 #[test]
 fn resolving_the_same_index_again_cannot_supply_a_capture_for_old_types() -> Result<(), String> {
-    call_graph::with_source(REPEAT, |unit| {
-        let body = unit.function("probe")?;
-        let f = body.facts();
-        let (environment, _) = lang_frontend::type_checking::standard_environments();
-        let names = lang_frontend::name_resolution::resolve_compilation_unit_names(
-            unit.snapshot.sources(),
-            &unit.snapshot.inputs(),
-            f.names.index(),
-            &environment,
-        )
-        .map_err(host::message)?;
-        let fresh = host::function(&names, "probe")?;
-        assert_eq!(fresh.name_span(), body.declaration().name_span());
-        assert!(project_function(REPEAT, f.ast, f.names, f.typed, body.declaration()).is_ok());
-        assert!(project_function(REPEAT, f.ast, &names, f.typed, fresh).is_err());
-        Ok(())
-    })
+    for source in [REPEAT, &multiple_roots(REPEAT)] {
+        call_graph::with_source(source, |unit| {
+            let body = unit.function("probe")?;
+            let f = body.facts();
+            let (environment, _) = lang_frontend::type_checking::standard_environments();
+            let names = lang_frontend::name_resolution::resolve_compilation_unit_names(
+                unit.snapshot.sources(),
+                &unit.snapshot.inputs(),
+                f.names.index(),
+                &environment,
+            )
+            .map_err(host::message)?;
+            let fresh = host::function(&names, "probe")?;
+            assert_eq!(fresh.name_span(), body.declaration().name_span());
+            assert!(project_function(source, f.ast, f.names, f.typed, body.declaration()).is_ok());
+            assert!(project_function(source, f.ast, &names, f.typed, fresh).is_err());
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 #[test]
 fn identical_text_from_a_different_source_map_cannot_prove_a_selection() -> Result<(), String> {
-    for (source, function) in [(REPEAT, "probe"), (ESCAPE, "escape")] {
+    for (source, function) in [
+        (REPEAT, "probe"),
+        (ESCAPE, "escape"),
+        (&multiple_roots(REPEAT), "probe"),
+        (&multiple_roots(ESCAPE), "escape"),
+    ] {
         host::with_source(source, |ast, names, typed| {
             let decl = host::function(names, function)?;
             host::with_source(source, |other_ast, other_names, other_types| {
@@ -761,7 +941,16 @@ fn unsupported_environment_or_continuation_still_exits_projection() -> Result<()
             "invoke(times, selected)",
             "invoke(times, selected)\n    selected()",
         ),
-        REPEAT.replace("emit(a)", "emit(a); emit(b)"),
+        multiple_roots(REPEAT).replace("emit(b)", r#"emit(b); println("${times}")"#),
+        multiple_roots(REPEAT).replace("emit(b)", "invoke(1, { emit(b) })"),
+        multiple_roots(REPEAT).replace("emit(d); emit(b)", "invoke(1, { emit(b) })"),
+        multiple_roots(REPEAT)
+            .replace("val b =", "var b =")
+            .replace("emit(b)", r#"b = Payload("mutated")"#),
+        multiple_roots(REPEAT).replace(
+            "val selected",
+            "if (left) { emit(b); return }\n    val selected",
+        ),
         // 回调在首次调用时终止，无法依赖正常返回继续下一次调用和环境释放。
         REPEAT.replace("emit(a)", r#"emit(a); error("stop")"#),
         REPEAT.replace("emit(a)", "emit(a); loop {}"),

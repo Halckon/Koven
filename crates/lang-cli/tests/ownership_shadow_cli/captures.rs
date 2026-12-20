@@ -30,6 +30,47 @@ fn selected_callbacks_are_compared_without_changing_the_escape_diagnostic() {
     );
 }
 
+#[test]
+fn only_a_reachable_callback_choice_can_keep_a_capture_live() {
+    for first in ["emit(c)", "emit(a); emit(c)"] {
+        let source = format!(
+            r#"class P(val n: Int)
+fun emit(p: P) {{}}
+fun take(own p: P) {{}}
+fun choose(left: Boolean) {{
+    val a = P(1)
+    val b = P(2)
+    val c = P(3)
+    val x: () -> Unit = {{ {first} }}
+    val y: () -> Unit = {{ emit(b) }}
+    take(c)
+    when {{ true -> return }}
+    val selected = if (left) x else y
+    selected()
+}}"#
+        );
+        let (off, on) = check_both(&source);
+        let report = assert_only_report_added(&off, &on);
+        assert!(off.status.success(), "{}", stderr(&off));
+        assert!(
+            report.starts_with(
+                "ownership-shadow: functions=3 agree=2 divergences=0 out_of_scope=1 frontend_unsupported=0\n"
+            ) && report.ends_with("choose out-of-scope general: unproven selected closure path\n"),
+            "{report}"
+        );
+
+        // 改为可能继续的条件，同一处移出必须仍与有效的捕获冲突。
+        let (off, on) = check_both(&source.replace("true ->", "left ->"));
+        assert_eq!(assert_only_report_added(&off, &on), agreement(3));
+        assert_eq!(off.status.code(), Some(1));
+        assert!(
+            stderr(&off).starts_with("error[L0135] "),
+            "{}",
+            stderr(&off)
+        );
+    }
+}
+
 fn check_capture(source: &str, functions: usize, rejection: Option<(&str, &str, &str)>) {
     let (off, on) = check_both(source);
     let diagnostic = stderr(&off);

@@ -1,8 +1,13 @@
 //! 在生产投影的中立图上检查路径。对照侧用原件中的声明、引用和调用区间，
 //! 不读取 Builder 的选臂计划或正式 ownership 结论。
-use super::super::{Projection, project_function};
+use super::super::{
+    Builder, Projection, project_function,
+    source::{Source, bytes},
+};
 use crate::{
     analysis::{UnitSourceDescriptor, analyze_unit_names},
+    name_resolution::UnitDeclaration,
+    parser::{FunctionBody, FunctionForm, Item},
     source::SourceMap,
     type_checking::{check_compilation_unit_types, standard_environments},
 };
@@ -14,7 +19,7 @@ const SOURCE: &str = include_str!(concat!(
     "/../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko"
 ));
 
-fn projection(text: &str) -> Projection {
+fn with_probe<T>(text: &str, check: impl FnOnce(Source<'_>, &UnitDeclaration) -> T) -> T {
     let mut sources = SourceMap::new();
     let user = sources.add_source("probe.ko", text).unwrap();
     let (names, types) = standard_environments();
@@ -40,14 +45,72 @@ fn projection(text: &str) -> Projection {
         .iter()
         .find(|d| d.name() == "probe")
         .unwrap();
-    project_function(
-        text,
-        snapshot.parsed_files()[0].ast(),
-        snapshot.names(),
-        typed.types(),
-        decl,
-    )
-    .unwrap()
+    let src = Source {
+        ast: snapshot.parsed_files()[0].ast(),
+        names: snapshot.names(),
+        typed: typed.types(),
+        unit: decl.source_unit(),
+    };
+    check(src, decl)
+}
+
+fn projection(text: &str) -> Projection {
+    with_probe(text, |src, decl| {
+        project_function(text, src.ast, src.names, src.typed, decl).unwrap()
+    })
+}
+
+#[test]
+fn selection_requires_the_entire_group_from_the_actual_declaration() {
+    let text = multi_source();
+    with_probe(&text, |src, decl| {
+        let Item::Function {
+            form:
+                FunctionForm::Explicit {
+                    body: FunctionBody::Block(block),
+                    ..
+                },
+            ..
+        } = src.item(decl.root()).unwrap()
+        else {
+            panic!("missing body")
+        };
+        let elements = src.block(*block).unwrap();
+        let span = bytes(src.ast.items().get(decl.root()).unwrap().span());
+        let mut builder = Builder::new(src, &text, span, false).unwrap();
+        builder.current = builder.block();
+        let choice = builder.find_selection(elements, decl).unwrap().unwrap();
+        builder.selection = Some(choice);
+        let index = elements
+            .iter()
+            .position(|&s| s == choice.statement)
+            .unwrap();
+        for &id in &elements[..index] {
+            builder.statement(id).unwrap();
+        }
+        let [left, right] = choice.holders;
+        let group = |b: &Builder<'_>| b.selected_hold(left, choice.leaves[0], &elements[..=index]);
+        assert_eq!(group(&builder).unwrap().0, [0, 1]);
+        builder.loans[1].open = false;
+        assert!(group(&builder).is_err());
+        builder.loans[1].open = true;
+        builder.loans[1].symbol = None;
+        assert!(group(&builder).is_err());
+        builder.loans[1].symbol = Some(left);
+        builder.loans.swap(0, 1);
+        assert!(group(&builder).is_err());
+        builder.loans.swap(0, 1);
+        assert!(group(&builder).is_ok());
+        // 两组均完整且类型相同。把整组挂在另一声明下仍不得通过。
+        for loan in &mut builder.loans {
+            loan.symbol = Some(if loan.symbol == Some(left) {
+                right
+            } else {
+                left
+            });
+        }
+        assert!(group(&builder).is_err());
+    });
 }
 
 #[derive(Debug, PartialEq)]
@@ -127,26 +190,43 @@ fn expected(text: &str, left: bool, times: usize) -> Vec<Row> {
     let call = "invoke(times, selected)";
     let at = find(call, call);
     let argument = find(call, "selected");
-    let left_decl = "val onLeft: () -> Unit = { emit(a) }";
-    let right_decl = "val onRight: () -> Unit = { emit(b) }";
-    let a = find("emit(a)", "a");
-    let b = find("emit(b)", "b");
-    let mut rows = vec![
-        (
-            find(left_decl, left_decl),
-            Event::Open {
-                declaration: find(r#"val a = Payload("left")"#, r#"val a = Payload("left")"#),
-                reference: a,
-            },
-        ),
-        (
-            find(right_decl, right_decl),
-            Event::Open {
-                declaration: find(r#"val b = Payload("right")"#, r#"val b = Payload("right")"#),
-                reference: b,
-            },
-        ),
-    ];
+    let mut rows = Vec::new();
+    let mut holds = BTreeMap::new();
+    // 测例的闭包体只逐个 emit(name)。按同一声明中的首次引用定位，跨臂同名也分开。
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("val on"))
+    {
+        let name = line
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(':');
+        let mut captures = Vec::new();
+        for arg in line.split("emit(").skip(1) {
+            let root = arg.split_once(')').unwrap().0;
+            let decl = text
+                .lines()
+                .map(str::trim)
+                .find(|l| l.starts_with(&format!("val {root} = ")))
+                .unwrap();
+            let mut reference = find(line, &format!("emit({root})"));
+            reference.start += "emit(".len();
+            reference.end -= 1;
+            if !captures.contains(&reference) {
+                captures.push(reference);
+                rows.push((
+                    find(line, line),
+                    Event::Open {
+                        declaration: find(decl, decl),
+                        reference,
+                    },
+                ));
+            }
+        }
+        holds.insert(name, captures);
+    }
     let line = text.lines().find(|l| l.contains("val selected")).unwrap();
     let (yes, no) = line.split_once(" else ").unwrap();
     let name = if left {
@@ -155,49 +235,106 @@ fn expected(text: &str, left: bool, times: usize) -> Vec<Row> {
         no
     };
     let leaf = find(line, name);
-    let (kept, skipped) = if name == "onLeft" { (a, b) } else { (b, a) };
-    rows.extend([
-        (leaf, Event::End(skipped)),
-        (leaf, Event::Use(kept)),
-        (
-            argument,
-            Event::Open {
-                declaration: leaf,
-                reference: argument,
-            },
-        ),
-    ]);
+    let kept = &holds[name];
+    let skipped = &holds[if name == "onLeft" {
+        "onRight"
+    } else {
+        "onLeft"
+    }];
+    rows.extend(skipped.iter().rev().map(|&root| (leaf, Event::End(root))));
+    rows.extend(kept.iter().map(|&root| (leaf, Event::Use(root))));
+    rows.push((
+        argument,
+        Event::Open {
+            declaration: leaf,
+            reference: argument,
+        },
+    ));
     for (start, site) in text.match_indices("action()").take(times) {
         let site = Span {
             start,
             end: start + site.len(),
         };
-        rows.extend([(site, Event::Use(argument)), (site, Event::Use(kept))]);
+        rows.push((site, Event::Use(argument)));
+        rows.extend(kept.iter().map(|&root| (site, Event::Use(root))));
     }
-    rows.extend([
-        (at, Event::End(argument)),
-        (at, Event::End(kept)),
-        (at, Event::Release(leaf)),
-    ]);
+    rows.push((at, Event::End(argument)));
+    rows.extend(kept.iter().rev().map(|&root| (at, Event::End(root))));
+    rows.push((at, Event::Release(leaf)));
     rows
 }
 
 #[test]
 fn the_selected_capture_is_used_zero_once_or_twice_until_the_argument_returns() {
-    let swapped = SOURCE.replace("onLeft else onRight", "onRight else onLeft");
-    for text in [SOURCE, &swapped] {
-        let projected = projection(text);
-        assert_eq!(projected.check(), Ok(()));
-        for left in [true, false] {
-            for times in 0..=2 {
-                assert_eq!(
-                    trace(&projected.input, text, left, times),
-                    Some(expected(text, left, times)),
-                    "left={left}, times={times}"
-                );
+    let multi = multi_source();
+    for original in [
+        SOURCE,
+        &multi,
+        &multi.replace("emit(d); ", ""),
+        &multi.replace("emit(b)", "emit(a)"),
+        &multi
+            .replace("emit(d); ", "")
+            .replace("emit(a)", "emit(d); emit(a)"),
+    ] {
+        let swapped = original.replace("onLeft else onRight", "onRight else onLeft");
+        for text in [original, &swapped] {
+            let projected = projection(text);
+            assert_eq!(projected.check(), Ok(()));
+            for left in [true, false] {
+                for times in 0..=2 {
+                    assert_eq!(
+                        trace(&projected.input, text, left, times),
+                        Some(expected(text, left, times)),
+                        "left={left}, times={times}"
+                    );
+                }
             }
         }
     }
+}
+
+fn multi_source() -> String {
+    SOURCE
+        .replace(
+            "val onLeft",
+            "val c = Payload(\"third\")\n    val d = Payload(\"fourth\")\n    val onLeft",
+        )
+        .replace("emit(a)", "emit(c); emit(a); emit(c)")
+        .replace("emit(b)", "emit(d); emit(b)")
+}
+
+#[test]
+fn omission_or_reordering_of_an_individual_root_invalidates_the_path() {
+    let text = multi_source();
+    let mut projected = projection(&text);
+    let input = &mut projected.input;
+    let Edge::Branch(left, _) = input.blocks[input.entry].edge else {
+        panic!("missing choice")
+    };
+    let Edge::Goto(guard) = input.blocks[left].edge else {
+        panic!("missing guard")
+    };
+    let Edge::Branch(one, end) = input.blocks[guard].edge else {
+        panic!("missing first call")
+    };
+    let complete = Some(expected(&text, true, 2));
+    assert_eq!(trace(input, &text, true, 2), complete);
+    // 两个未选根的关闭、两个所选根的交付、每次调用的捕获使用和最后归还均单独比对。
+    for (block, first) in [(left, 0), (left, 2), (one, 1), (end, 1)] {
+        let missing = input.blocks[block].statements.remove(first + 1);
+        assert_ne!(trace(input, &text, true, 2), complete);
+        input.blocks[block].statements.insert(first + 1, missing);
+        input.blocks[block].statements.swap(first, first + 1);
+        assert_ne!(trace(input, &text, true, 2), complete);
+        input.blocks[block].statements.swap(first, first + 1);
+    }
+    let close = input.blocks[end].statements.remove(1);
+    input.blocks[one].statements.push(close);
+    assert_ne!(trace(input, &text, true, 2), complete);
+    assert!(matches!(
+        projected.check(),
+        Err(lang_frontend_kernel::Failure::Invalid(_))
+    ));
 }
 
 #[test]
