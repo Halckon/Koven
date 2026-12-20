@@ -2,6 +2,38 @@
 use super::*;
 
 impl RefineInputs<'_> {
+    /// Only frontend-published exits of a single statement, independent of
+    /// the subset's additional reachability checks for composite controls.
+    pub(super) fn statement_falls_through(
+        &self,
+        statement: lang_frontend::ast::StatementId,
+    ) -> Option<bool> {
+        use lang_frontend::{
+            parser::{Item, Statement},
+            type_checking::UnitStatementId,
+        };
+        let ast = self.parsed.ast();
+        let expression = match ast.statements().get(statement).ok()?.payload() {
+            Statement::Loop { .. } | Statement::While { .. } => {
+                return self
+                    .typed
+                    .loop_falls_through(UnitStatementId::new(self.source_unit, statement));
+            }
+            Statement::LocalVariable { declaration } => {
+                let Item::Variable { initializer, .. } =
+                    ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                *initializer
+            }
+            Statement::Expression { expression } => *expression,
+            _ => return None,
+        };
+        self.typed
+            .expression_falls_through(UnitExpressionId::new(self.source_unit, expression))
+    }
+
     /// No element place or result temporary exists when evaluation stops in the index.
     pub(super) fn index_diverges(
         &self,

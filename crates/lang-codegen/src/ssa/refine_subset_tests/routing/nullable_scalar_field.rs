@@ -158,6 +158,85 @@ fun f() {{
 }
 
 #[test]
+fn field_index_branch_carries_one_projection_to_the_read_or_the_early_end() {
+    use super::from_same_producer;
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder) {}
+fun f(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    h.xs[if (b) { consume(h); return } else 0]!!
+}
+"#;
+    let (program, refined) = route(source);
+    let program = program.expect("only the returning arm delivers the holder");
+    assert!(refined);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let mut projections = f
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::BorrowBegin { .. }));
+    let projection = projections
+        .next()
+        .expect("borrow the field before the condition");
+    assert!(
+        projections.next().is_none(),
+        "the read must not reopen the field"
+    );
+    let [loan @ EntityId::Loan(_)] = projection.results.as_slice() else {
+        panic!("field loan")
+    };
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &f.blocks[projection.block.index()]
+        .terminator
+        .as_ref()
+        .unwrap()
+        .kind
+    else {
+        panic!("index splits after projection")
+    };
+    for edge in [when_true, when_false] {
+        assert!(edge.arguments.contains(loan));
+    }
+    let call = f
+        .instructions
+        .iter()
+        .find(|i| matches!(i.operation, Operation::DirectCall { .. }))
+        .unwrap();
+    assert_eq!(call.block, when_true.target);
+    let mut reads = f.instructions.iter().filter_map(|i| match i.operation {
+        Operation::ContainerElementPlace { owner, .. } => Some((i, owner)),
+        _ => None,
+    });
+    let (read, owner) = reads.next().expect("checked normal read");
+    assert!(reads.next().is_none());
+    assert_ne!(read.block, call.block);
+    assert!(from_same_producer(f, owner, *loan));
+    let ends = f.instructions.iter().filter(|i| matches!(i.operation,
+        Operation::BorrowEnd { loan: id } if from_same_producer(f, EntityId::Loan(id), *loan)
+    )).collect::<Vec<_>>();
+    assert_eq!(ends.len(), 2);
+    assert!(
+        ends.iter()
+            .any(|end| end.block == call.block && end.id.index() < call.id.index())
+    );
+    assert!(
+        ends.iter()
+            .any(|end| end.block == read.block && end.id.index() > read.id.index())
+    );
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
 fn nullable_unit_assertion_only_takes_the_checked_element_on_the_present_edge() {
     use crate::ssa::model::{AbortReason, EntityId, Operation, PlaceAccess, TerminatorKind};
 

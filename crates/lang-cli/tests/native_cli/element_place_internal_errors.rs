@@ -6,6 +6,9 @@
 //!    表示（归 E3）；准入边界以结构化诊断拒绝，不再报 `invalid compilation-unit argument place`。
 use super::*;
 
+#[path = "element_place_internal_errors/field_index_branch.rs"]
+mod field_index_branch;
+
 /// 写出同一程序的单文件与 `package app` project 两种入口，返回两次 `kovenc <command>` 的输出。
 fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {
     let directory = TestDirectory::create();

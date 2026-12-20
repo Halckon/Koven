@@ -106,6 +106,7 @@ use crate::ssa::{
 
 enum IndexReceiver {
     Other,
+    ElementRead { first_loan: usize },
     GetOrNull { temporary: Option<Slot> },
 }
 
@@ -549,11 +550,20 @@ impl Builder<'_, '_> {
         } else {
             created
         };
-        let index = self.lower_index_with_receiver(
-            place.index().expression(),
-            loans,
-            IndexReceiver::Other,
-        )?;
+        let receiver = if self.inputs.typed.expression_falls_through(place.index()) == Some(true)
+            && self
+                .inputs
+                .typed
+                .expression_falls_through(place.expression())
+                == Some(true)
+        {
+            IndexReceiver::ElementRead {
+                first_loan: self.index_receiver_loans.len(),
+            }
+        } else {
+            IndexReceiver::Other
+        };
+        let index = self.lower_index_with_receiver(place.index().expression(), loans, receiver)?;
         if index.is_some()
             && (exits || self.copyability_of(place.element_type()) != Copyability::Copyable)
         {

@@ -960,7 +960,8 @@ impl Builder<'_, '_> {
                 _ => None,
             };
         let span = node.span();
-        match (self.statement(branch)?, tail) {
+        let value = self.branch_statement(branch, node.payload(), span)?;
+        match (value, tail) {
             (Lowered::Diverged, _) => Ok(None),
             // A nested statement block's last value is not the control arm's tail expression.
             (_, None) if self.is_nullable_unit(expected) => {
