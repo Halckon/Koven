@@ -320,6 +320,33 @@ fun main() {
 }
 
 #[test]
+fn equatable_nullable_nominal_fields_compare_presence_before_payloads() {
+    assert_both_native_entries(
+        r#"value class Point(val x: Double)
+value class Cell<T>(val value: T)
+enum class Tag { Code(n: Long), Empty }
+enum class Reading { Found(p: Point), Missing }
+value class Row(val point: Point?, val cell: Cell<Double>?, val tag: Tag?, val reading: Reading?, val flag: Boolean)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val empty = Row(null, null, null, null, true)
+    val one = Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    val equal = Row(Point(-0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    if (!same(empty, empty) || !same(one, equal) || one != equal) { error("equal") }
+    if (same(empty, Row(Point(0.0), null, null, null, true))) { error("presence") }
+    if (same(one, Row(Point(0.0), Cell(3.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false))) { error("cell") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(1L), Reading.Found(Point(1.0)), false))) { error("wide code") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(2.0)), false))) { error("payload") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Missing, false))) { error("variant") }
+    if (same(empty, Row(null, null, null, null, false))) { error("sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
 fn nested_enum_equality_continues_to_the_outer_sibling_field() {
     assert_both_native_entries(
         r#"
