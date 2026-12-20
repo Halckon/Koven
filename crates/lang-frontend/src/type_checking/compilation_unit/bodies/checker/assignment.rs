@@ -11,7 +11,8 @@ use crate::{
     source::Span,
     type_checking::{
         BuiltinType, CompilationUnitTypeError, DeferredReason, ExpressionCategory, ExpressionUse,
-        TypeCheckingError, UnitAssignmentDescriptor, UnitExpressionId, UnitTypeId,
+        TypeCheckingError, UnitAggregateProjectionKind, UnitAssignmentDescriptor, UnitExpressionId,
+        UnitTypeId,
     },
 };
 
@@ -154,10 +155,11 @@ impl BodyChecker<'_> {
         let target_contract = self.assignment_target_contract(source, target)?;
         let target_type = target_contract.map(|(ty, _)| ty);
         // Context comes from the AST owner, not expected type or source spelling.
-        // Floating compounds are admitted for callable-local variable and inout parameter bindings.
+        // Floating compounds are admitted for callable-local variable/inout parameter bindings
+        // and numeric class/value-class field projections.
         let compound_statement = operator != AssignmentOperator::Assign
             && self.expression_use(source, expression) == ExpressionUse::Statement
-            && self
+            && (self
                 .root_assignment_binding(source, target)?
                 .is_some_and(|(symbol, kind)| {
                     target_type.is_some_and(|ty| {
@@ -171,7 +173,8 @@ impl BodyChecker<'_> {
                                     Some(BuiltinType::Float | BuiltinType::Double)
                                 ) && self.is_callable_local_binding(source, target, symbol))
                     })
-                });
+                })
+                || self.field_compound_target(source, target, target_type, target_result.ty));
         let checks_storage = operator == AssignmentOperator::Assign || compound_statement;
         let deferred = self.deferred_facts.len();
         let value_result =
@@ -304,6 +307,27 @@ impl BodyChecker<'_> {
         !self.is_error(ty)
             && (self.storage_value_is_pending(expression)
                 || self.has_unresolved_argument_facts_since(deferred))
+    }
+
+    fn field_compound_target(
+        &self,
+        source: SourceUnitId,
+        target: ExpressionId,
+        target_type: Option<UnitTypeId>,
+        target_result_ty: UnitTypeId,
+    ) -> bool {
+        let target_id = UnitExpressionId::new(source, target);
+        self.parts.aggregate_projections.iter().any(|projection| {
+            projection.expression() == target_id
+                && projection.kind() == UnitAggregateProjectionKind::Field
+        }) && target_type.is_some_and(|ty| {
+            ty == target_result_ty
+                && (self.is_integer(ty)
+                    || matches!(
+                        self.builtin_kind(ty),
+                        Some(BuiltinType::Float | BuiltinType::Double)
+                    ))
+        })
     }
 
     fn root_assignment_binding(

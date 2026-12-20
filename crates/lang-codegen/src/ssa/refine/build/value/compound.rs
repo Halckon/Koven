@@ -90,6 +90,9 @@ impl Builder<'_, '_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if self.is_field_target(target) {
+            return self.field_compound_assignment(expression, target, operator, value, span);
+        }
         if self.is_element_target(target) {
             return self.element_compound_assignment(expression, target, operator, value, span);
         }

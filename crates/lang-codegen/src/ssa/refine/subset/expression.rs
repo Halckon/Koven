@@ -554,7 +554,9 @@ impl Checker<'_, '_> {
                 value,
                 ..
             } => {
-                if self.is_element_target(target) {
+                if self.is_field_target(target) {
+                    self.field_compound_assignment(expression, target, operator, value)
+                } else if self.is_element_target(target) {
                     self.element_compound_assignment(expression, target, operator, value)
                 } else {
                     self.compound_assignment(expression, target, operator, value)

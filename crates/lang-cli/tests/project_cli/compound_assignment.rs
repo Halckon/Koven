@@ -208,3 +208,101 @@ fun main(): Unit {
         "RHS side effect must not run before OOB abort: {oob:?}"
     );
 }
+
+#[test]
+fn field_compound_assignment_supports_class_value_class_and_nested_fields() {
+    let provider = r#"
+class Counter(var n: Int, var rate: Double) {
+    inout fun step(delta: Int, k: Double): Unit {
+        n += delta
+        this.n *= 2
+        rate += 0.5
+        this.rate *= k
+    }
+}
+
+class Holder(var inner: Counter)
+
+value class Vec2(var x: Float, var y: Double) {
+    inout fun scale(sx: Float, dy: Double): Unit {
+        x += 1.0f
+        this.x *= sx
+        y -= dy
+        this.y /= 2.0
+    }
+}
+
+fun bumpParam(inout c: Counter): Unit {
+    c.n -= 3
+    c.n %= 5
+}
+
+fun bumpNested(inout h: Holder): Unit {
+    h.inner.n += 4
+    h.inner.rate /= 2.0
+}
+
+fun mutateFieldAndReturn(inout c: Counter): Int {
+    c.n = 100
+    return 5
+}
+
+fun snapshotFieldBeforeRhs(inout c: Counter): Unit {
+    c.n += mutateFieldAndReturn(&c)
+}
+"#;
+    let entry = r#"
+fun main(): Unit {
+    var c = Counter(3, 1.5)
+    c.step(2, 4.0)
+    // n: (3 + 2) * 2 = 10; rate: (1.5 + 0.5) * 4.0 = 8.0
+    println("${c.n}")
+    if (c.rate == 8.0) { println("rate-ok") }
+
+    bumpParam(&c)
+    // (10 - 3) % 5 = 2
+    println("${c.n}")
+
+    var h = Holder(Counter(6, 5.0))
+    bumpNested(&h)
+    // h.inner.n = 10, h.inner.rate = 2.5
+    println("${h.inner.n}")
+    if (h.inner.rate == 2.5) { println("nested-rate-ok") }
+
+    var v = Vec2(1.5f, 9.0)
+    v.scale(2.0f, 3.0)
+    // x: (1.5 + 1.0) * 2.0 = 5.0; y: (9.0 - 3.0) / 2.0 = 3.0
+    if (v.x == 5.0f && v.y == 3.0) { println("vec-ok") }
+
+    var snap = Counter(7, 0.0)
+    snapshotFieldBeforeRhs(&snap)
+    // pre-RHS snapshot 7 + 5 = 12 (not 100 + 5)
+    println("${snap.n}")
+}
+"#;
+    for project in [false, true] {
+        let dir = TestProject::create("field-compound-assignment");
+        let result = if project {
+            let manifest = dir.manifest(&["src"]);
+            dir.write("src/app/Ops.ko", &format!("package app\n{provider}"));
+            dir.write("src/app/Main.ko", &format!("package app\n{entry}"));
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ])
+        } else {
+            let source = dir.join("main.ko");
+            dir.write("main.ko", &format!("{provider}{entry}"));
+            run([OsStr::new("run"), source.as_os_str()])
+        };
+        assert!(result.status.success(), "{project}: {result:?}");
+        assert_eq!(
+            result.stdout, b"10\nrate-ok\n2\n10\nnested-rate-ok\nvec-ok\n12\n",
+            "{project}: {result:?}",
+        );
+        assert!(result.stderr.is_empty(), "{project}: {result:?}");
+    }
+}

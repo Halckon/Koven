@@ -66,4 +66,74 @@ impl Checker<'_, '_> {
         self.view_symbols.remove(&symbol);
         ok
     }
+
+    pub(super) fn field_compound_assignment(
+        &mut self,
+        assignment: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+    ) -> bool {
+        use super::receiver::Owner;
+        use lang_frontend::type_checking::{
+            UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        };
+
+        let typed = self.inputs.typed;
+        let (assignment_id, target_id) = (self.id(assignment), self.id(target));
+        let (Some(descriptor), Some(projection)) = (
+            typed.assignment(assignment_id),
+            typed.aggregate_projection(target_id),
+        ) else {
+            return false;
+        };
+        let field_type = self.c(projection.ty());
+        if descriptor.target() != target_id
+            || descriptor.value() != self.id(value)
+            || descriptor.operator() != operator
+            || self.c(descriptor.target_type()) != field_type
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || !self.numeric_type(field_type)
+            || self.expression_type(value) != Some(field_type)
+        {
+            return false;
+        }
+        let (owner, is_this) = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.inputs.source_unit {
+                    return false;
+                }
+                let is_this = self
+                    .inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(self.ungrouped(receiver.expression()))
+                    .is_ok_and(|node| matches!(node.payload(), Expression::This));
+                (Owner::Expression(receiver.expression()), is_this)
+            }
+            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
+        };
+        let owner_ok = self
+            .nested_receiver_owner(projection.receiver())
+            .or_else(|| self.owner_type(owner, ParameterMode::Inout))
+            .is_some_and(|owner| {
+                self.class_field(owner, projection.field())
+                    || (is_this
+                        && (self.value_class(owner) || self.move_value_class(owner))
+                        && self.value_signature(owner).is_some_and(|(nominal, args)| {
+                            args.is_empty()
+                                && nominal
+                                    .fields()
+                                    .iter()
+                                    .any(|field| field.symbol() == projection.field())
+                        }))
+            });
+        if !owner_ok || !self.expression(value) {
+            return false;
+        }
+        self.migrated = true;
+        self.replacements.insert(assignment_id);
+        true
+    }
 }

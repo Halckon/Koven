@@ -172,3 +172,86 @@ fun f(): Float {
         );
     }
 }
+
+#[test]
+fn field_compound_assignment_routes_class_value_class_and_nested_fields() {
+    use crate::ssa::model::Operation;
+
+    let cases = [
+        (
+            r#"
+class Counter(var n: Int, var scale: Double) {
+    inout fun step(delta: Int): Unit {
+        n += delta
+        this.n *= 2
+    }
+}
+fun f(inout c: Counter, delta: Int): Unit {
+    c.step(delta)
+    c.n -= 1
+}
+"#,
+            "step",
+            false,
+            2,
+        ),
+        (
+            r#"
+class Counter(var n: Int, var scale: Double)
+class Holder(var inner: Counter)
+fun f(inout h: Holder): Unit {
+    h.inner.scale += 1.5
+    h.inner.scale /= 2.0
+}
+"#,
+            ".f.d",
+            true,
+            2,
+        ),
+        (
+            r#"
+value class Vec2(var x: Double, var y: Double) {
+    inout fun bump(dx: Double): Unit {
+        x += dx
+        this.y *= 2.0
+    }
+}
+fun f(): Double {
+    var v = Vec2(1.0, 2.0)
+    v.bump(3.0)
+    return v.x + v.y
+}
+"#,
+            "bump",
+            true,
+            2,
+        ),
+    ];
+    for (source, fn_needle, is_float, expected) in cases {
+        let (result, routed) = route(source);
+        let program = result.expect("field compound assignment must lower");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        assert!(routed, "expected Refine routing for:\n{source}");
+        let function = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(fn_needle))
+            .unwrap_or_else(|| panic!("missing function containing `{fn_needle}`"));
+        let count = function
+            .instructions
+            .iter()
+            .filter(|i| {
+                if is_float {
+                    matches!(i.operation, Operation::FloatArithmetic { .. })
+                } else {
+                    matches!(i.operation, Operation::CheckedArithmetic { .. })
+                }
+            })
+            .count();
+        assert_eq!(
+            count, expected,
+            "unexpected arithmetic count for:\n{source}"
+        );
+    }
+}
