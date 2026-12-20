@@ -10,7 +10,8 @@
 //!   socket 照常可用、writeAll 在共用截止时间内超时、空数组规则先于时限、已连接 UDP 共用接收入口；
 //!   进程总耗时不少于各时限之和。
 //! - `nonpositive`：零或负时长立即超时，不读时钟、不创建 socket、不 recv／send／sendto／recvmsg（垫片在
-//!   退出时报告计数；SPEC-1044 的 UDP 发送含空区间）。
+//!   退出时报告计数；SPEC-1044 的 UDP 发送含空区间；SPEC-1045 的带时限解析与 connectHost 不起线程、
+//!   不调用 getaddrinfo）。
 use super::{ExportKind, NET, TestDirectory, export_unit_ir, fs};
 use std::{process::Command, time::Instant};
 
@@ -33,7 +34,7 @@ const MEMBERS: [(&str, &str); 4] = [
     ),
 ];
 
-const CONNECT: &str = "\npublic fun netTestConnect(addr: SocketAddr, timeoutNanos: Long): Result<TcpStream, NetError> =\n    netTimedConnect(addr, timeoutNanos)\n";
+const CONNECT: &str = "\npublic fun netTestConnect(addr: SocketAddr, timeoutNanos: Long): Result<TcpStream, NetError> =\n    netTimedConnect(addr, timeoutNanos)\n\npublic fun netTestResolve(host: String, timeoutNanos: Long): Result<Array<SocketAddr>, NetError> =\n    netTimedResolve(host, 7u, timeoutNanos)\n\npublic fun netTestConnectHost(host: String, port: UShort, timeoutNanos: Long): Result<TcpStream, NetError> =\n    netTimedConnectHost(host, port, timeoutNanos)\n";
 
 fn fixture() -> &'static str {
     let mut text = NET.to_owned();
@@ -230,11 +231,25 @@ fun all(): Result<Unit, NetError> {
     println(report(socket.testSendTo(arrayOf<UByte>(1u), 1, 1, local, -1L)))
     println(report(connected.testSend(arrayOf<UByte>(1u), 0, 1, -5L)))
     println(report(connected.testSend(arrayOf<UByte>(1u), 0, 0, 0L)))
+    println(report(resolveOnce("localhost", 0L)))
+    println(report(resolveOnce("", -1L)))
+    println(report(connectHostOnce("localhost", addr.port, -1L)))
     connected.close()?
     socket.close()?
     client.close()?
     server.close()?
     listener.close()?
+    return Ok(done())
+}
+
+fun resolveOnce(host: String, nanos: Long): Result<Unit, NetError> {
+    val addrs = netTestResolve(host, nanos)?
+    return Ok(done())
+}
+
+fun connectHostOnce(host: String, port: UShort, nanos: Long): Result<Unit, NetError> {
+    val stream = netTestConnectHost(host, port, nanos)?
+    stream.close()?
     return Ok(done())
 }
 
@@ -260,13 +275,18 @@ timed-out UdpSocket.sendTo timed out\n\
 timed-out UdpSocket.sendTo timed out\n\
 timed-out ConnectedUdpSocket.send timed out\n\
 timed-out ConnectedUdpSocket.send timed out\n\
+timed-out SocketAddr.resolve timed out\n\
+invalid SocketAddr.resolve host name is empty\n\
+timed-out TcpStream.connectHost timed out\n\
 ok\n";
 
 /// SPEC-1033 合流：带时限 connect 的 scope 检查是输入规则，先于时限（含正时限）——不读时钟、不建 socket。
 /// 垫片在退出时报告的计数：时钟一次都不读；socket 只有监听器、客户端、UDP 与已连接 UDP 四个；
 /// 唯一的 poll 来自无时限 accept（监听器非阻塞）；超时路径不 recv／send／recvmsg（无时限的
-/// connect／accept 不经这些调用）。SPEC-1044：UDP 发送的非正时长（含空区间）同样不 sendto／send。
-const NONPOSITIVE_TRACE: &str = "trace clock=0 socket=4 poll=1 recv=0 send=0 sendto=0 recvmsg=0\n";
+/// connect／accept 不经这些调用）。SPEC-1044：UDP 发送的非正时长（含空区间）同样不 sendto／send。SPEC-1045：
+/// 带时限解析与 connectHost 的非正时长（以及先于时限的主机名规则）不起线程、不调用 getaddrinfo。
+const NONPOSITIVE_TRACE: &str =
+    "trace clock=0 socket=4 poll=1 recv=0 send=0 sendto=0 recvmsg=0 getaddrinfo=0 thread=0\n";
 
 fn run(name: &str, body: &str) -> (std::process::Output, u128) {
     let temporary = TestDirectory::create();

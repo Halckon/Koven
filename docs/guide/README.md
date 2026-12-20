@@ -1,10 +1,10 @@
-# Koven v0.98 语言规范
+# Koven v0.99 语言规范
 
-> **性质**：规范性语言规范入口 · **状态**：current（v0.98） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
+> **性质**：规范性语言规范入口 · **状态**：current（v0.99） · **读取时机**：判断语言语义或实现授权时 · **唯一真源**：本索引导航的 15 个领域页面
 
-<!-- current-guide: v0.98 -->
+<!-- current-guide: v0.99 -->
 
-本规范定义 Koven v0.98。它不是教程，也不描述某项功能何时完成；当前实现事实见
+本规范定义 Koven v0.99。它不是教程，也不描述某项功能何时完成；当前实现事实见
 [Architecture](../architecture/README.md)，未来设计见 [Proposals](../proposals/README.md)。
 已分离的内部表示、算法与资源合同见 [Compiler Contracts](../compiler-specs/README.md)；
 本 Guide 继续作为 Language Reference，语言语义、诊断与强制 Phase 权威不变。
@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.98**，完整继承 v0.97，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中补齐其余带时限重载：`TcpStream` 区间 `read`／`write`／`writeAll`、`TcpStream.connectHost`、`UdpSocket.sendTo`（整数组与区间）与 `ConnectedUdpSocket.send`（整数组与区间）各加一个末位 `timeout: koven.time.Duration` 的同名重载，不新增 `NetErrorKind` case。见[v0.98 启用账本](../archive/migrations/v0.98-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v098-启用边界)。
+- 当前规范版本为 **v0.99**，完整继承 v0.98，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中为主机名解析加上时限：`SocketAddr.resolve` 加一个末位 `timeout: koven.time.Duration` 的同名重载，带时限 `TcpStream.connectHost` 的解析改受整次调用的同一截止时间约束，不新增 `NetErrorKind` case。见[v0.99 启用账本](../archive/migrations/v0.99-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v099-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

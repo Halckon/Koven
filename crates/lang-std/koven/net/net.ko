@@ -11,7 +11,7 @@ import koven.time.Duration
 // UdpSocket.sendTo、ConnectedUdpSocket.send）与已连接 UDP 资源 ConnectedUdpSocket（connect/send/receive/
 // peerAddr/localAddr/close）；越界为 InvalidInput「invalid byte range」，不调用宿主。
 // SPEC-1032：Guide v0.94 启用的 NET3 主机名解析：SocketAddr.resolve、TcpStream.connectHost 与
-// NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞，无超时。
+// NetErrorKind.HostNotFound；宿主 getaddrinfo，同步阻塞（SPEC-1045 起另有带时限的 resolve 重载）。
 // SPEC-1033：Guide v0.94 启用的 NET3 带 scope 的 IPv6：IpAddr.V6Scoped（数字 zone index）；输入端只接受
 // 链路本地地址带非零 scope，其余为 InvalidInput、不调用宿主；地址查询与接收如实返回宿主给出的 scope。
 // SPEC-1034：NET3 每次调用的超时：TcpStream.connect/read/write/writeAll、TcpListener.accept 与
@@ -20,6 +20,9 @@ import koven.time.Duration
 // NetErrorKind.TimedOut（只表示调用方时限到期，宿主 ETIMEDOUT 仍归 Other）。
 // SPEC-1044：TcpStream.read/write/writeAll 的区间重载与 UdpSocket.sendTo、ConnectedUdpSocket.send（整数组与
 // 区间）也有末尾 `timeout: Duration` 的重载；输入规则（区间、目标端口 0、scope）都先于时限检查。
+// SPEC-1045：SocketAddr.resolve 也有末尾 `timeout: Duration` 的重载；带时限的 connectHost 的解析段受同一截止
+// 时间约束。宿主 getaddrinfo 本身不可取消：带时限的解析在后台线程里跑，到期时调用方返回 TimedOut、后台查询
+// 跑完后自行释放；未结束的放弃查询达到 64 个时新的带时限解析立即返回 Other，不再起线程。无时限 resolve 不变。
 
 // 以后仍可能追加 case，穷尽 when 应保留 else。
 public enum class IpAddr : Display {
@@ -38,6 +41,11 @@ public value class SocketAddr(public val ip: IpAddr, public val port: UShort) : 
         // 第一次出现，最多 64 个，每个都带上 port。主机名不合法时返回 InvalidInput，不调用宿主。
         public fun resolve(host: String, port: UShort): Result<Array<SocketAddr>, NetError> =
             netResolveAll(host, port, "SocketAddr.resolve")
+
+        // SPEC-1045：同 resolve(host, port)，时限内没有答复返回 TimedOut（endpoint 为 null），结果与无时限
+        // 形态相同。主机名规则先于时限；非正时长立即 TimedOut，不解析。到期后宿主查询在后台跑完再释放。
+        public fun resolve(host: String, port: UShort, timeout: Duration): Result<Array<SocketAddr>, NetError> =
+            netTimedResolve(host, port, timeout.inWholeNanoseconds)
     }
 
     override fun toString(): String = netSocketText(this)
@@ -166,7 +174,8 @@ private fun formatIpv6(groups: Array<Int>): String {
 // -4 PermissionDenied，-5 Unsupported，-7 ConnectionRefused，-8 ConnectionReset，-9 BrokenPipe，
 // -10 数据报过大（NET2 内部状态，公开为 InvalidInput），-11 TimedOut（NET3 调用方时限到期），其余 Other。
 // 原始 errno 与描述文本不是分支合同。
-// NET3 的解析状态（-12 HostNotFound、-13..-16）只由 netResolve 产生，见 netResolveError。
+// NET3 的解析状态（-12 HostNotFound、-13..-16）只由 netResolve 产生，SPEC-1045 的 -17（放弃查询已达上限）只由
+// netResolveTimed 产生，见 netResolveError。
 private fun netStatusError(status: Int, own operation: String, endpoint: SocketAddr?): NetError {
     if (status == -1) {
         return NetError(NetErrorKind.InvalidInput, operation, endpoint, "invalid argument")
@@ -239,8 +248,15 @@ private fun netHostRejection(host: String): String {
 
 // 解析失败的状态码（与 runtime/net/resolve.rs 一致）：-12 HostNotFound；-13 暂时失败、-14 名字服务器
 // 失败、-15 内存不足、-16 系统错误均为 Other；-5 结果全部被跳过（只有带 scope 的 IPv6）为 Unsupported；
-// -1 InvalidInput；其余 Other。描述附上主机名只为便于阅读，不是分支合同。
+// -1 InvalidInput；SPEC-1045 带时限解析的 -11 为 TimedOut、-17（未结束的放弃查询已达上限）为 Other；其余
+// Other。描述附上主机名只为便于阅读，不是分支合同。
 private fun netResolveError(status: Int, own operation: String, host: String): NetError {
+    if (status == -11) {
+        return NetError(NetErrorKind.TimedOut, operation, null, "timed out")
+    }
+    if (status == -17) {
+        return NetError(NetErrorKind.Other, operation, null, "too many pending host lookups")
+    }
     if (status == -12) {
         return NetError(NetErrorKind.HostNotFound, operation, null, "host not found: " + host)
     }
@@ -587,7 +603,7 @@ public value class TcpStream(private val handle: NetHandle) {
         }
 
         // SPEC-1044：一个截止时间覆盖整次调用，从调用开始计。主机名规则先于时限；非正时长立即 TimedOut，
-        // 不解析。解析不可中途打断，结束时若已到期则不再连接。第 k 次尝试分到「剩余时间 ÷ 剩余地址数」，
+        // 不解析。解析也受这个截止时间约束（SPEC-1045），解析到期为 TimedOut、endpoint 为 null。第 k 次尝试分到「剩余时间 ÷ 剩余地址数」，
         // 最后一个地址分到全部剩余；某次尝试超时而后面还有地址时继续试下一个。其余同 connectHost(host, port)。
         public fun connectHost(host: String, port: UShort, timeout: Duration): Result<TcpStream, NetError> =
             netTimedConnectHost(host, port, timeout.inWholeNanoseconds)
@@ -1036,7 +1052,31 @@ private fun netNow(): Long {
     return later - 1L
 }
 
-// SPEC-1044：connectHost 的带时限形态。截止时间在解析之前取；每次尝试的截止时间为
+// SPEC-1045：带时限解析。主机名规则先于时限；非正时长立即 TimedOut，不调用宿主、不起线程。
+private fun netTimedResolve(host: String, port: UShort, timeoutNanos: Long): Result<Array<SocketAddr>, NetError> {
+    val rejection = netHostRejection(host)
+    if (rejection != "") {
+        return Err(NetError(NetErrorKind.InvalidInput, "SocketAddr.resolve", null, rejection))
+    }
+    val deadline = netTimedDeadline(timeoutNanos)
+    if (deadline < 0L) {
+        return Err(netStatusError(deadline.toInt(), "SocketAddr.resolve", null))
+    }
+    return netResolveAllTimed(host, port, deadline, "SocketAddr.resolve")
+}
+
+// SPEC-1045：同 netResolveAll 的数组与编码，宿主查询在后台线程里跑、只等到 deadline；到期返回 TimedOut，
+// endpoint 为 null。调用方已检查主机名并取得截止时间。
+private fun netResolveAllTimed(host: String, port: UShort, deadline: Long, own operation: String): Result<Array<SocketAddr>, NetError> {
+    var raw = Array<UByte>(1216, { index -> 0u })
+    val count = netResolveTimed(host, &raw, deadline)
+    if (count < 0L) {
+        return Err(netResolveError(count.toInt(), operation, host))
+    }
+    return Ok(Array<SocketAddr>(count.toInt(), { index -> netDecodeAt(raw, index * 19, port) }))
+}
+
+// SPEC-1044：connectHost 的带时限形态。截止时间在解析之前取，解析（SPEC-1045）与之后的连接共用它；每次尝试的截止时间为
 // now + (deadline - now) / 剩余地址数（最后一个地址即 deadline）。到期时不再尝试后面的地址：该地址记为一次
 // TimedOut，不调用宿主。循环只携带标量；描述符在循环之后才收进 token，同无时限 connectHost。
 private fun netTimedConnectHost(host: String, port: UShort, timeoutNanos: Long): Result<TcpStream, NetError> {
@@ -1048,7 +1088,7 @@ private fun netTimedConnectHost(host: String, port: UShort, timeoutNanos: Long):
     if (deadline < 0L) {
         return Err(netStatusError(deadline.toInt(), "TcpStream.connectHost", null))
     }
-    val addrs = netResolveAll(host, port, "TcpStream.connectHost")?
+    val addrs = netResolveAllTimed(host, port, deadline, "TcpStream.connectHost")?
     var fd = -6L
     var last = 0
     var index = 0

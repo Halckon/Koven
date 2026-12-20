@@ -173,6 +173,9 @@ mod net_resolve;
 mod net_resolve_faults;
 #[path = "native_cli/net_resolve_leaks.rs"]
 mod net_resolve_leaks;
+#[cfg(target_os = "linux")]
+#[path = "native_cli/net_resolve_timeout_faults.rs"]
+mod net_resolve_timeout_faults;
 #[path = "native_cli/net_scope.rs"]
 mod net_scope;
 #[cfg(target_os = "linux")]

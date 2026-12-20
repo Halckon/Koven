@@ -33,7 +33,12 @@ impl<'ctx> ThreadPrimitives<'ctx> {
     ) -> Self {
         let pointer = context.ptr_type(AddressSpace::default());
         let int = context.i32_type();
-        let create = llvm.add_function(
+        // SPEC-1045：`koven.net.resolve_timed` 可能已在网络运行时里声明同名函数，复用而不另建符号。
+        let declare = |name: &str, ty| {
+            llvm.get_function(name)
+                .unwrap_or_else(|| llvm.add_function(name, ty, None))
+        };
+        let create = declare(
             "pthread_create",
             int.fn_type(
                 &[
@@ -44,12 +49,10 @@ impl<'ctx> ThreadPrimitives<'ctx> {
                 ],
                 false,
             ),
-            None,
         );
-        let join = llvm.add_function(
+        let join = declare(
             "pthread_join",
             int.fn_type(&[size_type.into(), pointer.into()], false),
-            None,
         );
         Self { create, join }
     }

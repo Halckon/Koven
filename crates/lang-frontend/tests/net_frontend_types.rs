@@ -549,3 +549,40 @@ fun main(): Unit {}\n";
         assert!(!codes.is_empty(), "{body} must be rejected");
     }
 }
+
+/// SPEC-1045（NET3 解析超时）：用户源不能命名 `netResolveTimed`；它与 `netResolve` 一样共享借用 String
+/// 主机名、独占借用地址数组（必须传 `&`），末尾取 `Long` 截止时间。
+#[test]
+fn resolve_timeout_primitive_is_private_and_borrows_like_resolve() {
+    let user = "import koven.net.*\n\
+fun resolve(host: String, inout raw: Array<UByte>): Long = netResolveTimed(host, &raw, 1L)\n\
+fun main(): Unit {}\n";
+    let (codes, _) = unit(user, NET_FIXTURE, true);
+    assert!(has(&codes, "L0080", "netResolveTimed"), "{codes:?}");
+
+    let ok = format!(
+        "{NET_FIXTURE}\nfun lookup(host: String): Long {{\n    var raw = Array<UByte>(1216, {{ index -> 0u }})\n    val d = netDeadline(1000000L)\n    val first = netResolveTimed(host, &raw, d)\n    val again = netResolveTimed(\"localhost\", &raw, d)\n    return first + again + raw[0].toLong()\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &ok, true);
+    assert!(codes.is_empty(), "{codes:?}");
+
+    // 地址数组缺少 `&`。
+    let missing = format!(
+        "{NET_FIXTURE}\nfun bad(host: String): Long {{\n    val raw = Array<UByte>(19, {{ index -> 0u }})\n    return netResolveTimed(host, raw, 1L)\n}}\n"
+    );
+    let (codes, _) = unit("fun main(): Unit {}\n", &missing, true);
+    assert!(has(&codes, "L0122", "raw"), "{codes:?}");
+    for body in [
+        // 主机名不是 String、数组元素不是 UByte。
+        "    var raw = Array<UByte>(19, { index -> 0u })\n    return netResolveTimed(7, &raw, 1L)",
+        "    var raw = Array<Int>(19, { index -> 0 })\n    return netResolveTimed(host, &raw, 1L)",
+        // 截止时间必须是 Long（整数字面量按上下文取 Long，所以用 Int 变量）。
+        "    var raw = Array<UByte>(19, { index -> 0u })\n    val i: Int = 1\n    return netResolveTimed(host, &raw, i)",
+        // 少一个形参（无时限形态的元数）。
+        "    var raw = Array<UByte>(19, { index -> 0u })\n    return netResolveTimed(host, &raw)",
+    ] {
+        let source = format!("{NET_FIXTURE}\nfun bad(host: String): Long {{\n{body}\n}}\n");
+        let (codes, _) = unit("fun main(): Unit {}\n", &source, true);
+        assert!(!codes.is_empty(), "{body} must be rejected");
+    }
+}

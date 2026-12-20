@@ -9,7 +9,8 @@
 //! SPEC-1034（NET3 超时运行时）追加只取 Long 时长的 `Deadline` 与五个带绝对截止时间（Long 纳秒）的
 //! 形态：`TcpConnectTimed`、`AcceptTimed`、`ReadTimed`、`WriteTimed`、`ReceiveFromTimed`；loan 规则
 //! 与各自的无时限形态相同，截止时间是最后一个值操作数。SPEC-1044（NET3 其余超时）追加 UDP 发送的
-//! `SendToTimed`、`SendTimed`，loan 规则同 `SendToRange`／`Send`。
+//! `SendToTimed`、`SendTimed`，loan 规则同 `SendToRange`／`Send`。SPEC-1045（NET3 解析超时）追加
+//! `ResolveTimed`，loan 规则同 `Resolve`，截止时间是唯一的值操作数。
 
 /// 一次网络原语调用；每种形态对应 `koven/net/net.ko` 的一个宿主原语。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +152,9 @@ pub(crate) enum NetCall<L, V> {
         end: V,
         deadline: V,
     },
+    /// SPEC-1045 `netResolveTimed(host, &raw, deadline)`：同 `Resolve`，`getaddrinfo` 在后台线程里跑，
+    /// 到期返回 -11 且数组不变。不保留任一 loan。
+    ResolveTimed { host: L, raw: L, deadline: V },
 }
 
 impl<L: Copy, V: Copy> NetCall<L, V> {
@@ -306,6 +310,15 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 host: loan(host)?,
                 raw: loan(raw)?,
             },
+            Self::ResolveTimed {
+                host,
+                raw,
+                deadline,
+            } => NetCall::ResolveTimed {
+                host: loan(host)?,
+                raw: loan(raw)?,
+                deadline: value(deadline)?,
+            },
             Self::Deadline { timeout } => NetCall::Deadline {
                 timeout: value(timeout)?,
             },
@@ -454,9 +467,9 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
                 family_port,
                 deadline,
             } => vec![high, low, family_port, deadline],
-            Self::AcceptTimed { deadline, .. } | Self::ReceiveFromTimed { deadline, .. } => {
-                vec![deadline]
-            }
+            Self::AcceptTimed { deadline, .. }
+            | Self::ReceiveFromTimed { deadline, .. }
+            | Self::ResolveTimed { deadline, .. } => vec![deadline],
             Self::ReadTimed {
                 start,
                 end,
@@ -502,7 +515,10 @@ impl<L: Copy, V: Copy> NetCall<L, V> {
             Self::LocalAddr { handle, raw }
             | Self::Read { handle, raw }
             | Self::PeerAddr { handle, raw }
-            | Self::Resolve { host: handle, raw } => vec![handle, raw],
+            | Self::Resolve { host: handle, raw }
+            | Self::ResolveTimed {
+                host: handle, raw, ..
+            } => vec![handle, raw],
             Self::Write { handle, bytes, .. }
             | Self::SendTo { handle, bytes, .. }
             | Self::WriteRange { handle, bytes, .. }
@@ -565,6 +581,7 @@ impl<L, V> NetCall<L, V> {
             Self::ReceiveFromTimed { .. } => "net.receive_from_timed ",
             Self::SendToTimed { .. } => "net.send_to_timed ",
             Self::SendTimed { .. } => "net.send_timed ",
+            Self::ResolveTimed { .. } => "net.resolve_timed ",
         }
     }
 }

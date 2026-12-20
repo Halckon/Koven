@@ -18,6 +18,10 @@
 //! `ai_canonname` 在后，BSD／macOS 相反。EAI 常量在 glibc 为负、在 macOS 为正：`libc` 未定义
 //! `EAI_ADDRFAMILY`（glibc -9，macOS 1），此处按目标系统写出，由 `resolve_tests` 用系统头文件核对。
 //! helper 不保留任何指针，不改变数组长度。
+//!
+//! SPEC-1045：入口检查、主机名复制与 `getaddrinfo` 调用拆成可复用的生成函数，失败分类与链表编码移入
+//! 内部函数 `koven.net.resolve_finish`，由 `resolve` 与带时限的 `resolve_timed`（见 [`super::resolve_timed`]）
+//! 共用，两者对同一宿主答复写出的结果逐字节相同。
 
 use super::*;
 use inkwell::values::BasicValue;
@@ -34,8 +38,8 @@ pub(super) const RESOLVE_MEMORY: i32 = -15;
 pub(super) const RESOLVE_SYSTEM: i32 = -16;
 
 /// 主机名上限：253 字节，末尾带一个点时 254 字节（`net.ko` 校验）；栈缓冲另留 NUL。
-const HOST_LIMIT: u64 = 254;
-const HOST_BUFFER: u32 = 256;
+pub(super) const HOST_LIMIT: u64 = 254;
+pub(super) const HOST_BUFFER: u32 = 256;
 /// 至多写入的不同地址数。
 pub(super) const RESOLVE_LIMIT: u64 = 64;
 
@@ -64,17 +68,16 @@ pub(super) const AI_ADDR: u64 = std::mem::offset_of!(libc::addrinfo, ai_addr) as
 pub(super) const AI_NEXT: u64 = std::mem::offset_of!(libc::addrinfo, ai_next) as u64;
 
 impl<'ctx> Natives<'ctx> {
-    /// `i64 koven.net.resolve(ptr host, i64 host_len, ptr raw, i64 raw_len)`。
-    pub(super) fn define_resolve(
+    /// `getaddrinfo` 与 `freeaddrinfo` 的声明（同名声明复用）。
+    pub(super) fn addrinfo_functions(
         &self,
         llvm: &LlvmModule<'ctx>,
-    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
-        let (int, long, byte) = (self.int, self.long, self.byte);
+    ) -> Result<(FunctionValue<'ctx>, FunctionValue<'ctx>), LlvmAdapterError> {
         let pointer = self.context.ptr_type(AddressSpace::default());
         let getaddrinfo = declare(
             llvm,
             "getaddrinfo",
-            int.fn_type(
+            self.int.fn_type(
                 &[
                     pointer.into(),
                     pointer.into(),
@@ -89,6 +92,100 @@ impl<'ctx> Natives<'ctx> {
             "freeaddrinfo",
             self.context.void_type().fn_type(&[pointer.into()], false),
         )?;
+        Ok((getaddrinfo, freeaddrinfo))
+    }
+
+    /// 参数越界（`raw_len < 19`、`host_len ≤ 0` 或 `host_len > 254`）时为真；`resolve` 与
+    /// `resolve_timed` 共用，先于任何宿主调用。
+    pub(super) fn resolve_rejected(
+        &self,
+        b: &Builder<'ctx>,
+        host_length: IntValue<'ctx>,
+        raw_length: IntValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let long = self.long;
+        let raw_short = b.build_int_compare(
+            IntPredicate::SLT,
+            raw_length,
+            long.const_int(ENDPOINT_SIZE, false),
+            "raw_short",
+        )?;
+        let host_empty = b.build_int_compare(
+            IntPredicate::SLE,
+            host_length,
+            long.const_zero(),
+            "host_empty",
+        )?;
+        let host_long = b.build_int_compare(
+            IntPredicate::SGT,
+            host_length,
+            long.const_int(HOST_LIMIT, false),
+            "host_long",
+        )?;
+        let rejected = b.build_or(raw_short, host_empty, "rejected")?;
+        Ok(b.build_or(rejected, host_long, "rejected")?)
+    }
+
+    /// 把 `host[0..host_len)` 复制到 `name` 并补 NUL（`name` 至少 [`HOST_BUFFER`] 字节，调用方已核对
+    /// 长度）。
+    pub(super) fn copy_host_name(
+        &self,
+        b: &Builder<'ctx>,
+        name: PointerValue<'ctx>,
+        host: PointerValue<'ctx>,
+        host_length: IntValue<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        b.build_memcpy(name, 1, host, 1, host_length)?;
+        let terminator = self.dynamic_slot(b, name, host_length, "host_end")?;
+        b.build_store(terminator, self.byte.const_zero())?;
+        Ok(())
+    }
+
+    /// 一次 `getaddrinfo(name, NULL, &hints, list)`：hints 写进调用方 entry 块的 `hints` 缓冲，只设
+    /// `AF_UNSPEC` 与 `SOCK_STREAM`；调用前把 `*list` 置空。返回宿主 EAI 码。
+    pub(super) fn emit_lookup(
+        &self,
+        b: &Builder<'ctx>,
+        getaddrinfo: FunctionValue<'ctx>,
+        name: PointerValue<'ctx>,
+        hints: PointerValue<'ctx>,
+        list: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let byte = self.byte;
+        b.build_store(hints, byte.array_type(ADDRINFO_SIZE).const_zero())?;
+        b.build_store(
+            self.byte_slot(b, hints, AI_FAMILY)?,
+            self.constant(libc::AF_UNSPEC),
+        )?;
+        b.build_store(
+            self.byte_slot(b, hints, AI_SOCKTYPE)?,
+            self.constant(libc::SOCK_STREAM),
+        )?;
+        b.build_store(list, pointer.const_null())?;
+        self.call(
+            b,
+            getaddrinfo,
+            &[
+                name.into(),
+                pointer.const_null().into(),
+                hints.into(),
+                list.into(),
+            ],
+            "gai_status",
+        )
+    }
+
+    /// `i64 koven.net.resolve(ptr host, i64 host_len, ptr raw, i64 raw_len)`：入口检查、一次
+    /// `getaddrinfo`，结果交给 `finish`（[`Self::define_resolve_finish`]）编码。
+    pub(super) fn define_resolve(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+        finish: FunctionValue<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (long, byte) = (self.long, self.byte);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let (getaddrinfo, _) = self.addrinfo_functions(llvm)?;
         let function = self.function(
             llvm,
             "koven.net.resolve",
@@ -103,10 +200,63 @@ impl<'ctx> Natives<'ctx> {
         let raw = param(2).into_pointer_value();
         let raw_length = param(3).into_int_value();
         let b = &self.context.create_builder();
+        let entry = self.context.append_basic_block(function, "entry");
+        let invalid = self.context.append_basic_block(function, "invalid");
+        let query = self.context.append_basic_block(function, "query");
+
+        // 参数越界：不调用宿主、不写数组。
+        b.position_at_end(entry);
+        let name = entry_alloca(b, byte.array_type(HOST_BUFFER), "host_name")?;
+        let hints = entry_alloca(b, byte.array_type(ADDRINFO_SIZE), "hints")?;
+        let list = entry_alloca(b, pointer, "addrinfo_list")?;
+        let rejected = self.resolve_rejected(b, host_length, raw_length)?;
+        b.build_conditional_branch(rejected, invalid, query)?;
+
+        b.position_at_end(invalid);
+        self.return_status(b, self.constant(INVALID_INPUT))?;
+
+        // 复制主机名并补 NUL，查询后把 EAI 码与链表交给公共编码。
+        b.position_at_end(query);
+        self.copy_host_name(b, name, host, host_length)?;
+        let status = self.emit_lookup(b, getaddrinfo, name, hints, list)?;
+        let head = b.build_load(pointer, list, "addrinfo_head")?;
+        let result = self.call(
+            b,
+            finish,
+            &[status.into(), head.into(), raw.into(), raw_length.into()],
+            "resolved",
+        )?;
+        b.build_return(Some(&result))?;
+        Ok(function)
+    }
+
+    /// `i64 koven.net.resolve_finish(i32 status, ptr list, ptr raw, i64 raw_len)`：把一次
+    /// `getaddrinfo` 的结果编码进 `raw`（`raw_len ≥ 19` 由调用方保证）。`status ≠ 0` 时按 EAI 表返回，
+    /// 不读链表；成功而链表为空时返回 Other，不释放；否则遍历、去重、写入并恰好一次 `freeaddrinfo`。
+    /// `resolve` 与 `resolve_timed` 共用，两者对同一宿主答复的结果逐字节相同。
+    pub(super) fn define_resolve_finish(
+        &self,
+        llvm: &LlvmModule<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
+        let (int, long, byte) = (self.int, self.long, self.byte);
+        let pointer = self.context.ptr_type(AddressSpace::default());
+        let (_, freeaddrinfo) = self.addrinfo_functions(llvm)?;
+        let function = self.function(
+            llvm,
+            "koven.net.resolve_finish",
+            long.fn_type(
+                &[int.into(), pointer.into(), pointer.into(), long.into()],
+                false,
+            ),
+        );
+        let param = |index: u32| function.get_nth_param(index).expect("finish parameter");
+        let status = param(0).into_int_value();
+        let head = param(1).into_pointer_value();
+        let raw = param(2).into_pointer_value();
+        let raw_length = param(3).into_int_value();
+        let b = &self.context.create_builder();
         let block = |name| self.context.append_basic_block(function, name);
         let entry = block("entry");
-        let invalid = block("invalid");
-        let query = block("query");
         let failed = block("lookup_failed");
         let walk = block("walk");
         let visit = block("visit");
@@ -124,68 +274,11 @@ impl<'ctx> Natives<'ctx> {
         let skipped = block("all_skipped");
         let other = block("host_empty_list");
 
-        // 参数越界：不调用宿主、不写数组。
         b.position_at_end(entry);
-        let name = entry_alloca(b, byte.array_type(HOST_BUFFER), "host_name")?;
-        let hints = entry_alloca(b, byte.array_type(ADDRINFO_SIZE), "hints")?;
-        let list = entry_alloca(b, pointer, "addrinfo_list")?;
         let cursor = entry_alloca(b, pointer, "addrinfo_cursor")?;
         let count = entry_alloca(b, long, "count")?;
         let index = entry_alloca(b, long, "index")?;
         let record_size = long.const_int(ENDPOINT_SIZE, false);
-        let raw_short =
-            b.build_int_compare(IntPredicate::SLT, raw_length, record_size, "raw_short")?;
-        let host_empty = b.build_int_compare(
-            IntPredicate::SLE,
-            host_length,
-            long.const_zero(),
-            "host_empty",
-        )?;
-        let host_long = b.build_int_compare(
-            IntPredicate::SGT,
-            host_length,
-            long.const_int(HOST_LIMIT, false),
-            "host_long",
-        )?;
-        let rejected = b.build_or(raw_short, host_empty, "rejected")?;
-        let rejected = b.build_or(rejected, host_long, "rejected")?;
-        b.build_conditional_branch(rejected, invalid, query)?;
-
-        b.position_at_end(invalid);
-        self.return_status(b, self.constant(INVALID_INPUT))?;
-
-        // 复制主机名并补 NUL；hints 只设地址族与 socket 类型。
-        b.position_at_end(query);
-        let slots = b.build_int_unsigned_div(raw_length, record_size, "slots")?;
-        let limit = long.const_int(RESOLVE_LIMIT, false);
-        let over = b.build_int_compare(IntPredicate::UGT, slots, limit, "over_limit")?;
-        let capacity = b
-            .build_select(over, limit, slots, "capacity")?
-            .into_int_value();
-        b.build_memcpy(name, 1, host, 1, host_length)?;
-        let terminator = self.dynamic_slot(b, name, host_length, "host_end")?;
-        b.build_store(terminator, byte.const_zero())?;
-        b.build_store(hints, byte.array_type(ADDRINFO_SIZE).const_zero())?;
-        b.build_store(
-            self.byte_slot(b, hints, AI_FAMILY)?,
-            self.constant(libc::AF_UNSPEC),
-        )?;
-        b.build_store(
-            self.byte_slot(b, hints, AI_SOCKTYPE)?,
-            self.constant(libc::SOCK_STREAM),
-        )?;
-        b.build_store(list, pointer.const_null())?;
-        let status = self.call(
-            b,
-            getaddrinfo,
-            &[
-                name.into(),
-                pointer.const_null().into(),
-                hints.into(),
-                list.into(),
-            ],
-            "gai_status",
-        )?;
         let ok = b.build_int_compare(IntPredicate::EQ, status, self.constant(0), "gai_ok")?;
         b.build_conditional_branch(ok, walk, failed)?;
 
@@ -202,9 +295,12 @@ impl<'ctx> Natives<'ctx> {
 
         // 成功却给出空链表属宿主违约：没有可释放的链表（BSD 的 freeaddrinfo 不接受空指针），直接报 Other。
         b.position_at_end(walk);
-        let head = b
-            .build_load(pointer, list, "addrinfo_head")?
-            .into_pointer_value();
+        let slots = b.build_int_unsigned_div(raw_length, record_size, "slots")?;
+        let limit = long.const_int(RESOLVE_LIMIT, false);
+        let over = b.build_int_compare(IntPredicate::UGT, slots, limit, "over_limit")?;
+        let capacity = b
+            .build_select(over, limit, slots, "capacity")?
+            .into_int_value();
         b.build_store(cursor, head)?;
         b.build_store(count, long.const_zero())?;
         let no_list = b.build_is_null(head, "no_list")?;
@@ -323,9 +419,6 @@ impl<'ctx> Natives<'ctx> {
 
         // 恰好一次 freeaddrinfo，再按结果返回。
         b.position_at_end(finish);
-        let head = b
-            .build_load(pointer, list, "addrinfo_free")?
-            .into_pointer_value();
         b.build_call(freeaddrinfo, &[head.into()], "")?;
         let total = b.build_load(long, count, "total")?.into_int_value();
         let any = b.build_int_compare(IntPredicate::SGT, total, long.const_zero(), "any")?;

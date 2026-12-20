@@ -102,6 +102,7 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "netReceiveFromTimed",
         "netSendToTimed",
         "netSendTimed",
+        "netResolveTimed",
         "stdinReadLine",
         "directoryLoad",
         "processExit",
@@ -313,6 +314,10 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
             super::StandardPrimitiveKind::NetSendToTimed,
         ),
         ("netSendTimed", super::StandardPrimitiveKind::NetSendTimed),
+        (
+            "netResolveTimed",
+            super::StandardPrimitiveKind::NetResolveTimed,
+        ),
     ] {
         assert_eq!(
             binding(name),

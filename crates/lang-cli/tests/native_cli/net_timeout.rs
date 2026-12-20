@@ -14,7 +14,8 @@
 //! `runtime::net::deadline` 的同名测试。
 //!
 //! SPEC-1044 的区间读写与 UDP 发送超时重载（`timeout_range`、`timeout_udp_send`）同一程序集：UDP 发送
-//! 正时限照常送达、非正时长立即 `TimedOut` 且对端收不到报文、输入错误先于时限。
+//! 正时限照常送达、非正时长立即 `TimedOut` 且对端收不到报文、输入错误先于时限。SPEC-1045 的带时限解析
+//! （`timeout_resolve`）同一程序集；解析本身到期的情形需要阻塞的宿主解析器，见 `net_resolve_timeout_faults`。
 //!
 //! 每个子进程都在 `bounded_iteration_run` 的 30 秒看门狗下运行，超时即杀掉子进程并失败。
 use std::{
@@ -81,6 +82,13 @@ fn connect_host_timeouts_check_the_host_first_on_both_entries() {
 #[test]
 fn udp_send_timeouts_deliver_or_send_nothing_and_check_inputs_first_on_both_entries() {
     assert_program("timeout_udp_send");
+}
+
+/// SPEC-1045：带时限解析与无时限解析结果逐个相同，非正时长立即 `TimedOut`，主机名规则先于时限，
+/// connectHost 的解析段走带时限解析后照常连上。
+#[test]
+fn timed_resolve_matches_the_untimed_resolve_and_checks_the_host_first_on_both_entries() {
+    assert_program("timeout_resolve");
 }
 
 /// 低于 100 轮 connect 超时会累积的描述符数；stdin/stdout/stderr 之外只够少量同时打开的 socket。
