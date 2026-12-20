@@ -402,6 +402,14 @@ impl Checker<'_, '_> {
             {
                 self.borrowed_cases.push(case);
             }
+            if nullable_string
+                && entry.else_span.is_some()
+                && let Some(borrow) = self
+                    .inputs
+                    .string_when_else_borrow(self.ungrouped(subject), entries)
+            {
+                self.string_when_arguments.extend(borrow.arguments);
+            }
             let ok = conditions_ok && (!can_match || self.statement(entry.body));
             self.borrowed_cases.truncate(mark);
             self.view_symbols = saved;

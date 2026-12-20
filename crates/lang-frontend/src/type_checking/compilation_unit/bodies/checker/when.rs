@@ -409,6 +409,27 @@ impl BodyChecker<'_> {
                 &body_domain,
                 entry_source_valid,
             );
+            if nullable_when.is_none()
+                && subject_completes
+                && entry.else_span.is_some()
+                && entry_source_valid
+                && body_domain.is_non_null()
+                && let (
+                    Some(subject),
+                    Some(nullable),
+                    Some(inner),
+                    Some((FlowKey::Symbol(symbol), generation)),
+                ) = (subject, subject_type, nullable_inner, subject_source)
+                && self.is_builtin(inner, BuiltinType::String)
+            {
+                self.push_string_when_frame(
+                    UnitExpressionId::new(source, subject),
+                    symbol,
+                    generation,
+                    nullable,
+                    inner,
+                );
+            }
             let mut branch_pending = false;
             let ordinary = subject_completes && !body_domain.is_empty();
             let result = self.check_loop_paths(ordinary, body_reachable, |checker| {

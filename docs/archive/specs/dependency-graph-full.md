@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，897 份）"]
+subgraph Garchive["已完成（archive，898 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -906,6 +906,7 @@ subgraph Garchive["已完成（archive，897 份）"]
   S1051["S1051<br/>可空 String 的多分支 when"]
   S1052["S1052<br/>v1 成员接收者的原生读取与调用"]
   S1053["S1053<br/>v1 可恢复表达式的短路与清理"]
+  S1057["S1057<br/>可空字符串多分支匹配中的非空读取"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3375,6 +3376,7 @@ S1041 --> S1042
 | SPEC-1051 | archive | [1051-nullable-string-when.md](1051-nullable-string-when.md) |
 | SPEC-1052 | archive | [1052-v1-member-receivers.md](1052-v1-member-receivers.md) |
 | SPEC-1053 | archive | [1053-v1-fallible-expressions.md](1053-v1-fallible-expressions.md) |
+| SPEC-1057 | archive | [1057-v1-nullable-string-narrowing.md](1057-v1-nullable-string-narrowing.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |

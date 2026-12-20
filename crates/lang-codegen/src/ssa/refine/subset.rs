@@ -119,6 +119,8 @@ struct Checker<'i, 'a> {
     view_symbols: BTreeSet<UnitSymbolId>,
     borrowed_cases: Vec<super::borrowed_box::Case>,
     string_when_reads: BTreeSet<UnitExpressionId>,
+    /// Multi-arm String matches grant access only to checked shared arguments.
+    string_when_arguments: BTreeSet<UnitExpressionId>,
 }
 
 fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> (bool, bool) {
@@ -160,6 +162,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
+        string_when_arguments: BTreeSet::new(),
     };
     if let RefineBody::Lambda(parent) = &inputs.body
         && parent.environment.is_some()
@@ -477,6 +480,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
         string_when_reads: BTreeSet::new(),
+        string_when_arguments: BTreeSet::new(),
     }
 }
 

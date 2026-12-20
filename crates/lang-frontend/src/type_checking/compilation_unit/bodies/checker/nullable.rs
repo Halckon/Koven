@@ -113,6 +113,8 @@ impl BodyChecker<'_> {
         if *inner != narrowed_type || active_type != narrowed_type {
             return;
         }
+        let string_when_subject =
+            self.record_nullable_when_use(source, expression, symbol, declared_type, narrowed_type);
         self.parts
             .nullable
             .non_null_uses
@@ -121,8 +123,8 @@ impl BodyChecker<'_> {
                 symbol,
                 declared_type,
                 narrowed_type,
+                string_when_subject,
             ));
-        self.record_nullable_when_use(source, expression, symbol, declared_type, narrowed_type);
     }
 
     fn record_null_comparison(&mut self, source: SourceUnitId, expression: ExpressionId) {
