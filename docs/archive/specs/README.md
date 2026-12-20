@@ -281,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 902 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 904 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1138,3 +1138,5 @@
 - [SPEC-1080](1080-v2-selected-capture.md)：V2 选择闭包的捕获来源与借用结束
 - [SPEC-1088](1088-v2-field-copy-order.md)：V2 字段复制与后续嵌套实参的次序
 - [SPEC-1089](1089-v2-assignment-evaluation.md)：V2 整根替换时右值错误的诊断次序
+- [SPEC-1093](1093-v2-nested-field-call-prefix.md)：V2 嵌套调用前的字段移出首错
+- [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理

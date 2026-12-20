@@ -20,12 +20,14 @@
 - [整根替换](../../crates/lang-frontend/src/ownership_checking/kernel_projection/write.rs)按求值次序检查右值和目标。借用仍存续时，投影分别提供目标名和右值区间。右值已被拒绝时，[组合判定](../../crates/lang-frontend/src/ownership_checking/kernel_projection/verdict.rs)保留该次拒绝，右值成功才采用目标处的冲突。联合路径恢复区分无需回边即可到达的首轮和后续各轮，沿用同一份状态预算。未标记的中立输入维持原判序。
 - [选择闭包](../../crates/lang-frontend/src/ownership_checking/kernel_projection/selection.rs)只展开两个具名环境的直接二选一。每个环境共享捕获一个可跟踪根。签名与名称必须来自同一轮解析，遇到可绕过消费的提前退出或无出口循环时保守退出。分支入口关闭未选捕获，选中捕获保留到同文件同步消费结束。按函数值形参和静态调用点核对直接调用或以同一整数参数、递增阈值保护的调用。原样返回选中闭包时核对 L0137 及形成位置。所选环境结束只在影子图中推导，正式动作表没有新增动态来源。
 - 同根的前序实参已进入调用时，[可确定身份的一级字段](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments.rs)与移动专属元素的移出尝试随 `CallUnit` 按实参顺序检查。字段区分兄弟与重叠，借用根受原移出限制。自有根上的重叠冲突优先于禁止移出。失败的字段移出不保留整根，不能遮盖前面仍存续的借用。嵌套调用只继承求值期间仍活跃的持有。根名或字段名用于定位不可用，完整实参用于定位重叠借用的来源。已知为临时值的直接容器 `size` 在此前只有共享访问时即时读取。整根资源清理、独立移动来源查询和离线整根实参核对均不接收字段或元素移出。
+- [嵌套实参](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments/nested.rs)仅在同根整值交付或字段独占之后存在必败的字段移出、每个前序操作数都可核对时，把末项一元直调中的访问留在原权限序列。末项须产生自有的 Copyable 结果，且无转换、隐式接收者或其他控制流。该序列只用于核对首错和来源，不能充当内外两次调用的声明、借用结束或清理证据。
 - 全仓门禁核对最低一致函数数、已知范围外的路径、函数、原因和次数，以及整文件退化为无报告、未对照或空报告的情况。已登记的早期失败夹具和常量单元单列。已产出对照报告但 `check` 退出 2 的文件单列为 `exit_2_with_report`，仍参与影子计数。门禁无法单独检测文件删除或文件内少数函数遗漏后被其他新增函数抵消。
 - 循环次序检查只借用外层和每个 lambda 的输入图。各次查询独立计算静音循环头、首轮拒绝和回边位置。开销见[单图测量](../../scripts/loan_kernel/phase2_replay/README.md)。
 - [直线调用离线重放](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)先核验同一轮调用图，再按顺序对照单文件样例的全部错误、主区间、冲突或移出来源和选中形参。该实验限于直接调用和整根移动，线上影子仍只匹配首个拒绝。
 - [条件交付重放](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs)按实际目标声明、调用位置和入口构造点区分两臂的资源实例。条件清理延后时，E2 可能仍发布部分动作。[双根样例](../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko)在公共返回点只发布无条件根的普通清理。[准入核对](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/prepared.rs)和[实际 SSA 核对](../../crates/lang-codegen/src/ssa/lower_frontend_resource_deinit_tests_prepared_partial_resource.rs)分别消费同一源码。它们只在测试中运行。
 - [单层循环资源交付](../../scripts/loan_kernel/phase2_replay/tests/resource_trace/iteration.rs)从两项布尔参数和更新次序独立求出零、一、两轮的可达返回。每次初始化按构造位置和执行轮次区分实例，交给直接函数的实例退出调用方清理。核对轮末和函数出口的逆序析构，并用[路径解释器](../../scripts/loan_kernel/rust/tests/support/flow_paths.rs)反查静态清理和标志写入。此证明要求界内路径能覆盖每一个静态清理点和占用状态。正式动作只按静态位置对照。
-- [布尔短路交付](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/short_circuit.rs)接受独立短路表达式或不可变、非空布尔局部的直接初始化，右侧调用按值接收一个具名资源。初始化结果不占用资源槽，结果再次控制分支的形状不在此范围。离线重放先核对实际返回类型为 Boolean，再用 `CallUnit` 记录调用方的权限和交付。求值路径交付一次，跳过路径保留两个实例并逆序释放。两条路径都不能据此获得正式 Refine 准入。
+- [布尔短路交付](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/short_circuit.rs)接受独立短路表达式或不可变、非空布尔局部的直接初始化，右侧调用按值接收一个具名资源。初始化结果不占用资源槽。离线重放先核对实际返回类型为 Boolean，再用 `CallUnit` 记录调用方的权限和交付。求值路径交付一次，跳过路径保留两个实例并逆序释放。两条路径都不能据此获得正式 Refine 准入。
+- [短路条件直接控制 if](../../scripts/loan_kernel/phase2_replay/tests/resource_trace/guard.rs)时，按同轮已选声明的布尔字面量和入口形参两值确定真臂是否执行。B05 按布尔值求路径，B06 按右侧交付是否发生筛选路径。两者须在两条可达路径上逐项一致，完整的四条结构路径另用于检查清理计划。即使真臂不可达，正式表中仍有两处静态交付，两个条件分别延后，普通析构表为空。
 
 ## 实现与测试位置
 
