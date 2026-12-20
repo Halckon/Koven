@@ -1177,3 +1177,5 @@
 - [SPEC-1121](1121-v1-nested-elvis-map-safe-call-field.md)：嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影
 - [SPEC-1122](1122-v1-copyable-char-nominal-nullable-when.md)：可空 Char 与 Copyable 值类/枚举的 null/else when 窄化
 - [SPEC-1123](1123-v1-copyable-value-class-param-safe-member.md)：Copyable 值类形参的安全成员访问（`p?.field`）
+- [SPEC-1124](1124-v1-constructor-null-literal-expected-nullable.md)：构造器实参 null 字面量的期望可空类型传播
+- [SPEC-1125](1125-v1-floating-nullable-multi-arm-when.md)：浮点与可空浮点（Float?/Double?）多分支等值 when
