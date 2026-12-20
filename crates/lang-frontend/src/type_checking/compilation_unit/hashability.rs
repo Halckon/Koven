@@ -244,7 +244,7 @@ pub(super) fn is_hashable_type<'a>(
     }
 }
 
-/// 共享字段和载荷遍历。Copyable 值类额外支持浮点、可空标量与枚举内联值类的比较。
+/// 共享字段和载荷遍历。Copyable 值类额外支持浮点、可空字段与枚举内联值类的比较。
 fn supports_structural_capability<'a>(
     types: &UnitTypeTable,
     ty: UnitTypeId,
@@ -302,11 +302,16 @@ fn supports_structural_capability<'a>(
                 }
             }
             Some(UnitTypeKind::Nullable(inner)) if context == PayloadContext::ValueClass => {
-                if !*copyable_equality
-                    || !matches!(types.get(*inner), Some(UnitTypeKind::Builtin(builtin))
-                        if enum_scalar(*builtin) || floating(*builtin))
-                {
+                if !*copyable_equality {
                     return false;
+                }
+                match types.get(*inner) {
+                    Some(UnitTypeKind::Builtin(builtin))
+                        if enum_scalar(*builtin) || floating(*builtin) => {}
+                    // Presence is compared separately. The stored value still needs the
+                    // same concrete field and enum payload checks as a present sibling.
+                    Some(UnitTypeKind::Nominal { .. }) => fields.push((*inner, context)),
+                    _ => return false,
                 }
             }
             Some(UnitTypeKind::Nominal {

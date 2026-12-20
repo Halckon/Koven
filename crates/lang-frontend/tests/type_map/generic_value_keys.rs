@@ -37,6 +37,24 @@ fn concrete_enum_fields_preserve_equatable_signatures_and_calls() {
 }
 
 #[test]
+fn nullable_nominal_fields_share_the_equatable_bound_of_their_stored_value() {
+    // A closed Row can already compare these fields directly, including missing payloads.
+    let source = r#"
+        value class Point(val x: Double)
+        value class Cell<T>(val value: T)
+        enum class Tag { Code(n: Long), Empty }
+        enum class Reading { Found(p: Point), Missing }
+        value class Row(val point: Point?, val cell: Cell<Double>?, val tag: Tag?, val reading: Reading?, val flag: Boolean)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        class Holder<T: Equatable>(val item: T)
+        fun compare(x: Holder<Row>, y: Row): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
 fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
     let source = r#"
         value class Measure(val weight: Double)
@@ -44,9 +62,12 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
         enum class Choice { Present(value: Float), Missing }
         enum class Tag<T> { Item(value: T), Empty }
         value class Labelled(val tag: Tag<Int>, val label: String)
+        value class Number(val n: Int)
+        value class Optional(val value: Number?)
         fun <K: Hashable> hashed(key: K): Unit {}
         fun <T: Equatable> compare(x: T): Boolean = x == x
         fun badMap(table: Map<Measure, Int>): Unit {}
+        fun badOptional(table: Map<Optional, Int>, item: Optional): Unit { hashed(item) }
         fun invalid(measure: Measure, named: Named, choice: Choice, labelled: Labelled): Unit {
             hashed(measure)
             compare(named)
@@ -57,7 +78,9 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
-        let expected = ["Measure", "measure", "named", "choice", "labelled"];
+        let expected = [
+            "Measure", "Optional", "item", "measure", "named", "choice", "labelled",
+        ];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {
             assert_eq!(diagnostic.code().to_string(), "L0161");
@@ -71,6 +94,9 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
     for (declaration, field) in [
         ("", "IntRange?"),
         ("", "String?"),
+        ("value class C(val text: String)", "C?"),
+        ("enum class E { Item(x: Float), Empty }", "E?"),
+        ("enum class E<T> { Item(x: T), Empty }", "E<Float>?"),
         ("enum class E { Item(x: Float), Empty }", "E"),
         ("enum class E<T> { Item(x: T), Empty }", "E<Float>"),
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),

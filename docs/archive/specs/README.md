@@ -1147,3 +1147,4 @@
 - [SPEC-1067](1067-v1-thread-capture-shadow.md)：跨线程移动闭包的捕获能力影子判定
 - [SPEC-1072](1072-v1-nullable-unit-element-writes.md)：顺序集合的可空 Unit 元素写入
 - [SPEC-1071](1071-v1-nested-scalar-elvis.md)：可空标量的嵌套 Elvis 回退
+- [SPEC-1075](1075-v1-optional-equatable-fields.md)：含可空值类或枚举字段的等值上界
