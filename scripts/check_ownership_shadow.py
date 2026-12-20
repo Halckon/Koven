@@ -3,10 +3,11 @@
 
 对 git 跟踪的每个用户 `.ko`（标准库源码除外）在 `KOVEN_OWNERSHIP_SHADOW=1` 下运行
 `kovenc check`，汇总影子报告。任何分歧（静默丢失、内核更严、区间不同、内核失败）、进程崩溃、
-报告格式与计数不符，或整个语料没有对照到任何函数时失败。范围外与前端不支持只计数。
+报告格式与计数不符，或整个语料没有对照到任何函数时失败。全仓语料按文件的对照状态、范围外函数身份和实际一致数防止覆盖回退。
 """
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import os
@@ -22,12 +23,107 @@ SUMMARY = re.compile(
 )
 NOT_COMPARED = "not compared (no ordinary ownership check ran)"
 # 逐函数行：`<文件:行:列> <函数名> <结论> ...`；分歧结论见 lang-cli 的 ownership_shadow::render。
-DIVERGENCE_KINDS = ("silent-loss", "kernel-stricter", "span-differs", "kernel-failed")
+DIVERGENCE_KINDS = (
+    "silent-loss",
+    "kernel-stricter",
+    "span-differs",
+    "code-differs",
+    "conflict-differs",
+    "kernel-failed",
+)
 STANDARD_SOURCES = "crates/lang-std/"
 # `kovenc check` 的内部或操作错误退出码（诊断为 1，panic 为 101）。
 OPERATIONAL_FAILURE = 2
 # check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
 KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
+
+# SPEC-1073 的 2359 个函数，加上 SPEC-1080 的 escape 和 probe。
+MIN_AGREEMENTS = 2361
+KNOWN_EXCLUSIONS = (
+    ("crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko", "scan",
+     "general: borrowed call result outside a proven return"),
+    ("crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko", "view",
+     "general: borrowed result from an own or inout parameter"),
+)
+
+
+def _sources(groups):
+    return {f"{directory}/{stem}.ko" for directory, stems in groups.items() for stem in stems.split()}
+
+
+# 按目录列单文件入口的确切文件名（省略 .ko），不豁免同目录的新文件。
+# 包路径不符时在装配阶段停止。其余早期诊断及常量单元能进入前端，但不运行普通所有权检查。
+KNOWN_SKIPS = {
+    "no_report": _sources({
+        "crates/lang-cli/tests/fixtures/concrete-generic-value": "copyable move_only",
+        "crates/lang-cli/tests/fixtures/project_basic_ownership":
+            "ConstantEntry Deferred Entry InvalidConstant MovedA MovedZ TypedA TypedZ UnusedConstant "
+            "UsedConstants",
+        "crates/lang-codegen/tests/fixtures/unit-enum-regression-0321": "enum_payload_guide",
+        "crates/lang-codegen/tests/fixtures/unit-generic-enum-0321": "two_instances",
+        "crates/lang-frontend/tests/fixtures": "legacy-receiver-entry",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-file-pass": "multiple-declarations",
+        "crates/lang-frontend/tests/fixtures/phase6/formatter-pass": "complete-file",
+        "editors/textmate/tests": "highlight",
+        "editors/tree-sitter/test/fixtures": "recovery representative",
+        "scripts/loan_kernel/differential_cases/wrapper-origin-project": "Caller",
+    }),
+    "not_compared": _sources({
+        "conformance/probes":
+            "p01_int_print p23_global_var p43_if_join_any q12_companion_const r01_bogus_member "
+            "r02_bogus_member_str s04_question_on_nullable v02_assign_chain v04_stmt_if_mixed "
+            "y02_take_no_import z01_neg_invalid_int_suffix z03_neg_box_ordinary_class "
+            "z04_neg_destructure_discard z05_neg_redeclare_result z15_const_double z19_neg_char_to_int "
+            "z20_neg_discard_result z21_neg_missing_return z30_neg_equatable_ordinary_class "
+            "z35_neg_destructure_non_value",
+        "conformance/programs/text_log_summary": "main",
+        "crates/lang-cli/tests/fixtures/control-join-0326": "mixed_if mixed_when",
+        "crates/lang-cli/tests/fixtures/final-type-admission-deferred": "any_value_representation",
+        "crates/lang-cli/tests/fixtures/kovenc-test/tests/audit": "count_test",
+        "crates/lang-cli/tests/fixtures/local-workspace/apps/audit/src/audit": "Main",
+        "crates/lang-cli/tests/fixtures/local-workspace/apps/report/src/report": "Main",
+        "crates/lang-cli/tests/fixtures/log-stats/src/logs": "main",
+        "crates/lang-cli/tests/fixtures/log-stats/tests/logs": "aggregate_test",
+        "crates/lang-cli/tests/fixtures/single_file_analysis":
+            "const_move const_typed lexer names parser success typed unicode",
+        "crates/lang-codegen/tests/fixtures/c5_unused_result_local": "caller",
+        # 单文件缺少两个 import；ownership_shadow_cli 另外核对项目中的三个函数。
+        "crates/lang-codegen/tests/fixtures/abi01_same_basename_generics/app-src/app": "Entry",
+        "crates/lang-codegen/tests/fixtures/map-word-frequency-0295/known-boundary/src/q": "main",
+        "crates/lang-codegen/tests/fixtures/net0_c5": "borrowed_receiver_caller",
+        "crates/lang-frontend/tests/fixtures/final-admission-static-recovery-0323":
+            "p16_result_q result_minimal",
+        "crates/lang-frontend/tests/fixtures/final-type-admission-0319":
+            "invalid_integer_for r01_bogus_member r02_bogus_member_str s04_question_on_nullable",
+        "crates/lang-frontend/tests/fixtures/phase1/lexer-pass": "basic",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-block-pass": "destructuring sequence",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-declaration-pass":
+            "callable-parameters constant function-block",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-expression-pass": "call-arguments precedence",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-file-pass":
+            "class-family control-flow error-propagation",
+        "crates/lang-frontend/tests/fixtures/phase1/parser-lambda-pass": "basic destructuring",
+        "crates/lang-frontend/tests/fixtures/phase2/name-pass": "forward-and-generic",
+        "crates/lang-frontend/tests/multifile_type_checking/package_dispatch_controls/q": "consumer",
+        "crates/lang-frontend/tests/ownership_constants/fixtures":
+            "aborting-binary-left owned-constant-return owned-literal-return",
+        "editors/textmate/tests": "reserved",
+        "editors/textmate/tests/corpus":
+            "character-recovery declarations interpolation-recovery interpolation mode-expressions "
+            "multiline-modes soft-names string-recovery unfinished-comment unfinished-interpolation "
+            "unicode-crlf",
+        "editors/tree-sitter/test/fixtures": "reserved",
+        "scripts/loan_kernel/differential_cases/wrapper-origin-project": "Observe",
+        "scripts/loan_kernel/differential_cases/wrapper-origin-project/src/app": "Wrap",
+        "scripts/tests/fixtures/t1_acceptance":
+            "borrowed_capture closed_receiver drain_cloned_senders explicit_join implicit_join join_twice "
+            "last_sender rc_capture worker_abort",
+    }),
+    "empty": _sources({
+        "crates/lang-frontend/tests/fixtures/phase1/parser-declaration-fail": "empty",
+        "crates/lang-frontend/tests/fixtures/phase2/type-pass": "nominal-interfaces",
+    }),
+}
 
 
 @dataclass
@@ -53,6 +149,31 @@ class Totals:
     frontend_unsupported: int = 0
     not_compared: int = 0
     no_report: int = 0
+    exclusions: list[tuple[str, str, str]] = field(default_factory=list)
+    skipped: list[tuple[str, str, int]] = field(default_factory=list, repr=False)
+    exit_2_with_report: list[str] = field(default_factory=list)
+
+
+def coverage_failures(totals, root=ROOT):
+    """仅对固定的全仓输入核对覆盖，单个程序的对照不套用语料规模。"""
+    failures = []
+    if totals.agree < MIN_AGREEMENTS:
+        failures.append(f"shadow coverage dropped: agree={totals.agree}, minimum={MIN_AGREEMENTS}")
+    if totals.frontend_unsupported:
+        failures.append(f"new frontend unsupported functions: {totals.frontend_unsupported}")
+    for path, status, code in totals.skipped:
+        if path in KNOWN_SKIPS[status]:
+            continue
+        # 前端 Phase 1/2 负例已有同名诊断黄金。Phase 3 负例仍需参与所有权对照。
+        if (code == 1 and status != "empty" and path not in KNOWN_SKIPS["empty"]
+                and re.fullmatch(r"crates/lang-frontend/tests/fixtures/phase[12]/[^/]+-fail/[^/]+\.ko", path)
+                and (root / path).with_suffix(".diag").is_file()):
+            continue
+        failures.append(f"{path}: missing shadow comparison ({status}, exit {code})")
+    extra = Counter(totals.exclusions) - Counter(KNOWN_EXCLUSIONS)
+    for path, name, reason in sorted(extra.elements()):
+        failures.append(f"{path}: {name} newly out of scope: {reason}")
+    return failures
 
 
 def parse(stderr):
@@ -136,16 +257,24 @@ def check(cli, files, root, jobs=1):
             continue
         if report is None:
             totals.no_report += 1
+            totals.skipped.append((name, "no_report", result.returncode))
             continue
         if report.not_compared:
             totals.not_compared += 1
+            totals.skipped.append((name, "not_compared", result.returncode))
             continue
+        # 已有所有权报告的文件仍参与对照，另列 check 未成功的操作错误。
+        if result.returncode == OPERATIONAL_FAILURE:
+            totals.exit_2_with_report.append(name)
+        if not report.functions:
+            totals.skipped.append((name, "empty", result.returncode))
         totals.functions += report.functions
         totals.agree += report.agree
         totals.out_of_scope += report.out_of_scope
+        totals.exclusions.extend((name, function, reason) for function, reason in report.scoped)
         totals.frontend_unsupported += report.frontend_unsupported
         failures.extend(f"{name}: {line}" for line in report.divergences)
-    if totals.functions == 0:
+    if totals.agree == 0 and not failures:
         failures.append("shadow comparison checked no function; the switch or report is broken")
     return totals, failures
 
@@ -168,11 +297,15 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     totals, failures = check(arguments.cli.resolve(strict=True), tracked_sources(ROOT), ROOT,
                              arguments.jobs)
+    failures.extend(coverage_failures(totals))
     print(
         f"ownership shadow: files={totals.files} functions={totals.functions} agree={totals.agree} "
         f"out_of_scope={totals.out_of_scope} frontend_unsupported={totals.frontend_unsupported} "
-        f"not_compared={totals.not_compared} no_report={totals.no_report} divergences_or_errors={len(failures)}"
+        f"not_compared={totals.not_compared} no_report={totals.no_report} divergences_or_errors={len(failures)} "
+        f"exit_2_with_report={len(totals.exit_2_with_report)}"
     )
+    for name in totals.exit_2_with_report:
+        print(f"NOTE {name}: kovenc check exited 2 with a shadow report")
     for failure in failures:
         print(f"FAIL {failure}")
     raise SystemExit(1 if failures else 0)

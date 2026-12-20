@@ -1,7 +1,5 @@
-//! 顺序容器元素的独占借用实参 `&container[i]`（剩余分组 5）。Guide 12：`mutate(&container[i])`
-//! 对 Array 与 MutableList 合法，元素 place 绑定到 receiver 有效期。投影成容器根的 Inout 借用。
-//! 同一调用中同根的多个元素按逻辑索引区分（前端接受 `mut2(&xs[0], &xs[1])`），根级模型无法表达，
-//! 报告范围外。期望值逐例经前端（`analyze_basic_unit_ownership`）核对。
+//! 顺序容器元素实参。SPEC-1054 在同一调用内按逻辑索引区分直接名称根的元素。
+//! 根的可用性、调用期间的共享借用及已有整根借用仍需检查。
 mod general_input;
 // 共享宿主的其余辅助函数供其他投影使用。
 #[allow(dead_code)]
@@ -38,7 +36,7 @@ fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
 }
 
 #[test]
-fn element_borrows_take_the_container_exclusively() {
+fn element_borrows_check_root_availability_and_active_loans() {
     for (function, expected) in [
         (
             "fun f() { var xs = mutableListOf(Res(1)); mut(&xs[0]) }",
@@ -83,14 +81,8 @@ fn element_borrows_take_the_container_exclusively() {
 }
 
 #[test]
-fn element_borrows_beyond_the_root_model_stay_out_of_scope() {
+fn unproven_element_borrows_stay_out_of_scope() {
     for function in [
-        // 前端接受 `val` 局部的元素独占借用，Guide 10 的 mutable place 只含 `var` 与 Inout 根。
-        "fun f() { val xs = mutableListOf(Res(1)); mut(&xs[0]) }",
-        // 同一调用中同根的其他实参：前端按逻辑索引区分元素。
-        "fun f() { var xs = mutableListOf(Res(1)); mut2(&xs[0], &xs[1]) }",
-        "fun f() { var xs = mutableListOf(Res(1)); mut2(&xs[0], &xs[0]) }",
-        "fun f() { var xs = mutableListOf(Res(1)); mutl(&xs[0], xs[1]) }",
         // 下标触及跟踪值，求值顺序未建模。
         "fun f() { var xs = mutableListOf(Res(1)); mut(&xs[lkl(xs)]) }",
         // 下标没有正常后继（Nothing 调用、各臂都跳转）：前端不再检查冲突与之后的移出（复审）。
@@ -111,6 +103,39 @@ fn copyable_tracked_index_is_projected_unless_exclusively_reserved() {
         Ok(None)
     );
     assert!(
-        projected("fun f() { var xs = mutableListOf(Res(1)); var i = 0; mutni(&i, xs[i]) }").is_err()
+        projected("fun f() { var xs = mutableListOf(Res(1)); var i = 0; mutni(&i, xs[i]) }")
+            .is_err()
     );
+}
+
+#[test]
+fn same_call_uses_logical_indices_even_on_immutable_bindings() {
+    for (call, rejection) in [
+        ("mut2(&xs[0], &xs[1])", None),
+        ("mutl(&xs[0], xs[1])", None),
+        ("mut2(&xs[0], &xs[0])", Some("&")),
+        ("mut2(&xs[1], &(xs)[(+0x1)])", Some("&")),
+        ("mut2(&xs[0], &xs[i])", Some("&")),
+        ("mutl(&xs[1], xs[1])", Some("xs[1]")),
+    ] {
+        let source =
+            format!("{PRE}fun f(i: Int) {{ val xs = mutableListOf(Res(1), Res(2)); {call} }}");
+        let projection = project(&source, "f").unwrap_or_else(|e| panic!("{call}: {e}"));
+        assert!(projection.tracked > 0);
+        match (projection.check(), rejection) {
+            (Ok(()), None) => {}
+            (
+                Err(Failure::Reject {
+                    code: "LOAN_CONFLICT",
+                    span,
+                    ..
+                }),
+                Some(at),
+            ) => {
+                assert_eq!(span.start, source.rfind(at).unwrap(), "{call}");
+                assert_eq!(&source[span.start..span.end], at, "{call}");
+            }
+            (actual, _) => panic!("{call}: {actual:?}"),
+        }
+    }
 }

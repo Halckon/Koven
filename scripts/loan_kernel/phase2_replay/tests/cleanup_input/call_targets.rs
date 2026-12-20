@@ -147,7 +147,9 @@ impl SourceCalls {
             if !matches!(input.callees[*callee].as_slice(), [p] if p.mode == Mode::Own && p.ty == expected.parameter_type)
                 || input.types.get(expected.parameter_type) != Some(&TypeClass::LexicalResource)
                 || input.locals.get(expected.local).map(|l| l.ty) != Some(expected.parameter_type)
-                || !matches!(arguments.as_slice(), [arg] if arg.local == expected.local && arg.span == expected.operand)
+                || !matches!(arguments.as_slice(), [arg] if arg.local == expected.local
+                    && arg.span == expected.operand && arg.field.is_none() && arg.element.is_none()
+                    && !arg.receiver && arg.name.is_none())
             {
                 return Err(format!(
                     "projected call signature or operand differs from Phase 2 at {start}..{end}"

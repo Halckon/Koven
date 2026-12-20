@@ -1,5 +1,5 @@
 //! 单块正常返回没有合流。沿实际检查次序记录每个空槽最近一次成功交付的位置。
-use super::{FlowEvent, FlowPass, FlowState, validate_flow_input, visit_block};
+use super::{FlowEvent, FlowPass, FlowState, validate_move_only_flow, visit_block};
 use crate::{
     Failure,
     input::{Block, Edge, Input, LocalId, Span},
@@ -25,7 +25,7 @@ pub struct LinearRejection {
 /// 按语句和实参求值顺序返回全部拒绝，失败实参不建立借用或移走值，后续实参继续检查。
 /// 结构或存储错误使整次查询失败。旧的首错查询仍按源码区间选取。
 pub fn linear_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
-    validate_flow_input(input)?;
+    validate_move_only_flow(input, true)?;
     let [
         block @ Block {
             edge: Edge::Return, ..

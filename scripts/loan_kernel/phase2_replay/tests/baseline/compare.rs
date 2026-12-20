@@ -62,6 +62,15 @@ pub(crate) fn compare_unit_diagnostics<P: Into<Option<Span>>>(
             .into_result()
             .map_err(|_| "incomplete basic Phase 2 facts")?;
 
+    compare_observed(owned, id, expected)
+}
+
+/// 调用方已经取得同轮所有权结果时，保留其诊断原序和全部标签。
+pub(crate) fn compare_observed<P: Into<Option<Span>>>(
+    owned: lang_frontend::ownership_checking::CompilationUnitOwnership,
+    id: SourceId,
+    expected: impl ExactSizeIterator<Item = (&'static str, Span, Span, P)>,
+) -> Result<Comparison, String> {
     let location = |span: SourceSpan| (span.source_id(), host::bytes(span));
     let actual = owned.diagnostics();
     let count = actual.len();

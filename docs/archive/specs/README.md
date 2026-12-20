@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 895 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 955 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1137,6 +1137,28 @@
 - [SPEC-1040](1040-ownership-shadow-mutating-capture-exclusive-uses.md)：可变捕获在 lambda 体内的独占借用与字段/下标写入投影
 - [SPEC-1041](1041-ownership-shadow-immutable-and-shared-capture-assign.md)：不可变或共享捕获槽在 lambda 体内的直接赋值投影
 - [SPEC-1042](1042-ownership-shadow-copyable-index-and-copy-destructure.md)：Copyable 跟踪槽只读下标与 Copy 模式结构解构投影
+- [SPEC-1083](1083-kernel-shadow-readiness.md)：所有权内核影子对照与 V2 接管前评估
+- [SPEC-1046](1046-v2-checked-calls.md)：V2 调用构图与迁移前实验
+- [SPEC-1048](1048-v2-loan-cleanup.md)：V2 调用借用与资源清理对照
+- [SPEC-1049](1049-v2-shadow-origins.md)：V2 借用返回与闭包捕获的影子覆盖
+- [SPEC-1054](1054-v2-element-access.md)：V2 顺序容器元素访问的影子对照
+- [SPEC-1058](1058-v2-call-evaluation.md)：V2 调用的短路求值与局部返回来源
+- [SPEC-1061](1061-v2-conditional-handoff.md)：V2 条件交付的调用目标与资源路径核对
+- [SPEC-1064](1064-v2-prepared-resource-evidence.md)：V2 条件资源的实际 SSA 与离线路径对照
+- [SPEC-1066](1066-v2-indexed-arguments.md)：V2 借用返回调用中的下标实参
+- [SPEC-1068](1068-v2-held-call-order.md)：V2 影子调用中已持有借用与实参首错次序
+- [SPEC-1070](1070-v2-short-circuit-delivery.md)：V2 布尔短路右侧的资源交付
+- [SPEC-1073](1073-v2-field-call-order.md)：V2 同调用借用后移出字段的首错
+- [SPEC-1079](1079-v2-loop-resource-handoffs.md)：V2 循环逐轮资源交付与清理
+- [SPEC-1086](1086-v2-short-circuit-initializer.md)：V2 短路初始化中的资源交付与清理
+- [SPEC-1078](1078-v2-held-field-prefix.md)：V2 持有借用与字段前缀的移出判定
+- [SPEC-1080](1080-v2-selected-capture.md)：V2 选择闭包的捕获来源与借用结束
+- [SPEC-1088](1088-v2-field-copy-order.md)：V2 字段复制与后续嵌套实参的次序
+- [SPEC-1089](1089-v2-assignment-evaluation.md)：V2 整根替换时右值错误的诊断次序
+- [SPEC-1093](1093-v2-nested-field-call-prefix.md)：V2 嵌套调用前的字段移出首错
+- [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理
+- [SPEC-1097](1097-v2-indexed-field-origin.md)：V2 带下标的借用返回与前序字段移出
+- [SPEC-1098](1098-v2-selected-shared-roots.md)：V2 选择闭包的多根共享捕获
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
 - [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力

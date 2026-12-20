@@ -75,7 +75,11 @@ impl FlowState {
         let open = |id: LocalId| self.storage[id] == Availability::Present;
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
-            Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
+            Op::StorageDead(id)
+            | Op::Init(id)
+            | Op::ReplaceFresh(id)
+            | Op::Move(id)
+            | Op::MoveCapture(id) => open(*id),
             Op::ThreadCapture { local, .. } => open(*local),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
@@ -105,6 +109,55 @@ enum FlowEvent {
 
 fn keep_first(first: &mut Option<Rejection>) -> impl FnMut(usize, Rejection) + '_ {
     |_, diagnostic| *first = Some(first.map_or(diagnostic, |previous| previous.min(diagnostic)))
+}
+
+/// 投影先求值右侧，再提交整根替换。跨块时汇合块可能比右值的某个分支先被访问，
+/// 暂存已登记的目标冲突，等可达块检查结束再决定是否采纳。
+struct EvaluationOrder {
+    first: Option<Rejection>,
+    replacements: Vec<(Span, Span, Option<Rejection>)>,
+}
+
+impl EvaluationOrder {
+    fn new(input: &Input, replacements: &[(Span, Span)]) -> Self {
+        Self {
+            first: None,
+            replacements: replacements
+                .iter()
+                .filter(|(name, rhs)| {
+                    name.end <= rhs.start && rhs.start < rhs.end && rhs.end <= input.source_len
+                })
+                .map(|&(name, rhs)| (name, rhs, None))
+                .collect(),
+        }
+    }
+
+    fn report(&mut self, block: &Block, index: usize, error: Rejection) {
+        if error.2 == "LOAN_CONFLICT"
+            && matches!(block.statements[index].op, Op::ReplaceFresh(_))
+            && let Some((_, _, target)) = self
+                .replacements
+                .iter_mut()
+                .find(|(name, ..)| *name == error.0)
+        {
+            keep_first(target)(index, error);
+        } else {
+            keep_first(&mut self.first)(index, error);
+        }
+    }
+
+    fn finish(mut self) -> Option<Rejection> {
+        // 内层替换先登记。只有本次右值中的拒绝能阻止检查目标，保留原始拒绝及持有来源。
+        for (_, rhs, target) in self.replacements {
+            if !self
+                .first
+                .is_some_and(|(at, ..)| rhs.start <= at.start && at.end <= rhs.end)
+            {
+                self.first = self.first.into_iter().chain(target).min();
+            }
+        }
+        self.first
+    }
 }
 
 fn verdict(first: Option<Rejection>) -> Result<(), Failure> {
@@ -171,10 +224,17 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
-        // 右值求值中已有拒绝的赋值，前端不再检查其目标（`finish_assignment`）：右值的操作在写入之前、
-        // 位于赋值语句区间之内，同块中这样的语句被拒绝时跳过这次写入；写入不改变状态（SPEC-1007）。
+        // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
+        if let Op::Write(place) = stmt.op
+            && place.element.is_some()
+            && let Some(name) = place.name
+            && state.values[place.local] != Availability::Present
+        {
+            emit(Rejected((name, place.local, "LOAN_UNAVAILABLE", None)));
+            continue;
+        }
+        // 右值求值中已有拒绝的赋值或捕获形成失败的实参，跳过后续目标/跨线程检查。
         // 右值跨块（`if` 表达式）时不追溯。
-        // 同理，若实参内已有捕获形成失败，则不再按更靠前的整个实参区间报跨线程交付错误。
         if matches!(stmt.op, Op::Write(_) | Op::ThreadCapture { .. })
             && rejected.borrow().iter().any(|&earlier| {
                 let inner = block.statements[earlier].span;
@@ -183,26 +243,25 @@ fn visit_block(
         {
             continue;
         }
-        // 写入的可写性是静态判定，先于借用冲突与可用性（前端 L0134 优先）。
         if let Op::Write(place) = stmt.op
-            && !loan::writable(&input.locals[place.local], place.field, false)
+            && let Some(code) = loan::write_error(&input.locals[place.local], &place)
         {
-            emit(Rejected((place.span, place.local, "LOAN_IMMUTABLE", None)));
+            emit(Rejected((place.span, place.local, code, None)));
             continue;
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭；冲突的借用局部开启（独占持有遇上已有持有，或共享
-        // 持有遇上独占持有）同样照常建立持有，宿主放置的使用与关闭才与之匹配。前端只跳过冲突的
-        // 那个操作数，这里跳过整条语句：同一调用中其余 own 实参的移动随之丢失，结论与首个诊断
-        // 不变，只是后续诊断可能比前端少。
+        // 持有遇上独占持有）同样照常建立持有，宿主放置的使用与关闭才与之匹配。
+        // 调用中的持有冲突交给 check_call 逐实参检查。
         if borrows::conflicts(input, state, stmt, &mut emit)
             && !matches!(stmt.op, Op::StorageDead(_) | Op::BorrowOpen { .. })
         {
             continue;
         }
         // 分量移出在冲突之后先要求根可用，再按分量与根的种类拒绝；被拒绝的移出视为未发生。
-        if let Op::MoveComponent { place, element } = stmt.op {
-            let code = if state.values[place.local] != Availability::Present {
+        if let Op::MoveComponent { place, element, .. } = stmt.op {
+            let unavailable = state.values[place.local] != Availability::Present;
+            let code = if unavailable {
                 "MOVE_UNAVAILABLE"
             } else if element {
                 "MOVE_ELEMENT"
@@ -211,7 +270,12 @@ fn visit_block(
             } else {
                 "MOVE_COMPONENT"
             };
-            emit(Rejected((place.span, place.local, code, None)));
+            let at = if element && unavailable {
+                place.name.unwrap_or(place.span)
+            } else {
+                place.span
+            };
+            emit(Rejected((at, place.local, code, None)));
             continue;
         }
         // 逃逸先要求整个局部可用，再拒绝；被拒绝的交付视为未发生（Guide 07 L0137）。
@@ -226,8 +290,8 @@ fn visit_block(
         }
         // Inout 与 Borrow 形参槽不拥有可移出的值（前端 L0133）；被拒绝的移出视为未发生。
         // Copyable 值的复制不是移出（K4）。
-        if let Some((local, at)) = borrowed_move_source(input, stmt) {
-            emit(Rejected((at, local, "MOVE_BORROWED", None)));
+        if let Some((local, at, code)) = borrowed_move_source(input, stmt) {
+            emit(Rejected((at, local, code, None)));
             // 与其余交付一致，失败归因到来源，Own 形参槽按交付成功继续，不在另一侧派生空槽错误。
             if let Op::BindOwn { to, .. } = stmt.op {
                 emit(Forget(to));
@@ -242,7 +306,11 @@ fn visit_block(
         {
             return Err(Failure::Invalid("目标局部可能仍持有资源"));
         }
-        if let Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } = stmt.op {
+        if let Op::Move(from)
+        | Op::MoveCapture(from)
+        | Op::Transfer { from, .. }
+        | Op::BindOwn { from, .. } = stmt.op
+        {
             if slots[from] == Availability::Present {
                 if !copyable(input, from) {
                     emit(Moved(from, stmt.span));
@@ -252,13 +320,16 @@ fn visit_block(
             }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
-        let mut call = |callee: usize, arguments: &[Argument], reserved_receiver: bool| {
+        let mut call = |state: &mut FlowState,
+                        callee: usize,
+                        arguments: &[Argument],
+                        reserved_receiver: bool| {
             loan::check_call(
                 input,
                 callee,
                 arguments,
                 reserved_receiver,
-                slots,
+                state,
                 pass == FlowPass::Linear,
                 &mut emit,
             );
@@ -278,10 +349,10 @@ fn visit_block(
                 callee,
                 arguments,
                 reserved_receiver,
-            } => call(*callee, arguments, *reserved_receiver),
+            } => call(state, *callee, arguments, *reserved_receiver),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
-            } => call(*callee, arguments, false),
+            } => call(state, *callee, arguments, false),
             Op::Init(to) | Op::ReplaceFresh(to) => {
                 emit(Forget(*to));
                 set_slot(slots, *to, Availability::Present);
@@ -314,7 +385,7 @@ fn visit_block(
                     }
                 }
             }
-            Op::Move(from) => {
+            Op::Move(from) | Op::MoveCapture(from) => {
                 if !copyable(input, *from) {
                     set_slot(slots, *from, Availability::Empty);
                 }
@@ -400,24 +471,59 @@ fn checked_verdict(
     if !needs_witness {
         return verdict(first);
     }
-    let mut first = None;
-    let mut by_source = keep_first(&mut first);
-    inspect_recovery(input, move |_, index, diagnostic| {
-        by_source(index, diagnostic)
+    recovered_verdict(input, |_, to| Some(to), &[])
+}
+
+fn recovered_verdict(
+    input: &Input,
+    successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
+    replacements: &[(Span, Span)],
+) -> Result<(), Failure> {
+    let mut order = EvaluationOrder::new(input, replacements);
+    let back = if order.replacements.is_empty() {
+        Vec::new()
+    } else {
+        crate::graph::back_edges(input)
+    };
+    let mut original = None;
+    inspect_recovery(input, successor, &back, |id, index, diagnostic, initial| {
+        if !back.is_empty() {
+            keep_first(&mut original)(index, diagnostic);
+        }
+        if initial {
+            order.report(&input.blocks[id], index, diagnostic);
+        }
     })?;
-    verdict(first)
+    // 只有原首错确为首轮已见的替换冲突时，才允许同轮右值拒绝取代它。
+    if let Some(prior) = original
+        && !order
+            .replacements
+            .iter()
+            .any(|(.., target)| *target == Some(prior))
+    {
+        return verdict(original);
+    }
+    verdict(order.finish())
 }
 
 fn inspect_recovery(
     input: &Input,
-    mut report: impl FnMut(BlockId, usize, Rejection),
+    successor: impl Fn(BlockId, BlockId) -> Option<BlockId>,
+    back: &[(BlockId, BlockId)],
+    mut report: impl FnMut(BlockId, usize, Rejection, bool),
 ) -> Result<(), Failure> {
     // 每个不同的 (块, 入口状态) 按槽数计费，限制错误恢复在分支和回边上的存储开销。
     const MAX_RECOVERY_SLOTS: usize = 4096;
     let max_states = MAX_RECOVERY_SLOTS / input.locals.len().max(1);
     let mut seen = HashSet::new();
     let mut pending = VecDeque::from([(input.entry, FlowState::entry(input))]);
-    while let Some((id, mut state)) = pending.pop_front() {
+    // 同一状态若也能不经回边到达，先把它计入首轮。两批共用去重表和槽预算。
+    let mut deferred = VecDeque::new();
+    let mut initial = true;
+    while let Some((id, mut state)) = pending.pop_front().or_else(|| {
+        initial = false;
+        deferred.pop_front()
+    }) {
         if !seen.insert((id, state.clone())) {
             continue;
         }
@@ -431,10 +537,14 @@ fn inspect_recovery(
             input,
             block,
             &mut state,
-            Some(&mut |index, diagnostic| report(id, index, diagnostic)),
+            Some(&mut |index, diagnostic| report(id, index, diagnostic, initial)),
         )?;
-        for successor in block.edge.successors() {
-            pending.push_back((successor, state.clone()));
+        for to in block.edge.successors().filter_map(|to| successor(id, to)) {
+            if initial && back.contains(&(id, to)) {
+                deferred.push_back((to, state.clone()));
+            } else {
+                pending.push_back((to, state.clone()));
+            }
         }
     }
     Ok(())
@@ -471,8 +581,12 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_validated_flow(&input)
 }
 
-/// 其余基于流的分析（逐条诊断、移动来源、清理计划）不表达借用局部。
+/// 移动来源和清理计划按整根交付追踪实例，不接受分量移出实参。
 pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
+    validate_move_only_flow(input, false)
+}
+
+fn validate_move_only_flow(input: &Input, allow_component_moves: bool) -> Result<(), Failure> {
     validate_locals(input, false)?;
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
@@ -482,9 +596,7 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
             "写入、分量移出、逃逸与跨线程捕获只由 check_flow 检查",
         ));
     }
-    if has_field_copies(input) {
-        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
-    }
+    validate_own_arguments(input, allow_component_moves)?;
     if has_reserved_receivers(input) {
         return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
@@ -498,42 +610,58 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
 
 /// 语句级移出（调用实参另由 `loan::check_call` 判定）的来源若是 Exclusive 或 Shared 根，返回该根与
 /// 诊断区间。
-fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Span)> {
-    let (local, at) = match &stmt.op {
-        Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } => (*from, stmt.span),
-        Op::ReplaceFrom { source, .. } => (source.local, source.span),
+fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Span, &'static str)> {
+    let (local, at, code) = match &stmt.op {
+        Op::MoveCapture(from) => (*from, stmt.span, "ILLEGAL_OWNED_CAPTURE"),
+        Op::Move(from) | Op::Transfer { from, .. } | Op::BindOwn { from, .. } => {
+            (*from, stmt.span, "MOVE_BORROWED")
+        }
+        Op::ReplaceFrom { source, .. } => (source.local, source.span, "MOVE_BORROWED"),
         _ => return None,
     };
-    (input.locals[local].root != Root::Owned && !copyable(input, local)).then_some((local, at))
+    (input.locals[local].root != Root::Owned && !copyable(input, local))
+        .then_some((local, at, code))
 }
 
-/// 写入、分量移出与闭包交付检查只由 `check_flow` 支持，其余分析入口报告范围外。
+/// 写入、分量移出、逃逸、move 捕获与闭包交付检查只由 `check_flow` 支持，其余分析入口报告范围外。
 pub(crate) fn has_writes_or_checks(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(
             s.op,
-            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_) | Op::ThreadCapture { .. }
+            Op::Write(_)
+                | Op::MoveComponent { .. }
+                | Op::Escape(_)
+                | Op::MoveCapture(_)
+                | Op::ThreadCapture { .. }
         )
     })
 }
 
-/// 输入是否含字段复制（带字段的 Own 实参）。只有 `check_flow` 支持，其余分析入口报告范围外。
-pub(crate) fn has_field_copies(input: &Input) -> bool {
-    input
-        .blocks
-        .iter()
-        .flat_map(|b| &b.statements)
-        .any(|s| match &s.op {
-            Op::CallUnit {
-                callee, arguments, ..
-            } => input.callees[*callee]
-                .iter()
-                .zip(arguments)
-                .any(|(parameter, argument)| {
-                    parameter.mode == crate::input::Mode::Own && argument.field.is_some()
-                }),
-            _ => false,
-        })
+/// 整值查询不能将字段复制或失败的分量移出当作 Own 根交付。逐条诊断能区分分量移出。
+pub(crate) fn validate_own_arguments(
+    input: &Input,
+    allow_component_moves: bool,
+) -> Result<(), Failure> {
+    for stmt in input.blocks.iter().flat_map(|block| &block.statements) {
+        let Op::CallUnit {
+            callee, arguments, ..
+        } = &stmt.op
+        else {
+            continue;
+        };
+        for (parameter, argument) in input.callees[*callee].iter().zip(arguments) {
+            if parameter.mode != crate::input::Mode::Own {
+                continue;
+            }
+            if argument.field.is_some() && input.types[parameter.ty] == TypeClass::Copyable {
+                return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
+            }
+            if !allow_component_moves && (argument.field.is_some() || argument.element.is_some()) {
+                return Err(Failure::Unsupported("整值分析不支持分量移出实参"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 是否含两阶段 receiver 调用（Guide 10）；与字段复制相同，只由 `check_flow` 接纳。
@@ -573,24 +701,26 @@ fn validate_locals(input: &Input, copyable: bool) -> Result<(), Failure> {
 
 pub(crate) fn check_validated_flow(input: &Input) -> Result<(), Failure> {
     let mut first = None;
-    let needs_witness = inspect_flow(input, |block, state| {
+    let needs_witness = inspect_flow(input, |_, block, state| {
         transfer_block(input, block, state, Some(&mut keep_first(&mut first)))
     })?;
     checked_verdict(input, first, needs_witness)
 }
 
-/// 与 [`check_flow`] 的判定相同，只按前端在循环中的报告次序重选拒绝位置（SPEC-0978）：首轮（忽略
+/// 按前端在循环中的报告次序选择拒绝位置（SPEC-0978）：首轮（忽略
 /// 回边）有拒绝时取其中区间最前者；否则拒绝只来自回边，报在被拒绝的值于循环体内的移出处。
-/// `check_flow` 仍按区间取首错，由离线 oracle 对照。需要联合路径见证时沿用 `check_flow` 的结果。
+/// `check_flow` 仍按区间取首错，由离线 oracle 对照。需要联合路径见证时，具体状态也遵循
+/// 下述循环出口规则，未指定静音循环时沿用 `check_flow` 的结果。
 ///
-/// `quiet` 是体内另有输入报告了拒绝的循环的头（如其中形成的 lambda 的体被拒绝）：前端不做这些循环
-/// 的回边检查（SPEC-0996），此时可能接受。为空时判定与 `check_flow` 相同。
+/// `quiet` 是条件或循环体另有拒绝的循环头（如返回来源或 lambda 体错误）：前端不做这些循环
+/// 的回边检查（SPEC-0996）。为空时判定与 `check_flow` 相同。
 ///
 /// `bodies` 是（循环头，循环体入口）对：循环头到循环体入口之间的块是循环条件（SPEC-1006）。首轮中
 /// 循环之后的代码见一轮循环体中的移出，回边状态经整个条件送往循环出口；没有登记的循环只经循环头
-/// 一块。只影响拒绝位置，不改变判定。
+/// 一块。已登记的静音循环只把首轮体末状态送至正常出口（如有），不重算条件。
+/// 检查状态属于本次查询，多个查询可共享输入图。
 pub fn check_flow_in_loop_order(
-    input: Input,
+    input: &Input,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> Result<(), Failure> {
@@ -600,24 +730,55 @@ pub fn check_flow_in_loop_order(
 /// 同 [`check_flow_in_loop_order`]，另报告所选拒绝是否来自前端视角的首轮（循环体按循环前状态检查
 /// 的一轮；没有循环时总是首轮）。只经回边造成的拒绝与需要见证的判定为 false（SPEC-1012）。
 pub fn check_flow_in_loop_order_with_round(
-    input: Input,
+    input: &Input,
     quiet: &[BlockId],
     bodies: &[(BlockId, BlockId)],
 ) -> (Result<(), Failure>, bool) {
-    if let Err(failure) = validate_locals(&input, true) {
+    check_flow_in_evaluation_order(input, quiet, bodies, &[])
+}
+
+/// 同 [`check_flow_in_loop_order_with_round`]。另接收投影按求值完成次序登记的
+/// `ReplaceFresh` 目标名称与右值区间。右值有拒绝时只忽略本次目标冲突，未登记时沿用原次序。
+pub fn check_flow_in_evaluation_order(
+    input: &Input,
+    quiet: &[BlockId],
+    bodies: &[(BlockId, BlockId)],
+    replacements: &[(Span, Span)],
+) -> (Result<(), Failure>, bool) {
+    if let Err(failure) = validate_locals(input, true) {
         return (Err(failure), false);
     }
-    let mut first = None;
-    let needs_witness = match inspect_flow(&input, |block, state| {
-        transfer_block(&input, block, state, Some(&mut keep_first(&mut first)))
+    let mut order = EvaluationOrder::new(input, replacements);
+    // 静音外层循环时，正常检查的内层循环仍可能需要原不动点的移出见证。
+    let mut witnesses = Vec::new();
+    let needs_witness = match inspect_flow(input, |id, block, state| {
+        transfer_block(
+            input,
+            block,
+            state,
+            Some(&mut |index, error| {
+                order.report(block, index, error);
+                if !quiet.is_empty() && matches!(error.2, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE") {
+                    witnesses.push((id, error));
+                }
+            }),
+        )
     }) {
         Ok(needs_witness) => needs_witness,
         Err(failure) => return (Err(failure), false),
     };
     if needs_witness {
-        return (checked_verdict(&input, first, needs_witness), false);
+        let next = loop_order::recovery_successor(input, quiet, bodies);
+        return (recovered_verdict(input, next, replacements), false);
     }
-    match loop_order::reorder(&input, first, quiet, bodies) {
+    match loop_order::reorder(
+        input,
+        order.finish(),
+        quiet,
+        bodies,
+        &witnesses,
+        replacements,
+    ) {
         Ok((rejection, first_round)) => (verdict(rejection), first_round),
         Err(failure) => (Err(failure), false),
     }
@@ -626,7 +787,7 @@ pub fn check_flow_in_loop_order_with_round(
 // 收敛后才检查，每个可达块只报告一次，重复区间的不同失败操作仍分别报告。
 fn inspect_flow(
     input: &Input,
-    mut inspect: impl FnMut(&Block, &mut FlowState) -> Result<bool, Failure>,
+    mut inspect: impl FnMut(BlockId, &Block, &mut FlowState) -> Result<bool, Failure>,
 ) -> Result<bool, Failure> {
     let incoming = crate::graph::flow_entries(
         input,
@@ -638,7 +799,7 @@ fn inspect_flow(
     let mut needs_witness = false;
     for (id, state) in incoming.into_iter().enumerate() {
         if let Some(mut state) = state {
-            needs_witness |= inspect(&input.blocks[id], &mut state)?;
+            needs_witness |= inspect(id, &input.blocks[id], &mut state)?;
         }
     }
     Ok(needs_witness)

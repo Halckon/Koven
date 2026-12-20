@@ -67,7 +67,10 @@ impl Builder<'_> {
                 }) else {
                     return Ok(false);
                 };
-                ReturnSource::Parameter(self.src.symbol_at(at, SymbolKind::ValueParameter)?)
+                ReturnSource::Parameter(
+                    self.src.symbol_at(at, SymbolKind::ValueParameter)?,
+                    super::source::bytes(at),
+                )
             }
             BorrowReturnSource::Receiver(_) if extension_receiver.is_some() => {
                 ReturnSource::Receiver

@@ -1,6 +1,6 @@
 //! 跨语句借用 P3：借用式 `for`（Guide 12 §37）。期望值与固定前端（`analyze_basic_unit_ownership`）
 //! 逐例对照，注释为前端诊断（码、主区间文本）；偏移从 `fun f` 起算，None 为双方接受。
-//! L0135、L0134 对应内核 `LOAN_CONFLICT`，L0131 对应 `MOVE_UNAVAILABLE`/`LOAN_UNAVAILABLE`。
+//! L0135、L0134 分别对应内核 `LOAN_CONFLICT`、`LOAN_IMMUTABLE`，L0131 对应 `MOVE_UNAVAILABLE`/`LOAN_UNAVAILABLE`。
 mod general_input;
 // 共享宿主的其余辅助函数供其他投影使用。
 #[allow(dead_code)]
@@ -156,7 +156,7 @@ fn the_source_loan_spans_the_whole_loop_until_it_is_left() {
         // sj: L0134 "l" @46
         (
             "fun f(own l: MutableList<R>) { for (r in l) { l.add(R(1)); break } }",
-            Some(("LOAN_CONFLICT", 46)),
+            Some(("LOAN_IMMUTABLE", 46)),
         ),
         // sk: L0135 "g" @50
         (

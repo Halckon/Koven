@@ -373,6 +373,7 @@ impl<'a> Source<'a> {
                     local: from,
                     span: bytes(rhs.span()),
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },
@@ -539,6 +540,7 @@ impl<'a> Source<'a> {
                 local,
                 span,
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             };
