@@ -380,5 +380,6 @@ pub(super) fn worker(
             read,
             reader,
         }),
+        forward: None,
     })
 }

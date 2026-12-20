@@ -51,6 +51,26 @@ pub(super) struct View {
     pub(super) symbol: UnitSymbolId,
     pub(super) slot: Slot,
     pub(super) target: BlockRef,
+    /// Exact backing loan for a nullable If proof from borrowed storage.
+    pub(super) borrowed_source: Option<Slot>,
     /// A nullable When proof retains its actual control and owner, never just a name.
     pub(super) when_scope: Option<(UnitExpressionId, Slot)>,
+}
+
+// Untagged historical paths retain their symbol-based cleanup contract.
+// Tagged proofs are tied to the actual source even if a symbol has another generation.
+pub(super) fn matches_view_backing(ending: Option<Slot>, proof: Option<Slot>) -> bool {
+    match (ending, proof) {
+        (Some(expected), Some(actual)) => actual == expected,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn borrowed_if_proof_only_matches_its_ending_backing_generation() {
+    assert!(matches_view_backing(Some(Slot(7)), Some(Slot(7))));
+    assert!(!matches_view_backing(Some(Slot(7)), Some(Slot(8))));
+    assert!(matches_view_backing(Some(Slot(7)), None));
+    assert!(matches_view_backing(None, Some(Slot(8))));
 }

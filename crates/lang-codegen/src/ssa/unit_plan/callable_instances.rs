@@ -6,9 +6,11 @@ use pending_owned::PendingOwnedArm;
 mod runtime_callback_scope;
 mod scoped_borrowed;
 mod scoped_calls;
+mod thin_owned;
 pub(in crate::ssa) use scoped_borrowed::{BorrowedCallbackCustody, BorrowedForward};
+pub(in crate::ssa) use thin_owned::{ThinOwnedExit, ThinOwnedWorker};
 
-use runtime_callback_scope::RuntimeCallbackScope;
+use runtime_callback_scope::{BorrowedArmIndex, RuntimeCallbackScope};
 
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 
@@ -65,6 +67,9 @@ pub(crate) struct UnitCallablePlan {
     routes: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, PlannedUnitCallSite>>,
     pending_owned: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, [PendingOwnedArm; 2]>>,
     pending_owned_instances: BTreeSet<UnitFunctionInstanceKey>,
+    thin_owned_workers: BTreeMap<UnitFunctionInstanceKey, ThinOwnedWorker>,
+    thin_owned_callers: BTreeSet<SourceToken>,
+    thin_owned_declarations: BTreeSet<DeclarationId>,
     scoped_workers: BTreeMap<UnitFunctionInstanceKey, super::scoped_owned::Worker>,
     scoped_sites: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, ScopedCallSite>>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
@@ -128,6 +133,7 @@ pub(super) struct CallablePlanner<'a> {
     typed: &'a CompilationUnitTypes,
     owned: &'a dyn UnitLoweringFacts,
     runtime_callback_scope: RuntimeCallbackScope,
+    borrowed_arm_index: std::cell::OnceCell<Option<BorrowedArmIndex>>,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
     scoped_evidence: super::scoped_owned::Evidence,
@@ -150,6 +156,7 @@ impl<'a> CallablePlanner<'a> {
             typed,
             owned,
             runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
+            borrowed_arm_index: Default::default(),
             templates,
             by_target,
             scoped_evidence: Default::default(),
@@ -265,6 +272,31 @@ impl<'a> CallablePlanner<'a> {
                 .get(action.expression())
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
+            if let Some(choice) = self.owned.map_callback_choice(call) {
+                let arms = choice.arms();
+                if choice.points() != (call, action, action)
+                    || choice.loan().call() != call
+                    || choice.loan().argument() != action
+                    || arms[0].0 == arms[1].0
+                    || arms[0].1 == arms[1].1
+                    || arms.iter().any(|(formation, source)| {
+                        source.source_unit() != source_unit
+                            || self.typed.expression_type(*formation)
+                                != Some(descriptor.action_type())
+                    })
+                {
+                    return Err(lowering_error(LoweringErrorKind::MissingFact, action_span));
+                }
+                self.freeze_borrowed_arms(
+                    caller,
+                    substitutions,
+                    action,
+                    arms,
+                    pending,
+                    action_span,
+                )?;
+                continue;
+            }
             if let Some(token) = self.origin(caller, substitutions, action, pending, action_span)? {
                 self.plan
                     .runtime_callbacks
@@ -381,7 +413,8 @@ impl<'a> CallablePlanner<'a> {
         }
         let callable = unit_callable_signature(self.typed, key.target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
-        let pending = self.plan.is_pending_owned_instance(key);
+        let pending =
+            self.plan.is_pending_owned_instance(key) || self.plan.thin_owned_worker(key).is_some();
         let specialized = if pending {
             let [(0, token)] = key.callable_arguments() else {
                 return Err(lowering_error(LoweringErrorKind::MissingFact, span));
@@ -434,6 +467,9 @@ impl<'a> CallablePlanner<'a> {
             // The two authenticated instances are already queued; never queue
             // the unspecialized resolved key or publish a joined ordinary route.
             return Ok(false);
+        }
+        if self.plan_thin_owned(caller, substitutions, call, resolved, pending, span)? {
+            return Ok(true);
         }
         let dispatches = self.owned.call_may_dispatch(call.expression()) != Some(false);
         let current = self
@@ -678,6 +714,50 @@ impl<'a> CallablePlanner<'a> {
         Ok(true)
     }
 
+    fn freeze_borrowed_arms(
+        &mut self,
+        caller: SourceToken,
+        substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
+        operand: UnitExpressionId,
+        arms: [(UnitExpressionId, UnitSymbolId); 2],
+        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
+        operand_span: Span,
+    ) -> Result<(), LoweringError> {
+        // The proven caller branches form two distinct concrete lambdas;
+        // a runtime action or a direct call consumes the selected one. Never
+        // intern a concrete token for the conditional expression itself.
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, operand_span);
+        let owned = self.owned;
+        for (formation, source) in arms {
+            if formation.source_unit() != operand.source_unit() {
+                return Err(missing());
+            }
+            let capture = self
+                .borrowed_arm_index
+                .get_or_init(|| BorrowedArmIndex::build(owned))
+                .as_ref()
+                .and_then(|index| index.capture(owned, formation, source))
+                .ok_or_else(missing)?;
+            if capture.mode() != lang_frontend::ownership_checking::ClosureCaptureMode::Shared
+                || capture.effect()
+                    != lang_frontend::ownership_checking::ClosureCaptureEffect::Borrow
+                || capture.borrow_kind()
+                    != Some(lang_frontend::ownership_checking::LoanKind::Shared)
+            {
+                return Err(missing());
+            }
+            let token = self
+                .origin(caller, substitutions, formation, pending, operand_span)?
+                .ok_or_else(missing)?;
+            self.plan
+                .borrowed_arguments
+                .entry(caller)
+                .or_default()
+                .insert(formation, token);
+        }
+        Ok(())
+    }
+
     fn origin(
         &mut self,
         caller: SourceToken,
@@ -686,14 +766,16 @@ impl<'a> CallablePlanner<'a> {
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<Option<CallableToken>, LoweringError> {
-        let fact = self
-            .owned
-            .callable_origin(expression)
+        let evidence = &self.scoped_evidence;
+        let fact = evidence
+            .source
+            .callable_origin(self.owned, expression)
             .ok_or_else(|| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
         match fact.origin() {
             UnitCallableOrigin::Lambda(lambda) => {
-                self.owned
-                    .closure(lambda)
+                evidence
+                    .source
+                    .closure(self.owned, lambda)
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
                 let source = self
                     .plan
@@ -701,7 +783,7 @@ impl<'a> CallablePlanner<'a> {
                     .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
                 let static_self = source.static_self();
                 // A captured Borrow formal reborrows the existing source ABI.
-                for capture in self.owned.captures_of(lambda) {
+                for capture in evidence.capture_rows(self.owned.captures(), lambda) {
                     let ty = resolve_concrete_type(
                         self.typed,
                         capture.ty(),

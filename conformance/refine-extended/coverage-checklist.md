@@ -1,0 +1,51 @@
+# E3 Refine 扩展语料核销清单
+
+> **性质**：非规范回归索引 · **状态**：in-progress · **读取时机**：核销普通 Unit → Refine 扩展回归时 · **唯一真源**：本页的待核销扩展用例
+
+早期对账基线：main `dd519fc3`（#917，Guide v0.96）。按语义能力分家族，容器或入口只作标签。与 [E2 清单](../ownership-contracts/coverage-checklist.md) 共用源码，但前端接受、Refine/SSA 和原生通过分别记账。这里不改变 Guide 或 v1.0 门槛。
+
+## 交付状态与证据边界
+
+[#922](https://github.com/Halckon/Koven/pull/922) 已开草稿，未合入。已核对的 PR 候选是
+`3a25cfd14fa5b48c096bf9c2b5d130243e590257`，基线 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。
+该树的本地合流定向 16/16，包括 inout 子 loan 清理 1 项、safe member/call 与 Elvis 14 项、
+M09 内层退出 1 项；这是新主干交界的测试，不是下表各行全部复验，也不替代
+[该候选的远端 CI](https://github.com/Halckon/Koven/actions/runs/50459219519) 或后续合并候选的验收。
+下表区分既有语义/架构依据、分片的历史验证、此次尚未获得的交付依据；
+[SPEC-1043](../../docs/specs/README.md#spec-1043) 只覆盖 CB-03。
+
+### 为什么这两项可复用现行语言合同
+
+- **N03**：`borrow val nx = n.next` 对稳定字段建立确定的 Shared loan，字段 payload 仍是 nullable；真实 `nx != null` 只缩窄同一借用根，正臂复制标量，两个返回边先结束借用，不转移字段或 owner。
+- **CB-02**：Guide 06 的值位置 `if` 只求值选中臂，Guide 07 的普通闭包保持同步非逃逸，Guide 12 的 `withValue` 仅命中实际槽位时调用一次；组合不会让未选环境执行，也不引入新的回调生命周期。
+
+在已核对的窄片内，这两项是补齐现行规则允许的组合，不是启用新语义；归档实施合同的范围和实际组合验证仍分账。CB-03 的内部 ABI 例外不从上述规则推定，单独按已批准的 ADR-0049 / SPEC-1043。
+
+### 历史本地合流证据
+
+`7f11d831a332321e1bb8737217fb989ce448e74b`（tree `ce148c0bdbcf8eebe3dea4ba2c26c02c2d476634`，
+基于 `d01aad7a`）一次定向 4/4：N03 词法递归借用、M09 内层 while/break、CB-02 命中与未命中、
+LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早独立 E2 `49f71050` 的 22/22 与独立 E3
+`60cef3ff` 证据保留，未在合流上重跑。上述是历史本地验证；这些 SHA 不作为现 PR 或最终合并候选的远端证据。
+编号或现行语义基线不等于本批正式验收与归档。
+
+同步 #917 后的实现头 `a7cf79a3c251c514e25142f496a663d232fa7b80` 在 `dd519fc3` 实测
+交界用例 3/3：Map 真实槽位直接借用、泛型 receiver 的单文件/Project、owned 形参的
+索引越界/仍存活/错误来源保护。未重跑旧 4 项，不修改上游 N09 或 q17；此文档不算新的实现验证。
+
+| ID / 优先级 | 当前证据 | 下一条核销条件 |
+|---|---|---|
+| z37 · 已合入 | [#919](https://github.com/Halckon/Koven/pull/919) 已单独交付 Copyable 可空标量字段；当前 main 与 #922 的 [known_unimplemented](../known_unimplemented.json) 均为空，[oracle](../expectations.json) 的 `z37_nullable_scalar_field` 已是 `run_ok`。 | 不重做、不与 N03 词法递归字段借用混核销。 |
+| N03 · 递归字段借用 · P0 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) 允许已证明稳定只读 place 的显式借用，nullable 是被借用存储的 payload；[Guide 09](../../docs/guide/09-nullability-errors.md) 约束判空证明，[SPEC-0764](../../docs/archive/specs/0764-recursive-class-refine-storage.md) 是自递归字段布局基线。历史 `7f11d831` 原样双入口通过；`shared_recursive_field_if_keeps_the_lexical_owner` 与错根负例分别覆盖提前退出的清理与拒绝。 | #922 待交付；只接纳具名 Shared 形参、同源非泛型类的直接不可变可空递归字段、词法借用及已证明的直接 if/return；不代替 #927 的 safe call/Elvis、不给更广 N03 晋级。SPEC-0764 不证明该借用，未找到直接覆盖此组合的编号 Spec。 |
+| Fold / LP-01 / MP-01 / Q3.2 | [#915](https://github.com/Halckon/Koven/pull/915) 已合入主干 `37750742`；`e747db69` 的改动含 Fold 双调用点回归。 | 不重复验证已合入范围；Fold 使用真实标准库，LP 分文件证据不代表任意同 Unit，MP-01 保留等值键、删除及 Elvis 副作用断言，Q3.2 保留 val/var move 捕获写入负例。 |
+| CF-01 / CB-01 / CB-02 · P1 | [Guide 12](../../docs/guide/12-collections-destructuring.md) 与 [SPEC-0288 §2.9](../../docs/archive/specs/0288-map-native-execution.md#29-withvalue-恢复开发与最终验证) 规定 withValue 仅命中时同步一次且非逃逸；[Guide 07](../../docs/guide/07-calls-lambdas-closures.md#捕获方式的选择) 约束捕获。CB-02 的历史 `7f11d831` 双入口覆盖双臂不同 Shared 根、命中/未命中、反转选臂、continue/break、循环后读；选择器 `map_callback_choice_dispatches_only_the_selected_environment_on_hits`。 | #922 待交付；只接纳实参表达式直接选择两臂，各自证明环境、清理及真实 dispatch。预绑定、存储、返回、跨层回调与更复杂组合不随之启用；未找到直接覆盖该双臂组合的编号 Spec。 |
+| CB-03 · P1 | 零捕获一跳与捕获环境分开；`dd519fc3` 上的本地诊断 `3f5db0e7` 已观察到真实插值 SSA，旧 effect gate 仍拒绝。候选 `25ae188b` 含 CB-03 三项定向通过，实际回调在单文件原生独自输出 `-37`，同批编译器对字节一致源码的真实 Project 构建与运行也通过，stderr 为空。 | [SPEC-1043](../../docs/specs/README.md#spec-1043) 已按 ADR-0049 的窄范围获批；两项审阅修正已通过本地定向测试。当前 #922 仍待合并候选 CI/账本签收，未归档；其他 E2/E3 项、存储、返回、逃逸及更多布局不随本片启用。 |
+| C4 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入 `d01aad7a`，范围为已证明的 Result 活动字段投影。 | 不重复验证已合范围；不代表严格 Linux fd 签收。 |
+| C9 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入，含具体 Result Copyable enum 字段和 UDP 借入结果标量字段路径。 | 不扩大到所有字段/容器投影；不与 C4 或 Linux fd 合并签收。 |
+| BR-01 / BR-02 / BR-03 / BR-04 · P1 | 递归堆根共享拓宽与 Box 活动载荷已有本地路由证据；索引和 Map 借用返回依赖 E2。E3 BR-01 不等同 E2-BR-01。 | 复用链表/树、Box、错根负例及 E2 同份源码，不重复跑。 |
+| SC-01 / ABI-01 / FX-01 · P2 | 扩展覆盖未核销：通用数值、跨文件实例、失败边。 | 分别核对混合宽度、实际目标身份、失败前清理与正常后缀不执行。 |
+| SPEC-0333 · 已归档 | [正式 Spec](../../docs/archive/specs/0333-static-map-callers.md) 已归档；[#910](https://github.com/Halckon/Koven/pull/910) 的 12 个原源 × 双入口及 4 个 P24 邻控有 28/28 原生证据。 | 不重复分派或重跑，不代替 MP-01、BR-04 或 C9。 |
+
+NET1 的 Linux fd 验收另见 [SPEC-0971](../../docs/archive/specs/0971-net1-tcp-stream.md)：26 份去重探针 × 双入口的严格 Linux 跟踪未运行。macOS 行为检查、sanitizer 或软件包不能替代逐世代 fd 证据。
+
+每项记负责人、原始源码/选择器、候选 SHA、入口、路由、SSA 和原样行为，按证据分层核销。复用同合同证据，只有相关源码、实际入口或最终合流变化才补定向验证。未运行、失败或取消不能记通过。

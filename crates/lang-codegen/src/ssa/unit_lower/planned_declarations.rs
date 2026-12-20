@@ -314,7 +314,27 @@ pub(super) fn declare(
             } else {
                 None
             };
-            let ty = if let Some(scoped_ty) = scoped_ty {
+            let thin = source_plan.thin_owned_worker(instance.key());
+            let ty = if let Some(thin) = thin {
+                let refuse = || lowering_error(LoweringErrorKind::MissingFact, parameter.span());
+                if scoped_ty.is_some()
+                    || thin.delivery.destination().1 != symbol
+                    || parameter.mode() != ParameterMode::Value
+                    || !parameter_types.is_empty()
+                    || instance.key().callable_arguments() != [(0, thin.token)]
+                {
+                    return Err(refuse());
+                }
+                let physical =
+                    callable_abi.token_type(&source_plan, thin.token, parameter.span())?;
+                if !matches!(module.type_kind(physical),
+                    Some(crate::ssa::model::SsaTypeKind::FunctionPointer { signature })
+                        if signature.parameters.is_empty() && signature.returns.len() == 1 && !signature.never_returns
+                ) {
+                    return Err(refuse());
+                }
+                physical
+            } else if let Some(scoped_ty) = scoped_ty {
                 scoped_ty
             } else if matches!(
                 typed.types().get(concrete),

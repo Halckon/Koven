@@ -1,0 +1,355 @@
+//! BR-04: Map `requireValue` 合法借用与同根写入冲突边界验收。
+use super::*;
+
+#[test]
+fn map_borrow_return_allows_valid_reads_forwarding_and_post_end_writes() {
+    let dir = TestProject::create("br04-map-valid");
+    let source = dir.join("map_valid.ko");
+    dir.write(
+        "map_valid.ko",
+        r#"fun peekMut(borrow m: MutableMap<String, String>, borrow k: String): borrow String from m =
+    m.requireValue(k)
+fun peekRo(borrow m: Map<String, String>, borrow k: String): borrow String from m =
+    m.requireValue(k)
+fun readOnlyCheck(borrow m: Map<String, String>): Unit {
+    borrow val ro = peekRo(m, "a")
+    println(ro)
+}
+fun straightLineWriteAfterBorrow(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    borrow val v1 = m.requireValue("a")
+    println(v1)
+    m.put("b", "world")
+    borrow val v2 = peekMut(m, "b")
+    println(v2)
+}
+fun blockScopedRemoveAfterBorrow(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    block {
+        borrow val v3 = m.requireValue("a")
+        println(v3)
+    }
+    val removed = m.remove("a")
+    if (removed != null) { println(removed) }
+}
+fun main(): Unit {
+    straightLineWriteAfterBorrow()
+    blockScopedRemoveAfterBorrow()
+}
+"#,
+    );
+    let check = run([OsStr::new("check"), source.as_os_str()]);
+    assert!(check.status.success(), "{check:?}");
+    let executed = run([OsStr::new("run"), source.as_os_str()]);
+    assert!(executed.status.success(), "{executed:?}");
+    assert_eq!(
+        executed.stdout, b"hello\nworld\nhello\nhello\n",
+        "{executed:?}"
+    );
+    assert!(executed.stderr.is_empty(), "{executed:?}");
+}
+
+#[test]
+fn map_borrow_return_rejects_same_root_writes_owned_escape_and_unproven_continuation() {
+    let cases = [
+        (
+            "put-while-live",
+            r#"fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    borrow val v = m.requireValue("a")
+    m.put("b", "world")
+    println(v)
+}
+"#,
+            "error[L0135]",
+        ),
+        (
+            "index-assign-while-live",
+            r#"fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    borrow val v = m.requireValue("a")
+    m["b"] = "world"
+    println(v)
+}
+"#,
+            "error[L0135]",
+        ),
+        (
+            "remove-while-live",
+            r#"fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    borrow val v = m.requireValue("a")
+    m.remove("a")
+    println(v)
+}
+"#,
+            "error[L0135]",
+        ),
+        (
+            "wrapper-put-while-live",
+            r#"fun peek(borrow m: MutableMap<String, String>, borrow k: String): borrow String from m =
+    m.requireValue(k)
+fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    borrow val v = peek(m, "a")
+    m.put("b", "world")
+    println(v)
+}
+"#,
+            "error[L0135]",
+        ),
+        (
+            "same-call-owned-escape",
+            r#"fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    m.put("b", m.requireValue("a"))
+}
+"#,
+            "error[L0163]",
+        ),
+        (
+            "direct-two-formal-unproven-continuation",
+            r#"fun pair(borrow first: String, borrow second: String): Unit {}
+fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    pair(m.requireValue("a"), "b")
+}
+"#,
+            "error[L0164]",
+        ),
+        (
+            "direct-borrow-from-exclusive-formal-unproven",
+            r#"fun inspect(inout m: MutableMap<String, String>): Unit {
+    println(m.requireValue("a"))
+}
+fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "hello")
+    inspect(&m)
+}
+"#,
+            "error[L0164]",
+        ),
+    ];
+
+    for (label, source_text, expected_code) in cases {
+        let dir = TestProject::create(&format!("br04-refusal-{label}"));
+        let source = dir.join("case.ko");
+        dir.write("case.ko", source_text);
+        let output = run([OsStr::new("check"), source.as_os_str()]);
+        assert_eq!(output.status.code(), Some(1), "{label}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected_code),
+            "{label}: expected {expected_code}, got:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn map_borrow_return_project_executes_read_only_wrapper_and_keeps_mutation_boundaries() {
+    let project = TestProject::create("br04-map-wrapper-project");
+    let manifest = project.manifest(&["src"]);
+    project.write(
+        "src/app/Queries.ko",
+        r#"package app
+
+fun lookupReadOnly(borrow m: Map<String, String>, borrow k: String): borrow String from m =
+    m.requireValue(k)
+fun lookupMutable(borrow m: MutableMap<String, String>, borrow k: String): borrow String from m =
+    m.requireValue(k)
+fun readOnlyCheck(borrow m: Map<String, String>): Unit {
+    borrow val result = lookupReadOnly(m, "a")
+    println(result)
+}
+"#,
+    );
+    const MAIN: &str = r#"package app
+
+fun main(): Unit {
+    var values = mutableMapOf<String, String>()
+    values.put("a", "mutable")
+    borrow val result = lookupMutable(values, "a")
+    println(result)
+    values.put("a", "frozen")
+    val frozen: Map<String, String> = values.consume()
+    readOnlyCheck(frozen)
+}
+"#;
+    const ENTRY: &str = "src/app/Main.ko";
+    project.write(ENTRY, MAIN);
+    let executed = run([
+        OsStr::new("run"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("app.main"),
+    ]);
+    assert_eq!(executed.status.code(), Some(0), "{executed:?}");
+    assert_eq!(executed.stdout, b"mutable\nfrozen\n", "{executed:?}");
+    assert!(executed.stderr.is_empty(), "{executed:?}");
+
+    for (source, code) in [
+        (
+            MAIN.replace(
+                "    println(result)\n    values.put(\"a\", \"frozen\")",
+                "    values.put(\"a\", \"frozen\")\n    println(result)",
+            ),
+            "error[L0135]",
+        ),
+        (
+            format!(
+                "{}    pair(values.requireValue(\"a\"), \"b\")\n}}\nfun pair(borrow first: String, borrow second: String): Unit {{}}\n",
+                MAIN.split_once("    borrow val result =")
+                    .expect("mutable borrow in the positive entry")
+                    .0,
+            ),
+            "error[L0164]",
+        ),
+    ] {
+        assert_ne!(source, MAIN);
+        project.write(ENTRY, &source);
+        let refused = run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(refused.stdout.is_empty(), "{refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(code), "{code}: {stderr}");
+    }
+}
+
+#[test]
+fn map_borrow_direct_passes_real_slot_to_print_and_cross_source_borrow() {
+    const OBSERVER: &str = r#"
+fun observe(borrow value: String): Unit { println(value) }
+"#;
+    const READER: &str = r#"
+fun read(borrow m: Map<String, String>, borrow key: String): Unit {
+    observe(m.requireValue(key))
+}
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "before")
+    println(m.requireValue("a"))
+    m.put("a", "after")
+    val frozen: Map<String, String> = m.consume()
+    read(frozen, "a")
+}
+"#;
+    for project in [false, true] {
+        let dir = TestProject::create("br04-direct-slot");
+        let result = if project {
+            dir.write("src/app/Observe.ko", &format!("package app\n{OBSERVER}"));
+            dir.write("src/app/Read.ko", &format!("package app\n{READER}"));
+            dir.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+            let manifest = dir.manifest(&["src"]);
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ])
+        } else {
+            dir.write("map.ko", &format!("{OBSERVER}{READER}{MAIN}"));
+            run([OsStr::new("run"), dir.join("map.ko").as_os_str()])
+        };
+        assert!(result.status.success(), "project={project}: {result:?}");
+        assert_eq!(
+            result.stdout, b"before\nafter\n",
+            "project={project}: {result:?}"
+        );
+        assert!(result.stderr.is_empty(), "project={project}: {result:?}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn map_borrow_direct_missing_key_aborts_before_dispatch() {
+    use std::os::unix::process::ExitStatusExt;
+
+    const OBSERVER: &str = r#"
+fun observe(borrow value: String): Unit { error("observer must not run") }
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    var m = mutableMapOf<String, String>()
+    m.put("a", "present")
+    observe(m.requireValue("missing"))
+}
+"#;
+    for project in [false, true] {
+        let dir = TestProject::create("br04-missing-before-dispatch");
+        let executable = dir.join("app");
+        let (main_path, main_text) = if project {
+            ("src/app/Main.ko", format!("package app\n{MAIN}"))
+        } else {
+            ("map.ko", format!("{OBSERVER}{MAIN}"))
+        };
+        let source = dir.join(main_path);
+        dir.write(main_path, &main_text);
+        let build = if project {
+            dir.write("src/app/Observe.ko", &format!("package app\n{OBSERVER}"));
+            let manifest = dir.manifest(&["src"]);
+            project_build(&manifest, "app.main", &executable, None)
+        } else {
+            run([
+                OsStr::new("build"),
+                source.as_os_str(),
+                OsStr::new("-o"),
+                executable.as_os_str(),
+            ])
+        };
+        assert!(build.status.success(), "project={project}: {build:?}");
+        let result = Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -c 0 || exit 125; exec \"$1\"",
+                "br04-missing-key",
+            ])
+            .arg(&executable)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.signal(),
+            Some(6),
+            "project={project}: {result:?}"
+        );
+        assert!(result.stdout.is_empty(), "project={project}: {result:?}");
+        // The source site distinguishes a failed lookup from the observer's own abort.
+        let (line, column) = main_text
+            .lines()
+            .enumerate()
+            .find_map(|(line, text)| {
+                text.find(r#"m.requireValue("missing")"#)
+                    .map(|column| (line + 1, column + 1))
+            })
+            .expect("the actual Map lookup site");
+        let expected = |path: &str| format!("abort: missing key\n  at {path}:{line}:{column}\n");
+        let stderr = std::str::from_utf8(&result.stderr).expect("UTF-8 abort report");
+        if project {
+            assert_eq!(stderr, expected(main_path), "project={project}: {result:?}");
+        } else {
+            let canonical = source.canonicalize().expect("canonical fixture path");
+            assert!(
+                stderr == expected(source.to_str().unwrap())
+                    || stderr == expected(canonical.to_str().unwrap()),
+                "project={project}: {result:?}"
+            );
+        }
+    }
+}

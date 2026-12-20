@@ -6,6 +6,10 @@ mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
 
+#[path = "project_cli/output_assertions.rs"]
+mod output_assertions;
+use output_assertions::assert_no_build_temporaries;
+
 #[path = "project_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
 #[path = "project_cli/generic_mutating_callback.rs"]
@@ -63,6 +67,9 @@ mod indexed_borrow_return;
 #[cfg(unix)]
 #[path = "project_cli/inout_array_assignment.rs"]
 mod inout_array_assignment;
+
+#[path = "project_cli/map_borrow_return.rs"]
+mod map_borrow_return;
 
 #[path = "project_cli/mixed_loop_cleanup.rs"]
 mod mixed_loop_cleanup;
@@ -809,16 +816,6 @@ fn run(arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
         .args(arguments)
         .output()
         .expect("kovenc must launch")
-}
-
-fn assert_no_build_temporaries(directory: &Path) {
-    assert!(
-        fs::read_dir(directory)
-            .expect("project directory read")
-            .filter_map(Result::ok)
-            .all(|entry| !entry.file_name().to_string_lossy().contains(".kovenc-")),
-        "project build must clean all sibling temporaries"
-    );
 }
 
 #[test]

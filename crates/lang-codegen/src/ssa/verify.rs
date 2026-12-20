@@ -147,7 +147,31 @@ impl fmt::Display for VerifyErrors {
 impl Error for VerifyErrors {}
 
 pub(crate) fn verify_program(program: &Program) -> Result<(), VerifyErrors> {
+    verify_program_for_lowering(program).map(|_| ())
+}
+
+/// Retain the exact immutable program whose checked scoped relay edges the
+/// adapter may reuse. No witness is exposed unless the whole program passed.
+pub(crate) struct VerifiedProgram<'a> {
+    program: &'a Program,
+    copy_relays: scoped_owning_callable::VerifiedCopyRelays,
+}
+
+impl<'a> VerifiedProgram<'a> {
+    pub(crate) fn program(&self) -> &'a Program {
+        self.program
+    }
+
+    pub(crate) fn copy_relays(&self) -> &scoped_owning_callable::VerifiedCopyRelays {
+        &self.copy_relays
+    }
+}
+
+pub(crate) fn verify_program_for_lowering(
+    program: &Program,
+) -> Result<VerifiedProgram<'_>, VerifyErrors> {
     let mut errors = Vec::new();
+    let mut copy_relays = scoped_owning_callable::VerifiedCopyRelays::default();
     for (module_index, module) in program.modules.iter().enumerate() {
         if module.id.index() != module_index || program.module(module.id).is_none() {
             errors.push(VerifyError {
@@ -157,10 +181,13 @@ pub(crate) fn verify_program(program: &Program) -> Result<(), VerifyErrors> {
             });
             continue;
         }
-        module::verify_module(module, &mut errors);
+        copy_relays.extend(module::verify_module(module, &mut errors));
     }
     if errors.is_empty() {
-        Ok(())
+        Ok(VerifiedProgram {
+            program,
+            copy_relays,
+        })
     } else {
         Err(VerifyErrors { errors })
     }

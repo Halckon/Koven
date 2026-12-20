@@ -84,6 +84,12 @@ pub(super) fn plan_with_named_observation(
     }
     planner.owner_observation_enabled = enabled;
     planner.iteration_actions.enabled = loan_actions_enabled;
+    if !checker.constant_control
+        && checker.indexed_publication_obligations.is_some()
+        && let [trace] = checker.borrow_results.indexed_binding_traces.as_slice()
+    {
+        planner.indexed_formal = indexed_formal::Site::checked(checker, trace);
+    }
     {
         planner.nullable_recurrence = checker.nullable_recurrence.borrow_mut().take();
     }
@@ -278,6 +284,7 @@ pub(super) fn finish_analyzed_planner(
     {
         capture.observe_private_list_iteration(receipt);
     }
+    let map_callback_choices = planner.sealed_map_choices(&drops);
     let paired_range_retirements = planner.paired_range_retirements(&drops);
     if deferred.is_empty() && checker.diagnostics.is_empty() && checker.checker_deferred.is_empty()
     {
@@ -346,6 +353,11 @@ pub(super) fn finish_analyzed_planner(
         mixed_break_completed: planner.mixed_break_completed,
         comma_when: planner.comma_when.into_receipts(),
         alternative_terminals: planner.alternative_terminals,
+        thin_owned_deliveries: planner
+            .thin_owned_deliveries
+            .into_values()
+            .flatten()
+            .collect(),
         pending_owned_aborts: planner.pending_owned_abort.into_plans(),
         replacement_choices: planner
             .replacement_choice
@@ -380,6 +392,7 @@ pub(super) fn finish_analyzed_planner(
             .into_values()
             .flatten()
             .collect(),
+        map_callback_choices,
         callback_prefixes: planner
             .callback_cleanup
             .complete

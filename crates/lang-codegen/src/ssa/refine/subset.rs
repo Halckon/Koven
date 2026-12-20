@@ -266,7 +266,12 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 _ => None,
             },
         );
-    if let Some(owner) = pending_owned_parameter {
+    let owned_callable_parameter = pending_owned_parameter.or_else(|| {
+        inputs
+            .thin_owned_worker()
+            .map(|worker| worker.delivery.destination().1)
+    });
+    if let Some(owner) = owned_callable_parameter {
         checker.callables.insert(owner);
     }
     // Copyable Borrow parameters are read by copy, except String when subjects read the
@@ -280,7 +285,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 checker.symbol_type(*symbol).is_some_and(|ty| {
                     // ADR-0034: a Borrow function parameter is a callable view.
                     (checker.unit(ty) && *mode != ParameterMode::Inout)
-                        || (pending_owned_parameter == Some(*symbol)
+                        || (owned_callable_parameter == Some(*symbol)
                             && *mode == ParameterMode::Value
                             && matches!(
                                 checker.kind(ty),

@@ -19,6 +19,7 @@ subgraph Gactive["现行 active"]
   S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
   S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
+  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -44,6 +45,7 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S0750
 ARCH --> S0805
+ARCH --> S1043
 ```
 
 ## 节点链接
@@ -59,6 +61,7 @@ ARCH --> S0805
 | SPEC-0750 | active | [0750-formal-release-lifecycle-gate.md](active/0750-formal-release-lifecycle-gate.md) |
 | SPEC-0805 | active | [0805-preview-offline-verification.md](active/0805-preview-offline-verification.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](active/0935-enum-payload-consume.md) |
+| SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

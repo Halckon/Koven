@@ -414,29 +414,13 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
         arguments: &[EntityId],
         results: &[ValueId],
     ) -> Result<(), LlvmAdapterError> {
-        use crate::abi::{CallResult, CallSitePlan};
-
         let packed = std::mem::take(&mut self.scoped_slots);
-        if packed[0].is_none() {
-            return Err(unsupported("missing verified caller slot"));
-        }
-        let declaration = self
-            .dependencies
-            .functions
-            .get(&callee)
-            .ok_or_else(|| unsupported("scoped worker declaration missing"))?;
-        let plan = CallSitePlan::direct(&declaration.abi, arguments, results)
-            .map_err(super::call::call_abi_error)?;
-        if !matches!(plan.result, CallResult::Void) {
-            return Err(unsupported("scoped worker must return Unit"));
-        }
         let operands = packed
             .each_ref()
             .map(|slot| slot.as_ref().map(|slot| (slot.slot, slot.value)));
-        let arguments = self.lower_call_arguments(&plan, operands)?;
-        self.builder
-            .build_call(declaration.value, &arguments, "")?
-            .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
+        self.emit_scoped_unit_call(callee, arguments, results, operands)?;
+        // Only this pack-owning edge has local lifetime tokens. Descriptor
+        // transport itself never acquires permission to end that raw backing.
         for slot in packed.into_iter().rev().flatten() {
             lifetime(
                 self.context,
@@ -447,6 +431,50 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 slot.bytes,
             )?;
         }
+        Ok(())
+    }
+
+    pub(super) fn lower_scoped_copy_relay_call(
+        &self,
+        callee: FunctionId,
+        arguments: &[EntityId],
+        results: &[ValueId],
+        owner: ValueId,
+    ) -> Result<(), LlvmAdapterError> {
+        if self.scoped_slots.iter().any(Option::is_some) {
+            return Err(unsupported("mixed fresh and forwarded scoped slots"));
+        }
+        let selected = self.struct_value(owner)?;
+        // The originally verified caller still owns the raw backing lifetime.
+        self.emit_scoped_unit_call(callee, arguments, results, [Some((owner, selected)), None])
+    }
+
+    /// Emit just the existing authenticated ABI edge, without retiring storage.
+    /// The operands still have to match the exact SSA owner and callee formal
+    /// in `lower_call_arguments`; this does not authorize an incoming relay.
+    fn emit_scoped_unit_call(
+        &self,
+        callee: FunctionId,
+        arguments: &[EntityId],
+        results: &[ValueId],
+        operands: [Option<(ValueId, StructValue<'ctx>)>; 2],
+    ) -> Result<(), LlvmAdapterError> {
+        use crate::abi::{CallResult, CallSitePlan};
+
+        let declaration = self
+            .dependencies
+            .functions
+            .get(&callee)
+            .ok_or_else(|| unsupported("scoped worker declaration missing"))?;
+        let plan = CallSitePlan::direct(&declaration.abi, arguments, results)
+            .map_err(super::call::call_abi_error)?;
+        if !matches!(plan.result, CallResult::Void) {
+            return Err(unsupported("scoped worker must return Unit"));
+        }
+        let arguments = self.lower_call_arguments(&plan, operands)?;
+        self.builder
+            .build_call(declaration.value, &arguments, "")?
+            .set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNoTail);
         Ok(())
     }
 
@@ -715,16 +743,42 @@ mod tests {
             ir.contains(&format!("%selected.dispose(ptr {dispose_raw})")),
             "{ir}"
         );
-        assert_eq!(
-            ir.matches("call void @llvm.lifetime.start").count(),
-            2,
-            "{ir}"
-        );
-        assert_eq!(
-            ir.matches("call void @llvm.lifetime.end").count(),
-            2,
-            "{ir}"
-        );
+        // The two caller-owned raw slots each stay alive until the actual
+        // non-tail worker call returns. The worker's invoke/drop never owns
+        // those lifetime tokens.
+        let lifecycle: Vec<_> = ir
+            .lines()
+            .filter(|line| {
+                line.contains("call void @llvm.lifetime.start")
+                    || line.contains("notail call void @f0.worker")
+                    || line.contains("call void @llvm.lifetime.end")
+            })
+            .collect();
+        let [
+            first_start,
+            first_call,
+            first_end,
+            second_start,
+            second_call,
+            second_end,
+        ] = lifecycle.as_slice()
+        else {
+            panic!("expected two independent caller lifetimes: {ir}");
+        };
+        for (start, call, end) in [
+            (first_start, first_call, first_end),
+            (second_start, second_call, second_end),
+        ] {
+            assert!(start.contains("@llvm.lifetime.start"), "{ir}");
+            assert!(call.contains("notail call void @f0.worker"), "{ir}");
+            assert!(end.contains("@llvm.lifetime.end"), "{ir}");
+            assert_eq!(
+                start.split_once("@llvm.lifetime.start").unwrap().1,
+                end.split_once("@llvm.lifetime.end").unwrap().1,
+                "{ir}"
+            );
+        }
+        assert_ne!(first_start, second_start, "{ir}");
 
         let selected = program
             .module_mut(module_id)

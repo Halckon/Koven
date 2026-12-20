@@ -416,10 +416,13 @@ fn root_exchange_consumes_pointer_and_zero_sized_loan_maps() {
             .expect("function declarations");
         let function = &module.functions[0];
         let declaration = &module_lowerer.functions[&function.id];
+        let verified = crate::ssa::verify::verify_program_for_lowering(&fixture.program)
+            .expect("exchange fixture is verified");
         let dependencies = FunctionDependencies {
             type_map: &module_lowerer.type_map,
             runtime: &module_lowerer.runtime,
             functions: &module_lowerer.functions,
+            copy_relays: verified.copy_relays(),
             debug: None,
         };
         let mut lowerer =

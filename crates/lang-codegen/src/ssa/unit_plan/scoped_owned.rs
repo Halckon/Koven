@@ -1,6 +1,9 @@
 //! Source authority for a sealed nonescaping direct scoped owning call.
 mod nested;
+mod observation;
+pub(in crate::ssa) mod relay;
 mod rhs;
+mod source_evidence;
 mod swap;
 pub(crate) use nested::Nested;
 pub(crate) use rhs::Rhs;
@@ -35,6 +38,7 @@ pub(crate) struct Worker {
     pub(crate) locals: Option<[UnitSymbolId; 3]>,
     pub(crate) rhs: Option<Rhs>,
     pub(crate) nested: Option<Nested>,
+    pub(in crate::ssa) forward: Option<relay::Forward>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,12 +75,26 @@ impl Worker {
     }
 }
 
+/// Provisional source selection without any physical closure layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct ScalarSnapshotSelection {
+    pub(in crate::ssa) initializer: UnitExpressionId,
+    pub(in crate::ssa) root: UnitSymbolId,
+    pub(in crate::ssa) ty: UnitTypeId,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) ordinal: usize,
     pub(crate) argument: UnitExpressionId,
     pub(crate) moved: UnitSymbolId,
     pub(crate) formation: UnitExpressionId,
+    /// The accepted worker's exact formal, not the signature's function type alone.
+    pub(crate) formal: UnitSymbolId,
+    /// For a single capture, retain the complete checked environment input row.
+    /// Multi-capture workers keep their current selected-effect verification.
+    pub(crate) single_capture: Option<UnitClosureCaptureDescriptor>,
+    pub(in crate::ssa) scalar_snapshot: Option<ScalarSnapshotSelection>,
 }
 
 /// The source-qualified AST and the same typed and ownership facts used to
@@ -93,6 +111,8 @@ type MoveKey = (UnitExpressionId, UnitExpressionId);
 #[derive(Default)]
 pub(super) struct Evidence {
     drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
+    relay_ingress: OnceCell<relay::IngressIndex>,
+    pub(super) source: source_evidence::SourceEvidence,
     moves: OnceCell<HashMap<MoveKey, Option<usize>>>,
     captures: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     local_names: RefCell<HashMap<SourceUnitId, swap::Names>>,
@@ -104,7 +124,21 @@ impl Evidence {
         rows: &'a [UnitDropFact],
         symbol: UnitSymbolId,
     ) -> Option<&'a UnitDropFact> {
-        let indexed = self.drops.get_or_init(|| {
+        self.unique_named_row(rows, symbol).map(|(_, row)| row)
+    }
+
+    pub(super) fn unique_named_row<'a>(
+        &self,
+        rows: &'a [UnitDropFact],
+        symbol: UnitSymbolId,
+    ) -> Option<(usize, &'a UnitDropFact)> {
+        let indexed = self.named_rows(rows);
+        let ordinal = (*indexed.get(&symbol)?)?;
+        Some((ordinal, rows.get(ordinal)?))
+    }
+
+    fn named_rows(&self, rows: &[UnitDropFact]) -> &HashMap<UnitSymbolId, Option<usize>> {
+        self.drops.get_or_init(|| {
             let mut index = HashMap::new();
             for (ordinal, drop) in rows.iter().enumerate() {
                 if let UnitDropTarget::Named(owner) = drop.target() {
@@ -115,8 +149,7 @@ impl Evidence {
                 }
             }
             index
-        });
-        rows.get((*indexed.get(&symbol)?)?)
+        })
     }
 
     fn unique_move<'a>(
@@ -137,7 +170,7 @@ impl Evidence {
         rows.get((*indexed.get(&key)?)?)
     }
 
-    fn capture_rows<'a>(
+    pub(super) fn capture_rows<'a>(
         &'a self,
         rows: &'a [UnitClosureCaptureDescriptor],
         formation: UnitExpressionId,
@@ -323,7 +356,7 @@ pub(super) fn worker(
         || inner.aborts()
         || !is_unit(typed, inner.return_type())
         || owned.call_may_dispatch(invoke) != Some(true)
-        || !matches!(owned.callable_origin(operand).map(|f| f.origin()),
+        || !matches!(evidence.source.callable_origin(owned, operand).map(|f| f.origin()),
             Some(UnitCallableOrigin::Parameter(actual)) if actual == owner)
     {
         return None;
@@ -339,6 +372,7 @@ pub(super) fn worker(
             locals: None,
             rhs: None,
             nested: None,
+            forward: None,
         },
     )
 }
@@ -429,6 +463,7 @@ pub(super) fn delivery(
     call: &UnitCallDescriptor,
     worker: Worker,
     ordinal: usize,
+    names: &ValidatedCompilationUnitNames,
 ) -> Option<Delivery> {
     let &CheckedSource {
         source,
@@ -553,12 +588,14 @@ pub(super) fn delivery(
     {
         return None;
     }
-    let UnitCallableOrigin::Lambda(formation) = owned.callable_origin(argument)?.origin() else {
+    let UnitCallableOrigin::Lambda(formation) =
+        evidence.source.callable_origin(owned, argument)?.origin()
+    else {
         return None;
     };
     if formation.source_unit() != source
         || typed.expression_type(formation) != Some(ty)
-        || !matches!(owned.callable_origin(formation).map(|row| row.origin()),
+        || !matches!(evidence.source.callable_origin(owned, formation).map(|row| row.origin()),
             Some(UnitCallableOrigin::Lambda(origin)) if origin == formation)
     {
         return None;
@@ -566,23 +603,86 @@ pub(super) fn delivery(
     // The selected-effect check rechecks the actual SSA layout and thunk; here
     // reject borrowed/mixed environments before building a private call edge.
     let mut roots = BTreeSet::new();
+    let mut single_capture = None;
+    let mut scalar_snapshot = None;
     for capture in evidence.capture_rows(owned.captures(), formation) {
         let UnitClosureCaptureSource::Symbol(backing) = capture.source() else {
             return None;
         };
         if backing.source_unit() != source
             || capture.mode() != ClosureCaptureMode::Owned
-            || capture.effect() != ClosureCaptureEffect::Move
             || capture.borrow_kind().is_some()
             || !roots.insert(backing)
         {
             return None;
         }
+        match capture.effect() {
+            ClosureCaptureEffect::Move => {}
+            ClosureCaptureEffect::Copy
+                if owners == 1
+                    && ordinal == 0
+                    && !provider
+                    && worker.rhs.is_none()
+                    && worker.nested.is_none()
+                    && typed.types().get(capture.ty())
+                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                    && typed.symbol_type(backing) == Some(capture.ty()) =>
+            {
+                if !observation::allows_scoped_print(proof, names, formation, backing, capture.ty())
+                {
+                    return None;
+                }
+                scalar_snapshot = Some(ScalarSnapshotSelection {
+                    initializer: immutable_runtime_snapshot(
+                        proof,
+                        names,
+                        backing,
+                        formation,
+                        capture.ty(),
+                    )?,
+                    root: backing,
+                    ty: capture.ty(),
+                });
+            }
+            _ => return None,
+        }
+        single_capture = (roots.len() == 1).then_some(*capture);
+    }
+    if scalar_snapshot.is_some() && roots.len() != 1 {
+        return None;
     }
     (!roots.is_empty()).then_some(Delivery {
         ordinal,
         argument,
         moved: place.root(),
         formation,
+        formal: owner.formal,
+        single_capture,
+        scalar_snapshot,
     })
+}
+
+/// Prove the source binding separately from its capture effect. A copy of an
+/// immutable runtime Int is not a move, a borrowed loan, or a second holder.
+fn immutable_runtime_snapshot(
+    proof: &CheckedSource<'_>,
+    names: &ValidatedCompilationUnitNames,
+    backing: UnitSymbolId,
+    formation: UnitExpressionId,
+    int: UnitTypeId,
+) -> Option<UnitExpressionId> {
+    let source = names.names().source_units().get(proof.source.index())?;
+    if source.source_unit() != proof.source {
+        return None;
+    }
+    let ast = proof.parsed.ast();
+    let formation = ast.expressions().get(formation.expression()).ok()?;
+    let mut names = proof.evidence.local_names.borrow_mut();
+    let names = names
+        .entry(proof.source)
+        .or_insert_with(|| swap::Names::new(proof.source, source.resolution()));
+    proof
+        .evidence
+        .source
+        .snapshot_initializer(proof, names, backing, formation.span().start(), int)
 }

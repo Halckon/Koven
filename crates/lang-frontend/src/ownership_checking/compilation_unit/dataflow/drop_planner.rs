@@ -66,6 +66,10 @@ mod skipped_direct;
 pub(super) use paired_range_association::same_backing::Scope as SameBackingScope;
 pub(super) mod nested_range_binding;
 mod pending_call;
+pub use pending_call::UnitThinOwnedDelivery;
+pub(in crate::ownership_checking::compilation_unit) use pending_call::{
+    publish_thin_owned_deliveries, retain_direct_only_relays,
+};
 pub(in crate::ownership_checking::compilation_unit) mod pending_owned_abort;
 mod receiver_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod replacement_choice;
@@ -109,6 +113,7 @@ pub(super) struct Analysis {
             UnitSymbolId,
         >,
     >,
+    pub(super) thin_owned_deliveries: Vec<UnitThinOwnedDelivery>,
     pub(super) pending_owned_aborts: Vec<pending_owned_abort::UnitPendingOwnedCallable>,
     pub(super) nested_return_seals: BTreeSet<UnitExpressionId>,
     pub(super) nested_range: Option<(UnitSymbolId, crate::ownership_checking::NestedRangeBinding)>,
@@ -129,6 +134,7 @@ pub(super) struct Analysis {
     pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
+    pub(super) map_callback_choices: Vec<crate::ownership_checking::UnitMapCallbackChoice>,
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
     pub(super) computed_callee_retirements: Vec<computed_callee_cleanup::Receipt>,
@@ -219,6 +225,7 @@ struct DropPlanner<'a, 'checker> {
     function_tail: Option<ExpressionId>,
     indexed_formal: Option<indexed_formal::Site>,
     lexical_replacement: action_source::lexical_owned_sibling::Tracker,
+    thin_owned_deliveries: BTreeMap<UnitExpressionId, Option<UnitThinOwnedDelivery>>,
     pending_owned_abort: pending_owned_abort::Tracker,
     nested_return_seals: BTreeMap<UnitExpressionId, bool>,
     nested_range_seal: Option<(
@@ -399,6 +406,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             mixed_owned_wrappers: Vec::new(),
             comma_when: Default::default(),
             alternative_terminal: None,
+            thin_owned_deliveries: Default::default(),
             pending_owned_abort: Default::default(),
             alternative_site: None,
             alternative_terminals: Vec::new(),
