@@ -6,7 +6,7 @@
   </defs>
   <rect width="82464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，940 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，941 份）</text>
   <rect x="79848" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="79988" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1566,6 +1566,7 @@
   <path d="M 2028 3102 C 2028 3134, 1500 3152, 1500 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 8232 C 1236 8264, 1500 8300, 1500 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13380 312 C 13380 344, 9156 344, 9156 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9156 468 C 9156 500, 4932 500, 4932 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5677,4 +5678,9 @@
   <text x="9156" y="417" text-anchor="middle" font-size="13">lang-frontend-</text>
   <text x="9156" y="435" text-anchor="middle" font-size="13">kernel cleanup</text>
   <text x="9156" y="453" text-anchor="middle" font-size="13"> 返回汇总与 trace …</text>
+  <rect x="4812" y="532" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4932" y="555" text-anchor="middle" font-size="13">SPEC-1125</text>
+  <text x="4932" y="573" text-anchor="middle" font-size="13">lang-frontend-</text>
+  <text x="4932" y="591" text-anchor="middle" font-size="13">kernel 确定性 CFG</text>
+  <text x="4932" y="609" text-anchor="middle" font-size="13"> 差分与运行时标志机模拟验证</text>
 </svg>

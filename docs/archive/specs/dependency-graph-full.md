@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，940 份）"]
+subgraph Garchive["已完成（archive，941 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -949,6 +949,7 @@ subgraph Garchive["已完成（archive，940 份）"]
   S1122["S1122<br/>所有权影子随机差分扩展现代 V2 形状覆盖"]
   S1123["S1123<br/>lang-frontend-kernel 解构与字段重借/字段移交有界穷举验证"]
   S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
+  S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2520,6 +2521,7 @@ S1040 --> S1041
 S1041 --> S1042
 S1044 --> S1045
 S1123 --> S1124
+S1124 --> S1125
 ```
 
 ## 节点链接
@@ -3466,6 +3468,7 @@ S1123 --> S1124
 | SPEC-1122 | archive | [1122-v2-shadow-fuzz-v2-shapes.md](1122-v2-shadow-fuzz-v2-shapes.md) |
 | SPEC-1123 | archive | [1123-v2-destructure-and-field-bounded-exhaustive.md](1123-v2-destructure-and-field-bounded-exhaustive.md) |
 | SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
+| SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

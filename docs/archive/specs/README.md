@@ -1178,3 +1178,4 @@
 - [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖
 - [SPEC-1123](1123-v2-destructure-and-field-bounded-exhaustive.md)：`lang-frontend-kernel` 解构与字段重借/字段移交有界穷举验证
 - [SPEC-1124](1124-v2-cleanup-summary-and-trace-soundness.md)：`lang-frontend-kernel` cleanup 返回汇总与 trace 实例守恒可靠性验证
+- [SPEC-1125](1125-v2-kernel-cfg-differential-and-flags.md)：`lang-frontend-kernel` 确定性 CFG 差分与运行时标志机模拟验证
