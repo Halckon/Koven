@@ -29,9 +29,9 @@ These highlights cover [Guide-defined language features](docs/guide/README.md) a
 - **Dual-Track Deterministic Drop**
   Pure-memory MoveOnly values use ASAP drop at the earliest safe boundary. Types with deinit or recursively held resources use reverse lexical cleanup, without dropping early merely after their last use.
 - **Structurally Derived Capabilities**
-  The compiler derives capabilities such as `Copyable` and `Transferable`. The [thread and channel example](docs/tutorials/koven-tour.md#thread-channel) transfers a sender into a worker and joins the worker.
+  The compiler derives capabilities such as `Copyable` and `Transferable`. The [thread and channel example](docs/tutorials/koven-tour.md#thread-channel) transfers a sender into a worker and joins the worker. A `value class` satisfies an [`Equatable` bound](docs/tutorials/koven-tour.md#equatable-bound) only if all its fields do.
 - **First-Class Null Safety & Flow Typing**
-  The Guide defines non-nullable defaults, explicit nullable types (`T?`), safe calls (`?.`), Elvis (`?:`), and control-flow-aware smart casts. Native support covers only bounded combinations.
+  The Guide defines non-nullable defaults, explicit nullable types (`T?`), safe calls (`?.`), Elvis (`?:`), and control-flow-aware smart casts. The [numeric conversion example](docs/tutorials/koven-tour.md#numbers-and-text) uses `?:` to handle an invalid code point. See the [native support notes](docs/architecture/ssa-codegen-runtime.md) for supported combinations.
 - **Algebraic Data Types & Expressive Class Family**
   `value class` for flat value layouts; `class` for heap-allocated exclusive reference types; and `enum class` for typed algebraic data types (ADTs) with variant payloads.
 - **Explicit Error Handling**
