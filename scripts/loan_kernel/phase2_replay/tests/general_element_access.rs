@@ -404,7 +404,7 @@ fn moving_the_receiver_during_index_evaluation_invalidates_the_element() {
     }
 }
 
-fn assert_moved_index(source: &str, name: &str, index: &str) {
+fn assert_moved_index_with_root(source: &str, name: &str, index: &str, root: &str) {
     let owned = check(source, name, ShadowOutcome::Agree { rejected: true });
     let first = &owned.diagnostics()[0];
     assert_eq!(first.code().to_string(), "L0131");
@@ -415,11 +415,20 @@ fn assert_moved_index(source: &str, name: &str, index: &str) {
     else {
         panic!("缺少移出来源：{first:?}");
     };
-    let moved = source.find("(h)").unwrap() + 1;
+    let needle = format!("({root})");
+    let moved = source.rfind(&needle).unwrap() + 1;
     assert_eq!(
         (label.span().start(), label.span().end()),
-        (moved, moved + 1)
+        (moved, moved + root.len())
     );
+}
+
+fn assert_moved_index(source: &str, name: &str, index: &str) {
+    assert_moved_index_with_root(source, name, index, "h");
+}
+
+fn assert_moved_direct_index(source: &str, name: &str, index: &str) {
+    assert_moved_index_with_root(source, name, index, "xs");
 }
 
 #[test]
@@ -624,4 +633,130 @@ fn nested_size_uses_the_first_failing_receiver_without_changing_ordinary_reads()
     // 同名用户字段不建立内建 size 的共享借用。
     let named = field_chain("E", "(h.xs[take(h)]).size").replace("val n:", "val size:");
     compare(&named, "f", false);
+}
+
+fn direct_chain(element: &str, read: &str) -> String {
+    format!(
+        "class E(val n: Int, val ys: List<Int>)\n\
+         fun take(own xs: List<{element}>): Int = 0\n\
+         fun f(own xs: List<{element}>) {{ val v = {read} }}\n"
+    )
+}
+
+#[test]
+fn direct_root_projected_field_only_evaluates_the_intermediate_element_address() {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+
+    let source = direct_chain("E", "xs[take(xs)].n");
+    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+    assert!(
+        owned
+            .deferred()
+            .iter()
+            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
+    );
+
+    for read in [
+        "(xs[take(xs)]).n",
+        "xs[take(xs)].ys[0]",
+        "xs[0].ys[take(xs)]",
+    ] {
+        compare(&direct_chain("E", read), "f", false);
+    }
+}
+
+#[test]
+fn direct_root_nested_indices_read_only_at_the_terminal_element() {
+    for read in ["xs[take(xs)][0]", "(xs[take(xs)])[0]", "xs[0][take(xs)]"] {
+        assert_moved_direct_index(&direct_chain("List<Int>", read), "f", read);
+    }
+    let array = "fun take(own xs: Array<Array<Int>>): Int = 0\n\
+                 fun f(own xs: Array<Array<Int>>) { val v = xs[take(xs)][0] }\n";
+    assert_moved_direct_index(array, "f", "xs[take(xs)][0]");
+}
+
+#[test]
+fn direct_root_outer_index_argument_precedes_the_element_read() {
+    for (ty, read) in [
+        ("List<Int>", "xs[take(xs)][take(xs)]"),
+        ("E", "xs[take(xs)].ys[take(xs)]"),
+    ] {
+        let source = direct_chain(ty, read);
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: true });
+        let first = &owned.diagnostics()[0];
+        assert_eq!(first.code().to_string(), "L0131");
+        let at = source.rfind("(xs)").unwrap() + 1;
+        let span = first.primary_span();
+        assert_eq!((span.start(), span.end()), (at, at + 2), "{read}");
+    }
+}
+
+#[test]
+fn direct_root_index_operand_and_grouped_size_receiver_keep_exact_spans() {
+    assert_moved_direct_index(
+        &direct_chain("Int", "xs[xs[take(xs)]]"),
+        "f",
+        "xs[take(xs)]",
+    );
+
+    for (ty, receiver) in [
+        ("List<Int>", "xs[take(xs)]"),
+        ("List<Int>", "(xs[take(xs)])"),
+        ("List<Int>", "((xs[take(xs)]))"),
+        ("List<Int>", "(((xs))[take(xs)])"),
+        ("List<List<Int>>", "(xs[take(xs)][0])"),
+        ("List<List<Int>>", "(xs[0][take(xs)])"),
+        ("List<List<Int>>", "((xs[take(xs)]))[0]"),
+        ("Map<Int, Int>", "xs[take(xs)]"),
+        ("Map<Int, Int>", "(xs[take(xs)])"),
+    ] {
+        let source = format!(
+            "fun take(own xs: List<{ty}>): Int = 0\n\
+             fun f(own xs: List<{ty}>) {{ val v = {receiver}.size }}\n"
+        );
+        assert_moved_direct_index(&source, "f", receiver);
+    }
+
+    let nested_size = "fun take(own xs: List<List<Int>>): Int = 0\n\
+                       fun f(own xs: List<List<Int>>) { val v = xs[(xs[take(xs)]).size].size }\n";
+    assert_moved_direct_index(nested_size, "f", "(xs[take(xs)])");
+    let own_arg = "fun take(own xs: List<Int>): Int = 0\nfun eat(own i: Int) {}\n\
+                   fun f(own xs: List<Int>) { eat((xs[take(xs)])) }\n";
+    assert_moved_direct_index(own_arg, "f", "xs[take(xs)]");
+    assert_moved_direct_index(&direct_chain("Int", "(xs[take(xs)])"), "f", "xs[take(xs)]");
+    let named = direct_chain("E", "(xs[take(xs)]).size").replace("val n:", "val size:");
+    compare(&named, "f", false);
+}
+
+#[test]
+fn direct_root_exiting_the_outer_index_skips_the_read_without_deferring_it() {
+    for body in [
+        "fun f(own xs: List<List<Int>>) { xs[take(xs)][return] }",
+        "fun f(own xs: List<List<Int>>, b: Boolean) { xs[take(xs)][if (b) return else return] }",
+        "fun f(own xs: List<List<Int>>) { loop { xs[take(xs)][break] } }",
+        r#"fun f(own xs: List<List<Int>>) { xs[take(xs)][error("x")] }"#,
+    ] {
+        let source = format!("fun take(own xs: List<List<Int>>): Int = 0\n{body}\n");
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+        assert!(owned.deferred().is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn exclusive_capture_checks_element_read_at_the_terminal_site() {
+    for source in [
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); val g = { xs = mutableListOf(mutableListOf(2)) }; val v = xs[0][0]; g() }",
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); val g = { xs = mutableListOf(mutableListOf(2)) }; val v = (xs[0]).size; g() }",
+        "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0][0]; g() }",
+        "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0].size; g() }",
+        "fun take(own y: List<Int>): Int = 0\nfun f(own y: List<Int>) { val _ = take(y); var xs = mutableListOf(1); val g = { xs = mutableListOf(2) }; val v = xs[take(y)]; g() }",
+    ] {
+        compare(source, "f", true);
+    }
+    for source in [
+        "class Box(val n: Int)\nfun f() { var xs = mutableListOf(Box(1)); val g = { xs = mutableListOf(Box(2)) }; val v = xs[0].n; g() }",
+        "class Box(val n: Int)\nclass H(var xs: MutableList<Box>)\nfun f() { var h = H(mutableListOf(Box(1))); val g = { h = H(mutableListOf(Box(2))) }; val v = h.xs[0].n; g() }",
+    ] {
+        compare(source, "f", false);
+    }
 }

@@ -64,27 +64,15 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// 直接元素的普通读取。下标若会触及容器，求值后再次确认 owner 仍可用。
-    /// 此处的 L0131 落在整个下标，求值前已移出的 L0131 则落在根名。
+    /// 直接名称或字段链根的顺序容器元素读取。先由内到外求地址与下标，
+    /// 仅在末级元素取值时复核根可用性或独占借用冲突。
     pub(super) fn read_index(
         &mut self,
         expr: ExpressionId,
         receiver: ExpressionId,
         index: ExpressionId,
-        span: Span,
     ) -> Result<(), String> {
-        if let Some(place) = self.src.typed.element_place(self.src.id(expr))
-            && let Some(argument) = self.direct_element(expr, place, Mode::Shared, span)?
-        {
-            self.read_root(argument);
-            self.read_expr(index)?;
-            if self.mentions(index, &[argument.local])? {
-                self.read_root(Argument {
-                    name: None,
-                    ..argument
-                });
-            }
-        } else if !self.read_field_element(expr)? {
+        if !self.read_element(expr)? {
             self.read_expr(receiver)?;
             self.read_expr(index)?;
         }
@@ -100,7 +88,7 @@ impl Builder<'_> {
         if let Some(field) = self.src.typed.aggregate_projection(member)
             && field.receiver()
                 == UnitAggregateProjectionReceiver::Expression(self.src.id(receiver))
-            && self.field_element_address(receiver)?.is_some()
+            && self.element_address(receiver)?.is_some()
         {
             return Ok(());
         }
@@ -110,18 +98,18 @@ impl Builder<'_> {
             .container_size(member)
             .map(|size| size.receiver())
             .or_else(|| typed.map_size(member).map(|size| size.receiver()));
-        if size_receiver == Some(self.src.id(receiver)) && self.read_field_element(receiver)? {
+        if size_receiver == Some(self.src.id(receiver)) && self.read_element(receiver)? {
             return Ok(());
         }
         self.read_expr(receiver)
     }
 
-    /// 按实际取值点 `]` 排序，避免遮住先前字段和实参的拒绝。诊断区间取决于读取用途。
-    fn read_field_element(&mut self, expr: ExpressionId) -> Result<bool, String> {
-        let Some((local, touched)) = self.field_element_address(expr)? else {
+    /// 按实际取值点 `]` 排序，避免遮住先前根检查、字段和实参的拒绝。诊断区间取决于读取用途。
+    fn read_element(&mut self, expr: ExpressionId) -> Result<bool, String> {
+        let Some((local, recheck)) = self.element_address(expr)? else {
             return Ok(false);
         };
-        if touched {
+        if recheck {
             let end = self.src.expression(self.ungroup(expr)?)?.span().end();
             let at = Span {
                 start: end - 1,
@@ -134,12 +122,9 @@ impl Builder<'_> {
         Ok(true)
     }
 
-    /// 字段链后的连续下标先由内到外求地址。中间元素作 receiver 时不取值，
-    /// 下标操作数自身按值求一次。返回字段所属的根和下标是否触及该根。
-    fn field_element_address(
-        &mut self,
-        expr: ExpressionId,
-    ) -> Result<Option<(LocalId, bool)>, String> {
+    /// 直接名称或字段链后的连续下标先由内到外求地址。中间元素作 receiver 时不取值，
+    /// 下标操作数自身按值求一次。返回所属根和末级是否须复核。
+    fn element_address(&mut self, expr: ExpressionId) -> Result<Option<(LocalId, bool)>, String> {
         let mut base = self.ungroup(expr)?;
         let mut indices = Vec::new();
         while let Some(place) = self.src.typed.element_place(self.src.id(base)) {
@@ -153,19 +138,24 @@ impl Builder<'_> {
         let Some(root) = self.chain_root(base)? else {
             return Ok(None);
         };
-        if root == base {
-            return Ok(None);
-        }
         let Some(Val::Place(local, _)) = self.name(root)? else {
             return Ok(None);
         };
-        self.read_expr(base)?;
+        // 活跃独占捕获在闭包开启时已验证过根可用，地址求值阶段不再发出会误报冲突的共享读取。
+        let exclusive_capture = self.loans.iter().any(|loan| {
+            loan.open
+                && loan.root == local
+                && loan.closure.as_ref().is_some_and(|hold| hold.exclusive)
+        });
+        if !exclusive_capture {
+            self.read_expr(base)?;
+        }
         let mut touched = false;
         for index in indices.into_iter().rev() {
             self.read_expr(index)?;
             touched = touched || self.mentions(index, &[local])?;
         }
-        Ok(Some((local, touched)))
+        Ok(Some((local, touched || exclusive_capture)))
     }
 
     /// 调用中的元素访问。下标没有单独的操作数，须先排除会改变所有权状态或提前退出的求值。

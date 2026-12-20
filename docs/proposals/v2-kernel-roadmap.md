@@ -13,7 +13,7 @@
 | M3 正式接管 | ADR-0050 仍为提案，当前正式诊断及传给后端的事实均来自现行前端 | K01 决策、首批能力的对等验证和回退演练 |
 | M4 标准库与语言扩展 | 集合读取与 ABI 有隔离实验 | 未切换正式实现，后续能力分别受语义、布局和生命周期合同约束 |
 
-截至 [SPEC-1111](../archive/specs/1111-v2-indexed-field-root.md) 并合流 `main@aaefbdff1`，[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 833 个用户文件。2,398 个函数中 2,396 个一致，2 个范围外。选择闭包的 `escape` 与 `probe`、跨线程移动捕获（[SPEC-1067](../archive/specs/1067-v1-thread-capture-shadow.md)）及字段下标后父根可用性均已进入对照。剩下的 `scan` 把 Map 借用结果用作迭代来源，`view` 从 inout 来源返回借用，正式前端均报告 L0164。另有 109 个文件未比较、21 个无报告，4 个带报告的文件以 2 退出，包括 CB-02。固定语料的零分歧不能外推到任意程序。
+截至 [SPEC-1114](../archive/specs/1114-v2-direct-indexed-root.md)（合流 `main@aaefbdff1` 与 [SPEC-1111](../archive/specs/1111-v2-indexed-field-root.md) 之后），[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 833 个用户文件。2,398 个函数中 2,396 个一致，2 个范围外。选择闭包的 `escape` 与 `probe`、跨线程移动捕获（[SPEC-1067](../archive/specs/1067-v1-thread-capture-shadow.md)）、字段链与直接名称根连续下标读取及独占捕获区间均已进入对照。剩下的 `scan` 把 Map 借用结果用作迭代来源，`view` 从 inout 来源返回借用，正式前端均报告 L0164。另有 109 个文件未比较、21 个无报告，4 个带报告的文件以 2 退出，包括 CB-02。固定语料的零分歧不能外推到任意程序。
 
 [SPEC-1073](../archive/specs/1073-v2-field-call-order.md) 固定的 304 份同调用样本中，字段复制按求值位置读取后，一致数从 249 增至 279。[嵌套访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments/nested.rs)又补上 24 份。[带下标的借用返回](../../crates/lang-frontend/tests/ownership_borrow_origins/indexed_fields.rs)补上最后 1 份，局部初始化的字段借用冲突 L0135 先于返回来源错误 L0162。该组 304 份均能核对首错。跨语句持有的 27 份样本中，原有 15 处诊断码分歧消除。多级字段另验 240 份，均能核对正式首错及冲突来源。
 

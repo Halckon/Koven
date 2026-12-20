@@ -71,7 +71,7 @@
 - [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
 - [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
-- [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
+- [SPEC-0961](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 
 - [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
@@ -1198,3 +1198,4 @@
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
 - [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
+- [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐

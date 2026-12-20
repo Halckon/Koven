@@ -166,3 +166,30 @@ fn the_field_read_occurs_at_the_closing_bracket_after_the_parent_handoff() {
         assert_eq!(&source[span.start..span.end], expected);
     }
 }
+
+#[test]
+fn the_direct_element_read_occurs_at_the_closing_bracket_after_the_root_handoff() {
+    use lang_frontend_kernel::ownership::{check_flow_in_loop_order, unique_prior_move};
+
+    let source = "fun pick(own xs: Array<Int>): Int = 0\n\
+                  fun f(own xs: Array<Int>) { ((xs))[pick(xs) ] }";
+    let projection = project(source, "f").unwrap();
+    let input = projection.single().unwrap();
+    let prior = unique_prior_move(input).unwrap().unwrap();
+    assert_eq!(prior.start, source.rfind("xs").unwrap());
+    assert_eq!(&source[prior.start..prior.end], "xs");
+    for (verdict, expected) in [
+        (check_flow_in_loop_order(input, &[], &[]), "]"),
+        (projection.check(), "((xs))[pick(xs) ]"),
+    ] {
+        let Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            span,
+            ..
+        }) = verdict
+        else {
+            panic!("缺少交付直接根后的读取错误：{verdict:?}");
+        };
+        assert_eq!(&source[span.start..span.end], expected);
+    }
+}

@@ -126,12 +126,16 @@ impl Projection {
             }
         }
         // 先按真实求值位置选出首错。局部槽号只在各自的函数或 lambda 体内有效。
-        if let Some((_, true, Failure::Reject {
-            code: "LOAN_UNAVAILABLE",
-            local,
-            span,
-            ..
-        })) = &mut first
+        if let Some((
+            _,
+            true,
+            Failure::Reject {
+                code: "LOAN_UNAVAILABLE" | "LOAN_CONFLICT",
+                local,
+                span,
+                ..
+            },
+        )) = &mut first
             && let Some((_, _, full)) = self
                 .field_reads
                 .iter()

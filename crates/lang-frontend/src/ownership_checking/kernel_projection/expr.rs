@@ -314,7 +314,7 @@ impl Builder<'_> {
                 }
             }
             Expression::Index { receiver, index } => {
-                self.read_index(expr, *receiver, *index, span)?;
+                self.read_index(expr, *receiver, *index)?;
             }
             Expression::Assignment {
                 target,
