@@ -404,3 +404,60 @@ fun f(c: Code?): Int = when (c) {
         }
     }
 }
+
+#[test]
+fn copyable_value_class_parameter_safe_member_routes_through_refine() {
+    for source in [
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(own p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(o: Outer?): Int? = o?.inner?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int = p?.x ?: -1
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point?): Int {
+    val first = p?.x ?: -3
+    p = Point(first + 10, 0)
+    return p?.x ?: -4
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point): Int = p?.y ?: -6
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}

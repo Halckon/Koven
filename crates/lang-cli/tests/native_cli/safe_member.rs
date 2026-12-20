@@ -672,3 +672,47 @@ fun main(): Unit {
         b"",
     );
 }
+
+#[test]
+fn copyable_value_class_parameter_safe_member_runs_on_both_entries() {
+    let source = r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+
+fun borrowX(p: Point?): Int = p?.x ?: -1
+fun valueY(own p: Point?): Int = p?.y ?: -2
+fun inoutX(inout p: Point?): Int {
+    val first = p?.x ?: -3
+    p = Point(first + 10, 0)
+    return p?.x ?: -4
+}
+fun chainX(o: Outer?): Int = o?.inner?.x ?: -5
+fun nonNullInout(inout p: Point): Int = p?.y ?: -6
+
+fun main(): Unit {
+    val p: Point? = Point(7, 9)
+    val none: Point? = null
+    println("${borrowX(p)} ${borrowX(none)}")
+    println("${valueY(p)} ${valueY(none)}")
+    var mp: Point? = null
+    val updated = inoutX(&mp)
+    println("${updated} ${borrowX(mp)}")
+    var np = Point(1, 42)
+    println("${nonNullInout(&np)}")
+    val o1: Outer? = Outer(Point(11, 22))
+    val o2: Outer? = Outer(none)
+    val o3: Outer? = null
+    println("${chainX(o1)} ${chainX(o2)} ${chainX(o3)}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"7 -1
+9 -2
+7 7
+42
+11 -5 -5
+",
+        b"",
+    );
+}
