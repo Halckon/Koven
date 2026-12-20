@@ -1685,9 +1685,10 @@
         "0841",
         "1053",
         "1060",
-        "1071"
+        "1071",
+        "1092"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。 SPEC-1092 支持具名顺序容器的 getOrNull 作嵌套回退，命中前一项时跳过下一次索引求值。"
     },
     {
       "id": "L14",
@@ -2062,7 +2063,7 @@
       "guide": "none",
       "phases": [],
       "title": "README、教程、Architecture 按实测能力重写；Guide 不含“当前实现到哪一步”的句子",
-      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。SPEC-0937 新增 tour safe-call、file-io、thread-channel，删除过时的 planned-thread（线程已原生可运行），页头改链现行 Guide。 已将 String when 清理消费、线程示例与主干双宿主验收记录同步到 Architecture。 SPEC-1050 同步 View.map 原生支持与可变捕获限制，教程合同仍为 43 项。 SPEC-1055、1060 的教程示例分别验证含浮点字段的值类比较，以及浮点转整数、码点转字符时的可空回退。",
+      "note": "README 与 tour 已于 10-15 按实测改写。SPEC-0902、0691、0700、0737、0741、0816 覆盖范围算法导入、Box 载荷、领域错误、文本记录、Result 丢弃诊断和异成功类型传播。 SPEC-0888 新增 tour numbers-and-text（v0.54–v0.62 数值与文本能力）并按实测校正 README 的 Result/文本描述。 SPEC-0899 新增 tour equatable-bound（v0.66 Equatable 上界）并说明 language-version。SPEC-0937 新增 tour safe-call、file-io、thread-channel，删除过时的 planned-thread（线程已原生可运行），页头改链现行 Guide。 已将 String when 清理消费、线程示例与主干双宿主验收记录同步到 Architecture。 SPEC-1050 同步 View.map 原生支持与可变捕获限制，教程合同仍为 43 项。 SPEC-1055、1060 的教程示例分别验证含浮点字段的值类比较，以及浮点转整数、码点转字符时的可空回退。 SPEC-1091、1092 在原有教程中验证枚举测量值的等值比较和逐次下标回退。",
       "specs": [
         "0902",
         "0691",
@@ -2074,7 +2075,9 @@
         "0937",
         "1050",
         "1055",
-        "1060"
+        "1060",
+        "1091",
+        "1092"
       ]
     },
     {

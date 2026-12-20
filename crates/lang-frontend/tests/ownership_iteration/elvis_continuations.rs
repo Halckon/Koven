@@ -273,6 +273,86 @@ fn elvis_return_keeps_named_owner_live_on_the_non_null_successor() {
 }
 
 #[test]
+fn nested_elvis_releases_the_last_borrowed_owner_on_both_paths() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+    for (ty, first, last, default) in [
+        ("Int", "xs.getOrNull(i)", "xs.getOrNull(1)", "7"),
+        ("Int", "i.checkedDiv(0)", "xs.getOrNull(1)", "7"),
+        ("Int", "i.toIntOrNull()", "xs.getOrNull(1)", "7"),
+        ("Int", "i.checkedPlus(1)", "size(xs)", "7"),
+        ("Point", "point(i)", "backup(xs)", "Point(7)"),
+    ] {
+        let chain = format!("{first} ?: (({last} ?: {default}))");
+        let text = format!(
+            "value class Point(val x: Int)
+             fun size(xs: List<Int>): Int? = xs.size
+             fun point(i: Int): Point? = Point(i)
+             fun backup(xs: List<Int>): Point? = Point(xs.size)
+             fun pick(own xs: List<Int>, i: Int): {ty} = {chain}"
+        );
+        with_iteration_unit_evidence(&text, |sources, parsed, unit, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let syntax = |id: lang_frontend::type_checking::UnitExpressionId| {
+                assert_eq!(id.source_unit(), unit);
+                let node = parsed.ast().expressions().get(id.expression()).unwrap();
+                sources.slice(node.span()).unwrap()
+            };
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|drop| matches!(drop.target(), UnitDropTarget::Named(_)))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                drops.len(),
+                2,
+                "one release per path for {chain}: {drops:?}"
+            );
+            assert_eq!(drops[0].target(), drops[1].target());
+            assert!(drops.iter().any(|drop| matches!(drop.point(),
+                UnitDropPoint::BranchExit { control, branch: 0 } if syntax(control) == chain)));
+            assert!(drops.iter().any(|drop| matches!(drop.point(),
+                UnitDropPoint::CallReturn(call) if syntax(call) == last)));
+            assert!(owned.clone().validate().is_ok());
+        });
+    }
+}
+
+#[test]
+fn nested_elvis_never_drops_a_container_needed_after_the_join() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+    for chain in [
+        "i.checkedDiv(0) ?: xs.getOrNull(0) ?: 7",
+        "i.checkedPlus(1) ?: size(xs) ?: 7",
+        "point(i) ?: point(xs.size) ?: Point(7)",
+    ] {
+        let text = format!(
+            "value class Point(val x: Int)
+             fun point(i: Int): Point? = Point(i)
+             fun size(xs: List<Int>): Int? = xs.size
+             fun read(xs: List<Int>) {{}}
+             fun pick(own xs: List<Int>, i: Int) {{ val x = {chain}; read(xs) }}"
+        );
+        with_iteration_unit_evidence(&text, |sources, parsed, _, owned| {
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let drops = owned
+                .drops()
+                .iter()
+                .filter(|drop| matches!(drop.target(), UnitDropTarget::Named(_)))
+                .collect::<Vec<_>>();
+            let [drop] = drops.as_slice() else {
+                panic!("one release after the join for {chain}: {drops:?}");
+            };
+            let UnitDropPoint::CallReturn(call) = drop.point() else {
+                panic!("premature release for {chain}: {drop:?}");
+            };
+            let node = parsed.ast().expressions().get(call.expression()).unwrap();
+            assert_eq!(sources.slice(node.span()), Ok("read(xs)"));
+            assert!(owned.clone().validate().is_ok());
+        });
+    }
+}
+
+#[test]
 fn elvis_owned_call_result_keeps_cleanup_on_its_actual_edges() {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget},

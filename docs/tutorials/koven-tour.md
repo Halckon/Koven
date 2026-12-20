@@ -477,6 +477,9 @@ fun main(): Unit {
 `indexOfBytes` 返回 UTF-8 **字节**偏移。`温度` 占 6 字节，等号的偏移是 6，
 可直接用于 `sliceBytes`。`parseInt` 与 `parseLong` 共享词法与错误分类。
 
+`reading` 先取指定下标的读数，越界时再取第一项。如果列表为空，就采用默认值 `-1`。
+最后一行输出 `21 0 -1`，其中的 `0` 是第一项的有效读数，不会触发下一次回退。
+
 ```koven numbers-and-text
 import koven.math.sqrt
 import koven.text.byteLength
@@ -484,6 +487,9 @@ import koven.text.indexOfBytes
 import koven.text.parseInt
 import koven.text.sliceBytes
 import koven.text.startsWith
+
+fun reading(samples: List<Int>, i: Int): Int =
+    samples.getOrNull(i) ?: samples.getOrNull(0) ?: -1
 
 fun doubled(line: String): Unit {
     val at = line.indexOfBytes("=")
@@ -516,6 +522,8 @@ fun main(): Unit {
     doubled(line)
     doubled("压力=12x")
     doubled("comment")
+    val samples = listOf(0, 21)
+    println("${reading(samples, 1)} ${reading(samples, 5)} ${reading(listOf<Int>(), 0)}")
 }
 ```
 
@@ -526,7 +534,8 @@ fun main(): Unit {
 传入普通 `class` 会报 L0161。未加上界的 `T` 也不能直接用 `==` 比较。
 
 下面的 `Sample` 按 `Double` 字段比较。正零和负零相等，NaN 与自身比较仍为假，
-所以第二行输出 `true false`。
+所以第二行输出 `true false`。最后一行先比较两次测量，再把读数与缺测比较。
+两个 `Measured` 的读数相等。`Measured` 和 `Missing` 属于不同变体，即使读数为零也不会被当作缺测。
 
 ```koven equatable-bound
 fun <T : Equatable> same(left: T, right: T): Boolean = left == right
@@ -541,6 +550,7 @@ fun <T : Equatable> countOf(target: T, values: List<T>): Int {
 
 value class Point(val x: Int, val y: Int)
 value class Sample(val reading: Double)
+enum class Reading { Measured(value: Sample), Missing }
 
 fun main(): Unit {
     println("${same(1, 1)} ${same("a", "b")} ${same(Point(1, 2), Point(1, 2))}")
@@ -548,6 +558,9 @@ fun main(): Unit {
     println("${same(Sample(-0.0), Sample(0.0))} ${same(Sample(nan), Sample(nan))}")
     println("${countOf("ok", listOf("ok", "fail", "ok"))}")
     println("${countOf(Point(0, 0), listOf(Point(0, 0), Point(1, 0)))}")
+    val zero = Reading.Measured(Sample(0.0))
+    val minusZero = Reading.Measured(Sample(-0.0))
+    println("${same(zero, minusZero)} ${same(zero, Reading.Missing)}")
 }
 ```
 

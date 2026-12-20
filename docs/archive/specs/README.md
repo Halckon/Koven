@@ -1158,3 +1158,4 @@
 - [SPEC-1085](1085-v1-list-form-value-snapshots.md)：构造、下标和表达式保留已求值的副本
 - [SPEC-1090](1090-nullable-unit-constructor-fields.md)：名义构造中的可空 Unit 字段
 - [SPEC-1091](1091-v1-enum-equatable-bounds.md)：枚举的直接比较与 Equatable 上界
+- [SPEC-1092](1092-v1-nested-get-or-null.md)：可空标量回退链中的顺序容器查询

@@ -179,6 +179,57 @@ fn nested_scalar_elvis_converts_only_on_the_outer_miss_and_calls_only_on_the_inn
     crate::llvm::render_verified_program(&program).unwrap();
 }
 
+#[test]
+fn nested_get_or_null_evaluates_the_index_only_if_conversion_failed() {
+    use super::model::{Operation, TerminatorKind};
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = UnitSource::analyze(
+        "lookup.ko",
+        "fun index(i: Int): Int = i\n\
+         fun fallback(): Int = -1\n\
+         fun read(x: Double, xs: List<Int>, i: Int): Int =\n\
+             x.toIntOrNull() ?: xs.getOrNull(index(i)) ?: fallback()",
+    )
+    .unwrap();
+    source.assert_frontend_clean();
+    let read = source.declaration("read", SymbolKind::Function);
+    let (program, entry) = source.lower_entry(read).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let function = module.function(entry).unwrap();
+    let mut misses =
+        function
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator.as_ref()?.kind {
+                TerminatorKind::NullableBranch { when_null, .. } => Some(when_null.target),
+                _ => None,
+            });
+    for name in ["index", "fallback"] {
+        let span = source.declaration_span(source.declaration(name, SymbolKind::Function));
+        let calls = function
+            .instructions
+            .iter()
+            .filter_map(|instruction| match instruction.operation {
+                Operation::DirectCall { callee, .. }
+                    if module.function(callee)?.origin.span() == span =>
+                {
+                    Some(instruction.block)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            calls,
+            [misses.next().expect("missing Elvis branch")],
+            "{name}"
+        );
+    }
+    assert!(misses.next().is_none());
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
 fn assert_verified_llvm(program: &super::model::Program) {
     verify_program(program).unwrap();
     let llvm = crate::llvm::render_verified_program(program).unwrap();

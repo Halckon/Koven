@@ -370,6 +370,60 @@ fun main() {
 }
 
 #[test]
+fn nested_get_or_null_reads_each_selected_index_once_and_preserves_zero() {
+    assert_both_native_entries(
+        r#"
+fun index(i: Int): Int { println("index ${i}"); return i }
+fun miss(): Int { println("miss"); return -1 }
+fun pick(values: List<Int?>, a: Int, b: Int): Int {
+    return values.getOrNull(index(a)) ?: ((values.getOrNull(index = index(b))) ?: miss())
+}
+fun main() {
+    val values = listOf<Int?>(null, 0, 2)
+    println("${pick(values, 1, 2)}")
+    println("${pick(values, 0, 2)}")
+    println("${pick(values, -1, 0)}")
+    println("${pick(values, 3, 3)}")
+}
+"#,
+        b"index 1\n0\nindex 0\nindex 2\n2\nindex -1\nindex 0\nmiss\n-1\nindex 3\nindex 3\nmiss\n-1\n",
+    );
+}
+
+#[test]
+fn nested_get_or_null_after_checked_division_releases_each_local_borrow() {
+    assert_both_native_entries(
+        r#"
+fun index(i: Int): Int { println("index ${i}"); return i }
+fun main() {
+    val a = arrayOf(4)
+    var b = mutableListOf(0)
+    val first = 0.checkedDiv(1) ?: a.getOrNull(index(0)) ?: b.getOrNull(index(1)) ?: -1
+    val second = 1.checkedDiv(0) ?: ((a)).getOrNull(index(1)) ?: b.getOrNull(index(0)) ?: -1
+    b.add(9)
+    val last = a.getOrNull(-1) ?: b.getOrNull(1) ?: -1
+    println("${first} ${second} ${last}")
+}
+"#,
+        b"index 1\nindex 0\n0 0 9\n",
+    );
+}
+
+#[test]
+fn nested_get_or_null_requires_a_named_receiver_and_non_consuming_index() {
+    assert_unsupported_elvis(&[
+        r#"fun bump(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 0; val xs = listOf(0); val x = 1.checkedDiv(0) ?: xs.getOrNull(bump(&n)) ?: 7; println("${x}") }"#,
+        r#"fun take(own text: String): Int { println(text); return 0 }
+fun main() { val s = "outer"; val xs = listOf(0); val x = 1.checkedDiv(0) ?: xs.getOrNull(take(s)) ?: 7; println("${x}") }"#,
+        r#"fun fresh(inout n: Int): List<Int> { n = n + 1; return listOf(n) }
+fun main() { var n = 0; val x = 1.checkedDiv(0) ?: fresh(&n).getOrNull(0) ?: 7; println("${x}") }"#,
+        r#"fun fresh(): List<Int> = listOf(9)
+fun main() { val x = 1.checkedDiv(0) ?: fresh().getOrNull(0) ?: 7; println("${x}") }"#,
+    ]);
+}
+
+#[test]
 fn nested_scalar_elvis_allows_parameters_along_the_expression_body_fallback_chain() {
     assert_both_native_entries(
         r#"

@@ -2,6 +2,7 @@
 use super::super::{RefineBody, RefineInputs};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    ownership_checking::UnitReceiverOwnershipTarget,
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
@@ -217,6 +218,14 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         }
     };
     let id = UnitExpressionId::new(inputs.source_unit, source);
+    if let Some(lookup) = inputs.typed.container_get_or_null(id) {
+        // The lookup already checks its shared loan. On a conditional edge,
+        // borrow only an existing root and apply the same read rules to the index.
+        return inputs.owned.receiver_fact(id).is_some_and(|fact| {
+            matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
+        }) && read(lookup.receiver()) && read(lookup.index());
+    }
     match inputs.typed.integer_operation(id) {
         Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
         None => read(id),
