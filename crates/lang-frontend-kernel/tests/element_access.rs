@@ -712,3 +712,105 @@ fn a_revisiting_element_write_without_root_name_checks_availability_at_the_targe
         })
     );
 }
+
+#[test]
+fn a_field_chain_element_write_checks_root_exclusivity_and_field_borrows() {
+    let field_xs = FieldPlace {
+        field: Field {
+            owner: 0,
+            ty: 0,
+            span: Span { start: 1, end: 3 },
+        },
+        access: FieldAccess::ReadOnly,
+    };
+    let field_n = FieldPlace {
+        field: Field {
+            owner: 0,
+            ty: 0,
+            span: Span { start: 4, end: 5 },
+        },
+        access: FieldAccess::Inline,
+    };
+    let write_arg = Argument {
+        field: Some(field_xs),
+        ..argument(at(0), FIRST)
+    };
+
+    // 不可变根或只读字段上的可变容器元素写入均应接受。
+    let mut owned = input(Root::Owned, false, &[]);
+    owned.blocks[0].statements[1].op = Op::Write(write_arg);
+    assert_eq!(check_flow(owned), Ok(()));
+
+    // Shared 根上的字段链元素写入报 LOAN_IMMUTABLE。
+    let mut shared = input(Root::Shared, false, &[]);
+    shared.blocks[0].statements[1].op = Op::Write(write_arg);
+    assert_eq!(
+        check_flow(shared),
+        Err(Failure::Reject {
+            code: "LOAN_IMMUTABLE",
+            span: at(0),
+            local: 0,
+            conflict: None,
+        })
+    );
+
+    // 兄弟字段借用（h.n）不与 h.xs[0] 写入冲突；同字段借用（h.xs）报 LOAN_CONFLICT。
+    let borrow_open = Span { start: 10, end: 18 };
+    for (borrowed_field, expected) in [
+        (field_n, Ok(())),
+        (
+            field_xs,
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                span: at(0),
+                local: 0,
+                conflict: Some(borrow_open),
+            }),
+        ),
+    ] {
+        let mut flow = input(Root::Owned, false, &[]);
+        flow.blocks[0].statements.insert(
+            1,
+            Statement {
+                op: Op::BorrowOpen {
+                    borrow: 0,
+                    source: Argument {
+                        local: 0,
+                        span: borrow_open,
+                        field: Some(borrowed_field),
+                        element: None,
+                        receiver: false,
+                        name: None,
+                    },
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
+                },
+                span: borrow_open,
+            },
+        );
+        flow.blocks[0].statements[2].op = Op::Write(write_arg);
+        flow.blocks[0].statements.insert(
+            3,
+            Statement {
+                op: Op::BorrowClose(0),
+                span: Span { start: 46, end: 47 },
+            },
+        );
+        assert_eq!(check_flow(flow), expected);
+    }
+
+    // 跨类型字段的写入被图校验拒绝。
+    let mut wrong_owner = input(Root::Owned, false, &[]);
+    wrong_owner.blocks[0].statements[1].op = Op::Write(Argument {
+        field: Some(FieldPlace {
+            field: Field {
+                owner: 1,
+                ty: 0,
+                span: Span { start: 1, end: 3 },
+            },
+            access: FieldAccess::Inline,
+        }),
+        ..argument(at(0), FIRST)
+    });
+    assert!(matches!(check_flow(wrong_owner), Err(Failure::Invalid(_))));
+}

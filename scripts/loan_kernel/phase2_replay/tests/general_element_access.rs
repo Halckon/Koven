@@ -820,3 +820,124 @@ fun f(inout xs: MutableList<Int>) { xs[take(xs)] = 42 }",
         },
     );
 }
+
+#[test]
+fn borrow_local_element_mutations_align_with_formal_conflict_code() {
+    for source in [
+        "fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; b[0] = 3 }",
+        "fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; b[0] = b[1] }",
+        "class Res(val n: Int)
+fun f(own r: Res) { var xs = mutableListOf(Res(1)); borrow val b = xs; b[0] = r }",
+        "class Res(val n: Int)
+fun look(r: Res) {}
+fun f(own r: Res) { var xs = mutableListOf(Res(1)); borrow val b = xs; b[0] = r; look(b[0]) }",
+        "fun mut_i(inout x: Int) {}
+fun f() { var xs = mutableListOf(1, 2); borrow val b = xs; mut_i(&b[0]) }",
+        "class H(var xs: MutableList<Int>)
+fun f(own h: H) { borrow val b = h.xs; b[0] = 3 }",
+        "fun f() { var xs = mutableListOf(mutableListOf(1)); for (y in xs) { y[0] = 2 } }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    for source in [
+        "fun f(xs: MutableList<Int>) { borrow val b = xs; b[0] = 3 }",
+        "fun f(xs: MutableList<Int>) { borrow val b = xs; b[0] = b[1] }",
+        "fun mut_i(inout x: Int) {}
+fun f(xs: MutableList<Int>) { borrow val b = xs; mut_i(&b[0]) }",
+    ] {
+        check(
+            source,
+            "f",
+            ShadowOutcome::OutOfScope {
+                reason: "general: element mutation through a borrow of a shared root".into(),
+            },
+        );
+    }
+}
+
+#[test]
+fn field_chain_element_assignments_match_formal_verdicts_and_spans() {
+    for source in [
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>, var n: Int)
+fun f(own h: VH, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun f(own h: H, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class RO(val xs: MutableList<Res>)
+fun f(own h: RO, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>, var n: Int)
+fun f(inout h: VH, own r: Res) { h.xs[0] = r }",
+        "value class VHInt(var xs: MutableList<Int>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own h: VHInt) { borrow val p = h.n; h.xs[0] = 1; use_i(p) }",
+        "class HInt(var xs: MutableList<Int>, var n: Int)
+fun f(own h: HInt) { h.xs[0] = h.xs[1] }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+class Outer(var inner: H)
+fun f(own o: Outer, own r: Res) { o.inner.xs[0] = r }",
+        "class H2(var xs: MutableList<MutableList<Int>>)
+fun f(own h: H2) { h.xs[0][1] = 2 }",
+    ] {
+        compare(source, "f", false);
+    }
+
+    for source in [
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(h: H, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+value class VH(var xs: MutableList<Res>)
+fun f(h: VH, own r: Res) { h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(own h: H) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+        "value class VHInt(var xs: MutableList<Int>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own h: VHInt) { borrow val p = h.xs; h.xs[0] = 1; use_i(p[0]) }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun f(own h: H, own r: Res) { val g = h; h.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+class Outer(var inner: H)
+fun f(own o: Outer, own r: Res) { val g = o; o.inner.xs[0] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun eat_h(own h: H): Int = 0
+fun f(own h: H, own r: Res) { h.xs[eat_h(h)] = r }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>)
+fun take_h(own h: H): Res = Res(0)
+fun f(own h: H) { h.xs[0] = take_h(h) }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun f(own r: Res) { var h = H(mutableListOf(Res(1)), 0); val g = { h = H(mutableListOf(Res(2)), 0) }; h.xs[0] = r; g() }",
+        "class Res(val n: Int)
+class H(var xs: MutableList<Res>, var n: Int)
+fun use_i(x: Int) {}
+fun f(own r: Res) { var h = H(mutableListOf(Res(1)), 0); val g = { use_i(h.n) }; h.xs[0] = r; g() }",
+        "class HInt(var xs: MutableList<Int>, var n: Int)
+class OuterInt(var inner: HInt)
+fun use_i(x: Int) {}
+fun f(own o: OuterInt) { borrow val p = o.inner; o.inner.xs[0] = 1; use_i(p.n) }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    let deep_sibling = "class HInt(var xs: MutableList<Int>, var n: Int)
+class OuterInt(var inner: HInt)
+fun use_i(x: Int) {}
+fun f(own o: OuterInt) { borrow val p = o.inner.n; o.inner.xs[0] = 1; use_i(p) }";
+    check(
+        deep_sibling,
+        "f",
+        ShadowOutcome::OutOfScope {
+            reason: "general: nested field element write under a deeper borrow".into(),
+        },
+    );
+}

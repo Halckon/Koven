@@ -1200,3 +1200,4 @@
 - [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
 - [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
 - [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
+- [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值

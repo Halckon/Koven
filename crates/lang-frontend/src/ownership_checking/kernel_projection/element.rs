@@ -9,7 +9,8 @@ use crate::{
     parser::Expression,
     source::SourceError,
     type_checking::{
-        Copyability, UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor, UnitExpressionId,
+        Copyability, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitElementPlaceDescriptor, UnitExpressionId,
     },
 };
 use lang_frontend_kernel::input::{
@@ -39,11 +40,19 @@ impl Builder<'_> {
             return Err("general: element assignment with a diverging index".into());
         }
         let at = bytes(self.src.expression(target)?.span());
-        let Some(write) = self.direct_element(target, place, Mode::Inout, at)? else {
-            return Err("general: element assignment without a tracked root name".into());
-        };
-        let revisits =
+        let (write, inner_indices) =
+            if let Some(write) = self.direct_element(target, place, Mode::Inout, at)? {
+                (write, Vec::new())
+            } else if let Some(found) = self.field_element_write(target, place, at)? {
+                found
+            } else {
+                return Err("general: element assignment without a tracked root name".into());
+            };
+        let mut revisits =
             self.mentions(index, &[write.local])? || self.mentions(value, &[write.local])?;
+        for &inner_index in &inner_indices {
+            revisits = revisits || self.mentions(inner_index, &[write.local])?;
+        }
         let before = (self.current, self.lambdas.len());
         if revisits
             && !self.loans.iter().any(|loan| {
@@ -54,6 +63,9 @@ impl Builder<'_> {
             && let Some(name) = write.name
         {
             self.read(write.local, name);
+        }
+        for inner_index in inner_indices.into_iter().rev() {
+            self.read_expr(inner_index)?;
         }
         self.read_expr(index)?;
         if !self.escape(value, true)? {
@@ -288,8 +300,20 @@ impl Builder<'_> {
         let root = self.ungroup(receiver)?;
         let (local, name) = match self.name(root)? {
             Some(Val::Place(local, name)) => (local, name),
-            // 已有借用局部和未跟踪借用绑定沿用原有只读代理。
-            Some(Val::Loan(..) | Val::Borrowed) if mode == Mode::Inout => {
+            // 借用局部本身不是 Shared 绑定：对其元素做 Inout 写入/借用与自身活跃借用冲突（L0135）。
+            // 若底层根自身是 Shared 形参，内核会先报 LOAN_IMMUTABLE，保守退回范围外。
+            Some(Val::Loan(loan, name)) if mode == Mode::Inout => {
+                let origin = self.loans[loan].root;
+                if self.locals[origin].root == Root::Shared {
+                    return Err(
+                        "general: element mutation through a borrow of a shared root".into(),
+                    );
+                }
+                self.push(Op::BorrowUse(loan), name);
+                (origin, name)
+            }
+            // 未跟踪借用绑定（如 `for` 元素）沿用原有只读代理，报 LOAN_IMMUTABLE（L0134）。
+            Some(Val::Borrowed) if mode == Mode::Inout => {
                 let Some((local, _, Some(name))) = self.inout_borrowed_place(root, Some(span))?
                 else {
                     return Ok(None);
@@ -344,6 +368,109 @@ impl Builder<'_> {
             receiver: false,
             name: Some(name),
         }))
+    }
+
+    /// 字段链根（可带内层下标）的元素写入：`h.xs[i] = v`、`o.inner.xs[i] = v`、`h.xs[i][j] = v`。
+    /// 投影为携带一级字段身份的元素 `Op::Write`，由内核按根可独占性及字段借用重叠判定。
+    fn field_element_write(
+        &mut self,
+        expr: ExpressionId,
+        place: UnitElementPlaceDescriptor,
+        span: Span,
+    ) -> Result<Option<(Argument, Vec<ExpressionId>)>, String> {
+        let (receiver, index) = self.element_operands(expr, place)?;
+        if !place.is_mutable() {
+            return Err("general: subscript differs from its element fact".into());
+        }
+        let mut base = self.ungroup(receiver)?;
+        let mut inner_indices = Vec::new();
+        while let Some(inner_place) = self.src.typed.element_place(self.src.id(base)) {
+            let (inner_receiver, inner_index) = self.element_operands(base, inner_place)?;
+            if self.has_nothing(inner_index)? || self.has_jump(inner_index)? {
+                return Err("general: element assignment with a diverging index".into());
+            }
+            inner_indices.push(inner_index);
+            base = self.ungroup(inner_receiver)?;
+        }
+        let Expression::Member {
+            name_span: leaf_name,
+            safe: false,
+            ..
+        } = self.src.expression(base)?.payload()
+        else {
+            return Ok(None);
+        };
+        let leaf_name = bytes(*leaf_name);
+        let mut member = base;
+        let mut deep = false;
+        let root_expr = loop {
+            let Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            } = self.src.expression(member)?.payload()
+            else {
+                return Ok(None);
+            };
+            let Some(projection) = self.src.typed.aggregate_projection(self.src.id(member)) else {
+                return Ok(None);
+            };
+            if projection.kind() != UnitAggregateProjectionKind::Field {
+                return Ok(None);
+            }
+            let inner = self.ungroup(*receiver)?;
+            if matches!(self.src.expression(inner)?.payload(), Expression::Name) {
+                break inner;
+            }
+            deep = true;
+            member = inner;
+        };
+        let Some((local, first, _)) = self.field_place(member, true)? else {
+            return Ok(None);
+        };
+        if !self.pending.is_empty() {
+            return Err("general: writes inside a call argument".into());
+        }
+        // 前端按完整路径区分深层兄弟字段借用（`o.inner.n` 与 `o.inner.xs` 不重叠），内核粒度为一级字段。
+        if deep
+            && self
+                .loans
+                .iter()
+                .any(|loan| loan.open && loan.root == local && loan.deep.is_some())
+        {
+            return Err("general: nested field element write under a deeper borrow".into());
+        }
+        let identity = syntax_index(self.src.ast, index, |at| {
+            self.text
+                .get(at.start()..at.end())
+                .ok_or(SourceError::SpanOutOfBounds {
+                    source_id: at.source_id(),
+                    start: at.start(),
+                    end: at.end(),
+                    source_len: self.text.len(),
+                })
+        })
+        .map_err(message)?;
+        let element = match identity {
+            ElementIndexIdentity::Known(i) => ElementIndex::Known(i),
+            ElementIndexIdentity::Unknown => ElementIndex::Unknown,
+        };
+        let local = if self.mutating_captures.contains(&local) {
+            self.capture_proxy(root_expr)?
+        } else {
+            local
+        };
+        Ok(Some((
+            Argument {
+                local,
+                span,
+                field: Some(first),
+                element: Some(element),
+                receiver: false,
+                name: Some(leaf_name),
+            },
+            inner_indices,
+        )))
     }
 
     /// 对不逐项求值的下标，排除不受支持的控制流与别名。未被独占保留的

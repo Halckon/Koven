@@ -87,6 +87,11 @@ fn element_assignment_replaces_through_the_receiver() {
             "fun f(xs: MutableList<Int>) { xs[0] = 1 }",
             Some(("LOAN_IMMUTABLE", 30)),
         ),
+        ("fun f(own h: VH, own r: Res) { h.xs[0] = r }", None),
+        (
+            "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
     }
@@ -97,9 +102,6 @@ fn unproven_element_assignments_stay_out_of_scope() {
     for function in [
         // 跨块右值重访目标根时，无法保证分支内错误与写入点的首错次序。
         "fun f(c: Boolean, own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = if (c) { eatl(xs); r } else r }",
-        // 字段 receiver：前端放宽 value class 不可变根的可写性，冲突又标在元素 place 起点（复审）。
-        "fun f(own h: VH, own r: Res) { h.xs[0] = r }",
-        "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",
         // 右值没有正常后继：前端在右值之后才检查冲突，于是接受（复审）。
         "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[0] = return } }",
         "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = if (c) { return } else { return } } }",

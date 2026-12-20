@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，962 份）"]
+subgraph Garchive["已完成（archive，963 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -971,6 +971,7 @@ subgraph Garchive["已完成（archive，962 份）"]
   S1111["S1111<br/>V2 字段下标求值后的根可用性"]
   S1114["S1114<br/>V2 直接名称根连续下标与独占捕获读取对齐"]
   S1115["S1115<br/>V2 直接名称根元素赋值重访目标根对齐"]
+  S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2598,6 +2599,8 @@ S1094 --> S1103
 S1098 --> S1104
 S1111 --> S1114
 S1114 --> S1115
+S1114 --> S1118
+S1115 --> S1118
 ```
 
 ## 节点链接
@@ -3566,6 +3569,7 @@ S1114 --> S1115
 | SPEC-1111 | archive | [1111-v2-indexed-field-root.md](1111-v2-indexed-field-root.md) |
 | SPEC-1114 | archive | [1114-v2-direct-indexed-root.md](1114-v2-direct-indexed-root.md) |
 | SPEC-1115 | archive | [1115-v2-element-assign-revisit-root.md](1115-v2-element-assign-revisit-root.md) |
+| SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |

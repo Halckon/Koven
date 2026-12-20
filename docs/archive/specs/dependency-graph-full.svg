@@ -6,7 +6,7 @@
   </defs>
   <rect width="82728" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，962 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，963 份）</text>
   <rect x="79848" y="30" width="544" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="80120" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80456" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1618,6 +1618,8 @@
   <path d="M 4668 744 C 4668 776, 4140 812, 4140 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 606 C 5196 638, 4932 656, 4932 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 762 C 4932 794, 4404 812, 4404 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4932 762 C 4932 794, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4404 918 C 4404 950, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5826,4 +5828,8 @@
   <text x="4404" y="867" text-anchor="middle" font-size="13">SPEC-1115</text>
   <text x="4404" y="885" text-anchor="middle" font-size="13">V2 直接名称根元素赋值重访</text>
   <text x="4404" y="903" text-anchor="middle" font-size="13">目标根对齐</text>
+  <rect x="3756" y="1000" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3876" y="1023" text-anchor="middle" font-size="13">SPEC-1118</text>
+  <text x="3876" y="1041" text-anchor="middle" font-size="13">V2 借用局部元素冲突码对齐</text>
+  <text x="3876" y="1059" text-anchor="middle" font-size="13">与字段链根元素赋值</text>
 </svg>
