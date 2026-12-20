@@ -6,7 +6,7 @@
   </defs>
   <rect width="82464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，938 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，939 份）</text>
   <rect x="79848" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="79988" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1487,6 +1487,7 @@
   <path d="M 8364 432 C 8364 464, 4404 500, 4404 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 66972 156 C 66972 188, 12852 188, 12852 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 66972 156 C 66972 188, 13116 188, 13116 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 66972 156 C 66972 188, 13380 188, 13380 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 762 C 3084 794, 3084 812, 3084 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7676, 708 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7832, 708 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5665,4 +5666,9 @@
   <text x="4668" y="555" text-anchor="middle" font-size="13">SPEC-1122</text>
   <text x="4668" y="573" text-anchor="middle" font-size="13">所有权影子随机差分扩展现代 </text>
   <text x="4668" y="591" text-anchor="middle" font-size="13">V2 形状覆盖</text>
+  <rect x="13260" y="220" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="13380" y="243" text-anchor="middle" font-size="13">SPEC-1123</text>
+  <text x="13380" y="261" text-anchor="middle" font-size="13">lang-frontend-</text>
+  <text x="13380" y="279" text-anchor="middle" font-size="13">kernel 解构与字段重借</text>
+  <text x="13380" y="297" text-anchor="middle" font-size="13">/字段移交有界穷举验证</text>
 </svg>

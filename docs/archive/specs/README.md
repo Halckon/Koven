@@ -1176,3 +1176,4 @@
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
 - [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖
+- [SPEC-1123](1123-v2-destructure-and-field-bounded-exhaustive.md)：`lang-frontend-kernel` 解构与字段重借/字段移交有界穷举验证
