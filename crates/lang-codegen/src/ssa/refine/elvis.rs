@@ -269,12 +269,9 @@ pub(super) fn copyable_value_join(
                     && signed_integer_literal(right))
                 .then_some(payload);
             }
-            let RefineBody::Expression(body) = inputs.body else {
-                return None;
-            };
-            // A parameter can still be the expression body's result along
-            // an Elvis fallback chain. No other enclosing position qualifies.
-            let mut tail = ungroup(body)?;
+            // Only follow the returned value's Elvis chain, never a nested
+            // argument, initializer or arithmetic operand.
+            let mut tail = ungroup(position::direct_return_value(inputs)?)?;
             while tail != expression {
                 let Expression::Binary {
                     operator: BinaryOperator::Elvis,

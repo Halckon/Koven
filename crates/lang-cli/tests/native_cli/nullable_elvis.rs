@@ -394,10 +394,62 @@ fun main() { val label = "outer"; val items = listOf(0); println("${items.getOrN
 }
 
 #[test]
-fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
-    assert_unsupported_elvis(&[
+fn nested_scalar_elvis_accepts_the_original_block_return() {
+    assert_both_native_entries(
         r#"fun blockPair(a: Int?, b: Int?): Int { return a ?: b ?: 7 }
 fun main() { println("${blockPair(null, 2)}") }"#,
+        b"2\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_block_return_cleans_up_after_the_selected_fallback() {
+    assert_both_native_entries(
+        r#"
+class Guard(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun observe(n: Int): Int { println("divide"); return n }
+fun fallback(): Int { println("fallback"); return 7 }
+fun chain(a: Int?, own b: Int?, n: Int, d: Int): Int {
+    val guard = Guard(n)
+    return ((a) ?: ((b) ?: (observe(n).checkedDiv(d) ?: fallback())))
+}
+fun main() {
+    println("${chain(0, 1, 2, 0)}")
+    println("${chain(null, 0, 4, 0)}")
+    println("${chain(null, null, 8, 2)}")
+    println("${chain(null, null, 9, 0)}")
+}
+"#,
+        b"drop 2\n0\ndrop 4\n0\ndivide\ndrop 8\n4\ndivide\nfallback\ndrop 9\n7\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_block_return_matches_the_boolean_expression_body() {
+    assert_both_native_entries(
+        r#"
+fun expr(a: Boolean?, b: Boolean?): Boolean = a ?: b ?: true
+fun choose(borrow a: Boolean?, own b: Boolean?): Boolean { return a ?: b ?: true }
+fun main() {
+    println("${expr(false, true)} ${choose(false, true)}")
+    println("${expr(null, false)} ${choose(null, false)}")
+    println("${expr(null, null)} ${choose(null, null)}")
+}
+"#,
+        b"false false\nfalse false\ntrue true\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
+    assert_unsupported_elvis(&[
+        r#"fun id(n: Int): Int = n
+fun wrapped(a: Int?, b: Int?): Int { return id(a ?: b ?: 7) }
+fun main() { println("${wrapped(null, 2)}") }"#,
+        r#"fun local(a: Int?, b: Int?): Int { val x = a ?: b ?: 7; return x }
+fun main() { println("${local(null, 2)}") }"#,
+        r#"fun branch(a: Int?, b: Int?, flag: Boolean): Int { if (flag) return a ?: b ?: 7; return 0 }
+fun main() { println("${branch(null, 2, true)}") }"#,
         r#"fun sum(a: Int?, b: Int?): Int = 1 + (a ?: b ?: 7)
 fun main() { println("${sum(null, 2)}") }"#,
         r#"fun bump(inout n: Int): Int { n = n + 1; return n }
