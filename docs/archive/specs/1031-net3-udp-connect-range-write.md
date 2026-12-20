@@ -12,12 +12,12 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | 无，主干复核见 §11 |
+| 阻塞项 | 无（Guide v0.94；macOS、IPv6 与 Kani 证据由 PR #913 合入后 main `8b2ae43a5` 的 CI 取得，2026-12-20 回填，见 §10「CI 证据回填」）；主干 `c073a0695` 复核见 §11 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
-| 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证） |
+| 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证），经 PR #913 合入 main `8b2ae43a5` |
 
-前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
 [SPEC-0992](0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
 
@@ -144,13 +144,17 @@ A（已连接 UDP）：
 - [x] 受控故障（Linux，单文件／项目）：`send` EINTR 1／3 次后整报到达一次；短发送（7／0 字节）为 Other 且不补发；
       ECONNREFUSED → `ConnectionRefused`、EMSGSIZE → `InvalidInput`「datagram too large」、ENOBUFS → Other，均不重试；
       `recvmsg` ECONNREFUSED／EIO 时数组不变、报文仍在队列，EINTR 1／3 次后重试取得原报文。
-- [x] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3；集成分支 `feature/net3` 与 SPEC-1032 合流后共 50 个，`NetResolve` 为标签 49）：见 §11（F6 Kani）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive` 扩到 49 个原语（标签 44–48 为 NET3；集成分支 `feature/net3` 与 SPEC-1032 合流后共 50 个，`NetResolve` 为标签 49）：main `8b2ae43a5` 上 `F6 Kani (lang-frontend rest: 178 harnesses)`（run 50123017409，job 154549910676）该证明 VERIFICATION SUCCESSFUL（该提交为 `tag < 56`，含标签 44–49），178／178。
 - [x] Linux ASan／LSan：sanitizer 导出 6 个程序 × 单文件／项目（`net_udp_connected_programs`）。
 - [x] macOS arm64：`native_cli net_range`、`net_udp_connected*` 通过，含 ICMP 不可达在 `receive` 上报告、已连接 socket 的
-      `recvmsg` 填写来源端点、macOS `connect` 路径的 `FD_CLOEXEC` 与 `SO_SNDBUF`：见 §11。
-- [x] macOS 独立泄漏证据：`native_cli net_udp_connected_leaks` 在 `leaks --atExit` 下 6 程序 × 2 入口 0 泄漏：见 §11。
+      `recvmsg` 填写来源端点、macOS `connect` 路径的 `FD_CLOEXEC` 与 `SO_SNDBUF`：main `8b2ae43a5` 的 `Targeted Tests (macos-15)`
+      （run 50176867538，job 154740410280）`net_range` 3、`net_udp_connected` 6（广播 EACCES 一例只在 Linux 编译）全部通过，
+      不可达一例未改测试顺序即通过（§9）。
+- [x] macOS 独立泄漏证据：`native_cli net_udp_connected_leaks` 在 `leaks --atExit` 下 6 程序 × 2 入口 0 泄漏：同一 job 中
+      `net_udp_connected_programs_report_zero_leaks_under_macos_leaks_on_both_entries` 与程序集自检通过。
 - [x] IPv6：`[::1]` 上已连接收发、区间 `sendTo` 族不一致、v6 不可达报告（`net_udp_connected_ipv6` 2 例；本机无 IPv6 报
-      `environment blocked:`）：见 §11。
+      `environment blocked:`）：同一 run 的 `Targeted Tests (ubuntu-26.04)`（job 154740410476）与 macOS job 均 2 例通过（无 IPv6
+      时该测试以 `environment blocked:` 失败，通过即在真实 `[::1]` 上运行）。
 
 ## 6. 技术方案与边界
 
@@ -170,8 +174,8 @@ A（已连接 UDP）：
 1. [x] B：区间重载、三个区间原语与 helper → 验证：`native_cli net_range`、`net_frontend_types`、`net_range_operation_tests`
 2. [x] A：`ConnectedUdpSocket`、`netUdpConnect`／`netSend`、`koven.net.udp_connect`／`send` → 验证：`native_cli net_udp_connected`
 3. [x] 受控故障、IPv6 测试、leaks／sanitizer 程序集 → 验证：`net_udp_connected_faults`、sanitizer 导出
-4. [x] 两宿主证据（macOS、IPv6、Kani）→ 见 §11
-5. [x] Guide 13 启用 → Guide v0.94（[v0.94 启用账本](../migrations/v0.94-enablement.md)），Guide 15 新增 v0.94 启用边界
+4. [x] 两宿主证据（macOS、IPv6、Kani）→ main `8b2ae43a5` CI（§10「CI 证据回填」）
+5. [x] Guide 13 启用 → Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 15 新增 v0.94 启用边界
 
 ## 8. 提交计划
 
@@ -187,7 +191,8 @@ A（已连接 UDP）：
 - ~~Guide 启用~~：已于 v0.94 启用（2026-12-18 用户「启用并合入」）；Guide 13 写入候选稿 §A.1、§B.1 的条文（已连接 UDP、
   区间读写），删去「本版不公开偏移或范围重载」一句，ConnectionRefused 的说明扩到已连接 UDP。
 - macOS 上 ICMP 不可达的报告位置（下一次 `send` 还是 `receive`）只由 BSD 源码推断；`net_udp_connected` 的不可达
-  一例在 macOS 上若改由 `send` 报告，需按 CI 结果调整测试顺序（合同本身允许二者之一）。
+  一例在 macOS 上若改由 `send` 报告，需按 CI 结果调整测试顺序（合同本身允许二者之一）。已解决：macOS CI（§10「CI 证据
+  回填」）上该例未改顺序即通过，即报告落在阻塞的 `receive` 上。
 - 候选稿 §5.3 的 E3 形状：本分支测试只用已支持的写法。实测另见：`when (r) { is Ok -> "${r.success.count}" … }` 一类
   窄化后 Result 成功值的插值仍按 SPEC-0992 §9 改用辅助函数；用 `when (r)` 消费 socket 后再写语句的形状（候选稿类别 5）
   测试里改为独立函数。
@@ -212,6 +217,17 @@ A（已连接 UDP）：
 | `cargo test -p lang-frontend --lib` | 1275 passed，0 failed，15 ignored | — |
 | `cargo test -p lang-cli --bins --no-fail-fast` | 100 passed，2 failed：`project::tests` 的 2 例 `unreadable_*`（以 root 运行），环境失败 | — |
 
+### CI 证据回填（2026-12-20，文档收尾）
+
+只读 GitHub Actions 记录，不改代码；作业日志按测试名逐条核对。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| main `8b2ae43a5`（PR #913 合入）`Targeted Tests (macos-15)` | `native_cli net_*` 72 passed、1 ignored（`net_scope_ipv6` 在套件中忽略，随后单独一步运行通过）；含 `net_range` 3、`net_udp_connected` 6、`net_udp_connected_ipv6` 2、`net_udp_connected_leaks` 2（含 macOS `leaks`） | run 50176867538，job 154740410280，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (ubuntu-26.04)` | `native_cli net_*` 91 passed、1 ignored；含 `net_udp_connected_ipv6` 2（真实 `[::1]`）、`net_udp_connected_faults` 4；`conformance::net_udp_connected` sanitizer 导出通过 | run 50176867538，job 154740410476，2026-12-17 |
+| main `8b2ae43a5` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL（`tag < 56`）；178／178 | run 50123017409，job 154549910676，2026-12-17 |
+| 后续复验：PR #930 头 `81b81476a` `Targeted Tests (macos-15)`／`(ubuntu-26.04)` | 同组测试再次全部通过（macOS `net_*` 87 passed，Linux 107 passed，各 1 ignored 同上） | run 50562388973，job 156016486124／156016486134，2026-12-20 |
+| 后续复验：main `358a87e98` `F6 Kani (lang-frontend rest)` | 同一证明扩到 `tag < 62` 后 VERIFICATION SUCCESSFUL，178／178 | run 50568292149，job 156034062766，2026-12-20 |
 ## 11. 主干双宿主复核
 
 复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
