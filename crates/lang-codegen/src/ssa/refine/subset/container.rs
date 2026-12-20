@@ -341,7 +341,6 @@ impl Checker<'_, '_> {
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.unit(element_ty)
             || self.container_element(container_ty) != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
             || self.copyability_of(element_ty) != Copyability::Copyable
@@ -360,6 +359,10 @@ impl Checker<'_, '_> {
                         .is_some_and(|symbol| {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
+                || (self.unit(element_ty)
+                    && self.inputs.typed.expression_category(descriptor.receiver())
+                        == Some(ExpressionCategory::Temporary)
+                    && self.expression(receiver))
         };
         if !known_receiver {
             return false;

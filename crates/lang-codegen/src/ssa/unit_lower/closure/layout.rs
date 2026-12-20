@@ -184,7 +184,8 @@ pub(in crate::ssa) fn declare(
                 if (!supported_value
                     && !supported_storage_borrow
                     && typed.copyability(concrete) != Copyability::Copyable)
-                    || (parameter.mode() == ParameterMode::Borrow
+                    || (descriptor.move_owned()
+                        && parameter.mode() == ParameterMode::Borrow
                         && builtin_type(typed, concrete) == Some(BuiltinType::Unit))
                 {
                     return Err(lowering_error(

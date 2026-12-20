@@ -100,15 +100,17 @@ impl Builder<'_, '_> {
         }
     }
 
+    pub(super) fn is_nullable_unit(&self, ty: UnitTypeId) -> bool {
+        matches!(self.inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Nullable(inner)) if self.is_unit(*inner))
+    }
+
     pub(super) fn expression_for_storage(
         &mut self,
         expression: ExpressionId,
         expected: UnitTypeId,
     ) -> Result<Lowered, LoweringError> {
-        if matches!(self.inputs.typed.types().get(expected),
-            Some(UnitTypeKind::Nullable(inner)) if self.is_unit(*inner))
-            && self.is_unit(self.expression_type(expression)?)
-        {
+        if self.is_nullable_unit(expected) && self.is_unit(self.expression_type(expression)?) {
             return Ok(self
                 .required_unit(expression)?
                 .map_or(Lowered::Diverged, Lowered::Value));
