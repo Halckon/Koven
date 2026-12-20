@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，935 份）"]
+subgraph Garchive["已完成（archive，937 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -944,6 +944,8 @@ subgraph Garchive["已完成（archive，935 份）"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
   S1118["S1118<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
   S1119["S1119<br/>值类嵌套直接浮点 Copyable 枚举字段判等"]
+  S1120["S1120<br/>Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退"]
+  S1121["S1121<br/>嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3457,6 +3459,8 @@ S1044 --> S1045
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
 | SPEC-1118 | archive | [1118-v1-generic-enum-floating-payload-equality.md](1118-v1-generic-enum-floating-payload-equality.md) |
 | SPEC-1119 | archive | [1119-v1-value-class-embedded-floating-enum-equality.md](1119-v1-value-class-embedded-floating-enum-equality.md) |
+| SPEC-1120 | archive | [1120-v1-copyable-nominal-elvis-and-signed-float-fallback.md](1120-v1-copyable-nominal-elvis-and-signed-float-fallback.md) |
+| SPEC-1121 | archive | [1121-v1-nested-elvis-map-safe-call-field.md](1121-v1-nested-elvis-map-safe-call-field.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |

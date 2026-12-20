@@ -1173,3 +1173,5 @@
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
 - [SPEC-1118](1118-v1-generic-enum-floating-payload-equality.md)：闭合泛型 Copyable 枚举的直接浮点载荷判等
 - [SPEC-1119](1119-v1-value-class-embedded-floating-enum-equality.md)：值类嵌套直接浮点 Copyable 枚举字段判等
+- [SPEC-1120](1120-v1-copyable-nominal-elvis-and-signed-float-fallback.md)：Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退
+- [SPEC-1121](1121-v1-nested-elvis-map-safe-call-field.md)：嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影
