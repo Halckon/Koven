@@ -461,6 +461,13 @@ jobs:
             net_timeout::connect_timeout_against_a_full_backlog_closes_every_attempt_on_both_entries -- --exact --show-output
           cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \
             llvm::runtime::net::deadline::tests::timed_connect_publishes_blocking_streams_and_closes_on_timeout -- --exact --show-output
+      - name: close/EINTR host behaviour record (SPEC-0927)
+        timeout-minutes: 10
+        # 真实宿主：对端不读、SO_LINGER 5 秒时被不带 SA_RESTART 的 SIGALRM 打断的 close，libc 与运行时 helper 各一次。
+        # 日志里的 close-eintr: 行即本宿主的实测记录；只断言 helper 返回后描述符已释放（运行时不对 EINTR 重试）。
+        run: |
+          cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \
+            llvm::runtime::net::close_host_tests::close_interrupted_while_lingering_is_recorded_and_releases_the_descriptor -- --exact --show-output
       - name: Parser block differential and fault contracts (SPEC-0478)
         timeout-minutes: 10
         run: |
