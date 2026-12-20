@@ -530,6 +530,71 @@ fun main() {
     );
 }
 
+/// 教程的数组计数例和可变列表对照，两个入口使用同一份源码。
+#[test]
+fn mutating_sequence_map_runs_the_counter_examples() {
+    let source = r#"import koven.algorithms.*
+fun main() {
+  val xs = arrayOf(2, 3)
+  var calls = 0
+  val ys = xs.map { x ->
+      calls = calls + 1
+      x * 2
+  }
+  println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#;
+    for (factory, mutation) in [("arrayOf", "xs[0] = x"), ("mutableListOf", "xs.add(x)")] {
+        let program = source.replace("arrayOf", factory);
+        assert_both_native_entries(&program, b"4 6 2\n");
+        // 捕获计数器的写权限不适用于共享借用的接收者。
+        let conflict = program
+            .replace("val xs", "var xs")
+            .replace("x * 2", &format!("{mutation}\n      x * 2"));
+        assert_rejected_with(&conflict, "L0135");
+    }
+}
+
+#[test]
+fn mutating_sequence_map_returns_independent_lists_and_releases_the_sources() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    var a = arrayOf(7, 2)
+    var b = mutableListOf(3, 6)
+    var trace = 0
+    val factor = 10
+    val first = a.map { x -> trace = trace * factor + x; trace }
+    a[0] = 9
+    val second = b.map { x -> trace = trace * factor + x; trace }
+    b.add(8)
+    val emptyA = arrayOf<Int>().map { x -> trace = trace + 1; x }
+    val emptyB = mutableListOf<Int>().map { x -> trace = trace + 1; x }
+    trace = trace + 1
+    println("${first[0]} ${first[1]} ${second[0]} ${second[1]}")
+    println("${emptyA.size} ${emptyB.size} ${a[0]} ${b[2]} ${trace}")
+}
+"#,
+        b"7 72 723 7236\n0 0 9 8 7237\n",
+    );
+}
+
+#[test]
+fn mutating_sequence_map_does_not_authorize_an_ordinary_borrow_formal() {
+    for (ty, factory) in [("Array", "arrayOf"), ("MutableList", "mutableListOf")] {
+        let source = r#"fun map(xs: TYPE<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(xs[i]) }
+fun main() {
+    var calls = 0
+    val ys = map(FACTORY(2, 3)) { x -> calls = calls + 1; x * 2 }
+    println("${ys[0]} ${calls}")
+}
+"#;
+        assert_checked_but_native_unsupported(
+            &source.replace("TYPE", ty).replace("FACTORY", factory),
+        );
+    }
+}
+
 #[test]
 fn mutating_list_callback_preserves_order_and_releases_the_counter() {
     assert_both_native_entries(

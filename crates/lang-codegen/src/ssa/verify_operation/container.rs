@@ -83,14 +83,17 @@ pub(super) fn container_generate_contract(
             return false;
         }
         if i == 0 {
-            let source = match module.type_kind(target) {
-                Some(SsaTypeKind::RangeView { source }) => *source,
-                _ => target,
+            use SequentialContainerKind::{Array, List, MutableList};
+            let supported = match module.type_kind(target) {
+                // A view can only derive from List, even when the other
+                // sequential containers are admissible as direct inputs.
+                Some(SsaTypeKind::RangeView { source }) => {
+                    module.sequential_container(*source) == Some((List, element))
+                }
+                _ => matches!(module.sequential_container(target),
+                    Some((Array | List | MutableList, input)) if input == element),
             };
-            if kind != LoanKind::Shared
-                || module.sequential_container(source)
-                    != Some((SequentialContainerKind::List, element))
-            {
+            if kind != LoanKind::Shared || !supported {
                 return false;
             }
         } else if target == element {

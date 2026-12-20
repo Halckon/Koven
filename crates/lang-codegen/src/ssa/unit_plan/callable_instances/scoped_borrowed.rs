@@ -530,11 +530,26 @@ impl CallablePlanner<'_> {
         let substitutions = self.substitutions(worker, template.span).ok()?;
         let ty = resolve_concrete_type(self.typed, ty, &substitutions, None, template.span).ok()?;
         let int = self.typed.types().builtin(BuiltinType::Int)?;
-        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Intrinsic {
-            constructor, arguments,
-        }) if arguments.as_slice() == [int] && (*constructor == IntrinsicTypeConstructor::List
-            || (*constructor == IntrinsicTypeConstructor::View && signature.trusted_extension().is_some())))
-        {
+        let Some(UnitTypeKind::Intrinsic {
+            constructor,
+            arguments,
+        }) = self.typed.types().get(ty)
+        else {
+            return None;
+        };
+        // Only List has an ordinary formal route. The other inputs must be
+        // the authenticated shared receiver, never a same-typed argument.
+        let supported = match constructor {
+            IntrinsicTypeConstructor::List => true,
+            IntrinsicTypeConstructor::Array
+            | IntrinsicTypeConstructor::MutableList
+            | IntrinsicTypeConstructor::View => {
+                signature.trusted_extension().is_some()
+                    && signature.extension_receiver_symbol() == Some(root)
+            }
+            _ => false,
+        };
+        if !supported || arguments.as_slice() != [int] {
             return None;
         }
 
