@@ -7,7 +7,8 @@ use lang_frontend_kernel::ownership::check_flow_in_evaluation_order;
 
 impl Projection {
     /// 没有 lambda 体或来源错误时的唯一内核输入；否则须改用 [`Projection::check`]。只有需要
-    /// 轨迹的测试使用。中立输入不携带循环与整根替换的报告次序，首错以 [`Projection::check`] 为准。
+    /// 轨迹的测试使用。中立输入中字段根复核落在实际读取点 `]`，不携带完整下标诊断区间、
+    /// 循环与整根替换的报告次序，首错以 [`Projection::check`] 为准。
     pub fn single(&self) -> Result<&Input, String> {
         if !self.return_errors.is_empty() {
             Err("general: projection has a return-origin error; use the combined verdict".into())
@@ -127,15 +128,24 @@ impl Projection {
             .collect();
         let mut first: Option<Failure> = None;
         let mut target_rhs: Option<Span> = None;
+        let mut selected_reads = &self.field_reads;
         let lambdas = self.lambdas.iter().zip(bodies).map(|(lambda, body)| {
             let formed = lambda.formed;
             let skipped = unchecked
                 .iter()
                 .any(|outer| outer.start <= formed.start && formed.end <= outer.end);
-            (body, skipped, Some(formed), &lambda.replacements)
+            (
+                body,
+                skipped,
+                Some(formed),
+                &lambda.replacements,
+                &lambda.field_reads,
+            )
         });
-        let outer = (outer, false, None, &self.replacements);
-        for (verdict, unchecked, formed, replacements) in std::iter::once(outer).chain(lambdas) {
+        let outer = (outer, false, None, &self.replacements, &self.field_reads);
+        for (verdict, unchecked, formed, replacements, reads) in
+            std::iter::once(outer).chain(lambdas)
+        {
             // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
             match verdict {
                 Ok(()) => {}
@@ -154,11 +164,25 @@ impl Projection {
                         target_rhs = replacements.iter().find_map(|&(name, rhs)| {
                             (code == "LOAN_CONFLICT" && name == span).then_some(rhs)
                         });
+                        selected_reads = reads;
                         first = Some(reject);
                     }
                 }
                 Err(other) => return Err(other),
             }
+        }
+        // 先按真实求值位置选出首错。局部槽号只在各自的函数或 lambda 体内有效。
+        if let Some(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            local,
+            span,
+            ..
+        }) = &mut first
+            && let Some((_, _, full)) = selected_reads
+                .iter()
+                .find(|(root, at, _)| root == local && at == span)
+        {
+            *span = *full;
         }
         // 来源错误不能掩盖对实参、返回读取及其余函数体的流检查。
         first

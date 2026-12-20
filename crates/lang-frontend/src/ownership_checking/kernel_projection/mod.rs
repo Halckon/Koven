@@ -63,6 +63,8 @@ pub struct Projection {
     bodies: Vec<(BlockId, BlockId)>,
     /// 持有借用时的整根替换，按右值求值完成的次序登记目标名与右值区间。
     replacements: Vec<(Span, Span)>,
+    /// 仅在下标正常完成后复核的字段根、右方括号和完整下标区间。
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -99,6 +101,7 @@ struct Lambda {
     /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
     bodies: Vec<(BlockId, BlockId)>,
     replacements: Vec<(Span, Span)>,
+    field_reads: Vec<(LocalId, Span, Span)>,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -171,6 +174,7 @@ struct Builder<'a> {
     /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
     loop_bodies: Vec<(BlockId, BlockId)>,
     replacements: Vec<(Span, Span)>,
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
@@ -331,6 +335,7 @@ impl<'a> Builder<'a> {
             owned_captures: Vec::new(),
             loop_bodies: Vec::new(),
             replacements: Vec::new(),
+            field_reads: Vec::new(),
             shared_only: Vec::new(),
         };
         builder.straight = builder.straight_function(false)?;
@@ -431,6 +436,7 @@ impl<'a> Builder<'a> {
                 .collect(),
             bodies: self.loop_bodies,
             replacements: self.replacements,
+            field_reads: self.field_reads,
             tracked,
         };
         if let Some(choice) = self.selection {

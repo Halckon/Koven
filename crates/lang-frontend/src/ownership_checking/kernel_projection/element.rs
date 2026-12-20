@@ -8,9 +8,13 @@ use crate::{
     ownership_checking::{ElementIndexIdentity, element_index::syntax_index},
     parser::Expression,
     source::SourceError,
-    type_checking::{Copyability, UnitElementPlaceDescriptor},
+    type_checking::{
+        Copyability, UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor, UnitExpressionId,
+    },
 };
-use lang_frontend_kernel::input::{Argument, ElementIndex, Mode, Op, Root, Span, TypeClass};
+use lang_frontend_kernel::input::{
+    Argument, ElementIndex, LocalId, Mode, Op, Root, Span, TypeClass,
+};
 
 pub(super) enum ElementOperand {
     Access(Argument),
@@ -80,11 +84,88 @@ impl Builder<'_> {
                     ..argument
                 });
             }
-        } else {
+        } else if !self.read_field_element(expr)? {
             self.read_expr(receiver)?;
             self.read_expr(index)?;
         }
         Ok(())
+    }
+
+    /// 字段投影只求元素地址。内建 size 等非字段成员仍需读取 receiver 的值。
+    pub(super) fn read_member_receiver(
+        &mut self,
+        member: UnitExpressionId,
+        receiver: ExpressionId,
+    ) -> Result<(), String> {
+        if let Some(field) = self.src.typed.aggregate_projection(member)
+            && field.receiver()
+                == UnitAggregateProjectionReceiver::Expression(self.src.id(receiver))
+            && self.field_element_address(receiver)?.is_some()
+        {
+            return Ok(());
+        }
+        // 内建 size 的共享借用以整个 receiver 为目标，保留接收者外层分组。
+        let typed = self.src.typed;
+        let size_receiver = typed
+            .container_size(member)
+            .map(|size| size.receiver())
+            .or_else(|| typed.map_size(member).map(|size| size.receiver()));
+        if size_receiver == Some(self.src.id(receiver)) && self.read_field_element(receiver)? {
+            return Ok(());
+        }
+        self.read_expr(receiver)
+    }
+
+    /// 按实际取值点 `]` 排序，避免遮住先前字段和实参的拒绝。诊断区间取决于读取用途。
+    fn read_field_element(&mut self, expr: ExpressionId) -> Result<bool, String> {
+        let Some((local, touched)) = self.field_element_address(expr)? else {
+            return Ok(false);
+        };
+        if touched {
+            let end = self.src.expression(self.ungroup(expr)?)?.span().end();
+            let at = Span {
+                start: end - 1,
+                end,
+            };
+            self.read(local, at);
+            self.field_reads
+                .push((local, at, bytes(self.src.expression(expr)?.span())));
+        }
+        Ok(true)
+    }
+
+    /// 字段链后的连续下标先由内到外求地址。中间元素作 receiver 时不取值，
+    /// 下标操作数自身按值求一次。返回字段所属的根和下标是否触及该根。
+    fn field_element_address(
+        &mut self,
+        expr: ExpressionId,
+    ) -> Result<Option<(LocalId, bool)>, String> {
+        let mut base = self.ungroup(expr)?;
+        let mut indices = Vec::new();
+        while let Some(place) = self.src.typed.element_place(self.src.id(base)) {
+            let (receiver, index) = self.element_operands(base, place)?;
+            indices.push(index);
+            base = self.ungroup(receiver)?;
+        }
+        if indices.is_empty() {
+            return Ok(None);
+        }
+        let Some(root) = self.chain_root(base)? else {
+            return Ok(None);
+        };
+        if root == base {
+            return Ok(None);
+        }
+        let Some(Val::Place(local, _)) = self.name(root)? else {
+            return Ok(None);
+        };
+        self.read_expr(base)?;
+        let mut touched = false;
+        for index in indices.into_iter().rev() {
+            self.read_expr(index)?;
+            touched = touched || self.mentions(index, &[local])?;
+        }
+        Ok(Some((local, touched)))
     }
 
     /// 调用中的元素访问。下标没有单独的操作数，须先排除会改变所有权状态或提前退出的求值。
@@ -167,7 +248,24 @@ impl Builder<'_> {
         Ok(Some(ElementOperand::Access(argument)))
     }
 
-    /// 核对 Phase 2 的 receiver 和下标均来自当前源码。多层路径沿用原有保守边界。
+    /// 核对 Phase 2 的 receiver 和下标均来自当前源码。
+    fn element_operands(
+        &self,
+        expr: ExpressionId,
+        place: UnitElementPlaceDescriptor,
+    ) -> Result<(ExpressionId, ExpressionId), String> {
+        let Expression::Index { receiver, index } = *self.src.expression(expr)?.payload() else {
+            return Err("general: element fact without a subscript".into());
+        };
+        if place.expression() != self.src.id(expr)
+            || place.receiver() != self.src.id(receiver)
+            || place.index() != self.src.id(index)
+        {
+            return Err("general: subscript differs from its element fact".into());
+        }
+        Ok((receiver, index))
+    }
+
     fn direct_element(
         &mut self,
         expr: ExpressionId,
@@ -175,14 +273,8 @@ impl Builder<'_> {
         mode: Mode,
         span: Span,
     ) -> Result<Option<Argument>, String> {
-        let Expression::Index { receiver, index } = *self.src.expression(expr)?.payload() else {
-            return Err("general: element fact without a subscript".into());
-        };
-        if place.expression() != self.src.id(expr)
-            || place.receiver() != self.src.id(receiver)
-            || place.index() != self.src.id(index)
-            || mode == Mode::Inout && !place.is_mutable()
-        {
+        let (receiver, index) = self.element_operands(expr, place)?;
+        if mode == Mode::Inout && !place.is_mutable() {
             return Err("general: subscript differs from its element fact".into());
         }
         let root = self.ungroup(receiver)?;

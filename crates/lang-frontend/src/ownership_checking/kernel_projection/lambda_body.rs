@@ -137,6 +137,7 @@ impl Builder<'_> {
                 input: projection.input,
                 bodies: projection.bodies,
                 replacements: projection.replacements,
+                field_reads: projection.field_reads,
             },
         ));
         // 嵌套 lambda 的体出错同样属于这些循环的体。

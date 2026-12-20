@@ -139,3 +139,30 @@ fn same_call_uses_logical_indices_even_on_immutable_bindings() {
         }
     }
 }
+
+#[test]
+fn the_field_read_occurs_at_the_closing_bracket_after_the_parent_handoff() {
+    use lang_frontend_kernel::ownership::{check_flow_in_loop_order, unique_prior_move};
+
+    let source = "class H(val xs: Array<Int>)\nfun pick(own h: H): Int = 0\n\
+                  fun f(own holder: H) { ((holder.xs))[pick(holder) ] }";
+    let projection = project(source, "f").unwrap();
+    let input = projection.single().unwrap();
+    let prior = unique_prior_move(input).unwrap().unwrap();
+    assert_eq!(prior.start, source.rfind("holder").unwrap());
+    assert_eq!(&source[prior.start..prior.end], "holder");
+    for (verdict, expected) in [
+        (check_flow_in_loop_order(input, &[], &[]), "]"),
+        (projection.check(), "((holder.xs))[pick(holder) ]"),
+    ] {
+        let Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            span,
+            ..
+        }) = verdict
+        else {
+            panic!("缺少交付父对象后的读取错误：{verdict:?}");
+        };
+        assert_eq!(&source[span.start..span.end], expected);
+    }
+}

@@ -403,3 +403,225 @@ fn moving_the_receiver_during_index_evaluation_invalidates_the_element() {
         );
     }
 }
+
+fn assert_moved_index(source: &str, name: &str, index: &str) {
+    let owned = check(source, name, ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let span = first.primary_span();
+    let start = source.find(index).unwrap();
+    assert_eq!((span.start(), span.end()), (start, start + index.len()));
+    let Some(lang_frontend::diagnostic::DiagnosticDetail::Label(label)) = first.details().first()
+    else {
+        panic!("缺少移出来源：{first:?}");
+    };
+    let moved = source.find("(h)").unwrap() + 1;
+    assert_eq!(
+        (label.span().start(), label.span().end()),
+        (moved, moved + 1)
+    );
+}
+
+#[test]
+fn moving_the_parent_during_index_evaluation_invalidates_the_field_read() {
+    let source = "class H(val xs: List<Int>)
+fun take(own h: H): Int = 0
+fun f(own h: H) { val v = h.xs[take(h)] }
+";
+    assert_moved_index(source, "f", "h.xs[take(h)]");
+    let grouped = source.replace("h.xs", "((h.xs))");
+    assert_moved_index(&grouped, "f", "((h.xs))[take(h)]");
+    let nested = source
+        .replace("fun take", "class Outer(val h: H)\nfun take")
+        .replace("own h: H", "own h: Outer")
+        .replace("h.xs", "h.h.xs");
+    assert_moved_index(&nested, "f", "h.h.xs[take(h)]");
+}
+
+#[test]
+fn the_field_read_needs_the_parent_only_on_edges_that_complete_the_index() {
+    // SPEC-1107 原输入。退出臂可交付 h；将 return 换成 0 后，该臂也会读取元素。
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder) { println("consume") }
+fun show(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    h.xs[if (b) { consume(h); return } else 0]!!
+    println("after")
+}
+fun main() { show(true); show(false) }
+"#;
+    compare(source, "show", false);
+    assert_moved_index(
+        &source.replace("return }", "0 }"),
+        "show",
+        "h.xs[if (b) { consume(h); 0 } else 0]",
+    );
+}
+
+#[test]
+fn reading_a_field_after_a_different_move_or_reinitialization_keeps_the_parent() {
+    compare(
+        "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+         fun f(own h: H, own g: H) { val v = h.xs[take(g)] }",
+        "f",
+        false,
+    );
+    compare(
+        "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+         fun f(b: Boolean) { var h = H(listOf(1)); val v = h.xs[if (b) { take(h); h = H(listOf(2)); 0 } else 0] }",
+        "f",
+        false,
+    );
+}
+
+#[test]
+fn earlier_field_or_argument_errors_precede_the_index_recheck() {
+    let moved = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                 fun f(own h: H) { take(h); val v = h.xs[take(h)] }";
+    let owned = check(moved, "f", ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let span = first.primary_span();
+    assert_eq!(&moved[span.start()..span.end()], "xs");
+
+    let loan = r#"class Holder(val xs: List<Int?>)
+fun use(h: Holder, n: Int) {}
+fun consume(own h: Holder) {}
+fun show(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    use(h, h.xs[if (b) { consume(h); return } else 0]!!)
+}
+fun main() { show(true) }
+"#;
+    let owned = check(loan, "show", ShadowOutcome::Agree { rejected: true });
+    assert_eq!(owned.diagnostics()[0].code().to_string(), "L0135");
+}
+
+#[test]
+fn field_rechecks_do_not_hide_a_failed_argument_inside_the_index() {
+    let source = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                  fun f(own h: H, b: Boolean) { h.xs[if (b) { take(h); take(h) } else 0] }";
+    assert_second_move_rejected(source);
+}
+
+fn assert_second_move_rejected(source: &str) {
+    let owned = check(source, "f", ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let at = source.rfind("(h)").unwrap() + 1;
+    let span = first.primary_span();
+    assert_eq!((span.start(), span.end()), (at, at + 1));
+}
+
+#[test]
+fn indexed_field_reads_keep_their_own_site_in_nested_lambda_bodies() {
+    let source = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
+                  fun f() { val g = { val k = { val h = H(listOf(1)); h.xs[take(h)] }; k() }; g() }";
+    assert_moved_index(source, "f", "h.xs[take(h)]");
+}
+
+fn field_chain(element: &str, read: &str) -> String {
+    format!(
+        "class E(val n: Int, val ys: List<Int>)\nclass H(val xs: List<{element}>)\n\
+         fun take(own h: H): Int = 0\nfun f(own h: H) {{ val v = {read} }}\n"
+    )
+}
+
+#[test]
+fn a_projected_field_only_evaluates_the_intermediate_element_address() {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason;
+
+    let source = field_chain("E", "h.xs[take(h)].n");
+    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+    assert!(
+        owned
+            .deferred()
+            .iter()
+            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
+    );
+
+    for read in [
+        "(h.xs[take(h)]).n",
+        "h.xs[take(h)].ys[0]",
+        "h.xs[0].ys[take(h)]",
+    ] {
+        compare(&field_chain("E", read), "f", false);
+    }
+}
+
+#[test]
+fn nested_field_indices_read_the_parent_only_at_the_terminal_element() {
+    for read in ["h.xs[take(h)][0]", "(h.xs[take(h)])[0]", "h.xs[0][take(h)]"] {
+        assert_moved_index(&field_chain("List<Int>", read), "f", read);
+    }
+}
+
+#[test]
+fn the_outer_index_argument_precedes_the_field_read() {
+    for (ty, read) in [
+        ("List<Int>", "h.xs[take(h)][take(h)]"),
+        ("E", "h.xs[take(h)].ys[take(h)]"),
+    ] {
+        assert_second_move_rejected(&field_chain(ty, read));
+    }
+}
+
+#[test]
+fn an_index_operand_or_size_receiver_reads_the_intermediate_element() {
+    for (ty, read) in [
+        ("Int", "h.xs[h.xs[take(h)]]"),
+        ("List<Int>", "h.xs[take(h)].size"),
+    ] {
+        assert_moved_index(&field_chain(ty, read), "f", "h.xs[take(h)]");
+    }
+}
+
+#[test]
+fn exiting_the_outer_index_skips_the_field_read_without_deferring_it() {
+    for body in [
+        "fun f(own h: H) { h.xs[take(h)][return] }",
+        "fun f(own h: H, b: Boolean) { h.xs[take(h)][if (b) return else return] }",
+        "fun f(own h: H) { loop { h.xs[take(h)][break] } }",
+        r#"fun f(own h: H) { h.xs[take(h)][error("x")] }"#,
+    ] {
+        let source =
+            format!("class H(val xs: List<List<Int>>)\nfun take(own h: H): Int = 0\n{body}\n");
+        let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
+        assert!(owned.deferred().is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn size_borrows_the_whole_grouped_field_receiver() {
+    for (ty, receiver) in [
+        ("List<Int>", "h.xs[take(h)]"),
+        ("List<Int>", "(h.xs[take(h)])"),
+        ("List<Int>", "((h.xs[take(h)]))"),
+        ("List<Int>", "(((h.xs))[take(h)])"),
+        ("List<List<Int>>", "(h.xs[take(h)][0])"),
+        ("List<List<Int>>", "(h.xs[0][take(h)])"),
+        ("List<List<Int>>", "((h.xs[take(h)]))[0]"),
+        ("Map<Int, Int>", "h.xs[take(h)]"),
+        ("Map<Int, Int>", "(h.xs[take(h)])"),
+    ] {
+        let source = format!(
+            "class H(val xs: List<{ty}>)\nfun take(own h: H): Int = 0\n\
+             fun f(own h: H) {{ val v = {receiver}.size }}\n"
+        );
+        assert_moved_index(&source, "f", receiver);
+    }
+}
+
+#[test]
+fn nested_size_uses_the_first_failing_receiver_without_changing_ordinary_reads() {
+    let size = "class H(val xs: List<List<Int>>)\nfun take(own h: H): Int = 0\n\
+                fun f(own h: H) { val v = h.xs[(h.xs[take(h)]).size].size }\n";
+    assert_moved_index(size, "f", "(h.xs[take(h)])");
+    let own = "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\nfun eat(own i: Int) {}\n\
+               fun f(own h: H) { eat((h.xs[take(h)])) }\n";
+    assert_moved_index(own, "f", "h.xs[take(h)]");
+    assert_moved_index(&field_chain("Int", "(h.xs[take(h)])"), "f", "h.xs[take(h)]");
+    // 同名用户字段不建立内建 size 的共享借用。
+    let named = field_chain("E", "(h.xs[take(h)]).size").replace("val n:", "val size:");
+    compare(&named, "f", false);
+}
