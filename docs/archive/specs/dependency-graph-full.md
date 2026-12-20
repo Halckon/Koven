@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，934 份）"]
+subgraph Garchive["已完成（archive，935 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -943,6 +943,7 @@ subgraph Garchive["已完成（archive，934 份）"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
   S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
+  S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2516,6 +2517,7 @@ S1040 --> S1041
 S1041 --> S1042
 S1042 --> S1120
 S1044 --> S1045
+S1120 --> S1121
 ```
 
 ## 节点链接
@@ -3456,6 +3458,7 @@ S1044 --> S1045
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
 | SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
+| SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
