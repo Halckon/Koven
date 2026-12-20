@@ -266,7 +266,7 @@ impl Builder<'_, '_> {
                 if matched_reached {
                     let mark = self.enter(matched);
                     self.leave_unclaimed(mark, entry.span)?;
-                    // A later literal can share a body with null. Retire the
+                    // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
                     if let Some((_, loan)) = incoming_view {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
@@ -732,9 +732,17 @@ impl Builder<'_, '_> {
                 EntityType::Place(_) => return Err(error(LoweringErrorKind::MissingFact, span)),
             }
         } else {
-            let Some(candidate) = self.required(condition)? else {
-                return Ok(());
-            };
+            let candidate =
+                if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
+                    // Observe the caller's loan. An owned read of MoveOnly String would be invalid.
+                    self.borrowed_string_loan(condition)?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, condition_span))?
+                } else {
+                    let Some(value) = self.required(condition)? else {
+                        return Ok(());
+                    };
+                    value
+                };
             if completed.is_some() {
                 ROp::StringEqual {
                     left: subject,

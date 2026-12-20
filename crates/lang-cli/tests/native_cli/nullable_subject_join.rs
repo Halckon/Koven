@@ -181,12 +181,55 @@ fun main(): Unit {
     );
 }
 
-/// 非字面量候选继续沿原有所有权路径检查，未调用的声明不能阻断主程序。
+/// 借入的比较值在提前命中和最终失配后仍可读取。临时主体只求值一次。
+const SHARED_SELECTOR: &str = r#"
+fun pick(k: Int): String? {
+    println("pick ${k}")
+    if (k == 0) return null
+    return "item-${k}"
+}
+fun classify(x: String?, key: String): String = when (x) {
+    key -> "hit"
+    null -> "nil"
+    "item-2" -> "literal"
+    else -> "miss"
+}
+fun compare(k: Int, key: String) {
+    when (pick(k)) {
+        null -> println("nil")
+        "item-1", ((key)) -> println("either")
+    }
+    println(key)
+}
+fun main() {
+    val key = "item-2".clone()
+    println(classify(null, ""))
+    println(classify("", ""))
+    println(classify(key, key))
+    println(classify("item-2", "other"))
+    println(classify("missed", key))
+    compare(0, key)
+    compare(1, key)
+    compare(2, key)
+    compare(3, key)
+    println(key)
+}
+"#;
+const SHARED_SELECTOR_OUTPUT: &[u8] = b"nil\nhit\nhit\nliteral\nmiss\npick 0\nnil\nitem-2\npick 1\neither\nitem-2\npick 2\neither\nitem-2\npick 3\nitem-2\nitem-2\n";
+
+#[test]
+fn nullable_string_when_reuses_shared_selectors_and_drops_temporary_subjects() {
+    assert_both_entries(SHARED_SELECTOR, SHARED_SELECTOR_OUTPUT);
+}
+
+/// 调用与插值候选继续沿原有所有权路径检查，未调用的声明不能阻断主程序。
 #[test]
 fn nullable_string_when_does_not_defer_unused_computed_selectors() {
     assert_both_entries(
         r#"
 fun unused(x: String?, y: String): Int = when (x) { y -> 1; else -> 0 }
+fun computed(x: String?, y: String): Int = when (x) { y, y.clone() -> 1; else -> 0 }
+fun template(x: String?, y: String): Int = when (x) { "${y}" -> 1; else -> 0 }
 fun main(): Unit { println("ok") }
 "#,
         b"ok\n",
@@ -427,11 +470,14 @@ fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
 fn nullable_string_when_releases_dynamic_values_on_both_entries() {
     let failures = super::macos_leaks::check_programs(
         "",
-        &[(
-            "nullable_when",
-            DYNAMIC_NULLABLE_WHEN,
-            DYNAMIC_NULLABLE_OUTPUT,
-        )],
+        &[
+            (
+                "nullable_when",
+                DYNAMIC_NULLABLE_WHEN,
+                DYNAMIC_NULLABLE_OUTPUT,
+            ),
+            ("shared_selector", SHARED_SELECTOR, SHARED_SELECTOR_OUTPUT),
+        ],
         &[],
     );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

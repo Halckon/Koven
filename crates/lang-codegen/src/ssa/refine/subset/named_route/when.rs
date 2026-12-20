@@ -353,7 +353,7 @@ impl Checker<'_, '_> {
                         }
                         let ok = match condition {
                             WhenCondition::Expression(condition) if string || nullable_string => {
-                                self.string_when_literal(*condition, nullable_string)
+                                self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
                                 copy_enum && self.case_value_condition(*condition, subject_type)
@@ -532,13 +532,23 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn string_when_literal(&mut self, expression: ExpressionId, nullable: bool) -> bool {
+    fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
         let expression = self.ungrouped(expression);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
+            // Only declared shared parameters have the comparison lifetime checked here.
+            Expression::Name if nullable => {
+                self.inputs.function_item.is_some()
+                    && self.borrowed_string_name(expression)
+                    && self.reference(expression).is_some_and(|symbol| {
+                        self.inputs.parameters.contains(&symbol)
+                            && self.inputs.typed.symbol_type(symbol)
+                                == self.inputs.typed.types().builtin(BuiltinType::String)
+                    })
+            }
             Expression::String { parts } => {
                 (!nullable
                     || parts

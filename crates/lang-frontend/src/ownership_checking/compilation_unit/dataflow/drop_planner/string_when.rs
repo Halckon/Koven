@@ -1,10 +1,15 @@
-//! Literal-candidate String / nullable String when: comparison completion is not expression completion.
+//! String / nullable String when: comparison completion is not expression completion.
 use super::*;
-use crate::parser::{LiteralKind, WhenCondition, WhenEntry};
+use crate::{
+    name_resolution::SymbolKind,
+    ownership_checking::OwnershipBindingKind,
+    parser::{LiteralKind, WhenCondition, WhenEntry},
+};
 
 #[derive(Clone, Copy)]
 enum StringWhenCandidate {
     Literal(ExpressionId),
+    Borrowed(ExpressionId),
     Null(ExpressionId),
 }
 
@@ -64,39 +69,38 @@ impl DropPlanner<'_, '_> {
                     return Ok(None);
                 };
                 let candidate = self.ungroup_string_when(*expression)?;
-                let payload = self
-                    .checker
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(candidate)?
-                    .payload();
-                if nullable && matches!(payload, Expression::Literal(LiteralKind::Null)) {
-                    candidates.push((
-                        entry_index,
-                        alternative,
-                        StringWhenCandidate::Null(candidate),
-                    ));
-                    continue;
-                }
-                if !self.is_string_expression(candidate) || !self.is_move_only_temporary(candidate)
-                {
-                    return Ok(None);
-                }
-                let Expression::String { parts } = payload else {
-                    return Ok(None);
+                let node = self.checker.parsed.ast().expressions().get(candidate)?;
+                let candidate = match node.payload() {
+                    Expression::Literal(LiteralKind::Null) if nullable => {
+                        StringWhenCandidate::Null(candidate)
+                    }
+                    Expression::Name
+                        if nullable
+                            && self.is_string_expression(candidate)
+                            && let Some(symbol) = self.checker.reference_symbol(node.span())
+                            && self.checker.symbol_kind(symbol)
+                                == Some(SymbolKind::ValueParameter)
+                            && self.checker.bindings.get(&symbol).is_some_and(|binding| {
+                                binding.kind() == OwnershipBindingKind::Shared
+                            })
+                            && self
+                                .checker
+                                .typed
+                                .non_null_use(self.checker.unit_expression(candidate))
+                                .is_none() =>
+                    {
+                        StringWhenCandidate::Borrowed(candidate)
+                    }
+                    Expression::String { parts }
+                        if self.is_string_expression(candidate)
+                            && self.is_move_only_temporary(candidate)
+                            && parts.iter().all(|part| matches!(part, StringPart::Text(_))) =>
+                    {
+                        StringWhenCandidate::Literal(candidate)
+                    }
+                    _ => return Ok(None),
                 };
-                if parts
-                    .iter()
-                    .any(|part| !matches!(part, StringPart::Text(_)))
-                {
-                    return Ok(None);
-                }
-                candidates.push((
-                    entry_index,
-                    alternative,
-                    StringWhenCandidate::Literal(candidate),
-                ));
+                candidates.push((entry_index, alternative, candidate));
             }
         }
         Ok(Some(candidates))
@@ -112,7 +116,7 @@ impl DropPlanner<'_, '_> {
         let nullable = self.is_nullable_string_expression(subject);
         let subject = self.ungroup_string_when(subject)?;
         let Some(candidates) = self.string_when_candidates(subject, entries, nullable)? else {
-            // Keep the ordinary nullable path for non-literal selectors. This
+            // Keep the ordinary nullable path for unsupported selectors. This
             // decision precedes any changes to the pending owner or drop facts.
             if nullable {
                 return Ok(None);
@@ -128,7 +132,7 @@ impl DropPlanner<'_, '_> {
             return Ok(Some(false));
         }
         // Snapshot source-required obligations before this when adds its own protection.
-        // Literal candidates cannot mutate the subject or these outer protections.
+        // Read-only candidates cannot mutate the subject or these outer protections.
         let required = self.required_string_when_drops(
             id,
             subject,
@@ -198,7 +202,8 @@ impl DropPlanner<'_, '_> {
                             origin,
                         ));
                     }
-                    StringWhenCandidate::Null(candidate) => {
+                    StringWhenCandidate::Null(candidate)
+                    | StringWhenCandidate::Borrowed(candidate) => {
                         if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
                             break;
                         }
@@ -260,7 +265,7 @@ impl DropPlanner<'_, '_> {
             self.drop_branch_exit(id, entries.len(), &mut implicit);
             exits.push(implicit);
         }
-        // No candidate can diverge in the admitted literal-only kernel. Check every
+        // No admitted candidate can diverge. Check every
         // source-required named/temporary obligation, including forbidden extra targets.
         let actual: Vec<_> = self.facts[start..]
             .iter()

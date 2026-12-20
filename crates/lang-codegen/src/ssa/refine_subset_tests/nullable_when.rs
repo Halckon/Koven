@@ -6,6 +6,67 @@ use crate::{llvm::render_verified_program, ssa::verify::verify_program};
 mod owned_nullable_root_identity;
 
 #[test]
+fn nullable_string_when_compares_the_shared_parameter_without_taking_it() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for key in ["key", "((key))"] {
+        let source = format!(
+            "fun f(x: String?, key: String): Int = when (x) {{ {key} -> 1; null -> 2; else -> 0 }}"
+        );
+        let (lowered, refined) = route(&source);
+        let program = lowered.expect("a shared selector can be observed directly");
+        assert!(
+            refined,
+            "the normal nullable string route should handle {key}"
+        );
+        verify_program(&program).unwrap();
+        render_verified_program(&program).unwrap();
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".f.d"))
+            .unwrap();
+        let entry = f.block(f.entry_block().unwrap()).unwrap();
+        let [left @ EntityId::Loan(_), right @ EntityId::Loan(_)] = entry.parameters.as_slice()
+        else {
+            panic!("both operands must be caller loans")
+        };
+        assert_eq!(
+            f.instruction(entry.instructions[0]).unwrap().operation,
+            Operation::StringEqual {
+                left: *left,
+                right: *right,
+            }
+        );
+        assert!(!f.instructions.iter().any(|row| matches!(
+            row.operation,
+            Operation::Drop { .. } | Operation::StringClone { .. } | Operation::BorrowEnd { .. }
+        )));
+    }
+}
+
+#[test]
+fn nullable_string_when_still_rejects_computed_and_non_shared_selectors() {
+    for (parameter, key) in [
+        ("key: String", "key, key.clone()"),
+        ("key: String", r#""${key}""#),
+        ("own key: String", "key"),
+        ("inout key: String", "key"),
+        ("key: String?", "key"),
+    ] {
+        let source = format!(
+            "fun f(x: String?, {parameter}): Int = when (x) {{ {key} -> 1; null -> 2; else -> 0 }}"
+        );
+        let (lowered, _) = route(&source);
+        assert_eq!(
+            lowered.err().expect("unsupported candidate").kind,
+            crate::ssa::LoweringErrorKind::UnsupportedNode,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn nullable_string_multi_arm_when_lends_only_the_non_null_else_edge() {
     use crate::{
         native_tests::boxed_enum_tests::unit_source::UnitSource,
@@ -17,6 +78,11 @@ fn nullable_string_multi_arm_when_lends_only_the_non_null_else_edge() {
         (
             r#"fun f(x: String?): Int =
     when ((x)) { (null), "a" -> 0; "b" -> 2; else -> take((x)) }"#,
+            "borrowed",
+        ),
+        (
+            r#"fun f(x: String?, key: String): Int =
+    when ((x)) { (null), ((key)) -> 0; "b" -> 2; else -> take((x)) }"#,
             "borrowed",
         ),
         (

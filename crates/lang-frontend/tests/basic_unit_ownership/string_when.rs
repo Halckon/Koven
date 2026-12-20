@@ -132,10 +132,10 @@ fn literal_candidates_have_comparison_completed_identity_in_both_source_orders()
 }
 
 #[test]
-fn nullable_null_tests_have_edges_but_only_string_candidates_need_drops() {
-    let body = r#"fun entry(): Unit {
+fn nullable_null_and_borrowed_tests_have_edges_but_only_literal_candidates_need_drops() {
+    let body = r#"fun entry(key: String): Unit {
     val subject: String? = "value"
-    when ((subject)) { (null), ("early") -> {}
+    when ((subject)) { (null), ("early"), ((key)) -> {}
         "late" -> {}
     }
 }"#;
@@ -143,42 +143,41 @@ fn nullable_null_tests_have_edges_but_only_string_candidates_need_drops() {
         let (sources, owned) = analyze(body, reverse);
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
         assert!(owned.clone().validate().is_ok());
-        let mut comparisons = Vec::new();
-        let mut null_matches = 0;
-        for fact in owned.drops() {
-            match fact.point() {
-                UnitDropPoint::WhenComparisonCompleted {
-                    entry, alternative, ..
-                } => {
-                    assert!(matches!(fact.target(), UnitDropTarget::Temporary(_)));
-                    comparisons.push((
+        for source in sources.names().source_units() {
+            let mut comparisons = Vec::new();
+            let mut matches = Vec::new();
+            for fact in owned.drops() {
+                match fact.point() {
+                    UnitDropPoint::WhenComparisonCompleted {
+                        control,
                         entry,
                         alternative,
-                        sources.sources().slice(fact.value_origin()).unwrap(),
-                    ));
+                    } if control.source_unit() == source.source_unit() => {
+                        assert!(matches!(fact.target(), UnitDropTarget::Temporary(_)));
+                        comparisons.push((
+                            entry,
+                            alternative,
+                            sources.sources().slice(fact.value_origin()).unwrap(),
+                        ));
+                    }
+                    UnitDropPoint::WhenAlternativeMatch {
+                        control,
+                        entry,
+                        alternative,
+                    } if control.source_unit() == source.source_unit() => {
+                        assert!(matches!(fact.target(), UnitDropTarget::Named(_)));
+                        matches.push((entry, alternative));
+                    }
+                    _ => {}
                 }
-                UnitDropPoint::WhenAlternativeMatch {
-                    entry: 0,
-                    alternative: 0,
-                    ..
-                } if matches!(fact.target(), UnitDropTarget::Named(_)) => null_matches += 1,
-                _ => {}
             }
+            assert_eq!(comparisons, [(0, 1, r#""early""#), (1, 0, r#""late""#)]);
+            assert_eq!(
+                matches,
+                [(0, 0), (0, 1), (0, 2), (1, 0)],
+                "each source releases only its subject on every matched edge"
+            );
         }
-        comparisons.sort_unstable();
-        assert_eq!(
-            comparisons,
-            [
-                (0, 1, r#""early""#),
-                (0, 1, r#""early""#),
-                (1, 0, r#""late""#),
-                (1, 0, r#""late""#)
-            ]
-        );
-        assert_eq!(
-            null_matches, 2,
-            "each source must release its owner on the null edge"
-        );
     }
 }
 
