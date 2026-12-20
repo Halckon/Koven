@@ -40,8 +40,8 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Argument, Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
-    Statement as Step, TypeClass,
+    Argument, Block, BlockId, BorrowKind, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root,
+    Span, Statement as Step, TypeClass,
 };
 use source::{Source, bytes, type_class};
 
@@ -174,7 +174,7 @@ struct PendingCall {
     late_receiver: bool,
     /// 晚检查的 receiver 产生的操作数个数（0 或 1），跳转时不在部分调用中。
     skip: usize,
-    /// 当前操作数求值期间开启的隐藏共享借用。
+    /// 当前操作数求值期间开启的隐藏共享借用和接收者保留。
     held: Vec<lang_frontend_kernel::input::BorrowId>,
     parameters: Vec<Parameter>,
     arguments: Vec<lang_frontend_kernel::input::Argument>,
@@ -498,9 +498,9 @@ impl Builder<'_> {
                         && !(parameter.mode == Mode::Shared
                             || parameter.mode == Mode::Own && argument.field.is_some())
                 }),
-            Op::BorrowOpen {
-                source, exclusive, ..
-            } => *exclusive && guarded(&source.local),
+            Op::BorrowOpen { source, kind, .. } => {
+                *kind == BorrowKind::Exclusive && guarded(&source.local)
+            }
             Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
                 false
             }

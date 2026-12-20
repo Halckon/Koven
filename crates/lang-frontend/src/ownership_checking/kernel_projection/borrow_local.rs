@@ -15,7 +15,8 @@ use crate::{
     type_checking::UnitCallTarget,
 };
 use lang_frontend_kernel::input::{
-    Argument, BorrowId, FieldPlace, Local, LocalId, Op, Root, Span, Statement as Step, TypeClass,
+    Argument, BorrowId, BorrowKind, FieldPlace, Local, LocalId, Op, Root, Span, Statement as Step,
+    TypeClass,
 };
 
 /// 一个以跟踪槽为根的借用局部。
@@ -170,7 +171,7 @@ impl Builder<'_> {
             Op::BorrowOpen {
                 borrow,
                 source,
-                exclusive: false,
+                kind: BorrowKind::Shared,
             },
             span,
         );

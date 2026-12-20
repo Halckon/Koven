@@ -77,6 +77,19 @@ pub enum Mode {
     Own,
 }
 
+/// 跨语句持有的来源。两阶段预留与迭代来源允许共享读取，移出时先检查冲突。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BorrowKind {
+    /// 普通共享持有，含较早的 Borrow 实参对嵌套求值的保留。
+    Shared,
+    /// mutating closure 独占捕获本函数可写的自有整根。持有期间共享读取也冲突。
+    Exclusive,
+    /// 外层调用的两阶段 Inout 接收者，在嵌套实参求值期间预留整根。
+    Reserved,
+    /// 借用式 for 在循环期间保护的来源，允许整根或一级字段。
+    IterationSource,
+}
+
 /// 已选值形参。类型索引属于当前中立输入，诊断区间涵盖整个形参声明。
 #[derive(Clone, Copy, Debug)]
 pub struct ValueParameter {
@@ -274,18 +287,16 @@ pub enum Op {
     },
     /// 建立借用局部：对 `source` 根（或其一级字段）的借用持续到 BorrowClose。派生借用由宿主折算到
     /// 同一根与字段。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
-    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入；独占持有见
-    /// `exclusive`。整根共享保留若不指定冲突来源（`source.name`），其开启冲突与后续冲突来源
+    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
+    /// 整根共享保留若不指定冲突来源（`source.name`），其开启冲突与后续冲突来源
     /// 均使用整个语句区间，可用性检查仍在 `source.span`。
     BorrowOpen {
         /// 被借用的 place，根局部或其一级字段。
         borrow: BorrowId,
-        /// 是否独占持有，见上文；`false` 为共享持有。
+        /// 所借的根或字段。
         source: Argument,
-        /// 独占持有（闭包捕获提案 L0，Guide 07 mutating closure 绑定到局部）：持有期间与之重叠的一切
-        /// 访问都冲突，包括读取、复制与开启借用局部；只借本函数局部（`Root::Owned`）的整根，否则输入
-        /// 无效；要求根可写（同 Inout 实参）。
-        exclusive: bool,
+        /// 宿主根据已选中的调用、循环或借用绑定提供的持有种类。
+        kind: BorrowKind,
     },
     /// 读取借用局部，要求其仍被持有；用于发现宿主过早放置的关闭。
     BorrowUse(BorrowId),

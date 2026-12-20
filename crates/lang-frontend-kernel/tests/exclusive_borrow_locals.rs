@@ -3,8 +3,8 @@
 //! 这里手工放置，检查内核在独占持有下的冲突、可写性与可用性判定。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, FieldPlace, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BorrowKind, Edge, FieldPlace, Input, Local, Mode, Op, Parameter, Root, Span,
+    Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -44,7 +44,11 @@ fn open(borrow: usize, local: usize, pos: usize, exclusive: bool) -> (Op, usize)
         Op::BorrowOpen {
             borrow,
             source: arg(local, pos),
-            exclusive,
+            kind: if exclusive {
+                BorrowKind::Exclusive
+            } else {
+                BorrowKind::Shared
+            },
         },
         pos,
     )

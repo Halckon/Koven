@@ -1,6 +1,8 @@
 //! 跨语句借用 P2：`borrow val` 借用局部的投影。期望值与固定前端（`analyze_basic_unit_ownership`）
 //! 逐例对照，注释为前端诊断（码、主区间文本）；偏移从 `fun f` 起算，None 为双方接受。
 //! L0135 对应内核 `LOAN_CONFLICT`，L0131 对应 `LOAN_UNAVAILABLE`。
+#[allow(dead_code)]
+mod call_graph;
 mod general_input;
 // 共享宿主的其余辅助函数供其他投影使用。
 #[allow(dead_code)]
@@ -10,7 +12,10 @@ mod host;
 mod output_host;
 
 use general_input::project;
-use lang_frontend_kernel::Failure;
+use lang_frontend::{
+    diagnostic::DiagnosticDetail, ownership_checking::kernel_projection::project_function,
+};
+use lang_frontend_kernel::{Failure, ownership::linear_diagnostics};
 
 const PRE: &str = "class R(val id: Int)\nclass H(val r: R)\nfun takeh(own h: H) {}\n\
 fun look(r: R) {}\nfun lookh(h: H) {}\nfun view(h: H): borrow R from h = h.r\n\
@@ -30,6 +35,244 @@ fn judged(function: &str) -> Option<(&'static str, usize)> {
         Err(Failure::Reject { code, span, .. }) => Some((code, span.start - base)),
         Err(other) => panic!("{function}: {other:?}"),
     }
+}
+
+const HELD_CALLS: &str = r#"class Item(val name: String)
+class H(val id: Int) {
+    inout fun eat(own other: H) {}
+    inout fun step(own k: Int) {}
+    inout fun pair(first: H, own result: Int) {}
+}
+fun take(own first: Item) {}
+fun give(own item: Item, keep: Item) {}
+fun see(first: Item, own item: Item, keep: Item) {}
+fun inspect(first: Item, own items: List<Item>, keep: List<Item>) {}
+fun nested(own items: List<Item>): Item = Item("x")
+fun consume(own items: MutableList<Item>): Item = Item("x")
+fun read(item: Item, next: Item) {}
+fun view(xs: List<Item>) {}
+fun takeH(own h: H): Int = 0
+fun show(h: H): Int = 0
+"#;
+
+fn check_held_call(function: &str, codes: &[&str]) -> Result<(), String> {
+    let source = format!("{HELD_CALLS}{function}\n");
+    call_graph::with_source(&source, |unit| check_first_call(unit, &source, codes))
+}
+
+/// SPEC-1068：普通影子对照允许命中任一诊断。这里要求内核首错命中同轮前端的第一条。
+fn check_first_call(
+    unit: &call_graph::Unit<'_>,
+    source: &str,
+    codes: &[&str],
+) -> Result<(), String> {
+    let body = unit.function("run")?;
+    let facts = body.facts();
+    let projection = project_function(
+        source,
+        facts.ast,
+        facts.names,
+        facts.typed,
+        body.declaration(),
+    )?;
+    assert!(projection.tracked > 0, "{source}");
+    let verdict = projection.check();
+    // 持有中的借用和两阶段接收者仍只由图查询支持。
+    assert!(
+        matches!(
+            linear_diagnostics(projection.single()?),
+            Err(Failure::Unsupported(_))
+        ),
+        "{source}"
+    );
+    let owned = unit.observe()?;
+    let diagnostics = owned.diagnostics();
+    let actual = diagnostics.iter().map(|d| d.code().to_string());
+    assert_eq!(actual.collect::<Vec<_>>(), codes, "{source}");
+    if codes.is_empty() {
+        owned.validate().map_err(|_| "缺少有效的所有权事实")?;
+        assert_eq!(verdict, Ok(()), "{source}");
+        return Ok(());
+    }
+    let first = &diagnostics[0];
+    assert_eq!(first.primary_span().source_id(), facts.ast.source_id());
+    let (expected, origin) = match codes[0] {
+        "L0131" => ("LOAN_UNAVAILABLE", None),
+        "L0133" => ("MOVE_BORROWED", None),
+        "L0134" => ("LOAN_IMMUTABLE", None),
+        "L0135" => {
+            let Some(DiagnosticDetail::Label(label)) = first.details().first() else {
+                panic!("缺少冲突来源：{first:?}");
+            };
+            assert_eq!(label.message(), "conflicting loan starts here");
+            assert_eq!(label.span().source_id(), facts.ast.source_id());
+            ("LOAN_CONFLICT", Some(host::bytes(label.span())))
+        }
+        code => panic!("意外的诊断码 {code}"),
+    };
+    let Err(Failure::Reject {
+        code,
+        span,
+        conflict,
+        ..
+    }) = verdict
+    else {
+        panic!("{source}: {verdict:?}");
+    };
+    assert_eq!(
+        (code, span, conflict),
+        (expected, host::bytes(first.primary_span()), origin),
+        "{source}"
+    );
+    Ok(())
+}
+
+#[test]
+fn held_call_distinguishes_borrowed_and_owned_roots() -> Result<(), String> {
+    for function in [
+        "fun run(x: Item, own b: Item) { borrow val live = x; give(x, live) }",
+        "fun run(inout x: Item, own b: Item) { borrow val live = x; give(keep=live, item=x) }",
+        "fun run(x: List<Item>) { read(x[0], nested(x)) }",
+        "fun run(inout xs: MutableList<Item>) { read(xs[0], consume(xs)) }",
+    ] {
+        check_held_call(function, &["L0133"])?;
+    }
+    check_held_call(
+        "fun run(own x: Item, own b: Item) { borrow val live = x; give(x, live) }",
+        &["L0135"],
+    )?;
+    check_held_call(
+        "fun run(own x: List<Item>) { read(x[0], nested(x)) }",
+        &["L0135"],
+    )
+}
+
+#[test]
+fn held_call_checks_moved_arguments_in_source_order() -> Result<(), String> {
+    for function in [
+        "fun run(own x: Item, own b: Item) { take(b); borrow val live = x; see(b, x, live) }",
+        "fun run(own x: List<Item>, own b: Item) { take(b); borrow val live = x; inspect(b, x, live) }",
+    ] {
+        check_held_call(function, &["L0131", "L0135"])?;
+    }
+    check_held_call(
+        "fun run(x: Item, own b: Item) { take(b); borrow val live = x; see(first=b, keep=live, item=x) }",
+        &["L0131", "L0133"],
+    )?;
+    check_held_call(
+        "fun run(own x: Item, own b: Item) { take(b); borrow val live = x; see(item=x, first=b, keep=live) }",
+        &["L0135", "L0131"],
+    )
+}
+
+#[test]
+fn held_call_keeps_the_reserved_receiver_conflict() -> Result<(), String> {
+    check_held_call("fun run(inout h: H) { h.step(show(h)) }", &[])?;
+    check_held_call(
+        "fun run(inout xs: MutableList<Item>) { xs.add(consume(xs)) }",
+        &["L0135"],
+    )?;
+    check_held_call("fun run(inout h: H) { h.eat(h) }", &["L0135"])?;
+    check_held_call(
+        "fun run(inout h: H) { borrow val a = h; h.eat(h); show(a) }",
+        &["L0135", "L0133"],
+    )?;
+    check_held_call(
+        "fun run(h: H) { borrow val a = h; h.eat(h); show(a) }",
+        &["L0134", "L0133"],
+    )
+}
+
+#[test]
+fn held_call_reserves_only_the_receiver_during_nested_evaluation() -> Result<(), String> {
+    // 只有 other 出现在嵌套调用中，不能把第一个命中的共享实参当成两阶段接收者。
+    check_held_call(
+        "fun run(inout h: H, other: H) { h.pair(other, takeH(other)) }",
+        &["L0133"],
+    )?;
+    check_held_call(
+        "fun run(inout h: H, other: H) { h.pair(other, takeH(h)) }",
+        &["L0135"],
+    )?;
+    check_held_call(
+        "fun run(inout h: H) { h.pair(h, takeH(h)) }",
+        &["L0135", "L0135"],
+    )
+}
+
+#[test]
+fn held_call_keeps_the_earliest_loan_during_iteration() -> Result<(), String> {
+    check_held_call(
+        "fun run(xs: List<Item>) { for (item in xs) { nested(xs); break } }",
+        &["L0135"],
+    )?;
+    check_held_call(
+        "fun run(inout xs: List<Item>) { borrow val a = xs; for (item in xs) { nested(xs); break }; view(a) }",
+        &["L0135"],
+    )?;
+    // 迭代的是借用局部 a，原根 xs 只有普通共享持有。
+    check_held_call(
+        "fun run(inout xs: List<Item>) { borrow val a = xs; for (item in a) { nested(xs); break }; view(a) }",
+        &["L0133"],
+    )
+}
+
+#[test]
+fn map_alias_iteration_keeps_the_original_field_until_loop_exit() -> Result<(), String> {
+    let pre = "class Maps(var left: Map<Int, Item>, var right: Map<Int, Item>)\n\
+        fun takeMap(own m: Map<Int, Item>) {}\nfun viewMap(m: Map<Int, Item>) {}\n\
+        fun takeMutable(own m: MutableMap<Int, Item>) {}\nfun write(inout m: Map<Int, Item>) {}\n";
+    for function in [
+        "fun run(inout m: Map<Int, Item>) { borrow val a = m; for ((k,v) in a) { takeMap(m); break }; viewMap(a) }",
+        "fun run(m: MutableMap<Int, Item>) { borrow val a = m; borrow val b = a; for ((k,v) in (b)) { takeMutable(m); return } }",
+        "fun run(inout m: Maps) { borrow val a = m.left; for ((k,v) in a) { write(&m.left); break } }",
+    ] {
+        check_held_call(&format!("{pre}{function}"), &["L0135"])?;
+    }
+    check_held_call(
+        &format!(
+            "{pre}fun run(inout m: Maps) {{ borrow val a = m.left; borrow val b = a; for ((k,v) in b) {{ write(&m.right); continue }} }}"
+        ),
+        &[],
+    )?;
+    check_held_call(
+        &format!(
+            "{pre}fun run(inout m: Map<Int, Item>) {{ borrow val a = m; for ((k,v) in a) {{ break }}; takeMap(m); viewMap(a) }}"
+        ),
+        &["L0133"],
+    )
+}
+
+#[test]
+fn carrier_iteration_reborrows_the_alias_only_for_the_loop() -> Result<(), String> {
+    let pre = "import koven.algorithms.take\nimport koven.algorithms.drop\n\
+        fun eat(own xs: List<String>) {}\n";
+    for (body, code) in [
+        (
+            "borrow val a = xs; for (s in take(a, 2)) { eat(xs); break }",
+            "L0135",
+        ),
+        (
+            "borrow val a = xs; for (s in a.take(2)) { eat(xs); break }",
+            "L0135",
+        ),
+        (
+            "borrow val v = take(xs, 2); for (s in v.drop(0)) { eat(xs); break }",
+            "L0135",
+        ),
+        (
+            "borrow val v = take(xs, 2); for (s in v) { eat(xs); break }",
+            "L0133",
+        ),
+        (
+            "borrow val a = xs; for (s in a.take(2)) { continue }; eat(xs)",
+            "L0133",
+        ),
+    ] {
+        let source = format!("{pre}fun run(inout xs: List<String>) {{ {body} }}\n");
+        call_graph::with_standard_source(&source, |unit| check_first_call(unit, &source, &[code]))?;
+    }
+    Ok(())
 }
 
 #[test]

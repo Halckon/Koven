@@ -2,8 +2,8 @@
 use lang_frontend_kernel::input::ElementIndex::{Known, Unknown};
 use lang_frontend_kernel::input::Mode::{Inout, Own, Shared};
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, ElementIndex, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
-    Parameter, Root, Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, ElementIndex, Field, FieldAccess, FieldPlace, Input, Local,
+    Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{
     check_flow, common_prior_move, linear_diagnostics, unique_prior_move,
@@ -251,7 +251,10 @@ fn root_names_must_be_inside_the_element_or_follow_its_marker_in_order() {
 fn live_root_loans_conflict_with_element_access_until_closed() {
     let open = Span { start: 10, end: 20 };
     let origin = Span { start: 13, end: 15 };
-    for (exclusive, mutable, mode) in [(false, false, Inout), (true, true, Shared)] {
+    for (kind, mutable, mode) in [
+        (BorrowKind::Shared, false, Inout),
+        (BorrowKind::Exclusive, true, Shared),
+    ] {
         let mut flow = input(Root::Owned, mutable, &[(mode, SECOND)]);
         let mut source = argument(open, None);
         source.name = Some(origin);
@@ -262,7 +265,7 @@ fn live_root_loans_conflict_with_element_access_until_closed() {
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source,
-                    exclusive,
+                    kind,
                 },
                 span: open,
             },
@@ -296,7 +299,7 @@ fn a_hidden_element_hold_reports_the_argument_on_conflict_and_the_name_when_move
         op: Op::BorrowOpen {
             borrow: 0,
             source: argument(capture, None),
-            exclusive: true,
+            kind: BorrowKind::Exclusive,
         },
         span: capture,
     };
@@ -304,7 +307,7 @@ fn a_hidden_element_hold_reports_the_argument_on_conflict_and_the_name_when_move
         op: Op::BorrowOpen {
             borrow: 1,
             source: argument(ROOT_NAME, None),
-            exclusive: false,
+            kind: BorrowKind::Shared,
         },
         span: at(0),
     });
@@ -396,7 +399,7 @@ fn a_rejected_rhs_prevents_both_permission_and_live_loan_errors_at_the_target() 
         Statement {
             op: Op::BorrowOpen {
                 borrow: 0,
-                exclusive: false,
+                kind: BorrowKind::Shared,
                 source: argument(open, None),
             },
             span: open,
@@ -512,7 +515,7 @@ fn only_writes_and_non_receiver_call_arguments_can_carry_elements() {
         Op::BorrowOpen {
             borrow: 0,
             source: place,
-            exclusive: false,
+            kind: BorrowKind::Shared,
         },
     ] {
         let mut malformed = flow.clone();
@@ -609,7 +612,7 @@ fn element_moves_do_not_attempt_to_transfer_borrowed_roots_or_bypass_live_holds(
             op: Op::BorrowOpen {
                 borrow: 0,
                 source: argument(open, None),
-                exclusive: false,
+                kind: BorrowKind::Shared,
             },
             span: open,
         },

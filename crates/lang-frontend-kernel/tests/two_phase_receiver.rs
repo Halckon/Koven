@@ -175,6 +175,14 @@ fn an_activated_receiver_conflicts_with_live_argument_loans() {
 }
 
 #[test]
+fn a_move_from_an_inout_receiver_conflicts_with_its_reservation_first() {
+    // h.eat(h) 的实参在激活之前尝试移出，先于 Inout 形参本身的移出限制。
+    let mut flow = call(true, vec![receiver(), arg(1, None, Mode::Own)]);
+    flow.locals[0].root = Root::Exclusive;
+    assert_eq!(verdict(flow), Some(("LOAN_CONFLICT", 15, Some(11))));
+}
+
+#[test]
 fn a_reserved_receiver_still_needs_a_writable_available_root() {
     // `fun f(c: C) { c.step(c.n) }`：Borrow 根不可写，前端 L0134。
     let mut input = call(true, vec![receiver(), arg(1, Some(N), Mode::Own)]);

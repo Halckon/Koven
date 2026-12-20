@@ -11,7 +11,9 @@ use crate::{
     parser::{Expression, Statement},
     type_checking::{ParameterMode, UnitCallReceiverOrigin},
 };
-use lang_frontend_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
+use lang_frontend_kernel::input::{
+    Argument, BorrowKind, Mode, Op, Parameter, Root, Span, TypeClass,
+};
 
 /// lambda 对一个外层符号的捕获：首次引用处解析出的值，以及体内是否直接给它赋值（mutating）。
 struct Capture {
@@ -400,12 +402,16 @@ impl Builder<'_> {
                         receiver: false,
                         name: Some(at),
                     };
-                    let exclusive = capture.exclusive;
+                    let kind = if capture.exclusive {
+                        BorrowKind::Exclusive
+                    } else {
+                        BorrowKind::Shared
+                    };
                     self.push(
                         Op::BorrowOpen {
                             borrow,
                             source,
-                            exclusive,
+                            kind,
                         },
                         span,
                     );

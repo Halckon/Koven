@@ -1,16 +1,16 @@
 //! 同一调用中已保留的根（Guide 10）：前面的 Shared 实参与两阶段 Inout receiver 在后续操作数求值
 //! 期间保持保留，只允许读取。投影在外层调用之前发出嵌套操作，因此在后续操作数求值期间以隐藏
-//! 共享借用表达这一保留：移出、独占借用与写入由内核在嵌套处判定（前端 L0135 同样标在嵌套处），
+//! 借用区分普通共享与两阶段接收者保留：移出、独占借用与写入由内核在嵌套处判定，
 //! 读取与操作数内的分支照常投影。隐藏借用在该操作数求值后、外层调用之前关闭；操作数内的跳转
 //! 按借用局部的规则随作用域关闭。
 use super::{Builder, borrow_local::Loan};
-use lang_frontend_kernel::input::{Argument, BorrowId, Op};
+use lang_frontend_kernel::input::{Argument, BorrowId, BorrowKind, Op};
 
 impl Builder<'_> {
     /// 隐藏借用从被保留的完整实参开始。字段名只用于可用性诊断，不能缩短冲突来源。
-    pub(super) fn hold_reserved(&mut self, reserved: &[Argument]) -> Vec<BorrowId> {
+    pub(super) fn hold_reserved(&mut self, reserved: &[(Argument, BorrowKind)]) -> Vec<BorrowId> {
         let mut held = Vec::new();
-        for argument in reserved {
+        for &(argument, kind) in reserved {
             let borrow = self.loans.len();
             self.loans.push(Loan {
                 symbol: None,
@@ -37,9 +37,9 @@ impl Builder<'_> {
                             argument.span
                         },
                         name: None,
-                        ..*argument
+                        ..argument
                     },
-                    exclusive: false,
+                    kind,
                 },
                 argument.span,
             );

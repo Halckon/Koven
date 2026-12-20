@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
+    Argument, BorrowId, BorrowKind, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
 };
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
@@ -628,7 +628,7 @@ impl Builder<'_> {
                 frame.arguments.clone_from(&taken);
                 frame.reserved_receiver = reserved_receiver;
             }
-            // 本操作数求值期间的隐藏共享借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
+            // 本操作数求值期间的隐藏借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
             {
@@ -803,26 +803,30 @@ impl Builder<'_> {
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。前面对该根
-            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏共享借用覆盖本操作数的求值（见
+            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏借用覆盖本操作数的求值（见
             // `reservation`）；Own/Inout 保留之后再触及该根报告范围外。
             if self.name(operand.value)?.is_none() {
-                let mut reserved: Vec<Argument> = Vec::new();
-                // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
+                let mut reserved = Vec::new();
+                // 用原操作数位置识别两阶段接收者。未触及接收者时，首个被保留的实参仍是共享借用。
                 for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
+                    let kind = if reserved_receiver && index == 0 {
+                        BorrowKind::Reserved
+                    } else if parameter.mode == Mode::Shared {
+                        BorrowKind::Shared
+                    } else {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
-                    }
+                    };
                     // 经成员折算的共享保留按整根持有：本操作数对该根只能共享使用（SPEC-1005）。
                     if folded_at.contains(&index) {
                         self.shared_only.push(argument.local);
                     }
-                    // 同一根的重复保留各开一笔共享借用，互不冲突。
-                    reserved.push(*argument);
+                    // 同一根上的各次保留独立记录种类与区间。
+                    reserved.push((*argument, kind));
                 }
                 held = self.hold_reserved(&reserved);
                 if let Some(frame) = self.pending.last_mut() {

@@ -1,8 +1,8 @@
-//! 同步 Unit 调用按实参源序取得权限。活跃借用只存在于该调用内。
+//! 同步 Unit 调用按实参源序取得权限。逐项检查已有持有与本次调用的活跃借用。
 use std::collections::BTreeMap;
 
-use super::FlowEvent;
-use super::slots::{Availability, Slots, set_slot};
+use super::slots::{Availability, set_slot};
+use super::{FlowEvent, FlowState, borrows};
 use crate::input::{
     Argument, ElementIndex, FieldAccess, Input, Local, LocalId, Mode, Root, Span, TypeClass,
 };
@@ -58,7 +58,7 @@ pub(super) fn check_call(
     callee: usize,
     arguments: &[Argument],
     reserved_receiver: bool,
-    slots: &mut Slots,
+    state: &mut FlowState,
     linear: bool,
     emit: &mut impl FnMut(FlowEvent),
 ) {
@@ -83,6 +83,13 @@ pub(super) fn check_call(
         // 冲突，不进入活跃借用表，不清空槽，也不是从借用根移出。带字段的 Own 实参只能是复制。
         let copy = mode == Mode::Own
             && (field.is_some() || types[locals[local].ty] == TypeClass::Copyable);
+        // 先于本次调用的持有保留原开启区间。跨语句的元素重叠仍按整根判定。
+        let (held, priority) = borrows::holder(
+            state,
+            local,
+            field.map(|place| place.field.span),
+            mode == Mode::Shared || copy,
+        );
         let overlapping = active
             .range((local, Place::Whole)..)
             .take_while(|((root, _), _)| *root == local)
@@ -96,19 +103,23 @@ pub(super) fn check_call(
             })
             .flatten()
             .min();
-        let loans = active.entry((local, place)).or_default();
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
-        let available = slots[local] == Availability::Present;
+        let available = state.values[local] == Availability::Present;
         // 仅整根交付受借用根移出限制（L0133）。元素移出先在根名检查可用性，再检查重叠借用。
         let move_element = mode == Mode::Own && element.is_some();
         let borrowed =
             mode == Mode::Own && !copy && !move_element && locals[local].root != Root::Owned;
+        // 外层的预留接收者和迭代来源，以及本次调用已经预留的接收者，都先检查移出冲突。
+        let reserved = reserved_receiver
+            && active
+                .get(&(local, Place::Whole))
+                .is_some_and(|loans| loans.reserved.is_some());
         // 带 `&` 的实参：前端先在名称处判定可用（L0131），之后才判不可变（SPEC-0976）。可能移出同样
         // 提前（SPEC-1003）：投影按循环次序检查，首轮忽略回边，首轮的可能移出只来自分支合流；首轮
         // 根仍可用的实参已在首轮报不可变，回边带来的可能移出不会越过它。
         let marked_unavailable = name.is_some() && !available;
-        let rejection = if borrowed {
+        let rejection = if borrowed && !priority && !reserved {
             Some(("MOVE_BORROWED", None))
         } else if mode == Mode::Inout
             && (!linear || available)
@@ -123,7 +134,7 @@ pub(super) fn check_call(
                 "LOAN_UNAVAILABLE"
             };
             Some((code, None))
-        } else if let Some(prior) = conflict {
+        } else if let Some(prior) = held.or(conflict) {
             Some(("LOAN_CONFLICT", Some(prior)))
         } else {
             move_element.then_some(("MOVE_ELEMENT", None))
@@ -137,18 +148,19 @@ pub(super) fn check_call(
                 span
             };
             emit(FlowEvent::Rejected((at, local, code, prior)));
-            // 单块逐条诊断只应用成功实参。图传播和首错检查必须共用原有转移；
-            // 借用根与元素均不能移出，失败也不改变根的可用性或移动来源。
-            if linear || borrowed || move_element {
+            // 持有冲突仅跳过当前实参。借用根和元素也不能移出。其余失败沿用图的恢复转移，
+            // 单块逐条诊断只应用成功实参。
+            if linear || borrowed || move_element || held.is_some() {
                 continue;
             }
         } else if mode == Mode::Own && !copy {
             emit(FlowEvent::Moved(local, span));
         }
 
+        let loans = active.entry((local, place)).or_default();
         match mode {
             Mode::Own if copy => {}
-            Mode::Own => set_slot(slots, local, Availability::Empty),
+            Mode::Own => set_slot(&mut state.values, local, Availability::Empty),
             Mode::Shared => {
                 loans.first_shared.get_or_insert(span);
             }

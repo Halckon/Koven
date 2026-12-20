@@ -198,9 +198,8 @@ fn visit_block(
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭；冲突的借用局部开启（独占持有遇上已有持有，或共享
-        // 持有遇上独占持有）同样照常建立持有，宿主放置的使用与关闭才与之匹配。前端只跳过冲突的
-        // 那个操作数，这里跳过整条语句：同一调用中其余 own 实参的移动随之丢失，结论与首个诊断
-        // 不变，只是后续诊断可能比前端少。
+        // 持有遇上独占持有）同样照常建立持有，宿主放置的使用与关闭才与之匹配。
+        // 调用中的持有冲突交给 check_call 逐实参检查。
         if borrows::conflicts(input, state, stmt, &mut emit)
             && !matches!(stmt.op, Op::StorageDead(_) | Op::BorrowOpen { .. })
         {
@@ -268,13 +267,16 @@ fn visit_block(
             }
         }
         // 字段借用和整值交付在同根上按实参顺序检查，先交付会使后续借用读到空槽。
-        let mut call = |callee: usize, arguments: &[Argument], reserved_receiver: bool| {
+        let mut call = |state: &mut FlowState,
+                        callee: usize,
+                        arguments: &[Argument],
+                        reserved_receiver: bool| {
             loan::check_call(
                 input,
                 callee,
                 arguments,
                 reserved_receiver,
-                slots,
+                state,
                 pass == FlowPass::Linear,
                 &mut emit,
             );
@@ -294,10 +296,10 @@ fn visit_block(
                 callee,
                 arguments,
                 reserved_receiver,
-            } => call(*callee, arguments, *reserved_receiver),
+            } => call(state, *callee, arguments, *reserved_receiver),
             Op::CallSharedFieldOwn {
                 callee, arguments, ..
-            } => call(*callee, arguments, false),
+            } => call(state, *callee, arguments, false),
             Op::Init(to) | Op::ReplaceFresh(to) => {
                 emit(Forget(*to));
                 set_slot(slots, *to, Availability::Present);

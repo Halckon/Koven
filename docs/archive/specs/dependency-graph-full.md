@@ -919,6 +919,7 @@ subgraph Gactive["现行 active"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
   S1066["S1066<br/>V2 借用返回调用中的下标实参"]
+  S1068["S1068<br/>V2 影子调用中已持有借用与实参首错次序"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2488,8 +2489,10 @@ S1048 --> S1061
 S1048 --> S1064
 S1049 --> S1058
 S1054 --> S1066
+S1054 --> S1068
 S1058 --> S1061
 S1058 --> S1066
+S1058 --> S1068
 S1061 --> S1064
 ```
 
@@ -3405,6 +3408,7 @@ S1061 --> S1064
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
 | SPEC-1066 | active | [1066-v2-indexed-arguments.md](../../specs/active/1066-v2-indexed-arguments.md) |
+| SPEC-1068 | active | [1068-v2-held-call-order.md](../../specs/active/1068-v2-held-call-order.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
