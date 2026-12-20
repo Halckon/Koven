@@ -433,7 +433,7 @@ fn reachable_blocks(blocks: &[Block]) -> Vec<bool> {
     seen
 }
 
-/// 字段按值复制，移动专属元素的移出被拒绝，两者都不交付整根。
+/// 字段复制与失败的字段、元素移出都不交付整根。
 fn takes_whole_root(parameter: &Parameter, argument: &Argument) -> bool {
     parameter.mode == Mode::Own && argument.field.is_none() && argument.element.is_none()
 }
@@ -496,7 +496,9 @@ impl Builder<'_> {
                 .any(|(argument, parameter)| {
                     guarded(&argument.local)
                         && !(parameter.mode == Mode::Shared
-                            || parameter.mode == Mode::Own && argument.field.is_some())
+                            || parameter.mode == Mode::Own
+                                && argument.field.is_some()
+                                && self.types[parameter.ty] == TypeClass::Copyable)
                 }),
             Op::BorrowOpen { source, kind, .. } => {
                 *kind == BorrowKind::Exclusive && guarded(&source.local)

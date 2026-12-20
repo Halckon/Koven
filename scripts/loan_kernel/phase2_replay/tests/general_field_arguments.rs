@@ -2,6 +2,8 @@
 //! 以字段身份交给内核：不同字段不重叠，同一字段与整根重叠（Guide 10）。字段的可写性（K2）见
 //! `general_field_writability`。期望值与固定前端（`analyze_basic_unit_ownership`）逐例对照，注释为
 //! 前端诊断；偏移从 `fun f` 起算，None 为双方接受。
+#[allow(dead_code)]
+mod call_graph;
 mod general_input;
 #[allow(dead_code)]
 mod host;
@@ -10,6 +12,9 @@ mod host;
 mod output_host;
 
 use general_input::project;
+use lang_frontend::{
+    diagnostic::DiagnosticDetail, ownership_checking::kernel_projection::project_function,
+};
 use lang_frontend_kernel::Failure;
 
 const PRE: &str = "class Res(val id: Int) { fun peek(inout o: Res) {} }\n\
@@ -126,6 +131,11 @@ fn an_unavailable_root_under_an_exclusive_field_is_reported_at_the_field_name() 
 #[test]
 fn field_receivers_and_reserved_roots_stay_out_of_scope() {
     for (function, reason) in [
+        // 整根交付与失败的字段移出不同。后续嵌套求值不得重用待交付的根。
+        (
+            "fun take(own x: Holder, n: Int) {}\nfun read(x: Res): Int = x.id\nfun f(own h: Holder) { take(h, read(h.left)) }",
+            "general: operand touches a root reserved by the same call",
+        ),
         // 前端接受：字段 receiver 与多级字段仍折算为整根共享借用，与同根的字段独占同在一次调用中
         // 会被误判为冲突，报告范围外。
         (
@@ -140,4 +150,145 @@ fn field_receivers_and_reserved_roots_stay_out_of_scope() {
         let error = project(&source(function), "f").err();
         assert_eq!(error.as_deref(), Some(reason), "{function}");
     }
+}
+
+/// SPEC-1073：与同一轮正式检查的首错及借用来源逐字节对照，避免后续拒绝掩盖首错。
+#[test]
+fn field_delivery_checks_earlier_arguments_in_source_order() -> Result<(), String> {
+    let declarations = "fun left(x: Res, own y: Res) {}\n\
+        fun named(own y: Res, x: Res) {}\n\
+        fun write(inout x: Res, own y: Res) {}\n\
+        fun whole(x: Holder, own y: Res) {}\n\
+        fun moveBoth(own x: Holder, own y: Res) {}\n\
+        fun double(x: Res, own y: Res, own z: Res) {}\n\
+        fun prior(x: Res, y: Res, own z: Res) {}\n\
+        fun take(own x: Res) {}\n\
+        fun gone(own x: Holder) {}\n\
+        fun grouped(h: Holder, own x: Res, n: Int) {}\n\
+        fun after(x: Res, own y: Res, n: Int) {}\n\
+        fun read(x: Res): Int = x.id\n\
+        fun edit(inout x: Res): Int = x.id\n\
+        fun twice(own a: Int, b: Int) {}\n\
+        fun nested(x: Res, n: Int) {}\n\
+        fun watch(x: Holder, n: Int) {}\n\
+        fun takeInt(own x: Res): Int = x.id\n\
+        fun four(x: Res, own y: Res, own n: Int, k: Int) {}\n\
+        fun three(x: Res, own a: Int, b: Int) {}\n\
+        fun consume(own h: Holder): Int = 0\n\
+        fun first(own h: Holder, own n: Int) {}\n\
+        fun many(a: Res, b: Res, c: Res, own y: Res) {}";
+    let overlap = Some(("L0135", "LOAN_CONFLICT"));
+    let unavailable = Some(("L0131", "LOAN_UNAVAILABLE"));
+    let moved = Some(("L0131", "MOVE_UNAVAILABLE"));
+    let partial = Some(("L0132", "MOVE_COMPONENT"));
+    let borrowed = Some(("L0133", "MOVE_BORROWED"));
+    for (root, call, outcome) in [
+        ("own ", "left(h.left, h.left)", overlap),
+        ("own ", "named(x=(h.left), y=(h.left))", overlap),
+        ("own ", "write(&h.left, h.left)", overlap),
+        ("own ", "whole(h, h.left)", overlap),
+        ("own ", "many(h.right, (h.left), h.left, h.left)", overlap),
+        ("own ", "left(h.left, h.right)", partial),
+        ("own ", "left(y=h.left, x=h.left)", partial),
+        ("own ", "moveBoth(h, h.left)", moved),
+        ("own ", "double(h.left, h.left, other.left)", overlap),
+        (
+            "own ",
+            "take(moved); prior(moved, h.left, h.left)",
+            unavailable,
+        ),
+        ("", "left(h.left, h.left)", borrowed),
+        ("inout ", "left(h.left, h.left)", borrowed),
+        ("own ", "whole((h), h.left)", overlap),
+        ("own ", "gone(h); twice((h).n, read(h.left))", unavailable),
+        ("own ", "first(h, (h).n)", moved),
+        ("own ", "inown(&h.n, (h).n)", overlap),
+        ("own ", "gone(h); whole((h), h.left)", unavailable),
+        (
+            "own ",
+            "gone(h); grouped((h), h.left, read(h.left))",
+            unavailable,
+        ),
+        (
+            "own ",
+            "gone(h); after(h.left, h.left, read(h.left))",
+            unavailable,
+        ),
+        ("own ", "left((h).left, ((h).left))", overlap),
+        ("own ", "left((h).left, (h).right)", partial),
+        ("own ", "after(h.left, h.right, read(h.left))", partial),
+        ("own ", "after(h.left, h.left, read(h.left))", overlap),
+        ("own ", "after(h.left, h.right, edit(&h.left))", partial),
+        ("own ", "after(h.left, h.left, edit(&h.right))", overlap),
+        ("own ", "after(h.left, other.right, edit(&h.left))", partial),
+        // 实际借用继续保留，只有先行完成的瞬时复制不再占用整根。
+        ("own ", "nested(h.left, edit(&h.left))", overlap),
+        ("own ", "nested(h.left, edit(&h.right))", None),
+        ("own ", "twice((h).n, read(h.left))", None),
+        ("own ", "twice((h).n, consume(h))", None),
+        ("own ", "three(h.left, (h).n, read(h.left))", None),
+        ("own ", "three(h.left, (h).n, consume(h))", overlap),
+        (
+            "own ",
+            "four(h.left, h.right, (h).n, read(h.left))",
+            partial,
+        ),
+        ("own ", "four(h.left, h.left, (h).n, read(h.left))", overlap),
+        // 嵌套交付仍先查根权限，括号不改变字段身份。
+        ("", "watch((h), takeInt(h.left))", borrowed),
+        ("inout ", "nested((h).left, takeInt((h).left))", borrowed),
+        ("own ", "watch((h), takeInt(h.left))", overlap),
+        ("own ", "nested((h).left, takeInt((h).left))", overlap),
+        ("own ", "nested((h).left, takeInt((h).right))", partial),
+    ] {
+        let source = format!(
+            "{PRE}{declarations}\nfun f({root}h: Holder, own other: Holder, own moved: Res) {{ {call} }}"
+        );
+        call_graph::with_source(&source, |unit| {
+            let body = unit.function("f")?;
+            let facts = body.facts();
+            let projection = project_function(
+                &source,
+                facts.ast,
+                facts.names,
+                facts.typed,
+                body.declaration(),
+            )
+            .map_err(|reason| format!("{call}: {reason}"))?;
+            let verdict = projection.check();
+            let owned = unit.observe()?;
+            let Some((expected, kernel)) = outcome else {
+                assert!(owned.diagnostics().is_empty(), "{call}");
+                assert_eq!(verdict, Ok(()), "{call}");
+                return Ok(());
+            };
+            let first = &owned.diagnostics()[0];
+            assert_eq!(first.code().to_string(), expected, "{call}");
+            let conflict = if expected == "L0135" {
+                let Some(DiagnosticDetail::Label(label)) = first.details().first() else {
+                    panic!("缺少冲突来源：{first:?}");
+                };
+                assert_eq!(label.message(), "conflicting loan starts here");
+                Some(host::bytes(label.span()))
+            } else {
+                None
+            };
+            let Err(Failure::Reject {
+                code,
+                span,
+                conflict: prior,
+                ..
+            }) = verdict
+            else {
+                panic!("{call}: {verdict:?}");
+            };
+            assert_eq!(
+                (code, span, prior),
+                (kernel, host::bytes(first.primary_span()), conflict),
+                "{call}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

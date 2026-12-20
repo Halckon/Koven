@@ -12,14 +12,32 @@ use crate::{
     parser::{ClassifierKind, Expression, Item, NameMarker, VariableKind},
     type_checking::{NominalKind, UnitAggregateProjectionKind, UnitTypeId, UnitTypeKind},
 };
-use lang_frontend_kernel::input::{Field, FieldAccess, FieldPlace, LocalId, Root, Span};
+use lang_frontend_kernel::input::{
+    Argument, Field, FieldAccess, FieldPlace, LocalId, Mode, Parameter, Root, Span, TypeClass,
+};
 
 impl Builder<'_> {
+    /// 部分移出一定失败，不交付根，也不阻止后续操作数的瞬时读取。
+    pub(super) fn rejected_field_move(&self, param: &Parameter, arg: &Argument) -> bool {
+        param.mode == Mode::Own
+            && arg.field.is_some()
+            && self.types[param.ty] != TypeClass::Copyable
+    }
+
     /// `expr` 为 `r.f`（`r` 是跟踪槽、`f` 是根类型在本文件主构造器中声明的字段）时，返回根、字段及其
     /// 可写规则与诊断区间起点所在的字段名区间（直到表达式末尾）。
     pub(super) fn field_argument(
         &mut self,
         expr: ExpressionId,
+    ) -> Result<Option<(LocalId, FieldPlace, Span)>, String> {
+        self.field_place(expr, false)
+    }
+
+    /// 调用实参允许名称根外的透明括号，例如 `(h).left`。写入和借用局部保留原直接名称要求。
+    pub(super) fn field_place(
+        &mut self,
+        expr: ExpressionId,
+        grouped_root: bool,
     ) -> Result<Option<(LocalId, FieldPlace, Span)>, String> {
         let node = self.src.expression(expr)?;
         let Expression::Member {
@@ -31,10 +49,15 @@ impl Builder<'_> {
         else {
             return Ok(None);
         };
-        if !matches!(self.src.expression(*receiver)?.payload(), Expression::Name) {
+        let root = if grouped_root {
+            self.ungroup(*receiver)?
+        } else {
+            *receiver
+        };
+        if !matches!(self.src.expression(root)?.payload(), Expression::Name) {
             return Ok(None);
         }
-        let Some(super::Val::Place(local, _)) = self.name(*receiver)? else {
+        let Some(super::Val::Place(local, _)) = self.name(root)? else {
             return Ok(None);
         };
         let Some((symbol, declaration, ty)) = self.projected_field(expr) else {

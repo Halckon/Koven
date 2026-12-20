@@ -489,12 +489,12 @@ pub fn check_flow(input: Input) -> Result<(), Failure> {
     check_validated_flow(&input)
 }
 
-/// 移动来源和清理计划按整根交付追踪实例，不接受元素移出实参。
+/// 移动来源和清理计划按整根交付追踪实例，不接受分量移出实参。
 pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     validate_move_only_flow(input, false)
 }
 
-fn validate_move_only_flow(input: &Input, allow_element_moves: bool) -> Result<(), Failure> {
+fn validate_move_only_flow(input: &Input, allow_component_moves: bool) -> Result<(), Failure> {
     validate_locals(input, false)?;
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
@@ -504,7 +504,7 @@ fn validate_move_only_flow(input: &Input, allow_element_moves: bool) -> Result<(
             "写入、分量移出与逃逸只由 check_flow 检查",
         ));
     }
-    validate_own_arguments(input, allow_element_moves)?;
+    validate_own_arguments(input, allow_component_moves)?;
     if has_reserved_receivers(input) {
         return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
@@ -541,10 +541,10 @@ pub(crate) fn has_writes(input: &Input) -> bool {
     })
 }
 
-/// 整值查询不能将字段复制或失败的元素移出当作 Own 根交付。逐条诊断能区分元素移出。
+/// 整值查询不能将字段复制或失败的分量移出当作 Own 根交付。逐条诊断能区分分量移出。
 pub(crate) fn validate_own_arguments(
     input: &Input,
-    allow_element_moves: bool,
+    allow_component_moves: bool,
 ) -> Result<(), Failure> {
     for stmt in input.blocks.iter().flat_map(|block| &block.statements) {
         let Op::CallUnit {
@@ -557,11 +557,11 @@ pub(crate) fn validate_own_arguments(
             if parameter.mode != crate::input::Mode::Own {
                 continue;
             }
-            if argument.field.is_some() {
+            if argument.field.is_some() && input.types[parameter.ty] == TypeClass::Copyable {
                 return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
             }
-            if !allow_element_moves && argument.element.is_some() {
-                return Err(Failure::Unsupported("整值分析不支持元素移出实参"));
+            if !allow_component_moves && (argument.field.is_some() || argument.element.is_some()) {
+                return Err(Failure::Unsupported("整值分析不支持分量移出实参"));
             }
         }
     }

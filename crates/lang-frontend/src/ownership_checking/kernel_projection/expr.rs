@@ -664,17 +664,43 @@ impl Builder<'_> {
                 taken.push(argument);
                 continue;
             }
-            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
-            // 字段的可写性由内核按字段的可写规则判定（K2）。作为值实参的 Copyable 字段是复制，交给
-            // 内核按同一调用中已生效的重叠 Inout 判定（`inown(&c.n, c.m)`）；移动专属字段沿用原有处理。
-            // 字段 receiver（`h.p.step()`）首版不投影。
+            // 本次或外层调用已有同根实参时，一级字段的移出也须由调用检查根权限和重叠。
+            // 不能用多级成员折算的整根保留推断字段重叠。其余移出沿用 MoveComponent。
+            let inner = self.ungroup(operand.value)?;
             if !operand.receiver
-                && let Some((local, field, field_name)) =
-                    self.field_argument(self.ungroup(operand.value)?)?
-                && (operand.mode != ParameterMode::Value
-                    || self.types[field.field.ty] == TypeClass::Copyable)
+                && let Some((local, field, field_name)) = self.field_place(inner, true)?
+                && (mode != Mode::Own
+                    || self.types[field.field.ty] == TypeClass::Copyable
+                    || !folded.contains(&local)
+                        && (taken.iter().any(|arg| arg.local == local)
+                            || self
+                                .pending
+                                .iter()
+                                .flat_map(|frame| &frame.held)
+                                .any(|&id| self.loans[id].open && self.loans[id].root == local)))
             {
-                // 复制只读字段名，借用覆盖完整表达式，显式独占借用标在 &。
+                // (h).n 的复制在此刻完成，不给后面的嵌套调用保留 h。前序整根交付与
+                // 独占访问仍须由同一次调用按顺序核对字段身份和可用性。
+                if mode == Mode::Own
+                    && self.types[field.field.ty] == TypeClass::Copyable
+                    && matches!(self.src.expression(inner)?.payload(), Expression::Member { receiver, .. }
+                        if self.ungroup(*receiver)? != *receiver)
+                    && taken.iter().zip(&parameters).all(|(arg, param)| {
+                        arg.local != local
+                            || param.mode == Mode::Shared
+                            || self.rejected_field_move(param, arg)
+                    })
+                {
+                    self.read(local, field_name);
+                    continue;
+                }
+                if mode == Mode::Own
+                    && self.types[field.field.ty] != TypeClass::Copyable
+                    && self.escape(operand.value, true)?
+                {
+                    continue;
+                }
+                // 按值传递只标字段名，借用覆盖完整表达式，显式独占借用标在 &。
                 // 不可用通常标在字段名，唯独不可写的隐式 receiver 先报整段的 L0134。
                 let writable = self.field_writable(local, field.access);
                 let name = (operand.marker.is_some() || mode != Mode::Inout || writable)
@@ -755,7 +781,10 @@ impl Builder<'_> {
                 self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
+                let grouped_name =
+                    matches!(self.src.expression(inner)?.payload(), Expression::Name);
                 let name = match self.return_call_root {
+                    _ if grouped_name => Some(bytes(self.src.expression(inner)?.span())),
                     Some(_) if self.chain_root(operand.value)?.is_some() => {
                         Some(self.return_read_span(operand.value)?)
                     }
@@ -767,7 +796,6 @@ impl Builder<'_> {
                 };
                 // 直接容器的 size 只在求值时读根，不为后续实参保留整根借用。
                 // 先前共享借用允许读取。整根交付或独占访问仍须按原操作数次序处理。
-                let inner = self.ungroup(operand.value)?;
                 if let Some(size) = self.src.typed.container_size(self.src.id(inner))
                     && let Some(Val::Place(root, at)) =
                         self.name(self.ungroup(size.receiver().expression())?)?
@@ -792,6 +820,10 @@ impl Builder<'_> {
                     receiver: false,
                     name,
                 });
+                // 括号包住的名称本身就是整根，保留完整借用区间，不会丢失字段身份。
+                if grouped_name {
+                    continue;
+                }
                 folded.push(local);
                 // 其余直接下标（如 Map 查询）仍沿用原有的整根保留。
                 let direct = matches!(self.src.expression(inner)?.payload(),
@@ -809,6 +841,10 @@ impl Builder<'_> {
                 let mut reserved = Vec::new();
                 // 用原操作数位置识别两阶段接收者。未触及接收者时，首个被保留的实参仍是共享借用。
                 for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
+                    // 部分移出一定失败，不会为后续嵌套求值保留根。此前成功的借用仍须逐项保留。
+                    if self.rejected_field_move(parameter, argument) {
+                        continue;
+                    }
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }

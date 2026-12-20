@@ -160,15 +160,19 @@ fn validate_call(
             arg.span.end
         };
         let ty = if let Some(FieldPlace { field, .. }) = arg.field {
-            // 一级字段实参：Shared/Inout 借用字段，Own 复制 Copyable 字段（不交付）；字段属于根的
-            // 类型，形参取字段类型。
-            if borrowed_field.is_some()
-                || param.mode == Mode::Own
-                    && input.types.get(field.ty) != Some(&TypeClass::Copyable)
+            if borrowed_field.is_some() {
+                return Err(Failure::Invalid("字段专用调用只允许单独指定所借字段"));
+            }
+            // Own 传递一级字段时，只有可复制字段能成功。移出尝试须标在字段名处。
+            if param.mode == Mode::Own
+                && input.types[param.ty] != TypeClass::Copyable
+                && (!matches!(
+                    input.types[param.ty],
+                    TypeClass::PureMoveOnly | TypeClass::LexicalResource
+                ) || input.types[local.ty] == TypeClass::Copyable
+                    || arg.name != Some(arg.span))
             {
-                return Err(Failure::Invalid(
-                    "a field argument borrows a field or copies a Copyable one",
-                ));
+                return Err(Failure::Invalid("移出字段需要移动专属根、字段及其名称区间"));
             }
             if field.owner != local.ty {
                 return Err(Failure::Invalid(

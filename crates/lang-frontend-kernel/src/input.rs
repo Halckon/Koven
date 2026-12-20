@@ -121,10 +121,10 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 调用实参所借的一级字段及其可写规则。
+/// 调用实参所访问的一级字段及其可写规则。
 #[derive(Clone, Copy, Debug)]
 pub struct FieldPlace {
-    /// 被借用的一级字段。
+    /// 被访问的一级字段。
     pub field: Field,
     /// 该字段的可写规则。
     pub access: FieldAccess,
@@ -198,6 +198,8 @@ pub struct Argument {
     /// 该操作数表达式在源码中的区间。
     pub span: Span,
     /// 操作数落在的根局部一级字段；Inout 字段的可写性按字段的可写规则与根判定。
+    /// CallUnit 的 Own 字段按字段类型区分复制与移出尝试。移出时 `span` 与 `name` 均标在
+    /// 字段名处，按实参次序检查重叠，拒绝后保留根。
     pub field: Option<FieldPlace>,
     /// 直接名称根的顺序容器元素。只允许 `Write` 及 `CallUnit` 的非 receiver 实参，形参类型记根类型。
     /// 宿主须证明写入与 Inout 的容器支持元素替换。Own 仅表示尝试移出已证实不可复制的元素，

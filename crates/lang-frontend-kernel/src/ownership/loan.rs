@@ -80,9 +80,8 @@ pub(super) fn check_call(
             (None, None) => Place::Whole,
         };
         // Copyable 局部（K4）或 Copyable 字段交给 Own 形参是复制：瞬时读取，只与已生效的独占借用
-        // 冲突，不进入活跃借用表，不清空槽，也不是从借用根移出。带字段的 Own 实参只能是复制。
-        let copy = mode == Mode::Own
-            && (field.is_some() || types[locals[local].ty] == TypeClass::Copyable);
+        // 冲突，不进入活跃借用表，不清空槽。字段实参的形参类型是字段类型。
+        let copy = mode == Mode::Own && types[parameter.ty] == TypeClass::Copyable;
         // 先于本次调用的持有保留原开启区间。跨语句的元素重叠仍按整根判定。
         let (held, priority) = borrows::holder(
             state,
@@ -106,8 +105,9 @@ pub(super) fn check_call(
 
         // 逐条查询先求值实参，再检查独占权限。图查询保留原来的首错优先级。
         let available = state.values[local] == Availability::Present;
-        // 仅整根交付受借用根移出限制（L0133）。元素移出先在根名检查可用性，再检查重叠借用。
+        // 整根与其字段都受借用根移出限制（L0133）。元素移出不受该限制。
         let move_element = mode == Mode::Own && element.is_some();
+        let move_field = mode == Mode::Own && !copy && field.is_some();
         let borrowed =
             mode == Mode::Own && !copy && !move_element && locals[local].root != Root::Owned;
         // 外层的预留接收者和迭代来源，以及本次调用已经预留的接收者，都先检查移出冲突。
@@ -136,6 +136,8 @@ pub(super) fn check_call(
             Some((code, None))
         } else if let Some(prior) = held.or(conflict) {
             Some(("LOAN_CONFLICT", Some(prior)))
+        } else if move_field {
+            Some(("MOVE_COMPONENT", None))
         } else {
             move_element.then_some(("MOVE_ELEMENT", None))
         };
@@ -148,9 +150,9 @@ pub(super) fn check_call(
                 span
             };
             emit(FlowEvent::Rejected((at, local, code, prior)));
-            // 持有冲突仅跳过当前实参。借用根和元素也不能移出。其余失败沿用图的恢复转移，
+            // 持有冲突仅跳过当前实参。借用根、字段和元素也不能移出。其余失败沿用图的恢复转移，
             // 单块逐条诊断只应用成功实参。
-            if linear || borrowed || move_element || held.is_some() {
+            if linear || borrowed || move_element || move_field || held.is_some() {
                 continue;
             }
         } else if mode == Mode::Own && !copy {

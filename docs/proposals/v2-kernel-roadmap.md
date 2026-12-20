@@ -48,6 +48,7 @@
 | 对照 | 可以验证 | 仍缺少的证据 |
 |---|---|---|
 | [A02 返回来源](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)与[控制流](../../scripts/loan_kernel/phase2_replay/tests/general_control_reachability.rs) | 同类型构造、纯字符串和自有结果直调的局部来源，具名转发、完整区间、短路和穷尽路径。直接返回调用可在来源旁共享读取顺序容器元素。B04 另核对根、下标、元素与形参绑定的身份和次序 | 以元素为返回来源、借用别名、含临时转换的局部来源以及捕获结束后仍有普通控制流访问的路径需进一步证明 |
+| [同调用字段访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments.rs)和[移出失败后的状态](../../crates/lang-frontend-kernel/tests/field_copies.rs) | 区分先前已交付的整根、重叠借用、兄弟字段和不可移出的借用根。字段移出失败保留根的可用性 | 仍需分别验证没有同根前序实参的跨语句借用、复杂成员链，以及嵌套调用触及已独占或已交付根的情形 |
 | [元素访问](../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)与[根能力](../../crates/lang-frontend-kernel/tests/element_access.rs) | 同调用下标重叠、根可用性、右值消费、写入和捕获冲突。两份既有顺序容器输入都能对照 | 跨层调用的元素分离、替换中再次使用目标根及借用转换仍缺证明。整根赋值与变异成员分别验收 |
 | [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 逐臂捕获、未选环境清理、实参借用和两个静态调用点。局部 move 和共享回调有执行对照 | 合流后的动态来源和被选环境结束点尚未发布。持有式实参的原生构建仍失败 |
 | [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。[持有借用](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)的调用另按源码顺序核对首错与最早冲突来源。跟踪声明与槽逐一对应。单个具名条件的两臂分别检查按值交付，同臂重复交付核对 L0131 及两个来源 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
@@ -94,6 +95,6 @@
 
 - 每批先核对远端 main、开放 PR、工作树未提交差量和已合并的等价提交。V1 的 E2/E3 线以 `feature/spec-1043@91dd898e3` 为已检查快照，尚未并入上述主干。优先复用来源索引和独立校验工作，接口变化后重跑涉及的差分。
 - SPEC-1058 与 [#922](https://github.com/Halckon/Koven/pull/922) 的五个共同投影文件中，[borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 和 [mod.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs) 发生三处文本冲突。隔离预演沿用普通调用和 Map 直传各自的准入条件。局部返回可单独允许显式返回及简单名称条件，Map 直传仍排除 lambda、独占和捕获根。前端、内核与离线重放共通过 130 项，含 Map 直传 3 项和借用返回 18 项。追加原生对照中，隔离版和 V2 版对七份输入的结果相同。两份执行成功，五份仍延后或无法生成代码。实际合流仍需按最新版本重跑适用门禁。
-- [#929](https://github.com/Halckon/Koven/pull/929) 的 `fa75f9949` 与本批在 `crates/`、`scripts/` 中没有共同修改的文件。该快照已用 SPEC-1050 至 SPEC-1053。合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
+- [#929](https://github.com/Halckon/Koven/pull/929) 从 `fa75f9949` 前进至 `c423cd9c1`。早期快照没有共同代码文件。新快照已实现 SPEC-1067 跨线程闭包捕获，和包含 SPEC-1073 的 V2 在 `crates/`、`scripts/` 有 17 个共同修改文件。以 `c073a0695` 为祖先预演，内核的图校验、所有权、持有借用及前端的捕获、投影入口、判定合并共 6 个文件有 13 处文本冲突。合流需保留双方的拒绝顺序，合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
 - 六条线按依赖在独立工作树推进，主线维护接口、复核和账本。先在本地合流，累积同一目标的主要功能与反例后再发合并 PR，避免每个子任务单开 PR。CI 由轻量子任务跟进，开发线继续下一片离线工作。
 - 切换前按[宿主策略](../development/ci-host-policy.md)核对最新候选及独立门禁。日常按变更选测，完整回归留给退役和发布条件，Linux 单宿主结果不能代替发布验收。
