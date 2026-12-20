@@ -328,15 +328,94 @@ fun main(): Unit {
 }
 
 #[test]
+fn nested_scalar_elvis_releases_the_parent_before_the_selected_fallback() {
+    assert_both_native_entries(
+        r#"
+class User(val score: Int) { deinit() { println("user") } }
+class Parent(val user: User?) { deinit() { println("parent") } }
+fun make(n: Int): Parent {
+    println("make")
+    return if (n == 0) Parent(null) else Parent(User(n))
+}
+fun observed(n: Double): Double { println("convert"); return n }
+fun miss(): Int { println("miss"); return -1 }
+fun score(n: Int, x: Double): Int = ((make(n)).user)?.score ?: ((observed(x).toIntOrNull() ?: miss()))
+fun literal(n: Int): Int = make(n).user?.score ?: ((-2.9).toIntOrNull() ?: -1)
+fun main() {
+    println("${score(9, 1.0)}")
+    println("${score(0, -0.5)}")
+    println("${score(0, 2147483648.0)}")
+    println("${literal(0)}")
+}
+"#,
+        b"make\nparent\nuser\n9\nmake\nparent\nconvert\n0\nmake\nparent\nconvert\nmiss\n-1\nmake\nparent\n-2\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_short_circuits_each_nullable_call_in_source_order() {
+    assert_both_native_entries(
+        r#"
+fun pick(n: Int): Int? { println("pick ${n}"); if (n < 0) { return null }; return n }
+fun miss(n: Int): Int { println("miss"); return n }
+fun choose(a: Int, b: Int): Int = pick(a) ?: pick(b) ?: miss(7)
+fun main() {
+    println("${choose(0, 1)}")
+    println("${choose(-1, 2)}")
+    println("${choose(-1, -2)}")
+}
+"#,
+        b"pick 0\n0\npick -1\npick 2\n2\npick -1\npick -2\nmiss\n7\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_allows_parameters_along_the_expression_body_fallback_chain() {
+    assert_both_native_entries(
+        r#"
+fun pair(a: Int?, b: Int?, c: Int?): Int = ((a) ?: (((b) ?: c ?: 7)))
+fun main() {
+    println("${pair(0, 1, 2)} ${pair(null, 0, 1)}")
+    println("${pair(null, null, 3)} ${pair(null, null, null)}")
+}
+"#,
+        b"0 0\n3 7\n",
+    );
+}
+
+#[test]
 fn copyable_member_elvis_keeps_mutating_and_moving_fallbacks_outside_scalar_reads() {
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    for program in [
+    assert_unsupported_elvis(&[
         r#"fun miss(inout n: Int): Int { n = n + 1; return n }
 fun main() { var n = 3; val x = 1.checkedDiv(0) ?: miss(&n); println("${x}") }"#,
         r#"fun miss(own text: String): Int { println(text); return 7 }
 fun main() { val label = "outer"; val items = listOf(0); println("${items.getOrNull(1) ?: miss(label)}") }"#,
-    ] {
+    ]);
+}
+
+#[test]
+fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
+    assert_unsupported_elvis(&[
+        r#"fun blockPair(a: Int?, b: Int?): Int { return a ?: b ?: 7 }
+fun main() { println("${blockPair(null, 2)}") }"#,
+        r#"fun sum(a: Int?, b: Int?): Int = 1 + (a ?: b ?: 7)
+fun main() { println("${sum(null, 2)}") }"#,
+        r#"fun bump(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 3; val x = 1.checkedDiv(0) ?: (bump(&n).checkedPlus(1) ?: 7); println("${x}") }"#,
+        r#"fun take(own text: String): Int { println(text); return 7 }
+fun main() { val label = "outer"; val x = 1.checkedDiv(0) ?: (1.checkedPlus(take(label)) ?: 7); println("${x}") }"#,
+        r#"class Boxed(val n: Int)
+fun some(boxed: Boxed): Int? = boxed.n
+fun main() { val box = Boxed(3); val x = 1.checkedDiv(0) ?: (some(box) ?: 7); println("${x}") }"#,
+        r#"fun early(n: Int): Int { return n.checkedDiv(0) ?: (n.checkedDiv(1) ?: return 7) }
+fun main() { println("${early(0)}") }"#,
+    ]);
+}
+
+fn assert_unsupported_elvis(programs: &[&str]) {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    for program in programs {
         fs::write(&source, program).unwrap();
         let output = run([OsStr::new("run"), source.as_os_str()]);
         let stderr = String::from_utf8_lossy(&output.stderr);

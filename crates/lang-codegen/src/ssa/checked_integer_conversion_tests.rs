@@ -121,6 +121,64 @@ fn recoverable_conversion_elvis_reads_only_the_selected_edge() {
     }
 }
 
+#[test]
+fn nested_scalar_elvis_converts_only_on_the_outer_miss_and_calls_only_on_the_inner_miss() {
+    use super::model::{Operation, TerminatorKind};
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+
+    let source = UnitSource::analyze(
+        "nested.ko",
+        "fun first(n: Int): Int? = n\n\
+         fun fallback(n: Int): Int = n\n\
+         fun read(x: Double, n: Int): Int = first(n) ?: (x.toIntOrNull() ?: fallback(n))",
+    )
+    .unwrap();
+    source.assert_frontend_clean();
+    let read = source.declaration("read", SymbolKind::Function);
+    let (program, entry) = source.lower_entry(read).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let mut branches = function.blocks.iter().filter_map(|block| {
+        let TerminatorKind::NullableBranch {
+            when_null,
+            when_non_null,
+            ..
+        } = &block.terminator.as_ref()?.kind
+        else {
+            return None;
+        };
+        Some((when_null.target, when_non_null.target))
+    });
+    let (outer_miss, outer_hit) = branches.next().expect("outer Elvis");
+    let (inner_miss, inner_hit) = branches.next().expect("inner Elvis");
+    assert!(branches.next().is_none());
+    let blocks = |matches: fn(&Operation) -> bool| {
+        function
+            .instructions
+            .iter()
+            .filter(|i| matches(&i.operation))
+            .map(|i| i.block)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        blocks(|op| matches!(op, Operation::CheckedIntegerConvert { .. })),
+        [outer_miss]
+    );
+    assert_eq!(
+        blocks(|op| matches!(op, Operation::DirectCall { .. })),
+        [function.entry_block().unwrap(), inner_miss]
+    );
+    assert_eq!(
+        blocks(|op| matches!(op, Operation::NullableTake { .. })),
+        [outer_hit, inner_hit]
+    );
+    verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
 fn assert_verified_llvm(program: &super::model::Program) {
     verify_program(program).unwrap();
     let llvm = crate::llvm::render_verified_program(program).unwrap();

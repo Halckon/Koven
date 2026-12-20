@@ -2,7 +2,7 @@
 use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    parser::{Expression, Item, Statement, VariableKind},
+    parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
@@ -146,6 +146,59 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// Prefixes may only wrap a literal, never an effectful operand.
+pub(super) fn signed_literal(inputs: &RefineInputs<'_>, root: ExpressionId) -> Option<LiteralKind> {
+    let ast = inputs.parsed.ast();
+    let Expression::Prefix {
+        operator: PrefixOperator::Plus | PrefixOperator::Minus,
+        operand,
+        ..
+    } = ast.expressions().get(root).ok()?.payload()
+    else {
+        return None;
+    };
+    let operand =
+        crate::ssa::borrow_result_support::ungroup(inputs.parsed, *operand, inputs.span).ok()?;
+    match ast.expressions().get(operand).ok()?.payload() {
+        Expression::Literal(kind) => Some(*kind),
+        _ => None,
+    }
+}
+
+/// Inside an outer miss, admit scalar reads and calls with scalar actuals.
+/// A checked operation can hide a write or a move in either operand.
+pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup =
+        |expr| crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span);
+    let read = |id: UnitExpressionId| {
+        if id.source_unit() != inputs.source_unit
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        let Ok(root) = ungroup(id.expression()) else {
+            return false;
+        };
+        match ast.expressions().get(root).map(|node| node.payload()) {
+            Ok(Expression::Name | Expression::Literal(_)) => true,
+            Ok(Expression::Prefix { .. }) => matches!(
+                signed_literal(inputs, root),
+                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+            ),
+            Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
+                super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
+            }),
+            _ => false,
+        }
+    };
+    let id = UnitExpressionId::new(inputs.source_unit, source);
+    match inputs.typed.integer_operation(id) {
+        Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
+        None => read(id),
+    }
 }
 
 /// SPEC-1052: the single named class root is lent to the left call only.
