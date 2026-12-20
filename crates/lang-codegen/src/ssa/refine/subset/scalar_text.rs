@@ -679,7 +679,7 @@ impl Checker<'_, '_> {
             && self.known.contains(&fact.symbol())
             && self.view_symbols.contains(&fact.symbol());
         if ok && self.inputs.typed.nullable_when_use(id).is_some() {
-            self.string_when_reads.insert(id);
+            self.when_view_reads.insert(id);
         }
         Some(ok)
     }

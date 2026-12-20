@@ -8,7 +8,7 @@ use lang_frontend::{
     parser::{AssignmentOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, NullableWhenSubjectCategory, ParameterMode,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitAggregateProjectionReceiver, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -247,6 +247,29 @@ impl Checker<'_, '_> {
         )
     }
 
+    /// The projection has checked the receiver and Copyable field. Only record
+    /// this Name (including its transparent groups), never other uses of the root.
+    pub(super) fn note_when_field_read(
+        &mut self,
+        receiver: UnitAggregateProjectionReceiver,
+        owner: UnitTypeId,
+    ) {
+        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
+            return;
+        };
+        if self.view_symbols.is_empty() {
+            return;
+        }
+        let name = self.id(self.ungrouped(receiver.expression()));
+        if let Some(witness) = self.inputs.typed.nullable_when_use(name)
+            && witness.reference() == name
+            && self.view_symbols.contains(&witness.symbol())
+            && self.inputs.borrowed_nullable_class_inner(witness.symbol()) == Some(owner)
+        {
+            self.when_view_reads.insert(name);
+        }
+    }
+
     pub(super) fn nullable_when(&mut self, expression: ExpressionId) -> bool {
         let Ok(source) = super::super::nullable_when::source(self.inputs, self.id(expression))
         else {
@@ -360,7 +383,7 @@ impl Checker<'_, '_> {
                 return false;
             }
         }
-        // Per-operand String reads were checked while the corresponding view was active.
+        // String operands and shared class fields were checked with their view active.
         if !source.copyable_scalar
             && self
                 .inputs
@@ -384,7 +407,7 @@ impl Checker<'_, '_> {
                     write_only != Some(reference)
                         && observe_then_clear != Some(reference)
                         && factory_overwrite != Some(reference)
-                        && !self.string_when_reads.contains(&reference)
+                        && !self.when_view_reads.contains(&reference)
                         && !direct_call
                         && !exclusive_operation
                         && !self.inputs.owned.borrow_results().bindings().iter().any(|binding| {

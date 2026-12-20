@@ -1,6 +1,37 @@
 use crate::native_tests::{boxed_enum_tests::assert_success, emit_link_and_run};
 
 #[test]
+fn borrowed_nullable_class_when_preserves_the_callers_owners() {
+    use crate::native_tests::boxed_enum_tests::{lower_to_llvm, run_counted_allocations_in_order};
+    let source = r#"class Item(val id: Int) { deinit() { println("drop") } }
+fun make(k: Int): Item? {
+    println("make")
+    if (k == 0) return null
+    return Item(k)
+}
+fun read(x: Item): Int { println("read"); return x.id }
+fun inspect(x: Item?): Int = when ((x)) { null -> 0; else -> read((x)) }
+fun field(x: Item?): Int {
+    when (x) { null -> return 0; else -> return (x).id }
+}
+fun entry() {
+    val held = make(5)
+    if (inspect(make(0)) == 0) println("empty")
+    if (inspect(make(4)) == 4) println("temporary")
+    if (field(held) == 5) println("named")
+    if (inspect(held) == 5) println("again")
+}
+"#;
+    let llvm = lower_to_llvm("borrowed-class-when.ko", source);
+    // The second allocation is temporary. The first must survive both reads.
+    let run = run_counted_allocations_in_order(&llvm, &[1, 0]);
+    assert_success(
+        &run,
+        b"make\nmake\nempty\nmake\nread\ndrop\ntemporary\nnamed\nread\nagain\ndrop\n",
+    );
+}
+
+#[test]
 fn borrowed_nullable_string_result_supports_presence_and_narrowed_reads() {
     let source = r#"fun view(borrow a: String?): borrow String? from a = a
 fun selected(borrow original: String?, enabled: Boolean): Boolean {

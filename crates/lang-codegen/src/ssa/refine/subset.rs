@@ -120,7 +120,8 @@ struct Checker<'i, 'a> {
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
     borrowed_cases: Vec<super::borrowed_box::Case>,
-    string_when_reads: BTreeSet<UnitExpressionId>,
+    /// Name references already checked as non-consuming reads of a When view.
+    when_view_reads: BTreeSet<UnitExpressionId>,
     /// Multi-arm String matches grant access only to checked shared arguments.
     string_when_arguments: BTreeSet<UnitExpressionId>,
 }
@@ -163,7 +164,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
-        string_when_reads: BTreeSet::new(),
+        when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     };
     if let RefineBody::Lambda(parent) = &inputs.body
@@ -481,7 +482,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
-        string_when_reads: BTreeSet::new(),
+        when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     }
 }
