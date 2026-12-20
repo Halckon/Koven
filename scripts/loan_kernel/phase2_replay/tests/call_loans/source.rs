@@ -45,7 +45,7 @@ pub(super) fn caller_block(body: &Body<'_>) -> Result<StatementId, String> {
 // 只准入新建根和直接调用。拒绝未建模的表达式语句、别名初始化和构造参数移出。
 pub(super) fn roots(
     body: &Body<'_>,
-    branch: Option<UnitExpressionId>,
+    branches: &[UnitExpressionId],
 ) -> Result<BTreeMap<UnitSymbolId, Root>, String> {
     let f = body.facts();
     let signature = body.signature();
@@ -88,7 +88,7 @@ pub(super) fn roots(
                     .ok_or("B05: missing root type")?;
                 let init = f.expression(*initializer)?.payload();
                 // 正在核对的短路表达式仍由条件臂交付实参。布尔结果本身不占用资源槽。
-                if branch == Some(f.id(*initializer))
+                if branches.contains(&f.id(*initializer))
                     && *kind == VariableKind::Val
                     && ty == f.builtin(BuiltinType::Boolean)?
                     && f.typed.expression_type(f.id(*initializer)) == Some(ty)
@@ -119,7 +119,7 @@ pub(super) fn roots(
                     },
                 );
             }
-            Statement::Expression { expression } if branch == Some(f.id(expression)) => {}
+            Statement::Expression { expression } if branches.contains(&f.id(expression)) => {}
             Statement::Expression { expression }
                 if matches!(
                     f.expression(expression)?.payload(),

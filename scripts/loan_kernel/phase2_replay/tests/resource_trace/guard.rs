@@ -1,10 +1,147 @@
-//! 短路结果直接控制 if。图上的两次分支并非彼此独立。
+//! 直接或经不可变局部保存的短路结果控制 if。两次分支并非彼此独立。
 use super::{
     Edge, Evidence, Op, TypeClass, call_cleanup, call_graph, check_paths, conditional, flow_flags,
-    flow_paths,
-    short_circuit::{guarded, source},
+    flow_paths, host,
+    short_circuit::{guarded, saved, source, with_guards},
     trace,
 };
+use call_graph::Guard;
+
+#[test]
+fn saved_short_guard_distinguishes_the_initializer_read_and_if() -> Result<(), String> {
+    use lang_frontend::ownership_checking::OwnershipDeferredReason::ResourceLifetime;
+    for text in [
+        source("val result = flag && take(unrelated)\n    if (result) consume(original)"),
+        source("val result = flag || take(original)\n    if (result) consume(unrelated)"),
+        saved("||", false, true),
+    ] {
+        call_graph::with_source(&text, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            let [init, read] = graph.blocks[3].steps.as_slice() else {
+                return Err("expected initialization and condition read at the join".into());
+            };
+            let branch = graph.blocks[6].steps[0].id;
+            assert_eq!(graph.blocks[3].guard, Some(Guard::Truth(read.id)));
+            let cleanup = call_cleanup::project(unit, "atJoin")?;
+            assert_eq!(cleanup.input.blocks[3].span, host::bytes(read.span));
+            assert_ne!(init.id, read.id);
+            check_paths(unit, "atJoin", &graph, &cleanup)?;
+            // 两条普通延后记录不属于局部的读取位置。
+            let owned = unit.observe()?;
+            assert!(
+                owned
+                    .deferred()
+                    .iter()
+                    .map(|row| (row.expression(), row.reason()))
+                    .eq([(init.id, ResourceLifetime), (branch, ResourceLifetime)])
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_saved_guard_cannot_read_the_parameter_another_local_or_an_overwrite() -> Result<(), String> {
+    let text = saved("&&", true, false);
+    let other = text.replace("val chosen", "val other = flag\n    val chosen");
+    let mutable = text.replace("val chosen", "var chosen");
+    for candidate in [
+        text.replace("if (chosen)", "if (flag)"),
+        other.replace("if (chosen)", "if (other)"),
+        mutable.replace("if (chosen)", "chosen = flag\n    if (chosen)"),
+        mutable,
+        text.replace("if (chosen)", "val alias = chosen\n    if (alias)"),
+        text.replace("if (chosen)", "println(\"gap\")\n    if (chosen)"),
+        text.replace("Boolean = true", "Boolean = item.name == \"unrelated\""),
+        text.replace("own item", "borrow item"),
+        text.replace("take(unrelated)", "take(original)"),
+    ] {
+        call_graph::with_source(&candidate, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert!(
+                crate::guarded::inspect(&body, &graph).is_err(),
+                "{candidate}"
+            );
+            assert!(
+                conditional::reference(&body, &graph).is_err(),
+                "B05 {candidate}"
+            );
+            assert!(
+                call_cleanup::lower(unit, "atJoin").is_err(),
+                "B06 {candidate}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_saved_guard_cannot_be_copied_or_reassigned_after_the_branch() -> Result<(), String> {
+    for suffix in [
+        "val alias = chosen",
+        "var alias = chosen",
+        "var x = flag\n    x = chosen",
+        "var x = true",
+        "val other = flag",
+    ] {
+        let text = saved("&&", true, false).replace("println(\"join\")", suffix);
+        call_graph::with_source(&text, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert!(conditional::reference(&body, &graph).is_err(), "{suffix}");
+            assert!(
+                call_cleanup::project(unit, "atJoin").is_err(),
+                "B06 {suffix}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_forged_boolean_or_read_cannot_redirect_the_saved_guard() -> Result<(), String> {
+    for op in ["&&", "||"] {
+        for result in [false, true] {
+            let opposite = call_graph::with_source(&saved(op, !result, true), |unit| {
+                Ok(call_cleanup::project(unit, "atJoin")?.reachable)
+            })?;
+            call_graph::with_source(&saved(op, result, true), |unit| {
+                let body = unit.function("atJoin")?;
+                let graph = body.project()?;
+                let mut cleanup = call_cleanup::project(unit, "atJoin")?;
+                let init = &graph.blocks[3].steps[0];
+                let mut wrong = graph.clone();
+                wrong.blocks[3].guard = Some(Guard::Truth(init.id));
+                assert!(body.verify(&wrong).is_err());
+                // 另一份声明给出相反结果。两条路径都在本图内，只有源码身份能排除它们。
+                assert_ne!(opposite, cleanup.reachable);
+                let original = std::mem::replace(&mut cleanup.reachable, opposite);
+                assert_eq!(
+                    check_paths(unit, "atJoin", &graph, &cleanup).unwrap_err(),
+                    "A06: different paths or static handoffs"
+                );
+                cleanup.reachable = original;
+                let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+                candidate.input.blocks[3].span = host::bytes(init.span);
+                assert!(candidate.resolve_bindings().is_err());
+                cleanup.input = candidate.input;
+                assert_eq!(
+                    check_paths(unit, "atJoin", &graph, &cleanup).unwrap_err(),
+                    "A06: different guard or arm order"
+                );
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
 
 #[test]
 fn renumbering_verified_blocks_preserves_static_and_dynamic_handoffs() -> Result<(), String> {
@@ -12,10 +149,14 @@ fn renumbering_verified_blocks_preserves_static_and_dynamic_handoffs() -> Result
         (call_cleanup::exclusive(), 1, 2),
         (guarded("&&", false), 1, 4),
         (guarded("||", true), 2, 4),
+        (saved("&&", true, false), 1, 4),
+        (saved("||", false, true), 2, 4),
+        (saved("&&", false, true), 0, 6),
+        (saved("||", true, false), 0, 6),
     ] {
         call_graph::with_source(&text, |unit| {
             let body = unit.function("atJoin")?;
-            let mut graph = body.project()?;
+            let graph = body.project()?;
             let before = conditional::reference(&body, &graph)?;
             let mut cleanup = call_cleanup::project(unit, "atJoin")?;
             let expected = check_paths(unit, "atJoin", &graph, &cleanup)?;
@@ -30,22 +171,18 @@ fn renumbering_verified_blocks_preserves_static_and_dynamic_handoffs() -> Result
                     id
                 }
             };
-            graph.blocks.swap(a, b);
-            cleanup.input.blocks.swap(a, b);
-            for block in &mut graph.blocks {
-                if let Edge::Branch(yes, no) = block.edge {
-                    block.edge = Edge::Branch(rename(yes), rename(no));
-                }
-            }
+            let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+            let graph = candidate.swap_blocks(a, b).clone();
             body.verify(&graph)?;
             let after = conditional::reference(&body, &graph)?;
             let owned = unit.observe()?;
             assert_eq!(after.verify(unit, &owned), before.verify(unit, &owned));
             assert_eq!(after.calls.events, before.calls.events);
 
-            for (block, source) in cleanup.input.blocks.iter_mut().zip(&graph.blocks) {
-                block.edge = source.edge;
-            }
+            let (_, deliveries) = candidate.resolve_bindings()?;
+            cleanup.deliveries = deliveries;
+            cleanup.input = candidate.input;
+            cleanup.declarations = candidate.declarations;
             if let Some(paths) = cleanup.reachable.take() {
                 cleanup.reachable = Some(
                     paths
@@ -126,8 +263,7 @@ fn guard_uses_the_selected_predicate_with_a_same_signature_alternative() -> Resu
 fn unreachable_paths_cannot_fill_a_missing_return_or_hide_a_missing_action() -> Result<(), String> {
     for op in ["&&", "||"] {
         for result in [false, true] {
-            let text = guarded(op, result);
-            call_graph::with_source(&text, |unit| {
+            with_guards(op, result, |unit| {
                 let graph = unit.function("atJoin")?.project()?;
                 let mut cleanup = call_cleanup::project(unit, "atJoin")?;
                 check_paths(unit, "atJoin", &graph, &cleanup)?;
@@ -273,7 +409,7 @@ fn unknown_results_and_complex_guards_do_not_become_constant_paths() -> Result<(
             + "\nfun make(): Resource = Resource(\"temp\")\n",
         source("if (flag && true) { consume(original) }"),
         source("if (flag || take(original)) { consume(unrelated) } else { println(\"else\") }"),
-        source("val result = flag && take(unrelated)\n    if (result) consume(original)"),
+        source("val result = flag && take(unrelated)\n    if (flag) consume(original)"),
     ] {
         call_graph::with_source(&text, |unit| {
             let body = unit.function("atJoin")?;

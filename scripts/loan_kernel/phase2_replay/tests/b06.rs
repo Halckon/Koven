@@ -225,9 +225,9 @@ fn short_guard_separates_reachable_returns_from_the_four_structural_paths() -> R
     use lang_frontend::ownership_checking::prepared_resource_refine_view;
     for (op, rhs, skip) in [("&&", 1, 2), ("||", 2, 1)] {
         for result in [false, true] {
-            let source = short_circuit::guarded(op, result);
-            with_source(&source, |unit| {
+            short_circuit::with_guards(op, result, |unit| {
                 let r = project(unit, "atJoin")?;
+                assert_eq!(r.input.locals.len(), 2);
                 let call = vec![0, rhs, 3, if result { 4 } else { 5 }, 6];
                 let bypass = vec![0, skip, 3, if op == "||" { 4 } else { 5 }, 6];
                 assert_eq!(r.traces.len(), 4);
@@ -264,6 +264,26 @@ fn short_guard_separates_reachable_returns_from_the_four_structural_paths() -> R
                 )
                 .map_err(host::message)?;
                 assert!(view.is_none());
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn renumbering_before_binding_preserves_initialization_and_handoff_order() -> Result<(), String> {
+    for (op, rhs) in [("&&", 1), ("||", 2)] {
+        for result in [false, true] {
+            short_circuit::with_guards(op, result, |unit| {
+                let body = unit.function("atJoin")?;
+                // 分别调换两个调用块、入口和出口。根先于调用登记，右侧先于真臂交付。
+                for (a, b) in [(rhs, 4), (0, 6)] {
+                    let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+                    body.verify(candidate.swap_blocks(a, b))?;
+                    let (roots, deliveries) = candidate.resolve_bindings()?;
+                    assert!(deliveries.iter().map(|d| d.root).eq([roots[1], roots[0]]));
+                }
                 Ok(())
             })?;
         }
