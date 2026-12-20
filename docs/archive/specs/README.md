@@ -1169,3 +1169,5 @@
 - [SPEC-0567](0567-v1-release-evidence.md)：v1 双宿主验收证据首片
 - [SPEC-1108](1108-v1-enum-floating-payload-equality.md)：直接携带浮点数的 Copyable 枚举判等
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
+- [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
+- [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出

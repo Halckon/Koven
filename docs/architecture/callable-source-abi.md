@@ -46,6 +46,7 @@ runtime constructor 消费 frontend descriptor：size 求值一次后建立第�
 Int 快照并在显式 Abort CFG 拒负；之后求 initializer 一次、建立或复用 Shared Loan，再执行
 `ContainerGenerateBorrowed`。正常 CallReturn 结束参数 loan，并按 frontend facts 清理 temporary
 initializer/capture；命名 callback 保留供后续调用，Abort 不展开清理。
+带局部计数器的同步列表调用另有[静态初始化器路径](borrowed-container-generation.md)，不改变普通 callable view 的参数。
 
 typed `Nothing` 操作数沿真实求值路径立即终止：size 终止时不建立参数 loan、不求
 initializer；initializer 终止时保留此前 size 求值/loan 与拒负路径，不生成容器。

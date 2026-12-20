@@ -13,15 +13,21 @@
 
 ## `View` 上的 `koven.algorithms` 的 `map`
 
-原来的 `xs.drop(1).map { it * 2 }` 已能运行。见 [SPEC-1050](../archive/specs/1050-view-map-initializer.md)。
-如果回调还修改外部的 `var`，以下程序在构建时仍会报 `UnsupportedNode`。将视图换成 `List` 也有同样的限制。
+[视图映射](../archive/specs/1050-view-map-initializer.md)支持只读回调。
+对 `List<Int>` 和从它借出的视图，内联回调还可以[更新局部计数器](../archive/specs/1109-synchronous-list-callback-captures.md)并返回 `Int`。
+使用 `calls = calls + 1`。在此回调里写 `calls += 1` 仍会在原生构建时报 `UnsupportedNode`。
+例如对 `listOf(1, 2, 3)` 先调用 `drop(1)`，再把每项乘二，会依次得到 4、6，计数器为 2。
+空视图的计数器保持不变。见[原始示例与双入口验证](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)。
+
+把同样的回调用在 `Array<Int>` 或 `MutableList<Int>` 上，原生构建仍会报 `UnsupportedNode`。
+下面以数组为例。
 
 ```koven limit-map-captured-counter
 import koven.algorithms.*
 fun main() {
-  val xs = listOf(1, 2, 3)
+  val xs = arrayOf(2, 3)
   var calls = 0
-  val ys = xs.drop(1).map { x ->
+  val ys = xs.map { x ->
       calls = calls + 1
       x * 2
   }
@@ -29,15 +35,15 @@ fun main() {
 }
 ```
 
-需要计数时，可以用 `for` 按视图顺序处理每个元素，将计算结果追加到可变列表。
+需要计数时，可以用 `for` 按原顺序处理元素，将计算结果追加到可变列表。
 
 ```koven fix-map-captured-counter
 import koven.algorithms.*
 fun main() {
-    val xs = listOf(1, 2, 3)
+    val xs = arrayOf(2, 3)
     var calls = 0
     var ys = mutableListOf<Int>()
-    for (x in xs.drop(1)) {
+    for (x in xs) {
         calls = calls + 1
         ys.add(x * 2)
     }

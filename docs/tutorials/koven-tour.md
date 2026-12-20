@@ -172,7 +172,9 @@ fun main(): Unit {
   这些有限代表不构成所有 source、payload、条件或返回 ABI 组合的支持；具体调用/ABI 前置见矩阵。
 - 导入 `koven.algorithms.*` 后，对 `listOf(1, 2, 3)` 的结果 `xs` 调用
   `xs.drop(1).map { it * 2 }`，新列表依次保存 `4` 和 `6`。空视图不调用回调。
-  见[双入口测试](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)和[可变捕获限制](known-limitations.md)。
+  如需统计调用次数，先声明 `var calls = 0`，再执行
+  `val ys = xs.drop(1).map { x -> calls = calls + 1; x * 2 }`。
+  返回后 `calls` 是 2，可以继续读写。见[双入口测试](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)和[数组、可变列表的限制](known-limitations.md)。
   词频里的 `decimal` 是本页实现的普通函数。
 
 ### 普通返回与借用返回不同
