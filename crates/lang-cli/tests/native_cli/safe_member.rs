@@ -107,6 +107,81 @@ fun main() {
     assert_both_native_streams(source, b"7\n-1\n7\n-1\n7\n8\ndone\ndrop 8\ndrop 7\n", b"");
 }
 
+/// 安全读取临时父对象的字段时，保留父对象到读取完成。空字段没有子对象要析构。
+#[test]
+fn safe_member_keeps_a_temporary_parent_until_the_projected_read_finishes() {
+    let source = r#"
+class User(val score: Int) { deinit() { println("user ${this.score}") } }
+class Holder(val user: User?) { deinit() { println("holder") } }
+fun make(n: Int): Holder {
+    println("make ${n}")
+    if (n == 0) { return Holder(null) }
+    return Holder(User(n))
+}
+fun points(n: Int): Int? = make(n).user?.score
+fun main() {
+    val first = points(7)
+    println("${first ?: -1}")
+    println("${make(0).user?.score ?: -1}")
+    val last = Holder(User(9)).user?.score ?: -1
+    println("${last}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"make 7\nholder\nuser 7\n7\nmake 0\nholder\n-1\nholder\nuser 9\n9\n",
+        b"",
+    );
+}
+
+/// 每轮都先结束多级字段借用并清理临时根，再按需执行 Elvis 右侧。
+#[test]
+fn safe_member_releases_a_grouped_temporary_root_before_each_fallback() {
+    let source = r#"
+class User(val score: Int?) { deinit() { println("user") } }
+class Holder(val user: User?) { deinit() { println("holder") } }
+class Session(val holder: Holder) { deinit() { println("session") } }
+class Solid(val user: User) { deinit() { println("solid") } }
+fun open(n: Int): Session {
+    println("open ${n}")
+    if (n == 0) { return Session(Holder(null)) }
+    return Session(Holder(User(0)))
+}
+fun fallback(): Int { println("fallback"); return -1 }
+fun main() {
+    var i = 0
+    while (i < 2) {
+        val score = (((open(i)).holder).user)?.score ?: fallback()
+        println("${score}")
+        i = i + 1
+    }
+    println("${Solid(User(null)).user?.score ?: -2}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"open 0\nsession\nholder\nfallback\n-1\nopen 1\nsession\nholder\nuser\n0\nsolid\nuser\n-2\n",
+        b"",
+    );
+}
+
+/// 父对象清理后，分组不能再被视作另一个存活 owner 而阻断后续 MoveOnly Elvis。
+#[test]
+fn safe_member_retires_temporary_parent_groups_before_a_later_owned_elvis() {
+    let source = r#"
+class User(val score: Int)
+class Holder(val user: User?)
+fun make(): Holder = Holder(User(9))
+fun missing(): User? = null
+fun main() {
+    val score = ((make()).user)?.score ?: 0
+    val later = missing() ?: User(10)
+    println("${score} ${later.score}")
+}
+"#;
+    assert_both_native_streams(source, b"9 10\n", b"");
+}
+
 /// 不可空的字段 receiver 直接借用读取；成员自身的空值无须再包一层。
 #[test]
 fn safe_member_preserves_a_nullable_leaf_on_a_non_null_class_field() {

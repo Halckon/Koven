@@ -255,9 +255,17 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         let mut parents = Vec::new();
+        let mut grouped_parent = None;
         if let Some((_, loans, reads)) = projection {
             for loan in loans.into_iter().rev() {
                 self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            if let Some(&parent) = reads.first() {
+                let root = self.ungrouped_expr(parent)?;
+                if parent != root {
+                    let id = self.unit(root);
+                    grouped_parent = self.temporaries.get(&id).map(|&slot| (id, slot));
+                }
             }
             parents = reads;
         }
@@ -270,6 +278,12 @@ impl Builder<'_, '_> {
         }
         for parent in parents {
             self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+        }
+        // 同一临时值在每层分组上都有登记。只有实际根已被清理，才一并移除其别名。
+        if let Some((root, owner)) = grouped_parent
+            && !self.temporaries.contains_key(&root)
+        {
+            self.temporaries.retain(|_, slot| *slot != owner);
         }
         Ok(())
     }

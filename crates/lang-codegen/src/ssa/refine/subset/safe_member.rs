@@ -5,7 +5,10 @@ use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::Expression,
-    type_checking::{Copyability, ExpressionCategory, ParameterMode, UnitTypeKind},
+    type_checking::{
+        CallableResultSource, Copyability, ExpressionCategory, ParameterMode, UnitCallTarget,
+        UnitExpressionId, UnitTypeKind,
+    },
 };
 
 use super::Checker;
@@ -99,7 +102,8 @@ impl Checker<'_, '_> {
             .aggregate_projection(self.id(receiver))
             .is_some()
             && self.class(inner_type)
-            && self.shared_field_read_type(receiver, None) == Some(receiver_type);
+            && self.shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
+                == Some(receiver_type);
         let field_type = self.c(fact.field_type());
         let shape = (narrowed || named || temporary || copyable_expr || projected)
             && matches!(self.kind(inner_type), Some(UnitTypeKind::Nominal { .. }))
@@ -124,5 +128,52 @@ impl Checker<'_, '_> {
             None if temporary || copyable_expr => self.expression(fact.receiver().expression()),
             None => self.expression(receiver),
         }
+    }
+
+    /// 临时根必须由本次读取的唯一清理事实指定；投影链再核对它确为当前字段的父对象。
+    fn safe_field_parent(&self, receiver: UnitExpressionId) -> Option<UnitExpressionId> {
+        let point = UnitDropPoint::AfterExpression(receiver);
+        let drops = self.inputs.owned.drops();
+        let (rows, fallback) = match self.inputs.drop_index {
+            Some(index) => (index.emission_rows(point, drops), &[][..]),
+            None => (&[][..], drops),
+        };
+        let mut cleanups = rows
+            .iter()
+            .filter_map(|&i| drops.get(i))
+            .chain(fallback)
+            .filter_map(|drop| {
+                let UnitDropTarget::Temporary(parent) = drop.target() else {
+                    return None;
+                };
+                (drop.point() == point).then_some((parent, drop))
+            });
+        let (parent, drop) = cleanups.next()?;
+        let typed = self.inputs.typed;
+        if cleanups.next().is_some()
+            || drop.is_conditional_temporary()
+            || parent.source_unit() != receiver.source_unit()
+            || typed.expression_category(parent) != Some(ExpressionCategory::Temporary)
+            || self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(parent.expression())
+                .ok()?
+                .span()
+                != drop.value_origin()
+            || !self.class(self.expression_type_of(parent)?)
+        {
+            return None;
+        }
+        (typed.construction(parent).is_some()
+            || typed.call(parent).is_some_and(|call| {
+                matches!(
+                    call.target(),
+                    UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                ) && call.result_source() == CallableResultSource::Owned
+            }))
+        .then_some(parent)
     }
 }
