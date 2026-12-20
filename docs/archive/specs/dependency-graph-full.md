@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，922 份）"]
+subgraph Garchive["已完成（archive，925 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -931,6 +931,9 @@ subgraph Garchive["已完成（archive，922 份）"]
   S1091["S1091<br/>枚举的直接比较与 Equatable 上界"]
   S1092["S1092<br/>可空标量回退链中的顺序容器查询"]
   S1095["S1095<br/>可空 Unit 与可复制集合元素的非空断言"]
+  S1096["S1096<br/>可空字符串匹配中的具名比较值"]
+  S1099["S1099<br/>自有可空类主体在非空分支读取字段"]
+  S1100["S1100<br/>非空断言操作数提前退出"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3429,6 +3432,9 @@ S1044 --> S1045
 | SPEC-1091 | archive | [1091-v1-enum-equatable-bounds.md](1091-v1-enum-equatable-bounds.md) |
 | SPEC-1092 | archive | [1092-v1-nested-get-or-null.md](1092-v1-nested-get-or-null.md) |
 | SPEC-1095 | archive | [1095-nullable-unit-assertion.md](1095-nullable-unit-assertion.md) |
+| SPEC-1096 | archive | [1096-v1-named-string-selector.md](1096-v1-named-string-selector.md) |
+| SPEC-1099 | archive | [1099-v1-owned-nullable-class-fields.md](1099-v1-owned-nullable-class-fields.md) |
+| SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |

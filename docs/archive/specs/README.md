@@ -1160,3 +1160,6 @@
 - [SPEC-1091](1091-v1-enum-equatable-bounds.md)：枚举的直接比较与 Equatable 上界
 - [SPEC-1092](1092-v1-nested-get-or-null.md)：可空标量回退链中的顺序容器查询
 - [SPEC-1095](1095-nullable-unit-assertion.md)：可空 Unit 与可复制集合元素的非空断言
+- [SPEC-1096](1096-v1-named-string-selector.md)：可空字符串匹配中的具名比较值
+- [SPEC-1099](1099-v1-owned-nullable-class-fields.md)：自有可空类主体在非空分支读取字段
+- [SPEC-1100](1100-v1-terminating-assertion-operands.md)：非空断言操作数提前退出

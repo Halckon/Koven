@@ -64,7 +64,7 @@ Copyable 非空值的可用性随 CFG 边传播，合流只保留所有入边已
 每条证明边定义该符号的同一逻辑槽，SSA 构造为不同入边定义建立块参数。
 赋值与写回结束当前路径上的窄化，已读取的表达式值保留求值时的结果。
 非空提取使用已登记布局对应的 `NullableTake` 或 `MapResultUnwrap`。[顺序容器的可复制元素](../archive/specs/1095-nullable-unit-assertion.md)先按前端记录的元素位置检查下标，再对读取结果执行 `!!`。Unit 在存在边消耗证明，只有存储时才需要实体槽。
-前端仍负责发布非空使用事实，并核对循环回边上的写入失效。
+[断言操作数提前退出](../archive/specs/1100-v1-terminating-assertion-operands.md)时只处理操作数的求值与清理。有正常后继时仍须核对提取计划。前端仍负责发布非空使用事实，并核对循环回边上的写入失效。
 
 调用后双 Abort 的测试 oracle 按 edge arguments 与目标参数的配对位置追踪入口 owner，
 验证预期调用确实消费它，再检查调用后的边不续传其重命名身份。调用前 Abort 和其他
@@ -75,7 +75,7 @@ Copyable 非空值的可用性随 CFG 边传播，合流只保留所有入边已
 `if`/`while`/短路、`when`（无 subject 时 Boolean 条件按序测试；标量 subject 按值比较或测整数 Range 成员；enum subject
 比较判别值，值位置无 `else` 时落空边为不可达 Abort；命中边消费 `WhenAlternativeMatch`；String subject 的无插值 literal/Group 首核
 消费 0357 的 `WhenComparisonCompleted` 与 `WhenAlternativeNoMatch`，比较先于候选清理，
-直接 Borrow String 参数通过 caller loan 比较，未扩展 borrow-result binding/field/index/复杂候选；
+直接 Borrow String 参数通过 caller loan 比较。可空 String 主体还支持[共享形参候选](../archive/specs/1096-v1-named-string-selector.md)，沿用调用方的非空字符串借用，只有临时字面量需要比较完成后的清理。字段、下标和计算候选仍受限。
 新增真实源/计数测试的官方 CI 结果见 [0360](../archive/specs/0360-string-when-refinement.md)）、
 Copyable 且具体实例 payload 全为标量的 enum（含非泛型与泛型实例：case 构造、`is`/`!is`、无 payload case 等值、经
 `TaggedPayloadPlace` 读取窄化名、`this` 或隐式 `this` 的 payload）及 enum 方法的 receiver。已布局的 [Copyable 嵌套枚举等值](../archive/specs/0860-nested-enum-equality.md) 在两侧同标签后逐字段比较。另支持 `loop` 与 `break`/`continue`（跳转前结束本轮循环打开的 view）、inline nullable、具体实例字段只含标量/String 的 class（含非泛型与泛型实例，SPEC-0372）及其 pointer-like nullable、
@@ -150,7 +150,7 @@ owner binding。既有 loop 内 When 的退出源位置与 pending 清理顺序�
 三份完整原文档逐字节抽为共用 fixture，保留原 native stdout、17 份边界输入及 helper 职责。
 24 个冻结函数的完整入口路由、single/project、输入正逆序和无关 sibling 均有定向验证。
 [共享可空普通类形参](../archive/specs/1082-v1-borrowed-nullable-class-when.md)的双臂 null/else 匹配在原形参槽判空。非空分支的子借用供同步共享调用和直接 Copyable 字段读取，离开该臂时结束。
-调用方保留原根。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
+调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
 
 ## Inout 整值替换
 
