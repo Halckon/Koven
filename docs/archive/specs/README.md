@@ -1150,3 +1150,10 @@
 - [SPEC-1075](1075-v1-optional-equatable-fields.md)：含可空值类或枚举字段的等值上界
 - [SPEC-1076](1076-v1-optional-value-projection.md)：值类中可空名义字段的只读投影
 - [SPEC-1077](1077-v1-unit-by-value-call.md)：同步函数值的按值 Unit 参数
+- [SPEC-1074](1074-v1-result-in-map-iteration.md)：Map 借用遍历中的 Result 传播
+- [SPEC-1082](1082-v1-borrowed-nullable-class-when.md)：共享可空普通类形参的 when 分支读取
+- [SPEC-1084](1084-v1-move-closure-unit-borrow.md)：移动闭包的共享 Unit 实参
+- [SPEC-1087](1087-v1-returned-scalar-elvis.md)：显式返回中的可空标量形参回退
+- [SPEC-1081](1081-v1-temporary-method-propagation.md)：临时接收者的共享方法实参传播
+- [SPEC-1085](1085-v1-list-form-value-snapshots.md)：构造、下标和表达式保留已求值的副本
+- [SPEC-1090](1090-nullable-unit-constructor-fields.md)：名义构造中的可空 Unit 字段

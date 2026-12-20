@@ -22,7 +22,7 @@ checked 运算内部原 Abort CFG 保留。signature/body/drop/loop 门仍在所
 `unit_lower` 仍有实际函数体依赖；本片不代表统一路由终态或整个目录可以删除。
 refine 的局部 type demands 按同 source identity 与 callable span 收集，不把未调用 sibling
 局部变量带入当前计划；签名/capture 与既有 Boolean/Unit 基础类型需求保留。checked 内部 CFG
-可用显式 block parameters 运输 live 标量，失败标志仍直接选择 Abort 与正常继续边。
+可用显式 block parameters 运输 live 标量，失败标志仍直接选择 Abort 与正常继续边。[按值求值](../archive/specs/1085-v1-list-form-value-snapshots.md)时，若后续操作数可能重写先前已读的局部槽，构造实参、Map 的键、按值接收者、交换与复合赋值下标、二元运算的左值先按 Copyable 规则保存副本。标量 `when` 主体和区间下界同样使用读取时的值。每次重新求值主体时清除旧窄化，同一次匹配内保留当前控制流边重新建立的证明。
 
 Map 遍历在已规划函数的实际 lowering 路径校验。旧路径在发出迭代操作前核验 provider，
 细化层核对同一条 typed 和 owned 计划及退出动作。未调用函数不再经过独立的整单元
@@ -147,10 +147,10 @@ Value 实参求值时立即 take，inner 注册为原实参的 pending temporary
 inner，全部成功才提交 delivery。消费状态使用路径局部 dead，不全局删除互斥 null 路径的
 owner binding。既有 loop 内 When 的退出源位置与 pending 清理顺序保持。
 
-三份完整原文档逐字节抽为共用 fixture，原 native stdout、17 项负例及 helper 职责不变；
+三份完整原文档逐字节抽为共用 fixture，保留原 native stdout、17 份边界输入及 helper 职责。
 24 个冻结函数的完整入口路由、single/project、输入正逆序和无关 sibling 均有定向验证。
-此范围不扩 Borrow/Inout root、receiver、proof 跨 loop、nullable place/loan ABI 或 inline
-nullable；enclosing borrow/carrier-return guard 保留。候选与官方 CI 状态以 Spec 账本为准。
+[共享可空普通类形参](../archive/specs/1082-v1-borrowed-nullable-class-when.md)的双臂 null/else 匹配在原形参槽判空。非空分支的子借用供同步共享调用和直接 Copyable 字段读取，离开该臂时结束。
+调用方保留原根。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
 
 ## Inout 整值替换
 

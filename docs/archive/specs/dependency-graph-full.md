@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，912 份）"]
+subgraph Garchive["已完成（archive，919 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -918,9 +918,16 @@ subgraph Garchive["已完成（archive，912 份）"]
   S1069["S1069<br/>值类中已具现枚举字段的等值上界"]
   S1071["S1071<br/>可空标量的嵌套 Elvis 回退"]
   S1072["S1072<br/>顺序集合的可空 Unit 元素写入"]
+  S1074["S1074<br/>Map 借用遍历中的 Result 传播"]
   S1075["S1075<br/>含可空值类或枚举字段的等值上界"]
   S1076["S1076<br/>值类中可空名义字段的只读投影"]
   S1077["S1077<br/>同步函数值的按值 Unit 参数"]
+  S1081["S1081<br/>临时接收者的共享方法实参传播"]
+  S1082["S1082<br/>共享可空普通类形参的 when 分支读取"]
+  S1084["S1084<br/>移动闭包的共享 Unit 实参"]
+  S1085["S1085<br/>构造、下标和表达式保留已求值的副本"]
+  S1087["S1087<br/>显式返回中的可空标量形参回退"]
+  S1090["S1090<br/>名义构造中的可空 Unit 字段"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3406,9 +3413,16 @@ S1044 --> S1045
 | SPEC-1069 | archive | [1069-v1-concrete-enum-field-equality.md](1069-v1-concrete-enum-field-equality.md) |
 | SPEC-1071 | archive | [1071-v1-nested-scalar-elvis.md](1071-v1-nested-scalar-elvis.md) |
 | SPEC-1072 | archive | [1072-v1-nullable-unit-element-writes.md](1072-v1-nullable-unit-element-writes.md) |
+| SPEC-1074 | archive | [1074-v1-result-in-map-iteration.md](1074-v1-result-in-map-iteration.md) |
 | SPEC-1075 | archive | [1075-v1-optional-equatable-fields.md](1075-v1-optional-equatable-fields.md) |
 | SPEC-1076 | archive | [1076-v1-optional-value-projection.md](1076-v1-optional-value-projection.md) |
 | SPEC-1077 | archive | [1077-v1-unit-by-value-call.md](1077-v1-unit-by-value-call.md) |
+| SPEC-1081 | archive | [1081-v1-temporary-method-propagation.md](1081-v1-temporary-method-propagation.md) |
+| SPEC-1082 | archive | [1082-v1-borrowed-nullable-class-when.md](1082-v1-borrowed-nullable-class-when.md) |
+| SPEC-1084 | archive | [1084-v1-move-closure-unit-borrow.md](1084-v1-move-closure-unit-borrow.md) |
+| SPEC-1085 | archive | [1085-v1-list-form-value-snapshots.md](1085-v1-list-form-value-snapshots.md) |
+| SPEC-1087 | archive | [1087-v1-returned-scalar-elvis.md](1087-v1-returned-scalar-elvis.md) |
+| SPEC-1090 | archive | [1090-nullable-unit-constructor-fields.md](1090-nullable-unit-constructor-fields.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |

@@ -12,7 +12,7 @@
 `LoweredValue::Unit` 时核对 resolved frontend element / expression 的内建 Unit identity，
 取得 canonical SSA type，再追加 `Constant(Unit)` 作为 container operand。
 Diverged 保留已执行前缀并终止构造，不生成后续 operand 或 ContainerConstruct。
-普通 Unit expression 仍使用原无结果表示；Unit 是 Copyable，不引入 element owner/drop。
+Unit 表达式本身不交付载荷。普通类与值类的 [Unit? 字段](../archive/specs/1090-nullable-unit-constructor-fields.md)在下标检查完成后才物化 Unit 并包装存在位。赋给可写字段时沿用同一表示。Unit 是 Copyable，不引入 element owner/drop。
 
 ## 独立 element storage 与 ABI
 
@@ -26,7 +26,7 @@ Diverged 保留已执行前缀并终止构造，不生成后续 operand 或 Cont
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
-有无环境指针的间接调用均保留 Value(Unit) 形参槽。普通聚合、shared-control payload 和显式 SSA Unit return 仍沿既有边界。
+有无环境指针的间接调用均保留 Value(Unit) 形参槽。[移动闭包](../archive/specs/1084-v1-move-closure-unit-borrow.md)的共享 Unit 实参沿用普通共享借用，调用期间环境仍由闭包持有。普通聚合、shared-control payload 和显式 SSA Unit return 仍沿既有边界。
 tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858](../archive/specs/0858-unit-result-carrier.md)。
 
 ## 逻辑读取与 CFG
