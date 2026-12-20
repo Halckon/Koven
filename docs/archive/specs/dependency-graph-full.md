@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，907 份）"]
+subgraph Garchive["已完成（archive，908 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -916,6 +916,7 @@ subgraph Garchive["已完成（archive，907 份）"]
   S1065["S1065<br/>实例方法共享实参中的连续 Result 传播"]
   S1067["S1067<br/>跨线程移动闭包的捕获能力影子判定"]
   S1069["S1069<br/>值类中已具现枚举字段的等值上界"]
+  S1076["S1076<br/>值类中可空名义字段的只读投影"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3395,6 +3396,7 @@ S1041 --> S1042
 | SPEC-1065 | archive | [1065-v1-method-result-arguments.md](1065-v1-method-result-arguments.md) |
 | SPEC-1067 | archive | [1067-v1-thread-capture-shadow.md](1067-v1-thread-capture-shadow.md) |
 | SPEC-1069 | archive | [1069-v1-concrete-enum-field-equality.md](1069-v1-concrete-enum-field-equality.md) |
+| SPEC-1076 | archive | [1076-v1-optional-value-projection.md](1076-v1-optional-value-projection.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |

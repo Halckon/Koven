@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::ast::ExpressionId;
+use lang_frontend::ownership_checking::OwnershipBindingKind;
 use lang_frontend::type_checking::{
-    BuiltinType, Copyability, NominalKind, ParameterMode, UnitNominalSignature, UnitTypeId,
-    UnitTypeKind,
+    BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionReceiver,
+    UnitNominalSignature, UnitTypeId, UnitTypeKind,
 };
 
 use super::Checker;
@@ -236,6 +237,45 @@ impl Checker<'_, '_> {
                     .iter()
                     .any(|field| field.symbol() == field_symbol)
             })
+    }
+
+    /// Nullable nominals reuse the scalar field copy only for a named owner or
+    /// an imported shared parameter. The owner layout is checked by value_projection.
+    pub(super) fn inline_nullable_field(
+        &self,
+        ty: UnitTypeId,
+        receiver: UnitAggregateProjectionReceiver,
+    ) -> bool {
+        let Some(UnitTypeKind::Nullable(inner)) = self.kind(ty) else {
+            return false;
+        };
+        if self.nullable_scalar_inner(*inner) {
+            return true;
+        }
+        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
+            return false;
+        };
+        if receiver.source_unit() != self.inputs.source_unit
+            || self.copyability_of(ty) != Copyability::Copyable
+            || !(self.value_class(*inner) || self.enum_type(*inner))
+        {
+            return false;
+        }
+        let Some(symbol) = self.direct_place_symbol(receiver.expression()) else {
+            return false;
+        };
+        let owned = self.inputs.owned;
+        match self.parameter_mode(symbol) {
+            None => owned.formed_owned_locals().binary_search(&symbol).is_ok(),
+            Some(ParameterMode::Value) => {
+                owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
+            }
+            Some(ParameterMode::Borrow) => {
+                self.inputs.parameters.contains(&symbol)
+                    && owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+            }
+            Some(ParameterMode::Inout) => false,
+        }
     }
 
     pub(in crate::ssa::refine::subset) fn value_class_field_admitted(
