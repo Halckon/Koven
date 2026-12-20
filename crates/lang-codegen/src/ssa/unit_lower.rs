@@ -896,7 +896,7 @@ fn symbol_references(
         .collect()
 }
 
-fn unwrap_modified(
+pub(in crate::ssa) fn unwrap_modified(
     parsed: &lang_frontend::parser::ParsedFile,
     mut item: lang_frontend::ast::ItemId,
 ) -> Result<(ItemId, Item, Span), LoweringError> {

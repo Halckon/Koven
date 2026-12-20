@@ -15,6 +15,7 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
+        let mut constructor = receiver;
         // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =
             if let Some(projection) = typed.aggregate_projection(unit_field) {
@@ -23,14 +24,21 @@ impl DropPlanner<'_, '_> {
                 }
                 (projection.ty(), false)
             } else if let Some(safe) = typed.safe_member(unit_field) {
-                (safe.field_type(), safe.receiver_type() != safe.inner_type())
+                // `make().child?.x` 只借用 child。判空的是字段，清理的是完整的非空父对象。
+                if self.checker.expression_nominal_kind(receiver) == Some(NominalKind::Class)
+                    && let Some(parent) = self.checker.temporary_field_owner(receiver)?
+                {
+                    constructor = parent.expression();
+                    (safe.field_type(), false)
+                } else {
+                    (safe.field_type(), safe.receiver_type() != safe.inner_type())
+                }
             } else {
                 return Ok(());
             };
         if typed.copyability(field_type) != Copyability::Copyable {
             return Ok(());
         }
-        let mut constructor = receiver;
         while let Expression::Group { expression } = self
             .checker
             .parsed

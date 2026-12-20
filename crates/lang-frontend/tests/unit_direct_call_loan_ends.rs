@@ -883,6 +883,62 @@ mod scalar_literals;
 mod exclusive_receiver_actions;
 
 #[test]
+fn clone_argument_unwinds_the_result_separately_from_the_receiver() {
+    for jump in ["return", "break", "continue"] {
+        let call = format!("read(((s.clone())), if (stop) {jump} else 7)");
+        let body = if jump == "return" {
+            call.clone()
+        } else {
+            format!("for (_ in listOf(1)) {{ {call} }}")
+        };
+        let observed = observe(&format!(
+            "fun read(text: String, own n: Int) {{}}\nfun run(s: String, own stop: Boolean) {{ {body} }}"
+        ));
+        assert_units_admitted(&observed);
+        for unit in &observed.units {
+            let [receiver] = unit.string_clone_loan_ends() else {
+                panic!("one completed clone receiver");
+            };
+            let slice = |span| observed.sources.slice(span).unwrap();
+            assert_eq!(slice(receiver.loan().begin_span()), "s");
+            assert_eq!(slice(receiver.loan().end_span()), "s.clone()");
+            assert_eq!(
+                receiver.point(),
+                UnitDropPoint::CallReturn(receiver.loan().call())
+            );
+            let [end] = unit.direct_call_loan_ends() else {
+                panic!(
+                    "one result loan on {jump}: {:?}",
+                    unit.direct_call_loan_ends()
+                );
+            };
+            let loan = end.loan();
+            assert_eq!(slice(loan.end_span()), call);
+            assert_eq!(slice(loan.begin_span()), "((s.clone()))");
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.target(), &UnitLoanTarget::Temporary(loan.argument()));
+            assert!(unit.loans().contains(loan));
+            let UnitDropPoint::ControlTransfer(exit) = end.point() else {
+                panic!("the later argument leaves this call");
+            };
+            let expressions = observed.parsed.ast().expressions();
+            assert_eq!(
+                slice(expressions.get(exit.expression()).unwrap().span()),
+                jump
+            );
+            assert_eq!(end.preceding_drops(), 0);
+            for point in [end.point(), UnitDropPoint::CallReturn(loan.call())] {
+                let drops = unit.drops().iter().filter(|drop| {
+                    drop.point() == point
+                        && drop.target() == UnitDropTarget::Temporary(loan.argument())
+                });
+                assert_eq!(drops.count(), 1, "the clone is released once at {point:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn direct_borrowed_callback_ends_same_argument_on_return_and_dispatch_edges() {
     let observed = observe(
         "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(early: Boolean) { val xs = listOf(1)\nval used = invoke(({ read(xs) }), if (early) return else 0) }",

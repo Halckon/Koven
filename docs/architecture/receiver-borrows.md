@@ -69,14 +69,14 @@ unit 既有能力不回退。0299 组合只证明
 
 ## Shared receiver 的控制转移前缀结束观察
 
-Unit `receiver_call_prefix_ends()` 只投影实际 return/break/continue unwind 的 `EndReceiverLoan`，保留真实
+Unit `receiver_call_prefix_ends()` 观察 return、break、continue 与受限 [Result 传播](../archive/specs/1065-v1-method-result-arguments.md)退出中实际发生的 `EndReceiverLoan`，保留真实
 receiver identity 与同点此前普通 Drop、call-loan end、receiver-loan end 的数量。计数
 包含被切片排除的真实动作，按不同控制转移点重置，不提供全局执行索引或完整结束流。
 
 仅 owned-result 方法、Shared receiver 与 owned 或声明端 Borrow/Inout 参数的具名根及普通字段路径，
-以及具体 nominal 的 this、首层直接根/字段来源借用绑定准入；
+以及具体 nominal 的 this、首层直接根/字段来源借用绑定准入。[临时普通类接收者](../archive/specs/1081-v1-temporary-method-propagation.md)仅在该调用的实参传播实际结束接收者借用时发布退出记录。
 参数的 nested reborrow 结束不结束原参数能力，也不析构 caller owner。正常返回、
-Exclusive receiver reservation、StaticSelf this、索引/this 字段投影、temporary、provider、调用返回/父子链借用绑定与 borrowed-result
+Exclusive receiver reservation、StaticSelf this、索引/this 字段投影、其余临时来源、provider、调用返回/父子链借用绑定与 borrowed-result
 方法不扩张。错误、deferred 或 typed 无效时 raw 与公开产物一并撤销。原 cleanup/native
 行为不变；来源、边界与本地验证见[receiver 前缀观测](../specs/active/0341-shared-lowering-core.md#shared-receiver-return-前缀的实际结束观测2026-11-08)。
 
@@ -95,8 +95,8 @@ Unit `receiver_call_return_ends()` 在实际正常调用完成时，从原 pendi
 receiver token，发布独立 `UnitReceiverCallReturnEndFact`；不从最终 receiver descriptor
 反推执行。正常完成准入 owned 名称根、声明端 Borrow/Inout 参数根及其普通字段路径、具体 nominal 的 this，及首层直接根/字段来源借用绑定；
 都要求 Shared receiver 与 owned-result 方法。非 owning 参数只结束本次 nested Shared reborrow，
-原参数能力与 caller owner 不被结束或析构；prefix 查询使用相同来源资格。
-Exclusive receiver reservation、StaticSelf this、索引/this 字段投影、temporary、provider、调用返回/父子链借用绑定与 borrowed-result
+原参数能力与 caller owner 不被结束或析构。显式跳转的前缀查询沿用这些来源。`?` 退出对具名根和完整临时普通类按调用及退出点关联已完成的临时 String 借用。临时接收者只在同一方法存在实际传播退出时记录正常退休。
+Exclusive receiver reservation、StaticSelf this、索引/this 字段投影、其余临时来源、provider、调用返回/父子链借用绑定与 borrowed-result
 receiver 继续排除；String.clone intrinsic 的独立完成路径不在此查询内。
 
 正常完成仍移除原 retain 所选的 call/receiver tokens，其他调用及 action 的顺序和 loop

@@ -52,3 +52,333 @@ fun f(): Long {
     );
     crate::llvm::render_verified_program(&program).expect("the nullable field LLVM verifies");
 }
+
+#[test]
+fn nullable_element_assertion_omits_the_unreachable_read_and_null_check() {
+    use crate::ssa::model::{Operation, TerminatorKind};
+
+    let (program, refined) = route("fun f(xs: List<Int?>): Int = xs[return 7]!!");
+    let program = program.expect("the index returns before any payload can be extracted");
+    assert!(refined);
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    assert!(f.instructions.iter().all(|i| !matches!(
+        i.operation,
+        Operation::ContainerElementPlace { .. } | Operation::NullableTake { .. }
+    )));
+    assert!(f.blocks.iter().all(|b| matches!(
+        b.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Return { .. }
+    )));
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
+fn move_only_element_index_returns_without_a_place_or_payload_in_both_layouts() {
+    use super::{routes_from_entry, routes_with_sibling};
+    use crate::ssa::model::{Operation, TerminatorKind};
+
+    let provider = r#"fun take(xs: List<String?>): String = (xs[return "early"])!!"#;
+    let caller = r#"fun entry() { val xs = listOf<String?>("a"); println(take(xs)) }"#;
+    let single = routes_from_entry(&format!("{provider}\n{caller}"), "entry");
+    let project = routes_with_sibling(&format!("import q.take\n{caller}"), provider, false);
+    for (result, routes) in [single, project] {
+        let program = result.expect("an early index return cannot consume an element");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let take = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".take.d"))
+            .unwrap();
+        assert!(routes.contains(&take.name), "{routes:?}");
+        assert!(take.instructions.iter().all(|i| !matches!(
+            i.operation,
+            Operation::ContainerElementPlace { .. }
+                | Operation::Read { .. }
+                | Operation::NullableIsNull { .. }
+                | Operation::NullableTake { .. }
+        )));
+        assert!(take.blocks.iter().all(|b| matches!(
+            b.terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { .. }
+        )));
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
+fn diverging_field_index_retires_the_projection_before_delivering_its_owner() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for (ty, item, suffix) in [("Int?", "1", ""), ("String?", r#""a""#, "!!")] {
+        let source = format!(
+            r#"class Holder(val xs: List<{ty}>)
+fun consume(own h: Holder) {{ println("consume") }}
+fun f() {{
+    val h = Holder(listOf<{ty}>({item}))
+    (h.xs)[if (true) {{ consume(h); return }} else return]{suffix}
+}}
+"#
+        );
+        let (program, refined) = route(&source);
+        let program = program.expect("the index transfers the owner before any element is read");
+        assert!(refined);
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        let mut projection = None;
+        let mut ended = false;
+        let mut called = false;
+        for i in &f.instructions {
+            match &i.operation {
+                Operation::BorrowBegin { .. } => {
+                    let [EntityId::Loan(loan)] = i.results.as_slice() else {
+                        panic!("the field projects a loan")
+                    };
+                    projection = Some(*loan);
+                }
+                Operation::BorrowEnd { loan } if projection == Some(*loan) => ended = true,
+                Operation::DirectCall { .. } => {
+                    assert!(ended, "the callee may consume the entire holder");
+                    called = true;
+                }
+                Operation::ContainerElementPlace { .. } => panic!("unreachable element read"),
+                _ => {}
+            }
+        }
+        assert!(called);
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
+fn field_index_branch_carries_one_projection_to_the_read_or_the_early_end() {
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder) {}
+fun f(b: Boolean) {
+    val h = Holder(listOf<Int?>(7))
+    h.xs[if (b) { consume(h); return } else 0]!!
+}
+"#;
+    assert_field_index_projection(source);
+}
+
+#[test]
+fn field_index_predicate_releases_the_projection_before_the_argument_transfers_its_owner() {
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder): Int = 3
+fun pred(n: Int): Boolean = true
+fun f(b: Boolean): Int {
+    val h = Holder(listOf<Int?>(7))
+    val v = h.xs[if (b && pred(return consume(h))) 1 else 0]!!
+    return v
+}
+"#;
+    assert_field_index_projection(source);
+}
+
+fn assert_field_index_projection(source: &str) {
+    use super::from_same_producer;
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+
+    let (program, refined) = route(source);
+    let program = program.expect("only the returning arm delivers the holder");
+    assert!(refined);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let mut projections = f
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::BorrowBegin { .. }));
+    let projection = projections
+        .next()
+        .expect("borrow the field before the condition");
+    assert!(
+        projections.next().is_none(),
+        "the read must not reopen the field"
+    );
+    let [loan @ EntityId::Loan(_)] = projection.results.as_slice() else {
+        panic!("field loan")
+    };
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &f.blocks[projection.block.index()]
+        .terminator
+        .as_ref()
+        .unwrap()
+        .kind
+    else {
+        panic!("index splits after projection")
+    };
+    for edge in [when_true, when_false] {
+        assert!(edge.arguments.contains(loan));
+    }
+    let mut calls = f
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::DirectCall { .. }));
+    let call = calls.next().expect("transfer the holder");
+    let consume = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".consume.d"))
+        .unwrap();
+    assert!(matches!(call.operation, Operation::DirectCall { callee, .. } if callee == consume.id));
+    assert!(calls.next().is_none(), "the predicate cannot dispatch");
+    assert_eq!(call.block, when_true.target);
+    let mut reads = f.instructions.iter().filter_map(|i| match i.operation {
+        Operation::ContainerElementPlace { owner, .. } => Some((i, owner)),
+        _ => None,
+    });
+    let (read, owner) = reads.next().expect("checked normal read");
+    assert!(reads.next().is_none());
+    assert_ne!(read.block, call.block);
+    assert!(from_same_producer(f, owner, *loan));
+    let ends = f.instructions.iter().filter(|i| matches!(i.operation,
+        Operation::BorrowEnd { loan: id } if from_same_producer(f, EntityId::Loan(id), *loan)
+    )).collect::<Vec<_>>();
+    assert_eq!(ends.len(), 2);
+    assert!(
+        ends.iter()
+            .any(|end| end.block == call.block && end.id.index() < call.id.index())
+    );
+    assert!(
+        ends.iter()
+            .any(|end| end.block == read.block && end.id.index() > read.id.index())
+    );
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
+fn nullable_unit_assertion_only_takes_the_checked_element_on_the_present_edge() {
+    use crate::ssa::model::{AbortReason, EntityId, Operation, PlaceAccess, TerminatorKind};
+
+    let (program, refined) = route("fun f(xs: List<Unit?>) { (xs[0])!! }");
+    let program = program.expect("the nullable element lowers");
+    assert!(refined);
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = &program.modules[0];
+    let function = module
+        .functions
+        .iter()
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let mut places = function
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ContainerElementPlace { .. }));
+    let [EntityId::Place(place)] = places.next().unwrap().results.as_slice() else {
+        panic!("checked index produces an element place")
+    };
+    assert!(places.next().is_none());
+    let read = function
+        .instructions
+        .iter()
+        .find(|i| {
+            matches!(
+                i.operation,
+                Operation::Read { source: PlaceAccess::Place(id) } if id == *place
+            )
+        })
+        .unwrap();
+    let [value @ EntityId::Value(result)] = read.results.as_slice() else {
+        panic!("element read preserves presence")
+    };
+    let ty = function.entity(*value).unwrap().ty.semantic_type();
+    assert!(matches!(
+        module.type_kind(ty),
+        Some(SsaTypeKind::InlineNullable { inner, niche: false })
+            if module.type_kind(*inner) == Some(&SsaTypeKind::Unit)
+    ));
+    let branch = function
+        .block(read.block)
+        .unwrap()
+        .terminator
+        .as_ref()
+        .unwrap();
+    let TerminatorKind::NullableBranch {
+        owner,
+        when_null,
+        when_non_null,
+        view,
+    } = &branch.kind
+    else {
+        panic!("test the original nullable read")
+    };
+    assert_eq!(owner, result);
+    let absent = function.block(when_null.target).unwrap();
+    assert!(absent.instructions.is_empty());
+    assert_eq!(
+        absent.terminator.as_ref().unwrap().abort,
+        Some(AbortReason::Text("null assertion failed".to_owned()))
+    );
+    let mut takes = function
+        .instructions
+        .iter()
+        .filter_map(|i| match i.operation {
+            Operation::NullableTake { owner, proof } => Some((i.block, owner, proof)),
+            _ => None,
+        });
+    let (block, owner, proof) = takes.next().expect("successful extraction");
+    assert!(takes.next().is_none());
+    assert_eq!((block, proof), (when_non_null.target, *view));
+    assert!(super::from_same_producer(
+        function,
+        EntityId::Value(owner),
+        *value
+    ));
+    crate::llvm::render_verified_program(&program).expect("nullable Unit assertion LLVM verifies");
+}
+
+#[test]
+fn nullable_unit_constructor_wraps_the_completed_read_before_storing_the_field() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for kind in ["class", "value class"] {
+        let source = format!(
+            "{kind} Holder(val item: Unit?)\nfun f(xs: List<Unit>): Holder = Holder(xs[0])"
+        );
+        let (program, refined) = route(&source);
+        let program = program.expect("a checked Unit read supplies the constructor field");
+        assert!(refined, "{source}");
+        let module = &program.modules[0];
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        let mut instructions = function.instructions.iter();
+        assert!(
+            instructions.any(|i| matches!(i.operation, Operation::ContainerElementPlace { .. }))
+        );
+        let wrap = instructions
+            .find(|i| matches!(i.operation, Operation::NullableWrap { .. }))
+            .expect("a completed read supplies the presence bit");
+        let [value @ EntityId::Value(field)] = wrap.results.as_slice() else {
+            panic!("one wrapped Unit")
+        };
+        let ty = function.entity(*value).unwrap().ty.semantic_type();
+        assert!(matches!(
+            module.type_kind(ty),
+            Some(SsaTypeKind::InlineNullable { inner, niche: false })
+                if module.type_kind(*inner) == Some(&SsaTypeKind::Unit)
+        ));
+        assert!(instructions.any(|i| matches!(
+            &i.operation,
+            Operation::AggregateConstruct { fields, .. } if fields.as_slice() == [*field]
+        )));
+        crate::llvm::render_verified_program(&program).expect("the checked Unit field verifies");
+    }
+}

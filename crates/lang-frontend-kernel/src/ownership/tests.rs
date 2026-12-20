@@ -189,6 +189,10 @@ fn closed_storage_prohibits_each_operand_even_without_a_lifetime_marker() {
     for access in [
         Op::Init(1),
         Op::Move(1),
+        Op::ThreadCapture {
+            local: 1,
+            transferable: true,
+        },
         Op::Transfer { from: 1, to: 0 },
         Op::Transfer { from: 0, to: 1 },
         call(0, &[(0, 31), (1, 32)]),
@@ -505,6 +509,116 @@ fn entry_slots_and_transferred_sources_are_unavailable() {
             }
         );
     }
+}
+
+/// 实参区间包住捕获的首次引用，交付检查在所有捕获形成后才发生。
+fn thread_capture_input(formation: &[(Op, usize)], transferable: bool) -> Input {
+    let mut body = block(formation, Edge::Return);
+    body.statements.push(Statement {
+        op: Op::ThreadCapture {
+            local: 0,
+            transferable,
+        },
+        span: Span { start: 20, end: 50 },
+    });
+    scoped_input(vec![body])
+}
+
+#[test]
+fn thread_capture_checks_the_argument_without_rereading_the_moved_source() {
+    let formation = [(Op::Init(0), 1), (Op::Move(0), 30)];
+    let input = thread_capture_input(&formation, false);
+    let expected = Err(Failure::Reject {
+        code: "NON_TRANSFERABLE",
+        local: 0,
+        span: Span { start: 20, end: 50 },
+        conflict: None,
+    });
+    assert_eq!(check_flow(input.clone()), expected);
+    assert_eq!(check_flow_in_loop_order(input, &[], &[]), expected);
+
+    let mut allowed = thread_capture_input(&formation, true);
+    assert_eq!(check_flow(allowed.clone()), Ok(()));
+    allowed.blocks[0].statements.push(Statement {
+        op: Op::Move(0),
+        span: span(60),
+    });
+    assert_eq!(
+        check_flow(allowed.clone()),
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 0,
+            span: span(60),
+            conflict: None,
+        })
+    );
+    allowed.types[0] = TypeClass::Copyable;
+    assert_eq!(check_flow(allowed), Ok(()));
+}
+
+#[test]
+fn thread_capture_preserves_formation_errors_even_on_another_capture() {
+    let mut input = thread_capture_input(
+        &[(Op::Init(0), 1), (Op::Move(0), 30), (Op::Move(1), 40)],
+        false,
+    );
+    input.locals[1].scoped = false;
+    assert_eq!(
+        check_flow(input),
+        Err(Failure::Reject {
+            code: "MOVE_UNAVAILABLE",
+            local: 1,
+            span: span(40),
+            conflict: None,
+        })
+    );
+
+    let borrow = Op::BorrowOpen {
+        borrow: 0,
+        source: Argument {
+            local: 0,
+            span: span(5),
+            field: None,
+            receiver: false,
+            name: None,
+        },
+        exclusive: false,
+    };
+    let mut input =
+        thread_capture_input(&[(Op::Init(0), 1), (borrow, 5), (Op::Move(0), 30)], false);
+    input.blocks[0].statements.push(Statement {
+        op: Op::BorrowClose(0),
+        span: span(60),
+    });
+    assert_eq!(
+        check_flow(input),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            local: 0,
+            span: span(30),
+            conflict: Some(span(5)),
+        })
+    );
+}
+
+#[test]
+fn thread_capture_only_checks_reachable_flow_but_validates_all_references() {
+    let mut input = thread_capture_input(&[(Op::Init(0), 1), (Op::Move(0), 30)], false);
+    assert!(matches!(
+        linear_diagnostics(&input),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        validate(input.clone()),
+        Err(Failure::Unsupported(_))
+    ));
+    input.blocks.insert(0, block(&[], Edge::Return));
+    assert_eq!(check_flow(input.clone()), Ok(()));
+    input.blocks[1].statements[2].op = Op::ThreadCapture {
+        local: 2,
+        transferable: true,
+    };
+    assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
 }
 
 /// T2 有界穷举实测：在所有生成的带回边 4 块 2 槽（含显式存储寿命）CFG 上，

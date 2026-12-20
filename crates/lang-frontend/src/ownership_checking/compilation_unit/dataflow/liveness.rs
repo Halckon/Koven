@@ -801,11 +801,11 @@ impl Builder<'_, '_> {
                     let live = if self.diverges(descriptor.index()) {
                         LiveSet::new()
                     } else {
-                        let value_after = if self.diverges(self.checker.unit_expression(value)) {
-                            LiveSet::new()
-                        } else {
-                            live_after
-                        };
+                        // The write needs the receiver after the RHS. Diverging paths clear this set.
+                        let mut value_after = live_after;
+                        if let Some(place) = self.checker.place(target)? {
+                            value_after.insert(place.root());
+                        }
                         self.expression(
                             value,
                             ExpressionUse::Consume {

@@ -338,13 +338,17 @@ impl Checker<'_, '_> {
             return false;
         };
         let element_ty = self.c(descriptor.element_type());
+        let supported = match self.copyability_of(element_ty) {
+            Copyability::Copyable => true,
+            Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
+            Copyability::Unknown | Copyability::Error => false,
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.unit(element_ty)
             || self.container_element(container_ty) != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
-            || self.copyability_of(element_ty) != Copyability::Copyable
+            || !supported
         {
             return false;
         }
@@ -360,6 +364,10 @@ impl Checker<'_, '_> {
                         .is_some_and(|symbol| {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
+                || (self.unit(element_ty)
+                    && self.inputs.typed.expression_category(descriptor.receiver())
+                        == Some(ExpressionCategory::Temporary)
+                    && self.expression(receiver))
         };
         if !known_receiver {
             return false;
@@ -871,8 +879,12 @@ impl Checker<'_, '_> {
         if let UnitSequentialIterationBinding::Name(symbol) = descriptor.binding() {
             self.sequential_elements.remove(symbol);
         }
-        self.has_temporary_for_requiring_anchor |=
-            ok && is_temporary && !self.standalone_scalar_array_for(statement, plan, element_ty);
+        // A reachable `?` needs Refine for this provider's own return cleanup.
+        // A propagation in a sibling loop or nested callable cannot qualify it.
+        self.has_temporary_for_requiring_anchor |= ok
+            && is_temporary
+            && !self.record_temporary_iteration_exits(plan)
+            && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }

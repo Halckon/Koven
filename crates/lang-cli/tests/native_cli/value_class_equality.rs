@@ -47,6 +47,68 @@ fun main(): Unit {
 }
 
 #[test]
+fn equatable_value_classes_preserve_ieee_comparisons_through_nested_fields() {
+    assert_both_native_entries(
+        r#"
+value class Point(val x: Double)
+value class Sample<T>(val reading: T)
+value class Measure(val point: Point, val sample: Sample<Float>)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val plus = Measure(Point(0.0), Sample(0f))
+    val minus = Measure(Point(-0.0), Sample(-0f))
+    val nanF = Measure(Point(0.0), Sample(nanFloat(0f)))
+    val nanD = Measure(Point(nanDouble(0.0)), Sample(0f))
+    if (!same(Point(1.5), Point(1.5)) || same(Point(1.5), Point(2.5))) { error("Double field") }
+    if (plus != minus || !same(plus, minus) || different(plus, minus)) { error("signed zero") }
+    if (nanF == nanF || same(nanF, nanF) || !different(nanF, nanF)) { error("Float NaN") }
+    if (nanD == nanD || same(nanD, nanD) || !different(nanD, nanD)) { error("Double NaN") }
+    println("floating value equality")
+}
+"#,
+        b"floating value equality\n",
+    );
+}
+
+#[test]
+fn equatable_float_fields_compose_with_nullable_scalars_and_inline_enum_payloads() {
+    assert_both_native_entries(
+        r#"
+value class Reading(val x: Double, val id: Int?)
+value class Optional(val x: Double?)
+value class Coordinate(val x: Double)
+enum class Tag { Point(c: Coordinate), Empty }
+value class Tagged(val tag: Tag, val y: Float)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun nan(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val reading = Reading(0.0, 3)
+    if (reading != reading || !same(reading, Reading(-0.0, 3)) ||
+        same(reading, Reading(0.0, null)) || same(reading, Reading(0.0, 4))) { error("optional id") }
+    val missing = Optional(null)
+    val unordered = Optional(nan(0.0))
+    if (missing != missing || !same(missing, Optional(null)) || same(missing, Optional(0.0)) ||
+        !same(Optional(-0.0), Optional(0.0)) || same(unordered, unordered)) { error("optional Double") }
+    val point = Tagged(Tag.Point(Coordinate(0.0)), 1f)
+    val other = Tagged(Tag.Point(Coordinate(nan(0.0))), 1f)
+    if (point != point || !same(point, Tagged(Tag.Point(Coordinate(-0.0)), 1f)) ||
+        same(point, Tagged(Tag.Empty, 1f)) || same(point, Tagged(Tag.Point(Coordinate(0.0)), 2f)) ||
+        same(other, other)) { error("inline value payload") }
+    println("nullable and enum fields")
+}
+"#,
+        b"nullable and enum fields\n",
+    );
+}
+
+#[test]
 fn value_class_equality_keeps_left_value_when_right_reassigns_its_local() {
     let source = r#"
 value class Point(val x: Int, val y: Int)
@@ -186,12 +248,42 @@ fun main(): Unit {
 }
 
 #[test]
+fn copyable_enum_equality_uses_ieee_for_direct_floating_payloads() {
+    assert_both_native_entries(
+        r#"enum class Reading { Pair(x: Float, y: Double), Other(x: Float, y: Double), Empty }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun <T: Equatable> different(x: T, y: T): Boolean = x != y
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main() {
+    val plus = Reading.Pair(0f, 0.0)
+    val minus = Reading.Pair(-0f, -0.0)
+    val nanF = Reading.Pair(nanFloat(0f), 0.0)
+    val nanD = Reading.Pair(0f, nanDouble(0.0))
+    val other = Reading.Other(0f, 0.0)
+    if (plus != minus || !same(plus, minus) || different(plus, minus)) { error("signed zero") }
+    if (nanF == nanF || same(nanF, nanF) || !different(nanF, nanF)) { error("Float NaN") }
+    if (!(nanD != nanD) || same(nanD, nanD) || !different(nanD, nanD)) { error("Double NaN") }
+    if (plus == Reading.Pair(1f, 0.0) || same(plus, Reading.Pair(0f, 1.0))) { error("field") }
+    if (plus == other || !different(plus, other) || same(plus, Reading.Empty) ||
+        Reading.Empty != Reading.Empty) { error("tag") }
+    println("direct floating payloads")
+}
+"#,
+        b"direct floating payloads\n",
+    );
+}
+
+#[test]
 fn copyable_enum_equality_uses_ieee_for_inline_value_class_payloads() {
     assert_both_native_entries(
         r#"value class Measure(val single: Float, val double: Double)
-enum class Reading { Measured(value: Measure), Empty }
+enum class Reading { Measured(value: Measure), Other(value: Measure), Empty }
 
 fun same(left: Reading, right: Reading): Boolean = left == right
+fun <T: Equatable> equal(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
 fun nanFloat(zero: Float): Float = zero / zero
 fun nanDouble(zero: Double): Double = zero / zero
 
@@ -202,10 +294,37 @@ fun main(): Unit {
     val nanD = Reading.Measured(Measure(0f, nanDouble(0.0)))
     if (plus != minus || !same(plus, minus)) { error("signed zero") }
     if (nanF == nanF || !(nanD != nanD) || same(nanD, nanD)) { error("unordered payload") }
+    if (!equal(plus, minus) || different(plus, minus)) { error("bounded signed zero") }
+    if (equal(nanF, nanF) || !different(nanD, nanD)) { error("bounded NaN") }
+    if (equal(plus, Reading.Other(Measure(0f, 0.0))) || equal(plus, Reading.Empty)) {
+        error("same payload type, different tag")
+    }
     println("enum IEEE payload equality")
 }
 "#,
         b"enum IEEE payload equality\n",
+    );
+}
+
+#[test]
+fn equatable_enum_compares_a_floating_value_or_a_distinct_scalar_enum() {
+    assert_both_native_entries(
+        r#"value class Measure(val x: Double)
+enum class Cause { Invalid(offset: Long), Other }
+enum class Mixed { First(item: Measure), Second(cause: Cause), Empty }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val plus = Mixed.First(Measure(0.0))
+    val minus = Mixed.First(Measure(-0.0))
+    if (plus != minus || !same(plus, minus)) { error("measure") }
+    val wide = Mixed.Second(Cause.Invalid(4294967297L))
+    val narrow = Mixed.Second(Cause.Invalid(1L))
+    if (wide == narrow || same(wide, narrow)) { error("offset") }
+    if (same(wide, Mixed.Second(Cause.Other)) || same(wide, plus)) { error("variant") }
+    println("mixed enum")
+}
+"#,
+        b"mixed enum\n",
     );
 }
 
@@ -232,6 +351,83 @@ fun main(): Unit {
 }
 "#,
         b"nested parse error equality\n",
+    );
+}
+
+#[test]
+fn equatable_generic_enum_compares_distinct_nested_payload_layouts() {
+    assert_both_native_entries(
+        r#"import koven.text.ParseError
+import koven.text.parseLong
+
+enum class Status { Count(n: Long), Empty }
+enum class Response<T, E> { Hit(value: T), Miss(error: E) }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun <T: Equatable> different(x: T, y: T): Boolean = x != y
+
+fun main() {
+    val invalid = parseLong("1z")
+    val sameOffset = parseLong("2q")
+    if (invalid != sameOffset || !same(invalid, sameOffset)) { error("same offset") }
+    if (!different(invalid, parseLong("123q")) || same(invalid, parseLong(""))) { error("payload or tag") }
+    if (same(invalid, parseLong("19")) || different(parseLong("19"), parseLong("+19"))) { error("result tag or value") }
+    val wide: Response<Status, ParseError> = Response.Hit(Status.Count(4294967297L))
+    val narrow: Response<Status, ParseError> = Response.Hit(Status.Count(1L))
+    val miss: Response<Status, ParseError> = Response.Miss(ParseError.MissingDigits)
+    if (wide == narrow || same(wide, narrow) || same(wide, miss)) { error("nested variants") }
+    println("bounded enum equality")
+}
+"#,
+        b"bounded enum equality\n",
+    );
+}
+
+#[test]
+fn equatable_value_class_compares_the_concrete_generic_enum_field() {
+    assert_both_native_entries(
+        r#"enum class Tag<T> { Data(value: T, ready: Boolean), Missing }
+value class Reading(val tag: Tag<Long>, val weight: Float)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val a = Reading(Tag.Data(4294967297L, true), 0f)
+    val b = Reading(Tag.Data(4294967297L, true), -0f)
+    if (!same(a, b) || a != b) { error("equal reading") }
+    if (same(a, Reading(Tag.Data(1L, true), 0f))) { error("concrete payload") }
+    if (same(a, Reading(Tag.Data(4294967297L, false), 0f))) { error("second payload") }
+    val missing: Tag<Long> = Tag.Missing
+    if (same(a, Reading(missing, 0f))) { error("different variant") }
+    if (same(a, Reading(b.tag, 1f))) { error("outer sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
+fn equatable_nullable_nominal_fields_compare_presence_before_payloads() {
+    assert_both_native_entries(
+        r#"value class Point(val x: Double)
+value class Cell<T>(val value: T)
+enum class Tag { Code(n: Long), Empty }
+enum class Reading { Found(p: Point), Missing }
+value class Row(val point: Point?, val cell: Cell<Double>?, val tag: Tag?, val reading: Reading?, val flag: Boolean)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val empty = Row(null, null, null, null, true)
+    val one = Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    val equal = Row(Point(-0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    if (!same(empty, empty) || !same(one, equal) || one != equal) { error("equal") }
+    if (same(empty, Row(Point(0.0), null, null, null, true))) { error("presence") }
+    if (same(one, Row(Point(0.0), Cell(3.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false))) { error("cell") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(1L), Reading.Found(Point(1.0)), false))) { error("wide code") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(2.0)), false))) { error("payload") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Missing, false))) { error("variant") }
+    if (same(empty, Row(null, null, null, null, false))) { error("sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
     );
 }
 
@@ -268,8 +464,16 @@ fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
             "Outer.Second(Inner.Empty)",
         ),
         (
-            "enum class Outer { Number(number: Float), Empty }",
-            "Outer.Number(1f)",
+            "enum class Inner { Number(number: Float), Empty }\n\
+             enum class Outer { Nested(value: Inner), Empty }",
+            "Outer.Nested(Inner.Number(1f))",
+            "Outer.Empty",
+        ),
+        (
+            "enum class Inner { Number(number: Long), Empty }\n\
+             enum class Middle { Nested(value: Inner), Empty }\n\
+             enum class Outer { Number(x: Double), Nested(value: Middle), Empty }",
+            "Outer.Number(1.0)",
             "Outer.Empty",
         ),
         (

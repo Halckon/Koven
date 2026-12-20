@@ -7,6 +7,11 @@ initializer Loan。callable 参数为 Shared Loan(Int)，返回元素 T；Unit �
 Unit。operands、render、类型合同、dominance、active loan 和 owning result 登记已一致接入。
 旧 `ContainerGenerate` 的静态 Value(Int) signature 保持，两个路径共用受检分配与生成循环。
 
+[同步列表回调](../archive/specs/1109-synchronous-list-callback-captures.md)复用 `ContainerGenerate` 的静态调用。
+有捕获参数时，私有初始化器依次接收来源的共享借用、按实际顺序传递的标量借用以及索引借用。
+调用方先为可写的 Int 局部建立独立的值，防止变量因初始值相同而共用写入位置。
+验证器核对活动借用和转发顺序。LLVM 按实际元素数调用初始化器，不向普通闭包的环境添加独占槽。
+
 LLVM callable 准备、内联 environment bit storage 和 index storage 位于 loop preheader，
 循环只更新 index、调用 prepared callable 并写入元素槽。pointer 不创建 environment；concrete
 closure 不隐式 clone/retain 或 heap allocation。Unit 零 stride 仍按逻辑索引调用。

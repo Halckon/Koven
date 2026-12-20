@@ -1,0 +1,65 @@
+//! Guide 13：在打开成功之后注入 write 错误，隔离文件与标准流的分类合同。
+
+use std::{fs, process::Command};
+
+use inkwell::targets::FileType;
+
+use super::super::stdout_write::{self, StandardStream};
+use super::*;
+
+#[test]
+fn file_write_classifies_write_errno_before_closing() {
+    let (triple, machine) = crate::llvm::native_target_machine().expect("native target");
+    let context = Context::create();
+    let llvm = context.create_module("file-write");
+    crate::llvm::configure_module(&llvm, &triple, &machine);
+    let size = context.ptr_sized_int_type(&machine.get_target_data(), None);
+    let pointer = context.ptr_type(AddressSpace::default());
+    let write = llvm.add_function(
+        "test_write",
+        size.fn_type(
+            &[context.i32_type().into(), pointer.into(), size.into()],
+            false,
+        ),
+        None,
+    );
+    let helper = |stream| stdout_write::define(&context, &llvm, size, write, stream).unwrap();
+    let files = FileRuntime::define(&context, &llvm, size, helper(StandardStream::Descriptor))
+        .expect("file runtime");
+    llvm.get_function("close")
+        .unwrap()
+        .as_global_value()
+        .set_name("test_close");
+    for (name, function) in [
+        ("file_write", files.write),
+        ("stdout_write", helper(StandardStream::Stdout)),
+        ("stderr_write", helper(StandardStream::Stderr)),
+    ] {
+        function.as_global_value().set_name(name);
+        function.set_linkage(Linkage::External);
+    }
+    llvm.verify().expect("verify file and stream write helpers");
+
+    let directory = crate::native_tests::TestDirectory::create();
+    let object = directory.join("file-write.o");
+    let driver = directory.join("driver.c");
+    let executable = directory.join("file-write");
+    machine
+        .write_to_file(&llvm, FileType::Object, &object)
+        .unwrap();
+    fs::write(&driver, include_str!("write_driver.c")).unwrap();
+    let linked = Command::new(crate::test_support::clang())
+        .args(["-std=c11", "-pthread"])
+        .arg(&object)
+        .arg(&driver)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let result = Command::new(executable)
+        .current_dir(object.parent().unwrap())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}

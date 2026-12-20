@@ -235,6 +235,315 @@ fun main(): Unit {
 }
 
 #[test]
+fn copyable_get_or_null_elvis_preserves_zero_and_evaluates_named_index_once() {
+    assert_both_native_entries(
+        r#"
+fun offset(i: Int): Int { println("index"); return i + 1 }
+fun miss(i: Int): Int { println("fallback"); return i }
+fun main(): Unit {
+    val values = listOf(0, -2)
+    println("${values.getOrNull(-1) ?: -1}")
+    println("${values.getOrNull(1) ?: -1}")
+    println("${values.getOrNull(index = offset(-1)) ?: miss(2)}")
+    println("${values.getOrNull(index = offset(1)) ?: miss(3)}")
+}
+"#,
+        b"-1\n-2\nindex\n0\nindex\nfallback\n3\n",
+    );
+}
+
+#[test]
+fn copyable_integer_elvis_evaluates_operands_once_and_falls_back_on_failure() {
+    assert_both_native_entries(
+        r#"
+fun operand(n: Int): Int { println("operand ${n}"); return n }
+fun miss(n: Int): Int { println("fallback"); return n }
+fun main(): Unit {
+    val hi = 2147483647
+    val lo = -2147483648
+    println("${operand(3).checkedPlus(other = operand(-3)) ?: miss(1)}")
+    println("${operand(hi).checkedPlus(operand(1)) ?: miss(2)}")
+    println("${lo.checkedMinus(1) ?: -1}")
+    println("${hi.checkedTimes(2) ?: -2}")
+    println("${lo.checkedDiv(-1) ?: -3}")
+    println("${7.checkedDiv(0) ?: 8}")
+    println("${lo.checkedRem(-1) ?: -4}")
+    println("${7.checkedRem(0) ?: -5}")
+}
+"#,
+        b"operand 3\noperand -3\n0\noperand 2147483647\noperand 1\nfallback\n2\n-1\n-2\n-3\n8\n0\n-5\n",
+    );
+}
+
+#[test]
+fn copyable_integer_elvis_converts_in_range_and_falls_back_on_overflow() {
+    assert_both_native_entries(
+        r#"
+fun narrow(n: Long): Int = (n.toIntOrNull()) ?: -1
+fun main(): Unit {
+    println("${narrow(0L)} ${narrow(-2L)} ${narrow(2147483647L)} ${narrow(2147483648L)}")
+}
+"#,
+        b"0 -2 2147483647 -1\n",
+    );
+}
+
+#[test]
+fn copyable_conversion_elvis_distinguishes_truncated_zero_from_failed_floats() {
+    assert_both_native_entries(
+        r#"
+fun observe(n: Double): Double { println("read"); return n }
+fun miss(n:Int):Int { println("miss"); return n }
+fun main(): Unit {
+    val nan = 0.0 / 0.0
+    val inf = 1.0 / 0.0
+    println("${observe(-0.0).toIntOrNull() ?: miss(1)}")
+    println("${(observe(-2.9).toIntOrNull()) ?: miss(2)}")
+    println("${observe(nan).toIntOrNull() ?: miss(3)}")
+    println("${observe(2147483648.0).toIntOrNull() ?: miss(4)}")
+    println("${inf.toLongOrNull() ?: -5L} ${(-0.5f).toUIntOrNull() ?: 6u} ${(-1.5f).toULongOrNull() ?: 7uL}")
+}
+"#,
+        b"read\n0\nread\n-2\nread\nmiss\n3\nread\nmiss\n4\n-5 0 7\n",
+    );
+}
+
+#[test]
+fn copyable_conversion_elvis_preserves_valid_code_points_and_lazily_replaces_invalid_ones() {
+    assert_both_native_entries(
+        r#"
+fun observed(n: Int): Int { println("read"); return n }
+fun miss(): Char { println("miss"); return '?' }
+fun decode(code: Int): Char = (observed(code).toCharOrNull()) ?: miss()
+fun main(): Unit {
+    println("${decode(0).code}")
+    println("${decode(1114111).code}")
+    println("${decode(55296)}")
+    println("${decode(1114112)}")
+    println("${decode(-1)}")
+}
+"#,
+        b"read\n0\nread\n1114111\nread\nmiss\n?\nread\nmiss\n?\nread\nmiss\n?\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_releases_the_parent_before_the_selected_fallback() {
+    assert_both_native_entries(
+        r#"
+class User(val score: Int) { deinit() { println("user") } }
+class Parent(val user: User?) { deinit() { println("parent") } }
+fun make(n: Int): Parent {
+    println("make")
+    return if (n == 0) Parent(null) else Parent(User(n))
+}
+fun observed(n: Double): Double { println("convert"); return n }
+fun miss(): Int { println("miss"); return -1 }
+fun score(n: Int, x: Double): Int = ((make(n)).user)?.score ?: ((observed(x).toIntOrNull() ?: miss()))
+fun literal(n: Int): Int = make(n).user?.score ?: ((-2.9).toIntOrNull() ?: -1)
+fun main() {
+    println("${score(9, 1.0)}")
+    println("${score(0, -0.5)}")
+    println("${score(0, 2147483648.0)}")
+    println("${literal(0)}")
+}
+"#,
+        b"make\nparent\nuser\n9\nmake\nparent\nconvert\n0\nmake\nparent\nconvert\nmiss\n-1\nmake\nparent\n-2\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_short_circuits_each_nullable_call_in_source_order() {
+    assert_both_native_entries(
+        r#"
+fun pick(n: Int): Int? { println("pick ${n}"); if (n < 0) { return null }; return n }
+fun miss(n: Int): Int { println("miss"); return n }
+fun choose(a: Int, b: Int): Int = pick(a) ?: pick(b) ?: miss(7)
+fun main() {
+    println("${choose(0, 1)}")
+    println("${choose(-1, 2)}")
+    println("${choose(-1, -2)}")
+}
+"#,
+        b"pick 0\n0\npick -1\npick 2\n2\npick -1\npick -2\nmiss\n7\n",
+    );
+}
+
+#[test]
+fn nested_get_or_null_reads_each_selected_index_once_and_preserves_zero() {
+    assert_both_native_entries(
+        r#"
+fun index(i: Int): Int { println("index ${i}"); return i }
+fun miss(): Int { println("miss"); return -1 }
+fun pick(values: List<Int?>, a: Int, b: Int): Int {
+    return values.getOrNull(index(a)) ?: ((values.getOrNull(index = index(b))) ?: miss())
+}
+fun main() {
+    val values = listOf<Int?>(null, 0, 2)
+    println("${pick(values, 1, 2)}")
+    println("${pick(values, 0, 2)}")
+    println("${pick(values, -1, 0)}")
+    println("${pick(values, 3, 3)}")
+}
+"#,
+        b"index 1\n0\nindex 0\nindex 2\n2\nindex -1\nindex 0\nmiss\n-1\nindex 3\nindex 3\nmiss\n-1\n",
+    );
+}
+
+#[test]
+fn nested_get_or_null_after_checked_division_releases_each_local_borrow() {
+    assert_both_native_entries(
+        r#"
+fun index(i: Int): Int { println("index ${i}"); return i }
+fun main() {
+    val a = arrayOf(4)
+    var b = mutableListOf(0)
+    val first = 0.checkedDiv(1) ?: a.getOrNull(index(0)) ?: b.getOrNull(index(1)) ?: -1
+    val second = 1.checkedDiv(0) ?: ((a)).getOrNull(index(1)) ?: b.getOrNull(index(0)) ?: -1
+    b.add(9)
+    val last = a.getOrNull(-1) ?: b.getOrNull(1) ?: -1
+    println("${first} ${second} ${last}")
+}
+"#,
+        b"index 1\nindex 0\n0 0 9\n",
+    );
+}
+
+#[test]
+fn nested_get_or_null_requires_a_named_receiver_and_non_consuming_index() {
+    assert_unsupported_elvis(&[
+        r#"fun bump(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 0; val xs = listOf(0); val x = 1.checkedDiv(0) ?: xs.getOrNull(bump(&n)) ?: 7; println("${x}") }"#,
+        r#"fun take(own text: String): Int { println(text); return 0 }
+fun main() { val s = "outer"; val xs = listOf(0); val x = 1.checkedDiv(0) ?: xs.getOrNull(take(s)) ?: 7; println("${x}") }"#,
+        r#"fun fresh(inout n: Int): List<Int> { n = n + 1; return listOf(n) }
+fun main() { var n = 0; val x = 1.checkedDiv(0) ?: fresh(&n).getOrNull(0) ?: 7; println("${x}") }"#,
+        r#"fun fresh(): List<Int> = listOf(9)
+fun main() { val x = 1.checkedDiv(0) ?: fresh().getOrNull(0) ?: 7; println("${x}") }"#,
+    ]);
+}
+
+#[test]
+fn nested_scalar_elvis_allows_parameters_along_the_expression_body_fallback_chain() {
+    assert_both_native_entries(
+        r#"
+fun pair(a: Int?, b: Int?, c: Int?): Int = ((a) ?: (((b) ?: c ?: 7)))
+fun main() {
+    println("${pair(0, 1, 2)} ${pair(null, 0, 1)}")
+    println("${pair(null, null, 3)} ${pair(null, null, null)}")
+}
+"#,
+        b"0 0\n3 7\n",
+    );
+}
+
+#[test]
+fn copyable_member_elvis_keeps_mutating_and_moving_fallbacks_outside_scalar_reads() {
+    assert_unsupported_elvis(&[
+        r#"fun miss(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 3; val x = 1.checkedDiv(0) ?: miss(&n); println("${x}") }"#,
+        r#"fun miss(own text: String): Int { println(text); return 7 }
+fun main() { val label = "outer"; val items = listOf(0); println("${items.getOrNull(1) ?: miss(label)}") }"#,
+    ]);
+}
+
+#[test]
+fn nested_scalar_elvis_accepts_the_original_block_return() {
+    assert_both_native_entries(
+        r#"fun blockPair(a: Int?, b: Int?): Int { return a ?: b ?: 7 }
+fun main() { println("${blockPair(null, 2)}") }"#,
+        b"2\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_block_return_cleans_up_after_the_selected_fallback() {
+    assert_both_native_entries(
+        r#"
+class Guard(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun observe(n: Int): Int { println("divide"); return n }
+fun fallback(): Int { println("fallback"); return 7 }
+fun chain(a: Int?, own b: Int?, n: Int, d: Int): Int {
+    val guard = Guard(n)
+    return ((a) ?: ((b) ?: (observe(n).checkedDiv(d) ?: fallback())))
+}
+fun main() {
+    println("${chain(0, 1, 2, 0)}")
+    println("${chain(null, 0, 4, 0)}")
+    println("${chain(null, null, 8, 2)}")
+    println("${chain(null, null, 9, 0)}")
+}
+"#,
+        b"drop 2\n0\ndrop 4\n0\ndivide\ndrop 8\n4\ndivide\nfallback\ndrop 9\n7\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_block_return_matches_the_boolean_expression_body() {
+    assert_both_native_entries(
+        r#"
+fun expr(a: Boolean?, b: Boolean?): Boolean = a ?: b ?: true
+fun choose(borrow a: Boolean?, own b: Boolean?): Boolean { return a ?: b ?: true }
+fun main() {
+    println("${expr(false, true)} ${choose(false, true)}")
+    println("${expr(null, false)} ${choose(null, false)}")
+    println("${expr(null, null)} ${choose(null, null)}")
+}
+"#,
+        b"false false\nfalse false\ntrue true\n",
+    );
+}
+
+#[test]
+fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
+    assert_unsupported_elvis(&[
+        r#"fun id(n: Int): Int = n
+fun wrapped(a: Int?, b: Int?): Int { return id(a ?: b ?: 7) }
+fun main() { println("${wrapped(null, 2)}") }"#,
+        r#"fun local(a: Int?, b: Int?): Int { val x = a ?: b ?: 7; return x }
+fun main() { println("${local(null, 2)}") }"#,
+        r#"fun branch(a: Int?, b: Int?, flag: Boolean): Int { if (flag) return a ?: b ?: 7; return 0 }
+fun main() { println("${branch(null, 2, true)}") }"#,
+        r#"fun sum(a: Int?, b: Int?): Int = 1 + (a ?: b ?: 7)
+fun main() { println("${sum(null, 2)}") }"#,
+        r#"fun bump(inout n: Int): Int { n = n + 1; return n }
+fun main() { var n = 3; val x = 1.checkedDiv(0) ?: (bump(&n).checkedPlus(1) ?: 7); println("${x}") }"#,
+        r#"fun take(own text: String): Int { println(text); return 7 }
+fun main() { val label = "outer"; val x = 1.checkedDiv(0) ?: (1.checkedPlus(take(label)) ?: 7); println("${x}") }"#,
+        r#"class Boxed(val n: Int)
+fun some(boxed: Boxed): Int? = boxed.n
+fun main() { val box = Boxed(3); val x = 1.checkedDiv(0) ?: (some(box) ?: 7); println("${x}") }"#,
+        r#"fun early(n: Int): Int { return n.checkedDiv(0) ?: (n.checkedDiv(1) ?: return 7) }
+fun main() { println("${early(0)}") }"#,
+    ]);
+}
+
+fn assert_unsupported_elvis(programs: &[&str]) {
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    for program in programs {
+        fs::write(&source, program).unwrap();
+        let output = run([OsStr::new("run"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{program}: {output:?}");
+        assert!(stderr.contains("UnsupportedNode"), "{program}: {output:?}");
+        assert!(!stderr.contains("InvalidModel"), "{program}: {output:?}");
+    }
+}
+
+#[test]
+fn copyable_integer_elvis_keeps_an_operand_return_before_the_fallback() {
+    assert_both_native_entries(
+        r#"
+fun observed(n: Int): Int { println("operand ${n}"); return n }
+fun early(i: Int): Int { return observed(i).checkedPlus(return 4) ?: observed(3) }
+fun main() { println("${early(1)}") }
+"#,
+        b"operand 1\n4\n",
+    );
+}
+
+#[test]
 fn copyable_get_or_null_elvis_keeps_the_index_return_and_skips_fallback() {
     assert_both_native_entries(
         r#"

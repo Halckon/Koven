@@ -562,6 +562,20 @@ impl Emitter<'_> {
                 first_index: self.value(*first_index, span)?,
                 second_index: self.value(*second_index, span)?,
             },
+            ROp::ContainerGenerate {
+                container,
+                length,
+                initializer,
+                arguments,
+            } => Operation::ContainerGenerate {
+                container: *container,
+                length: self.value(*length, span)?,
+                initializer: *initializer,
+                arguments: arguments
+                    .iter()
+                    .map(|&s| self.get(s, span))
+                    .collect::<Result<_, _>>()?,
+            },
             ROp::ContainerGenerateBorrowed {
                 container,
                 length,

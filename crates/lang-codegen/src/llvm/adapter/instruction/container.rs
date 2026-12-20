@@ -41,6 +41,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 container,
                 length,
                 initializer,
+                arguments,
             } => {
                 let [result] = results.as_slice() else {
                     return Err(invalid_result_count("container generate", 1, results.len()));
@@ -53,12 +54,24 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                                 "容器 initializer target 未声明".to_owned(),
                             )
                         })?;
+                let arguments = arguments
+                    .iter()
+                    .map(|entity| {
+                        let EntityId::Loan(loan) = *entity else {
+                            return Err(unsupported("static initializer expected a loan"));
+                        };
+                        self.access(PlaceAccess::Loan(loan)).map(Into::into)
+                    })
+                    .collect::<Result<_, _>>()?;
                 let value = container::generate(
                     self.context,
                     self.llvm,
                     &self.builder,
                     self.llvm_function,
-                    initializer,
+                    container::Initializer::Static {
+                        function: initializer,
+                        arguments,
+                    },
                     self.dependencies.type_map,
                     self.dependencies.runtime,
                     *container,

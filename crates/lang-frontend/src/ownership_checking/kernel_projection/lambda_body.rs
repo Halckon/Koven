@@ -119,22 +119,10 @@ impl Builder<'_> {
             Lambda {
                 formed: bytes(span),
                 looped,
-                loops: loops.clone(),
-                input: projection.input,
-                bodies: projection.bodies,
+                loops,
+                projection,
             },
         ));
-        // 嵌套 lambda 的体出错同样属于这些循环的体。
-        self.lambdas
-            .extend(projection.lambdas.into_iter().map(|lambda| {
-                (
-                    block,
-                    Lambda {
-                        loops: loops.clone(),
-                        ..lambda
-                    },
-                )
-            }));
         Ok(())
     }
 

@@ -91,8 +91,8 @@ use lang_frontend::{
     parser::{Expression, Statement},
     source::Span,
     type_checking::{
-        Copyability, ParameterMode, UnitExpressionId, UnitItemId, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        Copyability, ParameterMode, UnitElementPlaceDescriptor, UnitExpressionId, UnitItemId,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -107,6 +107,7 @@ use crate::ssa::{
 
 enum IndexReceiver {
     Other,
+    ElementRead { first_loan: usize },
     GetOrNull { temporary: Option<Slot> },
 }
 
@@ -538,6 +539,43 @@ impl Builder<'_, '_> {
         self.terminate(RTerm::Return(result), span)
     }
 
+    fn lower_element_read_index(
+        &mut self,
+        place: UnitElementPlaceDescriptor,
+        created: &[Slot],
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let exits = self.inputs.index_diverges(place);
+        // The receiver has been evaluated. Without an element access its field
+        // loans must end before the index can move or replace the parent.
+        let loans = if exits {
+            self.end_index_receiver_loans(created, span)?;
+            &[]
+        } else {
+            created
+        };
+        let receiver = if self.inputs.typed.expression_falls_through(place.index()) == Some(true)
+            && self
+                .inputs
+                .typed
+                .expression_falls_through(place.expression())
+                == Some(true)
+        {
+            IndexReceiver::ElementRead {
+                first_loan: self.index_receiver_loans.len(),
+            }
+        } else {
+            IndexReceiver::Other
+        };
+        let index = self.lower_index_with_receiver(place.index().expression(), loans, receiver)?;
+        if index.is_some()
+            && (exits || self.copyability_of(place.element_type()) != Copyability::Copyable)
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(index)
+    }
+
     fn lower_index_with_receiver(
         &mut self,
         index: ExpressionId,
@@ -589,6 +627,24 @@ impl Builder<'_, '_> {
             self.consumed_drops
                 .extend(facts.iter().map(|(index, _, _)| *index));
         } else {
+            // Grouped operands can register several expression IDs for one slot.
+            // Retire only slots actually dropped on this normal edge. A propagation
+            // exit above must leave the success path's pending arguments intact.
+            if matches!(
+                point,
+                UnitDropPoint::CallReturn(_) | UnitDropPoint::AfterBinaryOperands(_)
+            ) {
+                let retired = facts
+                    .iter()
+                    .filter_map(|(_, target, _)| match target {
+                        UnitDropTarget::Temporary(id) => self.temporaries.get(id).copied(),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                if !retired.is_empty() {
+                    self.temporaries.retain(|_, slot| !retired.contains(slot));
+                }
+            }
             self.finish_drops(&facts);
         }
         Ok(())

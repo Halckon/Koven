@@ -275,13 +275,7 @@ impl Builder<'_, '_> {
             || fact.argument() != argument_id
             || fact.witness() != witness
             || witness.expression() != argument_id
-            || witness.entry_index() != 1
-            || descriptor.stable_symbol() != Some(witness.symbol())
-            || descriptor.subject() != witness.subject()
-            || descriptor.source_generation() != Some(witness.source_generation())
-            || descriptor.nullable_type() != witness.nullable_type()
-            || descriptor.inner_type() != witness.inner_type()
-            || descriptor.entries()[1].body() != witness.body()
+            || !nullable_when::matches_non_null_arm(descriptor, witness)
             || source
                 .plan
                 .uses()

@@ -35,6 +35,35 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The inner receiver has a separate loan even while an outer argument is pending.
+    pub(in crate::ssa::refine::subset) fn pending_temporary_receiver(
+        &self,
+        owner: UnitExpressionId,
+        transfer: UnitExpressionId,
+        drop: &UnitDropFact,
+    ) -> bool {
+        let owned = self.inputs.owned;
+        transfer.source_unit() == self.inputs.source_unit
+            && self.inputs.typed.result_propagation(transfer).is_some()
+            && !drop.is_conditional_temporary()
+            && self.pending_call_loans_end_on(transfer.expression())
+            && self
+                .inputs
+                .single_receiver_facts
+                .and_then(|facts| facts.propagating_temporary_receiver(owned, transfer, owner))
+                .is_some_and(|receiver| {
+                    receiver.begin_span() == drop.value_origin()
+                        && owned.call_may_dispatch(receiver.call()) == Some(true)
+                        && self
+                            .inputs
+                            .source_plan
+                            .call_site(self.inputs.source_token, receiver.call())
+                            .is_some_and(|site| {
+                                site.delegation().is_empty() && site.dispatch_key().is_some()
+                            })
+                })
+    }
+
     /// Ordinary control exits end pending call loans before emitting any drops.
     pub(in crate::ssa::refine::subset) fn pending_direct_borrow_temporary(
         &self,
@@ -95,7 +124,7 @@ impl Checker<'_, '_> {
                     })
                 }))
             && self.pending_call_loans_end_on(transfer.expression())
-            && RefineDropIndex::ends_before_drops(
+            && (RefineDropIndex::ends_before_drops(
                 self.inputs.drop_index,
                 [
                     self.inputs.owned.direct_call_loan_ends(),
@@ -104,6 +133,9 @@ impl Checker<'_, '_> {
                 ],
                 transfer,
                 loan,
-            )
+            ) || self.inputs.typed.result_propagation(transfer).is_some()
+                && self.inputs.single_receiver_facts.is_some_and(|facts| {
+                    facts.propagation_ends_argument(self.inputs.owned, transfer, loan)
+                }))
     }
 }

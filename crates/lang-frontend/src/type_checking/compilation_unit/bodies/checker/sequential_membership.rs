@@ -112,7 +112,7 @@ impl BodyChecker<'_> {
         Ok(Some(result))
     }
 
-    fn expression_span(
+    pub(super) fn expression_span(
         &self,
         source: SourceUnitId,
         expression: ExpressionId,

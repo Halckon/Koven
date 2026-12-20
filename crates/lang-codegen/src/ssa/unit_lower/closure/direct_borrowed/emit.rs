@@ -43,8 +43,12 @@ impl Declaration {
         if self.layout.worker != proof.worker {
             return Err(missing());
         }
-        self.variant_body(plan, context, worker)?
-            .emit(context, module, types, None)?;
+        let worker = self.variant_body(plan, context, worker)?;
+        if let Some((constructor, lambda)) = proof.initializer {
+            let initializer = self.initializer_body(plan, context, &worker, constructor, lambda)?;
+            initializer.emit(context, module, types, None)?;
+        }
+        worker.emit(context, module, types, None)?;
         let mut companion = None;
         for hop in &self.hops {
             let helper = plans_by_key.get(&hop.key).ok_or_else(missing)?;
@@ -91,6 +95,88 @@ impl Declaration {
         }
         .emit(context, module, types, None)?;
         Ok(companion)
+    }
+
+    /// Reuse the checked initializer's own body, index parameter and source
+    /// token. The two original captures become the worker's entry parameters.
+    fn initializer_body(
+        &self,
+        plan: &FunctionPlan,
+        context: &PlannedBodyContext<'_>,
+        worker: &Body,
+        constructor: UnitExpressionId,
+        lambda: UnitExpressionId,
+    ) -> Result<Body, LoweringError> {
+        use crate::ssa::lowering_support::callable_instances::CallableKey;
+        let missing = || lowering_error(LoweringErrorKind::MissingFact, worker.span);
+        let id = self.initializer.ok_or_else(missing)?;
+        let token = context
+            .source_plan
+            .runtime_callback(worker.token, constructor)
+            .ok_or_else(missing)?;
+        let init = context
+            .callable_plans
+            .get(&(plan.id, lambda))
+            .ok_or_else(missing)?;
+        let mut route = worker.worker.clone().ok_or_else(missing)?;
+        if !matches!(worker.body, RefineBody::Expression(e) if e == constructor.expression())
+            || context.source_plan.callable(token)
+                != Some(&CallableKey::Lambda {
+                    owner: worker.token,
+                    expression: lambda,
+                })
+            || init.scope != plan.id
+            || init.enclosing.is_some()
+            || init.source_token != worker.token
+            || init.source_unit != worker.source
+            || init.substitutions != worker.substitutions
+            || init.return_type != self.layout.return_type
+            || init.parameter_modes != [ParameterMode::Borrow]
+            || worker.modes != [ParameterMode::Borrow, ParameterMode::Borrow]
+            || init.captures.len() != 2
+            || !worker.parameters.iter().all(|symbol| {
+                init.captures.iter().any(|capture| {
+                    capture.symbol == *symbol
+                        && capture.mode == ClosureCaptureMode::Shared
+                        && capture.effect == ClosureCaptureEffect::Borrow
+                        && capture.borrow_kind == Some(CheckedLoanKind::Shared)
+                })
+            })
+        {
+            return Err(missing());
+        }
+        route.worker = id;
+        Ok(Body {
+            id,
+            source: worker.source,
+            token: worker.token,
+            function_item: None,
+            body: RefineBody::Lambda(RefineThunk {
+                expression: lambda,
+                enclosing: None,
+                result: init.result_expression,
+                body: init.body,
+                environment: None,
+                direct_capture_call: None,
+                captures: Vec::new(),
+            }),
+            parameters: worker
+                .parameters
+                .iter()
+                .chain(&init.parameter_symbols)
+                .copied()
+                .collect(),
+            modes: worker
+                .modes
+                .iter()
+                .chain(&init.parameter_modes)
+                .copied()
+                .collect(),
+            return_type: init.return_type,
+            span: init.span,
+            worker: Some(route),
+            substitutions: init.substitutions.clone(),
+        })
     }
 
     /// The private body of one ordinary function instance (the worker or a helper
@@ -197,6 +283,18 @@ impl Body {
             .ok_or_else(missing)?
             .parameters
             .clone();
+        let callables = if self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.initializer.is_some())
+            && self.function_item.is_some()
+        {
+            let key = context.source_plan.source(self.token).ok_or_else(missing)?;
+            let ordinary = *context.function_ids.get(key).ok_or_else(missing)?;
+            super::super::refine_callables(context.callable_plans, ordinary)
+        } else {
+            BTreeMap::new()
+        };
         let inputs = RefineInputs {
             indexed_borrow_preparation: None,
             direct_capture_worker: self.worker,
@@ -231,7 +329,7 @@ impl Body {
             span: self.span,
             substitutions: &self.substitutions,
             static_self: None,
-            callables: &BTreeMap::new(),
+            callables: &callables,
             guarded_captures: None,
             previous_choices: None,
             mixed_owned_break: None,

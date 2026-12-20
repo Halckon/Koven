@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::ConstructionRootKind,
-    type_checking::{IntrinsicTypeConstructor, UnitConstructionTarget, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        IntrinsicTypeConstructor, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitConstructionTarget, UnitTypeId, UnitTypeKind,
+    },
 };
 
 use super::Checker;
@@ -41,6 +44,44 @@ impl Checker<'_, '_> {
         let ok = valid_payload && self.storage_type_seen(*payload, active);
         active.remove(&ty);
         ok.then_some(*payload)
+    }
+
+    /// A direct field of a named Box payload. The caller chooses a copy or a safe-member loan.
+    pub(in crate::ssa::refine::subset) fn box_field_read_type(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Option<UnitTypeId> {
+        let field = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(expression))?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = field.receiver() else {
+            return None;
+        };
+        if receiver.source_unit() != self.inputs.source_unit {
+            return None;
+        }
+        let access = self.inputs.box_value_access(receiver.expression())?;
+        let root = access.named_owner()?;
+        let ty = self.c(field.ty());
+        if !self.known.contains(&root)
+            || self.symbol_type(root) != Some(access.box_type)
+            || self.expression_type_of(receiver) != Some(access.payload)
+            || self.box_payload(access.box_type) != Some(access.payload)
+            || field.kind() != UnitAggregateProjectionKind::Field
+            || self.expression_type(expression) != Some(ty)
+            || !self.unspecialized(expression)
+        {
+            return None;
+        }
+        let (nominal, _) = self.value_signature(access.payload)?;
+        let index = nominal
+            .fields()
+            .iter()
+            .position(|f| f.symbol() == field.field())?;
+        let valid = self.value_fields(access.payload)?.get(index) == Some(&ty);
+        self.migrated |= valid;
+        valid.then_some(ty)
     }
 
     /// `Box(payload)` constructing a single-owner heap box.

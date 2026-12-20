@@ -678,13 +678,25 @@ public value class TcpStream(private val handle: NetHandle) {
 // 超出部分已丢弃。构造器公开，用户构造的值不受上述约束。
 public value class Datagram(public val count: Int, public val source: SocketAddr, public val truncated: Boolean)
 
-// 受信任入口：共享借用 token 与数组，把整个数组作为一个数据报发往 addr。目标端口 0 在此拒绝、不调用
-// 宿主；宿主只在计数等于数组长度时成功（不补发）。失败的 endpoint 为目标地址。
-private fun netSendDatagram(handle: NetHandle, bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError> {
+// UDP 目标检查先于时限，不调用宿主。保留端口和 scope 的具体诊断。
+private fun netDatagramRejection(family: Int, addr: SocketAddr): String {
     if (addr.port.toInt() == 0) {
-        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
+        return "destination port is 0"
     }
     val rejection = netScopeRejection(addr.ip)
+    if (rejection != "") {
+        return rejection
+    }
+    if (netFamily(addr.ip) != family) {
+        return "invalid argument"
+    }
+    return ""
+}
+
+// 受信任入口：共享借用 token 与数组，把整个数组作为一个数据报发往 addr。
+// 宿主只在计数等于数组长度时成功（不补发）。失败的 endpoint 为目标地址。
+private fun netSendDatagram(handle: NetHandle, family: Int, bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError> {
+    val rejection = netDatagramRejection(family, addr)
     if (rejection != "") {
         return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
     }
@@ -697,14 +709,11 @@ private fun netSendDatagram(handle: NetHandle, bytes: Array<UByte>, addr: Socket
 
 // NET3：同 netSendDatagram，只发送 bytes[start, end)；区间检查先于目标端口 0 与地址族检查，endpoint 仍为
 // 目标地址。
-private fun netSendDatagramRange(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr): Result<Unit, NetError> {
+private fun netSendDatagramRange(handle: NetHandle, family: Int, bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr): Result<Unit, NetError> {
     if (!netRangeValid(bytes.size, start, end)) {
         return Err(netRangeError("UdpSocket.sendTo", addr))
     }
-    if (addr.port.toInt() == 0) {
-        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
-    }
-    val rejection = netScopeRejection(addr.ip)
+    val rejection = netDatagramRejection(family, addr)
     if (rejection != "") {
         return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
     }
@@ -732,7 +741,8 @@ private fun netReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte>, ow
 
 // 未连接 UDP owner（NET2）。与 TcpListener 相同：关闭权只由私有 release token 持有，显式 close 与析构
 // 共享同一 token，宿主 close 至多一次。bind 不设地址复用；IPv6 仅 IPv6。所有操作同步阻塞。
-public value class UdpSocket(private val handle: NetHandle) {
+// 绑定后地址族固定，sendTo 可以在读取时钟、查询描述符之前拒绝不匹配的目标。
+public value class UdpSocket(private val handle: NetHandle, private val family: Int) {
     companion {
         public fun bind(addr: SocketAddr): Result<UdpSocket, NetError> {
             val rejection = netScopeRejection(addr.ip)
@@ -743,7 +753,7 @@ public value class UdpSocket(private val handle: NetHandle) {
             if (fd < 0L) {
                 return Err(netStatusError(fd.toInt(), "UdpSocket.bind", addr))
             }
-            return Ok(UdpSocket(netAdopt(fd)))
+            return Ok(UdpSocket(netAdopt(fd), netFamily(addr.ip)))
         }
     }
 
@@ -752,19 +762,19 @@ public value class UdpSocket(private val handle: NetHandle) {
 
     // 整个数组作为一个数据报；空数组发出零长度数据报。成功不表示对端收到。
     public fun sendTo(bytes: Array<UByte>, addr: SocketAddr): Result<Unit, NetError> =
-        netSendDatagram(this.handle, bytes, addr)
+        netSendDatagram(this.handle, this.family, bytes, addr)
 
     // NET3：把 bytes[start, end) 作为一个数据报；空区间发出零长度数据报。
     public fun sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr): Result<Unit, NetError> =
-        netSendDatagramRange(this.handle, bytes, start, end, addr)
+        netSendDatagramRange(this.handle, this.family, bytes, start, end, addr)
 
-    // NET3：时限内不可写返回 TimedOut，未发出报文；输入错误（目标端口 0、scope）仍为 InvalidInput（先于时限检查）。
+    // NET3：时限内不可写返回 TimedOut，未发出报文；输入错误（目标端口 0、scope、地址族）仍为 InvalidInput（先于时限检查）。
     public fun sendTo(bytes: Array<UByte>, addr: SocketAddr, timeout: Duration): Result<Unit, NetError> =
-        netTimedSendDatagram(this.handle, bytes, 0, bytes.size, addr, timeout.inWholeNanoseconds)
+        netTimedSendDatagram(this.handle, this.family, bytes, 0, bytes.size, addr, timeout.inWholeNanoseconds)
 
     // NET3：区间形态的带时限发送；区间检查同样先于时限。
     public fun sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeout: Duration): Result<Unit, NetError> =
-        netTimedSendDatagram(this.handle, bytes, start, end, addr, timeout.inWholeNanoseconds)
+        netTimedSendDatagram(this.handle, this.family, bytes, start, end, addr, timeout.inWholeNanoseconds)
 
     // 阻塞到取走一个数据报；只写元素，不改长度。count 0 表示空报文，不是 EOF。
     public fun receiveFrom(inout buffer: Array<UByte>): Result<Datagram, NetError> =
@@ -775,7 +785,7 @@ public value class UdpSocket(private val handle: NetHandle) {
         netTimedReceiveDatagram(this.handle, &buffer, timeout.inWholeNanoseconds, "UdpSocket.receiveFrom")
 
     public own fun close(): Result<Unit, NetError> {
-        val (handle) = this
+        val (handle, family) = this
         val status = netClose(handle)
         if (status < 0) {
             return Err(netStatusError(status, "UdpSocket.close", null))
@@ -1002,16 +1012,13 @@ private fun netTimedReceiveDatagram(handle: NetHandle, inout buffer: Array<UByte
 }
 
 // SPEC-1044：带时限的 UdpSocket.sendTo（整数组以 [0, size) 调用）。规则顺序同 netSendDatagramRange：区间、
-// 目标端口 0、scope 都先于时限检查；之后非正时长立即 TimedOut、不调用宿主。空区间不短路：UDP 照常发出
+// 目标端口 0、scope、地址族都先于时限检查；之后非正时长立即 TimedOut、不调用宿主。空区间不短路：UDP 照常发出
 // 零长度数据报（同无时限形态），所以空区间也要等可写、也会超时。到期时未发出报文。
-private fun netTimedSendDatagram(handle: NetHandle, bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> {
+private fun netTimedSendDatagram(handle: NetHandle, family: Int, bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeoutNanos: Long): Result<Unit, NetError> {
     if (!netRangeValid(bytes.size, start, end)) {
         return Err(netRangeError("UdpSocket.sendTo", addr))
     }
-    if (addr.port.toInt() == 0) {
-        return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, "destination port is 0"))
-    }
-    val rejection = netScopeRejection(addr.ip)
+    val rejection = netDatagramRejection(family, addr)
     if (rejection != "") {
         return Err(NetError(NetErrorKind.InvalidInput, "UdpSocket.sendTo", addr, rejection))
     }

@@ -882,10 +882,12 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                     rejection.sources.slice(origin),
                     Ok(&fixture.text[expected.0..expected.1])
                 );
-                assert_eq!(
-                    rejection.report.stages,
-                    [("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)]
-                );
+                let stages: &[(&str, usize)] = match fixture.stage {
+                    "types" => &[("parse", 0), ("names", 0), ("types", 1)],
+                    "ownership" => &[("parse", 0), ("names", 0), ("types", 0), ("ownership", 1)],
+                    other => panic!("unexpected rejection stage {other}"),
+                };
+                assert_eq!(rejection.report.stages, stages);
             }
             Ok(source) => {
                 assert_eq!(
@@ -895,6 +897,27 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                 );
                 source.assert_frontend_clean();
                 assert!(matches!(&source.products, OwnedProducts::Basic(..)));
+                if fixture.name == "borrow-root" {
+                    // The original shared formal now branches on the loan at this exact span.
+                    let (program, _) = source
+                        .lower_entry(source.declaration("entry", SymbolKind::Function))
+                        .expect("borrowed class presence");
+                    verify_program(&program).unwrap();
+                    let f = function(&source, &program, "entry");
+                    let term = f
+                        .block(f.entry_block().unwrap())
+                        .unwrap()
+                        .terminator
+                        .as_ref()
+                        .unwrap();
+                    assert!(matches!(
+                        term.kind,
+                        TerminatorKind::NullableLoanBranch { .. }
+                    ));
+                    let span = term.origin.span();
+                    assert_eq!((span.start(), span.end()), expected);
+                    continue;
+                }
                 let error = source
                     .lower_entry(source.declaration("entry", SymbolKind::Function))
                     .err()

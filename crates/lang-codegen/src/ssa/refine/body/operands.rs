@@ -33,6 +33,11 @@ impl ROp {
                 vec![*source]
             }
             Self::ClosureConstruct { captures, .. } => captures.clone(),
+            Self::ContainerGenerate {
+                length, arguments, ..
+            } => std::iter::once(*length)
+                .chain(arguments.iter().copied())
+                .collect(),
             Self::CallableInvokeView { view, arguments } => std::iter::once(*view)
                 .chain(arguments.iter().copied())
                 .collect(),

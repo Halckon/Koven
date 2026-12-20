@@ -116,14 +116,17 @@ pub(super) fn build_inner<'a>(
     builder.block = Some(entry);
     let unit_return = builder.is_unit(inputs.return_type);
     if let RefineBody::Lambda(thunk) = &inputs.body {
-        if inputs.partial_resource.is_some()
-            || inputs.loop_resource.is_some()
-            || inputs.direct_capture_worker.is_some()
-        {
+        if inputs.partial_resource.is_some() || inputs.loop_resource.is_some() {
             return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
         }
-        builder.bind_thunk_entry(thunk, entities)?;
+        if inputs.direct_capture_worker.is_some() {
+            builder.bind_direct_worker_parameters(entities)?;
+            builder.drops(UnitDropPoint::LambdaEntry(thunk.expression))?;
+        } else {
+            builder.bind_thunk_entry(thunk, entities)?;
+        }
         builder.lower_thunk_body(thunk, unit_return)?;
+        builder.check_direct_worker_uses()?;
         builder.check_all_drops_consumed()?;
         builder.finish_owner_plan()?;
         builder.finish_checked_edge_receipts()?;
@@ -216,15 +219,7 @@ pub(super) fn build_inner<'a>(
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
-    if builder
-        .direct_capture_worker
-        .as_ref()
-        .is_some_and(|worker| {
-            worker.invokes != worker.emitted || worker.forwards.keys().ne(worker.forwarded.iter())
-        })
-    {
-        return Err(error(LoweringErrorKind::MissingFact, inputs.span));
-    }
+    builder.check_direct_worker_uses()?;
     if let Some(mixed) = &builder.mixed_loop_cleanup {
         mixed.finish(inputs.span)?;
     }

@@ -201,8 +201,10 @@ pub(in crate::ssa::refine::build) mod receiver {
                                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                             if self.move_only(receiver_ty) {
                                 self.deliver(expression);
+                                slot
+                            } else {
+                                self.snapshot_binding_if_name(expression, slot)?
                             }
-                            slot
                         }
                         OwnerRef::This(_) => {
                             let slot = self.this_value_of(receiver_ty, span)?;

@@ -220,7 +220,7 @@ fn original_owned_opaque_callable_has_no_executable_entry_abi() {
 }
 
 #[test]
-fn pending_named_callable_source_checks_distinguish_argument_transport() {
+fn pending_named_callable_unit_borrow_retains_the_invoked_owner() {
     // The Borrow cases leave the evaluated owner intact. Ownership-consuming
     // variants now fail in the frontend before any lowering input is available.
     for conditional in [false, true] {
@@ -237,16 +237,33 @@ fn pending_named_callable_source_checks_distinguish_argument_transport() {
             "fun read(xs: List<Int>) {{}}\nfun consume(g: move (Unit) -> Unit) {{}}\n{prelude}fun run({parameter}own xs: List<Int>) {{\nval f: move (Unit) -> Unit = move {{ arg -> read(xs) }}\nval used = f({body}) }}"
         );
         let unit = UnitSource::analyze("pending-callee.ko", &source).unwrap();
-        unit.assert_frontend_clean();
-        let Err(error) = unit.lower_entry(unit.declaration("run", SymbolKind::Function)) else {
-            panic!("unsupported callable input unexpectedly lowered: {body}");
-        };
-        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+        let (program, entry) = verified(&unit);
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let mut calls = run
+            .instructions
+            .iter()
+            .filter_map(|inst| match &inst.operation {
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } if matches!(arguments.as_slice(), [EntityId::Loan(_)]) => Some(*callable),
+                _ => None,
+            });
+        let owner = calls
+            .next()
+            .expect("invoke the closure with one borrowed Unit");
+        assert!(calls.next().is_none());
         assert_eq!(
-            unit.sources()
-                .slice(error.span.expect("exact rejected operand")),
-            Ok("arg"),
-            "{body}"
+            run.instructions
+                .iter()
+                .filter(|inst| inst.operation == Operation::Drop { owner })
+                .count(),
+            1,
+            "retire the invoked closure after the argument loan, including across the join"
         );
     }
 }

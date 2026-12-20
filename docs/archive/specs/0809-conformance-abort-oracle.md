@@ -8,7 +8,7 @@
 | 所属 Phase | 6 |
 | 基点 | `736d80353503ffa6a0e1d02b987bc7ebd10d7d10` |
 | 路线图 | [V2](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0355](0355-abort-output.md)、[SPEC-0567](../../specs/active/0567-v1-release-evidence.md) |
+| 前置 Spec | [SPEC-0355](0355-abort-output.md)、[SPEC-0567](0567-v1-release-evidence.md) |
 
 ## 合同
 

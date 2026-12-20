@@ -49,7 +49,9 @@ fn representation_arguments<'a>(
         })
 }
 
-fn layout_components(nominal: &UnitNominalSignature) -> impl Iterator<Item = UnitTypeId> + '_ {
+pub(super) fn layout_components(
+    nominal: &UnitNominalSignature,
+) -> impl Iterator<Item = UnitTypeId> + '_ {
     nominal.fields().iter().map(|field| field.ty()).chain(
         nominal
             .enum_cases()

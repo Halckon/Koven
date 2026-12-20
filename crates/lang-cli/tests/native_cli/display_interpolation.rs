@@ -1,6 +1,41 @@
 use super::assert_both_native_entries;
 
 #[test]
+fn result_propagation_short_circuits_nested_interpolation_and_closes_guard() {
+    assert_both_native_entries(
+        r#"class Guard(val mode: Int) { deinit() { println("closed ${this.mode}") } }
+fun number(mode: Int): Result<Int, String> {
+    println("number")
+    if (mode == 1) { return Err("bad number ${mode}") }
+    return Ok(42)
+}
+fun text(mode: Int): Result<String, String> {
+    println("text")
+    if (mode == 2) { return Err("bad text ${mode}") }
+    return Ok("ready".clone())
+}
+fun suffix(): String { println("suffix"); return "!" }
+fun format(mode: Int): Result<String, String> {
+    val guard = Guard(mode)
+    return Ok("value=${if (mode == 3) 7 else number(mode)?}, ${"text=${text(mode)?}"}${suffix()}")
+}
+fun show(mode: Int): Unit {
+    val result = format(mode)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println("error: " + result.error)
+    }
+}
+fun main(): Unit { show(0); show(1); show(2); show(3) }
+"#,
+        b"number\ntext\nsuffix\nclosed 0\nvalue=42, text=ready!\n\
+          number\nclosed 1\nerror: bad number 1\n\
+          number\ntext\nclosed 2\nerror: bad text 2\n\
+          text\nsuffix\nclosed 3\nvalue=7, text=ready!\n",
+    );
+}
+
+#[test]
 fn active_result_error_display_borrows_for_each_interpolation() {
     assert_both_native_entries(
         include_str!("../fixtures/active-result-error-display-0751/repeated-display.ko"),

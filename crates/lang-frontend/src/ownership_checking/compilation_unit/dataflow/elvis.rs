@@ -141,24 +141,42 @@ impl Checker<'_> {
             }) || self.is_explicit_receiver_field_replace(call.expression())?))
     }
 
-    /// SPEC-0964: an unselected Elvis whose left operand is a direct call temporary of
-    /// a MoveOnly nullable type. The backend retires the wrapper itself; the planner
-    /// still gives each edge its branch-exit cleanup of the bindings it leaves dead.
-    pub(super) fn owned_call_elvis(
+    /// A fallback may contain the last use of a binding. The path skipping it
+    /// must release that binding before the planner intersects the two states.
+    pub(super) fn elvis_branch_cleanup(
         &self,
         expression: ExpressionId,
         mut left: ExpressionId,
+        mut right: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
         let Some(result) = self.typed.expression_type(self.unit_expression(expression)) else {
             return Ok(false);
         };
-        if self.typed.copyability(result) != Copyability::MoveOnly
-            || self
-                .typed
-                .expression_type(self.unit_expression(left))
-                .and_then(|ty| self.typed.types().get(ty))
-                != Some(&UnitTypeKind::Nullable(result))
+        if self
+            .typed
+            .expression_type(self.unit_expression(left))
+            .and_then(|ty| self.typed.types().get(ty))
+            != Some(&UnitTypeKind::Nullable(result))
         {
+            return Ok(false);
+        }
+        // In a Copyable chain the inner lookup borrows its receiver only on a miss.
+        let copyability = self.typed.copyability(result);
+        if copyability == Copyability::Copyable {
+            let expressions = self.parsed.ast().expressions();
+            while let Expression::Group { expression } = expressions.get(right)?.payload() {
+                right = *expression;
+            }
+            return Ok(matches!(
+                expressions.get(right)?.payload(),
+                Expression::Binary {
+                    operator: crate::parser::BinaryOperator::Elvis,
+                    ..
+                }
+            ));
+        }
+        // SPEC-0964: the backend itself retires a MoveOnly call temporary.
+        if copyability != Copyability::MoveOnly {
             return Ok(false);
         }
         while let Expression::Group { expression } =

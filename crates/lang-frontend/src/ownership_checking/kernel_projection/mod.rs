@@ -50,7 +50,7 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝。
 pub struct Projection {
     input: Input,
-    /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
+    /// 直接嵌套的 lambda 体，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
     /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
     bodies: Vec<(BlockId, BlockId)>,
@@ -79,9 +79,8 @@ struct Lambda {
     looped: bool,
     /// 形成处词法外层的循环头（外层输入中的块），由内向外。
     loops: Vec<BlockId>,
-    input: Input,
-    /// 体内各循环的（循环头，循环体入口），见 [`Projection::bodies`]。
-    bodies: Vec<(BlockId, BlockId)>,
+    /// 保留体内各 lambda 所属的调用层级，每层独立判定哪些捕获形成成功。
+    projection: Projection,
 }
 
 /// 一个循环：continue 目标、break 目标及进入循环体前的作用域深度。
@@ -140,7 +139,7 @@ struct Builder<'a> {
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
-    /// 已投影的 lambda 体的内核输入（闭包捕获 L3），含其中嵌套的 lambda 体，各带形成处所在的块。
+    /// 直接嵌套的 lambda 体的投影（闭包捕获 L3），各带形成处所在的块。
     lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
     owned_captures: Vec<LocalId>,
@@ -379,7 +378,7 @@ impl<'a> Builder<'a> {
             .collect();
         // lambda 体的槽同样是本函数的所有权效果。
         let tracked =
-            self.locals.len() + lambdas.iter().map(|l| l.input.locals.len()).sum::<usize>();
+            self.locals.len() + lambdas.iter().map(|l| l.projection.tracked).sum::<usize>();
         Ok(Projection {
             input: Input {
                 source_len: self.text.len(),
@@ -484,6 +483,7 @@ impl Builder<'_> {
             Op::CallSharedFieldOwn { arguments, .. } => {
                 arguments.iter().any(|argument| guarded(&argument.local))
             }
+            Op::ThreadCapture { .. } => false,
             Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
             Op::MoveComponent { place, .. } => guarded(&place.local),
         }

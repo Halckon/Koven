@@ -8,7 +8,7 @@
 | 基点 | 已验收候选树 `6200db81a1aeb6af9f8046fc241e5701294833d6`（未提交的本地候选树，无法直接检出；本账本随交付提交 [`86839206bf`](https://github.com/Halckon/Koven/commit/86839206bf6b16629a5d39d119d3bffa966ee109) 入库） |
 | 所属 Phase | Phase 6 门禁，观察 Phase 0–3 的诊断 |
 | V2 决策 | [D16 Z9](../../proposals/v1-freeze-decisions.md#z9-一致性矩阵的形态v2) |
-| 前置 Spec | [SPEC-0567](../../specs/active/0567-v1-release-evidence.md) |
+| 前置 Spec | [SPEC-0567](0567-v1-release-evidence.md) |
 
 ## 交付
 
@@ -26,5 +26,5 @@
   36 条普通命令通过新门禁，原始归档经离线复算仍为 18/18。源码、目标输出、能力计数保持一致。
 - Python 定向门禁 23 项通过。旧比较器可放过同号错位，补丁后拒绝；测试涵盖重复诊断、错误源文件、
   项目包头偏移、错退出状态、逆序范围及超出源文件的列。上一份完整工作树的未迁移账本也通过离线复算。
-- D16 Z9 中的目标期望与未实现登记分离、内部诊断元数据迁移继续按 [SPEC-0567](../../specs/active/0567-v1-release-evidence.md) 跟踪。
+- D16 Z9 中的目标期望与未实现登记分离、内部诊断元数据迁移继续按 [SPEC-0567](0567-v1-release-evidence.md) 跟踪。
   正式双宿主 CI 待验。

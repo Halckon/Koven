@@ -126,6 +126,35 @@ fn checked(
     (sources, single, unit)
 }
 
+#[test]
+fn trusted_range_initializer_lends_the_element_of_the_captured_receiver() {
+    use lang_frontend::ownership_checking::{LoanKind, UnitClosureCaptureSource};
+
+    let (sources, single, unit) = checked(
+        "borrow fun <T, R> View<T>.collect(transform: (T) -> R): List<R> = \
+         List<R>(this.size) { index -> transform(this[index]) }",
+    );
+    for owned in [single, unit] {
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let receiver = owned
+            .captures()
+            .iter()
+            .find(|capture| sources.slice(capture.reference_span()).unwrap() == "this")
+            .expect("initializer borrows the actual extension receiver");
+        assert_eq!(receiver.borrow_kind(), Some(LoanKind::Shared));
+        let UnitClosureCaptureSource::Symbol(symbol) = receiver.source() else {
+            panic!("expected a receiver symbol")
+        };
+        assert!(owned.loans().iter().any(|loan| {
+            loan.kind() == LoanKind::Shared
+                && matches!(loan.target(), UnitLoanTarget::Place(place)
+                if place.root() == symbol && place.as_terminal_element_path().is_some())
+        }));
+        assert!(owned.borrow_results().bindings().is_empty());
+        assert!(owned.validate().is_ok());
+    }
+}
+
 const RECEIVERS: &str = "borrow fun <T> List<T>.prefix(count: Int): View<T> from this = rangeView(this, 0, count)\nborrow fun <T> View<T>.prefix(count: Int): View<T> from this = rangeView(this, 0, count)\n";
 
 #[test]
