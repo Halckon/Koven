@@ -132,12 +132,12 @@ pub(crate) fn emit_link_and_run(source_name: &str, text: &str, entry_name: &str)
             &object,
         )
         .expect("accepted source must emit a native object");
-    let linked = Command::new(crate::test_support::clang())
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("system clang must launch");
+    let mut link = Command::new(crate::test_support::clang());
+    link.arg(&object).arg("-o").arg(&executable);
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = link.output().expect("system clang must launch");
     assert!(linked.status.success(), "{linked:?}");
     Command::new(&executable)
         .output()
@@ -186,12 +186,12 @@ fn standard_println_links_and_writes_exact_utf8_stdout() {
             &object,
         )
         .expect("standard println must emit an object");
-    let linked = Command::new(crate::test_support::clang())
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("system clang must launch");
+    let mut link = Command::new(crate::test_support::clang());
+    link.arg(&object).arg("-o").arg(&executable);
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = link.output().expect("system clang must launch");
     assert!(linked.status.success(), "{linked:?}");
     let run = Command::new(&executable)
         .output()
@@ -451,12 +451,12 @@ fn move_only_rc_payload_borrow_call_links_runs_and_releases_once() {
             &object,
         )
         .expect("MoveOnly Rc payload Borrow must emit an object");
-    let linked = Command::new(crate::test_support::clang())
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("system clang must launch");
+    let mut link = Command::new(crate::test_support::clang());
+    link.arg(&object).arg("-o").arg(&executable);
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = link.output().expect("system clang must launch");
     assert!(linked.status.success(), "{linked:?}");
     let run = Command::new(&executable)
         .output()
@@ -509,12 +509,12 @@ fn nullable_class_box_and_rc_sources_link_run_and_release() {
             &object,
         )
         .expect("nullable class, Box, and Rc source must emit an object");
-    let linked = Command::new(crate::test_support::clang())
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("system clang must launch");
+    let mut link = Command::new(crate::test_support::clang());
+    link.arg(&object).arg("-o").arg(&executable);
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = link.output().expect("system clang must launch");
     assert!(linked.status.success(), "{linked:?}");
     let run = Command::new(&executable)
         .output()
@@ -848,12 +848,12 @@ fn nominal_enum_box_source_emits_links_and_runs() {
             &object,
         )
         .expect("nominal source must emit an object");
-    let linked = Command::new(crate::test_support::clang())
-        .arg(&object)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .expect("system clang must launch");
+    let mut link = Command::new(crate::test_support::clang());
+    link.arg(&object).arg("-o").arg(&executable);
+    if cfg!(target_os = "linux") {
+        link.arg("-lm");
+    }
+    let linked = link.output().expect("system clang must launch");
     assert!(linked.status.success(), "{linked:?}");
     let run = Command::new(&executable)
         .output()
