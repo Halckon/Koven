@@ -925,6 +925,9 @@ subgraph Gactive["现行 active"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
   S1045["S1045<br/>NET3 主机名解析超时"]
+  S1078["S1078<br/>V2 持有借用与字段前缀的移出判定"]
+  S1080["S1080<br/>V2 选择闭包的捕获来源与借用结束"]
+  S1088["S1088<br/>V2 字段复制与后续嵌套实参的次序"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2494,6 +2497,7 @@ S1048 --> S1061
 S1048 --> S1064
 S1048 --> S1079
 S1049 --> S1058
+S1049 --> S1080
 S1054 --> S1066
 S1054 --> S1068
 S1054 --> S1073
@@ -2506,8 +2510,12 @@ S1061 --> S1070
 S1061 --> S1079
 S1064 --> S1070
 S1068 --> S1073
+S1068 --> S1078
 S1070 --> S1079
 S1070 --> S1086
+S1073 --> S1078
+S1073 --> S1088
+S1078 --> S1088
 S1079 --> S1086
 S1083 --> S1046
 S1083 --> S1049
@@ -3432,6 +3440,9 @@ S1083 --> S1054
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
 | SPEC-1045 | active | [1045-net3-resolve-timeout.md](../../specs/active/1045-net3-resolve-timeout.md) |
+| SPEC-1078 | active | [1078-v2-held-field-prefix.md](../../specs/active/1078-v2-held-field-prefix.md) |
+| SPEC-1080 | active | [1080-v2-selected-capture.md](../../specs/active/1080-v2-selected-capture.md) |
+| SPEC-1088 | active | [1088-v2-field-copy-order.md](../../specs/active/1088-v2-field-copy-order.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

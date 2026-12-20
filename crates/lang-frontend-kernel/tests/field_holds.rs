@@ -43,6 +43,7 @@ fn place(field: Option<FieldPlace>, start: usize) -> Argument {
 
 fn open(borrow: usize, at: Option<usize>, start: usize) -> Op {
     Op::BorrowOpen {
+        tail: Box::default(),
         borrow,
         kind: BorrowKind::Shared,
         source: place(at.map(field), start),
@@ -229,6 +230,7 @@ fn field_hold_sources_are_well_formed() {
     let mut foreign = field(LEFT);
     foreign.field.owner = 1;
     let source = Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
         kind: BorrowKind::Shared,
         source: place(Some(foreign), 11),
@@ -241,6 +243,7 @@ fn field_hold_sources_are_well_formed() {
     let mut inline = field(LEFT);
     inline.access = FieldAccess::Inline;
     let source = Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
         kind: BorrowKind::Shared,
         source: place(Some(inline), 11),
@@ -267,6 +270,7 @@ fn field_hold_sources_are_well_formed() {
     assert!(invalid(input(
         vec![
             Op::BorrowOpen {
+                tail: Box::default(),
                 borrow: 0,
                 kind: BorrowKind::Shared,
                 source: flagged
@@ -284,6 +288,7 @@ fn a_field_can_be_an_iteration_source_but_not_a_reserved_receiver() {
         let mut flow = input(
             vec![
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
                     source: Argument {
                         name: Some(source.span),

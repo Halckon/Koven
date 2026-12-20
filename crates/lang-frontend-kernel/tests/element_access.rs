@@ -263,6 +263,7 @@ fn live_root_loans_conflict_with_element_access_until_closed() {
             1,
             Statement {
                 op: Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
                     source,
                     kind,
@@ -297,6 +298,7 @@ fn a_hidden_element_hold_reports_the_argument_on_conflict_and_the_name_when_move
     let statements = &mut flow.blocks[0].statements;
     statements[1] = Statement {
         op: Op::BorrowOpen {
+            tail: Box::default(),
             borrow: 0,
             source: argument(capture, None),
             kind: BorrowKind::Exclusive,
@@ -305,6 +307,7 @@ fn a_hidden_element_hold_reports_the_argument_on_conflict_and_the_name_when_move
     };
     statements.push(Statement {
         op: Op::BorrowOpen {
+            tail: Box::default(),
             borrow: 1,
             source: argument(ROOT_NAME, None),
             kind: BorrowKind::Shared,
@@ -398,6 +401,7 @@ fn a_rejected_rhs_prevents_both_permission_and_live_loan_errors_at_the_target() 
         3,
         Statement {
             op: Op::BorrowOpen {
+                tail: Box::default(),
                 borrow: 0,
                 kind: BorrowKind::Shared,
                 source: argument(open, None),
@@ -508,11 +512,13 @@ fn only_writes_and_non_receiver_call_arguments_can_carry_elements() {
             to: 0,
         },
         Op::MoveComponent {
+            tail: Box::default(),
             place,
             element: true,
         },
         Op::Escape(place),
         Op::BorrowOpen {
+            tail: Box::default(),
             borrow: 0,
             source: place,
             kind: BorrowKind::Shared,
@@ -610,6 +616,7 @@ fn element_moves_do_not_attempt_to_transfer_borrowed_roots_or_bypass_live_holds(
         1,
         Statement {
             op: Op::BorrowOpen {
+                tail: Box::default(),
                 borrow: 0,
                 source: argument(open, None),
                 kind: BorrowKind::Shared,

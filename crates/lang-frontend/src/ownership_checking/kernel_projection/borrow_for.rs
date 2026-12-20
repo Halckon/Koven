@@ -92,7 +92,8 @@ impl Builder<'_> {
             self.push(Op::BorrowUse(loan), use_at);
             return Ok(None);
         }
-        self.open_provider(value, inner, self.chain_span(inner)?, at)
+        // 读取定位到末级字段，持有冲突的来源则包含整个迭代表达式的括号。
+        self.open_provider(value, source, self.return_read_span(inner)?, at)
     }
 
     /// carrier 调用作 source（`for (x in take(xs, 2))`、`xs.take(2)`）：先求值调用，再在来源字段链的
@@ -132,7 +133,11 @@ impl Builder<'_> {
         let (local, field, deep) = match value {
             Val::Place(local, _) => {
                 let field = self.first_field(chain)?;
-                (local, field, self.folds_deeper(chain, field)?)
+                (
+                    local,
+                    field,
+                    self.folds_deeper(chain, field)?.then_some(chain),
+                )
             }
             Val::Loan(loan, use_at) => {
                 self.push(Op::BorrowUse(loan), use_at);
@@ -161,10 +166,12 @@ impl Builder<'_> {
             receiver: false,
             name: Some(origin),
         };
+        let tail = self.field_tail(deep, field)?;
         self.push(
             Op::BorrowOpen {
                 borrow,
                 source,
+                tail,
                 kind: BorrowKind::IterationSource,
             },
             at,

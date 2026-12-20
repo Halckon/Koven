@@ -191,6 +191,7 @@ fn only_call_arguments_carry_the_receiver_flag() {
             }],
             vec![
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
                     kind: BorrowKind::Shared,
                     source: argument(22, receiver),

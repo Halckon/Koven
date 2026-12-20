@@ -42,6 +42,7 @@ fn arg(local: usize, pos: usize) -> Argument {
 fn open(borrow: usize, local: usize, pos: usize, exclusive: bool) -> (Op, usize) {
     (
         Op::BorrowOpen {
+            tail: Box::default(),
             borrow,
             source: arg(local, pos),
             kind: if exclusive {

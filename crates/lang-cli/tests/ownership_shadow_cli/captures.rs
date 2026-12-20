@@ -1,4 +1,4 @@
-//! SPEC-1049：复用 refine-extended 的 CB-03，区分拥有式实参的前端检查和可执行的对照组。
+//! CB-01 与 CB-03 的捕获和逃逸。区分影子开关下的前端对照与可执行样例。
 
 use super::{Command, SHADOW, TestDirectory, assert_only_report_added, check_both, fs, stderr};
 
@@ -12,12 +12,30 @@ fn agreement(functions: usize) -> String {
     )
 }
 
-fn check_owned(source: &str, rejection: Option<(&str, &str, &str)>) {
+#[test]
+fn selected_callbacks_are_compared_without_changing_the_escape_diagnostic() {
+    check_capture(
+        include_str!(
+            "../../../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko"
+        ),
+        4,
+        None,
+    );
+    check_capture(
+        include_str!(
+            "../../../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_escape_rejected.ko"
+        ),
+        3,
+        Some(("L0137", "11:12-11:20", "9:31-9:42")),
+    );
+}
+
+fn check_capture(source: &str, functions: usize, rejection: Option<(&str, &str, &str)>) {
     let (off, on) = check_both(source);
     let diagnostic = stderr(&off);
     assert_eq!(
         assert_only_report_added(&off, &on),
-        agreement(2),
+        agreement(functions),
         "{source}"
     );
     let Some((code, primary, origin)) = rejection else {
@@ -38,13 +56,14 @@ fn check_owned(source: &str, rejection: Option<(&str, &str, &str)>) {
 
 #[test]
 fn owned_callback_copies_a_scalar_but_moves_the_resource_at_its_first_capture() {
-    check_owned(
+    check_capture(
         include_str!("../fixtures/ownership-shadow/cb03_owned_sync_scalar.ko"),
+        2,
         None,
     );
-    check_owned(RESOURCE, None);
+    check_capture(RESOURCE, 2, None);
     // L0131 的先前移动标签由前端给出。影子在此只核对拒绝码和完整主区间。
-    check_owned(REUSE, Some(("L0131", "12:22-12:27", "9:9-9:14")));
+    check_capture(REUSE, 2, Some(("L0131", "12:22-12:27", "9:9-9:14")));
 }
 
 #[test]
@@ -55,10 +74,11 @@ fn only_a_live_loan_of_the_captured_token_conflicts_with_the_move() {
             "val other = Token(20)\n    borrow val held = other\n    val result =",
         )
         .replace("${token.value}", "${held.value}");
-    check_owned(&distinct, None);
+    check_capture(&distinct, 2, None);
     // 只交换借用来源。这里固定前端的 borrow 标签，投影中是否提供来源另作断言。
-    check_owned(
+    check_capture(
         &distinct.replace("held = other", "held = token"),
+        2,
         Some(("L0135", "11:9-11:14", "8:5-8:11")),
     );
 }

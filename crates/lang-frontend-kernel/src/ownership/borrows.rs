@@ -1,9 +1,9 @@
 //! 跨语句借用（借用局部，共享或独占）。终止点由宿主放置，内核只校验开闭序列并检查冲突。
 //!
 //! 持有表与可用性表同构：每个借用局部为 Present（持有）、Empty（未持有）或 Maybe，合流取上界。
-//! 借用局部借整根或根的一级字段。存在持有或可能持有、且与之重叠的借用局部时，排他访问（整根的
+//! 借用局部借整根或字段链。存在持有或可能持有、且与之重叠的借用局部时，排他访问（整根的
 //! 移动、替换、Own 或 Inout 实参与关闭存储，Inout 字段实参与字段写入）报告 `LOAN_CONFLICT`，主区间
-//! 是冲突访问，label 是 BorrowOpen 的区间。整根与任一字段重叠，同一字段（按声明区间）与自身重叠。
+//! 是冲突访问，label 是 BorrowOpen 的来源区间。整根与任一字段重叠，字段链按声明路径比较前缀。
 //! 下标分离仅在调用内有效；对照跨语句持有时，元素访问按其容器根判定重叠。
 //!
 //! 独占持有（闭包捕获提案 L0）只借本函数局部的整根（Guide 07：mutating closure 只写本函数的局部
@@ -13,13 +13,22 @@
 use super::slots::{Availability, Slots, set_slot};
 use super::{FlowEvent, FlowState};
 use crate::Failure;
-use crate::input::{Argument, BorrowId, BorrowKind, Input, LocalId, Op, Root, Span, Statement};
+use crate::input::{
+    Argument, BorrowId, BorrowKind, FieldPlace, Input, LocalId, Op, Root, Span, Statement,
+};
 
 /// 每个借用局部的根、所借字段的声明区间（`None` 为整根）、BorrowOpen 区间与持有种类，按编号排列。
 pub(super) type Roots = std::rc::Rc<[Hold]>;
 
 /// 借用局部所借的 place、开启区间与持有种类。
-pub(crate) type Hold = (LocalId, Option<Span>, Span, BorrowKind);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Hold {
+    local: LocalId,
+    field: Option<Span>,
+    tail: Box<[Span]>,
+    open: Span,
+    kind: BorrowKind,
+}
 
 /// 一次访问：被访问的根、字段声明区间（`None` 为整根）与访问区间。
 type Access = (LocalId, Option<Span>, Span);
@@ -55,6 +64,7 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
         match statement.op {
             Op::BorrowOpen {
                 borrow,
+                ref tail,
                 source:
                     Argument {
                         local,
@@ -101,7 +111,13 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
                 }
                 let place = field.map(|place| place.field.span);
                 if opened[borrow]
-                    .replace((local, place, origin, kind))
+                    .replace(Hold {
+                        local,
+                        field: place,
+                        tail: tail.iter().map(|p| p.field.span).collect(),
+                        open: origin,
+                        kind,
+                    })
                     .is_some()
                 {
                     return Err(Failure::Invalid("借用局部须恰有一处开启"));
@@ -133,6 +149,27 @@ pub(super) fn conflicts(
     if state.roots.is_empty() {
         return false;
     }
+    // 先交付 RHS，再独占赋值目标。即使是同槽赋值，RHS 移出失败仍定位在右侧。
+    // 不可用与借用根无权移出的诊断由 visit_block 的正常移交路径给出。
+    if let Op::ReplaceFrom { source, .. } = stmt.op {
+        let local = source.local;
+        let copy = super::copyable(input, local);
+        let (open, priority) = holder(state, local, None, &[], copy);
+        if state.values[local] != Availability::Present
+            || !copy && !priority && input.locals[local].root != Root::Owned
+        {
+            return false;
+        }
+        if let Some(open) = open {
+            emit(FlowEvent::Rejected((
+                source.span,
+                local,
+                "LOAN_CONFLICT",
+                Some(open),
+            )));
+            return true;
+        }
+    }
     let mut conflicted = false;
     let exclusive = exclusive_accesses(input, &stmt.op, stmt.span);
     let shared = shared_accesses(input, &stmt.op, stmt.span);
@@ -140,7 +177,18 @@ pub(super) fn conflicts(
     for ((local, place, span), only_exclusive) in
         accesses.chain(shared.into_iter().map(|access| (access, true)))
     {
-        if let (Some(open), _) = holder(state, local, place, only_exclusive) {
+        let tail = match &stmt.op {
+            Op::MoveComponent { tail, .. } => tail.as_ref(),
+            _ => &[],
+        };
+        if let (Some(open), priority) = holder(state, local, place, tail, only_exclusive) {
+            // 与 check_call 一致，借用根上的字段先报无权移出。预留接收者和迭代来源仍先查冲突。
+            if !priority
+                && matches!(stmt.op, Op::MoveComponent { element: false, .. })
+                && input.locals[local].root != Root::Owned
+            {
+                continue;
+            }
             conflicted = true;
             emit(FlowEvent::Rejected((
                 span,
@@ -167,6 +215,7 @@ pub(super) fn transfer(
             borrow,
             source,
             kind,
+            ..
         } => {
             // 与 Inout 实参相同，不可写先于不可用。
             if kind == BorrowKind::Exclusive
@@ -202,13 +251,7 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
             vec![whole(*local, at)]
         }
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![whole(*from, at)],
-        Op::ReplaceFrom { source, to } => {
-            let mut accesses = vec![whole(*to, at)];
-            if source.local != *to && !copy(source.local) {
-                accesses.push(whole(source.local, source.span));
-            }
-            accesses
-        }
+        Op::ReplaceFrom { source, to } => vec![whole(*to, source.name.unwrap_or(at))],
         // 逃逸只是检查点，不访问 place。
         Op::Escape(_) => Vec::new(),
         Op::Write(place) | Op::MoveComponent { place, .. } => vec![(
@@ -231,16 +274,13 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
     }
 }
 
-/// 只与独占持有冲突的共享读取：Copyable 局部的移交与复制来源，以及共享借用局部的开启。
+/// 只与独占持有冲突的共享读取。替换来源在 conflicts 中先于目标检查。
 fn shared_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
     let copy = |local: LocalId| super::copyable(input, local);
     match op {
         Op::Move(local) | Op::MoveCapture(local) if copy(*local) => vec![(*local, None, at)],
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } if copy(*from) => {
             vec![(*from, None, at)]
-        }
-        Op::ReplaceFrom { source, to } if source.local != *to && copy(source.local) => {
-            vec![(source.local, None, source.span)]
         }
         Op::BorrowOpen {
             source,
@@ -267,18 +307,24 @@ pub(super) fn holder(
     state: &FlowState,
     local: LocalId,
     place: Option<Span>,
+    tail: &[FieldPlace],
     only_exclusive: bool,
 ) -> (Option<Span>, bool) {
     let mut first: Option<Span> = None;
     let mut priority = false;
-    for (&(root, field, open, kind), &held) in state.roots.iter().zip(state.held.iter()) {
-        if root == local
-            && (kind == BorrowKind::Exclusive || !only_exclusive)
+    for (loan, &held) in state.roots.iter().zip(state.held.iter()) {
+        if loan.local == local
+            && (loan.kind == BorrowKind::Exclusive || !only_exclusive)
             && held != Availability::Empty
-            && (place.is_none() || field.is_none() || field == place)
+            && (place.is_none() || loan.field.is_none() || loan.field == place)
+            // 两边中较短的路径耗尽时仍是前缀。只有首个不同的声明才能分离访问。
+            && loan.tail.iter().zip(tail).all(|(left, right)| *left == right.field.span)
         {
-            first = Some(first.map_or(open, |prior| prior.min(open)));
-            priority |= matches!(kind, BorrowKind::Reserved | BorrowKind::IterationSource);
+            first = Some(first.map_or(loan.open, |prior| prior.min(loan.open)));
+            priority |= matches!(
+                loan.kind,
+                BorrowKind::Reserved | BorrowKind::IterationSource
+            );
         }
     }
     (first, priority)

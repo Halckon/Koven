@@ -265,19 +265,32 @@ fn validate_component(input: &Input, place: Argument, span: Span) -> Result<(), 
 
 /// 调用实参、写入与借用局部来源的字段身份：同一声明在同一所属类型中只占一个身份与一种可写规则，重叠判定按身份相等进行。
 fn validate_argument_fields(input: &Input) -> Result<(), Failure> {
-    let fields: Vec<FieldPlace> = input
-        .blocks
-        .iter()
-        .flat_map(|block| &block.statements)
-        .flat_map(|statement| match &statement.op {
-            Op::CallUnit { arguments, .. } => arguments.as_slice(),
-            Op::Write(place)
-            | Op::MoveComponent { place, .. }
-            | Op::BorrowOpen { source: place, .. } => std::slice::from_ref(place),
-            _ => &[],
-        })
-        .filter_map(|argument| argument.field)
-        .collect();
+    let mut fields = Vec::new();
+    for statement in input.blocks.iter().flat_map(|block| &block.statements) {
+        match &statement.op {
+            Op::CallUnit { arguments, .. } => {
+                fields.extend(arguments.iter().filter_map(|a| a.field))
+            }
+            Op::Write(place) => fields.extend(place.field),
+            Op::MoveComponent { place, tail, .. }
+            | Op::BorrowOpen {
+                source: place,
+                tail,
+                ..
+            } => {
+                fields.extend(place.field);
+                let mut owner = place.field.map(|p| p.field.ty);
+                for next in tail {
+                    if owner != Some(next.field.owner) {
+                        return Err(Failure::Invalid("字段路径与前一级类型不一致"));
+                    }
+                    fields.push(*next);
+                    owner = Some(next.field.ty);
+                }
+            }
+            _ => {}
+        }
+    }
     if fields.is_empty() {
         return Ok(());
     }
@@ -369,6 +382,13 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     {
                         return Err(Failure::Invalid("资源赋值 RHS 源码区间无效"));
                     }
+                    if source.name.is_some_and(|target| {
+                        target.start < statement.span.start
+                            || target.start >= target.end
+                            || target.end > source.span.start
+                    }) {
+                        return Err(Failure::Invalid("资源赋值目标名称区间无效"));
+                    }
                 }
                 Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                     let (Some(source), Some(target)) =
@@ -444,7 +464,11 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 }
                 Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
                 Op::Write(place) => validate_write(input, place, statement.span)?,
-                Op::MoveComponent { place, element } => {
+                Op::MoveComponent {
+                    place,
+                    ref tail,
+                    element,
+                } => {
                     if element && place.field.is_some() {
                         return Err(Failure::Invalid("a moved element has no field"));
                     }
@@ -452,6 +476,14 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("invalid moved element root span"));
                     }
                     validate_component(input, place, statement.span)?;
+                    // 移动专属分量的每一级拥有者都不能可复制。越界身份由字段表统一拒绝。
+                    if place.field.iter().chain(tail.iter()).any(|p| {
+                        [p.field.owner, p.field.ty]
+                            .into_iter()
+                            .any(|ty| input.types.get(ty) == Some(&TypeClass::Copyable))
+                    }) {
+                        return Err(Failure::Invalid("不能把复制字段投影为分量移出"));
+                    }
                 }
                 Op::Escape(place) => {
                     if place.field.is_some() {

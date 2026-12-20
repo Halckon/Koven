@@ -37,6 +37,7 @@ fn arg(local: usize, pos: usize) -> Argument {
 fn open(borrow: usize, pos: usize) -> (Op, usize) {
     (
         Op::BorrowOpen {
+            tail: Box::default(),
             borrow,
             kind: BorrowKind::Shared,
             source: arg(H, pos),
@@ -212,6 +213,37 @@ fn b3_every_exclusive_access_to_the_root_conflicts_only_while_held() {
 }
 
 #[test]
+fn a_replacement_distinguishes_the_target_name_from_its_rhs() {
+    let replace = |name| {
+        let mut flow = input(vec![block(
+            &[
+                (Op::Init(H), 1),
+                (Op::Init(G), 2),
+                open(0, 10),
+                (
+                    Op::ReplaceFrom {
+                        source: Argument {
+                            name: Some(name),
+                            ..arg(G, 24)
+                        },
+                        to: H,
+                    },
+                    20,
+                ),
+                (Op::BorrowClose(0), 30),
+            ],
+            Edge::Return,
+        )]);
+        flow.blocks[0].statements[3].span.end = 25;
+        check_flow(flow)
+    };
+    assert_eq!(replace(at(20)), conflict(20, 10));
+    for invalid in [at(19), Span { start: 20, end: 20 }, at(24)] {
+        assert!(matches!(replace(invalid), Err(Failure::Invalid(_))));
+    }
+}
+
+#[test]
 fn closing_the_root_storage_while_held_conflicts() {
     let mut ops = input(vec![block(
         &[
@@ -219,6 +251,7 @@ fn closing_the_root_storage_while_held_conflicts() {
             (Op::Init(SCOPED), 2),
             (
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
                     kind: BorrowKind::Shared,
                     source: arg(SCOPED, 10),
@@ -448,6 +481,7 @@ fn malformed_open_close_sequences_are_host_errors() {
             Op::BorrowUse(borrow),
             Op::BorrowClose(borrow),
             Op::BorrowOpen {
+                tail: Box::default(),
                 borrow,
                 kind: BorrowKind::Shared,
                 source: arg(H, 10),

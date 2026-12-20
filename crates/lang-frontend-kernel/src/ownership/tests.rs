@@ -351,6 +351,7 @@ fn move_in_one_arm_reaches_every_argument_mode_after_join() {
 // 入口借用槽 0，跨块持有至调用结束。两个实参中仅第二个固定为 Own。
 fn held_call(first: usize, mode: Mode, second: usize) -> Input {
     let open = Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
         source: Argument {
             local: 0,
@@ -719,6 +720,7 @@ fn t2_held_slots_count_as_independent_worklist_updates() {
             let mut expected = Vec::new();
             for borrow in 0..holds {
                 let open = Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow,
                     source: Argument {
                         local: 0,

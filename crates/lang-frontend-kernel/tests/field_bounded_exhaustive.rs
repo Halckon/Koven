@@ -226,6 +226,7 @@ fn input(steps: &[Step]) -> Input {
             Step::Open(borrow, place, exclusive) => {
                 open[*borrow] = true;
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: *borrow,
                     kind: if *exclusive {
                         BorrowKind::Exclusive

@@ -501,15 +501,19 @@ fn borrow_calls_inside_lambda_bodies_are_judged() {
             None,
         ),
         ("fun f(own a: Res) { run({ look(view(a)) }) }", None),
-        // 体内移出被借用的捕获（活跃借用下内核报 LOAN_CONFLICT、同主区间；借用结束后报 MOVE_BORROWED）
-        // 或局部（L0135）。
+        // 共享捕获本身无移出权限（L0133），普通持有不改变这一点。
+        // lambda 的 own 形参和体内局部拥有该值，活跃借用才使移出冲突（L0135）。
         (
             "fun f(own a: Res) { run({ borrow val l0 = view(a); eat(a); look(l0) }) }",
-            Some(("LOAN_CONFLICT", 55)),
+            Some(("MOVE_BORROWED", 55)),
         ),
         (
             "fun f(own a: Res) { run({ borrow val l0 = view(a); look(l0); eat(a) }) }",
             Some(("MOVE_BORROWED", 65)),
+        ),
+        (
+            "fun f() { applyo { q -> borrow val l0 = view(q); eat(q); look(l0) } }",
+            Some(("LOAN_CONFLICT", 53)),
         ),
         (
             "fun f() { run({ val q = Res(1); borrow val l0 = view(q); eat(q); look(l0) }) }",

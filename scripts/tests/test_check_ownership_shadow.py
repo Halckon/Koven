@@ -160,6 +160,19 @@ class CheckTest(unittest.TestCase):
         totals.frontend_unsupported = 1
         self.assertTrue(gate.coverage_failures(totals))
 
+    def test_selected_closure_functions_cannot_be_excluded_again(self):
+        totals, _ = self.run_gate(a=AGREE)
+        totals.agree = gate.MIN_AGREEMENTS
+        root = "scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_"
+        totals.exclusions = [
+            (f"{root}{suffix}.ko", name, "general: closure local used outside a call")
+            for suffix, name in (("escape_rejected", "escape"), ("repeat", "probe"))
+        ]
+        failures = gate.coverage_failures(totals)
+        self.assertEqual([row.split(":")[0] for row in failures],
+                         [path for path, _, _ in totals.exclusions])
+        self.assertGreaterEqual(gate.MIN_AGREEMENTS, 2361)
+
     def test_new_agreements_cannot_replace_a_file_that_lost_its_comparison(self):
         added = (f"ownership-shadow: functions={gate.MIN_AGREEMENTS} agree={gate.MIN_AGREEMENTS} "
                  "divergences=0 out_of_scope=0 frontend_unsupported=0\n")

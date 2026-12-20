@@ -206,7 +206,7 @@ fn visit_block(
             continue;
         }
         // 分量移出在冲突之后先要求根可用，再按分量与根的种类拒绝；被拒绝的移出视为未发生。
-        if let Op::MoveComponent { place, element } = stmt.op {
+        if let Op::MoveComponent { place, element, .. } = stmt.op {
             let unavailable = state.values[place.local] != Availability::Present;
             let code = if unavailable {
                 "MOVE_UNAVAILABLE"

@@ -19,6 +19,30 @@ use lang_frontend_kernel::input::{
 };
 
 impl Builder<'_> {
+    /// 先前的字段链实参在此处仍持有目标。若右值另有跟踪值的求值，ReplaceFresh 无法
+    /// 判定它是否已失败，保留该类嵌套写入的原范围外边界。
+    pub(super) fn replace_fresh(
+        &mut self,
+        to: LocalId,
+        value: ExpressionId,
+        name: Span,
+    ) -> Result<(), String> {
+        if self
+            .pending
+            .iter()
+            .flat_map(|frame| &frame.held)
+            .any(|&id| {
+                let loan = &self.loans[id];
+                loan.open && loan.root == to && loan.deep.is_some()
+            })
+            && self.touches(value)?
+        {
+            return Err("general: operand touches a root reserved by the same call".into());
+        }
+        self.push(Op::ReplaceFresh(to), name);
+        Ok(())
+    }
+
     /// `target` 为跟踪槽的一级字段时投影这次写入并返回 true；其余形状返回 false，由调用方沿用原有处理。
     pub(super) fn write_field(
         &mut self,
@@ -107,7 +131,7 @@ impl Builder<'_> {
         if self
             .loans
             .iter()
-            .any(|loan| loan.open && loan.root == local && loan.deep)
+            .any(|loan| loan.open && loan.root == local && loan.deep.is_some())
         {
             return Err("general: nested field write under a deeper borrow".into());
         }

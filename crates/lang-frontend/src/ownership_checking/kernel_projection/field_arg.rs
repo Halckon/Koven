@@ -10,13 +10,100 @@ use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{ClassifierKind, Expression, Item, NameMarker, VariableKind},
-    type_checking::{NominalKind, UnitAggregateProjectionKind, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        Copyability, ExpressionCategory, NominalKind, ParameterMode, UnitAggregateProjectionKind,
+        UnitCallArgumentDescriptor, UnitTypeId, UnitTypeKind,
+    },
 };
 use lang_frontend_kernel::input::{
     Argument, Field, FieldAccess, FieldPlace, LocalId, Mode, Parameter, Root, Span, TypeClass,
 };
 
+/// 额外的 Borrow 实参事实。借用调用可延续其实际来源，可空包装只读取源字段。
+pub(super) enum BorrowOperand {
+    Call(ExpressionId, UnitTypeId),
+    NullableField,
+}
+
 impl Builder<'_> {
+    /// 同轮选中的 Borrow 形参若要求把可复制字段 T 包装为 T?，实际借用的是临时包装。
+    /// 只按已解析的纯字段链处理；普通借用、借用调用和元素转换沿用各自的投影。
+    pub(super) fn borrow_operand(
+        &self,
+        value: ExpressionId,
+        binding: UnitCallArgumentDescriptor,
+        free_call: Option<ExpressionId>,
+    ) -> Result<Option<BorrowOperand>, String> {
+        if binding.mode() != ParameterMode::Borrow {
+            return Ok(None);
+        }
+        let typed = self.src.typed;
+        let parameter = binding.parameter_type();
+        if binding.category() == ExpressionCategory::Place
+            && let Some(UnitTypeKind::Nullable(payload)) = typed.types().get(parameter)
+            && typed.expression_type(self.src.id(value)) == Some(*payload)
+            && typed.copyability(*payload) == Copyability::Copyable
+            && matches!(
+                self.src.expression(self.ungroup(value)?)?.payload(),
+                Expression::Member { safe: false, .. }
+            )
+            && self.chain_root(value)?.is_some()
+        {
+            return Ok(Some(BorrowOperand::NullableField));
+        }
+        Ok(free_call.map(|call| BorrowOperand::Call(call, parameter)))
+    }
+
+    /// 有前序整根交付或重叠的普通独占时，源字段的读取必定被拒绝。交由同一次调用
+    /// 按前缀检查，用末级名称标记拒绝。其余读取当场结束，不能为后续实参保留源字段。
+    pub(super) fn read_nullable_field(
+        &mut self,
+        inner: ExpressionId,
+        parameters: &mut Vec<Parameter>,
+        taken: &mut Vec<Argument>,
+    ) -> Result<bool, String> {
+        let Some((local, _)) = self.member_root(inner)? else {
+            return Ok(false);
+        };
+        let first = self
+            .first_field(inner)?
+            .ok_or("general: unproven nullable field")?;
+        self.field_tail(Some(inner), Some(first))?;
+        let at = self.return_read_span(inner)?;
+        let reserved = self
+            .pending
+            .last()
+            .is_some_and(|frame| frame.reserved_receiver);
+        let blocked = parameters
+            .iter()
+            .zip(taken.iter())
+            .skip(usize::from(reserved))
+            .any(|(param, arg)| {
+                arg.local == local
+                    && (super::takes_whole_root(param, arg)
+                        && self.types[param.ty] != TypeClass::Copyable
+                        || param.mode == Mode::Inout
+                            && arg.field.is_none_or(|p| p.field.span == first.field.span))
+            });
+        if blocked {
+            parameters.push(Parameter {
+                ty: first.field.ty,
+                mode: Mode::Shared,
+            });
+            taken.push(Argument {
+                local,
+                span: at,
+                field: Some(first),
+                element: None,
+                receiver: false,
+                name: Some(at),
+            });
+        } else {
+            self.read(local, at);
+        }
+        Ok(true)
+    }
+
     /// 部分移出一定失败，不交付根，也不阻止后续操作数的瞬时读取。
     pub(super) fn rejected_field_move(&self, param: &Parameter, arg: &Argument) -> bool {
         param.mode == Mode::Own
@@ -33,7 +120,7 @@ impl Builder<'_> {
         self.field_place(expr, false)
     }
 
-    /// 调用实参允许名称根外的透明括号，例如 `(h).left`。写入和借用局部保留原直接名称要求。
+    /// 调用实参和字段链前缀允许名称根外的透明括号，例如 `(h).left`。写入仍要求直接名称。
     pub(super) fn field_place(
         &mut self,
         expr: ExpressionId,
@@ -81,6 +168,52 @@ impl Builder<'_> {
             end: span.end,
         };
         Ok(Some((local, FieldPlace { field, access }, at)))
+    }
+
+    /// 补齐持有或分量移出的字段声明路径。一级字段已由 field_place 核对，从第二级开始逐项
+    /// 绑定实际 receiver 的实例化类型。声明来自其他文件时不能用名称或使用位置代替其身份。
+    pub(super) fn field_tail(
+        &mut self,
+        chain: Option<ExpressionId>,
+        first: Option<FieldPlace>,
+    ) -> Result<Box<[FieldPlace]>, String> {
+        let (Some(mut member), Some(_)) = (chain, first) else {
+            return Ok(Box::default());
+        };
+        let mut tail = Vec::new();
+        member = self.ungroup(member)?;
+        while let Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } = self.src.expression(member)?.payload()
+        {
+            let receiver = *receiver;
+            let inner = self.ungroup(receiver)?;
+            if matches!(self.src.expression(inner)?.payload(), Expression::Name) {
+                break;
+            }
+            let (symbol, declaration, ty) = self
+                .projected_field(member)
+                .ok_or("general: unresolved field path")?;
+            let owner = self
+                .src
+                .typed
+                .expression_type(self.src.id(receiver))
+                .ok_or("general: unresolved field path owner")?;
+            let access = self
+                .field_access(owner, symbol, declaration)?
+                .ok_or("general: unproven field path")?;
+            let field = Field {
+                owner: self.type_index(owner, self.class_of(owner)?),
+                ty: self.type_index(ty, self.class_of(ty)?),
+                span: bytes(declaration),
+            };
+            tail.push(FieldPlace { field, access });
+            member = inner;
+        }
+        tail.reverse();
+        Ok(tail.into_boxed_slice())
     }
 
     /// `expr` 是字段投影时返回字段符号、声明区间与字段类型；字段声明须属于本输入的源码，enum 变体

@@ -9,7 +9,7 @@ use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     parser::{Expression, Statement},
-    type_checking::{ParameterMode, UnitCallReceiverOrigin},
+    type_checking::{ParameterMode, UnitCallReceiverOrigin, UnitStatementId},
 };
 use lang_frontend_kernel::input::{
     Argument, BorrowKind, Mode, Op, Parameter, Root, Span, TypeClass,
@@ -387,8 +387,9 @@ impl Builder<'_> {
                         open: true,
                         field: None,
                         // 捕获按整根持有，与前端相同。
-                        deep: false,
+                        deep: None,
                         closure: Some(ClosureHold {
+                            lambda,
                             roots: roots.clone(),
                             declared: span.start,
                             exclusive: capture.exclusive,
@@ -411,6 +412,7 @@ impl Builder<'_> {
                         Op::BorrowOpen {
                             borrow,
                             source,
+                            tail: Box::default(),
                             kind,
                         },
                         span,
@@ -448,6 +450,13 @@ impl Builder<'_> {
             let called = nodes.iter().any(|(_, call)| {
                 matches!(call.payload(), Expression::Call { callee, .. } if *callee == id)
             });
+            // 只有具名二选一的两次已解析引用获准移交。实际投影仍须证明每条消费路径。
+            if self
+                .selection
+                .is_some_and(|choice| choice.leaves.contains(&id))
+            {
+                continue;
+            }
             if !called && !borrowed.contains(&id) && !escaping.contains(&id) {
                 return Err("general: closure local used outside a call".into());
             }
@@ -518,11 +527,15 @@ impl Builder<'_> {
     /// 前端按路径、按表达式放置 ASAP 关闭点，宿主只在语句之后关闭；二者不同的写法报告范围外：
     /// - 最后一次提到 `a` 的语句也提到捕获的根（`val y = a() + gi(x)`、`if (c) { a() } else { pi(x) }`、
     ///   循环内 `a(); pi(x); break`）：同一语句中 `a` 之后的访问前端接受；
-    /// - 声明之后、该语句之前的语句含 `return` 且提到捕获的根（`if (c) { pi(x); return }; a()`）：
+    /// - 声明之后、该语句之前的语句含提前退出且提到捕获的根（`if (c) { pi(x); return }; a()`）：
     ///   提前退出的路径上 `a` 已不 live。
     ///
     /// 其余对根的访问要么在关闭之后，要么在每条路径上都先于 `a` 的使用，冲突与前端相同。
-    fn check_closure_close(&self, hold: &ClosureHold, done: &[StatementId]) -> Result<(), String> {
+    pub(super) fn check_closure_close(
+        &self,
+        hold: &ClosureHold,
+        done: &[StatementId],
+    ) -> Result<(), String> {
         let Some((&last, earlier)) = done.split_last() else {
             return Ok(());
         };
@@ -541,22 +554,42 @@ impl Builder<'_> {
             return Err("general: closure's last use shares a statement with its captures".into());
         }
         for &id in earlier {
-            if after(id)? && touches(id)? && self.returns_within(id)? {
-                return Err("general: early return touches a closure's captures".into());
+            if after(id)? && touches(id)? && self.exits_within(id)? {
+                return Err("general: early exit touches a closure's captures".into());
             }
         }
         Ok(())
     }
 
-    /// 语句中是否含 `return`。
-    fn returns_within(&self, id: StatementId) -> Result<bool, String> {
+    /// 无正常出口的循环也会绕过最后使用点，但它的语句类型仍是 Unit。
+    pub(super) fn has_nonreturning_loop(&self, span: crate::source::Span) -> bool {
+        self.src.ast.statements().iter().any(|(id, node)| {
+            span.start() <= node.span().start()
+                && node.span().end() <= span.end()
+                && self
+                    .src
+                    .typed
+                    .loop_falls_through(UnitStatementId::new(self.src.unit, id))
+                    == Some(false)
+        })
+    }
+
+    /// 返回、传播和不返回的调用都可能绕过闭包的最后使用点。
+    fn exits_within(&self, id: StatementId) -> Result<bool, String> {
         let span = self.src.statement(id)?.span();
-        Ok(self.src.ast.expressions().iter().any(|(_, node)| {
+        for (expr, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
-            matches!(node.payload(), Expression::Return { .. })
-                && span.start() <= inner.start()
+            if span.start() <= inner.start()
                 && inner.end() <= span.end()
-        }))
+                && (matches!(
+                    node.payload(),
+                    Expression::Return { .. } | Expression::Propagate { .. }
+                ) || self.diverges(expr)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(self.has_nonreturning_loop(span))
     }
 }
 

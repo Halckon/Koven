@@ -86,7 +86,7 @@ pub enum BorrowKind {
     Exclusive,
     /// 外层调用的两阶段 Inout 接收者，在嵌套实参求值期间预留整根。
     Reserved,
-    /// 借用式 for 在循环期间保护的来源，允许整根或一级字段。
+    /// 借用式 for 在循环期间保护的来源，允许整根或字段链。
     IterationSource,
 }
 
@@ -110,7 +110,7 @@ pub struct Parameter {
     pub mode: Mode,
 }
 
-/// 已解析的一级字段声明，字段身份由声明区间 `span` 与所属类型共同确定。
+/// 已解析的字段声明，字段身份由声明区间 `span` 与所属类型共同确定。
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
     /// 所属的实例化类型与字段实例化后的类型，均为 types 中的索引。
@@ -121,10 +121,10 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 调用实参所访问的一级字段及其可写规则。
+/// 字段路径中的一级及其可写规则。
 #[derive(Clone, Copy, Debug)]
 pub struct FieldPlace {
-    /// 被访问的一级字段。
+    /// 被访问的字段。
     pub field: Field,
     /// 该字段的可写规则。
     pub access: FieldAccess,
@@ -213,6 +213,7 @@ pub struct Argument {
     /// 名称处判定根可用（L0131），不可变（L0134）与冲突（L0135）才标在 `span`（`&` 起）；根不可用时
     /// 内核报在这里，且先于不可变判定（SPEC-0976）。元素赋值目标、元素移出与
     /// 相应共享读取用整个 `xs[i]` 作 `span`，根名 `xs` 落在区间内。借用开启时记录冲突来源区间。
+    /// ReplaceFrom 的操作数另以此记录赋值目标名称，来源读取仍在 `span`。
     pub name: Option<Span>,
 }
 
@@ -287,8 +288,8 @@ pub enum Op {
         /// `Argument::receiver`（不可变 handle 的可写性）独立。
         reserved_receiver: bool,
     },
-    /// 建立借用局部：对 `source` 根（或其一级字段）的借用持续到 BorrowClose。派生借用由宿主折算到
-    /// 同一根与字段。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
+    /// 建立借用局部：对 `source` 根或字段链的借用持续到 BorrowClose。派生借用由宿主折算到
+    /// 同一根与路径。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
     /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
     /// 整根共享保留若不指定冲突来源（`source.name`），其开启冲突与后续冲突来源
     /// 均使用整个语句区间，可用性检查仍在 `source.span`。
@@ -297,6 +298,8 @@ pub enum Op {
         borrow: BorrowId,
         /// 所借的根或字段。
         source: Argument,
+        /// 一级字段之后的声明路径，按从根到叶的次序。空路径无需分配。
+        tail: Box<[FieldPlace]>,
         /// 宿主根据已选中的调用、循环或借用绑定提供的持有种类。
         kind: BorrowKind,
     },
@@ -308,14 +311,13 @@ pub enum Op {
     /// 宿主先行投影右值，语句区间覆盖整个赋值。元素目标须提供根名，先检查根可用性。
     /// 可写性同 Inout 实参，写入与持有中借用不能冲突，不改变根的可用性。只由 `check_flow` 检查。
     Write(Argument),
-    /// 从移动专属聚合中移出分量（字段或元素）的尝试（剩余分组 6）。Guide 08、12 禁止部分移动：先判定
-    /// 与持有中借用局部的冲突（前端 L0135），再要求根可用（L0131），最后拒绝：元素报 MOVE_ELEMENT
-    /// （L0136，不论根），Inout 与 Borrow 根的字段报 MOVE_BORROWED（L0133），拥有根的字段报
-    /// MOVE_COMPONENT（L0132）。被拒绝的移出视为未发生，不改变可用性。`place.field` 只标出一级字段的
-    /// 身份供冲突判定，未逐项投影的成员链按整根给出。只由 `check_flow` 检查。
+    /// 从移动专属聚合中移出字段或元素的尝试。借用根字段先查移出权限，两阶段预留与迭代来源
+    /// 仍使重叠冲突优先。移出失败不改变可用性。只由 `check_flow` 检查。
     MoveComponent {
         /// 被移出分量的 place；`place.field` 仅标出一级字段身份。
         place: Argument,
+        /// 一级字段之后的声明路径，用于和持有中的字段链比较前缀。
+        tail: Box<[FieldPlace]>,
         /// 分量是否为元素（而非字段）。
         element: bool,
     },

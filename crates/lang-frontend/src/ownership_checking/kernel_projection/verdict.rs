@@ -50,8 +50,20 @@ impl Projection {
                     .flat_map(|error| error.loops.iter().copied()),
             )
             .collect();
-        let (outer, first_round) =
+        let (mut outer, first_round) =
             check_flow_in_loop_order_with_round(&self.input, &quiet, &self.bodies);
+        // 仅为内核独立拒绝的这次交付补充来源，保留更早的移动或捕获错误。
+        if let Err(Failure::Reject {
+            code: "CLOSURE_ESCAPE",
+            span,
+            conflict,
+            ..
+        }) = &mut outer
+            && let Some((at, formed)) = self.selected_escape
+            && at == *span
+        {
+            *conflict = Some(formed);
+        }
         let failed_capture = match &outer {
             Err(Failure::Reject { code, span, .. })
                 if matches!(

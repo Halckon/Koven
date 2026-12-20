@@ -4,7 +4,10 @@
 use super::source::bytes;
 use super::{Builder, Val};
 use crate::{
-    ast::ExpressionId, name_resolution::SymbolKind, parser::Expression, source::Span as SourceSpan,
+    ast::ExpressionId,
+    name_resolution::{SymbolKind, UnitSymbolId},
+    parser::Expression,
+    source::Span as SourceSpan,
     type_checking::UnitTypeKind,
 };
 use lang_frontend_kernel::input::{Argument, Local, Op, Root, TypeClass};
@@ -188,6 +191,15 @@ impl Builder<'_> {
     /// lambda 是否有捕获（Guide 07）：体内引用了在 lambda 之外声明的局部、形参或绑定，或 `this`。
     /// 顶层函数、常量与具名 object 是全局身份，不是捕获。
     fn captures_anything(&self, lambda: ExpressionId) -> Result<bool, String> {
+        self.captures_except(lambda, &[])
+    }
+
+    /// 二选一还须排除跟踪槽以外的捕获，例如只读的 Copyable 形参。
+    pub(super) fn captures_except(
+        &self,
+        lambda: ExpressionId,
+        known: &[UnitSymbolId],
+    ) -> Result<bool, String> {
         let span = self.src.expression(lambda)?.span();
         let symbols = self.src.names.source_units()[self.src.unit.index()]
             .resolution()
@@ -203,7 +215,7 @@ impl Builder<'_> {
                     let Some(symbol) = self.symbol_of(id)? else {
                         continue;
                     };
-                    if symbol.source_unit() != self.src.unit {
+                    if symbol.source_unit() != self.src.unit || known.contains(&symbol) {
                         continue;
                     }
                     let Some(declared) = symbols.get(symbol.symbol().index()) else {
@@ -231,7 +243,7 @@ impl Builder<'_> {
     }
 }
 
-fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
+pub(super) fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
     Argument {
         local,
         span,

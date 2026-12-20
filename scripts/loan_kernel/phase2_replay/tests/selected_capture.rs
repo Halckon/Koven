@@ -1,4 +1,4 @@
-//! A03 的 CB-01 原件。只对照同轮公开事实，不提供合流后的动态环境或原生执行证明。
+//! A03 的 CB-01 原件。投影先作判定，再与同轮公开事实对照。
 #[allow(dead_code)]
 mod call_graph;
 #[allow(dead_code)]
@@ -14,14 +14,22 @@ use lang_frontend::{
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, CompilationUnitOwnership, LoanKind,
-        UnitCallArgumentOwnershipKind, UnitCallableOrigin, UnitClosureCaptureSource::Symbol,
-        UnitDropPoint as Point, UnitDropTarget::Named, UnitIterationCleanupAction as Cleanup,
-        UnitLoanAction, UnitLoanTarget, kernel_projection::project_function,
+        UnitCallArgumentOwnershipKind, UnitCallableOrigin,
+        UnitClosureCaptureSource::Symbol,
+        UnitDropPoint as Point,
+        UnitDropTarget::Named,
+        UnitIterationCleanupAction as Cleanup, UnitLoanAction, UnitLoanTarget,
+        kernel_projection::{
+            project_function,
+            shadow::{ShadowOutcome, kernel_verdicts},
+        },
     },
     parser::{Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement, VariableKind},
     source::Span,
     type_checking::{ParameterMode, UnitCallTarget, UnitExpressionId},
 };
+
+use lang_frontend_kernel::Failure;
 
 const REPEAT: &str = include_str!("selected_capture/cb01_selected_capture_repeat.ko");
 const ESCAPE: &str = include_str!("selected_capture/cb01_selected_capture_escape_rejected.ko");
@@ -259,6 +267,21 @@ fn check_call(
         assert_eq!((*closure, *source), (skipped.lambda, Symbol(skipped.root)));
         assert_eq!((drop.point(), drop.target()), (at, Named(skipped.holder)));
     }
+    // 当前仅两个未选环境发布捕获结束。所选捕获的结束由影子推导，不能冒充已发布动作。
+    assert_eq!(
+        catalog
+            .actions()
+            .iter()
+            .filter(|row| matches!(
+                row,
+                UnitLoanAction::Cleanup {
+                    action: Cleanup::EndCaptureLoan { .. },
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
     let at = Point::CallReturn(call);
     // 只对同一实参和它的正常返回点检查表内顺序，不给不同分支排序。
     let actions = catalog
@@ -312,13 +335,29 @@ fn check(source: &str, function: &str, edit: impl FnOnce(&mut [Arm; 2])) -> Resu
         let f = body.facts();
         let mut choice = selection(&body)?;
         edit(&mut choice.arms);
-        assert_eq!(
-            project_function(source, f.ast, f.names, f.typed, body.declaration())
-                .err()
-                .as_deref(),
-            Some("general: closure local used outside a call")
+        let projection = project_function(source, f.ast, f.names, f.typed, body.declaration())?;
+        assert!(projection.tracked > 0 && projection.single().is_err());
+        let verdict = projection.check();
+        let shadow = kernel_verdicts(
+            unit.snapshot.sources(),
+            &unit.snapshot.inputs(),
+            f.names,
+            f.typed,
+            &[f.ast.source_id()],
         );
         let owned = unit.observe()?;
+        let compared = shadow.compare(owned.diagnostics());
+        assert!(
+            compared.iter().all(|row| row.outcome
+                == ShadowOutcome::Agree {
+                    rejected: function == "escape" && row.name == function
+                }),
+            "{compared:?}"
+        );
+        assert_eq!(
+            compared.iter().filter(|row| row.name == function).count(),
+            1
+        );
         assert!(owned.is_compatible_with(unit.validated));
         assert!(owned.deferred().is_empty());
         if function == "escape" {
@@ -338,6 +377,23 @@ fn check(source: &str, function: &str, edit: impl FnOnce(&mut [Arm; 2])) -> Resu
             let [DiagnosticDetail::Label(origin)] = error.details() else {
                 return Err("missing formation".into());
             };
+            let Err(Failure::Reject {
+                code: "CLOSURE_ESCAPE",
+                span,
+                conflict: Some(formed),
+                ..
+            }) = verdict
+            else {
+                return Err(format!("expected escape with formation, got {verdict:?}"));
+            };
+            assert_eq!(
+                (span.start, span.end),
+                (error.primary_span().start(), error.primary_span().end())
+            );
+            assert_eq!(
+                (formed.start, formed.end),
+                (origin.span().start(), origin.span().end())
+            );
             assert_eq!(origin.message(), "borrowed closure formed here");
             assert_eq!(
                 origin.span(),
@@ -348,6 +404,7 @@ fn check(source: &str, function: &str, edit: impl FnOnce(&mut [Arm; 2])) -> Resu
             assert!(owned.loan_action_observations().is_empty());
             return Ok(());
         }
+        assert_eq!(verdict, Ok(()));
         assert!(owned.diagnostics().is_empty());
         for arm in &choice.arms {
             let origin = owned
@@ -401,4 +458,327 @@ fn ordinary_acceptance_does_not_prove_the_expected_root_or_arm_order() {
         )),
         Err("different branch order".into())
     );
+}
+
+fn compare(source: &str, name: &str, expected: Option<&str>) -> Result<(), String> {
+    call_graph::with_source(source, |unit| {
+        let body = unit.function(name)?;
+        let f = body.facts();
+        let shadow = kernel_verdicts(
+            unit.snapshot.sources(),
+            &unit.snapshot.inputs(),
+            f.names,
+            f.typed,
+            &[f.ast.source_id()],
+        );
+        let owned = unit.observe()?;
+        // 不能用形成失败后的逃逸，或第二个根的冲突，代替正式检查首先报告的错误。
+        let diagnostics = owned.diagnostics();
+        let compared = shadow.compare(&diagnostics[..diagnostics.len().min(1)]);
+        let result = compared
+            .iter()
+            .find(|r| r.name == name)
+            .ok_or("missing verdict")?;
+        assert_eq!(
+            result.outcome,
+            ShadowOutcome::Agree {
+                rejected: expected.is_some()
+            },
+            "{source}\n{:?}",
+            owned.diagnostics()
+        );
+        assert!(owned.deferred().is_empty(), "{source}");
+        assert_eq!(
+            owned
+                .diagnostics()
+                .first()
+                .map(|d| d.code().to_string())
+                .as_deref(),
+            expected,
+            "{source}"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn earlier_capture_or_owner_rejections_precede_the_selected_escape() -> Result<(), String> {
+    let source = format!("fun take(own item: Payload): Unit {{}}\n{ESCAPE}");
+    for (a, b) in [("a", "b"), ("b", "a")] {
+        let early = source.replace(
+            "return selected",
+            &format!("take({a})\n    take({b})\n    return selected"),
+        );
+        compare(&early, "escape", Some("L0135"))?;
+        let moved = source.replace("val onLeft", &format!("take({a})\n    val onLeft"));
+        compare(&moved, "escape", Some("L0131"))?;
+    }
+    compare(
+        &source.replace("emit(a)", "take(a)"),
+        "escape",
+        Some("L0133"),
+    )?;
+    let reversed = ESCAPE.replace(
+        "val onLeft: () -> Unit = { emit(a) }\n    val onRight: () -> Unit = { emit(b) }",
+        "val onRight: () -> Unit = { emit(b) }\n    val onLeft: () -> Unit = { emit(a) }",
+    );
+    compare(&reversed, "escape", Some("L0137"))
+}
+
+#[test]
+fn a_choice_after_a_nonreturning_statement_cannot_keep_a_capture_live() -> Result<(), String> {
+    let source = format!("fun take(own item: Payload): Unit {{}}\n{REPEAT}");
+    let before = |statement: &str| {
+        source.replace(
+            "val selected",
+            &format!("take(a)\n    {statement}\n    val selected"),
+        )
+    };
+    for exit in [
+        "loop {}",
+        "return",
+        r#"error("stop")"#,
+        "if (left) { loop {} } else { return }",
+    ] {
+        unproven(&before(exit), None)?;
+    }
+    for resumes in ["loop { break }", "if (left) { return }"] {
+        compare(&before(resumes), "probe", Some("L0135"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn early_exit_before_the_choice_requires_its_own_capture_end() -> Result<(), String> {
+    let source = format!("fun take(own item: Payload): Unit {{}}\n{REPEAT}");
+    for (root, exit) in [
+        ("a", "return"),
+        ("b", "return"),
+        ("a", r#"error("stop")"#),
+        ("a", "loop {}"),
+        ("b", "loop { continue }"),
+    ] {
+        let input = source.replace(
+            "val selected",
+            &format!("if (left) {{ take({root}); {exit} }}\n    val selected"),
+        );
+        unproven(&input, None)?;
+    }
+    // 有可达 break 时仍能走到选择点，不能提前释放捕获。
+    let resumes = source.replace(
+        "val selected",
+        "if (left) { take(a); loop { break } }\n    val selected",
+    );
+    compare(&resumes, "probe", Some("L0135"))
+}
+
+fn unproven(input: &str, code: Option<&str>) -> Result<(), String> {
+    call_graph::with_source(input, |unit| {
+        let body = unit.function("probe")?;
+        let f = body.facts();
+        let projected = project_function(input, f.ast, f.names, f.typed, body.declaration());
+        let owned = unit.observe()?;
+        assert!(owned.deferred().is_empty(), "{input}");
+        assert_eq!(
+            owned
+                .diagnostics()
+                .first()
+                .map(|d| d.code().to_string())
+                .as_deref(),
+            code,
+            "{input}"
+        );
+        assert!(
+            projected.is_err(),
+            "{input}\n实得 {:?}",
+            projected.map(|p| p.check())
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn resolving_the_same_index_again_cannot_supply_a_capture_for_old_types() -> Result<(), String> {
+    call_graph::with_source(REPEAT, |unit| {
+        let body = unit.function("probe")?;
+        let f = body.facts();
+        let (environment, _) = lang_frontend::type_checking::standard_environments();
+        let names = lang_frontend::name_resolution::resolve_compilation_unit_names(
+            unit.snapshot.sources(),
+            &unit.snapshot.inputs(),
+            f.names.index(),
+            &environment,
+        )
+        .map_err(host::message)?;
+        let fresh = host::function(&names, "probe")?;
+        assert_eq!(fresh.name_span(), body.declaration().name_span());
+        assert!(project_function(REPEAT, f.ast, f.names, f.typed, body.declaration()).is_ok());
+        assert!(project_function(REPEAT, f.ast, &names, f.typed, fresh).is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn identical_text_from_a_different_source_map_cannot_prove_a_selection() -> Result<(), String> {
+    for (source, function) in [(REPEAT, "probe"), (ESCAPE, "escape")] {
+        host::with_source(source, |ast, names, typed| {
+            let decl = host::function(names, function)?;
+            host::with_source(source, |other_ast, other_names, other_types| {
+                assert_ne!(ast.source_id(), other_ast.source_id());
+                assert!(!typed.is_same_analysis(other_types));
+                assert!(project_function(source, ast, names, other_types, decl).is_err());
+                let other_decl = host::function(other_names, function)?;
+                assert!(project_function(source, ast, names, typed, other_decl).is_err());
+                Ok(())
+            })
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn selected_environment_uses_real_symbols_and_parameter_order() -> Result<(), String> {
+    let swap = |input: &str| {
+        input
+            .replace("onLeft else onRight", "onRight else onLeft")
+            .replace("onRight", "firstAction")
+            .replace("selected", "callback")
+    };
+    compare(&swap(ESCAPE), "escape", Some("L0137"))?;
+    let original = swap(REPEAT).replace(
+        "invoke(times, callback)",
+        "invoke(action = callback, times = times)",
+    );
+    compare(&original, "probe", None)?;
+    let direct = original.replace("invoke(action = callback, times = times)", "callback()");
+    compare(&direct, "probe", None)?;
+    let empty = REPEAT
+        .replace("if (times > 0) { val first = action() }", "")
+        .replace("if (times > 1) { val second = action() }", "");
+    compare(&empty, "probe", None)?;
+    let repeated = REPEAT
+        .replace(
+            "if (times > 0) { val first = action() }",
+            "action()\n    action()",
+        )
+        .replace("if (times > 1) { val second = action() }", "action()");
+    compare(&repeated, "probe", None)
+}
+
+#[test]
+fn overlapping_captures_and_unrelated_loans_keep_the_first_origin() -> Result<(), String> {
+    let source = format!("fun take(own item: Payload): Unit {{}}\n{REPEAT}");
+    let early = source.replace(
+        "invoke(times, selected)",
+        "take(a)\n    invoke(times, selected)",
+    );
+    // 两个环境可借同一根，来源仍是各自的捕获引用。
+    let same = early.replace("emit(b)", "emit(a)");
+    compare(&same, "probe", Some("L0135"))?;
+    let held = early
+        .replace("val onLeft", "borrow val token = a.marker\n    val onLeft")
+        .replace(
+            "invoke(times, selected)",
+            "invoke(times, selected)\n    println(token)",
+        );
+    compare(&held, "probe", Some("L0135"))?;
+    // 同一访问有多个冲突来源时，前端在合流后优先真臂；逐路径计算的最早位置不一定相同。
+    let swapped = same.replace("onLeft else onRight", "onRight else onLeft");
+    let later = source
+        .replace("val selected", "borrow val held = b\n    val selected")
+        .replace(
+            "invoke(times, selected)",
+            "take(b)\n    invoke(times, selected)\n    emit(held)",
+        );
+    for input in [swapped, later] {
+        unproven(&input, Some("L0135"))?;
+        // 只读同一根无需在多个冲突来源间排序。
+        compare(&input.replace("    take(", "    emit("), "probe", None)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn use_of_the_owner_is_checked_before_and_after_the_callback() -> Result<(), String> {
+    let source = format!("fun take(own item: Payload): Unit {{}}\n{REPEAT}");
+    let after = source.replace(
+        "println(\"owners ${a.marker}/${b.marker}\")",
+        "take(a)\n    take(b)",
+    );
+    compare(&after, "probe", None)?;
+    for root in ["a", "b"] {
+        let early = source.replace(
+            "invoke(times, selected)",
+            &format!("take({root})\n    invoke(times, selected)"),
+        );
+        compare(&early, "probe", Some("L0135"))?;
+    }
+    let held = source
+        .replace("val onLeft", "borrow val held = a\n    val onLeft")
+        .replace(
+            "println(\"owners ${a.marker}/${b.marker}\")",
+            "take(a)\n    emit(held)",
+        );
+    compare(&held, "probe", Some("L0135"))?;
+    // 选中与未选的两个捕获都结束后，原本持有的第三个根仍须服从自己的借用。
+    let other = held
+        .replace(
+            "borrow val held = a",
+            "val c = Payload(\"other\")\n    borrow val held = c",
+        )
+        .replace("take(a)", "take(c)");
+    compare(&other, "probe", Some("L0135"))
+}
+
+#[test]
+fn unsupported_environment_or_continuation_still_exits_projection() -> Result<(), String> {
+    for input in [
+        REPEAT.replace("val selected", "var selected"),
+        REPEAT.replace("action: () -> Unit", "own action: () -> Unit"),
+        REPEAT.replace("{ emit(a) }", "move { emit(a) }"),
+        REPEAT
+            .replace(
+                "val selected",
+                "val third: () -> Unit = { emit(a) }\n    val selected",
+            )
+            .replace(
+                "invoke(times, selected)",
+                "invoke(times, selected)\n    third()",
+            ),
+        REPEAT.replace(
+            "invoke(times, selected)",
+            "val alias = selected\n    invoke(times, alias)",
+        ),
+        REPEAT.replace(
+            "invoke(times, selected)",
+            "if (left) { return }\n    invoke(times, selected)",
+        ),
+        REPEAT.replace(
+            "invoke(times, selected)",
+            "invoke(times, selected)\n    onRight()",
+        ),
+        REPEAT.replace(
+            "invoke(times, selected)",
+            "invoke(times, selected)\n    selected()",
+        ),
+        REPEAT.replace("emit(a)", "emit(a); emit(b)"),
+        // 回调在首次调用时终止，无法依赖正常返回继续下一次调用和环境释放。
+        REPEAT.replace("emit(a)", r#"emit(a); error("stop")"#),
+        REPEAT.replace("emit(a)", "emit(a); loop {}"),
+        // 只跟踪到一个移动专属根也可能另有只读 Copyable 捕获。
+        REPEAT.replace("emit(a)", r#"emit(a); println("${times}")"#),
+        REPEAT.replace("times > 1", "times > 0"),
+        REPEAT.replace("val second = action()", "val second = println(\"skip\")"),
+    ] {
+        call_graph::with_source(&input, |unit| {
+            let body = unit.function("probe")?;
+            let f = body.facts();
+            assert!(
+                project_function(&input, f.ast, f.names, f.typed, body.declaration()).is_err(),
+                "{input}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

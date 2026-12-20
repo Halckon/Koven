@@ -27,6 +27,7 @@
   <path d="M 788 450 C 788 482, 524 482, 524 514" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 788 450 C 788 482, 524 602, 524 634" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 570 C 524 602, 524 602, 524 634" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1844 294 C 1844 326, 1052 344, 1052 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1316 92, 1316 257, 2332 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1488 92, 1488 266, 2676 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 1620 92, 1620 266, 2940 266" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -42,6 +43,9 @@
   <path d="M 300 92 C 880 92, 880 248, 1460 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 352 92, 352 413, 404 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 484 92, 484 413, 668 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 1012 92, 1012 257, 1724 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 1144 92, 1144 257, 1988 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 616 92, 616 413, 932 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="404" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0291</text>
   <text x="524" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
@@ -140,6 +144,18 @@
   <rect x="404" y="634" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="524" y="657" text-anchor="middle" font-size="13" font-weight="600">SPEC-1045</text>
   <text x="524" y="675" text-anchor="middle" font-size="13">NET3 主机名解析超时</text>
+  <rect x="1724" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1844" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1078</text>
+  <text x="1844" y="261" text-anchor="middle" font-size="13">V2 持有借用与字段前缀的移</text>
+  <text x="1844" y="279" text-anchor="middle" font-size="13">出判定</text>
+  <rect x="1988" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="2108" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1080</text>
+  <text x="2108" y="261" text-anchor="middle" font-size="13">V2 选择闭包的捕获来源与借</text>
+  <text x="2108" y="279" text-anchor="middle" font-size="13">用结束</text>
+  <rect x="932" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1052" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1088</text>
+  <text x="1052" y="417" text-anchor="middle" font-size="13">V2 字段复制与后续嵌套实参</text>
+  <text x="1052" y="435" text-anchor="middle" font-size="13">的次序</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，898 份</text>

@@ -146,6 +146,7 @@ fn a_write_needs_an_available_root_but_leaves_it_available() {
 #[test]
 fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
     let open = Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
         kind: BorrowKind::Shared,
         source: Argument {

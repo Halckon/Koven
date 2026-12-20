@@ -20,6 +20,7 @@ mod intrinsic;
 mod lambda_body;
 mod producer;
 mod reservation;
+mod selection;
 mod unselected;
 mod verdict;
 mod write;
@@ -50,6 +51,8 @@ use source::{Source, bytes, type_class};
 /// 外层会漏掉 lambda 体内的拒绝及返回来源错误。
 pub struct Projection {
     input: Input,
+    /// 已证明的二选一返回位置与借用闭包形成位置。
+    selected_escape: Option<(Span, Span)>,
     /// 仅保留可达出口的借用返回来源错误。
     return_errors: Vec<ReturnError>,
     /// 各 lambda 体的输入，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
@@ -122,6 +125,7 @@ struct Builder<'a> {
     copyable_borrows: Vec<UnitSymbolId>,
     /// 值携带借用捕获的局部（Guide 07 borrowed closure 及捕获它的 move closure，见 `escape`）。
     borrowed_closures: Vec<UnitSymbolId>,
+    selection: Option<selection::Selection>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -258,7 +262,9 @@ pub fn project_function(
         builder.parameters = builder.locals.len();
         match body {
             Some(Ok(block)) => {
-                builder.statements(builder.src.block(block)?, false)?;
+                let elements = builder.src.block(block)?;
+                builder.selection = builder.find_selection(elements, decl)?;
+                builder.statements(elements, false)?;
                 builder.close_loans(0);
             }
             Some(Err(expression)) => {
@@ -293,6 +299,7 @@ impl<'a> Builder<'a> {
             borrowed: Vec::new(),
             copyable_borrows: Vec::new(),
             borrowed_closures: Vec::new(),
+            selection: None,
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -396,6 +403,7 @@ impl<'a> Builder<'a> {
         let tracked =
             self.locals.len() + lambdas.iter().map(|l| l.input.locals.len()).sum::<usize>();
         Ok(Projection {
+            selected_escape: self.selection.and_then(|s| s.escape),
             input: Input {
                 source_len: self.text.len(),
                 types: self.types,
@@ -474,7 +482,7 @@ impl Builder<'_> {
         {
             self.fault = Some("general: lambda moves out of an owned capture");
         }
-        if self.touches_shared_only(&op) {
+        if self.exceeds_shared_use(&op, &self.shared_only) {
             self.fault = Some("general: operand touches a root reserved by the same call");
         }
         if self.uses_closed_capture(&op) {
@@ -483,10 +491,10 @@ impl Builder<'_> {
         self.blocks[self.current].statements.push(Step { op, span });
     }
 
-    /// `op` 是否以共享使用之外的方式触及 `shared_only` 中的根：只有 Shared 实参、按值复制的字段实参
+    /// `op` 是否以共享使用之外的方式触及指定的根：只有 Shared 实参、按值复制的字段实参
     /// 与非独占借用算共享使用（SPEC-1005）。
-    fn touches_shared_only(&self, op: &Op) -> bool {
-        let guarded = |local: &LocalId| self.shared_only.contains(local);
+    fn exceeds_shared_use(&self, op: &Op, roots: &[LocalId]) -> bool {
+        let guarded = |local: &LocalId| roots.contains(local);
         match op {
             Op::CallUnit {
                 callee, arguments, ..

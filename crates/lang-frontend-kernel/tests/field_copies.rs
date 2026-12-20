@@ -212,6 +212,7 @@ fn a_field_copy_does_not_conflict_with_a_held_borrow_local() {
             1,
             Statement {
                 op: Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
                     kind: BorrowKind::Shared,
                     source: Argument {

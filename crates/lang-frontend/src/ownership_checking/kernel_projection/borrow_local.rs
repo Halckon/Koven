@@ -32,9 +32,8 @@ pub(super) struct Loan {
     /// 所借的根的一级字段（字段链取第一级，借用调用取来源实参的链，派生借用沿用父借用）；`None`
     /// 为整根，无法按字段投影的链也按整根。内核按字段判定与其他字段访问的重叠。
     pub(super) field: Option<FieldPlace>,
-    /// 来源比 `field` 记录的粒度更深（如 `h.c.r` 记为一级字段 `c`）：多级字段写入按一级字段判定会与它
-    /// 误冲突（SPEC-1015）。
-    pub(super) deep: bool,
+    /// 来源比一级字段更深时保留原始表达式，派生借用继承，避免丢失后续字段。
+    pub(super) deep: Option<ExpressionId>,
     /// 闭包局部的持有（闭包捕获 L2）：按 ASAP 在最后一次提到它的语句之后关闭，不要求直线块。
     pub(super) closure: Option<ClosureHold>,
 }
@@ -42,6 +41,7 @@ pub(super) struct Loan {
 /// 闭包局部的持有所需的事实：闭包全部捕获的符号与声明语句的起点。
 #[derive(Clone)]
 pub(super) struct ClosureHold {
+    pub(super) lambda: ExpressionId,
     pub(super) roots: Vec<UnitSymbolId>,
     pub(super) declared: usize,
     /// 当前根的持有方式。一个闭包可以同时持有共享和独占捕获。
@@ -112,7 +112,7 @@ impl Builder<'_> {
                 end,
             }
         } else {
-            self.chain_span(chain)?
+            self.return_read_span(chain)?
         };
         let (local, parent) = match self.name(root)? {
             Some(Val::Place(local, _)) => (local, None),
@@ -140,7 +140,7 @@ impl Builder<'_> {
             Some(parent) => (self.loans[parent].field, self.loans[parent].deep),
             None => {
                 let field = self.first_field(chain)?;
-                (field, self.folds_deeper(chain, field)?)
+                (field, self.folds_deeper(chain, field)?.then_some(chain))
             }
         };
         let borrow = self.loans.len();
@@ -167,10 +167,12 @@ impl Builder<'_> {
             receiver: false,
             name: Some(origin),
         };
+        let tail = self.field_tail(deep, field)?;
         self.push(
             Op::BorrowOpen {
                 borrow,
                 source,
+                tail,
                 kind: BorrowKind::Shared,
             },
             span,
@@ -197,8 +199,7 @@ impl Builder<'_> {
         })
     }
 
-    /// 根为跟踪槽的字段链所在的一级字段：内核的访问粒度是一级字段，`h.left.id` 与 `h.left` 重叠的
-    /// 访问相同。链是根名称本身或第一级不能按字段投影时为 `None`（整根）。
+    /// 字段链的第一级。持有与分量移出用 field_tail 补齐其余声明；整根或无法投影的字段返回 None。
     pub(super) fn first_field(
         &mut self,
         chain: ExpressionId,
@@ -207,7 +208,7 @@ impl Builder<'_> {
         while let Expression::Member { receiver, .. } = self.src.expression(expr)?.payload() {
             let receiver = self.ungroup(*receiver)?;
             if matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
-                return Ok(self.field_argument(expr)?.map(|(_, place, _)| place));
+                return Ok(self.field_place(expr, true)?.map(|(_, place, _)| place));
             }
             expr = receiver;
         }
@@ -248,28 +249,6 @@ impl Builder<'_> {
             .ok_or_else(|| "general: borrow local initializer".into())
     }
 
-    /// 字段链上与根相邻的位置：链为名称时是名称本身，否则是根的直接字段名（前端的读取诊断位置）。
-    pub(super) fn chain_span(&self, chain: ExpressionId) -> Result<Span, String> {
-        let mut current = self.ungroup(chain)?;
-        loop {
-            let node = self.src.expression(current)?;
-            match node.payload() {
-                Expression::Member {
-                    receiver,
-                    name_span,
-                    ..
-                } => {
-                    let receiver = self.ungroup(*receiver)?;
-                    if matches!(self.src.expression(receiver)?.payload(), Expression::Name) {
-                        return Ok(bytes(*name_span));
-                    }
-                    current = receiver;
-                }
-                _ => return Ok(bytes(node.span())),
-            }
-        }
-    }
-
     /// 关闭深度不小于 `depth` 的作用域中仍持有的借用局部，按创建逆序（子先于父）。
     /// 只发出关闭，不改变持有标记：跳转只结束当前路径。
     pub(super) fn close_loans(&mut self, depth: usize) {
@@ -300,8 +279,13 @@ impl Builder<'_> {
     ) -> Result<(), String> {
         let straight = self.declares_loan(elements)? && self.straight_block(elements)?;
         let depth = self.scopes.len() - 1;
-        for (index, &id) in elements.iter().enumerate() {
+        let mut index = 0;
+        while let Some(&id) = elements.get(index) {
             match self.src.statement(id)?.payload() {
+                _ if let Some(choice) = self.active_selection(id) => {
+                    // 两条路径分别经过选择及消费，之后继续普通的最后使用判断。
+                    index += self.project_selection(choice, elements, index)?;
+                }
                 Statement::Expression { expression } if result && index + 1 == elements.len() => {
                     self.result_value(*expression)?
                 }
@@ -311,6 +295,7 @@ impl Builder<'_> {
                 self.end_last_uses(depth, &elements[index + 1..])?;
             }
             self.end_closure_uses(depth, elements, index)?;
+            index += 1;
         }
         Ok(())
     }

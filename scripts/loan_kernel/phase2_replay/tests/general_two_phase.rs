@@ -173,16 +173,15 @@ fn field_receivers_and_non_receiver_inout_stay_out_of_scope() {
 }
 
 #[test]
-fn folded_member_reservations_stay_out_of_scope() {
-    // 多级成员作 Shared 实参时折算成整根；按整根保留会把兄弟字段的独占借用误判为冲突（前端
-    // 按路径判定不重叠而接受），报告范围外（复审）。
+fn field_prefixes_remain_separate_but_index_chains_are_still_folded() {
     for function in [
         "fun f() { var w = mkw2(); lr(w.h.left, bumpr(&w.g)) }",
         "fun f(c: Boolean) { var w = mkw2(); lr(w.h.right, if (c) { bumpr(&w.g) } else 0) }",
-        "fun f() { var w = W3(mutableListOf(R(1)), R(2)); lr(w.rs[0], bumpr(&w.g)) }",
     ] {
-        assert!(projected(function).is_err(), "{function}");
+        assert_eq!(projected(function), Ok(None), "{function}");
     }
+    let indexed = "fun f() { var w = W3(mutableListOf(R(1)), R(2)); lr(w.rs[0], bumpr(&w.g)) }";
+    assert!(projected(indexed).is_err());
 }
 
 #[test]

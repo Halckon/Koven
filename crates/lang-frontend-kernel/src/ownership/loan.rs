@@ -87,6 +87,7 @@ pub(super) fn check_call(
             state,
             local,
             field.map(|place| place.field.span),
+            &[],
             mode == Mode::Shared || copy,
         );
         let overlapping = active
