@@ -184,7 +184,7 @@ fun main(): Unit {{
 }
 
 /// 单文件与项目两个入口各构建一次（同 `assert_both_native_entries` 的布局）。
-fn build_both_entries(
+pub(super) fn build_both_entries(
     directory: &TestDirectory,
     source_text: &str,
 ) -> [(&'static str, PathBuf); 2] {

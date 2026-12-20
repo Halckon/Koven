@@ -1,10 +1,10 @@
 # SPEC-1033：NET3 带 scope 的 IPv6 地址
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `IpAddr.V6Scoped`、`koven.net` 的端点字与地址数组编码、scope 输入检查或其平台适配时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `IpAddr.V6Scoped`、`koven.net` 的端点字与地址数组编码、scope 输入检查或其平台适配时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
 | 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `IpAddr.V6Scoped` 与 scope 规则，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §C、§4「C 的编码」、§5.2（审阅基线 main `26e4e1904`，Guide v0.93） |
@@ -12,10 +12,10 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031、SPEC-1032 |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的两宿主证据项（链路本地往返、宿主对缺失接口的 errno、Kani）待按 `feature/net3` 的 CI 运行回填；errno 未取证前 Guide 只写「接口不存在一类的宿主错误归 AddressNotAvailable，不保证两宿主同一 kind」 |
+| 阻塞项 | 无（Guide v0.94）。宿主对不存在接口的 errno 已于 2026-12-20 在两宿主 CI 取证（§10「收尾补测（2026-12-20）」），与 Guide「接口不存在一类归 AddressNotAvailable，不保证两宿主同一 kind」的写法相符，Guide 不改 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`（测试）、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
-| 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1034 一起合入集成分支 `feature/net3`，合流后 SPEC-1034 的 `netTcpConnectTimed` 同样取 Long 端点字（共七个端点原语），`netReceiveFromTimed` 沿用 24 字节来源数组 |
+| 开发分支 | `feature/net3-scope`（基于集成分支 `feature/net3` `ea5b184b8`）；已与 SPEC-1034 一起合入集成分支 `feature/net3`，经 PR #913 合入 main `8b2ae43a5`，合流后 SPEC-1034 的 `netTcpConnectTimed` 同样取 Long 端点字（共七个端点原语），`netReceiveFromTimed` 沿用 24 字节来源数组 |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 地址值、`netLocalAddr` 编码与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 `netTcpConnect`、`peer_addr`）、
@@ -128,14 +128,24 @@ Linux 本机（无 IPv6）：
 - [x] connectHost（`net_resolve_faults` 垫片）：不带 scope 的链路本地解析结果不调用 `connect`，其后地址照常连接；
       它是最后一个地址时为 `InvalidInput`、`endpoint` 为该地址。
 
-两宿主证据（复核见 §11）与启用（已完成）：
+两宿主证据（2026-12-20 按 CI 回填，见 §10「CI 证据回填」）与启用（已完成）：
 
 - [x] Ubuntu CI：`native_cli net_scope_ipv6`（`getifaddrs` 找到的链路本地地址上 UDP、已连接 UDP、TCP 往返；找不到时
-      `environment blocked:`），见 §11。
+      `environment blocked:`）：main `8b2ae43a5` 的 `Scoped IPv6 Link-Local (ubuntu-26.04)`（run 50176867538，job 154740411449）
+      先断言 `/proc/net/if_inet6` 有 `eth0` 的 `fe80::` 地址，再以 `--ignored` 运行该例通过。
 - [x] macOS：同一测试在 `fe80::1%lo0` 上（`getsockname`／`recvmsg` 返回的地址内部嵌入 scope 已清除、`sin6_scope_id`
-      已填），见 §11。
-- [ ] 宿主对不存在接口的 errno。macOS 实测见 §11，Linux 的 bind 与 connect 仍待实际观测。
-- [x] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long），见 §11。
+      已填）：同一 run 的 `Targeted Tests (macos-15)`（job 154740410280）单独一步以 `--ignored` 运行该例通过；测试断言端点
+      Display 为 `<地址>%<编号>` 且与绑定地址相等。所选地址按 `getifaddrs` 顺序取第一个链路本地地址，日志不打印接口名。
+- [x] 宿主对不存在接口的 errno（Linux 预期 bind 为 ENODEV；connect、macOS 未知）——待 CI 补探针。2026-12-20 复核：main 上
+      没有该真实宿主探针（ENODEV／ENXIO 的分类只由 `net_scope_faults` 垫片覆盖），仍未做。
+      2026-12-20 补测：`net_scope_ipv6::a_missing_interface_scope_records_the_host_errno_and_its_mapped_kind_on_both_entries`
+      （`#[ignore]`，只在 CI 的两处 scoped IPv6 步骤以 `--show-output` 运行）对 `fe80::1%999999` 分别做 TCP／UDP 的 bind 与
+      connect，打印宿主 errno 与 koven kind，并断言 ENODEV／ENXIO 都归 AddressNotAvailable。Linux：bind 为 ENODEV →
+      AddressNotAvailable；connect 为 ENETUNREACH → Other（网络不可达，按 Guide 归 Other）。macOS：bind 与 connect 都是
+      EINVAL → InvalidInput。宿主在 connect 与 macOS 上不报「接口不存在」一类的错误，Guide 只承诺这一类的归属、并写明
+      不保证两宿主同一 kind，故不改 Guide（§10）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（标签不变，0–49；断言改为 Long）：main `8b2ae43a5` 上
+      `F6 Kani (lang-frontend rest)`（run 50123017409，job 154549910676）VERIFICATION SUCCESSFUL，178／178。
 - [x] Guide 启用：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；Guide 13 的 scope 输出规则改为返回 `V6Scoped`，
       数据报接收的覆盖例外删去「来源带非零 scope」，Guide 15 新增 v0.94 启用边界。
 
@@ -161,7 +171,7 @@ Linux 本机（无 IPv6）：
 1. [x] 端点字加宽与 runtime scope 编码、地址数组扩展 → 验证：`net_scope_faults`
 2. [x] `V6Scoped`、Display、输入检查、解码 → 验证：`net_scope`、`net_scope_faults`、`net_udp_faults`
 3. [x] connectHost 与 resolve 的配合 → 验证：`net_resolve_faults`
-4. [x] 两宿主证据（Ubuntu IPv6、macOS、Kani）见 §11
+4. [x] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：main `8b2ae43a5` CI 与 §11；不存在接口的 errno 见 §10「收尾补测（2026-12-20）」
 5. [x] Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
@@ -184,7 +194,8 @@ Linux 本机（无 IPv6）：
   用户随后选定：撤掉容器设置，`net_scope_ipv6` 按仓库 CI-only 约定加 `#[ignore]`，由 CI 显式运行——macOS 在
   Targeted Tests 里单独一步（`fe80::1%lo0`），Linux 在新作业 `test-net-scope` 里用同一固定工具链镜像、
   `docker run --network host` 共用 runner 本机网络运行；该作业先断言本机有 `fe80::` 地址，并列入 `ci-passed`
-  与 `scripts/check_ci_results.py` 的必需作业（待 CI 确认）。
+  与 `scripts/check_ci_results.py` 的必需作业（待 CI 确认）。已确认：PR #913 合入后 main `8b2ae43a5` 的 CI 中该作业成功，
+  `CI Passed` 成功（§10「CI 证据回填」）。
 
 ## 10. 验证记录
 
@@ -205,6 +216,34 @@ Linux 本机（无 IPv6）：
 | Kani `verify_text_primitive_signatures_exhaustive` | 未运行（未新增标签，只把六个端点参数断言改为 Long） | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
 | 真实链路本地往返 `net_scope_ipv6`（UDP、已连接 UDP、TCP） | 未运行（本机无 IPv6） | 待 Ubuntu CI（需要带 scope 的 fe80:: 地址）与 macOS CI（`fe80::1%lo0`，KAME 内嵌 scope 由内核处理） |
 | macOS arm64：`net_scope`、`net_scope_ipv6`、主机对不存在接口的 errno | 未运行 | 待 macOS CI；`net_scope_faults` 只在 Linux 运行 |
+
+### CI 证据回填（2026-12-20，文档收尾）
+
+只读 GitHub Actions 记录，不改代码；作业日志按测试名逐条核对。上表「待 Ubuntu CI」「待 macOS CI」「待 CI」各行由此关闭，
+不存在接口的 errno 探针除外。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| main `8b2ae43a5`（PR #913 合入）`Scoped IPv6 Link-Local (ubuntu-26.04)` | `/proc/net/if_inet6` 含 `eth0` 的 `fe80::` 地址；`cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored` 1 passed | run 50176867538，job 154740411449，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (macos-15)` | 套件中 `net_scope_ipv6` 忽略，单独一步 `-- --ignored` 1 passed；`net_scope` 3 通过 | run 50176867538，job 154740410280，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (ubuntu-26.04)` | `net_scope` 3、`net_scope_faults` 3 通过 | run 50176867538，job 154740410476，2026-12-17 |
+| main `8b2ae43a5` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL；178／178 | run 50123017409，job 154549910676，2026-12-17 |
+| 后续复验：PR #930 头 `81b81476a` | `Scoped IPv6 Link-Local` 与 macOS 单独一步再次通过 | run 50562388973，job 156016486122／156016486124，2026-12-20 |
+| 宿主对不存在接口的 errno（bind／connect，两宿主） | 未运行 | main 上没有真实宿主探针；只有垫片分类测试；2026-12-20 已补，见下节 |
+
+### 收尾补测（2026-12-20）
+
+完整 CI 在 `docs/socket-line-closeout` 头 `90d38687b` 全部通过（run 50606195944；`Scoped IPv6 Link-Local (ubuntu-26.04)`
+job 156152684000，macOS job 156152684049 的「Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)」步骤）。
+`fe80::1%999999` 的宿主记录：
+
+| 宿主 | 操作 | 宿主 errno | koven kind |
+|---|---|---|---|
+| Linux | TCP bind、UDP bind | 19 ENODEV | AddressNotAvailable |
+| Linux | TCP connect、UDP connect | 101 ENETUNREACH | Other |
+| macOS | TCP／UDP 的 bind 与 connect | 22 EINVAL | InvalidInput |
+
+两处步骤里该例与链路本地往返测试都通过。
 
 ## 11. 主干双宿主复核
 
