@@ -1554,12 +1554,15 @@
   <path d="M 68108 7938 C 68108 7970, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68372 7920 C 68372 7952, 68108 7988, 68108 8020" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68372 7920 C 68372 7952, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68372 7920 C 68372 7952, 68108 8300, 68108 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68372 8094 C 68372 8126, 68108 8144, 68108 8176" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68372 8094 C 68372 8126, 68108 8300, 68108 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 1500 2840, 1500 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 2166 C 2820 2198, 2028 2840, 2028 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 2946 C 1764 2978, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2964 C 2028 2996, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 3102 C 2028 3134, 1500 3152, 1500 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 68108 8232 C 68108 8264, 68108 8300, 68108 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5508,4 +5511,7 @@
   <rect x="67988" y="8176" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="68108" y="8199" text-anchor="middle" font-size="13" font-weight="600">SPEC-1044</text>
   <text x="68108" y="8217" text-anchor="middle" font-size="13">NET3 剩余超时重载</text>
+  <rect x="67988" y="8332" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="68108" y="8355" text-anchor="middle" font-size="13" font-weight="600">SPEC-1045</text>
+  <text x="68108" y="8373" text-anchor="middle" font-size="13">NET3 主机名解析超时</text>
 </svg>

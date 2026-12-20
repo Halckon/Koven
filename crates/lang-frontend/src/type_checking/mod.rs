@@ -444,6 +444,7 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         ),
         (net.send_to_timed, StandardPrimitiveKind::NetSendToTimed),
         (net.send_timed, StandardPrimitiveKind::NetSendTimed),
+        (net.resolve_timed, StandardPrimitiveKind::NetResolveTimed),
     ] {
         types
             .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))

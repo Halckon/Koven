@@ -125,6 +125,7 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         StandardPrimitiveKind::NetReceiveFromTimed,
         StandardPrimitiveKind::NetSendToTimed,
         StandardPrimitiveKind::NetSendTimed,
+        StandardPrimitiveKind::NetResolveTimed,
     ] {
         let (params, result) = kind.signature();
         // SPEC-1044 的 `netSendToTimed` 取 token、数组、两个区间端点、三个地址标量与截止时间。
@@ -143,8 +144,12 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
             kind,
             StandardPrimitiveKind::NetReceiveFrom | StandardPrimitiveKind::NetReceiveFromTimed
         );
-        // NET3 的 `netResolve` 是唯一借用 String 的网络原语（主机名），不取 token。
-        let resolve = kind == StandardPrimitiveKind::NetResolve;
+        // NET3 的 `netResolve` 与 SPEC-1045 的 `netResolveTimed` 是仅有的借用 String 的网络原语
+        // （主机名），不取 token。
+        let resolve = matches!(
+            kind,
+            StandardPrimitiveKind::NetResolve | StandardPrimitiveKind::NetResolveTimed
+        );
         assert_eq!(
             params.iter().any(|param| matches!(param, B(String))),
             resolve
@@ -231,6 +236,11 @@ fn net_primitive_signatures_exchange_only_scalars_and_tokens() {
         (
             StandardPrimitiveKind::NetSend,
             StandardPrimitiveKind::NetSendTimed,
+        ),
+        // SPEC-1045：带时限解析同样是无时限形态加末尾的 Long 截止时间。
+        (
+            StandardPrimitiveKind::NetResolve,
+            StandardPrimitiveKind::NetResolveTimed,
         ),
     ] {
         let (plain, _) = plain.signature();

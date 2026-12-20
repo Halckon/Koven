@@ -26,6 +26,7 @@ subgraph Gactive["现行 active"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1044["S1044<br/>NET3 剩余超时重载"]
+  S1045["S1045<br/>NET3 主机名解析超时"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -49,7 +50,10 @@ S1031 --> S1034
 S1031 --> S1044
 S1032 --> S1033
 S1032 --> S1044
+S1032 --> S1045
 S1034 --> S1044
+S1034 --> S1045
+S1044 --> S1045
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -88,6 +92,7 @@ ARCH --> S1043
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](active/1034-net3-timeouts-runtime.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](active/1044-net3-remaining-timeouts.md) |
+| SPEC-1045 | active | [1045-net3-resolve-timeout.md](active/1045-net3-resolve-timeout.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

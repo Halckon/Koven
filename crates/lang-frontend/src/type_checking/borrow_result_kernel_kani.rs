@@ -16,7 +16,7 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 61 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 62 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
@@ -25,7 +25,8 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
 /// 与 SPEC-1032（NET3）的 `netResolve`（标签 49），以及 SPEC-1034（NET3 超时运行时）的 `netDeadline`、
 /// `netTcpConnectTimed`、`netAcceptTimed`、`netReadTimed`、`netWriteTimed`、`netReceiveFromTimed`
 /// （标签 50–55），以及 L6b `koven.time` 的 `timeMonotonicNanos`、`timeWallNanos`、`timeSleepNanos`
-/// （标签 56–58），以及 SPEC-1044（NET3 其余超时）的 `netSendToTimed`、`netSendTimed`（标签 59–60）。
+/// （标签 56–58），以及 SPEC-1044（NET3 其余超时）的 `netSendToTimed`、`netSendTimed`（标签 59–60），
+/// 以及 SPEC-1045（NET3 解析超时）的 `netResolveTimed`（标签 61）。
 /// SPEC-1033（NET3 scope）不新增原语，只把七个端点原语（含 `netTcpConnectTimed`）的
 /// 端点字由 Int 改为 Long（高 32 位携带 IPv6 scope id）。
 fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
@@ -75,6 +76,7 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         58 => StandardPrimitiveKind::File(FileOperation::TimeSleepNanos),
         59 => StandardPrimitiveKind::NetSendToTimed,
         60 => StandardPrimitiveKind::NetSendTimed,
+        61 => StandardPrimitiveKind::NetResolveTimed,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -160,8 +162,8 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 #[kani::unwind(9)]
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
-    // 标签 0–49、SPEC-1034 的 50–55、L6b `koven.time` 的 56–58 与 SPEC-1044 的 59–60。
-    kani::assume(tag < 61);
+    // 标签 0–49、SPEC-1034 的 50–55、L6b `koven.time` 的 56–58、SPEC-1044 的 59–60 与 SPEC-1045 的 61。
+    kani::assume(tag < 62);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -459,6 +461,26 @@ fn verify_text_primitive_signatures_exhaustive() {
             ));
             assert!(!kind.consumes_operands());
             assert!(!kind.exclusive_operand(0));
+            assert!(kind.exclusive_operand(1));
+        }
+        // SPEC-1045：同 `NetResolve`，末尾再取 Long 截止时间；只有地址数组独占借用。
+        StandardPrimitiveKind::NetResolveTimed => {
+            assert_eq!(params.len(), 3);
+            assert!(matches!(
+                params[0],
+                PrimitiveOperandType::Builtin(BuiltinType::String)
+            ));
+            assert!(matches!(params[1], PrimitiveOperandType::Bytes));
+            assert!(matches!(
+                params[2],
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(matches!(
+                result,
+                PrimitiveOperandType::Builtin(BuiltinType::Long)
+            ));
+            assert!(!kind.consumes_operands());
+            assert!(!kind.exclusive_operand(0) && !kind.exclusive_operand(2));
             assert!(kind.exclusive_operand(1));
         }
         // SPEC-1034：带时限形态都以 Long 绝对截止时间作为最后一个标量；只有读与接收独占借用数组。

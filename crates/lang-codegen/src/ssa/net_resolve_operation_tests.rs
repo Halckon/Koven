@@ -1,10 +1,10 @@
 //! SPEC-1032（NET3）：`Resolve` 的类型合同、loan 边界与渲染。`Resolve` 是第一个借用 String 的网络
 //! 原语：主机名必须是 String 的共享 loan，地址数组必须是 `Array<UByte>` 的独占 loan，两者调用时都活跃；
-//! 结果为 Long，不取 token。
+//! 结果为 Long，不取 token。SPEC-1045 的 `ResolveTimed` 取同样的两个 loan，再取一个 Long 截止时间。
 use super::{
     model::{
-        EntityType, LoanKind, NetCall, Operation, Program, SequentialContainerKind, SsaTypeKind,
-        TerminatorKind,
+        EntityType, LoanKind, NetCall, Operation, Program, ScalarConstant, SequentialContainerKind,
+        SsaTypeKind, TerminatorKind,
     },
     net_operation_tests::{append, borrow, end, origin, value},
     render::render_program,
@@ -18,7 +18,12 @@ fn pick<T>(shape: &str, broken: &str, bad: T, good: T) -> T {
 }
 
 /// 字面量主机名（共享借）→ 地址数组（独占借）→ resolve → 归还 → 释放；`shape` 指定一处破坏。
+/// `timed` 时改为 SPEC-1045 的 `ResolveTimed`，截止时间是一个 Long 常量（`int-deadline` 时为 Int）。
 fn resolve_program(shape: &str) -> Program {
+    resolve_program_with(shape, false)
+}
+
+fn resolve_program_with(shape: &str, timed: bool) -> Program {
     let origin = origin();
     let mut program = Program::default();
     let id = program.add_module("net");
@@ -105,13 +110,31 @@ fn resolve_program(shape: &str) -> Program {
     if shape == "raw-ended" {
         end(function, entry, out, &origin);
     }
+    let call = if timed {
+        let deadline = value(
+            append(
+                function,
+                entry,
+                Operation::Constant(ScalarConstant::Integer(1)),
+                vec![EntityType::Value(pick(shape, "int-deadline", int, long))],
+                &origin,
+            )[0],
+        );
+        NetCall::ResolveTimed {
+            host: name,
+            raw: out,
+            deadline,
+        }
+    } else {
+        NetCall::Resolve {
+            host: name,
+            raw: out,
+        }
+    };
     append(
         function,
         entry,
-        Operation::Net(NetCall::Resolve {
-            host: name,
-            raw: out,
-        }),
+        Operation::Net(call),
         vec![EntityType::Value(pick(shape, "int-result", int, long))],
         &origin,
     );
@@ -154,6 +177,41 @@ fn resolve_contract_rejects_wrong_loans_and_results() {
 #[test]
 fn resolve_needs_a_live_array_loan() {
     let errors = verify_program(&resolve_program("raw-ended")).expect_err("ended raw loan");
+    assert_diagnostic!(
+        errors
+            .errors
+            .iter()
+            .any(|error| matches!(error.kind, VerifyErrorKind::LoanInactive { .. })),
+        "{errors:?}"
+    );
+}
+
+/// SPEC-1045：`ResolveTimed` 与 `Resolve` 的 loan 规则相同，截止时间必须是 Long。
+#[test]
+fn resolve_timed_verifies_and_rejects_like_resolve() {
+    let program = resolve_program_with("", true);
+    verify_program(&program).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let rendered = render_program(&program);
+    assert!(rendered.contains("net.resolve_timed "), "{rendered}");
+    assert_eq!(rendered, render_program(&resolve_program_with("", true)));
+    for shape in [
+        "host-exclusive",
+        "host-bytes",
+        "raw-shared",
+        "int-result",
+        "int-deadline",
+    ] {
+        let errors = verify_program(&resolve_program_with(shape, true)).expect_err(shape);
+        assert_diagnostic!(
+            errors
+                .errors
+                .iter()
+                .any(|error| matches!(error.kind, VerifyErrorKind::OperationContract { .. })),
+            "{shape}: {errors:?}"
+        );
+    }
+    let errors =
+        verify_program(&resolve_program_with("raw-ended", true)).expect_err("ended raw loan");
     assert_diagnostic!(
         errors
             .errors

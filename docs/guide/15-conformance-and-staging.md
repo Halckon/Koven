@@ -1,8 +1,8 @@
-# Koven v0.98：一致性、Phase 与实施边界
+# Koven v0.99：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.98） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.99） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.98 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.99 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -601,3 +601,16 @@ Happy Eyeballs（并行尝试）、`SocketAddr.resolve` 的超时、取消、异
 发送不会阻塞，发送等待到期的路径只由运行时注入证明；`connectHost` 的多地址平分只经手动验证，CI 只覆盖单地址到期。
 Phase 2 覆盖标准源授权、成员重载与两个隐藏原语，Phase 3 覆盖 socket 与数组的共享／独占借用，Phase 4/5 新增 UDP
 带时限发送入口，区间读写与 `connectHost` 复用 NET3 运行时已有的带时限入口。
+
+## v0.99 启用边界
+
+v0.99 继承 v0.98，在[网络 owner 与 `koven.net`](13-program-runtime-standard-library.md#网络-owner-与-kovennet)中为主机名
+解析加上时限：`SocketAddr.resolve`（companion）加一个末位 `timeout: koven.time.Duration` 的同名重载，带时限
+`TcpStream.connectHost` 的解析改受整次调用的同一截止时间约束（之后的按地址平分同 v0.98），无时限接口不变，时限规则
+同 v0.97。主机名规则先于时限；零或负时长立即超时、不解析。带时限解析在后台线程查询，到期返回 TimedOut（`endpoint`
+为 null），时限内完成时结果与无时限 `resolve` 相同；被放弃的查询继续运行到宿主解析器自行放弃后自行释放，仍在运行的
+被放弃查询达到 64 个时新的带时限解析返回 Other、不发起查询，这是软上限，并发调用可能短暂超出。不新增 `NetErrorKind`
+case、语法与诊断码。取消正在进行的宿主查询、自建 DNS 客户端、Happy Eyeballs（并行尝试）、取消、异步、socket 级默认
+超时与 Windows 不在本版。解析真实到期的端到端只在 Linux 以 `LD_PRELOAD` 让宿主查询变慢来验证，macOS 依靠对同一
+代码路径的运行时注入。Phase 2 覆盖标准源授权、成员重载与一个隐藏原语，Phase 3 覆盖主机名的共享借用与地址数组的
+独占借用，Phase 4/5 新增带时限解析的 runtime 入口（后台查询线程与完成通知）。

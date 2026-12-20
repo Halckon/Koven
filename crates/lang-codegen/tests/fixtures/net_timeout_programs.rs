@@ -6,7 +6,7 @@
 //! 程序不需要宿主对端，输出不含随机端口。「不早返回」由程序自己用 `koven.time.markNow` 计时（与运行时
 //! 截止时间同为 `CLOCK_MONOTONIC`）；`operation` 同无时限接口。connect 超时需要测试进程持有的
 //! backlog 填满的监听器，不在本程序集（见 `native_cli::net_timeout`）。SPEC-1044 追加区间读写与 UDP 发送
-//! 的超时程序（`timeout_range`、`timeout_udp_send`）。
+//! 的超时程序（`timeout_range`、`timeout_udp_send`），SPEC-1045 追加带时限解析（`timeout_resolve`）。
 
 pub(crate) const PRELUDE: &str = r#"import koven.net.*
 import koven.time.*
@@ -35,7 +35,7 @@ fun untouched(buffer: Array<UByte>): Boolean {
 }
 "#;
 
-pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 9] = [
+pub(crate) const PROGRAMS: [(&str, &str, &[u8]); 10] = [
     ("timeout_accept", ACCEPT, b"TimedOut TcpListener.accept: timed out\nnot early\nlater connection accepted\nok\n"),
     ("timeout_read", READ, b"TimedOut TcpStream.read: timed out\nnot early\nbuffer unchanged\nlater data in order\nok\n"),
     ("timeout_write_prefix", WRITE_PREFIX, b"write progressed partially\npeer got exactly the written prefix\n\
@@ -75,6 +75,10 @@ same display\nok\n"),
     ("timeout_connect_host", CONNECT_HOST, b"connected through the host name\n\
 TimedOut TcpStream.connectHost: timed out\nTimedOut TcpStream.connectHost: timed out\nno connection was attempted\n\
 InvalidInput TcpStream.connectHost: host name is empty\nInvalidInput TcpStream.connectHost: host name starts with a bracket\nok\n"),
+    ("timeout_resolve", RESOLVE, b"same addresses as the untimed resolve\n\
+TimedOut SocketAddr.resolve: timed out\nTimedOut SocketAddr.resolve: timed out\n\
+InvalidInput SocketAddr.resolve: host name is empty\nInvalidInput SocketAddr.resolve: host name starts with a bracket\n\
+connected through the timed resolution\nok\n"),
 ];
 
 /// accept 超时不取走连接，监听器照常可用：之后的连接由下一次 accept 取得。
@@ -616,6 +620,53 @@ fun connectHostTimeouts(): Result<Unit, NetError> {
 
 fun main(): Unit {
     val r = connectHostTimeouts()
+    if (r is Ok) { println("ok") } else { println("err") }
+}
+"#;
+
+/// SPEC-1045：带时限的 `SocketAddr.resolve` 与无时限形态逐个相同；非正时长立即 `TimedOut`；主机名规则先于
+/// 时限；`connectHost` 的解析段改走带时限解析后照常连上。程序不打印地址（`localhost` 的答复因宿主而异）。
+const RESOLVE: &str = r#"
+fun resolveKind(error: NetError): String = when (error.kind) {
+    NetErrorKind.TimedOut -> "TimedOut"
+    NetErrorKind.InvalidInput -> "InvalidInput"
+    else -> "other"
+}
+
+fun resolveReport(error: NetError): Unit {
+    println(resolveKind(error) + " " + error.operation + ": " + error.description)
+}
+
+fun resolveTimeouts(): Result<Unit, NetError> {
+    val plain = SocketAddr.resolve("localhost", 8080u)?
+    val timed = SocketAddr.resolve("localhost", 8080u, 5.seconds)?
+    var same = plain.size == timed.size && plain.size > 0
+    var index = 0
+    while (same && index < plain.size) {
+        if ("${plain[index]}" != "${timed[index]}") { same = false }
+        index = index + 1
+    }
+    if (same) { println("same addresses as the untimed resolve") } else { println("different addresses") }
+    val zero = SocketAddr.resolve("localhost", 8080u, 0.seconds)
+    if (zero is Err) { resolveReport(zero.error) } else { println("resolved") }
+    val negative = SocketAddr.resolve("localhost", 8080u, (0 - 5).milliseconds)
+    if (negative is Err) { resolveReport(negative.error) } else { println("resolved") }
+    val empty = SocketAddr.resolve("", 8080u, 0.seconds)
+    if (empty is Err) { resolveReport(empty.error) } else { println("resolved") }
+    val bracket = SocketAddr.resolve("[::1]", 8080u, (0 - 1).seconds)
+    if (bracket is Err) { resolveReport(bracket.error) } else { println("resolved") }
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    val client = TcpStream.connectHost("localhost", addr.port, 5.seconds)?
+    val server = listener.accept(5.seconds)?
+    println("connected through the timed resolution")
+    server.close()?
+    client.close()?
+    return listener.close()
+}
+
+fun main(): Unit {
+    val r = resolveTimeouts()
     if (r is Ok) { println("ok") } else { println("err") }
 }
 "#;
