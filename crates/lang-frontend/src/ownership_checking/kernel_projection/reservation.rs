@@ -3,13 +3,144 @@
 //! 借用区分普通共享与两阶段接收者保留：移出、独占借用与写入由内核在嵌套处判定，
 //! 读取与操作数内的分支照常投影。隐藏借用在该操作数求值后、外层调用之前关闭；操作数内的跳转
 //! 按借用局部的规则随作用域关闭。
-use super::{Builder, borrow_local::Loan, expr::Operand};
-use crate::ast::ExpressionId;
+use super::{
+    Builder, Val,
+    borrow_local::Loan,
+    expr::{Operand, operand},
+    field_arg::BorrowOperand,
+    source::bytes,
+};
+use crate::{
+    ast::ExpressionId,
+    parser::{Expression, ParameterModeMarker},
+    type_checking::{
+        CallableResultSource, Copyability, ExpressionCategory, ParameterMode, UnitCallTarget,
+    },
+};
 use lang_frontend_kernel::input::{
     Argument, BorrowId, BorrowKind, LocalId, Mode, Op, Parameter, TypeClass,
 };
 
 impl Builder<'_> {
+    /// 先前的同根字段移出必定失败，末项只把一次直接访问的独立复制结果交给外层。
+    /// 此时把这次访问留在同一 CallUnit 的权限序列中，前面的独占不会提前结束。
+    /// 该序列含 Own 字段，不能用于证明真实调用目标、借用结束或清理计划。
+    pub(super) fn last_nested_access(
+        &mut self,
+        operands: &[Operand],
+        index: usize,
+    ) -> Result<Option<Operand>, String> {
+        if index < 2 || index + 1 != operands.len() {
+            return Ok(None);
+        }
+        let last = &operands[index];
+        let Some(BorrowOperand::Call(outer, result)) = last.borrow_argument else {
+            return Ok(None);
+        };
+        let Some(root) = self.failed_field_prefix(&operands[..index])? else {
+            return Ok(None);
+        };
+        let typed = self.src.typed;
+        let Some(call) = typed.call(self.src.id(outer)) else {
+            return Ok(None);
+        };
+        if !matches!(call.target(), UnitCallTarget::Declaration(_))
+            || call.arguments().iter().any(|binding| {
+                binding.crosses_thread()
+                    || operands.get(binding.argument_index()).is_none_or(|op| {
+                        op.mode != binding.mode()
+                            || typed.expression_type(self.src.id(op.value))
+                                != Some(binding.parameter_type())
+                    })
+            })
+        {
+            return Ok(None);
+        }
+
+        // 无 receiver、转换、借用返回或控制流的末次直调没有其他待投影的效果。
+        let last = self.ungroup(last.value)?;
+        let Expression::Call {
+            callee, arguments, ..
+        } = self.src.expression(last)?.payload()
+        else {
+            return Ok(None);
+        };
+        let Some(inner) = typed.call(self.src.id(last)) else {
+            return Ok(None);
+        };
+        let ([actual], [binding]) = (arguments.as_slice(), inner.arguments()) else {
+            return Ok(None);
+        };
+        if !matches!(self.src.expression(*callee)?.payload(), Expression::Name)
+            || !matches!(inner.target(), UnitCallTarget::Declaration(_))
+            || inner.receiver().is_some()
+            || !matches!(inner.result_source(), CallableResultSource::Owned)
+            || inner.return_type() != result
+            || typed.copyability(result) != Copyability::Copyable
+            || self.has_nothing(last)?
+            || binding.category() != ExpressionCategory::Place
+            || binding.crosses_thread()
+            || typed.expression_type(self.src.id(actual.value)) != Some(binding.parameter_type())
+        {
+            return Ok(None);
+        }
+        let place = self.ungroup(actual.value)?;
+        let whole = matches!(self.name(place)?, Some(Val::Place(local, _)) if local == root);
+        if !whole
+            && self
+                .field_place(place, true)?
+                .is_none_or(|(local, _, _)| local != root)
+        {
+            return Ok(None);
+        }
+        // 整根交付与独占按槽名查找。共享借用和字段仍保留完整实参的来源区间。
+        let value =
+            if whole && matches!(binding.mode(), ParameterMode::Value | ParameterMode::Inout) {
+                place
+            } else {
+                actual.value
+            };
+        let mut access = operand(self.src.id(value), binding.mode());
+        if let Some(ParameterModeMarker::Inout(marker)) = actual.mode_marker {
+            access.marker = Some(bytes(marker));
+        }
+        Ok(Some(access))
+    }
+
+    /// 每个先前实参均有一项按序访问。最后一次交付必须是同根整值交付或字段独占之后
+    /// 已登记的字段移出尝试；不从其他根、隐藏捕获或已折算的操作数推断这项证据。
+    fn failed_field_prefix(&self, prefix: &[Operand]) -> Result<Option<LocalId>, String> {
+        let [frame] = self.pending.as_slice() else {
+            return Ok(None);
+        };
+        let Some((param, moved)) = frame.parameters.last().zip(frame.arguments.last()) else {
+            return Ok(None);
+        };
+        if frame.late_receiver
+            || frame.reserved_receiver
+            || frame.arguments.len() != prefix.len()
+            || frame.parameters.len() != prefix.len()
+            || !self.rejected_field_move(param, moved)
+        {
+            return Ok(None);
+        }
+        let mut retained = false;
+        for ((op, arg), param) in prefix.iter().zip(&frame.arguments).zip(&frame.parameters) {
+            let Some(name) = self.chain_root(op.value)? else {
+                return Ok(None);
+            };
+            if self.folds_deeper(op.value, arg.field)?
+                || !matches!(self.name(name)?, Some(Val::Place(local, _)) if local == arg.local)
+            {
+                return Ok(None);
+            }
+            retained |= arg.local == moved.local
+                && (super::takes_whole_root(param, arg)
+                    || param.mode == Mode::Inout && arg.field.is_some());
+        }
+        Ok(retained.then_some(moved.local))
+    }
+
     /// `op` 是否以共享使用之外的方式触及指定的根：只有 Shared 实参、按值复制的字段实参
     /// 与非独占借用算共享使用（SPEC-1005）。
     pub(super) fn exceeds_shared_use(&self, op: &Op, roots: &[LocalId]) -> bool {

@@ -637,6 +637,8 @@ impl Builder<'_> {
                 frame.arguments.clone_from(&taken);
                 frame.reserved_receiver = reserved_receiver;
             }
+            let nested = self.last_nested_access(&operands, index)?;
+            let operand = nested.as_ref().unwrap_or(operand);
             // 本操作数求值期间的隐藏借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?

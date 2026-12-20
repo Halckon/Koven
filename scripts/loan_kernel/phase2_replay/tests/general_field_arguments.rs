@@ -9,6 +9,8 @@ mod call_graph;
 mod general_input;
 #[allow(dead_code)]
 mod host;
+#[path = "general_field_arguments/nested.rs"]
+mod nested;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
