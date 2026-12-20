@@ -67,3 +67,70 @@ ok
 ",
     );
 }
+
+#[test]
+fn floating_and_nullable_floating_multi_arm_when_runs_on_both_entries() {
+    let source = r#"
+fun classifyDouble(x: Double?, target: Double): Int = when (x) {
+    null -> -1
+    0.0 -> 10
+    1.5 -> 20
+    target -> 30
+    else -> if (x > 2.0) { 40 } else { 50 }
+}
+
+fun classifyFloat(x: Float?): Int = when (x) {
+    -2.5f -> 1
+    null -> 0
+    0.5f -> 2
+    else -> if (x > 0.0f) { 3 } else { 4 }
+}
+
+fun classifyNonNull(x: Double): Int = when (x) {
+    0.0 -> 100;
+    -1.5 -> 200
+    else -> 300
+}
+
+fun sideEffect(v: Double): Double {
+    println("eval")
+    return v
+}
+
+fun main(): Unit {
+    val nan: Double? = 0.0 / 0.0
+    val negZero: Double? = -0.0
+    val noneD: Double? = null
+    val d1: Double? = 1.5
+    val d2: Double? = 3.25
+    val d3: Double? = 4.5
+    println("${classifyDouble(noneD, 3.25)} ${classifyDouble(negZero, 3.25)} ${classifyDouble(d1, 3.25)} ${classifyDouble(d2, 3.25)} ${classifyDouble(d3, 3.25)} ${classifyDouble(nan, 0.0 / 0.0)}")
+
+    val noneF: Float? = null
+    val f1: Float? = -2.5f
+    val f2: Float? = 0.5f
+    val f3: Float? = 9.0f
+    val f4: Float? = -9.0f
+    println("${classifyFloat(noneF)} ${classifyFloat(f1)} ${classifyFloat(f2)} ${classifyFloat(f3)} ${classifyFloat(f4)}")
+
+    println("${classifyNonNull(-0.0)} ${classifyNonNull(-1.5)} ${classifyNonNull(0.0 / 0.0)}")
+
+    var stmt = 0
+    when (noneD) {
+        sideEffect(1.0) -> { stmt = 1 }
+        null -> { stmt = 2 }
+    }
+    println("stmt=${stmt}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1 10 20 30 40 50
+0 1 2 3 4
+100 200 300
+eval
+stmt=2
+",
+        b"",
+    );
+}

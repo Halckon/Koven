@@ -650,7 +650,8 @@ impl RefineInputs<'_> {
         };
         matches!(types.get(*inner), Some(UnitTypeKind::Builtin(builtin))
             if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                || super::subset::integer(*builtin))
+                || super::subset::integer(*builtin)
+                || crate::ssa::lowering_support::is_float_builtin(*builtin))
         .then_some(*inner)
     }
 

@@ -518,3 +518,57 @@ fun f(): Int {
         }
     }
 }
+
+#[test]
+fn floating_and_nullable_floating_multi_arm_when_route_through_refine() {
+    for source in [
+        r#"
+fun f(x: Double?, target: Double): Int = when (x) {
+    null -> -1
+    0.0 -> 0
+    1.5 -> 1
+    target -> 2
+    else -> if (x > 2.0) { 3 } else { 4 }
+}
+"#,
+        r#"
+fun f(x: Float?): Int = when (x) {
+    -2.5f -> 1
+    null -> 0
+    0.5f -> 2
+    else -> if (x > 0.0f) { 3 } else { 4 }
+}
+"#,
+        r#"
+fun f(x: Double?): Int {
+    var out = 0
+    when (x) {
+        null -> { out = -1 }
+        1.25 -> { out = 1 }
+    }
+    return out
+}
+"#,
+        r#"
+fun f(x: Double): Int = when (x) {
+    0.0 -> 0;
+    -1.5 -> 1
+    else -> 2
+}
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
