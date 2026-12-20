@@ -559,3 +559,36 @@ fun main(): Unit {
         b"L\nR\nok\n",
     );
 }
+
+#[test]
+fn value_class_embedded_direct_floating_enum_fields_run_with_ieee_semantics() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+enum class Reading { Sample(single: Float, wide: Double), Empty }
+enum class Boxed<T> { Value(v: T), Empty }
+value class Record(val r: Reading, val optR: Reading?, val g: Boxed<Double>, val optG: Boxed<Float>?)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val pos = Record(Reading.Sample(0f, 0.0), Reading.Sample(-0f, -0.0), Boxed.Value(0.0), Boxed.Value(0f))
+    val neg = Record(Reading.Sample(-0f, -0.0), Reading.Sample(0f, 0.0), Boxed.Value(-0.0), Boxed.Value(-0f))
+    val missing = Record(Reading.Empty, null, Boxed.Empty, null)
+    val nanField = Record(Reading.Sample(nanFloat(0f), 1.0), null, Boxed.Value(1.0), null)
+    val nanGen = Record(Reading.Empty, null, Boxed.Value(nanDouble(0.0)), null)
+    if (pos != neg || !same(pos, neg) || different(pos, neg)) { error("signed zero") }
+    if (!same(missing, Record(Reading.Empty, null, Boxed.Empty, null))) { error("null/empty") }
+    if (same(pos, missing)) { error("present vs null") }
+    if (nanField == nanField || same(nanField, nanField) || !different(nanField, nanField)) { error("Float NaN") }
+    if (nanGen == nanGen || same(nanGen, nanGen) || !different(nanGen, nanGen)) { error("Double NaN") }
+    val xs = listOf(pos, missing)
+    if (!xs.contains(neg) || xs.contains(nanGen)) { error("list contains") }
+    println("ok")
+}
+"#,
+        b"ok\n",
+    );
+}
