@@ -78,3 +78,72 @@ ok
 ",
     );
 }
+
+#[test]
+fn nested_map_safe_call_and_field_elvis_short_circuit_and_drop_skipped_owners() {
+    assert_both_native_entries(
+        r#"class Probe(val tag: String, val score: Int) {
+    fun bonus(delta: Int): Int {
+        println("bonus:${this.tag}")
+        return this.score + delta
+    }
+    deinit() {
+        println("drop:${this.tag}")
+    }
+}
+
+value class Holder(val opt: Int?)
+
+fun pickMap(k: Int): Int {
+    var primary = mutableMapOf<Int, Int>()
+    primary.put(1, 0)
+    var secondary = mutableMapOf<Int, Int>()
+    secondary.put(2, 42)
+    return primary[k] ?: secondary[k] ?: -1
+}
+
+fun pickMember(firstNull: Boolean, secondNull: Boolean): Int {
+    val a: Probe? = if (firstNull) { null } else { Probe("a", 10) }
+    val b: Probe? = if (secondNull) { null } else { Probe("b", 20) }
+    return a?.score ?: b?.score ?: -2
+}
+
+fun pickCall(firstNull: Boolean, secondNull: Boolean): Int {
+    val a: Probe? = if (firstNull) { null } else { Probe("ca", 10) }
+    val b: Probe? = if (secondNull) { null } else { Probe("cb", 20) }
+    return a?.bonus(1) ?: b?.bonus(2) ?: -3
+}
+
+fun main(): Unit {
+    if (pickMap(1) != 0 || pickMap(2) != 42 || pickMap(3) != -1) { error("map") }
+    val m1 = pickMember(false, false)
+    val m2 = pickMember(true, false)
+    val m3 = pickMember(true, true)
+    if (m1 != 10 || m2 != 20 || m3 != -2) { error("member") }
+
+    val c1 = pickCall(false, false)
+    val c2 = pickCall(true, false)
+    val c3 = pickCall(true, true)
+    if (c1 != 11 || c2 != 22 || c3 != -3) { error("call") }
+
+    val h1 = Holder(null)
+    val h2 = Holder(7)
+    val h3 = Holder(null)
+    val f1 = h1.opt ?: h2.opt ?: -4
+    val f2 = h1.opt ?: h3.opt ?: -4
+    if (f1 != 7 || f2 != -4) { error("field") }
+    println("ok")
+}
+"#,
+        b"drop:b
+drop:a
+drop:b
+bonus:ca
+drop:cb
+drop:ca
+bonus:cb
+drop:cb
+ok
+",
+    );
+}

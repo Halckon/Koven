@@ -122,3 +122,41 @@ fun f(x: Float?): Float {
         }
     }
 }
+
+#[test]
+fn nested_map_safe_member_safe_call_and_field_elvis_route_through_refine() {
+    for source in [
+        r#"
+fun f(a: Map<Int, Int>, b: Map<Int, Int>, k: Int): Int = a[k] ?: b[k] ?: -1
+"#,
+        r#"
+class Boxed(val score: Int) {
+    fun bonus(delta: Int): Int = this.score + delta
+}
+fun f(a: Boxed?, b: Boxed?): Int = a?.score ?: b?.score ?: -2
+"#,
+        r#"
+class Boxed(val score: Int) {
+    fun bonus(delta: Int): Int = this.score + delta
+}
+fun f(a: Boxed?, b: Boxed?): Int = a?.bonus(1) ?: b?.bonus(2) ?: -3
+"#,
+        r#"
+value class Holder(val opt: Int?)
+fun f(a: Holder, b: Holder): Int = a.opt ?: b.opt ?: -4
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(
+            refined,
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = program {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
