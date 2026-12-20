@@ -140,6 +140,22 @@ fun f(own a: Result<String, String>, own b: Result<String, String>): Result<Stri
     return Ok(use(a?, b?))
 }
 "#;
+    assert_result_exit_drops_first_string_argument(source);
+}
+
+#[test]
+fn result_exit_ends_the_clone_argument_before_dropping_its_owner() {
+    assert_result_exit_drops_first_string_argument(
+        r#"package p
+fun use(a: String, b: String): String = a + b
+fun f(a: String, own b: Result<String, String>): Result<String, String> {
+    return Ok(use(((a.clone())), b?))
+}
+"#,
+    );
+}
+
+fn assert_result_exit_drops_first_string_argument(source: &str) {
     let function = lower_owned_result_refine(source);
     let [success, failure] = propagation_loan_edges(&function);
     for ((block, string, argument), expected) in [

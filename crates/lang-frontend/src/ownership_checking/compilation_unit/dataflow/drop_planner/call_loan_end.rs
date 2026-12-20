@@ -11,8 +11,8 @@ use crate::{
     parser::{Expression, LiteralKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
-        IntrinsicTypeConstructor, NominalKind, ParameterMode, UnitCallDescriptor,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeKind,
+        IntrinsicTypeConstructor, NominalKind, ParameterMode, StringOperationKind,
+        UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeKind,
     },
 };
 use std::collections::BTreeMap;
@@ -273,9 +273,18 @@ impl DropPlanner<'_, '_> {
                             });
                 }
                 Expression::Call { .. } => {
+                    let expression = self.checker.unit_expression(operand);
+                    // The clone's receiver loan ended at its return. The pending
+                    // loan borrows the result under the original grouped argument.
+                    if control_transfer
+                        && let Some(operation) = self.checker.typed.string_operation(expression)
+                        && operation.kind() == StringOperationKind::Clone
+                        && operation.result_mode() == ParameterMode::Value
+                    {
+                        return self.completed_string_argument(loan);
+                    }
                     // The actual unwind can also expose a loan of an owned String
                     // result from a source call.
-                    let expression = self.checker.unit_expression(operand);
                     let owned_string_result = control_transfer
                         && self.checker.typed.call(expression).is_some_and(|call| {
                             matches!(

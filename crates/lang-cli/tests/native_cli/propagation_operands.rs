@@ -30,6 +30,34 @@ fun main(): Unit { show(0); show(1); show(2) }
     assert_both_native_entries(&interpolated, expected.replace("v1v2", "v1=v2").as_bytes());
 }
 
+#[test]
+fn clone_argument_survives_until_dispatch_or_later_propagation() {
+    let source = r#"class Guard { deinit() { println("closed") } }
+fun probe(stop: Boolean): Result<Int, String> {
+    println("second")
+    if (stop) { return Err("stopped") }
+    return Ok(7)
+}
+fun use(s: String, n: Int): String { println("called"); return "${s}=${n}" }
+fun format(s: String, stop: Boolean): Result<String, String> {
+    val guard = Guard()
+    return Ok(use(((s.clone())), probe(stop)?))
+}
+fun show(s: String, stop: Boolean) {
+    val result = format(s, stop)
+    when (result) {
+        is Ok -> println(result.success)
+        is Err -> println(result.error)
+    }
+}
+fun main() { val s = "he" + "ld"; show(s, true); show(s, false); println(s) }
+"#;
+    assert_both_native_entries(
+        source,
+        b"second\nclosed\nstopped\nsecond\ncalled\nclosed\nheld=7\nheld\n",
+    );
+}
+
 /// 实参从左到右求值，按名字交付。失败使方法停止派发，并按定义的逆序清理接收者和外层资源。
 #[test]
 fn method_propagation_keeps_the_receiver_until_argument_cleanup() {
