@@ -12,7 +12,7 @@
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例） |
-| 阻塞项 | 无 Guide 阻塞（v0.79 起启用，后续 NET1–NET3 与超时均已在 Guide v0.99 前启用）。2026-12-20 按 main `358a87e98` 与 CI 复核 §5：仍有 6 项未勾——bind 失败经 `?` 传播的程序、按数计数的 fd 观察、活动借用期间 close（L0135）的 compile-fail、NET0 程序的 macOS `leaks`、macOS close/EINTR 实测、Guide 覆盖账本，均无证据或未做（见 §5 各项注），保持 in-progress |
+| 阻塞项 | 无 Guide 阻塞（v0.79 起启用，后续 NET1–NET3 与超时均已在 Guide v0.99 前启用）。2026-12-20 按 main `358a87e98` 与 CI 复核 §5：仍有 5 项未勾——bind 失败经 `?` 传播的程序、活动借用期间 close（L0135）的 compile-fail、NET0 程序的 macOS `leaks`、macOS close/EINTR 实测、Guide 覆盖账本，均无证据或未做（见 §5 各项注），保持 in-progress（fd 观察已由 #896 Linux fd 严格验收补齐） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-codegen-kernel`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.79） |
 
@@ -82,9 +82,11 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
       （`[::1]:0` 两入口）、`net_stream::accept_in_a_loop_with_explicit_close_on_both_entries` 与 `connect_accept_and_close_each_owner_on_both_entries`
       （关一个留一个）。main 上没有让 `TcpListener.bind(...)?` 失败并传播的程序（未发布描述符的关闭只由不经 `?` 的
       `bind_to_a_port_in_use_reports_address_in_use_without_leaking` 覆盖），故不勾。
-- [ ] 真实 fd 观察：测试驱动在子进程中统计打开描述符，close 后与作用域结束后计数回到基线。
-      2026-12-20 复核：main 上没有按数统计描述符的测试；现有证据是 `RLIMIT_NOFILE = 32` 下作用域结束 200 轮、显式 close 后
-      重绑 64 轮不触 EMFILE（两宿主 CI 通过）与 §10 的 strace，方法不同，留给 owner 决定是否按此验收。
+- [x] 真实 fd 观察：测试驱动在子进程中统计打开描述符，close 后与作用域结束后计数回到基线。
+      以逐代 strace 核对代替计数（Linux）：[#896 Linux fd 严格验收](../../reviews/2026-12-18-pr896-linux-fd-acceptance.md)在 main
+      `d01aad7a5` 上对 NET1 固定语料 26 个程序 × 单文件／项目入口（含监听器 100 轮的 d0）逐个 socket／accept 描述符代际核对，
+      962 个代际各恰好一次 `close() = 0`，无泄漏、无重复关闭、无失败的 close，52/52 通过；两宿主另有 `RLIMIT_NOFILE = 32` 下作用域
+      结束 200 轮、显式 close 后重绑 64 轮不触 EMFILE 的 CI 证据。macOS 没有逐代轨迹（见 sanitizer／`leaks` 一项）。
 - [x] fd 复用对照：关闭 owner A 后新建 owner B 复用同一数字，A 的外壳清理不关闭 B（B 之后仍可 `localAddr`）。
       `net_listener::local_addr_borrow_ends_and_the_listener_stays_usable`：`l.close()?` 后在同一地址 `TcpListener.bind` 得到
       新 owner（两次之间不打开其他描述符，按 POSIX 取最小可用号即 A 的号；§10 strace 亦见 close 后 `socket` 复用 fd 3），
