@@ -1178,3 +1178,4 @@
 - [SPEC-1128](1128-v2-graph-validation-contract.md)：v2 `graph::validate` 结构校验、不支持边界与拓扑序契约验证
 - [SPEC-1129](1129-v2-linear-and-prior-move-contract.md)：v2 `linear_diagnostics`、`prior_move` 与 `loop_order` 契约验证
 - [SPEC-1130](1130-v2-cleanup-uniform-conditional-contract.md)：v2 `uniform_returns` 与 `conditional_returns` 契约验证
+- [SPEC-1131](1131-v2-cleanup-origins-contract.md)：v2 `cleanup::return_resources` 来源并集与摘要一致性契约验证
