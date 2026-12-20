@@ -1146,3 +1146,4 @@
 - [SPEC-1062](1062-v1-unit-map-input.md)：顺序集合中的 Unit 元素与同步调用
 - [SPEC-1067](1067-v1-thread-capture-shadow.md)：跨线程移动闭包的捕获能力影子判定
 - [SPEC-1072](1072-v1-nullable-unit-element-writes.md)：顺序集合的可空 Unit 元素写入
+- [SPEC-1071](1071-v1-nested-scalar-elvis.md)：可空标量的嵌套 Elvis 回退
