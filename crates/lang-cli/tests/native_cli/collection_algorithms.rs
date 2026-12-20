@@ -579,6 +579,25 @@ fun main() {
     );
 }
 
+/// 同步映射回调内支持使用复合赋值更新局部 Int 计数器（List、View、Array、MutableList）。
+#[test]
+fn mutating_sequence_map_supports_compound_assignment_counters() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    var calls = 0
+    val a = xs.map { x -> calls += 1; x * 2 }
+    val b = xs.drop(1).map { x -> calls += 2; x * 3 }
+    val c = arrayOf(2, 3).map { x -> calls *= 2; x + calls }
+    val d = mutableListOf(4, 5).map { x -> calls -= 1; x + calls }
+    println("${a[0]} ${a[1]} ${a[2]} | ${b[0]} ${b[1]} | ${c[0]} ${c[1]} | ${d[0]} ${d[1]} | ${calls}")
+}
+"#,
+        b"2 4 6 | 6 9 | 16 31 | 31 31 | 26\n",
+    );
+}
+
 #[test]
 fn mutating_sequence_map_does_not_authorize_an_ordinary_borrow_formal() {
     for (ty, factory) in [("Array", "arrayOf"), ("MutableList", "mutableListOf")] {

@@ -27,17 +27,18 @@ impl Checker<'_, '_> {
         };
         let floating = matches!(self.kind(target_ty),
             Some(UnitTypeKind::Builtin(kind)) if crate::ssa::lowering_support::is_float_builtin(*kind));
+        let inout = !floating && self.parameter_mode(symbol) == Some(ParameterMode::Inout);
         if !self.known.contains(&symbol)
             || self.callables.contains(&symbol)
             || self.for_borrowed.contains(&symbol)
-            || self.parameter_mode(symbol).is_some()
+            || (!inout && self.parameter_mode(symbol).is_some())
             || self.symbol_type(symbol) != Some(target_ty)
             || !(self.integer_type(target_ty) || floating)
             || self.expression_type(value) != Some(target_ty)
         {
             return false;
         }
-        if floating
+        if (floating || inout)
             && !self
                 .inputs
                 .typed
@@ -52,7 +53,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let ok = self.expression(value);
-        self.migrated |= ok && floating;
+        self.migrated |= ok && (floating || inout);
         self.view_symbols.remove(&symbol);
         ok
     }
