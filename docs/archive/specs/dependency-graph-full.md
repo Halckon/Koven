@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，901 份）"]
+subgraph Garchive["已完成（archive，902 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -908,6 +908,7 @@ subgraph Garchive["已完成（archive，901 份）"]
   S1053["S1053<br/>v1 可恢复表达式的短路与清理"]
   S1055["S1055<br/>v1 结构化值的等值能力"]
   S1056["S1056<br/>调用与遍历中的 Result 提前退出"]
+  S1057["S1057<br/>可空字符串多分支匹配中的非空读取"]
   S1059["S1059<br/>临时父对象字段的安全读取"]
   S1060["S1060<br/>浮点与码点转换的可恢复回退"]
 end
@@ -3381,6 +3382,7 @@ S1041 --> S1042
 | SPEC-1053 | archive | [1053-v1-fallible-expressions.md](1053-v1-fallible-expressions.md) |
 | SPEC-1055 | archive | [1055-v1-structural-equality.md](1055-v1-structural-equality.md) |
 | SPEC-1056 | archive | [1056-v1-result-exits.md](1056-v1-result-exits.md) |
+| SPEC-1057 | archive | [1057-v1-nullable-string-narrowing.md](1057-v1-nullable-string-narrowing.md) |
 | SPEC-1059 | archive | [1059-v1-temporary-parent-field.md](1059-v1-temporary-parent-field.md) |
 | SPEC-1060 | archive | [1060-v1-nullable-conversion-elvis.md](1060-v1-nullable-conversion-elvis.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |

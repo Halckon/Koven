@@ -1139,3 +1139,4 @@
 - [SPEC-1056](1056-v1-result-exits.md)：调用与遍历中的 Result 提前退出
 - [SPEC-1060](1060-v1-nullable-conversion-elvis.md)：浮点与码点转换的可恢复回退
 - [SPEC-1059](1059-v1-temporary-parent-field.md)：临时父对象字段的安全读取
+- [SPEC-1057](1057-v1-nullable-string-narrowing.md)：可空字符串多分支匹配中的非空读取

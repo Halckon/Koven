@@ -75,6 +75,11 @@ impl Checker<'_, '_> {
                         && self.expression_type(value) == Some(parameter)
                         && self.result_call_with_sources(value, *source, rest);
                 }
+                if mode == ParameterMode::Borrow
+                    && self.string_when_arguments.contains(&self.id(value))
+                {
+                    return true;
+                }
                 if descriptor.prints_line()
                     && mode == ParameterMode::Borrow
                     && self.string(parameter)

@@ -86,8 +86,8 @@ L0158 定位运算符；短路 RHS 不进入值求值。失败依赖不发布值
 输入与剩余域；Boolean/enum 保有限域原子，nullable 域区分 null/non-null，字段/元素不绑定重新求值。
 Unit 为有 subject 的 `null -> …; else -> …` 发布 `UnitNullableWhenDescriptor`，以 source-qualified
 expression/subject/body、真实 reference、symbol 与 generation 连接分支域及 `UnitNullableWhenUseWitness`。
-Name/Group 的非空 use 必须属于当前 entry/callable 且同一 generation；真实赋值或 inout 失效后，
-不能复用旧 When witness。descriptor、活跃 frame 与版本状态随 callable trial 回滚，错误不发布成功产品。
+Name/Group 非空读取只认当前 entry 与 callable 内的同代证明。多分支 `String?` 的最终 `else` 由 `UnitNonNullUseDescriptor::string_when_subject()` 标记去括号后的具名主体。
+写入或 inout 使旧 When 证明失效，重新判空只证明新值。descriptor、活跃 frame 与版本状态随 callable trial 回滚，错误不发布成功产品。
 单文件 condition 沿未匹配路径传事实、body 独立检查；其原 source-version 与 identity 隔离规则保留。
 Unit null 比较沿同源 Group 识别实际 Null 叶并透传 expected type，仍保原 Binary/外层operand身份；
 双null、无上下文null与非nullable错误不放宽。Unit 相容查询归入 type_graph，Nothing? 可适配已确定 nullable，拒非nullable及deferred-inner；原Single与双Unit的L0123/L0124见证保留。类型事实不是owner/loan或native资格，后继仍核真实产物。

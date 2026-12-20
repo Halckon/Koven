@@ -51,24 +51,6 @@ fn assert_both_entries(program: &str, stdout: &[u8]) {
     }
 }
 
-/// 非目标形态必须在构建时以结构化 UnsupportedNode 拒绝，而不是 InvalidModel 或崩溃。
-fn assert_unsupported(program: &str) {
-    let dir = TestDirectory::create();
-    let single = dir.join("single.ko");
-    fs::write(&single, program).unwrap();
-    let executable = dir.join("single");
-    let built = run([
-        OsStr::new("build"),
-        single.as_os_str(),
-        OsStr::new("-o"),
-        executable.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
-}
-
 /// `Int?` 主体：null、等值与 else 三类分支在表达式位置各自命中；0 是合法载荷，不得当作缺值。
 #[test]
 fn nullable_int_when_selects_null_value_and_else_arms() {
@@ -249,15 +231,67 @@ fun main(): Unit {
     );
 }
 
-/// 可空 `String?` 多分支 `when` 中在 `else` 读窄化后的非空 `String` 仍属后续切片：结构化拒绝。
+/// 只有排除 null 且未命中字面量时才借用非空载荷。空串也是有效载荷。
 #[test]
-fn nullable_string_multi_arm_when_narrowed_else_use_stays_structurally_rejected() {
-    assert_unsupported(
+fn nullable_string_multi_arm_when_borrows_the_narrowed_else_subject() {
+    assert_both_entries(
         r#"
-fun take(s: String): Int = 2
+fun take(s: String): Int { println(s); return 2 }
 fun f(x: String?): Int = when (x) { null -> 0; "a" -> 1; else -> take(x) }
-fun main(): Unit { println("${f(null)}") }
+fun main(): Unit {
+    println("${f(null)}")
+    println("${f("a")}")
+    println("${f("")}")
+    println("${f("other")}")
+}
 "#,
+        b"0\n1\n\n2\nother\n2\n",
+    );
+}
+
+/// 读完非空视图后仍可使用原有的堆字符串，且后置的 null 条件同样能排除空值。
+#[test]
+fn nullable_string_multi_arm_when_keeps_the_owner_after_an_else_borrow() {
+    assert_both_entries(
+        r#"
+fun show(s: String): Unit { println(s) }
+fun pick(k: Int): String? = if (k == 0) null else "item-${k}"
+fun f(k: Int): Unit {
+    val x = pick(k)
+    when (x) { "item-1" -> println("one"); null -> println("none"); else -> show(x) }
+    if (x != null) { println(x) }
+}
+fun main(): Unit { f(0); f(1); f(2) }
+"#,
+        b"none\none\nitem-1\nitem-2\nitem-2\n",
+    );
+}
+
+/// 重赋值后的非空实参由新的 if 证明，旧主体是否在写入前被借用不应影响新值。
+#[test]
+fn nullable_string_multi_arm_when_rechecks_the_reassigned_subject() {
+    assert_both_entries(
+        r#"
+fun pick(k: Int): String? = if (k == 0) null else "item-${k}"
+fun replace(k: Int): Unit {
+    var x = pick(k)
+    when (x) {
+        null -> {}
+        "b" -> {}
+        else -> { x = pick(k + 1); if (x == null) return; println(x) }
+    }
+}
+fun readThenReplace(k: Int): Unit {
+    var x = pick(k)
+    when (x) {
+        null -> {}
+        "b" -> {}
+        else -> { println(x); x = pick(k - 1); if (x == null) return; println(x) }
+    }
+}
+fun main() { replace(0); replace(1); readThenReplace(1); readThenReplace(2) }
+"#,
+        b"item-2\nitem-1\nitem-2\nitem-1\n",
     );
 }
 
