@@ -173,6 +173,8 @@ mod net_resolve;
 #[cfg(target_os = "linux")]
 #[path = "native_cli/net_resolve_faults.rs"]
 mod net_resolve_faults;
+#[path = "native_cli/net_resolve_hosts.rs"]
+mod net_resolve_hosts;
 #[path = "native_cli/net_resolve_leaks.rs"]
 mod net_resolve_leaks;
 #[cfg(target_os = "linux")]
