@@ -75,7 +75,7 @@
 - [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
 - [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
-- [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
+- [SPEC-0961](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 
 - [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 955 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 967 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1159,6 +1159,10 @@
 - [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理
 - [SPEC-1097](1097-v2-indexed-field-origin.md)：V2 带下标的借用返回与前序字段移出
 - [SPEC-1098](1098-v2-selected-shared-roots.md)：V2 选择闭包的多根共享捕获
+- [SPEC-1103](1103-v2-local-short-circuit-guard.md)：V2 不可变局部保存短路条件后控制 if
+- [SPEC-1104](1104-v2-selected-origin-order.md)：V2 选择闭包合流后的同根冲突来源
+- [SPEC-1105](1105-v2-loop-callback-lifecycle.md)：V2 循环内条件交付与同步回调
+- [SPEC-1106](1106-v2-direct-resource-abi.md)：V2 同名泛型直调的资源交付与返回
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
 - [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力
@@ -1197,3 +1201,7 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
+- [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
+- [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
+- [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值

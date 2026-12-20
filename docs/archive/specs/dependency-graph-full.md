@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，959 份）"]
+subgraph Garchive["已完成（archive，967 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -964,10 +964,18 @@ subgraph Garchive["已完成（archive，959 份）"]
   S1100["S1100<br/>非空断言操作数提前退出"]
   S1101["S1101<br/>后续实参提前退出时归还 clone 结果的借用"]
   S1102["S1102<br/>下标提前退出时保留 MoveOnly 元素"]
+  S1103["S1103<br/>V2 不可变局部保存短路条件后控制 if"]
+  S1104["S1104<br/>V2 选择闭包合流后的同根冲突来源"]
+  S1105["S1105<br/>V2 循环内条件交付与同步回调"]
+  S1106["S1106<br/>V2 同名泛型直调的资源交付与返回"]
   S1107["S1107<br/>顺序容器字段下标的部分分支退出"]
   S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
+  S1111["S1111<br/>V2 字段下标求值后的根可用性"]
+  S1114["S1114<br/>V2 直接名称根连续下标与独占捕获读取对齐"]
+  S1115["S1115<br/>V2 直接名称根元素赋值重访目标根对齐"]
+  S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2540,6 +2548,7 @@ S1046 --> S1048
 S1046 --> S1049
 S1046 --> S1054
 S1046 --> S1058
+S1046 --> S1106
 S1048 --> S1058
 S1048 --> S1061
 S1048 --> S1064
@@ -2549,6 +2558,9 @@ S1049 --> S1080
 S1054 --> S1066
 S1054 --> S1068
 S1054 --> S1073
+S1054 --> S1111
+S1054 --> S1114
+S1054 --> S1115
 S1058 --> S1061
 S1058 --> S1066
 S1058 --> S1068
@@ -2557,6 +2569,7 @@ S1061 --> S1064
 S1061 --> S1070
 S1061 --> S1079
 S1064 --> S1070
+S1064 --> S1105
 S1066 --> S1097
 S1068 --> S1073
 S1068 --> S1078
@@ -2572,13 +2585,22 @@ S1078 --> S1089
 S1078 --> S1093
 S1079 --> S1086
 S1079 --> S1094
+S1079 --> S1105
 S1080 --> S1098
+S1080 --> S1105
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
 S1086 --> S1094
+S1086 --> S1103
 S1088 --> S1093
 S1088 --> S1097
+S1094 --> S1103
+S1098 --> S1104
+S1111 --> S1114
+S1114 --> S1115
+S1114 --> S1118
+S1115 --> S1118
 ```
 
 ## 节点链接
@@ -3540,10 +3562,18 @@ S1088 --> S1097
 | SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
 | SPEC-1101 | archive | [1101-v1-temporary-clone-arguments.md](1101-v1-temporary-clone-arguments.md) |
 | SPEC-1102 | archive | [1102-v1-diverging-move-only-element-index.md](1102-v1-diverging-move-only-element-index.md) |
+| SPEC-1103 | archive | [1103-v2-local-short-circuit-guard.md](1103-v2-local-short-circuit-guard.md) |
+| SPEC-1104 | archive | [1104-v2-selected-origin-order.md](1104-v2-selected-origin-order.md) |
+| SPEC-1105 | archive | [1105-v2-loop-callback-lifecycle.md](1105-v2-loop-callback-lifecycle.md) |
+| SPEC-1106 | archive | [1106-v2-direct-resource-abi.md](1106-v2-direct-resource-abi.md) |
 | SPEC-1107 | archive | [1107-v1-field-index-branch-exit.md](1107-v1-field-index-branch-exit.md) |
 | SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
+| SPEC-1111 | archive | [1111-v2-indexed-field-root.md](1111-v2-indexed-field-root.md) |
+| SPEC-1114 | archive | [1114-v2-direct-indexed-root.md](1114-v2-direct-indexed-root.md) |
+| SPEC-1115 | archive | [1115-v2-element-assign-revisit-root.md](1115-v2-element-assign-revisit-root.md) |
+| SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

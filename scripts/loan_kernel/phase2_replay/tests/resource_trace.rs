@@ -618,7 +618,7 @@ fn short_circuit_keeps_the_explicit_return_and_distinct_resource_types() -> Resu
 }
 
 #[test]
-fn short_circuit_initializer_rejects_computed_sources_and_reused_control() -> Result<(), String> {
+fn short_circuit_initializer_rejects_computed_sources_and_indirect_control() -> Result<(), String> {
     for text in [
         short_circuit::source("val result = flag && true"),
         short_circuit::source("val result: Boolean? = flag && take(unrelated)"),
@@ -629,7 +629,7 @@ fn short_circuit_initializer_rejects_computed_sources_and_reused_control() -> Re
         short_circuit::source("val result = flag && take(make())")
             + "\nfun make(): Resource = Resource(\"temp\")\n",
         short_circuit::source(
-            "val result = flag || take(original)\n    if (result) consume(unrelated)",
+            "val result = flag || take(original)\n    if (!result) consume(unrelated)",
         ),
     ] {
         call_graph::with_source(&text, |unit| {

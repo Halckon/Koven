@@ -83,9 +83,14 @@ fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 确认元素只指向独立的容器根。返回操作数覆盖的末端，包含显式 `&` 后面的根名。
-fn validate_element(arg: &Argument, root: TypeClass, allow_marker: bool) -> Result<usize, Failure> {
-    if arg.field.is_some() || arg.receiver || root == TypeClass::Copyable {
+/// 确认元素指向顺序容器根（或写入路径上的字段链根）。返回操作数覆盖的末端，包含显式 `&` 后面的根名。
+fn validate_element(
+    arg: &Argument,
+    root: TypeClass,
+    allow_marker: bool,
+    allow_field: bool,
+) -> Result<usize, Failure> {
+    if (!allow_field && arg.field.is_some()) || arg.receiver || root == TypeClass::Copyable {
         return Err(Failure::Invalid("元素需要顺序容器根"));
     }
     let Some(name) = arg.name else {
@@ -155,7 +160,7 @@ fn validate_call(
             if param.mode == Mode::Own && arg.name.is_none() {
                 return Err(Failure::Invalid("元素移出实参缺失容器根名"));
             }
-            validate_element(arg, input.types[local.ty], param.mode == Mode::Inout)?
+            validate_element(arg, input.types[local.ty], param.mode == Mode::Inout, false)?
         } else {
             arg.span.end
         };
@@ -211,10 +216,14 @@ fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Fail
         .get(place.local)
         .ok_or(Failure::Invalid("invalid write local"))?;
     if place.element.is_some() {
-        if place.name.is_none() {
-            return Err(Failure::Invalid("元素写入缺失容器根名"));
+        if let Some(FieldPlace { field, .. }) = place.field
+            && field.owner != local.ty
+        {
+            return Err(Failure::Invalid(
+                "written field belongs to a different owner type",
+            ));
         }
-        validate_element(&place, input.types[local.ty], false)?;
+        validate_element(&place, input.types[local.ty], false, true)?;
     } else if let Some(FieldPlace { field, .. }) = place.field {
         if field.owner != local.ty {
             return Err(Failure::Invalid(

@@ -1,6 +1,7 @@
 //! 二选一的共享捕获（SPEC-1080）。先沿每条路径保留实际交出的环境，直到最后的同步消费
 //! 或被拒绝的返回。两条路径在结束后才合流，避免把有条件的两个借用当成同时持有。
 mod callback;
+mod origin;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,8 @@ pub(super) struct Selection {
     holders: [UnitSymbolId; 2],
     selected: UnitSymbolId,
     pub(super) escape: Option<(Span, Span)>,
+    pub(super) conflict: Option<origin::Site>,
+    unproven_formation: [Option<Span>; 2],
 }
 
 enum Consumer {
@@ -122,6 +125,8 @@ impl Builder<'_> {
                     holders: [a, b],
                     selected,
                     escape: None,
+                    conflict: None,
+                    unproven_formation: [None; 2],
                 }));
             }
         }
@@ -319,7 +324,7 @@ impl Builder<'_> {
         }
         let (count, consumer, end) = self.selection_consumer(choice.selected, rest)?;
         // 合流时假臂独有的借用排在真臂保留的借用之后。若同根还有稍后形成的持有，
-        // 逐路径得到的最早源码位置不能证明合流冲突来源。仅限制两者存续期间的非共享访问。
+        // 非共享访问需另证两条路径上的同一冲突，不能仅按来源的字节位置排序。
         let reordered: Vec<_> = second
             .iter()
             .filter_map(|&id| {
@@ -355,13 +360,13 @@ impl Builder<'_> {
                 bytes(self.src.expression(value)?.span()),
                 bytes(self.src.expression(origin.expression())?.span()),
             ));
-            self.selection = Some(choice);
         }
         self.read_expr(choice.condition)?;
         let class = self.move_only(choice.selected)?.ok_or(UNPROVEN)?;
         let selected = self.local(choice.selected, class, false, true);
         self.borrowed_closures.push(choice.selected);
         let (yes, no, join) = (self.block(), self.block(), self.block());
+        let split = self.current;
         self.finish(Edge::Branch(yes, no));
         for (entry, leaf, kept, skipped) in
             [(yes, left, &first, &second), (no, right, &second, &first)]
@@ -374,19 +379,31 @@ impl Builder<'_> {
             self.use_captures(kept, at);
             self.push(Op::StorageLive(selected), at);
             self.push(Op::Init(selected), at);
-            let start = self.blocks[entry].statements.len();
+            let mut conflict = None;
             for &id in &rest[..count] {
+                let start = self.blocks[entry].statements.len();
                 let before = (self.current, self.locals.len());
                 self.statement(id)?;
                 if before != (self.current, self.locals.len()) {
                     return Err(UNPROVEN.into());
                 }
+                let steps = &self.blocks[entry].statements[start..];
+                if !reordered.is_empty()
+                    && steps
+                        .iter()
+                        .any(|step| self.exceeds_shared_use(&step.op, &reordered))
+                {
+                    if split != 0 {
+                        return Err(UNPROVEN.into());
+                    }
+                    let site =
+                        self.selected_conflict_site(id, steps, &reordered, [&first, &second])?;
+                    conflict.get_or_insert(site);
+                }
             }
-            if !reordered.is_empty()
-                && self.blocks[entry].statements[start..]
-                    .iter()
-                    .any(|step| self.exceeds_shared_use(&step.op, &reordered))
-            {
+            if entry == yes {
+                choice.conflict = conflict;
+            } else if choice.conflict != conflict {
                 return Err(UNPROVEN.into());
             }
             match &consumer {
@@ -408,9 +425,21 @@ impl Builder<'_> {
             self.push(Op::StorageDead(selected), end);
             self.finish(Edge::Goto(join));
         }
+        // 借用结果调用可能使整个环境形成失败。重排需要两臂均可信；普通选择只在
+        // 最终首错实际引用该环境的捕获时退出，保留其他来源与更早的体内错误。
+        let bound = self.bound_borrow_calls.as_deref().unwrap_or_default();
+        for (arm, lambda) in [x, y].into_iter().enumerate() {
+            if self.has_unproven_borrow_call(lambda, bound)? {
+                if choice.conflict.is_some() {
+                    return Err(UNPROVEN.into());
+                }
+                choice.unproven_formation[arm] = Some(bytes(self.src.expression(lambda)?.span()));
+            }
+        }
         for id in first.into_iter().chain(second) {
             self.loans[id].open = false;
         }
+        self.selection = Some(choice);
         self.current = join;
         Ok(count + 1)
     }
