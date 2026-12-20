@@ -14,6 +14,9 @@
   回调显式返回 Unit 时先求值再清理，只退出当前回调。传到 Unit? 形参或写入 Unit? 局部时仍构造存在位。
   `if` 和 `when` 汇合为 Unit? 时源于正常分支的实际尾表达式，缺少来源时报告 UnsupportedNode。
   见 [Unit 元素与调用](../archive/specs/1062-v1-unit-map-input.md)。
+- [可空 Unit 写入](../archive/specs/1072-v1-nullable-unit-element-writes.md)与集合构造共用元素求值。
+  下标替换、追加或指定位置插入前，正常返回的 Unit 先形成可存储的值，再按目标类型包装存在位。
+  替换与插入先保留下标值，右侧计算后才按当前大小检查边界。提前退出沿原路径清理，不构造新元素。
 - 验证器按 SSA 实际用途检查初始化闭包的两个共享捕获、唯一同步调用和环境的使用范围。
   只有通过检查的范围引用和闭包槽位可用。转发、逃逸、复用环境、复用引用和 owned 捕获仍被拒绝。
   旧 F6 的通用槽位禁用证明未覆盖此例外，直接证据为 [SSA 正反例](../../crates/lang-codegen/src/ssa/range_lowering_tests/view_initializer.rs)。

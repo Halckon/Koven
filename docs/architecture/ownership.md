@@ -80,7 +80,7 @@ Index 求值前登记已求值 owner 的 pending 义务，提前 return 清理�
 后由调用者或 provider 接管。Single/Unit 的 named source 连续 Index 保存完整路径，按逐层 alias
 与前缀保护 owner；`element()` 仍是末项。Unit nested receiver lowering 仍拒绝，新增回归未运行，见 [§103](../specs/active/0341-shared-lowering-core.md#103-unit-具名多层-index-place-完整路径2026-11-05)。控制结果先赋给
 局部别名后，checker 按 AST index 排序合并成功分支的 closure origins 与潜在 capture loan，
-按后继 liveness 释放已死 binding；控制结果和每个 pending call 独立持有其所需 origins。
+按后继 liveness 释放已死 binding。控制结果和每个 pending call 独立持有其所需 origins。[元素赋值](../archive/specs/1072-v1-nullable-unit-element-writes.md)在正常写入前保持目标容器根活跃，提前退出仍按实际转移点清理。
 callee/较早实参的 capture 保持到对应调用完成或退出，不因后续实参的控制表达式提前结束。
 capture 输入关联 source 值或紧邻环境的静态捕获槽 ID，按 closure 定义、capture source 与已检查捕获的首次引用序号注册；创建条件不变，流动条件随快照复制，同源多版本共享槽布局但保留各自条件和值；已形成环境可由 `closure_capture_edges` 查询目标槽与形成输入，同源条件版本共槽、紧邻环境的来源槽与目标槽分离；`CreateClosureOwner` 后发布逐条 `SaveClosureCapture`，指定按条件从形成前来源写入目标槽；已形成环境的 captured drop fact 标出接收槽，快照保留原布局定义，递归析构保留槽身份；已发布非递归 phi 的候选槽按根 phi owner、lambda 与 source 在有限可达图中注册，同源候选与嵌套来源分别定位，入边 source 同步标出来源槽与接收槽，binding 入边列出目标 phi 必须清空的完整捕获槽；消费时仍须检查当次实例是否持值；owned move 捕获的内层环境来源按 capture source 关联并随外层环境保留，lambda body 可恢复 leaf closure 来源，释放时递归结束其 loan，source 析构前递归检查 shared capture；同点兄弟 loan 逐条保存结束时的最后借用者结果，last-capture 选择可后置查询，候选 source drop 在全部 loan 后发布；跨循环 phi 的非递归内层来源已形成显式入边关系，动态实例运输仍待 Phase 3。
 source 版本随 Name/`!!`/Elvis/pending Value 运输；Elvis 的 Index 临时 backing 独立清理。when 独立选择；窄版 Phase 4 closure bridge 对非恒真或紧邻环境来源的 owned move capture 提前拒绝；循环 phi 与 `for` native 未闭合。phi source 的 `input.value()` 保留候选或转发来源，根层 `transport_value()` 给出入边复制应读取的候选当次环境 owner 和已形成捕获槽；前端单候选 Entry/Exhaustion 回放验证紧邻外层槽 move 后从内层实例及 header 布局槽读取，且复制后消费旧 root 句柄；条件双来源两轮回放亦按 Create/Save 动作保存当次实例，从形成槽或 header 槽读取，再并行提交并清空未选目标槽。Phase 4 尚未消费该查询，递归实例运输与释放也未交付。

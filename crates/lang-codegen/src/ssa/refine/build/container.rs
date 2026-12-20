@@ -71,6 +71,19 @@ impl Builder<'_, '_> {
         self.map_operation(expression, span)
     }
 
+    /// A checked Unit read has no payload, but storage needs a value so
+    /// nullable adaptation can distinguish a completed read from null.
+    pub(super) fn required_element(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.is_unit(self.expression_type(expression)?) {
+            self.required_unit(expression)
+        } else {
+            self.required(expression)
+        }
+    }
+
     fn container_construction(
         &mut self,
         expression: ExpressionId,
@@ -100,12 +113,7 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let value = if self.is_unit(self.expression_type(argument.value)?) {
-                        self.required_unit(argument.value)?
-                    } else {
-                        self.required(argument.value)?
-                    };
-                    let Some(value) = value else {
+                    let Some(value) = self.required_element(argument.value)? else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -718,7 +726,7 @@ impl Builder<'_, '_> {
             .container_append(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let element_expr = descriptor.element().expression();
-        let Some(element) = self.required(element_expr)? else {
+        let Some(element) = self.required_element(element_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
@@ -900,16 +908,14 @@ impl Builder<'_, '_> {
             .container_insert_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
+        let index_expr = descriptor.index().expression();
+        let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
         else {
             return Ok(Lowered::Diverged);
         };
+        let index = self.snapshot_binding_if_name(index_expr, index)?;
         let element_expr = descriptor.element().expression();
-        let Some(element) = self.required(element_expr)? else {
+        let Some(element) = self.required_element(element_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
