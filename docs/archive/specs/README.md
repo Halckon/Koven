@@ -1175,3 +1175,4 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖

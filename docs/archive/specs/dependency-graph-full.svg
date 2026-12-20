@@ -6,7 +6,7 @@
   </defs>
   <rect width="82464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，937 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，938 份）</text>
   <rect x="79848" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="79988" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1498,6 +1498,7 @@
   <path d="M 8892 450 C 8892 482, 4140 500, 4140 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8892 450 C 8892 482, 3612 656, 3612 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8892 450 C 8892 482, 1236 1748, 1236 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8892 450 C 8892 482, 4668 500, 4668 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13116 294 C 13116 326, 8892 344, 8892 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 656, 3348 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5660,4 +5661,8 @@
   <rect x="79524" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="79644" y="87" text-anchor="middle" font-size="13">SPEC-1110</text>
   <text x="79644" y="105" text-anchor="middle" font-size="13">下标条件调用在实参内退出</text>
+  <rect x="4548" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4668" y="555" text-anchor="middle" font-size="13">SPEC-1122</text>
+  <text x="4668" y="573" text-anchor="middle" font-size="13">所有权影子随机差分扩展现代 </text>
+  <text x="4668" y="591" text-anchor="middle" font-size="13">V2 形状覆盖</text>
 </svg>
