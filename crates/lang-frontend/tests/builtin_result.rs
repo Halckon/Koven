@@ -562,23 +562,83 @@ fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<S
 }
 
 #[test]
-fn method_propagation_retires_only_completed_loans_before_their_owners() {
+fn later_propagation_ends_the_grouped_constant_loan_before_its_inner_owner() {
     use lang_frontend::ownership_checking::{
-        UnitDropPoint, UnitDropTarget, UnitReceiverOwnershipTarget,
+        UnitDropPoint, UnitDropTarget, UnitLoanTarget, check_compilation_unit_constant_ownership,
     };
 
+    let text = r#"const val LEFT: String = "("
+fun join(a: String, b: String): String = a + b
+fun wrap(own next: Result<String, String>): Result<String, String> {
+    return Ok(join(((LEFT)), next?))
+}"#;
+    let fixture = Fixture::new(&[("wrap.ko", text)]);
+    let names = fixture.resolve().validate().unwrap();
+    let inputs = fixture.inputs();
+    let types = &fixture.types;
+    let typed = check_compilation_unit_types(&fixture.sources, &inputs, &names, types)
+        .unwrap()
+        .validate_constants()
+        .unwrap();
+    let checked =
+        check_compilation_unit_constant_ownership(&fixture.sources, &inputs, &names, types, &typed)
+            .unwrap()
+            .validate()
+            .unwrap();
+    let [constant] = checked.materializations() else {
+        panic!("the grouped constant must materialize exactly once");
+    };
+    let owner = constant.descriptor().expression();
+    let owned = checked.ownership();
+    let mut ends = owned.direct_call_loan_ends().iter().filter(|end| {
+        matches!(end.point(), UnitDropPoint::ControlTransfer(_))
+            && end.loan().target() == &UnitLoanTarget::Temporary(owner)
+    });
+    let end = ends.next().expect("end the constant loan on the Err edge");
+    assert!(ends.next().is_none());
+    assert_eq!(
+        fixture.sources.slice(end.loan().begin_span()),
+        Ok("((LEFT))")
+    );
+    assert_ne!(end.loan().argument(), owner);
+    assert_eq!(end.preceding_drops(), 0);
+    assert!(owned.drops().iter().any(|drop| {
+        drop.point() == end.point() && drop.target() == UnitDropTarget::Temporary(owner)
+    }));
+}
+
+#[test]
+fn method_propagation_retires_only_completed_loans_before_their_owners() {
     let text = r#"class Joiner { fun join(a: String, b: String): String = a + b }
 fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
     val j = Joiner()
     return Ok(j.join(b = x?, a = y?))
 }"#;
+    assert_method_propagation_cleanup(text, false);
+    let temporary = text
+        .replace("val j = Joiner()", "")
+        .replace("j.join", "Joiner().join");
+    assert_method_propagation_cleanup(&temporary, true);
+}
+
+fn assert_method_propagation_cleanup(text: &str, temporary: bool) {
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitReceiverOwnershipTarget,
+    };
+
     let fixture = Fixture::new(&[("pair.ko", text)]);
     let owned = fixture.ownership();
     let [receiver] = owned.receiver_facts() else {
         panic!("one instance call")
     };
-    let UnitReceiverOwnershipTarget::Place(place) = receiver.target() else {
-        panic!("named owner")
+    let owner = match receiver.target() {
+        UnitReceiverOwnershipTarget::Place(place) if !temporary => {
+            UnitDropTarget::Named(place.root())
+        }
+        UnitReceiverOwnershipTarget::Temporary(origin) if temporary => {
+            UnitDropTarget::Temporary(*origin)
+        }
+        other => panic!("unexpected receiver target: {other:?}"),
     };
     let args: Vec<_> = owned
         .loans()
@@ -610,7 +670,6 @@ fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<S
             .filter(|d| d.point() == exit.point())
             .map(|d| d.target())
             .collect();
-        let owner = UnitDropTarget::Named(place.root());
         if position == 0 {
             assert!(exit.propagation_arguments().is_empty());
             assert!(
@@ -621,6 +680,24 @@ fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<S
             assert_eq!(drops, [UnitDropTarget::Temporary(first.argument()), owner]);
         }
     }
+    let [normal] = owned.receiver_call_return_ends() else {
+        panic!("one receiver end after dispatch")
+    };
+    assert_eq!(normal.receiver(), receiver);
+    let drops: Vec<_> = owned
+        .drops()
+        .iter()
+        .filter(|d| d.point() == normal.point())
+        .map(|d| d.target())
+        .collect();
+    assert_eq!(
+        drops,
+        [
+            UnitDropTarget::Temporary(second.argument()),
+            UnitDropTarget::Temporary(first.argument()),
+            owner,
+        ]
+    );
 }
 
 #[test]
@@ -645,6 +722,30 @@ fun pair(own y: Result<String, String>): Result<String, String> {
         assert_eq!(loan.call(), exit.receiver().call());
         assert_eq!(fixture.sources.slice(loan.begin_span()), Ok(text));
     }
+}
+
+#[test]
+fn method_propagation_observes_only_the_pending_temporary_receivers() {
+    let text = r#"class Joiner { fun join(a: String, b: String): String = a + b }
+fun pair(own y: Result<String, String>): Result<String, String> {
+    val prior = Joiner().join("done", "before")
+    return Ok(Joiner().join("outer", Joiner().join("inner", y?)))
+}"#;
+    let fixture = Fixture::new(&[("pair.ko", text)]);
+    let owned = fixture.ownership();
+    assert_eq!(owned.receiver_facts().len(), 3);
+    let [inner, outer] = owned.receiver_call_prefix_ends() else {
+        panic!("only two receivers are pending on the error edge")
+    };
+    assert_ne!(inner.receiver().target(), outer.receiver().target());
+    assert_eq!(inner.point(), outer.point());
+    assert_eq!(inner.preceding_receiver_loan_ends(), 0);
+    assert_eq!(outer.preceding_receiver_loan_ends(), 1);
+    let [first, last] = owned.receiver_call_return_ends() else {
+        panic!("a completed sibling without propagation must stay outside this projection")
+    };
+    assert_eq!(first.receiver(), inner.receiver());
+    assert_eq!(last.receiver(), outer.receiver());
 }
 
 #[test]

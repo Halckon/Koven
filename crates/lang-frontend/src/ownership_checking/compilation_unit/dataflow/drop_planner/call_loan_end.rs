@@ -622,7 +622,21 @@ impl DropPlanner<'_, '_> {
                 Action::Drop(_) => *count += 1,
                 Action::EndCallLoan(loan) => {
                     let loan_count = preceding_call_loan_ends.entry(key).or_default();
-                    let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0) {
+                    // A grouped String constant borrows the inner materialization.
+                    // Observe its actual loan end when a later argument propagates.
+                    let propagated_constant = matches!(point, PlannerDropPoint::ControlTransfer(exit)
+                        if self.checker.typed.result_propagation(self.checker.unit_expression(*exit)).is_some())
+                        && self
+                            .direct_call_for_loan(loan, LoanKind::Shared)
+                            .is_some_and(|call| call.receiver().is_none())
+                        && self
+                            .checker
+                            .constant_temporary_origin(loan.argument().expression())
+                            .is_some()
+                        && self.completed_string_argument(loan);
+                    let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0)
+                        || propagated_constant
+                    {
                         Some(&mut ends)
                     } else if include_supplemental_unwinds && key.0 {
                         if self.singleton_temporary_argument(loan) {

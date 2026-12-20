@@ -6,7 +6,7 @@ use lang_frontend::{
         UnitIterationExitKind, UnitIterationExitPlan, UnitIterationOwnershipPlan,
         UnitIterationSourceAccess, UnitLoanTarget,
     },
-    type_checking::UnitExpressionId,
+    type_checking::{UnitExpressionId, UnitStatementId},
 };
 
 impl Checker<'_, '_> {
@@ -19,18 +19,28 @@ impl Checker<'_, '_> {
         self.scoped_transfer_drops.get(&(transfer, expression)) == Some(fact)
     }
 
-    /// The loop borrows its own source. An enclosing call borrows the argument
-    /// only after it finishes, so its span cannot identify this source's lender.
     pub(super) fn record_temporary_iteration_exits(
         &mut self,
         plan: &UnitIterationOwnershipPlan,
     ) -> bool {
         let source = plan.descriptor().source();
-        if plan.source_access() != UnitIterationSourceAccess::Temporary
-            || plan.source() != Some(&UnitLoanTarget::Temporary(source))
-        {
-            return false;
-        }
+        plan.source_access() == UnitIterationSourceAccess::Temporary
+            && plan.source() == Some(&UnitLoanTarget::Temporary(source))
+            && self.record_temporary_provider_exits(
+                plan.descriptor().statement(),
+                source,
+                plan.exits(),
+            )
+    }
+
+    /// The loop borrows its own source. An enclosing call borrows the argument
+    /// only after it finishes, so its span cannot identify this source's lender.
+    pub(super) fn record_temporary_provider_exits(
+        &mut self,
+        provider: UnitStatementId,
+        source: UnitExpressionId,
+        exits: &[UnitIterationExitPlan],
+    ) -> bool {
         let source_drop = |exit: &UnitIterationExitPlan| {
             let id = match exit.kind() {
                 UnitIterationExitKind::Return(id) | UnitIterationExitKind::Break(id) => id,
@@ -46,7 +56,7 @@ impl Checker<'_, '_> {
             // Only the drop immediately following this provider belongs to it.
             for pair in exit.actions().windows(2) {
                 if let [Action::EndSource(statement), Action::Drop(drop)] = pair
-                    && *statement == plan.descriptor().statement()
+                    && *statement == provider
                     && drop.point() == exit.point()
                     && drop.target() == UnitDropTarget::Temporary(source)
                     && !drop.is_conditional_temporary()
@@ -58,14 +68,14 @@ impl Checker<'_, '_> {
         };
         // Check this provider's propagation before recording any other exit.
         // A break or explicit return can appear before the first reachable `?`.
-        let qualifies = plan.exits().iter().any(|exit| {
+        let qualifies = exits.iter().any(|exit| {
             matches!(exit.kind(), UnitIterationExitKind::Return(id)
                 if self.inputs.typed.result_propagation(id).is_some()
                     && source_drop(exit).is_some())
         });
         if qualifies {
             self.scoped_transfer_drops
-                .extend(plan.exits().iter().filter_map(source_drop));
+                .extend(exits.iter().filter_map(source_drop));
         }
         qualifies
     }

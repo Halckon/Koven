@@ -567,6 +567,7 @@ impl Checker<'_, '_> {
                     proof.lender == call && proof.owner == expression && proof.transfer == transfer
                 })
                 && !self.pending_direct_borrow_temporary(expression, transfer, drop, loan)
+                && !self.pending_temporary_receiver(expression, transfer, drop)
                 && !self.pending_string_concat_operand(expression, transfer, drop, loan)
                 // The display borrow has ended. A containing call borrows
                 // only the completed string.

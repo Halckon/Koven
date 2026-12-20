@@ -589,6 +589,24 @@ impl Builder<'_, '_> {
             self.consumed_drops
                 .extend(facts.iter().map(|(index, _, _)| *index));
         } else {
+            // Grouped operands can register several expression IDs for one slot.
+            // Retire only slots actually dropped on this normal edge. A propagation
+            // exit above must leave the success path's pending arguments intact.
+            if matches!(
+                point,
+                UnitDropPoint::CallReturn(_) | UnitDropPoint::AfterBinaryOperands(_)
+            ) {
+                let retired = facts
+                    .iter()
+                    .filter_map(|(_, target, _)| match target {
+                        UnitDropTarget::Temporary(id) => self.temporaries.get(id).copied(),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                if !retired.is_empty() {
+                    self.temporaries.retain(|_, slot| !retired.contains(slot));
+                }
+            }
             self.finish_drops(&facts);
         }
         Ok(())

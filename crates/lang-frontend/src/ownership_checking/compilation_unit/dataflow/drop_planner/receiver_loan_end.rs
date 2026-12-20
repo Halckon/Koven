@@ -449,7 +449,9 @@ impl DropPlanner<'_, '_> {
             match action {
                 Action::EndReceiverLoan(receiver)
                     if self.observes_bounded_receiver(&receiver)
-                        || self.observes_exclusive_root_return(&receiver) =>
+                        || self.observes_exclusive_root_return(&receiver)
+                        || (self.propagating_temporary_receivers.contains(&call)
+                            && self.propagating_class_method(&receiver)) =>
                 {
                     if let Some(root) = self.owned_string_result_named_receiver(&receiver) {
                         self.iteration_actions
@@ -517,13 +519,11 @@ impl DropPlanner<'_, '_> {
         }
     }
 
-    /// 传播范围只覆盖具名普通类根。前面已由 observes_bounded_receiver 核对实际借用目标和来源。
-    fn named_class_method(&self, fact: &UnitReceiverOwnershipFact) -> bool {
+    /// 传播退出限于普通类的具名根和完整临时值，不把投影的临时父对象当作接收者。
+    fn propagating_class_method(&self, fact: &UnitReceiverOwnershipFact) -> bool {
         let call = fact.call();
         let typed = self.checker.typed;
-        let (UnitCallReceiverOrigin::Expression(origin), UnitReceiverOwnershipTarget::Place(place)) =
-            (fact.source(), fact.target())
-        else {
+        let UnitCallReceiverOrigin::Expression(origin) = fact.source() else {
             return false;
         };
         let Some(UnitTypeKind::Nominal { declaration, .. }) =
@@ -531,13 +531,28 @@ impl DropPlanner<'_, '_> {
         else {
             return false;
         };
-        origin.source_unit() == self.checker.source_unit
-            && place.is_root()
-            && typed.symbol_type(place.root()) == Some(fact.receiver_type())
-            && self
-                .checker
-                .place(origin.expression())
-                .is_ok_and(|actual| actual.as_ref() == Some(place))
+        if origin.source_unit() != self.checker.source_unit {
+            return false;
+        }
+        let owner = match fact.target() {
+            UnitReceiverOwnershipTarget::Place(place) => {
+                self.observes_bounded_receiver(fact)
+                    && place.is_root()
+                    && typed.symbol_type(place.root()) == Some(fact.receiver_type())
+                    && self
+                        .checker
+                        .place(origin.expression())
+                        .is_ok_and(|actual| actual.as_ref() == Some(place))
+            }
+            UnitReceiverOwnershipTarget::Temporary(temporary) => {
+                *temporary == origin
+                    && typed.expression_type(origin) == Some(fact.receiver_type())
+                    && self.is_move_only_temporary(origin.expression())
+            }
+            UnitReceiverOwnershipTarget::This(_) => false,
+        };
+        owner
+            && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
             && typed
                 .signatures()
                 .declaration(*declaration)
@@ -547,6 +562,7 @@ impl DropPlanner<'_, '_> {
             && self.checker.call_dispatch.get(&call) == Some(&true)
             && typed.call(call).is_some_and(|descriptor| {
                 matches!(descriptor.target(), UnitCallTarget::Symbol(_))
+                    && descriptor.result_source() == CallableResultSource::Owned
                     && descriptor.receiver().is_some_and(|receiver| {
                         receiver.mode() == ParameterMode::Borrow
                             && !receiver.is_qualified_super()
@@ -556,7 +572,7 @@ impl DropPlanner<'_, '_> {
             })
     }
 
-    fn completed_string_argument(&self, loan: &UnitLoanFact) -> bool {
+    pub(super) fn completed_string_argument(&self, loan: &UnitLoanFact) -> bool {
         let argument = loan.argument();
         if argument.source_unit() != self.checker.source_unit {
             return false;
@@ -640,9 +656,12 @@ impl DropPlanner<'_, '_> {
                     *calls += 1;
                 }
                 Action::EndReceiverLoan(receiver) => {
-                    if self.observes_bounded_receiver(receiver)
-                        && (!propagation || self.named_class_method(receiver))
-                    {
+                    let observed = if propagation {
+                        self.propagating_class_method(receiver)
+                    } else {
+                        self.observes_bounded_receiver(receiver)
+                    };
+                    if observed {
                         ends.push(UnitReceiverCallPrefixEndFact {
                             receiver: receiver.clone(),
                             point: point.into_unit(self.checker.source_unit),

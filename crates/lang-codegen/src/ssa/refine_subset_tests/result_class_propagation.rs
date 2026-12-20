@@ -170,23 +170,25 @@ fun f(own x: Result<String, String>, own y: Result<String, String>): Result<Stri
     return Ok(j.join(b = x?, a = y?))
 }
 "#;
-    for other in [
-        source
-            .replace("val j = Joiner()", "")
-            .replace("j.join", "Joiner().join"),
-        source.replace("fun join", "inout fun join"),
-    ] {
-        let (result, routed) = route_result(&other);
-        assert!(!routed, "different receiver contract: {other}");
-        assert!(matches!(
-            result,
-            Err(LoweringError {
-                kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
-                ..
-            })
-        ));
-    }
+    let inout = source.replace("fun join", "inout fun join");
+    let (result, routed) = route_result(&inout);
+    assert!(!routed, "an exclusive reservation needs its own proof");
+    assert!(matches!(
+        result,
+        Err(LoweringError {
+            kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            ..
+        })
+    ));
 
+    assert_method_propagation_edges(source);
+    let temporary = source
+        .replace("val j = Joiner()", "")
+        .replace("j.join", "Joiner().join");
+    assert_method_propagation_edges(&temporary);
+}
+
+fn assert_method_propagation_edges(source: &str) {
     let function = lower_owned_result_refine(source);
     let [
         (second, owner, receiver),
@@ -329,7 +331,6 @@ fn propagation_loan_edges(function: &Function) -> [(&Block, EntityId, EntityId);
 
 #[test]
 fn result_exit_in_an_argument_only_retires_the_matching_temporary_provider() {
-    use crate::ssa::model::Origin;
     let source = r#"package p
 fun read(item: Int): Result<String, String> = Ok("r${item}")
 fun consult(values: List<Int>, text: String): String = "size ${values.size} ${text}"
@@ -342,12 +343,26 @@ fun f(own first: Result<String, String>, flag: Boolean): Result<String, String> 
             println(a)
             println(b)
         }
-        "ok"
+        read(3)?
     } else "skip"))
 }
 "#;
+    assert_argument_provider_cleanup(source, "listOf(1, 2)", &["end", "end"]);
+    let grouped = source.replace("in listOf(1, 2)", "in ((listOf(1, 2)))");
+    assert_argument_provider_cleanup(&grouped, "((listOf(1, 2)))", &["end", "end"]);
+    let map = source.replace(
+        "item in listOf(1, 2)",
+        "(key, item) in ((mapOf<Int, Int>()))",
+    );
+    assert_argument_provider_cleanup(&map, "mapOf<Int, Int>()", &["end", "end", "end"]);
+}
+
+fn assert_argument_provider_cleanup(source: &str, owner: &str, loan_ends: &[&str]) {
+    use crate::ssa::model::Origin;
+
     let function = lower_owned_result_refine(source);
     let mut failed_iterations = 0;
+    let mut failed_after_loop = 0;
     for block in &function.blocks {
         if !matches!(
             block.terminator.as_ref().unwrap().kind,
@@ -369,18 +384,20 @@ fun f(own first: Result<String, String>, flag: Boolean): Result<String, String> 
                 }
             })
             .collect();
-        if events.contains(&"listOf(1, 2)") {
-            // Pending argument first, then element and source. The second
+        if events.contains(&owner) {
+            // Pending argument first, then components and source. The second
             // failure also drops the first local before leaving the loop.
             assert_eq!(events[0], "end");
-            assert!(
-                events.ends_with(&["end", "end", "listOf(1, 2)", "first?"]),
-                "{events:?}"
-            );
+            let prefix = events.strip_suffix(&[owner, "first?"]).expect("drop order");
+            assert!(prefix[1..].ends_with(loan_ends), "{events:?}");
             failed_iterations += 1;
+        } else if events == ["end", "first?"] {
+            // The later failure still owes the call prefix, never the exhausted source.
+            failed_after_loop += 1;
         }
     }
     assert_eq!(failed_iterations, 2);
+    assert_eq!(failed_after_loop, 1);
 
     let unrelated = source.replace(
         "val b = read(item)?",
@@ -448,17 +465,135 @@ fn result_exit_qualifies_only_its_own_reachable_temporary_iteration() {
 }
 
 #[test]
-fn result_exit_keeps_map_propagation_outside_sequential_cleanup() {
+fn result_exit_ends_both_map_loans_in_reverse_order_and_releases_only_its_source() {
     let source = r#"package p
 fun read(): Result<Int, String> = Ok(1)
 fun f(values: Map<Int, Int>): Result<Int, String> {
-    for ((key, value) in values) { val n = read()? }
+    for ((key, value) in values) { val n = read()?; println("${key}:${value}=${n}") }
+    return Ok(0)
+}
+"#;
+    let function = lower_owned_result_refine(source);
+    let (split, key, source, cursor) = function
+        .instructions
+        .iter()
+        .find_map(|i| match i.operation {
+            Operation::MapIterationKeyLoan { source, cursor } => {
+                Some((i.block, i.results[0], source, cursor))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let value = function
+        .instructions
+        .iter()
+        .find(|i| matches!(i.operation, Operation::MapIterationValueLoan { .. }))
+        .unwrap();
+    assert_eq!(value.block, split);
+    assert_eq!(
+        value.operation,
+        Operation::MapIterationValueLoan { source, cursor }
+    );
+    let split = function.block(split).unwrap();
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &split.terminator.as_ref().unwrap().kind
+    else {
+        panic!("expected a Result split")
+    };
+    for (edge, success) in [(when_true, true), (when_false, false)] {
+        let block = function.block(edge.target).unwrap();
+        let [provider, key, value] = [EntityId::Loan(source), key, value.results[0]]
+            .map(|id| block.parameters[edge.arguments.iter().position(|arg| *arg == id).unwrap()]);
+        let events = block.instructions.iter().filter_map(|id| {
+            match function.instruction(*id).unwrap().operation {
+                Operation::BorrowEnd { loan }
+                    if [provider, key, value].contains(&EntityId::Loan(loan)) =>
+                {
+                    Some(("end", EntityId::Loan(loan)))
+                }
+                Operation::MapIterationNext { source, .. } => {
+                    Some(("next", EntityId::Loan(source)))
+                }
+                _ => None,
+            }
+        });
+        let last = if success { "next" } else { "end" };
+        assert_eq!(
+            events.collect::<Vec<_>>(),
+            [("end", value), ("end", key), (last, provider)]
+        );
+        if success {
+            assert!(matches!(&block.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Branch(edge) if edge.arguments.contains(&provider)));
+        } else {
+            assert!(matches!(
+                block.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Return { .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn result_exit_needs_a_shared_propagation_to_admit_a_mixed_provider_return() {
+    let source = r#"package p
+fun read(n: Int): Result<Int, String> = Ok(n)
+fun f(rows: Map<Int, Int>, list: List<Int>, stop: Boolean): Result<Int, String> {
+    for ((key, value) in rows) {
+        val n = read(value)?
+        for (item in list) {
+            if (stop) { return Ok(item) }
+        }
+    }
+    return Ok(0)
+}
+"#;
+    let (result, routed) = route_result(source);
+    assert!(
+        !routed,
+        "the outer propagation does not cover the inner loop"
+    );
+    assert!(matches!(
+        result,
+        Err(LoweringError {
+            kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            ..
+        })
+    ));
+    let joint = source.replace("if (stop)", "val m = read(item)?; if (stop)");
+    lower_owned_result_refine(&joint);
+    let sibling = joint.replace(
+        "val n = read(value)?",
+        "for (other in list) { if (stop) { return Ok(other) } }",
+    );
+    assert!(
+        !route_result(&sibling).1,
+        "a sibling loop has its own exits"
+    );
+    let late = source.replace(
+        "return Ok(item) }",
+        "return Ok(item) }; val m = read(item)?",
+    );
+    lower_owned_result_refine(&late);
+}
+
+#[test]
+fn result_exit_in_map_still_rejects_a_source_with_an_active_nullable_view() {
+    let source = r#"package p
+fun read(): Result<Int, String> = Ok(1)
+fun f(own values: Map<Int, Int>?): Result<Int, String> {
+    if (values != null) {
+        for ((key, value) in values) { val n = read()? }
+    }
     return Ok(0)
 }
 "#;
     let (result, _) = route_result(source);
     let Err(error) = result else {
-        panic!("Map needs its own cleanup proof")
+        panic!("the source view needs separate cleanup proof")
     };
     assert_eq!(
         error.kind,

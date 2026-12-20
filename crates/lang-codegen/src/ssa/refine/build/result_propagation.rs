@@ -6,7 +6,7 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::{
         UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
-        UnitLoanTarget,
+        UnitIterationExitPlan, UnitLoanTarget,
     },
     source::Span,
     type_checking::{
@@ -187,35 +187,18 @@ impl Builder<'_, '_> {
     /// Ok retains the iteration loans. On Err, `finish_return_drops` consumes
     /// the checked return plan exactly once, even across nested providers.
     fn result_exit_covers_iterations(&self, id: UnitExpressionId) -> bool {
-        self.loops.iter().all(|frame| {
-            if frame.map_for.is_some() {
-                return false;
-            }
-            if frame.seq_for.is_none() {
-                return true;
-            }
-            let statement = frame.statement;
-            let Some(plan) = self.inputs.ordinary_iteration(statement) else {
-                return false;
-            };
-            let simple_source = match plan.source() {
+        let covers = |source: Option<&UnitLoanTarget>,
+                      exits: &[UnitIterationExitPlan],
+                      finish: &[Action]| {
+            let simple_source = match source {
                 Some(UnitLoanTarget::Place(place)) => {
                     place.is_root() && self.active_view(place.root()).is_none()
                 }
                 Some(UnitLoanTarget::Temporary(_)) => true,
                 _ => false,
             };
-            let finish = [
-                Action::EndElement(statement),
-                Action::FinishProvider(statement),
-                Action::EndSource(statement),
-            ];
             simple_source
-                && matches!(
-                    plan.descriptor().provider(),
-                    IterationProvider::Sequential(_)
-                )
-                && plan.exits().iter().any(|exit| {
+                && exits.iter().any(|exit| {
                     exit.kind() == UnitIterationExitKind::Return(id)
                         && exit.point() == UnitDropPoint::ControlTransfer(id)
                         && exit
@@ -223,6 +206,45 @@ impl Builder<'_, '_> {
                             .windows(finish.len())
                             .any(|part| part == finish)
                 })
+        };
+        self.loops.iter().all(|frame| {
+            let statement = frame.statement;
+            if let Some(map) = frame.map_for {
+                let Some(plan) = self.inputs.owned.map_iteration(statement) else {
+                    return false;
+                };
+                // Map has two independent component loans and no element loan.
+                let finish = [
+                    Action::EndBinding {
+                        statement,
+                        symbol: map.value_binding,
+                    },
+                    Action::EndBinding {
+                        statement,
+                        symbol: map.key_binding,
+                    },
+                    Action::FinishProvider(statement),
+                    Action::EndSource(statement),
+                ];
+                return self.borrowed.get(&map.key_binding) == Some(&map.key_loan)
+                    && self.borrowed.get(&map.value_binding) == Some(&map.value_loan)
+                    && covers(plan.source(), plan.exits(), &finish);
+            }
+            if frame.seq_for.is_none() {
+                return true;
+            }
+            let Some(plan) = self.inputs.ordinary_iteration(statement) else {
+                return false;
+            };
+            let finish = [
+                Action::EndElement(statement),
+                Action::FinishProvider(statement),
+                Action::EndSource(statement),
+            ];
+            matches!(
+                plan.descriptor().provider(),
+                IterationProvider::Sequential(_)
+            ) && covers(plan.source(), plan.exits(), &finish)
         })
     }
 

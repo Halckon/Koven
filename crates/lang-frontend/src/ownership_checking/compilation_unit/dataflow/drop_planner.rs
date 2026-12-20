@@ -292,6 +292,7 @@ struct DropPlanner<'a, 'checker> {
     >,
     pending_borrow_handoffs: Vec<borrow_call_handoff::PendingHandoff>,
     borrow_source_unwind_actions: std::collections::BTreeSet<usize>,
+    propagating_temporary_receivers: BTreeSet<UnitExpressionId>,
     iteration_actions: action_source::ActionSource,
     iteration_exits: Vec<(
         UnitStatementId,
@@ -430,6 +431,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             paired_range_terminals: BTreeMap::new(),
             pending_borrow_handoffs: Vec::new(),
             borrow_source_unwind_actions: std::collections::BTreeSet::new(),
+            propagating_temporary_receivers: BTreeSet::new(),
             iteration_exits: Vec::new(),
             planned_iterations: std::collections::BTreeSet::new(),
             private_list_iteration: Default::default(),

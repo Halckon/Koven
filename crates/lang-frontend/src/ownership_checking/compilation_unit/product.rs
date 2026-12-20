@@ -764,6 +764,7 @@ impl CompilationUnitOwnership {
     /// 仅覆盖 owned-result、无 receiver 的 declaration/symbol call：operand 为可分组的
     /// owned val/var 或具名参数根、已完成求值的 String 字面量（含插值）、已验证构造形成的完整 MoveOnly
     /// temporary，或沿 typed Field/Group 链证明的 MoveOnly temporary 父字段。
+    /// 后续实参经 `?` 退出时也记录已完成的 String 常量借用，分组仍指向真实物化点。
     /// 构造与字段 target 均须匹配实际 owner。排除普通工厂调用结果、借用绑定、provider
     /// 来源/绑定、其他投影、借用结果、来源移交、Inout、receiver 与 capture end。
     /// 本轮任一 provider 使用的名称根均保守排除，不按调用位置扩大准入。
@@ -885,7 +886,7 @@ impl CompilationUnitOwnership {
     }
 
     /// owned/Borrow/Inout 具名根、字段、具体 this 及首层直接根/字段来源借用绑定的 Shared receiver 实际 unwind 观测。
-    /// 观察 return/break/continue 和具名普通类方法实参中 `?` 退出的子 token，不结束来源 lease 或父 loan。
+    /// 观察 return/break/continue 和具名或临时普通类方法实参中 `?` 退出的子 token，不结束来源 lease 或父 loan。
     /// 不提供正常返回、reservation 或完整 receiver loan-end 流。
     #[must_use]
     pub fn receiver_call_prefix_ends(&self) -> &[UnitReceiverCallPrefixEndFact] {
@@ -893,6 +894,7 @@ impl CompilationUnitOwnership {
     }
 
     /// owned/Borrow/Inout 具名根、字段、具体 this 及首层直接根/字段来源借用绑定的 Shared receiver 正常退休 token。
+    /// 普通类临时接收者限同一调用存在实际 `?` 退出。
     /// 绑定 operand 与 canonical source lease 身份分开，不把子结束当作父 binding 结束。
     /// 不提供跨事务顺序、完整 receiver 流或动态执行次数；前缀退出另行查询。
     #[must_use]

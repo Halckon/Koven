@@ -358,7 +358,7 @@ impl UnitDelegationOwnershipPlan {
 
 /// 实际 return/break/continue 或 Result 提前退出时结束的 Shared receiver。
 /// 绑定保留原 canonical source lease，不将子 token 结束解释成父 binding 或 source loan 结束。
-/// 只读观测切片，不覆盖正常返回、reservation、索引/temporary/this 字段投影、provider 或完整 loan-end 流。
+/// 普通类临时接收者仅观察 Result 传播退出。排除正常返回、reservation、索引/this 字段投影与 provider。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitReceiverCallPrefixEndFact {
     pub(super) receiver: UnitReceiverOwnershipFact,
@@ -382,7 +382,7 @@ impl UnitReceiverCallPrefixEndFact {
         self.point
     }
 
-    /// 同一 `?` 退出点、同一具名类实例调用中先于接收者结束的临时 String 实参借用。
+    /// 同一 `?` 退出点、同一普通类实例调用中先于接收者结束的临时 String 实参借用。
     #[must_use]
     pub fn propagation_arguments(&self) -> &[super::UnitLoanFact] {
         &self.propagation_arguments
@@ -408,6 +408,7 @@ impl UnitReceiverCallPrefixEndFact {
 }
 
 /// 正常调用完成时从真实 pending 队列退休的具名根/字段、具体 this 或首层直接根/字段来源借用绑定的 Shared receiver。
+/// 实参存在实际 Result 传播退出的普通类临时接收者也只观察本次调用的正常退休。
 /// 直接绑定仅限 BorrowedStorage、无 parent/source loan，initializer 与完整来源 place 相同。
 /// 统一 Partial action catalog 另记录普通 owned local/Value 参数或 Inout 参数根 Exclusive token 的正常退休；
 /// 历史 receiver_call_return_ends 投影仍仅含上述 Shared 范围。
