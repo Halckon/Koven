@@ -28,6 +28,8 @@ Map 两遍改写及新增增长病例已由 [SPEC-0295](../archive/specs/0295-ma
 | 顶层函数引用与路径拼接 | [双入口探针](koven-tour.md#函数引用与路径拼接) | Guide v0.52 本地候选在 macOS 和 Linux 上以单文件和项目入口通过 |
 | 文本记录 | [text-records](koven-tour.md#text-records) | 拆行和分隔字段，按记录报告格式与数值错误 |
 | 领域错误 | [parse-setting](koven-tour.md#parse-setting) | 保留行号及原 ParseError，通过嵌套匹配读取字节偏移 |
+| 数值转换与回退 | [numbers-and-text](koven-tour.md#numbers-and-text) | 浮点数向零截断，遇到代理区码点时使用替代字符，按顺序查询读数并保留零值 |
+| 泛型相等比较 | [equatable-bound](koven-tour.md#equatable-bound) | 逐字段比较值类，核对正负零、NaN 和枚举变体 |
 | 数字表达式组合 | [numbers-bitwise](koven-tour.md#numbers-bitwise) | Int radix、分隔符、and、shl计数屏蔽；不覆盖全部宽度与溢出 |
 | Borrow与资源作用域 | borrowing/deinit、[scope-cleanup](koven-tour.md#scope-cleanup) | 函数资源逆序清理及caller继续；分支另见gap-scope-branch，不能推定全部ASAP组合 |
 | 原地置换与参数处理 | root-replace-swap/parameter-report | root与直接字段replace；空、非空、UTF-8和空字符串argv |

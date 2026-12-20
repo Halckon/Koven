@@ -56,9 +56,10 @@ EXPECTED_DRAFT_SPEC_IDS = {
     "v0.43": frozenset({"0292"}),
     "v0.44": frozenset({"0334", "0335", "0336", "0337", "0338", "0339", "0340"}),
     "v0.46": frozenset(),
+    "v0.96": frozenset(),
 }
 EXPECTED_ACCEPTED_ADR_IDS = frozenset(
-    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048"}
+    {*(f"{number:04d}" for number in range(1, 25)), "0026", "0027", "0028", "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0037", "0038", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049"}
 )
 EXPECTED_PROPOSED_ADR_IDS: frozenset[str] = frozenset({"0025", "0036", "0039", "0050"})
 EXPECTED_ARCHIVED_ADR_IDS: frozenset[str] = frozenset()

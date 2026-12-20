@@ -412,8 +412,21 @@ pub(super) fn apply_operation(
                 );
             }
         }
-        Operation::ContainerGenerate { length, .. } => {
+        Operation::ContainerGenerate {
+            length, arguments, ..
+        } => {
             require_value(module, function, *length, state, location, origin, errors);
+            borrow_result::verify_call_arguments(
+                module,
+                function,
+                instruction,
+                arguments.iter().copied(),
+                aliases,
+                closure_loans,
+                reborrows,
+                state,
+                errors,
+            );
         }
         Operation::ContainerGenerateBorrowed {
             length,

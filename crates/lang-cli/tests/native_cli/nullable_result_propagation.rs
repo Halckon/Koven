@@ -479,6 +479,12 @@ fn owned_result_class_propagation_preserves_move_diagnostics() {
             "when (r) { is Ok -> sink(r.success)\n is Err -> {} }; return Ok(0)",
             "L0133",
         ),
+        (
+            // Even an owned list lends its elements. `?` would consume the whole carrier.
+            "own",
+            "for (item in listOf(r)) { val moved = item? }; return Ok(0)",
+            "L0133",
+        ),
     ] {
         fs::write(
             &path,

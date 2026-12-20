@@ -254,6 +254,7 @@ pub(super) fn worker(
         locals: Some([f, g, saved]),
         rhs: None,
         nested: None,
+        forward: None,
         invariant_provider: Some(provider),
     })
 }

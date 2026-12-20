@@ -22,7 +22,8 @@
   Equatable、不可构造。`send`/`clone`/`receive` 由 `calls/channel_members.rs` 产出 External 目标、借用接收者的
   普通候选，成员符号名含 `.`（`Sender.send` 等），只按接收者类型选择。
 - **线程 lowering**（切片 2）：调用描述符的 `crosses_thread()` 识别受信 `thread` 调用点（`ssa/thread_spawn.rs`）；
-  规划器不实例化 `thread` 的函数体，refine 在调用点对 lambda 字面量形成具体闭包并生成 `ThreadSpawn`，`join`
+  规划器跳过 `thread` 函数体的实例化。资源闭包须匹配已派发的跨线程实参、完成的交付与同源闭包进入事实，才能规划返回值的析构。
+  refine 在调用点对 lambda 字面量形成具体闭包并生成 `ThreadSpawn`，`join`
   生成 `ThreadJoin`。SSA 类型 `Thread { result }` 布局为 `{size_t 句柄, 启动包指针}`；启动包 `{T 结果槽, C 闭包}`
   的结果槽在偏移 0，每个闭包类型一份单态入口 `koven.thread.entry.tN`。drop glue 即隐式 join：等待、析构结果、
   释放启动包。POSIX 策略位于 `llvm/runtime/thread.rs`；兼容路径对线程调用报 UnsupportedNode。

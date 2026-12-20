@@ -10,6 +10,7 @@ use crate::{
         OwnershipCheckingError, UnitIterationCleanupAction as Action,
         UnitIterationExitKind as Exit, UnitIterationExitPlan, UnitIterationOwnershipPlan,
         UnitLoanFact, UnitLoanTarget, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
     },
     parser::Expression,
     source::Span,
@@ -626,6 +627,18 @@ impl DropPlanner<'_, '_> {
                             point: point.into_unit(self.checker.source_unit),
                         },
                     );
+                }
+                // 只给实际由 `?` 放弃的临时接收者登记正常返回的观测资格。
+                if let Action::EndReceiverLoan(receiver) = &action
+                    && matches!(receiver.target(), UnitReceiverOwnershipTarget::Temporary(_))
+                    && let PlannerDropPoint::ControlTransfer(exit) = point
+                    && self
+                        .checker
+                        .typed
+                        .result_propagation(self.checker.unit_expression(exit))
+                        .is_some()
+                {
+                    self.propagating_temporary_receivers.insert(receiver.call());
                 }
                 if self.is_observed_borrow_source_unwind(point, &action, state) {
                     self.borrow_source_unwind_actions

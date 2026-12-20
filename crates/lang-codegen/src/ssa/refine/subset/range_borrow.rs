@@ -302,7 +302,7 @@ impl Checker<'_, '_> {
         let [element] = arguments.as_slice() else {
             return None;
         };
-        self.storage_type_seen(*element, active).then_some(*element)
+        (self.unit(*element) || self.storage_type_seen(*element, active)).then_some(*element)
     }
 
     pub(super) fn local_borrow_binding(

@@ -76,3 +76,159 @@ fun main(): Unit {
         b"null\nnegative zero\nNaN\n",
     );
 }
+
+#[test]
+fn map_tuple_string_presence_keeps_both_literal_null_polarities_in_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "present".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        if (value == null) { println("eq null") } else { println("eq present") }
+        if (null != value) { println("ne present") } else { println("ne null") }
+    }
+    println("done")
+}
+"#,
+        b"eq null\nne null\neq present\nne present\ndone\n",
+    );
+}
+
+#[test]
+fn map_tuple_string_presence_continue_advances_past_only_null_values() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, null)
+    table.put(3, "three".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        if (value == null) { continue }
+        println("keep:${key}")
+    }
+    println("done")
+}
+"#,
+        b"keep:1\nkeep:3\ndone\n",
+    );
+}
+
+#[test]
+fn map_tuple_string_presence_short_circuits_before_break_in_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun stop(key: Int): Boolean {
+    println("gate:${key}")
+    return key == 3
+}
+
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, null)
+    table.put(3, "three".clone())
+    table.put(4, "unreached".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        if (null != value && stop(key)) { break }
+        println("visit:${key}")
+    }
+    println("${frozen.size}")
+}
+"#,
+        b"visit:0\ngate:1\nvisit:1\nvisit:2\ngate:3\n5\n",
+    );
+}
+
+#[test]
+fn nullable_string_map_slots_keep_occupancy_and_key_order_across_growth_and_freeze() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, "old".clone())
+    table.put(1, null)
+    table.put(2, "two".clone())
+    var i = 3
+    while (i < 20) {
+        table.put(i, null)
+        i = i + 1
+    }
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, "new-two".clone())
+    if (!table.contains(0) || table.contains(20) || table.size != 20) {
+        error("occupancy")
+    }
+    val frozen = table.consume()
+    for ((k, v) in frozen) {
+        if (k < 3) {
+            println("${k}")
+        }
+    }
+}
+"#,
+        b"0\n1\n2\n",
+    );
+}
+
+#[test]
+fn map_tuple_string_presence_when_continue_preserves_exact_iteration_edge() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, null)
+    table.put(3, "three".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        if (key != 99) {
+            when {
+                value == null -> { continue }
+                else -> println("${key}")
+            }
+        }
+        println("tail")
+    }
+    println("${frozen.size}")
+}
+"#,
+        b"1\ntail\n3\ntail\n4\n",
+    );
+}
+
+#[test]
+fn map_tuple_string_presence_inner_while_break_preserves_outer_provider() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, null)
+    table.put(3, "three".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        println("visit:${key}")
+        val budget = 1
+        while (value != null && budget > 0) {
+            println("hit:${key}")
+            break
+        }
+        println("tail:${key}")
+    }
+    println("size:${frozen.size}")
+}
+"#,
+        b"visit:0\ntail:0\nvisit:1\nhit:1\ntail:1\nvisit:2\ntail:2\nvisit:3\nhit:3\ntail:3\nsize:4\n",
+    );
+}

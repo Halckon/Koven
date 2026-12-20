@@ -141,3 +141,31 @@ fn map_storage_preserves_active_receiver_loan_priority() {
         assert!(owned.validate().is_err());
     }
 }
+
+#[test]
+fn map_callback_choice_does_not_allow_a_borrowed_environment_to_escape() {
+    const SOURCE: &str = r#"fun escape(table: Map<Int, String>, own left: String, own right: String, flag: Boolean): (String) -> Unit {
+    val selected: (String) -> Unit = if (flag) ({ item -> println(left); println(item) }) else ({ item -> println(right); println(item) })
+    val hit = table.withValue(0, selected)
+    if (hit) { println("hit") }
+    return selected
+}
+"#;
+    for rooted in [false, true] {
+        let (_, owned) = borrow_rejection_unit::checked(
+            SOURCE,
+            "choice-escape.ko",
+            rooted,
+            standard_environments(),
+        );
+        let codes: Vec<_> = owned
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0137"], "rooted={rooted}");
+        assert!(owned.loans().is_empty());
+        assert!(owned.drops().is_empty());
+        assert!(owned.validate().is_err());
+    }
+}

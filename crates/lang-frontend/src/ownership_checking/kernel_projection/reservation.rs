@@ -175,6 +175,7 @@ impl Builder<'_> {
             }
             Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
             Op::MoveComponent { place, .. } => guarded(&place.local),
+            Op::ThreadCapture { local, .. } => guarded(local),
         }
     }
 

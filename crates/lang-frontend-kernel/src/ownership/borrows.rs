@@ -251,9 +251,15 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
             vec![whole(*local, at)]
         }
         Op::Transfer { from, .. } | Op::BindOwn { from, .. } => vec![whole(*from, at)],
-        Op::ReplaceFrom { source, to } => vec![whole(*to, source.name.unwrap_or(at))],
-        // 逃逸只是检查点，不访问 place。
-        Op::Escape(_) => Vec::new(),
+        Op::ReplaceFrom { source, to } => {
+            let mut accesses = vec![whole(*to, source.name.unwrap_or(at))];
+            if source.local != *to && !copy(source.local) {
+                accesses.push(whole(source.local, source.span));
+            }
+            accesses
+        }
+        // 逃逸与跨线程捕获能力检查不访问 place。
+        Op::Escape(_) | Op::ThreadCapture { .. } => Vec::new(),
         Op::Write(place) | Op::MoveComponent { place, .. } => vec![(
             place.local,
             place.field.map(|place| place.field.span),

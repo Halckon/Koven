@@ -188,8 +188,39 @@ impl Builder<'_> {
         Ok(false)
     }
 
+    /// Guide 07 的自由值引用。按名称解析后的声明身份排除体内绑定、顶层函数、常量与具名 object。
+    pub(super) fn captured_symbol(
+        &self,
+        name: ExpressionId,
+        lambda: SourceSpan,
+    ) -> Result<Option<UnitSymbolId>, String> {
+        let Some(symbol) = self.symbol_of(name)? else {
+            return Ok(None);
+        };
+        if symbol.source_unit() != self.src.unit {
+            return Ok(None);
+        }
+        let symbols = self.src.names.source_units()[self.src.unit.index()]
+            .resolution()
+            .symbols();
+        let Some(declared) = symbols.get(symbol.symbol().index()) else {
+            return Ok(None);
+        };
+        let outside =
+            declared.span().start() < lambda.start() || lambda.end() <= declared.span().start();
+        Ok((outside
+            && matches!(
+                declared.kind(),
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
+            ))
+        .then_some(symbol))
+    }
+
     /// lambda 是否有捕获（Guide 07）：体内引用了在 lambda 之外声明的局部、形参或绑定，或 `this`。
-    /// 顶层函数、常量与具名 object 是全局身份，不是捕获。
     fn captures_anything(&self, lambda: ExpressionId) -> Result<bool, String> {
         self.captures_except(lambda, &[])
     }
@@ -201,9 +232,6 @@ impl Builder<'_> {
         known: &[UnitSymbolId],
     ) -> Result<bool, String> {
         let span = self.src.expression(lambda)?.span();
-        let symbols = self.src.names.source_units()[self.src.unit.index()]
-            .resolution()
-            .symbols();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
             if inner.start() < span.start() || span.end() < inner.end() {
@@ -212,26 +240,8 @@ impl Builder<'_> {
             match node.payload() {
                 Expression::This => return Ok(true),
                 Expression::Name => {
-                    let Some(symbol) = self.symbol_of(id)? else {
-                        continue;
-                    };
-                    if symbol.source_unit() != self.src.unit || known.contains(&symbol) {
-                        continue;
-                    }
-                    let Some(declared) = symbols.get(symbol.symbol().index()) else {
-                        continue;
-                    };
-                    let outside = declared.span().start() < span.start()
-                        || span.end() <= declared.span().start();
-                    if outside
-                        && matches!(
-                            declared.kind(),
-                            SymbolKind::Variable
-                                | SymbolKind::ValueParameter
-                                | SymbolKind::LambdaParameter
-                                | SymbolKind::ForBinding
-                                | SymbolKind::DestructuringBinding
-                        )
+                    if let Some(symbol) = self.captured_symbol(id, span)?
+                        && !known.contains(&symbol)
                     {
                         return Ok(true);
                     }

@@ -15,6 +15,7 @@ use crate::{
 
 #[cfg(test)]
 pub(super) mod copy_test_observation;
+mod map_argument;
 mod member_return;
 pub(super) mod normal_member;
 #[cfg(test)]
@@ -70,6 +71,14 @@ impl Checker<'_> {
         scoped_member: bool,
     ) -> Option<(ExpressionId, bool)> {
         let expression = self.borrow_result_call(argument)?;
+        if let Some(map) = self
+            .typed
+            .map_require_value(self.unit_expression(expression))
+        {
+            return self
+                .map_borrow_argument(call, argument, parameter, *map)
+                .then_some((expression, false));
+        }
         let actual = self.typed.expression_type(self.unit_expression(argument))?;
         let copies = actual != parameter
             && matches!(
@@ -133,15 +142,22 @@ impl Checker<'_> {
         call: ExpressionId,
         argument: ExpressionId,
     ) -> bool {
-        self.borrow_call_admission
-            .get_or_init(|| {
-                super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
-                    self.is_nothing_expression(self.unit_expression(expression))
-                })
-            })
-            .allows(self.parsed, call)
+        self.straight_borrow_call_shape(call)
             || self.early_borrow_return_candidate(call, argument).is_some()
             || self.accepts_conditional_left(call, argument)
+    }
+
+    fn straight_borrow_call_shape(&self, call: ExpressionId) -> bool {
+        self.borrow_argument_admission_index()
+            .allows(self.parsed, call)
+    }
+
+    fn borrow_argument_admission_index(&self) -> &super::borrow_call_admission::AdmissionIndex {
+        self.borrow_call_admission.get_or_init(|| {
+            super::borrow_call_admission::AdmissionIndex::new(self.parsed, |expression| {
+                self.is_nothing_expression(self.unit_expression(expression))
+            })
+        })
     }
 
     fn borrow_call_source_supported(
@@ -184,6 +200,25 @@ impl Checker<'_> {
         let Some(state) = flows.next.as_mut() else {
             return Ok(None);
         };
+        if let Some(map) = self
+            .typed
+            .map_require_value(self.unit_expression(expression))
+            .copied()
+        {
+            if !copies
+                && let Some(staged) =
+                    self.stage_map_borrow_argument(call, argument, map, loan_start, state)
+            {
+                return Ok(Some(staged));
+            }
+            return self
+                .emit_borrow_binding_diagnostic(
+                    codes::UNSUPPORTED_BORROW_FLOW,
+                    "Map borrow argument has no proven synchronous source handoff",
+                    self.parsed.ast().expressions().get(expression)?.span(),
+                )
+                .map(|()| None);
+        }
         let source = self.borrowed_call_source(expression);
         let place = source
             .map(|source| self.place(source))

@@ -2,6 +2,47 @@
 use super::*;
 
 impl RefineInputs<'_> {
+    /// Only frontend-published exits of a single statement, independent of
+    /// the subset's additional reachability checks for composite controls.
+    pub(super) fn statement_falls_through(
+        &self,
+        statement: lang_frontend::ast::StatementId,
+    ) -> Option<bool> {
+        use lang_frontend::{
+            parser::{Item, Statement},
+            type_checking::UnitStatementId,
+        };
+        let ast = self.parsed.ast();
+        let expression = match ast.statements().get(statement).ok()?.payload() {
+            Statement::Loop { .. } | Statement::While { .. } => {
+                return self
+                    .typed
+                    .loop_falls_through(UnitStatementId::new(self.source_unit, statement));
+            }
+            Statement::LocalVariable { declaration } => {
+                let Item::Variable { initializer, .. } =
+                    ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                *initializer
+            }
+            Statement::Expression { expression } => *expression,
+            _ => return None,
+        };
+        self.typed
+            .expression_falls_through(UnitExpressionId::new(self.source_unit, expression))
+    }
+
+    /// No element place or result temporary exists when evaluation stops in the index.
+    pub(super) fn index_diverges(
+        &self,
+        place: lang_frontend::type_checking::UnitElementPlaceDescriptor,
+    ) -> bool {
+        self.typed.expression_falls_through(place.index()) == Some(false)
+            && self.typed.expression_falls_through(place.expression()) == Some(false)
+    }
+
     pub(super) fn exact_indexed_borrow_producer(
         &self,
         value: lang_frontend::type_checking::UnitExpressionId,
@@ -279,6 +320,215 @@ impl RefineInputs<'_> {
             .declaration(*declaration)?
             .nominal()?;
         (nominal.kind() == NominalKind::Class).then_some(inner)
+    }
+
+    /// Recognize the separately checked lexical loan of a same-source,
+    /// immutable recursive class field. This is not an incoming nullable formal.
+    pub(super) fn lexical_recursive_null_test(
+        &self,
+        condition: UnitExpressionId,
+        symbol: UnitSymbolId,
+        inner: UnitTypeId,
+    ) -> bool {
+        use lang_frontend::{
+            ownership_checking::{
+                BorrowBindingStorage, OwnershipBindingKind, UnitDropPoint, UnitLoanTarget,
+            },
+            parser::{Expression, Item, NameMarker, Statement, VariableKind},
+            type_checking::{Copyability, NominalKind, UnitAggregateProjectionReceiver},
+        };
+
+        let verify = || -> Option<()> {
+            let comparison = self.typed.null_comparison(condition)?;
+            if condition.source_unit() != self.source_unit
+                || comparison.symbol() != symbol
+                || !comparison.non_null_when_true()
+                || self.parameters.contains(&symbol)
+            {
+                return None;
+            }
+
+            let bindings = self.owned.borrow_results().bindings();
+            let row = bindings
+                .binary_search_by_key(&symbol, |binding| binding.binding())
+                .ok()?;
+            let binding = &bindings[row];
+            let initializer = binding.initializer();
+            if binding.storage() != BorrowBindingStorage::BorrowedStorage
+                || binding.source_loan().is_some()
+                || binding.parent().is_some()
+                || initializer.source_unit() != self.source_unit
+            {
+                return None;
+            }
+            let UnitLoanTarget::Place(place) = binding.origin() else {
+                return None;
+            };
+            let [field] = place.as_field_path()? else {
+                return None;
+            };
+            let root = place.root();
+            if field.source_unit() != self.source_unit
+                || self.owned.binding_kind(root) != Some(OwnershipBindingKind::Shared)
+                || !self
+                    .parameters
+                    .iter()
+                    .zip(&self.modes)
+                    .any(|(name, mode)| *name == root && *mode == ParameterMode::Borrow)
+                || self.concrete(self.typed.symbol_type(root)?)? != inner
+            {
+                return None;
+            }
+
+            let projection = self.typed.aggregate_projection(initializer)?;
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                return None;
+            };
+            let nullable = self.concrete(comparison.nullable_type())?;
+            let ast = self.parsed.ast();
+            if receiver.source_unit() != self.source_unit
+                || projection.field() != *field
+                || self.concrete(projection.ty())? != nullable
+                || self.concrete(self.typed.symbol_type(symbol)?)? != nullable
+            {
+                return None;
+            }
+            let receiver = ast.expressions().get(receiver.expression()).ok()?;
+            if !matches!(receiver.payload(), Expression::Name)
+                || self
+                    .references
+                    .get(&(receiver.span().start(), receiver.span().end()))
+                    != Some(&root)
+            {
+                return None;
+            }
+
+            let UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } = self.typed.types().get(inner)?
+            else {
+                return None;
+            };
+            let nominal = self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?;
+            if !arguments.is_empty() || nominal.kind() != NominalKind::Class {
+                return None;
+            }
+            let field_span = nominal
+                .fields()
+                .iter()
+                .find(|row| row.symbol() == *field)?
+                .span();
+            if !ast.items().iter().any(|(_, item)| {
+                matches!(item.payload(), Item::Classifier(node) if
+                    node.primary_constructor.as_ref().is_some_and(|constructor|
+                        constructor.fields.iter().any(|field|
+                            field.kind == VariableKind::Val && field.name == NameMarker::Present(field_span))))
+            }) {
+                return None;
+            }
+            // This first slice uses a direct if guard only, not a short-circuit
+            // cover or loop proof. The narrowed read also needs a typed use at
+            // its own expression; a nearby source span is not a loan identity.
+            let statement_expression =
+                |statement| match ast.statements().get(statement).ok()?.payload() {
+                    Statement::Expression { expression } => Some(*expression),
+                    _ => None,
+                };
+            let RefineBody::Block(body) = &self.body else {
+                return None;
+            };
+            let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+                return None;
+            };
+            let [binding_statement, if_statement, fallback_statement] = elements.as_slice() else {
+                return None;
+            };
+            // Explicit lexical borrow bindings are published in borrow_results,
+            // not in the table of formal and iterator binding modes.
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(*binding_statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::BorrowVal(marker),
+                initializer: declared_initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            if *marker != binding.marker_span() || *declared_initializer != initializer.expression()
+            {
+                return None;
+            }
+            let branch = statement_expression(*if_statement)?;
+            let Expression::If {
+                condition: guard,
+                then_branch,
+                else_branch: None,
+                ..
+            } = ast.expressions().get(branch).ok()?.payload()
+            else {
+                return None;
+            };
+            if *guard != condition.expression() {
+                return None;
+            }
+            let Statement::ControlBody { elements } =
+                ast.statements().get(*then_branch).ok()?.payload()
+            else {
+                return None;
+            };
+            let [true_stmt] = elements.as_slice() else {
+                return None;
+            };
+            let true_return = statement_expression(*true_stmt)?;
+            let fallback = statement_expression(*fallback_statement)?;
+            let end_at = |expression| {
+                let point = UnitDropPoint::ControlTransfer(UnitExpressionId::new(
+                    self.source_unit,
+                    expression,
+                ));
+                self.owned
+                    .borrow_results()
+                    .ends()
+                    .iter()
+                    .any(|end| end.binding() == symbol && end.point() == point)
+            };
+            let Expression::Return {
+                value: Some(value), ..
+            } = ast.expressions().get(true_return).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Return { value: Some(_), .. } =
+                ast.expressions().get(fallback).ok()?.payload()
+            else {
+                return None;
+            };
+            let access = self
+                .typed
+                .aggregate_projection(UnitExpressionId::new(self.source_unit, *value))?;
+            let UnitAggregateProjectionReceiver::Expression(access_receiver) = access.receiver()
+            else {
+                return None;
+            };
+            let proof = self.typed.non_null_use(access_receiver)?;
+            (proof.symbol() == symbol
+                && self.concrete(proof.narrowed_type())? == inner
+                && self.typed.copyability(self.concrete(access.ty())?) == Copyability::Copyable
+                && end_at(true_return)
+                && end_at(fallback))
+            .then_some(())
+        };
+        verify().is_some()
     }
 
     /// A source-qualified use already narrowed by frontend flow after this control.

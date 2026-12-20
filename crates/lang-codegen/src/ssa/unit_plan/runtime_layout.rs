@@ -383,12 +383,13 @@ fn supported_nested_runtime_field_recipe(
 }
 
 /// SPEC-0946：直接可空字段的 Copyable 标量内层，与 `T?` 代入标量后同走 ADR-0033 内联可空布局
-/// （存在位 + 内联载荷），不引入新布局；`Unit?` 与枚举等其余内层不在本准入内。
+/// （存在位 + 内联载荷）。`Unit?` 的载荷为零大小，仍由存在位区分空值。
 fn nullable_scalar_field_inner(typed: &CompilationUnitTypes, inner: UnitTypeId) -> bool {
     matches!(
         typed.types().get(inner),
         Some(UnitTypeKind::Builtin(
             BuiltinType::Boolean
+                | BuiltinType::Unit
                 | BuiltinType::Char
                 | BuiltinType::Float
                 | BuiltinType::Double

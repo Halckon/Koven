@@ -1,6 +1,9 @@
 //! Verify specific Refine delivery cases through both ordinary CLI entries.
 use super::*;
 
+#[path = "v1_refine_acceptance/thin_owned_move_callback.rs"]
+mod thin_owned_move_callback;
+
 #[path = "../../../lang-codegen/tests/fixtures/v1_refine_sources.rs"]
 mod v1_refine_sources;
 const QUERY_STDOUT: &[u8] =

@@ -468,6 +468,13 @@ pub(super) enum ROp {
         first_index: Slot,
         second_index: Slot,
     },
+    /// Statically dispatched synchronous initializer with an explicit loan prefix.
+    ContainerGenerate {
+        container: SsaTypeId,
+        length: Slot,
+        initializer: FunctionId,
+        arguments: Vec<Slot>,
+    },
     /// Generates a runtime-length `Array<T>` or `List<T>` of `length` from `initializer`.
     ContainerGenerateBorrowed {
         container: SsaTypeId,
@@ -638,6 +645,8 @@ pub(super) struct RBlock {
 /// Block 0 is the function entry; `parameters` are defined there.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RefinedBody {
+    pub(super) scoped_snapshot_formations:
+        std::collections::BTreeMap<Slot, super::emit::scoped_snapshot_origin::Planned>,
     pub(super) child_cycle_plans: super::child_cycle_receipt::Plans,
     pub(super) nested_body_plans: super::nested_body_receipt::Plans,
     pub(super) nested_resume_plans: super::nested_resume_receipt::Plans,

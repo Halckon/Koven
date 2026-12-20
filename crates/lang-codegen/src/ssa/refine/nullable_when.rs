@@ -11,17 +11,19 @@ pub(super) use read_then_clear::static_output;
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind, UnitDropPoint,
-        UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind,
+        UnitCallArgumentOwnershipKind, UnitDropPoint, UnitLoanTarget,
+        UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
-    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition},
+    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition, WhenEntry},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, ExpressionCategory, IntrinsicTypeConstructor,
-        NominalKind, NullableWhenSubjectCategory, ParameterMode, UnitConstructionTarget,
-        UnitExpressionId, UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId,
-        UnitTypeId, UnitTypeKind,
+        BuiltinType, CallableResultSource, CompilationUnitTypes, ExpressionCategory,
+        IntrinsicTypeConstructor, NominalKind, NullableWhenSubjectCategory, ParameterMode,
+        UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitNullableWhenDescriptor,
+        UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -30,6 +32,25 @@ use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::LoanKind,
 };
+
+/// A field read and a call argument must refer to the same non-null arm and
+/// generation that supplied their view, even when a local is later reassigned.
+pub(super) fn matches_non_null_arm(
+    descriptor: &UnitNullableWhenDescriptor,
+    witness: UnitNullableWhenUseWitness,
+) -> bool {
+    descriptor.expression() == witness.control()
+        && descriptor.stable_symbol() == Some(witness.symbol())
+        && descriptor.subject() == witness.subject()
+        && descriptor.source_generation() == Some(witness.source_generation())
+        && descriptor.nullable_type() == witness.nullable_type()
+        && descriptor.inner_type() == witness.inner_type()
+        && witness.entry_index() == 1
+        && descriptor
+            .entries()
+            .get(1)
+            .is_some_and(|arm| arm.body() == witness.body())
+}
 
 /// A synchronous String observation can use either the payload or its niche nullable ABI.
 pub(super) fn widens_string_argument(
@@ -366,7 +387,10 @@ pub(super) fn source<'i, 'a>(
                                 ..
                             }
                     )
-                )
+                ) || descriptor
+                    .stable_symbol()
+                    .and_then(|root| inputs.borrowed_nullable_class_inner(root))
+                    == Some(inner)
             })
             || plan
                 .uses()
@@ -486,7 +510,117 @@ pub(super) enum CopyableWhenSelector {
     Value(ExpressionId),
 }
 
+pub(super) struct StringWhenBorrow {
+    pub(super) null: ExpressionId,
+    pub(super) symbol: UnitSymbolId,
+    pub(super) inner: UnitTypeId,
+    pub(super) arguments: Vec<UnitExpressionId>,
+}
+
 impl RefineInputs<'_> {
+    /// Literal String matches have no two-arm descriptor. Only the subject's
+    /// checked shared argument in the final else needs a view on the null miss.
+    pub(super) fn string_when_else_borrow(
+        &self,
+        subject: ExpressionId,
+        entries: &[WhenEntry],
+    ) -> Option<StringWhenBorrow> {
+        let arm = entries.last().filter(|entry| entry.else_span.is_some())?;
+        let node = self.parsed.ast().expressions().get(subject).ok()?;
+        if !matches!(node.payload(), Expression::Name) {
+            return None;
+        }
+        let span = node.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        let declared = self.typed.symbol_type(symbol)?;
+        let nullable = self.concrete(declared)?;
+        if !self.is_nullable_string(nullable)
+            || self
+                .typed
+                .expression_type(UnitExpressionId::new(self.source_unit, subject))
+                != Some(declared)
+        {
+            return None;
+        }
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
+            return None;
+        };
+        let null = entries
+            .iter()
+            .flat_map(|entry| &entry.conditions)
+            .find_map(|condition| {
+                let WhenCondition::Expression(candidate) = condition else {
+                    return None;
+                };
+                matches!(
+                    self.copyable_when_selector(*candidate),
+                    Some(CopyableWhenSelector::Null)
+                )
+                .then_some(*candidate)
+            })?;
+        let index = self.drop_index?;
+        let ast = self.parsed.ast();
+        let statements = match ast.statements().get(arm.body).ok()?.payload() {
+            Statement::ControlBody { elements } => elements.as_slice(),
+            _ => std::slice::from_ref(&arm.body),
+        };
+        let ungroup =
+            |expr| crate::ssa::borrow_result_support::ungroup(self.parsed, expr, arm.span).ok();
+        let mut arguments = Vec::new();
+        for &statement in statements {
+            let Statement::Expression { expression } =
+                ast.statements().get(statement).ok()?.payload()
+            else {
+                continue;
+            };
+            // Do not admit uses from a callback or an independently guarded nested arm.
+            let mut call = ungroup(*expression)?;
+            if let Expression::Return {
+                value: Some(value), ..
+            } = ast.expressions().get(call).ok()?.payload()
+            {
+                call = ungroup(*value)?;
+            }
+            let call = UnitExpressionId::new(self.source_unit, call);
+            let Some(callee) = self.typed.call(call) else {
+                continue;
+            };
+            if callee.receiver().is_some()
+                || callee.result_source() != CallableResultSource::Owned
+                || !(matches!(callee.target(), UnitCallTarget::Declaration(_))
+                    || callee.prints_line())
+            {
+                continue;
+            }
+            let contracts = self.owned.call_argument_contracts();
+            for &row in index.argument_contract_rows(call, contracts) {
+                let contract = &contracts[row];
+                let argument = contract.argument();
+                if contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
+                    && contract.category() == ExpressionCategory::Place
+                    && !contract.crosses_thread()
+                    && self.concrete(contract.parameter_type()) == Some(inner)
+                    && let Some(fact) =
+                        index.fresh_non_null_use(argument, self.typed.non_null_uses())
+                    && fact.string_when_subject()
+                        == Some(UnitExpressionId::new(self.source_unit, subject))
+                    && fact.symbol() == symbol
+                    && fact.declared_type() == declared
+                    && self.concrete(fact.narrowed_type()) == Some(inner)
+                    && self.has_shared_call_place(call, argument, symbol, &[])
+                {
+                    arguments.push(argument);
+                }
+            }
+        }
+        (!arguments.is_empty()).then_some(StringWhenBorrow {
+            null,
+            symbol,
+            inner,
+            arguments,
+        })
+    }
+
     /// SPEC-0954：可空 Copyable 标量主体（`Boolean?`、`Char?` 与整数可空）的 inner 类型。
     pub(super) fn nullable_scalar_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
         let nullable = self

@@ -75,6 +75,11 @@ impl Checker<'_, '_> {
                         && self.expression_type(value) == Some(parameter)
                         && self.result_call_with_sources(value, *source, rest);
                 }
+                if mode == ParameterMode::Borrow
+                    && self.string_when_arguments.contains(&self.id(value))
+                {
+                    return true;
+                }
                 if descriptor.prints_line()
                     && mode == ParameterMode::Borrow
                     && self.string(parameter)
@@ -93,6 +98,23 @@ impl Checker<'_, '_> {
                 }
                 if let Some(admitted) = self.nullable_when_argument(call, value, mode, parameter) {
                     return admitted;
+                }
+                if mode == ParameterMode::Value
+                    && self
+                        .inputs
+                        .thin_owned_argument(descriptor, self.id(value), parameter_index)
+                        .is_some()
+                {
+                    return self.lambda_formation(value);
+                }
+                if mode == ParameterMode::Value
+                    && let Some(formal) = self.inputs.thin_owned_forward_argument(
+                        descriptor,
+                        self.id(value),
+                        parameter_index,
+                    )
+                {
+                    return self.reference(value) == Some(formal) && self.known.contains(&formal);
                 }
                 if mode == ParameterMode::Inout {
                     return self.inout_argument(call, value, parameter);
@@ -166,7 +188,8 @@ impl Checker<'_, '_> {
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
                 {
-                    let accepted = self.storage_type(parameter) && self.expression(access.receiver);
+                    let accepted = self.storage_type(parameter)
+                        && (access.borrowed() || self.expression(access.receiver));
                     self.migrated |= accepted;
                     return accepted;
                 }
@@ -245,9 +268,15 @@ impl Checker<'_, '_> {
                 let admitted = self.expression(value);
                 if admitted
                     && mode == ParameterMode::Borrow
-                    && self.wraps_string_borrow_argument(value, parameter)
+                    && (self.wraps_string_borrow_argument(value, parameter)
+                        || self.inputs.completed_unit_argument(
+                            descriptor,
+                            self.id(value),
+                            parameter,
+                            mode,
+                        ))
                 {
-                    // The caller creates the nullable wrapper for this temporary String.
+                    // The wrapper can be the caller's only nullable operation.
                     self.note_nullable(parameter);
                 }
                 admitted

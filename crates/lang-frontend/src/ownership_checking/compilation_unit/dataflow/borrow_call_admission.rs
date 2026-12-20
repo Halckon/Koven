@@ -343,6 +343,21 @@ impl AdmissionIndex {
             && !self.nothing.within(call, || self.visit())
     }
 
+    // Map's first synchronous relay does not open the lambda/closure path,
+    // even if the ordinary straight-line gate sees no control flow in it.
+    pub(super) fn allows_bounded_map_call(&self, parsed: &ParsedFile, call: ExpressionId) -> bool {
+        if !self.allows(parsed, call) {
+            return false;
+        }
+        let Ok(call) = parsed.ast().expressions().get(call) else {
+            return false;
+        };
+        let Some(function) = self.functions.enclosing(call.span(), || self.visit()) else {
+            return false;
+        };
+        self.non_for_blocks.starting_within(function).is_empty()
+    }
+
     // Exempt exactly the consuming for and the proven optional conditional jump.
     pub(super) fn allows_direct_iteration(
         &self,

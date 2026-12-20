@@ -169,6 +169,42 @@ struct LogicalRhs {
 }
 
 impl Builder<'_, '_> {
+    /// An entered predicate whose arguments exit cannot reach the element
+    /// read. The short-circuit bypass keeps the original projection.
+    pub(super) fn required_condition_operand(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.index_receiver_loans.is_empty() {
+            return self.required(expression);
+        }
+        // Required operands can retain groups and negations. Inspect their
+        // inner call's facts but always lower the original expression.
+        let nodes = self.inputs.parsed.ast().expressions();
+        let mut id = self.unit(expression);
+        while self.inputs.typed.expression_falls_through(id) == Some(false) {
+            match nodes.get(id.expression()).map(|node| node.payload()) {
+                Ok(Expression::Group { expression }) => id = self.unit(*expression),
+                Ok(Expression::Prefix {
+                    operator: PrefixOperator::Not,
+                    operand,
+                    ..
+                }) => id = self.unit(*operand),
+                Ok(Expression::Call { .. })
+                    if self.inputs.owned.call_site_was_entered(id)
+                        && self.inputs.owned.call_may_dispatch(id) == Some(false) =>
+                {
+                    self.lower_exiting_index_arm(self.span(expression), |builder| {
+                        builder.expression(expression)
+                    })?;
+                    return Ok(None);
+                }
+                _ => break,
+            }
+        }
+        self.required(expression)
+    }
+
     /// Short-circuit: Basic numbers the evaluated exit 0 and the skip 1. Const
     /// carries its own true/false edge numbering. A joined outcome keeps only
     /// borrowed nullable proofs established on every reachable path.
@@ -216,7 +252,15 @@ impl Builder<'_, '_> {
                         views: input.views,
                     },
                     _ => {
-                        self.condition_atom(input, payload, span)?;
+                        if let Some(receipt) = self
+                            .inputs
+                            .typed
+                            .map_value_presence(self.unit(input.expression))
+                        {
+                            self.map_value_presence_branch(input, &payload, span, receipt)?;
+                        } else {
+                            self.condition_atom(input, payload, span)?;
+                        }
                         break;
                     }
                 };
@@ -286,7 +330,7 @@ impl Builder<'_, '_> {
                 ..
             }
         ) {
-            let continues = self.required(left)?.is_some();
+            let continues = self.required_condition_operand(left)?.is_some();
             return self.finish_required_logical(condition, action, continues, pending);
         }
         let loan_depth = self.pending_call_loans.len();
@@ -439,7 +483,7 @@ impl Builder<'_, '_> {
                 if !continues {
                     self.unreachable_drop_scopes
                         .push(self.span(condition.right));
-                } else if self.required(condition.right)?.is_some() {
+                } else if self.required_condition_operand(condition.right)?.is_some() {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
             }
@@ -838,13 +882,17 @@ impl Builder<'_, '_> {
         let mut bindings = BTreeMap::new();
         for view in &first.views {
             if self.shared_nullable_proof(view) {
-                bindings.insert(view.symbol, self.body.slots[view.slot.0]);
+                bindings.insert(
+                    (view.symbol, view.borrowed_source),
+                    self.body.slots[view.slot.0],
+                );
             }
         }
-        for (symbol, ty) in bindings {
+        for ((symbol, source), ty) in bindings {
             // An inherited proof keeps its slot across nested controls and loop exits.
             if predecessors[0].views.iter().any(|view| {
                 view.symbol == symbol
+                    && view.borrowed_source == source
                     && self.shared_nullable_proof(view)
                     && predecessors[1..]
                         .iter()
@@ -857,6 +905,7 @@ impl Builder<'_, '_> {
                 .map(|pred| {
                     pred.views.iter().rposition(|view| {
                         view.symbol == symbol
+                            && view.borrowed_source == source
                             && self.body.slots[view.slot.0] == ty
                             && self.shared_nullable_proof(view)
                     })

@@ -11,6 +11,7 @@ pub(in crate::llvm) enum StandardStream {
     Stdout,
     Stderr,
     /// 描述符由 helper 的首个 `i32` 参数传入；调用者拥有并负责关闭它。
+    /// 成功返回 0，失败交回 errno，由文件调用方按 Guide 13 分类。
     Descriptor,
 }
 

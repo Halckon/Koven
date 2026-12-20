@@ -27,7 +27,14 @@ pub(in crate::ownership_checking::compilation_unit) struct Arm {
     pub(super) capture: ActiveLoan,
 }
 
+#[derive(Clone, Copy)]
+enum Site {
+    Direct,
+    Map,
+}
+
 pub(super) struct Scope {
+    site: Site,
     call: UnitExpressionId,
     split: UnitExpressionId,
     first: UnitExpressionId,
@@ -42,7 +49,9 @@ pub(super) struct Scope {
 
 #[derive(Default)]
 pub(super) struct Observations {
+    pub(super) map_sites: BTreeMap<UnitExpressionId, Option<usize>>,
     current: Option<Box<Scope>>,
+    pub(super) map: BTreeMap<UnitExpressionId, Option<Witness>>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Witness>>,
 }
 
@@ -78,7 +87,10 @@ impl Checker<'_> {
     ) -> Option<Box<Scope>> {
         let prior = self.callback_prefix.current.take();
         if prior.is_none() {
-            self.callback_prefix.current = self.callback_prefix_site(call, args).map(Box::new);
+            self.callback_prefix.current = self
+                .callback_prefix_site(call, args)
+                .or_else(|| self.map_callback_site(call, args))
+                .map(Box::new);
         }
         prior
     }
@@ -172,6 +184,7 @@ impl Checker<'_> {
         else {
             return;
         };
+        let site = scope.site;
         let witness = (|| {
             if !clean
                 || scope.exit.is_some() != scope.early
@@ -196,8 +209,11 @@ impl Checker<'_> {
                 loan: scope.loan?,
             })
         })();
-        self.callback_prefix
-            .complete
+        let table = match site {
+            Site::Map => &mut self.callback_prefix.map,
+            Site::Direct => &mut self.callback_prefix.complete,
+        };
+        table
             .entry(id)
             .and_modify(|prior| {
                 if prior.as_ref() != witness.as_ref() {
@@ -205,6 +221,112 @@ impl Checker<'_> {
                 }
             })
             .or_insert(witness);
+    }
+
+    // Only the inline last operand: retained aliases require different cleanup.
+    fn map_callback_site(&self, call: UnitExpressionId, args: &[CallArgument]) -> Option<Scope> {
+        use crate::{
+            ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, OwnershipBindingKind},
+            type_checking::ParameterMode,
+        };
+        let [key, action] = args else { return None };
+        let ast = self.parsed.ast();
+        let split = self.unit_expression(action.value);
+        let Expression::If {
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } = ast.expressions().get(action.value).ok()?.payload()
+        else {
+            return None;
+        };
+        let index = (*self.callback_prefix.map_sites.get(&call)?)?;
+        let map = self.typed.map_with_values().get(index)?;
+        if map.expression() != call
+            || map.receiver().source_unit() != self.source_unit
+            || map.action() != split
+            || map.key() != self.unit_expression(key.value)
+            || self.typed.expression_type(split) != Some(map.action_type())
+            || self.typed.expression_type(map.key()) != Some(map.key_type())
+        {
+            return None;
+        }
+        let UnitTypeKind::Function {
+            move_only: false,
+            parameters,
+            return_type,
+        } = self.typed.types().get(map.action_type())?
+        else {
+            return None;
+        };
+        if !matches!(parameters.as_slice(),[arg] if arg.mode()==ParameterMode::Borrow && arg.ty()==map.value_type())
+            || !matches!(
+                self.typed.types().get(*return_type),
+                Some(UnitTypeKind::Builtin(BuiltinType::Unit))
+            )
+        {
+            return None;
+        }
+        let arm = |branch: StatementId| {
+            let mut node = ast.statements().get(branch).ok()?;
+            if let Statement::ControlBody { elements } = node.payload() {
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                node = ast.statements().get(*only).ok()?;
+            }
+            let Statement::Expression { expression } = node.payload() else {
+                return None;
+            };
+            let mut lambda = *expression;
+            while let Expression::Group { expression } =
+                ast.expressions().get(lambda).ok()?.payload()
+            {
+                lambda = *expression;
+            }
+            let formation = self.unit_expression(lambda);
+            if !matches!(
+                ast.expressions().get(lambda).ok()?.payload(),
+                Expression::Lambda { .. }
+            ) || self.typed.expression_type(formation) != Some(map.action_type())
+            {
+                return None;
+            }
+            let mut captures = self.captures_of(lambda);
+            let capture = captures.next()?;
+            let UnitClosureCaptureSource::Symbol(source) = capture.source() else {
+                return None;
+            };
+            if captures.next().is_some()
+                || capture.borrow_kind() != Some(LoanKind::Shared)
+                || capture.mode() != ClosureCaptureMode::Shared
+                || capture.effect() != ClosureCaptureEffect::Borrow
+                || source.source_unit() != self.source_unit
+                || self.symbol_kind(source) != Some(SymbolKind::ValueParameter)
+                || self.bindings.get(&source)?.kind() != OwnershipBindingKind::Owned
+                || self.typed.symbol_type(source) != Some(capture.ty())
+            {
+                return None;
+            }
+            Some((formation, source, capture.reference_span()))
+        };
+        let arms = [arm(*then_branch)?, arm(*other)?];
+        if arms[0].0 == arms[1].0 || arms[0].1 == arms[1].1 {
+            return None;
+        }
+        Some(Scope {
+            site: Site::Map,
+            call,
+            split,
+            first: split,
+            scalar: map.key(),
+            exit: None,
+            arms,
+            observed: [None, None],
+            loan: None,
+            duplicate: false,
+            early: false,
+        })
     }
 
     fn callback_prefix_site(&self, call: UnitExpressionId, args: &[CallArgument]) -> Option<Scope> {
@@ -317,6 +439,7 @@ impl Checker<'_> {
             return None;
         }
         Some(Scope {
+            site: Site::Direct,
             call,
             split: self.unit_expression(split),
             first: self.unit_expression(first.value),
@@ -335,6 +458,66 @@ impl Checker<'_> {
 mod tests {
     use super::*;
     use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+
+    #[test]
+    fn map_callback_choice_keeps_each_shared_origin_and_the_actual_flat_return() {
+        use crate::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoweringFacts};
+        let source = r#"fun visit(table: Map<Int, String>, own left: String, own right: String): Unit {
+    var step = 0
+    while (step < 4) {
+        val key = step
+        step = step + 1
+        val hit = table.withValue(key, if (key == 0) ({ item -> println(left); println(item) }) else ({ item -> println(right); println(item) }))
+        if (!hit) { println("miss"); continue }
+        if (key == 2) { break }
+    }
+    println(left)
+    println(right)
+}"#;
+        for rooted in [false, true] {
+            for (a, b) in [("left", "right"), ("right", "left"), ("left", "left")] {
+                let text = source
+                    .replace("println(left);", "println(FIRST);")
+                    .replace("println(right);", &format!("println({b});"))
+                    .replace("FIRST", a);
+                let fixture = Fixture::standard_source("choice.ko", &text, rooted);
+                let owned = fixture.shared();
+                assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+                let [map] = fixture.typed.types().map_with_values() else {
+                    panic!("one map call")
+                };
+                let choice = owned.map_callback_choice(map.expression());
+                if a == b {
+                    assert!(choice.is_none());
+                    continue;
+                }
+                let proof = choice.expect("two synchronous Shared arms");
+                assert_eq!(
+                    proof.points(),
+                    (map.expression(), map.action(), map.action())
+                );
+                assert_eq!(
+                    proof.arms().map(|(_, root)| root),
+                    [fixture.symbol(0, a), fixture.symbol(0, b)]
+                );
+                assert_ne!(proof.arms()[0].0, proof.arms()[1].0);
+                assert_eq!(
+                    proof.loan().target(),
+                    &UnitLoanTarget::Temporary(map.action())
+                );
+                assert_eq!(
+                    proof.flat_drop().point(),
+                    UnitDropPoint::CallReturn(map.expression())
+                );
+                assert_eq!(
+                    proof.flat_drop().target(),
+                    UnitDropTarget::Temporary(map.action())
+                );
+                assert!(owned.callback_cleanup(map.expression()).is_none());
+                assert!(owned.map_callback_choice(map.action()).is_none());
+            }
+        }
+    }
 
     const WITH_RETURN: &str = "fun read(xs: List<Int>) {}\nfun invoke(f: () -> Unit, n: Int) { val used = f() }\nfun run(own xs: List<Int>, own ys: List<Int>, flag: Boolean, early: Boolean) { val used = invoke(if (flag) ({ read(xs) }) else ({ read(ys) }), if (early) return else 0) }";
 

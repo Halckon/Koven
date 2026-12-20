@@ -646,6 +646,64 @@ fn runtime_length_container_helper_borrows_selected_pointer_initializer() {
 }
 
 #[test]
+fn nullable_unit_element_writes_wrap_each_checked_read_before_delivery() {
+    let analysis = analyze(
+        r#"fun entry(xs: List<Unit>, index: Int) {
+    var array = arrayOf<Unit?>(null)
+    var list = mutableListOf<Unit?>()
+    array[0] = xs[index]
+    list.add(xs[index])
+    list.insertAt(0, xs[index])
+}"#,
+        "entry",
+    );
+    let program = lower_unit(&analysis).expect("checked Unit reads initialize present elements");
+    super::verify::verify_program(&program).expect("nullable Unit element writes must verify");
+    let entry = source_function(&analysis, &program, "entry");
+    let mut instructions = entry.instructions.iter();
+    for write in ["replace", "append", "insert"] {
+        assert!(
+            instructions.any(|i| matches!(i.operation, Operation::ContainerElementPlace { .. }))
+        );
+        let wrap = instructions
+            .find(|i| matches!(i.operation, Operation::NullableWrap { .. }))
+            .expect("each completed Unit read has a presence bit");
+        let (kind, value) = instructions
+            .find_map(|i| match i.operation {
+                Operation::ContainerReplace { value, .. } => Some(("replace", value)),
+                Operation::ContainerAppend { element, .. } => Some(("append", element)),
+                Operation::ContainerInsertAt { element, .. } => Some(("insert", element)),
+                _ => None,
+            })
+            .expect("the write follows its own checked read");
+        assert_eq!(kind, write);
+        assert_eq!(wrap.results, [EntityId::Value(value)]);
+    }
+    crate::llvm::render_verified_program(&program).expect("nullable Unit element writes in LLVM");
+}
+
+#[test]
+fn nullable_unit_element_replacement_only_commits_on_the_continuing_path() {
+    let analysis = analyze(
+        r#"fun entry(xs: List<Unit>, stop: Boolean) {
+    var ys = arrayOf<Unit?>(null)
+    ys[0] = xs[if (stop) { return } else 0]
+    println("after")
+}"#,
+        "entry",
+    );
+    let program = lower_unit(&analysis).expect("return from RHS must skip the replacement");
+    let entry = source_function(&analysis, &program, "entry");
+    let writes = entry
+        .instructions
+        .iter()
+        .filter(|i| matches!(i.operation, Operation::ContainerReplace { .. }));
+    assert_eq!(writes.count(), 1);
+    super::verify::verify_program(&program).expect("both paths release the array once");
+    crate::llvm::render_verified_program(&program).expect("early return in a replacement RHS");
+}
+
+#[test]
 fn mutable_list_add_single_file_lowers_to_container_append() {
     let text = "fun run(): Unit {\n\
                 var list = mutableListOf(1)\n\

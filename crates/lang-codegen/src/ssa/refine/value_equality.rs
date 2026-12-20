@@ -11,7 +11,7 @@ use lang_frontend::{
 
 use super::RefineInputs;
 use crate::ssa::{
-    lowering_support::is_integer_builtin,
+    lowering_support::{is_float_builtin, is_integer_builtin},
     unit_plan::{resolve_enum_runtime_payload_types, resolve_nominal_runtime_field_types},
 };
 
@@ -87,7 +87,8 @@ impl ValueEquality {
             } => {
                 let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
                 if nominal.kind() == NominalKind::EnumClass {
-                    return Self::inline_enum(inputs, ty, nominal, &mut BTreeSet::new());
+                    let root = active.is_empty() && arguments.is_empty();
+                    return Self::inline_enum(inputs, ty, nominal, &mut BTreeSet::new(), root);
                 }
                 if nominal.kind() != NominalKind::ValueClass || !active.insert(ty) {
                     return None;
@@ -125,6 +126,7 @@ impl ValueEquality {
         ty: UnitTypeId,
         nominal: &UnitNominalSignature,
         seen: &mut BTreeSet<UnitTypeId>,
+        non_generic_root: bool,
     ) -> Option<Self> {
         let typed = inputs.typed;
         // A comparison inlines each concrete enum payload layout once.
@@ -132,6 +134,14 @@ impl ValueEquality {
             return None;
         }
         let payloads = resolve_enum_runtime_payload_types(typed, ty, inputs.span).ok()?;
+        // Only the non-generic comparison root can use direct floats. Reuse the
+        // frontend's sibling checks without narrowing older non-floating plans.
+        let has_float = payloads.iter().flatten().any(|field| {
+            matches!(typed.types().get(*field), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b))
+        });
+        if has_float && (!non_generic_root || !typed.signatures().satisfies_equatable_bound(ty)) {
+            return None;
+        }
         let cases = nominal
             .enum_cases()
             .iter()
@@ -157,11 +167,8 @@ impl ValueEquality {
     ) -> Option<Self> {
         let typed = inputs.typed;
         match typed.types().get(ty)? {
-            UnitTypeKind::Builtin(builtin)
-                if is_integer_builtin(*builtin)
-                    || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char) =>
-            {
-                Some(Self::Scalar)
+            UnitTypeKind::Builtin(builtin) => {
+                Self::builtin(*builtin).filter(|plan| matches!(plan, Self::Scalar))
             }
             UnitTypeKind::Nominal {
                 declaration,
@@ -169,7 +176,7 @@ impl ValueEquality {
             } => {
                 let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
                 if nominal.kind() == NominalKind::EnumClass {
-                    return Self::inline_enum(inputs, ty, nominal, seen);
+                    return Self::inline_enum(inputs, ty, nominal, seen, false);
                 }
                 if nominal.kind() != NominalKind::ValueClass
                     || !nominal.type_parameters().is_empty()

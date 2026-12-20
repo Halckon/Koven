@@ -56,6 +56,7 @@ mod arm_break;
 mod branch_no_carry;
 mod invariant_while;
 mod map;
+mod map_choice;
 mod multi_root_receipt;
 mod no_carry;
 #[deny(dead_code)]
@@ -90,8 +91,8 @@ use lang_frontend::{
     parser::{Expression, Statement},
     source::Span,
     type_checking::{
-        Copyability, ParameterMode, UnitExpressionId, UnitItemId, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        Copyability, ParameterMode, UnitElementPlaceDescriptor, UnitExpressionId, UnitItemId,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -106,8 +107,11 @@ use crate::ssa::{
 
 enum IndexReceiver {
     Other,
+    ElementRead { first_loan: usize },
     GetOrNull { temporary: Option<Slot> },
 }
+
+mod scoped_snapshot_origin;
 
 pub(super) struct Builder<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
@@ -134,6 +138,7 @@ pub(super) struct Builder<'i, 'a> {
     bindings: BTreeMap<UnitSymbolId, Slot>,
     /// Immutable nullable integer declarations; `bindings` determines active slots.
     initialized_int_vals: BTreeSet<UnitSymbolId>,
+    scoped_snapshots: scoped_snapshot_origin::Plans,
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
@@ -534,6 +539,43 @@ impl Builder<'_, '_> {
         self.terminate(RTerm::Return(result), span)
     }
 
+    fn lower_element_read_index(
+        &mut self,
+        place: UnitElementPlaceDescriptor,
+        created: &[Slot],
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let exits = self.inputs.index_diverges(place);
+        // The receiver has been evaluated. Without an element access its field
+        // loans must end before the index can move or replace the parent.
+        let loans = if exits {
+            self.end_index_receiver_loans(created, span)?;
+            &[]
+        } else {
+            created
+        };
+        let receiver = if self.inputs.typed.expression_falls_through(place.index()) == Some(true)
+            && self
+                .inputs
+                .typed
+                .expression_falls_through(place.expression())
+                == Some(true)
+        {
+            IndexReceiver::ElementRead {
+                first_loan: self.index_receiver_loans.len(),
+            }
+        } else {
+            IndexReceiver::Other
+        };
+        let index = self.lower_index_with_receiver(place.index().expression(), loans, receiver)?;
+        if index.is_some()
+            && (exits || self.copyability_of(place.element_type()) != Copyability::Copyable)
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(index)
+    }
+
     fn lower_index_with_receiver(
         &mut self,
         index: ExpressionId,
@@ -578,17 +620,31 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         let facts = self.collect_drops(point);
-        let mixed_cleanup = self.begin_mixed_ordinary_cleanup(point, &facts)?;
-        self.emit_drops(&facts)?;
-        if let Some(mixed_cleanup) = mixed_cleanup {
-            self.finish_mixed_ordinary_cleanup(point, mixed_cleanup)?;
-        }
+        self.emit_exit_ordinary_cleanup(point, &facts)?;
         if let UnitDropPoint::ControlTransfer(_) = point {
             // A jump abandons the pending temporaries of the call it leaves; the normal
             // path still delivers them to that call.
             self.consumed_drops
                 .extend(facts.iter().map(|(index, _, _)| *index));
         } else {
+            // Grouped operands can register several expression IDs for one slot.
+            // Retire only slots actually dropped on this normal edge. A propagation
+            // exit above must leave the success path's pending arguments intact.
+            if matches!(
+                point,
+                UnitDropPoint::CallReturn(_) | UnitDropPoint::AfterBinaryOperands(_)
+            ) {
+                let retired = facts
+                    .iter()
+                    .filter_map(|(_, target, _)| match target {
+                        UnitDropTarget::Temporary(id) => self.temporaries.get(id).copied(),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                if !retired.is_empty() {
+                    self.temporaries.retain(|_, slot| !retired.contains(slot));
+                }
+            }
             self.finish_drops(&facts);
         }
         Ok(())
@@ -727,10 +783,31 @@ impl Builder<'_, '_> {
         symbol: UnitSymbolId,
         span: Span,
     ) -> Result<(), LoweringError> {
+        self.end_matching_views(symbol, None, span)
+    }
+
+    pub(super) fn end_binding_views(
+        &mut self,
+        symbol: UnitSymbolId,
+        backing: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        // Keep legacy untagged proof handling. Tagged If views must belong to
+        // both this lexical binding and this exact live generation of its loan.
+        self.end_matching_views(symbol, Some(backing), span)
+    }
+
+    fn end_matching_views(
+        &mut self,
+        symbol: UnitSymbolId,
+        backing: Option<Slot>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
         let mut ended = Vec::new();
         let mut kept = Vec::new();
         for view in self.active_views.drain(..) {
-            if view.symbol == symbol {
+            if view.symbol == symbol && frames::matches_view_backing(backing, view.borrowed_source)
+            {
                 ended.push(view);
                 for frame in &mut self.loops {
                     if frame.views > kept.len() {
@@ -770,6 +847,19 @@ impl Builder<'_, '_> {
             .iter()
             .rev()
             .find(|view| view.symbol == symbol)
+            .map(|view| view.slot)
+    }
+
+    fn active_typed_borrow_view(&self, symbol: UnitSymbolId) -> Option<Slot> {
+        self.active_views
+            .iter()
+            .rev()
+            .find(|view| {
+                view.symbol == symbol
+                    && view
+                        .borrowed_source
+                        .is_none_or(|source| self.borrowed.get(&symbol).copied() == Some(source))
+            })
             .map(|view| view.slot)
     }
 

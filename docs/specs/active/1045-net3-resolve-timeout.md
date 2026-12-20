@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.99 启用本 Spec 的重载与 `connectHost` 解析段的时限，见 [v0.99 启用账本](../../archive/migrations/v0.99-enablement.md)；v0.98 的十五个带时限重载见 [SPEC-1044](1044-net3-remaining-timeouts.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-resolve-timeout-draft.md`（基线 main `c073a0695`，Guide v0.98） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.99 启用本 Spec 的重载与 `connectHost` 解析段的时限，见 [v0.99 启用账本](../../archive/migrations/v0.99-enablement.md)；v0.98 的十五个带时限重载见 [SPEC-1044](../../archive/specs/1044-net3-remaining-timeouts.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-resolve-timeout-draft.md`（基线 main `c073a0695`，Guide v0.98） |
 | 批准依据 | 用户 2026-12-19「那现在可以继续做？」（继续做 resolve 超时）；2026-12-20 00:47 SGT「按建议来」：候选稿问题 1 取 A（每次带时限解析起后台线程跑 `getaddrinfo`，调用方等到截止时间）、问题 2 取 A（带时限 `connectHost` 的解析与连接共用整次调用的截止时间）、问题 3 取 A（到期后仍在跑的后台查询上限 64，超过时报 Other、不起线程）。用户 2026-12-20 08:38 SGT「启用并合入」：Guide 取下一个空号 v0.99 启用 |
 | 前置 Spec | SPEC-1032、SPEC-1034、SPEC-1044 |
 | 前置 ADR | 无 |
@@ -18,7 +18,7 @@
 | 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），尚未开 PR |
 
 前置 Spec 链接：[SPEC-1032](1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
-[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间与等待循环、`TimedOut`）、[SPEC-1044](1044-net3-remaining-timeouts.md)
+[SPEC-1034](../../archive/specs/1034-net3-timeouts-runtime.md)（截止时间与等待循环、`TimedOut`）、[SPEC-1044](../../archive/specs/1044-net3-remaining-timeouts.md)
 （带时限 `connectHost` 的按地址平分）。
 
 ## 1. Goal

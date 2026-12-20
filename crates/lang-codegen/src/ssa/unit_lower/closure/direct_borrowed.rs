@@ -35,6 +35,7 @@ pub(in crate::ssa) struct Layout {
 pub(in crate::ssa::unit_lower) struct Declaration {
     worker: FunctionId,
     thunk: FunctionId,
+    initializer: Option<FunctionId>,
     /// Private helper variants, one per forwarding call, parents first.
     hops: Vec<Hop>,
     layout: Layout,
@@ -73,6 +74,17 @@ impl Declaration {
                 .iter()
                 .any(|&from| from != to && calls_exact(from, to))
         };
+        let calls_thunk = match self.initializer {
+            None => reached(self.thunk),
+            Some(init) => self.hops.is_empty() && complete(init)
+                && module.function(init).and_then(crate::ssa::verify_operation::list_initializer_thunk) == Some(self.thunk)
+                && module.function(self.worker).is_some_and(|f| {
+                    f.instructions.iter().filter(|row| {
+                        matches!(&row.operation, Operation::ContainerGenerate { initializer, arguments, .. }
+                            if *initializer == init && arguments.len() == self.layout.capture_entry.len() + 1)
+                    }).count() == 1
+                }),
+        };
         if self.worker_route(site).is_none()
             || caller == self.worker
             || self.worker == self.thunk
@@ -81,7 +93,7 @@ impl Declaration {
                 .all(|&id| complete(id) && id != caller && id != self.thunk)
             || !complete(self.thunk)
             || !calls_exact(caller, self.worker)
-            || !reached(self.thunk)
+            || !calls_thunk
             || !self.hops.iter().all(|hop| reached(hop.function))
         {
             return Err(lowering_error(
@@ -144,6 +156,7 @@ impl Declaration {
                 formation: self.layout.thunk.expression,
                 worker: self.worker,
                 thunk: self.thunk,
+                initializer: self.initializer,
                 hop: None,
                 hops: self
                     .hops
@@ -303,8 +316,8 @@ fn variant_signature(
     let Some(SsaTypeKind::CallableView { signature }) = module.type_kind(view) else {
         return Err(missing());
     };
-    // Both results stay plain scalars (or Unit): the private variant returns exactly
-    // the ordinary function's values and the thunk exactly the callback view's.
+    // Preserve the ordinary function and callback view results. The callback
+    // itself stays scalar even when the worker builds a fresh Int list.
     let scalar = |types: &[SsaTypeId]| {
         types.len() <= 1
             && types.iter().all(|&ty| {
@@ -322,9 +335,15 @@ fn variant_signature(
     };
     let returns = ordinary.return_types.clone();
     let thunk_returns = signature.returns.clone();
+    let list = matches!(returns.as_slice(), [result]
+        if matches!(module.sequential_container(*result),
+            Some((crate::ssa::model::SequentialContainerKind::List, int))
+            if crate::ssa::verify_operation::is_koven_int(module, int)
+                && thunk_returns == [int]
+                && signature.parameters == [EntityType::Loan { kind: LoanKind::Shared, target: int }]));
     if ordinary.receiver.is_some()
         || ordinary.never_returns
-        || !scalar(&returns)
+        || !(scalar(&returns) || list)
         || ordinary.borrow_return.is_some()
         || ordinary.carrier_return.is_some()
         || signature.parameters != layout.lambda_entry
@@ -373,6 +392,20 @@ pub(in crate::ssa::unit_lower) fn declare(
                     },
                 )
             };
+        let initializer = if receipt.initializer.is_some() {
+            // The initializer borrows the same source and captures as the worker,
+            // followed by its index, without constructing a closure environment.
+            let mut inputs = parameters.clone();
+            inputs.extend_from_slice(&layout.lambda_entry);
+            Some(register(
+                module,
+                "initializer",
+                inputs,
+                thunk_returns.clone(),
+            )?)
+        } else {
+            None
+        };
         let worker = register(module, "worker", parameters, worker_returns)?;
         let thunk = register(module, "thunk", thunk_parameters, thunk_returns.clone())?;
         let mut hops = Vec::new();
@@ -400,6 +433,7 @@ pub(in crate::ssa::unit_lower) fn declare(
             Declaration {
                 worker,
                 thunk,
+                initializer,
                 hops,
                 layout,
             },

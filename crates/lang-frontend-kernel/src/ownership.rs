@@ -80,6 +80,7 @@ impl FlowState {
             | Op::ReplaceFresh(id)
             | Op::Move(id)
             | Op::MoveCapture(id) => open(*id),
+            Op::ThreadCapture { local, .. } => open(*local),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
@@ -210,7 +211,7 @@ fn visit_block(
     let checking = pass != FlowPass::Propagate;
 
     let mut needs_witness = false;
-    // 本块中已报告拒绝的语句（见下方写入的右值规则）。
+    // 本块中已报告拒绝的语句（见下方右值与捕获形成规则）。
     let rejected = RefCell::new(Vec::new());
     for (index, stmt) in block.statements.iter().enumerate() {
         let mut emit = |event| {
@@ -223,27 +224,30 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
-        if let Op::Write(place) = stmt.op {
-            // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
-            if place.element.is_some()
-                && let Some(name) = place.name
-                && state.values[place.local] != Availability::Present
-            {
-                emit(Rejected((name, place.local, "LOAN_UNAVAILABLE", None)));
-                continue;
-            }
-            // 同块中下标或右值求值已拒绝，前端不再检查目标可写性及借用冲突。
-            // 右值跨块（`if` 表达式）时不追溯。
-            if rejected.borrow().iter().any(|&earlier| {
+        // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
+        if let Op::Write(place) = stmt.op
+            && place.element.is_some()
+            && let Some(name) = place.name
+            && state.values[place.local] != Availability::Present
+        {
+            emit(Rejected((name, place.local, "LOAN_UNAVAILABLE", None)));
+            continue;
+        }
+        // 右值求值中已有拒绝的赋值或捕获形成失败的实参，跳过后续目标/跨线程检查。
+        // 右值跨块（`if` 表达式）时不追溯。
+        if matches!(stmt.op, Op::Write(_) | Op::ThreadCapture { .. })
+            && rejected.borrow().iter().any(|&earlier| {
                 let inner = block.statements[earlier].span;
                 stmt.span.start <= inner.start && inner.end <= stmt.span.end
-            }) {
-                continue;
-            }
-            if let Some(code) = loan::write_error(&input.locals[place.local], &place) {
-                emit(Rejected((place.span, place.local, code, None)));
-                continue;
-            }
+            })
+        {
+            continue;
+        }
+        if let Op::Write(place) = stmt.op
+            && let Some(code) = loan::write_error(&input.locals[place.local], &place)
+        {
+            emit(Rejected((place.span, place.local, code, None)));
+            continue;
         }
         // 与持有中借用冲突的访问被拒绝且视为未发生，不派生后续的不可用诊断；
         // 作用域结束是结构事实，存储照常关闭；冲突的借用局部开启（独占持有遇上已有持有，或共享
@@ -403,6 +407,14 @@ fn visit_block(
             }
             // 已在上方判定并跳过。
             Op::MoveComponent { .. } | Op::Escape(_) => {}
+            Op::ThreadCapture {
+                local,
+                transferable,
+            } => {
+                if !transferable {
+                    emit(Rejected((stmt.span, *local, "NON_TRANSFERABLE", None)));
+                }
+            }
             Op::Write(place) => {
                 if slots[place.local] != Availability::Present {
                     emit(Rejected((
@@ -579,9 +591,9 @@ fn validate_move_only_flow(input: &Input, allow_component_moves: bool) -> Result
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
-    if has_writes(input) {
+    if has_writes_or_checks(input) {
         return Err(Failure::Unsupported(
-            "写入、分量移出与逃逸只由 check_flow 检查",
+            "写入、分量移出、逃逸与跨线程捕获只由 check_flow 检查",
         ));
     }
     validate_own_arguments(input, allow_component_moves)?;
@@ -611,12 +623,16 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
         .then_some((local, at, code))
 }
 
-/// 输入是否含写入、分量移出、逃逸或 move 捕获（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
-pub(crate) fn has_writes(input: &Input) -> bool {
+/// 写入、分量移出、逃逸、move 捕获与闭包交付检查只由 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_writes_or_checks(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(
             s.op,
-            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_) | Op::MoveCapture(_)
+            Op::Write(_)
+                | Op::MoveComponent { .. }
+                | Op::Escape(_)
+                | Op::MoveCapture(_)
+                | Op::ThreadCapture { .. }
         )
     })
 }

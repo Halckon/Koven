@@ -1,18 +1,20 @@
 //! Subset rules for `Map<K, V>` and `MutableMap<K, V>`: construction (`mapOf`, `mutableMapOf`),
 //! `.size`, `.contains(key)`, `.get(key)` / `m[key]`, `.put(key, value)` / `m[key] = value`,
 //! `.remove(key)`, `.consume()`, `.withValue(key, action)`, and `$map.result` comparisons.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        LoanKind, UnitLoanFact, UnitLoanTarget, UnitReceiverOwnershipKind,
-        UnitReceiverOwnershipTarget,
+        IterationSource, LoanKind, UnitIterationCleanupAction as Action, UnitIterationExitKind,
+        UnitIterationExitPlan, UnitIterationSourceAccess, UnitLoanFact, UnitLoanTarget,
+        UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, IterationProvider, ParameterMode,
+        UnitCallReceiverOrigin, UnitExpressionId, UnitMapContainsForm, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -56,6 +58,7 @@ impl Checker<'_, '_> {
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {
                 self.nullable_scalar_inner(*inner)
+                    || self.inputs.is_nullable_string(*value)
                     || self.class_seen(*inner, active)
                     || self.box_payload_seen(*inner, active).is_some()
                     || self.rc_payload_seen(*inner, active).is_some()
@@ -543,6 +546,36 @@ impl Checker<'_, '_> {
             == Some(false)
         {
             self.expression(action)
+        } else if let Some(receipt) = self.inputs.owned.map_callback_choice(id) {
+            let (site, split, original) = receipt.points();
+            let arms = receipt.arms();
+            let Ok(node) = self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(split.expression())
+            else {
+                return false;
+            };
+            let Expression::If {
+                condition,
+                else_branch: Some(_),
+                ..
+            } = node.payload()
+            else {
+                return false;
+            };
+            let condition = *condition;
+            site == id
+                && original == descriptor.action()
+                && split == self.id(self.ungrouped(action))
+                && !self.span_has_control_transfer(node.span())
+                && self.expression(condition)
+                && arms.into_iter().all(|(formation, _)| {
+                    formation.source_unit() == self.inputs.source_unit
+                        && self.runtime_initializer(formation.expression())
+                })
         } else {
             self.runtime_initializer(action)
         };
@@ -700,7 +733,13 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-            if self.copyability_of(inner) == Copyability::MoveOnly {
+            if self.copyability_of(inner) == Copyability::MoveOnly
+                && !self
+                    .inputs
+                    .typed
+                    .element_place(self.id(root))
+                    .is_some_and(|place| self.inputs.index_diverges(place))
+            {
                 let Ok(root_node) = self.inputs.parsed.ast().expressions().get(root) else {
                     return false;
                 };
@@ -842,6 +881,58 @@ impl Checker<'_, '_> {
             })
     }
 
+    /// Match all element ends against the complete return of their own
+    /// sequential provider. A shared propagation may follow an explicit return.
+    fn map_iteration_exits(&self, exits: &[UnitIterationExitPlan]) -> bool {
+        let mut providers = BTreeMap::new();
+        for exit in exits {
+            for action in exit.actions() {
+                match action {
+                    Action::Drop(_)
+                    | Action::DropConditionalReceiver(_)
+                    | Action::EndBinding { .. }
+                    | Action::FinishProvider(_)
+                    | Action::EndSource(_)
+                    | Action::EndCallLoan(_)
+                    | Action::EndReceiverLoan(_)
+                    | Action::EndCaptureLoan { .. } => {}
+                    Action::EndElement(other) => {
+                        let UnitIterationExitKind::Return(id) = exit.kind() else {
+                            return false;
+                        };
+                        let returns = providers.entry(*other).or_insert_with(BTreeMap::new);
+                        if returns.insert(id, exit).is_some() {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        for (other, mut returns) in providers {
+            let Some(seq) = self.inputs.ordinary_iteration(other) else {
+                return false;
+            };
+            let IterationProvider::Sequential(_) = seq.descriptor().provider() else {
+                return false;
+            };
+            let mut shared_propagation = false;
+            for exit in seq.exits() {
+                if let UnitIterationExitKind::Return(id) = exit.kind()
+                    && let Some(expected) = returns.remove(&id)
+                {
+                    if exit != expected {
+                        return false;
+                    }
+                    shared_propagation |= self.inputs.typed.result_propagation(id).is_some();
+                }
+            }
+            if !shared_propagation || !returns.is_empty() {
+                return false;
+            }
+        }
+        true
+    }
+
     /// `for ((k, v) in map)` over a named or temporary `Map<K, V>` / `MutableMap<K, V>`.
     pub(super) fn map_for(
         &mut self,
@@ -849,13 +940,6 @@ impl Checker<'_, '_> {
         source: ExpressionId,
         body: lang_frontend::ast::StatementId,
     ) -> bool {
-        use lang_frontend::{
-            ownership_checking::{
-                IterationSource, UnitIterationCleanupAction as Action, UnitIterationSourceAccess,
-                UnitLoanTarget,
-            },
-            type_checking::UnitStatementId,
-        };
         let statement_id = UnitStatementId::new(self.inputs.source_unit, statement);
         let (Some(plan), Some(descriptor)) = (
             self.inputs.owned.map_iteration(statement_id),
@@ -917,21 +1001,7 @@ impl Checker<'_, '_> {
             }
             _ => return false,
         }
-        if !plan.exits().iter().all(|exit| {
-            exit.actions().iter().all(|action| {
-                matches!(
-                    action,
-                    Action::Drop(_)
-                        | Action::DropConditionalReceiver(_)
-                        | Action::EndBinding { .. }
-                        | Action::FinishProvider(_)
-                        | Action::EndSource(_)
-                        | Action::EndCallLoan(_)
-                        | Action::EndReceiverLoan(_)
-                        | Action::EndCaptureLoan { .. }
-                )
-            })
-        }) {
+        if !self.map_iteration_exits(plan.exits()) {
             return false;
         }
         for (symbol, ty) in [
@@ -946,6 +1016,14 @@ impl Checker<'_, '_> {
             self.for_borrowed.insert(symbol);
         }
         let ok = self.loop_body(body);
+        if ok
+            && plan.source_access() == UnitIterationSourceAccess::Temporary
+            && let Some(UnitLoanTarget::Temporary(owner)) = plan.source()
+        {
+            // Grouping keeps the descriptor on the outer expression, but the
+            // hidden owner and its drop belong to the actual source expression.
+            self.record_temporary_provider_exits(statement_id, *owner, plan.exits());
+        }
         self.migrated |= ok;
         ok
     }

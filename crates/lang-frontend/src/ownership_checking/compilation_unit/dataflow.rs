@@ -78,6 +78,7 @@ pub(super) mod finite_mode;
 mod loop_control;
 mod short_circuit;
 mod string;
+mod thin_relay_index;
 mod traversal;
 use super::{
     LoanKind, OwnershipBindingKind, OwnershipCheckingError, Transferability,
@@ -197,6 +198,7 @@ pub(super) fn analyze(
     let (list_forms, mut mixed_wrapper_candidates) = (Default::default(), Vec::new());
     let mut comma_when = Vec::new();
     let mut alternative_terminals = Vec::new();
+    let mut thin_owned_deliveries = Vec::new();
     let mut pending_owned_aborts = Vec::new();
     let mut common_backing_choices = Vec::new();
     let mut replacement_choices = Vec::new();
@@ -204,6 +206,7 @@ pub(super) fn analyze(
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
+    let mut map_callback_choices = BTreeMap::new();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
@@ -245,6 +248,19 @@ pub(super) fn analyze(
             .entry(input.source_id())
             .or_insert(input.parsed());
     }
+    // Index once for the entire Unit, not once per source or per callback.
+    // Ambiguous rows never nominate a callback site.
+    let mut map_sites = BTreeMap::new();
+    for (index, descriptor) in typed.map_with_values().iter().enumerate() {
+        let call = descriptor.expression();
+        map_sites
+            .entry(call.source_unit())
+            .or_insert_with(BTreeMap::new)
+            .entry(call)
+            .and_modify(|prior| *prior = None)
+            .or_insert(Some(index));
+    }
+    let relay_roots = std::cell::OnceCell::new();
     for source in names.index().source_units() {
         let parsed = parsed_sources.get(&source.source_id()).copied().ok_or(
             OwnershipCheckingError::InvalidUnitSource {
@@ -288,8 +304,10 @@ pub(super) fn analyze(
             &mut non_null_assertions,
             &mut callable_sources,
         )?;
+        checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
+        checker.unit_relay_roots = Some(&relay_roots);
         checker.constant_control = constant_control;
         {
             checker.mixed_loop = closure_inputs.mixed_loop;
@@ -378,6 +396,7 @@ pub(super) fn analyze(
         comma_when.extend(drop_analysis.comma_when);
         alternative_terminals.extend(drop_analysis.alternative_terminals);
         owned_conditional_aliases.extend(drop_analysis.owned_conditional_aliases);
+        thin_owned_deliveries.extend(drop_analysis.thin_owned_deliveries);
         pending_owned_aborts.extend(drop_analysis.pending_owned_aborts);
         no_carry.extend(checker.finish_no_carry_proofs(&drop_analysis.no_carry)?);
         nullable_whens.extend(checker.nullable_whens.finish()?);
@@ -444,6 +463,12 @@ pub(super) fn analyze(
         drops.extend(drop_analysis.drops);
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
+        map_callback_choices.extend(
+            drop_analysis
+                .map_callback_choices
+                .into_iter()
+                .map(|row| (row.points().0, row)),
+        );
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
         computed_callee_retirements.extend(drop_analysis.computed_callee_retirements);
@@ -625,13 +650,7 @@ pub(super) fn analyze(
         preparation
     });
     let indexed_borrow_preparation = indexed_borrow_preparation.filter(|preparation| {
-        !probe_indexed_local
-            || (deferred.is_empty()
-                && preparation.has_ordinary_local_contract()
-                && preparation.source_owner_drop().is_some_and(|drop| {
-                    matches!(drop.target(), crate::ownership_checking::UnitDropTarget::Named(root)
-                        if formed_owned_locals.contains(&root))
-                }))
+        !probe_indexed_local || (deferred.is_empty() && preparation.has_ordinary_local_contract())
     });
     let callable_provenance = if diagnostics.is_empty() && type_facts_valid {
         callable_provenance::finish(
@@ -692,6 +711,7 @@ pub(super) fn analyze(
         previous_picks.clear();
         comma_when.clear();
         alternative_terminals.clear();
+        thin_owned_deliveries.clear();
         pending_owned_aborts.clear();
         owned_conditional_aliases.clear();
         nested_callable_choices.clear();
@@ -712,8 +732,16 @@ pub(super) fn analyze(
             });
         }
         conditional_aliases.clear();
+        map_callback_choices.clear();
         callback_prefixes.clear();
     }
+    drop_planner::retain_direct_only_relays(
+        &mut thin_owned_deliveries,
+        typed,
+        names,
+        &parsed_sources,
+        &callable_provenance,
+    );
     // Raw consumers share the public gate. Deferred keeps the legacy diagnostic
     // projection, but no sealed loop/B capability may survive global rejection.
     owner_observations = super::owner_transport::publish_observations(
@@ -744,10 +772,12 @@ pub(super) fn analyze(
         mixed_owned_wrappers,
         comma_when,
         alternative_terminals,
+        thin_owned_deliveries,
         pending_owned_aborts,
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
+        map_callback_choices,
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,
@@ -920,6 +950,9 @@ struct Checker<'a> {
     // This Checker alone appends loans while analyzing one source.
     source_loan_base: usize,
     source_delivery_base: usize,
+    unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
+    relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
+    relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,
     fresh_list_body: fresh_list_body::Session,
     loans: &'a mut Vec<UnitLoanFact>,
     value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,

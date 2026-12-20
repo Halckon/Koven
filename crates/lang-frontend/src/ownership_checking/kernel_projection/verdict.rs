@@ -1,5 +1,5 @@
 //! 投影的合并判定：外层与各 lambda 体的内核输入依次检查，按前端的捕获检查次序与循环报告次序
-//! 合并为一个判定（SPEC-0990、SPEC-0996、SPEC-1012、SPEC-1017）。
+//! 合并为一个判定（SPEC-0990、SPEC-0996、SPEC-1012、SPEC-1017、SPEC-1067）。
 use super::Projection;
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{BlockId, Input, Span};
@@ -19,11 +19,12 @@ impl Projection {
     }
 
     /// 合并判定：各输入依次检查，任一非拒绝的失败（范围外、输入无效）优先；否则任一拒绝即拒绝，
-    /// 取区间最靠前者。整根替换前，右值内实际检查过的 lambda 体拒绝也先于目标冲突。
+    /// 整根替换前，右值内实际检查过的 lambda 体拒绝也先于目标冲突。
+    /// 跨线程交付在整个实参求值成功后检查，排在闭包体之后（SPEC-1067）。
     ///
     /// 前端在 lambda 形成处先查捕获可用，捕获不可用时报在体内的首次引用处，不再检查这个 lambda 的体
-    /// （SPEC-0990）；捕获与持有中的借用冲突时同样（SPEC-1017）：外层因不可用或冲突被拒绝在某个
-    /// lambda 区间内时，忽略该 lambda 体的拒绝。体仍照常检查，
+    /// （SPEC-0990）。捕获与持有中的借用冲突（SPEC-1017）或试图移入借用值（SPEC-1067）时同样。
+    /// 外层的捕获在某个 lambda 区间内被拒绝时，忽略该 lambda 体的拒绝。体仍照常检查，
     /// 其范围外等非拒绝失败依旧优先；其中嵌套的 lambda 的体同样忽略（SPEC-1010）。循环内形成的
     /// lambda 只在外层的拒绝来自首轮时适用（SPEC-1012）：那时捕获首轮已不可用，前端同样不查体；
     /// 只经回边造成的不可用（如 move 捕获在形成处的移出到下一轮）前端首轮照常检查体。
@@ -31,31 +32,19 @@ impl Projection {
     /// 前端的循环体（含其中 lambda 的体）有错误时不做该循环的回边检查（SPEC-0996）：lambda 的体被
     /// 拒绝时，把形成处词法外层的循环头交给外层检查。
     pub fn check(&self) -> Result<(), Failure> {
-        let bodies: Vec<_> = self
-            .lambdas
+        let mut bodies = Vec::with_capacity(self.lambdas.len());
+        let mut quiet: Vec<BlockId> = self
+            .return_errors
             .iter()
-            .map(|lambda| {
-                check_flow_in_evaluation_order(
-                    &lambda.input,
-                    &[],
-                    &lambda.bodies,
-                    &lambda.replacements,
-                )
-                .0
-            })
+            .flat_map(|error| error.loops.iter().copied())
             .collect();
-        let quiet: Vec<BlockId> = self
-            .lambdas
-            .iter()
-            .zip(&bodies)
-            .filter(|(_, body)| matches!(body, Err(Failure::Reject { .. })))
-            .flat_map(|(lambda, _)| lambda.loops.iter().copied())
-            .chain(
-                self.return_errors
-                    .iter()
-                    .flat_map(|error| error.loops.iter().copied()),
-            )
-            .collect();
+        for lambda in &self.lambdas {
+            let body = lambda.projection.check();
+            if matches!(body, Err(Failure::Reject { .. })) {
+                quiet.extend_from_slice(&lambda.loops);
+            }
+            bodies.push(body);
+        }
         let (mut outer, first_round) =
             check_flow_in_evaluation_order(&self.input, &quiet, &self.bodies, &self.replacements);
         // 仅为内核独立拒绝的这次交付补充来源，保留更早的移动或捕获错误。
@@ -78,54 +67,23 @@ impl Projection {
                         | "LOAN_UNAVAILABLE"
                         | "LOAN_CONFLICT"
                         | "ILLEGAL_OWNED_CAPTURE"
+                        | "MOVE_BORROWED"
                 ) =>
             {
                 Some(*span)
             }
             _ => None,
         };
-        // 嵌套 move 闭包的捕获由父体判定。L0138 来自静态权限，在首轮就会阻止检查子体。
-        let nested: Vec<_> = self
-            .lambdas
-            .iter()
-            .zip(&bodies)
-            .filter_map(|(parent, body)| match body {
-                Err(Failure::Reject {
-                    code: "ILLEGAL_OWNED_CAPTURE",
-                    span,
-                    ..
-                }) => Some((parent.formed, *span)),
-                _ => None,
-            })
-            .collect();
-        // 不查体的 lambda 的区间：其中嵌套的 lambda 的体同样不查（前端不进入这个体）。
-        let unchecked: Vec<Span> = self
-            .lambdas
-            .iter()
-            .filter(|lambda| {
-                let formed = lambda.formed;
-                failed_capture.is_some_and(|at| {
-                    formed.start <= at.start
-                        && at.end <= formed.end
-                        && (!lambda.looped || first_round)
-                }) || nested.iter().any(|(parent, at)| {
-                    parent.start < formed.start
-                        && formed.end < parent.end
-                        && formed.start <= at.start
-                        && at.end <= formed.end
-                })
-            })
-            .map(|lambda| lambda.formed)
-            .collect();
-        let mut first: Option<Failure> = None;
-        let mut target_rhs: Option<Span> = None;
+        // 每个体已合并其嵌套判定，捕获失败时一并忽略其中的拒绝。
         let lambdas = self.lambdas.iter().zip(bodies).map(|(lambda, body)| {
             let formed = lambda.formed;
-            let skipped = unchecked
-                .iter()
-                .any(|outer| outer.start <= formed.start && formed.end <= outer.end);
-            (body, skipped, Some(formed), &lambda.replacements)
+            let skipped = failed_capture.is_some_and(|at| {
+                formed.start <= at.start && at.end <= formed.end && (!lambda.looped || first_round)
+            });
+            (body, skipped, Some(formed), &lambda.projection.replacements)
         });
+        let mut first: Option<(usize, Failure)> = None;
+        let mut target_rhs: Option<Span> = None;
         let outer = (outer, false, None, &self.replacements);
         for (verdict, unchecked, formed, replacements) in std::iter::once(outer).chain(lambdas) {
             // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
@@ -133,20 +91,22 @@ impl Projection {
                 Ok(()) => {}
                 Err(Failure::Reject { .. }) if unchecked => {}
                 Err(reject @ Failure::Reject { code, span, .. }) => {
-                    let earlier = match &first {
-                        None => true,
-                        Some(Failure::Reject { span: old, .. }) => span.start < old.start,
-                        _ => false,
+                    // 只调整交付的排序位置，主区间仍覆盖整个实参（含透明分组）。
+                    let at = if code == "NON_TRANSFERABLE" {
+                        span.end
+                    } else {
+                        span.start
                     };
+                    let earlier = first.as_ref().is_none_or(|(old, _)| at < *old);
                     // 外层先于体，父体先于嵌套体。仅当当前首错确是该形成处所在赋值的目标时让位。
-                    let in_rhs = target_rhs
-                        .zip(formed)
-                        .is_some_and(|(rhs, at)| rhs.start <= at.start && at.end <= rhs.end);
+                    let in_rhs = target_rhs.zip(formed).is_some_and(|(rhs, formed)| {
+                        rhs.start <= formed.start && formed.end <= rhs.end
+                    });
                     if earlier || in_rhs {
                         target_rhs = replacements.iter().find_map(|&(name, rhs)| {
                             (code == "LOAN_CONFLICT" && name == span).then_some(rhs)
                         });
-                        first = Some(reject);
+                        first = Some((at, reject));
                     }
                 }
                 Err(other) => return Err(other),
@@ -154,6 +114,7 @@ impl Projection {
         }
         // 来源错误不能掩盖对实参、返回读取及其余函数体的流检查。
         first
+            .map(|(_, reject)| reject)
             .or_else(|| {
                 self.return_errors
                     .first()

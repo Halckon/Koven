@@ -630,7 +630,7 @@ impl Builder<'_, '_> {
             let span = marker.unwrap_or(self.inputs.span);
             // The nullable proof borrows this lexical loan's slot. Keep the
             // producer alive until its active proof has been retired on this path.
-            self.end_views_of(fact.binding(), span)?;
+            self.end_binding_views(fact.binding(), loan, span)?;
             let view = if transfer {
                 self.range_views.get(&fact.binding()).copied()
             } else {

@@ -12,7 +12,7 @@ use crate::ssa::{
     model::{EntityType, LoanKind, SsaTypeId},
     refine::{
         body::{ROp, Slot},
-        box_value::BoxValueAccess,
+        box_value::{BoxValueAccess, BoxValueOwner},
     },
 };
 
@@ -42,28 +42,53 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(value))
     }
 
-    fn box_value_place(
+    /// A shared formal already has a handle-slot loan. Only an owned Box creates a place.
+    fn box_value_projection(
         &mut self,
         access: BoxValueAccess,
         span: Span,
     ) -> Result<(Slot, SsaTypeId), LoweringError> {
-        let owner = if let Some(symbol) = access.owner {
-            *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-        } else {
-            let Lowered::Value(slot) = self.expression_inner(access.receiver)? else {
-                return Err(error(LoweringErrorKind::InvalidModel, span));
-            };
-            self.register_temporary(access.receiver, slot)?;
-            slot
-        };
         let target = self.ssa_type(access.payload, span)?;
         let owner_type = self.ssa_type(access.box_type, span)?;
-        if self.body.slots[owner.0] != EntityType::Value(owner_type)
-            || self.types.heap_payloads.get(&owner_type) != Some(&target)
-        {
+        if self.types.heap_payloads.get(&owner_type) != Some(&target) {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let owner = match access.owner {
+            BoxValueOwner::SharedParameter(symbol) => {
+                let source = *self
+                    .borrowed
+                    .get(&symbol)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let shared = |target| EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                };
+                if self.body.slots[source.0] != shared(owner_type) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                let loan = self.value(
+                    ROp::SharedPayloadLoan {
+                        source,
+                        boxed: true,
+                    },
+                    shared(target),
+                    span,
+                )?;
+                return Ok((loan, target));
+            }
+            BoxValueOwner::Owned(symbol) => *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            BoxValueOwner::Temporary => {
+                let Lowered::Value(slot) = self.expression_inner(access.receiver)? else {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                };
+                self.register_temporary(access.receiver, slot)?;
+                slot
+            }
+        };
+        if self.body.slots[owner.0] != EntityType::Value(owner_type) {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         let place = self.value(
@@ -83,8 +108,17 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         let receiver = self.unit(access.receiver);
-        let (place, target) = self.box_value_place(access, span)?;
-        let value = self.value(ROp::ReadPlace { place }, EntityType::Value(target), span)?;
+        let borrowed = access.borrowed();
+        let (source, target) = self.box_value_projection(access, span)?;
+        let read = if borrowed {
+            ROp::ReadLoan { loan: source }
+        } else {
+            ROp::ReadPlace { place: source }
+        };
+        let value = self.value(read, EntityType::Value(target), span)?;
+        if borrowed {
+            self.push(ROp::BorrowEnd { loan: source }, Vec::new(), span)?;
+        }
         self.drops(UnitDropPoint::AfterExpression(receiver))?;
         Ok(Lowered::Value(value))
     }
@@ -95,10 +129,14 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(Slot, ExpressionId), LoweringError> {
         let receiver = access.receiver;
-        let (place, target) = self.box_value_place(access, span)?;
+        let borrowed = access.borrowed();
+        let (source, target) = self.box_value_projection(access, span)?;
+        if borrowed {
+            return Ok((source, receiver));
+        }
         let loan = self.value(
             ROp::BorrowBegin {
-                place,
+                place: source,
                 kind: LoanKind::Shared,
             },
             EntityType::Loan {

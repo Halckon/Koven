@@ -8,7 +8,7 @@ use lang_frontend::{
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource,
     },
-    type_checking::BuiltinType,
+    type_checking::{BuiltinType, IntrinsicTypeConstructor},
 };
 use std::cell::OnceCell;
 
@@ -23,6 +23,8 @@ pub(crate) struct BorrowedCallbackCustody {
     pub(in crate::ssa) worker: UnitFunctionInstanceKey,
     pub(in crate::ssa) formal: UnitSymbolId,
     pub(in crate::ssa) invokes: BTreeSet<UnitExpressionId>,
+    /// The only permitted nested use, keyed by constructor and direct initializer.
+    pub(in crate::ssa) initializer: Option<(UnitExpressionId, UnitExpressionId)>,
     pub(in crate::ssa) captures: BTreeMap<UnitSymbolId, LoanKind>,
     pub(in crate::ssa) capture_order: Vec<UnitSymbolId>,
     /// Direct calls inside the worker that pass the callback formal itself on to a
@@ -161,13 +163,12 @@ impl Evidence {
             for (i, row) in owned.captures().iter().enumerate() {
                 index.entry(row.lambda()).or_default().push(i);
             }
-            index.retain(|_, rows| {
-                rows.iter()
-                    .any(|&i| owned.captures()[i].borrow_kind() == Some(LoanKind::Exclusive))
-            });
             index
         });
-        let Some(rows) = index.get(&formation) else {
+        let Some(rows) = index.get(&formation).filter(|rows| {
+            rows.iter()
+                .any(|&i| owned.captures()[i].borrow_kind() == Some(LoanKind::Exclusive))
+        }) else {
             return Some(None);
         };
         let mut captures = BTreeMap::new();
@@ -333,8 +334,8 @@ impl CallablePlanner<'_> {
         // Generic callees are monomorphized per instance: compare against the formal's
         // concrete type under this worker's own substitutions.
         let worker_substitutions = self.substitutions(worker, template.span).ok()?;
-        // A value-returning worker or callback is admitted only for plain scalar results;
-        // the caller and the private worker then exchange that value like any direct call.
+        // The only owned result admitted here is an Int list. Neither its elements
+        // nor the callback's scalar result can retain a caller capture loan.
         let worker_return = resolve_concrete_type(
             self.typed,
             signature.return_type(),
@@ -343,7 +344,13 @@ impl CallablePlanner<'_> {
             template.span,
         )
         .ok()?;
-        if worker_return != call.return_type() || !self.scalar_or_unit(worker_return, unit) {
+        let int = self.typed.types().builtin(BuiltinType::Int)?;
+        let list = matches!(self.typed.types().get(worker_return), Some(UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::List, arguments,
+        }) if arguments.as_slice() == [int]);
+        if worker_return != call.return_type()
+            || !(list || self.scalar_or_unit(worker_return, unit))
+        {
             return None;
         }
 
@@ -424,8 +431,10 @@ impl CallablePlanner<'_> {
                 || mapped != expected
                 || self.typed.expression_type(formation) != Some(expected)
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
-                     move_only: false, return_type, ..
-                }) if self.scalar_or_unit(*return_type, unit))
+                     move_only: false, return_type, parameters,
+                }) if self.scalar_or_unit(*return_type, unit)
+                    && (!list || (*return_type == int && matches!(parameters.as_slice(),
+                       [p] if p.mode() == ParameterMode::Borrow && p.ty() == int))))
                 || !matches!(
                     expressions.get(formation.expression()).ok()?.payload(),
                     Expression::Lambda {
@@ -440,8 +449,28 @@ impl CallablePlanner<'_> {
             }
             let (source_unit, span) = (template.source_unit, template.span);
             let mut visited = BTreeSet::from([worker.target()]);
-            let (invokes, forwards) =
-                self.formal_tree(source_unit, span, formal, 0, &mut visited)?;
+            let (invokes, forwards, initializer) =
+                match self.formal_tree(source_unit, span, formal, 0, &mut visited) {
+                    Some((invokes, forwards)) if !list || forwards.is_empty() => {
+                        (invokes, forwards, None)
+                    }
+                    None if list => {
+                        if captures
+                            .keys()
+                            .any(|&s| self.typed.symbol_type(s) != Some(int))
+                        {
+                            return None;
+                        }
+                        let (constructor, lambda, invoke) =
+                            self.list_initializer(worker, formal)?;
+                        (
+                            BTreeSet::from([invoke]),
+                            Vec::new(),
+                            Some((constructor, lambda)),
+                        )
+                    }
+                    _ => return None,
+                };
             proof = Some(BorrowedCallbackCustody {
                 formation,
                 callable,
@@ -454,12 +483,188 @@ impl CallablePlanner<'_> {
                 worker: worker.clone(),
                 formal,
                 invokes,
+                initializer,
                 captures,
                 capture_order,
                 forwards,
             });
         }
         proof
+    }
+
+    /// A nested use is normally rejected. Permit a single direct invocation
+    /// only inside a List constructor's own inline, synchronously lent lambda.
+    /// Both its shared captures must be the worker's original borrowed inputs.
+    fn list_initializer(
+        &self,
+        worker: &UnitFunctionInstanceKey,
+        formal: UnitSymbolId,
+    ) -> Option<(UnitExpressionId, UnitExpressionId, UnitExpressionId)> {
+        use lang_frontend::type_checking::{ContainerConstructionKind, SequentialContainerKind};
+        let template = self.templates.get(*self.by_target.get(&worker.target())?)?;
+        let signature = unit_callable_signature(self.typed, worker.target())?;
+        let source = template.source_unit;
+        let (root, ty) = match signature.parameters() {
+            [callback] if callback.symbol() == Some(formal) => {
+                let extension = signature.trusted_extension()?;
+                if extension.callable() != worker.target()
+                    || extension.receiver_mode() != ParameterMode::Borrow
+                    || extension.source() != template.span.source_id()
+                {
+                    return None;
+                }
+                (
+                    signature.extension_receiver_symbol()?,
+                    extension.receiver_type(),
+                )
+            }
+            [owner, callback]
+                if callback.symbol() == Some(formal)
+                    && owner.mode() == ParameterMode::Borrow
+                    && signature.receiver().is_none() =>
+            {
+                (owner.symbol()?, owner.ty())
+            }
+            _ => return None,
+        };
+        let substitutions = self.substitutions(worker, template.span).ok()?;
+        let ty = resolve_concrete_type(self.typed, ty, &substitutions, None, template.span).ok()?;
+        let int = self.typed.types().builtin(BuiltinType::Int)?;
+        if !matches!(self.typed.types().get(ty), Some(UnitTypeKind::Intrinsic {
+            constructor, arguments,
+        }) if arguments.as_slice() == [int] && (*constructor == IntrinsicTypeConstructor::List
+            || (*constructor == IntrinsicTypeConstructor::View && signature.trusted_extension().is_some())))
+        {
+            return None;
+        }
+
+        // formal_tree already indexed *all* references, including uncalled uses.
+        let evidence = &self.scoped_borrowed_evidence;
+        let &[(unit, span)] = evidence.refs.get()?.get(&formal)?.as_slice() else {
+            return None;
+        };
+        let syntax = evidence.syntax.get(&source)?;
+        let (invoke, _) = (*syntax.direct.get(&offsets(span))?)?;
+        let call = self.typed.call(invoke)?;
+        if unit != source
+            || call.target() != UnitCallTarget::FunctionValue
+            || call.receiver().is_some()
+            || call.borrow_return().is_some()
+            || call.aborts()
+            || self.owned.call_may_dispatch(invoke) != Some(true)
+        {
+            return None;
+        }
+        // Only an expression body returning the constructor itself may carry
+        // this proof. A local binding or a branch does not inherit the scope.
+        use lang_frontend::parser::{FunctionBody, FunctionForm};
+        let file = self.parsed.get(source.index())?;
+        let (
+            _,
+            Item::Function {
+                form:
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Expression { expression, .. },
+                        ..
+                    },
+                ..
+            },
+            _,
+        ) = crate::ssa::unit_lower::unwrap_modified(file, template.item).ok()?
+        else {
+            return None;
+        };
+        let constructor = UnitExpressionId::new(source, expression);
+        let descriptor = self.typed.container_construction(constructor)?;
+        if descriptor.kind() != ContainerConstructionKind::RuntimeLength
+            || descriptor.container() != SequentialContainerKind::List
+            || descriptor.container_type() != signature.return_type()
+            || descriptor.parameter_modes() != [ParameterMode::Borrow, ParameterMode::Borrow]
+        {
+            return None;
+        }
+        let ast = file.ast();
+        let expressions = ast.expressions();
+        let Expression::Call { arguments, .. } = expressions.get(expression).ok()?.payload() else {
+            return None;
+        };
+        let [_, initializer] = arguments.as_slice() else {
+            return None;
+        };
+        let lambda = UnitExpressionId::new(source, initializer.value);
+        let Expression::Lambda {
+            move_span: None,
+            body,
+            parameters,
+            ..
+        } = expressions.get(initializer.value).ok()?.payload()
+        else {
+            return None;
+        };
+        let Statement::LambdaBody { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let ([statement], [binder]) = (elements.as_slice(), parameters.as_slice()) else {
+            return None;
+        };
+        if !matches!(ast.statements().get(*statement).ok()?.payload(),
+            Statement::Expression { expression } if *expression == invoke.expression())
+        {
+            return None;
+        }
+        // The sole element loan must use the captured source and this lambda's
+        // own index. User-defined arithmetic and nested calls stay unsupported.
+        let Expression::Call { arguments, .. } =
+            expressions.get(invoke.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        let [arg] = arguments.as_slice() else {
+            return None;
+        };
+        let arg = UnitExpressionId::new(source, arg.value);
+        let (receiver, index) = if let Some(element) = self.typed.element_place(arg) {
+            (element.receiver(), element.index())
+        } else {
+            let element = self.typed.range_element_place(arg)?;
+            (element.receiver(), element.index())
+        };
+        let reads = evidence.refs.get()?;
+        let index_symbol = self
+            .names
+            .names()
+            .source_units()
+            .get(source.index())?
+            .resolution()
+            .symbols()
+            .iter()
+            .find(|s| {
+                s.span() == *binder
+                    && s.kind() == lang_frontend::name_resolution::SymbolKind::LambdaParameter
+            })?;
+        let refers = |id: UnitExpressionId, symbol| {
+            let span = expressions.get(id.expression()).ok()?.span();
+            (id.source_unit() == source && reads.get(&symbol)?.contains(&(source, span)))
+                .then_some(())
+        };
+        refers(receiver, root)?;
+        refers(index, UnitSymbolId::new(source, index_symbol.id()))?;
+        let mut required = BTreeSet::from([root, formal]);
+        for &i in evidence.captures.get()?.get(&lambda)? {
+            let capture = self.owned.captures().get(i)?;
+            let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
+                return None;
+            };
+            if !required.remove(&symbol)
+                || capture.mode() != ClosureCaptureMode::Shared
+                || capture.effect() != ClosureCaptureEffect::Borrow
+                || capture.borrow_kind() != Some(LoanKind::Shared)
+                || self.typed.symbol_type(symbol) != Some(capture.ty())
+            {
+                return None;
+            }
+        }
+        required.is_empty().then_some((constructor, lambda, invoke))
     }
 
     /// Resolve a formal's direct invocations and, recursively, every helper it is

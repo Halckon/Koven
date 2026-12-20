@@ -220,7 +220,7 @@ fn original_owned_opaque_callable_has_no_executable_entry_abi() {
 }
 
 #[test]
-fn pending_named_callable_source_checks_distinguish_argument_transport() {
+fn pending_named_callable_unit_borrow_retains_the_invoked_owner() {
     // The Borrow cases leave the evaluated owner intact. Ownership-consuming
     // variants now fail in the frontend before any lowering input is available.
     for conditional in [false, true] {
@@ -237,16 +237,33 @@ fn pending_named_callable_source_checks_distinguish_argument_transport() {
             "fun read(xs: List<Int>) {{}}\nfun consume(g: move (Unit) -> Unit) {{}}\n{prelude}fun run({parameter}own xs: List<Int>) {{\nval f: move (Unit) -> Unit = move {{ arg -> read(xs) }}\nval used = f({body}) }}"
         );
         let unit = UnitSource::analyze("pending-callee.ko", &source).unwrap();
-        unit.assert_frontend_clean();
-        let Err(error) = unit.lower_entry(unit.declaration("run", SymbolKind::Function)) else {
-            panic!("unsupported callable input unexpectedly lowered: {body}");
-        };
-        assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+        let (program, entry) = verified(&unit);
+        let run = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let mut calls = run
+            .instructions
+            .iter()
+            .filter_map(|inst| match &inst.operation {
+                Operation::CallableInvoke {
+                    callable,
+                    arguments,
+                } if matches!(arguments.as_slice(), [EntityId::Loan(_)]) => Some(*callable),
+                _ => None,
+            });
+        let owner = calls
+            .next()
+            .expect("invoke the closure with one borrowed Unit");
+        assert!(calls.next().is_none());
         assert_eq!(
-            unit.sources()
-                .slice(error.span.expect("exact rejected operand")),
-            Ok("arg"),
-            "{body}"
+            run.instructions
+                .iter()
+                .filter(|inst| inst.operation == Operation::Drop { owner })
+                .count(),
+            1,
+            "retire the invoked closure after the argument loan, including across the join"
         );
     }
 }
@@ -573,6 +590,110 @@ fn ordinary_owning_callable_passes_and_retires_the_original_owner() {
         rejected.kind,
         crate::ssa::LoweringErrorKind::UnsupportedNode
     );
+}
+
+const DIRECT_SCALAR_SNAPSHOT: &str = r#"fun run(own cb: move () -> Unit) { val used = cb() }
+fun runtimeValue(): Int { return 42 }
+fun main(): Unit {
+    val snapshot = runtimeValue()
+    val callback: move () -> Unit = move { val observed = snapshot }
+    run(callback)
+    println("${snapshot}")
+}
+"#;
+
+#[test]
+fn ordinary_owning_callable_reads_one_immutable_runtime_scalar_snapshot() {
+    use crate::ssa::model::PlaceAccess;
+    use lang_frontend::ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode};
+    let unit = UnitSource::analyze("scoped-copy-int.ko", DIRECT_SCALAR_SNAPSHOT).unwrap();
+    unit.assert_frontend_clean();
+    let captures = unit.ownership().captures();
+    assert!(matches!(captures, [capture]
+        if capture.mode() == ClosureCaptureMode::Owned
+            && capture.effect() == ClosureCaptureEffect::Copy));
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("main", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let main = module.function(entry).unwrap();
+    let [thunk] = main
+        .instructions
+        .iter()
+        .filter_map(|inst| {
+            let Operation::ClosureConstruct {
+                thunk,
+                ref captures,
+                ..
+            } = inst.operation
+            else {
+                return None;
+            };
+            matches!(captures.as_slice(), [ClosureCaptureOperand::Owned(_)]).then_some(thunk)
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one concrete closure formation");
+    };
+    assert!(
+        module
+            .function(thunk)
+            .unwrap()
+            .instructions
+            .iter()
+            .any(|inst| {
+                matches!(
+                    inst.operation,
+                    Operation::Read {
+                        source: PlaceAccess::Loan(_)
+                    }
+                )
+            })
+    );
+    assert_eq!(
+        main.instructions
+            .iter()
+            .filter(|inst| { matches!(inst.operation, Operation::PackScopedOwningCallable { .. }) })
+            .count(),
+        1
+    );
+    let output = crate::native_tests::emit_link_and_run(
+        "scoped-copy-int.ko",
+        DIRECT_SCALAR_SNAPSHOT,
+        "main",
+    );
+    assert_success(&output, b"42\n");
+}
+
+#[test]
+fn ordinary_owning_callable_keeps_scalar_multi_hop_forwarding_and_other_effects_out() {
+    let mutable = DIRECT_SCALAR_SNAPSHOT.replace("val snapshot", "var snapshot");
+    let printed = DIRECT_SCALAR_SNAPSHOT.replace(
+        "val observed = snapshot",
+        r#"println("extra"); val observed = snapshot"#,
+    );
+    let forwarded = DIRECT_SCALAR_SNAPSHOT.replace(
+        "fun run(own cb: move () -> Unit) { val used = cb() }",
+        "fun run(own cb: move () -> Unit): Unit { relay(cb) }\n\
+         fun relay(own cb: move () -> Unit): Unit { terminal(cb) }\n\
+         fun terminal(own cb: move () -> Unit) { val used = cb() }",
+    );
+    for (label, source) in [
+        ("mutable", mutable),
+        ("print effect", printed),
+        ("two hops", forwarded),
+    ] {
+        assert_ne!(source, DIRECT_SCALAR_SNAPSHOT, "{label}");
+        let unit = UnitSource::analyze("scoped-copy-int-refused.ko", &source)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        unit.assert_frontend_clean();
+        assert!(
+            unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+                .is_err(),
+            "{label}: {source}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

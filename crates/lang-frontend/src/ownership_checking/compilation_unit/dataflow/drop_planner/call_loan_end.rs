@@ -11,8 +11,8 @@ use crate::{
     parser::{Expression, LiteralKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
-        IntrinsicTypeConstructor, NominalKind, ParameterMode, UnitCallDescriptor,
-        UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeKind,
+        IntrinsicTypeConstructor, NominalKind, ParameterMode, StringOperationKind,
+        UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeKind,
     },
 };
 use std::collections::BTreeMap;
@@ -273,9 +273,18 @@ impl DropPlanner<'_, '_> {
                             });
                 }
                 Expression::Call { .. } => {
+                    let expression = self.checker.unit_expression(operand);
+                    // The clone's receiver loan ended at its return. The pending
+                    // loan borrows the result under the original grouped argument.
+                    if control_transfer
+                        && let Some(operation) = self.checker.typed.string_operation(expression)
+                        && operation.kind() == StringOperationKind::Clone
+                        && operation.result_mode() == ParameterMode::Value
+                    {
+                        return self.completed_string_argument(loan);
+                    }
                     // The actual unwind can also expose a loan of an owned String
                     // result from a source call.
-                    let expression = self.checker.unit_expression(operand);
                     let owned_string_result = control_transfer
                         && self.checker.typed.call(expression).is_some_and(|call| {
                             matches!(
@@ -293,6 +302,23 @@ impl DropPlanner<'_, '_> {
                             || owned_string_result)
                         && self.is_move_only_temporary(loan.argument().expression())
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument());
+                }
+                Expression::Propagate { .. } => {
+                    // Only the Ok edge lends its String to the pending call. A later
+                    // transfer retires that actual loan before dropping the payload.
+                    let typed = self.checker.typed;
+                    return control_transfer
+                        && kind == LoanKind::Shared
+                        && loan.target() == &UnitLoanTarget::Temporary(loan.argument())
+                        && self.is_move_only_temporary(loan.argument().expression())
+                        && typed
+                            .result_propagation(self.checker.unit_expression(operand))
+                            .is_some_and(|result| {
+                                typed.expression_type(loan.argument())
+                                    == Some(result.success_type())
+                                    && typed.types().get(result.success_type())
+                                        == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                            });
                 }
                 Expression::Lambda { .. } => {
                     // A formed direct callback has its own temporary and a
@@ -605,7 +631,21 @@ impl DropPlanner<'_, '_> {
                 Action::Drop(_) => *count += 1,
                 Action::EndCallLoan(loan) => {
                     let loan_count = preceding_call_loan_ends.entry(key).or_default();
-                    let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0) {
+                    // A grouped String constant borrows the inner materialization.
+                    // Observe its actual loan end when a later argument propagates.
+                    let propagated_constant = matches!(point, PlannerDropPoint::ControlTransfer(exit)
+                        if self.checker.typed.result_propagation(self.checker.unit_expression(*exit)).is_some())
+                        && self
+                            .direct_call_for_loan(loan, LoanKind::Shared)
+                            .is_some_and(|call| call.receiver().is_none())
+                        && self
+                            .checker
+                            .constant_temporary_origin(loan.argument().expression())
+                            .is_some()
+                        && self.completed_string_argument(loan);
+                    let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0)
+                        || propagated_constant
+                    {
                         Some(&mut ends)
                     } else if include_supplemental_unwinds && key.0 {
                         if self.singleton_temporary_argument(loan) {

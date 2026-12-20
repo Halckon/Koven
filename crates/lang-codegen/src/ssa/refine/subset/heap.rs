@@ -1,6 +1,7 @@
 //! Subset rules for class construction, field reads and `!!`; they mirror the builder.
 mod box_storage;
 mod direct_field;
+mod inout;
 mod mixed_constructor_exit;
 mod temporary_field;
 mod terminated_construction;
@@ -406,6 +407,7 @@ impl Checker<'_, '_> {
         let Some(owner) = owner.filter(|owner| self.class_field(*owner, projection.field())) else {
             return false;
         };
+        self.note_when_field_read(projection.receiver(), owner);
         if self
             .class_signature(owner)
             .is_some_and(|(_, arguments)| !arguments.is_empty())
@@ -437,8 +439,8 @@ impl Checker<'_, '_> {
             })
     }
 
-    /// `operand!!` consuming a MoveOnly nullable owner or unwrapping a Copyable nullable:
-    /// a (grouped) named root or a temporary call, index, or `if` result.
+    /// `operand!!` consumes a MoveOnly nullable owner or copies a nullable payload.
+    /// Field and sequential element places permit only a checked copy.
     pub(super) fn non_null_assertion(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.non_null_assertion(id) else {
@@ -448,35 +450,33 @@ impl Checker<'_, '_> {
         let inner = self.c(descriptor.inner_type());
         let nullable = self.c(descriptor.nullable_type());
         self.note_nullable(nullable);
-        if self.nothing(inner) {
-            let source = operand.source_unit() == self.inputs.source_unit
-                && crate::ssa::lowering_support::is_null_only(self.inputs.typed, nullable)
-                && (self.inputs.typed.expression_falls_through(operand) == Some(false)
-                    || self
-                        .inputs
-                        .owned
-                        .non_null_assertion(id)
-                        .is_some_and(|plan| plan.descriptor() == &descriptor));
-            self.migrated |= source;
-            return source && self.expression(operand.expression());
+        if operand.source_unit() != self.inputs.source_unit
+            || !matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(actual)) if *actual == inner)
+        {
+            return false;
+        }
+        // No payload transfer is planned when evaluation stops inside the operand.
+        if self.inputs.typed.expression_falls_through(operand) == Some(false) {
+            self.migrated = true;
+            return self.expression(operand.expression());
         }
         let Some(plan) = self.inputs.owned.non_null_assertion(id) else {
             return false;
         };
-        let transfer_ok = (plan.non_null_transfer() == NonNullAssertionTransferKind::Consume
-            && self.view_inner(inner))
-            || (plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-                && self.copyability_of(inner) == Copyability::Copyable
-                && self.storage_type(inner));
-        let shape = plan.descriptor() == &descriptor
-            && operand.source_unit() == self.inputs.source_unit
-            && transfer_ok
-            && matches!(
-                self.kind(self.c(descriptor.nullable_type())),
-                Some(UnitTypeKind::Nullable(nullable_inner)) if *nullable_inner == inner
-            )
-            && self.expression_type(expression) == Some(inner);
-        if !shape {
+        if plan.descriptor() != &descriptor {
+            return false;
+        }
+        if self.nothing(inner) {
+            self.migrated = true;
+            return self.expression(operand.expression());
+        }
+        let copy = plan.non_null_transfer() == NonNullAssertionTransferKind::Copy;
+        let transfer_ok = (copy
+            && self.copyability_of(inner) == Copyability::Copyable
+            && (self.unit(inner) || self.storage_type(inner)))
+            || (plan.non_null_transfer() == NonNullAssertionTransferKind::Consume
+                && self.view_inner(inner));
+        if !transfer_ok || self.expression_type(expression) != Some(inner) {
             return false;
         }
         let operand = operand.expression();
@@ -484,23 +484,22 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
+        let category = descriptor.source_category();
         let source = match node.payload() {
             Expression::Name => {
-                (plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-                    || descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot)
+                (copy || category == NullableWhenSubjectCategory::OwnedRoot)
                     && self.inputs.typed.non_null_use(self.id(root)).is_none()
             }
-            // Temporaries, including branch results whose other branches leave the
-            // enclosing call, loop or function before the assertion.
+            Expression::Index { .. }
+                if category == NullableWhenSubjectCategory::ContainerElement =>
+            {
+                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+            }
             Expression::Call { .. }
             | Expression::If { .. }
             | Expression::When { .. }
-            | Expression::Index { .. } => {
-                descriptor.source_category() == NullableWhenSubjectCategory::Temporary
-            }
-            Expression::Member { .. } => {
-                plan.non_null_transfer() == NonNullAssertionTransferKind::Copy
-            }
+            | Expression::Index { .. } => category == NullableWhenSubjectCategory::Temporary,
+            Expression::Member { .. } => copy,
             _ => false,
         };
         self.migrated |= source && matches!(node.payload(), Expression::Member { .. });
@@ -538,81 +537,6 @@ impl Checker<'_, '_> {
             .iter()
             .position(|parameter| *parameter == symbol)?;
         self.inputs.modes.get(index).copied()
-    }
-
-    /// `&x` for an `Inout` parameter: a known local with supported storage, or an `Inout`
-    /// parameter passed on, whose exclusive loan the ownership facts publish.
-    pub(super) fn inout_argument(
-        &mut self,
-        call: ExpressionId,
-        value: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> bool {
-        self.migrated = true;
-        if let Some(element) =
-            self.inputs
-                .inout_array_element_argument(self.id(call), value, parameter)
-        {
-            return self.named_container_binding(element.receiver, element.container)
-                == Some(element.owner)
-                && self.is_int_index(element.index)
-                && self.expression(element.index);
-        }
-        if let Some(field) = self.inputs.inout_field(self.id(call), value, parameter) {
-            return self.known.contains(&field.owner)
-                && self.parameter_mode(field.owner).is_none()
-                && self.class_field(field.owner_ty, field.field)
-                && self.storage_type(field.target);
-        }
-        let Some(symbol) = self.direct_place_symbol(value) else {
-            return false;
-        };
-        let (call, value_id) = (self.id(call), self.id(value));
-        let typed = self.inputs.typed;
-        self.known.contains(&symbol)
-            && matches!(
-                self.parameter_mode(symbol),
-                None | Some(ParameterMode::Inout)
-            )
-            && typed.non_null_use(value_id).is_none()
-            && self.symbol_type(symbol).is_some_and(|ty| {
-                self.storage_type(ty) && self.expression_type_of(value_id) == Some(ty)
-            })
-            && (self.inputs.owned.loans().iter().any(|loan| {
-                loan.call() == call
-                    && loan.argument() == value_id
-                    && loan.kind() == lang_frontend::ownership_checking::LoanKind::Exclusive
-                    && matches!(loan.target(), lang_frontend::ownership_checking::UnitLoanTarget::Place(place)
-                        if place.is_root() && place.root() == symbol)
-            }) || self.inputs.owned.receiver_fact(call).is_some_and(|fact| {
-                fact.source()
-                    == lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(value_id)
-                    && fact.kind()
-                        == lang_frontend::ownership_checking::UnitReceiverOwnershipKind::ExclusiveLoan
-                    && matches!(fact.target(), lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place)
-                        if place.is_root() && place.root() == symbol)
-            }))
-    }
-
-    pub(super) fn direct_place_symbol(
-        &self,
-        mut expression: ExpressionId,
-    ) -> Option<lang_frontend::name_resolution::UnitSymbolId> {
-        loop {
-            let node = self
-                .inputs
-                .parsed
-                .ast()
-                .expressions()
-                .get(expression)
-                .ok()?;
-            match node.payload() {
-                Expression::This if self.inputs.receiver.is_some() => return None,
-                Expression::Name | Expression::This => return self.reference(expression),
-                Expression::Group { expression: inner } => expression = *inner,
-                _ => return None,
-            }
-        }
     }
 
     /// Root `replace(&local, value)`, direct field `replace(&holder.field, value)`, and

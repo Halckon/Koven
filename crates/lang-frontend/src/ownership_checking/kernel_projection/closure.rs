@@ -9,11 +9,14 @@ use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     parser::{Expression, Statement},
-    type_checking::{ParameterMode, UnitCallReceiverOrigin, UnitStatementId},
+    type_checking::{
+        Copyability, ParameterMode, UnitCallReceiverOrigin, UnitStatementId, UnitTransferability,
+    },
 };
 use lang_frontend_kernel::input::{
     Argument, BorrowKind, Mode, Op, Parameter, Root, Span, TypeClass,
 };
+use std::collections::BTreeSet;
 
 /// lambda 对一个外层符号的捕获：首次引用处解析出的值，以及体内是否直接给它赋值（mutating）。
 struct Capture {
@@ -80,7 +83,7 @@ impl Builder<'_> {
     }
 
     /// move lambda 的形成（Guide 07 Move Closure）：Copyable 捕获复制快照（读取），移动专属捕获从
-    /// 源移出。借用形参等已跟踪的非拥有根报 L0138，无法建槽的来源仍报告范围外。
+    /// 源移出。Borrow 与 Inout 形参的移动由内核报 MOVE_BORROWED，借用形参等已跟踪非拥有根报 L0138。
     pub(super) fn form_move_lambda(&mut self, expr: ExpressionId) -> Result<(), String> {
         let captures = self.captures(expr)?;
         if captures.iter().any(|capture| capture.exclusive) {
@@ -102,6 +105,50 @@ impl Builder<'_> {
                 Val::Place(local, at) => self.push(Op::MoveCapture(local), at),
                 _ => return Err("general: move lambda captures a borrowed value".into()),
             }
+        }
+        Ok(())
+    }
+
+    /// 跨线程交付检查全部实际捕获。只读的 Copyable 快照通常没有跟踪槽，使用代理传递其类型能力，
+    /// 不改变源绑定的跟踪方式，也不在形成后再次读取源槽（SPEC-1067）。
+    pub(super) fn thread_captures(&mut self, lambda: ExpressionId, at: Span) -> Result<(), String> {
+        let span = self.src.expression(lambda)?.span();
+        let mut seen = BTreeSet::new();
+        for (id, node) in self.src.ast.expressions().iter() {
+            let inner = node.span();
+            if inner.start() < span.start()
+                || span.end() < inner.end()
+                || !matches!(node.payload(), Expression::Name)
+            {
+                continue;
+            }
+            let Some(symbol) = self.captured_symbol(id, span)? else {
+                continue;
+            };
+            if !seen.insert(symbol) {
+                continue;
+            }
+            let ty = self
+                .src
+                .typed
+                .symbol_type(symbol)
+                .ok_or("general: thread capture without a type")?;
+            let local = match self.name(id)? {
+                Some(Val::Place(local, _)) => local,
+                Some(Val::Other) if self.src.typed.copyability(ty) == Copyability::Copyable => {
+                    self.copyable_shared_proxy()
+                }
+                _ => continue,
+            };
+            let transferable =
+                self.src.typed.transferability(ty) == UnitTransferability::Transferable;
+            self.push(
+                Op::ThreadCapture {
+                    local,
+                    transferable,
+                },
+                at,
+            );
         }
         Ok(())
     }

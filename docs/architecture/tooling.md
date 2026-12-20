@@ -33,7 +33,7 @@ JSON schema 与完整操作错误文本不变。这些 driver 差异不计作类
 
 CLI 以参数数组调用 macOS `/usr/bin/clang` 或 Linux `/usr/bin/cc` 链接 native object，不调用 shell 或重新编译 LLVM IR。
 单文件和项目 build 从预留到清理持有私有 staging 目录句柄。清理前仍校验路径身份。macOS build 在私有 staging 收集 dSYM 后依次 no-clobber 发布调试包和 executable；Linux 发布带行表 ELF。链接失败保留结构化错误，目标在 codegen 边界校验。
-`run` 的链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态。进程内编译仍同步运行，取消在下一外部进程边界阻止启动。子进程结束后分别转发并刷新两个流，转发失败时保留既定退出状态。[SPEC-0864](../archive/specs/0864-run-child-exit-forwarding.md)
+单文件与项目 `run` 共用私有目录预留逻辑，按 CLI 内核上限重试重名路径，只清理本次创建的目录。链接工具与程序复用进程组取消，回收及私有目录清理后恢复原信号状态。进程内编译仍同步运行，取消在下一外部进程边界阻止启动。子进程结束后分别转发并刷新两个流，转发失败时保留既定退出状态。[SPEC-0864](../archive/specs/0864-run-child-exit-forwarding.md)
 
 实现入口是 `crates/lang-cli/src/main.rs`、`native_command.rs`、`check_command.rs`、`project/`、`project_build.rs` 和
 `project_command.rs`；对应覆盖位于 `native_cli`、`project_cli`、`check_cli` 与 `format_cli` integration suites。
@@ -120,13 +120,13 @@ in/is/as 与 identifier 使用同一整词扫描，避免 input 等名称在运�
 独立 editor job 对 editor/相关门禁与词法调用规则修改运行锁定的 Tree-sitter 0.26.12，
 检查重新生成的产物无漂移并执行完整 corpus 与实际树回归；main/manual 强制运行，
 required summary 拒绝该运行时却跳过的结果。
-当前教程以Markdown fence为源码真源，17正例、4完整JSON负例与1 planned分开；
-parameter-report四组argv与argv-word-frequency九组argv展开后，共32组非planned合同（28正常、4诊断）；
+教程源码取自 Markdown 代码块，含 27 个运行示例和 5 个诊断示例。
+parameter-report 的四组参数和 argv-word-frequency 的九组参数展开后共有 43 项合同，含 38 项正常运行和 5 项诊断。
 跨文件合同只引用fence ID，沿现行project.toml/entry协议运行，定向选择不改变CI默认完整选集。
 PR49双宿主实际运行原22项，证据见 [SPEC-0271](../archive/specs/0271-tour-combination-coverage.md)。
 后继 [SPEC-0273](../archive/specs/0273-control-body-resource-cleanup.md) 补齐控制体正常出口的资源清理，
 原 `gap-scope-branch` 同一源码作为第23项实际合同接线；原始失败证据保留在0271，不改写为当时通过。
-PR50实现head在两宿主实际执行23项合同；线程native仍为planned，不计通过，精确证据见0273。
+PR50 实现提交在两宿主实际执行 23 项，未含线程。[0937](../archive/specs/0937-tour-refresh.md) 已补入原生线程与 channel 示例。
 LLVM setup action 统一校验所需工具，CI 汇总策略拒绝必需 job
 意外跳过。配置与本地验证不代表远端已运行；实际交付证据见
 [SPEC-0239](../archive/specs/0239-linux-ci-gates.md)，使用规则见[测试与分层验收](../development/testing.md)。
@@ -166,7 +166,7 @@ LSan两组通过测试专用C入口和Linux linker `--wrap=main` 在worker执行
 默认stack/register/TLS扫描保留。线程创建/join失败直接成为普通执行错误，不触发退出时泄漏检测。
 Linux driver 对导出 Cargo 整体限时，并对 sanitizer 命令逐项限时；超时终止对应子进程组。
 普通 codegen suite 的 counter 调用没有独立期限。Linux test job 将源文件、IR、精确命令、版本和结果保留到 CI artifact。
-该必需步骤失败传递到 required summary，并覆盖全部十个 V1 conformance 程序 single/project 两种布局的 rooted Unit 输入（[SPEC-0567](../specs/active/0567-v1-release-evidence.md#v3-交接与验收表)、[SPEC-0925](../archive/specs/0925-v1-program-sanitizers.md)）；导出端与生产 object 共用 `owned_unit_process_program` / `const_owned_unit_process_program` 规划进程入口，含用户 `Display` 的 `Result` 入口；`koven.concurrent` 等标准源按程序授权。
+Linux 必需步骤覆盖 [13 个程序的双入口](../archive/specs/0567-v1-release-evidence.md#主干-c073a0695-联合核验)，失败传递到 required summary。[导出端](../archive/specs/0925-v1-program-sanitizers.md)复用生产进程入口规划并按程序授权标准源。发布核验按程序名选择 Unit 或 Result 合同，与探针共用三份 IR 的入口核对，Result 另验标签、错误输出和退出状态。
 本机已验证资源计数、三层 IR 检查与属性关闭红测；Linux CI实际通过8组ASan与4组LSan动态对照。
 LSan曾因残留主线程栈指针视为可达而漏报；worker入口已验证故意泄漏报告4字节/1对象，
 正常与关闭检测对照无报告。macOS仅有普通IR/counter测试证据，动态ASan/LSan未验收。

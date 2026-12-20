@@ -83,3 +83,6 @@ mod fact_identity;
 
 #[path = "map_borrowed/ordinary_borrow_source.rs"]
 mod ordinary_borrow_source;
+
+#[path = "map_borrowed/nullable_presence.rs"]
+mod nullable_presence;

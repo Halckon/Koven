@@ -1,9 +1,20 @@
-//! Literal-candidate String when: comparison completion is not expression completion.
+//! String / nullable String when: comparison completion is not expression completion.
 use super::*;
-use crate::parser::{WhenCondition, WhenEntry};
+use crate::{
+    name_resolution::SymbolKind,
+    ownership_checking::OwnershipBindingKind,
+    parser::{LiteralKind, WhenCondition, WhenEntry},
+};
 
-/// Source-order (entry, alternative, normalized expression) candidate inventory.
-type StringWhenCandidates = Vec<(usize, usize, ExpressionId)>;
+#[derive(Clone, Copy)]
+enum StringWhenCandidate {
+    Literal(ExpressionId),
+    Borrowed(ExpressionId),
+    Null(ExpressionId),
+}
+
+/// Source-order (entry, alternative, normalized candidate) inventory.
+type StringWhenCandidates = Vec<(usize, usize, StringWhenCandidate)>;
 
 impl DropPlanner<'_, '_> {
     fn ungroup_string_when(
@@ -22,6 +33,7 @@ impl DropPlanner<'_, '_> {
         &self,
         subject: ExpressionId,
         entries: &[WhenEntry],
+        nullable: bool,
     ) -> Result<Option<StringWhenCandidates>, OwnershipCheckingError> {
         let subject = self.ungroup_string_when(subject)?;
         let node = self.checker.parsed.ast().expressions().get(subject)?;
@@ -57,53 +69,70 @@ impl DropPlanner<'_, '_> {
                     return Ok(None);
                 };
                 let candidate = self.ungroup_string_when(*expression)?;
-                if !self.is_string_expression(candidate) || !self.is_move_only_temporary(candidate)
-                {
-                    return Ok(None);
-                }
-                let Expression::String { parts } = self
-                    .checker
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(candidate)?
-                    .payload()
-                else {
-                    return Ok(None);
+                let node = self.checker.parsed.ast().expressions().get(candidate)?;
+                let candidate = match node.payload() {
+                    Expression::Literal(LiteralKind::Null) if nullable => {
+                        StringWhenCandidate::Null(candidate)
+                    }
+                    Expression::Name
+                        if nullable
+                            && self.is_string_expression(candidate)
+                            && let Some(symbol) = self.checker.reference_symbol(node.span())
+                            && self.checker.symbol_kind(symbol)
+                                == Some(SymbolKind::ValueParameter)
+                            && self.checker.bindings.get(&symbol).is_some_and(|binding| {
+                                binding.kind() == OwnershipBindingKind::Shared
+                            })
+                            && self
+                                .checker
+                                .typed
+                                .non_null_use(self.checker.unit_expression(candidate))
+                                .is_none() =>
+                    {
+                        StringWhenCandidate::Borrowed(candidate)
+                    }
+                    Expression::String { parts }
+                        if self.is_string_expression(candidate)
+                            && self.is_move_only_temporary(candidate)
+                            && parts.iter().all(|part| matches!(part, StringPart::Text(_))) =>
+                    {
+                        StringWhenCandidate::Literal(candidate)
+                    }
+                    _ => return Ok(None),
                 };
-                if parts
-                    .iter()
-                    .any(|part| !matches!(part, StringPart::Text(_)))
-                {
-                    return Ok(None);
-                }
                 candidates.push((entry_index, alternative, candidate));
             }
         }
         Ok(Some(candidates))
     }
 
-    pub(super) fn string_when(
+    pub(super) fn try_string_when(
         &mut self,
         id: ExpressionId,
         subject: ExpressionId,
         entries: &[WhenEntry],
         state: &mut ValueState,
-    ) -> Result<bool, OwnershipCheckingError> {
+    ) -> Result<Option<bool>, OwnershipCheckingError> {
+        let nullable = self.is_nullable_string_expression(subject);
         let subject = self.ungroup_string_when(subject)?;
-        let Some(candidates) = self.string_when_candidates(subject, entries)? else {
+        let Some(candidates) = self.string_when_candidates(subject, entries, nullable)? else {
+            // Keep the ordinary nullable path for unsupported selectors. This
+            // decision precedes any changes to the pending owner or drop facts.
+            if nullable {
+                return Ok(None);
+            }
             self.resource_deferred.push(UnitOwnershipDeferredFact::new(
                 self.checker.unit_expression(id),
                 OwnershipDeferredReason::StringWhenComparisonLifetime,
             ));
-            return Ok(false);
+            return Ok(Some(false));
         };
         let (continues, subject_drop) = self.string_view_operand(subject, state)?;
         if !continues {
-            return Ok(false);
+            return Ok(Some(false));
         }
         // Snapshot source-required obligations before this when adds its own protection.
-        // Literal candidates cannot mutate the subject or these outer protections.
+        // Read-only candidates cannot mutate the subject or these outer protections.
         let required = self.required_string_when_drops(
             id,
             subject,
@@ -151,25 +180,35 @@ impl DropPlanner<'_, '_> {
                 let Some(mut input) = remaining.take() else {
                     break;
                 };
-                if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
-                    break;
+                match candidate {
+                    StringWhenCandidate::Literal(candidate) => {
+                        if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
+                            break;
+                        }
+                        let origin = self
+                            .checker
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(candidate)?
+                            .span();
+                        self.push_fact(PlannerDropFact::new(
+                            PlannerDropPoint::WhenComparisonCompleted {
+                                control: id,
+                                entry: entry_index,
+                                alternative,
+                            },
+                            PlannerDropTarget::Temporary(candidate),
+                            origin,
+                        ));
+                    }
+                    StringWhenCandidate::Null(candidate)
+                    | StringWhenCandidate::Borrowed(candidate) => {
+                        if !self.expression(candidate, DropExpressionUse::Read, &mut input)? {
+                            break;
+                        }
+                    }
                 }
-                let origin = self
-                    .checker
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(candidate)?
-                    .span();
-                self.push_fact(PlannerDropFact::new(
-                    PlannerDropPoint::WhenComparisonCompleted {
-                        control: id,
-                        entry: entry_index,
-                        alternative,
-                    },
-                    PlannerDropTarget::Temporary(candidate),
-                    origin,
-                ));
                 let mut selected = input.clone();
                 let live = self.liveness.when_entry_live_in[&(id.index(), entry_index)].clone();
                 self.end_string_when_subject(
@@ -226,7 +265,7 @@ impl DropPlanner<'_, '_> {
             self.drop_branch_exit(id, entries.len(), &mut implicit);
             exits.push(implicit);
         }
-        // No candidate can diverge in the admitted literal-only kernel. Check every
+        // No admitted candidate can diverge. Check every
         // source-required named/temporary obligation, including forbidden extra targets.
         let actual: Vec<_> = self.facts[start..]
             .iter()
@@ -259,7 +298,7 @@ impl DropPlanner<'_, '_> {
         }
         let continues = !exits.is_empty();
         *state = self.merge_resource_states(id, exits);
-        Ok(continues)
+        Ok(Some(continues))
     }
 
     fn required_string_when_drops(
@@ -267,26 +306,28 @@ impl DropPlanner<'_, '_> {
         control: ExpressionId,
         subject_expression: ExpressionId,
         subject: Option<StringOperandDrop>,
-        candidates: &[(usize, usize, ExpressionId)],
+        candidates: &[(usize, usize, StringWhenCandidate)],
         entries: &[WhenEntry],
         state: &ValueState,
     ) -> Result<Vec<PlannerDropFact>, OwnershipCheckingError> {
         let mut required = Vec::new();
         for &(entry, alternative, candidate) in candidates {
-            required.push(PlannerDropFact::new(
-                PlannerDropPoint::WhenComparisonCompleted {
-                    control,
-                    entry,
-                    alternative,
-                },
-                PlannerDropTarget::Temporary(candidate),
-                self.checker
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(candidate)?
-                    .span(),
-            ));
+            if let StringWhenCandidate::Literal(candidate) = candidate {
+                required.push(PlannerDropFact::new(
+                    PlannerDropPoint::WhenComparisonCompleted {
+                        control,
+                        entry,
+                        alternative,
+                    },
+                    PlannerDropTarget::Temporary(candidate),
+                    self.checker
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(candidate)?
+                        .span(),
+                ));
+            }
             let live = &self.liveness.when_entry_live_in[&(control.index(), entry)];
             if let Some(fact) = self.required_string_when_subject(
                 PlannerDropPoint::WhenAlternativeMatch {

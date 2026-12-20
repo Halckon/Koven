@@ -216,6 +216,24 @@ impl DropPlanner<'_, '_> {
         let UnitLoanTarget::Place(place) = loan.target() else {
             return false;
         };
+        let root = place.root();
+        let valid_owner = if self
+            .indexed_formal
+            .is_some_and(|site| site.matches_owned_formal(root))
+        {
+            state.values.iter().any(|owner| {
+                owner.symbol == root && owner.scope_depth == 0 && owner.origin == owner.declaration
+            })
+        } else if self
+            .indexed_formal
+            .is_some_and(|site| site.is_shared_formal(root))
+        {
+            !state.values.iter().any(|owner| owner.symbol == root)
+        } else {
+            state.values.iter().any(|owner| {
+                owner.symbol == root && owner.scope_depth > 0 && owner.origin == owner.declaration
+            })
+        };
         trace.binding == tx.binding()
             && trace.source.call() == loan.call()
             && trace.source.argument() == loan.argument()
@@ -227,11 +245,7 @@ impl DropPlanner<'_, '_> {
             && state.lambda.is_none()
             && state.iterations.is_empty()
             && matches!(tx.point(), UnitDropPoint::AfterStatement(_))
-            && state.values.iter().any(|owner| {
-                owner.symbol == place.root()
-                    && owner.scope_depth > 0
-                    && owner.origin == owner.declaration
-            })
+            && valid_owner
     }
 
     fn end_selected_borrow_bindings(
@@ -340,6 +354,8 @@ impl DropPlanner<'_, '_> {
                             trace.source.call(),
                             retirement.clone(),
                             owner,
+                            self.indexed_formal
+                                .is_some_and(|site| site.matches_owned_formal(owner.symbol)),
                         )
                     });
                     roots.push((

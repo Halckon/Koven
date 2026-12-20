@@ -1,6 +1,7 @@
 //! Sealed, read-only original facts shared by Unit planning and body emission.
 //! A query provider is not source identity, a plan, or permission to publish a Program.
 use super::*;
+use crate::name_resolution::UnitSymbolId;
 use crate::type_checking::{
     UnitCallableTarget, UnitExpressionId, UnitStatementId, ValidatedCompilationUnitTypes,
 };
@@ -209,11 +210,29 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// This caller temporary was transferred at real normal call return.
+    /// This witness cannot authorize callee cleanup or choose the physical ABI.
+    #[doc(hidden)]
+    fn thin_owned_delivery_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
+    /// A checked ordinary normal-return relay. This does not authorize any native route.
+    #[doc(hidden)]
+    fn thin_owned_forward_at(&self, _call: UnitExpressionId) -> Option<&UnitThinOwnedDelivery> {
+        None
+    }
+
     /// Exact checked concrete pending-owned handoff on this qualified call.
     fn pending_owned_callable_at(
         &self,
         _call: UnitExpressionId,
     ) -> Option<&UnitPendingOwnedCallable> {
+        None
+    }
+
+    /// Concrete disjoint alternatives for one inline synchronous Map callback.
+    fn map_callback_choice(&self, _call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
         None
     }
 
@@ -281,6 +300,14 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     fn interpolation_evaluations(&self) -> &[UnitInterpolationEvaluation] {
         &[]
     }
+    /// Original source rows when the provider supports complete enumeration.
+    fn callable_origins(&self) -> Option<&[UnitCallableOriginFact]> {
+        None
+    }
+    /// Original closure rows, never inferred from a subset provider.
+    fn closures(&self) -> Option<&[UnitClosureDescriptor]> {
+        None
+    }
     /// Original callable origin query.
     fn callable_origin(&self, expression: UnitExpressionId) -> Option<UnitCallableOriginFact>;
     /// Original captures query.
@@ -319,6 +346,12 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
     }
     /// Original drops query.
     fn drops(&self) -> &[UnitDropFact];
+    /// Whether any original drop row names this symbol, including duplicate rows.
+    fn has_named_drop(&self, symbol: UnitSymbolId) -> bool {
+        self.drops()
+            .iter()
+            .any(|row| row.target() == UnitDropTarget::Named(symbol))
+    }
     /// Original field replacement query.
     fn field_replacement(
         &self,

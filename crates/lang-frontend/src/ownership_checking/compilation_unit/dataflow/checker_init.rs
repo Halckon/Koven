@@ -89,6 +89,9 @@ impl<'a> Checker<'a> {
         Ok(Self {
             source_loan_base,
             source_delivery_base,
+            unit_relay_roots: None,
+            relay_roots: Default::default(),
+            relay_deliveries: Default::default(),
             fresh_list_body: Default::default(),
             source_receiver_base,
             list_forms: None,
