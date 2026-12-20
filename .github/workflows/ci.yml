@@ -366,6 +366,7 @@ jobs:
           cat /proc/net/if_inet6
           grep -q '^fe80' /proc/net/if_inet6
       - name: Run net_scope_ipv6 in the pinned toolchain image on the runner network
+        # --show-output keeps the missing-interface (fe80::1%999999) bind/connect errno record (scope-errno: lines).
         env:
           IMAGE: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
         run: |
@@ -374,7 +375,7 @@ jobs:
             -e HOME=/tmp/koven-home -e CARGO_HOME=/tmp/koven-home/.cargo -e CARGO_TERM_COLOR=always -e RUST_BACKTRACE=1 \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" "$IMAGE" \
             bash -c 'mkdir -p "$CARGO_HOME" && bash scripts/verify_ci_toolchain_image.sh && cat /proc/net/if_inet6 &&
-              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored'
+              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored --show-output'
 
   test:
     name: Targeted Tests (${{ matrix.os }})
@@ -437,7 +438,8 @@ jobs:
         run: bash scripts/check_integration.sh
       - name: Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)
         if: runner.os == 'macOS'
-        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored
+        # --show-output 保留不存在接口（fe80::1%999999）的 bind／connect errno 记录（scope-errno: 行）。
+        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored --show-output
       - name: Connect timeout stall via pf (SPEC-1034, macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 15
