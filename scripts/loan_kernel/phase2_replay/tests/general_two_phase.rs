@@ -84,14 +84,14 @@ fn reads_of_a_reserved_receiver_root_are_admitted() {
 #[test]
 fn an_activated_receiver_conflicts_with_live_argument_loans() {
     for (function, expected) in [
-        // L0135：交给被调的 Borrow 实参与 receiver 重叠（前端标在实参起点，内核标在字段名，K1 已知差异）。
+        // L0135：交给被调的 Borrow 实参与 receiver 重叠（主区间覆盖整个字段实参）。
         (
             "fun f() { var h = mk(); h.stepb(h.n) }",
-            ("LOAN_CONFLICT", 34),
+            ("LOAN_CONFLICT", 32),
         ),
         (
             "fun f() { var h = mk(); h.stepr(h.left) }",
-            ("LOAN_CONFLICT", 34),
+            ("LOAN_CONFLICT", 32),
         ),
         (
             "fun f() { var k = mkk(); k.stepk(k) }",

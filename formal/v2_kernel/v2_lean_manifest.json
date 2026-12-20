@@ -76,7 +76,9 @@
       "V2CfgWorklistTermination.updateCfg_preserves_wf",
       "V2CfgWorklistTermination.cfgPot_replicate_none",
       "V2CfgWorklistTermination.worklist_steps_le_pot",
-      "V2CfgWorklistTermination.t2_worklist_termination_bound"
+      "V2CfgWorklistTermination.t2_worklist_termination_bound",
+      "V2CfgWorklistTermination.queue_pops_le_pot",
+      "V2CfgWorklistTermination.t2_queue_transfer_bound"
     ]
   },
   {
@@ -91,7 +93,8 @@
       "V2CfgAcyclicSoundness.setList_preserves_compat",
       "V2CfgAcyclicSoundness.step_preserves_compat",
       "V2CfgAcyclicSoundness.t3_acyclic_trace_soundness",
-      "V2CfgAcyclicSoundness.t4_per_slot_not_separable"
+      "V2CfgAcyclicSoundness.t4_per_slot_not_separable",
+      "V2CfgAcyclicSoundness.t4_recovery_needs_correlation"
     ]
   },
   {
@@ -120,7 +123,9 @@
       "V2Kb4FixedPoint.kb4_gfp_terminates_within_bound",
       "V2Kb4FixedPoint.kb4_gfp_generic_decl_bound",
       "V2Kb4FixedPoint.t5_origin_pot_le",
-      "V2Kb4FixedPoint.t5_origin_pot_strict_decrease"
+      "V2Kb4FixedPoint.t5_origin_pot_strict_decrease",
+      "V2Kb4FixedPoint.t5_merge_site_facts",
+      "V2Kb4FixedPoint.t5_map_merge_strict"
     ]
   },
   {
@@ -242,7 +247,8 @@
       "V2CfgScopedStorageSoundness.trace_dual_soundness",
       "V2CfgScopedStorageSoundness.return_closed_sound",
       "V2CfgScopedStorageSoundness.compatDual_join_left",
-      "V2CfgScopedStorageSoundness.compatDual_join_right"
+      "V2CfgScopedStorageSoundness.compatDual_join_right",
+      "V2CfgScopedStorageSoundness.t3_joined_path_sound"
     ]
   },
   {

@@ -11,7 +11,7 @@ use crate::{
     name_resolution::UnitSymbolId,
     parser::{BinaryOperator, Expression, NameMarker},
 };
-use lang_frontend_kernel::input::{Argument, BorrowId, Op, Span, TypeClass};
+use lang_frontend_kernel::input::{Argument, BorrowId, BorrowKind, Op, Span, TypeClass};
 
 impl Builder<'_> {
     /// 把移动专属的循环 binding 登记为借用值。
@@ -74,29 +74,29 @@ impl Builder<'_> {
             .typed
             .expression_type(self.src.id(inner))
             .ok_or("general: unresolved loop source type")?;
-        let copied = self.class_of(ty)? == TypeClass::Copyable;
-        match self.name(root)? {
-            Some(Val::Place(..)) if copied => {
-                self.read_expr(source)?;
-                Ok(None)
-            }
-            Some(Val::Place(local, _)) => {
-                let span = self.chain_span(inner)?;
-                self.open_provider(local, inner, span, at).map(Some)
-            }
-            // 借用局部所在块含 `for`，不是直线块，它持有到作用域退出，覆盖整个循环。
-            Some(Val::Loan(loan, use_at)) => {
-                self.push(Op::BorrowUse(loan), use_at);
-                Ok(None)
-            }
-            // Borrow/Inout 形参不可移动；其余名称不涉及跟踪槽。
-            Some(Val::Borrowed | Val::Other) => Ok(None),
-            None => Err("general: loop source shape".into()),
+        let value = self.name(root)?.ok_or("general: loop source shape")?;
+        if self.class_of(ty)? == TypeClass::Copyable && matches!(value, Val::Place(..)) {
+            self.read_expr(source)?;
+            return Ok(None);
         }
+        // Map 的迭代来源按借用局部的原始 place 建立。直接遍历 List 或 View 别名时，
+        // 原根只有借用局部的共享持有，不能把它升级为迭代来源。
+        if let Val::Loan(loan, use_at) = value
+            && !self
+                .src
+                .typed
+                .map_iterations()
+                .iter()
+                .any(|plan| plan.source() == self.src.id(source))
+        {
+            self.push(Op::BorrowUse(loan), use_at);
+            return Ok(None);
+        }
+        self.open_provider(value, inner, self.chain_span(inner)?, at)
     }
 
     /// carrier 调用作 source（`for (x in take(xs, 2))`、`xs.take(2)`）：先求值调用，再在来源字段链的
-    /// 根（或一级字段）上开启覆盖整个循环的隐藏借用；来源是借用局部或派生 View 时沿用其持有。
+    /// 根（或一级字段）上延续本次调用的借用，来源是借用局部或派生 View 时也一样。
     /// 来源不是名称或字段链（嵌套 carrier 等）报告范围外。
     fn carrier_provider(
         &mut self,
@@ -111,35 +111,36 @@ impl Builder<'_> {
         let read = self.read_expr(call);
         self.allowed_borrow_call = None;
         read?;
-        match self.name(root)? {
-            Some(Val::Place(local, _)) => {
-                // 结果在全部实参之后交出：区间取调用末尾，与借用局部的调用初值相同。
-                let end = super::source::bytes(self.src.expression(call)?.span()).end;
-                let span = Span {
-                    start: end - 1,
-                    end,
-                };
-                self.open_provider(local, carrier, span, at).map(Some)
-            }
-            Some(Val::Loan(loan, use_at)) => {
-                self.push(Op::BorrowUse(loan), use_at);
-                Ok(None)
-            }
-            Some(Val::Borrowed | Val::Other) => Ok(None),
-            None => Err("general: loop source shape".into()),
-        }
+        let value = self.name(root)?.ok_or("general: loop source shape")?;
+        // 结果在全部实参之后交出：区间取调用末尾，与借用局部的调用初值相同。
+        let end = super::source::bytes(self.src.expression(call)?.span()).end;
+        let span = Span {
+            start: end - 1,
+            end,
+        };
+        self.open_provider(value, carrier, span, at)
     }
 
-    /// 在跟踪槽 `local`（`chain` 的一级字段）上开启 `for` 的隐藏 source 借用。
+    /// 迭代借用与父借用各自关闭。别名继承父借用的原根与字段粒度，避免把兄弟字段一起锁住。
     fn open_provider(
         &mut self,
-        local: lang_frontend_kernel::input::LocalId,
+        value: Val,
         chain: ExpressionId,
         span: Span,
         at: Span,
-    ) -> Result<BorrowId, String> {
-        let field = self.first_field(chain)?;
-        let deep = self.folds_deeper(chain, field)?;
+    ) -> Result<Option<BorrowId>, String> {
+        let (local, field, deep) = match value {
+            Val::Place(local, _) => {
+                let field = self.first_field(chain)?;
+                (local, field, self.folds_deeper(chain, field)?)
+            }
+            Val::Loan(loan, use_at) => {
+                self.push(Op::BorrowUse(loan), use_at);
+                let parent = &self.loans[loan];
+                (parent.root, parent.field, parent.deep)
+            }
+            Val::Borrowed | Val::Other => return Ok(None),
+        };
         let borrow = self.loans.len();
         self.loans.push(Loan {
             symbol: None,
@@ -151,21 +152,23 @@ impl Builder<'_> {
             deep,
             closure: None,
         });
+        let origin = super::source::bytes(self.src.expression(chain)?.span());
         let source = Argument {
             local,
             span,
             field,
+            element: None,
             receiver: false,
-            name: None,
+            name: Some(origin),
         };
         self.push(
             Op::BorrowOpen {
                 borrow,
                 source,
-                exclusive: false,
+                kind: BorrowKind::IterationSource,
             },
             at,
         );
-        Ok(borrow)
+        Ok(Some(borrow))
     }
 }

@@ -140,7 +140,7 @@ fn with_value_borrows_the_map_while_its_action_runs() {
         // 捕获的 binding 在 v1 闭包中不可变：L0135 @98 "map"。
         (
             "fun f() { $M val ok = map.withValue(1, { item -> map.put(2, R(2)) }) }",
-            Some(("LOAN_IMMUTABLE", 98)),
+            Some(("IMMUTABLE_CAPTURE", 98)),
         ),
         // L0131 @121：捕获已移出的 `r`。
         (

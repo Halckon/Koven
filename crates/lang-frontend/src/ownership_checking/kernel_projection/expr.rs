@@ -1,5 +1,6 @@
 //! 表达式投影：求值次序上的读取、移交与调用；控制流见 `control`。
 use super::control::Rhs;
+use super::element::ElementOperand;
 use super::source::bytes;
 use super::{Builder, Val};
 use crate::{
@@ -12,7 +13,7 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Argument, BorrowId, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
+    Argument, BorrowId, BorrowKind, Edge, Mode, Op, Parameter, Root, Span, TypeClass,
 };
 
 /// 一个调用操作数：表达式及 Phase 2 选中的传递模式。
@@ -31,8 +32,8 @@ pub(super) fn operand(value: UnitExpressionId, mode: ParameterMode) -> Operand {
 pub(super) struct Operand {
     pub(super) value: ExpressionId,
     pub(super) mode: ParameterMode,
-    /// 调用点显式 `&` 的起点；前端的独占借用诊断从这里开始。
-    pub(super) marker: Option<usize>,
+    /// 调用点显式 `&` 的完整区间；前端的独占借用诊断标在 `&` 标记上。
+    pub(super) marker: Option<Span>,
     /// 是否处于用户方法的 receiver 位置；内建容器的 Inout receiver 按 Guide 12 要求可变 place，
     /// 不适用 Guide 08 对普通 class 不可变 handle 的例外。
     pub(super) receiver: bool,
@@ -102,7 +103,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现对给定跟踪槽的名称引用。
-    fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
+    pub(super) fn mentions(&self, expr: ExpressionId, locals: &[usize]) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
@@ -116,21 +117,6 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 成员、下标与括号链最内层根名称的区间。
-    fn root_name(&self, expr: ExpressionId) -> Result<Span, String> {
-        let mut current = expr;
-        loop {
-            match self.src.expression(current)?.payload() {
-                Expression::Group { expression } => current = *expression,
-                Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
-                    current = *receiver;
-                }
-                Expression::Name => return Ok(bytes(self.src.expression(current)?.span())),
-                _ => return Err("general: element borrow without a root name".into()),
-            }
-        }
-    }
-
     /// 成员与下标链 `a.b[i].c` 的根若是跟踪槽，返回该槽和整个操作数的区间。
     pub(super) fn member_root(&self, expr: ExpressionId) -> Result<Option<(usize, Span)>, String> {
         let span = bytes(self.src.expression(expr)?.span());
@@ -139,21 +125,8 @@ impl Builder<'_> {
             match self.src.expression(current)?.payload() {
                 Expression::Group { expression } => current = *expression,
                 Expression::Member { receiver, .. } => current = *receiver,
-                // 元素下标同样借用整个容器根；下标表达式若触及移动专属或活跃独占保留中的跟踪值，
-                // 求值顺序未建模。纯读取未被独占保留的 Copyable 跟踪槽（如 `lines[i]`）不移出且
-                // 不形成借用，照常投影（SPEC-1042）。
                 Expression::Index { receiver, index } => {
-                    if self.touches(*index)? && !self.copyable_unreserved_index(*index)? {
-                        return Err("general: index touches a tracked value".into());
-                    }
-                    // 下标不逐项投影，其中的跳转与 lambda 体会被忽略。
-                    // 语法跳转之外，Nothing 调用与各臂都跳转的控制表达式同样让下标离开（复审）。
-                    if self.has_jump(*index)? || self.has_nothing(*index)? {
-                        return Err("general: jump inside an index".into());
-                    }
-                    if self.has_lambda(*index)? {
-                        return Err("general: lambda inside an index".into());
-                    }
+                    self.check_index(*index)?;
                     current = *receiver;
                 }
                 Expression::Name if current != expr => {
@@ -168,7 +141,7 @@ impl Builder<'_> {
     }
 
     /// 子树中是否出现 `return`、`break`、`continue` 或 `?` 传播。
-    fn has_jump(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn has_jump(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
@@ -185,7 +158,7 @@ impl Builder<'_> {
     }
 
     /// 表达式子树中是否有 lambda。
-    fn has_lambda(&self, expr: ExpressionId) -> Result<bool, String> {
+    pub(super) fn has_lambda(&self, expr: ExpressionId) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
         Ok(self.src.ast.expressions().iter().any(|(_, node)| {
             let inner = node.span();
@@ -327,9 +300,7 @@ impl Builder<'_> {
                 }
             }
             Expression::Index { receiver, index } => {
-                let (receiver, index) = (*receiver, *index);
-                self.read_expr(receiver)?;
-                self.read_expr(index)?;
+                self.read_index(expr, *receiver, *index, span)?;
             }
             Expression::Assignment {
                 target,
@@ -357,7 +328,7 @@ impl Builder<'_> {
                     // 下标赋值的 receiver 在前端于右值求值之后才检查（`m[1] = return` 接受）。
                     self.call_operands(operands, span, true)?;
                 } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
-                    self.element_assign(place.receiver().expression(), place.index(), value, span)?;
+                    self.element_assign(target, place, value, span)?;
                 } else {
                     self.assign(target, operator, value, span)?;
                 }
@@ -419,12 +390,12 @@ impl Builder<'_> {
                 if operator != AssignmentOperator::Assign {
                     return Err("general: compound assignment to a tracked value".into());
                 }
-                // 内核只替换可变局部（前端多报 L0134 的情形报告范围外）。共享捕获等不可变
-                // `Root::Shared` 槽的直接赋值先移出右值，再经 `Copyable` 的 `Root::Shared` 代理槽
-                // 发出 `Op::Write`：同块右值出错时内核跳过写入先报右值，否则在目标处报
-                // `LOAN_IMMUTABLE`（前端 L0134/L0135）（SPEC-1041）。
-                if !self.locals[to].mutable {
-                    if self.locals[to].root == Root::Shared {
+                // 捕获槽直接赋值先移出右值，同块右值无错才经代理发出写入。
+                // 代理保留外层可写性，区分 L0134 与 L0135。
+                if !self.locals[to].mutable
+                    || matches!(self.locals[to].root, Root::Shared | Root::Captured)
+                {
+                    if matches!(self.locals[to].root, Root::Shared | Root::Captured) {
                         if branched {
                             return Err("general: immutable assign with a branching value".into());
                         }
@@ -436,7 +407,12 @@ impl Builder<'_> {
                             Val::Loan(loan, at) => self.consume_loan(loan, value, at)?,
                             Val::Other => {}
                         }
-                        let proxy = self.copyable_shared_proxy();
+                        let proxy =
+                            if self.locals[to].root == Root::Captured && self.locals[to].mutable {
+                                self.copyable_capture_proxy()
+                            } else {
+                                self.copyable_shared_proxy()
+                            };
                         self.write_whole(target, proxy, Val::Other, span)?;
                         return Ok(());
                     }
@@ -456,6 +432,7 @@ impl Builder<'_> {
                                 local,
                                 span: at,
                                 field: None,
+                                element: None,
                                 receiver: false,
                                 name: None,
                             },
@@ -541,11 +518,31 @@ impl Builder<'_> {
                 return Err("general: call arguments differ from the selected binding".into());
             }
             for (syntax, binding) in arguments.iter().zip(&by_argument) {
+                // 可空转换可能只复制实参，不能据原 place 假定借用持续到调用结束。
+                let converted = self.src.typed.expression_type(self.src.id(syntax.value))
+                    != Some(binding.parameter_type());
+                if self
+                    .return_call_root
+                    .is_some_and(|root| root >= self.parameters)
+                    && (syntax.mode_marker.is_some() || converted)
+                {
+                    return Err(super::borrow_return::UNPROVEN_RETURN.into());
+                }
+                if binding.mode() == ParameterMode::Borrow
+                    && converted
+                    && self
+                        .src
+                        .typed
+                        .element_place(self.src.id(self.ungroup(syntax.value)?))
+                        .is_some()
+                {
+                    return Err("general: borrowed element requiring a conversion".into());
+                }
                 operands.push(Operand {
                     value: syntax.value,
                     mode: binding.mode(),
                     marker: match syntax.mode_marker {
-                        Some(ParameterModeMarker::Inout(marker)) => Some(marker.start()),
+                        Some(ParameterModeMarker::Inout(marker)) => Some(bytes(marker)),
                         _ => None,
                     },
                     receiver: false,
@@ -606,16 +603,14 @@ impl Builder<'_> {
         let mut parameters: Vec<Parameter> = Vec::new();
         let mut taken: Vec<Argument> = Vec::new();
         let mut held: Vec<BorrowId> = Vec::new();
-        // 成员折算成整根共享借用的根，以及按字段独占借用的根。两者同在一个根上时，折算会让内核
+        // 成员折算成整根共享借用的根，以及按字段或元素独占借用的根。两者同在一个根上时，折算会让内核
         // 把前端可证明不重叠的访问（`h.left.peek(&h.right)`）判为冲突；多级字段与字段 receiver
         // 建模前报告范围外。
         let mut folded = Vec::new();
         // 经字段折算的实参在 `taken` 中的位置：按整根保留会与兄弟字段的访问误冲突，被后续操作数触及时
         // 报告范围外。
         let mut folded_at = Vec::new();
-        // 以元素独占借用取得的根：同一调用中之后的成员或元素实参按逻辑索引区分，根级模型无法表达。
-        let mut element_roots = Vec::new();
-        let mut exclusive_fields = Vec::new();
+        let mut exclusive_projections = Vec::new();
         // 第一个实参是跟踪槽的 Inout receiver（Guide 10 两阶段）：实参求值期间 Reserved，由内核按
         // 两阶段规则判定；后续操作数对其根的保留检查按 Shared 处理（只读访问先于激活，调换顺序不改变判定）。
         let mut reserved_receiver = false;
@@ -633,7 +628,7 @@ impl Builder<'_> {
                 frame.arguments.clone_from(&taken);
                 frame.reserved_receiver = reserved_receiver;
             }
-            // 本操作数求值期间的隐藏共享借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
+            // 本操作数求值期间的隐藏借用（见下方 `hold_reserved`）在跳转时先于部分调用结束。
             if operand.mode == ParameterMode::Borrow
                 && self.immediate_lambda(operand.value, &mut parameters, &mut taken)?
             {
@@ -644,28 +639,81 @@ impl Builder<'_> {
                 ParameterMode::Borrow => Mode::Shared,
                 ParameterMode::Inout => Mode::Inout,
             };
-            // 跟踪槽的一级字段作为 Borrow 或 Inout 实参：按字段身份交给内核判定重叠（K1），Inout
-            // 字段的可写性由内核按字段的可写规则判定（K2）。作为值实参的 Copyable 字段是复制，交给
-            // 内核按同一调用中已生效的重叠 Inout 判定（`inown(&c.n, c.m)`）；移动专属字段沿用原有处理。
-            // 字段 receiver（`h.p.step()`）首版不投影。
-            if !operand.receiver
-                && let Some((local, field, mut at)) = self.field_argument(operand.value)?
-                && (operand.mode != ParameterMode::Value
-                    || self.types[field.field.ty] == TypeClass::Copyable)
-            {
-                // 独占借用的诊断位于 `&`，与整根实参相同。内建容器的 Inout receiver 没有 `&`：前端
-                // 把 L0134 标在 receiver 表达式起点、L0131 标在字段名，按字段是否可写择一。
-                // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
-                let name = operand.marker.map(|_| at);
-                if let Some(start) = operand.marker {
-                    at.start = start;
-                } else if mode == Mode::Inout && !self.field_writable(local, field.access) {
-                    at.start = bytes(self.src.expression(operand.value)?.span()).start;
+            if let Some(element) = self.element_argument(&operand, mode)? {
+                // 局部来源旁的元素必须是已核对的辅助共享实参。下标求值失败不能
+                // 当作成功借用，原有的非元素操作数（如按值复制）仍走下方路径。
+                if self
+                    .return_call_root
+                    .is_some_and(|root| root >= self.parameters)
+                    && !(mode == Mode::Shared
+                        && self.borrow_return.is_some_and(|c| c.exact_call_arguments)
+                        && matches!(element, ElementOperand::Access(_)))
+                {
+                    return Err(super::borrow_return::UNPROVEN_RETURN.into());
                 }
-                if mode == Mode::Inout && self.mutating_captures.contains(&local) {
-                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变代理槽报
-                    // LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                    let proxy = self.shared_proxy(operand.value)?;
+                let ElementOperand::Access(argument) = element else {
+                    continue;
+                };
+                if mode == Mode::Inout {
+                    exclusive_projections.push(argument.local);
+                }
+                parameters.push(Parameter {
+                    ty: self.locals[argument.local].ty,
+                    mode,
+                });
+                taken.push(argument);
+                continue;
+            }
+            // 本次或外层调用已有同根实参时，一级字段的移出也须由调用检查根权限和重叠。
+            // 不能用多级成员折算的整根保留推断字段重叠。其余移出沿用 MoveComponent。
+            let inner = self.ungroup(operand.value)?;
+            if !operand.receiver
+                && let Some((local, field, field_name)) = self.field_place(inner, true)?
+                && (mode != Mode::Own
+                    || self.types[field.field.ty] == TypeClass::Copyable
+                    || !folded.contains(&local)
+                        && (taken.iter().any(|arg| arg.local == local)
+                            || self
+                                .pending
+                                .iter()
+                                .flat_map(|frame| &frame.held)
+                                .any(|&id| self.loans[id].open && self.loans[id].root == local)))
+            {
+                // (h).n 的复制在此刻完成，不给后面的嵌套调用保留 h。前序整根交付与
+                // 独占访问仍须由同一次调用按顺序核对字段身份和可用性。
+                if mode == Mode::Own
+                    && self.types[field.field.ty] == TypeClass::Copyable
+                    && matches!(self.src.expression(inner)?.payload(), Expression::Member { receiver, .. }
+                        if self.ungroup(*receiver)? != *receiver)
+                    && taken.iter().zip(&parameters).all(|(arg, param)| {
+                        arg.local != local
+                            || param.mode == Mode::Shared
+                            || self.rejected_field_move(param, arg)
+                    })
+                {
+                    self.read(local, field_name);
+                    continue;
+                }
+                if mode == Mode::Own
+                    && self.types[field.field.ty] != TypeClass::Copyable
+                    && self.escape(operand.value, true)?
+                {
+                    continue;
+                }
+                // 按值传递只标字段名，借用覆盖完整表达式，显式独占借用标在 &。
+                // 不可用通常标在字段名，唯独不可写的隐式 receiver 先报整段的 L0134。
+                let writable = self.field_writable(local, field.access);
+                let name = (operand.marker.is_some() || mode != Mode::Inout || writable)
+                    .then_some(field_name);
+                let at = match (operand.marker, mode) {
+                    (Some(marker), _) => marker,
+                    (None, Mode::Own) => field_name,
+                    _ => bytes(self.src.expression(operand.value)?.span()),
+                };
+                if mode == Mode::Inout && writable && self.mutating_captures.contains(&local) {
+                    // mutating 捕获仅允许直接整值赋值，对其字段的独占借用交由不可变捕获代理槽报
+                    // IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                    let proxy = self.capture_proxy(operand.value)?;
                     parameters.push(Parameter {
                         ty: self.locals[proxy].ty,
                         mode,
@@ -674,13 +722,14 @@ impl Builder<'_> {
                         local: proxy,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: false,
                         name,
                     });
                     continue;
                 }
                 if mode == Mode::Inout {
-                    exclusive_fields.push(local);
+                    exclusive_projections.push(local);
                 }
                 parameters.push(Parameter {
                     ty: field.field.ty,
@@ -690,6 +739,7 @@ impl Builder<'_> {
                     local,
                     span: at,
                     field: Some(field),
+                    element: None,
                     receiver: false,
                     name,
                 });
@@ -719,62 +769,45 @@ impl Builder<'_> {
                         local,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: false,
                         name,
                     });
                     continue;
                 }
-                // 根的元素独占借用（`&xs[i]`）投影成容器根的 Inout 借用（Guide 12）；诊断位于 `&`，
-                // 与整根实参相同。其余跟踪槽以外的独占借用（字段、借用形参、Copyable 值）需要可变性
-                // 与别名冲突检查，根级模型未表达。
-                let Some((local, mut at)) = self.element_root(operand.value)? else {
-                    return Err("general: exclusive borrow of an untracked place".into());
-                };
-                // 前端接受 `val` 局部的元素独占借用，而 Guide 10 的 mutable place 只含 `var` 与
-                // Inout 根；同一调用中同根的其他实参按逻辑索引区分元素。两者根级模型都无法表达。
-                if self.locals[local].root == Root::Owned && !self.locals[local].mutable {
-                    return Err("general: element borrow through an immutable binding".into());
-                }
-                if taken.iter().any(|argument| argument.local == local) {
-                    return Err("general: element borrow of a root used by the same call".into());
-                }
-                // 带 `&` 的实参：不可用报在根名处（SPEC-0976；括号内的根名，不是整个元素表达式），
-                // 不可变与冲突报在 `&`。
-                let name = match operand.marker {
-                    Some(_) => Some(self.root_name(operand.value)?),
-                    None => None,
-                };
-                if let Some(start) = operand.marker {
-                    at.start = start;
-                }
-                let target_local = if self.mutating_captures.contains(&local) {
-                    self.shared_proxy(operand.value)?
-                } else {
-                    local
-                };
-                parameters.push(Parameter {
-                    ty: self.locals[target_local].ty,
-                    mode,
-                });
-                taken.push(Argument {
-                    local: target_local,
-                    span: at,
-                    field: None,
-                    receiver: false,
-                    name,
-                });
-                // 之后触及该根的实参同样报告范围外（成员实参见下，其余见保留检查）。
-                folded_at.push(taken.len() - 1);
-                element_roots.push(local);
-                continue;
+                return Err("general: exclusive borrow of an untracked place".into());
             } else if let Some((local, at)) = self.member_root(operand.value)? {
-                if element_roots.contains(&local) {
-                    return Err("general: element borrow of a root used by the same call".into());
-                }
                 // 字段与下标链不逐项投影，下标中的借用调用须单独排除。
                 self.reject_hidden_borrow_calls(operand.value)?;
                 // 成员的共享借用投影成根的 Shared 借用：仍要求根可用，并与同一调用中
                 // 整根的交付或独占借用冲突。
+                let grouped_name =
+                    matches!(self.src.expression(inner)?.payload(), Expression::Name);
+                let name = match self.return_call_root {
+                    _ if grouped_name => Some(bytes(self.src.expression(inner)?.span())),
+                    Some(_) if self.chain_root(operand.value)?.is_some() => {
+                        Some(self.return_read_span(operand.value)?)
+                    }
+                    // 局部来源返回不能把下标的读取位置或 size 的临时值借用折算为整根。
+                    Some(root) if root >= self.parameters => {
+                        return Err(super::borrow_return::UNPROVEN_RETURN.into());
+                    }
+                    _ => None,
+                };
+                // 直接容器的 size 只在求值时读根，不为后续实参保留整根借用。
+                // 先前共享借用允许读取。整根交付或独占访问仍须按原操作数次序处理。
+                if let Some(size) = self.src.typed.container_size(self.src.id(inner))
+                    && let Some(Val::Place(root, at)) =
+                        self.name(self.ungroup(size.receiver().expression())?)?
+                    && root == local
+                    && taken
+                        .iter()
+                        .zip(&parameters)
+                        .all(|(arg, param)| arg.local != local || param.mode == Mode::Shared)
+                {
+                    self.read(root, at);
+                    continue;
+                }
                 parameters.push(Parameter {
                     ty: self.locals[local].ty,
                     mode,
@@ -783,44 +816,55 @@ impl Builder<'_> {
                     local,
                     span: at,
                     field: None,
+                    element: None,
                     receiver: false,
-                    name: None,
+                    name,
                 });
+                // 括号包住的名称本身就是整根，保留完整借用区间，不会丢失字段身份。
+                if grouped_name {
+                    continue;
+                }
                 folded.push(local);
-                // 根本身的下标（`l[0]`）借元素即保留整个容器，按整根保留是精确的。
-                let inner = self.ungroup(operand.value)?;
+                // 其余直接下标（如 Map 查询）仍沿用原有的整根保留。
                 let direct = matches!(self.src.expression(inner)?.payload(),
                     Expression::Index { receiver, .. }
                         if matches!(self.src.expression(self.ungroup(*receiver)?)?.payload(), Expression::Name));
-                if !direct {
+                if !direct || operand.two_phase {
                     folded_at.push(taken.len() - 1);
                 }
                 continue;
             }
             // 前面的名称操作数在调用开始时即被保留，而投影在外层调用之前发出嵌套操作。前面对该根
-            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏共享借用覆盖本操作数的求值（见
+            // 的保留都是 Shared（或两阶段 receiver）时，以隐藏借用覆盖本操作数的求值（见
             // `reservation`）；Own/Inout 保留之后再触及该根报告范围外。
             if self.name(operand.value)?.is_none() {
-                let mut reserved: Vec<Argument> = Vec::new();
-                // 先查每个被触及的保留的模式，再去重：同一根先 Shared、后 Own/Inout 保留时也要拒绝。
+                let mut reserved = Vec::new();
+                // 用原操作数位置识别两阶段接收者。未触及接收者时，首个被保留的实参仍是共享借用。
                 for (index, (parameter, argument)) in parameters.iter().zip(&taken).enumerate() {
+                    // 部分移出一定失败，不会为后续嵌套求值保留根。此前成功的借用仍须逐项保留。
+                    if self.rejected_field_move(parameter, argument) {
+                        continue;
+                    }
                     if !self.mentions(operand.value, &[argument.local])? {
                         continue;
                     }
-                    if parameter.mode != Mode::Shared && !(reserved_receiver && index == 0) {
+                    let kind = if reserved_receiver && index == 0 {
+                        BorrowKind::Reserved
+                    } else if parameter.mode == Mode::Shared {
+                        BorrowKind::Shared
+                    } else {
                         return Err(
                             "general: operand touches a root reserved by the same call".into()
                         );
-                    }
+                    };
                     // 经成员折算的共享保留按整根持有：本操作数对该根只能共享使用（SPEC-1005）。
                     if folded_at.contains(&index) {
                         self.shared_only.push(argument.local);
                     }
-                    // 同一根的重复保留各开一笔共享借用，互不冲突。
-                    reserved.push(*argument);
+                    // 同一根上的各次保留独立记录种类与区间。
+                    reserved.push((*argument, kind));
                 }
-                let at = bytes(self.src.expression(operand.value)?.span());
-                held = self.hold_reserved(&reserved, at);
+                held = self.hold_reserved(&reserved);
                 if let Some(frame) = self.pending.last_mut() {
                     frame.held.clone_from(&held);
                 }
@@ -839,7 +883,7 @@ impl Builder<'_> {
                 if found.copies {
                     continue;
                 }
-                if let Some(Val::Place(local, at)) = self.name(found.root)? {
+                if let Some(Val::Place(local, _)) = self.name(found.root)? {
                     // 按来源链的一级字段保留，与借用局部、`for` 的持有粒度一致。
                     let field = self.first_field(found.chain)?;
                     parameters.push(Parameter {
@@ -848,8 +892,9 @@ impl Builder<'_> {
                     });
                     taken.push(Argument {
                         local,
-                        span: at,
+                        span: bytes(self.src.expression(found.chain)?.span()),
                         field,
+                        element: None,
                         receiver: false,
                         name: None,
                     });
@@ -868,16 +913,16 @@ impl Builder<'_> {
                         && self.class_handle(operand.value)?;
                     // 带 `&` 的实参：不可用报在名称处（SPEC-0976），不可变与冲突报在 `&`。
                     let name = operand.marker.map(|_| at);
-                    if let Some(start) = operand.marker {
-                        at.start = start;
+                    if let Some(marker) = operand.marker {
+                        at = marker;
                     }
                     let (target_local, target_receiver) = if mode == Mode::Inout
                         && !operand.receiver
                         && self.mutating_captures.contains(&local)
                     {
-                        // mutating 捕获仅允许直接整值赋值，对其独占借用或元素写入交由不可变
-                        // 代理槽报 LOAN_IMMUTABLE（前端 L0135）（SPEC-1040）。
-                        (self.shared_proxy(operand.value)?, false)
+                        // mutating 捕获仅允许直接整值赋值，对其独占借用交由不可变
+                        // 捕获代理槽报 IMMUTABLE_CAPTURE（前端 L0135）（SPEC-1040）。
+                        (self.capture_proxy(operand.value)?, false)
                     } else {
                         (local, receiver)
                     };
@@ -889,6 +934,7 @@ impl Builder<'_> {
                         local: target_local,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: target_receiver,
                         name,
                     });
@@ -917,6 +963,7 @@ impl Builder<'_> {
                         local: proxy,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: false,
                         name: None,
                     });
@@ -927,7 +974,10 @@ impl Builder<'_> {
         }
         self.release_reserved(held);
         self.shared_only.truncate(guarded);
-        if folded.iter().any(|root| exclusive_fields.contains(root)) {
+        if folded
+            .iter()
+            .any(|root| exclusive_projections.contains(root))
+        {
             return Err("general: folded member and exclusive field on one root".into());
         }
         if !taken.is_empty() {

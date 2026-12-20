@@ -164,3 +164,6 @@ pub(super) fn flow_resources(
     }
     Ok(returns)
 }
+
+#[cfg(test)]
+mod tests;

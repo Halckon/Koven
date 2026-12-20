@@ -40,7 +40,7 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        if self.mutating_captures.contains(&local) {
+        if self.mutating_captures.contains(&local) && self.field_writable(local, place.access) {
             self.reject_mutating_capture_write(target, rhs, span)?;
         } else {
             self.write(target, local, Some(place), rhs, span)?;
@@ -126,7 +126,7 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        if self.mutating_captures.contains(&local) {
+        if self.mutating_captures.contains(&local) && self.field_writable(local, first.access) {
             self.reject_mutating_capture_write(target, rhs, span)?;
         } else {
             self.write(target, local, Some(first), rhs, span)?;
@@ -177,6 +177,7 @@ impl Builder<'_> {
             local,
             span: bytes(self.src.expression(target)?.span()),
             field,
+            element: None,
             receiver: false,
             name: None,
         };
@@ -184,15 +185,15 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经 Copyable `Root::Shared` 代理槽以
-    /// `Op::Write` 交给内核，在右值无错时于目标区间报 `LOAN_IMMUTABLE`（前端 L0135）（SPEC-1040、SPEC-1041）。
+    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经 Copyable `Root::Captured` 代理槽以
+    /// `Op::Write` 交给内核，在右值无错时于目标区间报 `IMMUTABLE_CAPTURE`（前端 L0135）（SPEC-1040、SPEC-1041）。
     fn reject_mutating_capture_write(
         &mut self,
         target: ExpressionId,
         rhs: Val,
         span: Span,
     ) -> Result<(), String> {
-        let proxy = self.copyable_shared_proxy();
+        let proxy = self.copyable_capture_proxy();
         self.write(target, proxy, None, rhs, span)
     }
 }

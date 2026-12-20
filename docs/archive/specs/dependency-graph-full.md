@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，884 份）"]
+subgraph Garchive["已完成（archive，896 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -893,6 +893,18 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1040["S1040<br/>可变捕获在 lambda 体内的独占借用与字段/下标写入投影"]
   S1041["S1041<br/>不可变或共享捕获槽在 lambda 体内的直接赋值投影"]
   S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
+  S1046["S1046<br/>V2 调用构图与迁移前实验"]
+  S1048["S1048<br/>V2 调用借用与资源清理对照"]
+  S1049["S1049<br/>V2 借用返回与闭包捕获的影子覆盖"]
+  S1054["S1054<br/>V2 顺序容器元素访问的影子对照"]
+  S1058["S1058<br/>V2 调用的短路求值与局部返回来源"]
+  S1061["S1061<br/>V2 条件交付的调用目标与资源路径核对"]
+  S1064["S1064<br/>V2 条件资源的实际 SSA 与离线路径对照"]
+  S1066["S1066<br/>V2 借用返回调用中的下标实参"]
+  S1068["S1068<br/>V2 影子调用中已持有借用与实参首错次序"]
+  S1070["S1070<br/>V2 布尔短路右侧的资源交付"]
+  S1073["S1073<br/>V2 同调用借用后移出字段的首错"]
+  S1083["S1083<br/>所有权内核影子对照与 V2 接管前评估"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2471,6 +2483,28 @@ S1039 --> S1041
 S1040 --> S1041
 S1041 --> S1042
 S1044 --> S1045
+S1046 --> S1048
+S1046 --> S1049
+S1046 --> S1054
+S1046 --> S1058
+S1048 --> S1058
+S1048 --> S1061
+S1048 --> S1064
+S1049 --> S1058
+S1054 --> S1066
+S1054 --> S1068
+S1054 --> S1073
+S1058 --> S1061
+S1058 --> S1066
+S1058 --> S1068
+S1058 --> S1070
+S1061 --> S1064
+S1061 --> S1070
+S1064 --> S1070
+S1068 --> S1073
+S1083 --> S1046
+S1083 --> S1049
+S1083 --> S1054
 ```
 
 ## 节点链接
@@ -3361,6 +3395,18 @@ S1044 --> S1045
 | SPEC-1040 | archive | [1040-ownership-shadow-mutating-capture-exclusive-uses.md](1040-ownership-shadow-mutating-capture-exclusive-uses.md) |
 | SPEC-1041 | archive | [1041-ownership-shadow-immutable-and-shared-capture-assign.md](1041-ownership-shadow-immutable-and-shared-capture-assign.md) |
 | SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
+| SPEC-1046 | archive | [1046-v2-checked-calls.md](1046-v2-checked-calls.md) |
+| SPEC-1048 | archive | [1048-v2-loan-cleanup.md](1048-v2-loan-cleanup.md) |
+| SPEC-1049 | archive | [1049-v2-shadow-origins.md](1049-v2-shadow-origins.md) |
+| SPEC-1054 | archive | [1054-v2-element-access.md](1054-v2-element-access.md) |
+| SPEC-1058 | archive | [1058-v2-call-evaluation.md](1058-v2-call-evaluation.md) |
+| SPEC-1061 | archive | [1061-v2-conditional-handoff.md](1061-v2-conditional-handoff.md) |
+| SPEC-1064 | archive | [1064-v2-prepared-resource-evidence.md](1064-v2-prepared-resource-evidence.md) |
+| SPEC-1066 | archive | [1066-v2-indexed-arguments.md](1066-v2-indexed-arguments.md) |
+| SPEC-1068 | archive | [1068-v2-held-call-order.md](1068-v2-held-call-order.md) |
+| SPEC-1070 | archive | [1070-v2-short-circuit-delivery.md](1070-v2-short-circuit-delivery.md) |
+| SPEC-1073 | archive | [1073-v2-field-call-order.md](1073-v2-field-call-order.md) |
+| SPEC-1083 | archive | [1083-kernel-shadow-readiness.md](1083-kernel-shadow-readiness.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

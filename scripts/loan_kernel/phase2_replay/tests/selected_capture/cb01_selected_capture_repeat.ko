@@ -1,0 +1,28 @@
+class Payload(val marker: String)
+
+fun emit(payload: Payload): Unit { println(payload.marker) }
+
+fun invoke(times: Int, action: () -> Unit): Unit {
+    if (times > 0) { val first = action() }
+    if (times > 1) { val second = action() }
+}
+
+fun probe(left: Boolean, times: Int): Unit {
+    val a = Payload("left")
+    val b = Payload("right")
+    val onLeft: () -> Unit = { emit(a) }
+    val onRight: () -> Unit = { emit(b) }
+    val selected = if (left) onLeft else onRight
+    println("start ${times}")
+    invoke(times, selected)
+    println("owners ${a.marker}/${b.marker}")
+}
+
+fun main(): Unit {
+    probe(true, 0)
+    probe(false, 0)
+    probe(true, 1)
+    probe(false, 1)
+    probe(true, 2)
+    probe(false, 2)
+}

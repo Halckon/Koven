@@ -84,9 +84,11 @@ impl Builder<'_> {
             } else if let Some(found) = typed.container_clear(id) {
                 (Some(operand(found.receiver(), Inout)), Vec::new())
             } else if let Some(found) = typed.container_remove_at(id) {
+                // 与 Unit 调用合同一致，removeAt、insertAt、swap 的 Int 下标按值复制，
+                // 不应把取值时的元素借用保留到 receiver 激活。
                 (
                     Some(operand(found.receiver(), Inout)),
-                    vec![operand(found.index(), Borrow)],
+                    vec![operand(found.index(), Value)],
                 )
             } else if let Some(found) = typed.container_remove_last(id) {
                 (Some(operand(found.receiver(), Inout)), Vec::new())
@@ -94,14 +96,14 @@ impl Builder<'_> {
                 (Some(operand(found.receiver(), Inout)), Vec::new())
             } else if let Some(found) = typed.container_insert_at(id) {
                 let rest = vec![
-                    operand(found.index(), Borrow),
+                    operand(found.index(), Value),
                     operand(found.element(), Value),
                 ];
                 (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.container_swap(id) {
                 let rest = vec![
-                    operand(found.first_index(), Borrow),
-                    operand(found.second_index(), Borrow),
+                    operand(found.first_index(), Value),
+                    operand(found.second_index(), Value),
                 ];
                 (Some(operand(found.receiver(), Inout)), rest)
             } else if let Some(found) = typed.string_operation(id) {

@@ -5,8 +5,8 @@
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::graph;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root,
+    Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -38,6 +38,7 @@ fn write(field: Option<FieldPlace>, start: usize) -> Op {
             end: start + 3,
         },
         field,
+        element: None,
         receiver: false,
         name: None,
     })
@@ -146,11 +147,12 @@ fn a_write_needs_an_available_root_but_leaves_it_available() {
 fn a_write_conflicts_with_a_held_borrow_local_on_its_root() {
     let open = Op::BorrowOpen {
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: Argument {
             local: 0,
             span: Span { start: 11, end: 12 },
             field: None,
+            element: None,
             receiver: false,
             name: None,
         },

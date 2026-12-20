@@ -4,8 +4,8 @@
 //! （`class H(var left: R, var right: R)`，`borrow val x = h.left`）。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
-    Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
+    Parameter, Root, Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::check_flow;
 
@@ -35,6 +35,7 @@ fn place(field: Option<FieldPlace>, start: usize) -> Argument {
             end: start + 3,
         },
         field,
+        element: None,
         receiver: false,
         name: None,
     }
@@ -43,7 +44,7 @@ fn place(field: Option<FieldPlace>, start: usize) -> Argument {
 fn open(borrow: usize, at: Option<usize>, start: usize) -> Op {
     Op::BorrowOpen {
         borrow,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: place(at.map(field), start),
     }
 }
@@ -229,7 +230,7 @@ fn field_hold_sources_are_well_formed() {
     foreign.field.owner = 1;
     let source = Op::BorrowOpen {
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: place(Some(foreign), 11),
     };
     assert!(invalid(input(
@@ -241,7 +242,7 @@ fn field_hold_sources_are_well_formed() {
     inline.access = FieldAccess::Inline;
     let source = Op::BorrowOpen {
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: place(Some(inline), 11),
     };
     assert!(invalid(input(
@@ -267,11 +268,49 @@ fn field_hold_sources_are_well_formed() {
         vec![
             Op::BorrowOpen {
                 borrow: 0,
-                exclusive: false,
+                kind: BorrowKind::Shared,
                 source: flagged
             },
             Op::BorrowClose(0)
         ],
         callees(Mode::Shared)
     )));
+}
+
+#[test]
+fn a_field_can_be_an_iteration_source_but_not_a_reserved_receiver() {
+    let make = |kind| {
+        let source = place(Some(field(LEFT)), 11);
+        let mut flow = input(
+            vec![
+                Op::BorrowOpen {
+                    borrow: 0,
+                    source: Argument {
+                        name: Some(source.span),
+                        ..source
+                    },
+                    kind,
+                },
+                whole_call(),
+                Op::BorrowClose(0),
+            ],
+            callees(Mode::Own),
+        );
+        flow.types[1] = TypeClass::PureMoveOnly;
+        flow.locals[0].root = Root::Exclusive;
+        flow
+    };
+    assert!(matches!(
+        check_flow(make(BorrowKind::Reserved)),
+        Err(Failure::Invalid(_))
+    ));
+    assert_eq!(
+        check_flow(make(BorrowKind::IterationSource)),
+        Err(Failure::Reject {
+            code: "LOAN_CONFLICT",
+            local: 0,
+            span: place(None, 21).span,
+            conflict: Some(place(None, 11).span),
+        })
+    );
 }

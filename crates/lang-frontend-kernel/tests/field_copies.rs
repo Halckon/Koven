@@ -2,12 +2,14 @@
 //! 调用中已生效、且与该字段重叠的 Inout 借用冲突；不进入活跃借用表，不清空根槽，也不是从借用根移出。
 //! 只有 `check_flow` 接纳它。前端对照见注释（`class C(var n: Int, var m: Int)`）。
 use lang_frontend_kernel::Failure;
-use lang_frontend_kernel::graph;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
-    Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
+    Parameter, Root, Span, Statement, TypeClass,
 };
-use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
+use lang_frontend_kernel::ownership::{
+    check_flow, common_prior_move, linear_diagnostics, unique_prior_move,
+};
+use lang_frontend_kernel::{cleanup, graph};
 
 /// 类型 0 是移动专属的持有者，类型 1 是 Copyable 字段类型；字段 `n`、`m` 以声明区间区分。
 fn field(start: usize) -> FieldPlace {
@@ -37,6 +39,7 @@ fn arg(place: Option<usize>, start: usize, mode: Mode) -> (Argument, Parameter) 
                 end: start + 3,
             },
             field: place.map(field),
+            element: None,
             receiver: false,
             name: None,
         },
@@ -210,11 +213,12 @@ fn a_field_copy_does_not_conflict_with_a_held_borrow_local() {
             Statement {
                 op: Op::BorrowOpen {
                     borrow: 0,
-                    exclusive: false,
+                    kind: BorrowKind::Shared,
                     source: Argument {
                         local: 0,
                         span: Span { start: 3, end: 4 },
                         field: source,
+                        element: None,
                         receiver: false,
                         name: None,
                     },
@@ -235,7 +239,7 @@ fn a_field_copy_does_not_conflict_with_a_held_borrow_local() {
 #[test]
 fn field_copies_are_well_formed() {
     let invalid = |input: Input| matches!(check_flow(input), Err(Failure::Invalid(_)));
-    // 移动专属字段不能复制（部分移出不在模型中）。
+    // 移动专属字段不能复制，移出尝试必须明确交付字段名。
     let (mut argument, mut parameter) = arg(Some(N), 11, Mode::Own);
     argument.field.as_mut().unwrap().field.ty = 0;
     parameter.ty = 0;
@@ -258,4 +262,150 @@ fn field_copies_are_well_formed() {
         graph::validate(lexical),
         Err(Failure::Unsupported(_))
     ));
+}
+
+/// SPEC-1073：沿用同一字段身份，将两个字段的类型换成 MoveOnly，移出在字段名上检查。
+fn field_move(root: Root, first: Option<usize>, mode: Mode) -> Input {
+    let (mut value, parameter) = arg(Some(N), 15, Mode::Own);
+    value.name = Some(value.span);
+    let mut flow = input(
+        root,
+        false,
+        vec![vec![arg(first, 11, mode), (value, parameter)]],
+    );
+    flow.types[1] = TypeClass::PureMoveOnly;
+    flow
+}
+
+#[test]
+fn a_field_move_checks_overlap_and_availability_before_partial_move() {
+    use Mode::{Inout, Own, Shared};
+    for (first, mode, code, prior) in [
+        (Some(N), Shared, "LOAN_CONFLICT", Some(11)),
+        (Some(N), Inout, "LOAN_CONFLICT", Some(11)),
+        (None, Shared, "LOAN_CONFLICT", Some(11)),
+        (Some(M), Shared, "MOVE_COMPONENT", None),
+        (None, Own, "MOVE_UNAVAILABLE", None),
+    ] {
+        let flow = field_move(Root::Owned, first, mode);
+        assert_eq!(verdict(flow.clone()), Some((code, 15, prior)));
+        let errors = linear_diagnostics(&flow).unwrap();
+        assert_eq!(errors.len(), 1);
+        let error = errors[0];
+        assert_eq!((error.code, error.span.start), (code, 15));
+        assert_eq!(error.conflict.map(|s| s.start), prior);
+        assert_eq!(
+            error.prior_move.map(|s| s.start),
+            (mode == Own).then_some(11)
+        );
+    }
+    for root in [Root::Exclusive, Root::Shared, Root::Captured] {
+        assert_eq!(
+            verdict(field_move(root, Some(N), Shared)),
+            Some(("MOVE_BORROWED", 15, None))
+        );
+    }
+}
+
+#[test]
+fn a_failed_field_move_preserves_the_root_for_the_next_call_and_back_edge() {
+    for first in [N, M] {
+        let mut flow = field_move(Root::Owned, Some(first), Mode::Shared);
+        let (whole, parameter) = arg(None, 21, Mode::Own);
+        flow.callees.push(vec![parameter]);
+        flow.blocks[0].statements.push(Statement {
+            op: Op::CallUnit {
+                callee: 1,
+                arguments: vec![whole],
+                reserved_receiver: false,
+            },
+            span: whole.span,
+        });
+        let errors = linear_diagnostics(&flow).unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].span.start, 15);
+        // 回边若看到空槽，首个借用会先报 L0131。
+        flow.blocks[0].statements.pop();
+        let statements = flow.blocks[0].statements.split_off(1);
+        flow.blocks[0].edge = Edge::Goto(1);
+        flow.blocks.push(Block {
+            statements,
+            span: Span { start: 10, end: 19 },
+            edge: Edge::Goto(1),
+        });
+        let expected = if first == N {
+            ("LOAN_CONFLICT", 15, Some(11))
+        } else {
+            ("MOVE_COMPONENT", 15, None)
+        };
+        assert_eq!(verdict(flow), Some(expected));
+    }
+}
+
+#[test]
+fn whole_value_consumers_do_not_treat_a_field_move_as_a_root_handoff() {
+    let mut flow = field_move(Root::Owned, Some(N), Mode::Shared);
+    flow.types.fill(TypeClass::LexicalResource);
+    assert!(matches!(
+        unique_prior_move(&flow),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        common_prior_move(&flow),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        cleanup::flow_flags(&flow),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        cleanup::dag_flags(&flow),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        cleanup::trace::replay(&flow, &[0]),
+        Err(Failure::Unsupported(_))
+    ));
+    assert!(matches!(
+        graph::validate(flow),
+        Err(Failure::Unsupported(_))
+    ));
+}
+
+#[test]
+fn field_moves_require_resolved_types_and_cannot_enter_the_specialized_call() {
+    let valid = field_move(Root::Owned, Some(N), Mode::Shared);
+    let invalid = |input| assert!(matches!(check_flow(input), Err(Failure::Invalid(_))));
+    for class in [TypeClass::Error, TypeClass::Unknown] {
+        let mut flow = valid.clone();
+        flow.types[1] = class;
+        invalid(flow);
+    }
+    let mut copy = valid.clone();
+    copy.types[0] = TypeClass::Copyable;
+    invalid(copy);
+    let mut wrong_name = valid;
+    let Op::CallUnit { arguments, .. } = &mut wrong_name.blocks[0].statements[1].op else {
+        unreachable!()
+    };
+    arguments[1].name = Some(arguments[0].span);
+    invalid(wrong_name);
+
+    // 字段专用调用允许独立的 Shared 字段，但 Own 端只允许整根。
+    let (mut value, parameter) = arg(Some(N), 15, Mode::Own);
+    value.name = Some(value.span);
+    let (borrow, mut shared) = arg(None, 11, Mode::Shared);
+    shared.ty = 2;
+    let mut special = owned(vec![vec![(borrow, shared), (value, parameter)]]);
+    special.types[1] = TypeClass::PureMoveOnly;
+    special.types.push(TypeClass::Copyable);
+    special.blocks[0].statements[1].op = Op::CallSharedFieldOwn {
+        callee: 0,
+        arguments: [borrow, value],
+        field: Field {
+            ty: 2,
+            ..field(M).field
+        },
+    };
+    invalid(special);
 }

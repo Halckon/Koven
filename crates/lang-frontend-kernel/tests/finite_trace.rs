@@ -61,6 +61,7 @@ fn call(callee: usize, locals: &[usize]) -> Op {
                     end: i + 1,
                 },
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             })
@@ -281,6 +282,7 @@ fn pure_overwrites_transfers_and_scope_exit_have_no_resource_events() {
                     local: 0,
                     span: SITE,
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },

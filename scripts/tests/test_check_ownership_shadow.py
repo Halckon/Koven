@@ -27,7 +27,14 @@ class ParseTest(unittest.TestCase):
         )
 
     def test_every_divergence_kind_is_listed(self):
-        for kind in ("silent-loss", "kernel-stricter L0131", "span-differs", "kernel-failed"):
+        for kind in (
+            "silent-loss",
+            "kernel-stricter L0131",
+            "span-differs",
+            "code-differs",
+            "conflict-differs",
+            "kernel-failed",
+        ):
             text = (
                 "ownership-shadow: functions=1 agree=0 divergences=1 out_of_scope=0 frontend_unsupported=0\n"
                 f"ownership-shadow: a.ko:1:1 f {kind} x\n"
@@ -68,7 +75,9 @@ class CheckTest(unittest.TestCase):
             cli.write_text(FAKE_CLI)
             cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
             for name, report in files.items():
-                (root / f"{name}.ko").write_text("REPORT:" + report.replace("\n", "\\n"))
+                path = root / f"{name}.ko"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("REPORT:" + report.replace("\n", "\\n"))
             names = sorted(f"{name}.ko" for name in files)
             return gate.check(cli, names, root, jobs=4)
 
@@ -108,6 +117,8 @@ class CheckTest(unittest.TestCase):
             totals, failures = gate.check(cli, ["a.ko", "b.ko", "c.ko"], root, jobs=2)
         self.assertEqual([failure.split(":")[0] for failure in failures], ["a.ko", "b.ko"])
         self.assertEqual(totals.functions, 3)
+        # 对照完成后的下游错误仍须可见，不能让一致数被误读为 check 成功数。
+        self.assertEqual(totals.exit_2_with_report, ["c.ko"])
 
     def test_unknown_exit_code_fails_even_with_a_report(self):
         # check 只约定 0、1、2；新增的退出码不能被当成正常结果静默计数。
@@ -129,6 +140,67 @@ class CheckTest(unittest.TestCase):
         _, failures = self.run_gate(a="", b=NOT_COMPARED)
         self.assertEqual(len(failures), 1)
         self.assertIn("no function", failures[0])
+
+    def test_all_scoped_out_is_not_a_successful_comparison(self):
+        _, failures = self.run_gate(a=AGREE.replace("functions=3 agree=2", "functions=1 agree=0"))
+        self.assertTrue(failures)
+
+    def test_corpus_gate_rejects_falling_coverage_and_new_exclusions(self):
+        totals, _ = self.run_gate(a=AGREE)
+        self.assertEqual(len(gate.coverage_failures(totals)), 2)
+        totals.agree = gate.MIN_AGREEMENTS
+        # 替换一个已有范围外函数或重复排除同名重载，均不能靠总数相等蒙混过关。
+        self.assertIn("a.ko", gate.coverage_failures(totals)[0])
+        known = next(iter(gate.KNOWN_EXCLUSIONS))
+        totals.exclusions = [known]
+        self.assertEqual(gate.coverage_failures(totals), [])
+        totals.exclusions.append(known)
+        self.assertTrue(gate.coverage_failures(totals))
+        totals.exclusions = []
+        totals.frontend_unsupported = 1
+        self.assertTrue(gate.coverage_failures(totals))
+
+    def test_new_agreements_cannot_replace_a_file_that_lost_its_comparison(self):
+        added = (f"ownership-shadow: functions={gate.MIN_AGREEMENTS} agree={gate.MIN_AGREEMENTS} "
+                 "divergences=0 out_of_scope=0 frontend_unsupported=0\n")
+        empty = "ownership-shadow: functions=0 agree=0 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        totals, errors = self.run_gate(added=added, missing="ERR", skipped=NOT_COMPARED, gone=empty)
+        self.assertEqual(errors, [])
+        self.assertEqual(totals.agree, gate.MIN_AGREEMENTS)
+        failures = gate.coverage_failures(totals)
+        self.assertEqual([failure.split(":")[0] for failure in failures], ["gone.ko", "missing.ko", "skipped.ko"])
+        self.assertIn("no_report", failures[1])
+        self.assertIn("not_compared", failures[2])
+
+    def test_known_uncompared_files_do_not_exempt_neighbors_or_a_missing_report(self):
+        root = "crates/lang-cli/tests/fixtures/single_file_analysis/"
+        totals, _ = self.run_gate(**{
+            root + "success": NOT_COMPARED,  # 常量单元可成功退出。
+            root + "new": NOT_COMPARED,
+            root + "typed": "ERR",
+            "editors/textmate/tests/highlight": "ERR",
+        })
+        totals.agree = gate.MIN_AGREEMENTS
+        failures = gate.coverage_failures(totals)
+        self.assertEqual([failure.split(":")[0] for failure in failures],
+                         [root + "new.ko", root + "typed.ko"])
+
+    def test_only_diagnostic_backed_early_phase_failures_can_skip_comparison(self):
+        prefix = "crates/lang-frontend/tests/fixtures/"
+        paths = ["phase1/parser-file-fail/new", "phase2/type-fail/new", "phase3/ownership-fail/new"]
+        totals, _ = self.run_gate(**{prefix + path: "ERR\n" + NOT_COMPARED for path in paths},
+                                  **{prefix + "phase1/parser-file-fail/silent": NOT_COMPARED})
+        totals.agree = gate.MIN_AGREEMENTS
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(len(gate.coverage_failures(totals, root)), 4)
+            for path in paths + ["phase1/parser-file-fail/silent"]:
+                sidecar = root / (prefix + path + ".diag")
+                sidecar.parent.mkdir(parents=True, exist_ok=True)
+                sidecar.write_text("L0047\t16\t19\n")
+            failures = gate.coverage_failures(totals, root)
+            self.assertEqual([failure.split(":")[0] for failure in failures],
+                             [prefix + "phase1/parser-file-fail/silent.ko", prefix + paths[2] + ".ko"])
 
     def test_switch_is_set_to_exactly_one(self):
         self.assertEqual(gate.shadow_environment({"KOVEN_OWNERSHIP_SHADOW": "0"})["KOVEN_OWNERSHIP_SHADOW"], "1")

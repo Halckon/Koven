@@ -83,6 +83,23 @@ fn validate_span(span: Span, source_len: usize) -> Result<(), Failure> {
     Ok(())
 }
 
+/// 确认元素只指向独立的容器根。返回操作数覆盖的末端，包含显式 `&` 后面的根名。
+fn validate_element(arg: &Argument, root: TypeClass, allow_marker: bool) -> Result<usize, Failure> {
+    if arg.field.is_some() || arg.receiver || root == TypeClass::Copyable {
+        return Err(Failure::Invalid("元素需要顺序容器根"));
+    }
+    let Some(name) = arg.name else {
+        return Ok(arg.span.end);
+    };
+    // 允许 (xs)[i] 中的根名，显式 & 的诊断区间则只覆盖标记自身。
+    let inside = arg.span.start <= name.start && name.end < arg.span.end;
+    let marked = allow_marker && arg.span.end <= name.start;
+    if name.start >= name.end || (!inside && !marked) {
+        return Err(Failure::Invalid("元素操作数的根名区间无效"));
+    }
+    Ok(arg.span.end.max(name.end))
+}
+
 fn validate_call(
     input: &Input,
     callee: usize,
@@ -131,16 +148,31 @@ fn validate_call(
             .locals
             .get(arg.local)
             .ok_or(Failure::Invalid("invalid argument local"))?;
+        let operand_end = if arg.element.is_some() {
+            if borrowed_field.is_some() {
+                return Err(Failure::Invalid("字段专用调用不接受元素实参"));
+            }
+            if param.mode == Mode::Own && arg.name.is_none() {
+                return Err(Failure::Invalid("元素移出实参缺失容器根名"));
+            }
+            validate_element(arg, input.types[local.ty], param.mode == Mode::Inout)?
+        } else {
+            arg.span.end
+        };
         let ty = if let Some(FieldPlace { field, .. }) = arg.field {
-            // 一级字段实参：Shared/Inout 借用字段，Own 复制 Copyable 字段（不交付）；字段属于根的
-            // 类型，形参取字段类型。
-            if borrowed_field.is_some()
-                || param.mode == Mode::Own
-                    && input.types.get(field.ty) != Some(&TypeClass::Copyable)
+            if borrowed_field.is_some() {
+                return Err(Failure::Invalid("字段专用调用只允许单独指定所借字段"));
+            }
+            // Own 传递一级字段时，只有可复制字段能成功。移出尝试须标在字段名处。
+            if param.mode == Mode::Own
+                && input.types[param.ty] != TypeClass::Copyable
+                && (!matches!(
+                    input.types[param.ty],
+                    TypeClass::PureMoveOnly | TypeClass::LexicalResource
+                ) || input.types[local.ty] == TypeClass::Copyable
+                    || arg.name != Some(arg.span))
             {
-                return Err(Failure::Invalid(
-                    "a field argument borrows a field or copies a Copyable one",
-                ));
+                return Err(Failure::Invalid("移出字段需要移动专属根、字段及其名称区间"));
             }
             if field.owner != local.ty {
                 return Err(Failure::Invalid(
@@ -163,39 +195,36 @@ fn validate_call(
         if ty != param.ty {
             return Err(Failure::Invalid("argument type differs from parameter"));
         }
-        if arg.span.start < previous_end
-            || arg.span.start >= arg.span.end
-            || arg.span.end > span.end
+        if arg.span.start < previous_end || arg.span.start >= arg.span.end || operand_end > span.end
         {
             return Err(Failure::Invalid("invalid argument span or source order"));
         }
-        previous_end = arg.span.end;
+        previous_end = operand_end;
     }
     Ok(())
 }
 
-/// 写入（K5）只落在 Copyable place 上：根的一级字段（字段属于根的类型）或 Copyable 根整值。
-/// 移动专属 place 的写入须回收旧值，整根由 ReplaceFresh/ReplaceFrom 表达。
+/// 写入可以替换字段、容器元素或 Copyable 根整值。移动专属整根由 ReplaceFresh/ReplaceFrom 表达。
 fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Failure> {
     let local = input
         .locals
         .get(place.local)
         .ok_or(Failure::Invalid("invalid write local"))?;
-    // 字段可以是移动专属类型（SPEC-1007）：分量从不单独移出，字段不会单独不可用；整值写入只用于
-    // Copyable 根，移动专属根的赋值走替换操作。
-    match place.field {
-        Some(FieldPlace { field, .. }) if field.owner != local.ty => {
+    if place.element.is_some() {
+        if place.name.is_none() {
+            return Err(Failure::Invalid("元素写入缺失容器根名"));
+        }
+        validate_element(&place, input.types[local.ty], false)?;
+    } else if let Some(FieldPlace { field, .. }) = place.field {
+        if field.owner != local.ty {
             return Err(Failure::Invalid(
                 "written field belongs to a different owner type",
             ));
         }
-        Some(_) => {}
-        None if input.types.get(local.ty) != Some(&TypeClass::Copyable) => {
-            return Err(Failure::Invalid(
-                "a whole-value write targets a Copyable root",
-            ));
-        }
-        None => {}
+    } else if input.types[local.ty] != TypeClass::Copyable {
+        return Err(Failure::Invalid(
+            "a whole-value write targets a Copyable root",
+        ));
     }
     if place.receiver
         || place.span.start < span.start
@@ -221,12 +250,15 @@ fn validate_component(input: &Input, place: Argument, span: Span) -> Result<(), 
             "moved component belongs to a different owner type",
         ));
     }
-    if place.receiver
+    if place.element.is_some()
+        || place.receiver
         || place.span.start < span.start
         || place.span.start >= place.span.end
         || place.span.end > span.end
     {
-        return Err(Failure::Invalid("invalid component span or receiver flag"));
+        return Err(Failure::Invalid(
+            "invalid component span, receiver or element",
+        ));
     }
     Ok(())
 }
@@ -274,11 +306,12 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
     {
         return Err(Failure::Invalid("invalid local type"));
     }
-    // Exclusive 根可整值替换，Shared 根不可；两者都绑定调用者的 place，从入口开放。
+    // Exclusive 根可整值替换，Shared 根不可；Captured 根保留外层绑定可变性以区分 L0134 与 L0135。
     if input.locals.iter().any(|local| match local.root {
         Root::Owned => false,
         Root::Exclusive => !local.mutable || local.scoped,
         Root::Shared => local.mutable || local.scoped,
+        Root::Captured => local.scoped,
     }) {
         return Err(Failure::Invalid("根能力与可变性或寿命不符"));
     }
@@ -304,18 +337,22 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         return Err(Failure::Invalid("存储边界要求已声明的显式寿命局部"));
                     }
                 }
-                Op::Init(id) | Op::Move(id) => {
+                Op::Init(id) | Op::Move(id) | Op::MoveCapture(id) => {
                     if id >= input.locals.len() {
                         return Err(Failure::Invalid("invalid local"));
                     }
                 }
                 Op::ReplaceFresh(id) => {
-                    if !input.locals.get(id).is_some_and(|local| local.mutable) {
+                    if !input
+                        .locals
+                        .get(id)
+                        .is_some_and(|local| local.replaceable())
+                    {
                         return Err(Failure::Invalid("资源替换要求已声明的可变局部"));
                     }
                 }
                 Op::ReplaceFrom { source, to } => {
-                    if source.field.is_some() || source.receiver {
+                    if source.field.is_some() || source.element.is_some() || source.receiver {
                         return Err(Failure::Invalid("资源赋值的 RHS 只能是整个局部"));
                     }
                     let (Some(rhs), Some(target)) =
@@ -323,7 +360,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     else {
                         return Err(Failure::Invalid("资源赋值要求已声明的局部"));
                     };
-                    if !target.mutable || rhs.ty != target.ty {
+                    if !target.replaceable() || rhs.ty != target.ty {
                         return Err(Failure::Invalid("资源赋值要求同类型的可变目标"));
                     }
                     if source.span.start < statement.span.start
@@ -373,7 +410,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     // 两阶段 receiver 是第一个实参，整根的 Inout。
                     if reserved_receiver
                         && !arguments.first().is_some_and(|receiver| {
-                            receiver.field.is_none() && input.callees[callee][0].mode == Mode::Inout
+                            receiver.field.is_none()
+                                && receiver.element.is_none()
+                                && input.callees[callee][0].mode == Mode::Inout
                         })
                     {
                         return Err(Failure::Invalid(
@@ -382,8 +421,8 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                     }
                 }
                 // 借用局部按根记录，由下方的借用局部根表统一校验。
-                Op::BorrowOpen { source, .. } if source.receiver => {
-                    return Err(Failure::Invalid("借用局部的来源不带 receiver 标志"));
+                Op::BorrowOpen { source, .. } if source.receiver || source.element.is_some() => {
+                    return Err(Failure::Invalid("借用局部的来源不带 receiver 或元素标志"));
                 }
                 // 借用局部可借根的一级字段：字段须属于根的类型。
                 Op::BorrowOpen {
@@ -408,6 +447,9 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                 Op::MoveComponent { place, element } => {
                     if element && place.field.is_some() {
                         return Err(Failure::Invalid("a moved element has no field"));
+                    }
+                    if element && place.name.is_some() && place.element_target_root().is_none() {
+                        return Err(Failure::Invalid("invalid moved element root span"));
                     }
                     validate_component(input, place, statement.span)?;
                 }
@@ -453,9 +495,7 @@ pub(crate) fn validate_input(input: &Input) -> Result<(), Failure> {
             "写入、分量移出与逃逸只由 check_flow 检查",
         ));
     }
-    if crate::ownership::has_field_copies(input) {
-        return Err(Failure::Unsupported("字段复制只由 check_flow 检查"));
-    }
+    crate::ownership::validate_own_arguments(input, false)?;
     if crate::ownership::has_reserved_receivers(input) {
         return Err(Failure::Unsupported("两阶段 receiver 只由 check_flow 检查"));
     }
@@ -626,6 +666,33 @@ mod tests {
     }
 
     #[test]
+    fn outer_mutability_does_not_authorize_replacing_a_shared_capture() {
+        let span = Span { start: 0, end: 1 };
+        let source = Argument {
+            local: 1,
+            span,
+            field: None,
+            element: None,
+            receiver: false,
+            name: None,
+        };
+        for op in [Op::ReplaceFresh(0), Op::ReplaceFrom { source, to: 0 }] {
+            let mut input = graph(&[Edge::Return]);
+            input.blocks[0].statements = [Op::Init(0), Op::Init(1), op]
+                .into_iter()
+                .map(|op| Statement { op, span })
+                .collect();
+            input.locals[0].root = Root::Exclusive;
+            assert!(validate_structure(&input).is_ok());
+            input.locals[0].root = Root::Captured;
+            assert!(matches!(
+                validate_structure(&input),
+                Err(Failure::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
     fn block_and_statement_spans_must_fit_source_even_off_path() {
         for span in [Span { start: 7, end: 6 }, Span { start: 8, end: 9 }] {
             let mut input = graph(&[Edge::Return, Edge::Return]);
@@ -727,6 +794,7 @@ mod tests {
             local,
             span: Span { start, end },
             field: None,
+            element: None,
             receiver: false,
             name: None,
         }
@@ -762,6 +830,31 @@ mod tests {
             mode: Mode::Own,
         }]);
         assert!(matches!(validate(input), Err(Failure::Invalid(_))));
+    }
+
+    #[test]
+    fn an_element_operand_cannot_contain_a_second_argument() {
+        let mut receiver = arg(0, 1, 6);
+        receiver.name = Some(Span { start: 1, end: 2 });
+        receiver.element = Some(crate::input::ElementIndex::Unknown);
+        let make = |index| {
+            let mut input = call_graph(0, vec![receiver, index]);
+            input.callees[0][0].mode = Mode::Inout;
+            input.callees[0][1].mode = Mode::Own;
+            input
+        };
+        for index in [arg(1, 1, 2), arg(1, 3, 4), arg(1, 4, 7), arg(1, 5, 6)] {
+            assert!(matches!(
+                validate_input(&make(index)),
+                Err(Failure::Invalid(_))
+            ));
+        }
+        let mut ordinary = make(arg(1, 3, 4));
+        ordinary.callees[0][0].mode = Mode::Shared;
+        assert!(matches!(
+            validate_input(&ordinary),
+            Err(Failure::Invalid(_))
+        ));
     }
 
     #[test]

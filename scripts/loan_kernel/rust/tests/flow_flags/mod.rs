@@ -2,71 +2,17 @@ use super::return_flags::write;
 use super::return_resources::resources;
 use super::{INOUT, OWN, SITE, block, call, input_with_locals};
 use lang_frontend_kernel::Failure;
-use lang_frontend_kernel::cleanup::trace::Disposition::{
-    Move, Overwrite, Own, Return, StorageDead,
-};
-use lang_frontend_kernel::cleanup::{FlowFlagPlan, OwnerResources, dag_flags, flow_flags, trace};
+use lang_frontend_kernel::cleanup::trace::Disposition::{Overwrite, Return, StorageDead};
+use lang_frontend_kernel::cleanup::{FlowFlagPlan, dag_flags, flow_flags, trace};
 use lang_frontend_kernel::input::{Argument, BlockId, Edge, Input, Op, TypeClass};
 use std::collections::{BTreeMap, BTreeSet};
 
-// 只解释计划中的守卫和写入。具体实例由 trace 跟踪，计划的静态来源必须包含它。
+#[path = "../support/flow_paths.rs"]
+mod flow_paths;
+
 fn matches_path(input: &Input, plan: &FlowFlagPlan, path: &[BlockId]) -> bool {
     let events = trace::replay(input, path).unwrap();
-    let mut expected = events
-        .iter()
-        .filter(|e| !matches!(e.disposition, Move | Own { .. }));
-    let mut flags: BTreeMap<_, _> = plan.flags.iter().map(|&owner| (owner, false)).collect();
-    let mut check = |step, statement, kind, slot: &OwnerResources, flags: &BTreeMap<_, bool>| {
-        if !slot.always_owned {
-            match flags.get(&slot.owner) {
-                Some(false) => return true,
-                Some(true) => (),
-                None => return false,
-            }
-        }
-        expected.next().is_some_and(|e| {
-            (e.step, e.statement, e.disposition, e.owner) == (step, statement, kind, slot.owner)
-                && slot.origins.contains(&e.instance.site)
-        })
-    };
-    for (step, &id) in path.iter().enumerate() {
-        let mut writes = plan.writes.get(&id).into_iter().flatten().peekable();
-        let end = input.blocks[id].statements.len();
-        for statement in 0..end {
-            for (kind, actions) in [
-                (Overwrite, &plan.overwrites),
-                (StorageDead, &plan.storage_ends),
-            ] {
-                if let Some(slot) = actions.get(&(id, statement))
-                    && !check(step, statement, kind, slot, &flags)
-                {
-                    return false;
-                }
-            }
-            // 先按旧标志处理当前动作，再按给定顺序提交本语句的写入。回边不重置。
-            while let Some(write) = writes.next_if(|w| w.statement == statement) {
-                let Some(flag) = flags.get_mut(&write.owner) else {
-                    return false;
-                };
-                *flag = write.owned;
-            }
-        }
-        if writes.next().is_some() {
-            return false;
-        }
-        if step + 1 == path.len() {
-            let Some(slots) = plan.returns.get(&id) else {
-                return false;
-            };
-            if !slots
-                .iter()
-                .all(|slot| check(step, end, Return, slot, &flags))
-            {
-                return false;
-            }
-        }
-    }
-    expected.next().is_none()
+    flow_paths::matches_events(input, plan, path, &events)
 }
 
 #[test]
@@ -110,10 +56,8 @@ fn entry_backedge_keeps_the_initial_empty_visit_and_reuses_the_static_site() {
     assert!(!matches_path(&input, &bad, &path));
 }
 
-#[test]
-fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
-    // 首次到达出口时持有入口实例。经过回边后为空，来源集合没有增长。
-    let input = input_with_locals(
+fn consumed_in_loop() -> Input {
+    input_with_locals(
         vec![
             block([Op::Init(0)], Edge::Goto(1)),
             block([], Edge::Branch(2, 3)),
@@ -121,7 +65,13 @@ fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
             block([Op::ReplaceFresh(0), call(OWN, 0)], Edge::Goto(1)),
         ],
         1,
-    );
+    )
+}
+
+#[test]
+fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
+    // 首次到达出口时持有入口实例。经过回边后为空，来源集合没有增长。
+    let input = consumed_in_loop();
     let plan = flow_flags(&input).unwrap();
     assert!(matches_path(&input, &plan, &[0, 1, 2]));
     let path = [0, 1, 3, 1, 3, 1, 2];
@@ -140,6 +90,50 @@ fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
     let mut bad = plan;
     bad.writes.get_mut(&3).unwrap().pop();
     assert!(!matches_path(&input, &bad, &path));
+}
+
+#[test]
+fn bounded_returns_require_the_middle_exit_and_no_additional_lap() {
+    let input = consumed_in_loop();
+    let plan = flow_flags(&input).unwrap();
+    let paths = [
+        vec![0, 1, 2],
+        vec![0, 1, 3, 1, 2],
+        vec![0, 1, 3, 1, 3, 1, 2],
+    ];
+    let mut traces: BTreeMap<_, _> = paths
+        .iter()
+        .map(|p| (p.clone(), trace::replay(&input, p).unwrap()))
+        .collect();
+    // 每条剩余路径都正确，仍不能放过缺失的一轮或混入界外轨迹。
+    let check = |traces: &BTreeMap<_, _>| flow_paths::verify_bounded_returns(&input, &plan, traces);
+    assert_eq!(check(&traces), Ok(()));
+    let one_lap = traces.remove(&paths[1]).unwrap();
+    assert_eq!(check(&traces), Err(Failure::Invalid("missing return path")));
+    traces.insert(paths[1].clone(), one_lap);
+    let extra = vec![0, 1, 3, 1, 3, 1, 3, 1, 2];
+    let events = trace::replay(&input, &extra).unwrap();
+    traces.insert(extra, events);
+    assert_eq!(
+        check(&traces),
+        Err(Failure::Invalid("unexpected return path"))
+    );
+}
+
+#[test]
+fn lexical_drops_cannot_also_be_immediate_releases() {
+    let input = input_with_locals(vec![block([Op::Init(0)], Edge::Return)], 1);
+    let mut plan = flow_flags(&input).unwrap();
+    let traces = trace::all_returns(&input).unwrap();
+    assert_eq!(
+        flow_paths::verify_bounded_returns(&input, &plan, &traces),
+        Ok(())
+    );
+    plan.immediate.returns = plan.returns.clone();
+    assert_eq!(
+        flow_paths::verify_bounded_returns(&input, &plan, &traces),
+        Err(Failure::Invalid("extra immediate release"))
+    );
 }
 
 #[test]
@@ -189,6 +183,7 @@ fn reopened_slots() -> Input {
                             local: 0,
                             span: SITE,
                             field: None,
+                            element: None,
                             receiver: false,
                             name: None,
                         },
@@ -199,6 +194,7 @@ fn reopened_slots() -> Input {
                             local: 0,
                             span: SITE,
                             field: None,
+                            element: None,
                             receiver: false,
                             name: None,
                         },

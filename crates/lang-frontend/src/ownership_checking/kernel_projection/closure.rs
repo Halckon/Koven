@@ -11,7 +11,9 @@ use crate::{
     parser::{Expression, Statement},
     type_checking::{ParameterMode, UnitCallReceiverOrigin},
 };
-use lang_frontend_kernel::input::{Argument, Mode, Op, Parameter, Root, Span, TypeClass};
+use lang_frontend_kernel::input::{
+    Argument, BorrowKind, Mode, Op, Parameter, Root, Span, TypeClass,
+};
 
 /// lambda 对一个外层符号的捕获：首次引用处解析出的值，以及体内是否直接给它赋值（mutating）。
 struct Capture {
@@ -69,6 +71,7 @@ impl Builder<'_> {
                 local,
                 span,
                 field,
+                element: None,
                 receiver,
                 name: None,
             });
@@ -77,7 +80,7 @@ impl Builder<'_> {
     }
 
     /// move lambda 的形成（Guide 07 Move Closure）：Copyable 捕获复制快照（读取），移动专属捕获从
-    /// 源移出；源为借用形参或借用局部时前端报 L0138，报告范围外。闭包值没有 loan。
+    /// 源移出。借用形参等已跟踪的非拥有根报 L0138，无法建槽的来源仍报告范围外。
     pub(super) fn form_move_lambda(&mut self, expr: ExpressionId) -> Result<(), String> {
         let captures = self.captures(expr)?;
         if captures.iter().any(|capture| capture.exclusive) {
@@ -96,7 +99,7 @@ impl Builder<'_> {
                 {
                     self.read(local, at);
                 }
-                Val::Place(local, at) => self.push(Op::Move(local), at),
+                Val::Place(local, at) => self.push(Op::MoveCapture(local), at),
                 _ => return Err("general: move lambda captures a borrowed value".into()),
             }
         }
@@ -369,10 +372,6 @@ impl Builder<'_> {
         let roots: Vec<UnitSymbolId> = captures.iter().map(|capture| capture.symbol).collect();
         let shared = captures.iter().any(|capture| !capture.exclusive);
         self.check_closure_uses(symbol, shared)?;
-        let hold = ClosureHold {
-            roots,
-            declared: span.start,
-        };
         // 逃逸位置由 `escape` 检查。
         self.borrowed_closures.push(symbol);
         let scope = self.scopes.len() - 1;
@@ -389,21 +388,30 @@ impl Builder<'_> {
                         field: None,
                         // 捕获按整根持有，与前端相同。
                         deep: false,
-                        closure: Some(hold.clone()),
+                        closure: Some(ClosureHold {
+                            roots: roots.clone(),
+                            declared: span.start,
+                            exclusive: capture.exclusive,
+                        }),
                     });
                     let source = Argument {
                         local,
                         span: at,
                         field: None,
+                        element: None,
                         receiver: false,
-                        name: None,
+                        name: Some(at),
                     };
-                    let exclusive = capture.exclusive;
+                    let kind = if capture.exclusive {
+                        BorrowKind::Exclusive
+                    } else {
+                        BorrowKind::Shared
+                    };
                     self.push(
                         Op::BorrowOpen {
                             borrow,
                             source,
-                            exclusive,
+                            kind,
                         },
                         span,
                     );

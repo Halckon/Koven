@@ -5,8 +5,8 @@
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::graph;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root,
+    Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -31,6 +31,7 @@ fn component(field: Option<FieldPlace>, element: bool, start: usize) -> Op {
                 end: start + 3,
             },
             field,
+            element: None,
             receiver: false,
             name: None,
         },
@@ -126,11 +127,12 @@ fn an_unavailable_root_is_reported_first() {
 fn a_held_borrow_conflicts_first() {
     let open = |field| Op::BorrowOpen {
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: Argument {
             local: 0,
             span: Span { start: 11, end: 12 },
             field,
+            element: None,
             receiver: false,
             name: None,
         },
@@ -197,4 +199,25 @@ fn a_moved_element_has_no_field() {
         check_flow(input(Root::Owned, vec![component(Some(place()), true, 11)])),
         Err(Failure::Invalid(_))
     ));
+}
+
+#[test]
+fn an_element_root_name_must_be_a_nonempty_prefix_of_the_index() {
+    let make = |name| {
+        let mut element = component(None, true, 21);
+        if let Op::MoveComponent { place, .. } = &mut element {
+            place.name = Some(name);
+        }
+        input(Root::Owned, vec![Op::Move(0), element])
+    };
+    let root = Span { start: 21, end: 22 };
+    assert!(matches!(check_flow(make(root)), Err(Failure::Reject {
+        code: "MOVE_UNAVAILABLE", span, ..
+    }) if span == root));
+    for (start, end) in [(21, 21), (22, 23), (21, 24), (21, 25)] {
+        assert!(matches!(
+            check_flow(make(Span { start, end })),
+            Err(Failure::Invalid(_))
+        ));
+    }
 }

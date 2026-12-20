@@ -147,6 +147,7 @@ fn synchronous_borrows_end_on_each_iteration_and_owned_arguments_stay_consumed()
                     end: start + 1,
                 },
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             })
@@ -324,6 +325,7 @@ fn synchronous_calls_match_borrow_origins_and_normal_return_lifetimes() {
                         end: start + 1,
                     },
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 }
@@ -492,6 +494,7 @@ fn equal_source_sites_choose_the_same_diagnostic_on_either_branch_order() {
             local: 0,
             span: site,
             field: None,
+            element: None,
             receiver: false,
             name: None,
         }],
@@ -554,6 +557,7 @@ fn loop_availability_replays_the_pinned_compiler_fixture_locations() {
                     local: 1,
                     span: site(context, arg),
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 }],
