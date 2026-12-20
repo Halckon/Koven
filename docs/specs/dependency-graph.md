@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 894 份"))
+ARCH(("已完成<br/>archive 895 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -25,7 +25,6 @@ subgraph Gactive["现行 active"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
-  S1070["S1070<br/>V2 布尔短路右侧的资源交付"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -65,7 +64,6 @@ ARCH --> S1031
 ARCH --> S1032
 ARCH --> S1033
 ARCH --> S1034
-ARCH --> S1070
 ```
 
 ## 节点链接
@@ -87,7 +85,6 @@ ARCH --> S1070
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](active/1033-net3-scoped-ipv6.md) |
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](active/1044-net3-remaining-timeouts.md) |
-| SPEC-1070 | active | [1070-v2-short-circuit-delivery.md](active/1070-v2-short-circuit-delivery.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -96,4 +93,4 @@ ARCH --> S1070
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（894 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（895 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
