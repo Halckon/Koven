@@ -293,8 +293,7 @@ ok\n";
 /// connect／accept 不经这些调用）。SPEC-1044：UDP 发送的非正时长（含空区间）同样不 sendto／send。SPEC-1045：
 /// 带时限解析与 connectHost 的非正时长（以及先于时限的主机名规则）不起线程、不调用 getaddrinfo。
 /// 两次 getsockname 来自监听器和 UDP 显式 localAddr。发送目标地址族不符时不能再查询宿主。
-const NONPOSITIVE_TRACE: &str =
-    "trace clock=0 socket=4 getsockname=2 poll=1 recv=0 send=0 sendto=0 recvmsg=0 getaddrinfo=0 thread=0\n";
+const NONPOSITIVE_TRACE: &str = "trace clock=0 socket=4 getsockname=2 poll=1 recv=0 send=0 sendto=0 recvmsg=0 getaddrinfo=0 thread=0\n";
 
 fn run(name: &str, body: &str) -> (std::process::Output, u128) {
     let temporary = TestDirectory::create();
