@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，942 份）"]
+subgraph Garchive["已完成（archive，943 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -951,6 +951,7 @@ subgraph Garchive["已完成（archive，942 份）"]
   S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
   S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
   S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
+  S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2524,6 +2525,7 @@ S1044 --> S1045
 S1123 --> S1124
 S1124 --> S1125
 S1125 --> S1126
+S1126 --> S1127
 ```
 
 ## 节点链接
@@ -3472,6 +3474,7 @@ S1125 --> S1126
 | SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
 | SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
 | SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
+| SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

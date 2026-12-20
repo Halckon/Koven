@@ -6,7 +6,7 @@
   </defs>
   <rect width="82464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，942 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，943 份）</text>
   <rect x="79848" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="79988" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1568,6 +1568,7 @@
   <path d="M 13380 312 C 13380 344, 9156 344, 9156 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9156 468 C 9156 500, 4932 500, 4932 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 624 C 4932 656, 3876 656, 3876 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3876 780 C 3876 812, 3612 812, 3612 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5689,4 +5690,9 @@
   <text x="3876" y="729" text-anchor="middle" font-size="13">PureMoveOnly 立</text>
   <text x="3876" y="747" text-anchor="middle" font-size="13">即释放与 return_fl</text>
   <text x="3876" y="765" text-anchor="middle" font-size="13">ags 投影不变量验证</text>
+  <rect x="3492" y="844" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="867" text-anchor="middle" font-size="13">SPEC-1127</text>
+  <text x="3612" y="885" text-anchor="middle" font-size="13">receiver 与 ret</text>
+  <text x="3612" y="903" text-anchor="middle" font-size="13">urn_origin 全组合</text>
+  <text x="3612" y="921" text-anchor="middle" font-size="13">有界穷举规格验证</text>
 </svg>

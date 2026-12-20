@@ -1180,3 +1180,4 @@
 - [SPEC-1124](1124-v2-cleanup-summary-and-trace-soundness.md)：`lang-frontend-kernel` cleanup 返回汇总与 trace 实例守恒可靠性验证
 - [SPEC-1125](1125-v2-kernel-cfg-differential-and-flags.md)：`lang-frontend-kernel` 确定性 CFG 差分与运行时标志机模拟验证
 - [SPEC-1126](1126-v2-immediate-release-and-return-flags.md)：`PureMoveOnly` 立即释放与 `return_flags` 投影不变量验证
+- [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
