@@ -89,11 +89,12 @@ impl Projection {
             let skipped = failed_capture.is_some_and(|at| {
                 formed.start <= at.start && at.end <= formed.end && (!lambda.looped || first_round)
             });
-            (body, skipped, Some(formed))
+            (body, skipped, Some(formed), &lambda.projection.replacements)
         });
         let mut first: Option<(usize, bool, Failure)> = None;
         let mut target_rhs: Option<Span> = None;
-        for (verdict, unchecked, formed) in std::iter::once((outer, false, None)).chain(lambdas) {
+        let outer = (outer, false, None, &self.replacements);
+        for (verdict, unchecked, formed, replacements) in std::iter::once(outer).chain(lambdas) {
             // 循环中的拒绝按前端的报告次序取位置（SPEC-0978），判定与 check_flow 相同。
             match verdict {
                 Ok(()) => {}
@@ -106,19 +107,15 @@ impl Projection {
                         span.start
                     };
                     let earlier = first.as_ref().is_none_or(|(old, _, _)| at < *old);
-                    // 外层先于体。仅当当前首错确是该形成处所在赋值的目标时让位。
-                    let in_rhs = target_rhs
-                        .zip(formed)
-                        .is_some_and(|(rhs, at)| rhs.start <= at.start && at.end <= rhs.end);
+                    // 外层先于体，父体先于嵌套体。仅当当前首错确是该形成处所在赋值的目标时让位。
+                    let in_rhs = target_rhs.zip(formed).is_some_and(|(rhs, formed)| {
+                        rhs.start <= formed.start && formed.end <= rhs.end
+                    });
                     if earlier || in_rhs {
                         let from_outer = formed.is_none();
-                        target_rhs = from_outer
-                            .then(|| {
-                                self.replacements.iter().find_map(|&(name, rhs)| {
-                                    (code == "LOAN_CONFLICT" && name == span).then_some(rhs)
-                                })
-                            })
-                            .flatten();
+                        target_rhs = replacements.iter().find_map(|&(name, rhs)| {
+                            (code == "LOAN_CONFLICT" && name == span).then_some(rhs)
+                        });
                         first = Some((at, from_outer, reject));
                     }
                 }

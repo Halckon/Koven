@@ -239,12 +239,12 @@ impl Builder<'_> {
             }
             match node.payload() {
                 Expression::This => return Ok(true),
-                Expression::Name
-                    if self
-                        .captured_symbol(id, span)?
-                        .is_some_and(|symbol| !known.contains(&symbol)) =>
-                {
-                    return Ok(true);
+                Expression::Name => {
+                    if let Some(symbol) = self.captured_symbol(id, span)?
+                        && !known.contains(&symbol)
+                    {
+                        return Ok(true);
+                    }
                 }
                 _ => {}
             }

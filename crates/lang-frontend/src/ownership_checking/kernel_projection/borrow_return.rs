@@ -747,7 +747,8 @@ impl Builder<'_> {
     }
 
     /// 普通借用实参限于直线函数。局部返回另允许显式 return 和两个出口均可达的名称条件。
-    /// 其余条件、穷尽 when 及循环的投影可能多出到达局部返回的边。第二项排除含 lambda 的函数体。
+    /// 其余条件、穷尽 when 及循环的投影可能多出到达局部返回的边。
+    /// 返回 `(straight, straight && !has_lambda)`。
     pub(super) fn straight_function(&self, allow_returns: bool) -> Result<(bool, bool), String> {
         let within = |inner: crate::source::Span| {
             self.span.start <= inner.start() && inner.end() <= self.span.end

@@ -83,7 +83,7 @@ impl Builder<'_> {
     }
 
     /// move lambda 的形成（Guide 07 Move Closure）：Copyable 捕获复制快照（读取），移动专属捕获从
-    /// 源移出。借用形参等已跟踪的非拥有根报 L0138，无法建槽的来源仍报告范围外。
+    /// 源移出。Borrow 与 Inout 形参的移动由内核报 MOVE_BORROWED，借用形参等已跟踪非拥有根报 L0138。
     pub(super) fn form_move_lambda(&mut self, expr: ExpressionId) -> Result<(), String> {
         let captures = self.captures(expr)?;
         if captures.iter().any(|capture| capture.exclusive) {

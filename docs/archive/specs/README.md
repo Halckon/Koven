@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
+- [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
+- [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
+- [SPEC-1045](1045-net3-resolve-timeout.md)：NET3 主机名解析超时；带时限 `SocketAddr.resolve` 与 `connectHost` 解析段共用截止时间（Guide v0.99，PR #930）。
 - [SPEC-1051](1051-nullable-string-when.md)：可空 String 的多分支 when 与比较清理。
 - [SPEC-1050](1050-view-map-initializer.md)：同步列表初始化器中的 View.map 与视图捕获边界。
 - [SPEC-1047](1047-v1-value-and-io.md)：可空标量相等、文件写入错误、浮点进程入口和运行目录的定向验收。
@@ -294,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 960 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 967 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

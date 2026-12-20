@@ -19,6 +19,7 @@ mod field_arg;
 mod intrinsic;
 mod lambda_body;
 mod producer;
+mod query;
 mod reservation;
 mod selection;
 mod unselected;

@@ -235,7 +235,10 @@ impl Projection {
     pub(in super::super) fn prove_selected_conflicts(&mut self, site: Site) -> Result<(), String> {
         if !self.bodies.is_empty()
             || self.lambdas.len() != 2
-            || self.lambdas.iter().any(|l| !l.projection.lambdas.is_empty())
+            || self
+                .lambdas
+                .iter()
+                .any(|l| !l.projection.lambdas.is_empty())
         {
             return Err(UNPROVEN.into());
         }
