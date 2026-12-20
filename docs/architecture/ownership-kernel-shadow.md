@@ -4,6 +4,15 @@
 
 [ADR-0048](../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md)：`ownership_checking::kernel_projection` 把已通过名称与类型检查的顶层函数投影为 `lang-frontend-kernel` 的输入，无法证明的形态返回范围外原因；`kernel_projection::shadow` 在前端所有权检查取走 typed 产物之前算出内核结果，再与前端已产出的诊断按函数对照（一致、静默丢失、内核更严、区间不同、内核失败、范围外、前端不支持）。前端仍是唯一判定者：对照结果不产生诊断。CLI 仅在 `KOVEN_OWNERSHIP_SHADOW=1` 时运行对照，在 stderr 输出文本报告（`--message-format=json` 下同样是文本行，不是 JSON 记录）；标准源码按逻辑路径与内嵌文本识别并排除。常量单元、未走到普通所有权检查的单元报告为未对照；词法、语法或装配阶段即失败的输入不输出报告。报告基于名称 snapshot 上最后一次普通所有权检查；`build`/`run` 选中入口后的 process display 补全重检不参与对照；`kovenc test` 在发现阶段和为每个测试生成目标时各做一次前端检查，开关开启时每次都输出一份报告（N 个测试共 N+1 份，内容相同）；投影成功而内核判为不支持或无效即“内核失败”（`kernel-failed`），计为分歧。离线语料对照 `scripts/loan_kernel/phase2_replay` 复用同一投影。
 
+## 跨线程闭包实参
+
+[直接交付的 move 闭包](../archive/specs/1067-v1-thread-capture-shadow.md)按调用绑定区分线程边界。
+投影先对实际捕获生成读取或移动，再把捕获来源的 Transferable 能力及整个实参区间交给
+`Op::ThreadCapture`。未跟踪的只读 Copyable 捕获用代理槽传递能力。内核只检查可达交付，
+保留形成错误，不重新读取已移出的槽。
+`Projection::check` 按闭包嵌套层级合并判定。捕获形成失败时不选该闭包体内的拒绝，
+闭包体失败时优先于交付错误。交付拒绝保留实参区间和透明分组。
+
 ## 实现与测试位置
 
 | 位置 | 内容 |

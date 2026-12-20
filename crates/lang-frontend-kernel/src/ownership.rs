@@ -76,6 +76,7 @@ impl FlowState {
         let valid = match op {
             Op::StorageLive(id) => self.storage[*id] == Availability::Empty,
             Op::StorageDead(id) | Op::Init(id) | Op::ReplaceFresh(id) | Op::Move(id) => open(*id),
+            Op::ThreadCapture { local, .. } => open(*local),
             Op::Transfer { from, to } | Op::BindOwn { from, to } => open(*from) && open(*to),
             Op::ReplaceFrom { source, to } => open(source.local) && open(*to),
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
@@ -157,7 +158,7 @@ fn visit_block(
     let checking = pass != FlowPass::Propagate;
 
     let mut needs_witness = false;
-    // 本块中已报告拒绝的语句（见下方写入的右值规则）。
+    // 本块中已报告拒绝的语句（见下方右值与捕获形成规则）。
     let rejected = RefCell::new(Vec::new());
     for (index, stmt) in block.statements.iter().enumerate() {
         let mut emit = |event| {
@@ -173,7 +174,8 @@ fn visit_block(
         // 右值求值中已有拒绝的赋值，前端不再检查其目标（`finish_assignment`）：右值的操作在写入之前、
         // 位于赋值语句区间之内，同块中这样的语句被拒绝时跳过这次写入；写入不改变状态（SPEC-1007）。
         // 右值跨块（`if` 表达式）时不追溯。
-        if let Op::Write(_) = stmt.op
+        // 同理，若实参内已有捕获形成失败，则不再按更靠前的整个实参区间报跨线程交付错误。
+        if matches!(stmt.op, Op::Write(_) | Op::ThreadCapture { .. })
             && rejected.borrow().iter().any(|&earlier| {
                 let inner = block.statements[earlier].span;
                 stmt.span.start <= inner.start && inner.end <= stmt.span.end
@@ -334,6 +336,14 @@ fn visit_block(
             }
             // 已在上方判定并跳过。
             Op::MoveComponent { .. } | Op::Escape(_) => {}
+            Op::ThreadCapture {
+                local,
+                transferable,
+            } => {
+                if !transferable {
+                    emit(Rejected((stmt.span, *local, "NON_TRANSFERABLE", None)));
+                }
+            }
             Op::Write(place) => {
                 if slots[place.local] != Availability::Present {
                     emit(Rejected((
@@ -467,9 +477,9 @@ pub(crate) fn validate_flow_input(input: &Input) -> Result<(), Failure> {
     if borrows::has_borrow_ops(input) {
         return Err(Failure::Unsupported("借用局部只由 check_flow 检查"));
     }
-    if has_writes(input) {
+    if has_writes_or_checks(input) {
         return Err(Failure::Unsupported(
-            "写入、分量移出与逃逸只由 check_flow 检查",
+            "写入、分量移出、逃逸与跨线程捕获只由 check_flow 检查",
         ));
     }
     if has_field_copies(input) {
@@ -497,12 +507,12 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
     (input.locals[local].root != Root::Owned && !copyable(input, local)).then_some((local, at))
 }
 
-/// 输入是否含写入（K5）。只有 `check_flow` 支持，其余分析入口报告范围外。
-pub(crate) fn has_writes(input: &Input) -> bool {
+/// 写入、分量移出与闭包交付检查只由 `check_flow` 支持，其余分析入口报告范围外。
+pub(crate) fn has_writes_or_checks(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(
             s.op,
-            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_)
+            Op::Write(_) | Op::MoveComponent { .. } | Op::Escape(_) | Op::ThreadCapture { .. }
         )
     })
 }
