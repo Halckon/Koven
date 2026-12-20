@@ -189,6 +189,18 @@ pub(crate) fn admits_code_point_form(
         )
 }
 
+/// Type pairs representable by the checked scalar conversion instruction.
+///
+/// Both the aborting and nullable source forms lower to that instruction.
+/// This only checks the endpoint types: syntax-specific admission (including
+/// code-point forms) and the choice of failure edge remain separate.
+#[must_use]
+pub fn admits_checked_numeric_representation(source: BuiltinType, target: BuiltinType) -> bool {
+    let kind = IntegerOperationKind::CheckedConvert;
+    admits_numeric_operation(source, kind, Some(target))
+        || admits_code_point_form(source, kind, target)
+}
+
 pub(crate) fn is_integer_builtin(builtin: BuiltinType) -> bool {
     matches!(
         builtin,

@@ -5,9 +5,9 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitSymbolId,
     ownership_checking::UnitShortCircuitRhs,
-    parser::{BinaryOperator, Expression, PrefixOperator, Statement},
+    parser::{BinaryOperator, Expression, Item, PrefixOperator, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeKind},
+    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitStatementId, UnitTypeKind},
 };
 
 use super::super::{Checker, RefineInputs, accepts_with_loop_route};
@@ -325,6 +325,21 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn expression_may_continue(&self, expression: ExpressionId) -> bool {
+        if self
+            .inputs
+            .typed
+            .constructor_return_operand(self.id(expression))
+            .is_some()
+        {
+            return false;
+        }
+        self.inputs
+            .typed
+            .expression_falls_through(self.id(expression))
+            != Some(false)
+    }
+
     /// A Boolean leaf may take either normal edge unless the frontend proved it exits.
     pub(in crate::ssa::refine::subset) fn condition_outcomes(
         &self,
@@ -380,6 +395,34 @@ impl Checker<'_, '_> {
             | Statement::LambdaBody { elements } => elements
                 .iter()
                 .all(|&element| self.statement_may_continue(element)),
+            Statement::While {
+                condition, body, ..
+            } if self.inputs.typed.constructor_while_returns(
+                UnitStatementId::new(self.inputs.source_unit, statement),
+                self.id(*condition),
+                UnitStatementId::new(self.inputs.source_unit, *body),
+                self.inputs.scope_span(),
+            ) =>
+            {
+                false
+            }
+            Statement::Loop { .. } | Statement::While { .. } => {
+                self.inputs
+                    .typed
+                    .loop_falls_through(UnitStatementId::new(self.inputs.source_unit, statement))
+                    != Some(false)
+            }
+            Statement::LocalVariable { declaration } => {
+                let Ok(item) = self.inputs.parsed.ast().items().get(*declaration) else {
+                    return true;
+                };
+                match item.payload() {
+                    Item::Variable { initializer, .. } => {
+                        self.expression_may_continue(*initializer)
+                    }
+                    _ => true,
+                }
+            }
             Statement::Expression { expression } => {
                 if self
                     .expression_type(*expression)

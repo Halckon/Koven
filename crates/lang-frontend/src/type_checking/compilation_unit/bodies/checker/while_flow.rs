@@ -10,6 +10,7 @@ pub(super) struct PendingLoopExits {
     breaks: Option<BTreeSet<FlowKey>>,
     // Ordinary completion keeps branches whose absence requires value folding.
     ordinary_break: bool,
+    ordinary_continue: bool,
     suppress_ordinary_break: bool,
     continues: BTreeSet<FlowKey>,
 }
@@ -17,6 +18,7 @@ pub(super) struct PendingLoopExits {
 pub(super) struct LoopCompletion {
     pub(super) pending_exit: bool,
     pub(super) falls_through: bool,
+    pub(super) body_has_no_loop_successor: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -203,8 +205,11 @@ impl BodyChecker<'_> {
         jump: LoopJump,
     ) {
         if let Some(exits) = self.pending_loop_exits.last_mut() {
-            if matches!(jump, LoopJump::Break) && !exits.suppress_ordinary_break {
-                exits.ordinary_break = true;
+            if !exits.suppress_ordinary_break {
+                match jump {
+                    LoopJump::Break => exits.ordinary_break = true,
+                    LoopJump::Continue => exits.ordinary_continue = true,
+                }
             }
             if self.body_path_reachable {
                 self.unreachable_loop_jumps.remove(&expression);
@@ -438,6 +443,10 @@ impl BodyChecker<'_> {
             return Ok(LoopCompletion {
                 pending_exit,
                 falls_through: ordinary_exhausts || exits.ordinary_break,
+                body_has_no_loop_successor: ordinary_enters
+                    && !result.falls_through
+                    && !exits.ordinary_break
+                    && !exits.ordinary_continue,
             });
         }
     }

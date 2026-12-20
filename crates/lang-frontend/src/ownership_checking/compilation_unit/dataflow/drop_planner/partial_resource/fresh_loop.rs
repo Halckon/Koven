@@ -53,6 +53,7 @@ struct PeerBirth {
     root: UnitSymbolId,
     formation: UnitExpressionId,
     marker: Span,
+    precedes_carrier: bool,
     value: Option<OwnedValue>,
 }
 
@@ -151,47 +152,62 @@ impl Watch {
         let [first, second, rest @ ..] = elements.as_slice() else {
             return None;
         };
-        let (declaration, split, tail, peer) = if expression(*second).is_some() {
-            (*first, *second, rest, None)
+        let (split, tail, second_birth) = if expression(*second).is_some() {
+            (*second, rest, None)
         } else if checker.mixed_loop.is_some() {
             let [split, tail @ ..] = rest else {
                 return None;
             };
-            let (root, formation, _, marker) = resource_birth(*first)?;
-            (
-                *second,
-                *split,
-                tail,
-                Some(PeerBirth {
-                    root,
-                    formation,
-                    marker,
-                    value: None,
-                }),
-            )
+            (*split, tail, Some(resource_birth(*second)?))
         } else {
             return None;
         };
-        let (root, formed, resource, marker) = resource_birth(declaration)?;
-        if peer.as_ref().is_some_and(|peer| {
-            peer.root == root
-                || checker.typed.symbol_type(peer.root) != Some(resource)
-                || peer.formation == formed
-                || peer.marker.source_id() != marker.source_id()
-                || peer.marker.start() >= marker.start()
-        }) {
-            return None;
-        }
+        let first_birth = resource_birth(*first)?;
         let control = checker.unit_expression(expression(split)?);
         let split_expression = ast.expressions().get(control.expression()).ok()?.payload();
         let Expression::If {
             condition: selected,
-            else_branch: Some(_),
+            then_branch,
+            else_branch: Some(else_branch),
             ..
         } = split_expression
         else {
             return None;
         };
+        let arms = [*then_branch, *else_branch];
+        let ((root, formed, resource, _), peer, paired_site) =
+            if let Some(second_birth) = second_birth {
+                let first_site = retained_callback::find_site(checker, arms, first_birth.0);
+                let second_site = retained_callback::find_site(checker, arms, second_birth.0);
+                let (carrier, spectator, precedes_carrier, site) = match (first_site, second_site) {
+                    (Some(site), None) => (first_birth, second_birth, false, site),
+                    (None, Some(site)) => (second_birth, first_birth, true, site),
+                    _ => return None,
+                };
+                let (peer_root, peer_formation, peer_resource, peer_marker) = spectator;
+                if peer_root == carrier.0
+                    || peer_resource != carrier.2
+                    || peer_formation == carrier.1
+                    || peer_marker.source_id() != carrier.3.source_id()
+                    || peer_marker.start() == carrier.3.start()
+                    || (peer_marker.start() < carrier.3.start()) != precedes_carrier
+                {
+                    return None;
+                }
+                (
+                    carrier,
+                    Some(PeerBirth {
+                        root: peer_root,
+                        formation: peer_formation,
+                        marker: peer_marker,
+                        precedes_carrier,
+                        value: None,
+                    }),
+                    Some(site),
+                )
+            } else {
+                (first_birth, None, None)
+            };
         if checker
             .typed
             .expression_type(checker.unit_expression(*selected))
@@ -223,14 +239,7 @@ impl Watch {
         let callback_site = if checker.mixed_loop.is_some()
             && expected.is_some_and(|guard| guard.role == TransferExit::Continue)
         {
-            match split_expression {
-                Expression::If {
-                    then_branch,
-                    else_branch: Some(else_branch),
-                    ..
-                } => retained_callback::find_site(checker, [*then_branch, *else_branch], root),
-                _ => None,
-            }
+            paired_site.or_else(|| retained_callback::find_site(checker, arms, root))
         } else {
             None
         };
@@ -266,13 +275,17 @@ impl Watch {
     fn callback_values<'a>(&self, state: &'a ValueState) -> Option<&'a OwnedValue> {
         match (self.peer.as_ref(), state.values.as_slice()) {
             (None, [root]) if root.symbol == self.root => Some(root),
-            (Some(peer), [spectator, root])
-                if root.symbol == self.root
+            (Some(peer), [first, second]) => {
+                let (spectator, root) = if peer.precedes_carrier {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                (root.symbol == self.root
                     && peer.value.as_ref().is_some_and(|expected| {
                         retained_callback::same_live_value(spectator, expected)
-                    }) =>
-            {
-                Some(root)
+                    }))
+                .then_some(root)
             }
             _ => None,
         }
@@ -324,7 +337,7 @@ impl Watch {
                 return;
             };
             if !callback
-                || candidate.original_rank != 1
+                || candidate.original_rank != usize::from(peer.precedes_carrier)
                 || !self
                     .callback_values(&states[1 - candidate.absent_arm])
                     .is_some_and(|root| {
