@@ -9,6 +9,10 @@ mod call_loans;
 mod cleanup_input;
 #[path = "../../rust/tests/support/flow_paths.rs"]
 mod flow_paths;
+#[path = "resource_trace/guard.rs"]
+mod guard;
+#[path = "call_graph/guarded.rs"]
+mod guarded;
 #[allow(dead_code)]
 mod host;
 #[path = "resource_trace/iteration.rs"]
@@ -70,23 +74,23 @@ fn check_paths(
     }
     let loans = conditional::reference(&body, graph)?;
     let input = &cleanup.input;
+    let guarded = graph.blocks.iter().filter(|b| b.guard.is_some()).count() == 2;
     if input.entry != graph.entry
         || input.blocks.len() != graph.blocks.len()
-        || cleanup.traces.len() != 2
+        || cleanup.traces.len() != if guarded { 4 } else { 2 }
+        || (guarded
+            && (input.locals.iter().any(|local| local.mutable)
+                || cleanup.declarations.len() != 2
+                || input.callees.len() != 2))
+        || cleanup.reachable.is_some() != guarded
+        || cleanup.reachable.as_ref().is_some_and(|paths| {
+            paths.len() != loans.paths.len() || !loans.paths.iter().all(|p| paths.contains(p))
+        })
         || !cleanup.moves().eq(loans.calls.moves())
     {
         return Err("A06: different paths or static handoffs".into());
     }
     let entry = &input.blocks[input.entry];
-    if !matches!(entry.edge, Edge::Branch(a, b) if [a, b] == [loans.paths[0][1], loans.paths[1][1]])
-        || graph.blocks[graph.entry]
-            .steps
-            .last()
-            .map(|s| host::bytes(s.span))
-            != Some(entry.span)
-    {
-        return Err("A06: different guard or arm order".into());
-    }
     if entry.statements.len() != loans.slots.len() || input.locals.len() != loans.slots.len() {
         return Err("A06: different entry owner".into());
     }
@@ -118,13 +122,28 @@ fn check_paths(
             occurrence: 1,
         },
     };
-    let mut moves = loans.calls.moves();
-    for path in &loans.paths {
-        let arm = path[1];
-        let mut expected = Vec::new();
-        let mut live = vec![true; loans.slots.len()];
-        let mut statements = input.blocks[arm].statements.iter();
-        for step in &graph.blocks[arm].steps {
+    // 已按源码比对静态交付序列。按调用点逐块核销，块号重排不能改变交付顺序。
+    let mut moves: BTreeMap<_, _> = loans.calls.moves().map(|m| (m.0, m)).collect();
+    let mut handoffs = vec![vec![]; graph.blocks.len()];
+    for (id, source) in graph.blocks.iter().enumerate() {
+        let block = &input.blocks[id];
+        let same_edge = match (source.edge, block.edge) {
+            (Edge::Return, Edge::Return) => true,
+            (Edge::Goto(a), Edge::Goto(b)) => a == b,
+            (Edge::Branch(a, b), Edge::Branch(c, d)) => {
+                (a, b) == (c, d)
+                    && source.steps.last().map(|s| host::bytes(s.span)) == Some(block.span)
+            }
+            _ => false,
+        };
+        if !same_edge {
+            return Err("A06: different guard or arm order".into());
+        }
+        if id == graph.entry {
+            continue;
+        }
+        let mut statements = block.statements.iter();
+        for step in &source.steps {
             let Kind::Call(call) = &step.kind else {
                 continue;
             };
@@ -137,22 +156,34 @@ fn check_paths(
                 statements
                     .next()
                     .ok_or("A06: missing call on selected arm")?,
-                moves.next().ok_or("A06: missing arm handoff")?,
+                moves.remove(&step.id).ok_or("A06: missing arm handoff")?,
                 &loans.slots,
             )?;
-            if !live[owner] {
-                return Err("A06: duplicate arm handoff".into());
-            }
-            live[owner] = false;
-            expected.push(event(
-                owner,
-                1,
-                expected.len(),
-                Disposition::Own { argument: 0 },
-            ));
+            handoffs[id].push(owner);
         }
         if statements.next().is_some() {
             return Err("A06: extra handoff on selected arm".into());
+        }
+    }
+    if !moves.is_empty() {
+        return Err("A06: extra static handoff".into());
+    }
+    for path in &loans.paths {
+        let mut expected = Vec::new();
+        let mut live = vec![true; loans.slots.len()];
+        for (step, &block) in path.iter().enumerate() {
+            for (statement, &owner) in handoffs[block].iter().enumerate() {
+                if !live[owner] {
+                    return Err("A06: duplicate arm handoff".into());
+                }
+                live[owner] = false;
+                expected.push(event(
+                    owner,
+                    step,
+                    statement,
+                    Disposition::Own { argument: 0 },
+                ));
+            }
         }
         let exit = path.len() - 1;
         let block = &input.blocks[path[exit]];
@@ -161,7 +192,7 @@ fn check_paths(
         {
             return Err("A06: different return site".into());
         }
-        let end = if exit == 1 { expected.len() } else { 0 };
+        let end = handoffs[path[exit]].len();
         for (owner, retained) in live.into_iter().enumerate().rev() {
             if retained {
                 expected.push(event(owner, exit, end, Disposition::Return));
@@ -614,7 +645,7 @@ fn short_circuit_initializer_rejects_computed_sources_and_reused_control() -> Re
 }
 
 #[test]
-fn a_short_circuit_handoff_has_no_linear_loan_or_cleanup_witness() -> Result<(), String> {
+fn a_short_circuit_guard_has_no_linear_loan_witness() -> Result<(), String> {
     for op in ["&&", "||"] {
         let text = CONDITIONAL.replace("if (flag)", &format!("if (flag {op} take(unrelated))"))
             + "\nfun take(own item: Resource): Boolean = true\n";
@@ -626,8 +657,8 @@ fn a_short_circuit_handoff_has_no_linear_loan_or_cleanup_witness() -> Result<(),
                 call_loans::reference(&body, &graph).err().as_deref(),
                 Some("B05: unsupported control flow")
             );
-            assert!(conditional::reference(&body, &graph).is_err(), "{op}");
-            assert!(call_cleanup::lower(unit, "atJoin").is_err(), "{op}");
+            conditional::reference(&body, &graph)?;
+            call_cleanup::lower(unit, "atJoin")?.resolve_bindings()?;
             Ok(())
         })?;
     }

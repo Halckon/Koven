@@ -5,6 +5,8 @@ mod call_loans;
 #[allow(dead_code)]
 #[path = "baseline/compare.rs"]
 mod compare;
+#[path = "call_graph/guarded.rs"]
+mod guarded;
 #[allow(dead_code)]
 mod host;
 #[path = "call_cleanup/iteration.rs"]
@@ -73,6 +75,50 @@ fn short_circuit_delivers_only_the_selected_rhs_root_and_defers_the_join() -> Re
             );
             // 合流延后并不豁免已发布的交付。漏掉 RHS 交付必须与真实前端记录不符。
             loans.calls.events.clear();
+            assert_eq!(
+                loans.verify(unit, &owned).unwrap_err(),
+                "B05: different value delivery order"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn short_guard_preserves_static_calls_and_the_two_actual_returns() -> Result<(), String> {
+    // 依次枚举 flag 为真和假时 if 选中的臂。4 为真臂，5 为跳过臂。
+    for (op, result, [yes, no]) in [
+        ("&&", true, [4, 5]),
+        ("&&", false, [5, 5]),
+        ("||", true, [4, 4]),
+        ("||", false, [4, 5]),
+    ] {
+        let source = short_circuit::guarded(op, result);
+        call_graph::with_source(&source, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            let mut loans = call_loans::conditional::reference(&body, &graph)?;
+            assert_eq!(loans.paths, [vec![0, 1, 3, yes, 6], vec![0, 2, 3, no, 6]]);
+            let moves = loans.calls.moves().collect::<Vec<_>>();
+            assert_eq!(moves.len(), 2);
+            for ((site, arg, root), (name, slot, result)) in moves.into_iter().zip([
+                ("take", 1, BuiltinType::Boolean),
+                ("consume", 0, BuiltinType::Unit),
+            ]) {
+                let f = body.facts();
+                let (selected, value) = f.unary_call_returning(site.expression(), result)?;
+                assert_eq!(
+                    selected.target(),
+                    UnitCallTarget::Declaration(unit.function(name)?.declaration().id())
+                );
+                assert_eq!((arg, root), (f.id(value), loans.slots[slot].0));
+            }
+            let owned = unit.observe()?;
+            assert_eq!(loans.verify(unit, &owned)?, Evidence::DeliveriesOnly);
+            assert_eq!(owned.deferred().len(), 2);
+            // 即使 && 右值恒假，普通表仍登记两个静态调用点，不能省去或逆序。
+            loans.calls.events.reverse();
             assert_eq!(
                 loans.verify(unit, &owned).unwrap_err(),
                 "B05: different value delivery order"

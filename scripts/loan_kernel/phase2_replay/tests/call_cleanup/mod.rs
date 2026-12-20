@@ -46,7 +46,7 @@ use lang_frontend_kernel::{
     input::{BlockId, Edge, Input},
 };
 pub(crate) use lower::lower;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Comparison {
@@ -81,10 +81,12 @@ pub(crate) struct Reference<'a> {
     pub(crate) input: Input,
     /// 与 `input.callees` 同下标。中立签名相同的调用仍可选择不同的声明。
     pub(crate) declarations: Vec<DeclarationId>,
+    /// 保留全部结构路径供 C03 核对清理计划。后一个条件依赖前一个条件时另列可达路径。
     pub(crate) traces: Traces,
+    pub(crate) reachable: Option<BTreeSet<Vec<BlockId>>>,
     typed: &'a ValidatedCompilationUnitTypes,
     span: Span,
-    branch: Option<UnitExpressionId>,
+    branches: Vec<UnitExpressionId>,
     roots: Vec<UnitSymbolId>,
     pub(crate) deliveries: Vec<Delivery>,
     pub(crate) drops: Vec<NamedDrop>,
@@ -122,6 +124,28 @@ pub(crate) fn project<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Reference<'a
         loop_paths(input)?
     } else {
         trace::all_returns(input).map_err(|e| format!("{e:?}"))?
+    };
+    // 只按该条路径实际发生的交付及被调声明的结果筛选。未调用时沿用短路值。
+    let reachable = if let Some(g) = source.guarded {
+        let mut paths = BTreeSet::new();
+        for (path, events) in &traces {
+            let [_, _, test, selected, _] = path.as_slice() else {
+                return Err("B06: expected two joined branches".into());
+            };
+            let Edge::Branch(yes, no) = input.blocks[*test].edge else {
+                return Err("B06: missing if guard".into());
+            };
+            let called = events
+                .iter()
+                .any(|e| e.step == 1 && matches!(e.disposition, trace::Disposition::Own { .. }));
+            let enter = if called { g.result } else { !g.evaluate_when };
+            if *selected == if enter { yes } else { no } {
+                paths.insert(path.clone());
+            }
+        }
+        Some(paths)
+    } else {
+        None
     };
     let plan = flow_flags(input).map_err(|e| format!("{e:?}"))?;
     let mut drops = Vec::new();
@@ -168,9 +192,14 @@ pub(crate) fn project<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Reference<'a
         input: source.input,
         declarations: source.declarations,
         traces,
+        reachable,
         typed: unit.validated,
         span: source.span,
-        branch: source.branch,
+        branches: source
+            .branch
+            .into_iter()
+            .chain(source.guarded.map(|g| g.branch))
+            .collect(),
         roots,
         deliveries,
         drops,
@@ -196,16 +225,19 @@ impl Reference<'_> {
                 owned.diagnostics()
             )));
         }
-        let deferred = match owned.deferred() {
-            [] => false,
-            [row]
-                if row.reason() == OwnershipDeferredReason::ResourceLifetime
-                    && Some(row.expression()) == self.branch =>
-            {
-                true
-            }
-            _ => return Err(format!("B06: other deferred facts: {:?}", owned.deferred())),
-        };
+        let deferred = !owned.deferred().is_empty();
+        if deferred
+            && !owned
+                .deferred()
+                .iter()
+                .map(|row| (row.expression(), row.reason()))
+                .eq(self
+                    .branches
+                    .iter()
+                    .map(|&id| (id, OwnershipDeferredReason::ResourceLifetime)))
+        {
+            return Err(format!("B06: other deferred facts: {:?}", owned.deferred()));
+        }
         let inside = |s: Span| {
             s.source_id() == self.span.source_id()
                 && self.span.start() <= s.start()

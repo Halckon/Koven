@@ -4,6 +4,8 @@ mod call_cleanup;
 mod call_graph;
 #[allow(dead_code, unused_imports)]
 mod cleanup_input;
+#[path = "call_graph/guarded.rs"]
+mod guarded;
 #[allow(dead_code)]
 mod host;
 #[allow(dead_code)]
@@ -219,6 +221,57 @@ fn only_the_evaluated_boolean_rhs_hands_off_its_selected_root() -> Result<(), St
 }
 
 #[test]
+fn short_guard_separates_reachable_returns_from_the_four_structural_paths() -> Result<(), String> {
+    use lang_frontend::ownership_checking::prepared_resource_refine_view;
+    for (op, rhs, skip) in [("&&", 1, 2), ("||", 2, 1)] {
+        for result in [false, true] {
+            let source = short_circuit::guarded(op, result);
+            with_source(&source, |unit| {
+                let r = project(unit, "atJoin")?;
+                let call = vec![0, rhs, 3, if result { 4 } else { 5 }, 6];
+                let bypass = vec![0, skip, 3, if op == "||" { 4 } else { 5 }, 6];
+                assert_eq!(r.traces.len(), 4);
+                assert_eq!(r.reachable, Some([call.clone(), bypass.clone()].into()));
+                let first = if result { Own { argument: 0 } } else { Return };
+                assert_eq!(
+                    actions(&r, &call),
+                    [(Own { argument: 0 }, 1, SIBLING), (first, 0, ORIGINAL)]
+                );
+                assert_eq!(
+                    actions(&r, &bypass),
+                    if op == "||" { HANDED_OFF } else { RETAINED }
+                );
+                let owned = unit.observe()?;
+                assert_eq!(
+                    r.compare(&owned)?,
+                    Comparison::Deferred {
+                        deliveries: 2,
+                        drops: 0,
+                        conditional: 2,
+                        unpublished: 0
+                    }
+                );
+                assert!(owned.drops().is_empty());
+                let snapshot = unit.snapshot;
+                let inputs = snapshot.inputs();
+                let view = prepared_resource_refine_view(
+                    snapshot.sources(),
+                    &inputs,
+                    snapshot.validated_names().ok_or("missing names")?,
+                    unit.environment,
+                    unit.validated,
+                    &owned,
+                )
+                .map_err(host::message)?;
+                assert!(view.is_none());
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_valid_cleanup_trace_cannot_substitute_a_different_rhs_effect() -> Result<(), String> {
     use lang_frontend_kernel::input::Edge;
     for (text, [rhs, skip], owner) in short_circuit::cases() {
@@ -271,7 +324,7 @@ fn short_circuit_requires_a_direct_owned_rhs_and_rejects_mutable_results() -> Re
         source.replace("own item", "borrow item"),
         source.replace(rhs, "take(unrelated)"),
         source.replace(rhs, "var result = flag && take(unrelated)"),
-        source.replace(rhs, "if (flag && take(unrelated)) { consume(original) }"),
+        source.replace(rhs, "if (flag && !take(unrelated)) { consume(original) }"),
         source.replace(rhs, "flag && (flag || take(unrelated))"),
     ] {
         with_source(&text, |unit| {

@@ -29,9 +29,10 @@ pub(crate) struct Lowered<'a> {
     pub(super) exits: Vec<UnitDropPoint>,
     pub(super) iteration: Option<UnitDropPoint>,
     pub(super) branch: Option<UnitExpressionId>,
+    pub(super) guarded: Option<crate::guarded::GuardedIf>,
     graph: Graph<'a>,
     facts: &'a Source<'a>,
-    locals: BTreeMap<UnitExpressionId, (Span, UnitSymbolId)>,
+    locals: BTreeMap<UnitExpressionId, (Span, UnitSymbolId, VariableKind)>,
 }
 
 /// 保留已核验的 B04 图，供清理候选生成后独立核销。负例可在核销前改写候选。
@@ -39,6 +40,7 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
     let body = unit.function(name)?;
     let graph = body.project()?;
     body.verify(&graph)?;
+    let guarded = crate::guarded::inspect(&body, &graph)?;
     let f = body.facts();
     let boolean = f.builtin(BuiltinType::Boolean)?;
     if body.signature().return_type() != f.builtin(BuiltinType::Unit)?
@@ -72,7 +74,9 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
     for (index, block) in graph.blocks.iter().enumerate() {
         let at = match block.guard {
             Some(Guard::Truth(id)) => {
-                f.named_symbol(id.expression())?;
+                if guarded.is_none_or(|g| g.condition != id) {
+                    f.named_symbol(id.expression())?;
+                }
                 bytes(f.expression(id.expression())?.span())
             }
             Some(_) => return Err("B06: unsupported guard".into()),
@@ -180,7 +184,7 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                 if f.typed.construction(f.id(initializer)).is_none() {
                     return Err("B06: requires a directly constructed local".into());
                 }
-                locals.insert(f.id(initializer), (site, symbol));
+                locals.insert(f.id(initializer), (site, symbol, kind));
                 origins.insert(site, name);
                 initializer
             }
@@ -190,7 +194,15 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                 }
                 match *f.expression(expression)?.payload() {
                     Expression::If { .. } if outer.contains(&id) && branch.is_none() => {
-                        branch = Some(f.id(expression));
+                        branch = Some(if let Some(g) = guarded {
+                            if f.id(expression) != g.branch {
+                                return Err("B06: different guarded if".into());
+                            }
+                            selected.insert(g.rhs, SourceEffect::BooleanRhs(g.rhs.expression()));
+                            g.condition
+                        } else {
+                            f.id(expression)
+                        });
                         continue;
                     }
                     Expression::Return { value: None, .. } => {
@@ -251,6 +263,7 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
         exits,
         iteration: iteration.map(after),
         branch,
+        guarded,
         graph,
         facts: f,
         locals,
@@ -338,7 +351,7 @@ impl Lowered<'_> {
                     .ok_or("B06: extra ownership effect in block")?;
                 match &statement.op {
                     Op::Init(slot) if *slot == roots.len() => {
-                        let &(site, symbol) = self
+                        let &(site, symbol, kind) = self
                             .locals
                             .get(&step.id)
                             .ok_or("B06: different initializer")?;
@@ -350,6 +363,8 @@ impl Lowered<'_> {
                             .ok_or("B06: missing root type")?;
                         let next = types.len();
                         if site != statement.span
+                            || local.mutable != (kind == VariableKind::Var)
+                            || (self.guarded.is_some() && kind != VariableKind::Val)
                             || local.root != Root::Owned
                             || local.ty != *types.entry(ty).or_insert(next)
                             || input.types.get(local.ty) != Some(&TypeClass::LexicalResource)
@@ -393,6 +408,13 @@ impl Lowered<'_> {
         }
         if targets.len() != self.declarations.len() {
             return Err("B06: extra or duplicated callee declaration".into());
+        }
+        if let Some(g) = self.guarded
+            && (roots.len() != 2
+                || input.locals.iter().any(|l| l.scoped)
+                || !deliveries.iter().map(|d| d.call).eq([g.rhs, g.arm]))
+        {
+            return Err("B06: expected two immutable roots and two direct handoffs".into());
         }
         Ok((roots, deliveries))
     }

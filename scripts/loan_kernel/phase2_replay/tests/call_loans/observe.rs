@@ -61,26 +61,29 @@ impl Trace<'_> {
         unit: &Unit<'_>,
         owned: &CompilationUnitOwnership,
     ) -> Result<Evidence, String> {
-        self.verify_calls(unit, owned, None)
+        self.verify_calls(unit, owned, &[])
     }
 
     pub(super) fn verify_calls(
         &self,
         unit: &Unit<'_>,
         owned: &CompilationUnitOwnership,
-        deferred_branch: Option<UnitExpressionId>,
+        deferred: &[UnitExpressionId],
     ) -> Result<Evidence, String> {
         if !self.typed.is_same_analysis(unit.validated.types())
             || !owned.is_compatible_with(unit.validated)
         {
             return Err("B05: different analysis".into());
         }
-        match owned.deferred() {
-            [] if deferred_branch.is_none() => {}
-            [row]
-                if row.reason() == OwnershipDeferredReason::ResourceLifetime
-                    && Some(row.expression()) == deferred_branch => {}
-            _ => return Err("B05: different deferred ownership facts".into()),
+        if !owned
+            .deferred()
+            .iter()
+            .map(|row| (row.expression(), row.reason()))
+            .eq(deferred
+                .iter()
+                .map(|&id| (id, OwnershipDeferredReason::ResourceLifetime)))
+        {
+            return Err("B05: different deferred ownership facts".into());
         }
         self.contracts(owned)?;
         if !self.errors.is_empty() || !owned.diagnostics().is_empty() {
@@ -97,7 +100,7 @@ impl Trace<'_> {
             }
             return Ok(Evidence::Rejected);
         }
-        // E2 的进入与派发是静态调用点事实，只证明至少一条路径可达。
+        // E2 的进入与派发只核对静态调用点。被调方返回值对实际路径的影响另由 A06 核对。
         for &call in &self.calls {
             if !owned.call_site_was_entered(call) || owned.call_may_dispatch(call) != Some(true) {
                 return Err(format!(
@@ -113,7 +116,7 @@ impl Trace<'_> {
         self.deliveries(owned)?;
         // 已有 Refine 凭据的条件资源仍保留普通延后标记，但可能同时发布动作目录。
         // 仅当整轮目录确实缺席才只核对交付，已发布的目录照常核对来源、唯一性和动作。
-        if deferred_branch.is_some() && owned.loan_action_observations().is_empty() {
+        if !deferred.is_empty() && owned.loan_action_observations().is_empty() {
             self.verify_source_order()?;
             return Ok(Evidence::DeliveriesOnly);
         }

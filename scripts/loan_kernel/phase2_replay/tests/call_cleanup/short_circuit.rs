@@ -3,6 +3,13 @@ pub(super) fn handoff(op: &str) -> String {
     source(&format!("flag {op} take(unrelated)"))
 }
 
+pub(super) fn guarded(op: &str, result: bool) -> String {
+    source(&format!(
+        "if (flag {op} take(unrelated)) {{ consume(original) }}"
+    ))
+    .replace("Boolean = true", &format!("Boolean = {result}"))
+}
+
 /// 源码、右侧求值与跳过的块、实际交付的资源槽。绑定布尔结果不增加资源槽。
 pub(super) fn cases() -> impl Iterator<Item = (String, [usize; 2], usize)> {
     [("&&", [1, 2]), ("||", [2, 1])]
