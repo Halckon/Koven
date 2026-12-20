@@ -88,3 +88,4 @@
 - [v0.95 完整规范快照](v0.95/README.md)，保留启用可信扩展属性、`koven.time` 与 `koven.math` 属性扩展前的十六页。
 - [v0.96 完整规范快照](v0.96/README.md)，保留启用 koven.net 公开超时重载与 `NetErrorKind.TimedOut` 前的十六页。
 - [v0.97 完整规范快照](v0.97/README.md)，保留启用 koven.net 区间读写、`connectHost` 与 UDP 发送的带时限重载前的十六页。
+- [v0.98 完整规范快照](v0.98/README.md)，保留启用 koven.net 主机名解析的带时限重载前的十六页。

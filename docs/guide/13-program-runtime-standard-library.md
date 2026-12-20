@@ -1,8 +1,8 @@
-# Koven v0.98：程序入口、Runtime 与标准库
+# Koven v0.99：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.98） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.99） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.98 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.99 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -582,7 +582,7 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 #### 网络 owner 与 `koven.net`
 
 `koven.net` 由显式导入的标准源提供（exact 或 wildcard import），不进入全局查找。本版启用下列表面；
-组播与广播、取消随后续版本另行启用。网络调用（含主机名解析）同步阻塞，不隐式创建线程。
+组播与广播、取消随后续版本另行启用。网络调用（含主机名解析）同步阻塞；除带时限解析在后台线程查询（见下文超时）外不隐式创建线程。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -615,6 +615,7 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 | `ConnectedUdpSocket.peerAddr()`、`ConnectedUdpSocket.localAddr()`：`Result<SocketAddr, NetError>` | 借用接收者；读取宿主报告的对端与本端端点，scope 规则同 `TcpListener.localAddr` |
 | `ConnectedUdpSocket.close(): Result<Unit, NetError>` | `own` 接收者，见下文资源合同 |
 | `TcpStream.connect(addr: SocketAddr, timeout: Duration)`、`TcpStream.connectHost(host: String, port: UShort, timeout: Duration)`、`TcpListener.accept(timeout: Duration)`：`Result<TcpStream, NetError>` | 带时限重载，`Duration` 即 `koven.time.Duration`（`10.milliseconds` 等构造入口是扩展属性，须显式 import `koven.time`），见下文超时：时限内未建立连接（connect／connectHost，尚在进行的尝试被放弃、描述符已关闭，不交付 owner；connectHost 的时限覆盖解析与全部尝试）或没有连接可取（accept，不取走连接，监听器照常可用）时返回 TimedOut |
+| `SocketAddr.resolve(host: String, port: UShort, timeout: Duration)`：`Result<Array<SocketAddr>, NetError>` | companion 带时限重载，见下文超时：时限内解析未完成时返回 TimedOut、不交付地址；时限内完成时结果同无时限 `resolve` |
 | `TcpStream.read(inout buffer: Array<UByte>, timeout: Duration)`、`write(bytes: Array<UByte>, timeout: Duration)`：`Result<Int, NetError>`；`writeAll(bytes: Array<UByte>, timeout: Duration)`：`Result<Unit, NetError>`；三者的区间形态在 `timeout` 前多 `start: Int, end: Int`（如 `stream.read(&buffer, start, end, timeout)`） | 带时限重载，见下文超时：`read` 在时限内没有数据、EOF 或错误时返回 TimedOut；`write` 一旦有进度即返回 `Ok(n)`（短写合法），时限内无进度才返回 TimedOut；`writeAll` 的时限覆盖整个调用；区间形态的区间规则同上文区间重载 |
 | `UdpSocket.receiveFrom(inout buffer: Array<UByte>, timeout: Duration)`、`ConnectedUdpSocket.receive(inout buffer: Array<UByte>, timeout: Duration)`：`Result<Datagram, NetError>` | 带时限重载，见下文超时：时限内没有（来自对端的）报文时返回 TimedOut，不取走报文 |
 | `UdpSocket.sendTo(bytes: Array<UByte>, addr: SocketAddr, timeout: Duration)`、`sendTo(bytes: Array<UByte>, start: Int, end: Int, addr: SocketAddr, timeout: Duration)`、`ConnectedUdpSocket.send(bytes: Array<UByte>, timeout: Duration)`、`send(bytes: Array<UByte>, start: Int, end: Int, timeout: Duration)`：`Result<Unit, NetError>` | 带时限重载，见下文超时：时限内无法把整个数据报交给宿主时返回 TimedOut，该报文没有发出；整报、区间与零长度规则同无时限接口 |
@@ -651,10 +652,8 @@ size 只对普通文件存在，无法表示的宿主大小返回错误。读取
 - 结果顺序为宿主给出的顺序，标准库不重排；IPv4 与 IPv6 都可能出现，不能假定某一族在前，也不能假定 `localhost`
   两族都有。重复地址只保留第一次出现的位置，最多返回前 64 个不同地址，其余丢弃、不报错；不按地址族过滤。
   带非零 scope 的结果与不可表示的条目被跳过，一个也不剩时返回 Unsupported；IPv4-mapped 结果按 `V6` 原样返回。
-- `connectHost` 按解析顺序逐个尝试，不做并行连接或 Happy Eyeballs；不带 scope 的 `fe80::/10` 结果按上文记为一次
-  InvalidInput 尝试、不调用宿主。全部失败时返回最后一次尝试的错误，`kind`、描述与 `endpoint`（该地址）取自这次
-  尝试；解析阶段失败时 `endpoint` 为 null。无时限时总耗时为解析与各次连接耗时之和。
-- 解析同步阻塞、不可中途打断，没有超时或取消（带时限的 `connectHost` 也不打断解析，见下文超时），宿主解析器自身的重试可能长达数十秒；可在多个线程中同时调用。本版不定义反向解析、规范名、SRV 等记录、服务名、解析缓存与按名字的 bind／sendTo，也不保证 mDNS（`.local`）行为。
+- `connectHost` 按解析顺序逐个尝试，不做并行连接或 Happy Eyeballs；不带 scope 的 `fe80::/10` 结果按上文记为一次 InvalidInput 尝试、不调用宿主。全部失败时返回最后一次尝试的错误，`kind`、描述与 `endpoint`（该地址）取自这次尝试；解析阶段失败时 `endpoint` 为 null。无时限时总耗时为解析与各次连接耗时之和。
+- 无时限的解析同步阻塞、不可中途打断，没有超时或取消，宿主解析器自身的重试可能长达数十秒；带时限的 `resolve` 与 `connectHost` 见下文超时。可在多个线程中同时调用。本版不定义反向解析、规范名、SRV 等记录、服务名、解析缓存与按名字的 bind／sendTo，也不保证 mDNS（`.local`）行为。
 
 **读。** TCP 没有消息边界。对于非空数组，`Ok(n)` 满足 `0 ≤ n ≤ buffer.size`，只覆盖前 `n` 个元素，其余
 元素不变；短读合法。非空数组上的 `Ok(0)` 表示对端已有序结束写方向，且此前排队的字节已读尽；连接重置
@@ -719,9 +718,9 @@ Unsupported；宿主报告的来源地址长度不足或计数超过数组长度
 无时限的 `receiveFrom` 在没有报文到达时永远阻塞：报文丢失、对端退出或无人发送都不会让它返回；带时限的重载见
 下文超时，本版没有取消或非阻塞模式。
 
-**超时。** 上表十五个带 `timeout: Duration` 的重载与同名无时限接口的合同相同，只多一个时限；无时限接口不变，仍可能永远阻塞，没有表示「无限」的 `Duration`。每次调用开始时按单调时钟取「现在 + timeout」为唯一截止时间，宿主中断、虚假就绪、`writeAll` 的中间短写与 `connectHost` 换下一个地址都不重置它；返回 TimedOut 时单调时钟上至少已过去 `timeout`，晚多少不保证（受调度、宿主计时粒度与负载影响，不是实时保证），不足 1 毫秒按 1 毫秒等待。`timeout` 为零或负时立即返回 TimedOut，不调用宿主（`connectHost` 也不解析；零不表示无限，与 POSIX `SO_RCVTIMEO` 相反）；任何可表示的时长都合法，超过宿主单次等待上限时由标准库分段等待，调用方不可见。系统挂起期间是否计时本版不定义。输入规则先于时限检查，同无时限接口：TCP 空读或空区间读返回 `Ok(0)`、空写返回 `Ok(0)`／`Ok(Unit)`，空接收数组、越界区间、UDP 目标端口 0、不合法的 scope 与不合法的主机名返回 InvalidInput，都不等待、不调用宿主；UDP 的空数组或空区间是合法报文，时长为正时照常发出零长度数据报。时限只约束本端等待多久，不通知对端、不发送任何额外报文。`connectHost` 的截止时间在解析之前取、覆盖整次调用：解析不可中途打断，之后按解析顺序尝试，每次尝试分到「剩余时间 ÷ 剩余地址数」，最后一个地址得到全部剩余时间；某次尝试超时或失败而后面还有地址时继续下一个；轮到某个地址时已到期（含解析结束时已到期），该地址记为一次 TimedOut、不调用宿主，不再尝试后面的地址；全部失败时返回最后一次尝试的错误，`endpoint` 为该地址。解析耗时可能使调用晚于时限返回。
+**超时。** 上表十六个带 `timeout: Duration` 的重载与同名无时限接口的合同相同，只多一个时限；无时限接口不变，仍可能永远阻塞，没有表示「无限」的 `Duration`。每次调用开始时按单调时钟取「现在 + timeout」为唯一截止时间，宿主中断、虚假就绪、`writeAll` 的中间短写与 `connectHost` 换下一个地址都不重置它；返回 TimedOut 时单调时钟上至少已过去 `timeout`，晚多少不保证（受调度、宿主计时粒度与负载影响，不是实时保证），不足 1 毫秒按 1 毫秒等待。`timeout` 为零或负时立即返回 TimedOut，不调用宿主（`resolve` 与 `connectHost` 也不解析；零不表示无限，与 POSIX `SO_RCVTIMEO` 相反）；任何可表示的时长都合法，超过宿主单次等待上限时由标准库分段等待，调用方不可见。系统挂起期间是否计时本版不定义。输入规则先于时限检查，同无时限接口：TCP 空读或空区间读返回 `Ok(0)`、空写返回 `Ok(0)`／`Ok(Unit)`，空接收数组、越界区间、UDP 目标端口 0、不合法的 scope 与不合法的主机名返回 InvalidInput，都不等待、不调用宿主；UDP 的空数组或空区间是合法报文，时长为正时照常发出零长度数据报。时限只约束本端等待多久，不通知对端、不发送任何额外报文。带时限的 `resolve` 在后台线程向宿主解析器查询，调用方只等到截止时间：时限内完成时结果与无时限 `resolve` 相同；到期返回 TimedOut，`operation` 为 `SocketAddr.resolve`，`endpoint` 为 null。宿主查询不可取消：被放弃的那次查询在后台继续，直到宿主解析器自行放弃，随后自行释放；仍在运行的被放弃查询达到 64 个（软上限，并发调用可能短暂超出）时，新的带时限解析（含 `connectHost` 的）返回 Other（描述为 `too many pending host lookups`），不发起查询。`connectHost` 的截止时间在解析之前取、覆盖整次调用：解析按上述规则受同一截止时间约束，到期返回 TimedOut、`endpoint` 为 null、不连接；之后按解析顺序尝试，每次尝试分到「剩余时间 ÷ 剩余地址数」，最后一个地址得到全部剩余时间；某次尝试超时或失败而后面还有地址时继续下一个；轮到某个地址时已到期（含解析结束时已到期），该地址记为一次 TimedOut、不调用宿主，不再尝试后面的地址；全部失败时返回最后一次尝试的错误，`endpoint` 为该地址。
 
-TimedOut 不消费 owner，不撤销已交给宿主的字节，也不使后续调用失败：`connect` 与 `connectHost` 不交付 owner，重试须重新调用；`accept` 未取走连接，之后到达或已排队的连接由下一次 `accept` 取得；`read` 数组（区间内外）不变、未消费字节，之后到达的数据按原次序由下一次读取得到；`write` 未发送任何字节，流照常可用；`writeAll` 可能已有（区间的）前缀交给宿主、长度不报告，流仍是有效 owner，但应用协议通常已无法续接，建议关闭；`receiveFrom` 与 `ConnectedUdpSocket.receive` 未取走报文、数组不变，之后到达的报文由下一次接收得到（已连接 socket 上非对端来源的报文仍被宿主丢弃，不结束等待）；`sendTo` 与 `send` 未发出该报文（数据报不可分），socket 照常可用。`SocketAddr.resolve` 本版没有带时限重载。
+TimedOut 不消费 owner，不撤销已交给宿主的字节，也不使后续调用失败：`connect` 与 `connectHost` 不交付 owner，重试须重新调用；`accept` 未取走连接，之后到达或已排队的连接由下一次 `accept` 取得；`read` 数组（区间内外）不变、未消费字节，之后到达的数据按原次序由下一次读取得到；`write` 未发送任何字节，流照常可用；`writeAll` 可能已有（区间的）前缀交给宿主、长度不报告，流仍是有效 owner，但应用协议通常已无法续接，建议关闭；`receiveFrom` 与 `ConnectedUdpSocket.receive` 未取走报文、数组不变，之后到达的报文由下一次接收得到（已连接 socket 上非对端来源的报文仍被宿主丢弃，不结束等待）；`sendTo` 与 `send` 未发出该报文（数据报不可分），socket 照常可用；`resolve` 不交付地址，被放弃的查询只按上述上限影响之后的带时限解析。至此 `koven.net` 每个可能阻塞的调用都有带时限重载。
 
 `koven.net.NetErrorKind` 独立于 `IoErrorKind`，本版公开十一个 case：InvalidInput、AddressInUse、
 AddressNotAvailable、PermissionDenied、Unsupported、Other、ConnectionRefused、ConnectionReset、BrokenPipe、

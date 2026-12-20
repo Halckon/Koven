@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.98：十五个带时限重载，`SocketAddr.resolve` 无时限、`connectHost` 的解析不可打断）。本 Spec 的重载与 `connectHost` 解析段的改动尚未进 Guide：启用（下一个空号）待用户确认。候选稿为项目文件 `koven/proposals/2026-12-19-net3-resolve-timeout-draft.md`（基线 main `c073a0695`，Guide v0.98） |
-| 批准依据 | 用户 2026-12-19「那现在可以继续做？」（继续做 resolve 超时）；2026-12-20 00:47 SGT「按建议来」：候选稿问题 1 取 A（每次带时限解析起后台线程跑 `getaddrinfo`，调用方等到截止时间）、问题 2 取 A（带时限 `connectHost` 的解析与连接共用整次调用的截止时间）、问题 3 取 A（到期后仍在跑的后台查询上限 64，超过时报 Other、不起线程） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.99 启用本 Spec 的重载与 `connectHost` 解析段的时限，见 [v0.99 启用账本](../../archive/migrations/v0.99-enablement.md)；v0.98 的十五个带时限重载见 [SPEC-1044](1044-net3-remaining-timeouts.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-resolve-timeout-draft.md`（基线 main `c073a0695`，Guide v0.98） |
+| 批准依据 | 用户 2026-12-19「那现在可以继续做？」（继续做 resolve 超时）；2026-12-20 00:47 SGT「按建议来」：候选稿问题 1 取 A（每次带时限解析起后台线程跑 `getaddrinfo`，调用方等到截止时间）、问题 2 取 A（带时限 `connectHost` 的解析与连接共用整次调用的截止时间）、问题 3 取 A（到期后仍在跑的后台查询上限 64，超过时报 Other、不起线程）。用户 2026-12-20 08:38 SGT「启用并合入」：Guide 取下一个空号 v0.99 启用 |
 | 前置 Spec | SPEC-1032、SPEC-1034、SPEC-1044 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md) |
-| 阻塞项 | Guide 启用待用户 |
+| 阻塞项 | 无（Guide v0.99） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
-| 语言语义变更 | 启用时是：新增 `SocketAddr.resolve(host, port, timeout)`；带时限 `connectHost` 的解析受时限约束。不新增 `NetErrorKind` case |
+| 语言语义变更 | 是（Guide v0.99）：新增 `SocketAddr.resolve(host, port, timeout)`；带时限 `connectHost` 的解析受时限约束。不新增 `NetErrorKind` case |
 | 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），尚未开 PR |
 
 前置 Spec 链接：[SPEC-1032](1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
@@ -23,7 +23,7 @@
 
 ## 1. Goal
 
-完成后：
+完成后（Guide v0.99 启用）：
 
 - `SocketAddr.resolve(host: String, port: UShort, timeout: koven.time.Duration): Result<Array<SocketAddr>, NetError>`
   （companion）在时限内返回与无时限 `resolve` 逐字节相同的结果，到期返回 `TimedOut`「timed out」（`operation`
@@ -83,7 +83,8 @@
 - [x] Linux ASan／LSan：timeout 程序集 10 程序 × 两入口 20／20 干净。
 - [x] macOS：`net_timeout`、`net_timeout_leaks`（10 程序 0 泄漏）与运行时注入（3 个 `resolve_timed` 测试）：CI 通过（§10）。
 - [x] Kani `verify_text_primitive_signatures_exhaustive`（标签 61）：CI 通过（§10）。
-- [ ] Guide 13／15 启用（下一个空号）：待用户。
+- [x] Guide 13／15 启用：Guide v0.99（启用时 main `c073a0695` 为 v0.98，取下一个空号），冻结 v0.98 快照并登记
+      [v0.99 启用账本](../../archive/migrations/v0.99-enablement.md)（§10「启用」）。
 
 ## 6. 技术方案与边界
 
@@ -99,7 +100,7 @@
 1. [x] 原语、SSA、runtime、注入测试 → `runtime::net`、`resolve_timed_tests`
 2. [x] 标准源重载、`connectHost` 解析段、端到端与解析到期测试 → `native_cli net_`
 3. [x] 两宿主证据（macOS、Kani）→ CI 通过
-4. [ ] Guide 启用 → 待用户
+4. [x] Guide 启用 → Guide v0.99，`python3 scripts/check_docs.py`
 
 ## 8. 提交计划
 
@@ -107,7 +108,8 @@
 |---|---|---|
 | 1 | 原语与 runtime | `e92768c06` |
 | 2 | 标准源重载、connectHost 与测试 | `b7042ad42` |
-| 3 | Spec 与架构文档 | 本提交 |
+| 3 | Spec 与架构文档 | `975e85c9a`、`164834f39` |
+| 4 | Guide v0.99 启用 | 本提交 |
 
 ## 9. 未决问题与已知边界
 
@@ -131,3 +133,18 @@
 | `cargo fmt --all -- --check`、`cargo clippy --locked -p lang-frontend -p lang-codegen -p lang-cli --all-targets -- -D warnings`、`check_docs.py`、`check_rust_sizes.py --base origin/main` | 通过 | — |
 | 完整 CI（workflow_dispatch run 50520228725，头 `975e85c9a`） | 19 作业成功、1 个按条件跳过。macOS Targeted Tests：`net_timeout` 13 例（含 `timeout_resolve`）、`net_timeout_leaks`（10 程序 × 两入口 0 泄漏）、`resolve_timed` 3 个运行时测试通过；pf 步骤打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391` | — |
 | Kani（Parser Formal F6 run 50520230510）、Kernel Prototype（run 50520232415） | 均成功 | — |
+
+### 启用（2026-12-20，Guide v0.99，基于 main `c073a0695`）
+
+本机同上。只改文档：Guide 13 网络表（新增带时限 `resolve` 一行）、开头「不隐式创建线程」一句、解析段与「超时」两段
+（十六个重载，带时限解析的后台查询、到期、上限与 `connectHost` 解析共用截止时间）；Guide 15 新增 v0.99 启用边界；冻结
+v0.98 快照（十六页仅机械调整外部相对链接，反向还原逐页一致）；SPEC-1044 §4、§9 指向本 Spec 的补齐说明。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| `python3 scripts/check_docs.py`、`python3 scripts/gen_spec_dag.py` | 通过；DAG 无变化 | Guide 13 为 799 行（入口上限 800） |
+| `python3 scripts/check_api_examples.py --cli target/debug/kovenc`、`python3 scripts/check_tutorial.py` | 通过；43 例执行 | — |
+| `cargo test --locked -p lang-frontend --test guide_litmus` | 23 passed | — |
+| `python3 -m pytest scripts/tests -k 'not u0'` | 1273 passed，1 skipped，32 deselected | — |
+| v0.98 快照反向还原（`](../../../` → `](../`）与 main `c073a0695` 的 `docs/guide/` 逐页比较 | 16／16 一致 | — |
+| 实现、运行时与两宿主证据 | 未重跑 | 本次不改代码，复用上表与完整 CI（run 50520228725） |
