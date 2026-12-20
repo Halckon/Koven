@@ -13,10 +13,10 @@ use crate::{
         VariableKind,
     },
     type_checking::{
-        BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ParameterMode,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallArgumentDescriptor,
-        UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget, UnitExpressionId, UnitTypeId,
-        UnitTypeKind, UnitTypeRefId,
+        BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
+        ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitCallArgumentDescriptor, UnitCallDescriptor, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 use lang_frontend_kernel::input::{LocalId, Root, Span};
@@ -117,6 +117,7 @@ impl Builder<'_> {
         // 需要父节点证明的表达式按同轮身份核对，不依赖 AST 插入次序。
         let mut required = BTreeSet::new();
         let mut proven = BTreeSet::new();
+        let mut field_calls = BTreeSet::new();
         let mut indexed = false;
         let mut direct_operands = true;
         for (expr, node) in self.src.ast.expressions().iter() {
@@ -156,6 +157,15 @@ impl Builder<'_> {
                         // 其余成员只接受下方有显式接收者的已选方法。
                         required.insert(id);
                     }
+                    continue;
+                }
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } if self.exact_member_read(id, self.src.id(*receiver)) => {
+                    // 分组接收者只在下方能核对字段权限的局部初值中放行。
+                    required.insert(id);
                     continue;
                 }
                 Expression::Index { .. } => {
@@ -227,12 +237,18 @@ impl Builder<'_> {
                         return Ok(false);
                     }
                     Expression::Member { .. } => {
-                        // 按值交付字段可能与先前借用冲突，不能直接按分量移出处理。
-                        direct_operands &= call.is_some_and(|c| {
-                            c.arguments().iter().any(|b| {
-                                b.argument_index() == position && b.mode() == ParameterMode::Borrow
-                            })
+                        let binding = call.and_then(|c| {
+                            c.arguments()
+                                .iter()
+                                .find(|b| b.argument_index() == position)
                         });
+                        match binding.map(|b| b.mode()) {
+                            Some(ParameterMode::Borrow) => {}
+                            Some(ParameterMode::Value) => {
+                                field_calls.insert(id);
+                            }
+                            _ => direct_operands = false,
+                        }
                     }
                     Expression::Name | Expression::Literal(_) => {}
                     Expression::String { parts }
@@ -246,19 +262,89 @@ impl Builder<'_> {
         }
         // 同一函数其他出口的来源也依赖此证明。嵌套实参与捕获的隐式持有可能抢先报冲突，
         // 借用局部可能只读已有 loan，均不能借另一个出口的形参转发放行。
-        Ok(direct_operands
-            && required.is_subset(&proven)
-            && !self.src.ast.items().iter().any(|(_, node)| {
-                self.span.start <= node.span().start()
-                    && node.span().end() <= self.span.end
-                    && matches!(
-                        node.payload(),
-                        Item::Variable {
-                            kind: VariableKind::BorrowVal(_),
-                            ..
-                        }
-                    )
-            }))
+        if !direct_operands {
+            return Ok(false);
+        }
+        for (_, node) in self.src.ast.items().iter() {
+            if node.span().start() < self.span.start || node.span().end() > self.span.end {
+                continue;
+            }
+            let Item::Variable {
+                kind, initializer, ..
+            } = node.payload()
+            else {
+                continue;
+            };
+            if matches!(kind, VariableKind::BorrowVal(_)) {
+                return Ok(false);
+            }
+            let call = self.ungroup(*initializer)?;
+            if field_calls.remove(&self.src.id(call))
+                && !self.exact_field_initializer(call, &mut proven)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(field_calls.is_empty() && required.is_subset(&proven))
+    }
+
+    /// 只证明直调初值的一级字段与直接借用的根能按源码顺序交给现有调用投影。
+    /// 是否有权移出、前序借用是否重叠仍由内核判定。
+    fn exact_field_initializer(
+        &self,
+        expr: ExpressionId,
+        proven: &mut BTreeSet<UnitExpressionId>,
+    ) -> Result<bool, String> {
+        let typed = self.src.typed;
+        let Some(call) = typed.call(self.src.id(expr)) else {
+            return Ok(false);
+        };
+        let Expression::Call { arguments, .. } = self.src.expression(expr)?.payload() else {
+            return Ok(false);
+        };
+        if call.receiver().is_some()
+            || !matches!(call.target(), UnitCallTarget::Declaration(_))
+            || call.result_source() != CallableResultSource::Owned
+            || typed.copyability(call.return_type()) != Copyability::MoveOnly
+            || call.arguments().len() != arguments.len()
+        {
+            return Ok(false);
+        }
+        let mut borrowed = false;
+        for binding in call.arguments() {
+            let Some(argument) = self.unconverted_argument(arguments, binding) else {
+                return Ok(false);
+            };
+            if binding.category() != ExpressionCategory::Place
+                || binding.crosses_thread()
+                || typed.copyability(binding.parameter_type()) != Copyability::MoveOnly
+            {
+                return Ok(false);
+            }
+            if binding.mode() == ParameterMode::Borrow {
+                borrowed = true;
+                if self.local_name(argument)? {
+                    continue;
+                }
+            }
+            let member = self.ungroup(argument)?;
+            let Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            } = self.src.expression(member)?.payload()
+            else {
+                return Ok(false);
+            };
+            if !self.local_name(self.ungroup(*receiver)?)?
+                || !self.exact_member_read(self.src.id(member), self.src.id(*receiver))
+                || self.member_field_access(member, *receiver)?.is_none()
+            {
+                return Ok(false);
+            }
+            proven.insert(self.src.id(member));
+        }
+        Ok(borrowed)
     }
 
     /// 已确认的字段在字段名处读取，容器与 Map 长度则在根名处读取。

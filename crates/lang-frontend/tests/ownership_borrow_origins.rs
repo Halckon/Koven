@@ -15,6 +15,9 @@ use lang_frontend::{
 };
 use lang_frontend_kernel::{Failure, input::Span};
 
+#[path = "ownership_borrow_origins/indexed_fields.rs"]
+mod indexed_fields;
+
 fn checked(text: &str) -> [CompilationUnitOwnership; 2] {
     checked_with(text, |_, _, _| ()).map(|(_, owned)| owned)
 }
@@ -586,19 +589,66 @@ fn shadow_indexed_return_requires_precise_member_receiver_reads() {
 
 #[test]
 fn shadow_indexed_return_does_not_hide_a_borrowed_fields_conflict_on_value_delivery() {
-    let text = format!(
-        "{PREFIX}fun left(x: Box1, own y: Box1): Box1 = Box1(\"v\")\n\
-         fun bad(a: Box1, xs: List<Box1>, own w: Wrap): borrow String from a {{ \
-         val b = left(w.inner, w.inner); return pick(xs[0], b) }}"
-    );
-    for (projection, owned) in shadow(&text) {
-        let first = &owned.diagnostics()[0];
-        assert_eq!(first.code().to_string(), "L0135");
-        assert_eq!(first.primary_span().start(), text.rfind("inner").unwrap());
-        assert_eq!(
-            projection.err().as_deref(),
-            Some("general: borrowed result without a proven source")
+    use lang_frontend::diagnostic::DiagnosticDetail;
+
+    let pick = "pick(xs[0], b)";
+    let named = "pick(source = (b), aux = xs[0])";
+    for (callee, args, borrowed, result) in [
+        ("x: Box1, own y: Box1", "w.inner, w.inner", "w.inner", pick),
+        (
+            "own y: Box1, x: Box1",
+            "x=(w.inner), y=(w).inner",
+            "(w.inner)",
+            named,
+        ),
+        (
+            "x: Box1, z: Box1, own y: Box1",
+            "((w).inner), w.inner, (w.inner)",
+            "((w).inner)",
+            pick,
+        ),
+    ] {
+        let text = format!(
+            "{PREFIX}fun left({callee}): Box1 = Box1(\"v\")\n\
+             fun bad(a: Box1, xs: List<Box1>, own w: Wrap): borrow String from a {{ \
+             val b = left({args}); return {result} }}"
         );
+        let at = |start, len| Span {
+            start,
+            end: start + len,
+        };
+        let field = at(text.rfind("inner").unwrap(), "inner".len());
+        let loan = at(text.find(borrowed).unwrap(), borrowed.len());
+        let returned = at(text.rfind(result).unwrap(), result.len());
+        let source = at(text.find("a: Box1").unwrap(), 1);
+        for (projection, owned) in shadow(&text) {
+            let [first, origin] = owned.diagnostics() else {
+                panic!("{:?}", owned.diagnostics());
+            };
+            assert_eq!(first.code().to_string(), "L0135");
+            assert_locations(first, field, loan);
+            let Some(DiagnosticDetail::Label(label)) = first.details().first() else {
+                panic!("缺少首个冲突借用来源 {first:?}");
+            };
+            assert_eq!(label.message(), "conflicting loan starts here");
+            assert_eq!(
+                (label.span().start(), label.span().end()),
+                (loan.start, loan.end)
+            );
+            assert_eq!(origin.code().to_string(), "L0162");
+            assert_locations(origin, returned, source);
+            let projection = projection.unwrap();
+            assert!(projection.single().is_err(), "不能丢弃来源错误");
+            assert_eq!(
+                projection.check(),
+                Err(Failure::Reject {
+                    code: "LOAN_CONFLICT",
+                    local: 2,
+                    span: field,
+                    conflict: Some(loan),
+                })
+            );
+        }
     }
 }
 
