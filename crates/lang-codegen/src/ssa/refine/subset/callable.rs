@@ -754,10 +754,10 @@ impl Checker<'_, '_> {
                 .arguments()
                 .iter()
                 .filter(|argument| {
-                    let borrow_unit_prefix = function_prefix
-                        && argument.mode() == ParameterMode::Borrow
+                    let function_unit_prefix = function_prefix
+                        && argument.mode() != ParameterMode::Inout
                         && self.unit(self.c(argument.parameter_type()));
-                    !(prefix_only || borrow_unit_prefix)
+                    !(prefix_only || function_unit_prefix)
                         || values.get(argument.argument_index()).is_some_and(|&value| {
                             self.inputs.owned.call_argument_completed(self.id(value))
                         })

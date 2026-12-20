@@ -1145,3 +1145,4 @@
 - [SPEC-1065](1065-v1-method-result-arguments.md)：实例方法共享实参中的连续 Result 传播
 - [SPEC-1062](1062-v1-unit-map-input.md)：顺序集合中的 Unit 元素与同步调用
 - [SPEC-1067](1067-v1-thread-capture-shadow.md)：跨线程移动闭包的捕获能力影子判定
+- [SPEC-1077](1077-v1-unit-by-value-call.md)：同步函数值的按值 Unit 参数

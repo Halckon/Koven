@@ -803,7 +803,7 @@ pub(crate) mod type_map {
                 if element_layout.size == 0 {
                     result.zero_sized_container_elements.insert(element);
                 }
-                let element = result.container_element_type(element)?;
+                let element = result.value_storage_type(element)?;
                 result.container_layouts.insert(
                     *id,
                     ContainerLayout {
@@ -851,8 +851,8 @@ pub(crate) mod type_map {
             })
         }
 
-        /// Storage at a container element boundary, without enabling general Unit value ABI.
-        pub(crate) fn container_element_type(
+        /// Container elements and private value parameters may store Unit. Results use `basic_type`.
+        pub(crate) fn value_storage_type(
             &self,
             ty: SsaTypeId,
         ) -> Result<BasicTypeEnum<'ctx>, LlvmAdapterError> {
@@ -939,9 +939,9 @@ pub(crate) mod type_map {
                     .parameters
                     .iter()
                     .map(|parameter| match parameter {
-                        EntityType::Value(ty) => {
-                            self.basic_type(*ty).map(BasicMetadataTypeEnum::from)
-                        }
+                        EntityType::Value(ty) => self
+                            .value_storage_type(*ty)
+                            .map(BasicMetadataTypeEnum::from),
                         EntityType::Loan { .. } => {
                             Ok(BasicMetadataTypeEnum::from(self.pointer_type))
                         }
