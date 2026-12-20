@@ -1,5 +1,8 @@
 # 完成 Specs
 
+- [SPEC-1128](1128-field-compound-assignment.md)：普通类与值类字段的数值复合赋值（含 `this`/隐式字段、`inout` 形参与多层成员路径）。
+- [SPEC-1127](1127-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
+- [SPEC-1126](1126-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。
 - [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
 - [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
 - [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
@@ -298,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 895 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 898 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，

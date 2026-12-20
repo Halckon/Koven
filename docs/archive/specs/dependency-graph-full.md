@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，937 份）"]
+subgraph Garchive["已完成（archive，940 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -946,6 +946,9 @@ subgraph Garchive["已完成（archive，937 份）"]
   S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
+  S1126["S1126<br/>inout 标量形参的整数与浮点复合赋值"]
+  S1127["S1127<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
+  S1128["S1128<br/>普通类与值类字段的数值复合赋值"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3457,6 +3460,9 @@ S1044 --> S1045
 | SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
+| SPEC-1126 | archive | [1126-inout-scalar-compound-assignment.md](1126-inout-scalar-compound-assignment.md) |
+| SPEC-1127 | archive | [1127-container-float-and-inout-array-compound-assignment.md](1127-container-float-and-inout-array-compound-assignment.md) |
+| SPEC-1128 | archive | [1128-field-compound-assignment.md](1128-field-compound-assignment.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
