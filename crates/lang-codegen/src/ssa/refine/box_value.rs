@@ -38,6 +38,13 @@ impl BoxValueAccess {
     pub(super) fn borrowed(&self) -> bool {
         matches!(self.owner, BoxValueOwner::SharedParameter(_))
     }
+
+    pub(super) fn named_owner(&self) -> Option<UnitSymbolId> {
+        match self.owner {
+            BoxValueOwner::Owned(symbol) | BoxValueOwner::SharedParameter(symbol) => Some(symbol),
+            BoxValueOwner::Temporary => None,
+        }
+    }
 }
 
 impl RefineInputs<'_> {
