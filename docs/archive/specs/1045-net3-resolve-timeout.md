@@ -17,7 +17,7 @@
 | 语言语义变更 | 是（Guide v0.99）：新增 `SocketAddr.resolve(host, port, timeout)`；带时限 `connectHost` 的解析受时限约束。不新增 `NetErrorKind` case |
 | 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），经 PR #930 合入 main `358a87e98` |
 
-前置 Spec 链接：[SPEC-1032](../../specs/active/1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
+前置 Spec 链接：[SPEC-1032](1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
 [SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间与等待循环、`TimedOut`）、[SPEC-1044](1044-net3-remaining-timeouts.md)
 （带时限 `connectHost` 的按地址平分）。
 

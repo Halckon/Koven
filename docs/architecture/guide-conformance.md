@@ -119,11 +119,11 @@ UnsupportedNode；single 的直接 case 调用实参仍保留 MissingFact 精确
 
 | 范围 | native 证据 | 验收 |
 |---|---|---|
-| 监听 owner、值类型与错误分类 | `native_cli net_listener`、`net_values`；`net_listener_leaks`（macOS `leaks`）与 sanitizer 导出 | [SPEC-0927](../specs/active/0927-net0-socket-owner-adapter.md) |
+| 监听 owner、值类型与错误分类 | `native_cli net_listener`、`net_values`；`net_listener_leaks`（macOS `leaks`）与 sanitizer 导出 | [SPEC-0927](../archive/specs/0927-net0-socket-owner-adapter.md) |
 | TCP 流 | `net_stream*`（含故障注入与 IPv6） | [SPEC-0971](../archive/specs/0971-net1-tcp-stream.md) |
 | UDP 未连接与已连接 | `net_udp*`、`net_range` | [SPEC-0992](../archive/specs/0992-net2-udp-datagram.md)、[SPEC-1031](../archive/specs/1031-net3-udp-connect-range-write.md) |
-| 主机名解析与 `connectHost` | `net_resolve*`；受控 hosts 实路径 `net_resolve_hosts` | [SPEC-1032](../specs/active/1032-net3-host-resolution.md) |
-| scoped IPv6 | `net_scope*`（link-local 部分只在 CI 的 IPv6 作业运行） | [SPEC-1033](../specs/active/1033-net3-scoped-ipv6.md) |
+| 主机名解析与 `connectHost` | `net_resolve*`；受控 hosts 实路径 `net_resolve_hosts` | [SPEC-1032](../archive/specs/1032-net3-host-resolution.md) |
+| scoped IPv6 | `net_scope*`（link-local 部分只在 CI 的 IPv6 作业运行） | [SPEC-1033](../archive/specs/1033-net3-scoped-ipv6.md) |
 | 超时 | `net_timeout*`、`net_resolve_timeout_faults`；macOS 用 pf 丢 SYN 实测 connect 超时 | [SPEC-1034](../archive/specs/1034-net3-timeouts-runtime.md)、[SPEC-1044](../archive/specs/1044-net3-remaining-timeouts.md)、[SPEC-1045](../archive/specs/1045-net3-resolve-timeout.md) |
 
 真实 fd 计数与复用对照由 #896 的 Linux fd 严格验收（52/52）记录在

@@ -1,10 +1,10 @@
 # SPEC-1032：NET3 主机名解析
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `SocketAddr.resolve`、`TcpStream.connectHost`、`NetErrorKind.HostNotFound`、`netResolve` 原语或其平台适配时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `SocketAddr.resolve`、`TcpStream.connectHost`、`NetErrorKind.HostNotFound`、`netResolve` 原语或其平台适配时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
 | 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用主机名解析与 `HostNotFound`，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-dns-draft.md` §1–§5（审阅基线 main `26e4e1904`，Guide v0.93） |
@@ -12,7 +12,7 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md)（Linux x86_64 + glibc 动态链接，决定可直接用系统解析器） |
-| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；macOS、Kani 与 Ubuntu CI 证据已由 PR #913 合入后 main `8b2ae43a5` 的 CI 取得（2026-12-20 回填，§10「CI 证据回填」）。唯一未勾项为 §5 末项「受控 hosts／假 DNS 的真实路径」：仍未入自动测试，保持 in-progress |
+| 阻塞项 | 无（Guide v0.94）。§5 末项「受控 hosts 的真实路径」已于 2026-12-20 入 CI（§10「收尾补测（2026-12-20）」） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-dns`（第 1–4 步）；集成分支 `feature/net3`（与 SPEC-1031 本地合流验证），经 PR #913 合入 main `8b2ae43a5` |
@@ -176,9 +176,16 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
       （run 50176867538，job 154740410476）`net_resolve` 2、`net_resolve_faults` 6、`net_resolve_leaks` 程序集自检 1 与
       `conformance::net_resolve::net_resolve_programs_export_verified_sanitizer_ir` 通过。systemd-resolved 是否启用未观察（作业日志
       不含解析器配置）。
-- [ ] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
+- [x] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
       命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。2026-12-20 复核：仍未做。SPEC-1045 的
       `net_resolve_timeout_faults` 同样以 `LD_PRELOAD` 垫片让 `getaddrinfo` 变慢，不是假 DNS 的真实路径。
+      2026-12-20 补测：不用命名空间，改由 CI 在宿主 hosts 表里放一个受控名字 `koven-ci-multi.test` → {127.0.0.1, 127.0.0.3}
+      （Linux 容器用 `--add-host`；macOS 用 sudo 追加 `/etc/hosts`、给 lo0 加 127.0.0.3 别名并刷新缓存，退出时还原），
+      走真实 `getaddrinfo`。`net_resolve_hosts::controlled_hosts_resolve_to_the_configured_set_and_connect_on_both_entries`
+      （`KOVEN_CONTROLLED_HOSTS=1` 才启用）核对无时限与带时限的 `resolve` 两入口都得到宿主解析器给出的同一组地址与顺序，
+      `connectHost` 两种形态连上第一个地址；两宿主通过。`connect_host_splits_the_timeout_across_controlled_addresses_on_both_entries`
+      让第一个地址卡住，Linux 两入口都在约 300 ms 后连上第二个地址（SPEC-1044 的平分时限）；macOS 上 backlog 满不会让
+      connect 卡住，该例记为跳过（§10）。
 - [x] Guide 启用（第 5 步）：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 13 按候选稿 §1–§4 写入，Guide 15 新增 v0.94 启用边界。
 
 ## 6. 技术方案与边界
@@ -263,4 +270,17 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 | main `8b2ae43a5` `Targeted Tests (ubuntu-26.04)` | `resolve_tests` 1、`net_resolve` 2、`net_resolve_faults` 6、`net_resolve_leaks` 自检 1、sanitizer 导出 `conformance::net_resolve` 1、`net_resolve_operation_tests` 3 通过 | run 50176867538，job 154740410476，2026-12-17 |
 | main `8b2ae43a5` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL（`tag < 56`，含标签 49）；178／178 | run 50123017409，job 154549910676，2026-12-17 |
 | 后续复验：PR #930 头 `81b81476a` | macOS 与 Linux 同组测试再次通过 | run 50562388973，job 156016486124／156016486134，2026-12-20 |
-| 受控 hosts／假 DNS 真实路径 | 未运行 | 未入自动测试（§5 末项） |
+| 受控 hosts／假 DNS 真实路径 | 未运行 | 未入自动测试（§5 末项）；2026-12-20 已补，见下节 |
+
+### 收尾补测（2026-12-20）
+
+完整 CI 在 `docs/socket-line-closeout` 头 `90d38687b` 全部通过（run 50606195944；Linux job 156152684081，
+macOS job 156152684049）。
+
+| 验收项 / 命令 | 结果 | 宿主与记录 |
+|---|---|---|
+| CI 步骤「Controlled hosts resolution (SPEC-1032, Linux)」：`controlled_hosts_resolve_to_the_configured_set_and_connect_on_both_entries` | 通过 | ubuntu-26.04；`getent ahosts` 与 koven 解析顺序均为 [127.0.0.1, 127.0.0.3]，无时限／带时限 `resolve` 与 `connectHost` 两入口一致 |
+| 同一步：`connect_host_splits_the_timeout_across_controlled_addresses_on_both_entries` | 通过 | ubuntu-26.04；第一个地址卡住，两入口都在 300 ms 后连上 127.0.0.3 |
+| CI 步骤「Controlled hosts resolution (SPEC-1032, macOS)」：同一解析测试 | 通过 | macos-15；`dscacheutil` 与 koven 解析顺序均为 [127.0.0.1, 127.0.0.3] |
+| 同一步：平分时限测试 | 跳过 | macos-15 上 backlog 满不让 connect 卡住，测试打印原因后跳过；平分只在 Linux 有实测 |
+

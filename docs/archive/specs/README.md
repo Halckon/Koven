@@ -1,5 +1,11 @@
 # 完成 Specs
 
+- [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
+
+- [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
+
+- [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
+
 - [SPEC-1045](1045-net3-resolve-timeout.md)：NET3 主机名解析超时；带时限 `SocketAddr.resolve` 与 `connectHost` 解析段共用截止时间（Guide v0.99，PR #930）。
 
 - [SPEC-1044](1044-net3-remaining-timeouts.md)：NET3 剩余超时重载；区间读写、`connectHost` 与 UDP 发送的八个带时限重载（Guide v0.98，PR #928）。

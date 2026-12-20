@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，888 份）"]
+subgraph Garchive["已完成（archive，891 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -810,6 +810,7 @@ subgraph Garchive["已完成（archive，888 份）"]
   S0924["S0924<br/>无分量解构源类型统一报 L0172"]
   S0925["S0925<br/>十个 V1 验收程序的 Linux ASan/LSan 证据"]
   S0926["S0926<br/>koven.io.File 便利文件读写"]
+  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0928["S0928<br/>编辑器消费本地模块源码图"]
   S0929["S0929<br/>用户程序性能基线首片"]
   S0930["S0930<br/>用 kovenc test 运行用户项目测试"]
@@ -886,6 +887,8 @@ subgraph Garchive["已完成（archive，888 份）"]
   S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
   S1022["S1022<br/>E3 循环体内借用局部的 native lowering"]
   S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
+  S1032["S1032<br/>NET3 主机名解析"]
+  S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1035["S1035<br/>放开 lambda 体内的借用调用投影"]
   S1036["S1036<br/>放开循环体内移动专属元素下标 borrow val 投影"]
@@ -907,10 +910,7 @@ subgraph Gactive["现行 active"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0750["S0750<br/>正式 v1 发布回执要求双宿主版本管理证据"]
   S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
-  S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
-  S1032["S1032<br/>NET3 主机名解析"]
-  S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3278,6 +3278,7 @@ S1044 --> S1045
 | SPEC-0924 | archive | [0924-componentless-destructuring-sources.md](0924-componentless-destructuring-sources.md) |
 | SPEC-0925 | archive | [0925-v1-program-sanitizers.md](0925-v1-program-sanitizers.md) |
 | SPEC-0926 | archive | [0926-file-io.md](0926-file-io.md) |
+| SPEC-0927 | archive | [0927-net0-socket-owner-adapter.md](0927-net0-socket-owner-adapter.md) |
 | SPEC-0928 | archive | [0928-lsp-project-source-graph.md](0928-lsp-project-source-graph.md) |
 | SPEC-0929 | archive | [0929-program-performance-baseline.md](0929-program-performance-baseline.md) |
 | SPEC-0930 | archive | [0930-kovenc-test.md](0930-kovenc-test.md) |
@@ -3354,6 +3355,8 @@ S1044 --> S1045
 | SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
 | SPEC-1031 | archive | [1031-net3-udp-connect-range-write.md](1031-net3-udp-connect-range-write.md) |
+| SPEC-1032 | archive | [1032-net3-host-resolution.md](1032-net3-host-resolution.md) |
+| SPEC-1033 | archive | [1033-net3-scoped-ipv6.md](1033-net3-scoped-ipv6.md) |
 | SPEC-1034 | archive | [1034-net3-timeouts-runtime.md](1034-net3-timeouts-runtime.md) |
 | SPEC-1035 | archive | [1035-ownership-shadow-lambda-borrow-calls.md](1035-ownership-shadow-lambda-borrow-calls.md) |
 | SPEC-1036 | archive | [1036-ownership-shadow-loop-element-borrow-local.md](1036-ownership-shadow-loop-element-borrow-local.md) |
@@ -3373,10 +3376,7 @@ S1044 --> S1045
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
 | SPEC-0750 | active | [0750-formal-release-lifecycle-gate.md](../../specs/active/0750-formal-release-lifecycle-gate.md) |
 | SPEC-0805 | active | [0805-preview-offline-verification.md](../../specs/active/0805-preview-offline-verification.md) |
-| SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
-| SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
-| SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

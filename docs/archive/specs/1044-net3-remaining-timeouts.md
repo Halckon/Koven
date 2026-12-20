@@ -18,7 +18,7 @@
 | 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），经 PR #928 合入 main `fbf54e6fa` |
 
 前置 Spec 链接：[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写、已连接 UDP、`send_to_range`）、
-[SPEC-1032](../../specs/active/1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
+[SPEC-1032](1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
 带时限原语、`TimedOut`）。
 
 ## 1. Goal

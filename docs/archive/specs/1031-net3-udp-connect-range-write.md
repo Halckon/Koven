@@ -17,7 +17,7 @@
 | 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证），经 PR #913 合入 main `8b2ae43a5` |
 
-前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
 [SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
 

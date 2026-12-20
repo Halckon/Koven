@@ -17,7 +17,7 @@
 | 语言语义变更 | 是（Guide v0.97）：`koven.net` 新增七个带 `timeout: koven.time.Duration` 的公开重载与 `NetErrorKind.TimedOut`（第十一个 case） |
 | 开发分支 | 公开步骤：`feature/spec-1034-timeouts-public`（基于 main `d01aad7a5`，启用前合入 main `dd519fc38`），经 PR #921 合入 main `8d808c73d`；macOS pf 步骤 `feature/spec-1034-macos-connect-stall` 经 PR #923 合入 `b8d29a681`。运行时步骤：`feature/net3-timeouts`（基于集成分支 `feature/net3` `ea5b184b8`）；已与 SPEC-1033 一起合入集成分支 `feature/net3`。合流后带时限的 connect 与 receive 携带 scope：`netTcpConnectTimed` 的端点字同 `netTcpConnect` 为 Long（`scope << 32 | family << 16 | port`，同一 `encode_endpoint` 写 `sin6_scope_id`，`netTimedConnect` 先做与 `TcpStream.connect` 相同的 scope 检查），`netReceiveFromTimed` 用 24 字节来源数组（`[19..23)` scope、`[23]` 截断）并按 `netDecodeAddr` 解码 `V6Scoped`；Kani 标签由 55–60 重排为 50–55；运行时步骤已随 NET3 集成分支经 #913 合入 main（`8b2ae43a5`，Guide v0.94，超时仍只有运行时） |
 
-前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流）、[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `receive_from`
 双独占借用）、[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写 helper 的 `ranged` 变体、已连接 UDP 复用
 `receive_from`）。
