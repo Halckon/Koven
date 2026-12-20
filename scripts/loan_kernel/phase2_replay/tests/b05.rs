@@ -10,18 +10,91 @@ mod host;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
+#[path = "call_cleanup/short_circuit.rs"]
+mod short_circuit;
 
 use call_loans::{Effect, Event, Evidence};
 use lang_frontend::ownership_checking::{
     UnitIterationCleanupAction as Cleanup, UnitLoanAction as Action,
     kernel_projection::project_function,
 };
+use lang_frontend::type_checking::{BuiltinType, UnitCallTarget};
 use lang_frontend_kernel::{
     input::{Edge, ElementIndex, Input, Op, Root},
     ownership::linear_diagnostics,
 };
 
 const AFTER: &str = include_str!("../../differential_cases/move-after-shared-call.ko");
+
+#[test]
+fn short_circuit_delivers_only_the_selected_rhs_root_and_defers_the_join() -> Result<(), String> {
+    for (op, evaluated) in [("&&", 0), ("||", 1)] {
+        let source = short_circuit::handoff(op);
+        call_graph::with_source(&source, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            let mut loans = call_loans::conditional::reference(&body, &graph)?;
+            let Edge::Branch(yes, no) = graph.blocks[graph.entry].edge else {
+                return Err("expected a guarded handoff".into());
+            };
+            assert_eq!([loans.paths[0][1], loans.paths[1][1]], [yes, no]);
+            assert_eq!(loans.paths[0].last(), loans.paths[1].last());
+            let rhs = loans.paths[evaluated][1];
+            assert!(!loans.paths[1 - evaluated].contains(&rhs));
+            let [value, call] = graph.blocks[rhs].steps.as_slice() else {
+                return Err("expected exactly one argument and one call".into());
+            };
+            let f = body.facts();
+            assert!(f.unary_call(call.id.expression()).is_err());
+            let (selected, arg) =
+                f.unary_call_returning(call.id.expression(), BuiltinType::Boolean)?;
+            assert_eq!(
+                selected.target(),
+                UnitCallTarget::Declaration(unit.function("take")?.declaration().id())
+            );
+            assert_eq!(f.id(arg), value.id);
+            let root = f.named_symbol(arg)?;
+            assert_eq!(loans.slots[1].0, root);
+            assert!(loans.calls.moves().eq([(call.id, value.id, root)]));
+            let owned = unit.observe()?;
+            assert_eq!(loans.verify(unit, &owned)?, Evidence::DeliveriesOnly);
+            assert_eq!(
+                loans.calls.verify(unit, &owned).unwrap_err(),
+                "B05: different deferred ownership facts"
+            );
+            // 合流延后并不豁免已发布的交付。漏掉 RHS 交付必须与真实前端记录不符。
+            loans.calls.events.clear();
+            assert_eq!(
+                loans.verify(unit, &owned).unwrap_err(),
+                "B05: different value delivery order"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn short_circuit_requires_a_direct_owning_call_with_an_unused_result() -> Result<(), String> {
+    for source in [
+        short_circuit::source("flag && take(unrelated)").replace("own item", "borrow item"),
+        short_circuit::source("flag || !take(unrelated)"),
+        short_circuit::source("val result = flag && take(unrelated)"),
+        short_circuit::source("flag || take(unrelated)\n    take(original)"),
+    ] {
+        call_graph::with_source(&source, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert!(
+                call_loans::conditional::reference(&body, &graph).is_err(),
+                "{source}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
 
 #[test]
 fn exclusive_calls_to_the_same_sink_are_different_static_deliveries() -> Result<(), String> {

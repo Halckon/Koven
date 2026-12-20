@@ -8,7 +8,10 @@ use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     parser::{AssignmentOperator, Expression, Item, NameMarker, Statement, VariableKind},
-    type_checking::{ExpressionCategory, ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeRefId},
+    type_checking::{
+        BuiltinType, ExpressionCategory, ParameterMode, UnitCallDescriptor, UnitCallTarget,
+        UnitTypeId, UnitTypeRefId,
+    },
 };
 use lang_frontend_kernel::cleanup::ResourceId;
 use lang_frontend_kernel::input::{Argument, BlockId, Local, Root, TypeClass};
@@ -273,53 +276,62 @@ impl Source<'_> {
         outputs: &mut Outputs,
     ) -> Result<Option<Op>, String> {
         let (call, value) = self.unary_call(expr)?;
-        match call.target() {
-            UnitCallTarget::External(_) if self.is_string_print(call)? => {
-                let literal = self.literal_text(value)?;
-                outputs
-                    .prints
-                    .entry(block)
-                    .or_default()
-                    .push((index, literal));
-                Ok(None)
-            }
-            UnitCallTarget::Declaration(target) => {
-                let (local, ty) = self.local(value, slots)?;
-                let arg = call.arguments()[0];
-                if arg.mode() != ParameterMode::Value
-                    || arg.parameter_type() != ty
-                    || arg.category() != ExpressionCategory::Place
-                {
-                    return Err("requires a direct whole-root Own argument".into());
-                }
-                let callee = intern(
-                    &mut slots.callees,
-                    target,
-                    Parameter {
-                        ty: slots.locals[local].1.ty,
-                        mode: Mode::Own,
-                    },
-                );
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    outputs.sinks.entry(callee)
-                {
-                    entry.insert(self.sink(target, ty)?);
-                }
-                Ok(Some(Op::CallUnit {
-                    reserved_receiver: false,
-                    callee,
-                    arguments: vec![Argument {
-                        local,
-                        span: bytes(self.expression(value)?.span()),
-                        field: None,
-                        element: None,
-                        receiver: false,
-                        name: None,
-                    }],
-                }))
-            }
-            _ => Err("expected a selected source sink or the standard println".into()),
+        if self.is_string_print(call)? {
+            let literal = self.literal_text(value)?;
+            outputs
+                .prints
+                .entry(block)
+                .or_default()
+                .push((index, literal));
+            return Ok(None);
         }
+        self.handoff(call, value, slots, outputs).map(Some)
+    }
+
+    /// CallUnit 只记录已核实的一元实参交付。短路的 Boolean 结果不产生槽或 Unit 输出。
+    pub(super) fn handoff(
+        &self,
+        call: &UnitCallDescriptor,
+        value: ExpressionId,
+        slots: &mut Slots,
+        outputs: &mut Outputs,
+    ) -> Result<Op, String> {
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            return Err("expected a selected source sink or the standard println".into());
+        };
+        let (local, ty) = self.local(value, slots)?;
+        let arg = call.arguments()[0];
+        if arg.mode() != ParameterMode::Value
+            || arg.parameter_type() != ty
+            || arg.category() != ExpressionCategory::Place
+        {
+            return Err("requires a direct whole-root Own argument".into());
+        }
+        let callee = intern(
+            &mut slots.callees,
+            target,
+            Parameter {
+                ty: slots.locals[local].1.ty,
+                mode: Mode::Own,
+            },
+        );
+        if call.return_type() == self.builtin(BuiltinType::Unit)?
+            && let std::collections::btree_map::Entry::Vacant(entry) = outputs.sinks.entry(callee)
+        {
+            entry.insert(self.sink(target, ty)?);
+        }
+        Ok(Op::CallUnit {
+            reserved_receiver: false,
+            callee,
+            arguments: vec![Argument {
+                local,
+                span: bytes(self.expression(value)?.span()),
+                field: None,
+                element: None,
+                receiver: false,
+                name: None,
+            }],
+        })
     }
 
     pub(super) fn project_statement(

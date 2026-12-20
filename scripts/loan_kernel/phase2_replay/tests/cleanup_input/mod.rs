@@ -338,10 +338,16 @@ fn guarded_projection(
 
 /// B06 保留已核验的基本块和边。这里仅复用声明、构造、调用与循环局部槽的投影。
 #[allow(dead_code)]
+pub(super) enum SourceEffect {
+    Statement(StatementId),
+    BooleanRhs(ExpressionId),
+}
+
+#[allow(dead_code)]
 pub(super) struct SourceBlock {
     pub(super) edge: Edge,
     pub(super) span: Span,
-    pub(super) statements: Vec<StatementId>,
+    pub(super) statements: Vec<SourceEffect>,
     pub(super) iteration_end: Option<Span>,
 }
 
@@ -357,7 +363,18 @@ pub(super) fn from_blocks(
     for (block, source) in blocks.into_iter().enumerate() {
         let mut statements = Vec::new();
         let mut active = Vec::new();
-        for id in source.statements {
+        for effect in source.statements {
+            let id = match effect {
+                SourceEffect::Statement(id) => id,
+                SourceEffect::BooleanRhs(rhs) => {
+                    let (call, value) = facts.unary_call_returning(rhs, BuiltinType::Boolean)?;
+                    statements.push(Step {
+                        op: facts.handoff(call, value, &mut slots, &mut outputs)?,
+                        span: bytes(facts.expression(rhs)?.span()),
+                    });
+                    continue;
+                }
+            };
             if source.iteration_end.is_some() {
                 facts.iteration_step(
                     id,

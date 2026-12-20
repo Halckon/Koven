@@ -4,7 +4,7 @@ use crate::call_graph::{Guard, Unit};
 use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::CompilationUnitOwnership,
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{BuiltinType, UnitCallTarget, UnitExpressionId},
 };
 use lang_frontend_kernel::input::BlockId;
@@ -44,15 +44,28 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Condit
     {
         return Err("B05: expected a Boolean parameter and Unit result".into());
     }
-    let branch = f
+    let (branch, rhs) = f
         .ast
         .expressions()
         .iter()
-        .find_map(|(id, node)| {
-            matches!(node.payload(), Expression::If { condition, .. } if f.id(*condition) == test)
-                .then_some(f.id(id))
+        .find_map(|(id, node)| match *node.payload() {
+            Expression::If { condition, .. } if f.id(condition) == test => Some((f.id(id), None)),
+            Expression::Binary {
+                operator: op @ (BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr),
+                left,
+                right,
+                ..
+            } if f.id(left) == test => {
+                let arm = if op == BinaryOperator::LogicalAnd {
+                    yes
+                } else {
+                    no
+                };
+                Some((f.id(id), Some((arm, f.id(right)))))
+            }
+            _ => None,
         })
-        .ok_or("B05: expected a direct if on the selected guard")?;
+        .ok_or("B05: expected a direct if or short circuit on the selected guard")?;
     let mut roots = source::roots(body, Some(branch))?;
     roots.remove(&symbol);
     let mut slots = Vec::new();
@@ -80,7 +93,13 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Condit
                     if matches!(c.target, UnitCallTarget::Declaration(_))
                         && (block == yes || block == no) =>
                 {
-                    f.unary_call(expr)?;
+                    // 短路只能交付右操作数对应的那次调用，公共尾部不属于任何一臂。
+                    let result = match rhs {
+                        None => BuiltinType::Unit,
+                        Some(site) if site == (block, step.id) => BuiltinType::Boolean,
+                        Some(_) => return Err("B05: expected the direct RHS call".into()),
+                    };
+                    f.unary_call_returning(expr, result)?;
                     arms[usize::from(block == no)].push(step);
                 }
                 Kind::Eval

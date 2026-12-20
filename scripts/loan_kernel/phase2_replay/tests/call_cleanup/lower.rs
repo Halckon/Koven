@@ -1,15 +1,15 @@
-//! 只把有资源效果的完整语句放到 B04 已核验的求值块中，拒绝有隐藏效果的控制条件。
+//! 按 B04 已核验的求值块放置语句和独立短路表达式的右侧交付，拒绝有隐藏效果的控制条件。
 use super::Delivery;
 use crate::{
     call_graph::{Graph, Guard, Kind, Step, Unit},
-    cleanup_input::{SourceBlock, from_blocks},
+    cleanup_input::{SourceBlock, SourceEffect, from_blocks},
     host::{bytes, message},
     output_host::Source,
 };
 use lang_frontend::{
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     ownership_checking::UnitDropPoint,
-    parser::{Expression, Item, LiteralKind, NameMarker, Statement},
+    parser::{BinaryOperator, Expression, Item, LiteralKind, NameMarker, Statement},
     source::Span as SourceSpan,
     type_checking::{
         BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitStatementId,
@@ -155,6 +155,26 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                         branch = Some(f.id(expression));
                         continue;
                     }
+                    Expression::Binary {
+                        operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
+                        left,
+                        right,
+                        ..
+                    } if outer.contains(&id) && branch.is_none() => {
+                        let [flag] = body.signature().parameters() else {
+                            return Err("B06: expected one Boolean parameter".into());
+                        };
+                        if flag.symbol() != Some(f.named_symbol(left)?)
+                            || graph.blocks[graph.entry].guard != Some(Guard::Truth(f.id(left)))
+                            || f.typed.expression_type(f.id(expression)) != Some(boolean)
+                        {
+                            return Err("B06: expected a direct short-circuit guard".into());
+                        }
+                        // 合流的延后记录属于整个表达式，交付则只在右侧调用所在的块。
+                        branch = Some(f.id(expression));
+                        selected.insert(f.id(right), SourceEffect::BooleanRhs(right));
+                        continue;
+                    }
                     Expression::Return { value: None, .. } => {
                         let block = location[&f.id(expression)];
                         exits[block] = UnitDropPoint::ControlTransfer(f.id(expression));
@@ -180,13 +200,14 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
             }
             _ => return Err("B06: unsupported statement".into()),
         };
-        selected.insert(f.id(effect), id);
+        selected.insert(f.id(effect), SourceEffect::Statement(id));
     }
     // 语句所在的执行块和同块次序只来自核验过的求值图。
     for (block, source) in graph.blocks.iter().zip(&mut blocks) {
         for step in &block.steps {
-            if let Some(id) = selected.remove(&step.id) {
-                if matches!(f.statement(id)?.payload(), Statement::LocalVariable { .. })
+            if let Some(effect) = selected.remove(&step.id) {
+                if let SourceEffect::Statement(id) = effect
+                    && matches!(f.statement(id)?.payload(), Statement::LocalVariable { .. })
                     && !outer.contains(&id)
                     && !iteration
                         .map(|scope| f.block(scope))
@@ -195,7 +216,7 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                 {
                     return Err("B06: unsupported nested owner".into());
                 }
-                source.statements.push(id);
+                source.statements.push(effect);
             }
         }
     }
@@ -230,6 +251,15 @@ impl Lowered<'_> {
             return Err("B06: different entry, block count or callee table".into());
         }
         let unit = self.facts.builtin(BuiltinType::Unit)?;
+        // 从源码独立定位被丢弃结果的右侧调用。不能放宽其他声明调用的 Unit 约束。
+        let rhs = if let Some(branch) = self.branch
+            && let Expression::Binary { right, .. } =
+                *self.facts.expression(branch.expression())?.payload()
+        {
+            Some(self.facts.id(right))
+        } else {
+            None
+        };
         let mut roots = Vec::new();
         let mut types = BTreeMap::new();
         let mut deliveries = Vec::new();
@@ -255,7 +285,8 @@ impl Lowered<'_> {
                 Kind::Eval => self.overwrites.contains_key(&bytes(step.span)),
                 Kind::Call(call) => {
                     matches!(call.target, UnitCallTarget::Declaration(_))
-                        && self.facts.typed.expression_type(step.id) == Some(unit)
+                        && (Some(step.id) == rhs
+                            || self.facts.typed.expression_type(step.id) == Some(unit))
                 }
                 Kind::Null => false,
             });
@@ -289,7 +320,12 @@ impl Lowered<'_> {
                         roots.push(symbol);
                     }
                     Op::CallUnit { callee, .. } => {
-                        deliveries.push(self.delivery(step, statement, &roots)?);
+                        let result = if Some(step.id) == rhs {
+                            BuiltinType::Boolean
+                        } else {
+                            BuiltinType::Unit
+                        };
+                        deliveries.push(self.delivery(step, statement, &roots, result)?);
                         targets.insert(self.declarations[*callee]);
                     }
                     Op::ReplaceFresh(slot) => {
@@ -327,6 +363,7 @@ impl Lowered<'_> {
         step: &Step,
         statement: &Operation,
         roots: &[UnitSymbolId],
+        result: BuiltinType,
     ) -> Result<Delivery, String> {
         let Op::CallUnit {
             callee,
@@ -337,7 +374,7 @@ impl Lowered<'_> {
             return Err("B06: expected a direct sink".into());
         };
         let f = self.facts;
-        let (call, arg) = f.unary_call(step.id.expression())?;
+        let (call, arg) = f.unary_call_returning(step.id.expression(), result)?;
         let UnitCallTarget::Declaration(target) = call.target() else {
             return Err("B06: expected a direct sink".into());
         };
@@ -360,7 +397,11 @@ impl Lowered<'_> {
         else {
             return Err("B06: expected a single argument".into());
         };
-        if roots.get(operand.local) != Some(&root)
+        if signature.return_type() != call.return_type()
+            || signature.result_source() != call.result_source()
+            || signature.receiver().is_some()
+            || !signature.type_parameters().is_empty()
+            || roots.get(operand.local) != Some(&root)
             || operand.span != bytes(span)
             || operand.field.is_some()
             || operand.element.is_some()

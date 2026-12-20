@@ -14,6 +14,8 @@ mod host;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
+#[path = "call_cleanup/short_circuit.rs"]
+mod short_circuit;
 
 use call_cleanup::{CONDITIONAL, EARLY, LIVE, LOOP, REINITIALIZED, STRAIGHT};
 use call_graph::{Graph, Kind, Unit};
@@ -385,6 +387,72 @@ fn the_handed_off_resource_and_the_one_dropped_at_exit_have_distinct_roots() -> 
             assert_eq!(
                 call_loans::slots::verify(&body, &graph, &wrong),
                 Err("B05: different argument slot or mode".into())
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn short_circuit_handoff_cannot_cross_to_the_bypass() -> Result<(), String> {
+    for (op, taken, skipped) in [("&&", 1, 2), ("||", 2, 1)] {
+        let text = short_circuit::handoff(op);
+        call_graph::with_source(&text, |unit| {
+            let graph = unit.function("atJoin")?.project()?;
+            let mut cleanup = call_cleanup::project(unit, "atJoin")?;
+            assert_eq!(
+                check_paths(unit, "atJoin", &graph, &cleanup)?,
+                (
+                    Evidence::DeliveriesOnly,
+                    call_cleanup::Comparison::Deferred {
+                        deliveries: 1,
+                        drops: 0,
+                        conditional: 1,
+                        unpublished: 1,
+                    },
+                )
+            );
+
+            // 跳过右侧时两个实例仍由调用者逆序释放。保留事件数也不能颠倒顺序。
+            let bypass = &[0, skipped, 3][..];
+            cleanup.traces.get_mut(bypass).unwrap().reverse();
+            assert_eq!(
+                check_paths(unit, "atJoin", &graph, &cleanup).unwrap_err(),
+                "A06: different instance or path disposition"
+            );
+            cleanup.traces.get_mut(bypass).unwrap().reverse();
+
+            let input = &mut cleanup.input;
+            let reject = |plan: &FlowFlagPlan| {
+                assert_eq!(
+                    flow_paths::verify_bounded_returns(input, plan, &cleanup.traces),
+                    Err(Failure::Invalid(
+                        "cleanup flags differ from resource events"
+                    ))
+                );
+            };
+            // 分开破坏跳过路径需要的条件析构与交付路径需要的清标志动作。
+            let mut missing = flow_flags(input).unwrap();
+            let drops = missing.returns.get_mut(&3).unwrap();
+            assert_eq!(drops.len(), 2);
+            drops.retain(|slot| slot.always_owned);
+            assert_eq!(drops.len(), 1);
+            reject(&missing);
+            let mut flags = flow_flags(input).unwrap();
+            for writes in flags.writes.values_mut() {
+                writes.retain(|w| w.owned);
+            }
+            reject(&flags);
+
+            // 交换交付臂后重新生成自洽的计划和轨迹。只有回到同轮求值图才能识别这个错误。
+            input.blocks.swap(taken, skipped);
+            cleanup.traces = trace::all_returns(input).unwrap();
+            let flags = flow_flags(input).unwrap();
+            flow_paths::verify_bounded_returns(input, &flags, &cleanup.traces).unwrap();
+            assert!(
+                check_paths(unit, "atJoin", &graph, &cleanup).is_err(),
+                "{op}"
             );
             Ok(())
         })?;
