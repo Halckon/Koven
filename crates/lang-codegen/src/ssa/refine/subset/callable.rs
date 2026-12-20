@@ -745,6 +745,10 @@ impl Checker<'_, '_> {
                 }
             }
         }
+        let thin_owned = self
+            .inputs
+            .source_plan
+            .thin_owned_site(self.inputs.source_token, id);
         let simple = (descriptor.receiver().is_none()
             || is_extension
             || self.receiver_call(expression)
@@ -762,7 +766,28 @@ impl Checker<'_, '_> {
                 })
                 .all(|argument| {
                     let parameter = self.c(argument.parameter_type());
-                    scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
+                    (thin_owned.is_some()
+                        && values.get(argument.argument_index()).is_some_and(|&value| {
+                            self.inputs
+                                .thin_owned_argument(
+                                    descriptor,
+                                    self.id(value),
+                                    argument.parameter_index(),
+                                )
+                                .is_some()
+                                || self
+                                    .inputs
+                                    .thin_owned_forward_argument(
+                                        descriptor,
+                                        self.id(value),
+                                        argument.parameter_index(),
+                                    )
+                                    .is_some_and(|formal| {
+                                        self.reference(value) == Some(formal)
+                                            && self.known.contains(&formal)
+                                    })
+                        }))
+                        || scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
                         || self.storage_type(parameter)
                         || (argument.mode() == ParameterMode::Borrow
                             && self.view_function(parameter))
@@ -811,6 +836,7 @@ impl Checker<'_, '_> {
         let ok = simple && target;
         self.migrated |= ok
             && (scoped.is_some()
+                || thin_owned.is_some()
                 || self
                     .inputs
                     .direct_capture_calls

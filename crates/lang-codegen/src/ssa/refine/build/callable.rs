@@ -759,6 +759,9 @@ impl Builder<'_, '_> {
                     captures.push(self.capture_operand(capture, span)?);
                 }
             }
+            let snapshot =
+                self.scoped_snapshots
+                    .formation(self.unit(lambda), span, callable.thunk)?;
             let wrapper = self.value(
                 ROp::ClosureConstruct {
                     closure: callable.callable,
@@ -768,6 +771,11 @@ impl Builder<'_, '_> {
                 ty,
                 span,
             )?;
+            if let Some(snapshot) = snapshot {
+                self.body
+                    .scoped_snapshot_formations
+                    .insert(wrapper, snapshot);
+            }
             if let Some((loan, drop)) = parent {
                 self.shared_wrapper_parent = Some((loan, drop));
             }

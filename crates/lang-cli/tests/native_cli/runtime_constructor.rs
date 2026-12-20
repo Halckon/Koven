@@ -250,3 +250,39 @@ fn native_lp01_and_preformed_conditional_callback_in_distinct_sources() {
         );
     }
 }
+
+#[test]
+fn map_callback_choice_dispatches_only_the_selected_environment_on_hits() {
+    // Key 1 misses and must continue; key 2 hits and breaks before key 3.
+    // Both captured owners are read again after the loop.
+    const NORMAL: &str = r#"fun visit(table: Map<Int, String>, own left: String, own right: String): Unit {
+    var step = 0
+    while (step < 4) {
+        val key = step
+        step = step + 1
+        val hit = table.withValue(key, if (key == 0) ({ item -> println(left); println(item) }) else ({ item -> println(right); println(item) }))
+        if (!hit) { println("miss"); continue }
+        if (key == 2) { break }
+        println("next")
+    }
+    println(left)
+    println(right)
+}
+fun main(): Unit {
+    var table = mutableMapOf<Int, String>()
+    table.put(0, "first".clone())
+    table.put(2, "third".clone())
+    table.put(3, "unexpected".clone())
+    visit(table.consume(), "left".clone(), "right".clone())
+}
+"#;
+    assert_both_native_entries(
+        NORMAL,
+        b"left\nfirst\nnext\nmiss\nright\nthird\nleft\nright\n",
+    );
+    let reversed = NORMAL.replace("key == 0", "key != 0");
+    assert_both_native_entries(
+        &reversed,
+        b"right\nfirst\nnext\nmiss\nleft\nthird\nleft\nright\n",
+    );
+}

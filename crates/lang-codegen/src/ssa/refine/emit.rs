@@ -2,6 +2,7 @@
 #[path = "folding.rs"]
 mod folding;
 mod heap_fields;
+pub(super) mod scoped_snapshot_origin;
 use super::body::{BlockRef, RAbort, ROp, RTerm, RefinedBody, Slot};
 use crate::ssa::{
     debug_locals::DebugLocalUpdate,
@@ -44,6 +45,7 @@ pub(in crate::ssa::refine) struct Emitter<'f> {
     pub(in crate::ssa::refine) current: BTreeMap<Slot, EntityId>,
     pub(in crate::ssa::refine) defined: BTreeMap<Slot, EntityId>,
     pub(in crate::ssa::refine) slot_defs: BTreeMap<Slot, Vec<DebugLocalUpdate>>,
+    pub(in crate::ssa::refine) scoped_snapshots: scoped_snapshot_origin::Emitted,
 }
 
 impl Emitter<'_> {
@@ -863,6 +865,9 @@ pub(super) fn emit(
     #[cfg(test)]
     super::statements::inject_owner_final(body, emitter.function, &mut receipts);
     receipts.finish(body, emitter.function, span)?;
+    emitter
+        .scoped_snapshots
+        .finish(emitter.function, &emitter.defined)?;
     folding::emit_debug_locals(body, &emitter.defined, &emitter.slot_defs, emitter.function);
     Ok(())
 }

@@ -315,6 +315,7 @@ impl Builder<'_, '_> {
                 symbol,
                 slot: proof,
                 target,
+                borrowed_source: None,
                 when_scope: Some((control, owner)),
             });
         } else {

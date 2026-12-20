@@ -34,25 +34,45 @@ fn nullable_map_scalar_slots_reuse_registered_query_storage() {
 }
 
 #[test]
-fn nullable_map_cached_owned_results_cannot_enable_move_only_inline_storage() {
-    for (declaration, value, operand) in [
-        ("", "String", "\"value\".clone()"),
-        (
-            "value class Packet(val text: String)\n",
-            "Packet",
-            "Packet(\"value\".clone())",
-        ),
+fn nullable_map_inline_string_slot_is_canonical_with_or_without_a_cached_remove_result() {
+    for source in [
+        "fun entry() { var m = mutableMapOf<String, String?>(); m.put(\"key\", \"value\".clone()) }",
+        "fun warm() { var values = mutableMapOf<String, String>(); val previous = values.remove(\"key\") }\nfun entry() { warm(); val flag = true; var m = mutableMapOf<String, String?>(); m.put(\"key\", \"value\".clone()) }",
     ] {
-        let source = format!(
-            "{declaration}fun warm() {{ var values = mutableMapOf<String, {value}>(); val previous = values.remove(\"key\") }}\nfun entry() {{ warm(); val flag = true; var m = mutableMapOf<String, {value}?>(); m.put(\"key\", {operand}) }}"
-        );
-        for (label, result) in [("memory", memory_unit(&source)), ("rooted", unit(&source))] {
-            let error = result
-                .err()
-                .unwrap_or_else(|| panic!("{value}/{label}: cached result cannot enable storage"));
-            assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
-            assert!(error.span.is_some());
+        for result in [memory_unit(source), unit(source)] {
+            let program = result.unwrap();
+            verify_program(&program).unwrap();
+            let module = &program.modules[0];
+            let mut slots = module.types.iter().filter_map(|ty| match ty {
+                SsaTypeKind::MapContainer { value, .. }
+                    if !matches!(module.type_kind(*value), Some(SsaTypeKind::StringOwner)) =>
+                {
+                    Some(*value)
+                }
+                _ => None,
+            });
+            let slot = slots.next().expect("nullable String slot");
+            assert!(slots.all(|other| other == slot));
+            assert_eq!(module.map_result_value(slot), None);
+            assert!(matches!(
+                module.type_kind(slot),
+                Some(SsaTypeKind::InlineNullable { inner, niche: true })
+                    if matches!(module.type_kind(*inner), Some(SsaTypeKind::StringOwner))
+            ));
+            crate::llvm::render_verified_program(&program).unwrap();
         }
+    }
+}
+
+#[test]
+fn nullable_map_cached_owned_results_cannot_enable_inline_product_storage() {
+    let source = "value class Packet(val text: String)\nfun warm() { var values = mutableMapOf<String, Packet>(); val previous = values.remove(\"key\") }\nfun entry() { warm(); val flag = true; var m = mutableMapOf<String, Packet?>(); m.put(\"key\", Packet(\"value\".clone())) }";
+    for result in [memory_unit(source), unit(source)] {
+        let error = result
+            .err()
+            .expect("cached result cannot enable Packet? storage");
+        assert_eq!(error.kind, super::LoweringErrorKind::UnsupportedNode);
+        assert!(error.span.is_some());
     }
 }
 
@@ -93,9 +113,8 @@ fn nullable_map_promotion_generic_storage_transfers_constructor_and_local_owners
 }
 
 #[test]
-fn nullable_map_promotion_preserves_inline_string_and_product_rejection() {
+fn nullable_map_promotion_preserves_inline_product_rejection() {
     for text in [
-        "fun entry() { var m = mutableMapOf<String, String?>(); m.put(\"key\", \"value\".clone()) }",
         "value class Packet(val text: String)\nfun entry() { var m = mutableMapOf<String, Packet?>(); m.put(\"key\", Packet(\"value\".clone())) }",
         "value class Coordinate(val x: Int)\nfun entry() { var m = mutableMapOf<String, Coordinate?>(); m.put(\"key\", Coordinate(7)) }",
     ] {

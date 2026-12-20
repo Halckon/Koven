@@ -7,6 +7,7 @@ struct Candidate {
     caller: UnitItemId,
     body: UnitStatementId,
     cleanup: PendingCleanupPair,
+    pair_published_with_peer: bool,
 }
 
 thread_local! {
@@ -28,10 +29,58 @@ pub(super) fn observe(
     };
     CAPTURE.with(|slot| {
         if let Some(rows) = slot.borrow_mut().as_mut() {
+            let pair_published_with_peer = if let Some([_, explicit]) =
+                cleanup.observed_peer_retirements()
+            {
+                // Each negative mutates one member of the actual replay. Keep the other
+                // edge, callback, transfer and current analysis unchanged.
+                let missing: Vec<_> = body_facts
+                    .iter()
+                    .copied()
+                    .filter(|row| *row != explicit)
+                    .collect();
+                assert!(
+                    PendingCleanupPair::seal(watch, checker, split, backedge, &missing, deferred)
+                        .is_none()
+                );
+                let mut wrong_peer = split.clone();
+                wrong_peer.unaffected[0].symbol = cleanup.split.retained.symbol;
+                assert!(
+                    PendingCleanupPair::seal(
+                        watch,
+                        checker,
+                        &wrong_peer,
+                        backedge,
+                        body_facts,
+                        deferred
+                    )
+                    .is_none()
+                );
+                let mut wrong_generation = split.clone();
+                wrong_generation.unaffected[0].indexed_generation = Some(std::sync::Arc::new(()));
+                assert!(
+                    PendingCleanupPair::seal(
+                        watch,
+                        checker,
+                        &wrong_generation,
+                        backedge,
+                        body_facts,
+                        deferred
+                    )
+                    .is_none()
+                );
+                PendingCleanupPair::seal(watch, checker, split, backedge, body_facts, deferred)
+                    .expect("same actual planner observations")
+                    .into_plan(watch, checker)
+                    .is_some_and(|(_, plan)| plan.ordered_peer.is_some())
+            } else {
+                false
+            };
             rows.push(Candidate {
                 caller: watch.callable,
                 body: UnitStatementId::new(checker.source_unit, watch.body),
                 cleanup,
+                pair_published_with_peer,
             });
         }
     });
@@ -201,5 +250,96 @@ fun work(count: Int, skip: Boolean): Unit {
             owned.validate().is_err(),
             "observation must not grant admission"
         );
+    }
+}
+
+#[test]
+fn peer_pair_seals_and_publishes_the_same_two_physical_exits() {
+    use crate::ownership_checking::UnitDropPoint;
+
+    const SOURCE: &str = include_str!(
+        "../../owner_transport/tests/lp01_retained_callback/same_generation_with_peer.ko"
+    );
+    let wrong = SOURCE.replace("once({ show(item) })", "once({ show(peer) })");
+    for (source, valid_capture) in [(SOURCE, true), (wrong.as_str(), false)] {
+        let fixture = Fixture::standard_source("lp01-two-roots.ko", source, true);
+        let inputs = fixture.inputs();
+        let typed = fixture.typed.types();
+        let final_types = crate::type_checking::complete_compilation_unit_types(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            typed,
+        )
+        .unwrap()
+        .to_owned_receipt();
+        CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+        let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            &final_types,
+        )
+        .unwrap();
+        let rows = CAPTURE.with(|slot| slot.replace(None).unwrap());
+        assert!(owned.diagnostics().is_empty());
+        if !valid_capture {
+            assert!(
+                proof.is_none(),
+                "wrong root must not publish a Refine proof"
+            );
+            assert!(
+                rows.is_empty(),
+                "same-typed peer capture has no item witness"
+            );
+            assert!(owned.validate().is_err());
+            continue;
+        }
+        let [candidate] = rows.as_slice() else {
+            panic!("expected one same-transaction two-root seal: {rows:?}");
+        };
+        assert!(candidate.pair_published_with_peer);
+        let root = candidate.cleanup.split.transferred.root;
+        let peer = fixture.local(0, "peer");
+        let jump = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "continue"));
+        let [natural, explicit] = candidate.cleanup.observed_peer_retirements().unwrap();
+        let proof = proof.expect("sealed pair must retain scoped authority");
+        let plan = proof
+            .validated_plan(&fixture.typed, &final_types, &owned)
+            .unwrap();
+        let peer_birth = UnitExpressionId::new(
+            fixture.source(0),
+            fixture.expression(0, r#"Guard("peer ${i}")"#),
+        );
+        assert_eq!(
+            plan.ordered_peer,
+            Some((
+                peer,
+                peer_birth,
+                [natural, explicit].map(|row| row.into_unit(fixture.source(0)))
+            ))
+        );
+        assert_eq!(candidate.cleanup.split.retained.symbol, root);
+        assert_eq!(candidate.cleanup.natural.root, root);
+        assert_eq!(candidate.cleanup.explicit.root, root);
+        assert_eq!(
+            candidate.cleanup.natural.point,
+            UnitDropPoint::AfterStatement(candidate.body)
+        );
+        assert_eq!(
+            candidate.cleanup.explicit.point,
+            UnitDropPoint::ControlTransfer(jump)
+        );
+        for (row, edge) in [
+            (natural, &candidate.cleanup.natural),
+            (explicit, &candidate.cleanup.explicit),
+        ] {
+            assert_eq!(row.point().into_unit(fixture.source(0)), edge.point);
+            assert_eq!(row.target(), PlannerDropTarget::Named(peer));
+        }
+        assert!(owned.validate().is_err());
     }
 }

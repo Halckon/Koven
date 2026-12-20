@@ -107,3 +107,6 @@ fn map_require_value_rejects_invalidation_and_owned_result_delivery() {
 
 #[path = "ownership_map_require/loan_end_unit.rs"]
 mod loan_end_unit;
+
+#[path = "ownership_map_require/direct_argument.rs"]
+mod direct_argument;

@@ -4,6 +4,7 @@
 
 当前保留 16 份活跃 Spec（涵盖仍在推进的 v1 发布总账、E2/E3/D10 统一管线、F6 内核形式化验证、编译器分层复审、NET3 及活跃开发切片）：
 
+- [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
 - [SPEC-0291: 非空只读 Map 构造与插入序共享存储](0291-readonly-map-construction.md)
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-0357: String subject when 的 Unit 清理事实](0357-string-when-ownership-facts.md)

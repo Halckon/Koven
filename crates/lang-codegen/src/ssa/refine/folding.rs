@@ -25,6 +25,7 @@ pub(super) fn new_emitter<'f>(function: &'f mut Function) -> Emitter<'f> {
         current: BTreeMap::new(),
         defined: BTreeMap::new(),
         slot_defs: BTreeMap::new(),
+        scoped_snapshots: Default::default(),
     }
 }
 

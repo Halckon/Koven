@@ -243,7 +243,23 @@ impl PlannedBodyContext<'_> {
         let pending_owned_callee = source_plan.is_pending_owned_instance(plan.instance.key());
         let pending_owned_body = pending_owned_callee
             || source_plan.has_pending_owned_calls(plan.instance.source_token());
-        if (pending_owned_body || scoped_caller || scoped.is_some()) && refine_entry.is_none() {
+        let thin_owned_body = source_plan.requires_thin_owned(plan.instance.source_token());
+        if thin_owned_body
+            && (pending_owned_body
+                || scoped_caller
+                || scoped.is_some()
+                || mixed_loop.is_some()
+                || finite.is_some()
+                || guarded_captures.is_some())
+        {
+            return Err(lowering_error(
+                LoweringErrorKind::UnsupportedNode,
+                plan.instance.span(),
+            ));
+        }
+        if (pending_owned_body || scoped_caller || scoped.is_some() || thin_owned_body)
+            && refine_entry.is_none()
+        {
             return Err(lowering_error(
                 LoweringErrorKind::UnsupportedNode,
                 plan.instance.span(),
@@ -559,7 +575,7 @@ impl PlannedBodyContext<'_> {
                     inputs.span,
                 ));
             }
-            if (pending_owned_body || scoped_caller || prepared_resource)
+            if (pending_owned_body || scoped_caller || prepared_resource || thin_owned_body)
                 && !matches!(route, CallableRoute::Refine)
             {
                 return Err(lowering_error(
