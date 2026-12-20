@@ -132,7 +132,7 @@ element、constructor root 和 closure environment。独占捕获入口按已验
 branch/loop/control transfer、return 和 callable 退出；复合 owner 按逆构造顺序析构。
 
 两入口的 `when` 条件沿未匹配路径检查；`WhenAlternativeMatch` 在真实匹配边清理独有 owner，
-不以 body 状态交集丢弃析构义务。[函数尾 Unit when](../specs/active/0935-enum-payload-consume.md#函数尾资源分支补充) 的具名资源 subject 若仅在部分显式继续边存活且应最先析构，可在这些边以 `BranchExit` 清理；非尾合流不据此提前析构。[非尾直线后续](../specs/active/0935-enum-payload-consume.md#非尾资源分支的直线后续)复用 C1 静态输出证明逐句登记，仍由唯一词法退出点按原逆序清理。多个事先独立构造的资源沿两边保持原身份，Refine 比对完整析构序列及互异槽位后再释放唯一条件 owner。Unit 的 `UnitNullableWhenOwnershipPlan` 连接同轮 typed descriptor、
+不以 body 状态交集丢弃析构义务。[函数尾 Unit when](../archive/specs/0935-enum-payload-consume.md#函数尾资源分支补充) 的具名资源 subject 若仅在部分显式继续边存活且应最先析构，可在这些边以 `BranchExit` 清理；非尾合流不据此提前析构。[非尾直线后续](../archive/specs/0935-enum-payload-consume.md#非尾资源分支的直线后续)复用 C1 静态输出证明逐句登记，仍由唯一词法退出点按原逆序清理。多个事先独立构造的资源沿两边保持原身份，Refine 比对完整析构序列及互异槽位后再释放唯一条件 owner。Unit 的 `UnitNullableWhenOwnershipPlan` 连接同轮 typed descriptor、
 entry body、真实 use witness 与已完成 call-argument contract，不复制 move/loan 状态机或伪造 owner。
 source-qualified reference/generation 与实际 assignment 身份约束 view、Borrow/Consume 和 drop 关联；
 替换后的新根不能沿旧 witness 取得提取资格。失败与回滚清除相应计划，未消费 temporary 仍由真实 drop facts 清理。

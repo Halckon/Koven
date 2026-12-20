@@ -1163,3 +1163,6 @@
 - [SPEC-1096](1096-v1-named-string-selector.md)：可空字符串匹配中的具名比较值
 - [SPEC-1099](1099-v1-owned-nullable-class-fields.md)：自有可空类主体在非空分支读取字段
 - [SPEC-1100](1100-v1-terminating-assertion-operands.md)：非空断言操作数提前退出
+- [SPEC-0935](0935-enum-payload-consume.md)：MoveOnly enum 的消费式匹配
+- [SPEC-1101](1101-v1-temporary-clone-arguments.md)：后续实参提前退出时归还 clone 结果的借用
+- [SPEC-1102](1102-v1-diverging-move-only-element-index.md)：下标提前退出时保留 MoveOnly 元素

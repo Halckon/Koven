@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，925 份）"]
+subgraph Garchive["已完成（archive，928 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -822,6 +822,7 @@ subgraph Garchive["已完成（archive，925 份）"]
   S0932["S0932<br/>MoveOnly Result 传播与借用 class 字段实参的 Refine 支持"]
   S0933["S0933<br/>条件分支消费资源接收者及 Result 错误退出"]
   S0934["S0934<br/>普通 class 的字段返回清理与 String 插值借用"]
+  S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S0936["S0936<br/>磁盘工作区发现、热重载与成员切换"]
   S0937["S0937<br/>tour 补齐安全调用、文件读写与线程 channel"]
   S0938["S0938<br/>标准错误类型实现 Display"]
@@ -934,13 +935,14 @@ subgraph Garchive["已完成（archive，925 份）"]
   S1096["S1096<br/>可空字符串匹配中的具名比较值"]
   S1099["S1099<br/>自有可空类主体在非空分支读取字段"]
   S1100["S1100<br/>非空断言操作数提前退出"]
+  S1101["S1101<br/>后续实参提前退出时归还 clone 结果的借用"]
+  S1102["S1102<br/>下标提前退出时保留 MoveOnly 元素"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0567["S0567<br/>v1 双宿主验收证据首片"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
-  S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
   S1045["S1045<br/>NET3 主机名解析超时"]
@@ -3323,6 +3325,7 @@ S1044 --> S1045
 | SPEC-0932 | archive | [0932-refine-result-class-and-field-reborrow.md](0932-refine-result-class-and-field-reborrow.md) |
 | SPEC-0933 | archive | [0933-conditional-resource-result-propagation.md](0933-conditional-resource-result-propagation.md) |
 | SPEC-0934 | archive | [0934-ordinary-class-return-and-string-interpolation.md](0934-ordinary-class-return-and-string-interpolation.md) |
+| SPEC-0935 | archive | [0935-enum-payload-consume.md](0935-enum-payload-consume.md) |
 | SPEC-0936 | archive | [0936-workspace-discovery.md](0936-workspace-discovery.md) |
 | SPEC-0937 | archive | [0937-tour-refresh.md](0937-tour-refresh.md) |
 | SPEC-0938 | archive | [0938-std-errors-display.md](0938-std-errors-display.md) |
@@ -3435,11 +3438,12 @@ S1044 --> S1045
 | SPEC-1096 | archive | [1096-v1-named-string-selector.md](1096-v1-named-string-selector.md) |
 | SPEC-1099 | archive | [1099-v1-owned-nullable-class-fields.md](1099-v1-owned-nullable-class-fields.md) |
 | SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
+| SPEC-1101 | archive | [1101-v1-temporary-clone-arguments.md](1101-v1-temporary-clone-arguments.md) |
+| SPEC-1102 | archive | [1102-v1-diverging-move-only-element-index.md](1102-v1-diverging-move-only-element-index.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
-| SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
 | SPEC-1045 | active | [1045-net3-resolve-timeout.md](../../specs/active/1045-net3-resolve-timeout.md) |

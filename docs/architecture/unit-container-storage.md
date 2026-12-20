@@ -31,7 +31,7 @@ tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858
 
 ## 逻辑读取与 CFG
 
-element place 仍先执行 signed Int 的负数和 `index >= length` guard。
+下标正常产值后，element place 先检查 signed Int 负数和 `index >= length`。若[下标和整个读取都没有正常后继](../archive/specs/1102-v1-diverging-move-only-element-index.md)，则求接收者后先结束本次字段投影借用，再求下标，允许退出路径交付或替换父对象。此时不生成元素位置，正常读取仍要求元素可复制。
 直接零大小 place 的 Read 可使用 Unit 常量；loan 跨 CFG 由 pointer phi 携带时，LLVM 可产生
 合法的 `load {}`。该 load 的 store/ABI size 均为 0，alignment 来自同一 DataLayout，且仅能从
 bounds-success block 进入；不能据此泛称所有 Unit Read 均无 load。
