@@ -468,6 +468,13 @@ pub(super) enum ROp {
         first_index: Slot,
         second_index: Slot,
     },
+    /// Statically dispatched synchronous initializer with an explicit loan prefix.
+    ContainerGenerate {
+        container: SsaTypeId,
+        length: Slot,
+        initializer: FunctionId,
+        arguments: Vec<Slot>,
+    },
     /// Generates a runtime-length `Array<T>` or `List<T>` of `length` from `initializer`.
     ContainerGenerateBorrowed {
         container: SsaTypeId,

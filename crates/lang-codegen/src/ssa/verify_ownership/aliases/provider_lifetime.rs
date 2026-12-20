@@ -275,6 +275,7 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
             if matches!(
                 instruction.operation,
                 Operation::DirectCall { .. }
+                    | Operation::ContainerGenerate { .. }
                     | Operation::BorrowCall { .. }
                     | Operation::RangeCall { .. }
                     | Operation::CallableInvoke { .. }

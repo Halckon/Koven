@@ -209,44 +209,52 @@ impl Builder<'_, '_> {
         self.block = Some(abort);
         self.terminate(RTerm::Abort(RAbort::NegativeSize), span)?;
         self.block = Some(success);
-        let mut init_root = initializer.value;
-        while let (Expression::Group { expression: inner }, _) = self.node(init_root)? {
-            init_root = inner;
-        }
+        let init_root = self.ungrouped_expr(initializer.value)?;
         let init_root_id = self.unit(init_root);
-        let is_known_fn_init =
-            self.inputs
-                .owned
-                .callable_origin(init_root_id)
-                .is_some_and(|fact| {
-                    matches!(
-                        fact.origin(),
-                        lang_frontend::ownership_checking::UnitCallableOrigin::KnownFunction(_)
-                    )
-                });
-        let Some((init_loan, created_init, init_read)) =
-            self.runtime_initializer_loan(initializer.value, initializer.span)?
-        else {
-            return Ok(Lowered::Diverged);
-        };
-        let abi_owner = if is_known_fn_init
-            && !self.inputs.owned.drops().iter().any(|fact| {
-                fact.target()
-                    == lang_frontend::ownership_checking::UnitDropTarget::Temporary(init_root_id)
-            }) {
-            self.temporaries.remove(&init_root_id)
+        let direct = self.direct_list_initializer(id, init_root_id, self.span(init_root))?;
+        let (op, created_init, init_read, abi_owner) = if let Some(initializer) = direct {
+            let op = ROp::ContainerGenerate {
+                container,
+                length,
+                initializer,
+                arguments: self.body.parameters.clone(),
+            };
+            (op, Vec::new(), None, None)
         } else {
-            None
-        };
-        let result = self.value(
-            ROp::ContainerGenerateBorrowed {
+            let is_known_fn_init =
+                self.inputs
+                    .owned
+                    .callable_origin(init_root_id)
+                    .is_some_and(|fact| {
+                        matches!(
+                            fact.origin(),
+                            lang_frontend::ownership_checking::UnitCallableOrigin::KnownFunction(_)
+                        )
+                    });
+            let Some((init_loan, created_init, init_read)) =
+                self.runtime_initializer_loan(initializer.value, initializer.span)?
+            else {
+                return Ok(Lowered::Diverged);
+            };
+            let abi_owner = if is_known_fn_init
+                && !self.inputs.owned.drops().iter().any(|fact| {
+                    fact.target()
+                        == lang_frontend::ownership_checking::UnitDropTarget::Temporary(
+                            init_root_id,
+                        )
+                }) {
+                self.temporaries.remove(&init_root_id)
+            } else {
+                None
+            };
+            let op = ROp::ContainerGenerateBorrowed {
                 container,
                 length,
                 initializer: init_loan,
-            },
-            EntityType::Value(container),
-            span,
-        )?;
+            };
+            (op, created_init, init_read, abi_owner)
+        };
+        let result = self.value(op, EntityType::Value(container), span)?;
         for loan in created_init.into_iter().chain(created_size) {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);
@@ -257,7 +265,11 @@ impl Builder<'_, '_> {
         for arg in [size_read, init_read].into_iter().flatten() {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
         }
-        self.drops(UnitDropPoint::CallReturn(id))?;
+        if direct.is_some() {
+            self.finish_list_initializer(id, init_root_id)?;
+        } else {
+            self.drops(UnitDropPoint::CallReturn(id))?;
+        }
         Ok(Lowered::Value(result))
     }
 

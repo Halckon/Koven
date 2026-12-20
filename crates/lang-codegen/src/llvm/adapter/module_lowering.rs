@@ -238,7 +238,7 @@ pub(crate) mod borrowed_generate {
                 self.access(PlaceAccess::Loan(initializer))?,
                 &format!("v{}.initializer", result.index()),
             )?;
-            let value = container::generate_borrowed(
+            let value = container::generate(
                 self.context,
                 self.llvm,
                 &self.builder,

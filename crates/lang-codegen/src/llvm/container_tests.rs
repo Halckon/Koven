@@ -328,6 +328,7 @@ fn runtime_length_generation_calls_initializer_in_an_explicit_loop() {
             container: list,
             length: parameters[0],
             initializer,
+            arguments: Vec::new(),
         },
         list,
         &origin,

@@ -365,11 +365,13 @@ pub(crate) enum Operation {
         container: SsaTypeId,
         elements: Vec<ValueId>,
     },
-    #[allow(dead_code, reason = "retained verifier operation and fixture contract")]
+    /// Static initializer. A nonempty loan prefix is followed by a borrowed Int
+    /// index. The capture-free form retains its original by-value index.
     ContainerGenerate {
         container: SsaTypeId,
         length: ValueId,
         initializer: FunctionId,
+        arguments: Vec<EntityId>,
     },
     /// Synchronously read a shared callable loan without transferring its owner.
     ContainerGenerateBorrowed {
@@ -764,7 +766,11 @@ impl Operation {
             Self::ContainerConstruct { elements, .. } => {
                 elements.iter().copied().map(EntityId::Value).collect()
             }
-            Self::ContainerGenerate { length, .. } => vec![EntityId::Value(*length)],
+            Self::ContainerGenerate {
+                length, arguments, ..
+            } => std::iter::once(EntityId::Value(*length))
+                .chain(arguments.iter().copied())
+                .collect(),
             Self::ContainerGenerateBorrowed {
                 length,
                 initializer,

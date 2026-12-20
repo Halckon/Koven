@@ -511,6 +511,190 @@ fun main() { run(false); run(true) }
     );
 }
 
+/// 原始教程限制例。闭包持有独占借用直到同步调用结束，视图起点是第二个元素。
+#[test]
+fn mutating_list_callback_visits_the_selected_view() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+  val xs = listOf(1, 2, 3)
+  var calls = 0
+  val ys = xs.drop(1).map { x ->
+      calls = calls + 1
+      x * 2
+  }
+  println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#,
+        b"4 6 2\n",
+    );
+}
+
+#[test]
+fn mutating_list_callback_preserves_order_and_releases_the_counter() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    val factor = 10
+    var calls = 0
+    val ys = xs.map { x ->
+        calls = calls * factor + x
+        calls
+    }
+    calls = calls + 1
+    val empty = xs.take(0).map { x ->
+        calls = calls + 1
+        x
+    }
+    println("${ys[0]} ${ys[1]} ${ys[2]} ${empty.size} ${calls}")
+}
+"#,
+        b"1 12 123 0 124\n",
+    );
+}
+
+#[test]
+fn mutating_list_callback_returns_owned_elements_from_direct_calls() {
+    assert_both_native_entries(
+        r#"fun collect(f: (Int) -> Int): List<Int> = listOf(f(2), f(3))
+fun main() {
+    var calls = 0
+    val ys = collect { x ->
+        calls = calls + 1
+        x * 2
+    }
+    println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#,
+        b"4 6 2\n",
+    );
+}
+
+/// 两个站点按相反顺序独占捕获同一对计数器，中间的普通闭包继续借用共享偏移。
+#[test]
+fn mutating_list_callback_keeps_each_sites_captures_and_the_ordinary_view() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(5, 7, 13, 2)
+    var a = 30
+    var b = -1
+    val step = 3
+    val first = xs.drop(1).map { x ->
+        a = a + step
+        b = b + x
+        a * 100 + b
+    }
+    val plain = xs.drop(2).map { x -> x + step }
+    val second = xs.take(2).map { x ->
+        b = b - step
+        a = a + x
+        b * 100 - a
+    }
+    println("${first[0]} ${first[1]} ${first[2]} ${plain[0]} ${plain[1]} ${second[0]} ${second[1]} ${a} ${b}")
+}
+"#,
+        b"3306 3619 3921 16 5 1756 1449 51 15\n",
+    );
+}
+
+#[test]
+fn mutating_list_callback_uses_an_ordinary_same_shape_worker() {
+    assert_both_native_entries(
+        r#"fun collect(xs: List<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(xs[i]) }
+fun main() {
+    var calls = 0
+    val ys = collect(listOf(2, 3)) { x -> calls = calls + 1; x * 2 }
+    println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#,
+        b"4 6 2\n",
+    );
+}
+
+/// 长度表达式先调用自己的普通初始化器，只有外层构造使用独占捕获。
+#[test]
+fn mutating_list_callback_keeps_the_size_initializer_ordinary() {
+    assert_both_native_entries(
+        r#"fun collect(xs: List<Int>, f: (Int) -> Int): List<Int> =
+    List<Int>(List<Int>(xs.size) { i -> println("init"); i }.size) { i -> f(xs[i]) }
+fun main() {
+    var calls = 0
+    val ys = collect(listOf(2, 3)) { x -> calls = calls + 1; x * 2 }
+    println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#,
+        b"init\ninit\n4 6 2\n",
+    );
+}
+
+/// 初始值来自同一份 SSA 值，独占捕获仍必须写回不同的局部槽。
+#[test]
+fn mutating_list_callback_materializes_distinct_copyable_roots() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(2, 3)
+    var a = 1
+    var b = a
+    val untouched = a
+    val ys = xs.map { x -> a = a + x; b = b + 1; a + b }
+    println("${ys[0]} ${ys[1]} ${a} ${b} ${untouched}")
+    var c = 1
+    val d = c
+    val zs = xs.map { x -> c = c + x; c + d }
+    println("${zs[0]} ${zs[1]} ${c} ${d}")
+}
+"#,
+        b"5 9 6 3 1\n4 7 6 1\n",
+    );
+}
+
+#[test]
+fn mutating_list_callback_requires_an_inline_initializer_and_cannot_escape() {
+    assert_checked_but_native_unsupported(
+        r#"fun map(xs: List<Int>, f: (Int) -> Int): List<Int> {
+    val g: (Int) -> Int = { i -> f(xs[i]) }
+    return List<Int>(xs.size, g)
+}
+fun main() {
+    var calls = 0
+    val ys = map(listOf(2,3)) { x -> calls = calls + 1; x }
+    println("${ys[0]} ${calls}")
+}
+"#,
+    );
+    // A computed element, another call, or a different index must not
+    // acquire the private initializer proof from an otherwise identical type.
+    for operand in [
+        "xs[i]+1",
+        "xs[idx(i)]",
+        "xs[xs.size-i-1]",
+        "xs.size",
+        "xs[0]",
+    ] {
+        let source = r#"fun idx(i: Int): Int = i
+fun collect(xs: List<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(OPERAND) }
+fun main() {
+    var calls = 0
+    val ys = collect(listOf(2,3)) { x -> calls = calls + 1; x }
+    println("${ys[0]} ${calls}")
+}
+"#;
+        assert_checked_but_native_unsupported(&source.replace("OPERAND", operand));
+    }
+    assert_rejected_with(
+        r#"fun escape(): (Int) -> Int {
+    var calls = 0
+    val f: (Int) -> Int = { x -> calls = calls + 1; x }
+    return f
+}
+"#,
+        "L0137",
+    );
+}
+
 #[test]
 fn view_map_borrows_each_selected_element_once_and_preserves_the_owner() {
     assert_both_native_entries(

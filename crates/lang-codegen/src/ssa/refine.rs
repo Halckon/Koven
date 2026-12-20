@@ -220,6 +220,7 @@ pub(in crate::ssa) struct DirectCaptureWorker {
     pub(in crate::ssa) formation: UnitExpressionId,
     pub(in crate::ssa) worker: FunctionId,
     pub(in crate::ssa) thunk: FunctionId,
+    pub(in crate::ssa) initializer: Option<FunctionId>,
     /// `None` for the outer worker; otherwise the forwarding call whose private
     /// helper variant this body is.
     pub(in crate::ssa) hop: Option<UnitExpressionId>,
