@@ -154,7 +154,7 @@ impl BodyChecker<'_> {
         let target_contract = self.assignment_target_contract(source, target)?;
         let target_type = target_contract.map(|(ty, _)| ty);
         // Context comes from the AST owner, not expected type or source spelling.
-        // Floating compounds are admitted for local variable bindings.
+        // Floating compounds are admitted for callable-local variable and inout parameter bindings.
         let compound_statement = operator != AssignmentOperator::Assign
             && self.expression_use(source, expression) == ExpressionUse::Statement
             && self
@@ -163,12 +163,13 @@ impl BodyChecker<'_> {
                     target_type.is_some_and(|ty| {
                         ty == target_result.ty
                             && (self.is_integer(ty)
-                                || kind == SymbolKind::Variable
-                                    && matches!(
-                                        self.builtin_kind(ty),
-                                        Some(BuiltinType::Float | BuiltinType::Double)
-                                    )
-                                    && self.is_callable_local_binding(source, target, symbol))
+                                || matches!(
+                                    kind,
+                                    SymbolKind::Variable | SymbolKind::ValueParameter
+                                ) && matches!(
+                                    self.builtin_kind(ty),
+                                    Some(BuiltinType::Float | BuiltinType::Double)
+                                ) && self.is_callable_local_binding(source, target, symbol))
                     })
                 });
         let checks_storage = operator == AssignmentOperator::Assign || compound_statement;

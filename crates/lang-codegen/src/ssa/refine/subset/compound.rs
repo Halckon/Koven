@@ -1,0 +1,69 @@
+//! Compound-assignment subset admission rules (`+=`, `-=`, `*=`, `/=`, `%=`).
+use super::*;
+
+impl Checker<'_, '_> {
+    pub(super) fn numeric_type(&self, ty: UnitTypeId) -> bool {
+        self.integer_type(ty)
+            || matches!(
+                self.kind(ty),
+                Some(UnitTypeKind::Builtin(kind))
+                    if crate::ssa::lowering_support::is_float_builtin(*kind)
+            )
+    }
+
+    pub(super) fn compound_assignment(
+        &mut self,
+        assignment: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+    ) -> bool {
+        let Ok(target_node) = self.inputs.parsed.ast().expressions().get(target) else {
+            return false;
+        };
+        if !matches!(target_node.payload(), Expression::Name) {
+            return false;
+        }
+        let Some(symbol) = self.reference(target) else {
+            return false;
+        };
+        let Some(target_ty) = self.expression_type(target) else {
+            return false;
+        };
+        let floating = matches!(
+            self.kind(target_ty),
+            Some(UnitTypeKind::Builtin(kind))
+                if crate::ssa::lowering_support::is_float_builtin(*kind)
+        );
+        let mode = self.parameter_mode(symbol);
+        let inout = mode == Some(ParameterMode::Inout);
+        if !self.known.contains(&symbol)
+            || self.callables.contains(&symbol)
+            || self.for_borrowed.contains(&symbol)
+            || !matches!(mode, None | Some(ParameterMode::Inout))
+            || self.symbol_type(symbol) != Some(target_ty)
+            || !self.numeric_type(target_ty)
+            || self.expression_type(value) != Some(target_ty)
+        {
+            return false;
+        }
+        if (floating || inout)
+            && !self
+                .inputs
+                .typed
+                .assignment(self.id(assignment))
+                .is_some_and(|descriptor| {
+                    descriptor.target() == self.id(target)
+                        && descriptor.value() == self.id(value)
+                        && descriptor.operator() == operator
+                        && self.c(descriptor.target_type()) == target_ty
+                })
+        {
+            return false;
+        }
+        let ok = self.expression(value);
+        self.migrated |= ok && (floating || inout);
+        self.view_symbols.remove(&symbol);
+        ok
+    }
+}

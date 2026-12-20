@@ -3,18 +3,17 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{UnitDropPoint, UnitDropTarget},
-    parser::{AssignmentOperator, BinaryOperator, Expression},
+    parser::{BinaryOperator, Expression},
     source::Span,
     type_checking::{NominalKind, UnitAggregateProjectionReceiver, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, IndexReceiver, Lowered};
+use super::{Builder, Lowered};
 use crate::ssa::{
-    integer::assignment_operator,
-    lowering_support::{LoweringError, LoweringErrorKind, error, is_float_builtin},
+    lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant},
     refine::{
-        body::{BlockRef, RAbort, ROp, RTerm, Slot},
+        body::{BlockRef, ROp, RTerm, Slot},
         nullable_when::CopyableWhenSelector,
         value_equality::{EnumCaseEquality, ValueEquality},
     },
@@ -621,206 +620,6 @@ impl Builder<'_, '_> {
         Ok(Lowered::Unit)
     }
 
-    pub(super) fn compound_assignment(
-        &mut self,
-        expression: ExpressionId,
-        target: ExpressionId,
-        operator: AssignmentOperator,
-        value: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        if self.is_element_target(target) {
-            return self.element_compound_assignment(expression, target, operator, value, span);
-        }
-        let symbol = self.reference(self.span(target))?;
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        // Capture the local before the RHS can reassign it on a branch.
-        let current = self.body.slot(self.body.slots[binding.0]);
-        self.push(ROp::Alias { source: binding }, vec![current], span)?;
-        let Some(right) = self.required(value)? else {
-            return Ok(Lowered::Diverged);
-        };
-        let target_type = self.expression_type(target)?;
-        let ty = self.ssa_type(target_type, span)?;
-        let operator = assignment_operator(operator)
-            .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-        let result = if matches!(
-            self.inputs.typed.types().get(target_type),
-            Some(UnitTypeKind::Builtin(builtin)) if is_float_builtin(*builtin)
-        ) {
-            self.value(
-                ROp::FloatArithmetic {
-                    operator: operator.into(),
-                    left: current,
-                    right: Some(right),
-                },
-                EntityType::Value(ty),
-                span,
-            )?
-        } else {
-            let boolean = self
-                .inputs
-                .typed
-                .types()
-                .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let boolean = self.ssa_type(boolean, span)?;
-            let result = self.body.slot(EntityType::Value(ty));
-            let failed = self.body.slot(EntityType::Value(boolean));
-            self.push(
-                ROp::CheckedArithmetic {
-                    operator,
-                    left: current,
-                    right,
-                },
-                vec![result, failed],
-                span,
-            )?;
-            let abort = self.body.block();
-            let success = self.body.block();
-            self.terminate(
-                RTerm::Branch {
-                    condition: failed,
-                    when_true: abort,
-                    when_false: success,
-                },
-                span,
-            )?;
-            self.block = Some(abort);
-            self.terminate(
-                RTerm::Abort(RAbort::CheckedArithmetic {
-                    operator,
-                    divisor: right,
-                }),
-                span,
-            )?;
-            self.block = Some(success);
-            result
-        };
-        self.end_views_of(symbol, span)?;
-        self.sync_dead();
-        self.dead.remove(&symbol);
-        self.push(ROp::Alias { source: result }, vec![binding], span)?;
-        self.forget_narrowing(symbol);
-        Ok(Lowered::Unit)
-    }
-
-    fn element_compound_assignment(
-        &mut self,
-        assignment: ExpressionId,
-        target: ExpressionId,
-        operator: AssignmentOperator,
-        value: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let mut root_target = target;
-        while let (Expression::Group { expression: inner }, _) = self.node(root_target)? {
-            root_target = inner;
-        }
-        let descriptor = self
-            .inputs
-            .typed
-            .element_place(self.unit(root_target))
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
-        else {
-            let replaced =
-                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-            self.finish_drops(&replaced);
-            return Ok(Lowered::Diverged);
-        };
-        let index = self.snapshot_binding_if_name(descriptor.index().expression(), index)?;
-        // 元素槽位定位与边界检查必须先于 RHS 求值，否则 RHS 副作用会在越界 abort 前生效。
-        let initial_owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let element_ty = self.c(descriptor.element_type());
-        let ssa_element_ty = self.ssa_type(element_ty, span)?;
-        let place = self.body.slot(EntityType::Place(ssa_element_ty));
-        self.push(
-            ROp::ContainerElementPlace {
-                owner: initial_owner,
-                index,
-            },
-            vec![place],
-            span,
-        )?;
-        let current = self.body.slot(EntityType::Value(ssa_element_ty));
-        self.push(ROp::ReadPlace { place }, vec![current], span)?;
-        let Some(right) = self.required(value)? else {
-            let replaced =
-                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-            self.finish_drops(&replaced);
-            return Ok(Lowered::Diverged);
-        };
-        self.deliver(value);
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(lang_frontend::type_checking::BuiltinType::Boolean)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let boolean = self.ssa_type(boolean, span)?;
-        let operator = assignment_operator(operator)
-            .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-        let result = self.body.slot(EntityType::Value(ssa_element_ty));
-        let failed = self.body.slot(EntityType::Value(boolean));
-        self.push(
-            ROp::CheckedArithmetic {
-                operator,
-                left: current,
-                right,
-            },
-            vec![result, failed],
-            span,
-        )?;
-        let abort = self.body.block();
-        let success = self.body.block();
-        self.terminate(
-            RTerm::Branch {
-                condition: failed,
-                when_true: abort,
-                when_false: success,
-            },
-            span,
-        )?;
-        self.block = Some(abort);
-        self.terminate(
-            RTerm::Abort(RAbort::CheckedArithmetic {
-                operator,
-                divisor: right,
-            }),
-            span,
-        )?;
-        self.block = Some(success);
-        // RHS 可能重新绑定容器变量，写回必须使用 RHS 之后的绑定。
-        let write_owner = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::ContainerReplace {
-                owner: write_owner,
-                index,
-                value: result,
-            },
-            Vec::new(),
-            span,
-        )?;
-        let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
-        self.finish_drops(&replaced);
-        Ok(Lowered::Unit)
-    }
-
     pub(super) fn snapshot_binding_if_name(
         &mut self,
         expression: ExpressionId,
@@ -921,4 +720,5 @@ impl Builder<'_, '_> {
     }
 }
 
+mod compound;
 pub(in crate::ssa::refine::build) mod field;
