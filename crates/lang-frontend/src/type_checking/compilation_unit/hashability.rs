@@ -413,7 +413,11 @@ fn supports_structural_capability<'a>(
                 let Some(descriptor) = nominal(*declaration) else {
                     return false;
                 };
-                let expected_kind = if context == PayloadContext::Enum {
+                // An inline enum field can reuse the concrete scalar payload check for
+                // equality. Keep generic enum fields out of the structural Map key ABI.
+                let expected_kind = if context == PayloadContext::Enum
+                    || descriptor.kind() == NominalKind::EnumClass && *copyable_equality
+                {
                     NominalKind::EnumClass
                 } else {
                     NominalKind::ValueClass
@@ -439,7 +443,7 @@ fn supports_structural_capability<'a>(
                     None => None,
                 };
                 if expected_kind == NominalKind::EnumClass {
-                    // Concrete generic enum keys use the existing scalar payload family.
+                    // Resolve each direct enum parameter before checking its scalar payload.
                     if !descriptor.enum_cases().iter().all(|case| {
                         case.payloads().iter().all(|payload| {
                             matches!(

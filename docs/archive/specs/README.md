@@ -1141,3 +1141,4 @@
 - [SPEC-1059](1059-v1-temporary-parent-field.md)：临时父对象字段的安全读取
 - [SPEC-1057](1057-v1-nullable-string-narrowing.md)：可空字符串多分支匹配中的非空读取
 - [SPEC-1063](1063-v1-nullable-box-fields.md)：Box 只读载荷的可空字段读取
+- [SPEC-1069](1069-v1-concrete-enum-field-equality.md)：值类中已具现枚举字段的等值上界

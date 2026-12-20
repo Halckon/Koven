@@ -21,24 +21,43 @@ fn floating_value_fields_satisfy_equatable_signatures_and_calls() {
 }
 
 #[test]
+fn concrete_enum_fields_preserve_equatable_signatures_and_calls() {
+    // The same concrete enum payload already supports direct equality in this value class.
+    let source = r#"
+        enum class Tag<T> { Data(value: T, ready: Boolean), Missing }
+        value class Reading(val tag: Tag<Int>, val weight: Float)
+        class Holder<T: Equatable>(val item: T)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun direct(x: Reading, y: Reading): Boolean = x == y
+        fun compare(x: Holder<Reading>, y: Reading): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
 fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
     let source = r#"
         value class Measure(val weight: Double)
         value class Named(val sample: Measure, val label: String)
         enum class Choice { Present(value: Float), Missing }
+        enum class Tag<T> { Item(value: T), Empty }
+        value class Labelled(val tag: Tag<Int>, val label: String)
         fun <K: Hashable> hashed(key: K): Unit {}
         fun <T: Equatable> compare(x: T): Boolean = x == x
         fun badMap(table: Map<Measure, Int>): Unit {}
-        fun invalid(measure: Measure, named: Named, choice: Choice): Unit {
+        fun invalid(measure: Measure, named: Named, choice: Choice, labelled: Labelled): Unit {
             hashed(measure)
             compare(named)
             compare(choice)
+            compare(labelled)
         }
     "#;
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
-        let expected = ["Measure", "measure", "named", "choice"];
+        let expected = ["Measure", "measure", "named", "choice", "labelled"];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {
             assert_eq!(diagnostic.code().to_string(), "L0161");
@@ -53,6 +72,8 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
         ("", "IntRange?"),
         ("", "String?"),
         ("enum class E { Item(x: Float), Empty }", "E"),
+        ("enum class E<T> { Item(x: T), Empty }", "E<Float>"),
+        ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
         (
             "value class C(val x: Double?)\nenum class E { Item(c: C), Empty }",
             "E",

@@ -298,6 +298,28 @@ fun main(): Unit {
 }
 
 #[test]
+fn equatable_value_class_compares_the_concrete_generic_enum_field() {
+    assert_both_native_entries(
+        r#"enum class Tag<T> { Data(value: T, ready: Boolean), Missing }
+value class Reading(val tag: Tag<Long>, val weight: Float)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val a = Reading(Tag.Data(4294967297L, true), 0f)
+    val b = Reading(Tag.Data(4294967297L, true), -0f)
+    if (!same(a, b) || a != b) { error("equal reading") }
+    if (same(a, Reading(Tag.Data(1L, true), 0f))) { error("concrete payload") }
+    if (same(a, Reading(Tag.Data(4294967297L, false), 0f))) { error("second payload") }
+    val missing: Tag<Long> = Tag.Missing
+    if (same(a, Reading(missing, 0f))) { error("different variant") }
+    if (same(a, Reading(b.tag, 1f))) { error("outer sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
 fn nested_enum_equality_continues_to_the_outer_sibling_field() {
     assert_both_native_entries(
         r#"
