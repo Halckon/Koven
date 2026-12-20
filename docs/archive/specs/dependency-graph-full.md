@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，906 份）"]
+subgraph Garchive["已完成（archive，910 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -915,6 +915,10 @@ subgraph Garchive["已完成（archive，906 份）"]
   S1094["S1094<br/>V2 短路条件直接控制 if 的交付与清理"]
   S1097["S1097<br/>V2 带下标的借用返回与前序字段移出"]
   S1098["S1098<br/>V2 选择闭包的多根共享捕获"]
+  S1103["S1103<br/>V2 不可变局部保存短路条件后控制 if"]
+  S1104["S1104<br/>V2 选择闭包合流后的同根冲突来源"]
+  S1105["S1105<br/>V2 循环内条件交付与同步回调"]
+  S1106["S1106<br/>V2 同名泛型直调的资源交付与返回"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2497,6 +2501,7 @@ S1046 --> S1048
 S1046 --> S1049
 S1046 --> S1054
 S1046 --> S1058
+S1046 --> S1106
 S1048 --> S1058
 S1048 --> S1061
 S1048 --> S1064
@@ -2514,6 +2519,7 @@ S1061 --> S1064
 S1061 --> S1070
 S1061 --> S1079
 S1064 --> S1070
+S1064 --> S1105
 S1066 --> S1097
 S1068 --> S1073
 S1068 --> S1078
@@ -2529,13 +2535,18 @@ S1078 --> S1089
 S1078 --> S1093
 S1079 --> S1086
 S1079 --> S1094
+S1079 --> S1105
 S1080 --> S1098
+S1080 --> S1105
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
 S1086 --> S1094
+S1086 --> S1103
 S1088 --> S1093
 S1088 --> S1097
+S1094 --> S1103
+S1098 --> S1104
 ```
 
 ## 节点链接
@@ -3448,6 +3459,10 @@ S1088 --> S1097
 | SPEC-1094 | archive | [1094-v2-short-circuit-guard.md](1094-v2-short-circuit-guard.md) |
 | SPEC-1097 | archive | [1097-v2-indexed-field-origin.md](1097-v2-indexed-field-origin.md) |
 | SPEC-1098 | archive | [1098-v2-selected-shared-roots.md](1098-v2-selected-shared-roots.md) |
+| SPEC-1103 | archive | [1103-v2-local-short-circuit-guard.md](1103-v2-local-short-circuit-guard.md) |
+| SPEC-1104 | archive | [1104-v2-selected-origin-order.md](1104-v2-selected-origin-order.md) |
+| SPEC-1105 | archive | [1105-v2-loop-callback-lifecycle.md](1105-v2-loop-callback-lifecycle.md) |
+| SPEC-1106 | archive | [1106-v2-direct-resource-abi.md](1106-v2-direct-resource-abi.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

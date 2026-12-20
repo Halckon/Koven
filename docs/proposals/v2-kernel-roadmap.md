@@ -9,11 +9,11 @@
 | 阶段 | 已核对的结果 | 还缺什么 |
 |---|---|---|
 | M1 接管可行性 | 影子基线、已知排除项、形式化与有界验证范围、真实图和 CLI 测量都已登记 | 近期主干样本中 4/25 的修复可能受益，尚未达到 50% 评审线。还需对比同一项变更的净维护成本 |
-| M2 独立判定与资源生命周期 | 调用、条件交付、共享捕获多个根的二选一闭包和零至两轮的资源实例已有离线对照。双根样例已在实际 SSA 上逐边验证 | 正式动作缺少所选环境结束和动态轮次。跨轮别名、间接回调、复杂控制流及普通独占借用的结束仍需验证 |
+| M2 独立判定与资源生命周期 | 调用、条件交付、共享捕获多个根的二选一闭包和单层循环的资源实例已有离线对照，CB-02 还核对了四轮条件交付和同步回调。双根样例已在实际 SSA 上逐边验证 | 正式动作缺少所选环境结束和动态轮次。跨轮别名、间接回调、复杂控制流及普通独占借用的结束仍需验证 |
 | M3 正式接管 | ADR-0050 仍为提案，当前正式诊断及传给后端的事实均来自现行前端 | K01 决策、首批能力的对等验证和回退演练 |
 | M4 标准库与语言扩展 | 集合读取与 ABI 有隔离实验 | 未切换正式实现，后续能力分别受语义、布局和生命周期合同约束 |
 
-截至 [SPEC-1098](../archive/specs/1098-v2-selected-shared-roots.md)，[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 828 个用户文件。2,363 个函数中 2,361 个一致，2 个范围外。选择闭包的 `escape` 与 `probe` 已进入对照。剩下的 `scan` 把 Map 借用结果用作迭代来源，`view` 从 inout 来源返回借用，正式前端均报告 L0164。另有 118 个文件未比较、21 个无报告，3 个带报告的文件以 2 退出。固定语料的零分歧不能外推到任意程序。
+截至 [SPEC-1105](../archive/specs/1105-v2-loop-callback-lifecycle.md)，[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 829 个用户文件。2,368 个函数中 2,366 个一致，2 个范围外。选择闭包的 `escape` 与 `probe` 已进入对照。剩下的 `scan` 把 Map 借用结果用作迭代来源，`view` 从 inout 来源返回借用，正式前端均报告 L0164。另有 118 个文件未比较、21 个无报告，4 个带报告的文件以 2 退出，包括 CB-02。固定语料的零分歧不能外推到任意程序。
 
 [SPEC-1073](../archive/specs/1073-v2-field-call-order.md) 固定的 304 份同调用样本中，字段复制按求值位置读取后，一致数从 249 增至 279。[嵌套访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments/nested.rs)又补上 24 份。[带下标的借用返回](../../crates/lang-frontend/tests/ownership_borrow_origins/indexed_fields.rs)补上最后 1 份，局部初始化的字段借用冲突 L0135 先于返回来源错误 L0162。该组 304 份均能核对首错。跨语句持有的 27 份样本中，原有 15 处诊断码分歧消除。多级字段另验 240 份，均能核对正式首错及冲突来源。
 
@@ -30,13 +30,13 @@
 | E01 标准库 | [集合、视图和文本清单及 E02 原语候选](v2-stdlib-boundaries.md)。可空层级、移动专属诊断和可变接收者仍有差异 | 仅对非空 Copyable 的 getOrNull 做内部等价实验，优先保留外部契约 |
 | F01 ABI | [内存模型依赖及 F02 调用合同](v2-abi-dependencies.md)。类型证据不完整时，离线属性模型仍可能给出过强结论 | 固定调用目标、参数模式、布局依据与资源交付，先补缺证据时拒绝推断的反例 |
 
-**M1 保留一项未满足的条件。** [历史窗口](ir0-ownership-graph-draft.md)中潜在可避免的修复占 36/56，近期完整口径只有 4/25。两者的计数都无法直接换算为节省工时。以 50% 作为原提案的评审线，保留全部修复作主分母，单列仅影子修复。若后续窗口仍未过线，维持局部投影与校验工具。即使过线，也须用同一变更在旧路径和离线原型中对照需要改动的分派点、事实适配和测试，确认节省的维护工作能抵消新增转换与验证成本。
+**M1 保留一项未满足的条件。** [历史窗口](ir0-ownership-graph-draft.md)中潜在可避免的修复占 36/56，近期完整口径只有 4/25。按相同的提交前缀和路径在后续主干 `c073a0695..358a87e98` 复查，5 笔非合并提交中没有符合条件的修复，尚不能组成新的独立窗口。修复笔数无法直接换算为节省工时。以 50% 作为原提案的评审线，保留全部修复作主分母，单列仅影子修复。若后续窗口仍未过线，维持局部投影与校验工具。即使过线，也须用同一变更在旧路径和离线原型中对照需要改动的分派点、事实适配和测试，确认节省的维护工作能抵消新增转换与验证成本。
 
 ## M2 从同一源码验证所有权和清理
 
 **B04 复用两笔修复的测试输入。** 从 [隐式接收者转发](../../crates/lang-cli/tests/receiver_borrow_return_cli.rs) 的 `generic_receiver_borrow_return_runs_in_single_and_project_modes` 和 [安全属性访问](../../crates/lang-cli/tests/native_cli/time_and_math_props.rs) 的 `safe_call_extension_properties_short_circuit_and_evaluate_receiver_once` 取出三段源码。以单文件运行 `kovenc check`，主干和 SPEC-1083 各有 12 个顶层函数一致。用[投影测量工具](../../scripts/loan_kernel/phase2_replay/examples/measure_projection.rs)按声明起点复核两个版本，第一段的 12 个成员方法均未独立计入，后两段的 8 个函数都没有跟踪槽。四个直接读取属性的函数各只有一个块、零条边。
 
-在 [B04 重放](../../scripts/loan_kernel/phase2_replay/tests/b04.rs)中，三份输入逐个核对 4、6、2 个顶层函数和第一份的 12 个成员方法。[构图器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/project.rs)沿语法产生求值步骤，[校验器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/verify.rs)独立按源码区间和同轮的名称、类型事实核销步骤与边。换一轮分析，即使源码相同，原图也不能作为证据。布尔短路已区分求值与跳过右侧的两条边，保留嵌套短路、实参次序和条件回边。若短路结果直接丢弃或仅用于不可变布尔局部的初始化，且右侧为直接一元调用，可另核对交付和跳过路径上的清理。常量单元、间接调用、闭包和未支持的控制流继续保留在实验范围外。
+在 [B04 重放](../../scripts/loan_kernel/phase2_replay/tests/b04.rs)中，三份输入逐个核对 4、6、2 个顶层函数和第一份的 12 个成员方法。[构图器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/project.rs)沿语法产生求值步骤，[校验器](../../scripts/loan_kernel/phase2_replay/tests/call_graph/verify.rs)独立按源码区间和同轮的名称、类型事实核销步骤与边。换一轮分析，即使源码相同，原图也不能作为证据。布尔短路已区分求值与跳过右侧的两条边，保留嵌套短路、实参次序和条件回边。若右侧为直接一元调用，可对照两条路径上的交付与清理。短路结果可直接丢弃、用于不可变布尔局部的初始化，也可直接或经紧邻局部控制分支。常量单元、间接调用、闭包和未支持的控制流继续保留在实验范围外。
 
 | 原修复及当时的分派位置 | 离线图可核对的共同事实 | 尚需保留的工作 |
 |---|---|---|
@@ -52,10 +52,10 @@
 | [A02 返回来源](../../crates/lang-frontend/tests/ownership_borrow_origins.rs)与[控制流](../../scripts/loan_kernel/phase2_replay/tests/general_control_reachability.rs) | 同类型构造、纯字符串和自有结果直调的局部来源，具名转发、完整区间、短路和穷尽路径。直接返回调用可在来源旁共享读取顺序容器元素，并核对局部初始化时的字段借用和移出次序。B04 另核对根、下标、元素与形参绑定的身份和次序 | 以元素为返回来源、借用别名、含临时转换的局部来源以及捕获结束后仍有普通控制流访问的路径需进一步证明 |
 | [同调用字段访问](../../scripts/loan_kernel/phase2_replay/tests/general_field_arguments.rs)和[分量移出](../../crates/lang-frontend-kernel/tests/component_moves.rs) | 核对跨语句持有、同调用实参与嵌套求值的冲突次序。按声明路径区分前缀和深层兄弟字段，字段移出失败保留根 | 多层嵌套、需要转换的内层结果、混合下标与字段的来源、嵌套赋值与跨轮恢复仍有边界 |
 | [元素访问](../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)与[根能力](../../crates/lang-frontend-kernel/tests/element_access.rs) | 同调用下标重叠、根可用性、右值消费、写入和捕获冲突。两份既有顺序容器输入都能对照 | 跨层调用的元素分离、替换中再次使用目标根及借用转换仍缺证明。整根赋值与变异成员分别验收 |
-| [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 按布尔臂保留多个根的直接共享捕获，区分未选环境释放、同步实参归还、零至多次回调和非法返回。局部 move 和共享回调另有执行对照 | 正式动作未发布所选环境的动态来源和结束点。重叠环境的冲突来源、任意跳转、间接转发及持有式实参的原生构建仍待验证 |
+| [A03 选择闭包](../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)与[A04 转交](../../crates/lang-cli/tests/ownership_shadow_cli/captures.rs) | 按布尔臂保留多个根的直接共享捕获，区分未选环境释放、同步实参归还、零至多次回调和非法返回。局部 move 和共享回调另有执行对照 | 正式动作未发布所选环境的动态来源和结束点。带派生借用的冲突来源、任意跳转、间接转发及持有式实参的原生构建仍待验证 |
 | [A05 诊断](../../scripts/loan_kernel/phase2_replay/tests/call_diagnostics.rs)和 [B05 借用](../../scripts/loan_kernel/phase2_replay/tests/b05.rs) | 直线调用中的多错顺序、标签、实参槽、交付、接收者预留与激活。[持有借用](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)的调用另按源码顺序核对首错与最早冲突来源。跟踪声明与槽逐一对应。单个具名条件的两臂分别检查按值交付，同臂重复交付核对 L0131 及两个来源 | E2 两张表只各自证序，普通独占实参等仍有未发布的结束动作。未跟踪的复制只有 E2 对照 |
 | [B06 清理](../../scripts/loan_kernel/phase2_replay/tests/b06.rs)和 [A06、C03 资源路径](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs) | 同轮逐块核对实际声明、实参及根。逐路径核对互斥交付、提前返回、覆盖、逆序释放与清理标志。具名条件、两个短路运算符及短路控制的真臂各验两条实际路径，单层循环另按构造点与轮次核对交付及清理 | 普通具名析构表不提供动态轮次。条件消费原件仍延后。显式空假臂加返回只在一种声明顺序下通过原生对照 |
-| [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用目标 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
+| [D03 判定](../../scripts/loan_kernel/phase2_replay/README.md)、[E02 集合](v2-stdlib-boundaries.md)和 [F02 ABI](v2-abi-dependencies.md) | 影子判定已去掉输入复制。隔离副本对照顺序容器读取，原生项目核对同名泛型调用的实际目标、资源交付、返回和析构 | 未证明 CLI 提速。可空泛型读取和通用 ABI 迁移仍有独立前置 |
 
 普通影子允许内核拒绝匹配同一函数的任一正式诊断。[调用首错回归](../../scripts/loan_kernel/phase2_replay/tests/general_borrow_locals.rs)另取正式列表的第一条，核对主区间、诊断码和冲突来源。移动借用根、交付已借出的自有根以及读取已移出根分别验收。接收者预留和迭代来源须保留到各自的结束点，不能用普通共享借用替代。
 
@@ -65,11 +65,13 @@
 
 [双根原生样例](../../crates/lang-codegen/tests/fixtures/prepared-partial-resource/two-roots.ko)已接入[逐路径对照](../../scripts/loan_kernel/phase2_replay/tests/resource_trace.rs)和[后端测试](../../crates/lang-codegen/src/ssa/lower_frontend_resource_deinit_tests_prepared_partial_resource.rs)。真臂把 original 交给 sink，调用方只清理 unrelated。假臂保留两个根，按 unrelated、original 的次序析构。测试沿 SSA 的两条边追踪实际实体，避免把已交付路径上空槽的清理计成第二次析构。此证据限于该准入形状。[单层循环](../../scripts/loan_kernel/phase2_replay/tests/resource_trace/iteration.rs)另按调用位置、实际声明和本轮根检查交付与清理。交换同型根、重复清理或篡改标志写入都会失败。该实验只检查直接调用，尚未延伸到间接回调和 SSA。
 
+[CB-02 循环回调](../../scripts/loan_kernel/phase2_replay/tests/loop_callback.rs)复用原有 Ticket 样例，分别以不同跳转参数执行四轮离线重放。偶数轮共享读取后由调用方在继续或普通回边处清理，奇数轮交付被调方，在其返回前清理。25 行预期输出逐字节一致。正式检查保留一处资源生命周期延后，没有发布普通析构，尚无该原件的原生执行证据。
+
 [短路交付样例](../../scripts/loan_kernel/phase2_replay/tests/call_cleanup/short_circuit.rs)仅在 `&&` 左侧为真或 `||` 左侧为假时执行右侧。独立表达式和推断类型的局部交付 unrelated，显式布尔局部的变体改为交付 original。执行路径只清理留在调用方的根，跳过路径先释放 unrelated 再释放 original。六份输入的正式检查各发布一次交付，未发布普通清理，也未获得专用准入。
 
-[短路条件直接控制 if](../../scripts/loan_kernel/phase2_replay/tests/resource_trace/guard.rs)时，右侧交付 unrelated，真臂另交付 original。右侧函数直接返回布尔字面量，配合两种运算符组成四份输入。按形参值与实际交付独立确定两条可达路径，再按构造位置核销每个资源。清理计划保留四条结构路径。正式检查各有两处静态移动和两处延后，无普通析构或专用准入。经局部保存后再次分支、动态返回值和嵌套条件尚待验证。
+[短路条件直接控制 if](../../scripts/loan_kernel/phase2_replay/tests/resource_trace/guard.rs)时，右侧交付 unrelated，真臂另交付 original。右侧函数直接返回布尔字面量，配合两种运算符组成四份输入。按形参值与实际交付独立确定两条可达路径，再按构造位置核销每个资源。清理计划保留四条结构路径。正式检查各有两处静态移动和两处延后，无普通析构或专用准入。[经不可变局部保存](../../scripts/loan_kernel/phase2_replay/tests/call_graph/guarded.rs)另验八份显式或推断 Boolean 的输入。局部读取须指向同一声明，改变基本块编号不改变交付次序。额外赋值、别名、动态返回值和嵌套条件仍在范围外。
 
-[多根捕获与选择入口](../../scripts/loan_kernel/phase2_replay/tests/selected_capture/entry.rs)在 324 份同步样例中核对 318 份。其余 6 份在消费前移出共享根，合流后的冲突来源顺序尚无证明。另有 36 份直接返回样例，使用和形成区间均一致。选择入口同时核对图可达性及同轮前序语句的正常出口。48 份入口样例中有 14 份可达冲突一致、34 份范围外，后者包含修复前误拒的 22 份。正式动作表仍未发布所选环境的动态结束点。
+[多根捕获与选择入口](../../scripts/loan_kernel/phase2_replay/tests/selected_capture/entry.rs)的 324 份同步样例均能核对。此前 6 份反向声明的冲突已由[两个选臂的独立首错](../../scripts/loan_kernel/phase2_replay/tests/selected_capture/origin_order.rs)证明来源。若闭包形成可能回滚，已失去依据的捕获不能作为冲突或逃逸的来源。按同轮表达式身份区分嵌套回调中已证的借用局部初始化与其他调用。另有 36 份直接返回样例，使用和形成区间均一致。选择入口同时核对图可达性及同轮前序语句的正常出口。48 份入口样例中有 14 份可达冲突一致、34 份范围外，后者包含修复前误拒的 22 份。正式动作表仍未发布所选环境的动态结束点。
 
 ### 准入顺序
 
@@ -105,5 +107,6 @@
 - [#931](https://github.com/Halckon/Koven/pull/931) 首次汇集 18 份 Spec。后续的 `e4a8b4fa0` 新增 4 份切片和 23 个 Rust 文件的差量。以下两组预演都以此为基线，分别从此前的冲突处理方案重放，已用 5,901 份源码及相关构建输入核对受测副本。两条 V1 分支未互相叠加。
 - [#922](https://github.com/Halckon/Koven/pull/922) 的 `5dd93b999` 与 V2 共改 6 个代码或脚本文件，3 个文件有 5 处冲突。复用 [SPEC-1058](../archive/specs/1058-v2-call-evaluation.md) 和 SPEC-1073 的合流方案，保留 `BorrowOperand` 及 Map 直传形状核验。仅叠加该版本的前端差量，借用来源 28 项和 Map 6 项通过。
 - [#929](https://github.com/Halckon/Koven/pull/929) 的 `6cec3a71d` 与 V2 共同祖先为 `358a87e98`，共改 17 份代码，9 份有 27 处冲突。复用 [SPEC-1089 的预演](../archive/specs/1089-v2-assignment-evaluation.md)并在隔离副本核对新增差量。字段实参 29 项、跨线程交付与闭包组合 10 项、选择环境 19 项通过。未在合流副本执行 CLI、LLVM、原生或远端 CI。正式合流时须按新提交复验、合并 Spec 库存并用 `scripts/gen_spec_dag.py` 重建依赖图。
+- [#931](https://github.com/Halckon/Koven/pull/931) 后续在 `bb85d77df` 汇合 SPEC-1103 至 1106。以 5,910 份源码及构建输入重放上面的两个版本。#922 仍有 3 个文件 5 处冲突，前端两目标 34 项通过。另从同一提交补入两个编译测试所需的 CB-03 原件，库投影 18 项通过，过滤 1,297 项。#929 有 9 个文件 28 处冲突，需保留嵌套闭包的递归槽位计数。嵌套体分层存储后，只统计外层闭包会误让嵌套捕获参与重排。隔离副本补查直接子体，原反例恢复范围外，5 个重放目标 79 项和库投影 18 项通过，过滤 1,289 项。两份组合未纳入 V2 分支。
 - 六条线按依赖在独立工作树推进，主线维护接口、复核和账本。先在本地合流，累积同一目标的主要功能与反例后再发合并 PR，避免每个子任务单开 PR。CI 由轻量子任务跟进，开发线继续下一片离线工作。
 - 切换前按[宿主策略](../development/ci-host-policy.md)核对最新候选及独立门禁。日常按变更选测，完整回归留给退役和发布条件，Linux 单宿主结果不能代替发布验收。

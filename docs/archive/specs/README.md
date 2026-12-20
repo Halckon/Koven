@@ -281,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 906 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 910 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1142,3 +1142,7 @@
 - [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理
 - [SPEC-1097](1097-v2-indexed-field-origin.md)：V2 带下标的借用返回与前序字段移出
 - [SPEC-1098](1098-v2-selected-shared-roots.md)：V2 选择闭包的多根共享捕获
+- [SPEC-1103](1103-v2-local-short-circuit-guard.md)：V2 不可变局部保存短路条件后控制 if
+- [SPEC-1104](1104-v2-selected-origin-order.md)：V2 选择闭包合流后的同根冲突来源
+- [SPEC-1105](1105-v2-loop-callback-lifecycle.md)：V2 循环内条件交付与同步回调
+- [SPEC-1106](1106-v2-direct-resource-abi.md)：V2 同名泛型直调的资源交付与返回
