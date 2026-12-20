@@ -1157,3 +1157,4 @@
 - [SPEC-1081](1081-v1-temporary-method-propagation.md)：临时接收者的共享方法实参传播
 - [SPEC-1085](1085-v1-list-form-value-snapshots.md)：构造、下标和表达式保留已求值的副本
 - [SPEC-1090](1090-nullable-unit-constructor-fields.md)：名义构造中的可空 Unit 字段
+- [SPEC-1091](1091-v1-enum-equatable-bounds.md)：枚举的直接比较与 Equatable 上界

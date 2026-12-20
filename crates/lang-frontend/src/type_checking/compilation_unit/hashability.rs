@@ -244,7 +244,7 @@ pub(super) fn is_hashable_type<'a>(
     }
 }
 
-/// 共享字段和载荷遍历。Copyable 值类额外支持浮点、可空字段与枚举内联值类的比较。
+/// 共享字段和载荷遍历。Copyable 结构的等值比较可使用超出可哈希布局的字段和枚举载荷。
 fn supports_structural_capability<'a>(
     types: &UnitTypeTable,
     ty: UnitTypeId,
@@ -264,19 +264,56 @@ fn supports_structural_capability<'a>(
     let Some(UnitTypeKind::Nominal { declaration, .. }) = types.get(ty) else {
         return false;
     };
-    let root_context = match nominal(*declaration).map(|descriptor| descriptor.kind()) {
-        Some(NominalKind::ValueClass) => PayloadContext::ValueClass,
-        Some(NominalKind::EnumClass) => PayloadContext::Enum,
+    let Some(root) = nominal(*declaration) else {
+        return false;
+    };
+    let root_context = match root.kind() {
+        NominalKind::ValueClass => PayloadContext::ValueClass,
+        NominalKind::EnumClass => PayloadContext::Enum,
         _ => return false,
     };
 
     let enum_scalar = |builtin| {
         is_integer_builtin(builtin) || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
     };
+    let scalar_payload =
+        |ty| matches!(types.get(ty), Some(UnitTypeKind::Builtin(builtin)) if enum_scalar(*builtin));
+    let value_payload = |ty| {
+        matches!(
+            types.get(ty),
+            Some(UnitTypeKind::Nominal { declaration, .. })
+                if nominal(*declaration).is_some_and(|n| n.kind() == NominalKind::ValueClass)
+        )
+    };
+    // Refine expands a concrete child enum once per root comparison, even across
+    // mutually exclusive cases. Only admit one non-generic layer of scalar payloads.
+    let admit_scalar_enum = |ty, expanded: &mut BTreeSet<UnitTypeId>| {
+        matches!(
+            types.get(ty),
+            Some(UnitTypeKind::Nominal { declaration, arguments })
+                if arguments.is_empty() && expanded.insert(ty)
+                    && nominal(*declaration).is_some_and(|inner| {
+                        inner.kind() == NominalKind::EnumClass
+                            && inner.type_parameters().is_empty()
+                            && layout_components(inner).all(scalar_payload)
+                    })
+        )
+    };
     let floating = |builtin| matches!(builtin, BuiltinType::Float | BuiltinType::Double);
-    // 只在超出可哈希布局时检查一次根值类，避免放行外层含 MoveOnly 兄弟字段的布局。
+    // 只在超出可哈希布局时检查一次根类型，避免放行外层含 MoveOnly 兄弟字段的布局。
     let copyable_equality = std::cell::LazyCell::new(|| {
         capability == Capability::Equatable && copyability(ty) == Copyability::Copyable
+    });
+    // Only the new floating payload path needs this sibling check. The ordinary
+    // worklist checks the value classes themselves and deduplicates repeated fields.
+    let floating_enum_payload = std::cell::LazyCell::new(|| {
+        let mut expanded = BTreeSet::new();
+        *copyable_equality
+            && layout_components(root).all(|payload| {
+                scalar_payload(payload)
+                    || value_payload(payload)
+                    || admit_scalar_enum(payload, &mut expanded)
+            })
     });
     let mut fields = vec![(ty, root_context)];
     let mut seen = BTreeSet::new();
@@ -342,7 +379,7 @@ fn supports_structural_capability<'a>(
                                 types.get(field.ty()),
                                 Some(UnitTypeKind::Builtin(builtin))
                                     if enum_scalar(*builtin)
-                                        || (embedded && floating(*builtin))
+                                        || (floating(*builtin) && (embedded || *floating_enum_payload))
                                         || matches!(builtin, BuiltinType::IntRange | BuiltinType::LongRange)
                             )
                         }) {
@@ -386,16 +423,7 @@ fn supports_structural_capability<'a>(
                             .iter()
                             .flat_map(|case| case.payloads())
                             .map(|payload| payload.ty());
-                        let contains_value_class = payloads.clone().any(|payload| {
-                            matches!(
-                                types.get(payload),
-                                Some(UnitTypeKind::Nominal { declaration, .. })
-                                    if nominal(*declaration).is_some_and(|descriptor| {
-                                        descriptor.kind() == NominalKind::ValueClass
-                                    })
-                            )
-                        });
-                        let context = if contains_value_class {
+                        let context = if payloads.clone().any(value_payload) {
                             match copyability(field) {
                                 Copyability::Copyable => PayloadContext::Enum,
                                 Copyability::MoveOnly => PayloadContext::MoveOnlyEnum,
@@ -448,13 +476,13 @@ fn supports_structural_capability<'a>(
                     None => None,
                 };
                 if expected_kind == NominalKind::EnumClass {
-                    // Resolve each direct enum parameter before checking its scalar payload.
-                    if !descriptor.enum_cases().iter().all(|case| {
-                        case.payloads().iter().all(|payload| {
-                            matches!(
-                                resolve(payload.ty()).and_then(|ty| types.get(ty)),
-                                Some(UnitTypeKind::Builtin(builtin)) if enum_scalar(*builtin)
-                            )
+                    let mut expanded = BTreeSet::new();
+                    if !layout_components(descriptor).all(|template| {
+                        resolve(template).is_some_and(|actual| {
+                            scalar_payload(actual)
+                                || (field == ty
+                                    && capability == Capability::Equatable
+                                    && admit_scalar_enum(actual, &mut expanded))
                         })
                     }) {
                         return false;

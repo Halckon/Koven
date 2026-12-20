@@ -251,9 +251,11 @@ fun main(): Unit {
 fn copyable_enum_equality_uses_ieee_for_inline_value_class_payloads() {
     assert_both_native_entries(
         r#"value class Measure(val single: Float, val double: Double)
-enum class Reading { Measured(value: Measure), Empty }
+enum class Reading { Measured(value: Measure), Other(value: Measure), Empty }
 
 fun same(left: Reading, right: Reading): Boolean = left == right
+fun <T: Equatable> equal(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
 fun nanFloat(zero: Float): Float = zero / zero
 fun nanDouble(zero: Double): Double = zero / zero
 
@@ -264,10 +266,37 @@ fun main(): Unit {
     val nanD = Reading.Measured(Measure(0f, nanDouble(0.0)))
     if (plus != minus || !same(plus, minus)) { error("signed zero") }
     if (nanF == nanF || !(nanD != nanD) || same(nanD, nanD)) { error("unordered payload") }
+    if (!equal(plus, minus) || different(plus, minus)) { error("bounded signed zero") }
+    if (equal(nanF, nanF) || !different(nanD, nanD)) { error("bounded NaN") }
+    if (equal(plus, Reading.Other(Measure(0f, 0.0))) || equal(plus, Reading.Empty)) {
+        error("same payload type, different tag")
+    }
     println("enum IEEE payload equality")
 }
 "#,
         b"enum IEEE payload equality\n",
+    );
+}
+
+#[test]
+fn equatable_enum_compares_a_floating_value_or_a_distinct_scalar_enum() {
+    assert_both_native_entries(
+        r#"value class Measure(val x: Double)
+enum class Cause { Invalid(offset: Long), Other }
+enum class Mixed { First(item: Measure), Second(cause: Cause), Empty }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val plus = Mixed.First(Measure(0.0))
+    val minus = Mixed.First(Measure(-0.0))
+    if (plus != minus || !same(plus, minus)) { error("measure") }
+    val wide = Mixed.Second(Cause.Invalid(4294967297L))
+    val narrow = Mixed.Second(Cause.Invalid(1L))
+    if (wide == narrow || same(wide, narrow)) { error("offset") }
+    if (same(wide, Mixed.Second(Cause.Other)) || same(wide, plus)) { error("variant") }
+    println("mixed enum")
+}
+"#,
+        b"mixed enum\n",
     );
 }
 
@@ -294,6 +323,34 @@ fun main(): Unit {
 }
 "#,
         b"nested parse error equality\n",
+    );
+}
+
+#[test]
+fn equatable_generic_enum_compares_distinct_nested_payload_layouts() {
+    assert_both_native_entries(
+        r#"import koven.text.ParseError
+import koven.text.parseLong
+
+enum class Status { Count(n: Long), Empty }
+enum class Response<T, E> { Hit(value: T), Miss(error: E) }
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun <T: Equatable> different(x: T, y: T): Boolean = x != y
+
+fun main() {
+    val invalid = parseLong("1z")
+    val sameOffset = parseLong("2q")
+    if (invalid != sameOffset || !same(invalid, sameOffset)) { error("same offset") }
+    if (!different(invalid, parseLong("123q")) || same(invalid, parseLong(""))) { error("payload or tag") }
+    if (same(invalid, parseLong("19")) || different(parseLong("19"), parseLong("+19"))) { error("result tag or value") }
+    val wide: Response<Status, ParseError> = Response.Hit(Status.Count(4294967297L))
+    val narrow: Response<Status, ParseError> = Response.Hit(Status.Count(1L))
+    val miss: Response<Status, ParseError> = Response.Miss(ParseError.MissingDigits)
+    if (wide == narrow || same(wide, narrow) || same(wide, miss)) { error("nested variants") }
+    println("bounded enum equality")
+}
+"#,
+        b"bounded enum equality\n",
     );
 }
 

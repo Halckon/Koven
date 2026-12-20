@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，919 份）"]
+subgraph Garchive["已完成（archive，920 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -928,6 +928,7 @@ subgraph Garchive["已完成（archive，919 份）"]
   S1085["S1085<br/>构造、下标和表达式保留已求值的副本"]
   S1087["S1087<br/>显式返回中的可空标量形参回退"]
   S1090["S1090<br/>名义构造中的可空 Unit 字段"]
+  S1091["S1091<br/>枚举的直接比较与 Equatable 上界"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3423,6 +3424,7 @@ S1044 --> S1045
 | SPEC-1085 | archive | [1085-v1-list-form-value-snapshots.md](1085-v1-list-form-value-snapshots.md) |
 | SPEC-1087 | archive | [1087-v1-returned-scalar-elvis.md](1087-v1-returned-scalar-elvis.md) |
 | SPEC-1090 | archive | [1090-nullable-unit-constructor-fields.md](1090-nullable-unit-constructor-fields.md) |
+| SPEC-1091 | archive | [1091-v1-enum-equatable-bounds.md](1091-v1-enum-equatable-bounds.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0567 | active | [0567-v1-release-evidence.md](../../specs/active/0567-v1-release-evidence.md) |
