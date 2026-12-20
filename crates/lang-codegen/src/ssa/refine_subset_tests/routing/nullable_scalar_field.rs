@@ -159,9 +159,6 @@ fun f() {{
 
 #[test]
 fn field_index_branch_carries_one_projection_to_the_read_or_the_early_end() {
-    use super::from_same_producer;
-    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
-
     let source = r#"class Holder(val xs: List<Int?>)
 fun consume(own h: Holder) {}
 fun f(b: Boolean) {
@@ -169,6 +166,27 @@ fun f(b: Boolean) {
     h.xs[if (b) { consume(h); return } else 0]!!
 }
 "#;
+    assert_field_index_projection(source);
+}
+
+#[test]
+fn field_index_predicate_releases_the_projection_before_the_argument_transfers_its_owner() {
+    let source = r#"class Holder(val xs: List<Int?>)
+fun consume(own h: Holder): Int = 3
+fun pred(n: Int): Boolean = true
+fun f(b: Boolean): Int {
+    val h = Holder(listOf<Int?>(7))
+    val v = h.xs[if (b && pred(return consume(h))) 1 else 0]!!
+    return v
+}
+"#;
+    assert_field_index_projection(source);
+}
+
+fn assert_field_index_projection(source: &str) {
+    use super::from_same_producer;
+    use crate::ssa::model::{EntityId, Operation, TerminatorKind};
+
     let (program, refined) = route(source);
     let program = program.expect("only the returning arm delivers the holder");
     assert!(refined);
@@ -207,11 +225,18 @@ fun f(b: Boolean) {
     for edge in [when_true, when_false] {
         assert!(edge.arguments.contains(loan));
     }
-    let call = f
+    let mut calls = f
         .instructions
         .iter()
-        .find(|i| matches!(i.operation, Operation::DirectCall { .. }))
+        .filter(|i| matches!(i.operation, Operation::DirectCall { .. }));
+    let call = calls.next().expect("transfer the holder");
+    let consume = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.contains(".consume.d"))
         .unwrap();
+    assert!(matches!(call.operation, Operation::DirectCall { callee, .. } if callee == consume.id));
+    assert!(calls.next().is_none(), "the predicate cannot dispatch");
     assert_eq!(call.block, when_true.target);
     let mut reads = f.instructions.iter().filter_map(|i| match i.operation {
         Operation::ContainerElementPlace { owner, .. } => Some((i, owner)),

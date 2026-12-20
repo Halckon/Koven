@@ -1,5 +1,85 @@
-//! SPEC-1107：退出臂可交付父对象，正常臂仍从原字段读取。
+//! SPEC-1107、1110：条件或分支提前退出可交付父对象，正常臂仍从原字段读取。
 use super::{assert_check_rejects, assert_checks, assert_index_abort, assert_runs};
+
+#[test]
+fn field_index_predicate_returns_only_when_the_call_is_reached() {
+    let program = r#"class Holder(val xs: List<Int?>) { deinit() { println("drop") } }
+fun pred(n: Int): Boolean { println("bad pred"); return true }
+fun take(own h: Holder): Int { println("take"); return 3 }
+fun index(): Int { println("index"); return 0 }
+fun show(b: Boolean): Int {
+    val h = Holder(listOf<Int?>(9))
+    val v = h.xs[INDEX]!!
+    return v
+}
+fun main() { println("v ${show(true)}"); println("v ${show(false)}") }
+"#;
+    let and = program.replace("INDEX", "if (b && pred(return take(h))) 1 else index()");
+    assert_checks(&and);
+    assert_runs(&and, b"take\ndrop\nv 3\nindex\ndrop\nv 9\n");
+    assert_index_abort(
+        &and.replace("return 0", "return 1"),
+        b"take\ndrop\nv 3\nindex\n",
+        1,
+    );
+    for index in [
+        "if (b || pred(return take(h))) index() else 1",
+        "when { b -> index(); pred(return take(h)) -> 1; else -> 0 }",
+    ] {
+        let source = program.replace("INDEX", index);
+        assert_checks(&source);
+        assert_runs(&source, b"index\ndrop\nv 9\ntake\ndrop\nv 3\n");
+    }
+    let prefix = and
+        .replace("pred(n:", "pred(first: Int, n:")
+        .replace("pred(return", "pred(index(), return");
+    assert_checks(&prefix);
+    assert_runs(&prefix, b"index\ntake\ndrop\nv 3\nindex\ndrop\nv 9\n");
+    let borrowed = and
+        .replace("pred(n:", "pred(h: Holder, n:")
+        .replace("pred(return", "pred(h, return");
+    assert_check_rejects(&borrowed, "L0135", "move conflicts with an active loan");
+}
+
+#[test]
+fn field_index_predicate_handles_required_operands_in_a_short_circuit_chain() {
+    let program = r#"class Holder(val xs: List<Int?>) { deinit() { println("drop") } }
+fun pred(n: Int): Boolean { println("bad pred"); return true }
+fun take(own h: Holder): Int { println("take"); return 3 }
+fun show(b: Boolean): Int {
+    val h = Holder(listOf<Int?>(9))
+    val v = h.xs[if (b && (OPERAND)) 1 else 0]!!
+    return v
+}
+fun main() { println("v ${show(true)}"); println("v ${show(false)}") }
+"#;
+    for operand in [
+        "true && !(pred(return take(h)))",
+        "pred(return take(h)) && true",
+    ] {
+        let source = program.replace("OPERAND", operand);
+        assert_checks(&source);
+        assert_runs(&source, b"take\ndrop\nv 3\ndrop\nv 9\n");
+    }
+}
+
+#[test]
+fn field_index_predicate_break_in_an_inner_loop_preserves_the_outer_read() {
+    let program = r#"class Holder(val xs: List<Int?>) { deinit() { println("drop") } }
+fun pred(n: Int): Boolean { println("bad pred"); return true }
+fun show(b: Boolean) {
+    val h = Holder(listOf<Int?>(9))
+    val v = h.xs[if (b) {
+        while (b) { if (b && pred(break)) { println("bad") } }
+        0
+    } else 0]!!
+    println("v ${v}")
+}
+fun main() { show(true); show(false) }
+"#;
+    assert_checks(program);
+    assert_runs(program, b"v 9\ndrop\nv 9\ndrop\n");
+}
 
 #[test]
 fn owner_moves_only_on_the_returning_arm() {

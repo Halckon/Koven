@@ -376,10 +376,8 @@ impl Builder<'_, '_> {
             self.finish_drops(&operand_drops);
             return Ok(());
         }
-        let condition = match self.expression(expression)? {
-            Lowered::Value(condition) => condition,
-            Lowered::Diverged => return Ok(()),
-            Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, span)),
+        let Some(condition) = self.required_condition_operand(expression)? else {
+            return Ok(());
         };
         self.fresh_loop_condition(self.unit(expression), condition, span)?;
         let condition_id = self.unit(expression);
