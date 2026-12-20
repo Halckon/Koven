@@ -110,3 +110,23 @@ UnsupportedNode；single 的直接 case 调用实参仍保留 MissingFact 精确
 前端分类不受此限：`resource_deinit_type_facts` 断言 `Box<enum>`、`Rc<R>`、`Array<R>`、`List<R>`、
 `R?` 与 enum 载荷都判为资源类型。缺口在 lowering，所以这三类形态的析构时机目前不能端到端
 观察；未定位到具体的 lowering 节点，也未探测 unit 入口。
+
+## 网络 owner 与 koven.net
+
+[Guide 13 的网络 owner 与 `koven.net`](../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)
+从 v0.79 起分片启用，到 v0.99 覆盖监听、TCP 流、UDP、主机名解析、scoped IPv6 与每个阻塞调用的超时。
+每片的 native 证据都是公开 CLI 的单文件与项目两条入口，在 Linux 与 macOS CI 上分别运行：
+
+| 范围 | native 证据 | 验收 |
+|---|---|---|
+| 监听 owner、值类型与错误分类 | `native_cli net_listener`、`net_values`；`net_listener_leaks`（macOS `leaks`）与 sanitizer 导出 | [SPEC-0927](../specs/active/0927-net0-socket-owner-adapter.md) |
+| TCP 流 | `net_stream*`（含故障注入与 IPv6） | [SPEC-0971](../archive/specs/0971-net1-tcp-stream.md) |
+| UDP 未连接与已连接 | `net_udp*`、`net_range` | [SPEC-0992](../archive/specs/0992-net2-udp-datagram.md)、[SPEC-1031](../archive/specs/1031-net3-udp-connect-range-write.md) |
+| 主机名解析与 `connectHost` | `net_resolve*`；受控 hosts 实路径 `net_resolve_hosts` | [SPEC-1032](../specs/active/1032-net3-host-resolution.md) |
+| scoped IPv6 | `net_scope*`（link-local 部分只在 CI 的 IPv6 作业运行） | [SPEC-1033](../specs/active/1033-net3-scoped-ipv6.md) |
+| 超时 | `net_timeout*`、`net_resolve_timeout_faults`；macOS 用 pf 丢 SYN 实测 connect 超时 | [SPEC-1034](../archive/specs/1034-net3-timeouts-runtime.md)、[SPEC-1044](../archive/specs/1044-net3-remaining-timeouts.md)、[SPEC-1045](../archive/specs/1045-net3-resolve-timeout.md) |
+
+真实 fd 计数与复用对照由 #896 的 Linux fd 严格验收（52/52）记录在
+[SPEC-0943](../archive/specs/0943-conditional-resource-observation.md)。宿主差异（errno 到 `NetErrorKind`
+的映射、close 被信号中断）按宿主分开记录，不把一个宿主的结论当作另一个宿主的证据；Guide 写明
+不保证两宿主一致的地方（例如 scope 指向不存在的接口）以各宿主的记录为准。
