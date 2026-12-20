@@ -402,12 +402,90 @@ fun main() {
 }
 
 #[test]
-fn shared_unit_callbacks_do_not_enable_by_value_unit_callable_abi() {
-    assert_checked_but_native_unsupported(
+fn by_value_unit_reference_delivers_the_completed_argument() {
+    assert_both_native_entries(
         r#"fun visit(own x: Unit) { println("visit") }
 fun main() {
     val callback: (own Unit) -> Unit = ::visit
     callback(println("input"))
+}
+"#,
+        b"input\nvisit\n",
+    );
+}
+
+#[test]
+fn by_value_unit_lambda_keeps_index_effects_and_the_container() {
+    assert_both_native_entries(
+        r#"fun visit(x: Unit) { println("called") }
+fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf(println("source"))
+    val callback: (own Unit) -> Unit = { x -> visit(x) }
+    callback(xs[index()])
+    callback(listOf(println("temporary"))[index()])
+    println("${xs.size}")
+}
+"#,
+        b"source\nindex\ncalled\ntemporary\nindex\ncalled\n1\n",
+    );
+}
+
+#[test]
+fn by_value_unit_arguments_short_circuit_before_dispatch() {
+    assert_both_native_entries(
+        r#"fun first() {
+    val f: (Unit, own Unit) -> Unit = { x, y -> println("unexpected") }
+    f(return, println("skipped"))
+}
+fun second() {
+    val f: (Unit, own Unit) -> Unit = { x, y -> println("unexpected") }
+    f(println("before"), return)
+}
+fun main() {
+    first()
+    second()
+    println("done")
+}
+"#,
+        b"before\ndone\n",
+    );
+}
+
+#[test]
+fn by_value_unit_callback_passes_through_a_shared_parameter() {
+    assert_both_native_entries(
+        r#"fun relay(f: (own Unit) -> Unit) { f(println("input")) }
+fun visit(own u: Unit) { println("called") }
+fun main() { relay(::visit) }
+"#,
+        b"input\ncalled\n",
+    );
+}
+
+#[test]
+fn by_value_unit_keeps_the_captured_resource_until_closure_cleanup() {
+    assert_both_native_entries(
+        r#"class Marker(val text: String) { deinit() { println("dropped") } }
+fun visit(x: Unit) { println("visit") }
+fun main() {
+    val marker = Marker("capture")
+    val f: move (own Unit) -> Unit = move { u -> println(marker.text); visit(u) }
+    f(println("input"))
+    println("after")
+}
+"#,
+        b"input\ncapture\nvisit\nafter\ndropped\n",
+    );
+}
+
+#[test]
+fn by_value_unit_does_not_enable_borrowed_unit_on_move_closures() {
+    assert_checked_but_native_unsupported(
+        r#"fun visit(x: Unit) { println("called") }
+fun main() {
+    val f: (Unit) -> Unit = move { x -> visit(x) }
+    f(listOf(println("source"))[0])
 }
 "#,
     );

@@ -1149,3 +1149,4 @@
 - [SPEC-1071](1071-v1-nested-scalar-elvis.md)：可空标量的嵌套 Elvis 回退
 - [SPEC-1075](1075-v1-optional-equatable-fields.md)：含可空值类或枚举字段的等值上界
 - [SPEC-1076](1076-v1-optional-value-projection.md)：值类中可空名义字段的只读投影
+- [SPEC-1077](1077-v1-unit-by-value-call.md)：同步函数值的按值 Unit 参数

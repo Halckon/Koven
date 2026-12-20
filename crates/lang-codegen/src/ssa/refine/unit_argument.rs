@@ -10,9 +10,9 @@ impl RefineInputs<'_> {
         mode: ParameterMode,
     ) -> bool {
         // Unit? uses the ordinary nullable adapter after materializing its Unit payload.
-        let (payload, nullable) = match self.typed.types().get(parameter) {
-            Some(UnitTypeKind::Nullable(inner)) => (*inner, true),
-            _ => (parameter, false),
+        let payload = match self.typed.types().get(parameter) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => parameter,
         };
         mode != ParameterMode::Inout
             && self.typed.types().get(payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
@@ -30,10 +30,8 @@ impl RefineInputs<'_> {
                         self.owned.call_may_dispatch(call.expression())
                             == Some(site.dispatch_key().is_some())
                     }),
-                // Bare Unit is borrow-only here. Unit? already has a by-value storage ABI.
                 UnitCallTarget::FunctionValue => {
-                    (mode == ParameterMode::Borrow || nullable)
-                        && self.owned.call_may_dispatch(call.expression()).is_some()
+                    self.owned.call_may_dispatch(call.expression()).is_some()
                 }
                 UnitCallTarget::External(_) => false,
             }
