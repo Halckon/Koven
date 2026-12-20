@@ -1131,9 +1131,10 @@
         "1100",
         "1102",
         "1107",
-        "1110"
+        "1110",
+        "1112"
       ],
-      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0946 让普通类的直接可空 Copyable 标量字段复用内联存在位布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。SPEC-0921 接通直接调用临时值作 Elvis 左侧：Copyable 标量，以及 String 或普通类负载在顶层 val 初始化、return 与表达式体中的汇合。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（lambda 内仍不准入）。SPEC-0964 把 owned 汇合扩展到循环体与调用实参位置，并在回退读取另一收窄局部时按两条边出口对齐视图。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；临时 receiver、方法调用与链式 `?.` 待后继。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（循环与 lambda 内仍不准入）。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；SPEC-0954 接通可空普通类的直接调用临时值作 `?.` receiver 读取 Copyable 字段，临时值在汇合后析构一次；PR #927 补齐安全方法调用的临时值、链式调用、扩展与 Elvis 对照。 SPEC-1052 补齐具名根和 this 的普通类字段接收者及借入具名类实参的调用结果 Elvis。 SPEC-1059 构造或普通调用返回的临时父对象支持经字段投影执行安全读取，判空后先归还借用再释放父对象。 SPEC-1063 具名 Box 的值类载荷支持可空标量字段的 Elvis 与可空类字段的安全成员读取，借用结束后仍可拆箱。 SPEC-1072 可空 Unit 元素支持替换、追加与插入。下标值在右侧求值前确定，正常写入前保持目标活跃。 SPEC-1071 同型标量 Elvis 支持逐层回退，表达式体形参只沿返回值右链延伸。 SPEC-1076 普通自有局部、own 或共享形参可读取可复制值类的可空值类与枚举字段，共享读取后归还借用。 SPEC-1087 接通函数块末尾显式返回中的可空标量形参回退。SPEC-1090 允许 Unit 下标读取交给普通类和值类的 Unit? 字段，保留存在位和越界检查。 SPEC-1095 支持可空 Unit 和顺序集合可复制元素的非空断言，越界先于空值中止。 SPEC-1100 断言操作数提前退出时保留原有跳转和清理，不再发出不可达的判空与提取。 SPEC-1102 下标必然退出时先归还本次字段投影借用，保留退出清理并跳过不可达的元素读取，支持 MoveOnly 元素。 SPEC-1107 顺序容器字段的下标分支可在移交或替换父对象后退出，继续执行的分支仍按原顺序检查下标和读取元素。 SPEC-1110 顺序容器字段下标的短路条件和无主体 when 条件若在实参中退出，可先交付父对象。跳过该条件时仍按原位置读取。"
+      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0946 让普通类的直接可空 Copyable 标量字段复用内联存在位布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。SPEC-0921 接通直接调用临时值作 Elvis 左侧：Copyable 标量，以及 String 或普通类负载在顶层 val 初始化、return 与表达式体中的汇合。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（lambda 内仍不准入）。SPEC-0964 把 owned 汇合扩展到循环体与调用实参位置，并在回退读取另一收窄局部时按两条边出口对齐视图。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；临时 receiver、方法调用与链式 `?.` 待后继。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（循环与 lambda 内仍不准入）。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；SPEC-0954 接通可空普通类的直接调用临时值作 `?.` receiver 读取 Copyable 字段，临时值在汇合后析构一次；PR #927 补齐安全方法调用的临时值、链式调用、扩展与 Elvis 对照。 SPEC-1052 补齐具名根和 this 的普通类字段接收者及借入具名类实参的调用结果 Elvis。 SPEC-1059 构造或普通调用返回的临时父对象支持经字段投影执行安全读取，判空后先归还借用再释放父对象。 SPEC-1063 具名 Box 的值类载荷支持可空标量字段的 Elvis 与可空类字段的安全成员读取，借用结束后仍可拆箱。 SPEC-1072 可空 Unit 元素支持替换、追加与插入。下标值在右侧求值前确定，正常写入前保持目标活跃。 SPEC-1071 同型标量 Elvis 支持逐层回退，表达式体形参只沿返回值右链延伸。 SPEC-1076 普通自有局部、own 或共享形参可读取可复制值类的可空值类与枚举字段，共享读取后归还借用。 SPEC-1087 接通函数块末尾显式返回中的可空标量形参回退。SPEC-1090 允许 Unit 下标读取交给普通类和值类的 Unit? 字段，保留存在位和越界检查。 SPEC-1095 支持可空 Unit 和顺序集合可复制元素的非空断言，越界先于空值中止。 SPEC-1100 断言操作数提前退出时保留原有跳转和清理，不再发出不可达的判空与提取。 SPEC-1102 下标必然退出时先归还本次字段投影借用，保留退出清理并跳过不可达的元素读取，支持 MoveOnly 元素。 SPEC-1107 顺序容器字段的下标分支可在移交或替换父对象后退出，继续执行的分支仍按原顺序检查下标和读取元素。 SPEC-1110 顺序容器字段下标的短路条件和无主体 when 条件若在实参中退出，可先交付父对象。跳过该条件时仍按原位置读取。 SPEC-1112 接通直接构造和普通调用返回的临时可复制值类读取 Unit? 与可空标量字段，隔离兄弟实参的空值类型。"
     },
     {
       "id": "N04",
@@ -1159,13 +1160,15 @@
         "1062",
         "1077",
         "1084",
-        "1109"
+        "1109",
+        "1113",
+        "1114"
       ],
       "links": [
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1114 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。"
     },
     {
       "id": "N05",
@@ -1762,7 +1765,7 @@
         5
       ],
       "title": "集合算法 map、fold、contains、indexOf、reverse 与后续原地算法",
-      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。sort 系列与 retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。",
+      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。sort 系列与 retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1114 支持在回调内使用复合赋值更新计数器。",
       "links": [
         "proposals/collection-algorithm-ownership-r3.md",
         "proposals/v1-freeze-decisions.md"
@@ -1774,7 +1777,9 @@
         "1062",
         "1072",
         "1090",
-        "1109"
+        "1109",
+        "1113",
+        "1114"
       ]
     },
     {

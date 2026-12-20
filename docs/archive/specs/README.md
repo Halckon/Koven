@@ -1171,3 +1171,6 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
+- [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
+- [SPEC-1114](1114-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
