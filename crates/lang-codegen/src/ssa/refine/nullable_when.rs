@@ -21,8 +21,9 @@ use lang_frontend::{
     type_checking::{
         BuiltinType, CallableResultSource, CompilationUnitTypes, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, NullableWhenSubjectCategory, ParameterMode,
-        UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitNullableWhenDomain,
-        UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId, UnitTypeKind,
+        UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitNullableWhenDescriptor,
+        UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -31,6 +32,25 @@ use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::LoanKind,
 };
+
+/// A field read and a call argument must refer to the same non-null arm and
+/// generation that supplied their view, even when a local is later reassigned.
+pub(super) fn matches_non_null_arm(
+    descriptor: &UnitNullableWhenDescriptor,
+    witness: UnitNullableWhenUseWitness,
+) -> bool {
+    descriptor.expression() == witness.control()
+        && descriptor.stable_symbol() == Some(witness.symbol())
+        && descriptor.subject() == witness.subject()
+        && descriptor.source_generation() == Some(witness.source_generation())
+        && descriptor.nullable_type() == witness.nullable_type()
+        && descriptor.inner_type() == witness.inner_type()
+        && witness.entry_index() == 1
+        && descriptor
+            .entries()
+            .get(1)
+            .is_some_and(|arm| arm.body() == witness.body())
+}
 
 /// A synchronous String observation can use either the payload or its niche nullable ABI.
 pub(super) fn widens_string_argument(

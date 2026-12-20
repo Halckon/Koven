@@ -247,8 +247,8 @@ impl Checker<'_, '_> {
         )
     }
 
-    /// The projection has checked the receiver and Copyable field. Only record
-    /// this Name (including its transparent groups), never other uses of the root.
+    /// The projection has checked the receiver and Copyable field. Match this
+    /// Name to the admitted subject's non-null arm before recording the read.
     pub(super) fn note_when_field_read(
         &mut self,
         receiver: UnitAggregateProjectionReceiver,
@@ -264,7 +264,11 @@ impl Checker<'_, '_> {
         if let Some(witness) = self.inputs.typed.nullable_when_use(name)
             && witness.reference() == name
             && self.view_symbols.contains(&witness.symbol())
-            && self.inputs.borrowed_nullable_class_inner(witness.symbol()) == Some(owner)
+            && self.c(witness.inner_type()) == owner
+            && let Some(descriptor) = self.inputs.nullable_when_descriptor(witness.control())
+            && super::super::nullable_when::matches_non_null_arm(descriptor, witness)
+            && (descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot
+                || self.inputs.borrowed_nullable_class_inner(witness.symbol()) == Some(owner))
         {
             self.when_view_reads.insert(name);
         }
@@ -383,7 +387,7 @@ impl Checker<'_, '_> {
                 return false;
             }
         }
-        // String operands and shared class fields were checked with their view active.
+        // String operands and Copyable class fields were checked with their view active.
         if !source.copyable_scalar
             && self
                 .inputs
