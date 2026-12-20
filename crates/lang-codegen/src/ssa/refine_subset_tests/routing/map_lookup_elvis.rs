@@ -84,3 +84,41 @@ fn assert_map_elvis_edges(source: &str) {
     ));
     crate::llvm::render_verified_program(&program).expect("the Map Elvis LLVM verifies");
 }
+
+#[test]
+fn copyable_non_scalar_local_and_param_elvis_and_signed_float_fallback() {
+    for source in [
+        r#"
+value class Point(val x: Int, val y: Int)
+fun fallback(): Point = Point(1, 2)
+fun f(p: Point?): Point = p ?: fallback()
+"#,
+        r#"
+enum class Code { Empty, Value(v: Int) }
+fun fallback(): Code = Code.Value(9)
+fun f(c: Code?): Code {
+    val local: Code? = c
+    return local ?: fallback()
+}
+"#,
+        r#"
+fun f(x: Double?): Double = x ?: -1.5
+"#,
+        r#"
+fun f(x: Float?): Float {
+    val local: Float? = x
+    return local ?: -0.5f
+}
+"#,
+    ] {
+        let (program, refined) = route(source);
+        assert!(
+            refined,
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = program {
+            panic!("expected SSA lowering for:\n{source}: {err:?}");
+        }
+    }
+}

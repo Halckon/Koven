@@ -12,6 +12,8 @@ mod elvis_value_delivery;
 mod null_only_assertion;
 #[path = "native_cli/nullable_elvis.rs"]
 mod nullable_elvis;
+#[path = "native_cli/nullable_elvis_extended.rs"]
+mod nullable_elvis_extended;
 #[path = "native_cli/nullable_subject_join.rs"]
 mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
