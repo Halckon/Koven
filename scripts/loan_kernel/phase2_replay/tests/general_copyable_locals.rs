@@ -14,6 +14,7 @@ use general_input::project;
 use lang_frontend_kernel::Failure;
 
 const PRE: &str = "value class V(var a: Int) {\n    inout fun shift() {}\n}\n\
+value class Outer(var inner: V)\n\
 fun bump(inout n: Int) {}\n\
 fun take(own n: Int) {}\n\
 fun look(n: Int) {}\n\
@@ -67,6 +68,15 @@ fn exclusive_borrows_of_copyable_locals_follow_writability() {
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");
+    }
+
+    // 括号包裹的 Inout 实参/receiver 与嵌套字段 Inout receiver 仍由调用投影保守退回范围外。
+    for function in [
+        "fun f() { val n = 1; bump(&(n)) }",
+        "fun f() { val v = V(1); (v).shift() }",
+        "fun f() { val o = Outer(V(1)); o.inner.shift() }",
+    ] {
+        assert!(projected(function).is_err(), "{function}");
     }
 }
 
@@ -167,4 +177,47 @@ fn lambdas_that_borrow_exclusively_or_capture_a_var_local_stay_out_of_scope() {
             .0,
         None
     );
+}
+
+#[test]
+fn nested_fields_and_grouped_exclusive_places_track_their_copyable_root() {
+    for (function, expected) in [
+        ("fun f() { var o = Outer(V(1)); o.inner.a = 2 }", None),
+        (
+            "fun f() { val o = Outer(V(1)); o.inner.a = 2 }",
+            Some(("LOAN_IMMUTABLE", 31)),
+        ),
+        (
+            "fun f(o: Outer) { o.inner.a = 2 }",
+            Some(("LOAN_IMMUTABLE", 18)),
+        ),
+        (
+            "fun f() { var o = Outer(V(1)); borrow val p = o.inner; o.inner.a = 2; look(p.a) }",
+            Some(("LOAN_CONFLICT", 55)),
+        ),
+        (
+            "fun f() { var o = Outer(V(1)); val g = { look(o.inner.a) }; o.inner.a = 2; g() }",
+            Some(("LOAN_CONFLICT", 60)),
+        ),
+        ("fun f() { var v = V(1); bump(&v.a) }", None),
+        (
+            "fun f() { val v = V(1); bump(&v.a) }",
+            Some(("LOAN_IMMUTABLE", 29)),
+        ),
+        (
+            "fun f() { var v = V(1); two(&v.a, &v.a) }",
+            Some(("LOAN_CONFLICT", 34)),
+        ),
+        (
+            "fun f() { var v = V(1); borrow val p = v.a; bump(&v.a); look(p) }",
+            Some(("LOAN_CONFLICT", 49)),
+        ),
+        (
+            "fun f() { val o = Outer(V(1)); (o.inner).a = 2 }",
+            Some(("LOAN_IMMUTABLE", 31)),
+        ),
+        ("fun f() { var o = Outer(V(1)); (o.inner).a = 2 }", None),
+    ] {
+        assert_eq!(judged(function), expected, "{function}");
+    }
 }
