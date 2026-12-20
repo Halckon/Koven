@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，898 份）"]
+subgraph Garchive["已完成（archive，902 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -904,9 +904,13 @@ subgraph Garchive["已完成（archive，898 份）"]
   S1068["S1068<br/>V2 影子调用中已持有借用与实参首错次序"]
   S1070["S1070<br/>V2 布尔短路右侧的资源交付"]
   S1073["S1073<br/>V2 同调用借用后移出字段的首错"]
+  S1078["S1078<br/>V2 持有借用与字段前缀的移出判定"]
   S1079["S1079<br/>V2 循环逐轮资源交付与清理"]
+  S1080["S1080<br/>V2 选择闭包的捕获来源与借用结束"]
   S1083["S1083<br/>所有权内核影子对照与 V2 接管前评估"]
   S1086["S1086<br/>V2 短路初始化中的资源交付与清理"]
+  S1088["S1088<br/>V2 字段复制与后续嵌套实参的次序"]
+  S1089["S1089<br/>V2 整根替换时右值错误的诊断次序"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -925,10 +929,6 @@ subgraph Gactive["现行 active"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
   S1045["S1045<br/>NET3 主机名解析超时"]
-  S1078["S1078<br/>V2 持有借用与字段前缀的移出判定"]
-  S1080["S1080<br/>V2 选择闭包的捕获来源与借用结束"]
-  S1088["S1088<br/>V2 字段复制与后续嵌套实参的次序"]
-  S1089["S1089<br/>V2 整根替换时右值错误的诊断次序"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3423,9 +3423,13 @@ S1083 --> S1054
 | SPEC-1068 | archive | [1068-v2-held-call-order.md](1068-v2-held-call-order.md) |
 | SPEC-1070 | archive | [1070-v2-short-circuit-delivery.md](1070-v2-short-circuit-delivery.md) |
 | SPEC-1073 | archive | [1073-v2-field-call-order.md](1073-v2-field-call-order.md) |
+| SPEC-1078 | archive | [1078-v2-held-field-prefix.md](1078-v2-held-field-prefix.md) |
 | SPEC-1079 | archive | [1079-v2-loop-resource-handoffs.md](1079-v2-loop-resource-handoffs.md) |
+| SPEC-1080 | archive | [1080-v2-selected-capture.md](1080-v2-selected-capture.md) |
 | SPEC-1083 | archive | [1083-kernel-shadow-readiness.md](1083-kernel-shadow-readiness.md) |
 | SPEC-1086 | archive | [1086-v2-short-circuit-initializer.md](1086-v2-short-circuit-initializer.md) |
+| SPEC-1088 | archive | [1088-v2-field-copy-order.md](1088-v2-field-copy-order.md) |
+| SPEC-1089 | archive | [1089-v2-assignment-evaluation.md](1089-v2-assignment-evaluation.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |
@@ -3442,10 +3446,6 @@ S1083 --> S1054
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
 | SPEC-1045 | active | [1045-net3-resolve-timeout.md](../../specs/active/1045-net3-resolve-timeout.md) |
-| SPEC-1078 | active | [1078-v2-held-field-prefix.md](../../specs/active/1078-v2-held-field-prefix.md) |
-| SPEC-1080 | active | [1080-v2-selected-capture.md](../../specs/active/1080-v2-selected-capture.md) |
-| SPEC-1088 | active | [1088-v2-field-copy-order.md](../../specs/active/1088-v2-field-copy-order.md) |
-| SPEC-1089 | active | [1089-v2-assignment-evaluation.md](../../specs/active/1089-v2-assignment-evaluation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

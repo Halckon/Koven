@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 898 份"))
+ARCH(("已完成<br/>archive 902 份"))
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -26,10 +26,6 @@ subgraph Gactive["现行 active"]
   S1034["S1034<br/>NET3 socket 超时运行时"]
   S1044["S1044<br/>NET3 剩余超时重载"]
   S1045["S1045<br/>NET3 主机名解析超时"]
-  S1078["S1078<br/>V2 持有借用与字段前缀的移出判定"]
-  S1080["S1080<br/>V2 选择闭包的捕获来源与借用结束"]
-  S1088["S1088<br/>V2 字段复制与后续嵌套实参的次序"]
-  S1089["S1089<br/>V2 整根替换时右值错误的诊断次序"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -57,8 +53,6 @@ S1032 --> S1045
 S1034 --> S1044
 S1034 --> S1045
 S1044 --> S1045
-S1078 --> S1088
-S1078 --> S1089
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -74,9 +68,6 @@ ARCH --> S1031
 ARCH --> S1032
 ARCH --> S1033
 ARCH --> S1034
-ARCH --> S1078
-ARCH --> S1080
-ARCH --> S1088
 ```
 
 ## 节点链接
@@ -99,10 +90,6 @@ ARCH --> S1088
 | SPEC-1034 | active | [1034-net3-timeouts-runtime.md](active/1034-net3-timeouts-runtime.md) |
 | SPEC-1044 | active | [1044-net3-remaining-timeouts.md](active/1044-net3-remaining-timeouts.md) |
 | SPEC-1045 | active | [1045-net3-resolve-timeout.md](active/1045-net3-resolve-timeout.md) |
-| SPEC-1078 | active | [1078-v2-held-field-prefix.md](active/1078-v2-held-field-prefix.md) |
-| SPEC-1080 | active | [1080-v2-selected-capture.md](active/1080-v2-selected-capture.md) |
-| SPEC-1088 | active | [1088-v2-field-copy-order.md](active/1088-v2-field-copy-order.md) |
-| SPEC-1089 | active | [1089-v2-assignment-evaluation.md](active/1089-v2-assignment-evaluation.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -111,4 +98,4 @@ ARCH --> S1088
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（898 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（902 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

@@ -13,7 +13,7 @@
 | M3 正式接管 | ADR-0050 仍为提案，当前正式诊断及传给后端的事实均来自现行前端 | K01 决策、首批能力的对等验证和回退演练 |
 | M4 标准库与语言扩展 | 集合读取与 ABI 有隔离实验 | 未切换正式实现，后续能力分别受语义、布局和生命周期合同约束 |
 
-截至 SPEC-1073，[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 828 个用户文件，2,363 个函数中 2,359 个一致，4 个范围外。两处与借用返回有关，分别是把 Map 借用结果当作迭代源的 `scan` 和从 inout 来源返回的 `view`。另两处是选择闭包后返回的 `escape` 和重复调用的 `probe`。门禁另记 118 个未比较、21 个无报告和 3 个带报告但退出 2 的文件。门禁零分歧只描述这组输入。
+截至 [SPEC-1089](../archive/specs/1089-v2-assignment-evaluation.md)，[固定语料门禁](../../scripts/check_ownership_shadow.py)覆盖 828 个用户文件。2,363 个函数中 2,361 个一致，2 个范围外。选择闭包的 `escape` 与 `probe` 已进入对照。剩下的 `scan` 把 Map 借用结果用作迭代来源，`view` 从 inout 来源返回借用，正式前端均报告 L0164。另有 118 个文件未比较、21 个无报告，3 个带报告的文件以 2 退出。固定语料的零分歧不能外推到任意程序。
 
 [SPEC-1073](../archive/specs/1073-v2-field-call-order.md) 固定的 304 份同调用样本中，字段复制按求值位置读取后，一致数从 249 增至 279。其余 24 份涉及嵌套求值访问已交付或独占的根，1 份缺少借用返回来源证明。跨语句持有的 27 份样本中，原有 15 处诊断码分歧消除。多级字段另验 240 份，均能核对正式首错及冲突来源。
 
@@ -98,7 +98,7 @@
 ## 合流与 V1 对接
 
 - 每批先核对远端 main、开放 PR、工作树差量和已经合入的等价提交。主干经 [#930](https://github.com/Halckon/Koven/pull/930) 前进到 `358a87e98` 后，SPEC-1045 用于 NET3 解析超时。V2 首批影子对照在 `d3b864f28` 合流时改记为 [SPEC-1083](../archive/specs/1083-kernel-shadow-readiness.md)，原提交 `902eb16ee` 的内容及验收结论保留。
-- [#922](https://github.com/Halckon/Koven/pull/922) 的早期快照 `91dd898e3` 已有 Map 直传预演。普通调用与 Map 直传各有准入条件，合流时不能互相放宽。`5dd93b999` 与本轮 V2 在 [borrow_return.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/borrow_return.rs) 和 [mod.rs](../../crates/lang-frontend/src/ownership_checking/kernel_projection/mod.rs) 仍有文本冲突。前次预演见 [SPEC-1058](../archive/specs/1058-v2-call-evaluation.md)，未作为新版本的验收。
-- [#929](https://github.com/Halckon/Koven/pull/929) 的 `c423cd9c1` 与本轮 V2 涉及内核、捕获、投影入口和首错合并。保留双方拒绝顺序，复核共享捕获来源及跨线程交付的 L0139 映射。旧版[隔离预演](../archive/specs/1073-v2-field-call-order.md)可复用。V1 本地合流点 `adfde4315` 已同步 NET3，以 `358a87e98` 为共同祖先做三方文本预演，代码与脚本共改 17 份，9 份出现 27 处冲突。实际合流须按新版本复验，合并 Spec 库存后用 `scripts/gen_spec_dag.py` 重建依赖图。
+- [#922](https://github.com/Halckon/Koven/pull/922) 的 `5dd93b999` 与 `c97527c3c` 共改 6 个代码或脚本文件。三方预演有 5 处冲突。复用 [SPEC-1058](../archive/specs/1058-v2-call-evaluation.md) 与 SPEC-1073 期间的解决方案后，借用返回和投影入口均可合流。实参装配保留本批的 `BorrowOperand`，Map 直传仍单独核验形状。已在隔离副本核对补丁与格式，未重新编译该组合。
+- [#929](https://github.com/Halckon/Koven/pull/929) 的 V1 本地合流点 `adfde4315` 与 V2 以 `358a87e98` 为祖先，共改 17 个代码文件。9 份文件有 27 处冲突。复用 [SPEC-1073](../archive/specs/1073-v2-field-call-order.md) 的旧解后，还需处理 7 份文件和 17 处冲突。隔离副本核对跨线程 L0139、闭包形成和右值首错，共 98 项通过。PR 后续更新到 `27eda7af4`，共改文件和文本冲突数量不变，尚未对该新版本重跑行为测试。两次预演均未叠加 #922。正式合流时按最新提交重跑相应门禁，合并 Spec 库存并用 `scripts/gen_spec_dag.py` 重建依赖图。
 - 六条线按依赖在独立工作树推进，主线维护接口、复核和账本。先在本地合流，累积同一目标的主要功能与反例后再发合并 PR，避免每个子任务单开 PR。CI 由轻量子任务跟进，开发线继续下一片离线工作。
 - 切换前按[宿主策略](../development/ci-host-policy.md)核对最新候选及独立门禁。日常按变更选测，完整回归留给退役和发布条件，Linux 单宿主结果不能代替发布验收。
