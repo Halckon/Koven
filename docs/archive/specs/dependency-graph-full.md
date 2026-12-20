@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，959 份）"]
+subgraph Garchive["已完成（archive，965 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -968,6 +968,12 @@ subgraph Garchive["已完成（archive，959 份）"]
   S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
+  S1135["S1135<br/>v2 return_origin::check_parameter 与 check_units/prove_units 契约验证"]
+  S1136["S1136<br/>v2 cleanup::trace 的 replay/all_returns/verify 契约验证"]
+  S1137["S1137<br/>v2 destructure::check 边界、copy 与混用绑定契约验证"]
+  S1138["S1138<br/>v2 Op::ThreadCapture 可传输性与不可达跳过契约验证"]
+  S1139["S1139<br/>v2 Copyable、PureMoveOnly 与 BindOwn 交互契约验证"]
+  S1140["S1140<br/>v2 analyze/return_flags 与 check_flow/dag_flags/flow_flags 差分一致性"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3544,6 +3550,12 @@ S1088 --> S1097
 | SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
+| SPEC-1135 | archive | [1135-v2-return-origin-parameter-contract.md](1135-v2-return-origin-parameter-contract.md) |
+| SPEC-1136 | archive | [1136-v2-cleanup-trace-replay-contract.md](1136-v2-cleanup-trace-replay-contract.md) |
+| SPEC-1137 | archive | [1137-v2-destructure-edge-contract.md](1137-v2-destructure-edge-contract.md) |
+| SPEC-1138 | archive | [1138-v2-ownership-thread-capture-contract.md](1138-v2-ownership-thread-capture-contract.md) |
+| SPEC-1139 | archive | [1139-v2-ownership-copyable-and-slot-contract.md](1139-v2-ownership-copyable-and-slot-contract.md) |
+| SPEC-1140 | archive | [1140-v2-ownership-analyze-vs-flow-parity.md](1140-v2-ownership-analyze-vs-flow-parity.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

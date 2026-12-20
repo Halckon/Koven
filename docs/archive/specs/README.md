@@ -1197,3 +1197,9 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1135](1135-v2-return-origin-parameter-contract.md)：v2 `return_origin::check_parameter` 与 `check_units`/`prove_units` 契约验证
+- [SPEC-1136](1136-v2-cleanup-trace-replay-contract.md)：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
+- [SPEC-1137](1137-v2-destructure-edge-contract.md)：v2 `destructure::check` 边界、`copy` 与混用绑定契约验证
+- [SPEC-1138](1138-v2-ownership-thread-capture-contract.md)：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
+- [SPEC-1139](1139-v2-ownership-copyable-and-slot-contract.md)：v2 `Copyable`、`PureMoveOnly` 与 `BindOwn` 交互契约验证
+- [SPEC-1140](1140-v2-ownership-analyze-vs-flow-parity.md)：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性
