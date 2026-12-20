@@ -235,7 +235,17 @@ impl Builder<'_, '_> {
                         },
                         self.span(borrow.null),
                     )?;
-                    string_view = Some((borrow.symbol, slot));
+                    // A borrowed String subject is its original loan, not the
+                    // child view. Keep that exact backing generation for cleanup.
+                    let borrowed_source = match self.body.slots.get(owner.0) {
+                        Some(EntityType::Value(_)) => None,
+                        Some(EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }) if self.borrowed.get(&borrow.symbol) == Some(&owner) => Some(owner),
+                        _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
+                    };
+                    string_view = Some((borrow.symbol, slot, borrowed_source));
                 } else {
                     self.when_condition(
                         &mut subject,
@@ -268,7 +278,7 @@ impl Builder<'_, '_> {
                     self.leave_unclaimed(mark, entry.span)?;
                     // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
-                    if let Some((_, loan)) = incoming_view {
+                    if let Some((_, loan, _)) = incoming_view {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
                     }
                     self.drops(match_point)?;
@@ -355,12 +365,13 @@ impl Builder<'_, '_> {
             let mark = self.enter(body);
             let case_mark = self.borrowed_cases.len();
             if entry.else_span.is_some()
-                && let Some((symbol, slot)) = string_view
+                && let Some((symbol, slot, borrowed_source)) = string_view
             {
                 self.active_views.push(View {
                     symbol,
                     slot,
                     target: body,
+                    borrowed_source,
                     when_scope: None,
                 });
             }
