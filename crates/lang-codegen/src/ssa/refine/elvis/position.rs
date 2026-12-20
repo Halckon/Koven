@@ -1,11 +1,11 @@
-//! Statement positions where the owned Elvis joins are admitted (SPEC-0920/0922/0964).
+//! Statement positions and call operands supported by Elvis joins.
 use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
-    parser::{Expression, Item, Statement, VariableKind},
+    parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, ParameterMode, UnitCallTarget,
-        UnitExpressionId, UnitTypeId,
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -146,6 +146,103 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// Prefixes may only wrap a literal, never an effectful operand.
+pub(super) fn signed_literal(inputs: &RefineInputs<'_>, root: ExpressionId) -> Option<LiteralKind> {
+    let ast = inputs.parsed.ast();
+    let Expression::Prefix {
+        operator: PrefixOperator::Plus | PrefixOperator::Minus,
+        operand,
+        ..
+    } = ast.expressions().get(root).ok()?.payload()
+    else {
+        return None;
+    };
+    let operand =
+        crate::ssa::borrow_result_support::ungroup(inputs.parsed, *operand, inputs.span).ok()?;
+    match ast.expressions().get(operand).ok()?.payload() {
+        Expression::Literal(kind) => Some(*kind),
+        _ => None,
+    }
+}
+
+/// Inside an outer miss, admit scalar reads and calls with scalar actuals.
+/// A checked operation can hide a write or a move in either operand.
+pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup =
+        |expr| crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span);
+    let read = |id: UnitExpressionId| {
+        if id.source_unit() != inputs.source_unit
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        let Ok(root) = ungroup(id.expression()) else {
+            return false;
+        };
+        match ast.expressions().get(root).map(|node| node.payload()) {
+            Ok(Expression::Name | Expression::Literal(_)) => true,
+            Ok(Expression::Prefix { .. }) => matches!(
+                signed_literal(inputs, root),
+                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+            ),
+            Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
+                super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
+            }),
+            _ => false,
+        }
+    };
+    let id = UnitExpressionId::new(inputs.source_unit, source);
+    match inputs.typed.integer_operation(id) {
+        Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
+        None => read(id),
+    }
+}
+
+/// SPEC-1052: the single named class root is lent to the left call only.
+pub(super) fn shared_class_argument(inputs: &RefineInputs<'_>, source: ExpressionId) -> Option<()> {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ast = inputs.parsed.ast();
+    let Expression::Call { arguments, .. } = ast.expressions().get(source).ok()?.payload() else {
+        return None;
+    };
+    let ([actual], [arg]) = (
+        arguments.as_slice(),
+        inputs.typed.call(at(source))?.arguments(),
+    ) else {
+        return None;
+    };
+    let operand = at(actual.value);
+    let root = crate::ssa::borrow_result_support::ungroup(inputs.parsed, actual.value, inputs.span)
+        .ok()?;
+    let node = ast.expressions().get(root).ok()?;
+    let span = node.span();
+    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
+    let ty = inputs.concrete(arg.parameter_type())?;
+    let UnitTypeKind::Nominal { declaration, .. } = inputs.typed.types().get(ty)? else {
+        return None;
+    };
+    (inputs
+        .typed
+        .signatures()
+        .declaration(*declaration)?
+        .nominal()?
+        .kind()
+        == NominalKind::Class
+        && matches!(node.payload(), Expression::Name)
+        && actual.mode_marker.is_none()
+        && arg.argument_index() == 0
+        && arg.parameter_index() == 0
+        && arg.mode() == ParameterMode::Borrow
+        && !arg.crosses_thread()
+        && inputs.concrete(inputs.typed.symbol_type(symbol)?) == Some(ty)
+        && inputs.concrete(inputs.typed.expression_type(operand)?) == Some(ty)
+        && inputs.typed.expression_falls_through(operand) == Some(true)
+        && inputs.owned.call_argument_completed(operand)
+        && inputs.has_shared_call_place(at(source), operand, symbol, &[]))
+    .then_some(())
 }
 
 /// N03: 安全方法调用（`r?.method(...)`）或安全扩展属性（`r?.prop`）同样产生一次求值的自有可空临时值。

@@ -4,7 +4,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{Expression, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeKind},
+    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind},
+    model::{EntityType, LoanKind, ScalarConstant},
     refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
@@ -633,7 +633,7 @@ impl Builder<'_, '_> {
                 self.finish_drops(&facts);
             }
             let value = match branch {
-                Some(branch) => self.branch_value(branch)?,
+                Some(branch) => self.branch_value(branch, ty)?,
                 None => Some(None),
             };
             self.expected_nullable = saved_expected;
@@ -934,6 +934,7 @@ impl Builder<'_, '_> {
     pub(super) fn branch_value(
         &mut self,
         branch: StatementId,
+        expected: UnitTypeId,
     ) -> Result<Option<Option<(Slot, ExpressionId)>>, LoweringError> {
         let node = self
             .inputs
@@ -958,10 +959,22 @@ impl Builder<'_, '_> {
                 }),
                 _ => None,
             };
-        match self.statement(branch)? {
-            Lowered::Diverged => Ok(None),
-            Lowered::Value(slot) => Ok(Some(tail.map(|tail| (slot, tail)))),
-            Lowered::Unit => Ok(Some(None)),
+        let span = node.span();
+        match (self.statement(branch)?, tail) {
+            (Lowered::Diverged, _) => Ok(None),
+            // A nested statement block's last value is not the control arm's tail expression.
+            (_, None) if self.is_nullable_unit(expected) => {
+                Err(error(LoweringErrorKind::UnsupportedNode, span))
+            }
+            (Lowered::Value(slot), Some(tail)) => Ok(Some(Some((slot, tail)))),
+            (Lowered::Unit, Some(tail)) if self.is_nullable_unit(expected) => {
+                if !self.is_unit(self.expression_type(tail)?) {
+                    return Err(error(LoweringErrorKind::MissingFact, self.span(tail)));
+                }
+                let slot = self.typed_value(ROp::Constant(ScalarConstant::Unit), tail)?;
+                Ok(Some(Some((slot, tail))))
+            }
+            _ => Ok(Some(None)),
         }
     }
 }

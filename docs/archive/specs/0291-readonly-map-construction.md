@@ -1,14 +1,14 @@
 # SPEC-0291: 非空只读 Map 构造与插入序共享存储
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：实现或验收 Map 插入序存储与消费式只读移交时 · **唯一真源**：本片实施范围和内部布局约束；语言语义以 Guide v0.44 为准
+> **性质**：实施合同 · **状态**：done · **读取时机**：实现或验收 Map 插入序存储与消费式只读移交时 · **唯一真源**：本片实施范围和内部布局约束；语言语义以 Guide v0.44 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P2-0291` |
 | 基线 | 真实 main `37e80526e54d88bc7146792d7b6e3d3fdd99a659`，tree `f4796f4aee6007794fb430d403de581e76ef4b1e`，已正常合并 PR116 |
 | 分支 | `feature/spec-0291-ordered-map-consume` |
-| 依赖 | [0288 Map native](../../archive/specs/0288-map-native-execution.md)、[0330 while 流事实](../../archive/specs/0330-while-conservative-flow.md) |
+| 依赖 | [0288 Map native](0288-map-native-execution.md)、[0330 while 流事实](0330-while-conservative-flow.md) |
 | 语言合同 | [Guide12 插入序](../../guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同)、[消费式移交](../../guide/12-collections-destructuring.md#mutablemap-的消费式只读移交)，均已启用，不新增 Guide 语义 |
 | 影响范围 | frontend typed/ownership、typed SSA/verifier、LLVM Map 布局与操作、普通及 CI-only 验收 |
 
@@ -595,3 +595,11 @@ Map/MutableMap 各 noFor、direct temporary、named 三形态，原 source/golde
   - `generic-local-argument-Map-borrow-int-overload-{no-for,named,direct}`：`single` / `unit` 均含 `Operation::MapConsume`，SSA/LLVM 与 native 全绿。
   - `generic-local-argument-MutableMap-borrow-int-overload-{no-for,named,direct}`：`single` / `unit` 的 SSA/LLVM 与 native 全绿。
 - 仍保持 `in-progress`：本地仅验证 macOS arm64，未替代双宿主 CI。
+
+## 21. 双宿主验收
+
+[主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 [macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 与 [Linux x86_64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690827) 逐名复核 §20 三项测试均为 `ok`。
+`generic_consume_prerequisites_pass_both_entries` 验证六份源码在两条入口的 SSA 与 LLVM，
+`single_generic_consume_prerequisites_keep_exact_native_order_and_cleanup` 和
+`unit_generic_consume_prerequisites_keep_exact_native_order_and_cleanup` 验证相同源码的原生输出与退出。
+本次复用主干 `c073a0695` 的实际执行结果，关闭 §19–20 的双宿主待项。其余组合保留原有边界。

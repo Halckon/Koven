@@ -1,0 +1,130 @@
+//! A projected inline nullable keeps its presence bit and the original owner.
+use super::{EntityId, Operation, route};
+use crate::ssa::model::{PlaceAccess, SsaTypeKind};
+
+#[test]
+fn local_and_borrowed_fields_copy_the_whole_nullable() {
+    let source = r#"
+value class Cell<T>(val value: T)
+enum class Mark { Code(n: Long), Empty }
+value class Row(val cell: Cell<Double>?, val mark: Mark?)
+fun f(row: Row): Row {
+    val local = Row(null, Mark.Empty)
+    val cell = (row).cell
+    return Row(cell, local.mark)
+}
+"#;
+    let (program, refined) = route(source);
+    let program = program.expect("both optional fields lower");
+    assert!(refined);
+    let module = &program.modules[0];
+    let function = module
+        .functions
+        .iter()
+        .find(|function| function.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let code = &function.instructions;
+    let field = code
+        .iter()
+        .position(|i| matches!(i.operation, Operation::SharedFieldLoan { field: 0, .. }))
+        .expect("the shared parent lends just its first field");
+    let [EntityId::Loan(loan)] = code[field].results.as_slice() else {
+        panic!("one field loan")
+    };
+    let read = &code[field + 1];
+    assert_eq!(
+        read.operation,
+        Operation::Read {
+            source: PlaceAccess::Loan(*loan)
+        }
+    );
+    assert_eq!(
+        code[field + 2].operation,
+        Operation::BorrowEnd { loan: *loan }
+    );
+    let local = code
+        .iter()
+        .find(|i| matches!(i.operation, Operation::AggregateProject { field: 1, .. }))
+        .expect("the local projects its second field by value");
+    for copy in [read, local] {
+        let [value @ EntityId::Value(_)] = copy.results.as_slice() else {
+            panic!("one copied field")
+        };
+        let ty = function.entity(*value).unwrap().ty.semantic_type();
+        assert!(matches!(
+            module.type_kind(ty),
+            Some(SsaTypeKind::InlineNullable { niche: false, .. })
+        ));
+    }
+    crate::llvm::render_verified_program(&program).expect("optional field copies verify");
+}
+
+#[test]
+fn rebuilding_from_fields_preserves_presence_and_payload_across_calls() {
+    let source = r#"
+value class Point(val x: Double)
+value class Cell<T>(val value: T)
+enum class Mark { Code(n: Long), Found(point: Point), Empty }
+value class Row(val point: Point?, val cell: Cell<Double>?, val mark: Mark?, val scalar: Double?)
+fun check(row: Row) {
+    val cell = row.cell
+    val copy = Row(row.point, cell, row.mark, row.scalar)
+    if (copy != row) { error("borrowed field") }
+}
+fun main() {
+    val row = Row(Point(0.5), Cell(2.5), Mark.Code(4294967297L), 1.5)
+    val copy = Row(row.point, row.cell, row.mark, row.scalar)
+    if (copy != row) { error("local field") }
+    check(row)
+    check(Row(null, null, null, null))
+    check(Row(null, Cell(0.0), Mark.Empty, null))
+    check(Row(Point(0.0), null, Mark.Found(Point(3.5)), 0.0))
+    println("ok")
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("ok\n".to_owned(), Some(0))
+    );
+}
+
+#[test]
+fn optional_projection_stays_bounded_to_named_copyable_roots() {
+    for body in [
+        "fun f(): Point? = Row(null).point",
+        "fun f(inout row: Row): Point? = row.point",
+        "fun f(row: Row?): Point? = if (row != null) row.point else null",
+        "fun view(row: Row): borrow Row from row = row\nfun f(row: Row): Point? { borrow val v = view(row); return v.point }",
+        "value class Outer(val row: Row)\nfun f(outer: Outer): Point? = outer.row.point",
+        "value class Packet(val guard: Guard, val point: Point?)\nfun f(p: Packet): Point? = p.point",
+    ] {
+        let source = format!(
+            "class Guard\nvalue class Point(val x: Double)\nvalue class Row(val point: Point?)\n{body}"
+        );
+        assert!(!route(&source).1, "{body}");
+    }
+}
+
+#[test]
+fn a_nullable_resource_payload_still_cannot_be_moved_out_of_a_field() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    let declarations = r#"
+class Guard { deinit() {} }
+value class Payload(val guard: Guard)
+value class Row(val field: Payload?)
+"#;
+    for (mode, code) in [("own ", "L0132"), ("", "L0133")] {
+        let source = format!("{declarations}fun f({mode}row: Row): Payload? = row.field");
+        let Err(rejection) = UnitSource::analyze("resource.ko", &source) else {
+            panic!("a resource field cannot be copied")
+        };
+        let [("ownership", diagnostic)] = rejection.report.diagnostics.as_slice() else {
+            panic!("{rejection:?}")
+        };
+        assert_eq!(diagnostic.code().to_string(), code);
+        assert_eq!(
+            rejection.sources.slice(diagnostic.primary_span()).unwrap(),
+            "field"
+        );
+    }
+}

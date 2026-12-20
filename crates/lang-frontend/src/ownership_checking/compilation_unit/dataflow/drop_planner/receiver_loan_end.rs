@@ -1,11 +1,12 @@
-//! 观察正常完成及 return/break/continue 前缀中真实退休的 receiver token；不重建或改变 cleanup。
+//! 观察正常完成、return/break/continue 和 Result 传播退出时实际结束的接收者借用。
+//! 传播退出还保留同一调用已结束的临时 String 实参借用，沿用原有清理顺序。
 use super::{DropPlanner, PlannerDropPoint, ValueState};
 use crate::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        BorrowBindingStorage, OwnershipBindingKind, UnitIterationCleanupAction as Action,
-        UnitLoanTarget, UnitReceiverCallPrefixEndFact, UnitReceiverCallReturnEndFact,
+        BorrowBindingStorage, LoanKind, OwnershipBindingKind, UnitIterationCleanupAction as Action,
+        UnitLoanFact, UnitLoanTarget, UnitReceiverCallPrefixEndFact, UnitReceiverCallReturnEndFact,
         UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
     parser::Expression,
@@ -516,39 +517,139 @@ impl DropPlanner<'_, '_> {
         }
     }
 
+    /// 传播范围只覆盖具名普通类根。前面已由 observes_bounded_receiver 核对实际借用目标和来源。
+    fn named_class_method(&self, fact: &UnitReceiverOwnershipFact) -> bool {
+        let call = fact.call();
+        let typed = self.checker.typed;
+        let (UnitCallReceiverOrigin::Expression(origin), UnitReceiverOwnershipTarget::Place(place)) =
+            (fact.source(), fact.target())
+        else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal { declaration, .. }) =
+            typed.types().get(fact.receiver_type())
+        else {
+            return false;
+        };
+        origin.source_unit() == self.checker.source_unit
+            && place.is_root()
+            && typed.symbol_type(place.root()) == Some(fact.receiver_type())
+            && self
+                .checker
+                .place(origin.expression())
+                .is_ok_and(|actual| actual.as_ref() == Some(place))
+            && typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|s| s.nominal())
+                .is_some_and(|class| class.kind() == NominalKind::Class)
+            && self.checker.entered_calls.contains(&call)
+            && self.checker.call_dispatch.get(&call) == Some(&true)
+            && typed.call(call).is_some_and(|descriptor| {
+                matches!(descriptor.target(), UnitCallTarget::Symbol(_))
+                    && descriptor.receiver().is_some_and(|receiver| {
+                        receiver.mode() == ParameterMode::Borrow
+                            && !receiver.is_qualified_super()
+                            && receiver.origin() == fact.source()
+                            && receiver.ty() == fact.receiver_type()
+                    })
+            })
+    }
+
+    fn completed_string_argument(&self, loan: &UnitLoanFact) -> bool {
+        let argument = loan.argument();
+        if argument.source_unit() != self.checker.source_unit {
+            return false;
+        }
+        let typed = self.checker.typed;
+        let Some(string) = typed.types().builtin(BuiltinType::String) else {
+            return false;
+        };
+        // 分组常量在内层名称处物化。类型、实参契约和求值完成记录仍属于外层表达式。
+        let owner = self
+            .checker
+            .constant_temporary_origin(argument.expression())
+            .map_or(argument, |(owner, _)| owner);
+        loan.kind() == LoanKind::Shared
+            && loan.target() == &UnitLoanTarget::Temporary(owner)
+            && self.checker.completed_arguments.contains(&argument)
+            && typed.expression_type(argument) == Some(string)
+            && self.is_move_only_temporary(argument.expression())
+            && self
+                .checker
+                .contracts_by_call
+                .get(&loan.call())
+                .is_some_and(|contracts| {
+                    contracts.iter().any(|contract| {
+                        contract.argument() == argument
+                            && contract.kind() == super::UnitCallArgumentOwnershipKind::SharedLoan
+                            && contract.parameter_type() == string
+                            && !contract.crosses_thread()
+                    })
+                })
+    }
+
     pub(super) fn receiver_call_prefix_ends(&self) -> Vec<UnitReceiverCallPrefixEndFact> {
         let mut counts = BTreeMap::<_, (usize, usize, usize)>::new();
+        let mut arguments = BTreeMap::<_, Vec<_>>::new();
         let mut ends = Vec::new();
         for (point, action) in self.iteration_actions.iter() {
             let PlannerDropPoint::ControlTransfer(transfer) = point else {
                 continue;
             };
-            if !self
+            let propagation = self
                 .checker
-                .parsed
-                .ast()
-                .expressions()
-                .get(*transfer)
-                .is_ok_and(|node| {
-                    matches!(
-                        node.payload(),
-                        Expression::Return { .. }
-                            | Expression::Break { .. }
-                            | Expression::Continue { .. }
-                    )
-                })
+                .typed
+                .result_propagation(self.checker.unit_expression(*transfer))
+                .is_some();
+            if !propagation
+                && !self
+                    .checker
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(*transfer)
+                    .is_ok_and(|node| {
+                        matches!(
+                            node.payload(),
+                            Expression::Return { .. }
+                                | Expression::Break { .. }
+                                | Expression::Continue { .. }
+                        )
+                    })
             {
                 continue;
             }
             let (drops, calls, receivers) = counts.entry(transfer.index()).or_default();
             match action {
                 Action::Drop(_) => *drops += 1,
-                Action::EndCallLoan(_) => *calls += 1,
+                Action::EndCallLoan(loan) => {
+                    // 只取同一出口、同一调用已发生的结束动作。嵌套调用和后续实参不能借用这份证明。
+                    if propagation
+                        && self
+                            .checker
+                            .receiver_contracts_by_call
+                            .contains_key(&loan.call())
+                        && self.completed_string_argument(loan)
+                    {
+                        arguments
+                            .entry((transfer.index(), loan.call()))
+                            .or_default()
+                            .push(loan.clone());
+                    }
+                    *calls += 1;
+                }
                 Action::EndReceiverLoan(receiver) => {
-                    if self.observes_bounded_receiver(receiver) {
+                    if self.observes_bounded_receiver(receiver)
+                        && (!propagation || self.named_class_method(receiver))
+                    {
                         ends.push(UnitReceiverCallPrefixEndFact {
                             receiver: receiver.clone(),
                             point: point.into_unit(self.checker.source_unit),
+                            propagation_arguments: arguments
+                                .remove(&(transfer.index(), receiver.call()))
+                                .unwrap_or_default()
+                                .into_boxed_slice(),
                             preceding_drops: *drops,
                             preceding_call_loan_ends: *calls,
                             preceding_receiver_loan_ends: *receivers,

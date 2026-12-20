@@ -47,6 +47,68 @@ fun main(): Unit {
 }
 
 #[test]
+fn equatable_value_classes_preserve_ieee_comparisons_through_nested_fields() {
+    assert_both_native_entries(
+        r#"
+value class Point(val x: Double)
+value class Sample<T>(val reading: T)
+value class Measure(val point: Point, val sample: Sample<Float>)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanFloat(zero: Float): Float = zero / zero
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val plus = Measure(Point(0.0), Sample(0f))
+    val minus = Measure(Point(-0.0), Sample(-0f))
+    val nanF = Measure(Point(0.0), Sample(nanFloat(0f)))
+    val nanD = Measure(Point(nanDouble(0.0)), Sample(0f))
+    if (!same(Point(1.5), Point(1.5)) || same(Point(1.5), Point(2.5))) { error("Double field") }
+    if (plus != minus || !same(plus, minus) || different(plus, minus)) { error("signed zero") }
+    if (nanF == nanF || same(nanF, nanF) || !different(nanF, nanF)) { error("Float NaN") }
+    if (nanD == nanD || same(nanD, nanD) || !different(nanD, nanD)) { error("Double NaN") }
+    println("floating value equality")
+}
+"#,
+        b"floating value equality\n",
+    );
+}
+
+#[test]
+fn equatable_float_fields_compose_with_nullable_scalars_and_inline_enum_payloads() {
+    assert_both_native_entries(
+        r#"
+value class Reading(val x: Double, val id: Int?)
+value class Optional(val x: Double?)
+value class Coordinate(val x: Double)
+enum class Tag { Point(c: Coordinate), Empty }
+value class Tagged(val tag: Tag, val y: Float)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun nan(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val reading = Reading(0.0, 3)
+    if (reading != reading || !same(reading, Reading(-0.0, 3)) ||
+        same(reading, Reading(0.0, null)) || same(reading, Reading(0.0, 4))) { error("optional id") }
+    val missing = Optional(null)
+    val unordered = Optional(nan(0.0))
+    if (missing != missing || !same(missing, Optional(null)) || same(missing, Optional(0.0)) ||
+        !same(Optional(-0.0), Optional(0.0)) || same(unordered, unordered)) { error("optional Double") }
+    val point = Tagged(Tag.Point(Coordinate(0.0)), 1f)
+    val other = Tagged(Tag.Point(Coordinate(nan(0.0))), 1f)
+    if (point != point || !same(point, Tagged(Tag.Point(Coordinate(-0.0)), 1f)) ||
+        same(point, Tagged(Tag.Empty, 1f)) || same(point, Tagged(Tag.Point(Coordinate(0.0)), 2f)) ||
+        same(other, other)) { error("inline value payload") }
+    println("nullable and enum fields")
+}
+"#,
+        b"nullable and enum fields\n",
+    );
+}
+
+#[test]
 fn value_class_equality_keeps_left_value_when_right_reassigns_its_local() {
     let source = r#"
 value class Point(val x: Int, val y: Int)
@@ -232,6 +294,55 @@ fun main(): Unit {
 }
 "#,
         b"nested parse error equality\n",
+    );
+}
+
+#[test]
+fn equatable_value_class_compares_the_concrete_generic_enum_field() {
+    assert_both_native_entries(
+        r#"enum class Tag<T> { Data(value: T, ready: Boolean), Missing }
+value class Reading(val tag: Tag<Long>, val weight: Float)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val a = Reading(Tag.Data(4294967297L, true), 0f)
+    val b = Reading(Tag.Data(4294967297L, true), -0f)
+    if (!same(a, b) || a != b) { error("equal reading") }
+    if (same(a, Reading(Tag.Data(1L, true), 0f))) { error("concrete payload") }
+    if (same(a, Reading(Tag.Data(4294967297L, false), 0f))) { error("second payload") }
+    val missing: Tag<Long> = Tag.Missing
+    if (same(a, Reading(missing, 0f))) { error("different variant") }
+    if (same(a, Reading(b.tag, 1f))) { error("outer sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
+fn equatable_nullable_nominal_fields_compare_presence_before_payloads() {
+    assert_both_native_entries(
+        r#"value class Point(val x: Double)
+value class Cell<T>(val value: T)
+enum class Tag { Code(n: Long), Empty }
+enum class Reading { Found(p: Point), Missing }
+value class Row(val point: Point?, val cell: Cell<Double>?, val tag: Tag?, val reading: Reading?, val flag: Boolean)
+fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+fun main() {
+    val empty = Row(null, null, null, null, true)
+    val one = Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    val equal = Row(Point(-0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false)
+    if (!same(empty, empty) || !same(one, equal) || one != equal) { error("equal") }
+    if (same(empty, Row(Point(0.0), null, null, null, true))) { error("presence") }
+    if (same(one, Row(Point(0.0), Cell(3.0), Tag.Code(4294967297L), Reading.Found(Point(1.0)), false))) { error("cell") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(1L), Reading.Found(Point(1.0)), false))) { error("wide code") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Found(Point(2.0)), false))) { error("payload") }
+    if (same(one, Row(Point(0.0), Cell(2.0), Tag.Code(4294967297L), Reading.Missing, false))) { error("variant") }
+    if (same(empty, Row(null, null, null, null, false))) { error("sibling") }
+    println("ok")
+}
+"#,
+        b"ok\n",
     );
 }
 

@@ -60,12 +60,13 @@ impl BodyChecker<'_> {
     pub(super) fn check_when_condition(
         &mut self,
         source: SourceUnitId,
-        subject: Option<UnitTypeId>,
+        subject_operand: Option<(ExpressionId, UnitTypeId)>,
         subject_key: Option<FlowKey>,
         domain: Option<&[CoverageAtom]>,
         condition: &WhenCondition,
         return_type: UnitTypeId,
     ) -> Result<WhenConditionCheck, CompilationUnitTypeError> {
+        let subject = subject_operand.map(|(_, ty)| ty);
         match condition {
             WhenCondition::Expression(expression) => {
                 let is_null = self.is_null_comparison_literal(source, *expression)?;
@@ -79,22 +80,22 @@ impl BodyChecker<'_> {
                 let result =
                     self.check_expression(source, *expression, expected, None, return_type)?;
                 let valid = if let Some(subject) = subject {
-                    self.assignable(result.ty, subject) || self.assignable(subject, result.ty)
+                    (self.assignable(result.ty, subject) || self.assignable(subject, result.ty))
+                        && (is_null || !self.signatures.rejects_equality(subject, result.ty))
                 } else {
                     self.is_builtin(result.ty, BuiltinType::Boolean)
                 };
                 if !valid && !self.is_error(result.ty) && !self.is_deferred(result.ty) {
-                    let primary = self
-                        .file(source)
-                        .ast()
-                        .expressions()
-                        .get(*expression)
-                        .map_err(TypeCheckingError::from)?
-                        .span();
-                    self.emit(
+                    let primary = self.expression_span(source, *expression)?;
+                    let label = subject_operand
+                        .map(|(operand, _)| self.expression_span(source, operand))
+                        .transpose()?;
+                    self.emit_maybe_label(
                         codes::INVALID_WHEN_CONDITION,
                         "when condition does not match its subject form or type",
                         primary,
+                        label,
+                        "when subject appears here",
                     )?;
                 }
                 let valid = valid && !self.is_error(result.ty) && !self.is_deferred(result.ty);

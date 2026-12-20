@@ -81,9 +81,12 @@ impl Checker<'_, '_> {
         let Some(descriptor) = typed.call(call) else {
             return false;
         };
+        // PrintLine already requires Borrow String. Only the current class receiver
+        // joins this path; named print parameters keep their own lifetime checks.
+        let declared = matches!(descriptor.target(), UnitCallTarget::Declaration(_));
         if matches!(self.inputs.body, RefineBody::Lambda(_))
             || descriptor.expression() != call
-            || !matches!(descriptor.target(), UnitCallTarget::Declaration(_))
+            || !(declared || (descriptor.prints_line() && heap_field_supported))
             || descriptor.receiver().is_some()
             || descriptor.result_source() != CallableResultSource::Owned
         {
@@ -118,7 +121,7 @@ impl Checker<'_, '_> {
                 };
                 match node.payload() {
                     Expression::This => shares_this(None),
-                    Expression::Name => self.reference(root).is_some_and(|symbol| {
+                    Expression::Name if declared => self.reference(root).is_some_and(|symbol| {
                         heap_field_supported
                             && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                             && self.inputs.parameters.contains(&symbol)

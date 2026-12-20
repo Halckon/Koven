@@ -51,24 +51,6 @@ fn assert_both_entries(program: &str, stdout: &[u8]) {
     }
 }
 
-/// 非目标形态必须在构建时以结构化 UnsupportedNode 拒绝，而不是 InvalidModel 或崩溃。
-fn assert_unsupported(program: &str) {
-    let dir = TestDirectory::create();
-    let single = dir.join("single.ko");
-    fs::write(&single, program).unwrap();
-    let executable = dir.join("single");
-    let built = run([
-        OsStr::new("build"),
-        single.as_os_str(),
-        OsStr::new("-o"),
-        executable.as_os_str(),
-    ]);
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(stderr.contains("UnsupportedNode"), "{built:?}");
-    assert!(!stderr.contains("InvalidModel"), "{built:?}");
-}
-
 /// `Int?` 主体：null、等值与 else 三类分支在表达式位置各自命中；0 是合法载荷，不得当作缺值。
 #[test]
 fn nullable_int_when_selects_null_value_and_else_arms() {
@@ -160,14 +142,156 @@ fun main(): Unit {
     );
 }
 
-/// 可空 String 主体的多分支 when 不在本片范围：仍以结构化 UnsupportedNode 拒绝。
+/// N02：可空 `String?` 主体的多分支 `when`：`null`、字符串字面量（含空串 `""` 与逗号多选）
+/// 与 `else` 分支在 Borrow 形参、owned 局部变量、语句位置与调用临时值上均正确分派并清理。
 #[test]
-fn nullable_string_multi_arm_when_stays_structurally_rejected() {
-    assert_unsupported(
+fn nullable_string_multi_arm_when_selects_null_literals_and_else() {
+    assert_both_entries(
         r#"
-fun f(x: String?): String = when (x) { null -> "none"; "a" -> "a"; else -> "other" }
-fun main(): Unit { println(f(null)) }
+fun classify(x: String?): String = when (x) {
+    null -> "none"
+    "" -> "empty"
+    "a", "b" -> "ab"
+    else -> "other"
+}
+fun litFirst(x: String?): String = when (x) {
+    "hi" -> "greet"
+    null, "bye" -> "end"
+    else -> "other"
+}
+fun noNullArm(x: String?): String = when (x) {
+    "yes" -> "ok"
+    else -> "no"
+}
+fun main(): Unit {
+    println(classify(null))
+    println(classify(""))
+    println(classify("a"))
+    println(classify("b"))
+    println(classify("z"))
+    println(litFirst("hi"))
+    println(litFirst(null))
+    println(litFirst("bye"))
+    println(litFirst("x"))
+    println(noNullArm(null))
+    println(noNullArm("yes"))
+}
 "#,
+        b"none\nempty\nab\nab\nother\ngreet\nend\nend\nother\nno\nok\n",
+    );
+}
+
+/// 非字面量候选继续沿原有所有权路径检查，未调用的声明不能阻断主程序。
+#[test]
+fn nullable_string_when_does_not_defer_unused_computed_selectors() {
+    assert_both_entries(
+        r#"
+fun unused(x: String?, y: String): Int = when (x) { y -> 1; else -> 0 }
+fun main(): Unit { println("ok") }
+"#,
+        b"ok\n",
+    );
+}
+
+/// N02：owned 局部 `String?`（dead 与 live-after）、语句位置（无 `else`）与调用临时值（只求值一次）。
+#[test]
+fn nullable_string_when_handles_owned_locals_statements_and_temporaries() {
+    assert_both_entries(
+        r#"
+fun pick(k: Int): String? {
+    println("pick ${k}")
+    return when (k) {
+        0 -> null
+        1 -> "one"
+        else -> "other"
+    }
+}
+fun show(x: String?): Unit {
+    when (x) {
+        null -> println("nil")
+        "go" -> println("go!")
+    }
+}
+fun main(): Unit {
+    val dead: String? = "hit"
+    println(when (dead) { null -> "n"; "hit" -> "h"; else -> "o" })
+    val kept: String? = "keep"
+    val tag = when (kept) { "x" -> "x"; null -> "n"; else -> "e" }
+    val after = when (kept) { null -> "none"; "keep" -> "alive"; else -> "other" }
+    println("${tag}:${after}")
+    show(null)
+    show("go")
+    show("skip")
+    println(when (pick(0)) { null -> "zero"; "one" -> "1"; else -> "more" })
+    println(when (pick(1)) { null -> "zero"; "one" -> "1"; else -> "more" })
+    println(when (pick(2)) { null -> "zero"; "one" -> "1"; else -> "more" })
+}
+"#,
+        b"h\ne:alive\nnil\ngo!\npick 0\nzero\npick 1\n1\npick 2\nmore\n",
+    );
+}
+
+/// 只有排除 null 且未命中字面量时才借用非空载荷。空串也是有效载荷。
+#[test]
+fn nullable_string_multi_arm_when_borrows_the_narrowed_else_subject() {
+    assert_both_entries(
+        r#"
+fun take(s: String): Int { println(s); return 2 }
+fun f(x: String?): Int = when (x) { null -> 0; "a" -> 1; else -> take(x) }
+fun main(): Unit {
+    println("${f(null)}")
+    println("${f("a")}")
+    println("${f("")}")
+    println("${f("other")}")
+}
+"#,
+        b"0\n1\n\n2\nother\n2\n",
+    );
+}
+
+/// 读完非空视图后仍可使用原有的堆字符串，且后置的 null 条件同样能排除空值。
+#[test]
+fn nullable_string_multi_arm_when_keeps_the_owner_after_an_else_borrow() {
+    assert_both_entries(
+        r#"
+fun show(s: String): Unit { println(s) }
+fun pick(k: Int): String? = if (k == 0) null else "item-${k}"
+fun f(k: Int): Unit {
+    val x = pick(k)
+    when (x) { "item-1" -> println("one"); null -> println("none"); else -> show(x) }
+    if (x != null) { println(x) }
+}
+fun main(): Unit { f(0); f(1); f(2) }
+"#,
+        b"none\none\nitem-1\nitem-2\nitem-2\n",
+    );
+}
+
+/// 重赋值后的非空实参由新的 if 证明，旧主体是否在写入前被借用不应影响新值。
+#[test]
+fn nullable_string_multi_arm_when_rechecks_the_reassigned_subject() {
+    assert_both_entries(
+        r#"
+fun pick(k: Int): String? = if (k == 0) null else "item-${k}"
+fun replace(k: Int): Unit {
+    var x = pick(k)
+    when (x) {
+        null -> {}
+        "b" -> {}
+        else -> { x = pick(k + 1); if (x == null) return; println(x) }
+    }
+}
+fun readThenReplace(k: Int): Unit {
+    var x = pick(k)
+    when (x) {
+        null -> {}
+        "b" -> {}
+        else -> { println(x); x = pick(k - 1); if (x == null) return; println(x) }
+    }
+}
+fun main() { replace(0); replace(1); readThenReplace(1); readThenReplace(2) }
+"#,
+        b"item-2\nitem-1\nitem-2\nitem-1\n",
     );
 }
 
@@ -261,4 +385,54 @@ fun main(): Unit {
 "#,
         b"drop 2\n2\n-1\n",
     );
+}
+
+/// N02：插值产生有堆存储的主体。调用临时值只求值一次，具名值命中与未命中后仍可读。
+const DYNAMIC_NULLABLE_WHEN: &str = r#"
+fun pick(k: Int): String? {
+    println("pick ${k}")
+    if (k == 0) { return null }
+    if (k == 1) { return "" }
+    return "item-${k}"
+}
+
+fun temporary(k: Int): Unit {
+    println(when (pick(k)) { "item-2" -> "hit"; "" -> "empty"; null -> "none"; else -> "miss" })
+}
+
+fun named(k: Int): Unit {
+    val kept = pick(k)
+    println(when (kept) { null -> "none"; "item-2" -> "hit"; else -> "miss" })
+    if (kept != null) { println(kept) }
+}
+
+fun main(): Unit {
+    temporary(0)
+    temporary(1)
+    temporary(2)
+    temporary(3)
+    named(2)
+    named(3)
+}
+"#;
+const DYNAMIC_NULLABLE_OUTPUT: &[u8] = b"pick 0\nnone\npick 1\nempty\npick 2\nhit\npick 3\nmiss\npick 2\nhit\nitem-2\npick 3\nmiss\nitem-3\n";
+
+#[test]
+fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
+    assert_both_entries(DYNAMIC_NULLABLE_WHEN, DYNAMIC_NULLABLE_OUTPUT);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn nullable_string_when_releases_dynamic_values_on_both_entries() {
+    let failures = super::macos_leaks::check_programs(
+        "",
+        &[(
+            "nullable_when",
+            DYNAMIC_NULLABLE_WHEN,
+            DYNAMIC_NULLABLE_OUTPUT,
+        )],
+        &[],
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

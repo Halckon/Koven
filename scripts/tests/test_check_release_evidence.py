@@ -341,6 +341,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
 
     def test_program_sanitizer_mode_requires_raw_evidence_for_both_layouts(self):
         from check_native_sanitizers import CONFORMANCE_EXPORT_TEST, CONFORMANCE_PROGRAMS
+        from scripts.tests.test_v1_run_ok_probe_sanitizers import display_result_entry, framed_result_entry
 
         directory = self.repo / "sanitizer"
         worker = directory / "lsan-entry.c"
@@ -385,7 +386,24 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 entry_symbol = f"f1.koven.{entry}.d3"
                 wrapper = f"define i32 @main() {{\n  call void @{entry_symbol}()\n  ret i32 0\n}}\n"
                 functions = [entry_symbol, witness]
-                raw = wrapper + "".join(f"define void @{name}() {{\n  ret void\n}}\n" for name in functions)
+                # Mirror the real corpus entry signatures, independently of the release verifier's dispatch.
+                fixture_source = (SCRIPTS.parent / "conformance" / source_file).read_bytes()
+                if b"fun main(): Result<" in fixture_source:
+                    receiver, payload, needs_drop = {
+                        "text_log_summary": ("app.AppError" if package else "AppError", "5 x i64", True),
+                        "text_pipeline_v2": ("koven.text.ParseError", "2 x i32", False),
+                        "net_listener_lifecycle": ("koven.net.NetError", "1 x i64", True),
+                    }[case_name]
+                    display = f"f4.koven.{receiver}.toString.s121"
+                    functions.append(display)
+                    raw = display_result_entry(entry_symbol, display).replace("2 x i32", payload)
+                    if needs_drop:
+                        raw = raw.replace("result.cleanup:\n", "result.cleanup:\n"
+                                          "  call void @koven.drop.t16(%koven.enum.t16 %result)\n")
+                    instrumented = raw
+                else:
+                    raw = instrumented = wrapper + f"define void @{entry_symbol}() {{\n  ret void\n}}\n"
+                raw += f"define void @{witness}() {{\n  ret void\n}}\n"
                 contents = {
                     "main.ko": source,
                     "expected.txt": b"ok\n",
@@ -396,9 +414,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 for name, data in contents.items():
                     (case / name).write_bytes(data)
                 (case / "asan.instrumented.ll").write_text(
-                    wrapper + "".join(
-                        f"define void @{name}() {{\n  call void @__asan_report_load1(1)\n}}\n" for name in functions
-                    )
+                    instrumented + f"define void @{witness}() {{\n  call void @__asan_report_load1(1)\n}}\n"
                 )
                 (case / "asan.o").write_bytes(b"object bytes")
                 rows.append({
@@ -448,6 +464,28 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt["programs_passed"], 13)
         self.assertEqual(receipt["artifact_zip_sha256"], digest)
         self.assertEqual(receipt["lsan_worker_sha256"], hashlib.sha256(worker_source).hexdigest())
+
+        # A valid witness cannot replace the Result entry or its error exit status.
+        ir = directory / "conformance-fixtures/text_log_summary-project/asan.instrumented.ll"
+        original_ir = ir.read_text()
+        for changed in (
+            original_ir.replace("ret i32 %result.status", "ret i32 0"),
+            original_ir.replace("app.main.d3", "main.d3"),
+            original_ir.replace("app.main.d3", "app.main.d7"),
+            original_ir.replace("[5 x i64]", "[99 x i64]"),
+            original_ir.replace("app.AppError", "koven.net.NetError"),
+            original_ir.replace("toString.s121", "toString.s122"),
+            original_ir.replace("  call void @koven.drop.t16(%koven.enum.t16 %result)\n", ""),
+            framed_result_entry("f1.koven.app.main.d3") + original_ir[original_ir.index("define void @f0.koven"):],
+        ):
+            try:
+                self.assertNotEqual(original_ir, changed)
+                ir.write_text(changed)
+                with self.subTest(mutation=hashlib.sha256(changed.encode()).hexdigest()):
+                    with self.assertRaisesRegex(ValueError, "entry"):
+                        release.verify_v1_program_sanitizers(directory, corpus)
+            finally:
+                ir.write_text(original_ir)
 
         exporter = directory / "export-conformance.command.json"
         exporter_original = exporter.read_bytes()

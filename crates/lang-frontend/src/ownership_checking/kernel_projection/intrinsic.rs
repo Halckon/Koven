@@ -32,6 +32,7 @@ impl Builder<'_> {
                         marker: None,
                         receiver: false,
                         two_phase: false,
+                        crosses_thread: false,
                         borrow_argument: None,
                     })
                     .collect();

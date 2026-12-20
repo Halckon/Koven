@@ -348,6 +348,23 @@ impl Builder<'_, '_> {
                     let owner_type = self.expression_type(ungrouped)?;
                     drops.push(receiver.expression());
                     (parent_loan, created, drops, owner_type)
+                } else if let Some(access) = self.inputs.box_value_access(ungrouped)
+                    && access.named_owner().is_some()
+                {
+                    let owner_type = access.payload;
+                    let (parent, owner) = self.box_value_call_loan(access, span)?;
+                    // The final use can belong to the name inside a group. Replay the
+                    // skipped expressions from the handle up to the grouped payload.
+                    let mut reads = Vec::new();
+                    for mut read in [receiver.expression(), owner] {
+                        reads.push(read);
+                        while let (Expression::Group { expression }, _) = self.node(read)? {
+                            read = expression;
+                            reads.push(read);
+                        }
+                    }
+                    reads.reverse();
+                    (parent, vec![parent], reads, owner_type)
                 } else if self
                     .inputs
                     .typed

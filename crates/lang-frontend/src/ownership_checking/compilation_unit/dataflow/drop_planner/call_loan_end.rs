@@ -294,6 +294,23 @@ impl DropPlanner<'_, '_> {
                         && self.is_move_only_temporary(loan.argument().expression())
                         && matches!(loan.target(), UnitLoanTarget::Temporary(owner) if *owner == loan.argument());
                 }
+                Expression::Propagate { .. } => {
+                    // Only the Ok edge lends its String to the pending call. A later
+                    // transfer retires that actual loan before dropping the payload.
+                    let typed = self.checker.typed;
+                    return control_transfer
+                        && kind == LoanKind::Shared
+                        && loan.target() == &UnitLoanTarget::Temporary(loan.argument())
+                        && self.is_move_only_temporary(loan.argument().expression())
+                        && typed
+                            .result_propagation(self.checker.unit_expression(operand))
+                            .is_some_and(|result| {
+                                typed.expression_type(loan.argument())
+                                    == Some(result.success_type())
+                                    && typed.types().get(result.success_type())
+                                        == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                            });
+                }
                 Expression::Lambda { .. } => {
                     // A formed direct callback has its own temporary and a
                     // distinct capture loan (released by the environment drop).

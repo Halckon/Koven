@@ -1,3 +1,5 @@
+import koven.concurrent.*
+
 fun release(own sender: Sender<String>): Unit {
 }
 

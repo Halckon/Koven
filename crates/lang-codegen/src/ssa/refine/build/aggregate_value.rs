@@ -129,6 +129,23 @@ impl Builder<'_, '_> {
         )?))
     }
 
+    /// Copy the leaf while all projection loans are live, then release them from leaf to root.
+    pub(super) fn read_projected_field(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let (loan, created, drops) = self.field_projection_loan(expression, span)?;
+        let result = self.typed_value(ROp::ReadLoan { loan }, expression)?;
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for receiver in drops {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
+        }
+        Ok(Lowered::Value(result))
+    }
+
     /// A Copyable field read through a shared loan: the receiver's proof view, the loan a
     /// parameter or the current receiver arrived as, or a loan of the owned binding that
     /// ends right after the read.
@@ -178,7 +195,6 @@ impl Builder<'_, '_> {
                 return Ok(Lowered::Diverged);
             }
         }
-        let result_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let is_nested = if let UnitAggregateProjectionReceiver::Expression(receiver) =
             projection.receiver()
             && receiver.source_unit() == self.inputs.source_unit
@@ -203,20 +219,9 @@ impl Builder<'_, '_> {
             UnitAggregateProjectionReceiver::This(_) => false,
         };
         if is_nested || direct_field {
-            let (leaf_loan, created, drops) = self.field_projection_loan(expression, span)?;
-            let result = self.value(
-                ROp::ReadLoan { loan: leaf_loan },
-                EntityType::Value(result_type),
-                span,
-            )?;
-            for loan in created.into_iter().rev() {
-                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-            }
-            for receiver_expr in drops {
-                self.drops(UnitDropPoint::AfterExpression(self.unit(receiver_expr)))?;
-            }
-            return Ok(Lowered::Value(result));
+            return self.read_projected_field(expression, span);
         }
+        let result_type = self.ssa_type(self.expression_type(expression)?, span)?;
         let (owner, owner_type, receiver) = self.projection_owner(projection.receiver(), span)?;
         let field = self
             .types

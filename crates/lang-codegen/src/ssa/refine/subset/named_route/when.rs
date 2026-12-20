@@ -293,6 +293,7 @@ impl Checker<'_, '_> {
         let move_enum = self.box_enum_type(subject_type);
         let tagged = copy_enum || move_enum;
         let string = self.string(subject_type);
+        let nullable_string = self.inputs.is_nullable_string(subject_type);
         let character = self.kind(subject_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Char));
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
         let nullable_inner = self.inputs.nullable_scalar_inner(subject);
@@ -308,7 +309,7 @@ impl Checker<'_, '_> {
         let borrowed_subject = move_enum
             .then(|| self.inputs.borrowed_enum_subject(subject, subject_type))
             .flatten();
-        let subject_ok = if string {
+        let subject_ok = if string || nullable_string {
             self.string_when_subject(subject)
         } else if borrowed_subject.is_some() {
             true
@@ -351,8 +352,8 @@ impl Checker<'_, '_> {
                             return true;
                         }
                         let ok = match condition {
-                            WhenCondition::Expression(condition) if string => {
-                                self.string_when_literal(*condition)
+                            WhenCondition::Expression(condition) if string || nullable_string => {
+                                self.string_when_literal(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
                                 copy_enum && self.case_value_condition(*condition, subject_type)
@@ -369,6 +370,7 @@ impl Checker<'_, '_> {
                             WhenCondition::Contains { expression, .. } => {
                                 !tagged
                                     && !string
+                                    && !nullable_string
                                     && !nullable_scalar
                                     && self.range_condition(*expression, subject_type)
                             }
@@ -399,6 +401,14 @@ impl Checker<'_, '_> {
                     .positive_enum_case(condition, subject_type, symbol)
             {
                 self.borrowed_cases.push(case);
+            }
+            if nullable_string
+                && entry.else_span.is_some()
+                && let Some(borrow) = self
+                    .inputs
+                    .string_when_else_borrow(self.ungrouped(subject), entries)
+            {
+                self.string_when_arguments.extend(borrow.arguments);
             }
             let ok = conditions_ok && (!can_match || self.statement(entry.body));
             self.borrowed_cases.truncate(mark);
@@ -522,13 +532,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn string_when_literal(&mut self, expression: ExpressionId) -> bool {
+    fn string_when_literal(&mut self, expression: ExpressionId, nullable: bool) -> bool {
+        let expression = self.ungrouped(expression);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
         match node.payload() {
-            Expression::Group { expression } => self.string_when_literal(*expression),
-            Expression::String { .. } => self.expression(expression),
+            Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
+            Expression::String { parts } => {
+                (!nullable
+                    || parts
+                        .iter()
+                        .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))))
+                    && self.expression(expression)
+            }
             _ => false,
         }
     }

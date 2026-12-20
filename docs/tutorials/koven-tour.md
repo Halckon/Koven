@@ -170,8 +170,10 @@ fun main(): Unit {
   [put](../../crates/lang-codegen/tests/fixtures/map-provider-scope-0331/P21-for.ko)
   的双入口回归分别核真实交付、successor owner 与更新后的 SSA owner。
   这些有限代表不构成所有 source、payload、条件或返回 ABI 组合的支持；具体调用/ABI 前置见矩阵。
-- 集合 `forEach`/`map`/`filter` 与未列出的集合/格式化 API 仍未交付。词频里的 `decimal`
-  是本页实现的普通函数，不是标准库格式化接口。
+- 导入 `koven.algorithms.*` 后，对 `listOf(1, 2, 3)` 的结果 `xs` 调用
+  `xs.drop(1).map { it * 2 }`，新列表依次保存 `4` 和 `6`。空视图不调用回调。
+  见[双入口测试](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)和[可变捕获限制](known-limitations.md)。
+  词频里的 `decimal` 是本页实现的普通函数。
 
 ### 普通返回与借用返回不同
 
@@ -468,10 +470,12 @@ fun main(): Unit {
 
 ## numbers-and-text
 
-Guide v0.54–v0.62 新增的数值与文本能力：整数字面量随对侧定型（`big + 1` 仍是 `Long`）；
-`koven.math.sqrt` 与浮点显示；浮点到整数的显式截断 `toInt()`；Char 码点 `code` 与 `Char(code)`；
-以及 `koven.text` 的字节级查询。`indexOfBytes` 返回 UTF-8 **字节**偏移（`温度` 占 6 字节），
-可直接交给 `sliceBytes`；`parseInt` 与 `parseLong` 共享词法与错误分类。
+整数字面量会随另一侧的类型定型，所以下面的 `big + 1` 仍是 `Long`。
+`toIntOrNull()` 把可表示的浮点数向零截断，`-2.9` 得到 `-2`。
+`55296` 位于 Unicode 代理区，`toCharOrNull()` 返回 null，`?:` 才选用替代字符 `'?'`。
+
+`indexOfBytes` 返回 UTF-8 **字节**偏移。`温度` 占 6 字节，等号的偏移是 6，
+可直接用于 `sliceBytes`。`parseInt` 与 `parseLong` 共享词法与错误分类。
 
 ```koven numbers-and-text
 import koven.math.sqrt
@@ -506,6 +510,7 @@ fun main(): Unit {
     val side = 3.0
     println("${sqrt(side * side + 16.0)}")
     println("${7.9.toInt()} ${'K'.code} ${Char(97)}")
+    println("${(-2.9).toIntOrNull() ?: 0} ${55296.toCharOrNull() ?: '?'}")
     val line = "温度=21"
     if (line.startsWith("温度")) { println("${line.indexOfBytes("=")}") }
     doubled(line)
@@ -516,9 +521,12 @@ fun main(): Unit {
 
 ## equatable-bound
 
-Guide v0.66 允许泛型参数以值语义能力作上界。`<T : Equatable>` 让函数体可以对 `T` 使用
-`==`；整数、`String` 和 value class 都满足它，普通 `class` 不满足（报 L0161）。
-未加上界的 `T` 也不能写 `==`，因为调用方可能传入普通 `class`。
+`<T : Equatable>` 允许泛型函数对 `T` 使用 `==`。整数和 `String` 满足这个上界。
+一个 `value class` 只有在[每个字段都满足上界](../guide/03-types-generics.md#值语义能力)时才满足它。
+传入普通 `class` 会报 L0161。未加上界的 `T` 也不能直接用 `==` 比较。
+
+下面的 `Sample` 按 `Double` 字段比较。正零和负零相等，NaN 与自身比较仍为假，
+所以第二行输出 `true false`。
 
 ```koven equatable-bound
 fun <T : Equatable> same(left: T, right: T): Boolean = left == right
@@ -532,9 +540,12 @@ fun <T : Equatable> countOf(target: T, values: List<T>): Int {
 }
 
 value class Point(val x: Int, val y: Int)
+value class Sample(val reading: Double)
 
 fun main(): Unit {
     println("${same(1, 1)} ${same("a", "b")} ${same(Point(1, 2), Point(1, 2))}")
+    val nan = 0.0 / 0.0
+    println("${same(Sample(-0.0), Sample(0.0))} ${same(Sample(nan), Sample(nan))}")
     println("${countOf("ok", listOf("ok", "fail", "ok"))}")
     println("${countOf(Point(0, 0), listOf(Point(0, 0), Point(1, 0)))}")
 }

@@ -1,5 +1,7 @@
+import koven.concurrent.*
+
 fun main(): Unit {
-    val worker: Thread<Unit> = thread(move {
+    val worker: Thread<Unit> = thread<Unit>(move {
         error("T1 worker abort")
     })
     worker.join()

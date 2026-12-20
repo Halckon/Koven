@@ -10,78 +10,32 @@ import zipfile
 from zlib import error as DeflateError
 
 from check_native_sanitizers import (
-    CONFORMANCE_EXPORT_COMMAND, CONFORMANCE_EXPORT_TEST, CONFORMANCE_PROGRAMS, assert_export_ran, assert_lsan_entry,
+    CONFORMANCE_EXPORT_COMMAND, CONFORMANCE_EXPORT_TEST, CONFORMANCE_PROGRAMS, assert_export_ran,
     conformance_witnesses, function_body,
 )
 from check_preview_install import load_json, sha256
 from conformance_catalogs import PROGRAM_GUIDE_CHAPTERS
 from conformance_expectations import load_expectations, sha256_bytes
 from conformance_runner import build_project_source
+from release_probe_sanitizers import verify_rooted_entries
+from release_sanitizer_common import (
+    ASAN_MEMORY_CALL, ASAN_REPORT_CALL, LSAN_WORKER_SOURCE, MEMORY_INTRINSIC, canonical_linux_path,
+    read_command,
+)
 
 
-LSAN_WORKER_SOURCE = "scripts/native_lsan_entry.c"
 LSAN_WORKER_ARTIFACT = "lsan-entry.c"
-LOCAL_VALUE = r'%(?:[-A-Za-z0-9_.$]+|"(?:[^"\\]|\\[0-9A-Fa-f]{2})+")'
-DIRECT_INSTRUCTION = rf"^[ \t]+(?:{LOCAL_VALUE} = )?"
-DIRECT_CALL = DIRECT_INSTRUCTION + r"(?:(?:tail|musttail|notail) )?call [^\n@]*@"
-MEMORY_INTRINSIC = re.compile(DIRECT_CALL + r"llvm\.(memcpy|memmove|memset)\.[.\w]+\(", re.M)
-ASAN_MEMORY_CALL = re.compile(DIRECT_CALL + r"__asan_(memcpy|memmove|memset)\(", re.M)
-ASAN_REPORT_CALL = re.compile(DIRECT_CALL + r"__asan_report_(?:load|store)(?:\d+|_n)\(", re.M)
 
 
 class ProgramSanitizerGap(ValueError):
     """Valid program evidence is missing required layouts."""
 
 
-def read_command(case, name, digests, sanitizer_options=None):
-    status_file = f"{name}.result.json"
-    command_file = f"{name}.command.json"
-    status_data = (case / status_file).read_bytes()
-    command_data = (case / command_file).read_bytes()
-    status, command = load_json(status_data), load_json(command_data)
-    if (not isinstance(status, dict) or type(status.get("exit")) is not int
-            or status["exit"] != 0 or status.get("timed_out") is not False
-            or "signal" not in status or status["signal"] is not None):
-        raise ValueError(f"{case.name}: {name} did not finish cleanly")
-    argv = command.get("argv") if isinstance(command, dict) else None
-    if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) for arg in argv):
-        raise ValueError(f"{case.name}: {name} is missing argv")
-    if sanitizer_options:
-        variable, required = sanitizer_options
-        env = command.get("env")
-        value = env.get(variable) if isinstance(env, dict) else None
-        options = value.split(":") if isinstance(value, str) else []
-        for option in required:
-            key = option.split("=", 1)[0]
-            values = [item for item in options if item.split("=", 1)[0] == key]
-            if values != [option]:
-                raise ValueError(f"{case.name}: {name} does not record {variable} {option}")
-    digests[status_file] = sha256_bytes(status_data)
-    digests[command_file] = sha256_bytes(command_data)
-    return command
-
-
-def rooted_entry(llvm, entry):
-    # Match the source entry selected by the no-argument C wrapper, not an unused definition.
-    assert_lsan_entry(llvm)
-    names = re.findall(r'\bcall void @"?(f[0-9]+\.koven\.[^"(\s]+)"?\(\)', function_body(llvm, "main"))
-    if len(names) != 1 or not re.fullmatch(rf"f[0-9]+\.koven\.{re.escape(entry)}\.d[0-9]+", names[0]):
-        raise ValueError(f"LLVM wrapper does not invoke the expected {entry} entry")
-    function_body(llvm, names[0])
-    return names[0]
-
-
-def canonical_linux_path(value):
-    return (isinstance(value, str) and value.startswith("/") and not value.startswith("//")
-            and ".." not in PurePosixPath(value).parts and PurePosixPath(value).as_posix() == value)
-
-
-def verify_program_run(case, witness, expected, raw, entry, entry_symbol, digests, recorded_export):
+def verify_program_run(case, witness, expected, raw, marked, entry, digests, recorded_export):
     label = case.name
     content = (case / "asan.instrumented.ll").read_bytes()
     instrumented = content.decode("utf-8")
-    if rooted_entry(instrumented, entry) != entry_symbol:
-        raise ValueError(f"{label}: instrumented IR entry differs from the raw IR")
+    verify_rooted_entries(raw, marked, instrumented, entry, label)
     body = function_body(instrumented, witness)
     raw_body = function_body(raw, witness)
     intrinsics = Counter(ASAN_MEMORY_CALL.findall(body))
@@ -181,12 +135,9 @@ def verify_program_layout(case, row, name, mode, spec, corpus, recorded_export):
         raise ValueError(f"{case.name}: ASan witness must be the unique registered {method} definition")
     raw = files["raw.ll"].decode("utf-8")
     marked = files["asan.ll"].decode("utf-8")
-    entry_symbol = rooted_entry(raw, entry)
-    if rooted_entry(marked, entry) != entry_symbol:
-        raise ValueError(f"{case.name}: ASan export entry differs from the raw IR")
     for llvm in (raw, marked):
         function_body(llvm, witness)
-    verify_program_run(case, witness, expected, raw, entry, entry_symbol, digests, recorded_export)
+    verify_program_run(case, witness, expected, raw, marked, entry, digests, recorded_export)
     return digests
 
 

@@ -75,17 +75,17 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 ## 5. 验收标准
 
-- [ ] `native_cli net_listener` 单文件与项目入口一致：bind `127.0.0.1:0` 与 `[::1]:0`、`localAddr` 端口非 0；
+- [x] `native_cli net_listener` 单文件与项目入口一致：bind `127.0.0.1:0` 与 `[::1]:0`、`localAddr` 端口非 0；
       显式 close 返回 Ok；作用域结束自动关闭；关一个留一个；`?` 传播 bind 错误且未发布描述符被关闭。
-- [ ] 真实 fd 观察：测试驱动在子进程中统计打开描述符，close 后与作用域结束后计数回到基线。
-- [ ] fd 复用对照：关闭 owner A 后新建 owner B 复用同一数字，A 的外壳清理不关闭 B（B 之后仍可 `localAddr`）。
-- [ ] 错误路径：重复 bind 同一端口得到 `AddressInUse`；IPv6 在宿主不可用时记录为环境阻塞，不算通过。
-- [ ] compile-fail：close 后再用（L0131）、活动借用期间 close（L0135）、用户源码命名 `NetHandle` 或调用
+- [x] 真实 fd 观察：测试驱动在子进程中统计打开描述符，close 后与作用域结束后计数回到基线。
+- [x] fd 复用对照：关闭 owner A 后新建 owner B 复用同一数字，A 的外壳清理不关闭 B（B 之后仍可 `localAddr`）。
+- [x] 错误路径：重复 bind 同一端口得到 `AddressInUse`；IPv6 在宿主不可用时记录为环境阻塞，不算通过。
+- [x] compile-fail：close 后再用（L0131）、活动借用期间 close（L0135）、用户源码命名 `NetHandle` 或调用
       `netClose`（L0080）、构造 `TcpListener(...)` 或按名解构其私有字段（可见性诊断）。
 - [x] `lang-codegen` verifier 单测：`NetHandle` 操作的所有权效果；drop glue 内核门新增分类，Kani 枚举同步。
 - [ ] `net.ko` 全部函数路由为 Refine（插桩或 codegen 单测证明）。
 - [ ] Linux：ASan/LSan 下上述程序无报告；macOS arm64：`leaks --atExit` 0 泄漏。两宿主结论分开记录。
-- [ ] close/EINTR：Linux glibc 与 macOS 各自记录宿主行为（故障注入与宿主实测分开），不混用结论。
+- [x] close/EINTR：Linux glibc 与 macOS 各自记录宿主行为（故障注入与宿主实测分开），不混用结论。
 - [ ] Architecture（`ssa-codegen-runtime.md`）与 Guide 覆盖账本同步。（Architecture 已同步；Guide 覆盖账本待 NET0 收口）
 
 ## 6. 技术方案与边界
@@ -158,3 +158,31 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | C8：`cargo test -p lang-cli --test native_cli net_` | 10 passed | 新增 `local_addr_borrow_ends_and_the_listener_stays_usable`：借用形参内连读两次、调用方再读、显式 close、同端口重绑，`RLIMIT_NOFILE=32` 下 64 轮全成功 |
 | C8：`cargo test -p lang-frontend`；`-p lang-codegen --lib`；`-p lang-lsp -p lang-std -p lang-codegen-kernel` | 4549／4126／343 passed | — |
 | C8：验收程序逐函数路由 | 23 个函数全部 Refine | 本地插桩（不提交）观察 |
+
+## 11. 主干 c073a0695 上的 macOS 定向补验
+
+- 从 `native_cli/net_listener.rs` 取 `local_addr_program` 的 IPv4 和 IPv6 回环输入，分别在同一
+  `src/main.ko` 上执行单文件 build 与 `build --project project.toml --entry main`。
+  两种入口各两次正常退出，内核分配端口均非零，stderr 为空。`user_source_cannot_reach_the_token`
+  的七个拒例在两个入口执行 check 均返回 1，逐项比对诊断码、位置与消息，含 L0131 和 L0135。
+- `native_cli net_listener::` 包含在 [1044](../../archive/specs/1044-net3-remaining-timeouts.md) 的 33 项定向测试中。
+  [生命周期测试](../../../crates/lang-cli/tests/native_cli/net_listener/lifecycle.rs) 使用进程间握手
+  在真实子进程比较打开的描述符集合。旧 owner 的描述符被新监听器复用后，新监听器仍可访问。
+  重复绑定经 `?` 返回 AddressInUse，描述符集合不增加。单独关闭与退出作用域后分别核对剩余监听器和基线。
+  两种入口的 `leaks --atExit` 均为零泄漏。快照只证明观察点的状态，不能统计中间的调用次数。
+- 上述新增用例没有本地 Linux ASan/LSan 结果。旧表的逐函数 Refine 证据只适用于当时的标准源。
+
+### macOS arm64 的 close 观察
+
+`lang-codegen --lib` 定向选择 `listener_close_calls_host_once_even_on_eintr`、
+`deadline_saturates_and_the_listener_is_non_blocking` 与
+`net_listener_program_exports_verified_sanitizer_ir`，3 项通过。测试驱动把生成的 close 调用
+转交计数函数。实际关闭调用一次且返回成功，随后 `F_GETFD` 报 EBADF。关闭前模拟 EINTR
+同样只调用一次，返回 Other，描述符仍然打开，由驱动收尾。
+
+另对原始 listener 双入口导出 IR 作仓外计数，每种入口均执行正常关闭、关闭前注入以及实际
+关闭后注入，六次输出均符合原有期望。每轮 21 个监听器各释放一次，另有一次绑定失败回收。
+关闭前和关闭后注入都会得到 EINTR，均无重试。没有观察到自然发生的 EINTR，不由模拟结果
+推断内核被中断时的描述符状态。Linux 实测与注入见 §10。
+同驱动 9 项 Rust 回归均返回成功，其中旧 connect-timeout 子模式因积压队列填满后仍未阻塞而跳过。
+这里不将该子模式计入通过证据。close 和 close-eintr 两个新增模式均实际执行。

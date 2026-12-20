@@ -110,6 +110,207 @@ fn rejected_program_keeps_its_diagnostic_and_exit_code() {
 }
 
 #[test]
+fn cross_thread_capture_compares_transferability_at_the_move_closure() {
+    let source = include_str!("../../../scripts/tests/fixtures/t1_acceptance/rc_capture.ko");
+    let (off, on) = check_both(source);
+    assert_eq!(off.status.code(), Some(1));
+    assert!(stderr(&off).contains("L0139"));
+    assert!(stderr(&off).contains(":5:39-8:6"));
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=1 agree=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+
+    let transferable = source
+        .replace("Rc(\"shared\")", "\"shared\"")
+        .replace("shared.value", "shared");
+    let (off, on) = check_both(&transferable);
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=1 agree=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
+
+fn assert_thread_errors(source: &str, functions: usize, expected: &[(&str, &str)]) {
+    let (off, on) = check_both(source);
+    assert_eq!(off.status.code(), Some(1));
+    let ordinary = stderr(&off);
+    let errors: Vec<_> = ordinary
+        .lines()
+        .filter(|line| line.starts_with("error["))
+        .collect();
+    assert_eq!(errors.len(), expected.len(), "{ordinary}");
+    for (line, &(code, span)) in errors.into_iter().zip(expected) {
+        assert!(line.contains(code) && line.contains(span), "{line}");
+    }
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        format!(
+            "ownership-shadow: functions={functions} agree={functions} divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        )
+    );
+}
+
+#[test]
+fn thread_delivery_checks_captures_then_the_body_at_each_nesting_level() {
+    // 捕获失败时不进入体。体失败时不再检查交付。嵌套交付失败仍标记整个带括号的实参。
+    assert_thread_errors(
+        r#"import koven.concurrent.*
+
+fun bodyError(): Unit {
+    val shared = Rc("shared")
+    val worker: Thread<Unit> = thread(move {
+        println(shared.value)
+        val x = "value"
+        val y = x
+        println(x)
+        return
+    })
+    worker.join()
+}
+
+fun nested(): Unit {
+    val outer = Rc("outer")
+    val worker: Thread<Unit> = thread(move {
+        println(outer.value)
+        val inner = Rc("inner")
+        val nested: Thread<Unit> = thread(((move {
+            println(inner.value)
+            return
+        })))
+        nested.join()
+        return
+    })
+    worker.join()
+}
+
+fun moved(): Unit {
+    val outer = Rc("outer")
+    val worker: Thread<Unit> = thread(move {
+        println(outer.value)
+        val shared = Rc("shared")
+        val taken = shared
+        val nested: Thread<Unit> = thread(move {
+            val x = "value"
+            val y = x
+            println(x)
+            println(shared.value)
+            return
+        })
+        nested.join()
+        return
+    })
+    worker.join()
+}
+
+fun conflict(): Unit {
+    val shared = Rc("shared")
+    borrow val hold = shared
+    val worker: Thread<Unit> = thread(move {
+        val x = "value"
+        val y = x
+        println(x)
+        println(shared.value)
+        return
+    })
+    worker.join()
+    println(hold.value)
+}
+
+fun main(): Unit {}
+"#,
+        5,
+        &[
+            ("L0131", ":9:17-9:18"),
+            ("L0139", ":20:43-23:12"),
+            ("L0131", ":40:21-40:27"),
+            ("L0135", ":56:17-56:23"),
+        ],
+    );
+}
+
+#[test]
+fn thread_delivery_checks_read_only_copyable_captures_by_symbol() {
+    // Copyable 上界只证明可以复制。safe 的泛型捕获只在本线程使用，线程体内的同名局部遮蔽了它。
+    assert_thread_errors(
+        r#"import koven.concurrent.*
+fun <T : Copyable> direct(own item: T) {
+    val t: Thread<Unit> = thread(move { val x = item; return })
+    t.join()
+}
+fun <T : Copyable> fromLocal(own item: T) {
+    val local = item
+    val t: Thread<Unit> = thread(move { val x = local; return })
+    t.join()
+}
+fun <T : Copyable> mixed(own item: T) {
+    val tag = "ok"
+    val t: Thread<Unit> = thread((move { println(tag); val x = item; return }))
+    t.join()
+}
+fun <T : Copyable> safe(own item: T) {
+    val number = 1
+    val kept: move () -> Unit = move { val x = item; return }
+    val t: Thread<Unit> = thread(move { val item = number; val copy = item; return })
+    t.join()
+}
+fun <T : Copyable> nested() {
+    val f: (T) -> Unit = { item ->
+        val t: Thread<Unit> = thread(move { val x = item; return })
+        t.join()
+        return
+    }
+}
+fun main() {}
+"#,
+        6,
+        &[
+            ("L0139", ":3:34-3:63"),
+            ("L0139", ":8:34-8:64"),
+            ("L0139", ":13:34-13:79"),
+            ("L0139", ":24:38-24:67"),
+        ],
+    );
+}
+
+#[test]
+fn a_borrowed_move_capture_fails_before_its_body_is_checked() {
+    // Borrow、Inout 和外层共享捕获都不能移入环境。普通共享捕获仍检查体内的移动。
+    assert_thread_errors(
+        r#"import koven.concurrent.*
+fun consume(f: () -> Unit): Unit { f() }
+fun borrowed(r: Rc<String>) {
+    val t: Thread<Unit> = thread(move { val x = "v"; val y = x; println(x); println(r.value); return })
+    t.join()
+}
+fun exclusive(inout r: Rc<String>) {
+    val t: Thread<Unit> = thread(move { val x = "v"; val y = x; println(x); println(r.value); return })
+    t.join()
+}
+fun nested() {
+    val r = Rc("shared")
+    consume({
+        val t: Thread<Unit> = thread(move { val x = "v"; val y = x; println(x); println(r.value); return })
+        t.join()
+    })
+}
+fun ordinary(r: Rc<String>) {
+    consume({ val x = "v"; val y = x; println(x); println(r.value) })
+}
+fun main() {}
+"#,
+        6,
+        &[
+            ("L0138", ":4:85-4:86"),
+            ("L0138", ":8:85-8:86"),
+            ("L0138", ":14:89-14:90"),
+            ("L0131", ":19:47-19:48"),
+        ],
+    );
+}
+
+#[test]
 fn type_errors_stop_before_the_comparison() {
     let (off, on) = check_both("fun main() { val x: Int = \"s\" }\n");
     assert!(!off.status.success());

@@ -1,16 +1,12 @@
 //! 公开单文件 native build/run 命令编排。
 
-use std::{
-    ffi::OsString,
-    fs, io,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{ffi::OsString, io, path::PathBuf};
 
 use crate::{
     MessageFormat,
     bootstrap::{BootstrapEntry, BootstrapError, BootstrapTarget, bootstrap_build},
     format::CommandOutput,
+    project_command::TemporaryDirectory,
     unit_build::UnitBuildError,
 };
 
@@ -18,7 +14,6 @@ const BUILD_USAGE: &str =
     "usage: kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>\n";
 const RUN_USAGE: &str =
     "usage: kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]\n";
-static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 pub(super) struct RunOutput {
     pub(super) response: CommandOutput,
@@ -251,7 +246,7 @@ pub(super) fn execute_run(arguments: &[OsString], message_format: MessageFormat)
         }
     };
     let mut output = (|| {
-        let directory = match TemporaryDirectory::create() {
+        let directory = match TemporaryDirectory::create_single_run() {
             Ok(directory) => directory,
             Err(error) => {
                 return CommandOutput::error(format!(
@@ -382,37 +377,6 @@ fn is_option(argument: &OsString) -> bool {
 
 fn is_unknown_option(argument: &OsString, known: &[&str]) -> bool {
     is_option(argument) && !known.iter().any(|known| argument == known)
-}
-
-struct TemporaryDirectory(Option<PathBuf>);
-
-impl TemporaryDirectory {
-    fn create() -> io::Result<Self> {
-        let path = std::env::temp_dir().join(format!(
-            "koven-run-{}-{}",
-            std::process::id(),
-            NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path)?;
-        Ok(Self(Some(path)))
-    }
-
-    fn path(&self) -> &Path {
-        self.0.as_deref().expect("live temporary directory")
-    }
-
-    fn cleanup(mut self) -> io::Result<()> {
-        let path = self.0.take().expect("live temporary directory");
-        fs::remove_dir_all(path)
-    }
-}
-
-impl Drop for TemporaryDirectory {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
 }
 
 /// 保留原始诊断协议，清理失败仅追加 operational error 并使退出状态为失败。

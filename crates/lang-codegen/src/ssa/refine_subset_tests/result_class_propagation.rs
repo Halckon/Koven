@@ -1,6 +1,6 @@
 //! By-value `?` extracts a concrete class only by consuming the whole Result.
 use super::*;
-use crate::ssa::model::EntityId;
+use crate::ssa::model::{Block, EntityId, Function, TerminatorKind};
 
 #[test]
 fn owned_result_class_propagation_refines_with_tagged_take_and_explode() {
@@ -54,6 +54,420 @@ fn object_member_call_and_propagation_share_the_refine_route() {
     }
 }
 
+#[test]
+fn result_propagation_preserves_or_drops_nested_interpolation_prefixes_per_edge() {
+    use crate::ssa::model::Edge;
+
+    // Both accumulators own dynamic text before the split. Failure must free the inner
+    // one first, while success appends to each one without dropping either prefix.
+    let source = r#"package p
+fun f(own input: Result<Int, String>, n: Int): Result<String, String> {
+    return Ok("outer=${n}${"inner=${n}${input?}"}")
+}
+"#;
+    for source in [source, &source.replace("Result<Int", "Result<String")] {
+        let function = lower_owned_result_refine(source);
+        let entry = &function.blocks[0];
+        let prefixes: Vec<_> = entry
+            .instructions
+            .iter()
+            .map(|id| function.instruction(*id).unwrap())
+            .filter(|i| matches!(i.operation, Operation::StringAppend { .. }))
+            .map(|i| i.results[0])
+            .collect();
+        assert_eq!(prefixes.len(), 2);
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &entry.terminator.as_ref().unwrap().kind
+        else {
+            panic!("expected a split on the Result tag");
+        };
+        let follow = |edge: &Edge, owners: &mut [EntityId]| {
+            let block = function.block(edge.target).unwrap();
+            for owner in owners {
+                let index = edge
+                    .arguments
+                    .iter()
+                    .position(|arg| *arg == *owner)
+                    .unwrap();
+                *owner = block.parameters[index];
+            }
+            block
+        };
+        for (edge, success) in [(when_true, true), (when_false, false)] {
+            let mut expected: Vec<_> = prefixes.iter().rev().copied().collect();
+            let mut block = follow(edge, &mut expected);
+            // A different success type requires confirming Err before taking the error payload.
+            if !success
+                && let TerminatorKind::Conditional { when_true, .. } =
+                    &block.terminator.as_ref().unwrap().kind
+            {
+                block = follow(when_true, &mut expected);
+            }
+            let consumed: Vec<_> = block
+                .instructions
+                .iter()
+                .filter_map(|id| match function.instruction(*id).unwrap().operation {
+                    Operation::StringAppend { owner, .. } if success => {
+                        Some(EntityId::Value(owner))
+                    }
+                    Operation::Drop { owner } if !success => Some(EntityId::Value(owner)),
+                    _ => None,
+                })
+                .filter(|owner| expected.contains(owner))
+                .collect();
+            assert_eq!(consumed, expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn result_propagation_of_long_uses_the_same_display_path_with_and_without_a_prefix() {
+    let source = r#"package p
+fun f(own input: Result<Long, String>): Result<String, String> = Ok("value=${input?}")
+"#;
+    lower_owned_result_refine(&source.replace("value=", ""));
+    lower_owned_result_refine(source);
+}
+
+#[test]
+fn result_exit_ends_an_earlier_borrowed_success_before_dropping_its_string() {
+    let source = r#"package p
+fun use(a: String, b: String): String = a + b
+fun f(own a: Result<String, String>, own b: Result<String, String>): Result<String, String> {
+    return Ok(use(a?, b?))
+}
+"#;
+    let function = lower_owned_result_refine(source);
+    let [success, failure] = propagation_loan_edges(&function);
+    for ((block, string, argument), expected) in [
+        (success, &["dispatch", "end", "drop"][..]),
+        (failure, &["end", "drop"][..]),
+    ] {
+        let events = block.instructions.iter().filter_map(|id| {
+            match &function.instruction(*id).unwrap().operation {
+                Operation::DirectCall { arguments, .. } => {
+                    assert_eq!(arguments[0], argument);
+                    Some("dispatch")
+                }
+                Operation::BorrowEnd { loan } if EntityId::Loan(*loan) == argument => Some("end"),
+                Operation::Drop { owner } if EntityId::Value(*owner) == string => Some("drop"),
+                _ => None,
+            }
+        });
+        assert_eq!(events.collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn method_propagation_keeps_the_receiver_and_the_earlier_success_on_the_right_edges() {
+    let source = r#"package p
+class Joiner { fun join(a: String, b: String): String = a + b }
+fun f(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
+    val j = Joiner()
+    return Ok(j.join(b = x?, a = y?))
+}
+"#;
+    for other in [
+        source
+            .replace("val j = Joiner()", "")
+            .replace("j.join", "Joiner().join"),
+        source.replace("fun join", "inout fun join"),
+    ] {
+        let (result, routed) = route_result(&other);
+        assert!(!routed, "different receiver contract: {other}");
+        assert!(matches!(
+            result,
+            Err(LoweringError {
+                kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+                ..
+            })
+        ));
+    }
+
+    let function = lower_owned_result_refine(source);
+    let [
+        (second, owner, receiver),
+        (early, early_owner, early_receiver),
+    ] = propagation_loan_edges(&function);
+    let cleanup = |block: &Block| {
+        block
+            .instructions
+            .iter()
+            .filter_map(|id| match function.instruction(*id).unwrap().operation {
+                Operation::BorrowEnd { loan } => Some(EntityId::Loan(loan)),
+                Operation::Drop { owner } => Some(EntityId::Value(owner)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The first failure also drops the still-unconsumed second Result.
+    let early_cleanup = cleanup(early);
+    assert_eq!(early_cleanup.len(), 3);
+    assert_eq!(&early_cleanup[..2], &[early_receiver, early_owner]);
+    let argument = |block: &Block| {
+        let mut owner = None;
+        for &id in &block.instructions {
+            let instruction = function.instruction(id).unwrap();
+            match instruction.operation {
+                Operation::RootPlace { owner: value } => owner = Some(EntityId::Value(value)),
+                Operation::BorrowBegin { .. } => return (owner.unwrap(), instruction.results[0]),
+                _ => {}
+            }
+        }
+        panic!("the success payload must be borrowed")
+    };
+    let (text, first) = argument(second);
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &second.terminator.as_ref().unwrap().kind
+    else {
+        panic!("second Result tag test")
+    };
+    for (edge, success) in [(when_false, false), (when_true, true)] {
+        let block = function.block(edge.target).unwrap();
+        let [owner, receiver, text, first] = [owner, receiver, text, first]
+            .map(|id| block.parameters[edge.arguments.iter().position(|arg| *arg == id).unwrap()]);
+        let mut calls = block.instructions.iter().filter_map(|id| {
+            match &function.instruction(*id).unwrap().operation {
+                Operation::DirectCall {
+                    receiver,
+                    arguments,
+                    ..
+                } => Some((*receiver, arguments)),
+                _ => None,
+            }
+        });
+        if success {
+            let (second_text, last) = argument(block);
+            let (actual, arguments) = calls.next().unwrap();
+            assert_eq!(actual, Some(receiver));
+            assert_eq!(arguments, &[last, first]);
+            assert_eq!(
+                cleanup(block),
+                [last, first, receiver, second_text, text, owner]
+            );
+        } else {
+            assert_eq!(cleanup(block), [first, receiver, text, owner]);
+        }
+        assert!(calls.next().is_none());
+    }
+}
+
+#[test]
+fn result_exit_ends_the_element_and_source_loans_before_return() {
+    let source = r#"package p
+fun read(item: Int): Result<Int, String> = Ok(item)
+fun f(values: List<Int>): Result<Int, String> {
+    for (item in values) { val n = read(item)?; println("${item}=${n}") }
+    return Ok(9)
+}
+"#;
+    let function = lower_owned_result_refine(source);
+    let [success, failure] = propagation_loan_edges(&function);
+    for ((block, provider, element), continued) in [(success, true), (failure, false)] {
+        let ends = block.instructions.iter().filter_map(|id| {
+            match function.instruction(*id).unwrap().operation {
+                Operation::BorrowEnd { loan }
+                    if [provider, element].contains(&EntityId::Loan(loan)) =>
+                {
+                    Some(EntityId::Loan(loan))
+                }
+                _ => None,
+            }
+        });
+        if continued {
+            assert!(ends.eq([element]));
+            assert!(matches!(&block.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Branch(edge) if edge.arguments.contains(&provider)));
+        } else {
+            assert!(ends.eq([element, provider]));
+            assert!(matches!(
+                block.terminator.as_ref().unwrap().kind,
+                TerminatorKind::Return { .. }
+            ));
+        }
+    }
+}
+
+/// Follow the first shared loan and its owner across the Result tag test.
+/// A block parameter has a fresh identity even when the same loan is still live.
+fn propagation_loan_edges(function: &Function) -> [(&Block, EntityId, EntityId); 2] {
+    let borrow = function
+        .instructions
+        .iter()
+        .find(|i| matches!(i.operation, Operation::BorrowBegin { .. }))
+        .unwrap();
+    let split = function.block(borrow.block).unwrap();
+    let owner = split
+        .instructions
+        .iter()
+        .find_map(|id| match function.instruction(*id).unwrap().operation {
+            Operation::RootPlace { owner } => Some(EntityId::Value(owner)),
+            Operation::ContainerElementPlace { owner, .. } => Some(owner),
+            _ => None,
+        })
+        .unwrap();
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &split.terminator.as_ref().unwrap().kind
+    else {
+        panic!("expected a Result split")
+    };
+    [when_true, when_false].map(|edge| {
+        let block = function.block(edge.target).unwrap();
+        let rebase = |id| block.parameters[edge.arguments.iter().position(|x| *x == id).unwrap()];
+        (block, rebase(owner), rebase(borrow.results[0]))
+    })
+}
+
+#[test]
+fn result_exit_in_an_argument_only_retires_the_matching_temporary_provider() {
+    use crate::ssa::model::Origin;
+    let source = r#"package p
+fun read(item: Int): Result<String, String> = Ok("r${item}")
+fun consult(values: List<Int>, text: String): String = "size ${values.size} ${text}"
+fun join(a: String, b: String): String = a + b
+fun f(own first: Result<String, String>, flag: Boolean): Result<String, String> {
+    return Ok(join(first?, if (flag) {
+        for (item in listOf(1, 2)) {
+            val a = read(item)?
+            val b = read(item)?
+            println(a)
+            println(b)
+        }
+        "ok"
+    } else "skip"))
+}
+"#;
+    let function = lower_owned_result_refine(source);
+    let mut failed_iterations = 0;
+    for block in &function.blocks {
+        if !matches!(
+            block.terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { .. }
+        ) {
+            continue;
+        }
+        let events: Vec<_> = block
+            .instructions
+            .iter()
+            .filter_map(|id| {
+                let instruction = function.instruction(*id).unwrap();
+                match (&instruction.operation, &instruction.origin) {
+                    (Operation::BorrowEnd { .. }, _) => Some("end"),
+                    (Operation::Drop { .. }, Origin::Source(span)) => {
+                        Some(&source[span.start()..span.end()])
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        if events.contains(&"listOf(1, 2)") {
+            // Pending argument first, then element and source. The second
+            // failure also drops the first local before leaving the loop.
+            assert_eq!(events[0], "end");
+            assert!(
+                events.ends_with(&["end", "end", "listOf(1, 2)", "first?"]),
+                "{events:?}"
+            );
+            failed_iterations += 1;
+        }
+    }
+    assert_eq!(failed_iterations, 2);
+
+    let unrelated = source.replace(
+        "val b = read(item)?",
+        "val b = consult(listOf(3), read(item)?)",
+    );
+    let (result, routed) = route_result(&unrelated);
+    assert!(!routed, "a sibling temporary needs its own loan proof");
+    assert!(matches!(
+        result,
+        Err(LoweringError {
+            kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn result_exit_qualifies_jumps_only_on_the_same_temporary_provider() {
+    let source = r#"package p
+fun read(item: Int): Result<String, String> = Ok("v${item}")
+fun join(a: String, b: String): String = a + b
+fun f(own first: Result<String, String>, stop: Int): Result<String, String> {
+    return Ok(join(first?, if (stop > 0) {
+        for (item in listOf(1, 2)) {
+            if (stop == item) { break }
+            val text = read(item)?
+            println(text)
+            if (stop == 3) { return Err("early") }
+        }
+        "ok"
+    } else "skip"))
+}
+"#;
+    // The propagation is reachable after one transfer and before another.
+    // Neither transfer may qualify an inner provider with no propagation.
+    for jump in ["break", r#"return Err("nested")"#] {
+        let nested = source.replace("break", &format!("for (_ in listOf(3)) {{ {jump} }}"));
+        let (_, routed) = route_result(&nested);
+        assert!(
+            !routed,
+            "the outer exit must not authorize the nested {jump}"
+        );
+    }
+    lower_owned_result_refine(source);
+}
+
+#[test]
+fn result_exit_qualifies_only_its_own_reachable_temporary_iteration() {
+    for body in [
+        r#"for (item in listOf(1)) { return Ok(item) }"#,
+        r#"for (item in listOf(1)) { return Ok(item); val dead = read()? }"#,
+        r#"for (item in listOf(1)) { val cb: () -> Result<Int, String> = { Ok(read()?) } }"#,
+        r#"for (_ in listOf(1)) { println("plain") }; for (_ in listOf(2)) { val n = read()? }"#,
+    ] {
+        let source = format!(
+            "package p\nfun read(): Result<Int, String> = Ok(1)\n\
+             fun f(): Result<Int, String> {{ {body}; return Ok(0) }}\n"
+        );
+        let (_, routed) = route_result(&source);
+        assert!(
+            !routed,
+            "no propagation exit for the first provider: {body}"
+        );
+    }
+}
+
+#[test]
+fn result_exit_keeps_map_propagation_outside_sequential_cleanup() {
+    let source = r#"package p
+fun read(): Result<Int, String> = Ok(1)
+fun f(values: Map<Int, Int>): Result<Int, String> {
+    for ((key, value) in values) { val n = read()? }
+    return Ok(0)
+}
+"#;
+    let (result, _) = route_result(source);
+    let Err(error) = result else {
+        panic!("Map needs its own cleanup proof")
+    };
+    assert_eq!(
+        error.kind,
+        crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+    );
+    let span = error.span.unwrap();
+    assert_eq!(&source[span.start()..span.end()], "read()?");
+}
+
 fn assert_owned_result_refine(source: &str) {
     let function = lower_owned_result_refine(source);
     let taken: Vec<_> = function
@@ -76,8 +490,7 @@ fn assert_owned_result_refine(source: &str) {
     }
 }
 
-/// 走普通 Unit → Refine 路由，校验 SSA 与 LLVM，返回入口函数 `f`。
-fn lower_owned_result_refine(source: &str) -> crate::ssa::model::Function {
+fn route_result(source: &str) -> (Result<Program, LoweringError>, bool) {
     let mut sources = SourceMap::new();
     let (result_id, std_result) = parsed(
         &mut sources,
@@ -106,19 +519,23 @@ fn lower_owned_result_refine(source: &str) -> crate::ssa::model::Function {
             entry,
         )
     });
-    let is_entry = |name: &str| name.starts_with("koven.p.f.d");
-    assert!(
-        routed.iter().any(|name| is_entry(name)),
-        "{routed:?} {:?}",
-        result.as_ref().err()
-    );
-    let (program, _) = result.expect("lowering must succeed");
+    (
+        result.map(|(program, _)| program),
+        routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+    )
+}
+
+/// 走普通 Unit → Refine 路由，校验 SSA 与 LLVM，返回入口函数 `f`。
+fn lower_owned_result_refine(source: &str) -> Function {
+    let (result, routed) = route_result(source);
+    assert!(routed, "expected Refine: {:?}", result.as_ref().err());
+    let program = result.expect("lowering must succeed");
     crate::ssa::verify::verify_program(&program).expect("tagged ownership verifies");
     crate::llvm::render_verified_program(&program).expect("program lowers to LLVM");
     program.modules[0]
         .functions
         .iter()
-        .find(|f| is_entry(&f.name))
+        .find(|f| f.name.starts_with("koven.p.f.d"))
         .expect("entry")
         .clone()
 }

@@ -42,7 +42,7 @@ impl Checker<'_, '_> {
         if ok {
             match (exit, early) {
                 (Some(exit), Some(drop)) => {
-                    self.callback_transfer_drops.insert((exit, first), drop);
+                    self.scoped_transfer_drops.insert((exit, first), drop);
                 }
                 (None, None) => {}
                 _ => return false,
@@ -50,15 +50,6 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         ok
-    }
-
-    pub(super) fn scoped_temporary_transfer(
-        &self,
-        fact: &lang_frontend::ownership_checking::UnitDropFact,
-        expression: UnitExpressionId,
-        transfer: UnitExpressionId,
-    ) -> bool {
-        self.callback_transfer_drops.get(&(transfer, expression)) == Some(fact)
     }
 }
 
@@ -136,7 +127,7 @@ impl Checker<'_, '_> {
         };
         let accepted = self.expression(*condition) && self.expression(scalar.expression());
         if accepted {
-            self.callback_transfer_drops.insert((exit, first), flat);
+            self.scoped_transfer_drops.insert((exit, first), flat);
             self.migrated = true;
         }
         accepted

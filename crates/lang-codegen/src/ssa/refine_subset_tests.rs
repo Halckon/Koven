@@ -16,6 +16,7 @@ use super::{
 };
 
 mod borrowed_class_field_argument;
+mod box_fields;
 mod c5_compatibility_baseline;
 mod c5_unused_result_local;
 mod computed_index_field;

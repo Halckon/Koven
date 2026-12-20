@@ -71,6 +71,19 @@ impl Builder<'_, '_> {
         self.map_operation(expression, span)
     }
 
+    /// A checked Unit read has no payload, but storage needs a value so
+    /// nullable adaptation can distinguish a completed read from null.
+    pub(super) fn required_element(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.is_unit(self.expression_type(expression)?) {
+            self.required_unit(expression)
+        } else {
+            self.required(expression)
+        }
+    }
+
     fn container_construction(
         &mut self,
         expression: ExpressionId,
@@ -100,12 +113,7 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let value = if self.is_unit(self.expression_type(argument.value)?) {
-                        self.required_unit(argument.value)?
-                    } else {
-                        self.required(argument.value)?
-                    };
-                    let Some(value) = value else {
+                    let Some(value) = self.required_element(argument.value)? else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -567,13 +575,23 @@ impl Builder<'_, '_> {
         else {
             return Ok(Lowered::Diverged);
         };
-        let element = self.ssa_type(self.c(descriptor.element_type()), span)?;
+        let element_ty = self.c(descriptor.element_type());
+        let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
             ROp::ContainerElementPlace { owner, index },
             EntityType::Place(element),
             span,
         )?;
-        let value = self.value(ROp::ReadPlace { place }, EntityType::Value(element), span)?;
+        // Forming the place checks the index even when the element has no payload.
+        let value = if self.is_unit(element_ty) {
+            Lowered::Unit
+        } else {
+            Lowered::Value(self.value(
+                ROp::ReadPlace { place },
+                EntityType::Value(element),
+                span,
+            )?)
+        };
         self.end_index_receiver_loans(&created, span)?;
         for parent in field_receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
@@ -581,7 +599,7 @@ impl Builder<'_, '_> {
         if field_receiver {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
-        Ok(Lowered::Value(value))
+        Ok(value)
     }
 
     pub(super) fn end_enclosing_index_receiver_loans(
@@ -615,15 +633,24 @@ impl Builder<'_, '_> {
             root = inner;
         }
         let id = self.unit(root);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some(descriptor) = self.inputs.borrowed_element(id) else {
             return Ok(None);
         };
-        if self.c(descriptor.element_type()) != parameter {
+        if self.c(descriptor.element) != parameter {
             return Ok(None);
         }
-        let receiver = descriptor.receiver().expression();
+        let receiver = descriptor.receiver.expression();
         let receiver_root = self.ungrouped_expr(receiver)?;
-        let (owner, mut created, mut reads) = if self.is_enum_projection(receiver_root) {
+        let (owner, mut created, mut reads) = if descriptor.range {
+            let symbol = self.named_container_symbol(receiver, span)?;
+            let view = *self
+                .borrowed
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            (view, Vec::new(), Vec::new())
+        } else if self.is_enum_projection(receiver_root)
+            || (self.is_unit(parameter) && self.inputs.is_field_projection(receiver))
+        {
             let container_ty = self.expression_type(receiver)?;
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
@@ -645,7 +672,7 @@ impl Builder<'_, '_> {
             (owner, Vec::new(), Vec::new())
         };
         let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
+            descriptor.index.expression(),
             &created,
             IndexReceiver::Other,
         )?
@@ -655,7 +682,11 @@ impl Builder<'_, '_> {
         let element = self.ssa_type(parameter, span)?;
         let arg_span = self.span(expression);
         let place = self.value(
-            ROp::ContainerElementPlace { owner, index },
+            if descriptor.range {
+                ROp::RangeElementPlace { view: owner, index }
+            } else {
+                ROp::ContainerElementPlace { owner, index }
+            },
             EntityType::Place(element),
             arg_span,
         )?;
@@ -695,7 +726,7 @@ impl Builder<'_, '_> {
             .container_append(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let element_expr = descriptor.element().expression();
-        let Some(element) = self.required(element_expr)? else {
+        let Some(element) = self.required_element(element_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
@@ -877,16 +908,14 @@ impl Builder<'_, '_> {
             .container_insert_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
+        let index_expr = descriptor.index().expression();
+        let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
         else {
             return Ok(Lowered::Diverged);
         };
+        let index = self.snapshot_binding_if_name(index_expr, index)?;
         let element_expr = descriptor.element().expression();
-        let Some(element) = self.required(element_expr)? else {
+        let Some(element) = self.required_element(element_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;

@@ -718,16 +718,27 @@ fn assert_projected_when_boundary(original: &str, path: &str, invoke: &str) {
 
 #[test]
 fn copyable_get_or_null_elvis_extracts_only_when_present_and_calls_fallback_only_when_absent() {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
-
-    let source = UnitSource::analyze(
-        "lookup.ko",
+    assert_copyable_elvis_edges(
         r#"
 fun fallback(): Double = 4.5
 fun read(values: List<Double>, index: Int): Double = values.getOrNull(index) ?: fallback()
 "#,
-    )
-    .expect("typed source");
+    );
+}
+
+#[test]
+fn copyable_integer_elvis_calls_the_scalar_fallback_only_on_the_absent_edge() {
+    for op in ["xs.getOrNull(n)", "n.checkedPlus(1)", "wide.toIntOrNull()"] {
+        assert_copyable_elvis_edges(&format!(
+            "fun fallback(n: Int): Int = n\n\
+             fun read(xs: List<Int>, n: Int, wide: Long): Int = {op} ?: fallback(n)"
+        ));
+    }
+}
+
+pub(super) fn assert_copyable_elvis_edges(text: &str) {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    let source = UnitSource::analyze("lookup.ko", text).expect("typed source");
     source.assert_frontend_clean();
     let read = source.declaration("read", SymbolKind::Function);
     let fallback = source.declaration("fallback", SymbolKind::Function);

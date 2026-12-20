@@ -1,5 +1,5 @@
 /* SPEC-1034：NET3 超时端到端测试的计数垫片（由 net_timed.rs 与导出的 IR 一起链接）。
- * 定义 clock_gettime、socket、poll、recv、send、sendto（SPEC-1044）、recvmsg、getaddrinfo 与
+ * 定义 clock_gettime、socket、getsockname、poll、recv、send、sendto（SPEC-1044）、recvmsg、getaddrinfo 与
  * pthread_create（SPEC-1045 的带时限解析）：计数后经 dlsym(RTLD_NEXT) 转给宿主，
  * 进程退出时把计数写到 stderr。不注入故障。 */
 #define _GNU_SOURCE
@@ -15,6 +15,7 @@
 
 static int calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto, calls_recvmsg;
 static int calls_getaddrinfo, calls_thread;
+static int calls_getsockname;
 
 static void *next_symbol(const char *name) {
     void *symbol = dlsym(RTLD_NEXT, name);
@@ -37,6 +38,13 @@ int socket(int domain, int type, int protocol) {
     if (real == NULL) real = (int (*)(int, int, int))next_symbol("socket");
     calls_socket++;
     return real(domain, type, protocol);
+}
+
+int getsockname(int fd, struct sockaddr *address, socklen_t *length) {
+    static int (*real)(int, struct sockaddr *, socklen_t *);
+    if (real == NULL) real = (int (*)(int, struct sockaddr *, socklen_t *))next_symbol("getsockname");
+    calls_getsockname++;
+    return real(fd, address, length);
 }
 
 int poll(struct pollfd *fds, nfds_t count, int timeout) {
@@ -104,8 +112,8 @@ __attribute__((constructor)) static void watchdog(void) { alarm(90); }
 
 __attribute__((destructor)) static void report(void) {
     fprintf(stderr,
-            "trace clock=%d socket=%d poll=%d recv=%d send=%d sendto=%d recvmsg=%d getaddrinfo=%d "
-            "thread=%d\n",
-            calls_clock, calls_socket, calls_poll, calls_recv, calls_send, calls_sendto,
-            calls_recvmsg, __atomic_load_n(&calls_getaddrinfo, __ATOMIC_SEQ_CST), calls_thread);
+            "trace clock=%d socket=%d getsockname=%d poll=%d recv=%d send=%d sendto=%d recvmsg=%d "
+            "getaddrinfo=%d thread=%d\n",
+            calls_clock, calls_socket, calls_getsockname, calls_poll, calls_recv, calls_send,
+            calls_sendto, calls_recvmsg, __atomic_load_n(&calls_getaddrinfo, __ATOMIC_SEQ_CST), calls_thread);
 }

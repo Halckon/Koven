@@ -424,6 +424,14 @@ impl Builder<'_, '_> {
                 while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
                     receiver = inner;
                 }
+                if self
+                    .inputs
+                    .typed
+                    .box_value_receiver(self.unit(receiver))
+                    .is_some()
+                {
+                    return self.read_projected_field(expression, span);
+                }
                 let non_null_use = self.inputs.typed.non_null_use(self.unit(receiver));
                 let owner_type = match non_null_use {
                     Some(fact) => self.c(fact.narrowed_type()),
@@ -540,10 +548,13 @@ impl Builder<'_, '_> {
                 value,
             )?
         } else {
-            let Some(slot) = self.required(value)? else {
-                return Ok(Lowered::Diverged);
-            };
-            slot
+            match self.expression_for_storage(value, declared)? {
+                Lowered::Value(slot) => slot,
+                Lowered::Diverged => return Ok(Lowered::Diverged),
+                Lowered::Unit => {
+                    return Err(error(LoweringErrorKind::MissingFact, self.span(value)));
+                }
+            }
         };
         let slot = self.adapt(slot, value, declared)?;
         self.deliver(value);
@@ -863,6 +874,7 @@ impl Builder<'_, '_> {
             return self.lower_carrier_return(expression, value, span);
         }
         let invariant = self.invariant_return_entry(expression, value, span)?;
+        let unit_return = self.is_unit(self.inputs.return_type);
         let result = match value {
             Some(value) => {
                 let saved_expected = self.expected_nullable;
@@ -876,26 +888,30 @@ impl Builder<'_, '_> {
                 };
                 let lowered = self.expression_for_storage(value, self.inputs.return_type);
                 self.expected_nullable = saved_expected;
-                let slot = match lowered? {
-                    Lowered::Value(slot) => slot,
+                let result = match lowered? {
+                    Lowered::Value(slot) => {
+                        Some(self.adapt(slot, value, self.inputs.return_type)?)
+                    }
                     Lowered::Diverged => {
                         self.unreachable_drop_points
                             .push(UnitDropPoint::ControlTransfer(self.unit(expression)));
                         return Ok(Lowered::Diverged);
                     }
+                    // An explicit Unit return still evaluates its operand and runs exit cleanup.
+                    Lowered::Unit if unit_return && self.is_unit(self.expression_type(value)?) => {
+                        None
+                    }
                     Lowered::Unit => {
                         return Err(error(LoweringErrorKind::MissingFact, self.span(value)));
                     }
                 };
-                let slot = self.adapt(slot, value, self.inputs.return_type)?;
                 self.deliver(value);
-                Some(slot)
+                result
             }
             None => None,
         };
         self.end_enclosing_index_receiver_loans(span)?;
         self.finish_return_drops(UnitDropPoint::ControlTransfer(self.unit(expression)), span)?;
-        let unit_return = self.is_unit(self.inputs.return_type);
         self.arm_mixed_loop_return(self.unit(expression), unit_return && value.is_none(), span)?;
         self.owner_return(expression, result, unit_return, span)?;
         self.invariant_return_emitted(invariant.as_ref(), span)?;

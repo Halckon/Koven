@@ -29,9 +29,9 @@
 - **双轨确定性析构**
   纯内存MoveOnly值在最早安全边界ASAP释放；有deinit或递归持有资源的类型按词法作用域逆序清理，不能因最后使用提前析构。
 - **编译器结构化推导的类型能力**
-  由编译器自动递归推导类型能力：`Copyable`（按值位拷贝或结构浅拷贝）与 `Transferable`（所有权转移的结构能力；不代表线程API已交付）。
+  编译器根据类型结构推导 `Copyable` 和 `Transferable`。[线程示例](docs/tutorials/koven-tour.md#thread-channel)把发送端移交给工作线程并等待线程结束。对于 `value class`，只有全部字段都满足 `Equatable` 才能用于[需要相等比较的泛型函数](docs/tutorials/koven-tour.md#equatable-bound)。
 - **一等公民的空安全与 Flow Typing**
-  Guide 定义默认非空、显式可空类型（`T?`）、安全调用（`?.`）、Elvis（`?:`）及基于控制流的智能类型转换；当前原生支持仅覆盖有界组合。
+  Guide 定义默认非空、显式可空类型（`T?`）、安全调用（`?.`）、Elvis（`?:`）及基于控制流的智能类型转换。[数值转换示例](docs/tutorials/koven-tour.md#numbers-and-text)用 `?:` 处理无效码点。原生支持范围见[架构说明](docs/architecture/ssa-codegen-runtime.md)。
 - **代数数据类型与完备的类型家族**
   提供用于扁平值布局的 `value class`；用于独占引用堆分配对象的普通 `class`；以及带关联负载的代数数据类型（ADT）`enum class`。
 - **显式无异常错误处理**

@@ -62,6 +62,221 @@ fn assert_check_rejects(program: &str, code: &str, message: &str) {
     }
 }
 
+#[test]
+fn unit_index_out_of_bounds_aborts_before_delivering_the_element() {
+    for (index, read) in [
+        ("-1", "val item = xs[index()]"),
+        ("1", "visit(xs[index()])"),
+        ("1", "callback(xs[index()])"),
+    ] {
+        let program = format!(
+            r#"fun index(): Int {{ println("index"); return {index} }}
+fun visit(item: Unit) {{ println("unexpected") }}
+fun main() {{
+    val xs = mutableListOf(println("source"))
+    val callback: (Unit) -> Unit = ::visit
+    {read}
+    println("after")
+}}
+"#
+        );
+        for output in run_single_and_project("run", &program) {
+            assert_eq!(output.status.code(), Some(134), "{read}: {output:?}");
+            assert_eq!(output.stdout, b"source\nindex\n", "{read}");
+            assert!(
+                output.stderr.starts_with(
+                    format!("abort: index {index} out of bounds for size 1\n").as_bytes()
+                ),
+                "{read}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nullable_unit_element_replacement_tracks_presence_and_evaluates_both_indices_once() {
+    assert_runs(
+        r#"fun target(): Int { println("target"); return 0 }
+fun index(): Int { println("index"); return 0 }
+fun take(x: Unit?) {
+    if (x == null) { println("null") } else { println("present") }
+}
+fun main() {
+    val xs = listOf(println("source"))
+    var ys = arrayOf<Unit?>(null, xs[index()])
+    take(ys[0])
+    take(ys[1])
+    ys[target()] = xs[index()]
+    take(ys[0])
+    ys[0] = null
+    take(ys[0])
+    ys[0] = println("rhs")
+    take(ys[0])
+}
+"#,
+        b"source\nindex\nnull\npresent\ntarget\nindex\npresent\nnull\nrhs\npresent\n",
+    );
+}
+
+#[test]
+fn nullable_unit_element_append_keeps_null_and_present_slots_distinct() {
+    assert_runs(
+        r#"fun index(): Int { println("index"); return 0 }
+fun take(x: Unit?) {
+    if (x == null) { println("null") } else { println("present") }
+}
+fun main() {
+    val xs = listOf(println("source"))
+    var ys = mutableListOf<Unit?>()
+    ys.add(xs[index()])
+    ys.add(null)
+    ys.add(println("rhs"))
+    take(ys[0])
+    take(ys[1])
+    take(ys[2])
+    ys[1] = xs[index()]
+    take(ys[1])
+    ys[3] = ys.add(null)
+    take(ys[3])
+}
+"#,
+        b"source\nindex\nrhs\npresent\nnull\npresent\nindex\npresent\npresent\n",
+    );
+}
+
+#[test]
+fn nullable_unit_element_insert_evaluates_position_then_source_once() {
+    assert_runs(
+        r#"fun position(): Int { println("position"); return 0 }
+fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf(println("source"))
+    var ys = mutableListOf<Unit?>(null)
+    ys.insertAt(position(), xs[index()])
+    if (ys[0] == null) { error("missing element") }
+    if (ys[1] != null) { error("lost null") }
+    println("after")
+}
+"#,
+        b"source\nposition\nindex\nafter\n",
+    );
+}
+
+#[test]
+fn nullable_unit_element_replacement_checks_the_source_before_the_destination() {
+    for (source, invalid) in [(0, 1), (-1, -1)] {
+        let program = format!(
+            r#"fun target(): Int {{ println("target"); return 1 }}
+fun index(): Int {{ println("index"); return {source} }}
+fun main() {{
+    val xs = listOf(println("source"))
+    var ys = arrayOf<Unit?>(null)
+    ys[target()] = xs[index()]
+    println("after")
+}}
+"#
+        );
+        for output in run_single_and_project("run", &program) {
+            assert_eq!(output.status.code(), Some(134), "{output:?}");
+            assert_eq!(output.stdout, b"source\ntarget\nindex\n", "{output:?}");
+            assert!(
+                output.stderr.starts_with(
+                    format!("abort: index {invalid} out of bounds for size 1\n").as_bytes()
+                ),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nullable_unit_element_early_return_skips_the_write_and_destination_check() {
+    assert_runs(
+        r#"fun target(): Int { println("target"); return 1 }
+fun replace(xs: List<Unit>, stop: Boolean) {
+    var ys = arrayOf<Unit?>(null)
+    ys[target()] = xs[if (stop) { return } else 0]
+    println("unexpected")
+}
+fun append(xs: List<Unit>, stop: Boolean) {
+    var ys = mutableListOf<Unit?>()
+    ys.add(if (stop) { return } else xs[0])
+    println("unexpected")
+}
+fun main() {
+    val xs = listOf(println("source"))
+    replace(xs, true)
+    append(xs, true)
+    println("after")
+}
+"#,
+        b"source\ntarget\nafter\n",
+    );
+}
+
+#[test]
+fn last_element_write_preserves_cleanup_on_return_and_commit() {
+    assert_runs(
+        r#"class Item(val id: Int) {
+    deinit() { println("drop ${this.id}") }
+}
+fun replace(stop: Boolean) {
+    var items = arrayOf(Item(1))
+    var numbers = arrayOf(0)
+    numbers[0] = if (stop) { return } else 1
+    items[0] = Item(2)
+    println("written")
+}
+fun main() {
+    replace(true)
+    println("first")
+    replace(false)
+    println("after")
+}
+"#,
+        b"drop 1\nfirst\ndrop 1\nwritten\ndrop 2\nafter\n",
+    );
+}
+
+#[test]
+fn element_replacement_and_insert_keep_the_index_evaluated_before_the_value() {
+    assert_runs(
+        r#"fun change(inout i: Int) { i = 1 }
+fun changeAndReturn(inout i: Int): Int { i = 1; return 9 }
+fun main() {
+    var i = 0
+    var xs = arrayOf<Unit?>(null, null)
+    xs[(i)] = change(&i)
+    if (i != 1 || xs[0] == null || xs[1] != null) { println("bad array") }
+    i = 0
+    var ys = mutableListOf<Unit?>(null)
+    ys.insertAt(i, change(&i))
+    if (i != 1 || ys[0] == null || ys[1] != null) { println("bad insert") }
+    i = 0
+    var nums = mutableListOf(1, 2)
+    nums[i] = changeAndReturn(&i)
+    if (i != 1 || nums[0] != 9 || nums[1] != 2) { println("bad list") }
+    println("done")
+}
+"#,
+        b"done\n",
+    );
+}
+
+#[test]
+fn nullable_unit_element_writes_still_require_a_mutable_target() {
+    assert_check_rejects(
+        "fun main() { val ys = listOf<Unit?>(null); ys[0] = println(\"rhs\") }",
+        "L0129",
+        "List element place is read-only",
+    );
+    assert_check_rejects(
+        "fun main() { val ys = mutableListOf<Unit?>(); ys.add(println(\"rhs\")) }",
+        "L0134",
+        "inout receiver is not an exclusively mutable place",
+    );
+}
+
 /// 一层与两层字段投影 receiver 调用 Borrow 方法：字段留在 owner 中，各 owner 恰好析构一次。
 #[test]
 fn field_projection_receiver_lends_the_field_in_place() {

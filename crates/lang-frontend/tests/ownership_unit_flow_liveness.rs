@@ -69,6 +69,44 @@ fn unit_element_assignment_diverging_index_or_value_emits_no_replaced_element_dr
 }
 
 #[test]
+fn unit_element_assignment_keeps_the_last_receiver_until_commit_or_return() {
+    for body in [
+        "var ys = arrayOf<Unit?>(null); ys[0] = xs[if (stop) { return } else 0]",
+        "var ys = arrayOf(0); ys[0] = if (stop) { return } else 1",
+        "var ys = arrayOf(0); ys[if (stop) { return } else 0] = 1",
+    ] {
+        let source = format!("fun run(xs: List<Unit>, stop: Boolean) {{ {body} }}");
+        for rooted in [false, true] {
+            let (_, unit) = borrow_rejection_unit::checked(
+                &source,
+                "unit_flow_liveness.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            // Only ys is owned. Its two mutually exclusive drops must not
+            // become a BranchExit drop before the element has been replaced.
+            let points = unit
+                .drops()
+                .iter()
+                .filter(|drop| matches!(drop.target(), UnitDropTarget::Named(_)))
+                .map(|drop| drop.point())
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(
+                    points.as_slice(),
+                    [
+                        UnitDropPoint::ControlTransfer(_),
+                        UnitDropPoint::AfterExpression(_)
+                    ]
+                ),
+                "{body} (rooted={rooted}): {points:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unit_field_projection_assignment_keeps_owner_live_until_after_assignment() {
     let text = "class Holder(var item: String)\n\
                 fun peek(borrow h: Holder): Int = 0\n\

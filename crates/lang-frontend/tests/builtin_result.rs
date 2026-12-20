@@ -97,6 +97,22 @@ impl Fixture {
         codes(typed.diagnostics())
     }
 
+    fn ownership(&self) -> lang_frontend::ownership_checking::CompilationUnitOwnership {
+        use lang_frontend::ownership_checking::check_compilation_unit_ownership;
+
+        let names = self.resolve().validate().unwrap();
+        let inputs = self.inputs();
+        let typed = check_compilation_unit_types(&self.sources, &inputs, &names, &self.types)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let owned =
+            check_compilation_unit_ownership(&self.sources, &inputs, &names, &self.types, &typed)
+                .unwrap();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        owned
+    }
+
     fn reference(
         &self,
         names: &CompilationUnitNames,
@@ -492,6 +508,142 @@ fn result_propagation_preserves_pending_writes_on_the_err_exit() {
             ],
             "only the Ok path overwrites the pending write: {text}"
         );
+    }
+}
+
+#[test]
+fn propagated_string_loan_ends_before_its_drop_on_later_argument_failure() {
+    use lang_frontend::ownership_checking::{
+        LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+    };
+
+    let text = r#"fun join(a: String, b: String): String = a + b
+fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
+    return Ok(join(x?, y?))
+}"#;
+    let fixture = Fixture::new(&[("pair.ko", text)]);
+    let owned = fixture.ownership();
+    let argument = |text| {
+        owned
+            .loans()
+            .iter()
+            .find(|loan| fixture.sources.slice(loan.begin_span()) == Ok(text))
+            .unwrap()
+    };
+    let first = argument("x?");
+    let second = argument("y?");
+    assert_eq!(first.kind(), LoanKind::Shared);
+    assert_eq!(first.target(), &UnitLoanTarget::Temporary(first.argument()));
+    let failure = UnitDropPoint::ControlTransfer(second.argument());
+    let ends = owned
+        .direct_call_loan_ends()
+        .iter()
+        .filter(|end| end.point() == failure)
+        .collect::<Vec<_>>();
+    let [end] = ends.as_slice() else {
+        panic!("expected one completed argument loan: {ends:?}")
+    };
+    assert_eq!(end.loan(), first);
+    assert_eq!(end.preceding_drops(), 0);
+    for point in [failure, UnitDropPoint::CallReturn(first.call())] {
+        assert_eq!(
+            owned
+                .drops()
+                .iter()
+                .filter(|drop| {
+                    drop.point() == point
+                        && drop.target() == UnitDropTarget::Temporary(first.argument())
+                })
+                .count(),
+            1,
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
+fn method_propagation_retires_only_completed_loans_before_their_owners() {
+    use lang_frontend::ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitReceiverOwnershipTarget,
+    };
+
+    let text = r#"class Joiner { fun join(a: String, b: String): String = a + b }
+fun pair(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
+    val j = Joiner()
+    return Ok(j.join(b = x?, a = y?))
+}"#;
+    let fixture = Fixture::new(&[("pair.ko", text)]);
+    let owned = fixture.ownership();
+    let [receiver] = owned.receiver_facts() else {
+        panic!("one instance call")
+    };
+    let UnitReceiverOwnershipTarget::Place(place) = receiver.target() else {
+        panic!("named owner")
+    };
+    let args: Vec<_> = owned
+        .loans()
+        .iter()
+        .filter(|l| l.call() == receiver.call())
+        .collect();
+    let [first, second] = args.as_slice() else {
+        panic!("two argument loans: {args:?}")
+    };
+    assert_eq!(fixture.sources.slice(first.begin_span()), Ok("x?"));
+    assert_eq!(fixture.sources.slice(second.begin_span()), Ok("y?"));
+    assert!(
+        owned.direct_call_loan_ends().is_empty(),
+        "method exits are separate"
+    );
+    let exits = owned.receiver_call_prefix_ends();
+    assert_eq!(exits.len(), 2, "{exits:?}");
+    for (position, (exit, current)) in exits.iter().zip(&args).enumerate() {
+        assert_eq!(
+            exit.point(),
+            UnitDropPoint::ControlTransfer(current.argument())
+        );
+        assert_eq!(exit.receiver(), receiver);
+        assert_eq!(exit.preceding_drops(), 0);
+        assert_eq!(exit.preceding_call_loan_ends(), position);
+        let drops: Vec<_> = owned
+            .drops()
+            .iter()
+            .filter(|d| d.point() == exit.point())
+            .map(|d| d.target())
+            .collect();
+        let owner = UnitDropTarget::Named(place.root());
+        if position == 0 {
+            assert!(exit.propagation_arguments().is_empty());
+            assert!(
+                matches!(drops.as_slice(), [first, UnitDropTarget::Named(_)] if *first == owner)
+            );
+        } else {
+            assert_eq!(exit.propagation_arguments(), std::slice::from_ref(*first));
+            assert_eq!(drops, [UnitDropTarget::Temporary(first.argument()), owner]);
+        }
+    }
+}
+
+#[test]
+fn method_propagation_separates_nested_calls_borrowing_the_same_receiver() {
+    let text = r#"class Joiner { fun join(a: String, b: String): String = a + b }
+fun pair(own y: Result<String, String>): Result<String, String> {
+    val j = Joiner()
+    return Ok(j.join("outer", j.join("inner", y?)))
+}"#;
+    let fixture = Fixture::new(&[("pair.ko", text)]);
+    let owned = fixture.ownership();
+    let [inner, outer] = owned.receiver_call_prefix_ends() else {
+        panic!("both calls are abandoned by the same exit")
+    };
+    assert_eq!(inner.point(), outer.point());
+    assert_eq!(inner.receiver().target(), outer.receiver().target());
+    assert_ne!(inner.receiver().call(), outer.receiver().call());
+    for (exit, text) in [(inner, r#""inner""#), (outer, r#""outer""#)] {
+        let [loan] = exit.propagation_arguments() else {
+            panic!("only the completed argument of this call may retire")
+        };
+        assert_eq!(loan.call(), exit.receiver().call());
+        assert_eq!(fixture.sources.slice(loan.begin_span()), Ok(text));
     }
 }
 

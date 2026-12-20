@@ -1,6 +1,4 @@
-//! SPEC-0980（Guide v0.91 只读集合算法批次 A）：`koven.algorithms` 的 `fold`、`contains`、`indexOf`
-//! 经真实标准源在四种 receiver 上原生运行；`map` 与泛型被调方的可变捕获回调暂无 native ABI，
-//! 必须以 UnsupportedNode 结构化失败（见已知限制页），前端合同与所有权诊断照常发布。
+//! Guide 12 只读集合算法的真实标准源、双入口原生执行与借用边界。
 use std::{ffi::OsStr, fs};
 
 use super::{TestDirectory, assert_both_native_entries, run};
@@ -169,10 +167,9 @@ fun main(): Unit {
     );
 }
 
-/// `map`（`List<String>` 元素经标准库初始化闭包）与可变捕获 `fold` 都已原生运行；
-/// `View.map` 要把视图捕获进闭包环境，仍以 UnsupportedNode 结构化拒绝（已知限制 `collection-map`）。
+/// `map` 的 `List<String>` 元素经标准库初始化闭包交付，`fold` 可变捕获调用计数。
 #[test]
-fn map_and_mutating_fold_run_natively_but_view_map_is_refused() {
+fn map_and_mutating_fold_run_natively() {
     assert_both_native_entries(
         r#"import koven.algorithms.map
 import koven.algorithms.fold
@@ -190,9 +187,374 @@ fun main(): Unit {
 "#,
         b"2 2 3 2\n",
     );
+}
+
+#[test]
+fn unit_elements_preserve_argument_effects_and_index_evaluation() {
+    assert_both_native_entries(
+        r#"fun index(): Int { println("index"); return 0 }
+fun visit(x: Unit): Int { println("visit"); return 3 }
+fun main() {
+    val xs = listOf(println("source"))
+    val item = xs[index()]
+    println("${visit(item)}")
+    println("${visit(xs[index()])}")
+    val callback: (Unit) -> Int = { x -> println("called"); 4 }
+    println("${callback(println("argument"))}")
+    val temporary = arrayOf(println("temporary"))[index()]
+    println("${callback(temporary)}")
+}
+"#,
+        b"source\nindex\nvisit\n3\nindex\nvisit\n3\nargument\ncalled\n4\ntemporary\nindex\ncalled\n4\n",
+    );
+}
+
+#[test]
+fn unit_element_arguments_are_present_when_passed_to_nullable_parameters() {
+    assert_both_native_entries(
+        r#"fun index(): Int { println("index"); return 0 }
+fun take(x: Unit?) {
+    if (x == null) { error("missing borrowed element") }
+    println("borrow")
+}
+fun consume(own x: Unit?) {
+    if (x == null) { error("missing owned element") }
+    println("own")
+}
+fun main() {
+    val xs = listOf(println("source"))
+    take(xs[index()])
+    consume(xs[index()])
+    val callback: (Unit?) -> Unit = ::take
+    callback(xs[index()])
+    val consumeCallback: (own Unit?) -> Unit = ::consume
+    consumeCallback(xs[index()])
+    println("${xs.size}")
+}
+"#,
+        b"source\nindex\nborrow\nindex\nown\nindex\nborrow\nindex\nown\n1\n",
+    );
+}
+
+#[test]
+fn unit_element_assignment_updates_nullable_presence_after_checking_the_index() {
+    assert_both_native_entries(
+        r#"fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf(println("source"))
+    var item: Unit? = null
+    if (item != null) { error("initially present") }
+    item = xs[index()]
+    if (item == null) { error("missing element") }
+    println("${xs.size}")
+}
+"#,
+        b"source\nindex\n1\n",
+    );
+}
+
+#[test]
+fn nullable_unit_branches_evaluate_only_the_selected_element_once() {
+    assert_both_native_entries(
+        r#"fun index(): Int { println("index"); return 0 }
+fun take(x: Unit?) {
+    if (x == null) { println("null") } else { println("present") }
+}
+fun select(xs: List<Unit>, present: Boolean) {
+    var item: Unit? = null
+    if (present) { val marker = println("selected") }
+    item = if (present) xs[index()] else null
+    take(item)
+    take(if (present) { println("body"); xs[index()] } else null)
+    item = when {
+        present -> xs[index()]
+        else -> null
+    }
+    take(item)
+    take(when (present) {
+        true -> xs[index()]
+        else -> null
+    })
+}
+fun main() {
+    val xs = listOf(println("source"))
+    select(xs, true)
+    select(xs, false)
+    println("${xs.size}")
+}
+"#,
+        b"source\nselected\nindex\npresent\nbody\nindex\npresent\nindex\npresent\nindex\npresent\nnull\nnull\nnull\nnull\n1\n",
+    );
+}
+
+#[test]
+fn nullable_unit_joins_without_a_tail_expression_remain_structured_rejections() {
+    for block in ["{ block { xs[0]; 1 } }", "{ val item = xs[0] }", "{}"] {
+        assert_checked_but_native_unsupported(&format!(
+            r#"fun choose(xs: List<Unit>, present: Boolean) {{
+    var item: Unit? = null
+    item = if (present) {block} else null
+    if (item == null) {{ println("null") }}
+}}
+fun main() {{ choose(listOf(println("source")), true) }}
+"#
+        ));
+    }
+}
+
+#[test]
+fn unit_element_borrows_leave_the_container_field_in_its_owner() {
+    assert_both_native_entries(
+        r#"class Holder(val xs: List<Unit>)
+fun index(): Int { println("index"); return 0 }
+fun visit(item: Unit) { println("visit") }
+fun main() {
+    val h = Holder(listOf(println("source")))
+    visit(h.xs[index()])
+    val callback: (Unit) -> Unit = ::visit
+    callback(h.xs[index()])
+    println("${h.xs.size}")
+}
+"#,
+        b"source\nindex\nvisit\nindex\nvisit\n1\n",
+    );
+}
+
+#[test]
+fn unit_arguments_keep_source_order_and_stop_before_dispatch_on_return() {
+    assert_both_native_entries(
+        r#"fun visit(left: Unit, own right: Unit) { println("visit") }
+fun index(): Int { println("index"); return 0 }
+fun direct() {
+    val xs = arrayOf(println("source"))
+    visit(right = println("right"), left = xs[index()])
+    visit(left = xs[index()], right = return)
+}
+fun main() {
+    direct()
+    val callback: (Unit, Unit, Unit) -> Unit = { x, y, z -> println("unexpected") }
+    callback(println("before"), return, println("after"))
+}
+"#,
+        b"source\nright\nindex\nvisit\nindex\nbefore\n",
+    );
+}
+
+#[test]
+fn map_visits_each_unit_input_once_including_only_the_selected_view_range() {
+    let source = r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(println("one"), println("two"))
+    val values = xs.map { x -> println("lambda"); 4 }
+    println("${values.size} ${values[1]} ${xs.size}")
+}
+"#;
+    for constructor in ["listOf", "arrayOf", "mutableListOf"] {
+        assert_both_native_entries(
+            &source.replace("listOf", constructor),
+            b"one\ntwo\nlambda\nlambda\n2 4 2\n",
+        );
+    }
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun visit(x: Unit): Int { println("visit"); return 3 }
+fun main() {
+    val xs = listOf(println("one"), println("two"))
+    val part = xs.drop(1).map(::visit)
+    val empty = xs.take(0).map(::visit)
+    println("${part[0]} ${empty.size} ${xs.size}")
+}
+"#,
+        b"one\ntwo\nvisit\n3 0 2\n",
+    );
+}
+
+#[test]
+fn map_explicit_unit_returns_keep_effects_and_exit_only_the_callback() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.map
+fun main() {
+    val xs = listOf(println("one"), println("two"))
+    val same = xs.map { x -> return x }
+    val ys = same.map { x -> return println("body") }
+    println("${same.size} ${ys.size} ${xs.size}")
+}
+"#,
+        b"one\ntwo\nbody\nbody\n2 2 2\n",
+    );
+}
+
+#[test]
+fn map_unit_results_remain_usable_as_inputs_and_empty_lists_skip_the_callback() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.map
+fun visit(x: Unit) { println("visit") }
+fun main() {
+    val xs = listOf(1, 2)
+    val us = xs.map { x -> println("item ${x}") }
+    val ys = us.map { x -> visit(x) }
+    val empty = listOf<Unit>().map { x -> println("unexpected") }
+    println("${ys.size} ${empty.size}")
+}
+"#,
+        b"item 1\nitem 2\nvisit\nvisit\n2 0\n",
+    );
+}
+
+#[test]
+fn by_value_unit_reference_delivers_the_completed_argument() {
+    assert_both_native_entries(
+        r#"fun visit(own x: Unit) { println("visit") }
+fun main() {
+    val callback: (own Unit) -> Unit = ::visit
+    callback(println("input"))
+}
+"#,
+        b"input\nvisit\n",
+    );
+}
+
+#[test]
+fn by_value_unit_lambda_keeps_index_effects_and_the_container() {
+    assert_both_native_entries(
+        r#"fun visit(x: Unit) { println("called") }
+fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf(println("source"))
+    val callback: (own Unit) -> Unit = { x -> visit(x) }
+    callback(xs[index()])
+    callback(listOf(println("temporary"))[index()])
+    println("${xs.size}")
+}
+"#,
+        b"source\nindex\ncalled\ntemporary\nindex\ncalled\n1\n",
+    );
+}
+
+#[test]
+fn by_value_unit_arguments_short_circuit_before_dispatch() {
+    assert_both_native_entries(
+        r#"fun first() {
+    val f: (Unit, own Unit) -> Unit = { x, y -> println("unexpected") }
+    f(return, println("skipped"))
+}
+fun second() {
+    val f: (Unit, own Unit) -> Unit = { x, y -> println("unexpected") }
+    f(println("before"), return)
+}
+fun main() {
+    first()
+    second()
+    println("done")
+}
+"#,
+        b"before\ndone\n",
+    );
+}
+
+#[test]
+fn by_value_unit_callback_passes_through_a_shared_parameter() {
+    assert_both_native_entries(
+        r#"fun relay(f: (own Unit) -> Unit) { f(println("input")) }
+fun visit(own u: Unit) { println("called") }
+fun main() { relay(::visit) }
+"#,
+        b"input\ncalled\n",
+    );
+}
+
+#[test]
+fn by_value_unit_keeps_the_captured_resource_until_closure_cleanup() {
+    assert_both_native_entries(
+        r#"class Marker(val text: String) { deinit() { println("dropped") } }
+fun visit(x: Unit) { println("visit") }
+fun main() {
+    val marker = Marker("capture")
+    val f: move (own Unit) -> Unit = move { u -> println(marker.text); visit(u) }
+    f(println("input"))
+    println("after")
+}
+"#,
+        b"input\ncapture\nvisit\nafter\ndropped\n",
+    );
+}
+
+#[test]
+fn by_value_unit_does_not_enable_borrowed_unit_on_move_closures() {
+    assert_checked_but_native_unsupported(
+        r#"fun visit(x: Unit) { println("called") }
+fun main() {
+    val f: (Unit) -> Unit = move { x -> visit(x) }
+    f(listOf(println("source"))[0])
+}
+"#,
+    );
+}
+
+#[test]
+fn view_map_borrows_each_selected_element_once_and_preserves_the_owner() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    val ys = xs.drop(1).map { it * 2 }
+    println("${ys[1]}")
+    val words = listOf("excluded", "red", "green", "blue")
+    val mapped = words.drop(1).take(2).map { item ->
+        println(item)
+        "mapped ${item}"
+    }
+    println(mapped[0])
+    println(mapped[1])
+    println(words[1])
+    val empty = words.take(0).map { item ->
+        println(item)
+        true
+    }
+    println("${empty.size}")
+}
+"#,
+        b"6\nred\ngreen\nmapped red\nmapped green\nred\n0\n",
+    );
+}
+
+#[test]
+fn view_map_borrows_a_captured_offset_and_keeps_resource_drop_order() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun main() {
+    val xs = listOf(Item(1), Item(2), Item(3))
+    val offset = 10
+    val ys = xs.drop(1).map { it.n + offset }
+    println("${ys[0]} ${ys[1]}")
+    val zs = xs.drop(1).map { Item(it.n + offset) }
+    println("${zs.size}")
+    println("${xs.size}")
+}
+"#,
+        b"12 13\n2\n3\ndrop 13\ndrop 12\ndrop 3\ndrop 2\ndrop 1\n",
+    );
+}
+
+#[test]
+fn view_map_does_not_enable_user_indexing_or_view_captures() {
+    assert_rejected_with(
+        r#"import koven.algorithms.*
+fun bad(v: View<Unit>): Unit = v[0]
+"#,
+        "L0165",
+    );
+    assert_rejected_with(
+        r#"import koven.algorithms.*
+fun bad(v: View<Int>): Int = v[0]
+"#,
+        "L0165",
+    );
     assert_checked_but_native_unsupported(
         r#"import koven.algorithms.*
-fun main() { val xs = listOf(1, 2, 3); val ys = xs.drop(1).map { it * 2 }; println("${ys[1]}") }
+fun generated(v: View<Int>): List<Int> = List<Int>(v.size) { index -> v.size + index }
+fun main() { val xs = listOf(7, 8); println("${generated(xs.take(2))[1]}") }
 "#,
     );
 }

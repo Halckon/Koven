@@ -122,7 +122,7 @@ fn unit_storage_matches_target_datalayout_without_changing_container_headers() {
     let types = TypeMap::lower(&context, module, &target).expect("Unit container storage");
     let empty = context.struct_type(&[], false);
     let actual = types
-        .container_element_type(unit)
+        .value_storage_type(unit)
         .expect("bounded Unit storage query");
     assert_eq!(actual, empty.into());
     assert_eq!(target.get_store_size(&actual), 0);
@@ -174,7 +174,7 @@ fn unit_storage_matches_target_datalayout_without_changing_container_headers() {
 }
 
 #[test]
-fn container_unit_storage_does_not_enable_general_value_callable_abi() {
+fn callable_unit_arguments_use_zero_sized_storage_but_an_explicit_unit_result_is_unsupported() {
     use super::{LlvmAdapterError, native_target_machine, type_map::TypeMap};
     use crate::ssa::model::CallableSignature;
     use inkwell::context::Context;
@@ -192,20 +192,29 @@ fn container_unit_storage_does_not_enable_general_value_callable_abi() {
         .1
         .get_target_data();
     let types = TypeMap::lower(&context, module, &target).expect("container type map");
-    for signature in [
-        CallableSignature {
-            parameters: vec![EntityType::Value(unit)],
-            returns: vec![],
-            never_returns: false,
-        },
-        CallableSignature {
-            parameters: vec![],
-            returns: vec![unit],
-            never_returns: false,
-        },
-    ] {
+    let takes_unit = CallableSignature {
+        parameters: vec![EntityType::Value(unit)],
+        returns: vec![],
+        never_returns: false,
+    };
+    let returns_unit = CallableSignature {
+        parameters: vec![],
+        returns: vec![unit],
+        never_returns: false,
+    };
+    for environment in [false, true] {
+        let function = types
+            .callable_function_type(&takes_unit, environment)
+            .expect("indirect and direct Unit arguments must have the same representation");
+        let parameters = function.get_param_types();
+        assert_eq!(parameters.len(), 1 + usize::from(environment));
+        assert_eq!(
+            parameters.last().copied(),
+            Some(context.struct_type(&[], false).into())
+        );
+        assert!(function.get_return_type().is_none());
         assert!(matches!(
-            types.callable_function_type(&signature, false),
+            types.callable_function_type(&returns_unit, environment),
             Err(LlvmAdapterError::Unsupported(_)),
         ));
     }
@@ -959,16 +968,16 @@ fn unit_container_element_storage_accessor_has_no_unknown_or_opaque_fallback() {
         .get_target_data();
     let types = TypeMap::lower(&context, module, &target).expect("opaque need not be materialized");
     assert_eq!(
-        types.container_element_type(unit).unwrap(),
+        types.value_storage_type(unit).unwrap(),
         context.struct_type(&[], false).into()
     );
     assert_eq!(
-        types.container_element_type(integer).unwrap(),
+        types.value_storage_type(integer).unwrap(),
         types.basic_type(integer).unwrap()
     );
     for absent in [foreign_unit, opaque, unknown] {
         assert!(matches!(
-            types.container_element_type(absent),
+            types.value_storage_type(absent),
             Err(LlvmAdapterError::Unsupported(_))
         ));
         assert!(matches!(

@@ -9,7 +9,9 @@ use inkwell::{
 use lang_frontend::type_checking::BuiltinType;
 
 use crate::{
-    llvm::{LlvmAdapterError, decimal, runtime::RuntimeAbi, tagged, type_map::TypeMap},
+    llvm::{
+        LlvmAdapterError, decimal, float_display, runtime::RuntimeAbi, tagged, type_map::TypeMap,
+    },
     ssa::model::{FunctionId, SsaTypeId, SsaTypeKind},
 };
 
@@ -37,6 +39,7 @@ pub(crate) enum ResultErrorDisplay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarErrorDisplay {
     Integer { bits: u16, signed: bool },
+    Float { single: bool },
     Boolean,
     Char,
 }
@@ -52,6 +55,8 @@ impl ScalarErrorDisplay {
             BuiltinType::UShort => (16, false),
             BuiltinType::UInt => (32, false),
             BuiltinType::ULong => (64, false),
+            BuiltinType::Float => return Some(Self::Float { single: true }),
+            BuiltinType::Double => return Some(Self::Float { single: false }),
             BuiltinType::Boolean => return Some(Self::Boolean),
             BuiltinType::Char => return Some(Self::Char),
             _ => return None,
@@ -62,6 +67,8 @@ impl ScalarErrorDisplay {
     pub(crate) fn ssa_type(self) -> SsaTypeKind {
         match self {
             Self::Integer { bits, signed } => SsaTypeKind::Integer { bits, signed },
+            Self::Float { single: true } => SsaTypeKind::Float32,
+            Self::Float { single: false } => SsaTypeKind::Float64,
             Self::Boolean => SsaTypeKind::Boolean,
             Self::Char => SsaTypeKind::Char,
         }
@@ -155,19 +162,7 @@ pub(super) fn finish<'ctx>(
     } else {
         let error =
             builder.build_load(types.basic_type(plan.error)?, error, "result.error.value")?;
-        let text = match (plan.display, error) {
-            (ResultErrorDisplay::Scalar(scalar), BasicValueEnum::IntValue(error)) => {
-                scalar_view(llvm, builder, function, runtime, scalar, error)?
-            }
-            (ResultErrorDisplay::String, BasicValueEnum::StructValue(error)) => {
-                view(builder, error, "result.text")?
-            }
-            _ => {
-                return Err(LlvmAdapterError::InvalidEntry(
-                    "native Result Err payload does not match its Display plan".to_owned(),
-                ));
-            }
-        };
+        let text = builtin_view(llvm, builder, function, runtime, plan.display, error)?;
         runtime.emit_process_error(llvm, builder, text.bytes(), text.length())?;
     }
     builder.build_unconditional_branch(cleanup)?;
@@ -179,16 +174,23 @@ pub(super) fn finish<'ctx>(
     Ok(builder.build_int_z_extend(is_error, context.i32_type(), "result.status")?)
 }
 
-fn scalar_view<'ctx>(
+fn builtin_view<'ctx>(
     llvm: &LlvmModule<'ctx>,
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
     runtime: &RuntimeAbi<'ctx>,
-    scalar: ScalarErrorDisplay,
-    value: IntValue<'ctx>,
+    display: ResultErrorDisplay,
+    value: BasicValueEnum<'ctx>,
 ) -> Result<StringView<'ctx>, LlvmAdapterError> {
-    let (bytes, length) = match scalar {
-        ScalarErrorDisplay::Integer { signed, .. } => {
+    use ResultErrorDisplay::Scalar;
+    let (bytes, length) = match (display, value) {
+        (ResultErrorDisplay::String, BasicValueEnum::StructValue(value)) => {
+            return view(builder, value, "result.text");
+        }
+        (Scalar(ScalarErrorDisplay::Float { single }), BasicValueEnum::FloatValue(value)) => {
+            return float_display::view(llvm, builder, runtime, value, single, "result");
+        }
+        (Scalar(ScalarErrorDisplay::Integer { signed, .. }), BasicValueEnum::IntValue(value)) => {
             let buffer_type = llvm
                 .get_context()
                 .i8_type()
@@ -197,15 +199,20 @@ fn scalar_view<'ctx>(
                 super::super::stack_slot::entry_alloca(builder, buffer_type, "result.decimal")?;
             decimal::format_into(builder, function, buffer, value, signed)?
         }
-        ScalarErrorDisplay::Boolean => {
+        (Scalar(ScalarErrorDisplay::Boolean), BasicValueEnum::IntValue(value)) => {
             return boolean_view(llvm, builder, runtime, value, "result.bool");
         }
-        ScalarErrorDisplay::Char => {
+        (Scalar(ScalarErrorDisplay::Char), BasicValueEnum::IntValue(value)) => {
             let (bytes, length) = encode_char(builder, value)?;
             let buffer =
                 super::super::stack_slot::entry_alloca(builder, bytes.get_type(), "result.char")?;
             builder.build_store(buffer, bytes)?;
             (buffer, length)
+        }
+        _ => {
+            return Err(LlvmAdapterError::InvalidEntry(
+                "native Result Err payload does not match its Display plan".to_owned(),
+            ));
         }
     };
     let length = builder.build_int_cast(length, runtime.size_type(), "result.length")?;

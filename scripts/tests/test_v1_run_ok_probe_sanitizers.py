@@ -12,6 +12,8 @@ from scripts import release_probe_sanitizers as release
 def result_entry(name):
     carrier = "%koven.enum.t0"
     return (
+        "%koven.string.t2 = type { ptr, i64, i64 }\n"
+        "%koven.t1 = type { %koven.string.t2 }\n"
         f"{carrier} = type {{ i32, [3 x i64] }}\n"
         f"define internal {carrier} @{name}() {{\n  ret {carrier} zeroinitializer\n}}\n"
         "define i32 @main() {\nentry:\n"
@@ -50,6 +52,8 @@ def framed_result_entry(name):
     # ASan's static frame around an entry-block Err payload owner, as exported by clang 21.
     carrier = "%koven.enum.t0"
     return (
+        "%koven.string.t2 = type { ptr, i64, i64 }\n"
+        "%koven.t1 = type { %koven.string.t2 }\n"
         f"{carrier} = type {{ i32, [3 x i64] }}\n"
         f"define internal {carrier} @{name}() {{\n  ret {carrier} zeroinitializer\n}}\n"
         "define i32 @main() {\n"
@@ -216,7 +220,69 @@ def framed_result_entry(name):
     )
 
 
+def display_result_entry(name, display):
+    error_type = "%koven.t15 = type { ptr }\n" if ".NetError." in display else (
+        "%koven.t15 = type { %koven.enum.t7 }\n"
+        + ("%koven.enum.t7 = type { i32, [4 x i64] }\n" if ".AppError." in display
+           else "%koven.enum.t7 = type { i32, [1 x i32] }\n")
+    )
+    return (
+        error_type + "%koven.string.t0 = type { ptr, i64, i64 }\n"
+        "%koven.enum.t16 = type { i32, [2 x i32] }\n"
+        "define %koven.string.t0 @" + display + "(ptr %self) {\n"
+        "entry:\n"
+        "  ret %koven.string.t0 zeroinitializer\n"
+        "}\n"
+        "define %koven.enum.t16 @" + name + "() {\n"
+        "entry:\n"
+        "  ret %koven.enum.t16 zeroinitializer\n"
+        "}\n"
+        "define i32 @main() {\n"
+        "entry:\n"
+        "  %result.payload.owner = alloca %koven.enum.t16, align 8\n"
+        "  %result = call %koven.enum.t16 @" + name + "()\n"
+        "  %result.tag = extractvalue %koven.enum.t16 %result, 0\n"
+        "  %result.is_err = icmp eq i32 %result.tag, 1\n"
+        "  br i1 %result.is_err, label %result.err, label %result.cleanup\n"
+        "result.err:\n"
+        "  store %koven.enum.t16 %result, ptr %result.payload.owner, align 4\n"
+        "  %result.payload = getelementptr inbounds nuw %koven.enum.t16, ptr %result.payload.owner, i32 0, i32 1\n"
+        "  %result.error = getelementptr inbounds nuw %koven.t15, ptr %result.payload, i32 0, i32 0\n"
+        "  %result.formatted = call %koven.string.t0 @" + display + "(ptr %result.error)\n"
+        "  %result.text.bytes = extractvalue %koven.string.t0 %result.formatted, 0\n"
+        "  %result.text.length = extractvalue %koven.string.t0 %result.formatted, 1\n"
+        "  %entry.sigpipe.previous = call ptr @signal(i32 13, ptr inttoptr (i64 1 to ptr))\n"
+        "  %entry.sigpipe.address = ptrtoint ptr %entry.sigpipe.previous to i64\n"
+        "  %entry.sigpipe.failed = icmp eq i64 %entry.sigpipe.address, -1\n"
+        "  br i1 %entry.sigpipe.failed, label %entry.error.done, label %entry.error.write\n"
+        "result.cleanup:\n"
+        "  %result.status = zext i1 %result.is_err to i32\n"
+        "  ret i32 %result.status\n"
+        "entry.error.write:\n"
+        "  call void @koven.abort.write(ptr @entry.error.prefix, i64 7)\n"
+        "  call void @koven.abort.write(ptr %result.text.bytes, i64 %result.text.length)\n"
+        "  call void @koven.abort.write(ptr @entry.error.newline, i64 1)\n"
+        "  %0 = call ptr @signal(i32 13, ptr %entry.sigpipe.previous)\n"
+        "  br label %entry.error.done\n"
+        "entry.error.done:\n"
+        "  call void @koven.drop.t0(%koven.string.t0 %result.formatted)\n"
+        "  br label %result.cleanup\n"
+        "}\n"
+    )
+
+
 class RunOkProbeSanitizers(unittest.TestCase):
+    def test_unit_wrapper_requires_a_real_call_and_zero_exit(self):
+        name = "f0.koven.main.d0"
+        llvm = (f"define void @{name}() {{\n  ret void\n}}\n"
+                f"define i32 @main() {{\nentry:\n  call void @{name}()\n  ret i32 0\n}}\n")
+        self.assertEqual(release.rooted_entry(llvm, "main"), name)
+        for replaced in (llvm.replace("  call void", "  ; call void"),
+                         llvm.replace("ret i32 0", "ret i32 9"),
+                         llvm.replace("define void", "define i32")):
+            with self.subTest(llvm=replaced), self.assertRaises(ValueError):
+                release.rooted_entry(replaced, "main")
+
     def test_release_binds_the_automatic_exporter_to_the_tested_checkout(self):
         commit = "a" * 40
         checkout = "/workspace/Koven"
@@ -383,7 +449,7 @@ access:
     def test_result_wrapper_is_bound_to_the_source_entry_and_its_error_status(self):
         name = "f0.koven.app.main.d0"
         llvm = result_entry(name)
-        self.assertEqual(release.rooted_result_entry(llvm, "app.main"), name)
+        self.assertEqual(release.rooted_result_entry(llvm, "app.main").name, name)
         with self.assertRaisesRegex(ValueError, "expected main entry"):
             release.rooted_result_entry(llvm, "main")
         with self.assertRaisesRegex(ValueError, "expected app.main entry"):
@@ -394,6 +460,7 @@ access:
             ("[3 x i64]", "[1 x i64]"),
             ("  %result = call", "  call void @unrelated()\n  %result = call"),
             ("%result.tag, 1", "%result.tag, 0"),
+            ("%result.payload.owner = alloca", "%result_payload_owner = alloca"),
             ("label %result.err, label %result.cleanup", "label %result.cleanup, label %result.err"),
             ("  call void @koven.abort.write(ptr @entry.error.newline, i64 1)\n", ""),
             ("  %0 = call ptr @signal(i32 13, ptr %entry.sigpipe.previous)\n", ""),
@@ -409,7 +476,7 @@ access:
         owner = f"  %result.payload.owner = alloca {carrier}, align 8\n"
         llvm = result_entry(name).replace(owner, "").replace(
             "define i32 @main() {\nentry:\n", "define i32 @main() {\nentry:\n" + owner)
-        self.assertEqual(release.rooted_result_entry(llvm, "app.main"), name)
+        self.assertEqual(release.rooted_result_entry(llvm, "app.main").name, name)
         # The owner lives in exactly one block.
         doubled = llvm.replace("result.err:\n", "result.err:\n" + owner)
         with self.assertRaises(ValueError):
@@ -418,7 +485,7 @@ access:
     def test_result_wrapper_accepts_static_asan_frame_for_payload_owner(self):
         name = "f0.koven.app.main.d0"
         llvm = framed_result_entry(name)
-        self.assertEqual(release.rooted_result_entry(llvm, "app.main", instrumented=True), name)
+        self.assertEqual(release.rooted_result_entry(llvm, "app.main", instrumented=True).name, name)
         with self.assertRaises(ValueError):
             release.rooted_result_entry(llvm, "app.main")
 
@@ -438,55 +505,13 @@ access:
     def test_result_wrapper_accepts_display_error_formatter(self):
         name = "f3.koven.main.d37"
         display = "f4.koven.koven.text.ParseError.toString.s121"
-        base = (
-            "%koven.string.t0 = type { ptr, i64, i64 }\n"
-            "%koven.enum.t16 = type { i32, [2 x i32] }\n"
-            "define %koven.string.t0 @" + display + "(ptr %self) {\n"
-            "entry:\n"
-            "  ret %koven.string.t0 zeroinitializer\n"
-            "}\n"
-            "define %koven.enum.t16 @" + name + "() {\n"
-            "entry:\n"
-            "  ret %koven.enum.t16 zeroinitializer\n"
-            "}\n"
-            "define i32 @main() {\n"
-            "entry:\n"
-            "  %result.payload.owner = alloca %koven.enum.t16, align 8\n"
-            "  %result = call %koven.enum.t16 @" + name + "()\n"
-            "  %result.tag = extractvalue %koven.enum.t16 %result, 0\n"
-            "  %result.is_err = icmp eq i32 %result.tag, 1\n"
-            "  br i1 %result.is_err, label %result.err, label %result.cleanup\n"
-            "result.err:\n"
-            "  store %koven.enum.t16 %result, ptr %result.payload.owner, align 4\n"
-            "  %result.payload = getelementptr inbounds nuw %koven.enum.t16, ptr %result.payload.owner, i32 0, i32 1\n"
-            "  %result.error = getelementptr inbounds nuw %koven.t15, ptr %result.payload, i32 0, i32 0\n"
-            "  %result.formatted = call %koven.string.t0 @" + display + "(ptr %result.error)\n"
-            "  %result.text.bytes = extractvalue %koven.string.t0 %result.formatted, 0\n"
-            "  %result.text.length = extractvalue %koven.string.t0 %result.formatted, 1\n"
-            "  %entry.sigpipe.previous = call ptr @signal(i32 13, ptr inttoptr (i64 1 to ptr))\n"
-            "  %entry.sigpipe.address = ptrtoint ptr %entry.sigpipe.previous to i64\n"
-            "  %entry.sigpipe.failed = icmp eq i64 %entry.sigpipe.address, -1\n"
-            "  br i1 %entry.sigpipe.failed, label %entry.error.done, label %entry.error.write\n"
-            "result.cleanup:\n"
-            "  %result.status = zext i1 %result.is_err to i32\n"
-            "  ret i32 %result.status\n"
-            "entry.error.write:\n"
-            "  call void @koven.abort.write(ptr @entry.error.prefix, i64 7)\n"
-            "  call void @koven.abort.write(ptr %result.text.bytes, i64 %result.text.length)\n"
-            "  call void @koven.abort.write(ptr @entry.error.newline, i64 1)\n"
-            "  %0 = call ptr @signal(i32 13, ptr %entry.sigpipe.previous)\n"
-            "  br label %entry.error.done\n"
-            "entry.error.done:\n"
-            "  call void @koven.drop.t0(%koven.string.t0 %result.formatted)\n"
-            "  br label %result.cleanup\n"
-            "}\n"
-        )
-        self.assertEqual(release.rooted_result_entry(base, "main"), name)
+        base = display_result_entry(name, display)
+        self.assertEqual(release.rooted_result_entry(base, "main").name, name)
         with_drop = base.replace(
             "result.cleanup:\n",
             "result.cleanup:\n  call void @koven.drop.t16(%koven.enum.t16 %result)\n",
         )
-        self.assertEqual(release.rooted_result_entry(with_drop, "main"), name)
+        self.assertEqual(release.rooted_result_entry(with_drop, "main").name, name)
         for original, changed in (
             (f"@{display}(ptr %result.error)", f"@{display}(ptr null)"),
             ("  call void @koven.drop.t0(%koven.string.t0 %result.formatted)\n", ""),
@@ -494,6 +519,40 @@ access:
         ):
             with self.subTest(changed=original), self.assertRaises(ValueError):
                 release.rooted_result_entry(base.replace(original, changed), "main")
+
+    def test_catalog_defines_the_error_even_if_all_ir_variants_agree(self):
+        name = "f1.koven.app.main.d3"
+        parse = display_result_entry(name, "f4.koven.koven.text.ParseError.toString.s121")
+        app = display_result_entry(name, "f4.koven.app.AppError.toString.s121").replace("2 x i32", "5 x i64")
+        owned = app.replace("result.cleanup:\n", "result.cleanup:\n"
+                            "  call void @koven.drop.t16(%koven.enum.t16 %result)\n")
+        program = "text_log_summary-project"
+        self.assertEqual(release.verify_rooted_entries(owned, owned, owned, "app.main", program), name)
+        for label, llvm in (
+            (program, app),
+            (program, owned.replace("app.AppError", "AppError")),
+            (program, owned.replace("[5 x i64]", "[2 x i32]")),
+            (program, owned.replace("[4 x i64]", "[9 x i64]")),
+            (program, owned.replace("{ %koven.enum.t7 }", "{ %koven.string.t0 }")),
+            (program, owned.replace("entry.error.done:", "entry.error.done: br label %result.cleanup")),
+            (program, owned.replace("result.cleanup:", "result.cleanup: ret i32 0")),
+            (program, framed_result_entry(name)),
+            ("z41_std_error_display-project", parse.replace("koven.text.ParseError", "koven.net.NetError")),
+            ("z10_main_result_ok-project", parse),
+            ("z06_text_lines_split-project", parse),
+        ):
+            with self.subTest(label=label, llvm=llvm[:150]), self.assertRaisesRegex(ValueError, "entry"):
+                release.verify_rooted_entries(llvm, llvm, llvm, "app.main", label)
+        for renamed in ("%koven.t15", "%koven.enum.t7"):
+            with self.subTest(renamed=renamed), self.assertRaisesRegex(ValueError, "entry"):
+                release.verify_rooted_entries(owned, owned, owned.replace(renamed, renamed + "0"), "app.main", program)
+        for modified in (owned.replace("result.cleanup:\n  call void", "result.cleanup: ;  call void"),
+                         owned.replace("@koven.abort.write", "@koven_abort_write"),
+                         owned.replace("@entry.error.prefix", "@entry_error_prefix"),
+                         owned.replace("%entry.sigpipe.previous", "%entry_sigpipe_previous")):
+            self.assertNotEqual(owned, modified)
+            with self.subTest(), self.assertRaisesRegex(ValueError, "entry"):
+                release.verify_rooted_entries(owned, owned, modified, "app.main", program)
 
     def test_result_asan_guard_rejects_unrelated_shadow_or_report_address(self):
         blocks = {

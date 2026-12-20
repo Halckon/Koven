@@ -118,7 +118,7 @@ pub(super) fn assert_trusted_range(text: &str) {
         .collect::<Vec<_>>();
     assert_eq!(
         templates.len(),
-        20,
+        21,
         "the complete original generic library remains admitted"
     );
     let take = templates

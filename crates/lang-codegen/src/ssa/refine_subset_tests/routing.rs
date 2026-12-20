@@ -658,6 +658,8 @@ mod map_lookup_elvis;
 #[path = "routing/singleton_exit.rs"]
 mod singleton_exit;
 
+#[path = "routing/nullable_nominal_field.rs"]
+mod nullable_nominal_field;
 #[path = "routing/nullable_scalar_field.rs"]
 mod nullable_scalar_field;
 #[path = "routing/recursive_class_refine.rs"]

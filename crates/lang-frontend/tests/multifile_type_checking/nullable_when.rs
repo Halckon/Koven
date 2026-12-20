@@ -136,6 +136,106 @@ impl Observation {
 }
 
 #[test]
+fn mixed_null_string_body_does_not_inherit_the_else_argument_proof() {
+    let text = r#"fun take(value: String): Int = 1
+fun f(x: String?): Int = when (x) {
+    null, "a" -> take(x)
+    "b" -> 2
+    else -> take(x)
+}"#;
+    let mut sources = SourceMap::new();
+    let (id, file) = super::parsed(&mut sources, "string_when.ko", text);
+    let (environment, types) = standard_environments();
+    let inputs = [SourceUnitInput::memory_document(id, &file)];
+    let names = super::validated_names(&sources, &inputs, &environment);
+    let source = super::source_unit(&names, id);
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+    let reads = super::expressions_with_text(&sources, &file, "x");
+    let [subject, mixed, other] = reads.as_slice() else {
+        panic!("subject and both argument reads");
+    };
+    let [diagnostic] = typed.diagnostics() else {
+        panic!("only the mixed arm must reject the nullable argument");
+    };
+    assert_eq!(diagnostic.code().to_string(), "L0084");
+    assert_eq!(
+        diagnostic.primary_span(),
+        expression_span(&file, *mixed).unwrap()
+    );
+    assert!(
+        typed
+            .non_null_use(UnitExpressionId::new(source, *mixed))
+            .is_none()
+    );
+    let proof = typed
+        .non_null_use(UnitExpressionId::new(source, *other))
+        .unwrap();
+    assert_eq!(
+        Some(proof.symbol()),
+        unit_reference(&file, &names, source, *subject)
+    );
+}
+
+#[test]
+fn string_when_subject_proof_stops_at_replacement_or_arm_exit() {
+    for (effect, same_value) in [
+        ("x = null", false),
+        ("if (flag) { x = null }", false),
+        ("clear(&x)", false),
+        ("var y: String? = null; y = null", true),
+    ] {
+        let text = format!(
+            r#"fun read(s: String) {{}}
+fun clear(inout s: String?) {{ s = null }}
+fun f(flag: Boolean) {{
+    var x: String? = "start"
+    when ((x)) {{
+        null -> {{}}
+        "other" -> {{}}
+        else -> {{ read(x); {effect}; if (x == null) return; read(x) }}
+    }}
+    if (x != null) read(x)
+}}"#
+        );
+        let mut sources = SourceMap::new();
+        let (id, file) = super::parsed(&mut sources, "string_when.ko", &text);
+        let (environment, types) = standard_environments();
+        let inputs = [SourceUnitInput::memory_document(id, &file)];
+        let names = super::validated_names(&sources, &inputs, &environment);
+        let source = super::source_unit(&names, id);
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        assert!(
+            typed.diagnostics().is_empty(),
+            "{effect}: {:?}",
+            typed.diagnostics()
+        );
+        assert!(typed.nullable_when_uses().is_empty());
+        let subject = super::expressions_with_text(&sources, &file, "x")[0];
+        let subject = UnitExpressionId::new(source, subject);
+        let calls = super::expressions_with_text(&sources, &file, "read(x)");
+        let origins: Vec<_> = calls
+            .into_iter()
+            .map(|call| {
+                let Expression::Call { arguments, .. } =
+                    file.ast().expressions().get(call).unwrap().payload()
+                else {
+                    panic!("read call");
+                };
+                typed
+                    .non_null_use(UnitExpressionId::new(source, arguments[0].value))
+                    .expect("each read is non-null")
+                    .string_when_subject()
+            })
+            .collect();
+        assert_eq!(
+            origins,
+            [Some(subject), same_value.then_some(subject), None],
+            "{effect}"
+        );
+    }
+}
+
+#[test]
 fn nullable_when_remaining_domain_uses_only_stable_shared_proofs() {
     observe_matrix(
         &[

@@ -51,6 +51,7 @@ extern int koven_test_close(long long fd);
 #define RESET (-8LL)
 #define INVALID (-1LL)
 #define UNSUPPORTED (-5LL)
+#define OTHER (-6LL)
 #define DATAGRAM_TOO_LARGE (-10LL)
 #define MS 1000000LL
 #define LOOPBACK 0x7f000001LL
@@ -63,6 +64,17 @@ static int inject_poll_ready, inject_poll_zero, inject_poll_eintr_half;
 static int poll_never_ready;
 static int recv_would_block;
 static int sends_timed, sends_timed_blocking, inject_send_errno;
+static int calls_close, inject_close_eintr;
+
+/* 模拟在实际关闭之前被中断，只有第一次调用返回 EINTR。重试会真的关掉描述符。 */
+int koven_test_host_close(int fd) {
+    calls_close++;
+    if (inject_close_eintr && calls_close == 1) {
+        errno = EINTR;
+        return -1;
+    }
+    return close(fd);
+}
 
 static void *next_symbol(const char *name) {
     void *symbol = dlsym(RTLD_NEXT, name);
@@ -320,6 +332,23 @@ static void listener_mode(void) {
     koven_test_close(second);
     koven_test_close(accepted);
     koven_test_close(listener);
+}
+
+static void close_mode(int interrupt) {
+    long long listener = koven_test_tcp_open(0, LOOPBACK, family_port(0));
+    CHECK(listener >= 0, "tcp_open %lld", listener);
+    calls_close = 0;
+    inject_close_eintr = interrupt;
+    int status = koven_test_close(listener);
+    CHECK(calls_close == 1, "close calls=%d", calls_close);
+    if (interrupt) {
+        CHECK(status == OTHER, "close EINTR status=%d", status);
+        CHECK(fcntl((int)listener, F_GETFD) >= 0, "injected close must leave fd open");
+        CHECK(close((int)listener) == 0, "driver cleanup");
+    } else {
+        CHECK(status == 0, "close status=%d", status);
+        CHECK(fcntl((int)listener, F_GETFD) == -1 && errno == EBADF, "fd still open");
+    }
 }
 
 static void accept_mode(void) {
@@ -854,6 +883,8 @@ int main(int argc, char **argv) {
     const char *mode = argv[1];
     if (strcmp(mode, "deadline") == 0) deadline_mode();
     else if (strcmp(mode, "listener") == 0) listener_mode();
+    else if (strcmp(mode, "close") == 0) close_mode(0);
+    else if (strcmp(mode, "close-eintr") == 0) close_mode(1);
     else if (strcmp(mode, "accept") == 0) accept_mode();
     else if (strcmp(mode, "read") == 0) read_mode();
     else if (strcmp(mode, "read-faults") == 0) read_faults_mode();

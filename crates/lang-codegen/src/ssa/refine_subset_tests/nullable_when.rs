@@ -6,6 +6,150 @@ use crate::{llvm::render_verified_program, ssa::verify::verify_program};
 mod owned_nullable_root_identity;
 
 #[test]
+fn nullable_string_multi_arm_when_lends_only_the_non_null_else_edge() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource,
+        ssa::model::{EntityId, Operation, TerminatorKind},
+    };
+    use lang_frontend::{name_resolution::SymbolKind, ownership_checking::UnitLoanTarget};
+
+    for (declaration, expected) in [
+        (
+            r#"fun f(x: String?): Int =
+    when ((x)) { (null), "a" -> 0; "b" -> 2; else -> take((x)) }"#,
+            "borrowed",
+        ),
+        (
+            r#"fun f(): Int {
+    val x: String? = "value"
+    when (x) { "a", null -> return 0; "b" -> return 2; else -> return take(x) }
+}"#,
+            "owned",
+        ),
+    ] {
+        let text = format!("fun take(s: String): Int = 1\n{declaration}");
+        let unit = UnitSource::analyze("string-when.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        // Multi-arm matches supply a narrowed argument and its normal shared loan,
+        // independently of the specialized null/else descriptor.
+        assert!(unit.types().nullable_whens().is_empty());
+        let [loan] = unit.ownership().loans() else {
+            panic!("one shared argument");
+        };
+        let fact = unit.types().non_null_use(loan.argument()).unwrap();
+        assert!(matches!(loan.target(), UnitLoanTarget::Place(place)
+            if place.is_root() && place.root() == fact.symbol()));
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("f", SymbolKind::Function))
+            .expect("the null miss carries a shared view to else");
+        verify_program(&program).unwrap();
+        render_verified_program(&program).unwrap();
+        let f = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let proofs: Vec<_> = f
+            .blocks
+            .iter()
+            .filter_map(|block| match block.terminator.as_ref()?.kind {
+                TerminatorKind::NullableBranch { .. } => Some("owned"),
+                TerminatorKind::NullableLoanBranch { .. } => Some("borrowed"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(proofs, [expected]);
+        assert!(
+            !f.instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::NullableTake { .. }))
+        );
+        let mut instructions = f.instructions.iter();
+        let view = instructions
+            .find_map(|i| {
+                let Operation::DirectCall { arguments, .. } = &i.operation else {
+                    return None;
+                };
+                let [EntityId::Loan(loan)] = arguments.as_slice() else {
+                    panic!("shared view")
+                };
+                Some(*loan)
+            })
+            .expect("the else arm calls take");
+        assert!(
+            instructions.any(|i| matches!(i.operation,
+            Operation::BorrowEnd { loan } if loan == view)),
+            "the view ends after the call, before joining or returning"
+        );
+    }
+}
+
+#[test]
+fn nullable_string_multi_arm_when_does_not_lend_a_replacement_early() {
+    use crate::{
+        native_tests::boxed_enum_tests::unit_source::UnitSource, ssa::model::TerminatorKind,
+    };
+    use lang_frontend::name_resolution::SymbolKind;
+
+    for (prefix, expected) in [("", 1), ("read(x); read(x);", 2)] {
+        let text = format!(
+            r#"fun read(s: String) {{}}
+fun pick(k: Int): String? = if (k == 0) null else "item"
+fun f(k: Int) {{
+    var x = pick(k)
+    when (x) {{
+        null -> {{}}
+        "a" -> {{}}
+        else -> {{ {prefix} x = pick(k + 1); if (x == null) return; read(x) }}
+    }}
+}}"#
+        );
+        let unit = UnitSource::analyze("string-write.ko", &text).unwrap();
+        unit.assert_frontend_clean();
+        let (program, entry) = unit
+            .lower_entry(unit.declaration("f", SymbolKind::Function))
+            .expect("the replacement uses the if proof");
+        verify_program(&program).unwrap();
+        render_verified_program(&program).unwrap();
+        let f = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        let proofs = f
+            .blocks
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block.terminator.as_ref().map(|term| &term.kind),
+                    Some(
+                        TerminatorKind::NullableBranch { .. }
+                            | TerminatorKind::NullableLoanBranch { .. }
+                    )
+                )
+            })
+            .count();
+        assert_eq!(proofs, expected, "only pre-write reads need a when view");
+    }
+}
+
+#[test]
+fn nullable_string_multi_arm_when_borrow_does_not_authorize_a_move() {
+    let source = r#"fun read(x: String): Unit {}
+fun consume(own x: String): Int = 1
+fun f(own x: String?): Int =
+    when (x) { null -> 0; "a" -> 1; else -> { read(x); consume(x) } }"#;
+    let (lowered, _) = route(source);
+    assert_eq!(
+        lowered
+            .err()
+            .expect("a shared use must not enable a later take")
+            .kind,
+        crate::ssa::LoweringErrorKind::UnsupportedNode
+    );
+}
+
+#[test]
 fn owned_pointer_nullable_when_views_and_takes_refine_through_the_normal_unit_entry() {
     for (family, declarations, inner) in [
         ("class", "class Node {}", "Node"),

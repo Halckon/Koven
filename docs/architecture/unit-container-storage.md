@@ -18,15 +18,15 @@ Diverged 保留已执行前缀并终止构造，不生成后续 operand 或 Cont
 
 `llvm/layout.rs` 用目标 DataLayout 查询空 literal struct `{}` 的 size/alignment，再进入
 既有 checked plan；size=0、stride=0，alignment 不从宿主常量表推断。
-`llvm/layout.rs` 的 TypeMap 将 Unit 存在独立 `unit_storage` 表，提供给容器元素和已登记的
-tagged case 字段，普通 `basic_type` 仍拒绝 Unit。
+`llvm/layout.rs` 的 TypeMap 将 Unit 存在独立 `unit_storage` 表，容器元素、已登记的 tagged case 字段和
+[函数值的按值实参](../archive/specs/1077-v1-unit-by-value-call.md)使用同一零大小布局。普通 `basic_type` 仍拒绝 Unit。
 非 Unit element 复用原 basic type，foreign/unknown/Opaque identity 没有空表示 fallback。
 
 三种 container header 保持原 shape、size、field offsets 与 target alignment。
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
-普通聚合、shared-control payload、一般 Value(Unit) 参数和显式 SSA Unit return 仍沿既有验证边界。
+有无环境指针的间接调用均保留 Value(Unit) 形参槽。普通聚合、shared-control payload 和显式 SSA Unit return 仍沿既有边界。
 tagged case 的 Unit 字段保留声明索引与零大小布局，见 [SPEC-0858](../archive/specs/0858-unit-result-carrier.md)。
 
 ## 逻辑读取与 CFG
