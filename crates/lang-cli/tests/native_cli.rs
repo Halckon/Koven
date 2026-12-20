@@ -164,6 +164,8 @@ mod nested_field_assignment;
 mod net_ipv6_preflight;
 #[path = "native_cli/net_listener.rs"]
 mod net_listener;
+#[path = "native_cli/net_listener_leaks.rs"]
+mod net_listener_leaks;
 #[path = "native_cli/net_range.rs"]
 mod net_range;
 #[path = "native_cli/net_resolve.rs"]
