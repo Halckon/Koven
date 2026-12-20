@@ -567,13 +567,23 @@ impl Builder<'_, '_> {
         else {
             return Ok(Lowered::Diverged);
         };
-        let element = self.ssa_type(self.c(descriptor.element_type()), span)?;
+        let element_ty = self.c(descriptor.element_type());
+        let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
             ROp::ContainerElementPlace { owner, index },
             EntityType::Place(element),
             span,
         )?;
-        let value = self.value(ROp::ReadPlace { place }, EntityType::Value(element), span)?;
+        // Forming the place checks the index even when the element has no payload.
+        let value = if self.is_unit(element_ty) {
+            Lowered::Unit
+        } else {
+            Lowered::Value(self.value(
+                ROp::ReadPlace { place },
+                EntityType::Value(element),
+                span,
+            )?)
+        };
         self.end_index_receiver_loans(&created, span)?;
         for parent in field_receivers {
             self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
@@ -581,7 +591,7 @@ impl Builder<'_, '_> {
         if field_receiver {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
-        Ok(Lowered::Value(value))
+        Ok(value)
     }
 
     pub(super) fn end_enclosing_index_receiver_loans(
@@ -630,7 +640,9 @@ impl Builder<'_, '_> {
                 .get(&symbol)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (view, Vec::new(), Vec::new())
-        } else if self.is_enum_projection(receiver_root) {
+        } else if self.is_enum_projection(receiver_root)
+            || (self.is_unit(parameter) && self.inputs.is_field_projection(receiver))
+        {
             let container_ty = self.expression_type(receiver)?;
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?

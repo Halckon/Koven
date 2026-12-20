@@ -2,7 +2,7 @@
 use super::*;
 
 impl Checker<'_, '_> {
-    /// `f(xs[i])` where `f` borrows a MoveOnly element from a known local or Borrow container.
+    /// `f(xs[i])` borrows the element place, including zero-sized elements.
     pub(in crate::ssa::refine::subset) fn borrowed_container_element(
         &mut self,
         call: ExpressionId,
@@ -33,7 +33,6 @@ impl Checker<'_, '_> {
             self.container_element(container_ty)
         };
         if element_ty != parameter
-            || self.unit(element_ty)
             || expected != Some(element_ty)
             || self.expression_type_of(id) != Some(element_ty)
         {

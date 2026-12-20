@@ -62,6 +62,37 @@ fn assert_check_rejects(program: &str, code: &str, message: &str) {
     }
 }
 
+#[test]
+fn unit_index_out_of_bounds_aborts_before_delivering_the_element() {
+    for (index, read) in [
+        ("-1", "val item = xs[index()]"),
+        ("1", "visit(xs[index()])"),
+        ("1", "callback(xs[index()])"),
+    ] {
+        let program = format!(
+            r#"fun index(): Int {{ println("index"); return {index} }}
+fun visit(item: Unit) {{ println("unexpected") }}
+fun main() {{
+    val xs = mutableListOf(println("source"))
+    val callback: (Unit) -> Unit = ::visit
+    {read}
+    println("after")
+}}
+"#
+        );
+        for output in run_single_and_project("run", &program) {
+            assert_eq!(output.status.code(), Some(134), "{read}: {output:?}");
+            assert_eq!(output.stdout, b"source\nindex\n", "{read}");
+            assert!(
+                output.stderr.starts_with(
+                    format!("abort: index {index} out of bounds for size 1\n").as_bytes()
+                ),
+                "{read}: {output:?}"
+            );
+        }
+    }
+}
+
 /// 一层与两层字段投影 receiver 调用 Borrow 方法：字段留在 owner 中，各 owner 恰好析构一次。
 #[test]
 fn field_projection_receiver_lends_the_field_in_place() {

@@ -529,21 +529,13 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            let direct_unit = mode != ParameterMode::Inout
-                && self
-                    .inputs
-                    .source_plan
-                    .call_site(self.inputs.source_token, call)
-                    .is_some_and(|site| {
-                        self.inputs.owned.call_may_dispatch(call)
-                            == Some(site.dispatch_key().is_some())
-                    })
-                && self.inputs.direct_unit_argument(
-                    &descriptor,
-                    self.unit(value_expression),
-                    self.c(parameter_type),
-                );
-            let value = if direct_unit {
+            let completed_unit = self.inputs.completed_unit_argument(
+                &descriptor,
+                self.unit(value_expression),
+                self.c(parameter_type),
+                mode,
+            );
+            let value = if completed_unit {
                 self.required_unit(value_expression)
             } else {
                 self.required(value_expression)

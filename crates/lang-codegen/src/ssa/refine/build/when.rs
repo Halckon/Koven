@@ -383,7 +383,7 @@ impl Builder<'_, '_> {
             {
                 self.expected_nullable = Some(ssa_ty);
             }
-            let value = self.branch_value(entry.body)?;
+            let value = self.branch_value(entry.body, ty)?;
             self.borrowed_cases.truncate(case_mark);
             self.expected_nullable = saved_expected;
             if subjectless && value.is_some() {

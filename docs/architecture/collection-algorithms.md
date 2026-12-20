@@ -10,6 +10,10 @@
 - `fold`、`contains`、`indexOf` 把 receiver 作为 Borrow 实参转交私有顶层函数。`contains` 检查 `indexOf` 的结果是否非负。
 - 可信扩展的 receiver 模板参与 lambda 结果类型补解。`map` 通过同步列表初始化器按升序调用回调，
   对非零起点使用视图相对下标。源元素保持共享借用，回调返回的新元素归结果列表所有。
+  Unit 输入仍逐项求值和检查下标。普通读取不加载载荷，传给同步回调时复用元素位置及共享借用，
+  回调显式返回 Unit 时先求值再清理，只退出当前回调。传到 Unit? 形参或写入 Unit? 局部时仍构造存在位。
+  `if` 和 `when` 汇合为 Unit? 时源于正常分支的实际尾表达式，缺少来源时报告 UnsupportedNode。
+  见 [Unit 元素与调用](../archive/specs/1062-v1-unit-map-input.md)。
 - 验证器按 SSA 实际用途检查初始化闭包的两个共享捕获、唯一同步调用和环境的使用范围。
   只有通过检查的范围引用和闭包槽位可用。转发、逃逸、复用环境、复用引用和 owned 捕获仍被拒绝。
   旧 F6 的通用槽位禁用证明未覆盖此例外，直接证据为 [SSA 正反例](../../crates/lang-codegen/src/ssa/range_lowering_tests/view_initializer.rs)。

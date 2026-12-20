@@ -1143,3 +1143,4 @@
 - [SPEC-1063](1063-v1-nullable-box-fields.md)：Box 只读载荷的可空字段读取
 - [SPEC-1069](1069-v1-concrete-enum-field-equality.md)：值类中已具现枚举字段的等值上界
 - [SPEC-1065](1065-v1-method-result-arguments.md)：实例方法共享实参中的连续 Result 传播
+- [SPEC-1062](1062-v1-unit-map-input.md)：顺序集合中的 Unit 元素与同步调用

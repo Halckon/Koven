@@ -659,6 +659,27 @@ fn safe_member_returns_the_projected_loans_before_dropping_the_temporary_parent(
 }
 
 #[test]
+fn nullable_unit_callback_wraps_the_checked_element_before_borrowing() {
+    let source =
+        "fun entry(xs: List<Unit>, index: Int, visit: (Unit?) -> Unit): Unit { visit(xs[index]) }";
+    let lowered = super::integer_range_value_tests::lower_unit_source(source, false)
+        .expect("a completed Unit read can initialize a nullable callback argument");
+    verify_program(&lowered.program).expect("the wrapper is borrowed only for the call");
+    let entry = lowered.program.modules[0].function(lowered.entry).unwrap();
+    let mut instructions = entry.instructions.iter();
+    assert!(instructions.any(|i| matches!(i.operation, Operation::ContainerElementPlace { .. })));
+    let wrap = instructions
+        .find(|i| matches!(i.operation, Operation::NullableWrap { .. }))
+        .expect("a successful index read must be present");
+    assert!(instructions.any(|i| matches!(
+        i.operation,
+        Operation::RootPlace { owner } if wrap.results == [EntityId::Value(owner)]
+    )));
+    assert!(instructions.any(|i| matches!(i.operation, Operation::CallableInvokeView { .. })));
+    crate::llvm::render_verified_program(&lowered.program).expect("nullable Unit callback LLVM");
+}
+
+#[test]
 fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_presence() {
     let text = "class Token(val n: Int)\nfun consume(own source: Token?) { if (source == null) { println(\"null\") } else { println(\"present\") } }\nfun entry() { val source: Token? = null; consume(source) }";
     for (label, program) in [("single", single(text)), ("unit", unit(text))] {
