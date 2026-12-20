@@ -90,8 +90,8 @@ use lang_frontend::{
     parser::{Expression, Statement},
     source::Span,
     type_checking::{
-        Copyability, ParameterMode, UnitExpressionId, UnitItemId, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        Copyability, ParameterMode, UnitElementPlaceDescriptor, UnitExpressionId, UnitItemId,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -532,6 +532,34 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
         self.terminate(RTerm::Return(result), span)
+    }
+
+    fn lower_element_read_index(
+        &mut self,
+        place: UnitElementPlaceDescriptor,
+        created: &[Slot],
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let exits = self.inputs.index_diverges(place);
+        // The receiver has been evaluated. Without an element access its field
+        // loans must end before the index can move or replace the parent.
+        let loans = if exits {
+            self.end_index_receiver_loans(created, span)?;
+            &[]
+        } else {
+            created
+        };
+        let index = self.lower_index_with_receiver(
+            place.index().expression(),
+            loans,
+            IndexReceiver::Other,
+        )?;
+        if index.is_some()
+            && (exits || self.copyability_of(place.element_type()) != Copyability::Copyable)
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(index)
     }
 
     fn lower_index_with_receiver(

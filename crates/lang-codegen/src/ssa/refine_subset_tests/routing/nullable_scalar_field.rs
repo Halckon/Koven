@@ -77,6 +77,87 @@ fn nullable_element_assertion_omits_the_unreachable_read_and_null_check() {
 }
 
 #[test]
+fn move_only_element_index_returns_without_a_place_or_payload_in_both_layouts() {
+    use super::{routes_from_entry, routes_with_sibling};
+    use crate::ssa::model::{Operation, TerminatorKind};
+
+    let provider = r#"fun take(xs: List<String?>): String = (xs[return "early"])!!"#;
+    let caller = r#"fun entry() { val xs = listOf<String?>("a"); println(take(xs)) }"#;
+    let single = routes_from_entry(&format!("{provider}\n{caller}"), "entry");
+    let project = routes_with_sibling(&format!("import q.take\n{caller}"), provider, false);
+    for (result, routes) in [single, project] {
+        let program = result.expect("an early index return cannot consume an element");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let take = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.contains(".take.d"))
+            .unwrap();
+        assert!(routes.contains(&take.name), "{routes:?}");
+        assert!(take.instructions.iter().all(|i| !matches!(
+            i.operation,
+            Operation::ContainerElementPlace { .. }
+                | Operation::Read { .. }
+                | Operation::NullableIsNull { .. }
+                | Operation::NullableTake { .. }
+        )));
+        assert!(take.blocks.iter().all(|b| matches!(
+            b.terminator.as_ref().unwrap().kind,
+            TerminatorKind::Return { .. }
+        )));
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
+fn diverging_field_index_retires_the_projection_before_delivering_its_owner() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    for (ty, item, suffix) in [("Int?", "1", ""), ("String?", r#""a""#, "!!")] {
+        let source = format!(
+            r#"class Holder(val xs: List<{ty}>)
+fun consume(own h: Holder) {{ println("consume") }}
+fun f() {{
+    val h = Holder(listOf<{ty}>({item}))
+    (h.xs)[if (true) {{ consume(h); return }} else return]{suffix}
+}}
+"#
+        );
+        let (program, refined) = route(&source);
+        let program = program.expect("the index transfers the owner before any element is read");
+        assert!(refined);
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        let mut projection = None;
+        let mut ended = false;
+        let mut called = false;
+        for i in &f.instructions {
+            match &i.operation {
+                Operation::BorrowBegin { .. } => {
+                    let [EntityId::Loan(loan)] = i.results.as_slice() else {
+                        panic!("the field projects a loan")
+                    };
+                    projection = Some(*loan);
+                }
+                Operation::BorrowEnd { loan } if projection == Some(*loan) => ended = true,
+                Operation::DirectCall { .. } => {
+                    assert!(ended, "the callee may consume the entire holder");
+                    called = true;
+                }
+                Operation::ContainerElementPlace { .. } => panic!("unreachable element read"),
+                _ => {}
+            }
+        }
+        assert!(called);
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
 fn nullable_unit_assertion_only_takes_the_checked_element_on_the_present_edge() {
     use crate::ssa::model::{AbortReason, EntityId, Operation, PlaceAccess, TerminatorKind};
 

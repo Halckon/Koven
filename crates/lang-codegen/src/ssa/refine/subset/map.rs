@@ -702,7 +702,13 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-            if self.copyability_of(inner) == Copyability::MoveOnly {
+            if self.copyability_of(inner) == Copyability::MoveOnly
+                && !self
+                    .inputs
+                    .typed
+                    .element_place(self.id(root))
+                    .is_some_and(|place| self.inputs.index_diverges(place))
+            {
                 let Ok(root_node) = self.inputs.parsed.ast().expressions().get(root) else {
                     return false;
                 };

@@ -338,12 +338,17 @@ impl Checker<'_, '_> {
             return false;
         };
         let element_ty = self.c(descriptor.element_type());
+        let supported = match self.copyability_of(element_ty) {
+            Copyability::Copyable => true,
+            Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
+            Copyability::Unknown | Copyability::Error => false,
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
             || self.container_element(container_ty) != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
-            || self.copyability_of(element_ty) != Copyability::Copyable
+            || !supported
         {
             return false;
         }

@@ -2,6 +2,15 @@
 use super::*;
 
 impl RefineInputs<'_> {
+    /// No element place or result temporary exists when evaluation stops in the index.
+    pub(super) fn index_diverges(
+        &self,
+        place: lang_frontend::type_checking::UnitElementPlaceDescriptor,
+    ) -> bool {
+        self.typed.expression_falls_through(place.index()) == Some(false)
+            && self.typed.expression_falls_through(place.expression()) == Some(false)
+    }
+
     pub(super) fn exact_indexed_borrow_producer(
         &self,
         value: lang_frontend::type_checking::UnitExpressionId,

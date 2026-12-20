@@ -7,7 +7,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::Expression,
     source::Span,
-    type_checking::{ContainerConstructionKind, UnitTypeId},
+    type_checking::{ContainerConstructionKind, UnitElementPlaceDescriptor, UnitTypeId},
 };
 
 use super::{
@@ -41,8 +41,8 @@ impl Builder<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression, span).map(Some);
         }
-        if typed.element_place(id).is_some() {
-            return self.container_index(expression, span).map(Some);
+        if let Some(place) = typed.element_place(id) {
+            return self.container_index(place, span).map(Some);
         }
         if typed.container_append(id).is_some() {
             return self.container_append(expression, span).map(Some);
@@ -541,15 +541,9 @@ impl Builder<'_, '_> {
 
     fn container_index(
         &mut self,
-        expression: ExpressionId,
+        descriptor: UnitElementPlaceDescriptor,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .element_place(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
@@ -568,12 +562,7 @@ impl Builder<'_, '_> {
             };
             (owner, Vec::new(), Vec::new())
         };
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &created,
-            IndexReceiver::Other,
-        )?
-        else {
+        let Some(index) = self.lower_element_read_index(descriptor, &created, span)? else {
             return Ok(Lowered::Diverged);
         };
         let element_ty = self.c(descriptor.element_type());

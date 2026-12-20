@@ -217,6 +217,110 @@ fun main() {
 }
 
 #[test]
+fn move_only_element_index_returns_before_the_read_or_assertion() {
+    for read in ["xs[return]!!", "xs[return]"] {
+        let program =
+            format!(r#"fun main() {{ val xs = listOf<String?>("a"); {read}; println("bad") }}"#);
+        assert_checks(&program);
+        assert_runs(&program, b"");
+    }
+}
+
+#[test]
+fn move_only_element_index_returns_before_the_null_comparison() {
+    let program = r#"fun main() {
+    val xs = listOf<String?>("a")
+    if (xs[return] == null) { println("bad") }
+    println("bad")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"");
+}
+
+#[test]
+fn move_only_element_index_leaves_the_borrowed_list_and_drops_the_local_guard() {
+    let program = r#"class Guard() { deinit() { println("drop") } }
+fun visit(xs: List<String?>) {
+    val guard = Guard()
+    ((xs[(return)]))!!
+    println("bad")
+}
+fun main() {
+    val xs = listOf<String?>("a")
+    visit(xs)
+    println("size ${xs.size}")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"drop\nsize 1\n");
+}
+
+#[test]
+fn move_only_element_index_keeps_the_resource_elements_for_container_cleanup() {
+    let program = r#"class Item(val id: Int) { deinit() { println("drop ${this.id}") } }
+fun main() {
+    val xs = listOf<Item?>(Item(1), null, Item(2))
+    READ
+    println("bad")
+}
+"#;
+    for read in [
+        "xs[return]!!",
+        r#"if (null != (xs[return])) { println("bad") }"#,
+    ] {
+        let source = program.replace("READ", read);
+        assert_checks(&source);
+        assert_runs(&source, b"drop 2\ndrop 1\n");
+    }
+}
+
+#[test]
+fn move_only_element_index_allows_moving_or_replacing_the_parent_before_return() {
+    let program = r#"class Item(val id: Int) { deinit() { println("item ${this.id}") } }
+class Holder(val xs: List<Item?>) { deinit() { println("holder") } }
+fun consume(own h: Holder) { println("size ${h.xs.size}") }
+fun take() {
+    val h = Holder(listOf<Item?>(Item(1), null, Item(2)))
+    val later = Item(3)
+    h.xs[if (true) { consume(h); return } else return]!!
+    println("bad")
+}
+fun replace() {
+    var h = Holder(listOf<Item?>(Item(1), null, Item(2)))
+    val later = Item(3)
+    ((h.xs))[if (true) { h = Holder(listOf<Item?>(Item(4))); return } else return]
+    println("bad")
+}
+fun main() { take(); replace() }
+"#;
+    assert_checks(program);
+    assert_runs(
+        program,
+        b"size 3\nholder\nitem 2\nitem 1\nitem 3\nholder\nitem 2\nitem 1\nitem 3\nholder\nitem 4\n",
+    );
+}
+
+#[test]
+fn move_only_element_index_with_a_reachable_read_still_rejects_extraction() {
+    for index in ["0", "if (b) return else 0"] {
+        let program = format!(
+            r#"fun visit(b: Boolean) {{
+    val xs = listOf<String?>("a")
+    xs[{index}]!!
+}}
+fun main() {{ visit(true) }}
+"#
+        );
+        assert_check_rejects(
+            &program,
+            "L0136",
+            "cannot move a non-Copyable element out of a sequential container",
+        );
+    }
+}
+
+#[test]
 fn non_null_assertion_respects_loop_exits_and_never_dispatches_an_abandoned_call() {
     let program = r#"fun source(n: Int): String? { println("unreachable"); return null }
 fun choose(): String = source(return "early")!!
