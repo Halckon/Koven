@@ -464,6 +464,17 @@ impl Builder<'_, '_> {
                                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
                         }
                     }
+                    Expression::Call { .. } => {
+                        // The expected nullable belongs to the projected field. A null
+                        // in another constructor argument must keep its own type.
+                        let outer_nullable = self.expected_nullable.take();
+                        let result = self.required(grouped_receiver);
+                        self.expected_nullable = outer_nullable;
+                        let Some(value) = result? else {
+                            return Ok(Lowered::Diverged);
+                        };
+                        value
+                    }
                     _ if self
                         .inputs
                         .typed
