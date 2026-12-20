@@ -31,6 +31,50 @@ pub(super) fn unit_callable(typed: &CompilationUnitTypes, ty: UnitTypeId) -> boo
         if parameters.is_empty() && builtin_type(typed, *return_type) == Some(BuiltinType::Unit))
 }
 
+/// Only the trusted extension's borrowed receiver may enter its synchronous List initializer.
+/// Neither another View parameter nor a named or forwarded closure proves that lifetime.
+pub(super) fn range_initializer(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    instance: &crate::ssa::unit_plan::UnitPlannedInstance,
+    capture: lang_frontend::ownership_checking::UnitClosureCaptureDescriptor,
+) -> bool {
+    use lang_frontend::type_checking::{ContainerConstructionKind, SequentialContainerKind};
+
+    let Some(signature) =
+        crate::ssa::unit_plan::unit_callable_signature(typed, instance.key().target())
+    else {
+        return false;
+    };
+    let Some(extension) = signature.trusted_extension() else {
+        return false;
+    };
+    let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
+        return false;
+    };
+    if extension.callable() != instance.key().target()
+        || extension.receiver_mode() != ParameterMode::Borrow
+        || extension.receiver_type() != capture.ty()
+        || signature.extension_receiver_symbol() != Some(symbol)
+        || capture.borrow_kind() != Some(lang_frontend::ownership_checking::LoanKind::Shared)
+    {
+        return false;
+    }
+    typed.container_constructions().iter().any(|construction| {
+        let call = construction.expression();
+        call.source_unit() == instance.source_unit()
+            && construction.kind() == ContainerConstructionKind::RuntimeLength
+            && construction.container() == SequentialContainerKind::List
+            && construction.container_type() == signature.return_type()
+            && construction.parameter_modes() == [ParameterMode::Borrow, ParameterMode::Borrow]
+            && parsed.ast().expressions().get(call.expression()).is_ok_and(|node| {
+                matches!(node.payload(), Expression::Call { arguments, .. }
+                    if matches!(arguments.as_slice(), [_, initializer]
+                        if UnitExpressionId::new(call.source_unit(), initializer.value) == capture.lambda()))
+            })
+    })
+}
+
 pub(super) enum CapturedLayout {
     Pointer,
     FactoryPointer,

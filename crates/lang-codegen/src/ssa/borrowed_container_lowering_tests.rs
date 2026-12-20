@@ -100,6 +100,37 @@ fn source_borrowed_array_string_index_lowers_to_checked_element_loan() {
 }
 
 #[test]
+fn unit_callback_borrows_the_checked_element_until_invocation_returns() {
+    let source =
+        "fun entry(xs: List<Unit>, index: Int, visit: (Unit) -> Int): Int = visit(xs[index])";
+    let lowered = super::integer_range_value_tests::lower_unit_source(source, false)
+        .expect("zero-sized elements still have a checked place");
+    verify_program(&lowered.program).expect("the element loan remains live during the call");
+    let entry = lowered.program.modules[0].function(lowered.entry).unwrap();
+    let mut instructions = entry.instructions.iter();
+    let element = instructions
+        .find(|i| matches!(i.operation, Operation::ContainerElementPlace { .. }))
+        .expect("indexing must keep the bounds check");
+    let [EntityId::Place(place)] = element.results.as_slice() else {
+        panic!("missing element place")
+    };
+    let borrow = instructions
+        .find(|i| matches!(i.operation, Operation::BorrowBegin { place: p, kind: LoanKind::Shared } if p == *place))
+        .expect("lend the element itself");
+    let [EntityId::Loan(loan)] = borrow.results.as_slice() else {
+        panic!("missing element loan")
+    };
+    assert!(instructions.any(|i| {
+        matches!(&i.operation, Operation::CallableInvokeView { arguments, .. } if arguments == &borrow.results)
+    }));
+    assert!(
+        instructions.any(|i| matches!(i.operation, Operation::BorrowEnd { loan: l } if l == *loan))
+    );
+    let llvm = render_verified_program(&lowered.program).expect("checked Unit element LLVM");
+    assert!(llvm.contains("icmp slt i32") && llvm.contains("icmp sge i32"));
+}
+
+#[test]
 fn verifier_checks_container_provider_mode_kind_and_lifetime() {
     use SequentialContainerKind::{Array, List};
     // An exclusive Array entry loan is a writable Inout parameter. Immutable

@@ -21,7 +21,7 @@
 [SPEC-0932](0932-refine-result-class-and-field-reborrow.md)（C7 MoveOnly Result 的 `?`、C8 借用字段交给受信任入口）、
 [SPEC-0933](0933-conditional-resource-result-propagation.md)（条件消费资源接收者与 Result 错误退出）、
 [SPEC-0943](0943-conditional-resource-observation.md)（C1 条件消费前的资源获取与可失败借用观察）、
-[SPEC-0935](../../specs/active/0935-enum-payload-consume.md)（A2 资源 `when` 分支的消费式匹配）。
+[SPEC-0935](0935-enum-payload-consume.md)（A2 资源 `when` 分支的消费式匹配）。
 
 ## 1. Goal
 

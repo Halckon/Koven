@@ -4,7 +4,6 @@ mod generate;
 
 use inkwell::{
     builder::Builder,
-    context::Context,
     module::Module as LlvmModule,
     values::{BasicValueEnum, FunctionValue, IntValue, PointerValue, StructValue},
 };
@@ -77,34 +76,7 @@ pub(super) const fn max_logical_length(size_bits: u32) -> u64 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn generate<'ctx>(
-    context: &'ctx Context,
-    llvm: &LlvmModule<'ctx>,
-    builder: &Builder<'ctx>,
-    function: FunctionValue<'ctx>,
-    initializer: FunctionValue<'ctx>,
-    types: &TypeMap<'ctx>,
-    runtime: &RuntimeAbi<'ctx>,
-    container: SsaTypeId,
-    length: IntValue<'ctx>,
-    name: &str,
-) -> Result<StructValue<'ctx>, LlvmAdapterError> {
-    generate::lower(
-        context,
-        llvm,
-        builder,
-        function,
-        generate::Initializer::Static(initializer),
-        types,
-        runtime,
-        container,
-        length,
-        name,
-    )
-}
-
-pub(super) use generate::{Initializer, lower as generate_borrowed};
+pub(super) use generate::{Initializer, lower as generate};
 
 pub(super) fn length<'ctx>(
     builder: &Builder<'ctx>,

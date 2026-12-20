@@ -602,8 +602,24 @@ pub(super) fn plan_unit_root_set_inner(
         let mut resource_lambdas = BTreeSet::new();
         for (call_index, span) in &calls_by_template[template_index] {
             let call = &typed.calls()[*call_index];
-            // SPEC-0918：受信 `thread` 在调用点按具体闭包降级，不实例化其函数体。
-            if super::thread_spawn::thread_spawn_argument(call).is_some() {
+            // SPEC-0918：受信 `thread` 不实例化函数体。调用点直接执行的闭包
+            // 没有普通 callable 路由，只有已交付的跨线程实参可据此规划析构。
+            if let Some(index) = super::thread_spawn::thread_spawn_argument(call) {
+                if owned.call_may_dispatch(call.expression()) == Some(true) {
+                    let lambda = owned
+                        .call_argument_contracts_for(call.expression())
+                        .nth(index)
+                        .filter(|contract| contract.crosses_thread())
+                        .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, *span))?
+                        .argument();
+                    if lambda.source_unit() == template.source_unit
+                        && owned.call_argument_completed(lambda)
+                        && owned.lambda_was_entered(lambda)
+                        && owned.closure(lambda).is_some()
+                    {
+                        resource_lambdas.insert(lambda);
+                    }
+                }
                 continue;
             }
             let target = match call.target() {

@@ -75,6 +75,9 @@ impl Builder<'_, '_> {
                 CheckedLoanKind::Shared => LoanKind::Shared,
                 CheckedLoanKind::Exclusive => {
                     self.end_views_of(symbol, span)?;
+                    // Distinct Copyable bindings may currently name one SSA value.
+                    // Address each writable binding separately before lending it.
+                    self.push(ROp::Copy { source: owner }, vec![owner], span)?;
                     LoanKind::Exclusive
                 }
             };

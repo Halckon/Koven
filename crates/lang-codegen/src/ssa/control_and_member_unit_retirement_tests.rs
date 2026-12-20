@@ -143,7 +143,11 @@ fn returned_on_edge<'a>(
 
 #[test]
 fn original_copyable_elvis_returns_the_payload_or_the_fallback_through_refine() {
-    let text = "fun choose(input: Int?): Int = input ?: 0";
+    assert_copyable_elvis_return("fun choose(input: Int?): Int = input ?: 0");
+    assert_copyable_elvis_return("fun choose(input: Int?): Int { return (input ?: 0) }");
+}
+
+fn assert_copyable_elvis_return(text: &str) {
     let (unit, declaration) = analyze_single_root(text, "choose");
     let (lowered, routed) = crate::ssa::refine::observe_routing(|| unit.lower_entry(declaration));
     let (program, entry) = lowered.expect("ordinary Copyable Elvis lowers");

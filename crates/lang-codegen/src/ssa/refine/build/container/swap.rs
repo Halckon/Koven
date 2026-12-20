@@ -29,6 +29,8 @@ impl Builder<'_, '_> {
         else {
             return Ok(Lowered::Diverged);
         };
+        let first_index =
+            self.snapshot_binding_if_name(descriptor.first_index().expression(), first_index)?;
         let Some(second_index) = self.lower_index_with_receiver(
             descriptor.second_index().expression(),
             &[],

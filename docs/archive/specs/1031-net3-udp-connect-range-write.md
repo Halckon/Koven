@@ -7,19 +7,19 @@
 | 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `ConnectedUdpSocket` 与区间读写，见 [v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.94 启用 `ConnectedUdpSocket` 与区间读写，见 [v0.94 启用账本](../migrations/v0.94-enablement.md)）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-udp-range-scope-draft.md` §A、§B、§4、§5（审阅基线 main `26e4e1904`，Guide v0.93） |
 | 批准依据 | 用户 2026-12-16 21:08 SGT「按建议来」：采用候选稿 §6 全部推荐（见候选稿 §6 题注）。本 Spec 只实施 A（已连接 UDP，决定 1–3）与 B（区间读写，决定 4–6）及决定 10 的 (a)(b)(c)(d)；C（带 scope 的 IPv6，决定 7–9）另开分支，不在本 Spec |
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例，经 SPEC-0927 沿用） |
-| 阻塞项 | 无（Guide v0.94；macOS、IPv6 与 Kani 证据由 PR #913 合入后 main `8b2ae43a5` 的 CI 取得，2026-12-20 回填，见 §10「CI 证据回填」） |
+| 阻塞项 | 无（Guide v0.94；macOS、IPv6 与 Kani 证据由 PR #913 合入后 main `8b2ae43a5` 的 CI 取得，2026-12-20 回填，见 §10「CI 证据回填」）；主干 `c073a0695` 复核见 §11 |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
 | 开发分支 | `feature/net3-udp-connect-range`（A、B 实现与测试）；集成分支 `feature/net3`（与 SPEC-1032 本地合流验证），经 PR #913 合入 main `8b2ae43a5` |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
-[SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
-[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
+[SPEC-0971](0971-net1-tcp-stream.md)（NET1 TCP 流、`koven.net.write` 的偏移）、
+[SPEC-0992](0992-net2-udp-datagram.md)（NET2 `UdpSocket`、`Datagram`、`receive_from` 双独占借用）。
 
 ## 1. Goal
 
@@ -228,3 +228,11 @@ A（已连接 UDP）：
 | main `8b2ae43a5` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL（`tag < 56`）；178／178 | run 50123017409，job 154549910676，2026-12-17 |
 | 后续复验：PR #930 头 `81b81476a` `Targeted Tests (macos-15)`／`(ubuntu-26.04)` | 同组测试再次全部通过（macOS `net_*` 87 passed，Linux 107 passed，各 1 ignored 同上） | run 50562388973，job 156016486124／156016486134，2026-12-20 |
 | 后续复验：main `358a87e98` `F6 Kani (lang-frontend rest)` | 同一证明扩到 `tag < 62` 后 VERIFICATION SUCCESSFUL，178／178 | run 50568292149，job 156034062766，2026-12-20 |
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 的 `net_range` 三项、`net_udp_connected`、`net_udp_connected_ipv6` 两项及
+`net_udp_connected_programs_report_zero_leaks_under_macos_leaks_on_both_entries` 逐名通过。
+最后一项使用六个共享程序的两个入口，环境不可测时会失败。[Linux x86_64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690827) 的 IPv6 回环与拒绝两项也通过。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。

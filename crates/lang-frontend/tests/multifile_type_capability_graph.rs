@@ -10,8 +10,9 @@ use lang_frontend::{
     parser::{ParsedFile, parse_file},
     source::{SourceId, SourceMap},
     type_checking::{
-        FinalTypeAdmissionError, check_compilation_unit_types, collect_compilation_unit_signatures,
-        complete_compilation_unit_types, standard_environments,
+        CompilationUnitTypes, FinalTypeAdmissionError, check_compilation_unit_types,
+        collect_compilation_unit_signatures, complete_compilation_unit_types,
+        standard_environments,
     },
 };
 
@@ -161,6 +162,104 @@ fn inherited_interface_instances_reject_conflicting_invariant_arguments() {
         .expect("Both nominal signature");
     assert_eq!(both.direct_interfaces().len(), 1);
     assert_eq!(both.interfaces().len(), 3);
+}
+
+fn value_capability_entries(text: &str) -> (SourceMap, [CompilationUnitTypes; 2]) {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(&mut sources, "bounds.ko", text);
+    let (environment, types) = standard_environments();
+    let entries = [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("root", "bounds.ko", source, &file),
+    ]
+    .map(|input| {
+        let inputs = [input];
+        let names = names(&sources, &inputs, &environment).validate().unwrap();
+        check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap()
+    });
+    (sources, entries)
+}
+
+#[test]
+fn nullable_scalar_equatable_bounds_are_shared_by_signatures_and_constructions() {
+    let (sources, entries) = value_capability_entries(
+        r#"
+        value class Item<T : Equatable>(val item: T)
+        value class Ordered<T : Comparable>(val item: T)
+        class Plain
+        fun wrap(value: Int?): Item<Int?> = Item(value)
+        fun explicit(): Item<Boolean?> = Item<Boolean?>(null)
+        fun rejected(a: Item<Plain?>, b: Ordered<Char?>, c: Map<Int?, Int>): Unit {}
+        fun <T> unproven(x: Item<T?>): Unit {}
+        "#,
+    );
+    for typed in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0161"; 4]);
+        assert_eq!(
+            primary_texts(&sources, typed.diagnostics()),
+            ["Plain?", "Char?", "Int?", "T?"]
+        );
+        assert_eq!(typed.constructions().len(), 2);
+    }
+}
+
+#[test]
+fn object_and_view_equality_rejects_only_non_equatable_operands() {
+    let (sources, entries) = value_capability_entries(
+        r#"
+        object Marker {}
+        fun singleton(): Boolean = Marker == Marker
+        fun optional(a: Marker?, b: Marker?): Boolean = a != b
+        fun left(a: Marker?): Boolean = a == Marker
+        fun right(a: Marker?): Boolean = Marker != a
+        fun same(a: View<Int>, b: View<Int>): Boolean = a == b
+        fun different(a: View<Int>, b: View<Int>): Boolean = b != a
+
+        fun missing(a: Marker?): Boolean = ((null)) == a || a != null
+        fun <T : Equatable> compared(a: T?, b: T?): Boolean = a == b
+        fun <T : Hashable> hashed(a: T, b: T): Boolean = a != b
+        fun <T : Comparable> ordered(a: T, b: T): Boolean = a == b
+        "#,
+    );
+    for typed in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0085"; 6]);
+        assert_eq!(
+            primary_texts(&sources, typed.diagnostics()),
+            ["==", "!=", "==", "!=", "==", "!="]
+        );
+    }
+}
+
+#[test]
+fn when_selectors_must_be_comparable_but_can_still_test_for_null() {
+    let (sources, entries) = value_capability_entries(
+        r#"
+        object Marker {}
+        fun bad(): Int = when (Marker) { Marker -> 1; else -> 0 }
+        fun views(a: View<Int>, b: View<Int>): Int = when (a) { b -> 1; else -> 0 }
+        class Node {}
+        fun mixed(subject: Node?): Int = when (subject) { null, Node() -> 1; else -> 0 }
+        fun missing(x: Marker?): Boolean = when (x) { (null) -> true; else -> false }
+        fun <T : Equatable> ok(x: T, y: T): Boolean = when (x) { y -> true; else -> false }
+        "#,
+    );
+    for typed in entries {
+        assert_eq!(codes(typed.diagnostics()), ["L0107"; 3]);
+        assert_eq!(
+            primary_texts(&sources, typed.diagnostics()),
+            ["Marker", "b", "Node()"]
+        );
+        for (diagnostic, subject) in typed.diagnostics().iter().zip(["Marker", "a", "subject"]) {
+            let [lang_frontend::diagnostic::DiagnosticDetail::Label(label)] = diagnostic.details()
+            else {
+                panic!(
+                    "each incomparable condition must identify the subject it was checked against"
+                );
+            };
+            assert_eq!(sources.slice(label.span()), Ok(subject));
+            assert!(label.span().end() <= diagnostic.primary_span().start());
+        }
+    }
 }
 
 #[test]
@@ -523,4 +622,83 @@ fn inline_value_and_enum_cycles_are_diagnosed_once_per_component() {
         ["A", "Loop"]
     );
     assert!(signatures.clone().validate().is_err());
+}
+
+#[test]
+fn structural_equality_rejects_only_required_fields_elements_and_variant_payloads() {
+    let source = r#"class Item(val n: Int)
+value class Direct(val item: Item)
+value class Cell<T>(val item: T)
+value class Wrapper<T>(val cell: Cell<List<T?>>)
+value class Tag<T, U>(val tag: U)
+enum class Choice<T> { Empty, Data(item: T) }
+fun direct(x: Direct): Boolean = x == x
+fun generic(x: Cell<Item>): Boolean = x != x
+fun nested(x: Box<Wrapper<Item>>): Boolean = x == x
+fun variant(x: Choice<Item>): Boolean = x != x
+fun frozen(x: List<Item>): Boolean = x == x
+fun fixed(x: Array<Cell<Item>>): Boolean = x != x
+fun mutable(x: MutableList<Item?>): Boolean = x == x
+fun repeat(x: Cell<Cell<Item>>): Boolean = x != x
+
+fun phantom(x: Tag<Item, Float>): Boolean = x == x
+fun shown(x: Choice<Double>): Boolean = x == x
+fun nestedOk(x: Box<Wrapper<Int>>): Boolean = x == x
+fun <T: Equatable> bounded(x: Cell<T>): Boolean = x == x
+fun missing(x: Cell<Item>?): Boolean = x == null || null != x
+"#;
+    let (name_environment, type_environment) = standard_environments();
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(&mut sources, "eq.ko", source);
+    for input in [
+        SourceUnitInput::memory_document(id, &file),
+        SourceUnitInput::new("root", "eq.ko", id, &file),
+    ] {
+        let inputs = [input];
+        let names = names(&sources, &inputs, &name_environment)
+            .validate()
+            .unwrap();
+        let typed =
+            check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+        let diagnostics = typed.diagnostics();
+        assert_eq!(codes(diagnostics), ["L0085"; 8], "{diagnostics:?}");
+        assert_eq!(
+            primary_texts(&sources, diagnostics),
+            ["==", "!=", "==", "!=", "==", "!=", "==", "!="]
+        );
+    }
+}
+
+#[test]
+fn structural_equality_stops_at_cycles_and_pending_fields_but_checks_other_branches() {
+    let (mut name_environment, type_environment) = standard_environments();
+    name_environment.declare_type("Unbound").unwrap();
+    let mut sources = SourceMap::new();
+    let (id, file) = parsed(
+        &mut sources,
+        "recursive.ko",
+        r#"class Item(val id: Int)
+enum class Chain<T> { Leaf(item: T), Link(next: Box<Chain<T>>) }
+enum class Cycle<T> { End, Link(next: Box<Cycle<List<T>>>) }
+value class Waiting(val unknown: Unbound)
+value class Known(val item: Item, val unknown: Unbound)
+fun legal(x: Chain<Int>): Boolean = x == x
+fun unused(x: Cycle<Item>): Boolean = x == x
+fun pending(x: Waiting): Boolean = x == x
+fun bad(x: Chain<Item>): Boolean = x != x
+fun certain(x: Known): Boolean = x == x
+"#,
+    );
+    let inputs = [SourceUnitInput::memory_document(id, &file)];
+    let names = names(&sources, &inputs, &name_environment)
+        .validate()
+        .unwrap();
+    let typed = check_compilation_unit_types(&sources, &inputs, &names, &type_environment).unwrap();
+    assert_eq!(
+        codes(typed.diagnostics()),
+        ["L0085"; 2],
+        "{:?}",
+        typed.diagnostics()
+    );
+    assert_eq!(primary_texts(&sources, typed.diagnostics()), ["!=", "=="]);
 }

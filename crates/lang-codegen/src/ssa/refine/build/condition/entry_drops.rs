@@ -1,5 +1,66 @@
-//! Index borrowed-call cleanup at actual branch entry.
+//! Borrowed-call and field index cleanup at actual branch entry.
 use super::*;
+
+impl Builder<'_, '_> {
+    pub(super) fn branch_statement(
+        &mut self,
+        branch: StatementId,
+        body: &Statement,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        if self.index_receiver_loans.is_empty() || !self.branch_exits(branch, body) {
+            return self.statement(branch);
+        }
+        self.lower_exiting_index_arm(span, |builder| builder.statement(branch))?;
+        Ok(Lowered::Diverged)
+    }
+
+    /// A proven non-completing arm can transfer a field's parent before its jump.
+    /// Keep the incoming loans for the sibling arm, never for that transfer.
+    pub(in super::super) fn lower_exiting_index_arm(
+        &mut self,
+        span: Span,
+        lower: impl FnOnce(&mut Self) -> Result<Lowered, LoweringError>,
+    ) -> Result<(), LoweringError> {
+        let mut first = self.index_receiver_loans.len();
+        // A jump in a loop nested inside the index can still reach the read.
+        // Stop at that loop's entry or at a different kind of receiver.
+        let boundary = self.loops.last().map_or(0, |frame| frame.index_loans);
+        for receiver in self.index_receivers.iter().rev() {
+            let super::super::IndexReceiver::ElementRead { first_loan } = *receiver else {
+                break;
+            };
+            if !(boundary..=first).contains(&first_loan) {
+                break;
+            }
+            first = first_loan;
+        }
+        let loans = self.index_receiver_loans.split_off(first);
+        self.end_index_receiver_loans(&loans, span)?;
+        let result = lower(self);
+        self.index_receiver_loans.extend(loans);
+        if result? != Lowered::Diverged {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(())
+    }
+
+    /// Only sequential blocks inherit an exit from their statements. Use a
+    /// loop's own exit fact and never inspect a nested callable's body.
+    fn branch_exits(&self, id: StatementId, body: &Statement) -> bool {
+        match body {
+            Statement::Block { elements } | Statement::ControlBody { elements } => {
+                let statements = self.inputs.parsed.ast().statements();
+                elements.iter().any(|&child| {
+                    statements
+                        .get(child)
+                        .is_ok_and(|node| self.branch_exits(child, node.payload()))
+                })
+            }
+            _ => self.inputs.statement_falls_through(id) == Some(false),
+        }
+    }
+}
 
 pub(in super::super) fn index_if_entry_drops(
     inputs: &super::super::RefineInputs<'_>,

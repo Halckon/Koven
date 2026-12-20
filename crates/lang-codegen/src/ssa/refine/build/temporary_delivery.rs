@@ -60,6 +60,27 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    /// Grouping may register several names for one slot. Keep the exact frontend owner
+    /// until the corresponding drop or delivery consumes it.
+    pub(super) fn clear_temporary_group_aliases(
+        &mut self,
+        mut source: ExpressionId,
+        owner: UnitExpressionId,
+        slot: Slot,
+    ) -> Result<(), LoweringError> {
+        loop {
+            let id = self.unit(source);
+            if id != owner && self.temporaries.get(&id) == Some(&slot) {
+                self.temporaries.remove(&id);
+            }
+            let (Expression::Group { expression }, _) = self.node(source)? else {
+                break;
+            };
+            source = expression;
+        }
+        Ok(())
+    }
+
     /// A recorded temporary now lives in `slot` (its adapted value).
     pub(super) fn repoint_temporary(&mut self, mut expression: ExpressionId, slot: Slot) {
         if let Some(recorded) = self.temporaries.get_mut(&self.unit(expression)) {

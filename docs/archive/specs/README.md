@@ -1,18 +1,21 @@
 # 完成 Specs
 
 - [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
-
 - [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
-
 - [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
-
 - [SPEC-1045](1045-net3-resolve-timeout.md)：NET3 主机名解析超时；带时限 `SocketAddr.resolve` 与 `connectHost` 解析段共用截止时间（Guide v0.99，PR #930）。
+- [SPEC-1051](1051-nullable-string-when.md)：可空 String 的多分支 when 与比较清理。
+- [SPEC-1050](1050-view-map-initializer.md)：同步列表初始化器中的 View.map 与视图捕获边界。
+- [SPEC-1047](1047-v1-value-and-io.md)：可空标量相等、文件写入错误、浮点进程入口和运行目录的定向验收。
+- [SPEC-1044](1044-net3-remaining-timeouts.md)：区间读写、connectHost 与 UDP 发送时限及输入错误优先级。
+- [SPEC-0360](0360-string-when-refinement.md)：String when 的字面量消费、p41 与混合调用清理。
+- [SPEC-0357](0357-string-when-ownership-facts.md)：String subject 的 Unit 清理事实与 21 项双宿主复核。
 
-- [SPEC-1044](1044-net3-remaining-timeouts.md)：NET3 剩余超时重载；区间读写、`connectHost` 与 UDP 发送的八个带时限重载（Guide v0.98，PR #928）。
-
-- [SPEC-1034](1034-net3-timeouts-runtime.md)：NET3 socket 超时运行时、七个公开带时限重载与 `NetErrorKind.TimedOut`（Guide v0.97，PR #913、#921、#923）。
-
-- [SPEC-1031](1031-net3-udp-connect-range-write.md)：NET3 已连接 UDP `ConnectedUdpSocket` 与半开区间读写（Guide v0.94，PR #913）。
+- [SPEC-1034](1034-net3-timeouts-runtime.md)：socket 时限、非阻塞等待和两宿主超时验证。
+- [SPEC-1031](1031-net3-udp-connect-range-write.md)：已连接 UDP 与区间读写，双宿主、IPv6、macOS 泄漏与 Kani 证据。
+- [SPEC-0805](0805-preview-offline-verification.md)：双宿主 Preview 归档与独立安装的离线核验。
+- [SPEC-0750](0750-formal-release-lifecycle-gate.md)：正式候选必须包含两个宿主的版本管理前后状态。
+- [SPEC-0291](0291-readonly-map-construction.md)：只读 Map 插入序存储与消费移交，六份泛型实参源码通过双宿主的两种入口。
 
 - [SPEC-1022](1022-e3-loop-borrow-locals-native.md)：E3 循环体内借用局部（R-loop）的 native lowering；消费前端已发布所有权事实放通细化层准入，保持既有 no-carry 路径不变。
 
@@ -295,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 650 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 895 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1134,3 +1137,41 @@
 - [SPEC-1040](1040-ownership-shadow-mutating-capture-exclusive-uses.md)：可变捕获在 lambda 体内的独占借用与字段/下标写入投影
 - [SPEC-1041](1041-ownership-shadow-immutable-and-shared-capture-assign.md)：不可变或共享捕获槽在 lambda 体内的直接赋值投影
 - [SPEC-1042](1042-ownership-shadow-copyable-index-and-copy-destructure.md)：Copyable 跟踪槽只读下标与 Copy 模式结构解构投影
+- [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
+- [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
+- [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力
+- [SPEC-1056](1056-v1-result-exits.md)：调用与遍历中的 Result 提前退出
+- [SPEC-1060](1060-v1-nullable-conversion-elvis.md)：浮点与码点转换的可恢复回退
+- [SPEC-1059](1059-v1-temporary-parent-field.md)：临时父对象字段的安全读取
+- [SPEC-1057](1057-v1-nullable-string-narrowing.md)：可空字符串多分支匹配中的非空读取
+- [SPEC-1063](1063-v1-nullable-box-fields.md)：Box 只读载荷的可空字段读取
+- [SPEC-1069](1069-v1-concrete-enum-field-equality.md)：值类中已具现枚举字段的等值上界
+- [SPEC-1065](1065-v1-method-result-arguments.md)：实例方法共享实参中的连续 Result 传播
+- [SPEC-1062](1062-v1-unit-map-input.md)：顺序集合中的 Unit 元素与同步调用
+- [SPEC-1067](1067-v1-thread-capture-shadow.md)：跨线程移动闭包的捕获能力影子判定
+- [SPEC-1072](1072-v1-nullable-unit-element-writes.md)：顺序集合的可空 Unit 元素写入
+- [SPEC-1071](1071-v1-nested-scalar-elvis.md)：可空标量的嵌套 Elvis 回退
+- [SPEC-1075](1075-v1-optional-equatable-fields.md)：含可空值类或枚举字段的等值上界
+- [SPEC-1076](1076-v1-optional-value-projection.md)：值类中可空名义字段的只读投影
+- [SPEC-1077](1077-v1-unit-by-value-call.md)：同步函数值的按值 Unit 参数
+- [SPEC-1074](1074-v1-result-in-map-iteration.md)：Map 借用遍历中的 Result 传播
+- [SPEC-1082](1082-v1-borrowed-nullable-class-when.md)：共享可空普通类形参的 when 分支读取
+- [SPEC-1084](1084-v1-move-closure-unit-borrow.md)：移动闭包的共享 Unit 实参
+- [SPEC-1087](1087-v1-returned-scalar-elvis.md)：显式返回中的可空标量形参回退
+- [SPEC-1081](1081-v1-temporary-method-propagation.md)：临时接收者的共享方法实参传播
+- [SPEC-1085](1085-v1-list-form-value-snapshots.md)：构造、下标和表达式保留已求值的副本
+- [SPEC-1090](1090-nullable-unit-constructor-fields.md)：名义构造中的可空 Unit 字段
+- [SPEC-1091](1091-v1-enum-equatable-bounds.md)：枚举的直接比较与 Equatable 上界
+- [SPEC-1092](1092-v1-nested-get-or-null.md)：可空标量回退链中的顺序容器查询
+- [SPEC-1095](1095-nullable-unit-assertion.md)：可空 Unit 与可复制集合元素的非空断言
+- [SPEC-1096](1096-v1-named-string-selector.md)：可空字符串匹配中的具名比较值
+- [SPEC-1099](1099-v1-owned-nullable-class-fields.md)：自有可空类主体在非空分支读取字段
+- [SPEC-1100](1100-v1-terminating-assertion-operands.md)：非空断言操作数提前退出
+- [SPEC-0935](0935-enum-payload-consume.md)：MoveOnly enum 的消费式匹配
+- [SPEC-1101](1101-v1-temporary-clone-arguments.md)：后续实参提前退出时归还 clone 结果的借用
+- [SPEC-1102](1102-v1-diverging-move-only-element-index.md)：下标提前退出时保留 MoveOnly 元素
+- [SPEC-0567](0567-v1-release-evidence.md)：v1 双宿主验收证据首片
+- [SPEC-1108](1108-v1-enum-floating-payload-equality.md)：直接携带浮点数的 Copyable 枚举判等
+- [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
+- [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
+- [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出

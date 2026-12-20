@@ -65,7 +65,7 @@ impl Builder<'_, '_> {
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         // Guide: the RHS is evaluated before the old value is dropped and replaced.
-        let Some(replacement) = self.required(value)? else {
+        let Some(replacement) = self.required_element(value)? else {
             let replaced =
                 self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
             self.finish_drops(&replaced);

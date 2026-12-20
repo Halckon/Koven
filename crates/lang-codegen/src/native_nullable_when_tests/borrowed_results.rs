@@ -1,6 +1,72 @@
 use crate::native_tests::{boxed_enum_tests::assert_success, emit_link_and_run};
 
 #[test]
+fn owned_nullable_class_when_field_preserves_resources_until_replacement_or_transfer() {
+    use crate::native_tests::boxed_enum_tests::{lower_to_llvm, run_counted_allocations_in_order};
+    let source = r#"class Item(val id: Int) { deinit() { println("drop") } }
+fun inspect(own x: Item?): Int = when (x) { null -> 0; else -> x.id }
+fun take(own x: Item) { println("take") }
+fun entry() {
+    val held: Item? = Item(5)
+    val n = when ((held)) { null -> 0; else -> ((held)).id }
+    if (n == 5) println("held")
+    var current: Item? = Item(7)
+    val first = when (current) { null -> 0; else -> current.id }
+    if (first == 7) println("first")
+    current = null
+    val empty = when (current) { null -> 0; else -> current.id }
+    if (empty == 0) println("empty")
+    if (inspect(null) == 0) println("absent")
+    if (inspect(held) == 5) println("moved")
+    val last: Item? = Item(9)
+    when (last) {
+        null -> println("unexpected")
+        else -> { val id = last.id; if (id == 9) println("read"); take(last) }
+    }
+}
+"#;
+    let llvm = lower_to_llvm("owned-class-when.ko", source);
+    // Reads preserve all three owners until replacement, transfer of the
+    // entire nullable, or extraction of the present value in that same arm.
+    let run = run_counted_allocations_in_order(&llvm, &[1, 0, 2]);
+    assert_success(
+        &run,
+        b"held\nfirst\ndrop\nempty\nabsent\ndrop\nmoved\nread\ntake\ndrop\n",
+    );
+}
+
+#[test]
+fn borrowed_nullable_class_when_preserves_the_callers_owners() {
+    use crate::native_tests::boxed_enum_tests::{lower_to_llvm, run_counted_allocations_in_order};
+    let source = r#"class Item(val id: Int) { deinit() { println("drop") } }
+fun make(k: Int): Item? {
+    println("make")
+    if (k == 0) return null
+    return Item(k)
+}
+fun read(x: Item): Int { println("read"); return x.id }
+fun inspect(x: Item?): Int = when ((x)) { null -> 0; else -> read((x)) }
+fun field(x: Item?): Int {
+    when (x) { null -> return 0; else -> return (x).id }
+}
+fun entry() {
+    val held = make(5)
+    if (inspect(make(0)) == 0) println("empty")
+    if (inspect(make(4)) == 4) println("temporary")
+    if (field(held) == 5) println("named")
+    if (inspect(held) == 5) println("again")
+}
+"#;
+    let llvm = lower_to_llvm("borrowed-class-when.ko", source);
+    // The second allocation is temporary. The first must survive both reads.
+    let run = run_counted_allocations_in_order(&llvm, &[1, 0]);
+    assert_success(
+        &run,
+        b"make\nmake\nempty\nmake\nread\ndrop\ntemporary\nnamed\nread\nagain\ndrop\n",
+    );
+}
+
+#[test]
 fn borrowed_nullable_string_result_supports_presence_and_narrowed_reads() {
     let source = r#"fun view(borrow a: String?): borrow String? from a = a
 fun selected(borrow original: String?, enabled: Boolean): Boolean {

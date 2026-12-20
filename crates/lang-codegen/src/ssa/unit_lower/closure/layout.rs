@@ -181,11 +181,9 @@ pub(in crate::ssa) fn declare(
                     ParameterMode::Borrow | ParameterMode::Inout
                 )
                     && super::super::type_lower::is_supported_storage_type(typed, concrete);
-                if (!supported_value
+                if !supported_value
                     && !supported_storage_borrow
-                    && typed.copyability(concrete) != Copyability::Copyable)
-                    || (parameter.mode() == ParameterMode::Borrow
-                        && builtin_type(typed, concrete) == Some(BuiltinType::Unit))
+                    && typed.copyability(concrete) != Copyability::Copyable
                 {
                     return Err(lowering_error(
                         LoweringErrorKind::UnsupportedNode,
@@ -734,20 +732,13 @@ pub(in crate::ssa) fn declare(
                         capture_layout::shared_capture_storage(module, ty, span)?,
                     ),
                 };
-                // Range metadata never lives in a closure environment, owned or shared:
-                // refuse the capture here instead of failing the final type verifier.
-                let range = |id| {
-                    matches!(
-                        module.type_kind(id),
-                        Some(crate::ssa::model::SsaTypeKind::RangeView { .. })
-                    )
-                };
-                if range(ty)
-                    || matches!(
-                        module.type_kind(storage),
-                        Some(crate::ssa::model::SsaTypeKind::SharedReference { target })
-                            if range(*target)
-                    )
+                // A shared slot refers to the caller's descriptor. Never store the View itself.
+                if matches!(
+                    module.type_kind(ty),
+                    Some(crate::ssa::model::SsaTypeKind::RangeView { .. })
+                ) && (enclosing.is_some()
+                    || mode != SsaCaptureMode::Shared
+                    || !capture_layout::range_initializer(typed, parsed, instance, *capture))
                 {
                     return Err(lowering_error(
                         LoweringErrorKind::UnsupportedNode,

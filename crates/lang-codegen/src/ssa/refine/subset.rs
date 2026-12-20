@@ -26,6 +26,7 @@ mod safe_call;
 mod safe_extension_property;
 mod safe_member;
 mod scalar_text;
+mod scoped_transfer;
 mod selected_string_output;
 mod when_control;
 mod while_route;
@@ -69,7 +70,8 @@ struct Checker<'i, 'a> {
     /// Local bindings holding a concrete callable owner (function pointer or closure).
     callables: BTreeSet<UnitSymbolId>,
     shared_capture_bindings: BTreeMap<UnitSymbolId, UnitExpressionId>,
-    callback_transfer_drops: BTreeMap<
+    /// Exact (exit, owner) pairs for callback and iteration temporaries.
+    scoped_transfer_drops: BTreeMap<
         (UnitExpressionId, UnitExpressionId),
         lang_frontend::ownership_checking::UnitDropFact,
     >,
@@ -118,7 +120,10 @@ struct Checker<'i, 'a> {
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
     borrowed_cases: Vec<super::borrowed_box::Case>,
-    string_when_reads: BTreeSet<UnitExpressionId>,
+    /// Name references already checked as non-consuming reads of a When view.
+    when_view_reads: BTreeSet<UnitExpressionId>,
+    /// Multi-arm String matches grant access only to checked shared arguments.
+    string_when_arguments: BTreeSet<UnitExpressionId>,
 }
 
 fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> (bool, bool) {
@@ -134,7 +139,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeMap::new(),
-        callback_transfer_drops: BTreeMap::new(),
+        scoped_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
@@ -159,7 +164,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
-        string_when_reads: BTreeSet::new(),
+        when_view_reads: BTreeSet::new(),
+        string_when_arguments: BTreeSet::new(),
     };
     if let RefineBody::Lambda(parent) = &inputs.body
         && parent.environment.is_some()
@@ -456,7 +462,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         storage_free_nulls: BTreeSet::new(),
         callables: BTreeSet::new(),
         shared_capture_bindings: BTreeMap::new(),
-        callback_transfer_drops: BTreeMap::new(),
+        scoped_transfer_drops: BTreeMap::new(),
         named_callable_backings: BTreeMap::new(),
         callable_ssa_types: BTreeMap::new(),
         branch_form: BTreeSet::new(),
@@ -481,7 +487,8 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         borrowed_cases: Vec::new(),
-        string_when_reads: BTreeSet::new(),
+        when_view_reads: BTreeSet::new(),
+        string_when_arguments: BTreeSet::new(),
     }
 }
 

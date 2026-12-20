@@ -1,14 +1,14 @@
 # SPEC-0805：接通双宿主 Preview 归档离线验收
 
-> **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：从主干核对两宿主 Preview 包及独立安装回执 · **唯一真源**：本片的迁移范围与验收
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：从主干核对两宿主 Preview 包及独立安装回执 · **唯一真源**：本片的迁移范围与验收
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 6 |
 | 基点 | `ae329ae25ac2f08a2c4b82f64d23bd47a553fb88` |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0272](../../archive/specs/0272-preview-candidate-package.md)、[SPEC-0345](../../archive/specs/0345-preview-version-manager.md)、[SPEC-0567](0567-v1-release-evidence.md) |
+| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0345](0345-preview-version-manager.md)、[SPEC-0567](0567-v1-release-evidence.md) |
 
 ## 合同
 
@@ -74,3 +74,10 @@ Linux 安装与离线复核共享同一个 `ldd` 解析器，每个依赖名称�
   修订后，两端各自退出 1，stdout 为空，诊断包含对应宿主与无效路径原因。
 - 原始两宿主包与回执仍生成逐字节相同的 3425 字节回执。定向 Python 测试覆盖双宿主回执中的 NUL、
   其他不完整回执和 Linux 实际加载路径。验收沿用已留存的归档与命令回执。
+
+## 同次双宿主归档复验
+
+从 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 下载 `c073a0695` 的两份 Preview 包和两份独立安装记录。
+`python3 scripts/check_preview_release.py` 按两宿主原件核查包、示例、实际加载依赖与各 12 条命令，
+退出 0，回执 SHA-256 为 `1d22f92d329378611dc7a8112b22bfec8c5df9f49fea305fdc0c94fdac3e7301`。
+同提交 Actions 来源与四开关结果见[联合核验](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。本项覆盖离线验收，正式发布另计。

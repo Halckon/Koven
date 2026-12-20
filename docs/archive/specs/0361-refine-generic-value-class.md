@@ -13,7 +13,7 @@
 | 分支 | `feature/spec-0361-refine-generic-value-class` |
 | 前置 | [SPEC-0359](0359-refine-rc.md)、[ADR-0028](../../adr/accepted/0028-frontend-generic-body-type-normalization.md)、[ADR-0032](../../adr/accepted/0032-ownership-refinement-layer.md) |
 | 阻塞项 | 无 |
-| 编号 | 原在分支内编号 0360，合并 main 时与 [SPEC-0360 String when refinement](../../specs/active/0360-string-when-refinement.md) 冲突，改为 0361 |
+| 编号 | 原在分支内编号 0360，合并 main 时与 [SPEC-0360 String when refinement](0360-string-when-refinement.md) 冲突，改为 0361 |
 | 语言语义变更 | 否 |
 
 ## 1. Goal

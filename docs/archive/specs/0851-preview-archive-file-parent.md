@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | done |
 | 所属 Phase | 6 |
-| 前置 Spec | [SPEC-0805](../../specs/active/0805-preview-offline-verification.md) |
+| 前置 Spec | [SPEC-0805](0805-preview-offline-verification.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 归档 manifest 与 tar 成员全部能对账时，仍须确认常规文件没有占用其他成员所需的父目录。

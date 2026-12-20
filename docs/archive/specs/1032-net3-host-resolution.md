@@ -284,3 +284,19 @@ macOS job 156152684049）。
 | CI 步骤「Controlled hosts resolution (SPEC-1032, macOS)」：同一解析测试 | 通过 | macos-15；`dscacheutil` 与 koven 解析顺序均为 [127.0.0.1, 127.0.0.3] |
 | 同一步：平分时限测试 | 跳过 | macos-15 上 backlog 满不让 connect 卡住，测试打印原因后跳过；平分只在 Linux 有实测 |
 
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 与 [Linux x86_64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690827) 的 `addrinfo_layout_and_eai_codes_match_the_host_headers`、
+`net_resolve::` 双入口两项和 `net_resolve_programs_export_verified_sanitizer_ir` 通过。
+macOS 的 `net_resolve_leaks` 实测通过。仅有测试名与状态不能还原宿主解析器配置及地址顺序，
+受控 hosts 或 DNS 路径亦未据此验收。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。
+
+### 本机回环补验
+
+macOS arm64 以 AF_UNSPEC、SOCK_STREAM 和 flags 0 调用 `getaddrinfo`，本次 localhost 先返回
+`::1` 再返回 `127.0.0.1`。以 `net_resolve_programs.rs` 的 LOCALHOST 增加逐项输出，两个入口
+均为 `[::1]:8080`、`127.0.0.1:8080`，100 轮通过。NUMERIC、CONNECT_HOST 的原语料在两种入口
+另有 4 次运行符合各自期望。顺序只描述这台宿主，受控 hosts 和 DNS 路径未覆盖。

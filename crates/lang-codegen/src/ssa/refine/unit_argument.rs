@@ -1,23 +1,39 @@
-//! Admission of a completed direct Unit operand.
+//! Admission of a completed Unit operand on an ordinary call.
 use super::*;
 
 impl RefineInputs<'_> {
-    pub(super) fn direct_unit_argument(
+    pub(super) fn completed_unit_argument(
         &self,
         call: &lang_frontend::type_checking::UnitCallDescriptor,
         argument: UnitExpressionId,
         parameter: UnitTypeId,
+        mode: ParameterMode,
     ) -> bool {
-        self.typed.types().get(parameter) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        // Unit? uses the ordinary nullable adapter after materializing its Unit payload.
+        let payload = match self.typed.types().get(parameter) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => parameter,
+        };
+        mode != ParameterMode::Inout
+            && self.typed.types().get(payload) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
             && self
                 .typed
                 .expression_type(argument)
                 .and_then(|ty| self.concrete(ty))
-                == Some(parameter)
-            && matches!(
-                call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            )
+                == Some(payload)
             && self.owned.call_argument_completed(argument)
+            && match call.target() {
+                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_) => self
+                    .source_plan
+                    .call_site(self.source_token, call.expression())
+                    .is_some_and(|site| {
+                        self.owned.call_may_dispatch(call.expression())
+                            == Some(site.dispatch_key().is_some())
+                    }),
+                UnitCallTarget::FunctionValue => {
+                    self.owned.call_may_dispatch(call.expression()).is_some()
+                }
+                UnitCallTarget::External(_) => false,
+            }
     }
 }

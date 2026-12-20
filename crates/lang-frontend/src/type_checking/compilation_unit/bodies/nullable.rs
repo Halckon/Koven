@@ -8,6 +8,7 @@ pub struct UnitNonNullUseDescriptor {
     symbol: UnitSymbolId,
     declared_type: UnitTypeId,
     narrowed_type: UnitTypeId,
+    string_when_subject: Option<UnitExpressionId>,
 }
 
 impl UnitNonNullUseDescriptor {
@@ -16,12 +17,14 @@ impl UnitNonNullUseDescriptor {
         symbol: UnitSymbolId,
         declared_type: UnitTypeId,
         narrowed_type: UnitTypeId,
+        string_when_subject: Option<UnitExpressionId>,
     ) -> Self {
         Self {
             expression,
             symbol,
             declared_type,
             narrowed_type,
+            string_when_subject,
         }
     }
 
@@ -47,6 +50,12 @@ impl UnitNonNullUseDescriptor {
     #[must_use]
     pub const fn narrowed_type(self) -> UnitTypeId {
         self.narrowed_type
+    }
+
+    /// 多分支 String? 的 else 中仍与本次读取同代的具名主体（去括号）。
+    #[must_use]
+    pub const fn string_when_subject(self) -> Option<UnitExpressionId> {
+        self.string_when_subject
     }
 }
 

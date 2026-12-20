@@ -332,10 +332,19 @@ pub(super) struct TemporaryDirectory(Option<PathBuf>);
 
 impl TemporaryDirectory {
     pub(super) fn create() -> io::Result<Self> {
+        Self::reserve("koven-project-run")
+    }
+
+    pub(super) fn create_single_run() -> io::Result<Self> {
+        Self::reserve("koven-run")
+    }
+
+    /// PID 可能复用，只有本次成功创建的目录才归当前命令清理。
+    fn reserve(prefix: &str) -> io::Result<Self> {
         let max_attempts = lang_cli_kernel::temp_dir_retry::TEMP_DIR_MAX_ATTEMPTS;
         for attempt in 0..max_attempts {
             let path = std::env::temp_dir().join(format!(
-                "koven-project-run-{}-{}",
+                "{prefix}-{}-{}",
                 std::process::id(),
                 NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
             ));
@@ -569,6 +578,17 @@ mod tests {
         assert_eq!(fs::read_dir(&directory).expect("read directory").count(), 0);
 
         fs::remove_dir_all(directory).expect("clean artifact test directory");
+    }
+
+    #[test]
+    fn single_run_directory_is_private_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = super::TemporaryDirectory::create_single_run().unwrap();
+        let path = directory.path().to_path_buf();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "group and other must have no access");
+        drop(directory);
+        assert!(!path.exists());
     }
 
     #[test]

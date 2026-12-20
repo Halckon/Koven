@@ -140,6 +140,44 @@ fn v1_programs_export_verified_sanitizer_ir() {
 }
 
 #[test]
+fn process_result_float_reuses_interpolation_formatter_only_on_err() {
+    let temporary = TestDirectory::create();
+    let directory = temporary.join("float-result");
+    fs::create_dir(&directory).unwrap();
+    export_unit_ir(
+        &directory,
+        "float-result",
+        "single",
+        "main.ko",
+        r#"fun main(): Result<Unit, Float> {
+    val value = 0.1f
+    println("${value}")
+    return Err(value)
+}
+"#,
+        ExportKind::Ordinary,
+    );
+    let context = Context::create();
+    let raw = fs::read(directory.join("raw.ll")).unwrap();
+    let buffer = MemoryBuffer::create_from_memory_range_copy(&raw, "float-result");
+    let module = context.create_module_from_ir(buffer).unwrap();
+    let calls = super::calls(&module, "koven.float.display");
+    assert_eq!(
+        calls.len(),
+        2,
+        "interpolation and Result share one formatter"
+    );
+    let wrapper = module.get_function("main").unwrap();
+    let mut wrapper_calls = calls.iter().filter(|(caller, _)| *caller == wrapper);
+    let (_, call) = wrapper_calls.next().expect("Result formatter call");
+    assert!(wrapper_calls.next().is_none());
+    assert_eq!(
+        call.get_parent().unwrap().get_name().to_bytes(),
+        b"result.err"
+    );
+}
+
+#[test]
 fn v1_run_ok_probe_batch_exports_verified_ir() {
     let temporary = TestDirectory::create();
     let (directory, selection) = match std::env::var_os("KOVEN_SANITIZER_RUN_OK_ARTIFACTS") {

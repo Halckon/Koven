@@ -1,6 +1,6 @@
 # #896 Linux fd 严格验收（26 个原本 × 双入口）
 
-> **性质**：验收记录，非规范 · **状态**：完成（52/52 通过） · **日期**：2026-12-18 · **基线**：main `d01aad7a5`（含 #896 `de288bb44`） · **读取时机**：核对 #896、[SPEC-0943](../archive/specs/0943-conditional-resource-observation.md)、[SPEC-0935](../specs/active/0935-enum-payload-consume.md) 与 [SPEC-0927](../archive/specs/0927-net0-socket-owner-adapter.md) 的 Linux 描述符证据时 · **唯一真源**：本页与同名目录下的脚本、逐行结果和语料哈希
+> **性质**：验收记录，非规范 · **状态**：完成（52/52 通过） · **日期**：2026-12-18 · **基线**：main `d01aad7a5`（含 #896 `de288bb44`） · **读取时机**：核对 #896、[SPEC-0943](../archive/specs/0943-conditional-resource-observation.md)、[SPEC-0935](../archive/specs/0935-enum-payload-consume.md) 与 [SPEC-0927](../archive/specs/0927-net0-socket-owner-adapter.md) 的 Linux 描述符证据时 · **唯一真源**：本页与同名目录下的脚本、逐行结果和语料哈希
 
 日期：2026-12-18（SGT）。结论：**52/52 通过**。每个 socket/accept 描述符代际恰好一次 `close() = 0`，零泄漏，零重复关闭，零 close 失败，无 dup；s3、s4、s5 的关闭次序与源码语义一致；输出全部是成功路径，stderr 为空。
 

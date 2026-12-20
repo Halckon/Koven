@@ -1,8 +1,10 @@
+import koven.concurrent.*
+
 fun main(): Unit {
     val worker: Thread<Int> = thread(move {
         return 1
     })
     val result = worker.join()
-    println(result)
-    println(worker.join())
+    println("${result}")
+    println("${worker.join()}")
 }

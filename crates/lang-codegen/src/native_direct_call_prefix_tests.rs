@@ -892,6 +892,37 @@ fn ordinary_direct_prefix_scope_negatives_keep_exact_call_rejections() {
 }
 
 #[test]
+fn clone_argument_frees_each_copy_before_the_original_on_returns_and_loop_exits() {
+    use crate::native_tests::boxed_enum_tests::{
+        assert_success, lower_to_llvm, run_counted_allocations_in_order,
+    };
+
+    let llvm = lower_to_llvm(
+        "clone-argument.ko",
+        r#"
+fun read(text: String, n: Int) { println(text) }
+fun stop() { read("unreached".clone(), return) }
+fun visit(s: String, flag: Boolean) { read(((s.clone())), if (flag) return else 7) }
+fun entry() {
+    val s = "he" + "ld"
+    stop()
+    visit(s, true)
+    visit(s, false)
+    var first = true
+    loop {
+        if (first) { first = false; read(s.clone(), continue) }
+        read(s.clone(), break)
+    }
+    println(s)
+}
+"#,
+    );
+    // Each of the five calls creates one independent copy. Only one dispatches.
+    let output = run_counted_allocations_in_order(&llvm, &[1, 2, 3, 4, 5, 0]);
+    assert_success(&output, b"held\nheld\n");
+}
+
+#[test]
 fn direct_call_with_early_argument_return_contributes_no_value_to_the_branch() {
     let output = emit_link_and_run(
         "direct-call-bottom-value.ko",

@@ -23,6 +23,11 @@ fn build_driver() -> (TestDirectory, PathBuf) {
     let llvm = context.create_module("net-timed");
     crate::llvm::configure_module(&llvm, &triple, &machine);
     let runtime = NetRuntime::define(&context, &llvm, context.i64_type()).expect("net runtime");
+    // 只拦截生成代码的 close，驱动自己的清理仍直接调用宿主。
+    llvm.get_function("close")
+        .expect("host close declaration")
+        .as_global_value()
+        .set_name("koven_test_host_close");
     let exported = [
         ("koven_test_deadline", runtime.deadline),
         ("koven_test_tcp_open", runtime.tcp_open),
@@ -102,6 +107,12 @@ fn run_modes(modes: &[&str]) {
 #[test]
 fn deadline_saturates_and_the_listener_is_non_blocking() {
     run_modes(&["deadline", "listener"]);
+}
+
+/// SPEC-0927：实际 close 成功与模拟 EINTR 各走一次同一 helper，失败时也不能重试。
+#[test]
+fn listener_close_calls_host_once_even_on_eintr() {
+    run_modes(&["close", "close-eintr"]);
 }
 
 #[test]

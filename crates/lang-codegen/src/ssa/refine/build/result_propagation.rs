@@ -4,9 +4,14 @@ use std::collections::BTreeSet;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{UnitDropPoint, UnitDropTarget},
+    ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction as Action, UnitIterationExitKind,
+        UnitIterationExitPlan, UnitLoanTarget,
+    },
     source::Span,
-    type_checking::{UnitResultPropagationDescriptor, UnitTypeId},
+    type_checking::{
+        IterationProvider, UnitExpressionId, UnitResultPropagationDescriptor, UnitTypeId,
+    },
 };
 
 use super::{Builder, IndexReceiver, Lowered};
@@ -110,14 +115,10 @@ impl Builder<'_, '_> {
         };
         let pending_receiver_state =
             !self.temporaries.is_empty() || !self.index_receiver_loans.is_empty();
-        if self
-            .loops
-            .iter()
-            .any(|frame| frame.seq_for.is_some() || frame.map_for.is_some())
+        if !self.result_exit_covers_iterations(id)
             || (pending_receiver_state
                 && !self.get_or_null_exit_covers_receivers(exit)
                 && !self.exit_covers_pending_temporaries(exit))
-            || !self.interpolation_owners.is_empty()
             || !self.result_source_loans.is_empty()
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
@@ -166,6 +167,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, span));
             }
         }
+        // return 只在失败边逆序清理插值前缀，成功边仍用原有前缀继续拼接。
         self.owner_return(expression, Some(returned), false, span)?;
         self.active_views = continuing_views;
         self.pending_call_loans = continuing_call_loans;
@@ -180,6 +182,70 @@ impl Builder<'_, '_> {
             span,
         )
         .map(Lowered::Value)
+    }
+
+    /// Ok retains the iteration loans. On Err, `finish_return_drops` consumes
+    /// the checked return plan exactly once, even across nested providers.
+    fn result_exit_covers_iterations(&self, id: UnitExpressionId) -> bool {
+        let covers = |source: Option<&UnitLoanTarget>,
+                      exits: &[UnitIterationExitPlan],
+                      finish: &[Action]| {
+            let simple_source = match source {
+                Some(UnitLoanTarget::Place(place)) => {
+                    place.is_root() && self.active_view(place.root()).is_none()
+                }
+                Some(UnitLoanTarget::Temporary(_)) => true,
+                _ => false,
+            };
+            simple_source
+                && exits.iter().any(|exit| {
+                    exit.kind() == UnitIterationExitKind::Return(id)
+                        && exit.point() == UnitDropPoint::ControlTransfer(id)
+                        && exit
+                            .actions()
+                            .windows(finish.len())
+                            .any(|part| part == finish)
+                })
+        };
+        self.loops.iter().all(|frame| {
+            let statement = frame.statement;
+            if let Some(map) = frame.map_for {
+                let Some(plan) = self.inputs.owned.map_iteration(statement) else {
+                    return false;
+                };
+                // Map has two independent component loans and no element loan.
+                let finish = [
+                    Action::EndBinding {
+                        statement,
+                        symbol: map.value_binding,
+                    },
+                    Action::EndBinding {
+                        statement,
+                        symbol: map.key_binding,
+                    },
+                    Action::FinishProvider(statement),
+                    Action::EndSource(statement),
+                ];
+                return self.borrowed.get(&map.key_binding) == Some(&map.key_loan)
+                    && self.borrowed.get(&map.value_binding) == Some(&map.value_loan)
+                    && covers(plan.source(), plan.exits(), &finish);
+            }
+            if frame.seq_for.is_none() {
+                return true;
+            }
+            let Some(plan) = self.inputs.ordinary_iteration(statement) else {
+                return false;
+            };
+            let finish = [
+                Action::EndElement(statement),
+                Action::FinishProvider(statement),
+                Action::EndSource(statement),
+            ];
+            matches!(
+                plan.descriptor().provider(),
+                IterationProvider::Sequential(_)
+            ) && covers(plan.source(), plan.exits(), &finish)
+        })
     }
 
     /// SPEC-0968 H4：失败边上每个待定的 MoveOnly 临时值（例如已形成、尚未交付给调用的

@@ -1,10 +1,10 @@
 # SPEC-0935：MoveOnly enum 的消费式匹配
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：实现或维护 enum payload 移出、subject 整体消费与其 lowering 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：实现或维护 enum payload 移出、subject 整体消费与其 lowering 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | 所属 Phase | 3（所有权）、4（SSA/native） |
 | 语言规范 | [Guide v0.77](../../guide/10-ownership-borrowing-drop.md#enum-payload-的消费式匹配)，[启用账本](../../archive/migrations/v0.77-enablement.md) |
 | 路线图 | L7 |
@@ -93,3 +93,39 @@ fun handle(own m: Msg): String = when (m) { is Msg.Text -> m.body; is Msg.Quit -
 | 脚本单测 | `unittest discover scripts/tests`：1194 项 | 1 失败 1 错误，均不涉及本分支改动：`test_ci_disk_usage` 单独运行通过（负载下偶发）；`test_ci_toolchain_image` 断言 sha256 校验输出，本机 macOS 为空，未在 main 复核 |
 | 事实损坏与槽位冲突复验（2026-12-17，macOS arm64 + LLVM 21） | `lang-frontend --lib "when_resource::tests"`（7 项，含 6 维事实损坏 `when_resource_provenance_requires_every_prior_drop_in_reverse_order`）、`lang-frontend --test ownership_structural "enum_payload_consume"`（6 项）、`lang-codegen --lib "when_resource_"`（2 项，含槽位冲突 `when_resource_prior_slots_exclude_aliases_and_duplicate_origins` 与 `when_resource_bound_result_requires_both_real_inner_exits`）、`lang-cli --test native_cli "enum_payload_consume"`（17 项，含单文件与项目双入口） | **32/32 全通过**；非 socket 编译器层事实损坏与槽位冲突守卫已落地并实证通过，仍保持 `in-progress` 待双宿主 CI 与 NET1 socket 语料复验 |
 | NET1 socket 语料 Linux fd 复验（2026-12-18，main `d01aad7a5`，含 #896） | 固定语料 26 个原本 × 单文件／项目入口逐代 `strace`：962 个描述符代际各恰好关闭一次，s3／s4／s5 关闭次序与源码一致，见 [#896 Linux fd 严格验收](../../reviews/2026-12-18-pr896-linux-fd-acceptance.md) | **52/52 通过**；macOS `leaks` 与双宿主 CI 另计 |
+
+## 双宿主补验
+
+逐名核对[主干 c073a0695 的两个宿主](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
+每端均有 `when_resource::tests::` 7 项、`enum_payload_consume::` 23 项（前端 6 项和原生 17 项），
+以及 `when_resource_prior_slots_exclude_aliases_and_duplicate_origins` 与
+`when_resource_bound_result_requires_both_real_inner_exits`，共 32 项通过。
+这一轮尚未恢复外部 A2 语料，固定输入的后续复验见下节。
+
+### 2026-12-20 复核 NET1 使用方
+
+按 [SPEC-0943 的原始清单](0943-conditional-resource-observation.md#net1-使用方的条件资源编译跟进)
+恢复[冻结输入](https://github.com/Halckon/Koven/tree/de181a391cbd008e8b61591bc47875fb6eed69a7/docs/reviews/2026-12-15-e3-blockers)。
+27 个路径逐份比对 Git blob 与 SHA-256，两个 `a2_when.ko` 同为
+`934446777e9763d5e2063f91e95037c808917789`，只执行一次。两入口各用 26 份不同源码。
+编译器取自上述 `c073a0695` [主干运行](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1)
+的 Preview 原包，安装回执、归档与编译器摘要相符。
+
+| 核查对象 | 实测 |
+|---|---|
+| [macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690719)，CLI SHA-256 前缀 `0a2e12c5224e` | 原生构建及运行 52/52，输出符合冻结预期。结束后再次核对输入身份。 |
+| [Linux x86_64 产物](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690741)，CLI SHA-256 前缀 `fe8cdfc4ecbc` | 在 ARM64 Linux 虚拟机中经 Rosetta 执行。52/52 份构建和运行输出正确。首次改变构建路径时 d0 的二进制摘要不同，产物含源码绝对路径。还原原路径后独立复编 52 份，与实际跟踪的 ELF 逐字节相同。 |
+| A2 与末尾匹配对照 | `a2_when` 显式关闭，`x2` 与 `x2w` 保留到退出；`x4` 与 `x4w` 关闭后输出 after；`y1` 先关连接再关监听器。连同 `x1`、`x3`、`x4t`，两宿主各有九份源码经两入口检查、构建、直接执行与 run 通过。 |
+| Linux 内核的网络描述符 | 原生 ARM64 strace 跟踪同一批二进制，复用原始 [fdcheck.py](https://github.com/Halckon/Koven/blob/de181a391cbd008e8b61591bc47875fb6eed69a7/docs/reviews/2026-12-15-e3-blockers/tools/fdcheck.py) 并独立逐条复核原始轨迹。538 次 socket 和 424 次 accept4 各成功关闭一次。s3、s4 的获取序号按 2、3、1、6、5、4 关闭，s3 的第 2 个在首次 accept 前关闭。s5 为 1、3、2、6、5、4，y1 为 2、1。 |
+
+冻结输入只覆盖正常网络路径。错误和保留分支见上述双宿主 32 项中的
+[资源程序与反例](../../../crates/lang-cli/tests/native_cli/enum_payload_consume.rs)，
+包括 `joined_local_result_nested_observation_preserves_both_outer_exits`、
+`terminal_result_if_cleans_the_real_retained_edge_in_both_entries` 与错误 owner 拒绝。
+未模拟内核关闭故障。Linux 专项只核对网络描述符，不能据此声称所有进程文件都关闭。
+转译环境内的 x86_64 strace 只记录了退出，未采用。仓外旧版严格解析器无法读取
+`F_GETFL` 的十六进制返回值，本次没有取得其 Linux 验收标志。上述内核轨迹独立核对，
+不作为原生 x86_64 专项、当前分支或正式发布凭证。
+
+仓外回执 SHA-256 前缀为 macOS 两入口记录 `59d27643ceab`、Linux 关闭顺序 `cf0dc015835f`、
+编译器与源码、复编产物及轨迹关联表 `dbcdaf996ec6`。

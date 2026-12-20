@@ -181,7 +181,7 @@ Map/MutableMap header 为 `{buffer, size, capacity, tombstones, first, last}`；
 | M06 | single / Resource分类对照 / Array | Resource Map / Resource V | SSA/LLVM正例：T4；更广退出native未评估；后继同M04 |
 | M07 | single/unit / remove后窄化、Borrow、!! / 无 | Map Inout；独立结果owner / String、MoveOnly、Resource V | native正例：T5；single重入不外推unit；[结果借用](map-owned-result-borrow.md) |
 | M08 | unit / M07结果Borrow返回、key内嵌调用、下标 / 无 | 独立结果owner，不是entry loan | 拒绝：T6；0299后继仍开放，0307不自动关闭 |
-| M09 | single/unit / requireValue、withValue 命中或缺失 / 无 | Shared receiver/slot / MoveOnly、Resource、可空句柄和可空标量 | 既有 native：T7、[只读 Map String](../specs/active/0291-readonly-map-construction.md)。可空标量与缺键的独立三态见 [SPEC-0870](../archive/specs/0870-nullable-scalar-map-values.md) |
+| M09 | single/unit / requireValue、withValue 命中或缺失 / 无 | Shared receiver/slot / MoveOnly、Resource、可空句柄和可空标量 | 既有 native：T7、[只读 Map String](../archive/specs/0291-readonly-map-construction.md)。可空标量与缺键的独立三态见 [SPEC-0870](../archive/specs/0870-nullable-scalar-map-values.md) |
 | M10 | single/unit / nullable旧查询、remove / 无 | get的Copyable nullable或MoveOnly V；remove的nullable V | 拒绝：T8；L0130/L0136或UnsupportedNode/Span；后继未选，不开放owned三态 |
 | M11 | single/unit / put T→T?、覆盖/null / 无 | owned、Inout / 可空句柄和可空标量 | T7 覆盖可空句柄。SPEC-0870 中 Map 条目占用与标量存在标记各自独立 |
 | M12 | single/unit / 缓存结果后再建 Map / 无 | Int?、String?、MoveOnly Packet? 槽位 | T9 核对 Int? 复用查询布局，以及 String? 和 MoveOnly Packet? 槽位的原拒绝 |

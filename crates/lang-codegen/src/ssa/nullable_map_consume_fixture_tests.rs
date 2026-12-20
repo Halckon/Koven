@@ -509,6 +509,23 @@ pub(in crate::ssa) mod refine_string_when_tests {
     }
 
     #[test]
+    fn nullable_string_when_releases_only_the_temporary_subject_on_each_path() {
+        let source = r#"fun make(s: String): String? = s + "!"
+    fun select(s: String, key: String): Unit {
+        when (make(s)) { "a!", ((key)) -> println("match"); null -> println("nil") }
+    }
+    fun main(): Unit {
+        val key = "b" + "!"
+        select("a", key)
+        select("b", key)
+        select("z", key)
+        println(key)
+    }"#;
+        // One allocation for the caller and one per subject. No clone or second evaluation.
+        counted(source, 4, b"match\nmatch\nb!\n");
+    }
+
+    #[test]
     fn body_return_break_and_continue_do_not_repeat_subject_cleanup() {
         let source = r#"fun choose(): Int {
         when ("b" + "!") { "a!" -> return 0; "b!" -> return 1 }; return 2

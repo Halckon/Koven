@@ -7,7 +7,7 @@
 | 状态 | done |
 | 所属 Phase | 4、6 |
 | 路线图 | [V3](../../roadmap/by-stage.md#p5-验收与发布) |
-| 前置 Spec | [SPEC-0567](../../specs/active/0567-v1-release-evidence.md)、[SPEC-0266](0266-native-sanitizer-wiring.md) |
+| 前置 Spec | [SPEC-0567](0567-v1-release-evidence.md)、[SPEC-0266](0266-native-sanitizer-wiring.md) |
 
 ## 合同
 

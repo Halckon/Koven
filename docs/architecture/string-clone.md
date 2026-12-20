@@ -43,6 +43,10 @@ Shared loan 的完整身份与 CallReturn 点；在 receiver 的实际规划返�
 两类表仍独立，不据此推断跨表全序。见
 [生命周期候选合批验收](../specs/active/0341-shared-lowering-core.md#139-receiver-与-stringclone-生命周期候选合批2026-11-09)。
 
+若[复制结果借给普通调用](../archive/specs/1101-v1-temporary-clone-arguments.md)，外层的实参借用从副本准备好后开始。
+后续实参提前返回、离开循环或传播错误时，按当前退出点归还外层借用，再释放副本。
+接收者的借用在 clone 返回时已经结束。
+
 ## 显式 StringClone
 
 单文件与 unit lowering 消费 typed String descriptor 和 ownership effect，核对 receiver/type/

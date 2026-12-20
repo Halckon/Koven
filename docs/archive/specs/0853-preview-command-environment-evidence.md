@@ -6,7 +6,7 @@
 |---|---|
 | 状态 | done |
 | 所属 Phase | 6 |
-| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0805](../../specs/active/0805-preview-offline-verification.md) |
+| 前置 Spec | [SPEC-0272](0272-preview-candidate-package.md)、[SPEC-0805](0805-preview-offline-verification.md) |
 | 路线图 | [V6](../../roadmap/by-stage.md#p5-验收与发布) |
 
 离线核验逐条确认四组示例的十二个命令都有字符串环境记录，并应用既有宿主加载器规则。

@@ -272,6 +272,9 @@ mod value_class_result_propagation;
 #[path = "native_cli/process_result.rs"]
 mod process_result;
 
+#[path = "native_cli/run_directory.rs"]
+mod run_directory;
+
 #[path = "native_cli/final_debug_artifacts.rs"]
 mod final_debug_artifacts;
 

@@ -7,7 +7,7 @@
 | 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
-| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.98 启用本 Spec 的八个重载，见 [v0.98 启用账本](../../archive/migrations/v0.98-enablement.md)；v0.97 的七个带时限重载与 `TimedOut` 见 [SPEC-1034](1034-net3-timeouts-runtime.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-remaining-timeouts-draft.md`（基线 main `920da6f0d`，Guide v0.97） |
+| 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.98 启用本 Spec 的八个重载，见 [v0.98 启用账本](../migrations/v0.98-enablement.md)；v0.97 的七个带时限重载与 `TimedOut` 见 [SPEC-1034](1034-net3-timeouts-runtime.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-remaining-timeouts-draft.md`（基线 main `920da6f0d`，Guide v0.97） |
 | 批准依据 | 用户 2026-12-19「开始做」：做 SPEC-1034 §4 留下的区间读写、connectHost、sendTo／send 超时。2026-12-19 09:56 SGT「按建议来」：候选稿问题 1 取 A（connectHost 一个截止时间覆盖整次调用，按剩余地址平分），问题 2 取 A（UDP 发送超时做，阻塞路径以运行时注入证明）。沿用前序候选稿决定 1–7（`Duration`、同名重载、非正时长立即 `TimedOut`、`TimedOut` 只表示调用方时限）。用户 2026-12-19 12:50 SGT「启用并合入」：Guide 取下一个空号 v0.98 启用 |
 | 前置 Spec | SPEC-1031、SPEC-1032、SPEC-1034 |
 | 前置 ADR | 无 |
@@ -93,7 +93,7 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 - [x] macOS：`net_timeout` 两入口、`net_timeout_leaks`（9 程序 0 泄漏）、runtime 注入（含 UDP 发送模式）、pf 挂起步骤中的 connectHost：CI 通过（§10）。
 - [x] Kani `verify_text_primitive_signatures_exhaustive`（标签 59、60，unwind 9）：CI 通过（§10）。
 - [x] Guide 13／15 启用：Guide v0.98（启用时 main `a590993bb` 为 v0.97，取下一个空号），冻结 v0.97 快照并登记
-      [v0.98 启用账本](../../archive/migrations/v0.98-enablement.md)（§10「启用」）。
+      [v0.98 启用账本](../migrations/v0.98-enablement.md)（§10「启用」）。
 
 ## 6. 技术方案与边界
 
@@ -170,3 +170,16 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
 |---|---|---|
 | PR #928 最终头 `4b25a9cdf` 的完整 CI | `CI Passed` 成功；`Targeted Tests (macos-15)`、`(ubuntu-26.04)`、`Scoped IPv6 Link-Local`、`F6 Kani (lang-frontend rest)` 均成功 | run 50449431367（macOS job 155666494203），2026-12-19；PR 合入 main `fbf54e6fa`（Guide v0.98）。2026-12-20 文档收尾时回填 |
+## 11. UDP 目标地址族与超时的优先级
+
+基点上，IPv4 绑定的套接字向 IPv6 地址发送时，整数组的零时限和空区间的负时限均在两个入口
+先返回 TimedOut。`UdpSocket` 现在保留绑定时的地址族，四个 `sendTo` 重载依次检查区间、端口、
+scope 与目标地址族，合法输入才进入时限判断。地址族不一致时均返回 InvalidInput。
+
+macOS arm64 的 `lang-cli --test native_cli` 定向选取 `net_timeout` 的发送、非正时限与接收，
+`net_udp`、`net_udp_ipv6`、`net_udp_datagram`、`net_range` 的 UDP 发送、
+`net_listener` 和 `net_scope` 的拒绝对照，共 33 项通过，含真实 IPv4/IPv6 回环。
+`lang-codegen --lib` 的 `net_timed_private_entries_time_out_and_keep_state` 与
+`net_timed_nonpositive_timeouts_never_reach_the_host` 通过。测试驱动记录零次读时钟、零次
+发送，两次 getsockname 均属 localAddr。`lang-std --lib` 资产检查 1 项通过。
+旧表的 Linux 与 CI 结果只属于其原始头。本次补充分支未在本地重跑 Linux。

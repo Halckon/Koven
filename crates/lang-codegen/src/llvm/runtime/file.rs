@@ -20,6 +20,8 @@ mod directory;
 mod process_exit;
 mod read_line;
 mod time;
+#[cfg(test)]
+mod write_tests;
 
 pub(crate) use process_exit::EXIT_MARKER_VARIABLE;
 
@@ -32,9 +34,6 @@ const OTHER: i32 = -5;
 pub(in crate::llvm) const ALLOCATION_FAILED: i32 = -6;
 /// 读取缓冲的初始容量；随后按需倍增，不按上限一次性分配。
 const INITIAL_CAPACITY: u64 = 64 * 1024;
-/// 描述符 write-all helper 的状态码（见 `stdout_write`）。
-const WRITE_PERMISSION_DENIED: i32 = 1;
-const WRITE_LIMIT_EXCEEDED: i32 = 2;
 
 /// 已定义的文件 helper；adapter 只经由这些函数访问宿主。
 pub(in crate::llvm) struct FileRuntime<'ctx> {
@@ -680,35 +679,23 @@ impl<'ctx> Natives<'ctx> {
             libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
             &ret,
         )?;
-        let written = self
+        let write_errno = self
             .call(
                 b,
                 descriptor_write,
                 &[descriptor.into(), bytes.into(), length.into()],
-                "written",
+                "write_errno",
             )?
             .into_int_value();
-        let is = |code: i32, name: &str| {
-            b.build_int_compare(IntPredicate::EQ, written, self.constant(code), name)
-        };
+        let succeeded =
+            b.build_int_compare(IntPredicate::EQ, write_errno, self.constant(0), "write_ok")?;
         let status = b
             .build_select(
-                is(WRITE_LIMIT_EXCEEDED, "write_limit")?,
-                self.constant(HOST_LIMIT),
-                self.constant(OTHER),
-                "write_limit_or_other",
+                succeeded,
+                self.constant(0),
+                self.classify(b, write_errno)?,
+                "write_status",
             )?
-            .into_int_value();
-        let status = b
-            .build_select(
-                is(WRITE_PERMISSION_DENIED, "write_denied")?,
-                self.constant(PERMISSION_DENIED),
-                status,
-                "write_denied_or_rest",
-            )?
-            .into_int_value();
-        let status = b
-            .build_select(is(0, "write_ok")?, self.constant(0), status, "write_status")?
             .into_int_value();
         let closed = self
             .call(b, self.close, &[descriptor.into()], "closed")?
@@ -717,8 +704,6 @@ impl<'ctx> Natives<'ctx> {
         let done = block("done");
         let close_error =
             b.build_int_compare(IntPredicate::NE, closed, self.constant(0), "close_error")?;
-        let succeeded =
-            b.build_int_compare(IntPredicate::EQ, status, self.constant(0), "succeeded")?;
         // 写入失败时保留写入错误；只有写入成功而 close 失败才报告 close 错误。
         let report_close = b.build_and(close_error, succeeded, "report_close")?;
         b.build_conditional_branch(report_close, close_failed, done)?;

@@ -40,7 +40,7 @@ def source_layout(source: Path, mode: EntryMode) -> tuple[str, int]:
     return source.name, 0
 
 
-def check_receipt(
+def check_process_observation(
     expectation: dict[str, Any],
     source: Path,
     mode: EntryMode,
@@ -49,9 +49,8 @@ def check_receipt(
     stdout: bytes,
     stderr: bytes,
     timed_out: bool,
-    witness: Sequence[RuntimeWitnessEvent] = (),
 ) -> str | None:
-    """Return a mismatch, or None for an observation that meets this case's contract."""
+    """Compare observable process behavior only. This cannot establish a runtime wait."""
     if timed_out:
         return "watchdog expired"
 
@@ -94,6 +93,27 @@ def check_receipt(
             anchor_start, anchor_end = (line, column), (line, column + len(anchor))
             if not (start < anchor_end and anchor_start < end):
                 return "diagnostic does not point at the intended expression"
+    return None
+
+
+def check_receipt(
+    expectation: dict[str, Any],
+    source: Path,
+    mode: EntryMode,
+    *,
+    returncode: int | None,
+    stdout: bytes,
+    stderr: bytes,
+    timed_out: bool,
+    witness: Sequence[RuntimeWitnessEvent] = (),
+) -> str | None:
+    """Return a mismatch, or None for an observation that meets this case's contract."""
+    mismatch = check_process_observation(
+        expectation, source, mode,
+        returncode=returncode, stdout=stdout, stderr=stderr, timed_out=timed_out,
+    )
+    if mismatch:
+        return mismatch
 
     if any(
         not isinstance(event, RuntimeWitnessEvent)

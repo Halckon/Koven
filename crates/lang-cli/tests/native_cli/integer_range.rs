@@ -2,6 +2,173 @@
 use super::{OsStr, TestDirectory, fs, run};
 
 #[test]
+fn when_keeps_the_subject_and_range_lower_bound_across_selector_writes() {
+    super::assert_both_native_entries(
+        r#"fun next(inout i: Int): Int { i = 1; return 3 }
+fun main() {
+    var i = 0
+    when (0) {
+        in i..next(&i) -> println("in")
+        else -> println("out")
+    }
+    i = 0
+    when (i) {
+        next(&i) -> println("three")
+        0 -> println("zero")
+        else -> println("other")
+    }
+    println("${i}")
+}
+"#,
+        b"in\nzero\n1\n",
+    );
+}
+
+#[test]
+fn nullable_when_keeps_the_old_subject_but_later_reads_use_the_current_value() {
+    super::assert_both_native_entries(
+        r#"fun next(inout i: Int?): Int { i = 1; return 3 }
+fun main() {
+    var i: Int? = 0
+    when (i) {
+        next(&i) -> println("three")
+        0 -> println("zero")
+        null -> println("null")
+        else -> println("other")
+    }
+    if (i == 1) println("modified")
+    when ((i)) {
+        null -> println("missing")
+        else -> {
+            println("${i + 1}")
+            i = null
+            if (i == null) println("cleared")
+        }
+    }
+}
+"#,
+        b"zero\nmodified\n2\ncleared\n",
+    );
+}
+
+#[test]
+fn nullable_when_evaluates_each_reached_selector_once_even_on_a_null_subject() {
+    super::assert_both_native_entries(
+        r#"fun next(inout i: Int?): Int { println("next"); i = 1; return 3 }
+fun main() {
+    var i: Int? = null
+    when (i) {
+        next(&i) -> println("three")
+        null -> println("null")
+        next(&i) -> println("skipped")
+        else -> println("other")
+    }
+    if (i == 1) println("modified")
+    i = 3
+    when (i) {
+        next(&i) -> println("hit")
+        next(&i) -> println("skipped")
+        else -> println("other")
+    }
+}
+"#,
+        b"next\nnull\nmodified\nnext\nhit\n",
+    );
+}
+
+#[test]
+fn nullable_when_selector_assignment_keeps_the_rechecked_binding_in_the_body() {
+    super::assert_both_native_entries(
+        r#"fun test(x: Int?): Int {
+    var i: Int? = x
+    return when (i) {
+        if (true) { i = 9; if (i == null) return 71; 3 } else return 72 -> i + 1
+        null -> 99
+        else -> 50
+    }
+}
+fun main() { println("${test(3)} ${test(null)} ${test(5)}") }
+"#,
+        b"10 99 50\n",
+    );
+}
+
+#[test]
+fn nullable_when_inout_selector_keeps_its_proof_on_match_and_miss() {
+    super::assert_both_native_entries(
+        r#"fun mutate(inout i: Int?): Int { i = 9; return 0 }
+fun test(x: Int?): Int {
+    var i: Int? = x
+    return when (i) {
+        if (mutate(&i) == 0 && i != null) 3 else return 71 -> i + 1
+        5 -> i + 1
+        null -> 99
+        else -> 50
+    }
+}
+fun main() { println("${test(3)} ${test(null)} ${test(5)}") }
+"#,
+        b"10 99 10\n",
+    );
+}
+
+#[test]
+fn nullable_when_later_conditions_and_the_null_arm_see_the_new_binding() {
+    super::assert_both_native_entries(
+        r#"fun test(x: Int?): Int {
+    var i: Int? = x
+    return when (i) {
+        if (true) { i = 9; if (i == null) return 71; 3 } else return 72 -> 40
+        i - 4 -> 555
+        null -> i + 1
+        else -> i + 2
+    }
+}
+fun main() { println("${test(3)} ${test(null)} ${test(5)} ${test(8)}") }
+"#,
+        b"40 10 555 11\n",
+    );
+}
+
+#[test]
+fn nested_nullable_when_rechecks_the_current_subject_after_a_selector_write() {
+    super::assert_both_native_entries(
+        r#"fun write(inout i: Int?): Int { i = 9; return 3 }
+fun test(x: Int?, change: Boolean): Int {
+    var i: Int? = x
+    return when (i) {
+        if (change) write(&i) else 3 -> when (i) { null -> 70; else -> i + 1 }
+        5 -> when (i) { 9 -> i + 1; else -> 71 }
+        null -> 99
+        else -> 50
+    }
+}
+fun main() { println("${test(3, true)} ${test(3, false)} ${test(5, true)}") }
+"#,
+        b"10 4 10\n",
+    );
+}
+
+#[test]
+fn nullable_when_refreshes_the_subject_proof_each_loop_iteration() {
+    super::assert_both_native_entries(
+        r#"fun loopCheck(v: Int?) {
+    var x = v
+    if (x == null) return
+    var i = 0
+    while (i < 3) {
+        when (x) { null -> println("nil"); else -> println("${x + 1}") }
+        x = i + 5
+        i = i + 1
+    }
+}
+fun main() { loopCheck(2) }
+"#,
+        b"3\n6\n7\n",
+    );
+}
+
+#[test]
 fn single_integer_range_values_and_storage_execute() {
     let directory = TestDirectory::create();
     let source = directory.join("range.ko");

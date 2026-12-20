@@ -1,17 +1,17 @@
 # SPEC-0357: String subject when 的 Unit 清理事实
 
-> **性质**：有界前端变更合同 · **状态**：in-progress · **读取时机**：实现或消费 String when 清理事实时 · **唯一真源**：本 Spec
+> **性质**：有界前端变更合同 · **状态**：done · **读取时机**：实现或消费 String when 清理事实时 · **唯一真源**：本 Spec
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P3-0357` |
 | 所属 Phase | Phase 3；Phase 4 仅未消费事实的拒绝边界 |
 | 语言规范 | [Guide v0.46](../../guide/README.md) |
 | 批准依据 | 2026-10-26 用户批准在 #183 合并后独立修复 String subject 存活期与条件临时清理事实 |
-| 前置 Spec | [0356](../../archive/specs/0356-refine-when-family.md) 的 String subject 消费缺口 |
+| 前置 Spec | [0356](0356-refine-when-family.md) 的 String subject 消费缺口 |
 | 关联 ADR | [0032](../../adr/accepted/0032-ownership-refinement-layer.md) |
-| 阻塞项 | 设计已条件性审结；生产实现与 exact PR CI 尚未完成 |
+| 阻塞项 | 原 PR 和合批 PR 的双宿主 CI 已核验，见末节 |
 | 影响范围 | Unit ownership liveness/drop planner、公开事实及最小 consumer 拒绝、真实源码事实测试 |
 | 语言语义变更 | 否 |
 
@@ -117,7 +117,7 @@ subject snapshot ABI、旧 checker 修复、大范围模块抽取、无关路线
 - [x] subject/body/when 后复用、逗号短路、Borrow 不释放；same-named candidate 是 deferred 负控。
 - [x] body Return/Break/Continue/Abort 正控；candidate 发散/transfer 为 deferred 负控，不声明动态运行证明。
 - [x] 未消费新点明确拒绝，consumer 负控不因 fallback 伪成功。
-- [ ] 精确 Draft PR head 的双宿主 CI；现有 binary String、nullable when、无 subject when 回归。
+- [x] 精确 Draft PR head 的双宿主 CI；现有 binary String、nullable when、无 subject when 回归。
 - [x] 静态 diff、定向官方 rustfmt、物理行/字节与身份检查；需要增长例外则先审阅。
 
 ### 5.1 首核路径表
@@ -213,3 +213,18 @@ label37..43（`borrow`）、typed无诊断及不可validate。不把尚无caller
 - `cargo test --locked --offline -j 4 -p lang-frontend --lib "string_when::tests"`：**1 passed, 0 failed, 0 ignored**（`real_named_inventory_rejects_missing_or_wrong_target_match_and_miss`，0.03s）
 - `cargo test --locked --offline -j 4 -p lang-codegen --lib "string_when_comparison_facts_are_explicitly_rejected_until_consumed"`：**1 passed, 0 failed, 0 ignored**（0.03s）
 - 保持 `in-progress`：待本合批 PR 双宿主 CI 通过后即可归档（0356 的 refinement 消费与 p41 原生运行仍由 0356 独立承接）。
+
+## 官方双宿主复核
+
+按合入提交的第二父提交查到 [PR 184](https://github.com/Halckon/Koven/pull/184) 的头
+`7956958af408bccc435c4638e031dfa5f3f95d1a` 对应 [CI 40387962019](https://github.com/Halckon/Koven/actions/runs/40387962019)，
+macOS、Ubuntu 的 Targeted Tests 和 CI Passed 均成功。上述复验记录已进入
+[PR 912](https://github.com/Halckon/Koven/pull/912)，头 `a39c2da27c19a02526db2e8ff7ad5fd7ef0f4271` 的
+[CI 50097865943](https://github.com/Halckon/Koven/actions/runs/50097865943) 同样通过两个宿主和 CI Passed。
+
+逐名重读[主干双宿主日志](0567-v1-release-evidence.md#主干-c073a0695-联合核验)。
+两端均有 `string_when::` 前端集成测试 19 项、清理事实拒绝单测 1 项、未消费事实拒绝测试 1 项。
+另核对 `unit_borrow_string_binary_native_preserves_complete_bytes_and_source_reuse`、
+`borrowed_nullable_string_result_narrows_inside_a_nested_short_circuit` 和
+`native_borrowed_nullable_string_survives_a_subjectless_when`。范围限此处 21 项和相邻回归。
+p41 原生证据见 [0360](0360-string-when-refinement.md)，可空主体的新增合同见 [1051](1051-nullable-string-when.md)。

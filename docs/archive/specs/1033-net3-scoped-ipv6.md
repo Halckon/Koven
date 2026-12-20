@@ -171,7 +171,7 @@ Linux 本机（无 IPv6）：
 1. [x] 端点字加宽与 runtime scope 编码、地址数组扩展 → 验证：`net_scope_faults`
 2. [x] `V6Scoped`、Display、输入检查、解码 → 验证：`net_scope`、`net_scope_faults`、`net_udp_faults`
 3. [x] connectHost 与 resolve 的配合 → 验证：`net_resolve_faults`
-4. [x] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：main `8b2ae43a5` CI（不存在接口的 errno 探针见 §5，未做）
+4. [x] 两宿主证据（Ubuntu IPv6、macOS、Kani）→ 验证：main `8b2ae43a5` CI 与 §11；不存在接口的 errno 见 §10「收尾补测（2026-12-20）」
 5. [x] Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
@@ -245,3 +245,20 @@ job 156152684000，macOS job 156152684049 的「Scoped IPv6 link-local end-to-en
 
 两处步骤里该例与链路本地往返测试都通过。
 
+## 11. 主干双宿主复核
+
+复核 [主干 CI 50457319380 attempt 1](https://github.com/Halckon/Koven/actions/runs/50457319380/attempts/1) 的 `c073a0695` 实际测试日志。
+[macOS arm64](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690725) 与 [Linux 独立 IPv6 作业](https://github.com/Halckon/Koven/actions/runs/50457319380/job/155689690716)
+中的 `net_scope_ipv6::scoped_link_local_endpoints_work_end_to_end_on_both_entries` 均实际运行通过。
+没有据此推断不存在的接口在两宿主上的 errno。
+
+[F6 Kani 50457319326](https://github.com/Halckon/Koven/actions/runs/50457319326/job/155688718411) 在同一提交核验了 `verify_text_primitive_signatures_exhaustive`（标签 0–60，展开界 9），该作业 178 项全部通过。
+
+### macOS 不存在接口的实际返回值
+
+macOS arm64 上先用接口名和编号双向核对，lo0 编号 1，编号 99 不存在。
+以 `fe80::1%1` 的 TCP 和 UDP 绑定为正对照，同一地址改为 `%99`，实际 TCP/UDP
+的 bind 和 connect 均返回 EINVAL（22）。复用 `net_scope_faults.rs` 的地址与操作构造，
+替换为本机地址、端口并在没有模拟垫片的条件下运行。单文件和项目各四项均为 InvalidInput，
+错误保留目标端点。以 `fe80::1%1` 运行 `net_scope_ipv6` 的两种入口，UDP、已连接 UDP 与 TCP
+均成功往返。该观测只覆盖这台 macOS 主机。Linux 模拟错误码仍按 §10 单列。

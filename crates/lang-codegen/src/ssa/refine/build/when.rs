@@ -101,7 +101,7 @@ impl Builder<'_, '_> {
                 matches!(
                     self.inputs.typed.types().get(ty),
                     Some(UnitTypeKind::Builtin(BuiltinType::String))
-                )
+                ) || self.inputs.is_nullable_string(ty)
             })
         });
         let subject_expression = subject
@@ -127,6 +127,17 @@ impl Builder<'_, '_> {
                 None => None,
             }
         };
+        // Selectors compare the original scalar, even if one of them rebinds
+        // the local. Keep its symbol for the existing narrowing checks.
+        if !string
+            && root.is_none()
+            && let Some(expression) = subject_expression
+            && let Some(
+                WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
+            ) = &mut subject
+        {
+            *slot = self.snapshot_binding_if_name(expression, *slot)?;
+        }
         if let Some(WhenSubject::Value(subject)) = subject {
             if let Some((true_arm, false_arm)) = self.boolean_two_arms(entries) {
                 return self.lower_boolean_two_arm_when(
@@ -138,6 +149,13 @@ impl Builder<'_, '_> {
             }
         }
         let mut continuing_temporaries = None;
+        let string_borrow = match (subject, subject_expression) {
+            (Some(WhenSubject::Value(_)), Some(name)) if string => {
+                self.inputs.string_when_else_borrow(name, entries)
+            }
+            _ => None,
+        };
+        let mut string_view = None;
         let subjectless = subject.is_none();
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
         let nullable_drops = self.nullable_when_operand_drops(subject)?;
@@ -198,18 +216,50 @@ impl Builder<'_, '_> {
                 }
                 let matched = self.body.block();
                 let next = self.body.block();
-                self.when_condition(
-                    &mut subject,
-                    root,
-                    condition,
-                    (matched, next),
-                    entry.span,
-                    string.then_some(UnitDropPoint::WhenComparisonCompleted {
-                        control,
-                        entry: index,
-                        alternative,
-                    }),
-                )?;
+                let incoming_view = string_view;
+                if let Some(borrow) = &string_borrow
+                    && matches!(condition, WhenCondition::Expression(id) if *id == borrow.null)
+                    && let Some(WhenSubject::Value(owner)) = subject
+                {
+                    let target = self.ssa_type(borrow.inner, entry.span)?;
+                    let slot = self.body.slot(EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target,
+                    });
+                    self.body.blocks[next.0].view = Some(slot);
+                    self.terminate(
+                        RTerm::NullBranch {
+                            owner,
+                            when_null: matched,
+                            when_non_null: next,
+                        },
+                        self.span(borrow.null),
+                    )?;
+                    // A borrowed String subject is its original loan, not the
+                    // child view. Keep that exact backing generation for cleanup.
+                    let borrowed_source = match self.body.slots.get(owner.0) {
+                        Some(EntityType::Value(_)) => None,
+                        Some(EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }) if self.borrowed.get(&borrow.symbol) == Some(&owner) => Some(owner),
+                        _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
+                    };
+                    string_view = Some((borrow.symbol, slot, borrowed_source));
+                } else {
+                    self.when_condition(
+                        &mut subject,
+                        root,
+                        condition,
+                        (matched, next),
+                        entry.span,
+                        string.then_some(UnitDropPoint::WhenComparisonCompleted {
+                            control,
+                            entry: index,
+                            alternative,
+                        }),
+                    )?;
+                }
                 let match_point = UnitDropPoint::WhenAlternativeMatch {
                     control,
                     entry: index,
@@ -226,6 +276,11 @@ impl Builder<'_, '_> {
                 if matched_reached {
                     let mark = self.enter(matched);
                     self.leave_unclaimed(mark, entry.span)?;
+                    // A later comparison can share a body with null. Retire the
+                    // miss-only view before entering that body or dropping its owner.
+                    if let Some((_, loan, _)) = incoming_view {
+                        self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
+                    }
                     self.drops(match_point)?;
                     intersect_temporaries(&mut matched_temporaries, &self.temporaries);
                     if selector_count == 1
@@ -309,6 +364,17 @@ impl Builder<'_, '_> {
             );
             let mark = self.enter(body);
             let case_mark = self.borrowed_cases.len();
+            if entry.else_span.is_some()
+                && let Some((symbol, slot, borrowed_source)) = string_view
+            {
+                self.active_views.push(View {
+                    symbol,
+                    slot,
+                    target: body,
+                    borrowed_source,
+                    when_scope: None,
+                });
+            }
             if let Some((case, slot)) = selected_case {
                 self.borrowed_cases.push((case, slot));
                 self.active_views.push(View {
@@ -340,7 +406,7 @@ impl Builder<'_, '_> {
             {
                 self.expected_nullable = Some(ssa_ty);
             }
-            let value = self.branch_value(entry.body)?;
+            let value = self.branch_value(entry.body, ty)?;
             self.borrowed_cases.truncate(case_mark);
             self.expected_nullable = saved_expected;
             if subjectless && value.is_some() {
@@ -664,23 +730,46 @@ impl Builder<'_, '_> {
         };
         let condition_span = self.span(condition);
         let boolean = self.boolean_type(condition_span)?;
-        let Some(candidate) = self.required(condition)? else {
-            return Ok(());
-        };
-        let operation = if completed.is_some() {
-            ROp::StringEqual {
-                left: subject,
-                right: candidate,
+        // A null selector observes the existing owner or loan. It allocates no
+        // String candidate and therefore has no comparison-completion drop.
+        let null = completed.is_some()
+            && matches!(
+                self.node(condition)?.0,
+                Expression::Literal(lang_frontend::parser::LiteralKind::Null)
+            );
+        let operation = if null {
+            match self.body.slots[subject.0] {
+                EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
+                EntityType::Loan { .. } => ROp::NullableLoanIsNull { source: subject },
+                EntityType::Place(_) => return Err(error(LoweringErrorKind::MissingFact, span)),
             }
         } else {
-            ROp::Compare {
-                operator: ComparisonOperator::Equal,
-                left: subject,
-                right: candidate,
+            let candidate =
+                if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
+                    // Observe the caller's loan. An owned read of MoveOnly String would be invalid.
+                    self.borrowed_string_loan(condition)?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, condition_span))?
+                } else {
+                    let Some(value) = self.required(condition)? else {
+                        return Ok(());
+                    };
+                    value
+                };
+            if completed.is_some() {
+                ROp::StringEqual {
+                    left: subject,
+                    right: candidate,
+                }
+            } else {
+                ROp::Compare {
+                    operator: ComparisonOperator::Equal,
+                    left: subject,
+                    right: candidate,
+                }
             }
         };
         let equal = self.value(operation, EntityType::Value(boolean), condition_span)?;
-        if let Some(completed) = completed {
+        if let Some(completed) = completed.filter(|_| !null) {
             self.drops(completed)?;
         }
         self.terminate(
@@ -840,10 +929,11 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
-        let Some(lower_bound) = self.required(operation.left().expression())? else {
-            return Ok(());
-        };
-        let Some(upper_bound) = self.required(operation.right().expression())? else {
+        let Some((lower_bound, upper_bound)) = self.required_binary_operands(
+            operation.left().expression(),
+            operation.right().expression(),
+        )?
+        else {
             return Ok(());
         };
         self.drops(UnitDropPoint::AfterExpression(self.unit(range)))?;

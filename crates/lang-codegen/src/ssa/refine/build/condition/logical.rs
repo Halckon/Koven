@@ -169,6 +169,42 @@ struct LogicalRhs {
 }
 
 impl Builder<'_, '_> {
+    /// An entered predicate whose arguments exit cannot reach the element
+    /// read. The short-circuit bypass keeps the original projection.
+    pub(super) fn required_condition_operand(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        if self.index_receiver_loans.is_empty() {
+            return self.required(expression);
+        }
+        // Required operands can retain groups and negations. Inspect their
+        // inner call's facts but always lower the original expression.
+        let nodes = self.inputs.parsed.ast().expressions();
+        let mut id = self.unit(expression);
+        while self.inputs.typed.expression_falls_through(id) == Some(false) {
+            match nodes.get(id.expression()).map(|node| node.payload()) {
+                Ok(Expression::Group { expression }) => id = self.unit(*expression),
+                Ok(Expression::Prefix {
+                    operator: PrefixOperator::Not,
+                    operand,
+                    ..
+                }) => id = self.unit(*operand),
+                Ok(Expression::Call { .. })
+                    if self.inputs.owned.call_site_was_entered(id)
+                        && self.inputs.owned.call_may_dispatch(id) == Some(false) =>
+                {
+                    self.lower_exiting_index_arm(self.span(expression), |builder| {
+                        builder.expression(expression)
+                    })?;
+                    return Ok(None);
+                }
+                _ => break,
+            }
+        }
+        self.required(expression)
+    }
+
     /// Short-circuit: Basic numbers the evaluated exit 0 and the skip 1. Const
     /// carries its own true/false edge numbering. A joined outcome keeps only
     /// borrowed nullable proofs established on every reachable path.
@@ -294,7 +330,7 @@ impl Builder<'_, '_> {
                 ..
             }
         ) {
-            let continues = self.required(left)?.is_some();
+            let continues = self.required_condition_operand(left)?.is_some();
             return self.finish_required_logical(condition, action, continues, pending);
         }
         let loan_depth = self.pending_call_loans.len();
@@ -447,7 +483,7 @@ impl Builder<'_, '_> {
                 if !continues {
                     self.unreachable_drop_scopes
                         .push(self.span(condition.right));
-                } else if self.required(condition.right)?.is_some() {
+                } else if self.required_condition_operand(condition.right)?.is_some() {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
             }

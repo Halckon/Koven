@@ -2,6 +2,42 @@
 //! 每例都经单文件与项目两个入口构建运行，逐字节断言实际的求值、插入与析构顺序，而不只比较最终 Map 内容。
 use super::assert_both_native_entries;
 
+#[test]
+fn copyable_pair_keeps_its_key_and_value_when_a_later_argument_rebinds_it() {
+    assert_both_native_entries(
+        r#"fun write(inout p: Pair<Int, Int>): Pair<Int, Int> { p = 1 to 7; return 2 to 8 }
+fun main() {
+    var p = 0 to 5
+    val xs = mapOf((p), write(&p))
+    for ((k, v) in xs) { println("${k}=${v}") }
+    p = 3 to 9
+    val ys = mutableMapOf(p, write(&p))
+    for ((k, v) in ys) { println("${k}=${v}") }
+}
+"#,
+        b"0=5\n2=8\n3=9\n2=8\n",
+    );
+}
+
+#[test]
+fn copyable_key_is_fixed_before_the_value_for_both_put_and_index_assignment() {
+    assert_both_native_entries(
+        r#"fun write(inout i: Int): Int { i = 1; return 7 }
+fun main() {
+    var i = 0
+    var xs = mutableMapOf<Int, Int>()
+    xs[i] = write(&i)
+    println("${xs.contains(0)} ${xs.contains(1)} ${i}")
+    i = 0
+    var ys = mutableMapOf<Int, Int>()
+    ys.put((i), write(&i))
+    println("${ys.contains(0)} ${ys.contains(1)} ${i}")
+}
+"#,
+        b"true false 1\ntrue false 1\n",
+    );
+}
+
 /// 实参全部从左到右求值后才插入：第三个实参的 `make 3` 先于重复键替换造成的 `drop 1`；
 /// 重复键替换值、保留首次插入位置（`a` 仍排第一），旧值析构恰一次，Map 结束时其余值各析构一次。
 #[test]

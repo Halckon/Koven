@@ -1,3 +1,4 @@
+mod container_construction;
 mod heap_fields;
 mod scalar;
 
@@ -768,44 +769,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str(", ")?;
             write_entity_id(output, EntityId::Loan(*proof))
         }
-        Operation::ContainerConstruct {
-            container,
-            elements,
-        } => {
-            output.write_str("container.construct ")?;
-            write_type_id(output, *container)?;
-            output.push('(');
-            let elements = elements
-                .iter()
-                .copied()
-                .map(EntityId::Value)
-                .collect::<Vec<_>>();
-            write_entity_ids(output, &elements)?;
-            output.push(')');
-            Ok(())
-        }
-        Operation::ContainerGenerate {
-            container,
-            length,
-            initializer,
-        } => {
-            output.write_str("container.generate ")?;
-            write_type_id(output, *container)?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*length))?;
-            write!(output, ", @f{}", initializer.index())
-        }
-        Operation::ContainerGenerateBorrowed {
-            container,
-            length,
-            initializer,
-        } => {
-            output.write_str("container.generate_borrowed ")?;
-            write_type_id(output, *container)?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Value(*length))?;
-            output.write_str(", ")?;
-            write_entity_id(output, EntityId::Loan(*initializer))
+        Operation::ContainerConstruct { .. }
+        | Operation::ContainerGenerate { .. }
+        | Operation::ContainerGenerateBorrowed { .. } => {
+            container_construction::write(output, operation)
         }
         Operation::ContainerLength { owner } => write_op(output, "container.length", &[*owner]),
         Operation::ProjectedSwap { root, loans } => {

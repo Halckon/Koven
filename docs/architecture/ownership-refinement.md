@@ -22,7 +22,7 @@ checked 运算内部原 Abort CFG 保留。signature/body/drop/loop 门仍在所
 `unit_lower` 仍有实际函数体依赖；本片不代表统一路由终态或整个目录可以删除。
 refine 的局部 type demands 按同 source identity 与 callable span 收集，不把未调用 sibling
 局部变量带入当前计划；签名/capture 与既有 Boolean/Unit 基础类型需求保留。checked 内部 CFG
-可用显式 block parameters 运输 live 标量，失败标志仍直接选择 Abort 与正常继续边。
+可用显式 block parameters 运输 live 标量，失败标志仍直接选择 Abort 与正常继续边。[按值求值](../archive/specs/1085-v1-list-form-value-snapshots.md)时，若后续操作数可能重写先前已读的局部槽，构造实参、Map 的键、按值接收者、交换与复合赋值下标、二元运算的左值先按 Copyable 规则保存副本。标量 `when` 主体和区间下界同样使用读取时的值。每次重新求值主体时清除旧窄化，同一次匹配内保留当前控制流边重新建立的证明。
 
 Map 遍历在已规划函数的实际 lowering 路径校验。旧路径在发出迭代操作前核验 provider，
 细化层核对同一条 typed 和 owned 计划及退出动作。未调用函数不再经过独立的整单元
@@ -63,8 +63,8 @@ Map-for 与已退休整数内建/Range operation 的组合以同函数的 typed 
 Copyable 非空值的可用性随 CFG 边传播，合流只保留所有入边已证实的符号。
 每条证明边定义该符号的同一逻辑槽，SSA 构造为不同入边定义建立块参数。
 赋值与写回结束当前路径上的窄化，已读取的表达式值保留求值时的结果。
-非空提取使用已登记布局对应的 `NullableTake` 或 `MapResultUnwrap`。
-前端仍负责发布非空使用事实，并核对循环回边上的写入失效。
+非空提取使用已登记布局对应的 `NullableTake` 或 `MapResultUnwrap`。[顺序容器的可复制元素](../archive/specs/1095-nullable-unit-assertion.md)先按前端记录的元素位置检查下标，再对读取结果执行 `!!`。Unit 在存在边消耗证明，只有存储时才需要实体槽。
+[断言操作数提前退出](../archive/specs/1100-v1-terminating-assertion-operands.md)时只处理操作数的求值与清理。有正常后继时仍须核对提取计划。前端仍负责发布非空使用事实，并核对循环回边上的写入失效。
 
 调用后双 Abort 的测试 oracle 按 edge arguments 与目标参数的配对位置追踪入口 owner，
 验证预期调用确实消费它，再检查调用后的边不续传其重命名身份。调用前 Abort 和其他
@@ -75,8 +75,8 @@ Copyable 非空值的可用性随 CFG 边传播，合流只保留所有入边已
 `if`/`while`/短路、`when`（无 subject 时 Boolean 条件按序测试；标量 subject 按值比较或测整数 Range 成员；enum subject
 比较判别值，值位置无 `else` 时落空边为不可达 Abort；命中边消费 `WhenAlternativeMatch`；String subject 的无插值 literal/Group 首核
 消费 0357 的 `WhenComparisonCompleted` 与 `WhenAlternativeNoMatch`，比较先于候选清理，
-直接 Borrow String 参数通过 caller loan 比较，未扩展 borrow-result binding/field/index/复杂候选；
-新增真实源/计数测试的官方 CI 结果见 [0360](../specs/active/0360-string-when-refinement.md)）、
+直接 Borrow String 参数通过 caller loan 比较。可空 String 主体还支持[共享形参候选](../archive/specs/1096-v1-named-string-selector.md)，沿用调用方的非空字符串借用，只有临时字面量需要比较完成后的清理。字段、下标和计算候选仍受限。
+新增真实源/计数测试的官方 CI 结果见 [0360](../archive/specs/0360-string-when-refinement.md)）、
 Copyable 且具体实例 payload 全为标量的 enum（含非泛型与泛型实例：case 构造、`is`/`!is`、无 payload case 等值、经
 `TaggedPayloadPlace` 读取窄化名、`this` 或隐式 `this` 的 payload）及 enum 方法的 receiver。已布局的 [Copyable 嵌套枚举等值](../archive/specs/0860-nested-enum-equality.md) 在两侧同标签后逐字段比较。另支持 `loop` 与 `break`/`continue`（跳转前结束本轮循环打开的 view）、inline nullable、具体实例字段只含标量/String 的 class（含非泛型与泛型实例，SPEC-0372）及其 pointer-like nullable、
 class 构造、Copyable 字段读取（经窄化 view、局部 owner 的临时 shared loan、Borrow/Inout 参数或当前
@@ -147,10 +147,10 @@ Value 实参求值时立即 take，inner 注册为原实参的 pending temporary
 inner，全部成功才提交 delivery。消费状态使用路径局部 dead，不全局删除互斥 null 路径的
 owner binding。既有 loop 内 When 的退出源位置与 pending 清理顺序保持。
 
-三份完整原文档逐字节抽为共用 fixture，原 native stdout、17 项负例及 helper 职责不变；
+三份完整原文档逐字节抽为共用 fixture，保留原 native stdout、17 份边界输入及 helper 职责。
 24 个冻结函数的完整入口路由、single/project、输入正逆序和无关 sibling 均有定向验证。
-此范围不扩 Borrow/Inout root、receiver、proof 跨 loop、nullable place/loan ABI 或 inline
-nullable；enclosing borrow/carrier-return guard 保留。候选与官方 CI 状态以 Spec 账本为准。
+[共享可空普通类形参](../archive/specs/1082-v1-borrowed-nullable-class-when.md)的双臂 null/else 匹配在原形参槽判空。非空分支的子借用供同步共享调用和直接 Copyable 字段读取，离开该臂时结束。
+调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
 
 ## Inout 整值替换
 
