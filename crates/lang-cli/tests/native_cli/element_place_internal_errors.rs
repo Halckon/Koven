@@ -187,6 +187,52 @@ fun main() {
 }
 
 #[test]
+fn nullable_element_assertion_never_reads_after_the_index_returns() {
+    let local = r#"fun main() {
+    val xs = listOf<Unit?>(println("source"))
+    xs[return]!!
+    println("unreachable")
+}
+"#;
+    assert_checks(local);
+    assert_runs(local, b"source\n");
+}
+
+#[test]
+fn nullable_element_assertion_returns_before_lookup_and_cleans_the_active_scope() {
+    let borrowed = r#"class Guard() { deinit() { println("drop") } }
+fun visit(xs: List<Unit?>) {
+    val guard = Guard()
+    (xs[return])!!
+    println("unreachable")
+}
+fun main() {
+    val xs = listOf<Unit?>(null)
+    visit(xs)
+    if (xs[0] == null) { println("after") }
+}
+"#;
+    assert_checks(borrowed);
+    assert_runs(borrowed, b"drop\nafter\n");
+}
+
+#[test]
+fn non_null_assertion_respects_loop_exits_and_never_dispatches_an_abandoned_call() {
+    let program = r#"fun source(n: Int): String? { println("unreachable"); return null }
+fun choose(): String = source(return "early")!!
+fun main() {
+    val xs = listOf<Int?>(null)
+    var running = true
+    while (running) { running = false; xs[continue]!!; println("unreachable") }
+    while (true) { xs[break]!!; println("unreachable") }
+    println(choose())
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"early\n");
+}
+
+#[test]
 fn nullable_unit_assertion_checks_the_index_once_before_testing_presence() {
     let program = r#"fun index(): Int { println("index"); return 0 }
 fun main() {

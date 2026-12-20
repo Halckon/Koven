@@ -420,15 +420,11 @@ impl Builder<'_, '_> {
         let plan = self.inputs.owned.non_null_assertion(id);
         let inner_ty = self.c(descriptor.inner_type());
         let null_only = self.is_nothing(inner_ty);
+        let operand = descriptor.operand();
+        let stops = self.inputs.typed.expression_falls_through(operand) == Some(false);
         if plan.is_some_and(|plan| plan.descriptor() != &descriptor)
-            || descriptor.operand().source_unit() != self.inputs.source_unit
-            || (plan.is_none()
-                && !(null_only
-                    && self
-                        .inputs
-                        .typed
-                        .expression_falls_through(descriptor.operand())
-                        == Some(false)))
+            || operand.source_unit() != self.inputs.source_unit
+            || (plan.is_none() && !stops)
             || !matches!(
                 self.inputs.typed.types().get(self.c(descriptor.nullable_type())),
                 Some(UnitTypeKind::Nullable(inner)) if *inner == inner_ty
@@ -436,8 +432,8 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
-        let operand = descriptor.operand().expression();
-        let lowered = if null_only {
+        let operand = operand.expression();
+        let lowered = if null_only || stops {
             // Complete the operand's own evaluation, including temporary receivers.
             self.expression(operand)?
         } else {

@@ -54,6 +54,29 @@ fun f(): Long {
 }
 
 #[test]
+fn nullable_element_assertion_omits_the_unreachable_read_and_null_check() {
+    use crate::ssa::model::{Operation, TerminatorKind};
+
+    let (program, refined) = route("fun f(xs: List<Int?>): Int = xs[return 7]!!");
+    let program = program.expect("the index returns before any payload can be extracted");
+    assert!(refined);
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    assert!(f.instructions.iter().all(|i| !matches!(
+        i.operation,
+        Operation::ContainerElementPlace { .. } | Operation::NullableTake { .. }
+    )));
+    assert!(f.blocks.iter().all(|b| matches!(
+        b.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Return { .. }
+    )));
+    crate::llvm::render_verified_program(&program).unwrap();
+}
+
+#[test]
 fn nullable_unit_assertion_only_takes_the_checked_element_on_the_present_edge() {
     use crate::ssa::model::{AbortReason, EntityId, Operation, PlaceAccess, TerminatorKind};
 

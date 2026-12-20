@@ -449,36 +449,33 @@ impl Checker<'_, '_> {
         let inner = self.c(descriptor.inner_type());
         let nullable = self.c(descriptor.nullable_type());
         self.note_nullable(nullable);
-        if self.nothing(inner) {
-            let source = operand.source_unit() == self.inputs.source_unit
-                && crate::ssa::lowering_support::is_null_only(self.inputs.typed, nullable)
-                && (self.inputs.typed.expression_falls_through(operand) == Some(false)
-                    || self
-                        .inputs
-                        .owned
-                        .non_null_assertion(id)
-                        .is_some_and(|plan| plan.descriptor() == &descriptor));
-            self.migrated |= source;
-            return source && self.expression(operand.expression());
+        if operand.source_unit() != self.inputs.source_unit
+            || !matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(actual)) if *actual == inner)
+        {
+            return false;
+        }
+        // No payload transfer is planned when evaluation stops inside the operand.
+        if self.inputs.typed.expression_falls_through(operand) == Some(false) {
+            self.migrated = true;
+            return self.expression(operand.expression());
         }
         let Some(plan) = self.inputs.owned.non_null_assertion(id) else {
             return false;
         };
+        if plan.descriptor() != &descriptor {
+            return false;
+        }
+        if self.nothing(inner) {
+            self.migrated = true;
+            return self.expression(operand.expression());
+        }
         let copy = plan.non_null_transfer() == NonNullAssertionTransferKind::Copy;
         let transfer_ok = (copy
             && self.copyability_of(inner) == Copyability::Copyable
             && (self.unit(inner) || self.storage_type(inner)))
             || (plan.non_null_transfer() == NonNullAssertionTransferKind::Consume
                 && self.view_inner(inner));
-        let shape = plan.descriptor() == &descriptor
-            && operand.source_unit() == self.inputs.source_unit
-            && transfer_ok
-            && matches!(
-                self.kind(nullable),
-                Some(UnitTypeKind::Nullable(nullable_inner)) if *nullable_inner == inner
-            )
-            && self.expression_type(expression) == Some(inner);
-        if !shape {
+        if !transfer_ok || self.expression_type(expression) != Some(inner) {
             return false;
         }
         let operand = operand.expression();
