@@ -370,6 +370,7 @@ impl Builder<'_, '_> {
                     symbol: case.symbol,
                     slot,
                     target: body,
+                    borrowed_source: None,
                     when_scope: None,
                 });
             }

@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     parser::{AssignmentOperator, BinaryOperator, LiteralKind, PrefixOperator, VariableKind},
+    source::Span,
     type_checking::{UnitStatementId, UnitTypeId},
 };
 
@@ -44,7 +45,15 @@ struct TransferObservation {
     split: SplitIdentity,
     settled_without_owner: bool,
     ordinary_root_drops: usize,
+    post_edge_empty: bool,
     ordinary_at_point: Option<Vec<PlannerDropFact>>,
+}
+
+struct PeerBirth {
+    root: UnitSymbolId,
+    formation: UnitExpressionId,
+    marker: Span,
+    value: Option<OwnedValue>,
 }
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
@@ -57,6 +66,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     root: UnitSymbolId,
     resource: UnitTypeId,
     frame: usize,
+    peer: Option<PeerBirth>,
     tail: Vec<ExpressionId>,
     edge: Option<PartialResourceEdges>,
     callback_site: Option<retained_callback::Site>,
@@ -105,31 +115,31 @@ impl Watch {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [declaration, split, tail @ ..] = elements.as_slice() else {
-            return None;
+        let resource_birth = |statement| {
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(statement).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            let crate::parser::NameMarker::Present(marker) = *name else {
+                return None;
+            };
+            let root = *checker.marker_symbol(*name)?;
+            let formed = checker.unit_expression(*initializer);
+            let resource = checker.typed.construction(formed)?.result_type();
+            (checker.typed.is_resource_type(resource) == Some(true)
+                && checker.typed.symbol_type(root) == Some(resource))
+            .then_some((root, formed, resource, marker))
         };
-        let Statement::LocalVariable { declaration } =
-            ast.statements().get(*declaration).ok()?.payload()
-        else {
-            return None;
-        };
-        let Item::Variable {
-            kind: VariableKind::Val,
-            name,
-            initializer,
-            ..
-        } = ast.items().get(*declaration).ok()?.payload()
-        else {
-            return None;
-        };
-        let root = *checker.marker_symbol(*name)?;
-        let formed = checker.unit_expression(*initializer);
-        let resource = checker.typed.construction(formed)?.result_type();
-        if checker.typed.is_resource_type(resource) != Some(true)
-            || checker.typed.symbol_type(root) != Some(resource)
-        {
-            return None;
-        }
         let expression = |statement| {
             let Statement::Expression { expression } =
                 ast.statements().get(statement).ok()?.payload()
@@ -138,7 +148,41 @@ impl Watch {
             };
             Some(*expression)
         };
-        let control = checker.unit_expression(expression(*split)?);
+        let [first, second, rest @ ..] = elements.as_slice() else {
+            return None;
+        };
+        let (declaration, split, tail, peer) = if expression(*second).is_some() {
+            (*first, *second, rest, None)
+        } else if checker.mixed_loop.is_some() {
+            let [split, tail @ ..] = rest else {
+                return None;
+            };
+            let (root, formation, _, marker) = resource_birth(*first)?;
+            (
+                *second,
+                *split,
+                tail,
+                Some(PeerBirth {
+                    root,
+                    formation,
+                    marker,
+                    value: None,
+                }),
+            )
+        } else {
+            return None;
+        };
+        let (root, formed, resource, marker) = resource_birth(declaration)?;
+        if peer.as_ref().is_some_and(|peer| {
+            peer.root == root
+                || checker.typed.symbol_type(peer.root) != Some(resource)
+                || peer.formation == formed
+                || peer.marker.source_id() != marker.source_id()
+                || peer.marker.start() >= marker.start()
+        }) {
+            return None;
+        }
+        let control = checker.unit_expression(expression(split)?);
         let split_expression = ast.expressions().get(control.expression()).ok()?.payload();
         let Expression::If {
             condition: selected,
@@ -190,6 +234,9 @@ impl Watch {
         } else {
             None
         };
+        if peer.is_some() && callback_site.is_none() {
+            return None;
+        }
         Some(Self {
             callable,
             statement,
@@ -200,6 +247,7 @@ impl Watch {
             root,
             resource,
             frame: enclosing_depth + 1,
+            peer,
             tail,
             edge: None,
             callback_site,
@@ -215,6 +263,21 @@ impl Watch {
         })
     }
 
+    fn callback_values<'a>(&self, state: &'a ValueState) -> Option<&'a OwnedValue> {
+        match (self.peer.as_ref(), state.values.as_slice()) {
+            (None, [root]) if root.symbol == self.root => Some(root),
+            (Some(peer), [spectator, root])
+                if root.symbol == self.root
+                    && peer.value.as_ref().is_some_and(|expected| {
+                        retained_callback::same_live_value(spectator, expected)
+                    }) =>
+            {
+                Some(root)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn observe_split(
         &mut self,
         checker: &Checker<'_>,
@@ -222,7 +285,7 @@ impl Watch {
         incoming: &ValueState,
         states: &[ValueState],
     ) {
-        let [owned] = incoming.values.as_slice() else {
+        let Some(owned) = self.callback_values(incoming) else {
             return;
         };
         let [then, otherwise] = states else {
@@ -254,6 +317,26 @@ impl Watch {
             self.root,
             None,
         );
+        if let Some(peer) = &self.peer {
+            let Some(candidate) = &self.edge else { return };
+            let Some(expected) = &peer.value else {
+                self.edge = None;
+                return;
+            };
+            if !callback
+                || candidate.original_rank != 1
+                || !self
+                    .callback_values(&states[1 - candidate.absent_arm])
+                    .is_some_and(|root| {
+                        retained_callback::same_live_value(root, &candidate.retained)
+                    })
+                || !matches!(states[candidate.absent_arm].values.as_slice(),
+                    [actual] if retained_callback::same_live_value(actual, expected))
+            {
+                self.edge = None;
+                return;
+            }
+        }
         self.callback_retained = callback && self.edge.is_some();
     }
 
@@ -293,6 +376,7 @@ impl Watch {
             guard,
             split,
             settled_without_owner: settled(state) && state.position(self.root).is_none(),
+            post_edge_empty: state.values.is_empty(),
             ordinary_root_drops: facts
                 .iter()
                 .filter(|fact| {
@@ -343,7 +427,7 @@ impl Watch {
         tests::observe(&self, checker, edge, backedge, body_facts, deferred);
         // Do not let a zero-drop explicit transfer masquerade as the only
         // natural backedge. A mixed receipt must validate all observed points.
-        if self.callback_retained {
+        if self.callback_retained || self.peer.is_some() {
             return None;
         }
         if self.saw_transfer

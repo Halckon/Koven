@@ -18,6 +18,11 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ## 当前入口
 
+### SPEC-1043
+
+[单个 Int 快照闭包的内部同步一跳移交](active/1043-scoped-owned-int-snapshot-relay.md)
+记录 CB-03 的实现合同与验收。此入口在合同归档后保持不变，只更新链接目标。
+
 ### Active
 
 - [SPEC-0567 v1 双宿主验收证据首片](../archive/specs/0567-v1-release-evidence.md)已按主干与同树合并候选的原件复核归档。
@@ -158,6 +163,7 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - [v0.43 首片与后继合同](drafts/v0.43/README.md)
 - [v0.44 候选合同](drafts/v0.44/README.md)
 - [v0.46 候选合同](drafts/v0.46/README.md)
+- [v0.96 实现合同草案](drafts/v0.96/README.md)（SPEC-1043 已转 active，不改 Guide）。
 
 - [v0.40](drafts/v0.40/README.md)：v0.40 已继承的三项规则实施入口；v0.41引入并由现行版本继承的 move literal 澄清由 SPEC-0279 验收
 - [v0.36](drafts/v0.36/README.md)：常量 Phase 2/3/4 已完成

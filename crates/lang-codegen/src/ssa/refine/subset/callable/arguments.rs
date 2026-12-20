@@ -99,6 +99,23 @@ impl Checker<'_, '_> {
                 if let Some(admitted) = self.nullable_when_argument(call, value, mode, parameter) {
                     return admitted;
                 }
+                if mode == ParameterMode::Value
+                    && self
+                        .inputs
+                        .thin_owned_argument(descriptor, self.id(value), parameter_index)
+                        .is_some()
+                {
+                    return self.lambda_formation(value);
+                }
+                if mode == ParameterMode::Value
+                    && let Some(formal) = self.inputs.thin_owned_forward_argument(
+                        descriptor,
+                        self.id(value),
+                        parameter_index,
+                    )
+                {
+                    return self.reference(value) == Some(formal) && self.known.contains(&formal);
+                }
                 if mode == ParameterMode::Inout {
                     return self.inout_argument(call, value, parameter);
                 }

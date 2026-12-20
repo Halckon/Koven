@@ -218,6 +218,9 @@ impl BodyChecker<'_> {
         let condition_edges = self.boolean_pending_edges(source, condition, &baseline_versions)?;
         let condition_exits =
             self.has_pending_expression_exit(source, condition, condition_result)?;
+        if condition_exits && condition_result.ty == boolean {
+            self.record_map_value_presence(source, condition);
+        }
         let then_reachable = condition_exits && condition_edges.yes.is_some();
         let else_reachable = condition_exits && condition_edges.no.is_some();
         let (ordinary_then, ordinary_else) =

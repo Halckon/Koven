@@ -196,6 +196,13 @@ pub(super) fn analyze_inner_with_policy(
         owned.prepared_partial_resources.clear();
         owned.prepared_loop_resources.clear();
     }
+    // Shadow callable delivery belongs only to the completed ordinary product,
+    // never a specialized residual or a constant-control replay.
+    if !owned.thin_owned_deliveries.is_empty()
+        && (constant_control || alternate_cleanup_selected || !owned.has_valid_ownership_model())
+    {
+        owned.thin_owned_deliveries.clear();
+    }
     if !owned.nested_ranges.is_empty() && !owned.has_valid_ownership_model() {
         owned.nested_ranges.clear();
     }
@@ -471,6 +478,7 @@ fn suppress_failed_execution_facts(
         if !dataflow.diagnostics.is_empty() || !typed.has_valid_type_facts() {
             dataflow.callable_provenance = Default::default();
         }
+        dataflow.thin_owned_deliveries.clear();
         dataflow.pending_owned_aborts.clear();
         dataflow.formed_owned_locals.clear();
         dataflow.receiver_facts.clear();

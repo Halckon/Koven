@@ -7,7 +7,7 @@
   <rect width="82464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79480" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="39780" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，933 份）</text>
-  <rect x="79584" y="30" width="544" height="8374" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="79584" y="30" width="544" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="79856" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="80332" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -1099,6 +1099,7 @@
   <path d="M 12324 138 C 12324 170, 11796 188, 11796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13116 156 C 13116 188, 6516 188, 6516 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13908 138 C 13908 170, 7572 188, 7572 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 101 C 46816 101, 46816 19601, 79604 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14436 120 C 14436 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14700 138 C 14700 170, 2028 6428, 2028 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14700 138 C 14700 170, 1236 1124, 1236 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1253,6 +1254,7 @@
   <path d="M 180 17160 C 180 17192, 180 17192, 180 17224" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17316 C 180 17348, 180 17348, 180 17380" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17472 C 180 17504, 180 17504, 180 17536" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 17426 C 39952 17426, 39952 19601, 79604 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17628 C 180 17660, 180 17660, 180 17692" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17784 C 180 17816, 180 17816, 180 17848" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17940 C 180 17972, 180 17972, 180 18004" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1266,6 +1268,7 @@
   <path d="M 180 19188 C 180 19220, 180 19220, 180 19252" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19344 C 180 19376, 180 19376, 180 19408" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19500 C 180 19532, 180 19532, 180 19564" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 19454 C 39952 19454, 39952 19601, 79604 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19656 C 180 19688, 180 19688, 180 19720" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19812 C 180 19844, 180 19844, 180 19876" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19968 C 180 20000, 180 20000, 180 20032" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5501,6 +5504,10 @@
   <text x="1500" y="3225" text-anchor="middle" font-size="13">Copyable 跟踪槽只读</text>
   <text x="1500" y="3243" text-anchor="middle" font-size="13">下标与 Copy 模式结构解</text>
   <text x="1500" y="3261" text-anchor="middle" font-size="13">构投影</text>
+  <rect x="79604" y="19564" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="79724" y="19587" text-anchor="middle" font-size="13" font-weight="600">SPEC-1043</text>
+  <text x="79724" y="19605" text-anchor="middle" font-size="13">单个 Int 快照闭包的同步</text>
+  <text x="79724" y="19623" text-anchor="middle" font-size="13">一跳移交与可观察原生验收</text>
   <rect x="1116" y="8176" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="1236" y="8199" text-anchor="middle" font-size="13">SPEC-1044</text>
   <text x="1236" y="8217" text-anchor="middle" font-size="13">NET3 剩余超时重载</text>

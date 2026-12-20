@@ -592,6 +592,110 @@ fn ordinary_owning_callable_passes_and_retires_the_original_owner() {
     );
 }
 
+const DIRECT_SCALAR_SNAPSHOT: &str = r#"fun run(own cb: move () -> Unit) { val used = cb() }
+fun runtimeValue(): Int { return 42 }
+fun main(): Unit {
+    val snapshot = runtimeValue()
+    val callback: move () -> Unit = move { val observed = snapshot }
+    run(callback)
+    println("${snapshot}")
+}
+"#;
+
+#[test]
+fn ordinary_owning_callable_reads_one_immutable_runtime_scalar_snapshot() {
+    use crate::ssa::model::PlaceAccess;
+    use lang_frontend::ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode};
+    let unit = UnitSource::analyze("scoped-copy-int.ko", DIRECT_SCALAR_SNAPSHOT).unwrap();
+    unit.assert_frontend_clean();
+    let captures = unit.ownership().captures();
+    assert!(matches!(captures, [capture]
+        if capture.mode() == ClosureCaptureMode::Owned
+            && capture.effect() == ClosureCaptureEffect::Copy));
+    let (program, entry) = unit
+        .lower_entry(unit.declaration("main", SymbolKind::Function))
+        .unwrap();
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let main = module.function(entry).unwrap();
+    let [thunk] = main
+        .instructions
+        .iter()
+        .filter_map(|inst| {
+            let Operation::ClosureConstruct {
+                thunk,
+                ref captures,
+                ..
+            } = inst.operation
+            else {
+                return None;
+            };
+            matches!(captures.as_slice(), [ClosureCaptureOperand::Owned(_)]).then_some(thunk)
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one concrete closure formation");
+    };
+    assert!(
+        module
+            .function(thunk)
+            .unwrap()
+            .instructions
+            .iter()
+            .any(|inst| {
+                matches!(
+                    inst.operation,
+                    Operation::Read {
+                        source: PlaceAccess::Loan(_)
+                    }
+                )
+            })
+    );
+    assert_eq!(
+        main.instructions
+            .iter()
+            .filter(|inst| { matches!(inst.operation, Operation::PackScopedOwningCallable { .. }) })
+            .count(),
+        1
+    );
+    let output = crate::native_tests::emit_link_and_run(
+        "scoped-copy-int.ko",
+        DIRECT_SCALAR_SNAPSHOT,
+        "main",
+    );
+    assert_success(&output, b"42\n");
+}
+
+#[test]
+fn ordinary_owning_callable_keeps_scalar_multi_hop_forwarding_and_other_effects_out() {
+    let mutable = DIRECT_SCALAR_SNAPSHOT.replace("val snapshot", "var snapshot");
+    let printed = DIRECT_SCALAR_SNAPSHOT.replace(
+        "val observed = snapshot",
+        r#"println("extra"); val observed = snapshot"#,
+    );
+    let forwarded = DIRECT_SCALAR_SNAPSHOT.replace(
+        "fun run(own cb: move () -> Unit) { val used = cb() }",
+        "fun run(own cb: move () -> Unit): Unit { relay(cb) }\n\
+         fun relay(own cb: move () -> Unit): Unit { terminal(cb) }\n\
+         fun terminal(own cb: move () -> Unit) { val used = cb() }",
+    );
+    for (label, source) in [
+        ("mutable", mutable),
+        ("print effect", printed),
+        ("two hops", forwarded),
+    ] {
+        assert_ne!(source, DIRECT_SCALAR_SNAPSHOT, "{label}");
+        let unit = UnitSource::analyze("scoped-copy-int-refused.ko", &source)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        unit.assert_frontend_clean();
+        assert!(
+            unit.lower_entry(unit.declaration("main", SymbolKind::Function))
+                .is_err(),
+            "{label}: {source}"
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn ordinary_owning_callable_uses_the_existing_process_fatal_stdout_failure() {

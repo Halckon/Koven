@@ -64,10 +64,11 @@ impl ActionSource {
         call: crate::type_checking::UnitExpressionId,
         retirement: ActionHandle,
         owner: &OwnedValue,
+        checked_owned_formal: bool,
     ) -> Option<BindingDropCause> {
         if !self.enabled
             || !Arc::ptr_eq(&retirement.identity, &self.identity)
-            || owner.scope_depth == 0
+            || (owner.scope_depth == 0 && !checked_owned_formal)
             || owner.origin != owner.declaration
         {
             return None;

@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Scope {
+    map_ends: BTreeMap<UnitExpressionId, Option<UnitLoanFact>>,
+    map_retirements: BTreeMap<UnitExpressionId, Option<UnitDropFact>>,
     current: Option<Box<Current>>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
 }
@@ -47,6 +49,63 @@ pub(in crate::ownership_checking::compilation_unit) struct Receipt {
 pub(in crate::ownership_checking::compilation_unit) struct Terminal {
     pub(in crate::ownership_checking::compilation_unit) flat_temporary: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) arms: [[Action; 4]; 2],
+}
+
+impl DropPlanner<'_, '_> {
+    pub(super) fn sealed_map_choices(
+        &self,
+        drops: &[UnitDropFact],
+    ) -> Vec<crate::ownership_checking::UnitMapCallbackChoice> {
+        use crate::ownership_checking::{
+            UnitDropPoint as Point, UnitDropTarget, UnitMapCallbackChoice,
+        };
+        if self.callback_cleanup.map_retirements.is_empty() {
+            return Vec::new();
+        }
+        let mut branches = std::collections::BTreeSet::new();
+        let mut returns = BTreeMap::new();
+        for row in drops {
+            match row.point() {
+                Point::BranchEntry { control, .. } | Point::BranchExit { control, .. } => {
+                    branches.insert(control);
+                }
+                Point::CallReturn(call) => {
+                    returns.entry(call).or_insert_with(Vec::new).push(row);
+                }
+                _ => {}
+            }
+        }
+        self.callback_cleanup
+            .map_retirements
+            .iter()
+            .filter_map(|(&call, row)| {
+                let flat = (*row)?;
+                let pair = self.checker.callback_prefix.map.get(&call)?.as_ref()?;
+                let rows = returns.get(&call)?;
+                if self.checker.call_dispatch.get(&call) != Some(&true)
+                    || branches.contains(&pair.split)
+                    || self.callback_cleanup.map_ends.get(&call)?.as_ref() != Some(&pair.loan)
+                    || rows.first().copied() != Some(&flat)
+                    || flat.is_conditional_temporary()
+                    || rows.iter().skip(1).any(|row| row.target() == flat.target())
+                    || rows.iter().any(|row| {
+                        pair.arms.iter().any(|arm| {
+                            row.target() == UnitDropTarget::Named(arm.source)
+                                || row.target() == UnitDropTarget::Temporary(arm.formation)
+                        })
+                    })
+                {
+                    return None;
+                }
+                Some(UnitMapCallbackChoice {
+                    split: pair.split,
+                    arms: pair.arms.each_ref().map(|arm| (arm.formation, arm.source)),
+                    loan: pair.loan.clone(),
+                    flat,
+                })
+            })
+            .collect()
+    }
 }
 
 impl DropPlanner<'_, '_> {
@@ -191,6 +250,17 @@ impl DropPlanner<'_, '_> {
     // Both call-return and transfer observers run inside the existing extraction
     // of the actual pending loan; an emitted descriptor alone cannot end it.
     pub(super) fn observe_callback_end(&mut self, point: PlannerDropPoint, loan: &UnitLoanFact) {
+        if let Some(Some(pair)) = self.checker.callback_prefix.map.get(&loan.call())
+            && pair.first == loan.argument()
+        {
+            let valid =
+                point == PlannerDropPoint::CallReturn(pair.call.expression()) && &pair.loan == loan;
+            self.callback_cleanup
+                .map_ends
+                .entry(pair.call)
+                .and_modify(|prior| *prior = None)
+                .or_insert_with(|| valid.then(|| loan.clone()));
+        }
         let Some(current) = self
             .callback_cleanup
             .current
@@ -220,6 +290,34 @@ impl DropPlanner<'_, '_> {
         pending: &PendingTemporary,
         before: usize,
     ) {
+        let call = self.checker.unit_expression(pending.control);
+        if let Some(Some(pair)) = self.checker.callback_prefix.map.get(&call)
+            && pending.holds_borrowed_temporary(pending.control, pair.first.expression())
+            && pending.is_single_while_body()
+        {
+            let row = match &self.facts[before..] {
+                [row]
+                    if point == PlannerDropPoint::CallReturn(pending.control)
+                        && row.point() == point
+                        && row.target()
+                            == PlannerDropTarget::Temporary(pair.first.expression())
+                        && self
+                            .callback_cleanup
+                            .map_ends
+                            .get(&call)
+                            .and_then(Option::as_ref)
+                            == Some(&pair.loan) =>
+                {
+                    Some(row.into_unit(self.checker.source_unit))
+                }
+                _ => None,
+            };
+            self.callback_cleanup
+                .map_retirements
+                .entry(call)
+                .and_modify(|prior| *prior = None)
+                .or_insert(row);
+        }
         let Some(current) = self.callback_cleanup.current.as_mut() else {
             return;
         };

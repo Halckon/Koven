@@ -128,6 +128,28 @@ impl Checker<'_, '_> {
             )
         });
         let mut result = [BTreeSet::new(), BTreeSet::new()];
+        if let Some((fact, statement)) = self.inputs.typed.map_value_presence(id) {
+            use lang_frontend::ownership_checking::MapIterationComponent;
+            let descriptor = self.inputs.typed.map_iteration(statement)?;
+            let plan = self.inputs.owned.map_iteration(statement)?;
+            let value = plan.loan(MapIterationComponent::Value);
+            if !boolean
+                || !self.known.contains(&fact.symbol())
+                || !self.for_borrowed.contains(&fact.symbol())
+                || plan.descriptor() != descriptor
+                || descriptor.value_binding() != fact.symbol()
+                || descriptor.value_type() != fact.nullable_type()
+                || value.statement() != statement
+                || value.source() != descriptor.source()
+                || value.binding() != fact.symbol()
+                || Some(value.origin()) != plan.source()
+            {
+                return None;
+            }
+            self.branch_form.insert(id);
+            self.note_nullable(self.c(fact.nullable_type()));
+            return Some(result);
+        }
         if let Some(fact) = self.inputs.typed.null_comparison(id) {
             self.branch_form.insert(id);
             if !boolean || !self.known.contains(&fact.symbol()) {
@@ -135,6 +157,15 @@ impl Checker<'_, '_> {
             }
             let nullable = self.c(fact.nullable_type());
             self.note_nullable(nullable);
+            if let Some(UnitTypeKind::Nullable(inner)) = self.kind(nullable)
+                && self.for_borrowed.contains(&fact.symbol())
+                && self
+                    .inputs
+                    .lexical_recursive_null_test(id, fact.symbol(), *inner)
+            {
+                result[1].insert(fact.symbol());
+                return Some(result);
+            }
             if let Some(supported) = self.borrowed_nullable_presence(fact.symbol(), nullable) {
                 if matches!(self.kind(nullable), Some(UnitTypeKind::Nullable(inner))
                     if self.string(*inner) || self.rc_payload(*inner).is_some()

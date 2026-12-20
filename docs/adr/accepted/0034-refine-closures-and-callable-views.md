@@ -12,6 +12,8 @@ accepted
 
 局部扩展：[ADR-0045](0045-thread-entry-contract.md) 决定第 4 节留给 T1 的 `move (...) -> T` 线程入口及 4.1 节在 T1 范围内的适用性。
 
+局部扩展：[ADR-0049](0049-scoped-owned-int-snapshot-relay.md) 仅补充 §4.1 的单个不可变 Int 快照闭包内部同步一跳移交；原规则对其他形态不变。
+
 ## 背景
 
 路线图 N04 的五个 probe 在 main `e0127ffb` 上两种模式结果一致，都失败：

@@ -1,5 +1,7 @@
 //! compilation-unit concrete storage type 到 SSA type identity/layout 的映射。
 
+mod map;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use lang_frontend::{
@@ -571,66 +573,6 @@ impl UnitTypeLowering {
         let element = self.intern_inner(module, typed, *element, span)?;
         let storage = module
             .add_sequential_container_type(kind, element)
-            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
-        // Intrinsic container storage has no source declaration of its own.
-        module.set_type_origin(
-            storage,
-            TypeOrigin {
-                primary: span,
-                declaration: span,
-            },
-        );
-        Ok(storage)
-    }
-
-    fn intern_map(
-        &mut self,
-        module: &mut Module,
-        typed: &CompilationUnitTypes,
-        constructor: IntrinsicTypeConstructor,
-        arguments: &[UnitTypeId],
-        span: Span,
-    ) -> Result<SsaTypeId, LoweringError> {
-        let [key, val] = arguments else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        };
-        if is_floating_map_key(typed, *key) {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-        }
-        let kind = match constructor {
-            IntrinsicTypeConstructor::Map => crate::ssa::model::MapContainerKind::Map,
-            IntrinsicTypeConstructor::MutableMap => crate::ssa::model::MapContainerKind::MutableMap,
-            _ => return Err(lowering_error(LoweringErrorKind::MissingFact, span)),
-        };
-        let nullable_value = matches!(typed.types().get(*val), Some(UnitTypeKind::Nullable(_)));
-        let key = self.intern_inner(module, typed, *key, span)?;
-        let val = self.intern_inner(module, typed, *val, span)?;
-        if nullable_value
-            && !matches!(
-                module.type_kind(val),
-                Some(SsaTypeKind::NullableHandle { .. })
-            )
-        {
-            // A scalar slot uses the Unit's existing nullable type, including a registered
-            // query result when a different Map with a non-nullable value uses the same type.
-            let scalar = module
-                .nullable_inner(val)
-                .and_then(|inner| module.type_kind(inner));
-            if !matches!(
-                scalar,
-                Some(
-                    SsaTypeKind::Boolean
-                        | SsaTypeKind::Char
-                        | SsaTypeKind::Integer { .. }
-                        | SsaTypeKind::Float32
-                        | SsaTypeKind::Float64
-                )
-            ) {
-                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-            }
-        }
-        let storage = module
-            .add_map_container_type(kind, key, val)
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
         // Intrinsic container storage has no source declaration of its own.
         module.set_type_origin(

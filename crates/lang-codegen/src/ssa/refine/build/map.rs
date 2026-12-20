@@ -587,21 +587,38 @@ impl Builder<'_, '_> {
                 _ => Err(error(LoweringErrorKind::InvalidModel, action_span)),
             };
         }
-        let Some((action_loan, created_action, action_read)) =
-            self.runtime_initializer_loan(action_expr, action_span)?
-        else {
-            return Ok(Lowered::Diverged);
-        };
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        let result = self.value(
-            ROp::MapWithValue {
-                source: map_loan,
-                key: key_loan,
-                action: action_loan,
-            },
-            EntityType::Value(result_ty),
-            span,
-        )?;
+        let (result, created_action, action_read) =
+            if let Some(receipt) = self.inputs.owned.map_callback_choice(id) {
+                (
+                    self.selected_map_callback(
+                        &descriptor,
+                        receipt,
+                        map_loan,
+                        key_loan,
+                        result_ty,
+                        span,
+                    )?,
+                    Vec::new(),
+                    None,
+                )
+            } else {
+                let Some((action_loan, created_action, action_read)) =
+                    self.runtime_initializer_loan(action_expr, action_span)?
+                else {
+                    return Ok(Lowered::Diverged);
+                };
+                let result = self.value(
+                    ROp::MapWithValue {
+                        source: map_loan,
+                        key: key_loan,
+                        action: action_loan,
+                    },
+                    EntityType::Value(result_ty),
+                    span,
+                )?;
+                (result, created_action, action_read)
+            };
         for loan in created_action
             .into_iter()
             .rev()

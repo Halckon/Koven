@@ -566,7 +566,16 @@ impl Builder<'_> {
                     receiver: false,
                     two_phase: false,
                     crosses_thread: binding.crosses_thread(),
-                    borrow_argument: free.then_some((expr, binding.parameter_type())),
+                    // Only the typed, trusted print can join this Map-specific path.
+                    // Do not expose unrelated external consumers to borrow_argument.
+                    borrow_argument: (free
+                        || (call.prints_line()
+                            && self
+                                .src
+                                .typed
+                                .map_require_value(self.src.id(syntax.value))
+                                .is_some()))
+                    .then_some((expr, binding.parameter_type())),
                 });
             }
         } else if let Some(construction) = self.src.typed.construction(id) {

@@ -227,6 +227,36 @@ impl Builder<'_> {
             return Ok(None);
         }
         let call = self.ungroup(expr)?;
+        if let Some(map) = self.src.typed.map_require_value(self.src.id(call)).copied() {
+            if !self.map_argument_straight
+                || !crate::ownership_checking::borrow_result::map_argument::shape(
+                    self.src.ast,
+                    self.src.typed,
+                    self.src.id(outer),
+                    self.src.id(expr),
+                    parameter,
+                    map,
+                )
+                || self.blocks_borrow_argument(outer)?
+            {
+                return Ok(None);
+            }
+            let root = map.receiver().expression();
+            let Some(Val::Place(local, _)) = self.name(root)? else {
+                return Ok(None);
+            };
+            let supported = match self.locals[local].root {
+                Root::Owned => local >= self.parameters,
+                Root::Shared => local < self.parameters,
+                Root::Exclusive => false,
+            };
+            return Ok(supported.then_some(BorrowArgument {
+                call,
+                root,
+                chain: root,
+                copies: false,
+            }));
+        }
         let Some(inner) = self.src.typed.call(self.src.id(call)) else {
             return Ok(None);
         };
@@ -311,19 +341,23 @@ impl Builder<'_> {
 
     /// 函数体是否为前端意义上的直线：函数区间内没有 `if`、`when`、`return`、二元运算与循环。
     /// 前端以包含调用的最内层函数为准；投影只处理顶层函数，按整个函数区间判断只会更严。
-    pub(super) fn straight_function(&self) -> Result<bool, String> {
+    pub(super) fn straight_function(&self) -> (bool, bool) {
         let within = |inner: crate::source::Span| {
             self.span.start <= inner.start() && inner.end() <= self.span.end
         };
+        let mut lambda = false;
         let branching = self.src.ast.expressions().iter().any(|(_, node)| {
-            within(node.span())
-                && matches!(
-                    node.payload(),
-                    Expression::If { .. }
-                        | Expression::When { .. }
-                        | Expression::Return { .. }
-                        | Expression::Binary { .. }
-                )
+            if !within(node.span()) {
+                return false;
+            }
+            lambda |= matches!(node.payload(), Expression::Lambda { .. });
+            matches!(
+                node.payload(),
+                Expression::If { .. }
+                    | Expression::When { .. }
+                    | Expression::Return { .. }
+                    | Expression::Binary { .. }
+            )
         });
         let looping = self.src.ast.statements().iter().any(|(_, node)| {
             within(node.span())
@@ -332,7 +366,8 @@ impl Builder<'_> {
                     Statement::While { .. } | Statement::For { .. } | Statement::Loop { .. }
                 )
         });
-        Ok(!branching && !looping)
+        let straight = !branching && !looping;
+        (straight, straight && !lambda)
     }
 
     /// 被整体跳过、不逐项投影的子树（表达式 `if`/`when` 与成员/下标链）中若有借用

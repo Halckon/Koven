@@ -48,8 +48,7 @@ impl Builder<'_> {
                     vec![operand(found.key(), Borrow)],
                 )
             } else if let Some(found) = typed.map_require_value(id) {
-                // Guide 12：`requireValue(key): borrow V from this` 交出借用结果，只在其延续已投影的
-                // 位置（借用局部初值）放行；其余延续由前端以 L0163/L0164 限制，报告范围外。
+                // 只允许已投影的借用局部，或实参一侧已验证的单参数同步交接。
                 if self.allowed_borrow_call != Some(found.expression().expression()) {
                     return Err("general: borrowed call result outside a proven return".into());
                 }

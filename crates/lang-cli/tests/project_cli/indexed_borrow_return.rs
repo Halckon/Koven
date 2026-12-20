@@ -317,3 +317,355 @@ fn indexed_borrow_return_does_not_admit_units_with_unrelated_type_errors() {
         );
     }
 }
+
+const OWN_FORMAL_CALLER: &str = r#"fun exercise(own source: List<Holder>): Unit {
+    borrow val live = lens(source, 0)
+    println(live)
+}
+"#;
+
+const OWN_FORMAL_ENTRY: &str = r#"fun main(): Unit {
+    exercise(listOf(Holder(Leaf("kept"), 0)))
+}
+"#;
+
+const SHARED_FORMAL_CALLER: &str = r#"fun exercise(borrow source: List<Holder>): Unit {
+    borrow val live = lens(source, 0)
+    println(live)
+}
+"#;
+
+const SHARED_FORMAL_ENTRY: &str = r#"fun main(): Unit {
+    val xs = listOf(Holder(Leaf("kept"), 0))
+    exercise(xs)
+}
+"#;
+
+fn build_formal_fixture(
+    dir: &TestProject,
+    caller: &str,
+    entry: &str,
+    project: bool,
+    output: &Path,
+) -> Output {
+    if project {
+        let manifest = dir.manifest(&["src"]);
+        dir.write("src/app/Lens.ko", &format!("package app\n{PRODUCER}"));
+        dir.write(
+            "src/app/Caller.ko",
+            &format!("package app\n{caller}{entry}"),
+        );
+        project_build(&manifest, "app.main", output, None)
+    } else {
+        dir.write("borrow.ko", &format!("{PRODUCER}{caller}{entry}"));
+        run([
+            OsStr::new("build"),
+            dir.join("borrow.ko").as_os_str(),
+            OsStr::new("-o"),
+            output.as_os_str(),
+        ])
+    }
+}
+
+#[test]
+fn indexed_borrow_return_own_formal_uses_ordinary_single_file_and_project() {
+    let dir = TestProject::create("indexed-borrow-own-single");
+    let source = dir.join("borrow.ko");
+    dir.write("borrow.ko", &format!("{PRODUCER}{OWN_FORMAL_CALLER}"));
+    clean(run([OsStr::new("check"), source.as_os_str()]), b"");
+
+    dir.write(
+        "borrow.ko",
+        &format!("{PRODUCER}{OWN_FORMAL_CALLER}{OWN_FORMAL_ENTRY}"),
+    );
+    clean(run([OsStr::new("run"), source.as_os_str()]), b"kept\n");
+
+    for producer_file in ["AProducer.ko", "ZProducer.ko"] {
+        let dir = TestProject::create("indexed-borrow-own-project");
+        let manifest = dir.manifest(&["src"]);
+        dir.write(
+            &format!("src/app/{producer_file}"),
+            &format!("package app\n{PRODUCER}"),
+        );
+        dir.write(
+            "src/app/Work.ko",
+            &format!("package app\n{OWN_FORMAL_CALLER}"),
+        );
+        clean(
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            b"",
+        );
+        dir.write(
+            "src/app/Entry.ko",
+            &format!("package app\n{OWN_FORMAL_ENTRY}"),
+        );
+        clean(
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ]),
+            b"kept\n",
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn indexed_borrow_return_own_formal_checks_bounds_and_rejects_still_live_and_wrong_root() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let bounds_caller = OWN_FORMAL_CALLER.replacen("lens(source, 0)", "lens(source, 1)", 1);
+    for project in [false, true] {
+        let dir = TestProject::create("indexed-borrow-own-bounds");
+        let executable = dir.join("app");
+        clean(
+            build_formal_fixture(&dir, &bounds_caller, OWN_FORMAL_ENTRY, project, &executable),
+            b"",
+        );
+        let output = Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -c 0 || exit 125; exec \"$1\"",
+                "indexed-bounds",
+            ])
+            .arg(&executable)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "project={project}: {output:?}"
+        );
+        assert!(
+            output
+                .stderr
+                .starts_with(b"abort: index 2 out of bounds for size 1\n"),
+            "project={project}: {output:?}"
+        );
+    }
+
+    let live_caller = OWN_FORMAL_CALLER.replacen(
+        "    println(live)\n",
+        "    println(live)\n    val n = source.size\n",
+        1,
+    );
+    let dir = TestProject::create("indexed-borrow-own-still-live");
+    let executable = dir.join("must-not-exist");
+    let output = build_formal_fixture(&dir, &live_caller, OWN_FORMAL_ENTRY, false, &executable);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("error[L0164]"),
+        "{output:?}"
+    );
+    assert!(!executable.exists());
+
+    for (checked, unchecked) in [("a", "z"), ("z", "a")] {
+        let dir = TestProject::create("indexed-borrow-own-cross-file");
+        let manifest = dir.manifest(&["src"]);
+        let executable = dir.join("must-not-exist");
+        dir.write(
+            &format!("src/{checked}/Lens.ko"),
+            &format!("package {checked}\n{PRODUCER}{OWN_FORMAL_CALLER}{OWN_FORMAL_ENTRY}"),
+        );
+        let unsupported = format!("src/{unchecked}/Lens.ko");
+        dir.write(&unsupported, &format!("package {unchecked}\n{PRODUCER}"));
+        let entry = format!("{checked}.main");
+        let output = run([
+            OsStr::new("build"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new(&entry),
+            OsStr::new("-o"),
+            executable.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("error[L0164] {unsupported}:4:")),
+            "{output:?}"
+        );
+        assert!(!executable.exists());
+    }
+
+    let dir = TestProject::create("indexed-borrow-own-wrong-root");
+    let manifest = dir.manifest(&["src"]);
+    dir.write(
+        "src/app/Valid.ko",
+        &format!("package app\n{PRODUCER}{OWN_FORMAL_CALLER}{OWN_FORMAL_ENTRY}"),
+    );
+    dir.write(
+        "src/app/Wrong.ko",
+        r#"package app
+fun wrong(borrow xs: List<Holder>, borrow other: List<Holder>, i: Int): borrow String from other =
+    xs[i + i].nested.label
+"#,
+    );
+    let output = run([
+        OsStr::new("run"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("app.main"),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("error[L0162] src/app/Wrong.ko:3:5-3:27"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn indexed_borrow_return_shared_formal_uses_ordinary_single_file_and_project() {
+    let dir = TestProject::create("indexed-borrow-shared-single");
+    let source = dir.join("borrow.ko");
+    dir.write("borrow.ko", &format!("{PRODUCER}{SHARED_FORMAL_CALLER}"));
+    clean(run([OsStr::new("check"), source.as_os_str()]), b"");
+
+    dir.write(
+        "borrow.ko",
+        &format!("{PRODUCER}{SHARED_FORMAL_CALLER}{SHARED_FORMAL_ENTRY}"),
+    );
+    clean(run([OsStr::new("run"), source.as_os_str()]), b"kept\n");
+
+    for producer_file in ["AProducer.ko", "ZProducer.ko"] {
+        let dir = TestProject::create("indexed-borrow-shared-project");
+        let manifest = dir.manifest(&["src"]);
+        dir.write(
+            &format!("src/app/{producer_file}"),
+            &format!("package app\n{PRODUCER}"),
+        );
+        dir.write(
+            "src/app/Work.ko",
+            &format!("package app\n{SHARED_FORMAL_CALLER}"),
+        );
+        clean(
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            b"",
+        );
+        dir.write(
+            "src/app/Entry.ko",
+            &format!("package app\n{SHARED_FORMAL_ENTRY}"),
+        );
+        clean(
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ]),
+            b"kept\n",
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn indexed_borrow_return_shared_formal_checks_bounds_and_rejects_cross_file_and_wrong_root() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let bounds_caller = SHARED_FORMAL_CALLER.replacen("lens(source, 0)", "lens(source, 1)", 1);
+    for project in [false, true] {
+        let dir = TestProject::create("indexed-borrow-shared-bounds");
+        let executable = dir.join("app");
+        clean(
+            build_formal_fixture(
+                &dir,
+                &bounds_caller,
+                SHARED_FORMAL_ENTRY,
+                project,
+                &executable,
+            ),
+            b"",
+        );
+        let output = Command::new("bash")
+            .args([
+                "-c",
+                "ulimit -c 0 || exit 125; exec \"$1\"",
+                "indexed-bounds",
+            ])
+            .arg(&executable)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.signal(),
+            Some(6),
+            "project={project}: {output:?}"
+        );
+        assert!(
+            output
+                .stderr
+                .starts_with(b"abort: index 2 out of bounds for size 1\n"),
+            "project={project}: {output:?}"
+        );
+    }
+
+    for (checked, unchecked) in [("a", "z"), ("z", "a")] {
+        let dir = TestProject::create("indexed-borrow-shared-cross-file");
+        let manifest = dir.manifest(&["src"]);
+        let executable = dir.join("must-not-exist");
+        dir.write(
+            &format!("src/{checked}/Lens.ko"),
+            &format!("package {checked}\n{PRODUCER}{SHARED_FORMAL_CALLER}{SHARED_FORMAL_ENTRY}"),
+        );
+        let unsupported = format!("src/{unchecked}/Lens.ko");
+        dir.write(&unsupported, &format!("package {unchecked}\n{PRODUCER}"));
+        let entry = format!("{checked}.main");
+        let output = run([
+            OsStr::new("build"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new(&entry),
+            OsStr::new("-o"),
+            executable.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("error[L0164] {unsupported}:4:")),
+            "{output:?}"
+        );
+        assert!(!executable.exists());
+    }
+
+    let dir = TestProject::create("indexed-borrow-shared-wrong-root");
+    let manifest = dir.manifest(&["src"]);
+    dir.write(
+        "src/app/Valid.ko",
+        &format!("package app\n{PRODUCER}{SHARED_FORMAL_CALLER}{SHARED_FORMAL_ENTRY}"),
+    );
+    dir.write(
+        "src/app/Wrong.ko",
+        r#"package app
+fun wrong(borrow xs: List<Holder>, borrow other: List<Holder>, i: Int): borrow String from other =
+    xs[i + i].nested.label
+"#,
+    );
+    let output = run([
+        OsStr::new("run"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+        OsStr::new("--entry"),
+        OsStr::new("app.main"),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("error[L0162] src/app/Wrong.ko:3:5-3:27"),
+        "{output:?}"
+    );
+}

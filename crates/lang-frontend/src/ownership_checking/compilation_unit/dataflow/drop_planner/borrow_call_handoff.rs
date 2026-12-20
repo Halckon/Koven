@@ -470,20 +470,55 @@ impl DropPlanner<'_, '_> {
         let UnitLoanTarget::Place(place) = &trace.origin else {
             return;
         };
-        if !place.is_root() || !self.loan_provenance().formed_owned.contains(&place.root()) {
+        if !place.is_root() {
             return;
         }
-        let Some(generation) = state
-            .values
-            .iter()
-            .find(|owner| {
-                owner.symbol == place.root()
-                    && owner.scope_depth > 0
-                    && owner.origin == owner.declaration
-            })
-            .and_then(|owner| owner.indexed_generation.clone())
-        else {
-            return;
+        let generation = if self
+            .indexed_formal
+            .is_some_and(|site| site.matches_owned_formal(place.root()))
+        {
+            let Some(generation) = state
+                .values
+                .iter()
+                .find(|owner| {
+                    owner.symbol == place.root()
+                        && owner.scope_depth == 0
+                        && owner.origin == owner.declaration
+                })
+                .and_then(|owner| owner.indexed_generation.clone())
+            else {
+                return;
+            };
+            generation
+        } else if self
+            .indexed_formal
+            .is_some_and(|site| site.is_shared_formal(place.root()))
+        {
+            if state
+                .values
+                .iter()
+                .any(|owner| owner.symbol == place.root())
+            {
+                return;
+            }
+            std::sync::Arc::new(())
+        } else {
+            if !self.loan_provenance().formed_owned.contains(&place.root()) {
+                return;
+            }
+            let Some(generation) = state
+                .values
+                .iter()
+                .find(|owner| {
+                    owner.symbol == place.root()
+                        && owner.scope_depth > 0
+                        && owner.origin == owner.declaration
+                })
+                .and_then(|owner| owner.indexed_generation.clone())
+            else {
+                return;
+            };
+            generation
         };
         let mut pending = state
             .borrow_binding_transports

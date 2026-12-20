@@ -1,6 +1,7 @@
 //! Freeze only checked callbacks inside the current qualified declaration scope.
 
 use super::*;
+use lang_frontend::ownership_checking::UnitClosureCaptureDescriptor;
 
 #[derive(Default)]
 pub(super) struct RuntimeCallbackScope {
@@ -173,5 +174,67 @@ fn callback_scope_selects_only_local_candidates_and_keeps_frontend_order() {
             [0, 1, 2 * scale],
             "reachable-source missing syntax must still be examined in original order"
         );
+    }
+}
+
+// Only sealed then/else operands need the one-capture proof. Build once per
+// planner, not per source, and never revive a duplicate or mismatched row.
+pub(super) struct BorrowedArmIndex(BTreeMap<UnitExpressionId, ArmState>);
+
+#[derive(Clone, Copy)]
+enum ArmState {
+    Origin,
+    Closure,
+    Capture(usize),
+    Invalid,
+}
+
+impl BorrowedArmIndex {
+    pub(super) fn build(owned: &dyn UnitLoweringFacts) -> Option<Self> {
+        let mut rows = BTreeMap::new();
+        for fact in owned.callable_origins()? {
+            let id = fact.expression();
+            let valid = matches!(fact.origin(), UnitCallableOrigin::Lambda(lambda) if lambda == id);
+            rows.entry(id)
+                .and_modify(|prior| *prior = ArmState::Invalid)
+                .or_insert(if valid {
+                    ArmState::Origin
+                } else {
+                    ArmState::Invalid
+                });
+        }
+        for closure in owned.closures()? {
+            if let Some(row) = rows.get_mut(&closure.expression()) {
+                *row = match *row {
+                    ArmState::Origin => ArmState::Closure,
+                    _ => ArmState::Invalid,
+                };
+            }
+        }
+        for (ordinal, capture) in owned.captures().iter().enumerate() {
+            if let Some(row) = rows.get_mut(&capture.lambda()) {
+                *row = match *row {
+                    ArmState::Closure => ArmState::Capture(ordinal),
+                    _ => ArmState::Invalid,
+                };
+            }
+        }
+        Some(Self(rows))
+    }
+
+    pub(super) fn capture(
+        &self,
+        owned: &dyn UnitLoweringFacts,
+        formation: UnitExpressionId,
+        source: UnitSymbolId,
+    ) -> Option<UnitClosureCaptureDescriptor> {
+        use lang_frontend::ownership_checking::UnitClosureCaptureSource;
+        let ArmState::Capture(ordinal) = *self.0.get(&formation)? else {
+            return None;
+        };
+        let capture = *owned.captures().get(ordinal)?;
+        (capture.lambda() == formation
+            && capture.source() == UnitClosureCaptureSource::Symbol(source))
+        .then_some(capture)
     }
 }

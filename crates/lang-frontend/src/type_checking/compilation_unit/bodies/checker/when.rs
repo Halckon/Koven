@@ -208,6 +208,14 @@ impl BodyChecker<'_> {
                             return_type,
                         )
                     })?;
+                    if reachable
+                        && subject.is_none()
+                        && checked.valid
+                        && let Some((operand, result)) = checked.operand
+                        && result.falls_through
+                    {
+                        self.record_map_value_presence(source, operand);
+                    }
                     if value_use && reachable {
                         replacement_pending |= !checked.valid
                             || self.when_selector_pending(source, condition, deferred);

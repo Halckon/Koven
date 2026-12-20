@@ -51,9 +51,11 @@ pub(super) use call_routes::{
     resolve_delegated_dispatch_owner_argument, resolve_inherited_dispatch_owner_argument,
 };
 use call_scope_index::{index_calls, index_explicit_function_addresses};
-pub(in crate::ssa) use callable_instances::BorrowedCallbackCustody;
 use callable_instances::CallablePlanner;
 pub(crate) use callable_instances::UnitCallablePlan;
+pub(in crate::ssa) use callable_instances::{
+    BorrowedCallbackCustody, ThinOwnedExit, ThinOwnedWorker,
+};
 use concrete_types::contains_type_parameter;
 pub(crate) use concrete_types::{resolve_concrete_type, resolve_enum_runtime_payload_types};
 use recipe_validation::recipe_root_facts_for_instance;

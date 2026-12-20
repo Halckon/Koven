@@ -58,6 +58,7 @@ impl Checker<'_, '_> {
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {
                 self.nullable_scalar_inner(*inner)
+                    || self.inputs.is_nullable_string(*value)
                     || self.class_seen(*inner, active)
                     || self.box_payload_seen(*inner, active).is_some()
                     || self.rc_payload_seen(*inner, active).is_some()
@@ -545,6 +546,36 @@ impl Checker<'_, '_> {
             == Some(false)
         {
             self.expression(action)
+        } else if let Some(receipt) = self.inputs.owned.map_callback_choice(id) {
+            let (site, split, original) = receipt.points();
+            let arms = receipt.arms();
+            let Ok(node) = self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(split.expression())
+            else {
+                return false;
+            };
+            let Expression::If {
+                condition,
+                else_branch: Some(_),
+                ..
+            } = node.payload()
+            else {
+                return false;
+            };
+            let condition = *condition;
+            site == id
+                && original == descriptor.action()
+                && split == self.id(self.ungrouped(action))
+                && !self.span_has_control_transfer(node.span())
+                && self.expression(condition)
+                && arms.into_iter().all(|(formation, _)| {
+                    formation.source_unit() == self.inputs.source_unit
+                        && self.runtime_initializer(formation.expression())
+                })
         } else {
             self.runtime_initializer(action)
         };

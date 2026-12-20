@@ -19,6 +19,7 @@ pub(in crate::ssa::unit_lower) fn refine_callables(
                         .iter()
                         .map(|capture| crate::ssa::refine::RefineCapture {
                             symbol: capture.symbol,
+                            unit_ty: capture.unit_ty,
                             ty: capture.concrete_view_source.unwrap_or(capture.ty),
                             captured_view: capture.concrete_view_source.map(|_| capture.ty),
                             checked_callable_layout: capture.callable_view.is_some()

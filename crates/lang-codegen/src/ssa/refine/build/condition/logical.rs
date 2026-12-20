@@ -252,7 +252,15 @@ impl Builder<'_, '_> {
                         views: input.views,
                     },
                     _ => {
-                        self.condition_atom(input, payload, span)?;
+                        if let Some(receipt) = self
+                            .inputs
+                            .typed
+                            .map_value_presence(self.unit(input.expression))
+                        {
+                            self.map_value_presence_branch(input, &payload, span, receipt)?;
+                        } else {
+                            self.condition_atom(input, payload, span)?;
+                        }
                         break;
                     }
                 };
@@ -874,13 +882,17 @@ impl Builder<'_, '_> {
         let mut bindings = BTreeMap::new();
         for view in &first.views {
             if self.shared_nullable_proof(view) {
-                bindings.insert(view.symbol, self.body.slots[view.slot.0]);
+                bindings.insert(
+                    (view.symbol, view.borrowed_source),
+                    self.body.slots[view.slot.0],
+                );
             }
         }
-        for (symbol, ty) in bindings {
+        for ((symbol, source), ty) in bindings {
             // An inherited proof keeps its slot across nested controls and loop exits.
             if predecessors[0].views.iter().any(|view| {
                 view.symbol == symbol
+                    && view.borrowed_source == source
                     && self.shared_nullable_proof(view)
                     && predecessors[1..]
                         .iter()
@@ -893,6 +905,7 @@ impl Builder<'_, '_> {
                 .map(|pred| {
                     pred.views.iter().rposition(|view| {
                         view.symbol == symbol
+                            && view.borrowed_source == source
                             && self.body.slots[view.slot.0] == ty
                             && self.shared_nullable_proof(view)
                     })
