@@ -879,10 +879,7 @@ impl Checker<'_, '_> {
         let field_type = self.c(projection.ty());
         let floating =
             matches!(self.kind(field_type), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b));
-        let inline_nullable = matches!(
-            self.kind(field_type),
-            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
-        );
+        let inline_nullable = self.inline_nullable_field(field_type, projection.receiver());
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_type)
             || !(self.scalar(field_type)
