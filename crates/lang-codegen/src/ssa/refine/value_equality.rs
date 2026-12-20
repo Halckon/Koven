@@ -87,7 +87,7 @@ impl ValueEquality {
             } => {
                 let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
                 if nominal.kind() == NominalKind::EnumClass {
-                    let root = active.is_empty() && arguments.is_empty();
+                    let root = active.is_empty();
                     return Self::inline_enum(inputs, ty, nominal, &mut BTreeSet::new(), root);
                 }
                 if nominal.kind() != NominalKind::ValueClass || !active.insert(ty) {
@@ -126,7 +126,7 @@ impl ValueEquality {
         ty: UnitTypeId,
         nominal: &UnitNominalSignature,
         seen: &mut BTreeSet<UnitTypeId>,
-        non_generic_root: bool,
+        comparison_root: bool,
     ) -> Option<Self> {
         let typed = inputs.typed;
         // A comparison inlines each concrete enum payload layout once.
@@ -134,12 +134,12 @@ impl ValueEquality {
             return None;
         }
         let payloads = resolve_enum_runtime_payload_types(typed, ty, inputs.span).ok()?;
-        // Only the non-generic comparison root can use direct floats. Reuse the
-        // frontend's sibling checks without narrowing older non-floating plans.
+        // Only the comparison root can use direct floats. Reuse the frontend's
+        // sibling checks without narrowing older non-floating plans.
         let has_float = payloads.iter().flatten().any(|field| {
             matches!(typed.types().get(*field), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b))
         });
-        if has_float && (!non_generic_root || !typed.signatures().satisfies_equatable_bound(ty)) {
+        if has_float && (!comparison_root || !typed.signatures().satisfies_equatable_bound(ty)) {
             return None;
         }
         let cases = nominal
