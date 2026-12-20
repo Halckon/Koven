@@ -1175,3 +1175,5 @@
 - [SPEC-1119](1119-v1-value-class-embedded-floating-enum-equality.md)：值类嵌套直接浮点 Copyable 枚举字段判等
 - [SPEC-1120](1120-v1-copyable-nominal-elvis-and-signed-float-fallback.md)：Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退
 - [SPEC-1121](1121-v1-nested-elvis-map-safe-call-field.md)：嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影
+- [SPEC-1122](1122-v1-copyable-char-nominal-nullable-when.md)：可空 Char 与 Copyable 值类/枚举的 null/else when 窄化
+- [SPEC-1123](1123-v1-copyable-value-class-param-safe-member.md)：Copyable 值类形参的安全成员访问（`p?.field`）
