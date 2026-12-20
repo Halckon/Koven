@@ -291,7 +291,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required(value_expression)? else {
+            let Some(value) = self.required_element(value_expression)? else {
                 return Ok(Lowered::Diverged);
             };
             let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;

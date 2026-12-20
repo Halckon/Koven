@@ -42,6 +42,27 @@ fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {
     [single_output, project_output]
 }
 
+fn assert_checks(program: &str) {
+    for output in run_single_and_project("check", program) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+fn assert_index_abort(program: &str, stdout: &[u8], invalid: i32) {
+    assert_checks(program);
+    for output in run_single_and_project("run", program) {
+        assert_eq!(output.status.code(), Some(134), "{output:?}");
+        assert_eq!(output.stdout, stdout, "{output:?}");
+        assert!(
+            output.stderr.starts_with(
+                format!("abort: index {invalid} out of bounds for size 1\n").as_bytes()
+            ),
+            "{output:?}"
+        );
+    }
+}
+
 /// 两入口 `run` 均以 0 退出，stdout 逐字节相等且 stderr 为空。
 fn assert_runs(program: &str, stdout: &[u8]) {
     for output in run_single_and_project("run", program) {
@@ -145,9 +166,99 @@ fun main() {
 }
 
 #[test]
+fn nullable_unit_constructor_keeps_a_checked_read_present_after_return() {
+    let program = r#"class Holder(val item: Unit?)
+fun wrap(xs: List<Unit>): Holder = Holder(xs[0])
+fun main() {
+    val h = wrap(listOf(println("source")))
+    if (h.item == null) { error("missing") }
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\n");
+}
+
+#[test]
+fn nullable_unit_constructor_distinguishes_grouped_reads_from_null() {
+    for kind in ["class", "value class"] {
+        let program = format!(
+            r#"{kind} Holder(val item: Unit?)
+fun index(): Int {{ println("index"); return 0 }}
+fun main() {{
+    val xs = listOf(println("source"))
+    val h = Holder((xs[index()]))
+    val empty = Holder(null)
+    if (h.item == null || empty.item != null) {{ error("wrong presence") }}
+    println("after")
+}}
+"#
+        );
+        assert_checks(&program);
+        assert_runs(&program, b"source\nindex\nafter\n");
+    }
+}
+
+#[test]
+fn nullable_unit_constructor_snapshots_fields_before_later_argument_writes() {
+    for kind in ["class", "value class"] {
+        let program = r#"TYPE Fields(val a: Unit?, val b: Unit?)
+fun fill(inout x: Unit?) { x = println("fill") }
+fun clear(inout x: Unit?) { x = null }
+fun main() {
+    var x: Unit? = null
+    val p = Fields(b = (((x))), a = ((fill(&x))))
+    if (p.b != null || p.a == null) { error("lost empty field") }
+    val q = Fields(((x)), clear(&x))
+    if (q.a == null || q.b == null || x != null) { error("lost present field") }
+    println("ok")
+}
+"#
+        .replace("TYPE", kind);
+        assert_runs(&program, b"fill\nok\n");
+    }
+}
+
+#[test]
+fn nullable_unit_constructor_bounds_check_precedes_the_next_field() {
+    for kind in ["class", "value class"] {
+        let program = format!(
+            r#"{kind} Pair(val item: Unit?, val other: Int)
+fun index(): Int {{ println("index"); return 1 }}
+fun later(): Int {{ println("later"); return 0 }}
+fun main() {{
+    val xs = listOf(println("source"))
+    val pair = Pair(xs[index()], later())
+    println("after")
+}}
+"#
+        );
+        assert_index_abort(&program, b"source\nindex\n", 1);
+    }
+}
+
+#[test]
+fn nullable_unit_constructor_field_can_be_filled_and_cleared() {
+    let program = r#"class Holder(var item: Unit?)
+fun index(): Int { println("index"); return 0 }
+fun main() {
+    val xs = listOf(println("source"))
+    var h = Holder(null)
+    h.item = xs[index()]
+    if (h.item == null) { error("missing") }
+    h.item = null
+    if (h.item != null) { error("not cleared") }
+    println("after")
+}
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nindex\nafter\n");
+    let invalid = program.replace("return 0", "return -1");
+    assert_index_abort(&invalid, b"source\nindex\n", -1);
+}
+
+#[test]
 fn nullable_unit_element_insert_evaluates_position_then_source_once() {
-    assert_runs(
-        r#"fun position(): Int { println("position"); return 0 }
+    let program = r#"fun position(): Int { println("position"); return 0 }
 fun index(): Int { println("index"); return 0 }
 fun main() {
     val xs = listOf(println("source"))
@@ -157,9 +268,27 @@ fun main() {
     if (ys[1] != null) { error("lost null") }
     println("after")
 }
-"#,
-        b"source\nposition\nindex\nafter\n",
-    );
+"#;
+    assert_checks(program);
+    assert_runs(program, b"source\nposition\nindex\nafter\n");
+}
+
+#[test]
+fn nullable_unit_element_insert_checks_the_source_before_the_position() {
+    for (index, invalid) in [(-1, -1), (0, 2)] {
+        let program = format!(
+            r#"fun position(): Int {{ println("position"); return 2 }}
+fun index(): Int {{ println("index"); return {index} }}
+fun main() {{
+    val xs = listOf(println("source"))
+    var ys = mutableListOf<Unit?>(null)
+    ys.insertAt(position(), xs[index()])
+    println("after")
+}}
+"#
+        );
+        assert_index_abort(&program, b"source\nposition\nindex\n", invalid);
+    }
 }
 
 #[test]

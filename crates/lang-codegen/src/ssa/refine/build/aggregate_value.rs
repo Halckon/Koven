@@ -86,7 +86,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required(value_expression)? else {
+            let Some(value) = self.required_element(value_expression)? else {
                 for skipped in arguments {
                     self.unreachable_drop_scopes
                         .push(self.span(skipped.argument().expression()));

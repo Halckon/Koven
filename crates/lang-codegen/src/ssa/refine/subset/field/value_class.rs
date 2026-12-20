@@ -249,7 +249,7 @@ impl Checker<'_, '_> {
         let Some(UnitTypeKind::Nullable(inner)) = self.kind(ty) else {
             return false;
         };
-        if self.nullable_scalar_inner(*inner) {
+        if self.nullable_scalar_inner(*inner) || self.unit(*inner) {
             return true;
         }
         let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
