@@ -760,3 +760,63 @@ fn exclusive_capture_checks_element_read_at_the_terminal_site() {
         compare(source, "f", false);
     }
 }
+
+#[test]
+fn element_assignment_revisiting_its_root_matches_formal_order_and_spans() {
+    for source in [
+        "fun f(own xs: MutableList<Int>) { xs[xs[0]] = 42 }",
+        "fun f(own xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "fun f(own xs: MutableList<Int>) { xs[0] += xs[1] }",
+        "fun f(inout xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "class Box(val n: Int)
+fun f(own xs: MutableList<Box>, own b: Box) { xs[xs.size - 1] = b }",
+    ] {
+        compare(source, "f", false);
+    }
+
+    for source in [
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { (xs)[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] += 1 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[take(xs)] = take(xs) }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { xs[xs[take(xs)]] = 42 }",
+        "class Box(val n: Int)
+fun take(own xs: MutableList<Box>): Box = Box(0)
+fun f(own xs: MutableList<Box>) { xs[0] = take(xs) }",
+        "fun take(own xs: MutableList<Int>) {}
+fun f(own xs: MutableList<Int>) { take(xs); xs[xs[0]] = 42 }",
+        "fun take(own xs: MutableList<Int>) {}
+fun f(own xs: MutableList<Int>) { take(xs); xs[0] = xs[1] }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(own xs: MutableList<Int>) { val _ = take(xs); xs[take(xs)] = 42 }",
+        "fun f(xs: MutableList<Int>) { xs[0] = xs[1] }",
+        "fun f(xs: MutableList<Int>) { xs[xs[0]] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun take(own xs: MutableList<Int>): Int = 0
+fun f(inout xs: MutableList<Int>) { xs[take(xs)] = 42 }",
+        "fun f(own xs: MutableList<Int>) { for (x in xs) { xs[0] = xs[1] } }",
+        "fun f(own xs: MutableList<Int>) { for (x in xs) { xs[xs[0]] = 42 } }",
+        "fun f() { var xs = mutableListOf(1, 2); val g = { xs = mutableListOf(3) }; xs[0] = xs[1]; g() }",
+        "fun f() { var xs = mutableListOf(1, 2); val g = { xs = mutableListOf(3) }; xs[xs[0]] = 42; g() }",
+    ] {
+        compare(source, "f", true);
+    }
+
+    let branching = "fun take(own xs: MutableList<Int>): Int = 0
+                     fun f(own xs: MutableList<Int>, b: Boolean) { xs[0] = if (b) take(xs) else 1 }";
+    check(
+        branching,
+        "f",
+        ShadowOutcome::OutOfScope {
+            reason: "general: guarded element assignment with a branching value".into(),
+        },
+    );
+}

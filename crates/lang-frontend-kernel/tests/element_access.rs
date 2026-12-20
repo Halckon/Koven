@@ -664,7 +664,6 @@ fn whole_value_queries_decline_element_moves_instead_of_claiming_a_root_transfer
 #[test]
 fn an_element_write_requires_a_container_and_an_unambiguous_target_with_its_root_name() {
     for bad in [
-        (None, false, false),
         (Some(Span { start: 38, end: 39 }), false, false),
         (Some(ROOT_NAME), true, false),
         (Some(ROOT_NAME), false, true),
@@ -684,4 +683,32 @@ fn an_element_write_requires_a_container_and_an_unambiguous_target_with_its_root
             "{bad:?}"
         );
     }
+}
+
+#[test]
+fn a_revisiting_element_write_without_root_name_checks_availability_at_the_target_span() {
+    let mut flow = input(Root::Owned, true, &[]);
+    flow.blocks[0].statements.insert(
+        1,
+        Statement {
+            op: Op::Move(0),
+            span: Span { start: 34, end: 36 },
+        },
+    );
+    flow.blocks[0].statements[2] = Statement {
+        op: Op::Write(Argument {
+            name: None,
+            ..argument(at(0), FIRST)
+        }),
+        span: Span { start: 30, end: 45 },
+    };
+    assert_eq!(
+        check_flow(flow),
+        Err(Failure::Reject {
+            code: "LOAN_UNAVAILABLE",
+            span: at(0),
+            local: 0,
+            conflict: None,
+        })
+    );
 }

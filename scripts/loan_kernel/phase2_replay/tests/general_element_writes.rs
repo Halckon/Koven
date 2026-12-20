@@ -51,6 +51,10 @@ fn element_assignment_replaces_through_the_receiver() {
             None,
         ),
         ("fun f(inout xs: MutableList<Int>) { xs[0] = 1 }", None),
+        (
+            "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[lkl(xs)] = r }",
+            None,
+        ),
         // 前端 L0131：右值被消费；receiver 已移出。
         (
             "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = r; eat(r) }",
@@ -91,8 +95,8 @@ fn element_assignment_replaces_through_the_receiver() {
 #[test]
 fn unproven_element_assignments_stay_out_of_scope() {
     for function in [
-        // 下标读取 receiver（前端接受）：与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
-        "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[lkl(xs)] = r }",
+        // 跨块右值重访目标根时，无法保证分支内错误与写入点的首错次序。
+        "fun f(c: Boolean, own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = if (c) { eatl(xs); r } else r }",
         // 字段 receiver：前端放宽 value class 不可变根的可写性，冲突又标在元素 place 起点（复审）。
         "fun f(own h: VH, own r: Res) { h.xs[0] = r }",
         "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",

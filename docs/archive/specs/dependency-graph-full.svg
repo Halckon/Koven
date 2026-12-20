@@ -6,7 +6,7 @@
   </defs>
   <rect width="82728" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="79744" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，961 份）</text>
+  <text x="39912" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，962 份）</text>
   <rect x="79848" y="30" width="544" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="80120" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="80456" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1579,6 +1579,7 @@
   <path d="M 9684 450 C 9684 482, 3876 812, 3876 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 450 C 9684 482, 5196 500, 5196 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 450 C 9684 482, 4932 656, 4932 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9684 450 C 9684 482, 4404 812, 4404 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 606 C 4668 638, 3876 656, 3876 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 606 C 4668 638, 4140 656, 4140 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 606 C 4668 638, 4404 656, 4404 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1616,6 +1617,7 @@
   <path d="M 1764 1542 C 1764 1574, 1500 1592, 1500 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4668 744 C 4668 776, 4140 812, 4140 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 606 C 5196 638, 4932 656, 4932 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4932 762 C 4932 794, 4404 812, 4404 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5820,4 +5822,8 @@
   <text x="4932" y="711" text-anchor="middle" font-size="13">SPEC-1114</text>
   <text x="4932" y="729" text-anchor="middle" font-size="13">V2 直接名称根连续下标与独</text>
   <text x="4932" y="747" text-anchor="middle" font-size="13">占捕获读取对齐</text>
+  <rect x="4284" y="844" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4404" y="867" text-anchor="middle" font-size="13">SPEC-1115</text>
+  <text x="4404" y="885" text-anchor="middle" font-size="13">V2 直接名称根元素赋值重访</text>
+  <text x="4404" y="903" text-anchor="middle" font-size="13">目标根对齐</text>
 </svg>

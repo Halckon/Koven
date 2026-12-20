@@ -211,9 +211,6 @@ fn validate_write(input: &Input, place: Argument, span: Span) -> Result<(), Fail
         .get(place.local)
         .ok_or(Failure::Invalid("invalid write local"))?;
     if place.element.is_some() {
-        if place.name.is_none() {
-            return Err(Failure::Invalid("元素写入缺失容器根名"));
-        }
         validate_element(&place, input.types[local.ty], false)?;
     } else if let Some(FieldPlace { field, .. }) = place.field {
         if field.owner != local.ty {

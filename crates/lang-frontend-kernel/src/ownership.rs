@@ -225,7 +225,7 @@ fn visit_block(
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
         if let Op::Write(place) = stmt.op
-            // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
+            // 元素赋值未重访根时，在写入点借由根名提前检查前置可用性；重访根时由宿主前置读取，此处留给写入点按目标区间复核。
             && place.element.is_some()
             && let Some(name) = place.name
             && state.values[place.local] != Availability::Present

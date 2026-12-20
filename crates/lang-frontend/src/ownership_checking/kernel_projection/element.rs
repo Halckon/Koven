@@ -23,7 +23,7 @@ pub(super) enum ElementOperand {
 
 impl Builder<'_> {
     /// 替换先求下标，再消费右值，最后才检查写入。Op::Write 对同块右值拒绝跳过
-    /// 目标权限检查。仅当下标和右值都不触及根时，根的可用性可推迟到写入点判断。
+    /// 目标权限检查。下标或右值触及目标根时，先在根名核对前置可用性，再在写入点以目标区间复核。
     pub(super) fn element_assign(
         &mut self,
         target: ExpressionId,
@@ -42,10 +42,19 @@ impl Builder<'_> {
         let Some(write) = self.direct_element(target, place, Mode::Inout, at)? else {
             return Err("general: element assignment without a tracked root name".into());
         };
-        if self.mentions(index, &[write.local])? || self.mentions(value, &[write.local])? {
-            return Err("general: element assignment revisits its root".into());
-        }
+        let revisits =
+            self.mentions(index, &[write.local])? || self.mentions(value, &[write.local])?;
         let before = (self.current, self.lambdas.len());
+        if revisits
+            && !self.loans.iter().any(|loan| {
+                loan.open
+                    && loan.root == write.local
+                    && loan.closure.as_ref().is_some_and(|hold| hold.exclusive)
+            })
+            && let Some(name) = write.name
+        {
+            self.read(write.local, name);
+        }
         self.read_expr(index)?;
         if !self.escape(value, true)? {
             self.consume(value)?;
@@ -56,10 +65,19 @@ impl Builder<'_> {
                 || self
                     .loans
                     .iter()
-                    .any(|loan| loan.open && loan.root == write.local))
+                    .any(|loan| loan.open && loan.root == write.local)
+                || revisits)
         {
             return Err("general: guarded element assignment with a branching value".into());
         }
+        let write = if revisits {
+            Argument {
+                name: None,
+                ..write
+            }
+        } else {
+            write
+        };
         self.push(Op::Write(write), span);
         Ok(())
     }
