@@ -179,3 +179,39 @@ class Ht(val t: Thread<Int>)\n";
         assert_eq!(judged_after(CONCURRENT, function), expected, "{function}");
     }
 }
+
+#[test]
+fn thread_transfer_checks_only_actual_captures_at_the_delivery_span() {
+    const PREAMBLE: &str = "import koven.concurrent.*\nfun keep(own g: move () -> Unit) {}\n";
+    let source = |body: &str| {
+        format!("fun f() {{ val shared = Rc(\"shared\"); val tag = \"tag\"; {body} }}")
+    };
+    // 捕获的 Rc 只禁止跨线程交付。主区间覆盖整个实参，透明分组也在其中。
+    for argument in [
+        "move { println(shared.value); return }",
+        "((move { println(tag); println(shared.value); return }))",
+    ] {
+        let f = source(&format!(
+            "val t: Thread<Unit> = thread({argument}); t.join()"
+        ));
+        assert_eq!(
+            judged_after(PREAMBLE, &f),
+            Some(("NON_TRANSFERABLE", f.find(argument).unwrap()))
+        );
+    }
+    // 后续无关的闭包体有自己的移动错误，不应掩盖前一个实参的交付错误。
+    let siblings = source(
+        "val t: Thread<Unit> = thread(move { println(shared.value); return }); t.join(); \
+         val callback: move () -> Unit = move { val x = \"v\"; val y = x; println(x); return }",
+    );
+    assert_eq!(
+        judged_after(PREAMBLE, &siblings),
+        Some(("NON_TRANSFERABLE", siblings.find("move {").unwrap()))
+    );
+    for body in [
+        "keep(move { println(shared.value); return })",
+        "val t: Thread<Unit> = thread(move { println(tag); val r = Rc(\"local\"); println(r.value); return }); t.join()",
+    ] {
+        assert_eq!(judged_after(PREAMBLE, &source(body)), None, "{body}");
+    }
+}
