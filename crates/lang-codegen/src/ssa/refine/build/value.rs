@@ -295,6 +295,7 @@ impl Builder<'_, '_> {
                 return Ok(Lowered::Diverged);
             };
             let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);
             let slot = fields
@@ -736,6 +737,7 @@ impl Builder<'_, '_> {
             self.finish_drops(&replaced);
             return Ok(Lowered::Diverged);
         };
+        let index = self.snapshot_binding_if_name(descriptor.index().expression(), index)?;
         // 元素槽位定位与边界检查必须先于 RHS 求值，否则 RHS 副作用会在越界 abort 前生效。
         let initial_owner = *self
             .bindings

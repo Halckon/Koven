@@ -117,6 +117,7 @@ impl Builder<'_, '_> {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
+                    let value = self.snapshot_binding_if_name(argument.value, value)?;
                     self.repoint_temporary(argument.value, value);
                     delivered.push(argument.value);
                     elements.push(value);

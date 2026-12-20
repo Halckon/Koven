@@ -622,6 +622,28 @@ impl Builder<'_, '_> {
             .and_then(|symbol| self.borrowed.get(&symbol).copied()))
     }
 
+    /// The RHS may rebind a local that the LHS has already read. A name or
+    /// literal cannot, so keep the original slots for simple counter updates.
+    pub(super) fn required_binary_operands(
+        &mut self,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> Result<Option<(Slot, Slot)>, LoweringError> {
+        let Some(value) = self.required(left)? else {
+            return Ok(None);
+        };
+        let expressions = self.inputs.parsed.ast().expressions();
+        let simple = expressions
+            .get(right)
+            .is_ok_and(|node| matches!(node.payload(), Expression::Name | Expression::Literal(_)));
+        let left = if simple {
+            value
+        } else {
+            self.snapshot_binding_if_name(left, value)?
+        };
+        Ok(self.required(right)?.map(|right| (left, right)))
+    }
+
     fn binary(
         &mut self,
         expression: ExpressionId,
@@ -864,10 +886,7 @@ impl Builder<'_, '_> {
             }
             return Ok(Lowered::Value(result));
         }
-        let Some(left) = self.required(left)? else {
-            return Ok(Lowered::Diverged);
-        };
-        let Some(right) = self.required(right)? else {
+        let Some((left, right)) = self.required_binary_operands(left, right)? else {
             return Ok(Lowered::Diverged);
         };
         if let Some(operator) = checked_operator(operator) {

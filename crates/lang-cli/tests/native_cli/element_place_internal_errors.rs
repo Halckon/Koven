@@ -264,6 +264,149 @@ fun main() {
 }
 
 #[test]
+fn list_form_snapshots_nullable_unit_presence_before_the_next_argument() {
+    assert_runs(
+        r#"fun fill(inout x: Unit?) { x = println("fill") }
+fun clear(inout x: Unit?) { x = null }
+fun show(x: Unit?) {
+    if (x == null) { println("null") } else { println("present") }
+}
+fun main() {
+    var x: Unit? = null
+    val a = arrayOf<Unit?>(x, fill(&x))
+    show(a[0])
+    show(a[1])
+    val b = listOf<Unit?>((x), clear(&x))
+    show(b[0])
+    show(b[1])
+    val c = mutableListOf<Unit?>(((x)), fill(&x))
+    show(c[0])
+    show(c[1])
+}
+"#,
+        b"fill\nnull\npresent\npresent\npresent\nfill\nnull\npresent\n",
+    );
+}
+
+#[test]
+fn list_form_snapshots_scalar_names_groups_and_unary_plus() {
+    assert_runs(
+        r#"fun next(inout x: Int): Int { x = x + 1; return x }
+fun main() {
+    var x = 3
+    val a = arrayOf(x, next(&x))
+    val b = listOf((x), next(&x))
+    val c = mutableListOf(+(+x), next(&x))
+    println("${a[0]} ${a[1]} ${b[0]} ${b[1]} ${c[0]} ${c[1]} ${x}")
+}
+"#,
+        b"3 4 4 5 5 6 6\n",
+    );
+}
+
+#[test]
+fn unary_plus_snapshots_the_index_and_by_value_arguments_before_later_writes() {
+    assert_runs(
+        r#"fun change(inout i: Int) { i = 1 }
+fun report(own n: Int, own u: Unit) { println("direct ${n}") }
+fun main() {
+    var i = 0
+    var xs = arrayOf<Unit?>(null, null)
+    xs[+i] = change(&i)
+    if (xs[0] == null || xs[1] != null) { println("bad array") }
+    i = 0
+    var ys = mutableListOf<Unit?>(null)
+    ys.insertAt(+(+i), change(&i))
+    if (ys[0] == null || ys[1] != null) { println("bad insert") }
+    i = 0
+    report(+ +i, change(&i))
+    i = 0
+    val f: (own Int, own Unit) -> Unit = { n, u -> println("lambda ${n}") }
+    f((+i), change(&i))
+    println("end ${i}")
+}
+"#,
+        b"direct 0\nlambda 0\nend 1\n",
+    );
+}
+
+#[test]
+fn swap_and_compound_assignment_snapshot_the_first_index() {
+    assert_runs(
+        r#"fun second(inout i: Int): Int { i = 1; return 1 }
+fun main() {
+    var i = 0
+    var xs = arrayOf(5, 6)
+    xs.swap((i), second(&i))
+    println("${xs[0]} ${xs[1]}")
+    i = 0
+    var ys = mutableListOf(5, 9)
+    ys[i] += second(&i)
+    println("${ys[0]} ${ys[1]} ${i}")
+}
+"#,
+        b"6 5\n6 9 1\n",
+    );
+}
+
+#[test]
+fn nominal_constructors_snapshot_fields_in_evaluation_order() {
+    assert_runs(
+        r#"value class PairOfNumbers(val first: Int, val second: Int)
+class Holder(val first: Int, val second: Int)
+enum class Entry { Pair(a: Int, b: Int), Empty }
+fun write(inout i: Int): Int { i = 1; return 2 }
+fun main() {
+    var i = 0
+    val p = PairOfNumbers(second = i, first = write(&i))
+    println("${p.first} ${p.second}")
+    i = 0
+    val h = Holder(i, write(&i))
+    println("${h.first} ${h.second}")
+    i = 0
+    val e: Entry = Entry.Pair(i, write(&i))
+    if (e != Entry.Pair(0, 2)) { println("bad enum") }
+}
+"#,
+        b"2 0\n0 2\n",
+    );
+}
+
+#[test]
+fn binary_expressions_snapshot_the_left_value_before_rhs_writes() {
+    assert_runs(
+        r#"fun write(inout i: Int): Int { i = 1; return 1 }
+fun main() {
+    var i = 0
+    val sum = i + write(&i)
+    i = 0
+    val range = i..write(&i)
+    if (!(0 in range)) { println("bad range") }
+    i = 0
+    val branch = i + if (i == 0) { i = 1; 2 } else 3
+    println("${sum} ${branch} ${i}")
+}
+"#,
+        b"1 2 1\n",
+    );
+}
+
+#[test]
+fn snapshots_leave_pending_move_only_arguments_with_one_owner() {
+    assert_runs(
+        r#"class Marker(val value: Int) { deinit() { println("drop ${this.value}") } }
+fun build(stop: Boolean) {
+    val item = Marker(1)
+    val xs = listOf((item), if (stop) { return } else Marker(2))
+    println("size ${xs.size}")
+}
+fun main() { build(true); println("next"); build(false) }
+"#,
+        b"drop 1\nnext\nsize 2\ndrop 2\ndrop 1\n",
+    );
+}
+
+#[test]
 fn nullable_unit_element_writes_still_require_a_mutable_target() {
     assert_check_rejects(
         "fun main() { val ys = listOf<Unit?>(null); ys[0] = println(\"rhs\") }",

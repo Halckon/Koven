@@ -127,6 +127,17 @@ impl Builder<'_, '_> {
                 None => None,
             }
         };
+        // Selectors compare the original scalar, even if one of them rebinds
+        // the local. Keep its symbol for the existing narrowing checks.
+        if !string
+            && root.is_none()
+            && let Some(expression) = subject_expression
+            && let Some(
+                WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
+            ) = &mut subject
+        {
+            *slot = self.snapshot_binding_if_name(expression, *slot)?;
+        }
         if let Some(WhenSubject::Value(subject)) = subject {
             if let Some((true_arm, false_arm)) = self.boolean_two_arms(entries) {
                 return self.lower_boolean_two_arm_when(
@@ -898,10 +909,11 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
-        let Some(lower_bound) = self.required(operation.left().expression())? else {
-            return Ok(());
-        };
-        let Some(upper_bound) = self.required(operation.right().expression())? else {
+        let Some((lower_bound, upper_bound)) = self.required_binary_operands(
+            operation.left().expression(),
+            operation.right().expression(),
+        )?
+        else {
             return Ok(());
         };
         self.drops(UnitDropPoint::AfterExpression(self.unit(range)))?;

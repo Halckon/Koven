@@ -118,6 +118,7 @@ impl Builder<'_, '_> {
             let Some(slot) = self.required(argument.value)? else {
                 return Ok(Lowered::Diverged);
             };
+            let slot = self.snapshot_binding_if_name(argument.value, slot)?;
             entries.push((argument.value, slot));
         }
         let Some(&SsaTypeKind::MapContainer { kind, key, value }) =
@@ -330,6 +331,7 @@ impl Builder<'_, '_> {
         let Some(key) = self.required(key_expr)? else {
             return Ok(Lowered::Diverged);
         };
+        let key = self.snapshot_binding_if_name(key_expr, key)?;
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
             return Ok(Lowered::Diverged);

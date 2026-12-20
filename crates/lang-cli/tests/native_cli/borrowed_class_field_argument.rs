@@ -61,6 +61,23 @@ fn borrowed_class_field_argument_still_cannot_supply_an_own_formal() {
 }
 
 #[test]
+fn copyable_own_receiver_is_read_before_arguments_rebind_its_source() {
+    assert_both_native_entries(
+        r#"value class V(val i: Int) {
+    own fun check(own x: Int): Int = this.i + x
+}
+fun write(inout v: V): Int { v = V(5); return 7 }
+fun main() {
+    var v = V(2)
+    val n = ((v)).check(write(&v))
+    println("${n} ${v.i}")
+}
+"#,
+        b"9 5\n",
+    );
+}
+
+#[test]
 fn resource_value_receiver_field_is_reborrowed_until_each_call_returns() {
     assert_both_native_entries(
         r#"class Guard(val name: String) {
