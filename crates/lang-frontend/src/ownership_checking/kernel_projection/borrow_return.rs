@@ -759,19 +759,28 @@ impl Builder<'_> {
     /// 被整体跳过、不逐项投影的子树（表达式 `if`/`when` 与成员/下标链）中若有借用
     /// 结果调用，前端会按其用途报 L0163/L0164，投影无法核对，报告范围外。
     pub(super) fn reject_hidden_borrow_calls(&self, expr: ExpressionId) -> Result<(), String> {
+        if self.has_unproven_borrow_call(expr, &[])? {
+            return Err("general: borrowed call result outside a proven return".into());
+        }
+        Ok(())
+    }
+
+    /// 只豁免实际作为借用局部初值、且其声明投影成功的那次调用。
+    pub(super) fn has_unproven_borrow_call(
+        &self,
+        expr: ExpressionId,
+        bound: &[ExpressionId],
+    ) -> Result<bool, String> {
         let span = self.src.expression(expr)?.span();
-        let hidden = self.src.ast.expressions().iter().any(|(id, node)| {
+        Ok(self.src.ast.expressions().iter().any(|(id, node)| {
             let inner = node.span();
             span.start() <= inner.start()
                 && inner.end() <= span.end()
                 && self.src.typed.call(self.src.id(id)).is_some_and(|call| {
                     !matches!(call.result_source(), CallableResultSource::Owned)
                 })
-        });
-        if hidden {
-            return Err("general: borrowed call result outside a proven return".into());
-        }
-        Ok(())
+                && !bound.contains(&id)
+        }))
     }
 
     /// carrier 调用（Guide 12 N1a）的来源表达式：合同的唯一来源是形参时取对应实参（带 `&` 或需要

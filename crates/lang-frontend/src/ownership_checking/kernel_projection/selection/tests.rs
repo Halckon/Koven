@@ -60,10 +60,11 @@ fn projection(text: &str) -> Projection {
     })
 }
 
-#[test]
-fn selection_requires_the_entire_group_from_the_actual_declaration() {
-    let text = multi_source();
-    with_probe(&text, |src, decl| {
+fn with_builder(
+    text: &str,
+    inspect: impl FnOnce(Builder<'_>, &[crate::ast::StatementId], super::Selection),
+) {
+    with_probe(text, |src, decl| {
         let Item::Function {
             form:
                 FunctionForm::Explicit {
@@ -77,10 +78,17 @@ fn selection_requires_the_entire_group_from_the_actual_declaration() {
         };
         let elements = src.block(*block).unwrap();
         let span = bytes(src.ast.items().get(decl.root()).unwrap().span());
-        let mut builder = Builder::new(src, &text, span, false).unwrap();
+        let mut builder = Builder::new(src, text, span, false).unwrap();
         builder.current = builder.block();
         let choice = builder.find_selection(elements, decl).unwrap().unwrap();
         builder.selection = Some(choice);
+        inspect(builder, elements, choice);
+    });
+}
+
+#[test]
+fn selection_requires_the_entire_group_from_the_actual_declaration() {
+    with_builder(&multi_source(), |mut builder, elements, choice| {
         let index = elements
             .iter()
             .position(|&s| s == choice.statement)
@@ -110,6 +118,59 @@ fn selection_requires_the_entire_group_from_the_actual_declaration() {
             });
         }
         assert!(group(&builder).is_err());
+    });
+}
+
+#[test]
+fn only_a_unique_pair_of_verified_conflicts_changes_the_origin_order() {
+    let text = format!("fun take(own p: Payload) {{}}\n{SOURCE}")
+        .replace("emit(b)", "emit(a)")
+        .replace("onLeft else onRight", "onRight else onLeft")
+        .replace(
+            "invoke(times, selected)",
+            "take(a)\n    invoke(times, selected)",
+        );
+    with_builder(&text, |mut builder, elements, _| {
+        builder.statements(elements, false).unwrap();
+        builder.close_loans(0);
+        builder.finish(Edge::Return);
+        let site = builder.selection.unwrap().conflict.unwrap();
+        let mut projected = builder.into_projection().unwrap();
+        let verdict = projected.check();
+        let [left, right] = *projected.selected_conflicts.take().unwrap();
+        assert_ne!(left, right);
+        assert_eq!(verdict, Err(left));
+        assert_eq!(projected.check(), Err(right));
+        let entry = projected.input.entry;
+        let Edge::Branch(yes, no) = projected.input.blocks[entry].edge else {
+            panic!("the original branch must remain visible")
+        };
+        let reject = |projection: &mut Projection, reason: &str| {
+            assert!(
+                projection.prove_selected_conflicts(site).is_err(),
+                "{reason}"
+            );
+            assert!(projection.selected_conflicts.is_none());
+            assert!(matches!(projection.input.blocks[entry].edge,
+                Edge::Branch(a, b) if (a, b) == (yes, no)));
+        };
+        let index = projected.input.blocks[yes]
+            .statements
+            .iter()
+            .position(|step| &text[step.span.start..step.span.end] == "take(a)")
+            .unwrap();
+        // 仅假臂拒绝时没有证据，真臂缺少未选借用结束时也不应套用真臂标签。
+        let access = projected.input.blocks[yes].statements.remove(index);
+        reject(&mut projected, "missing access");
+        projected.input.blocks[yes]
+            .statements
+            .insert(index, access.clone());
+        let close = projected.input.blocks[yes].statements.remove(0);
+        reject(&mut projected, "skipped capture still held");
+        projected.input.blocks[yes].statements.insert(0, close);
+        // 相同主区间、根和标签也不足以证明两条实际操作唯一对应。
+        projected.input.blocks[yes].statements.insert(index, access);
+        reject(&mut projected, "ambiguous access");
     });
 }
 

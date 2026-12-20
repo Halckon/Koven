@@ -58,6 +58,14 @@ impl Projection {
             .collect();
         let (mut outer, first_round) =
             check_flow_in_evaluation_order(&self.input, &quiet, &self.bodies, &self.replacements);
+        // 同一访问两臂均被内核拒绝。合流保留真臂已有顺序，再追加假臂独有的持有。
+        // 仅在整条拒绝精确命中假臂见证时，使用已由内核给出的真臂拒绝。
+        if let Err(error) = &mut outer
+            && let Some(pair) = &self.selected_conflicts
+            && *error == pair[1]
+        {
+            *error = pair[0].clone();
+        }
         // 仅为内核独立拒绝的这次交付补充来源，保留更早的移动或捕获错误。
         if let Err(Failure::Reject {
             code: "CLOSURE_ESCAPE",

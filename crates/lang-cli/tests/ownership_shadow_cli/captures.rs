@@ -71,6 +71,38 @@ fun choose(left: Boolean) {{
     }
 }
 
+#[test]
+fn a_rolled_back_capture_cannot_supply_a_later_conflict_label() {
+    let (off, on) = check_both(
+        r#"class Payload(val marker: String)
+fun emit(p: Payload) {}
+fun take(own p: Payload) {}
+fun view(x: Payload): borrow Payload from x = x
+fun f(left: Boolean) {
+    val a = Payload("a")
+    val other: () -> Unit = { emit(view(a)) }
+    val chosen: () -> Unit = { emit(a) }
+    val selected = if (left) other else chosen
+    take(a)
+    selected()
+}"#,
+    );
+    // 第一条诊断只表示前端不支持该借用。第二条的有效来源是另一个环境。
+    let diagnostics = stderr(&off);
+    assert_eq!(off.status.code(), Some(1));
+    let lines: Vec<_> = diagnostics.lines().collect();
+    assert_eq!(lines.len(), 5, "{diagnostics}");
+    assert!(lines[0].starts_with("error[L0164] "), "{diagnostics}");
+    assert!(lines[2].starts_with("error[L0135] "), "{diagnostics}");
+    assert!(
+        lines[3].ends_with("main.ko:8:37-8:38: conflicting loan starts here"),
+        "{diagnostics}"
+    );
+    let report = assert_only_report_added(&off, &on);
+    assert!(report.contains("divergences=0"), "{report}");
+    assert!(report.contains(" f out-of-scope "), "{report}");
+}
+
 fn check_capture(source: &str, functions: usize, rejection: Option<(&str, &str, &str)>) {
     let (off, on) = check_both(source);
     let diagnostic = stderr(&off);
