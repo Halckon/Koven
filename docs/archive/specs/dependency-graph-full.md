@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，939 份）"]
+subgraph Garchive["已完成（archive，940 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -948,6 +948,7 @@ subgraph Garchive["已完成（archive，939 份）"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
   S1128["S1128<br/>v2 graph::validate 结构校验、不支持边界与拓扑序契约验证"]
   S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
+  S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3461,6 +3462,7 @@ S1044 --> S1045
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
 | SPEC-1128 | archive | [1128-v2-graph-validation-contract.md](1128-v2-graph-validation-contract.md) |
 | SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
+| SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
