@@ -12,7 +12,7 @@
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0045](../../adr/accepted/0045-thread-entry-contract.md)（内建资源类型与平台策略的先例） |
-| 阻塞项 | 无 |
+| 阻塞项 | 无 Guide 阻塞（v0.79 起启用，后续 NET1–NET3 与超时均已在 Guide v0.99 前启用）。2026-12-20 按 main `358a87e98` 与 CI 复核 §5：仍有 6 项未勾——bind 失败经 `?` 传播的程序、按数计数的 fd 观察、活动借用期间 close（L0135）的 compile-fail、NET0 程序的 macOS `leaks`、macOS close/EINTR 实测、Guide 覆盖账本，均无证据或未做（见 §5 各项注），保持 in-progress |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-codegen-kernel`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.79） |
 
@@ -77,16 +77,35 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 
 - [ ] `native_cli net_listener` 单文件与项目入口一致：bind `127.0.0.1:0` 与 `[::1]:0`、`localAddr` 端口非 0；
       显式 close 返回 Ok；作用域结束自动关闭；关一个留一个；`?` 传播 bind 错误且未发布描述符被关闭。
+      2026-12-20 复核：除「`?` 传播 bind 错误」外均有两宿主 CI 证据（§10「CI 证据回填」）——`bind_loopback_and_close_at_scope_end_on_both_entries`、
+      `local_addr_twice_before_consuming_close_on_both_entries`（显式 close 为 Ok）、`net_stream_ipv6::koven_listener_and_stream_exchange_bytes_over_ipv6_loopback_on_both_entries`
+      （`[::1]:0` 两入口）、`net_stream::accept_in_a_loop_with_explicit_close_on_both_entries` 与 `connect_accept_and_close_each_owner_on_both_entries`
+      （关一个留一个）。main 上没有让 `TcpListener.bind(...)?` 失败并传播的程序（未发布描述符的关闭只由不经 `?` 的
+      `bind_to_a_port_in_use_reports_address_in_use_without_leaking` 覆盖），故不勾。
 - [ ] 真实 fd 观察：测试驱动在子进程中统计打开描述符，close 后与作用域结束后计数回到基线。
-- [ ] fd 复用对照：关闭 owner A 后新建 owner B 复用同一数字，A 的外壳清理不关闭 B（B 之后仍可 `localAddr`）。
-- [ ] 错误路径：重复 bind 同一端口得到 `AddressInUse`；IPv6 在宿主不可用时记录为环境阻塞，不算通过。
+      2026-12-20 复核：main 上没有按数统计描述符的测试；现有证据是 `RLIMIT_NOFILE = 32` 下作用域结束 200 轮、显式 close 后
+      重绑 64 轮不触 EMFILE（两宿主 CI 通过）与 §10 的 strace，方法不同，留给 owner 决定是否按此验收。
+- [x] fd 复用对照：关闭 owner A 后新建 owner B 复用同一数字，A 的外壳清理不关闭 B（B 之后仍可 `localAddr`）。
+      `net_listener::local_addr_borrow_ends_and_the_listener_stays_usable`：`l.close()?` 后在同一地址 `TcpListener.bind` 得到
+      新 owner（两次之间不打开其他描述符，按 POSIX 取最小可用号即 A 的号；§10 strace 亦见 close 后 `socket` 复用 fd 3），
+      `again.localAddr()? == addr`，`RLIMIT_NOFILE = 32` 下 64 轮全部成功；main `8b2ae43a5` 与 PR #930 头的 Linux／macOS CI 通过。
+- [x] 错误路径：重复 bind 同一端口得到 `AddressInUse`；IPv6 在宿主不可用时记录为环境阻塞，不算通过。
+      `bind_to_a_port_in_use_reports_address_in_use_without_leaking`（100 轮 `AddressInUse`、低描述符上限不泄漏）两宿主 CI 通过；
+      CI 两宿主有 IPv6 回环（`net_ipv6_preflight` 通过），`ipv6_loopback_binds_or_reports_unsupported` 走真实 `[::1]` 分支通过。
 - [ ] compile-fail：close 后再用（L0131）、活动借用期间 close（L0135）、用户源码命名 `NetHandle` 或调用
       `netClose`（L0080）、构造 `TcpListener(...)` 或按名解构其私有字段（可见性诊断）。
+      2026-12-20 复核：除 L0135 外由 `net_listener::user_source_cannot_reach_the_token` 覆盖并在两宿主 CI 通过；main 上没有
+      `TcpListener` 在活动借用期间 close 的 L0135 用例（`net_frontend_types` 的 L0135 是 NET2 两数组同一），故不勾。
 - [x] `lang-codegen` verifier 单测：`NetHandle` 操作的所有权效果；drop glue 内核门新增分类，Kani 枚举同步。
-- [ ] `net.ko` 全部函数路由为 Refine（插桩或 codegen 单测证明）。
+- [x] `net.ko` 全部函数路由为 Refine（插桩或 codegen 单测证明）。以本地插桩证明（§10「本片程序与 `net.ko` 逐函数路由」与
+      C8「验收程序逐函数路由 23 个函数全部 Refine」两行）；插桩不入仓，没有常驻单测。
 - [ ] Linux：ASan/LSan 下上述程序无报告；macOS arm64：`leaks --atExit` 0 泄漏。两宿主结论分开记录。
+      2026-12-20 复核：Linux 已有本地 ASan／LSan 记录（§10），CI 只运行导出 `net_listener_program_exports_verified_sanitizer_ir`；
+      macOS 上 NET0 这组程序没有 `leaks` 检查（NET1 的 `net_stream_leaks` 程序集含 bind／localAddr／close，但不是本项程序），故不勾。
 - [ ] close/EINTR：Linux glibc 与 macOS 各自记录宿主行为（故障注入与宿主实测分开），不混用结论。
+      2026-12-20 复核：Linux 两项已记录（§10）；macOS 仍未执行。
 - [ ] Architecture（`ssa-codegen-runtime.md`）与 Guide 覆盖账本同步。（Architecture 已同步；Guide 覆盖账本待 NET0 收口）
+      2026-12-20 复核：Architecture 已随 NET0–NET3 与超时同步；Guide 覆盖账本（`architecture/guide-conformance.md`）仍无 `koven.net` 条目。
 
 ## 6. 技术方案与边界
 
@@ -158,3 +177,14 @@ TCP 连接、accept、读写、半关闭、超时（NET1）；UDP（NET2）；DN
 | C8：`cargo test -p lang-cli --test native_cli net_` | 10 passed | 新增 `local_addr_borrow_ends_and_the_listener_stays_usable`：借用形参内连读两次、调用方再读、显式 close、同端口重绑，`RLIMIT_NOFILE=32` 下 64 轮全成功 |
 | C8：`cargo test -p lang-frontend`；`-p lang-codegen --lib`；`-p lang-lsp -p lang-std -p lang-codegen-kernel` | 4549／4126／343 passed | — |
 | C8：验收程序逐函数路由 | 23 个函数全部 Refine | 本地插桩（不提交）观察 |
+
+### CI 证据回填（2026-12-20，文档收尾复核）
+
+只读 GitHub Actions 记录，不改代码；作业日志按测试名逐条核对。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| main `8b2ae43a5`（PR #913 合入）`Targeted Tests (macos-15)` | `net_listener` 12、`net_stream` 6、`net_stream_ipv6` 2、`net_values` 3 等 `net_*` 72 passed，1 ignored（`net_scope_ipv6` 单独一步通过） | run 50176867538，job 154740410280，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (ubuntu-26.04)` | `net_*` 91 passed，1 ignored；`conformance::net_listener_program_exports_verified_sanitizer_ir` 通过（只导出，不运行 ASan／LSan） | run 50176867538，job 154740410476，2026-12-17 |
+| PR #930 头 `81b81476a`（合入 main `358a87e98`）`Targeted Tests (macos-15)`／`(ubuntu-26.04)` | 同组 `net_listener` 12 例两宿主再次通过（macOS `net_*` 87、Linux 107 passed） | run 50562388973，job 156016486124／156016486134，2026-12-20 |
+| bind 失败经 `?` 传播、按数计数的 fd 观察、L0135、NET0 程序的 macOS `leaks`、macOS close/EINTR、Guide 覆盖账本 | 未运行 | main 上无对应测试或记录（§5） |

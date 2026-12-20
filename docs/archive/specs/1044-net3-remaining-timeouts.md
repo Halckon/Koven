@@ -1,10 +1,10 @@
 # SPEC-1044：NET3 剩余超时重载
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `TcpStream` 区间读写与 `connectHost` 的带时限重载、`UdpSocket.sendTo`／`ConnectedUdpSocket.send` 的带时限重载、`netSendToTimed`／`netSendTimed` 原语与 `koven.net.send_to_timed`／`send_timed` runtime helper 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `TcpStream` 区间读写与 `connectHost` 的带时限重载、`UdpSocket.sendTo`／`ConnectedUdpSocket.send` 的带时限重载、`netSendToTimed`／`netSendTimed` 原语与 `koven.net.send_to_timed`／`send_timed` runtime helper 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
 | 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.98 启用本 Spec 的八个重载，见 [v0.98 启用账本](../../archive/migrations/v0.98-enablement.md)；v0.97 的七个带时限重载与 `TimedOut` 见 [SPEC-1034](1034-net3-timeouts-runtime.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-remaining-timeouts-draft.md`（基线 main `920da6f0d`，Guide v0.97） |
@@ -15,10 +15,10 @@
 | 阻塞项 | 无（Guide v0.98） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 是（Guide v0.98）：`koven.net` 新增八个带 `timeout: koven.time.Duration` 的公开重载，不新增 `NetErrorKind` case |
-| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），尚未开 PR |
+| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），经 PR #928 合入 main `fbf54e6fa` |
 
 前置 Spec 链接：[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写、已连接 UDP、`send_to_range`）、
-[SPEC-1032](1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
+[SPEC-1032](../../specs/active/1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
 带时限原语、`TimedOut`）。
 
 ## 1. Goal
@@ -164,3 +164,9 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | `python3 -m pytest scripts/tests -k 'not u0'` | 1273 passed，1 skipped，32 deselected | — |
 | v0.97 快照反向还原（`](../../../` → `](../`）与 main `a590993bb` 的 `docs/guide/` 逐页比较 | 16／16 一致 | — |
 | 实现、运行时与两宿主证据 | 未重跑 | 本次不改代码，复用上表与完整 CI（run 50438394678） |
+
+### 合入（2026-12-19，PR #928）
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| PR #928 最终头 `4b25a9cdf` 的完整 CI | `CI Passed` 成功；`Targeted Tests (macos-15)`、`(ubuntu-26.04)`、`Scoped IPv6 Link-Local`、`F6 Kani (lang-frontend rest)` 均成功 | run 50449431367（macOS job 155666494203），2026-12-19；PR 合入 main `fbf54e6fa`（Guide v0.98）。2026-12-20 文档收尾时回填 |

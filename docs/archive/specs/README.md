@@ -1,5 +1,13 @@
 # 完成 Specs
 
+- [SPEC-1045](1045-net3-resolve-timeout.md)：NET3 主机名解析超时；带时限 `SocketAddr.resolve` 与 `connectHost` 解析段共用截止时间（Guide v0.99，PR #930）。
+
+- [SPEC-1044](1044-net3-remaining-timeouts.md)：NET3 剩余超时重载；区间读写、`connectHost` 与 UDP 发送的八个带时限重载（Guide v0.98，PR #928）。
+
+- [SPEC-1034](1034-net3-timeouts-runtime.md)：NET3 socket 超时运行时、七个公开带时限重载与 `NetErrorKind.TimedOut`（Guide v0.97，PR #913、#921、#923）。
+
+- [SPEC-1031](1031-net3-udp-connect-range-write.md)：NET3 已连接 UDP `ConnectedUdpSocket` 与半开区间读写（Guide v0.94，PR #913）。
+
 - [SPEC-1022](1022-e3-loop-borrow-locals-native.md)：E3 循环体内借用局部（R-loop）的 native lowering；消费前端已发布所有权事实放通细化层准入，保持既有 no-carry 路径不变。
 
 - [SPEC-1021](1021-loop-borrow-locals-r-loop.md)：启用 Guide v0.95 循环体内的借用局部（R-loop）；前端按来源范围放开 L0164，影子恢复对照。

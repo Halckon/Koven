@@ -1,10 +1,10 @@
 # SPEC-1045：NET3 主机名解析超时
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `SocketAddr.resolve` 的带时限重载、`connectHost` 带时限形态的解析段、`netResolveTimed` 原语与 `koven.net.resolve_timed`／`resolve_finish` runtime helper 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `SocketAddr.resolve` 的带时限重载、`connectHost` 带时限形态的解析段、`netResolveTimed` 原语与 `koven.net.resolve_timed`／`resolve_finish` runtime helper 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
 | 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.99 启用本 Spec 的重载与 `connectHost` 解析段的时限，见 [v0.99 启用账本](../../archive/migrations/v0.99-enablement.md)；v0.98 的十五个带时限重载见 [SPEC-1044](1044-net3-remaining-timeouts.md)）。候选稿为项目文件 `koven/proposals/2026-12-19-net3-resolve-timeout-draft.md`（基线 main `c073a0695`，Guide v0.98） |
@@ -15,9 +15,9 @@
 | 阻塞项 | 无（Guide v0.99） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 是（Guide v0.99）：新增 `SocketAddr.resolve(host, port, timeout)`；带时限 `connectHost` 的解析受时限约束。不新增 `NetErrorKind` case |
-| 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），尚未开 PR |
+| 开发分支 | `feature/spec-1045-resolve-timeout`（基于 main `c073a0695`），经 PR #930 合入 main `358a87e98` |
 
-前置 Spec 链接：[SPEC-1032](1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
+前置 Spec 链接：[SPEC-1032](../../specs/active/1032-net3-host-resolution.md)（`resolve`、`connectHost`、解析编码与状态码）、
 [SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间与等待循环、`TimedOut`）、[SPEC-1044](1044-net3-remaining-timeouts.md)
 （带时限 `connectHost` 的按地址平分）。
 
@@ -148,3 +148,10 @@ v0.98 快照（十六页仅机械调整外部相对链接，反向还原逐页�
 | `python3 -m pytest scripts/tests -k 'not u0'` | 1273 passed，1 skipped，32 deselected | — |
 | v0.98 快照反向还原（`](../../../` → `](../`）与 main `c073a0695` 的 `docs/guide/` 逐页比较 | 16／16 一致 | — |
 | 实现、运行时与两宿主证据 | 未重跑 | 本次不改代码，复用上表与完整 CI（run 50520228725） |
+
+### 合入（2026-12-20，PR #930）
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| PR #930 最终头 `81b81476a` 的完整 CI | `CI Passed` 成功；macOS `native_cli net_*` 87 passed（`net_timeout` 12、`net_timeout_leaks`、`resolve_timed` 运行时 3 例、pf 步骤），Linux 107 passed（含 `net_resolve_timeout_faults` 3）；`Scoped IPv6 Link-Local` 成功 | run 50562388973（job 156016486124／156016486134／156016486122），2026-12-20；PR 合入 main `358a87e98`（Guide v0.99） |
+| main `358a87e98` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive`（`tag < 62`，含标签 61）VERIFICATION SUCCESSFUL；178／178 | run 50568292149，job 156034062766，2026-12-20 |

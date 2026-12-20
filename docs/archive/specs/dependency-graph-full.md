@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，884 份）"]
+subgraph Garchive["已完成（archive，888 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -885,6 +885,8 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1020["S1020<br/>所有权影子中 lambda 体内整值替换移动专属的 var 捕获"]
   S1021["S1021<br/>启用循环体内的借用局部（Guide v0.95 R-loop）"]
   S1022["S1022<br/>E3 循环体内借用局部的 native lowering"]
+  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
+  S1034["S1034<br/>NET3 socket 超时运行时"]
   S1035["S1035<br/>放开 lambda 体内的借用调用投影"]
   S1036["S1036<br/>放开循环体内移动专属元素下标 borrow val 投影"]
   S1037["S1037<br/>借用局部消费与显式 &amp; 独占借用投影"]
@@ -893,6 +895,8 @@ subgraph Garchive["已完成（archive，884 份）"]
   S1040["S1040<br/>可变捕获在 lambda 体内的独占借用与字段/下标写入投影"]
   S1041["S1041<br/>不可变或共享捕获槽在 lambda 体内的直接赋值投影"]
   S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
+  S1044["S1044<br/>NET3 剩余超时重载"]
+  S1045["S1045<br/>NET3 主机名解析超时"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -905,12 +909,8 @@ subgraph Gactive["现行 active"]
   S0805["S0805<br/>接通双宿主 Preview 归档离线验收"]
   S0927["S0927<br/>NET0 socket owner、release token 与平台适配层"]
   S0935["S0935<br/>MoveOnly enum 的消费式匹配"]
-  S1031["S1031<br/>NET3 已连接 UDP 与区间读写"]
   S1032["S1032<br/>NET3 主机名解析"]
   S1033["S1033<br/>NET3 带 scope 的 IPv6 地址"]
-  S1034["S1034<br/>NET3 socket 超时运行时"]
-  S1044["S1044<br/>NET3 剩余超时重载"]
-  S1045["S1045<br/>NET3 主机名解析超时"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3353,6 +3353,8 @@ S1044 --> S1045
 | SPEC-1020 | archive | [1020-ownership-shadow-move-only-var-capture-replacement.md](1020-ownership-shadow-move-only-var-capture-replacement.md) |
 | SPEC-1021 | archive | [1021-loop-borrow-locals-r-loop.md](1021-loop-borrow-locals-r-loop.md) |
 | SPEC-1022 | archive | [1022-e3-loop-borrow-locals-native.md](1022-e3-loop-borrow-locals-native.md) |
+| SPEC-1031 | archive | [1031-net3-udp-connect-range-write.md](1031-net3-udp-connect-range-write.md) |
+| SPEC-1034 | archive | [1034-net3-timeouts-runtime.md](1034-net3-timeouts-runtime.md) |
 | SPEC-1035 | archive | [1035-ownership-shadow-lambda-borrow-calls.md](1035-ownership-shadow-lambda-borrow-calls.md) |
 | SPEC-1036 | archive | [1036-ownership-shadow-loop-element-borrow-local.md](1036-ownership-shadow-loop-element-borrow-local.md) |
 | SPEC-1037 | archive | [1037-ownership-shadow-borrow-local-consume-and-inout.md](1037-ownership-shadow-borrow-local-consume-and-inout.md) |
@@ -3361,6 +3363,8 @@ S1044 --> S1045
 | SPEC-1040 | archive | [1040-ownership-shadow-mutating-capture-exclusive-uses.md](1040-ownership-shadow-mutating-capture-exclusive-uses.md) |
 | SPEC-1041 | archive | [1041-ownership-shadow-immutable-and-shared-capture-assign.md](1041-ownership-shadow-immutable-and-shared-capture-assign.md) |
 | SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
+| SPEC-1044 | archive | [1044-net3-remaining-timeouts.md](1044-net3-remaining-timeouts.md) |
+| SPEC-1045 | archive | [1045-net3-resolve-timeout.md](1045-net3-resolve-timeout.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |
@@ -3371,12 +3375,8 @@ S1044 --> S1045
 | SPEC-0805 | active | [0805-preview-offline-verification.md](../../specs/active/0805-preview-offline-verification.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |
 | SPEC-0935 | active | [0935-enum-payload-consume.md](../../specs/active/0935-enum-payload-consume.md) |
-| SPEC-1031 | active | [1031-net3-udp-connect-range-write.md](../../specs/active/1031-net3-udp-connect-range-write.md) |
 | SPEC-1032 | active | [1032-net3-host-resolution.md](../../specs/active/1032-net3-host-resolution.md) |
 | SPEC-1033 | active | [1033-net3-scoped-ipv6.md](../../specs/active/1033-net3-scoped-ipv6.md) |
-| SPEC-1034 | active | [1034-net3-timeouts-runtime.md](../../specs/active/1034-net3-timeouts-runtime.md) |
-| SPEC-1044 | active | [1044-net3-remaining-timeouts.md](../../specs/active/1044-net3-remaining-timeouts.md) |
-| SPEC-1045 | active | [1045-net3-resolve-timeout.md](../../specs/active/1045-net3-resolve-timeout.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

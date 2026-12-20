@@ -1,10 +1,10 @@
 # SPEC-1034：NET3 socket 超时运行时
 
-> **性质**：交付合同和验收账本 · **状态**：in-progress · **读取时机**：维护 `netDeadline` 与五个带时限的 NET 原语、`koven.net.*_timed` runtime helper、监听器非阻塞等待循环、`net.ko` 的 `netTimed*` 私有入口、七个带 `timeout: Duration` 的公开重载与 `NetErrorKind.TimedOut` 时 · **唯一真源**：本实施切片
+> **性质**：交付合同和验收账本 · **状态**：done · **读取时机**：维护 `netDeadline` 与五个带时限的 NET 原语、`koven.net.*_timed` runtime helper、监听器非阻塞等待循环、`net.ko` 的 `netTimed*` 私有入口、七个带 `timeout: Duration` 的公开重载与 `NetErrorKind.TimedOut` 时 · **唯一真源**：本实施切片
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P5-NET3` |
 | 所属 Phase | 2–5 |
 | 语言规范 | 现行 [Guide 13 网络 owner 与 koven.net](../../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)（v0.97 启用公开超时重载与 `TimedOut`，见 [v0.97 启用账本](../../archive/migrations/v0.97-enablement.md)；v0.94 启用同批的 SPEC-1031／1032／1033 时超时只有运行时）；候选稿为项目文件 `koven/proposals/2026-12-16-net3-timeouts-draft.md` §2、§3、§5（审阅基线 main `26e4e1904`，Guide v0.93）。本 Spec 交付候选稿 §5.5 第 1 步（运行时、隐藏原语与私有入口）与第 3 步（七个公开重载与 `TimedOut`，见 §3.4；Guide 13／15 于 v0.97 启用） |
@@ -12,12 +12,12 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992、SPEC-1031 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md)（Linux x86_64 + glibc 动态链接，平台适配层直接调用宿主接口） |
-| 阻塞项 | 无 Guide 阻塞（Guide v0.97）；macOS 上 backlog 满时 connect 不挂起（#921 CI 实测两例均 `skip:`），改用 pf 丢 SYN 的定向步骤后两例在 macOS CI 真正跑到并通过（§9、§10），Kani 待 CI |
+| 阻塞项 | 无（Guide v0.97）。macOS 上 backlog 满时 connect 不挂起（#921 CI 实测两例均 `skip:`），改用 pf 丢 SYN 的定向步骤后两例在 macOS CI 真正跑到并通过（§9、§10，PR #923 合入 `b8d29a681`）；macOS 运行时与 Kani 证据由 main CI 取得，2026-12-20 回填（§10「CI 证据回填」） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 是（Guide v0.97）：`koven.net` 新增七个带 `timeout: koven.time.Duration` 的公开重载与 `NetErrorKind.TimedOut`（第十一个 case） |
-| 开发分支 | 公开步骤：`feature/spec-1034-timeouts-public`（基于 main `d01aad7a5`，启用前合入 main `dd519fc38`）。运行时步骤：`feature/net3-timeouts`（基于集成分支 `feature/net3` `ea5b184b8`，尚未开 PR）；已与 SPEC-1033 一起合入集成分支 `feature/net3`。合流后带时限的 connect 与 receive 携带 scope：`netTcpConnectTimed` 的端点字同 `netTcpConnect` 为 Long（`scope << 32 | family << 16 | port`，同一 `encode_endpoint` 写 `sin6_scope_id`，`netTimedConnect` 先做与 `TcpStream.connect` 相同的 scope 检查），`netReceiveFromTimed` 用 24 字节来源数组（`[19..23)` scope、`[23]` 截断）并按 `netDecodeAddr` 解码 `V6Scoped`；Kani 标签由 55–60 重排为 50–55；运行时步骤已随 NET3 集成分支经 #913 合入 main（`8b2ae43a5`，Guide v0.94，超时仍只有运行时） |
+| 开发分支 | 公开步骤：`feature/spec-1034-timeouts-public`（基于 main `d01aad7a5`，启用前合入 main `dd519fc38`），经 PR #921 合入 main `8d808c73d`；macOS pf 步骤 `feature/spec-1034-macos-connect-stall` 经 PR #923 合入 `b8d29a681`。运行时步骤：`feature/net3-timeouts`（基于集成分支 `feature/net3` `ea5b184b8`）；已与 SPEC-1033 一起合入集成分支 `feature/net3`。合流后带时限的 connect 与 receive 携带 scope：`netTcpConnectTimed` 的端点字同 `netTcpConnect` 为 Long（`scope << 32 | family << 16 | port`，同一 `encode_endpoint` 写 `sin6_scope_id`，`netTimedConnect` 先做与 `TcpStream.connect` 相同的 scope 检查），`netReceiveFromTimed` 用 24 字节来源数组（`[19..23)` scope、`[23]` 截断）并按 `netDecodeAddr` 解码 `V6Scoped`；Kani 标签由 55–60 重排为 50–55；运行时步骤已随 NET3 集成分支经 #913 合入 main（`8b2ae43a5`，Guide v0.94，超时仍只有运行时） |
 
-前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流）、[SPEC-0992](../../archive/specs/0992-net2-udp-datagram.md)（NET2 `receive_from`
 双独占借用）、[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写 helper 的 `ranged` 变体、已连接 UDP 复用
 `receive_from`）。
@@ -138,12 +138,15 @@ case `NetErrorKind.TimedOut`，没有动运行时（§3.4），Guide v0.97 启�
       空数组规则先于时限、已连接 UDP 共用接收入口、总耗时不少于各时限之和；非正时长不读时钟、socket 只有 4 个、
       `poll` 只有无时限 accept 的 1 次、无 `recv`／`send`／`recvmsg`（`native_sanitizer_tests::conformance::net_timed` 2 例）。
 - [x] 现有 NET 原生测试在非阻塞监听器下通过（`native_cli net_` IPv4 74 例，见 §10）。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive` 扩到 56 个原语（集成分支上标签 50–55 为本 Spec，`tag < 56`；
-      SPEC-1033 不新增标签）：待 CI（F6 Kani）。
+- [x] Kani `verify_text_primitive_signatures_exhaustive` 扩到 56 个原语（集成分支上标签 50–55 为本 Spec，`tag < 56`；
+      SPEC-1033 不新增标签）：main `8b2ae43a5`（运行时步骤随 PR #913 合入）上 `F6 Kani (lang-frontend rest: 178 harnesses)`
+      该证明 VERIFICATION SUCCESSFUL，178／178（run 50123017409，job 154549910676）。
 - [ ] macOS arm64：runtime 层测试（connect 超时一例在非 Linux 上跳过，见 §9）、accept 描述符清除继承的 `O_NONBLOCK`、
       connect 被拒时 revents 与 `SO_ERROR`、`fcntl` 两宿主声明：CI 49993000826 上 7 例通过，带时限 write 的 2 例
       （`timed_write_reports_progress_then_times_out_without_progress`、`net_timed_private_entries_time_out_and_keep_state`）
       因 XNU 的 send 不理会 `MSG_DONTWAIT` 而挂死；已按 §3.2 改为临时 `O_NONBLOCK`：macOS CI 运行 50012923921（`619a56f6c`）9 项超时测试全部通过。
+      合入后复验：main `8b2ae43a5` 的 `Targeted Tests (macos-15)`（run 50176867538，job 154740410280）`runtime::net::deadline::tests`
+      7 例、`conformance::net_timed` 2 例与 `net_timed_operation_tests` 3 例全部通过。
 - [x] 公开重载端到端（Linux，`native_cli net_timeout`，单文件与项目两个入口，程序集在
       `lang-codegen/tests/fixtures/net_timeout_programs.rs`）：accept 超时不取走连接、之后的连接照常 accept；read 超时
       数组不变、之后按序读到数据；connect／write／writeAll 带时限在活的对端上照常完成；32 MiB `write` 部分进度且对端
@@ -184,7 +187,7 @@ case `NetErrorKind.TimedOut`，没有动运行时（§3.4），Guide v0.97 启�
 1. [x] 前端原语、SSA 形态、refine、verifier、adapter → 验证：`net_frontend_types`、`net_timed_operation_tests`
 2. [x] runtime：`deadline.rs`、带时限 helper、非阻塞监听器 → 验证：`runtime::net::deadline::tests`、`native_cli net_`
 3. [x] `net.ko` 私有入口与 -11 映射 → 验证：`conformance::net_timed`
-4. [ ] 两宿主证据（macOS、Kani）→ 待 CI
+4. [x] 两宿主证据（macOS、Kani）→ main `8b2ae43a5` CI（§10「CI 证据回填」）
 5. [x] 公开步骤的标准源部分：七个重载、`TimedOut`、证据矩阵（§3.4、§5）→ 验证：`native_cli net_timeout`、
    `conformance::net_timeout`、手动 strace／ASan／LSan
 6. [x] Guide 13／15 启用（§9 第 4 项）→ Guide v0.97，`python3 scripts/check_docs.py`
@@ -313,3 +316,15 @@ connect 超时此前未真正跑到。本分支加 `KOVEN_STALLED_CONNECT_PORT` 
 | `iptables -I INPUT -i lo -p tcp --dport 47391 --tcp-flags SYN,ACK,RST SYN -j DROP` 后设 `KOVEN_STALLED_CONNECT_PORT=47391` 跑同两例 | 1、1 passed；`native_cli` 打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391` | 本机以 iptables 代替 pf 验证变量路径 |
 | 删去规则、保留变量再跑同两例 | 两例均失败：`KOVEN_STALLED_CONNECT_PORT=47391 does not stall connect`（不再跳过） | 负向对照 |
 | macOS：定向步骤「Connect timeout stall via pf (SPEC-1034, macOS)」（workflow_dispatch run 50353805929，Targeted Tests (macos-15) 作业 155339503322，头 `5bb6caf56`） | `pfctl -s rules` 显示 `block drop quick on lo0 inet proto tcp from any to 127.0.0.1 port = 47391`；`native_cli` 一例 1 passed，打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391`，耗时 6.78 s（#921 跳过时 0.00 s）；`deadline` 一例 1 passed，未打印 `skip:`（设变量时不挂起即失败）；退出时恢复 `/etc/pf.conf`、`pf disabled`。整轮 19 作业成功、1 个按条件跳过 | — |
+
+### CI 证据回填（2026-12-20，文档收尾）
+
+只读 GitHub Actions 记录，不改代码；作业日志按测试名逐条核对。上文「待 macOS CI」「待 CI」各行由此关闭。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| main `8b2ae43a5`（运行时步骤随 PR #913 合入）`F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL（`tag < 56`，标签 50–55 为本 Spec）；178／178 | run 50123017409，job 154549910676，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (macos-15)` | `llvm::runtime::net::deadline::tests` 7 passed、`conformance::net_timed` 2 passed、`ssa::net_timed_operation_tests` 3 passed | run 50176867538，job 154740410280，2026-12-17 |
+| main `8d808c73d`（PR #921 合入，Guide v0.97）`Targeted Tests (macos-15)`／`(ubuntu-26.04)` | 均成功；macOS 上 `net_timeout` 7 例两入口与 `net_timeout_leaks`（`leaks --atExit`）2 例通过 | run 50405012764，job 155517807762／155517807778，2026-12-18 |
+| PR #923 头 `5850ee138`（pf 步骤）`Targeted Tests (macos-15)` | 成功；PR 合入 main `b8d29a681` | job 155557775946，2026-12-19 |
+| 后续复验：PR #930 头 `81b81476a` `Targeted Tests (macos-15)` | `deadline::tests` 8 例（含 SPEC-1044 的 UDP 发送一例）、`net_timeout` 12 例、`net_timeout_leaks`、pf 步骤（打印 `stalled connect via KOVEN_STALLED_CONNECT_PORT=47391`）全部通过 | run 50562388973，job 156016486124，2026-12-20 |

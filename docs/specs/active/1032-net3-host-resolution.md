@@ -12,10 +12,10 @@
 | 前置 Spec | SPEC-0927、SPEC-0971、SPEC-0992 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0026](../../adr/accepted/0026-linux-x86-64-native-host.md)（Linux x86_64 + glibc 动态链接，决定可直接用系统解析器） |
-| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；§5 未勾的 macOS、Kani 与 Ubuntu CI 证据项待按 `feature/net3` 的 CI 运行回填 |
+| 阻塞项 | 无 Guide 阻塞（2026-12-18 用户「启用并合入」，Guide v0.94）；macOS、Kani 与 Ubuntu CI 证据已由 PR #913 合入后 main `8b2ae43a5` 的 CI 取得（2026-12-20 回填，§10「CI 证据回填」）。唯一未勾项为 §5 末项「受控 hosts／假 DNS 的真实路径」：仍未入自动测试，保持 in-progress |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`、`lang-std` |
 | 语言语义变更 | 是（Guide v0.94） |
-| 开发分支 | `feature/net3-dns`（第 1–4 步，尚未开 PR）；集成分支 `feature/net3`（与 SPEC-1031 本地合流验证） |
+| 开发分支 | `feature/net3-dns`（第 1–4 步）；集成分支 `feature/net3`（与 SPEC-1031 本地合流验证），经 PR #913 合入 main `8b2ae43a5` |
 
 前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0971](../../archive/specs/0971-net1-tcp-stream.md)（NET1 TCP 流与 `netTcpConnect`）、
@@ -161,15 +161,24 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 - [x] Linux ASan／LSan：5 个程序 × 单文件／项目导出 IR（`net_resolve_programs_export_verified_sanitizer_ir`）
       后编译运行，10 例均无报告（§10）。
 
-两宿主证据（待回填）与启用（已完成）：
+两宿主证据（2026-12-20 按 main `8b2ae43a5` 的 CI 回填，见 §10「CI 证据回填」）与启用（已完成）：
 
-- [ ] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正）——待 macOS CI。
-- [ ] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序）——待 macOS CI。
-- [ ] macOS：`native_cli net_resolve_leaks`（`leaks --atExit`，5 程序 × 2 入口，含 100 轮重复解析）——待 macOS CI。
-- [ ] Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49）——待 CI（`F6 Kani (lang-frontend rest)`）。
-- [ ] Ubuntu CI：同一组 `net_resolve*` 与 sanitizer 导出（含 systemd-resolved 是否启用的观察）——待 CI。
+- [x] macOS：`resolve_tests` ABI 核对（`ai_canonname` 在 `ai_addr` 之前、EAI 码为正）：`Targeted Tests (macos-15)`（run 50176867538，
+      job 154740410280）中 `llvm::runtime::net::resolve::tests::addrinfo_layout_and_eai_codes_match_the_host_headers` 通过。
+- [x] macOS：`native_cli net_resolve` 正例与 connectHost（记录 `localhost` 返回的族与顺序）：同一 job `net_resolve` 2 例通过。
+      测试只断言 `localhost` 含 127.0.0.1、端口为请求端口，CI 不输出通过用例的程序输出，`localhost` 在 macOS 上返回的族与顺序
+      未记录。
+- [x] macOS：`native_cli net_resolve_leaks`（`leaks --atExit`，5 程序 × 2 入口，含 100 轮重复解析）：同一 job
+      `net_resolve_programs_report_zero_leaks_under_macos_leaks_on_both_entries` 与程序集自检通过。
+- [x] Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49）：main `8b2ae43a5` 上 `F6 Kani (lang-frontend rest)`
+      （run 50123017409，job 154549910676）VERIFICATION SUCCESSFUL（`tag < 56`），178／178。
+- [x] Ubuntu CI：同一组 `net_resolve*` 与 sanitizer 导出（含 systemd-resolved 是否启用的观察）：`Targeted Tests (ubuntu-26.04)`
+      （run 50176867538，job 154740410476）`net_resolve` 2、`net_resolve_faults` 6、`net_resolve_leaks` 程序集自检 1 与
+      `conformance::net_resolve::net_resolve_programs_export_verified_sanitizer_ir` 通过。systemd-resolved 是否启用未观察（作业日志
+      不含解析器配置）。
 - [ ] 受控 hosts／假 DNS 的真实路径（候选稿 §5.2 的私有命名空间做法）未入自动测试：CI 是否允许非特权用户
-      命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。
+      命名空间未知；分类由垫片确定性覆盖，真实路径只有候选稿 §5.2 的 C 探针记录。2026-12-20 复核：仍未做。SPEC-1045 的
+      `net_resolve_timeout_faults` 同样以 `LD_PRELOAD` 垫片让 `getaddrinfo` 变慢，不是假 DNS 的真实路径。
 - [x] Guide 启用（第 5 步）：Guide v0.94（[v0.94 启用账本](../../archive/migrations/v0.94-enablement.md)），Guide 13 按候选稿 §1–§4 写入，Guide 15 新增 v0.94 启用边界。
 
 ## 6. 技术方案与边界
@@ -200,7 +209,7 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 2. [x] 第 2 步：`koven.net.resolve`、两宿主偏移与 EAI 常量表、状态码 -12..-16 → 验证：`resolve_tests`、`net_resolve_faults`
 3. [x] 第 3 步：`HostNotFound`、输入校验、`SocketAddr.resolve`、状态码映射 → 验证：`net_resolve`、`net_resolve_faults`
 4. [x] 第 4 步：`TcpStream.connectHost` → 验证：`net_resolve_faults::connect_host_tries_each_address_once_in_order_on_both_entries`
-5. [ ] 两宿主证据（macOS、Kani、Ubuntu CI）→ 验证：CI
+5. [x] 两宿主证据（macOS、Kani、Ubuntu CI）→ 验证：main `8b2ae43a5` CI（§10「CI 证据回填」）
 6. [x] 第 5 步：Guide v0.94 启用，Architecture 同步为 Guide 已启用
 
 ## 8. 提交计划
@@ -243,3 +252,15 @@ operation 为 `TcpStream.connectHost`、`endpoint` 为 null；连接阶段沿用
 | `python3 scripts/check_docs.py` | 通过 | — |
 | Kani `verify_text_primitive_signatures_exhaustive`（合流后标签 49） | 未运行 | 本机无 `cargo kani`；待 CI `F6 Kani (lang-frontend rest)` |
 | macOS arm64：`resolve_tests`、`native_cli net_resolve*`、`net_resolve_leaks` | 未运行 | 待 macOS CI |
+
+### CI 证据回填（2026-12-20，文档收尾）
+
+只读 GitHub Actions 记录，不改代码；作业日志按测试名逐条核对。上表「待 CI」「待 macOS CI」两行由此关闭。
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| main `8b2ae43a5`（PR #913 合入）`Targeted Tests (macos-15)` | `resolve::tests::addrinfo_layout_and_eai_codes_match_the_host_headers` 通过；`native_cli net_resolve` 2、`net_resolve_leaks` 2（含 macOS `leaks`）通过；`net_resolve_faults` 只在 Linux 编译 | run 50176867538，job 154740410280，2026-12-17 |
+| main `8b2ae43a5` `Targeted Tests (ubuntu-26.04)` | `resolve_tests` 1、`net_resolve` 2、`net_resolve_faults` 6、`net_resolve_leaks` 自检 1、sanitizer 导出 `conformance::net_resolve` 1、`net_resolve_operation_tests` 3 通过 | run 50176867538，job 154740410476，2026-12-17 |
+| main `8b2ae43a5` `F6 Kani (lang-frontend rest: 178 harnesses)` | `verify_text_primitive_signatures_exhaustive` VERIFICATION SUCCESSFUL（`tag < 56`，含标签 49）；178／178 | run 50123017409，job 154549910676，2026-12-17 |
+| 后续复验：PR #930 头 `81b81476a` | macOS 与 Linux 同组测试再次通过 | run 50562388973，job 156016486124／156016486134，2026-12-20 |
+| 受控 hosts／假 DNS 真实路径 | 未运行 | 未入自动测试（§5 末项） |
