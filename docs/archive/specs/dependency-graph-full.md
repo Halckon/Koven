@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，938 份）"]
+subgraph Garchive["已完成（archive，939 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -947,6 +947,7 @@ subgraph Garchive["已完成（archive，938 份）"]
   S1114["S1114<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1115["S1115<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
   S1116["S1116<br/>inout 浮点与同步回调独占捕获的复合赋值"]
+  S1117["S1117<br/>同步 map 独占捕获借用非标量输入元素生成标量列表"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3463,6 +3464,7 @@ S1044 --> S1045
 | SPEC-1114 | archive | [1114-inout-and-callback-compound-assignment.md](1114-inout-and-callback-compound-assignment.md) |
 | SPEC-1115 | archive | [1115-scalar-synchronous-map-captures.md](1115-scalar-synchronous-map-captures.md) |
 | SPEC-1116 | archive | [1116-floating-inout-and-callback-compound-assignment.md](1116-floating-inout-and-callback-compound-assignment.md) |
+| SPEC-1117 | archive | [1117-non-scalar-input-synchronous-map-captures.md](1117-non-scalar-input-synchronous-map-captures.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-0927 | active | [0927-net0-socket-owner-adapter.md](../../specs/active/0927-net0-socket-owner-adapter.md) |

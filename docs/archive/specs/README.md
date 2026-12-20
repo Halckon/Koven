@@ -1176,3 +1176,4 @@
 - [SPEC-1114](1114-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
 - [SPEC-1115](1115-scalar-synchronous-map-captures.md)：同步 map 独占捕获与生成扩展到全部标量基元类型
 - [SPEC-1116](1116-floating-inout-and-callback-compound-assignment.md)：inout 浮点与同步回调独占捕获的复合赋值
+- [SPEC-1117](1117-non-scalar-input-synchronous-map-captures.md)：同步 map 独占捕获借用非标量输入元素生成标量列表
