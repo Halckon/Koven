@@ -441,7 +441,7 @@ impl CallablePlanner<'_> {
                      move_only: false, return_type, parameters,
                 }) if self.scalar_or_unit(*return_type, unit)
                     && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
-                       [p] if p.mode() == ParameterMode::Borrow && self.scalar_primitive(p.ty())))))
+                       [p] if p.mode() == ParameterMode::Borrow))))
                 || !matches!(
                     expressions.get(formation.expression()).ok()?.payload(),
                     Expression::Lambda {
@@ -557,7 +557,7 @@ impl CallablePlanner<'_> {
             }
             _ => false,
         };
-        if !supported || !matches!(arguments.as_slice(), [elem] if self.scalar_primitive(*elem)) {
+        if !supported || arguments.len() != 1 {
             return None;
         }
 

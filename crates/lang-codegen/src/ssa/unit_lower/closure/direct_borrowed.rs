@@ -342,7 +342,7 @@ fn variant_signature(
             && thunk_returns == [element]
             && matches!(
                 signature.parameters.as_slice(),
-                [EntityType::Loan { kind: LoanKind::Shared, target }] if scalar(&[*target])
+                [EntityType::Loan { kind: LoanKind::Shared, .. }]
             )));
     if ordinary.receiver.is_some()
         || ordinary.never_returns

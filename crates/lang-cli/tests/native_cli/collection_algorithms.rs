@@ -916,3 +916,53 @@ fun main() {
         b"ok\n",
     );
 }
+
+#[test]
+fn mutating_sequence_map_borrows_non_scalar_elements_with_deterministic_drop() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+import koven.text.byteLength
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+value class Pair(val a: Int, val b: Int)
+fun main() {
+    val items = listOf(Item(1), Item(2), Item(3))
+    var itemSum = 0
+    val scaled = items.drop(1).map { item ->
+        itemSum += item.n
+        item.n * 10
+    }
+    val words = listOf("a", "bc", "def")
+    var wordTotal = 0
+    val lens = words.map { w ->
+        wordTotal += w.byteLength()
+        w.byteLength()
+    }
+    var arr = Array<String>(2) { i -> if (i == 0) "hi" else "koven" }
+    var arrSeen = 0
+    val arrLens = arr.map { s ->
+        arrSeen += 1
+        s.byteLength()
+    }
+    val ml = mutableListOf("x", "yz")
+    var mlChars = 0
+    val mlLong = ml.map { s ->
+        mlChars += s.byteLength()
+        s.byteLength() > 1
+    }
+    val pairs = listOf(Pair(2, 3), Pair(4, 5))
+    var pairSum = 0
+    val sums = pairs.map { p ->
+        val s = p.a + p.b
+        pairSum += s
+        s
+    }
+    println("${scaled[0]},${scaled[1]},${itemSum}")
+    println("${lens[0]},${lens[1]},${lens[2]},${wordTotal}")
+    println("${arrLens[0]},${arrLens[1]},${arrSeen}")
+    println("${mlLong[0]},${mlLong[1]},${mlChars}")
+    println("${sums[0]},${sums[1]},${pairSum}")
+}
+"#,
+        b"20,30,5\n1,2,3,6\n2,5,2\nfalse,true,3\n5,9,14\ndrop 3\ndrop 2\ndrop 1\n",
+    );
+}

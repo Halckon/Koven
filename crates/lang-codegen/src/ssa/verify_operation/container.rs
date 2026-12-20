@@ -101,13 +101,12 @@ pub(super) fn container_generate_contract(
             let supported = match module.type_kind(target) {
                 // A view can only derive from List, even when the other
                 // sequential containers are admissible as direct inputs.
-                Some(SsaTypeKind::RangeView { source }) => matches!(
-                    module.sequential_container(*source),
-                    Some((List, input)) if is_scalar_primitive(input)
-                ),
+                Some(SsaTypeKind::RangeView { source }) => {
+                    matches!(module.sequential_container(*source), Some((List, _)))
+                }
                 _ => matches!(
                     module.sequential_container(target),
-                    Some((Array | List | MutableList, input)) if is_scalar_primitive(input)
+                    Some((Array | List | MutableList, _))
                 ),
             };
             if kind != LoanKind::Shared || !supported {

@@ -505,3 +505,32 @@ fun main() {
     ));
     verify_program(&program).expect("mixed scalar synchronous map verifies");
 }
+
+/// Synchronous map with exclusive scalar captures may borrow non-scalar elements
+/// (such as MoveOnly classes and Strings) as long as the generated List<R> and
+/// captured locals remain scalar primitives.
+#[test]
+fn mutating_sequence_map_borrows_move_only_and_string_elements_into_scalar_lists() {
+    let source = r#"package app
+import koven.algorithms.*
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun main() {
+    val xs = listOf(Item(1), Item(2), Item(3))
+    var sum = 0
+    val ys = xs.drop(1).map { item ->
+        sum += item.n
+        item.n * 10
+    }
+    println("${ys[0]},${ys[1]},$sum")
+}
+"#;
+    let mut program = unit(source);
+    let module = &mut program.modules[0];
+    let (_id, target, element) = generation_source(module);
+    assert!(crate::ssa::verify_operation::is_koven_int(module, element));
+    assert!(matches!(
+        module.type_kind(target),
+        Some(SsaTypeKind::RangeView { .. })
+    ));
+    verify_program(&program).expect("MoveOnly input synchronous map verifies");
+}
