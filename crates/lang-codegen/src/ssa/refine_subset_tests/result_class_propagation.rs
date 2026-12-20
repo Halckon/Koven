@@ -162,6 +162,103 @@ fun f(own a: Result<String, String>, own b: Result<String, String>): Result<Stri
 }
 
 #[test]
+fn method_propagation_keeps_the_receiver_and_the_earlier_success_on_the_right_edges() {
+    let source = r#"package p
+class Joiner { fun join(a: String, b: String): String = a + b }
+fun f(own x: Result<String, String>, own y: Result<String, String>): Result<String, String> {
+    val j = Joiner()
+    return Ok(j.join(b = x?, a = y?))
+}
+"#;
+    for other in [
+        source
+            .replace("val j = Joiner()", "")
+            .replace("j.join", "Joiner().join"),
+        source.replace("fun join", "inout fun join"),
+    ] {
+        let (result, routed) = route_result(&other);
+        assert!(!routed, "different receiver contract: {other}");
+        assert!(matches!(
+            result,
+            Err(LoweringError {
+                kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
+                ..
+            })
+        ));
+    }
+
+    let function = lower_owned_result_refine(source);
+    let [
+        (second, owner, receiver),
+        (early, early_owner, early_receiver),
+    ] = propagation_loan_edges(&function);
+    let cleanup = |block: &Block| {
+        block
+            .instructions
+            .iter()
+            .filter_map(|id| match function.instruction(*id).unwrap().operation {
+                Operation::BorrowEnd { loan } => Some(EntityId::Loan(loan)),
+                Operation::Drop { owner } => Some(EntityId::Value(owner)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The first failure also drops the still-unconsumed second Result.
+    let early_cleanup = cleanup(early);
+    assert_eq!(early_cleanup.len(), 3);
+    assert_eq!(&early_cleanup[..2], &[early_receiver, early_owner]);
+    let argument = |block: &Block| {
+        let mut owner = None;
+        for &id in &block.instructions {
+            let instruction = function.instruction(id).unwrap();
+            match instruction.operation {
+                Operation::RootPlace { owner: value } => owner = Some(EntityId::Value(value)),
+                Operation::BorrowBegin { .. } => return (owner.unwrap(), instruction.results[0]),
+                _ => {}
+            }
+        }
+        panic!("the success payload must be borrowed")
+    };
+    let (text, first) = argument(second);
+    let TerminatorKind::Conditional {
+        when_true,
+        when_false,
+        ..
+    } = &second.terminator.as_ref().unwrap().kind
+    else {
+        panic!("second Result tag test")
+    };
+    for (edge, success) in [(when_false, false), (when_true, true)] {
+        let block = function.block(edge.target).unwrap();
+        let [owner, receiver, text, first] = [owner, receiver, text, first]
+            .map(|id| block.parameters[edge.arguments.iter().position(|arg| *arg == id).unwrap()]);
+        let mut calls = block.instructions.iter().filter_map(|id| {
+            match &function.instruction(*id).unwrap().operation {
+                Operation::DirectCall {
+                    receiver,
+                    arguments,
+                    ..
+                } => Some((*receiver, arguments)),
+                _ => None,
+            }
+        });
+        if success {
+            let (second_text, last) = argument(block);
+            let (actual, arguments) = calls.next().unwrap();
+            assert_eq!(actual, Some(receiver));
+            assert_eq!(arguments, &[last, first]);
+            assert_eq!(
+                cleanup(block),
+                [last, first, receiver, second_text, text, owner]
+            );
+        } else {
+            assert_eq!(cleanup(block), [first, receiver, text, owner]);
+        }
+        assert!(calls.next().is_none());
+    }
+}
+
+#[test]
 fn result_exit_ends_the_element_and_source_loans_before_return() {
     let source = r#"package p
 fun read(item: Int): Result<Int, String> = Ok(item)

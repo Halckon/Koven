@@ -95,7 +95,7 @@ impl Checker<'_, '_> {
                     })
                 }))
             && self.pending_call_loans_end_on(transfer.expression())
-            && RefineDropIndex::ends_before_drops(
+            && (RefineDropIndex::ends_before_drops(
                 self.inputs.drop_index,
                 [
                     self.inputs.owned.direct_call_loan_ends(),
@@ -104,6 +104,9 @@ impl Checker<'_, '_> {
                 ],
                 transfer,
                 loan,
-            )
+            ) || self.inputs.typed.result_propagation(transfer).is_some()
+                && self.inputs.single_receiver_facts.is_some_and(|facts| {
+                    facts.propagation_ends_argument(self.inputs.owned, transfer, loan)
+                }))
     }
 }
