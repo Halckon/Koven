@@ -7,6 +7,8 @@ mod call_loans;
 mod compare;
 #[allow(dead_code)]
 mod host;
+#[path = "call_cleanup/iteration.rs"]
+mod iteration;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
@@ -28,8 +30,7 @@ const AFTER: &str = include_str!("../../differential_cases/move-after-shared-cal
 
 #[test]
 fn short_circuit_delivers_only_the_selected_rhs_root_and_defers_the_join() -> Result<(), String> {
-    for (op, evaluated) in [("&&", 0), ("||", 1)] {
-        let source = short_circuit::handoff(op);
+    for (source, [rhs, skipped], owner) in short_circuit::cases() {
         call_graph::with_source(&source, |unit| {
             let body = unit.function("atJoin")?;
             let graph = body.project()?;
@@ -39,8 +40,15 @@ fn short_circuit_delivers_only_the_selected_rhs_root_and_defers_the_join() -> Re
             };
             assert_eq!([loans.paths[0][1], loans.paths[1][1]], [yes, no]);
             assert_eq!(loans.paths[0].last(), loans.paths[1].last());
-            let rhs = loans.paths[evaluated][1];
-            assert!(!loans.paths[1 - evaluated].contains(&rhs));
+            assert!(graph.blocks[skipped].steps.is_empty());
+            assert_eq!(
+                loans
+                    .paths
+                    .iter()
+                    .filter(|path| path.contains(&rhs))
+                    .count(),
+                1
+            );
             let [value, call] = graph.blocks[rhs].steps.as_slice() else {
                 return Err("expected exactly one argument and one call".into());
             };
@@ -54,7 +62,8 @@ fn short_circuit_delivers_only_the_selected_rhs_root_and_defers_the_join() -> Re
             );
             assert_eq!(f.id(arg), value.id);
             let root = f.named_symbol(arg)?;
-            assert_eq!(loans.slots[1].0, root);
+            assert_eq!(loans.slots.len(), 2);
+            assert_eq!(loans.slots[owner].0, root);
             assert!(loans.calls.moves().eq([(call.id, value.id, root)]));
             let owned = unit.observe()?;
             assert_eq!(loans.verify(unit, &owned)?, Evidence::DeliveriesOnly);
@@ -79,7 +88,7 @@ fn short_circuit_requires_a_direct_owning_call_with_an_unused_result() -> Result
     for source in [
         short_circuit::source("flag && take(unrelated)").replace("own item", "borrow item"),
         short_circuit::source("flag || !take(unrelated)"),
-        short_circuit::source("val result = flag && take(unrelated)"),
+        short_circuit::source("var result = flag && take(unrelated)"),
         short_circuit::source("flag || take(unrelated)\n    take(original)"),
     ] {
         call_graph::with_source(&source, |unit| {
@@ -662,4 +671,128 @@ fn a_zero_argument_call_does_not_create_a_kernel_operand_or_hide_parameter_capab
         assert!(call_loans::slots::verify(body, graph, &input).is_err());
         Ok(())
     })
+}
+
+#[test]
+fn a_loop_has_one_static_delivery_even_when_the_call_can_repeat() -> Result<(), String> {
+    let source = iteration::handoff("a");
+    call_graph::with_source(&source, |unit| {
+        let body = unit.function("atJoin")?;
+        let graph = body.project()?;
+        let mut visits = call_loans::iteration::reference(&body, &graph)?;
+        let [(site, value, root)] = visits.calls.moves().collect::<Vec<_>>()[..] else {
+            return Err("expected exactly one static delivery".into());
+        };
+        assert_eq!(visits.paths.len(), 3);
+        let f = body.facts();
+        assert_eq!(root, f.named_symbol(value.expression())?);
+        let (call, arg) = f.unary_call(site.expression())?;
+        assert_eq!(f.id(arg), value);
+        assert_eq!(
+            call.target(),
+            UnitCallTarget::Declaration(unit.function("consume")?.declaration().id())
+        );
+        let &(_, init, ty) = visits
+            .sites
+            .values()
+            .find(|&&(symbol, ..)| symbol == root)
+            .ok_or("missing source root")?;
+        assert_eq!(f.typed.symbol_type(root), Some(ty));
+        assert!(visits.scope.start < init.start && init.end < visits.scope.end);
+        let owned = unit.observe()?;
+        assert_eq!(
+            visits.calls.verify(unit, &owned)?,
+            Evidence::ObservedPerTable
+        );
+        let projection = project_function(&source, f.ast, f.names, f.typed, body.declaration())?;
+        // 通用投影还跟踪可写布尔量。依靠声明和调用区间找到交付槽，不能沿用 B06 的槽号。
+        let input = projection.single()?;
+        assert_eq!(projection.check(), Ok(()));
+        let resources = input.locals.iter().filter(|slot| {
+            input.types[slot.ty] == lang_frontend_kernel::input::TypeClass::LexicalResource
+        });
+        assert_eq!(resources.count(), visits.sites.len());
+        let site = host::bytes(f.expression(site.expression())?.span());
+        let mut slot = None;
+        let mut actual = None;
+        for step in input.blocks.iter().flat_map(|b| &b.statements) {
+            match &step.op {
+                Op::Init(owner) if step.span == init => assert!(slot.replace(*owner).is_none()),
+                Op::CallUnit {
+                    callee, arguments, ..
+                } if step.span == site => {
+                    assert_eq!(
+                        input.callees[*callee][0].mode,
+                        lang_frontend_kernel::input::Mode::Own
+                    );
+                    let [source] = arguments.as_slice() else {
+                        return Err("expected one projected argument".into());
+                    };
+                    assert_eq!(source.span, host::bytes(f.expression(arg)?.span()));
+                    assert!(actual.replace(source.local).is_none());
+                }
+                _ => {}
+            }
+        }
+        assert!(slot.is_some() && slot == actual);
+        assert_eq!(
+            lang_frontend_kernel::cleanup::trace::Replay::new(input).err(),
+            Some(lang_frontend_kernel::Failure::Unsupported(
+                "flow requires move-only locals"
+            ))
+        );
+        visits.calls.events.clear();
+        assert_eq!(
+            visits.calls.verify(unit, &owned).unwrap_err(),
+            "B05: different value delivery order"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn moving_the_same_instance_twice_in_one_visit_is_rejected() -> Result<(), String> {
+    let source = iteration::handoff("a").replace("consume(a)", "consume(a)\n        consume(a)");
+    call_graph::with_source(&source, |unit| {
+        let body = unit.function("atJoin")?;
+        let calls = call_loans::iteration::reference(&body, &body.project()?)?.calls;
+        assert!(matches!(calls.errors[..], [("L0131", _, _, Some(_))]));
+        let owned = unit.observe()?;
+        assert_eq!(calls.verify(unit, &owned)?, Evidence::Rejected);
+        assert_eq!(
+            compare::compare_observed(
+                owned,
+                body.facts().ast.source_id(),
+                calls.errors.into_iter()
+            )?,
+            compare::Comparison::Match
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn a_backedge_alone_does_not_prove_three_reachable_returns() -> Result<(), String> {
+    let source = iteration::handoff("a");
+    for unsupported in [
+        source.replace("own item", "borrow item"),
+        source.replace("consume(a)", "consume(outer)"),
+        source.replace("consume(a)", "consume(make())")
+            + "\nfun make(): Resource = Resource(\"new\")\n",
+        source.replace("current = next", "current = false"),
+        source.replace("next = false", "next = true"),
+        source.replace("next = second", "next = first"),
+    ] {
+        call_graph::with_source(&unsupported, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert!(
+                call_loans::iteration::reference(&body, &graph).is_err(),
+                "{unsupported}"
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

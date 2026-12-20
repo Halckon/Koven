@@ -7,20 +7,8 @@ pub(crate) const EARLY: &str =
     include_str!("../../../differential_cases/cleanup-conditional-early-return-control.ko");
 pub(crate) const LIVE: &str =
     include_str!("../../../differential_cases/cleanup-live-replacement.ko");
-pub(crate) const LOOP: &str = r#"
-class Resource(val name: String) { deinit() { println(this.name) } }
-fun atJoin(first: Boolean, second: Boolean): Unit {
-    val outer = Resource("outer")
-    var current = first
-    var next = second
-    while (current) {
-        current = next
-        next = false
-        val a = Resource("a")
-        val b = Resource("b")
-    }
-}
-"#;
+pub(crate) mod iteration;
+pub(crate) use iteration::LOOP;
 pub(crate) const STRAIGHT: &str = r#"
 class Resource(val name: String) { deinit() { println(this.name) } }
 fun consume(own item: Resource): Unit { println("consume") }

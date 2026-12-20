@@ -281,7 +281,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 896 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 898 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1132,3 +1132,5 @@
 - [SPEC-1068](1068-v2-held-call-order.md)：V2 影子调用中已持有借用与实参首错次序
 - [SPEC-1070](1070-v2-short-circuit-delivery.md)：V2 布尔短路右侧的资源交付
 - [SPEC-1073](1073-v2-field-call-order.md)：V2 同调用借用后移出字段的首错
+- [SPEC-1079](1079-v2-loop-resource-handoffs.md)：V2 循环逐轮资源交付与清理
+- [SPEC-1086](1086-v2-short-circuit-initializer.md)：V2 短路初始化中的资源交付与清理

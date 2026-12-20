@@ -1,4 +1,4 @@
-//! 按 B04 已核验的求值块放置语句和独立短路表达式的右侧交付，拒绝有隐藏效果的控制条件。
+//! 按 B04 已核验的求值块放置语句和短路表达式的右侧交付，拒绝有隐藏效果的控制条件。
 use super::Delivery;
 use crate::{
     call_graph::{Graph, Guard, Kind, Step, Unit},
@@ -9,14 +9,14 @@ use crate::{
 use lang_frontend::{
     name_resolution::{DeclarationId, SymbolKind, UnitSymbolId},
     ownership_checking::UnitDropPoint,
-    parser::{BinaryOperator, Expression, Item, LiteralKind, NameMarker, Statement},
+    parser::{BinaryOperator, Expression, Item, LiteralKind, NameMarker, Statement, VariableKind},
     source::Span as SourceSpan,
     type_checking::{
         BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitStatementId,
     },
 };
 use lang_frontend_kernel::input::{
-    Edge, Input, Mode, Op, Root, Span, Statement as Operation, TypeClass,
+    BlockId, Edge, Input, Mode, Op, Root, Span, Statement as Operation, TypeClass,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,6 +109,34 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
             continue;
         }
         let site = bytes(node.span());
+        // 独立表达式与 val 初始化共用同一条短路边。延后位置属于整个表达式，
+        // 只有右侧调用所在的求值块获得资源交付。
+        let mut short_circuit = |expression| -> Result<bool, String> {
+            let Expression::Binary {
+                operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
+                left,
+                right,
+                ..
+            } = *f.expression(expression)?.payload()
+            else {
+                return Ok(false);
+            };
+            let [flag] = body.signature().parameters() else {
+                return Err("B06: expected one Boolean parameter".into());
+            };
+            if branch.is_some()
+                || !outer.contains(&id)
+                || graph.blocks.len() != 4
+                || flag.symbol() != Some(f.named_symbol(left)?)
+                || graph.blocks[graph.entry].guard != Some(Guard::Truth(f.id(left)))
+                || f.typed.expression_type(f.id(expression)) != Some(boolean)
+            {
+                return Err("B06: expected a direct short-circuit guard".into());
+            }
+            branch = Some(f.id(expression));
+            selected.insert(f.id(right), SourceEffect::BooleanRhs(right));
+            Ok(true)
+        };
         let effect = match *node.payload() {
             Statement::Block { .. } | Statement::ControlBody { .. } => continue,
             Statement::While {
@@ -132,6 +160,7 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
             Statement::LocalVariable { declaration } => {
                 let Item::Variable {
                     name: NameMarker::Present(name),
+                    kind,
                     initializer,
                     ..
                 } = *f.item(declaration)?
@@ -141,38 +170,27 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                 if pure_boolean(initializer)? {
                     continue;
                 }
+                let symbol = f.symbol_at(name, SymbolKind::Variable)?;
+                if kind == VariableKind::Val
+                    && f.typed.symbol_type(symbol) == Some(boolean)
+                    && short_circuit(initializer)?
+                {
+                    continue;
+                }
                 if f.typed.construction(f.id(initializer)).is_none() {
                     return Err("B06: requires a directly constructed local".into());
                 }
-                let symbol = f.symbol_at(name, SymbolKind::Variable)?;
                 locals.insert(f.id(initializer), (site, symbol));
                 origins.insert(site, name);
                 initializer
             }
             Statement::Expression { expression } => {
+                if short_circuit(expression)? {
+                    continue;
+                }
                 match *f.expression(expression)?.payload() {
                     Expression::If { .. } if outer.contains(&id) && branch.is_none() => {
                         branch = Some(f.id(expression));
-                        continue;
-                    }
-                    Expression::Binary {
-                        operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
-                        left,
-                        right,
-                        ..
-                    } if outer.contains(&id) && branch.is_none() => {
-                        let [flag] = body.signature().parameters() else {
-                            return Err("B06: expected one Boolean parameter".into());
-                        };
-                        if flag.symbol() != Some(f.named_symbol(left)?)
-                            || graph.blocks[graph.entry].guard != Some(Guard::Truth(f.id(left)))
-                            || f.typed.expression_type(f.id(expression)) != Some(boolean)
-                        {
-                            return Err("B06: expected a direct short-circuit guard".into());
-                        }
-                        // 合流的延后记录属于整个表达式，交付则只在右侧调用所在的块。
-                        branch = Some(f.id(expression));
-                        selected.insert(f.id(right), SourceEffect::BooleanRhs(right));
                         continue;
                     }
                     Expression::Return { value: None, .. } => {
@@ -239,6 +257,22 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
     })
 }
 
+impl Source<'_> {
+    /// 按已核验的求值图定位出口。合流后可以继续打印，只有显式 return 才改变出口位置。
+    pub(crate) fn exit_span(&self, graph: &Graph<'_>, block: BlockId) -> Result<Span, String> {
+        if let Some(last) = graph.blocks[block].steps.last()
+            && matches!(
+                self.expression(last.id.expression())?.payload(),
+                Expression::Return { value: None, .. }
+            )
+        {
+            return Ok(bytes(last.span));
+        }
+        let end = graph.span.end();
+        Ok(Span { start: end, end })
+    }
+}
+
 impl Lowered<'_> {
     /// 从 B04 的求值顺序取预期，逐块核销初始化和交付。不能仅从候选的调用反查，
     /// 否则缺失整个调用、同块重排或把一条臂的交付挪到另一条臂都可能被漏掉。
@@ -251,7 +285,7 @@ impl Lowered<'_> {
             return Err("B06: different entry, block count or callee table".into());
         }
         let unit = self.facts.builtin(BuiltinType::Unit)?;
-        // 从源码独立定位被丢弃结果的右侧调用。不能放宽其他声明调用的 Unit 约束。
+        // 从源码独立定位短路表达式的右侧调用。不能放宽其他声明调用的 Unit 约束。
         let rhs = if let Some(branch) = self.branch
             && let Expression::Binary { right, .. } =
                 *self.facts.expression(branch.expression())?.payload()
@@ -264,7 +298,7 @@ impl Lowered<'_> {
         let mut types = BTreeMap::new();
         let mut deliveries = Vec::new();
         let mut targets = BTreeSet::new();
-        for (block, source) in input.blocks.iter().zip(&self.graph.blocks) {
+        for (id, (block, source)) in input.blocks.iter().zip(&self.graph.blocks).enumerate() {
             let same_edge = match (block.edge, source.edge) {
                 (Edge::Return, Edge::Return) => true,
                 (Edge::Goto(a), Edge::Goto(b)) => a == b,
@@ -278,6 +312,11 @@ impl Lowered<'_> {
                 && block.span != bytes(self.facts.expression(id.expression())?.span())
             {
                 return Err("B06: different guard".into());
+            }
+            if matches!(source.edge, Edge::Return)
+                && block.span != self.facts.exit_span(&self.graph, id)?
+            {
+                return Err("B06: different return site".into());
             }
             // 字符串打印和返回新资源的工厂没有调用方的整根交付。
             let mut expected = source.steps.iter().filter(|step| match &step.kind {

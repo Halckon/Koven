@@ -6,7 +6,7 @@
   </defs>
   <rect width="72432" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="68128" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，896 份）</text>
+  <text x="34104" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，898 份）</text>
   <rect x="68232" y="30" width="1864" height="8374" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="69164" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="70160" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1567,6 +1567,7 @@
   <path d="M 9156 432 C 9156 464, 4668 500, 4668 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9156 432 C 9156 464, 3876 656, 3876 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9156 432 C 9156 464, 3612 812, 3612 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9156 432 C 9156 464, 3612 1124, 3612 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9420 450 C 9420 482, 4668 500, 4668 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 450 C 9684 482, 4140 656, 4140 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 450 C 9684 482, 4404 656, 4404 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1577,8 +1578,12 @@
   <path d="M 4668 606 C 4668 638, 3348 968, 3348 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3876 762 C 3876 794, 3612 812, 3612 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3876 762 C 3876 794, 3348 968, 3348 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3876 762 C 3876 794, 3612 1124, 3612 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 918 C 3612 950, 3348 968, 3348 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 762 C 4404 794, 3876 812, 3876 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 1056 C 3348 1088, 3612 1124, 3612 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 1056 C 3348 1088, 2556 1280, 2556 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3612 1212 C 3612 1244, 2556 1280, 2556 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68028 138 C 68028 170, 13380 188, 13380 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68028 138 C 68028 170, 9420 344, 9420 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 68028 138 C 68028 170, 9684 344, 9684 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -5570,8 +5575,15 @@
   <text x="3876" y="867" text-anchor="middle" font-size="13">SPEC-1073</text>
   <text x="3876" y="885" text-anchor="middle" font-size="13">V2 同调用借用后移出字段的</text>
   <text x="3876" y="903" text-anchor="middle" font-size="13">首错</text>
+  <rect x="3492" y="1156" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="1179" text-anchor="middle" font-size="13">SPEC-1079</text>
+  <text x="3612" y="1197" text-anchor="middle" font-size="13">V2 循环逐轮资源交付与清理</text>
   <rect x="67908" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="68028" y="87" text-anchor="middle" font-size="13">SPEC-1083</text>
   <text x="68028" y="105" text-anchor="middle" font-size="13">所有权内核影子对照与 V2 </text>
   <text x="68028" y="123" text-anchor="middle" font-size="13">接管前评估</text>
+  <rect x="2436" y="1312" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2556" y="1335" text-anchor="middle" font-size="13">SPEC-1086</text>
+  <text x="2556" y="1353" text-anchor="middle" font-size="13">V2 短路初始化中的资源交付</text>
+  <text x="2556" y="1371" text-anchor="middle" font-size="13">与清理</text>
 </svg>

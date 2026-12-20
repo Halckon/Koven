@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，896 份）"]
+subgraph Garchive["已完成（archive，898 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -904,7 +904,9 @@ subgraph Garchive["已完成（archive，896 份）"]
   S1068["S1068<br/>V2 影子调用中已持有借用与实参首错次序"]
   S1070["S1070<br/>V2 布尔短路右侧的资源交付"]
   S1073["S1073<br/>V2 同调用借用后移出字段的首错"]
+  S1079["S1079<br/>V2 循环逐轮资源交付与清理"]
   S1083["S1083<br/>所有权内核影子对照与 V2 接管前评估"]
+  S1086["S1086<br/>V2 短路初始化中的资源交付与清理"]
 end
 subgraph Gactive["现行 active"]
   S0291["S0291<br/>非空只读 Map 构造与插入序共享存储"]
@@ -2490,6 +2492,7 @@ S1046 --> S1058
 S1048 --> S1058
 S1048 --> S1061
 S1048 --> S1064
+S1048 --> S1079
 S1049 --> S1058
 S1054 --> S1066
 S1054 --> S1068
@@ -2500,8 +2503,12 @@ S1058 --> S1068
 S1058 --> S1070
 S1061 --> S1064
 S1061 --> S1070
+S1061 --> S1079
 S1064 --> S1070
 S1068 --> S1073
+S1070 --> S1079
+S1070 --> S1086
+S1079 --> S1086
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
@@ -3406,7 +3413,9 @@ S1083 --> S1054
 | SPEC-1068 | archive | [1068-v2-held-call-order.md](1068-v2-held-call-order.md) |
 | SPEC-1070 | archive | [1070-v2-short-circuit-delivery.md](1070-v2-short-circuit-delivery.md) |
 | SPEC-1073 | archive | [1073-v2-field-call-order.md](1073-v2-field-call-order.md) |
+| SPEC-1079 | archive | [1079-v2-loop-resource-handoffs.md](1079-v2-loop-resource-handoffs.md) |
 | SPEC-1083 | archive | [1083-kernel-shadow-readiness.md](1083-kernel-shadow-readiness.md) |
+| SPEC-1086 | archive | [1086-v2-short-circuit-initializer.md](1086-v2-short-circuit-initializer.md) |
 | SPEC-0291 | active | [0291-readonly-map-construction.md](../../specs/active/0291-readonly-map-construction.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0357 | active | [0357-string-when-ownership-facts.md](../../specs/active/0357-string-when-ownership-facts.md) |

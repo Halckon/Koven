@@ -2,14 +2,14 @@
 use super::{Effect, Operand, Root};
 use crate::call_graph::{Body, Call, Kind, Step};
 use lang_frontend::{
-    ast::ExpressionId,
+    ast::{ExpressionId, StatementId},
     name_resolution::{SymbolKind, UnitSymbolId},
     parser::{
-        Expression, FunctionBody, FunctionForm, Item, NameMarker, ParameterModeMarker, Statement,
-        StringPart, VariableKind,
+        BinaryOperator, Expression, FunctionBody, FunctionForm, Item, NameMarker,
+        ParameterModeMarker, Statement, StringPart, VariableKind,
     },
     type_checking::{
-        CallableResultSource, ExpressionCategory, NominalKind, ParameterMode,
+        BuiltinType, CallableResultSource, ExpressionCategory, NominalKind, ParameterMode,
         UnitCallReceiverOrigin, UnitCallTarget, UnitCallableSignature, UnitCallableTarget,
         UnitExpressionId, UnitTypeKind,
     },
@@ -21,17 +21,13 @@ fn literal(expr: &Expression) -> bool {
         || matches!(expr, Expression::String { parts } if parts.iter().all(|p| matches!(p, StringPart::Text(_))))
 }
 
-// 只准入新建根和直接调用。拒绝未建模的表达式语句、别名初始化和构造参数移出。
-pub(super) fn roots(
-    body: &Body<'_>,
-    branch: Option<UnitExpressionId>,
-) -> Result<BTreeMap<UnitSymbolId, Root>, String> {
+pub(super) fn caller_block(body: &Body<'_>) -> Result<StatementId, String> {
     let f = body.facts();
     let signature = body.signature();
     let Item::Function { form, .. } = f.item(body.declaration().root())? else {
         return Err("B05: unsupported caller".into());
     };
-    let block = match *form {
+    match *form {
         FunctionForm::ImplicitUnitBlock(b)
         | FunctionForm::Explicit {
             body: FunctionBody::Block(b),
@@ -40,10 +36,20 @@ pub(super) fn roots(
             && signature.type_parameters().is_empty()
             && signature.result_source() == CallableResultSource::Owned =>
         {
-            b
+            Ok(b)
         }
-        _ => return Err("B05: unsupported caller signature or body".into()),
-    };
+        _ => Err("B05: unsupported caller signature or body".into()),
+    }
+}
+
+// 只准入新建根和直接调用。拒绝未建模的表达式语句、别名初始化和构造参数移出。
+pub(super) fn roots(
+    body: &Body<'_>,
+    branch: Option<UnitExpressionId>,
+) -> Result<BTreeMap<UnitSymbolId, Root>, String> {
+    let f = body.facts();
+    let signature = body.signature();
+    let block = caller_block(body)?;
     let mut roots = BTreeMap::new();
     for p in signature.parameters() {
         let symbol = p.symbol().ok_or("B05: missing parameter symbol")?;
@@ -81,6 +87,21 @@ pub(super) fn roots(
                     .symbol_type(symbol)
                     .ok_or("B05: missing root type")?;
                 let init = f.expression(*initializer)?.payload();
+                // 正在核对的短路表达式仍由条件臂交付实参。布尔结果本身不占用资源槽。
+                if branch == Some(f.id(*initializer))
+                    && *kind == VariableKind::Val
+                    && ty == f.builtin(BuiltinType::Boolean)?
+                    && f.typed.expression_type(f.id(*initializer)) == Some(ty)
+                    && matches!(
+                        init,
+                        Expression::Binary {
+                            operator: BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr,
+                            ..
+                        }
+                    )
+                {
+                    continue;
+                }
                 if matches!(kind, VariableKind::BorrowVal(_))
                     || (!literal(init) && !matches!(init, Expression::Call { .. }))
                     || f.typed.expression_type(f.id(*initializer)) != Some(ty)

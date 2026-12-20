@@ -11,6 +11,8 @@ mod cleanup_input;
 mod flow_paths;
 #[allow(dead_code)]
 mod host;
+#[path = "resource_trace/iteration.rs"]
+mod iteration;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
@@ -20,12 +22,32 @@ mod short_circuit;
 use call_cleanup::{CONDITIONAL, EARLY, LIVE, LOOP, REINITIALIZED, STRAIGHT};
 use call_graph::{Graph, Kind, Unit};
 use call_loans::{Evidence, conditional};
-use lang_frontend::type_checking::UnitCallTarget;
+use lang_frontend::{
+    name_resolution::UnitSymbolId,
+    ownership_checking::CompilationUnitOwnership,
+    type_checking::{UnitCallTarget, UnitExpressionId, UnitTypeId},
+};
 use lang_frontend_kernel::{
     Failure,
     cleanup::{FlowFlagPlan, ResourceId, flow_flags, trace},
-    input::{Edge, Op},
+    input::{Edge, Input, Local, Mode, Op, Root, Span, Statement, TypeClass},
 };
+use std::collections::BTreeMap;
+
+/// 来源按声明顺序分配类型槽。形参与实参一起改到另一个同分类的槽也必须失败。
+fn matches_resource_slot(
+    input: &Input,
+    types: &mut BTreeMap<UnitTypeId, usize>,
+    local: &Local,
+    ty: UnitTypeId,
+    scoped: bool,
+) -> bool {
+    let next = types.len();
+    local.root == Root::Owned
+        && local.scoped == scoped
+        && local.ty == *types.entry(ty).or_insert(next)
+        && input.types.get(local.ty) == Some(&TypeClass::LexicalResource)
+}
 
 /// 先按源码路径选取对应的静态调用，再从入口声明序推导每个实例的去向。
 /// 即便真、假两臂得到相同的资源事件，调用位置、目标与实际参数也必须分别核对。
@@ -38,6 +60,14 @@ fn check_paths(
     use trace::{Disposition, Event, Instance};
     // 每次重验传入的图。不能复用改边前或另一轮分析生成的条件轨迹。
     let body = unit.function(caller)?;
+    if matches!(
+        graph.blocks.get(graph.entry).map(|b| b.edge),
+        Some(Edge::Goto(_))
+    ) {
+        let visits = call_loans::iteration::reference(&body, graph)?;
+        iteration::check(graph, cleanup, &visits)?;
+        return compare(unit, cleanup, |owned| visits.calls.verify(unit, owned));
+    }
     let loans = conditional::reference(&body, graph)?;
     let input = &cleanup.input;
     if input.entry != graph.entry
@@ -57,15 +87,23 @@ fn check_paths(
     {
         return Err("A06: different guard or arm order".into());
     }
-    if entry.statements.len() != loans.slots.len()
-        || input.locals.len() != loans.slots.len()
-        || !entry
-            .statements
-            .iter()
-            .enumerate()
-            .all(|(i, s)| matches!(s.op, Op::Init(slot) if slot == i) && s.span == loans.slots[i].1)
-    {
+    if entry.statements.len() != loans.slots.len() || input.locals.len() != loans.slots.len() {
         return Err("A06: different entry owner".into());
+    }
+    let mut types = BTreeMap::new();
+    for (i, &(symbol, span)) in loans.slots.iter().enumerate() {
+        let init = &entry.statements[i];
+        let ty = body
+            .facts()
+            .typed
+            .symbol_type(symbol)
+            .ok_or("A06: missing source type")?;
+        if !matches!(init.op, Op::Init(slot) if slot == i)
+            || init.span != span
+            || !matches_resource_slot(input, &mut types, &input.locals[i], ty, false)
+        {
+            return Err("A06: different entry owner".into());
+        }
     }
     let event = |owner, step, statement, disposition| Event {
         step,
@@ -90,38 +128,20 @@ fn check_paths(
             let Kind::Call(call) = &step.kind else {
                 continue;
             };
-            let UnitCallTarget::Declaration(target) = call.target else {
+            if !matches!(call.target, UnitCallTarget::Declaration(_)) {
                 continue;
-            };
-            let (site, value, root) = moves.next().ok_or("A06: missing arm handoff")?;
-            let s = statements
-                .next()
-                .ok_or("A06: missing call on selected arm")?;
-            let Op::CallUnit {
-                callee,
-                arguments,
-                reserved_receiver: false,
-            } = &s.op
-            else {
-                return Err("A06: expected an owning call".into());
-            };
-            let [arg] = arguments.as_slice() else {
-                return Err("A06: expected one argument".into());
-            };
-            let owner = loans
-                .slots
-                .iter()
-                .position(|x| x.0 == root)
-                .ok_or("A06: unknown root")?;
-            if site != step.id
-                || s.span != host::bytes(step.span)
-                || cleanup.declarations.get(*callee) != Some(&target)
-                || value != call.arguments[0].id
-                || arg.span != host::bytes(call.arguments[0].span)
-                || arg.local != owner
-                || !live[owner]
-            {
-                return Err("A06: different arm call or argument root".into());
+            }
+            let owner = check_handoff(
+                cleanup,
+                step,
+                statements
+                    .next()
+                    .ok_or("A06: missing call on selected arm")?,
+                moves.next().ok_or("A06: missing arm handoff")?,
+                &loans.slots,
+            )?;
+            if !live[owner] {
+                return Err("A06: duplicate arm handoff".into());
             }
             live[owner] = false;
             expected.push(event(
@@ -135,6 +155,12 @@ fn check_paths(
             return Err("A06: extra handoff on selected arm".into());
         }
         let exit = path.len() - 1;
+        let block = &input.blocks[path[exit]];
+        if !matches!(block.edge, Edge::Return)
+            || block.span != body.facts().exit_span(graph, path[exit])?
+        {
+            return Err("A06: different return site".into());
+        }
         let end = if exit == 1 { expected.len() } else { 0 };
         for (owner, retained) in live.into_iter().enumerate().rev() {
             if retained {
@@ -145,11 +171,69 @@ fn check_paths(
             return Err("A06: different instance or path disposition".into());
         }
     }
+    compare(unit, cleanup, |owned| loans.verify(unit, owned))
+}
+
+/// 条件臂和循环体都要核对实际的调用指令。事件中的槽号不能证明被调方和实参区间。
+fn check_handoff(
+    cleanup: &call_cleanup::Reference<'_>,
+    step: &call_graph::Step,
+    statement: &Statement,
+    (site, value, root): (UnitExpressionId, UnitExpressionId, UnitSymbolId),
+    slots: &[(UnitSymbolId, Span)],
+) -> Result<usize, String> {
+    let Kind::Call(call) = &step.kind else {
+        return Err("A06: missing source call".into());
+    };
+    let Op::CallUnit {
+        callee,
+        arguments,
+        reserved_receiver: false,
+    } = &statement.op
+    else {
+        return Err("A06: expected an owning call".into());
+    };
+    let ([arg], [source], Some([formal])) = (
+        arguments.as_slice(),
+        call.arguments.as_slice(),
+        cleanup.input.callees.get(*callee).map(Vec::as_slice),
+    ) else {
+        return Err("A06: expected one argument".into());
+    };
+    if site != step.id
+        || statement.span != host::bytes(step.span)
+        || cleanup
+            .declarations
+            .get(*callee)
+            .copied()
+            .map(UnitCallTarget::Declaration)
+            != Some(call.target)
+        || value != source.id
+        || arg.span != host::bytes(source.span)
+        || slots.get(arg.local).map(|slot| slot.0) != Some(root)
+        || arg.field.is_some()
+        || arg.element.is_some()
+        || arg.receiver
+        || arg.name.is_some()
+        || formal.mode != Mode::Own
+        || cleanup.input.locals.get(arg.local).map(|l| l.ty) != Some(formal.ty)
+    {
+        return Err("A06: different call or argument root".into());
+    }
+    Ok(arg.local)
+}
+
+fn compare(
+    unit: &Unit<'_>,
+    cleanup: &call_cleanup::Reference<'_>,
+    verify: impl FnOnce(&CompilationUnitOwnership) -> Result<Evidence, String>,
+) -> Result<(Evidence, call_cleanup::Comparison), String> {
+    let input = &cleanup.input;
     let flags = flow_flags(input).map_err(|e| format!("{e:?}"))?;
     flow_paths::verify_bounded_returns(input, &flags, &cleanup.traces)
         .map_err(|e| format!("{e:?}"))?;
     let owned = unit.observe()?;
-    let evidence = loans.verify(unit, &owned)?;
+    let evidence = verify(&owned)?;
     match cleanup.compare(&owned)? {
         call_cleanup::Comparison::Different(problem) => Err(problem),
         drops => Ok((evidence, drops)),
@@ -396,8 +480,7 @@ fn the_handed_off_resource_and_the_one_dropped_at_exit_have_distinct_roots() -> 
 
 #[test]
 fn short_circuit_handoff_cannot_cross_to_the_bypass() -> Result<(), String> {
-    for (op, taken, skipped) in [("&&", 1, 2), ("||", 2, 1)] {
-        let text = short_circuit::handoff(op);
+    for (text, [taken, skipped], owner) in short_circuit::cases() {
         call_graph::with_source(&text, |unit| {
             let graph = unit.function("atJoin")?.project()?;
             let mut cleanup = call_cleanup::project(unit, "atJoin")?;
@@ -416,6 +499,9 @@ fn short_circuit_handoff_cannot_cross_to_the_bypass() -> Result<(), String> {
 
             // 跳过右侧时两个实例仍由调用者逆序释放。保留事件数也不能颠倒顺序。
             let bypass = &[0, skipped, 3][..];
+            let missing = cleanup.traces.remove(bypass).unwrap();
+            assert!(check_paths(unit, "atJoin", &graph, &cleanup).is_err());
+            cleanup.traces.insert(bypass.to_vec(), missing);
             cleanup.traces.get_mut(bypass).unwrap().reverse();
             assert_eq!(
                 check_paths(unit, "atJoin", &graph, &cleanup).unwrap_err(),
@@ -445,15 +531,82 @@ fn short_circuit_handoff_cannot_cross_to_the_bypass() -> Result<(), String> {
             }
             reject(&flags);
 
-            // 交换交付臂后重新生成自洽的计划和轨迹。只有回到同轮求值图才能识别这个错误。
-            input.blocks.swap(taken, skipped);
-            cleanup.traces = trace::all_returns(input).unwrap();
-            let flags = flow_flags(input).unwrap();
-            flow_paths::verify_bounded_returns(input, &flags, &cleanup.traces).unwrap();
-            assert!(
-                check_paths(unit, "atJoin", &graph, &cleanup).is_err(),
-                "{op}"
-            );
+            // 换根、移动到跳过臂、换出口位置或类型槽后，纯资源计划仍然自洽。
+            for fault in ["arm", "root", "exit", "type"] {
+                let mut candidate = call_cleanup::lower(unit, "atJoin")?;
+                let input = &mut candidate.input;
+                match fault {
+                    "arm" => input.blocks.swap(taken, skipped),
+                    "root" => {
+                        let Op::CallUnit { arguments, .. } =
+                            &mut input.blocks[taken].statements[0].op
+                        else {
+                            return Err("expected a RHS handoff".into());
+                        };
+                        arguments[0].local = 1 - owner;
+                    }
+                    "exit" => input.blocks[3].span = input.blocks[input.entry].span,
+                    "type" => {
+                        input.types.push(TypeClass::LexicalResource);
+                        input.locals[owner].ty = 1;
+                        input.callees[0][0].ty = 1;
+                    }
+                    _ => unreachable!(),
+                }
+                cleanup.traces = trace::all_returns(input).unwrap();
+                let flags = flow_flags(input).unwrap();
+                flow_paths::verify_bounded_returns(input, &flags, &cleanup.traces).unwrap();
+                assert!(candidate.resolve_bindings().is_err(), "B06 {fault}");
+                cleanup.input = candidate.input;
+                assert!(
+                    check_paths(unit, "atJoin", &graph, &cleanup).is_err(),
+                    "A06 {fault}"
+                );
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn short_circuit_keeps_the_explicit_return_and_distinct_resource_types() -> Result<(), String> {
+    let source = short_circuit::source("val result = flag && take(unrelated)")
+        .replace("val original = Resource", "val original = Parcel")
+        .replace("println(\"join\")", "println(\"join\")\n    return")
+        + "\nclass Parcel(val name: String) { deinit() { println(this.name) } }\n";
+    call_graph::with_source(&source, |unit| {
+        let graph = unit.function("atJoin")?.project()?;
+        let cleanup = call_cleanup::project(unit, "atJoin")?;
+        let exit = cleanup.input.blocks[3].span;
+        assert_eq!(&source[exit.start..exit.end], "return");
+        assert_ne!(cleanup.input.locals[0].ty, cleanup.input.locals[1].ty);
+        check_paths(unit, "atJoin", &graph, &cleanup)?;
+        Ok(())
+    })
+}
+
+#[test]
+fn short_circuit_initializer_rejects_computed_sources_and_reused_control() -> Result<(), String> {
+    for text in [
+        short_circuit::source("val result = flag && true"),
+        short_circuit::source("val result: Boolean? = flag && take(unrelated)"),
+        short_circuit::source("val result = flag || take(original)")
+            .replace("own item", "borrow item"),
+        short_circuit::source("val result = !flag && take(unrelated)"),
+        short_circuit::source("val result = flag || !take(unrelated)"),
+        short_circuit::source("val result = flag && take(make())")
+            + "\nfun make(): Resource = Resource(\"temp\")\n",
+        short_circuit::source(
+            "val result = flag || take(original)\n    if (result) consume(unrelated)",
+        ),
+    ] {
+        call_graph::with_source(&text, |unit| {
+            let body = unit.function("atJoin")?;
+            let graph = body.project()?;
+            body.verify(&graph)?;
+            assert!(conditional::reference(&body, &graph).is_err(), "{text}");
+            assert!(call_cleanup::lower(unit, "atJoin").is_err(), "{text}");
             Ok(())
         })?;
     }

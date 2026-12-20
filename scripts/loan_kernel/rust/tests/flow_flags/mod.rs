@@ -93,6 +93,44 @@ fn losing_occupancy_without_adding_an_origin_reaches_the_exit() {
 }
 
 #[test]
+fn the_replacement_must_set_the_flag_even_if_the_next_call_clears_it() {
+    let input = consumed_in_loop();
+    let traces = [
+        vec![0, 1, 2],
+        vec![0, 1, 3, 1, 2],
+        vec![0, 1, 3, 1, 3, 1, 2],
+    ]
+    .into_iter()
+    .map(|path| {
+        let events = trace::replay(&input, &path).unwrap();
+        (path, events)
+    })
+    .collect();
+    let mut plan = flow_flags(&input).unwrap();
+    assert_eq!(
+        flow_paths::verify_bounded_returns(&input, &plan, &traces),
+        Ok(())
+    );
+
+    // 四种写入都能得到正确的出口动作，不能仅凭最终标志核销中间状态。
+    let set = write(0, 0, true);
+    let clear = write(1, 0, false);
+    for (fault, writes) in [
+        ("duplicate", vec![set, clear, clear]),
+        ("missing", vec![clear]),
+        ("late", vec![write(1, 0, true), clear]),
+        ("wrong", vec![write(0, 0, false), clear]),
+    ] {
+        plan.writes.insert(3, writes);
+        assert_eq!(
+            flow_paths::verify_bounded_returns(&input, &plan, &traces),
+            Err(Failure::Invalid("unwitnessed cleanup plan entry")),
+            "{fault}"
+        );
+    }
+}
+
+#[test]
 fn bounded_returns_require_the_middle_exit_and_no_additional_lap() {
     let input = consumed_in_loop();
     let plan = flow_flags(&input).unwrap();

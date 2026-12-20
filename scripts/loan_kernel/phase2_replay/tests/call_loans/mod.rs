@@ -1,5 +1,6 @@
 //! B05：按已验证的求值步骤立即应用形参契约。单条件的整根交付另有独立入口。
 pub(crate) mod conditional;
+pub(crate) mod iteration;
 mod observe;
 pub(crate) mod slots;
 mod source;
