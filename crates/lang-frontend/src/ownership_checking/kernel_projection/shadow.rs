@@ -30,6 +30,7 @@ fn expected_frontend_code(kernel_code: &str) -> Option<&'static str> {
         "MOVE_ELEMENT" => codes::MOVE_FROM_CONTAINER_ELEMENT,
         "CLOSURE_ESCAPE" => codes::BORROWED_CLOSURE_ESCAPE,
         "ILLEGAL_OWNED_CAPTURE" => codes::ILLEGAL_OWNED_CAPTURE,
+        "NON_TRANSFERABLE" => codes::NON_TRANSFERABLE_DELIVERY,
         "L0162" => codes::INVALID_BORROW_CONTRACT,
         _ => return None,
     })
