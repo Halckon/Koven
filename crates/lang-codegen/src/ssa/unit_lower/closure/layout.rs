@@ -181,12 +181,9 @@ pub(in crate::ssa) fn declare(
                     ParameterMode::Borrow | ParameterMode::Inout
                 )
                     && super::super::type_lower::is_supported_storage_type(typed, concrete);
-                if (!supported_value
+                if !supported_value
                     && !supported_storage_borrow
-                    && typed.copyability(concrete) != Copyability::Copyable)
-                    || (descriptor.move_owned()
-                        && parameter.mode() == ParameterMode::Borrow
-                        && builtin_type(typed, concrete) == Some(BuiltinType::Unit))
+                    && typed.copyability(concrete) != Copyability::Copyable
                 {
                     return Err(lowering_error(
                         LoweringErrorKind::UnsupportedNode,

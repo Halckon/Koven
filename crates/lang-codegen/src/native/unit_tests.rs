@@ -356,6 +356,26 @@ fn move_only_empty_enum_case_links_and_runs_with_full_case_drop_glue() {
 }
 
 #[test]
+fn unit_object_accepts_a_borrowed_unit_from_a_cross_file_call() {
+    let analysis = analyze_unit();
+    let directory = TestDirectory::create();
+    let object = directory.join("unit-borrow.o");
+    emit_native_unit_object(
+        &analysis.sources,
+        &analysis.inputs(),
+        &analysis.names,
+        &analysis.environment,
+        &analysis.typed,
+        &analysis.owned,
+        analysis.declaration("q", "supportedUnitBorrow"),
+        &object,
+    )
+    .expect("the call must evaluate the String argument before borrowing its Unit result");
+    assert!(fs::metadata(&object).unwrap().len() > 0);
+    assert_no_sibling_temporary(&directory.0);
+}
+
+#[test]
 fn unit_object_failures_preserve_targets_and_cleanup_sibling_temporary() {
     let analysis = analyze_unit();
     let foreign = analyze_unit();
@@ -371,7 +391,7 @@ fn unit_object_failures_preserve_targets_and_cleanup_sibling_temporary() {
             NativeObjectErrorKind::InvalidEntry,
         ),
         (
-            NativeUnitEntry::NoArguments(analysis.declaration("q", "unsupportedBorrow")),
+            NativeUnitEntry::NoArguments(analysis.declaration("q", "unsupportedCapture")),
             NativeObjectErrorKind::UnsupportedSource,
         ),
         (
@@ -399,7 +419,7 @@ fn unit_object_failures_preserve_targets_and_cleanup_sibling_temporary() {
         assert_no_sibling_temporary(&directory.0);
     }
 
-    let unsupported_entry = analysis.declaration("q", "unsupportedBorrow");
+    let unsupported_entry = analysis.declaration("q", "unsupportedCapture");
     let forward_error = emit_native_unit_object(
         &analysis.sources,
         &inputs,

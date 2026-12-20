@@ -480,14 +480,34 @@ fun main() {
 }
 
 #[test]
-fn by_value_unit_does_not_enable_borrowed_unit_on_move_closures() {
-    assert_checked_but_native_unsupported(
+fn move_closure_borrows_unit_after_the_index_operand_runs() {
+    assert_both_native_entries(
         r#"fun visit(x: Unit) { println("called") }
 fun main() {
     val f: (Unit) -> Unit = move { x -> visit(x) }
     f(listOf(println("source"))[0])
 }
 "#,
+        b"source\ncalled\n",
+    );
+}
+
+#[test]
+fn move_closure_keeps_its_owner_when_a_unit_argument_borrows_it() {
+    assert_both_native_entries(
+        r#"class Marker(val text: String) { deinit() { println("drop") } }
+fun observe(g: move (Unit) -> Unit) { println("observe") }
+fun visit(x: Unit) { println("visit") }
+fun run(flag: Boolean) {
+    val marker = Marker("capture")
+    val f: move (Unit) -> Unit = move { x -> println(marker.text); visit(x) }
+    f(observe(f))
+    f(if (flag) observe(f) else return)
+    println("done")
+}
+fun main() { run(false); run(true) }
+"#,
+        b"observe\ncapture\nvisit\ndrop\nobserve\ncapture\nvisit\nobserve\ncapture\nvisit\ndone\ndrop\n",
     );
 }
 
