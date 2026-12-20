@@ -41,6 +41,20 @@
 
 单文件与项目入口结果逐项相同（v11 的端口除外）。
 
+## 最终主干复跑（2026-12-20，main `78c5a6232`）
+
+在 #932、#933 合入后的 main `78c5a6232` 上用同一套脚本与语料复跑，口径不变：
+
+- 编译器：`cargo build --locked -p lang-cli --bin kovenc`，`kovenc` SHA-256 `38ee6392b7d685da5f15483f912ab75c54fe59235db57f2d42ee5b4e687f8d1b`。
+- 语料：按 [`probes.blob-ids`](2026-12-18-pr896-linux-fd-acceptance/probes.blob-ids) 从 `de181a391` 取出 27 份，
+  [`probes.sha256`](2026-12-18-pr896-linux-fd-acceptance/probes.sha256) 全部一致。
+- 宿主：Linux 6.18 x86_64，strace 6.8。
+
+结论：**52/52 通过**，962 个描述符代际各恰好一次 `close() = 0`，零泄漏、零重复关闭、零 close 失败。逐行结果见
+[`results-78c5a6232.txt`](2026-12-18-pr896-linux-fd-acceptance/results-78c5a6232.txt)。与 `d01aad7a5` 的
+[`results.txt`](2026-12-18-pr896-linux-fd-acceptance/results.txt) 逐项比对，退出码、stdout（v11 的端口除外）、stderr、
+代际数、创建种类序列与关闭次序全部相同；s3、s4、s5 的关闭次序仍与源码一致。
+
 ## 不在本次范围
 
 macOS `leaks`、双宿主 CI 与 ASan/LSan 不由本次替代；本次只是 #896 PR 描述「合入前仍缺」第 2 项的 Linux 部分。
