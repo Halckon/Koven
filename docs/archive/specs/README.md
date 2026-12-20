@@ -1174,3 +1174,5 @@
 - [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
 - [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
 - [SPEC-1114](1114-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
+- [SPEC-1115](1115-scalar-synchronous-map-captures.md)：同步 map 独占捕获与生成扩展到全部标量基元类型
+- [SPEC-1116](1116-floating-inout-and-callback-compound-assignment.md)：inout 浮点与同步回调独占捕获的复合赋值
