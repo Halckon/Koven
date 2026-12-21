@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1000 份）"]
+subgraph Garchive["已完成（archive，1001 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1009,6 +1009,7 @@ subgraph Garchive["已完成（archive，1000 份）"]
   S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
   S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
   S1148["S1148<br/>Copyable enum class 的 Unit 载荷结构相等与 Equatable"]
+  S1149["S1149<br/>Result 可空标量错误载荷的 ? 传播"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3648,6 +3649,7 @@ S1126 --> S1127
 | SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
 | SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
 | SPEC-1148 | archive | [1148-v1-copyable-enum-unit-payload-equality.md](1148-v1-copyable-enum-unit-payload-equality.md) |
+| SPEC-1149 | archive | [1149-v1-result-nullable-scalar-error-propagation.md](1149-v1-result-nullable-scalar-error-propagation.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
