@@ -1219,3 +1219,6 @@
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
+- [SPEC-1140](1140-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
+- [SPEC-1141](1141-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
+- [SPEC-1142](1142-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
