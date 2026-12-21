@@ -1,4 +1,4 @@
-# SPEC-1149：v2 `cleanup::uniform_returns` 与 `conditional_returns` 菱形合流契约
+# SPEC-1173：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 
@@ -11,11 +11,11 @@
 
 ## 范围
 
-验证分支前共享初始化在两个接口均产出 `Always`、单臂初始化仅在 `conditional_returns` 产出 `IfOwned` 而 `uniform_returns` 拒绝，以及双臂不同构造点均被拒绝。
+在 200 组确定性随机 `scoped: true` DAG 上验证 `check_flow`、`dag_flags`、`flow_flags` 接受/拒绝一致，且接受用例的 `returns`/`overwrites`/`storage_ends`/`flags`/`writes`/`immediate` 完全相等。
 
 ## 验收与验证
 
-- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/cleanup_uniform_diamond_contract.rs` 通过。
-- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test cleanup_uniform_diamond_contract -- --nocapture`：`3 passed; 0 failed`。
+- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/ownership_scoped_flow_vs_dag_parity.rs` 通过。
+- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test ownership_scoped_flow_vs_dag_parity -- --nocapture`：`1 passed; 0 failed`。
 - `cargo clippy --locked --offline -j1 -p lang-frontend-kernel --tests -- -D warnings`：通过（0 警告）。
 - `python3 scripts/gen_spec_dag.py` 与 `python3 scripts/check_docs.py` 通过。

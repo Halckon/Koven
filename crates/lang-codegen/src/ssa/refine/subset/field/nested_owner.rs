@@ -15,7 +15,7 @@ use super::{super::receiver::Owner, Checker};
 
 impl Checker<'_, '_> {
     /// 单层字段赋值的接收者若是字段投影链，返回链末端 owner 类型；根接收者返回 `None`。
-    pub(super) fn nested_receiver_owner(
+    pub(in crate::ssa::refine::subset) fn nested_receiver_owner(
         &self,
         receiver: UnitAggregateProjectionReceiver,
     ) -> Option<UnitTypeId> {

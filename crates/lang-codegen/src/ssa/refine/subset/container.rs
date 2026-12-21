@@ -482,15 +482,20 @@ impl Checker<'_, '_> {
             return false;
         };
         let element_ty = self.c(place_desc.element_type());
+        let inout_array = self
+            .inputs
+            .inout_array_element_formal(target_id)
+            .is_some_and(|owner| self.known.contains(&owner));
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
             || place_desc.index().source_unit() != self.inputs.source_unit
-            || !self.integer_type(element_ty)
+            || !self.numeric_type(element_ty)
             || self.container_element(container_ty) != Some(element_ty)
-            || self
-                .named_container_owner(place_desc.receiver().expression(), container_ty, false)
-                .is_none()
-            || self.expression_type(value) != Some(element_ty)
+            || (!inout_array
+                && self
+                    .named_container_owner(place_desc.receiver().expression(), container_ty, false)
+                    .is_none())
+            || !self.compound_rhs_matches(value, element_ty)
         {
             return false;
         }
