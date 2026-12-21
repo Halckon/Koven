@@ -548,7 +548,7 @@ impl Checker<'_, '_> {
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
             // Only declared shared parameters have the comparison lifetime checked here.
-            Expression::Name if nullable => {
+            Expression::Name => {
                 self.inputs.function_item.is_some()
                     && self.borrowed_string_name(expression)
                     && self.reference(expression).is_some_and(|symbol| {
@@ -557,13 +557,7 @@ impl Checker<'_, '_> {
                                 == self.inputs.typed.types().builtin(BuiltinType::String)
                     })
             }
-            Expression::String { parts } => {
-                (!nullable
-                    || parts
-                        .iter()
-                        .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))))
-                    && self.expression(expression)
-            }
+            Expression::String { .. } => self.expression(expression),
             _ => false,
         }
     }

@@ -75,8 +75,7 @@ impl DropPlanner<'_, '_> {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
-                        if nullable
-                            && self.is_string_expression(candidate)
+                        if self.is_string_expression(candidate)
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
                             && self.checker.symbol_kind(symbol)
                                 == Some(SymbolKind::ValueParameter)
@@ -91,10 +90,14 @@ impl DropPlanner<'_, '_> {
                     {
                         StringWhenCandidate::Borrowed(candidate)
                     }
-                    Expression::String { parts }
+                    Expression::String { .. }
                         if self.is_string_expression(candidate)
                             && self.is_move_only_temporary(candidate)
-                            && parts.iter().all(|part| matches!(part, StringPart::Text(_))) =>
+                            && self
+                                .checker
+                                .typed
+                                .expression_falls_through(self.checker.unit_expression(candidate))
+                                != Some(false) =>
                     {
                         StringWhenCandidate::Literal(candidate)
                     }

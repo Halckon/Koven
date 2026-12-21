@@ -465,6 +465,33 @@ fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
     assert_both_entries(DYNAMIC_NULLABLE_WHEN, DYNAMIC_NULLABLE_OUTPUT);
 }
 
+/// SPEC-1176 (N02)：`String` / `String?` 主体的 `when` 支持插值字符串候选与借用 `String` 形参候选。
+#[test]
+fn string_when_accepts_interpolated_and_borrowed_candidates() {
+    assert_both_entries(
+        r#"
+fun f(s: String?, prefix: String): Int = when (s) {
+    null -> 0
+    "${prefix}-1" -> 1
+    "a-${2}", "hi" -> 2
+    else -> 3
+}
+fun g(s: String, prefix: String): Int = when (s) {
+    prefix -> 0
+    "${prefix}-2" -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "a")} ${f("a-1", "a")} ${f("a-2", "a")} ${f("hi", "a")} ${f("z", "a")}")
+    println("${g("p", "p")} ${g("p-2", "p")} ${g("x", "p")}")
+}
+"#,
+        b"0 1 2 2 3
+0 1 2
+",
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn nullable_string_when_releases_dynamic_values_on_both_entries() {
