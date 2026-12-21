@@ -126,6 +126,27 @@ class GraphTerminator:
     borrow_result: Optional[CallBorrow] = None
     return_place: Optional[Place] = None
 
+    def has_stable_targets(self) -> bool:
+        """两轮遍历必须看到同一组有序的块编号，不接受一次性迭代器或单个字符串。"""
+        return (isinstance(self.targets, tuple) and all(isinstance(t, str) for t in self.targets)
+                and all(t is None or isinstance(t, str) for t in (self.target, self.normal_bb, self.failure_bb)))
+
+    def has_valid_edges(self) -> bool:
+        """IR2 按后继遍历清理路径，先核对每类终结符的边数和用途。"""
+        if self.kind in ("Call", "CheckedOp"):
+            return self.normal_bb is not None and self.target is None and not self.targets
+        if self.kind == "Fail":
+            return self.normal_bb is None and self.target is None and not self.targets
+        if self.normal_bb is not None or self.failure_bb is not None:
+            return False
+        if self.kind == "Goto":
+            return self.target is not None and not self.targets
+        if self.kind == "Branch":
+            return self.target is None and len(self.targets) == 2
+        if self.kind == "Switch":
+            return self.target is None and bool(self.targets)
+        return self.target is None and not self.targets
+
     def successors(self) -> Tuple[str, ...]:
         out: List[str] = []
         if self.target is not None:
@@ -259,8 +280,14 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
         if term is None:
             errors.append(f"STRUCT_TERM: 可达块 {bb_id} 缺少终结符")
             continue
+        if not term.has_stable_targets():
+            errors.append(f"STRUCT_EDGE: {bb_id} 后继必须是稳定的块编号")
+            continue
         if term.kind not in TERMINATOR_KINDS:
             errors.append(f"STRUCT_TERM: {bb_id} 未知终结符 {term.kind}")
+        elif not term.has_valid_edges():
+            code = "STRUCT_FATAL_ABORT" if term.kind == "FatalAbort" else "STRUCT_EDGE"
+            errors.append(f"{code}: {bb_id} {term.kind} 后继边形状无效")
         if not term.span.is_valid():
             errors.append(f"STRUCT_SPAN: {bb_id} 终结符含非法 Span {term.span}")
         if term.origin not in DESUGAR_ORIGINS:
@@ -277,10 +304,7 @@ def verify_structure(graph: OwnershipGraph) -> List[str]:
                     or len(set(args.values())) != len(args) or not set(args.values()) <= declared_loans
                     or call.result_loan in args.values() or call.result_loan not in declared_loans):
                 errors.append(f"STRUCT_CALL_ORIGIN: {bb_id} 借用结果的调用或 loan 引用无效")
-        succs = term.successors()
-        if term.kind == "FatalAbort" and succs:
-            errors.append(f"STRUCT_FATAL_ABORT: {bb_id} FatalAbort 不得有后继块 {succs}")
-        for succ in succs:
+        for succ in term.successors():
             if succ not in graph.blocks:
                 errors.append(f"STRUCT_BLOCK: {bb_id} 终结符指向不存在的块 {succ}")
             elif succ not in visited:

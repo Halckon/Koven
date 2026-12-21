@@ -131,23 +131,23 @@ fn a_borrow_local_on_a_tracked_copyable_local_blocks_exclusive_borrows() {
 }
 
 #[test]
-fn unprojectable_uses_of_a_tracked_copyable_local_stay_out_of_scope() {
-    for (function, reason) in [
-        // 前端 L0135 `&`。Copyable 值原先不跟踪，lambda 体内的 `&n` 未经检查、被宿主接受；建槽后
-        // 按体内对捕获的独占借用报告范围外（闭包捕获 L3b 的写入闸门）。
-        (
-            "fun f() { var n = 1; val g = { bump(&n) }; g() }",
-            "lambda writes outside its body",
-        ),
-        // 前端 L0135 `n`：实参表达式读取同一调用已独占的根。
-        (
-            "fun f() { var n = 1; inown(&n, n + 1) }",
-            "operand touches a root reserved by the same call",
-        ),
-    ] {
-        let error = projected(function).expect_err(function);
-        assert!(error.contains(reason), "{function}: {error}");
-    }
+fn shared_capture_blocks_exclusive_access_to_an_otherwise_writable_copy() {
+    // 同一可写根在闭包外允许独占，进入共享捕获的体后在 `&` 处拒绝（L0135）。
+    assert_eq!(judged("fun f() { var n = 1; bump(&n) }"), None);
+    assert_eq!(
+        judged("fun f() { var n = 1; val g = { bump(&n) }; g() }"),
+        Some(("IMMUTABLE_CAPTURE", 36))
+    );
+}
+
+#[test]
+fn a_nested_operand_reading_a_reserved_exclusive_root_stays_out_of_scope() {
+    let function = "fun f() { var n = 1; inown(&n, n + 1) }";
+    let error = projected(function).expect_err(function);
+    assert!(
+        error.contains("operand touches a root reserved by the same call"),
+        "{error}"
+    );
 }
 
 #[test]

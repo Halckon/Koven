@@ -48,6 +48,8 @@ use super::*;
 use crate::llvm::stack_slot::entry_alloca;
 
 mod address;
+#[cfg(test)]
+mod close_host_tests;
 mod connected;
 mod datagram;
 mod deadline;

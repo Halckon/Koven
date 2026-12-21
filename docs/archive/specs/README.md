@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
+- [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
+- [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
+- [SPEC-1045](1045-net3-resolve-timeout.md)：NET3 主机名解析超时；带时限 `SocketAddr.resolve` 与 `connectHost` 解析段共用截止时间（Guide v0.99，PR #930）。
 - [SPEC-1051](1051-nullable-string-when.md)：可空 String 的多分支 when 与比较清理。
 - [SPEC-1050](1050-view-map-initializer.md)：同步列表初始化器中的 View.map 与视图捕获边界。
 - [SPEC-1047](1047-v1-value-and-io.md)：可空标量相等、文件写入错误、浮点进程入口和运行目录的定向验收。
@@ -71,7 +75,7 @@
 - [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
 - [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
-- [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
+- [SPEC-0961](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 
 - [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
@@ -294,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 895 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 975 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1133,6 +1137,32 @@
 - [SPEC-1040](1040-ownership-shadow-mutating-capture-exclusive-uses.md)：可变捕获在 lambda 体内的独占借用与字段/下标写入投影
 - [SPEC-1041](1041-ownership-shadow-immutable-and-shared-capture-assign.md)：不可变或共享捕获槽在 lambda 体内的直接赋值投影
 - [SPEC-1042](1042-ownership-shadow-copyable-index-and-copy-destructure.md)：Copyable 跟踪槽只读下标与 Copy 模式结构解构投影
+- [SPEC-1083](1083-kernel-shadow-readiness.md)：所有权内核影子对照与 V2 接管前评估
+- [SPEC-1046](1046-v2-checked-calls.md)：V2 调用构图与迁移前实验
+- [SPEC-1048](1048-v2-loan-cleanup.md)：V2 调用借用与资源清理对照
+- [SPEC-1049](1049-v2-shadow-origins.md)：V2 借用返回与闭包捕获的影子覆盖
+- [SPEC-1054](1054-v2-element-access.md)：V2 顺序容器元素访问的影子对照
+- [SPEC-1058](1058-v2-call-evaluation.md)：V2 调用的短路求值与局部返回来源
+- [SPEC-1061](1061-v2-conditional-handoff.md)：V2 条件交付的调用目标与资源路径核对
+- [SPEC-1064](1064-v2-prepared-resource-evidence.md)：V2 条件资源的实际 SSA 与离线路径对照
+- [SPEC-1066](1066-v2-indexed-arguments.md)：V2 借用返回调用中的下标实参
+- [SPEC-1068](1068-v2-held-call-order.md)：V2 影子调用中已持有借用与实参首错次序
+- [SPEC-1070](1070-v2-short-circuit-delivery.md)：V2 布尔短路右侧的资源交付
+- [SPEC-1073](1073-v2-field-call-order.md)：V2 同调用借用后移出字段的首错
+- [SPEC-1079](1079-v2-loop-resource-handoffs.md)：V2 循环逐轮资源交付与清理
+- [SPEC-1086](1086-v2-short-circuit-initializer.md)：V2 短路初始化中的资源交付与清理
+- [SPEC-1078](1078-v2-held-field-prefix.md)：V2 持有借用与字段前缀的移出判定
+- [SPEC-1080](1080-v2-selected-capture.md)：V2 选择闭包的捕获来源与借用结束
+- [SPEC-1088](1088-v2-field-copy-order.md)：V2 字段复制与后续嵌套实参的次序
+- [SPEC-1089](1089-v2-assignment-evaluation.md)：V2 整根替换时右值错误的诊断次序
+- [SPEC-1093](1093-v2-nested-field-call-prefix.md)：V2 嵌套调用前的字段移出首错
+- [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理
+- [SPEC-1097](1097-v2-indexed-field-origin.md)：V2 带下标的借用返回与前序字段移出
+- [SPEC-1098](1098-v2-selected-shared-roots.md)：V2 选择闭包的多根共享捕获
+- [SPEC-1103](1103-v2-local-short-circuit-guard.md)：V2 不可变局部保存短路条件后控制 if
+- [SPEC-1104](1104-v2-selected-origin-order.md)：V2 选择闭包合流后的同根冲突来源
+- [SPEC-1105](1105-v2-loop-callback-lifecycle.md)：V2 循环内条件交付与同步回调
+- [SPEC-1106](1106-v2-direct-resource-abi.md)：V2 同名泛型直调的资源交付与返回
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
 - [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力
@@ -1171,5 +1201,15 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
+- [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
+- [SPEC-1135](1135-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
+- [SPEC-1136](1136-scalar-synchronous-map-captures.md)：同步 map 独占捕获与生成扩展到全部标量基元类型
+- [SPEC-1116](1116-floating-inout-and-callback-compound-assignment.md)：inout 浮点与同步回调独占捕获的复合赋值
+- [SPEC-1117](1117-non-scalar-input-synchronous-map-captures.md)：同步 map 独占捕获借用非标量输入元素生成标量列表
+- [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
+- [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
+- [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
+- [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数

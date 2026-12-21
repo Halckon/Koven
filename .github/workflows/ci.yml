@@ -366,6 +366,7 @@ jobs:
           cat /proc/net/if_inet6
           grep -q '^fe80' /proc/net/if_inet6
       - name: Run net_scope_ipv6 in the pinned toolchain image on the runner network
+        # --show-output keeps the missing-interface (fe80::1%999999) bind/connect errno record (scope-errno: lines).
         env:
           IMAGE: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
         run: |
@@ -374,7 +375,7 @@ jobs:
             -e HOME=/tmp/koven-home -e CARGO_HOME=/tmp/koven-home/.cargo -e CARGO_TERM_COLOR=always -e RUST_BACKTRACE=1 \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" "$IMAGE" \
             bash -c 'mkdir -p "$CARGO_HOME" && bash scripts/verify_ci_toolchain_image.sh && cat /proc/net/if_inet6 &&
-              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored'
+              cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored --show-output'
 
   test:
     name: Targeted Tests (${{ matrix.os }})
@@ -391,7 +392,8 @@ jobs:
           - os: ubuntu-26.04
             container:
               image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
-              options: --user 1001:1001
+              # SPEC-1032 受控 hosts：作业以非 root 用户运行、不能改 /etc/hosts，由容器创建时写入（见下方受控 hosts 一步）。
+              options: --user 1001:1001 --add-host koven-ci-multi.test:127.0.0.1 --add-host koven-ci-multi.test:127.0.0.3
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container || '' }}
     defaults:
@@ -436,7 +438,8 @@ jobs:
         run: bash scripts/check_integration.sh
       - name: Scoped IPv6 link-local end-to-end (SPEC-1033, macOS lo0)
         if: runner.os == 'macOS'
-        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored
+        # --show-output 保留不存在接口（fe80::1%999999）的 bind／connect errno 记录（scope-errno: 行）。
+        run: cargo test --locked -p lang-cli --test native_cli net_scope_ipv6 -- --ignored --show-output
       - name: Connect timeout stall via pf (SPEC-1034, macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 15
@@ -461,6 +464,60 @@ jobs:
             net_timeout::connect_timeout_against_a_full_backlog_closes_every_attempt_on_both_entries -- --exact --show-output
           cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \
             llvm::runtime::net::deadline::tests::timed_connect_publishes_blocking_streams_and_closes_on_timeout -- --exact --show-output
+      - name: close/EINTR host behaviour record (SPEC-0927)
+        timeout-minutes: 10
+        # 真实宿主：对端不读、SO_LINGER 5 秒时被不带 SA_RESTART 的 SIGALRM 打断的 close，libc 与运行时 helper 各一次。
+        # 日志里的 close-eintr: 行即本宿主的实测记录；只断言 helper 返回后描述符已释放（运行时不对 EINTR 重试）。
+        run: |
+          cargo test --locked -p lang-codegen --features loan-observation-test-support --lib \
+            llvm::runtime::net::close_host_tests::close_interrupted_while_lingering_is_recorded_and_releases_the_descriptor -- --exact --show-output
+      - name: Controlled hosts resolution (SPEC-1032, Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        # 作业容器的 --add-host 已让 koven-ci-multi.test 解析为 127.0.0.1 与 127.0.0.3（容器随作业销毁，无需恢复）。
+        # 设了 KOVEN_CONTROLLED_HOSTS=1 后两例不再打印 skip:，名字解析不到或答复不是这两条即失败；第二例让解析
+        # 顺序中第一个地址的 backlog 填满，验证 connectHost 的多地址时限划分（SPEC-1044）。
+        run: |
+          set -euo pipefail
+          grep koven-ci-multi.test /etc/hosts
+          getent ahosts koven-ci-multi.test || true
+          export KOVEN_CONTROLLED_HOSTS=1
+          for test_name in \
+            net_resolve_hosts::controlled_hosts_resolve_to_the_configured_set_and_connect_on_both_entries \
+            net_resolve_hosts::connect_host_splits_the_timeout_across_controlled_addresses_on_both_entries; do
+            cargo test --locked -p lang-cli --test native_cli "$test_name" -- --exact --show-output
+          done
+      - name: Controlled hosts resolution (SPEC-1032, macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        # 追加 /etc/hosts 两条 koven-ci-multi.test 并给 lo0 加 127.0.0.3 别名，结束时 trap 恢复。macOS 的 backlog
+        # 填满不挂起 connect，时限划分一例在这里打印 skip:（Linux 一步覆盖）。
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/koven-hosts.backup"
+          cp /etc/hosts "$backup"
+          cleanup() {
+            sudo cp "$backup" /etc/hosts || true
+            sudo ifconfig lo0 -alias 127.0.0.3 || true
+            sudo dscacheutil -flushcache || true
+            sudo killall -HUP mDNSResponder || true
+          }
+          trap cleanup EXIT
+          sudo ifconfig lo0 alias 127.0.0.3 up
+          printf '127.0.0.1\tkoven-ci-multi.test\n127.0.0.3\tkoven-ci-multi.test\n' | sudo tee -a /etc/hosts
+          sudo dscacheutil -flushcache
+          sudo killall -HUP mDNSResponder || true
+          for _ in $(seq 1 20); do
+            if [ "$(dscacheutil -q host -a name koven-ci-multi.test | grep -c '^ip_address')" -ge 2 ]; then break; fi
+            sleep 0.5
+          done
+          dscacheutil -q host -a name koven-ci-multi.test || true
+          export KOVEN_CONTROLLED_HOSTS=1
+          for test_name in \
+            net_resolve_hosts::controlled_hosts_resolve_to_the_configured_set_and_connect_on_both_entries \
+            net_resolve_hosts::connect_host_splits_the_timeout_across_controlled_addresses_on_both_entries; do
+            cargo test --locked -p lang-cli --test native_cli "$test_name" -- --exact --show-output
+          done
       - name: Parser block differential and fault contracts (SPEC-0478)
         timeout-minutes: 10
         run: |

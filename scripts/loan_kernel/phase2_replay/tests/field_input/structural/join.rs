@@ -218,6 +218,7 @@ fn project(
                         local,
                         span: usage.span,
                         field: None,
+                        element: None,
                         receiver: false,
                         name: None,
                     });

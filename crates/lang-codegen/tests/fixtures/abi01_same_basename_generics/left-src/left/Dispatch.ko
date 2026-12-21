@@ -1,0 +1,6 @@
+package left
+
+fun <T> dispatch(own value: T): T {
+    println("left")
+    return value
+}

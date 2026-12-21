@@ -1,6 +1,6 @@
 //! 顺序容器元素赋值 `container[i] = value`（剩余分组 5）。Guide 12 规定唯一的替换顺序：receiver
 //! 求值一次 → index 求值一次 → 右值形成完整 owned 临时值 → 确认 receiver owner 仍有效且没有存续的
-//! 冲突借用 → 替换。前端在右值之前检查 receiver 的可写性，投影因此不晚检查 receiver；右值被消费。
+//! 冲突借用 → 替换。右值求值失败时，投影不再报告写入目标的权限错误。
 //! 期望值逐例经前端（`analyze_basic_unit_ownership`）核对。
 mod general_input;
 // 共享宿主的其余辅助函数供其他投影使用。
@@ -51,6 +51,10 @@ fn element_assignment_replaces_through_the_receiver() {
             None,
         ),
         ("fun f(inout xs: MutableList<Int>) { xs[0] = 1 }", None),
+        (
+            "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[lkl(xs)] = r }",
+            None,
+        ),
         // 前端 L0131：右值被消费；receiver 已移出。
         (
             "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = r; eat(r) }",
@@ -83,23 +87,21 @@ fn element_assignment_replaces_through_the_receiver() {
             "fun f(xs: MutableList<Int>) { xs[0] = 1 }",
             Some(("LOAN_IMMUTABLE", 30)),
         ),
+        ("fun f(own h: VH, own r: Res) { h.xs[0] = r }", None),
+        (
+            "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+            Some(("LOAN_CONFLICT", 48)),
+        ),
     ] {
         assert_eq!(projected(function), Ok(expected), "{function}");
     }
 }
 
 #[test]
-fn unspecified_or_reserved_element_assignments_stay_out_of_scope() {
-    // Guide 10 的 mutable place 只含 `var` 与 Inout 根，Guide 12 的元素替换未对绑定可变性作规定；
-    // 前端接受 `val` 局部的元素赋值。规范未定，报告范围外。
+fn unproven_element_assignments_stay_out_of_scope() {
     for function in [
-        "fun f() { val xs = mutableListOf(1, 2); xs[0] = 10 }",
-        "fun f() { val a = Array<Int>(3, { _i -> 0 }); a[0] = 1 }",
-        // 下标读取 receiver（前端接受）：与 Map 下标赋值相同，落在同一调用保留根的保守闸门内。
-        "fun f(own r: Res) { var xs = mutableListOf(Res(1)); xs[lkl(xs)] = r }",
-        // 字段 receiver：前端放宽 value class 不可变根的可写性，冲突又标在元素 place 起点（复审）。
-        "fun f(own h: VH, own r: Res) { h.xs[0] = r }",
-        "fun f(own h: H, own r: Res) { for (x in h.xs) { h.xs[0] = Res(2) } }",
+        // 跨块右值重访目标根时，无法保证分支内错误与写入点的首错次序。
+        "fun f(c: Boolean, own r: Res) { var xs = mutableListOf(Res(1)); xs[0] = if (c) { eatl(xs); r } else r }",
         // 右值没有正常后继：前端在右值之后才检查冲突，于是接受（复审）。
         "fun f() { var xs = mutableListOf(1); for (y in xs) { xs[0] = return } }",
         "fun f(c: Boolean) { var xs = mutableListOf(1); for (y in xs) { xs[0] = if (c) { return } else { return } } }",
@@ -119,5 +121,15 @@ fn unspecified_or_reserved_element_assignments_stay_out_of_scope() {
         "fun f(own r: Res) { var xs = mutableListOf(Res(1)); look(xs[boom()]); eat(r); eat(r) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
+    }
+}
+
+#[test]
+fn mutable_elements_do_not_require_reassigning_the_root() {
+    for function in [
+        "fun f() { val xs = mutableListOf(1, 2); xs[0] = 10 }",
+        "fun f() { val a = Array<Int>(3, { _i -> 0 }); a[0] = 1 }",
+    ] {
+        assert_eq!(projected(function), Ok(None), "{function}");
     }
 }

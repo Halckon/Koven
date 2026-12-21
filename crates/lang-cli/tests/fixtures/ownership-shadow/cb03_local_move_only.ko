@@ -1,0 +1,7 @@
+fun main(): Unit {
+    val value = 20
+    val callback: move () -> Int = move { value + 1 }
+    val result = callback()
+    println("${result}")
+    println("${value}")
+}

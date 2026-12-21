@@ -1,0 +1,13 @@
+class Token(val value: Int) {
+    deinit() { println("drop-token") }
+}
+fun callOnce(own body: move () -> Int): Int = body()
+fun main(): Unit {
+    val token = Token(41)
+    val result = callOnce(move {
+        println("callback")
+        token.value
+    })
+    println("${result}")
+    println("${token.value}")
+}

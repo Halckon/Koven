@@ -15,10 +15,10 @@
 | 阻塞项 | 无（Guide v0.98） |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-std`、`lang-cli`（测试） |
 | 语言语义变更 | 是（Guide v0.98）：`koven.net` 新增八个带 `timeout: koven.time.Duration` 的公开重载，不新增 `NetErrorKind` case |
-| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），尚未开 PR |
+| 开发分支 | `feature/spec-1044-remaining-timeouts`（基于 main `920da6f0d`，启用前合入 main `a590993bb`），经 PR #928 合入 main `fbf54e6fa` |
 
 前置 Spec 链接：[SPEC-1031](1031-net3-udp-connect-range-write.md)（区间读写、已连接 UDP、`send_to_range`）、
-[SPEC-1032](../../specs/active/1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
+[SPEC-1032](1032-net3-host-resolution.md)（`connectHost`、解析）、[SPEC-1034](1034-net3-timeouts-runtime.md)（截止时间、
 带时限原语、`TimedOut`）。
 
 ## 1. Goal
@@ -75,7 +75,7 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 ## 4. 非目标
 
 解析本身的时限（`getaddrinfo` 不可打断）；Happy Eyeballs（并行尝试）；取消、异步、socket 级默认超时；Windows。其中解析本身的时限已由
-[SPEC-1045](../../specs/active/1045-net3-resolve-timeout.md) 补齐（Guide v0.99）。
+[SPEC-1045](1045-net3-resolve-timeout.md) 补齐（Guide v0.99）。
 
 ## 5. 验收标准
 
@@ -126,7 +126,7 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 - 回环 UDP 发送不会阻塞（报文立即交给接收方，接收缓冲满即丢弃），端到端只能验证立即超时与时限内送达；真实等待到期
   的路径只由运行时注入证明（用户 2026-12-19 选 A）。
 - connectHost 的解析不计时：解析结束时已过期才返回 `TimedOut`，所以调用可能比时长更久（只差解析耗时）。已由
-  [SPEC-1045](../../specs/active/1045-net3-resolve-timeout.md) 补齐（Guide v0.99）：解析与连接共用同一截止时间。
+  [SPEC-1045](1045-net3-resolve-timeout.md) 补齐（Guide v0.99）：解析与连接共用同一截止时间。
 - connectHost 平分只在手动环境验证（需要一个名字解析出两个回环地址、前一个挂起）；CI 只覆盖单地址到期。
 
 ## 10. 验证记录
@@ -165,6 +165,11 @@ SPEC-1034 §4 把这三组留作后续：区间读写的原语已是区间形态
 | v0.97 快照反向还原（`](../../../` → `](../`）与 main `a590993bb` 的 `docs/guide/` 逐页比较 | 16／16 一致 | — |
 | 实现、运行时与两宿主证据 | 未重跑 | 本次不改代码，复用上表与完整 CI（run 50438394678） |
 
+### 合入（2026-12-19，PR #928）
+
+| 验收项 / 命令（目标与过滤器） | 结果（实际测试数） | 未运行原因 / 复用证据 |
+|---|---|---|
+| PR #928 最终头 `4b25a9cdf` 的完整 CI | `CI Passed` 成功；`Targeted Tests (macos-15)`、`(ubuntu-26.04)`、`Scoped IPv6 Link-Local`、`F6 Kani (lang-frontend rest)` 均成功 | run 50449431367（macOS job 155666494203），2026-12-19；PR 合入 main `fbf54e6fa`（Guide v0.98）。2026-12-20 文档收尾时回填 |
 ## 11. UDP 目标地址族与超时的优先级
 
 基点上，IPv4 绑定的套接字向 IPv6 地址发送时，整数组的零时限和空区间的负时限均在两个入口

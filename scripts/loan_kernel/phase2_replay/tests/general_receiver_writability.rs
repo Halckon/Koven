@@ -126,12 +126,12 @@ fn receiver_calls_that_read_the_receiver_root_follow_the_existing_rules() {
     // Guide 10 两阶段：实参求值期间 receiver 是 Reserved，读取其根的调用（`p.skip(p.peek())`）前端接受。
     assert_eq!(projected("fun f() { $P p.skip(p.peek()) }"), Ok(None));
     // 实参是同根字段、交给 Borrow 形参：借用持续到被调返回，激活时与 receiver 重叠，前端 L0135
-    // `p.pos` @44（符合 Guide 10）；内核在字段名报冲突，即 K1 已知的主区间差异。
+    // `p.pos` @44（Guide 10），主区间覆盖整个字段实参。
     for (function, expected) in [
-        ("fun f() { $P p.skip(p.pos) }", Some(("LOAN_CONFLICT", 46))),
+        ("fun f() { $P p.skip(p.pos) }", Some(("LOAN_CONFLICT", 44))),
         (
             "fun f() { var p = Parser(0, Res(1)); p.skip(p.pos) }",
-            Some(("LOAN_CONFLICT", 46)),
+            Some(("LOAN_CONFLICT", 44)),
         ),
     ] {
         assert_eq!(judged(function), expected, "{function}");

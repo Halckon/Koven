@@ -61,6 +61,7 @@ fn handing_the_transferred_instance_to_an_own_parameter_leaves_neither_slot_to_d
                     local: 1,
                     span: SITE,
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 }],

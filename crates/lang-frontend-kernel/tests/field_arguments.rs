@@ -55,6 +55,7 @@ fn input(before: &[Op], uses: &[Use]) -> Input {
             local: *local,
             span: at(index),
             field: field.map(inline),
+            element: None,
             receiver: false,
             name: None,
         })
@@ -228,6 +229,7 @@ fn assignment_sources_do_not_carry_fields() {
                     local: 1,
                     span: Span { start: 20, end: 21 },
                     field,
+                    element: None,
                     receiver: false,
                     name: None,
                 },

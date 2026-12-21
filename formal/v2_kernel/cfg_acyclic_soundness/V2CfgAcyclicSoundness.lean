@@ -267,4 +267,24 @@ theorem t4_per_slot_not_separable :
       | zero => trivial
       | succ _ => trivial
 
+/-- For distinct move-only slots, a successful ReplaceFrom fills the destination.
+    During diagnostic recovery a missing RHS preserves the old destination. -/
+def recoveredTarget (path : ConcSlot × ConcSlot) : Bool :=
+  path.1 == .present || path.2 == .present
+
+def pairJoin (a b : ConcSlot × ConcSlot) : AbsSlot × AbsSlot :=
+  let lift := fun s : ConcSlot => if s == .present then AbsSlot.present else .empty
+  (joinSlot (lift a.1) (lift b.1), joinSlot (lift a.2) (lift b.2))
+
+/-- No query on the two joined slots alone decides whether the destination
+    remains available on both paths after recovery. -/
+theorem t4_recovery_needs_correlation :
+    ¬ ∃ f : AbsSlot × AbsSlot → Bool, ∀ a b,
+        f (pairJoin a b) = (recoveredTarget a && recoveredTarget b) := by
+  rintro ⟨f, h⟩
+  have same : f (.maybe, .maybe) = false := h (.present, .present) (.empty, .empty)
+  have opposite : f (.maybe, .maybe) = true := h (.present, .empty) (.empty, .present)
+  rw [same] at opposite
+  contradiction
+
 end V2CfgAcyclicSoundness
