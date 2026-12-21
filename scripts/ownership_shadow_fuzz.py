@@ -24,9 +24,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PRELUDE = """class Res(val n: Int)
 class Holder(var a: Res, var n: Int)
+class Outer(var inner: Holder)
+value class Counter(var count: Int)
 fun look(r: Res): Unit {}
+fun lookb(r: Res): Boolean = true
 fun eat(own r: Res): Unit {}
 fun bump(inout r: Res): Unit {}
+fun bumpc(inout ctr: Counter): Unit {}
+fun bumpi(inout n: Int): Unit {}
 fun lookh(h: Holder): Unit {}
 fun view(r: Res): borrow Res from r = r
 fun viewh(h: Holder): borrow Res from h = h.a
@@ -37,7 +42,7 @@ fun withi(f: () -> Unit, inout r: Res): Unit { f() }
 fun pick(c: Boolean): Boolean = c
 """
 
-# 名称池：owned 形参、`var` 局部与 `val` 局部；容器与持有者各一个 `var` 局部。
+# 名称池：owned 形参、`var` 局部与 `val` 局部；容器、持有者、嵌套持有者、可空槽与 Copyable 跟踪槽各一个。
 PARAMETERS = ("a", "b")
 VAR_LOCALS = ("x",)
 VAL_LOCALS = ("y",)
@@ -48,29 +53,44 @@ def statement(rng, depth, borrows):
     """生成一条语句；`borrows` 是当前块内可用的借用局部名，按块复制以保持作用域。"""
     v, w = rng.choice(VALUES), rng.choice(VALUES)
     k = rng.randint(1, 9)
+    tag = rng.randrange(10**6)
     simple = [
         f"eat({v})",
         f"look({v})",
         f"bump(&{v})",
         f"pair({v}, &{w})",
         f"{rng.choice(VAR_LOCALS)} = Res({k})",
-        f"val t{rng.randrange(10**6)} = {v}",
+        f"val t{tag} = {v}",
         "look(h.a)",
         "eat(h.a)",
         "bump(&h.a)",
         f"h.a = Res({k})",
         f"h.a = {v}",
         "lookh(h)",
+        "look(o.inner.a)",
+        f"o.inner.a = Res({k})",
+        f"o.inner.a = {v}",
         f"xs.add({v})",
         "look(xs[0])",
         "bump(&xs[0])",
         f"xs[0] = Res({k})",
         "eat(xs.removeLast())",
+        f"eat(opt ?: Res({k}))",
+        f"look(opt ?: {v})",
+        "eat(opt!!)",
+        f"val sn{tag} = opt?.n ?: {k}",
+        "if (opt != null) { look(opt) }",
+        "bumpc(&ctr)",
+        "bumpi(&ctr.count)",
+        f"ctr.count = {k}",
+        f"val cv{tag} = ctr.count",
         f"run({{ look({v}) }})",
         f"run({{ eat({v}) }})",
         f"keep({{ look({v}) }})",
+        f"keep(move {{ eat({v}) }})",
+        f"keep(move {{ look({v}) }})",
         f"withi({{ look({v}) }}, &{w})",
-        f"if (pick(c)) return",
+        "if (pick(c)) return",
     ]
     if borrows:
         name = rng.choice(borrows)
@@ -82,7 +102,7 @@ def statement(rng, depth, borrows):
             borrows.append(name)
             return f"borrow val {name} = {source}"
         return rng.choice(simple)
-    shape = rng.randrange(4)
+    shape = rng.randrange(6)
     if shape == 0:
         return f"if (pick(c)) {{ {block(rng, depth + 1, borrows)} }} else {{ {block(rng, depth + 1, borrows)} }}"
     if shape == 1:
@@ -90,6 +110,11 @@ def statement(rng, depth, borrows):
         return f"while (pick(c)) {{ {block(rng, depth + 1, borrows)}{tail} }}"
     if shape == 2:
         return f"for (item in xs) {{ look(item); {block(rng, depth + 1, borrows)} }}"
+    if shape == 3:
+        return f"when {{ pick(c) -> {{ {block(rng, depth + 1, borrows)} }}; else -> {{ {block(rng, depth + 1, borrows)} }} }}"
+    if shape == 4:
+        op = rng.choice(("&&", "||"))
+        return f"if (pick(c) {op} lookb({v})) {{ {block(rng, depth + 1, borrows)} }}"
     return f"run({{ {block(rng, depth + 1, borrows)} }})"
 
 
@@ -105,6 +130,8 @@ def program(seed):
     function = (
         "fun f(own a: Res, own b: Res, c: Boolean): Unit { "
         "var x = Res(10); val y = Res(11); var h = Holder(Res(12), 0); "
+        "var o = Outer(Holder(Res(14), 1)); var opt: Res? = Res(15); "
+        "var ctr = Counter(0); "
         f"var xs = mutableListOf(Res(13)); {body} }}"
     )
     return f"{PRELUDE}{function}\nfun main(): Unit {{}}\n"

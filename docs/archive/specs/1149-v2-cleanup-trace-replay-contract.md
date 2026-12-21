@@ -1,4 +1,4 @@
-# SPEC-1138：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
+# SPEC-1149：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 
@@ -11,12 +11,12 @@
 
 ## 范围
 
-验证 `ThreadCapture` 接受可传输捕获、拒绝不可传输捕获、`graph::validate` 报 `Unsupported`，且跳过不可达非可传输捕获、不重复检查未初始化/借用冲突。
+验证 `trace::verify` 接受合法回放并拒绝乱序/缺失/多余/篡改 `Disposition` 与 `occurrence`，以及两轮循环 `occurrence` 依次为 `1`/`2` 且 `all_returns` 拒绝环。
 
 ## 验收与验证
 
-- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/ownership_thread_capture_contract.rs` 通过。
-- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test ownership_thread_capture_contract -- --nocapture`：`2 passed; 0 failed`。
+- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/cleanup_trace_replay_contract.rs` 通过。
+- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test cleanup_trace_replay_contract -- --nocapture`：`2 passed; 0 failed`。
 - `cargo clippy --locked --offline -j1 -p lang-frontend-kernel --tests -- -D warnings`：通过（0 警告）。
 - `cargo test --locked --offline -j1 -p lang-frontend-kernel -q`：全部通过（exit 0）。
 - `python3 scripts/gen_spec_dag.py` 与 `python3 scripts/check_docs.py` 通过。

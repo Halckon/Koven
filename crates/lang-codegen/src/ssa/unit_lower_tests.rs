@@ -2,7 +2,7 @@ use crate::test_support::diagnostics::assert_text_eq;
 use lang_frontend::{
     name_resolution::SourceUnitInput,
     ownership_checking::{UnitDropPoint, UnitDropTarget},
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::standard_environments,
 };
 
@@ -84,17 +84,14 @@ fn lowers_cross_package_generic_alias_call_to_deterministic_verified_ssa() {
     );
 }
 
-#[test]
-fn same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders() {
-    use super::model::{EntityType, SsaTypeKind};
-    use crate::abi::{ArgumentAbi, CallResult, CallSitePlan, FnAbiPlan, ParamAbi, ResultAbi};
+mod direct_resource_abi;
 
+fn for_each_abi01_order(
+    entry: &str,
+    mut check: impl FnMut(&SourceMap, &[SourceUnitInput<'_>], [SourceId; 2]),
+) {
     let mut sources = SourceMap::new();
-    let (app_id, app) = parsed(
-        &mut sources,
-        "app/Entry.ko",
-        include_str!("../../tests/fixtures/abi01_same_basename_generics/app-src/app/Entry.ko"),
-    );
+    let (app_id, app) = parsed(&mut sources, "app/Entry.ko", entry);
     let (left_id, left) = parsed(
         &mut sources,
         "left/Dispatch.ko",
@@ -112,12 +109,24 @@ fn same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders() 
         SourceUnitInput::new("left-src", "left/Dispatch.ko", left_id, &left),
         SourceUnitInput::new("right-src", "right/Dispatch.ko", right_id, &right),
     ];
-    let (environment, types) = standard_environments();
     for order in [inputs, [inputs[2], inputs[1], inputs[0]]] {
-        let (names, typed, owned) = analyze(&sources, &order, &environment, &types);
+        check(&sources, &order, [left_id, right_id]);
+    }
+}
+
+#[test]
+fn same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders() {
+    use super::model::{EntityType, SsaTypeKind};
+    use crate::abi::{ArgumentAbi, CallResult, CallSitePlan, FnAbiPlan, ParamAbi, ResultAbi};
+
+    let (environment, types) = standard_environments();
+    let entry =
+        include_str!("../../tests/fixtures/abi01_same_basename_generics/app-src/app/Entry.ko");
+    for_each_abi01_order(entry, |sources, order, [left_id, right_id]| {
+        let (names, typed, owned) = analyze(sources, order, &environment, &types);
         let main = declaration(&names, "app", "main");
         let (lowered, routed) = super::refine::observe_routing(|| {
-            lower_scalar_unit_with_entry(&sources, &order, &names, &types, &typed, &owned, main)
+            lower_scalar_unit_with_entry(sources, order, &names, &types, &typed, &owned, main)
         });
         let (program, entry) = lowered.expect("valid generic calls");
         super::verify::verify_program(&program).unwrap();
@@ -192,7 +201,7 @@ fn same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders() 
             "abi01",
             include_bytes!("../../tests/fixtures/abi01_same_basename_generics/expected.stdout"),
         );
-    }
+    });
 }
 
 #[test]

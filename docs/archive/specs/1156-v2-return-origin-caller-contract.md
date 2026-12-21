@@ -1,4 +1,4 @@
-# SPEC-1143：v2 `return_origin::caller` 多单元边界、参数置换恢复与作用域结束契约
+# SPEC-1156：v2 `return_origin::caller` 多单元边界、参数置换恢复与作用域结束契约
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

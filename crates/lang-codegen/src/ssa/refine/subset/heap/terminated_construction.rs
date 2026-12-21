@@ -9,7 +9,10 @@ impl Checker<'_, '_> {
         let id = self.id(expression);
         // Completing constructions must not inspect their ownership plan here:
         // they take the regular constructor gate, which authenticates it once.
-        if self.inputs.typed.expression_falls_through(id) != Some(false) {
+        let exact_while_operand = self.inputs.typed.constructor_return_operand(id);
+        if exact_while_operand.is_none()
+            && self.inputs.typed.expression_falls_through(id) != Some(false)
+        {
             return false;
         }
         let Some(descriptor) = self
@@ -55,7 +58,8 @@ impl Checker<'_, '_> {
             || plan.target() != descriptor.target()
             || plan.root_obligation().is_some()
             || terminating.source_unit() != self.inputs.source_unit
-            || self.inputs.typed.expression_falls_through(terminating) != Some(false)
+            || (exact_while_operand != Some(terminating)
+                && self.inputs.typed.expression_falls_through(terminating) != Some(false))
         {
             return false;
         }

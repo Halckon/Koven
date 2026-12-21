@@ -1,5 +1,8 @@
 //! 只依赖已封闭的 AST 和名称结果。重放保留索引，每轮另建全部可变检查状态。
 use super::*;
+use std::cell::OnceCell;
+
+type ConstructorWhileCallables = OnceCell<BTreeMap<(usize, usize), Option<Span>>>;
 
 pub(super) struct BodyIndexes<'a> {
     pub(super) syntactic_boolean_outcomes: Vec<SyntacticBooleanOutcomes<'a>>,
@@ -8,6 +11,7 @@ pub(super) struct BodyIndexes<'a> {
     pub(super) symbols_by_span: BTreeMap<(SourceUnitId, usize, usize, u8), UnitSymbolId>,
     pub(super) stable_flow_symbols: BTreeSet<UnitSymbolId>,
     pub(super) constant_declaration_count: usize,
+    pub(super) constructor_while_callables: Vec<ConstructorWhileCallables>,
 }
 
 impl<'a> BodyIndexes<'a> {
@@ -76,6 +80,7 @@ impl<'a> BodyIndexes<'a> {
             symbols_by_span,
             stable_flow_symbols: BTreeSet::new(),
             constant_declaration_count,
+            constructor_while_callables: (0..files.len()).map(|_| OnceCell::new()).collect(),
         }
     }
 }

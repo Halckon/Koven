@@ -68,7 +68,7 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Condit
         .ok_or("B05: expected a direct if or short circuit on the selected guard")?;
     let guarded = crate::guarded::inspect(body, graph)?;
     let outer = guarded.map_or(branch, |g| g.branch);
-    let mut roots = source::roots(body, Some(outer))?;
+    let mut roots = source::roots(body, &[branch, outer])?;
     roots.remove(&symbol);
     if let Some(g) = guarded
         && (branch != g.condition
@@ -118,6 +118,7 @@ pub(crate) fn reference<'a>(body: &Body<'a>, graph: &Graph<'_>) -> Result<Condit
                     if step.id == test
                         || step.id == branch
                         || step.id == outer
+                        || guarded.is_some_and(|g| g.test == step.id)
                         || matches!(
                             f.expression(expr)?.payload(),
                             Expression::Return { value: None, .. }

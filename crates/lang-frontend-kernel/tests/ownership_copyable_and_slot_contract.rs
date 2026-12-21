@@ -24,7 +24,7 @@ fn whole(local: usize, span: Span) -> Argument {
 
 #[test]
 fn copyable_whole_value_write_and_copy_respect_exclusive_borrow() {
-    let base = |with_exclusive: bool| Input {
+    let base = |exclusive_op: Option<Op>| Input {
         source_len: 80,
         types: vec![TypeClass::Copyable],
         callees: vec![vec![Parameter {
@@ -39,7 +39,7 @@ fn copyable_whole_value_write_and_copy_respect_exclusive_borrow() {
         }],
         entry: 0,
         blocks: vec![Block {
-            statements: if with_exclusive {
+            statements: if let Some(op) = exclusive_op {
                 vec![
                     Statement {
                         op: Op::Init(0),
@@ -55,7 +55,7 @@ fn copyable_whole_value_write_and_copy_respect_exclusive_borrow() {
                         span: sp(6, 9),
                     },
                     Statement {
-                        op: Op::Write(whole(0, sp(12, 16))),
+                        op,
                         span: sp(12, 16),
                     },
                     Statement {
@@ -97,15 +97,25 @@ fn copyable_whole_value_write_and_copy_respect_exclusive_borrow() {
         }],
     };
 
-    assert_eq!(check_flow(base(false)), Ok(()));
-    assert!(matches!(
-        check_flow(base(true)),
-        Err(Failure::Reject {
-            local: 0,
-            conflict: Some(_),
-            ..
-        })
-    ));
+    assert_eq!(check_flow(base(None)), Ok(()));
+    for op in [
+        Op::Write(whole(0, sp(12, 16))),
+        Op::CallUnit {
+            callee: 0,
+            arguments: vec![whole(0, sp(12, 16))],
+            reserved_receiver: false,
+        },
+    ] {
+        assert_eq!(
+            check_flow(base(Some(op))),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                local: 0,
+                span: sp(12, 16),
+                conflict: Some(sp(6, 9)),
+            })
+        );
+    }
 }
 
 #[test]

@@ -54,6 +54,8 @@ pub struct Projection {
     input: Input,
     /// 已证明的二选一返回位置与借用闭包形成位置。
     selected_escape: Option<(Span, Span)>,
+    /// 同一操作在两个选择分支上分别得到的完整拒绝，按选臂顺序排列。
+    selected_conflicts: Option<Box<[lang_frontend_kernel::Failure; 2]>>,
     /// 仅保留可达出口的借用返回来源错误。
     return_errors: Vec<ReturnError>,
     /// 直接嵌套的 lambda 体，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
@@ -62,6 +64,8 @@ pub struct Projection {
     bodies: Vec<(BlockId, BlockId)>,
     /// 持有借用时的整根替换，按右值求值完成的次序登记目标名与右值区间。
     replacements: Vec<(Span, Span)>,
+    /// 仅在下标正常完成后复核的字段根、右方括号和完整下标区间。
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -144,6 +148,8 @@ struct Builder<'a> {
     return_errors: Vec<ReturnError>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
     allowed_borrow_call: Option<crate::ast::ExpressionId>,
+    /// 选择闭包体内经借用局部声明核验的真实初始化调用，使用去括号的同轮身份。
+    bound_borrow_calls: Option<Vec<ExpressionId>>,
     /// 正在求值的普通借用返回调用的已解析根，实参需逐项保留读取位置。
     return_call_root: Option<LocalId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
@@ -168,6 +174,7 @@ struct Builder<'a> {
     /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
     loop_bodies: Vec<(BlockId, BlockId)>,
     replacements: Vec<(Span, Span)>,
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
@@ -316,6 +323,7 @@ impl<'a> Builder<'a> {
             proven_owned_locals: Vec::new(),
             return_errors: Vec::new(),
             allowed_borrow_call: None,
+            bound_borrow_calls: None,
             return_call_root: None,
             straight: false,
             map_argument_straight: false,
@@ -328,6 +336,7 @@ impl<'a> Builder<'a> {
             owned_captures: Vec::new(),
             loop_bodies: Vec::new(),
             replacements: Vec::new(),
+            field_reads: Vec::new(),
             shared_only: Vec::new(),
         };
         (builder.straight, builder.map_argument_straight) = builder.straight_function(false)?;
@@ -409,8 +418,9 @@ impl<'a> Builder<'a> {
         // lambda 体的槽同样是本函数的所有权效果。
         let tracked =
             self.locals.len() + lambdas.iter().map(|l| l.projection.tracked).sum::<usize>();
-        Ok(Projection {
+        let mut projection = Projection {
             selected_escape: self.selection.and_then(|s| s.escape),
+            selected_conflicts: None,
             input: Input {
                 source_len: self.text.len(),
                 types: self.types,
@@ -427,8 +437,13 @@ impl<'a> Builder<'a> {
                 .collect(),
             bodies: self.loop_bodies,
             replacements: self.replacements,
+            field_reads: self.field_reads,
             tracked,
-        })
+        };
+        if let Some(choice) = self.selection {
+            choice.prove_diagnostic_origin(&mut projection, &self.loans)?;
+        }
+        Ok(projection)
     }
 }
 

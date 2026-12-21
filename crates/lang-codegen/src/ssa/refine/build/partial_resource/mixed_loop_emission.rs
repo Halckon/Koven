@@ -64,12 +64,13 @@ impl PeerDrop {
             && row.loan_tag.is_none()
     }
 
-    fn place_carrier_first(
+    fn order_carrier_drop(
         self,
         point: UnitDropPoint,
         block: BlockRef,
         carrier: Slot,
         rows: &mut [RStmt],
+        carrier_first: bool,
     ) -> bool {
         if self.point != point || self.block != block || self.owner == carrier {
             return false;
@@ -86,7 +87,9 @@ impl PeerDrop {
         {
             return false;
         }
-        rows.swap(self.start, self.start + 1);
+        if carrier_first {
+            rows.swap(self.start, self.start + 1);
+        }
         true
     }
 }
@@ -166,7 +169,7 @@ fn invalid(span: Span) -> LoweringError {
 }
 
 impl Builder<'_, '_> {
-    /// Authenticate the older live slot at its actual lexical initialization,
+    /// Authenticate the live peer slot at its actual lexical initialization,
     /// before any jump can attach its ordinary peer Drop to an edge.
     pub(super) fn bind_mixed_peer_birth(
         &mut self,
@@ -189,7 +192,11 @@ impl Builder<'_, '_> {
             return Err(invalid(span));
         };
         if state.peer_owner.is_some()
-            || !matches!(self.loop_resource, LoopResourcePhase::Entered { .. })
+            || !matches!(
+                (peer.precedes_carrier, self.loop_resource),
+                (true, LoopResourcePhase::Entered { .. })
+                    | (false, LoopResourcePhase::Formed { .. })
+            )
             || peer.birth != formed
             || peer.marker != marker
             || value == owner
@@ -445,8 +452,8 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    // The ordinary row has already performed its own accounting. Only move a
-    // verified, bare carrier Drop across that single bare peer Drop in this block.
+    // The ordinary row has already performed its own accounting. Authenticate
+    // both bare drops on this actual edge before enforcing reverse source order.
     fn order_mixed_peer_drop(
         &mut self,
         edge: PhysicalEdge,
@@ -460,14 +467,15 @@ impl Builder<'_, '_> {
             .as_mut()
             .ok_or_else(|| invalid(span))?;
         let anchor = state.peer_drops[edge.index()].take();
-        match (state.plan.peer_at(point), anchor) {
-            (None, None) => Ok(()),
-            (Some(_), Some(anchor))
-                if anchor.place_carrier_first(
+        match (state.plan.peer_birth(), state.plan.peer_at(point), anchor) {
+            (None, None, None) => Ok(()),
+            (Some(peer), Some(_), Some(anchor))
+                if anchor.order_carrier_drop(
                     point,
                     block,
                     carrier,
                     &mut self.body.blocks[block.0].statements,
+                    peer.precedes_carrier,
                 ) =>
             {
                 Ok(())
@@ -697,14 +705,14 @@ mod tests {
                 _ => panic!("expected actual drop"),
             };
             let mut rows = [bare(unrelated), bare(older), bare(carrier)];
-            assert!(!anchor.place_carrier_first(points[1 - i], block, carrier, &mut rows));
-            assert!(!anchor.place_carrier_first(points[i], BlockRef(9), carrier, &mut rows));
+            assert!(!anchor.order_carrier_drop(points[1 - i], block, carrier, &mut rows, true));
+            assert!(!anchor.order_carrier_drop(points[i], BlockRef(9), carrier, &mut rows, true));
             assert_eq!(rows.each_ref().map(owner), [unrelated, older, carrier]);
-            assert!(anchor.place_carrier_first(points[i], block, carrier, &mut rows));
+            assert!(anchor.order_carrier_drop(points[i], block, carrier, &mut rows, true));
             assert_eq!(rows.each_ref().map(owner), [unrelated, carrier, older]);
-            assert!(!anchor.place_carrier_first(points[i], block, carrier, &mut rows));
+            assert!(!anchor.order_carrier_drop(points[i], block, carrier, &mut rows, true));
             let mut extra = [bare(unrelated), bare(older), bare(unrelated), bare(carrier)];
-            assert!(!anchor.place_carrier_first(points[i], block, carrier, &mut extra));
+            assert!(!anchor.order_carrier_drop(points[i], block, carrier, &mut extra, true));
             assert_eq!(
                 extra.each_ref().map(owner),
                 [unrelated, older, unrelated, carrier]

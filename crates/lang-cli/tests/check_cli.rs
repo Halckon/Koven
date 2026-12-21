@@ -760,7 +760,7 @@ fn result_propagation_keeps_the_generic_sequence_layout_boundary() {
 }
 
 #[test]
-fn float_compound_assignment_does_not_admit_a_captured_binding() {
+fn float_compound_assignment_admits_a_captured_binding() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     fs::write(
@@ -774,13 +774,9 @@ fn float_compound_assignment_does_not_admit_a_captured_binding() {
     )
     .unwrap();
     let output = kovenc([OsStr::new("check"), source.as_os_str()]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
-    assert!(
-        stderr.contains("error[L0165]") && stderr.contains("main.ko:3:"),
-        "{stderr}"
-    );
+    assert!(stderr.is_empty(), "{stderr}");
 }
 
 /// SPEC-0923（E1b）：用户可见的 `kovenc check` 对解构 `Nothing` 源类型报 L0172，

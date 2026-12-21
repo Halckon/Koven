@@ -897,6 +897,14 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                 );
                 source.assert_frontend_clean();
                 assert!(matches!(&source.products, OwnedProducts::Basic(..)));
+                if fixture.name == "inline-nullable" {
+                    // SPEC-1141: Copyable value class? null/else when now lowers.
+                    let (program, _) = source
+                        .lower_entry(source.declaration("entry", SymbolKind::Function))
+                        .expect("inline nullable value class when");
+                    verify_program(&program).unwrap();
+                    continue;
+                }
                 if fixture.name == "borrow-root" {
                     // The original shared formal now branches on the loan at this exact span.
                     let (program, _) = source

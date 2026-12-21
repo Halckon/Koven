@@ -18,7 +18,10 @@ use lang_frontend::{
 use lang_frontend_kernel::input::{
     BlockId, Edge, Input, Mode, Op, Root, Span, Statement as Operation, TypeClass,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(crate) struct Lowered<'a> {
     pub(crate) input: Input,
@@ -102,7 +105,9 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
     let mut overwrites = BTreeMap::new();
     let mut locals = BTreeMap::new();
     let pure_boolean = |expr| -> Result<bool, String> {
-        Ok(f.typed.expression_type(f.id(expr)) == Some(boolean)
+        // 短路条件只略过已核验的那次初始化，不能把后续别名或赋值当成循环控制。
+        Ok(guarded.is_none()
+            && f.typed.expression_type(f.id(expr)) == Some(boolean)
             && matches!(
                 f.expression(expr)?.payload(),
                 Expression::Name | Expression::Literal(LiteralKind::Boolean(_))
@@ -172,6 +177,12 @@ pub(crate) fn lower<'a>(unit: &'a Unit<'_>, name: &str) -> Result<Lowered<'a>, S
                     return Err("B06: requires a named local".into());
                 };
                 if pure_boolean(initializer)? {
+                    continue;
+                }
+                // 已核验的布尔局部不占资源槽，右侧交付随对应的 if 登记一次。
+                if guarded
+                    .is_some_and(|g| g.test != g.condition && g.condition == f.id(initializer))
+                {
                     continue;
                 }
                 let symbol = f.symbol_at(name, SymbolKind::Variable)?;
@@ -311,7 +322,17 @@ impl Lowered<'_> {
         let mut types = BTreeMap::new();
         let mut deliveries = Vec::new();
         let mut targets = BTreeSet::new();
-        for (id, (block, source)) in input.blocks.iter().zip(&self.graph.blocks).enumerate() {
+        // 沿用 B04 核验过的首个求值点次序，确保入口先登记根，右侧交付先于真臂。
+        // 只排序源码块。每块内的候选操作仍须原序核销，空块也不能夹带操作。
+        let mut blocks: Vec<_> = self.graph.blocks.iter().enumerate().collect();
+        blocks.sort_by_key(|(_, block)| {
+            block
+                .steps
+                .first()
+                .map(|s| (s.span.end(), Reverse(s.span.start())))
+        });
+        for (id, source) in blocks {
+            let block = &input.blocks[id];
             let same_edge = match (block.edge, source.edge) {
                 (Edge::Return, Edge::Return) => true,
                 (Edge::Goto(a), Edge::Goto(b)) => a == b,
@@ -482,5 +503,35 @@ impl Lowered<'_> {
             span,
             formal: formal.span(),
         })
+    }
+}
+
+impl<'a> Lowered<'a> {
+    /// 在绑定核对前同步重编号，保留两张图各自的边。调用方随后重新验图。
+    pub(crate) fn swap_blocks(&mut self, a: BlockId, b: BlockId) -> &Graph<'a> {
+        let rename = |id| {
+            if id == a {
+                b
+            } else if id == b {
+                a
+            } else {
+                id
+            }
+        };
+        let edge = |e| match e {
+            Edge::Branch(x, y) => Edge::Branch(rename(x), rename(y)),
+            Edge::Goto(next) => Edge::Goto(rename(next)),
+            Edge::Return => Edge::Return,
+        };
+        self.graph.entry = rename(self.graph.entry);
+        self.input.entry = rename(self.input.entry);
+        self.graph.blocks.swap(a, b);
+        self.input.blocks.swap(a, b);
+        self.exits.swap(a, b);
+        for (block, actual) in self.graph.blocks.iter_mut().zip(&mut self.input.blocks) {
+            block.edge = edge(block.edge);
+            actual.edge = edge(actual.edge);
+        }
+        &self.graph
     }
 }

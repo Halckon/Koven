@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，968 份）"]
+subgraph Garchive["已完成（archive，1005 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -964,19 +964,56 @@ subgraph Garchive["已完成（archive，968 份）"]
   S1100["S1100<br/>非空断言操作数提前退出"]
   S1101["S1101<br/>后续实参提前退出时归还 clone 结果的借用"]
   S1102["S1102<br/>下标提前退出时保留 MoveOnly 元素"]
+  S1103["S1103<br/>V2 不可变局部保存短路条件后控制 if"]
+  S1104["S1104<br/>V2 选择闭包合流后的同根冲突来源"]
+  S1105["S1105<br/>V2 循环内条件交付与同步回调"]
+  S1106["S1106<br/>V2 同名泛型直调的资源交付与返回"]
   S1107["S1107<br/>顺序容器字段下标的部分分支退出"]
   S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
-  S1135["S1135<br/>v2 return_origin::check_parameter 与 check_units/prove_units 契约验证"]
-  S1136["S1136<br/>v2 cleanup::trace 的 replay/all_returns/verify 契约验证"]
-  S1137["S1137<br/>v2 destructure::check 边界、copy 与混用绑定契约验证"]
-  S1138["S1138<br/>v2 Op::ThreadCapture 可传输性与不可达跳过契约验证"]
-  S1139["S1139<br/>v2 Copyable、PureMoveOnly 与 BindOwn 交互契约验证"]
-  S1140["S1140<br/>v2 analyze/return_flags 与 check_flow/dag_flags/flow_flags 差分一致性"]
-  S1141["S1141<br/>v2 ownership::check_flow_in_loop_order_with_round 静音集合、嵌套回边与条件链契约"]
-  S1142["S1142<br/>v2 BorrowKind 与 receiver 两阶段借用契约"]
-  S1143["S1143<br/>v2 return_origin::caller 多单元边界、参数置换恢复与作用域结束契约"]
+  S1111["S1111<br/>V2 字段下标求值后的根可用性"]
+  S1112["S1112<br/>临时可复制值类的可空字段读取"]
+  S1113["S1113<br/>数组和可变列表的同步映射回调"]
+  S1114["S1114<br/>V2 直接名称根连续下标与独占捕获读取对齐"]
+  S1115["S1115<br/>V2 直接名称根元素赋值重访目标根对齐"]
+  S1116["S1116<br/>inout 浮点与同步回调独占捕获的复合赋值"]
+  S1117["S1117<br/>同步 map 独占捕获借用非标量输入元素生成标量列表"]
+  S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
+  S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
+  S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
+  S1122["S1122<br/>所有权影子随机差分扩展现代 V2 形状覆盖"]
+  S1123["S1123<br/>lang-frontend-kernel 解构与字段重借/字段移交有界穷举验证"]
+  S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
+  S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
+  S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
+  S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
+  S1128["S1128<br/>v2 graph::validate 结构校验、不支持边界与拓扑序契约验证"]
+  S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
+  S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
+  S1131["S1131<br/>v2 cleanup::return_resources 来源并集与摘要一致性契约验证"]
+  S1132["S1132<br/>v2 ownership::check_flow 借用与字段交互契约验证"]
+  S1133["S1133<br/>v2 cleanup::verify 与 dag_flags/flow_flags/return_flags 契约验证"]
+  S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
+  S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
+  S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
+  S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
+  S1138["S1138<br/>值类嵌套直接浮点 Copyable 枚举字段判等"]
+  S1139["S1139<br/>Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退"]
+  S1140["S1140<br/>嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影"]
+  S1141["S1141<br/>可空 Char 与 Copyable 值类/枚举的 null/else when 窄化"]
+  S1142["S1142<br/>Copyable 值类形参的安全成员访问（p?.field）"]
+  S1143["S1143<br/>构造器实参 null 字面量的期望可空类型传播"]
+  S1144["S1144<br/>浮点与可空浮点（Float?/Double?）多分支等值 when"]
+  S1148["S1148<br/>v2 return_origin::check_parameter 与 check_units/prove_units 契约验证"]
+  S1149["S1149<br/>v2 cleanup::trace 的 replay/all_returns/verify 契约验证"]
+  S1150["S1150<br/>v2 destructure::check 边界、copy 与混用绑定契约验证"]
+  S1151["S1151<br/>v2 Op::ThreadCapture 可传输性与不可达跳过契约验证"]
+  S1152["S1152<br/>v2 Copyable、PureMoveOnly 与 BindOwn 交互契约验证"]
+  S1153["S1153<br/>v2 analyze/return_flags 与 check_flow/dag_flags/flow_flags 差分一致性"]
+  S1154["S1154<br/>v2 ownership::check_flow_in_loop_order_with_round 静音集合、嵌套回边与条件链契约"]
+  S1155["S1155<br/>v2 BorrowKind 与 receiver 两阶段借用契约"]
+  S1156["S1156<br/>v2 return_origin::caller 多单元边界、参数置换恢复与作用域结束契约"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2469,6 +2506,7 @@ S0957 --> S0979
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
+S0960 --> S1123
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -2480,6 +2518,7 @@ S0975 --> S1005
 S0976 --> S0978
 S0976 --> S1003
 S0976 --> S1018
+S0976 --> S1122
 S0977 --> S0976
 S0978 --> S0990
 S0978 --> S0996
@@ -2544,11 +2583,13 @@ S1037 --> S1040
 S1039 --> S1041
 S1040 --> S1041
 S1041 --> S1042
+S1042 --> S1120
 S1044 --> S1045
 S1046 --> S1048
 S1046 --> S1049
 S1046 --> S1054
 S1046 --> S1058
+S1046 --> S1106
 S1048 --> S1058
 S1048 --> S1061
 S1048 --> S1064
@@ -2558,6 +2599,9 @@ S1049 --> S1080
 S1054 --> S1066
 S1054 --> S1068
 S1054 --> S1073
+S1054 --> S1111
+S1054 --> S1114
+S1054 --> S1115
 S1058 --> S1061
 S1058 --> S1066
 S1058 --> S1068
@@ -2566,6 +2610,7 @@ S1061 --> S1064
 S1061 --> S1070
 S1061 --> S1079
 S1064 --> S1070
+S1064 --> S1105
 S1066 --> S1097
 S1068 --> S1073
 S1068 --> S1078
@@ -2581,13 +2626,27 @@ S1078 --> S1089
 S1078 --> S1093
 S1079 --> S1086
 S1079 --> S1094
+S1079 --> S1105
 S1080 --> S1098
+S1080 --> S1105
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
 S1086 --> S1094
+S1086 --> S1103
 S1088 --> S1093
 S1088 --> S1097
+S1094 --> S1103
+S1098 --> S1104
+S1111 --> S1114
+S1114 --> S1115
+S1114 --> S1118
+S1115 --> S1118
+S1120 --> S1121
+S1123 --> S1124
+S1124 --> S1125
+S1125 --> S1126
+S1126 --> S1127
 ```
 
 ## 节点链接
@@ -3549,19 +3608,56 @@ S1088 --> S1097
 | SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
 | SPEC-1101 | archive | [1101-v1-temporary-clone-arguments.md](1101-v1-temporary-clone-arguments.md) |
 | SPEC-1102 | archive | [1102-v1-diverging-move-only-element-index.md](1102-v1-diverging-move-only-element-index.md) |
+| SPEC-1103 | archive | [1103-v2-local-short-circuit-guard.md](1103-v2-local-short-circuit-guard.md) |
+| SPEC-1104 | archive | [1104-v2-selected-origin-order.md](1104-v2-selected-origin-order.md) |
+| SPEC-1105 | archive | [1105-v2-loop-callback-lifecycle.md](1105-v2-loop-callback-lifecycle.md) |
+| SPEC-1106 | archive | [1106-v2-direct-resource-abi.md](1106-v2-direct-resource-abi.md) |
 | SPEC-1107 | archive | [1107-v1-field-index-branch-exit.md](1107-v1-field-index-branch-exit.md) |
 | SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
-| SPEC-1135 | archive | [1135-v2-return-origin-parameter-contract.md](1135-v2-return-origin-parameter-contract.md) |
-| SPEC-1136 | archive | [1136-v2-cleanup-trace-replay-contract.md](1136-v2-cleanup-trace-replay-contract.md) |
-| SPEC-1137 | archive | [1137-v2-destructure-edge-contract.md](1137-v2-destructure-edge-contract.md) |
-| SPEC-1138 | archive | [1138-v2-ownership-thread-capture-contract.md](1138-v2-ownership-thread-capture-contract.md) |
-| SPEC-1139 | archive | [1139-v2-ownership-copyable-and-slot-contract.md](1139-v2-ownership-copyable-and-slot-contract.md) |
-| SPEC-1140 | archive | [1140-v2-ownership-analyze-vs-flow-parity.md](1140-v2-ownership-analyze-vs-flow-parity.md) |
-| SPEC-1141 | archive | [1141-v2-ownership-loop-order-contract.md](1141-v2-ownership-loop-order-contract.md) |
-| SPEC-1142 | archive | [1142-v2-ownership-loan-and-borrow-kind-contract.md](1142-v2-ownership-loan-and-borrow-kind-contract.md) |
-| SPEC-1143 | archive | [1143-v2-return-origin-caller-contract.md](1143-v2-return-origin-caller-contract.md) |
+| SPEC-1111 | archive | [1111-v2-indexed-field-root.md](1111-v2-indexed-field-root.md) |
+| SPEC-1112 | archive | [1112-v1-temporary-nullable-value-field.md](1112-v1-temporary-nullable-value-field.md) |
+| SPEC-1113 | archive | [1113-array-mutable-list-map-captures.md](1113-array-mutable-list-map-captures.md) |
+| SPEC-1114 | archive | [1114-v2-direct-indexed-root.md](1114-v2-direct-indexed-root.md) |
+| SPEC-1115 | archive | [1115-v2-element-assign-revisit-root.md](1115-v2-element-assign-revisit-root.md) |
+| SPEC-1116 | archive | [1116-floating-inout-and-callback-compound-assignment.md](1116-floating-inout-and-callback-compound-assignment.md) |
+| SPEC-1117 | archive | [1117-non-scalar-input-synchronous-map-captures.md](1117-non-scalar-input-synchronous-map-captures.md) |
+| SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
+| SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
+| SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
+| SPEC-1122 | archive | [1122-v2-shadow-fuzz-v2-shapes.md](1122-v2-shadow-fuzz-v2-shapes.md) |
+| SPEC-1123 | archive | [1123-v2-destructure-and-field-bounded-exhaustive.md](1123-v2-destructure-and-field-bounded-exhaustive.md) |
+| SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
+| SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
+| SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
+| SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
+| SPEC-1128 | archive | [1128-v2-graph-validation-contract.md](1128-v2-graph-validation-contract.md) |
+| SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
+| SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
+| SPEC-1131 | archive | [1131-v2-cleanup-origins-contract.md](1131-v2-cleanup-origins-contract.md) |
+| SPEC-1132 | archive | [1132-v2-ownership-borrows-and-fields-contract.md](1132-v2-ownership-borrows-and-fields-contract.md) |
+| SPEC-1133 | archive | [1133-v2-cleanup-flags-and-verify-contract.md](1133-v2-cleanup-flags-and-verify-contract.md) |
+| SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
+| SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
+| SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
+| SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
+| SPEC-1138 | archive | [1138-v1-value-class-embedded-floating-enum-equality.md](1138-v1-value-class-embedded-floating-enum-equality.md) |
+| SPEC-1139 | archive | [1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md) |
+| SPEC-1140 | archive | [1140-v1-nested-elvis-map-safe-call-field.md](1140-v1-nested-elvis-map-safe-call-field.md) |
+| SPEC-1141 | archive | [1141-v1-copyable-char-nominal-nullable-when.md](1141-v1-copyable-char-nominal-nullable-when.md) |
+| SPEC-1142 | archive | [1142-v1-copyable-value-class-param-safe-member.md](1142-v1-copyable-value-class-param-safe-member.md) |
+| SPEC-1143 | archive | [1143-v1-constructor-null-literal-expected-nullable.md](1143-v1-constructor-null-literal-expected-nullable.md) |
+| SPEC-1144 | archive | [1144-v1-floating-nullable-multi-arm-when.md](1144-v1-floating-nullable-multi-arm-when.md) |
+| SPEC-1148 | archive | [1148-v2-return-origin-parameter-contract.md](1148-v2-return-origin-parameter-contract.md) |
+| SPEC-1149 | archive | [1149-v2-cleanup-trace-replay-contract.md](1149-v2-cleanup-trace-replay-contract.md) |
+| SPEC-1150 | archive | [1150-v2-destructure-edge-contract.md](1150-v2-destructure-edge-contract.md) |
+| SPEC-1151 | archive | [1151-v2-ownership-thread-capture-contract.md](1151-v2-ownership-thread-capture-contract.md) |
+| SPEC-1152 | archive | [1152-v2-ownership-copyable-and-slot-contract.md](1152-v2-ownership-copyable-and-slot-contract.md) |
+| SPEC-1153 | archive | [1153-v2-ownership-analyze-vs-flow-parity.md](1153-v2-ownership-analyze-vs-flow-parity.md) |
+| SPEC-1154 | archive | [1154-v2-ownership-loop-order-contract.md](1154-v2-ownership-loop-order-contract.md) |
+| SPEC-1155 | archive | [1155-v2-ownership-loan-and-borrow-kind-contract.md](1155-v2-ownership-loan-and-borrow-kind-contract.md) |
+| SPEC-1156 | archive | [1156-v2-return-origin-caller-contract.md](1156-v2-return-origin-caller-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

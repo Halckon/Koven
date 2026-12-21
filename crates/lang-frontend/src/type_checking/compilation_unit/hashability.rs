@@ -328,7 +328,9 @@ fn supports_structural_capability<'a>(
                 let supported = match context {
                     PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
-                    PayloadContext::EmbeddedEnum => enum_scalar(*builtin),
+                    PayloadContext::EmbeddedEnum => {
+                        enum_scalar(*builtin) || (floating(*builtin) && *copyable_equality)
+                    }
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()
                     }
@@ -482,8 +484,12 @@ fn supports_structural_capability<'a>(
                     if !layout_components(descriptor).all(|template| {
                         resolve(template).is_some_and(|actual| {
                             scalar_payload(actual)
-                                || (field == ty
-                                    && capability == Capability::Equatable
+                                || (*copyable_equality
+                                    && matches!(
+                                        types.get(actual),
+                                        Some(UnitTypeKind::Builtin(b)) if floating(*b)
+                                    ))
+                                || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })
                     }) {

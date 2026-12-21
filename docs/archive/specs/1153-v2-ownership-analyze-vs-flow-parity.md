@@ -1,4 +1,4 @@
-# SPEC-1136：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
+# SPEC-1153：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 
@@ -11,12 +11,12 @@
 
 ## 范围
 
-验证 `trace::verify` 接受合法回放并拒绝乱序/缺失/多余/篡改 `Disposition` 与 `occurrence`，以及两轮循环 `occurrence` 依次为 `1`/`2` 且 `all_returns` 拒绝环。
+在 300 组确定性随机非作用域 `LexicalResource` DAG 上验证 `analyze` 与 `check_flow` 接受/拒绝一致，且接受用例的 `return_flags`、`dag_flags` 与 `flow_flags` 完全相等。
 
 ## 验收与验证
 
-- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/cleanup_trace_replay_contract.rs` 通过。
-- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test cleanup_trace_replay_contract -- --nocapture`：`2 passed; 0 failed`。
+- `rustfmt --edition 2024 --check crates/lang-frontend-kernel/tests/ownership_analyze_vs_flow_parity.rs` 通过。
+- `cargo test --locked --offline -j1 -p lang-frontend-kernel --test ownership_analyze_vs_flow_parity -- --nocapture`：`1 passed; 0 failed`。
 - `cargo clippy --locked --offline -j1 -p lang-frontend-kernel --tests -- -D warnings`：通过（0 警告）。
 - `cargo test --locked --offline -j1 -p lang-frontend-kernel -q`：全部通过（exit 0）。
 - `python3 scripts/gen_spec_dag.py` 与 `python3 scripts/check_docs.py` 通过。

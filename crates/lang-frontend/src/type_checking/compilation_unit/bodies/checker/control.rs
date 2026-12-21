@@ -23,6 +23,7 @@ impl BodyChecker<'_> {
         return_type: UnitTypeId,
         return_span: Option<Span>,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
+        let diagnostics = self.diagnostics.len();
         let completion = self.check_repeating_flow(
             source,
             Some(condition),
@@ -31,6 +32,15 @@ impl BodyChecker<'_> {
             return_span,
             true,
         )?;
+        self.note_checked_constructor_while(
+            source,
+            statement,
+            condition,
+            body,
+            return_type,
+            diagnostics,
+            completion.body_has_no_loop_successor,
+        );
         self.note_pending_statement_exit(source, statement, completion.pending_exit);
         self.parts.loop_falls_through.insert(
             UnitStatementId::new(source, statement),

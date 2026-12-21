@@ -61,15 +61,29 @@ pub(super) fn container_generate_contract(
     if arguments.is_empty() {
         return matches!(index, Some(EntityType::Value(ty)) if is_koven_int(module, ty));
     }
-    // A synchronous list initializer may only borrow the source and scalar
+    // A synchronous list initializer may only borrow a scalar source and scalar
     // captures. In particular it cannot receive or return a callable owner.
+    let is_scalar_primitive = |ty| {
+        matches!(
+            module.type_kind(ty),
+            Some(
+                SsaTypeKind::Boolean
+                    | SsaTypeKind::Char
+                    | SsaTypeKind::Integer { .. }
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
+            )
+        )
+    };
     if kind != SequentialContainerKind::List
-        || !is_koven_int(module, element)
-        || index
-            != Some(EntityType::Loan {
+        || !is_scalar_primitive(element)
+        || !matches!(
+            index,
+            Some(EntityType::Loan {
                 kind: LoanKind::Shared,
-                target: element,
-            })
+                target,
+            }) if is_koven_int(module, target)
+        )
     {
         return false;
     }
@@ -83,17 +97,22 @@ pub(super) fn container_generate_contract(
             return false;
         }
         if i == 0 {
-            let source = match module.type_kind(target) {
-                Some(SsaTypeKind::RangeView { source }) => *source,
-                _ => target,
+            use SequentialContainerKind::{Array, List, MutableList};
+            let supported = match module.type_kind(target) {
+                // A view can only derive from List, even when the other
+                // sequential containers are admissible as direct inputs.
+                Some(SsaTypeKind::RangeView { source }) => {
+                    matches!(module.sequential_container(*source), Some((List, _)))
+                }
+                _ => matches!(
+                    module.sequential_container(target),
+                    Some((Array | List | MutableList, _))
+                ),
             };
-            if kind != LoanKind::Shared
-                || module.sequential_container(source)
-                    != Some((SequentialContainerKind::List, element))
-            {
+            if kind != LoanKind::Shared || !supported {
                 return false;
             }
-        } else if target == element {
+        } else if is_scalar_primitive(target) {
             exclusive |= kind == LoanKind::Exclusive;
         } else {
             return false;

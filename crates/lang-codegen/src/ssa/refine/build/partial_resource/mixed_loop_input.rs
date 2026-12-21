@@ -54,6 +54,7 @@ pub(super) struct OrderedPeer {
     pub(super) birth: UnitExpressionId,
     pub(super) marker: Span,
     pub(super) formation_span: Span,
+    pub(super) precedes_carrier: bool,
     rows: [UnitDropFact; 2],
 }
 
@@ -405,16 +406,24 @@ impl<'proof> MixedLoopInput<'proof> {
                 }
                 Some((*marker, UnitExpressionId::new(source, *initializer)))
             };
-            let (older_marker, older_birth) = declared(*first, peer)?;
-            let (newer_marker, newer_birth) = declared(*second, root)?;
+            let precedes_carrier = declared(*first, peer).is_some();
+            let (peer_statement, carrier_statement) = if precedes_carrier {
+                (*first, *second)
+            } else {
+                (*second, *first)
+            };
+            let (peer_marker, peer_birth) = declared(peer_statement, peer)?;
+            let (carrier_marker, carrier_birth) = declared(carrier_statement, root)?;
             if peer == root
                 || birth.source_unit() != source
-                || older_birth != birth
+                || peer_birth != birth
                 || input.typed.symbol_type(peer) != Some(resource)
                 || input.typed.expression_type(birth) != Some(resource)
-                || newer_birth != formed
-                || newer_marker != original
-                || older_marker.start() >= newer_marker.start()
+                || carrier_birth != formed
+                || carrier_marker != original
+                || peer_marker.source_id() != carrier_marker.source_id()
+                || peer_marker.start() == carrier_marker.start()
+                || (peer_marker.start() < carrier_marker.start()) != precedes_carrier
                 || retained.is_none()
                 || !matches!(plan.transfer, MixedLoopTransfer::Continue)
                 || !rows
@@ -424,7 +433,7 @@ impl<'proof> MixedLoopInput<'proof> {
                     .all(|((row, point), actions)| {
                         row.point() == point
                             && row.target() == UnitDropTarget::Named(peer)
-                            && row.value_origin() == older_marker
+                            && row.value_origin() == peer_marker
                             && actions == [*row]
                     })
             {
@@ -433,8 +442,9 @@ impl<'proof> MixedLoopInput<'proof> {
             Some(OrderedPeer {
                 root: peer,
                 birth,
-                marker: older_marker,
+                marker: peer_marker,
                 formation_span: span(birth)?,
+                precedes_carrier,
                 rows,
             })
         } else {
