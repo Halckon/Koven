@@ -83,6 +83,7 @@ impl Checker<'_, '_> {
                 payloads.into_iter().all(|payload| {
                     self.unit(payload)
                         || self.nullable_scalar_inner(payload)
+                        || self.range_type(payload)
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Ok"
                             && result_value_success == Some(payload)

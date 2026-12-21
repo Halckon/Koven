@@ -335,7 +335,11 @@ fn supports_structural_capability<'a>(
                         builtin.has_hashable_implementation()
                     }
                     PayloadContext::Enum | PayloadContext::MoveOnlyEnum => {
-                        enum_scalar(*builtin) || *builtin == BuiltinType::String
+                        enum_scalar(*builtin)
+                            || *builtin == BuiltinType::String
+                            || (context == PayloadContext::Enum
+                                && *copyable_equality
+                                && matches!(builtin, BuiltinType::IntRange | BuiltinType::LongRange))
                     }
                 };
                 if !supported {

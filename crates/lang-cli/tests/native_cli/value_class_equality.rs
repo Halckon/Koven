@@ -592,3 +592,47 @@ fun main(): Unit {
         b"ok\n",
     );
 }
+
+#[test]
+fn copyable_enum_equality_compares_nullable_non_float_scalar_payloads() {
+    assert_both_native_entries(
+        r#"enum class Opt { Num(x: Int?), Flag(b: Boolean?), Sym(c: Char?), Wide(n: Long?), Empty }
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    if (!same(Opt.Num(7), Opt.Num(7)) || same(Opt.Num(7), Opt.Num(8))) { error("present Int") }
+    if (!same(Opt.Num(null), Opt.Num(null)) || same(Opt.Num(7), Opt.Num(null))) { error("null Int") }
+    if (!same(Opt.Flag(true), Opt.Flag(true)) || !different(Opt.Flag(true), Opt.Flag(null))) { error("Boolean?") }
+    if (!same(Opt.Sym('a'), Opt.Sym('a')) || same(Opt.Sym('a'), Opt.Sym('b'))) { error("Char?") }
+    if (!same(Opt.Wide(4294967297L), Opt.Wide(4294967297L)) ||
+        same(Opt.Wide(4294967297L), Opt.Wide(1L))) { error("Long?") }
+    if (same(Opt.Num(null), Opt.Flag(null)) || same(Opt.Num(null), Opt.Empty)) { error("tag") }
+    println("nullable scalar enum payloads")
+}
+"#,
+        b"nullable scalar enum payloads\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_compares_direct_range_payloads() {
+    assert_both_native_entries(
+        r#"enum class Span { Narrow(r: IntRange), Wide(r: LongRange), Empty }
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    if (!same(Span.Narrow(1..3), Span.Narrow(1..<4))) { error("normalized IntRange") }
+    if (!different(Span.Narrow(1..3), Span.Narrow(1..4))) { error("different IntRange") }
+    if (!same(Span.Wide(9L..<9L), Span.Wide(5L..<5L))) { error("empty LongRange") }
+    if (same(Span.Wide(1L..3L), Span.Wide(1L..4L))) { error("different LongRange") }
+    if (same(Span.Narrow(1..3), Span.Empty) || same(Span.Narrow(1..3), Span.Wide(1L..3L))) { error("tag") }
+    println("range enum payloads")
+}
+"#,
+        b"range enum payloads\n",
+    );
+}
