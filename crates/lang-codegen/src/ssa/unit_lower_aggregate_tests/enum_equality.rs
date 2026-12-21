@@ -5,6 +5,34 @@ use crate::ssa::{
 };
 
 #[test]
+fn value_class_embedded_floating_enum_equality_compares_both_widths_and_nullable() {
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "embedded-floating-enum.ko",
+        r#"enum class Reading { Sample(single: Float), Empty }
+enum class Boxed<T> { Value(v: T), Empty }
+value class Record(val reading: Reading, val wide: Boxed<Double>?)
+fun same(left: Record, right: Record): Boolean = left == right
+fun entry(): Unit { if (same(Record(Reading.Sample(0f), Boxed.Value(0.0)), Record(Reading.Empty, null))) { error("tag") } }
+"#,
+    );
+    assert!(llvm.contains("fcmp oeq float"));
+    assert!(llvm.contains("fcmp oeq double"));
+}
+
+#[test]
+fn closed_generic_floating_enum_equality_compares_both_widths_with_ordered_equality() {
+    let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
+        "generic-floating-enum.ko",
+        r#"enum class Sample<A, B> { Pair(single: A, wide: B), Empty }
+fun same(left: Sample<Float, Double>, right: Sample<Float, Double>): Boolean = left == right
+fun entry(): Unit { if (same(Sample.Pair(0f, 0.0), Sample.Empty)) { error("tag") } }
+"#,
+    );
+    assert!(llvm.contains("fcmp oeq float"));
+    assert!(llvm.contains("fcmp oeq double"));
+}
+
+#[test]
 fn direct_floating_enum_equality_compares_both_widths_with_ordered_equality() {
     let llvm = crate::native_tests::boxed_enum_tests::lower_to_llvm(
         "floating-enum.ko",

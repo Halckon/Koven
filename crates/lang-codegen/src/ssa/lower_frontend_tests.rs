@@ -409,7 +409,6 @@ fn rejects_borrowed_nullable_when_and_non_null_assertion_without_panicking() {
     for source in [
         "class Node {}\nclass Holder(val item: Node?)\nfun inspect(holder: Holder): Unit { when (holder.item) { null -> {}; else -> {} } }",
         "class Node {}\nfun inspect(items: List<Node?>): Unit { when (items[0]) { null -> {}; else -> {} } }",
-        "value class Token(val item: Int)\nfun inspect(own token: Token?): Unit { when (token) { null -> {}; else -> {} } }",
     ] {
         // These original source forms stay valid in the frontend and fail at the
         // same whole When boundary as the corresponding strict Unit negative set.

@@ -420,8 +420,17 @@ impl Checker<'_, '_> {
                     }
                     Expression::Name => {
                         self.reference(receiver.expression()).is_some_and(|symbol| {
+                            let narrowed_copy_enum = !take
+                                && self.enum_type(root)
+                                && self.symbol_type(symbol).is_some_and(|declared| {
+                                    matches!(
+                                        self.kind(declared),
+                                        Some(UnitTypeKind::Nullable(inner))
+                                            if self.c(*inner) == root
+                                    )
+                                });
                             self.known.contains(&symbol)
-                                && self.symbol_type(symbol) == Some(root)
+                                && (self.symbol_type(symbol) == Some(root) || narrowed_copy_enum)
                                 && (!take
                                     || (self.box_enum_type(root)
                                         && matches!(

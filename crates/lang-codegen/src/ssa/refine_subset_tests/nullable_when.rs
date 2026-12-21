@@ -361,3 +361,221 @@ fun entry(): Unit { val subject: Node? = Node(); scan(subject) }
         );
     }
 }
+
+#[test]
+fn copyable_char_value_class_and_enum_nullable_when_route_through_refine() {
+    for source in [
+        r#"
+fun f(c: Char?): Int = when (c) {
+    null -> -1
+    else -> if (c == 'a') { 1 } else { 2 }
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int = when (p) {
+    null -> -1
+    else -> p.x + p.y
+}
+"#,
+        r#"
+enum class Code { Empty, Value(v: Int) }
+fun f(c: Code?): Int = when (c) {
+    null -> -1
+    else -> when (c) {
+        is Code.Empty -> 0
+        is Code.Value -> c.v
+    }
+}
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn copyable_value_class_parameter_safe_member_routes_through_refine() {
+    for source in [
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(own p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point?): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(o: Outer?): Int? = o?.inner?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(p: Point?): Int = p?.x ?: -1
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point): Int? = p?.x
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point?): Int {
+    val first = p?.x ?: -3
+    p = Point(first + 10, 0)
+    return p?.x ?: -4
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+fun f(inout p: Point): Int = p?.y ?: -6
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn constructor_null_literal_arguments_route_through_refine() {
+    for source in [
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(): Int {
+    val o = Outer(null)
+    return o.inner?.x ?: -1
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+class Holder(val inner: Point?)
+fun f(): Int {
+    val h = Holder(null)
+    return h.inner?.x ?: -2
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+enum class Opt { Some(tag: String?, p: Point?) }
+fun f(): Int {
+    val o = Opt.Some(null, null)
+    return when (o) {
+        is Opt.Some -> {
+            val p = o.p
+            p?.x ?: -3
+        }
+    }
+}
+"#,
+        r#"
+value class Point(val x: Int, val y: Int)
+value class Outer(val inner: Point?)
+fun f(): Int {
+    val b = Box(Outer(null))
+    return b.value.inner?.x ?: -4
+}
+"#,
+        r#"
+class Reader(val base: Int) {
+    fun read(flag: Boolean?): Int = if (flag == null) this.base else 0
+}
+value class Row(val n: Int?)
+fun f(r: Reader?): Row = Row(r?.read(null))
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn floating_and_nullable_floating_multi_arm_when_route_through_refine() {
+    for source in [
+        r#"
+fun f(x: Double?, target: Double): Int = when (x) {
+    null -> -1
+    0.0 -> 0
+    1.5 -> 1
+    target -> 2
+    else -> if (x > 2.0) { 3 } else { 4 }
+}
+"#,
+        r#"
+fun f(x: Float?): Int = when (x) {
+    -2.5f -> 1
+    null -> 0
+    0.5f -> 2
+    else -> if (x > 0.0f) { 3 } else { 4 }
+}
+"#,
+        r#"
+fun f(x: Double?): Int {
+    var out = 0
+    when (x) {
+        null -> { out = -1 }
+        1.25 -> { out = 1 }
+    }
+    return out
+}
+"#,
+        r#"
+fun f(x: Double): Int = when (x) {
+    0.0 -> 0;
+    -1.5 -> 1
+    else -> 2
+}
+"#,
+    ] {
+        let (result, routed) =
+            crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");
+        assert!(
+            routed.iter().any(|name| name.starts_with("koven.p.f.d")),
+            "expected Refine route for:
+{source}"
+        );
+        if let Err(err) = result {
+            panic!(
+                "expected SSA lowering for:
+{source}: {err:?}"
+            );
+        }
+    }
+}
