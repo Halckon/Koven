@@ -279,3 +279,31 @@ fun main() {
         b"-1,10,20\n0,1,-9\n",
     );
 }
+
+#[test]
+fn copyable_elvis_right_propagates_result_and_short_circuits_when_present() {
+    super::assert_both_native_entries(
+        r#"fun fetch(flag: Boolean): Result<Int, String> {
+    println("fetch")
+    if (flag) return Ok(5)
+    return Err("boom")
+}
+
+fun resolve(a: Int?, flag: Boolean): Result<Int, String> {
+    val opt: Int? = a
+    val x = opt ?: fetch(flag)?
+    return Ok(x + 1)
+}
+
+fun main() {
+    val r0 = resolve(10, false)
+    when (r0) { is Ok -> println("ok:${r0.success}"); is Err -> println(r0.error) }
+    val r1 = resolve(null, true)
+    when (r1) { is Ok -> println("ok:${r1.success}"); is Err -> println(r1.error) }
+    val r2 = resolve(null, false)
+    when (r2) { is Ok -> println("ok:${r2.success}"); is Err -> println(r2.error) }
+}
+"#,
+        b"ok:11\nfetch\nok:6\nfetch\nboom\n",
+    );
+}

@@ -349,6 +349,9 @@ pub(super) fn copyable_value_join(
         Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
             Some(payload)
         }
+        _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
+            Some(payload)
+        }
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
