@@ -4,7 +4,7 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::ScopeKind,
     parser::{Expression, Statement},
-    type_checking::UnitExpressionId,
+    type_checking::{UnitExpressionId, UnitStatementId},
 };
 use std::collections::BTreeMap;
 
@@ -58,7 +58,7 @@ fn index_while_scopes(inputs: &RefineInputs<'_>) -> Option<BTreeMap<(usize, usiz
         .ast()
         .statements()
         .iter()
-        .filter_map(|(_, node)| {
+        .filter_map(|(statement, node)| {
             let span = node.span();
             let Statement::While {
                 condition, body, ..
@@ -68,7 +68,13 @@ fn index_while_scopes(inputs: &RefineInputs<'_>) -> Option<BTreeMap<(usize, usiz
             };
             Some((
                 (span.start(), span.end()),
-                !conditional_returning_while(inputs, condition, body),
+                !conditional_returning_while(inputs, condition, body)
+                    && !inputs.typed.constructor_while_returns(
+                        UnitStatementId::new(inputs.source_unit, statement),
+                        UnitExpressionId::new(inputs.source_unit, condition),
+                        UnitStatementId::new(inputs.source_unit, body),
+                        None,
+                    ),
             ))
         })
         .collect();

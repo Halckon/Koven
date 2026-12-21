@@ -81,7 +81,7 @@ pub struct MixedLoopPlan {
     pub points: [UnitDropPoint; 2],
     /// Existing ordinary actions of both points, preserving planner order.
     pub actions: [Vec<UnitDropFact>; 2],
-    /// Exact older birth and the same transaction's separately qualified peer drops.
+    /// Exact peer birth and the same transaction's separately qualified peer drops.
     /// Present only for the sealed retained-callback continue pair.
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
     /// Synchronous retained-edge observation, available only on a sealed pair.

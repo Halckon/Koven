@@ -102,6 +102,7 @@ impl Builder<'_, '_> {
         arguments.sort_by_key(|argument| argument.evaluation_index());
         let mut fields: Vec<Option<Slot>> = vec![None; arguments.len()];
         let mut delivered = Vec::with_capacity(arguments.len());
+        let expected_exit = self.inputs.typed.constructor_return_operand(id);
         let mut arguments = arguments.into_iter();
         while let Some(argument) = arguments.next() {
             if argument.argument().source_unit() != self.inputs.source_unit {
@@ -113,13 +114,19 @@ impl Builder<'_, '_> {
                 this.required_element(value_expression)
             })?
             else {
+                if expected_exit.is_some_and(|operand| operand != argument.argument()) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
                 for skipped in arguments {
                     self.unreachable_drop_scopes
                         .push(self.span(skipped.argument().expression()));
                 }
                 return Ok(Lowered::Diverged);
             };
-            let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            if expected_exit == Some(argument.argument()) {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let value = self.adapt(value, value_expression, param_ty)?;
             let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);
