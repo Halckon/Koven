@@ -1265,3 +1265,4 @@
 - [SPEC-1173](1173-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
 - [SPEC-1174](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试
 - [SPEC-1180](1180-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
+- [SPEC-1181](1181-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
