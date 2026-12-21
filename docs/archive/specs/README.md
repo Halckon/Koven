@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 975 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 981 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1211,5 +1211,11 @@
 - [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
 - [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
 - [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值
+- [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖
+- [SPEC-1123](1123-v2-destructure-and-field-bounded-exhaustive.md)：`lang-frontend-kernel` 解构与字段重借/字段移交有界穷举验证
+- [SPEC-1124](1124-v2-cleanup-summary-and-trace-soundness.md)：`lang-frontend-kernel` cleanup 返回汇总与 trace 实例守恒可靠性验证
+- [SPEC-1125](1125-v2-kernel-cfg-differential-and-flags.md)：`lang-frontend-kernel` 确定性 CFG 差分与运行时标志机模拟验证
+- [SPEC-1126](1126-v2-immediate-release-and-return-flags.md)：`PureMoveOnly` 立即释放与 `return_flags` 投影不变量验证
+- [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数

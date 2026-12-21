@@ -6,7 +6,7 @@
   </defs>
   <rect width="84312" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="81592" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="40836" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，975 份）</text>
+  <text x="40836" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，981 份）</text>
   <rect x="81696" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="81836" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="82040" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1487,6 +1487,7 @@
   <path d="M 8364 432 C 8364 464, 4404 500, 4404 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 66972 156 C 66972 188, 12852 188, 12852 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 66972 156 C 66972 188, 13116 188, 13116 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 66972 156 C 66972 188, 13644 188, 13644 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 762 C 3084 794, 3084 812, 3084 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7676, 708 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7832, 708 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1498,6 +1499,7 @@
   <path d="M 8892 450 C 8892 482, 4140 500, 4140 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8892 450 C 8892 482, 3612 656, 3612 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 8892 450 C 8892 482, 1236 1748, 1236 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 8892 450 C 8892 482, 5460 500, 5460 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13116 294 C 13116 326, 8892 344, 8892 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 656, 3348 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 588 C 4140 620, 3348 812, 3348 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1622,6 +1624,10 @@
   <path d="M 4932 762 C 4932 794, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 918 C 4404 950, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 3414 C 2028 3446, 4140 3464, 4140 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13644 312 C 13644 344, 10212 344, 10212 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 10212 468 C 10212 500, 5724 500, 5724 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5724 624 C 5724 656, 5196 656, 5196 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5196 780 C 5196 812, 4668 812, 4668 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5857,6 +5863,35 @@
   <text x="4140" y="3537" text-anchor="middle" font-size="13">Copyable Elvis</text>
   <text x="4140" y="3555" text-anchor="middle" font-size="13"> 两侧按读取与复制投影借用操</text>
   <text x="4140" y="3573" text-anchor="middle" font-size="13">作数</text>
+  <rect x="5340" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5460" y="555" text-anchor="middle" font-size="13">SPEC-1122</text>
+  <text x="5460" y="573" text-anchor="middle" font-size="13">所有权影子随机差分扩展现代 </text>
+  <text x="5460" y="591" text-anchor="middle" font-size="13">V2 形状覆盖</text>
+  <rect x="13524" y="220" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="13644" y="243" text-anchor="middle" font-size="13">SPEC-1123</text>
+  <text x="13644" y="261" text-anchor="middle" font-size="13">lang-frontend-</text>
+  <text x="13644" y="279" text-anchor="middle" font-size="13">kernel 解构与字段重借</text>
+  <text x="13644" y="297" text-anchor="middle" font-size="13">/字段移交有界穷举验证</text>
+  <rect x="10092" y="376" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="10212" y="399" text-anchor="middle" font-size="13">SPEC-1124</text>
+  <text x="10212" y="417" text-anchor="middle" font-size="13">lang-frontend-</text>
+  <text x="10212" y="435" text-anchor="middle" font-size="13">kernel cleanup</text>
+  <text x="10212" y="453" text-anchor="middle" font-size="13"> 返回汇总与 trace …</text>
+  <rect x="5604" y="532" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5724" y="555" text-anchor="middle" font-size="13">SPEC-1125</text>
+  <text x="5724" y="573" text-anchor="middle" font-size="13">lang-frontend-</text>
+  <text x="5724" y="591" text-anchor="middle" font-size="13">kernel 确定性 CFG</text>
+  <text x="5724" y="609" text-anchor="middle" font-size="13"> 差分与运行时标志机模拟验证</text>
+  <rect x="5076" y="688" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="711" text-anchor="middle" font-size="13">SPEC-1126</text>
+  <text x="5196" y="729" text-anchor="middle" font-size="13">PureMoveOnly 立</text>
+  <text x="5196" y="747" text-anchor="middle" font-size="13">即释放与 return_fl</text>
+  <text x="5196" y="765" text-anchor="middle" font-size="13">ags 投影不变量验证</text>
+  <rect x="4548" y="844" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4668" y="867" text-anchor="middle" font-size="13">SPEC-1127</text>
+  <text x="4668" y="885" text-anchor="middle" font-size="13">receiver 与 ret</text>
+  <text x="4668" y="903" text-anchor="middle" font-size="13">urn_origin 全组合</text>
+  <text x="4668" y="921" text-anchor="middle" font-size="13">有界穷举规格验证</text>
   <rect x="81108" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="81228" y="87" text-anchor="middle" font-size="13">SPEC-1135</text>
   <text x="81228" y="105" text-anchor="middle" font-size="13">inout 整数与同步回调独</text>
