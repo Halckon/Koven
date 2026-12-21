@@ -12,9 +12,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{Expression, WhenCondition, WhenEntry},
     source::Span,
-    type_checking::{
-        BuiltinType, IntegerRangeOperationKind, UnitExpressionId, UnitTypeId, UnitTypeKind,
-    },
+    type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 use super::{Builder, Lowered, View};
@@ -576,27 +574,51 @@ impl Builder<'_, '_> {
         completed: Option<UnitDropPoint>,
     ) -> Result<(), LoweringError> {
         let (matched, next) = edges;
-        if let (
-            Some(WhenSubject::CopyableNullable {
-                owner,
-                inner,
-                symbol,
-                payload_on_miss,
-            }),
-            WhenCondition::Expression(condition),
-        ) = (subject.as_mut(), condition)
+        if let Some(WhenSubject::CopyableNullable {
+            owner,
+            inner,
+            symbol,
+            payload_on_miss,
+        }) = subject.as_mut()
         {
-            // SPEC-0954：非字面量 selector 是与 inner 同类型的等值比较。
-            let selector = self
-                .inputs
-                .copyable_when_selector(*condition)
-                .unwrap_or(CopyableWhenSelector::Value(*condition));
-            if let Some(payload) = *payload_on_miss {
-                return self.branch_copied_selector(selector, payload, edges, span);
+            match condition {
+                WhenCondition::Expression(condition) => {
+                    // SPEC-0954：非字面量 selector 是与 inner 同类型的等值比较。
+                    let selector = self
+                        .inputs
+                        .copyable_when_selector(*condition)
+                        .unwrap_or(CopyableWhenSelector::Value(*condition));
+                    if let Some(payload) = *payload_on_miss {
+                        return self.branch_copied_selector(selector, payload, edges, span);
+                    }
+                    *payload_on_miss = self.copyable_nullable_when_branch(
+                        *owner, *inner, *symbol, selector, edges, span,
+                    )?;
+                    return Ok(());
+                }
+                WhenCondition::Contains {
+                    negated,
+                    expression,
+                    ..
+                } => {
+                    let (inside, outside) = if *negated {
+                        (next, matched)
+                    } else {
+                        (matched, next)
+                    };
+                    if let Some(payload) = *payload_on_miss {
+                        return self.range_condition(payload, *expression, inside, outside);
+                    }
+                    return self.copyable_nullable_range_condition(
+                        *owner,
+                        *inner,
+                        *symbol,
+                        *expression,
+                        (inside, outside),
+                    );
+                }
+                _ => {}
             }
-            *payload_on_miss =
-                self.copyable_nullable_when_branch(*owner, *inner, *symbol, selector, edges, span)?;
-            return Ok(());
         }
         let (subject, condition) = match (*subject, condition) {
             (
@@ -901,79 +923,6 @@ impl Builder<'_, '_> {
             }
         }
         Ok(self.required(expression)?.map(WhenSubject::Value))
-    }
-
-    /// `subject in lo..hi` / `lo..<hi`: both endpoints are evaluated in order, then the
-    /// subject is tested against the lower and the upper bound.
-    fn range_condition(
-        &mut self,
-        subject: Slot,
-        range: ExpressionId,
-        inside: BlockRef,
-        outside: BlockRef,
-    ) -> Result<(), LoweringError> {
-        let span = self.span(range);
-        let operation = self
-            .inputs
-            .typed
-            .integer_range_operation(self.unit(range))
-            .copied()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let upper = match operation.kind() {
-            IntegerRangeOperationKind::Inclusive => ComparisonOperator::LessThanOrEqual,
-            IntegerRangeOperationKind::Exclusive => ComparisonOperator::LessThan,
-            _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
-        };
-        if operation.left().source_unit() != self.inputs.source_unit
-            || operation.right().source_unit() != self.inputs.source_unit
-        {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        }
-        let Some((lower_bound, upper_bound)) = self.required_binary_operands(
-            operation.left().expression(),
-            operation.right().expression(),
-        )?
-        else {
-            return Ok(());
-        };
-        self.drops(UnitDropPoint::AfterExpression(self.unit(range)))?;
-        let boolean = self.boolean_type(span)?;
-        let above = self.value(
-            ROp::Compare {
-                operator: ComparisonOperator::GreaterThanOrEqual,
-                left: subject,
-                right: lower_bound,
-            },
-            EntityType::Value(boolean),
-            span,
-        )?;
-        let upper_test = self.body.block();
-        self.terminate(
-            RTerm::Branch {
-                condition: above,
-                when_true: upper_test,
-                when_false: outside,
-            },
-            span,
-        )?;
-        self.block = Some(upper_test);
-        let below = self.value(
-            ROp::Compare {
-                operator: upper,
-                left: subject,
-                right: upper_bound,
-            },
-            EntityType::Value(boolean),
-            span,
-        )?;
-        self.terminate(
-            RTerm::Branch {
-                condition: below,
-                when_true: inside,
-                when_false: outside,
-            },
-            span,
-        )
     }
 
     pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {

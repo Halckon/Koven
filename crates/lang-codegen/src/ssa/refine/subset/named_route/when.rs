@@ -373,12 +373,14 @@ impl Checker<'_, '_> {
                                     && self.expression(*condition)
                             }
                             WhenCondition::Contains { expression, .. } => {
-                                !tagged
-                                    && !floating
-                                    && !string
-                                    && !nullable_string
-                                    && !nullable_scalar
-                                    && self.range_condition(*expression, subject_type)
+                                let range_subject = if nullable_scalar {
+                                    nullable_inner.filter(|inner| self.integer_type(*inner))
+                                } else {
+                                    (!tagged && !floating && !string && !nullable_string)
+                                        .then_some(subject_type)
+                                };
+                                range_subject
+                                    .is_some_and(|target| self.range_condition(*expression, target))
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {
                                 tagged && self.type_test_target(*type_ref, subject_type)

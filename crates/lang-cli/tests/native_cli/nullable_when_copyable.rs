@@ -134,3 +134,52 @@ stmt=2
         b"",
     );
 }
+
+#[test]
+fn nullable_integer_when_supports_in_and_not_in_ranges() {
+    let source = r#"
+fun bound(label: String, value: Int): Int {
+    println(label)
+    return value
+}
+
+fun classify(x: Int?): Int = when (x) {
+    in 1..5 -> 10
+    null -> -1
+    in 6..<10 -> 20
+    else -> 30
+}
+
+fun classifyNotIn(x: Int?): Int = when (x) {
+    !in 1..5 -> 100
+    else -> 200
+}
+
+fun main(): Unit {
+    val none: Int? = null
+    val a: Int? = 3
+    val b: Int? = 5
+    val c: Int? = 6
+    val d: Int? = 10
+    println("${classify(none)} ${classify(a)} ${classify(b)} ${classify(c)} ${classify(d)}")
+    println("${classifyNotIn(none)} ${classifyNotIn(a)} ${classifyNotIn(d)}")
+
+    var out = 0
+    when (none) {
+        in bound("lo", 1)..bound("hi", 5) -> { out = 1 }
+        null -> { out = 2 }
+    }
+    println("out=${out}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1 10 10 20 30
+100 200 100
+lo
+hi
+out=2
+",
+        b"",
+    );
+}
