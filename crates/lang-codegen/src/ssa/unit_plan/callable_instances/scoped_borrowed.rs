@@ -349,7 +349,7 @@ impl CallablePlanner<'_> {
                 constructor: IntrinsicTypeConstructor::List,
                 arguments,
             }) => match arguments.as_slice() {
-                [elem] if self.scalar_primitive(*elem) => Some(*elem),
+                [elem] if self.scalar_or_unit(*elem, unit) => Some(*elem),
                 _ => None,
             },
             _ => None,

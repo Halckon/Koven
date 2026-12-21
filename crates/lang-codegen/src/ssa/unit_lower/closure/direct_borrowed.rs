@@ -335,11 +335,12 @@ fn variant_signature(
     };
     let returns = ordinary.return_types.clone();
     let thunk_returns = signature.returns.clone();
+    let is_unit = |ty: SsaTypeId| matches!(module.type_kind(ty), Some(SsaTypeKind::Unit));
     let list = matches!(returns.as_slice(), [result]
     if matches!(module.sequential_container(*result),
         Some((crate::ssa::model::SequentialContainerKind::List, element))
-        if scalar(&[element])
-            && thunk_returns == [element]
+        if (scalar(&[element]) && thunk_returns == [element]
+            || is_unit(element) && thunk_returns.is_empty())
             && matches!(
                 signature.parameters.as_slice(),
                 [EntityType::Loan { kind: LoanKind::Shared, .. }]
