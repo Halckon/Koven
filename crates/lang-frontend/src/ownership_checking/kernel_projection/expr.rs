@@ -165,16 +165,17 @@ impl Builder<'_> {
             Expression::Member {
                 receiver,
                 name_span,
+                safe,
                 ..
             } => {
                 // 读取跟踪槽的纯字段链时，前端把诊断标在末级字段名上；容器与 Map 的内建 `size`
-                // 不是字段，诊断标在 receiver 上。
-                let (receiver, name_span) = (*receiver, *name_span);
+                // 及安全调用 `?.` 不是普通字段投影，诊断标在 receiver 上。
+                let (receiver, name_span, safe) = (*receiver, *name_span, *safe);
                 let id = self.src.id(expr);
                 let builtin_size = self.src.typed.map_size(id).is_some()
                     || self.src.typed.container_size(id).is_some();
                 match self.name(self.chain_root(expr)?.unwrap_or(receiver))? {
-                    Some(Val::Place(local, _)) if !builtin_size => {
+                    Some(Val::Place(local, _)) if !builtin_size && !safe => {
                         self.read(local, bytes(name_span))
                     }
                     _ => self.read_member_receiver(id, receiver)?,
