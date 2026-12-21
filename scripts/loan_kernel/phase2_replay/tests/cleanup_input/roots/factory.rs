@@ -181,6 +181,7 @@ impl Source<'_> {
             local: returned,
             span: call_span,
             field: None,
+            element: None,
             receiver: false,
             name: None,
         }))

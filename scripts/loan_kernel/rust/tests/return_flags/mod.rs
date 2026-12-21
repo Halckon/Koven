@@ -264,6 +264,7 @@ fn mixed_call_clears_only_own_arguments_in_source_order_and_reinit_restores_the_
                                 end: start + 1,
                             },
                             field: None,
+                            element: None,
                             receiver: false,
                             name: None,
                         })

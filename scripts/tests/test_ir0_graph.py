@@ -137,6 +137,53 @@ class Ir2ReceiverReservationTests(unittest.TestCase):
 
 
 class Ir0GraphTests(unittest.TestCase):
+    @staticmethod
+    def _resource_exits(term):
+        blocks = {
+            "entry": IR0.BasicBlock("entry", (_receiver_access("Init"),), term),
+            "cleanup": IR0.BasicBlock("cleanup", (_receiver_access("Drop"),), IR0.GraphTerminator("Return", S)),
+            "missing": IR0.BasicBlock("missing", (), IR0.GraphTerminator("Return", S)),
+        }
+        return IR0.OwnershipGraph("exits", "Ok", {"worker": IR0.LocalDecl("worker", "Cell")}, "entry", blocks)
+
+    def test_missing_or_misplaced_successors_cannot_hide_a_resource_exit(self):
+        """边被删掉或填错槽时须先拒绝图，不能让 IR2 少走一条有清理义务的路径。"""
+        for kind, edges in (
+            ("Goto", {}),
+            ("Branch", {"targets": ("cleanup",)}),
+            ("Switch", {}),
+            # 结构与资源检查各走一次后继。一次性迭代器会让第二遍漏掉未清理出口。
+            ("Switch", {"targets": iter(("missing",))}),
+            ("Branch", {"targets": None}),
+            ("Branch", {"targets": "ab"}),
+            ("Goto", {"target": []}),
+            ("Call", {"normal_bb": "cleanup", "failure_bb": []}),
+            ("Call", {"failure_bb": "cleanup"}),
+            ("CheckedOp", {"normal_bb": "cleanup", "target": "cleanup"}),
+            ("Fail", {"normal_bb": "cleanup"}),
+            ("Return", {"target": "cleanup"}),
+        ):
+            with self.subTest(kind=kind):
+                graph = self._resource_exits(IR0.GraphTerminator(kind, S, **edges))
+                faults = IR0.verify_structure(graph)
+                self.assertEqual(["STRUCT_EDGE"], [error.partition(":")[0] for error in faults])
+                self.assertEqual(faults, IR0.verify_ir2_invariants(graph))
+
+    def test_only_a_routed_failure_visits_the_failure_cleanup(self):
+        """未路由的 Fail 直接终止；显式失败边和 Switch 的每个后继都要核对清理。"""
+        for term, leak in (
+            (IR0.GraphTerminator("Fail", S), False),
+            (IR0.GraphTerminator("Fail", S, failure_bb="missing"), True),
+            (IR0.GraphTerminator("CheckedOp", S, normal_bb="cleanup"), False),
+            (IR0.GraphTerminator("CheckedOp", S, normal_bb="cleanup", failure_bb="missing"), True),
+            (IR0.GraphTerminator("Switch", S, targets=("cleanup", "missing")), True),
+        ):
+            with self.subTest(term=term):
+                graph = self._resource_exits(term)
+                self.assertEqual([], IR0.verify_structure(graph))
+                errors = IR0.verify_ir2_invariants(graph)
+                self.assertEqual(["LEAK_ON_RETURN"] if leak else [], [e.partition(":")[0] for e in errors])
+
     def test_missing_place_cannot_hide_a_second_loan_begin(self):
         malformed = IR0.GraphStmt("LoanBegin", S, loan="receiver", loan_kind="Shared")
         block = IR0.BasicBlock("entry", (_begin("receiver", "Reserved"), malformed, _end("receiver")),

@@ -1,0 +1,16 @@
+class Payload(val marker: String)
+
+fun emit(payload: Payload): Unit { println(payload.marker) }
+
+fun escape(left: Boolean): () -> Unit {
+    val a = Payload("left")
+    val b = Payload("right")
+    val onLeft: () -> Unit = { emit(a) }
+    val onRight: () -> Unit = { emit(b) }
+    val selected = if (left) onLeft else onRight
+    return selected
+}
+
+fun main(): Unit {
+    println("must not run")
+}

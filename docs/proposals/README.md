@@ -44,6 +44,9 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [编译单元依赖、接口产物与语言版本规则提案（之十一 J45–J47）](compilation-unit-dependency-rules.md)：J45 两层无环依赖、J46 接口产物导出合同、J47 按单元语言版本隔离及与 J37/标准库三分的衔接
 - [数据结构与并发试金石程序集（之五 §5）](data-structure-concurrency-litmus.md)：百万节点链表析构（G3）、迭代式遍历（G4）、`MoveOnly` 堆排序（G5）、有界阻塞队列（C4）与 `AtomicLong` 并发计数（C2/C3/U1）五组候选试金石
 - [L4 独占视图试金石与反例矩阵（之二 L4）](l4-exclusive-view-litmus.md)：原地排序（`MutSlice.splitAt` + `swap`）、二维矩阵行视图、链表可写游标难点对照与六类 L4 必测反例矩阵
+- [Koven V2 实施路线与切换条件](v2-kernel-roadmap.md)
+  - [集合、视图与文本的编译器边界及原语候选](v2-stdlib-boundaries.md)
+  - [ABI、内存模型与语言扩展依赖](v2-abi-dependencies.md)
 - [IR0 所有权图规格前置草案与多阶段路线图脚本设计（之八 J27–J30）](ir0-ownership-graph-draft.md)：IR0 归因统计模板与降级门槛、所有权图最小语句集/place 文法/失败出口预留边、以及 `gen_roadmap.py` 多阶段扩展设计
 - [离线所有权内核开发计划](offline-kernel-development-plan.md)：可迁移基线、模块与 crate 边界、分阶段离线验收
 - [离线所有权内核的形式化验证](offline-kernel-formal-verification.md)：待证性质 T1–T6、Lean 模型与 Rust 实现的对应、有界穷举和分阶段验收

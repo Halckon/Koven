@@ -2,7 +2,7 @@
   V2 Kernel Design-Time Proof — Explicit Scoped Storage Lifetime Soundness (Dual-Table T3)
   ========================================================================================
   Models the dual-table (`storage` + `values`) ownership & storage lifetime analysis matching
-  `scripts/loan_kernel/rust/src/ownership.rs` (`FlowState { values, storage }`):
+  the owned move-only subset of `crates/lang-frontend-kernel/src/ownership.rs` (no held loans):
     - `storageLive i` requires `storage[i] = empty`, opens `storage[i] := present` & `values[i] := empty`.
     - `storageDead i` requires `storage[i] = present`, closes `storage[i] := empty` & `values[i] := empty`.
     - `init i` requires `storage[i] = present` AND `values[i] = empty`, sets `values[i] := present`.
@@ -11,6 +11,8 @@
     - `replaceFrom dst src` requires `storage[dst] = present`, `storage[src] = present`, and
       `values[src] = present`; clears `values[src] := empty` then sets `values[dst] := present`
       (preserving `values[dst] := present` on self-assign `dst == src`).
+    - `transfer dst src` also requires an empty destination. This models successful
+      Transfer and BindOwn after structural validation, not their error recovery.
     - `joinDual` merges two abstract dual states pointwise on both `storage` and `values`,
       preserving concrete compatibility (`compatDual`).
     - `returnCheck` requires every scoped local (`scoped[i] = true`) to have `storage[i] = empty`.
@@ -56,6 +58,7 @@ inductive ScopedOp where
   | move (i : Nat)
   | replaceFresh (i : Nat)
   | replaceFrom (dst src : Nat)
+  | transfer (dst src : Nat)
   deriving DecidableEq, Repr
 
 structure ConcDual where
@@ -96,6 +99,9 @@ def checkConc (op : ScopedOp) (c : ConcDual) : Bool :=
     (getC c.storage dst == .present) &&
     (getC c.storage src == .present) &&
     (getC c.values src == .present)
+  | .transfer dst src =>
+    (getC c.storage dst == .present) && (getC c.values dst == .empty) &&
+    (getC c.storage src == .present) && (getC c.values src == .present)
 
 def checkAbs (op : ScopedOp) (a : AbsDual) : Bool :=
   match op with
@@ -108,6 +114,9 @@ def checkAbs (op : ScopedOp) (a : AbsDual) : Bool :=
     (getA a.storage dst == .present) &&
     (getA a.storage src == .present) &&
     (getA a.values src == .present)
+  | .transfer dst src =>
+    (getA a.storage dst == .present) && (getA a.values dst == .empty) &&
+    (getA a.storage src == .present) && (getA a.values src == .present)
 
 def stepConc (op : ScopedOp) (c : ConcDual) : ConcDual :=
   match op with
@@ -116,7 +125,7 @@ def stepConc (op : ScopedOp) (c : ConcDual) : ConcDual :=
   | .init i => { c with values := setList c.values i .present }
   | .move i => { c with values := setList c.values i .empty }
   | .replaceFresh i => { c with values := setList c.values i .present }
-  | .replaceFrom dst src =>
+  | .replaceFrom dst src | .transfer dst src =>
     { c with values := setList (setList c.values src .empty) dst .present }
 
 def stepAbs (op : ScopedOp) (a : AbsDual) : AbsDual :=
@@ -126,7 +135,7 @@ def stepAbs (op : ScopedOp) (a : AbsDual) : AbsDual :=
   | .init i => { a with values := setList a.values i .present }
   | .move i => { a with values := setList a.values i .empty }
   | .replaceFresh i => { a with values := setList a.values i .present }
-  | .replaceFrom dst src =>
+  | .replaceFrom dst src | .transfer dst src =>
     { a with values := setList (setList a.values src .empty) dst .present }
 
 def acceptAbs : List ScopedOp → AbsDual → Bool
@@ -292,6 +301,14 @@ theorem checkAbs_dual_sound (op : ScopedOp) (c : ConcDual) (a : AbsDual)
     rw [hchk.1] at hs
     rw [hchk.2] at hv
     simp [checkConc, compat_present_forces_conc _ hs, compat_present_forces_conc _ hv]
+  | transfer dst src =>
+    simp only [checkAbs, Bool.and_eq_true, beq_iff_eq] at hchk
+    rcases hchk with ⟨⟨⟨hd, he⟩, hs⟩, hv⟩
+    simp [checkConc,
+      compat_present_forces_conc _ (hd ▸ hcomp.1.2 dst),
+      compat_empty_forces_conc _ (he ▸ hcomp.2.2 dst),
+      compat_present_forces_conc _ (hs ▸ hcomp.1.2 src),
+      compat_present_forces_conc _ (hv ▸ hcomp.2.2 src)]
   | replaceFrom dst src =>
     simp only [checkAbs, Bool.and_eq_true, beq_iff_eq] at hchk
     have hsd := hcomp.1.2 dst
@@ -319,7 +336,7 @@ theorem step_preserves_compatDual (op : ScopedOp) (c : ConcDual) (a : AbsDual)
     exact ⟨hcomp.1, setList_preserves_compatVec _ _ i .present .present hcomp.2 trivial⟩
   | move i =>
     exact ⟨hcomp.1, setList_preserves_compatVec _ _ i .empty .empty hcomp.2 trivial⟩
-  | replaceFrom dst src =>
+  | replaceFrom dst src | transfer dst src =>
     have h1 := setList_preserves_compatVec _ _ src .empty .empty hcomp.2 trivial
     exact ⟨hcomp.1, setList_preserves_compatVec _ _ dst .present .present h1 trivial⟩
 
@@ -360,5 +377,30 @@ theorem return_closed_sound (scopedMask : List Bool) (c : ConcDual) (a : AbsDual
   have hc := hcomp.1.2 i
   rw [ha] at hc
   exact compat_empty_forces_conc _ hc
+
+/-- A finite path may encounter any number of equal-width joins between
+    operations. This is a path certificate, not an implementation of graph traversal. -/
+inductive CheckedPath (mask : List Bool) : AbsDual → List ScopedOp → Prop where
+  | done {a} : returnClosedAbs mask a → CheckedPath mask a []
+  | step {op a ops} : checkAbs op a = true → CheckedPath mask (stepAbs op a) ops →
+      CheckedPath mask a (op :: ops)
+  | joinLeft {a b : AbsDual} {ops} : a.storage.length = b.storage.length →
+      a.values.length = b.values.length → CheckedPath mask (joinDual a b) ops →
+      CheckedPath mask a ops
+  | joinRight {a b : AbsDual} {ops} : a.storage.length = b.storage.length →
+      a.values.length = b.values.length → CheckedPath mask (joinDual a b) ops →
+      CheckedPath mask b ops
+
+theorem t3_joined_path_sound (mask : List Bool) (a : AbsDual) (ops : List ScopedOp)
+    (h : CheckedPath mask a ops) (c : ConcDual) (hc : compatDual c a) :
+    safeConc ops c = true ∧ returnClosedConc mask (ops.foldl (fun s op => stepConc op s) c) := by
+  induction h generalizing c with
+  | done hret => exact ⟨rfl, return_closed_sound _ _ _ hc hret⟩
+  | @step op a ops hchk _ ih =>
+    have hnext := ih _ (step_preserves_compatDual op c a hc)
+    simp only [safeConc, Bool.and_eq_true, List.foldl]
+    exact ⟨⟨checkAbs_dual_sound _ _ _ hc hchk, hnext.1⟩, hnext.2⟩
+  | joinLeft hs hv _ ih => exact ih c (compatDual_join_left _ _ _ hc hs hv)
+  | joinRight hs hv _ ih => exact ih c (compatDual_join_right _ _ _ hc hs hv)
 
 end V2CfgScopedStorageSoundness

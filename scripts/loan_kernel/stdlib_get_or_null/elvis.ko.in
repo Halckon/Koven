@@ -1,0 +1,5 @@
+fun read(xs: List<Int>, index: Int): Int = xs.getOrNull(index) ?: 0
+fun main(): Unit {
+    val xs = listOf(7, 11)
+    println("${read(xs, 1)} ${read(xs, 2)}")
+}
