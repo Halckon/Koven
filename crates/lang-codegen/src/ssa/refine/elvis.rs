@@ -325,9 +325,7 @@ pub(super) fn copyable_value_join(
         {
             Some(payload)
         }
-        Expression::Prefix { .. }
-            if scalar_fallback && integer(payload) && signed_integer_literal(source) =>
-        {
+        Expression::Prefix { .. } if integer(payload) && signed_integer_literal(source) => {
             Some(payload)
         }
         Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
