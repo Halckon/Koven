@@ -834,3 +834,18 @@ fn same_filename_and_function_in_two_packages_do_not_hide_the_importing_entry() 
         3,
     );
 }
+
+#[test]
+fn safe_member_access_after_move_agrees_on_receiver_span() {
+    let (off, on) = check_both(
+        "class Res(val n: Int)
+         fun eat(own r: Res): Unit {}
+         fun f(): Int { var opt: Res? = Res(1); eat(opt!!); return opt?.n ?: 0 }",
+    );
+    assert_eq!(off.status.code(), Some(1));
+    assert!(stderr(&off).contains("L0131"), "{}", stderr(&off));
+    assert_eq!(
+        assert_only_report_added(&off, &on),
+        "ownership-shadow: functions=2 agree=2 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+    );
+}
