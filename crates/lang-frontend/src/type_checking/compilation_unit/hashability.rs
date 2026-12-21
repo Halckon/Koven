@@ -329,7 +329,9 @@ fn supports_structural_capability<'a>(
                     PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
                     PayloadContext::EmbeddedEnum => {
-                        enum_scalar(*builtin) || (floating(*builtin) && *copyable_equality)
+                        enum_scalar(*builtin)
+                            || (*copyable_equality
+                                && (floating(*builtin) || *builtin == BuiltinType::Unit))
                     }
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()

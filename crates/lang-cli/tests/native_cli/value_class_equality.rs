@@ -617,3 +617,29 @@ fun main(): Unit {
         b"unit enum payloads\n",
     );
 }
+
+#[test]
+fn value_class_embedded_enum_equality_compares_unit_payloads() {
+    assert_both_native_entries(
+        r#"enum class UnitPay { Empty, HasUnit(u: Unit), Pair(u: Unit, code: Int) }
+value class BoxU(val p: UnitPay, val k: Int)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    val a = BoxU(UnitPay.HasUnit(noop()), 1)
+    val b = BoxU(UnitPay.HasUnit(noop()), 1)
+    if (a != b || !same(a, b) || different(a, b)) { error("embedded Unit payload equality") }
+    if (same(a, BoxU(UnitPay.Empty, 1)) || same(a, BoxU(UnitPay.HasUnit(noop()), 2))) { error("tag or sibling") }
+    val p1 = BoxU(UnitPay.Pair(noop(), 7), 3)
+    val p2 = BoxU(UnitPay.Pair(noop(), 7), 3)
+    val p3 = BoxU(UnitPay.Pair(noop(), 8), 3)
+    if (!same(p1, p2) || same(p1, p3)) { error("embedded Unit + Int payload") }
+    println("embedded unit enum payloads")
+}
+"#,
+        b"embedded unit enum payloads\n",
+    );
+}
