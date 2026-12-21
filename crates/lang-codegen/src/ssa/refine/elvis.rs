@@ -351,28 +351,7 @@ pub(super) fn copyable_value_join(
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
             }
-            if scalar
-                && inputs
-                    .typed
-                    .integer_operation(at(source))
-                    .is_some_and(|op| {
-                        let simple_operand = |operand: UnitExpressionId| {
-                            operand.source_unit() == inputs.source_unit
-                                && inputs.typed.expression_falls_through(operand) == Some(true)
-                                && matches!(
-                                    ungroup(operand.expression())
-                                        .and_then(|root| ast.expressions().get(root).ok())
-                                        .map(|node| node.payload()),
-                                    Some(Expression::Literal(_) | Expression::Name)
-                                )
-                        };
-                        op.expression() == at(source)
-                            && !op.kind().has_nullable_result()
-                            && inputs.concrete(op.result_type()) == Some(payload)
-                            && simple_operand(op.receiver())
-                            && op.argument().is_none_or(simple_operand)
-                    })
-            {
+            if scalar && position::checked_scalar_conversion_fallback(inputs, source, payload) {
                 return Some(payload);
             }
             let call = inputs.typed.call(at(source))?;
