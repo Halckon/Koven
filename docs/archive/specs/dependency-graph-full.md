@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，973 份）"]
+subgraph Garchive["已完成（archive，975 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -980,6 +980,8 @@ subgraph Garchive["已完成（archive，973 份）"]
   S1116["S1116<br/>inout 浮点与同步回调独占捕获的复合赋值"]
   S1117["S1117<br/>同步 map 独占捕获借用非标量输入元素生成标量列表"]
   S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
+  S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
+  S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
   S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
 end
@@ -2549,6 +2551,7 @@ S1037 --> S1040
 S1039 --> S1041
 S1040 --> S1041
 S1041 --> S1042
+S1042 --> S1120
 S1044 --> S1045
 S1046 --> S1048
 S1046 --> S1049
@@ -2607,6 +2610,7 @@ S1111 --> S1114
 S1114 --> S1115
 S1114 --> S1118
 S1115 --> S1118
+S1120 --> S1121
 ```
 
 ## 节点链接
@@ -3584,6 +3588,8 @@ S1115 --> S1118
 | SPEC-1116 | archive | [1116-floating-inout-and-callback-compound-assignment.md](1116-floating-inout-and-callback-compound-assignment.md) |
 | SPEC-1117 | archive | [1117-non-scalar-input-synchronous-map-captures.md](1117-non-scalar-input-synchronous-map-captures.md) |
 | SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
+| SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
+| SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
 | SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
 | SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
