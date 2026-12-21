@@ -753,3 +753,53 @@ fun main(): Unit {
         b"enum value class nullable fields\n",
     );
 }
+
+#[test]
+fn generic_value_class_nested_nominal_fields_satisfy_equatable() {
+    assert_both_native_entries(
+        r#"enum class Opt<T> { Some(value: T), Empty }
+value class Wrap<T>(val opt: Opt<T>, val k: Int)
+value class WrapOpt<T>(val opt: Opt<T>?, val k: Int)
+value class Outer<T>(val wrap: Wrap<T>)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val dPos: Wrap<Double?> = Wrap(Opt.Some(0.0), 1)
+    val dNeg: Wrap<Double?> = Wrap(Opt.Some(-0.0), 1)
+    val dNull: Wrap<Double?> = Wrap(Opt.Some(null), 1)
+    val dEmpty: Wrap<Double?> = Wrap(Opt.Empty, 1)
+    val dNan: Wrap<Double?> = Wrap(Opt.Some(nanDouble(0.0)), 1)
+    if (!same(dPos, dNeg) || dPos != dNeg) { error("Wrap<Double?> signed zero") }
+    val dNull2: Wrap<Double?> = Wrap(Opt.Some(null), 1)
+    if (same(dPos, dNull) || same(dNull, dEmpty) || !same(dNull, dNull2)) { error("Wrap<Double?> null") }
+    if (same(dNan, dNan) || !different(dNan, dNan)) { error("Wrap<Double?> NaN") }
+
+    val u1: Wrap<Unit> = Wrap(Opt.Some(noop()), 2)
+    val u2: Wrap<Unit> = Wrap(Opt.Some(noop()), 2)
+    val uEmpty: Wrap<Unit> = Wrap(Opt.Empty, 2)
+    if (!same(u1, u2) || same(u1, uEmpty) || same(u1, Wrap(Opt.Some(noop()), 3))) { error("Wrap<Unit>") }
+
+    val opt1: WrapOpt<Int?> = WrapOpt(Opt.Some(7), 1)
+    val opt2: WrapOpt<Int?> = WrapOpt(Opt.Some(7), 1)
+    val optNull: WrapOpt<Int?> = WrapOpt(null, 1)
+    val optNull2: WrapOpt<Int?> = WrapOpt(null, 1)
+    val optSomeNull: WrapOpt<Int?> = WrapOpt(Opt.Some(null), 1)
+    if (!same(opt1, opt2) || same(opt1, optNull) || same(optNull, optSomeNull) || !same(optNull, optNull2)) {
+        error("WrapOpt<Int?>")
+    }
+
+    val o1: Outer<Double?> = Outer(Wrap(Opt.Some(0.0), 4))
+    val o2: Outer<Double?> = Outer(Wrap(Opt.Some(-0.0), 4))
+    val o3: Outer<Double?> = Outer(Wrap(Opt.Some(null), 4))
+    if (!same(o1, o2) || same(o1, o3)) { error("Outer<Double?>") }
+
+    println("generic nested nominal equatable")
+}
+"#,
+        b"generic nested nominal equatable\n",
+    );
+}
