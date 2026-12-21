@@ -492,6 +492,34 @@ fun main(): Unit {
     );
 }
 
+/// SPEC-1177 (N02)：`String` / `String?` 主体的 `when` 支持返回 `String` 的调用与方法调用候选。
+#[test]
+fn string_when_accepts_call_candidates() {
+    assert_both_entries(
+        r#"
+fun make(x: String): String = x.clone()
+fun f(s: String?, y: String): Int = when (s) {
+    null -> 0
+    make("ok") -> 1
+    y.clone() -> 2
+    else -> 3
+}
+fun g(s: String, y: String): Int = when (s) {
+    make("hi") -> 0
+    y.clone() -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "k")} ${f("ok", "k")} ${f("k", "k")} ${f("z", "k")}")
+    println("${g("hi", "m")} ${g("m", "m")} ${g("x", "m")}")
+}
+"#,
+        b"0 1 2 3
+0 1 2
+",
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn nullable_string_when_releases_dynamic_values_on_both_entries() {

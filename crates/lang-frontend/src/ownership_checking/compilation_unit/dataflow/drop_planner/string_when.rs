@@ -90,7 +90,7 @@ impl DropPlanner<'_, '_> {
                     {
                         StringWhenCandidate::Borrowed(candidate)
                     }
-                    Expression::String { .. }
+                    Expression::String { .. } | Expression::Call { .. }
                         if self.is_string_expression(candidate)
                             && self.is_move_only_temporary(candidate)
                             && self

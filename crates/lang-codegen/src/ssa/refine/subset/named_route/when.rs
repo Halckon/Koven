@@ -558,6 +558,11 @@ impl Checker<'_, '_> {
                     })
             }
             Expression::String { .. } => self.expression(expression),
+            Expression::Call { .. } => {
+                self.expression_type(expression)
+                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                    && self.expression(expression)
+            }
             _ => false,
         }
     }
