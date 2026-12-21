@@ -271,14 +271,16 @@ pub(super) fn copyable_value_join(
             }
             let span = node.span();
             let symbol = inputs.references.get(&(span.start(), span.end()))?;
-            if matches!(kind, UnitTypeKind::Builtin(BuiltinType::Int))
+            if (integer(payload) || float(payload))
                 && inputs.typed.symbol_type(*symbol) == Some(wrapper)
                 && has_initialized_local(*symbol)
             {
+                let signed_ok = (integer(payload) && signed_integer_literal(right))
+                    || (float(payload) && signed_float_literal(right));
                 return (inputs.typed.expression_falls_through(at(left)) == Some(true)
                     && inputs.concrete(inputs.typed.expression_type(at(right))?) == Some(payload)
                     && inputs.typed.expression_falls_through(at(right)) == Some(true)
-                    && signed_integer_literal(right))
+                    && signed_ok)
                 .then_some(payload);
             }
             // Only follow the returned value's Elvis chain, never a nested
