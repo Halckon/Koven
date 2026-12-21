@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，965 份）"]
+subgraph Garchive["已完成（archive，968 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -974,6 +974,9 @@ subgraph Garchive["已完成（archive，965 份）"]
   S1138["S1138<br/>v2 Op::ThreadCapture 可传输性与不可达跳过契约验证"]
   S1139["S1139<br/>v2 Copyable、PureMoveOnly 与 BindOwn 交互契约验证"]
   S1140["S1140<br/>v2 analyze/return_flags 与 check_flow/dag_flags/flow_flags 差分一致性"]
+  S1141["S1141<br/>v2 ownership::check_flow_in_loop_order_with_round 静音集合、嵌套回边与条件链契约"]
+  S1142["S1142<br/>v2 BorrowKind 与 receiver 两阶段借用契约"]
+  S1143["S1143<br/>v2 return_origin::caller 多单元边界、参数置换恢复与作用域结束契约"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3556,6 +3559,9 @@ S1088 --> S1097
 | SPEC-1138 | archive | [1138-v2-ownership-thread-capture-contract.md](1138-v2-ownership-thread-capture-contract.md) |
 | SPEC-1139 | archive | [1139-v2-ownership-copyable-and-slot-contract.md](1139-v2-ownership-copyable-and-slot-contract.md) |
 | SPEC-1140 | archive | [1140-v2-ownership-analyze-vs-flow-parity.md](1140-v2-ownership-analyze-vs-flow-parity.md) |
+| SPEC-1141 | archive | [1141-v2-ownership-loop-order-contract.md](1141-v2-ownership-loop-order-contract.md) |
+| SPEC-1142 | archive | [1142-v2-ownership-loan-and-borrow-kind-contract.md](1142-v2-ownership-loan-and-borrow-kind-contract.md) |
+| SPEC-1143 | archive | [1143-v2-return-origin-caller-contract.md](1143-v2-return-origin-caller-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

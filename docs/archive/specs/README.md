@@ -1203,3 +1203,6 @@
 - [SPEC-1138](1138-v2-ownership-thread-capture-contract.md)：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
 - [SPEC-1139](1139-v2-ownership-copyable-and-slot-contract.md)：v2 `Copyable`、`PureMoveOnly` 与 `BindOwn` 交互契约验证
 - [SPEC-1140](1140-v2-ownership-analyze-vs-flow-parity.md)：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性
+- [SPEC-1141](1141-v2-ownership-loop-order-contract.md)：v2 `ownership::check_flow_in_loop_order_with_round` 静音集合、嵌套回边与条件链契约
+- [SPEC-1142](1142-v2-ownership-loan-and-borrow-kind-contract.md)：v2 `BorrowKind` 与 `receiver` 两阶段借用契约
+- [SPEC-1143](1143-v2-return-origin-caller-contract.md)：v2 `return_origin::caller` 多单元边界、参数置换恢复与作用域结束契约
