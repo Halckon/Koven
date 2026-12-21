@@ -7,7 +7,9 @@ mod runtime_callback_scope;
 mod scoped_borrowed;
 mod scoped_calls;
 mod thin_owned;
-pub(in crate::ssa) use scoped_borrowed::{BorrowedCallbackCustody, BorrowedForward};
+pub(in crate::ssa) use scoped_borrowed::{
+    BorrowedCallbackCustody, BorrowedForward, is_scalar_value_class,
+};
 pub(in crate::ssa) use thin_owned::{ThinOwnedExit, ThinOwnedWorker};
 
 use runtime_callback_scope::{BorrowedArmIndex, RuntimeCallbackScope};

@@ -356,7 +356,9 @@ impl CallablePlanner<'_> {
         };
         let list = list_element.is_some();
         if worker_return != call.return_type()
-            || !(list || self.scalar_or_unit(worker_return, unit))
+            || !(list
+                || self.scalar_or_unit(worker_return, unit)
+                || self.scalar_value_class(worker_return))
         {
             return None;
         }
@@ -439,7 +441,7 @@ impl CallablePlanner<'_> {
                 || self.typed.expression_type(formation) != Some(expected)
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, parameters,
-                }) if self.scalar_or_unit(*return_type, unit)
+                }) if (self.scalar_or_unit(*return_type, unit) || (!list && self.scalar_value_class(*return_type)))
                     && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
                        [p] if p.mode() == ParameterMode::Borrow))))
                 || !matches!(
@@ -802,5 +804,63 @@ impl CallablePlanner<'_> {
 
     fn scalar_or_unit(&self, ty: UnitTypeId, unit: UnitTypeId) -> bool {
         ty == unit || self.scalar_primitive(ty)
+    }
+
+    fn scalar_value_class(&self, ty: UnitTypeId) -> bool {
+        is_scalar_value_class(self.typed, ty, &mut BTreeSet::new())
+    }
+}
+
+pub(in crate::ssa) fn is_scalar_value_class(
+    typed: &CompilationUnitTypes,
+    ty: UnitTypeId,
+    visited: &mut BTreeSet<UnitTypeId>,
+) -> bool {
+    use lang_frontend::type_checking::{Copyability, NominalKind};
+    if typed.copyability(ty) != Copyability::Copyable {
+        return false;
+    }
+    match typed.types().get(ty) {
+        Some(UnitTypeKind::Builtin(
+            BuiltinType::Boolean
+            | BuiltinType::Char
+            | BuiltinType::Byte
+            | BuiltinType::Short
+            | BuiltinType::Int
+            | BuiltinType::Long
+            | BuiltinType::UByte
+            | BuiltinType::UShort
+            | BuiltinType::UInt
+            | BuiltinType::ULong
+            | BuiltinType::Float
+            | BuiltinType::Double,
+        )) => true,
+        Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) => {
+            let Some(nominal) = typed
+                .signatures()
+                .declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+            else {
+                return false;
+            };
+            if nominal.kind() != NominalKind::ValueClass || !visited.insert(ty) {
+                return false;
+            }
+            let ok = crate::ssa::unit_plan::resolve_nominal_runtime_field_types(
+                typed, ty, nominal, arguments,
+            )
+            .is_ok_and(|fields| {
+                !fields.is_empty()
+                    && fields
+                        .into_iter()
+                        .all(|field| is_scalar_value_class(typed, field, visited))
+            });
+            visited.remove(&ty);
+            ok
+        }
+        _ => false,
     }
 }
