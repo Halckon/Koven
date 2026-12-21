@@ -51,18 +51,20 @@ impl Checker<'_, '_> {
             }) if Some(*declaration) == self.inputs.names.builtin_result_declaration()
                 && let [success, error] = arguments.as_slice() =>
             {
+                let non_generic_value = |ty| {
+                    self.value_signature(ty)
+                        .is_some_and(|(_, args)| args.is_empty())
+                };
                 let nullable_success = matches!(
                     self.kind(*success),
                     Some(UnitTypeKind::Nullable(inner))
                         if self.nullable_scalar_inner(*inner)
                             || (self.unit(*inner)
                                 && self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                            || (non_generic_value(*inner) && self.value_class_seen(*inner, active))
+                            || self.copyable_enum_type_seen(*inner, active, completed)
                 )
                 .then_some(*success);
-                let non_generic_value = |ty| {
-                    self.value_signature(ty)
-                        .is_some_and(|(_, args)| args.is_empty())
-                };
                 let value_success = non_generic_value(*success).then_some(*success);
                 let value_error = ((self.kind(*success)
                     == Some(&UnitTypeKind::Builtin(BuiltinType::Int))

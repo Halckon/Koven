@@ -234,3 +234,48 @@ fn owned_result_value_class_success_does_not_leave_a_second_owner() {
         }
     }
 }
+
+#[test]
+fn result_with_nullable_copyable_value_class_and_enum_ok_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Score(val v: Int)
+enum class Color { Red, Green, Blue }
+
+fun getScore(k: Int): Result<Score?, Int> = when (k) {
+    0 -> Ok(null)
+    1 -> Ok(Score(1))
+    else -> Ok(Score(4))
+}
+
+fun getColor(k: Int): Result<Color?, Int> = when (k) {
+    0 -> Ok(null)
+    1 -> Ok(Color.Red)
+    else -> Err(9)
+}
+
+fun describeScore(r: Result<Score?, Int>): Int = when (r) {
+    is Ok -> when (r.success) {
+        null -> -1
+        Score(1) -> 10
+        else -> 20
+    }
+    is Err -> -9
+}
+
+fun describeColor(r: Result<Color?, Int>): Int = when (r) {
+    is Ok -> when (r.success) {
+        null -> 0
+        Color.Red, Color.Green -> 1
+        Color.Blue -> 2
+    }
+    is Err -> -9
+}
+
+fun main() {
+    println("${describeScore(getScore(0))},${describeScore(getScore(1))},${describeScore(getScore(2))}")
+    println("${describeColor(getColor(0))},${describeColor(getColor(1))},${describeColor(getColor(2))}")
+}
+"#,
+        b"-1,10,20\n0,1,-9\n",
+    );
+}
