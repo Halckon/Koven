@@ -1237,3 +1237,6 @@
 - [SPEC-1145](1145-v2-field-reborrow-perm-contract.md)：v2 `field_reborrow` 多实参置换、`diagnostics` 恢复与结构守卫契约
 - [SPEC-1146](1146-v2-field-values-diagnostics-contract.md)：v2 `field_values` 的 `Copyable`/部分移出/整值转移与 `diagnostics` 恢复契约
 - [SPEC-1147](1147-v2-cleanup-origins-merge-contract.md)：v2 `cleanup::return_resources` 合流、部分持有与多出口逆声明序契约
+- [SPEC-1148](1148-v2-ownership-scoped-loop-contract.md)：v2 `scoped` 显式寿命槽在分支与循环中的 `StorageLive`/`StorageDead` 契约
+- [SPEC-1149](1149-v2-cleanup-uniform-diamond-contract.md)：v2 `cleanup::uniform_returns` 与 `conditional_returns` 菱形合流契约
+- [SPEC-1150](1150-v2-field-call-shared-field-own-contract.md)：v2 `Op::CallSharedFieldOwn` 求值顺序与独占借用冲突契约
