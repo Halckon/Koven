@@ -6,7 +6,7 @@
   </defs>
   <rect width="86424" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="83704" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="41892" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，981 份）</text>
+  <text x="41892" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，983 份）</text>
   <rect x="83808" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="83948" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="84152" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1562,6 +1562,7 @@
   <path d="M 1764 2946 C 1764 2978, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2964 C 2028 2996, 2028 2996, 2028 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 3102 C 2028 3134, 1500 3152, 1500 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 3276 C 1500 3308, 2028 3308, 2028 3340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 8232 C 1236 8264, 1500 8300, 1500 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13380 276 C 13380 308, 9156 344, 9156 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13380 276 C 13380 308, 9420 344, 9420 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1620,6 +1621,7 @@
   <path d="M 4932 762 C 4932 794, 4404 812, 4404 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4932 762 C 4932 794, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 918 C 4404 950, 3876 968, 3876 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 3414 C 2028 3446, 4140 3464, 4140 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -5846,6 +5848,15 @@
   <text x="3876" y="1023" text-anchor="middle" font-size="13">SPEC-1118</text>
   <text x="3876" y="1041" text-anchor="middle" font-size="13">V2 借用局部元素冲突码对齐</text>
   <text x="3876" y="1059" text-anchor="middle" font-size="13">与字段链根元素赋值</text>
+  <rect x="1908" y="3340" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="3363" text-anchor="middle" font-size="13">SPEC-1120</text>
+  <text x="2028" y="3381" text-anchor="middle" font-size="13">Copyable 独占位置沿</text>
+  <text x="2028" y="3399" text-anchor="middle" font-size="13">多层字段链与透明括号追踪根槽</text>
+  <rect x="4020" y="3496" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4140" y="3519" text-anchor="middle" font-size="13">SPEC-1121</text>
+  <text x="4140" y="3537" text-anchor="middle" font-size="13">Copyable Elvis</text>
+  <text x="4140" y="3555" text-anchor="middle" font-size="13"> 两侧按读取与复制投影借用操</text>
+  <text x="4140" y="3573" text-anchor="middle" font-size="13">作数</text>
   <rect x="81108" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="81228" y="87" text-anchor="middle" font-size="13">SPEC-1135</text>
   <text x="81228" y="105" text-anchor="middle" font-size="13">inout 整数与同步回调独</text>

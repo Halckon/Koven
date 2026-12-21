@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 981 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 983 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1219,3 +1219,5 @@
 - [SPEC-1142](1142-v1-copyable-value-class-param-safe-member.md)：Copyable 值类形参的安全成员访问（`p?.field`）
 - [SPEC-1143](1143-v1-constructor-null-literal-expected-nullable.md)：构造器实参 null 字面量的期望可空类型传播
 - [SPEC-1144](1144-v1-floating-nullable-multi-arm-when.md)：浮点与可空浮点（Float?/Double?）多分支等值 when
+- [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
+- [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
