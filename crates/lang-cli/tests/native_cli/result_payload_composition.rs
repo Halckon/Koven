@@ -381,3 +381,29 @@ fun main() {
         b"7:3\n5:9\n",
     );
 }
+
+#[test]
+fn result_nullable_copyable_nominal_propagates_and_safe_calls_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Pair(val x: Int, val y: Int)
+
+fun findPair(k: Int): Result<Pair?, Int> =
+    if (k > 0) Ok(Pair(k, k + 1)) else if (k == 0) Ok(null) else Err(9)
+
+fun readX(k: Int): Result<Int, Int> {
+    val p = findPair(k)?
+    return Ok(p?.x ?: -1)
+}
+
+fun main() {
+    val a = readX(2)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("e:${a.error}") }
+    val b = readX(0)
+    when (b) { is Ok -> println("${b.success}"); is Err -> println("e:${b.error}") }
+    val c = readX(-1)
+    when (c) { is Ok -> println("${c.success}"); is Err -> println("e:${c.error}") }
+}
+"#,
+        b"2\n-1\ne:9\n",
+    );
+}
