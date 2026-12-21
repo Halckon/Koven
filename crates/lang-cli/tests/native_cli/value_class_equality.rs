@@ -687,3 +687,33 @@ fun main(): Unit {
         b"embedded unit enum payloads\n",
     );
 }
+
+#[test]
+fn copyable_enum_equality_compares_nullable_scalar_and_float_payloads() {
+    assert_both_native_entries(
+        r#"enum class OptF { Num(x: Double?), Single(y: Float?), Tag(n: Int?), Empty }
+value class BoxOptF(val o: OptF, val k: Int)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+fun nanFloat(zero: Float): Float = zero / zero
+
+fun main(): Unit {
+    if (!same(OptF.Num(0.0), OptF.Num(-0.0)) || OptF.Num(0.0) != OptF.Num(-0.0)) { error("Double -0.0") }
+    if (!same(OptF.Num(null), OptF.Num(null)) || same(OptF.Num(null), OptF.Num(0.0))) { error("Double null") }
+    if (same(OptF.Num(nanDouble(0.0)), OptF.Num(nanDouble(0.0))) || !different(OptF.Num(nanDouble(0.0)), OptF.Num(nanDouble(0.0)))) { error("Double NaN") }
+    if (!same(OptF.Single(0f), OptF.Single(-0f)) || same(OptF.Single(null), OptF.Single(0f))) { error("Float") }
+    if (same(OptF.Single(nanFloat(0f)), OptF.Single(nanFloat(0f)))) { error("Float NaN") }
+    if (!same(OptF.Tag(null), OptF.Tag(null)) || !same(OptF.Tag(7), OptF.Tag(7)) || same(OptF.Tag(null), OptF.Tag(7))) { error("Int?") }
+    if (same(OptF.Num(null), OptF.Empty) || same(OptF.Num(null), OptF.Tag(null))) { error("tag") }
+    val b1 = BoxOptF(OptF.Num(0.0), 1)
+    val b2 = BoxOptF(OptF.Num(-0.0), 1)
+    val b3 = BoxOptF(OptF.Num(null), 1)
+    if (!same(b1, b2) || same(b1, b3) || same(b1, BoxOptF(OptF.Num(0.0), 2))) { error("embedded") }
+    println("nullable enum payloads")
+}
+"#,
+        b"nullable enum payloads\n",
+    );
+}

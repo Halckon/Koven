@@ -92,6 +92,10 @@ impl Checker<'_, '_> {
                     self.unit(payload)
                         || self.nullable_scalar_inner(payload)
                         || self.range_type(payload)
+                        || matches!(
+                            self.kind(payload),
+                            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
+                        )
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Err" && nullable_result_error == Some(payload))
                         || (case.name() == "Ok"
