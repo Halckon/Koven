@@ -691,3 +691,32 @@ fun main(): Unit {
 "#;
     assert_both_native_streams(source, b"-1\n-2\n7\n", b"");
 }
+
+/// 可空与非空 Copyable 值类形参（按值传递）作为安全成员链 receiver。
+#[test]
+fn safe_member_reads_nullable_copyable_value_class_parameter() {
+    let source = r#"
+value class Inner(val v: Int)
+value class Outer(val inner: Inner?)
+
+fun readOpt(o: Outer?): Int? = o?.inner?.v
+fun readNonNull(o: Outer): Int? = o?.inner?.v
+
+fun main(): Unit {
+    val o1: Outer? = null
+    val o2: Outer? = Outer(null)
+    val o3: Outer? = Outer(Inner(11))
+    val r1 = readOpt(o1)
+    val r2 = readOpt(o2)
+    val r3 = readOpt(o3)
+    val r4 = readNonNull(Outer(null))
+    val r5 = readNonNull(Outer(Inner(13)))
+    println("${r1 ?: -1}")
+    println("${r2 ?: -2}")
+    println("${r3 ?: -3}")
+    println("${r4 ?: -4}")
+    println("${r5 ?: -5}")
+}
+"#;
+    assert_both_native_streams(source, b"-1\n-2\n11\n-4\n13\n", b"");
+}

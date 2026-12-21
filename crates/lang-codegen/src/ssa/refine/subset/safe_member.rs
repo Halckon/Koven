@@ -67,6 +67,9 @@ impl Checker<'_, '_> {
                     self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                 } else {
                     self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
+                        || (self.copyability_of(receiver_type) == Copyability::Copyable
+                            && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                            && self.value_class(inner_type))
                 }
             });
         // 调用临时值（含非空调用、构造调用、方法调用与链式 `?.`）均可作 receiver：

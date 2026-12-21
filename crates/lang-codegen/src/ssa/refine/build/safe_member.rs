@@ -130,6 +130,20 @@ impl Builder<'_, '_> {
             return Ok(Some(Lowered::Value(wrapped)));
         }
 
+        let owner = if !non_null
+            && !self.move_only(receiver_type)
+            && self.is_value_class(inner_type)
+            && matches!(self.body.slots[owner.0], EntityType::Loan { .. })
+        {
+            let target = self.ssa_type(receiver_type, span)?;
+            self.value(
+                ROp::ReadLoan { loan: owner },
+                EntityType::Value(target),
+                span,
+            )?
+        } else {
+            owner
+        };
         let result = self.body.slot(EntityType::Value(nullable));
         let present = self.body.block();
         let absent = self.body.block();
@@ -181,7 +195,10 @@ impl Builder<'_, '_> {
         match self.bindings.get(&symbol) {
             Some(owner) => Ok(*owner),
             None if non_null
-                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) =>
+                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
+                || (self.is_value_class(inner_type)
+                    && !self.move_only(inner_type)
+                    && self.borrowed.contains_key(&symbol)) =>
             {
                 self.borrowed
                     .get(&symbol)
