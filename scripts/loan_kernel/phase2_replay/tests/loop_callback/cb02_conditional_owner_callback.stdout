@@ -1,0 +1,25 @@
+callback 0
+continue
+drop 0
+transfer
+drop 1
+tail
+callback 2
+tail
+drop 2
+transfer
+drop 3
+tail
+reverse
+callback 0
+tail
+drop 0
+transfer
+drop 1
+tail
+callback 2
+continue
+drop 2
+transfer
+drop 3
+tail

@@ -5,8 +5,8 @@
 //! `&node` 替换整个 handle）。标志只改可写性，不改可用性与借用冲突。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
-    Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
+    Parameter, Root, Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::check_flow;
 
@@ -26,6 +26,7 @@ fn argument(start: usize, receiver: bool) -> Argument {
             end: start + 3,
         },
         field: None,
+        element: None,
         receiver,
         name: None,
     }
@@ -190,8 +191,9 @@ fn only_call_arguments_carry_the_receiver_flag() {
             }],
             vec![
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
-                    exclusive: false,
+                    kind: BorrowKind::Shared,
                     source: argument(22, receiver),
                 },
                 Op::BorrowClose(0),

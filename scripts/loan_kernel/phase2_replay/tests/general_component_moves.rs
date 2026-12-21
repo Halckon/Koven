@@ -107,6 +107,46 @@ fn component_moves_are_rejected_by_component_and_root() {
 }
 
 #[test]
+fn element_unavailability_points_to_the_root_but_conflicts_cover_the_index() {
+    let head = "fun f() { var xs = mutableListOf(R(1)); ";
+    for (body, code, marked) in [
+        (
+            "eatx(xs); borrow val b = xs[0]; lookr(b)",
+            "LOAN_UNAVAILABLE",
+            "xs",
+        ),
+        (
+            "eatx(xs); val b = xs[0]; lookr(b)",
+            "MOVE_UNAVAILABLE",
+            "xs",
+        ),
+        // L0135：闭包持有独占借用，冲突发生在元素读取处。
+        (
+            "val g = { xs = mutableListOf(R(1)) }; borrow val b = xs[0]; g(); lookr(b)",
+            "LOAN_CONFLICT",
+            "xs[0]",
+        ),
+        ("val b = xs[0]; lookr(b)", "MOVE_ELEMENT", "xs[0]"),
+        ("borrow val b = xs[0]; lookr(b)", "MOVE_ELEMENT", "xs[0]"),
+    ] {
+        let source = format!("{PRE}{head}{body} }}\n");
+        let start = source.rfind("xs[0]").unwrap();
+        let projection = project(&source, "f").unwrap_or_else(|err| panic!("{body}: {err}"));
+        let Err(Failure::Reject {
+            code: actual, span, ..
+        }) = projection.check()
+        else {
+            panic!("应拒绝元素读取或移出：{body}");
+        };
+        assert_eq!(
+            (actual, span.start, span.end),
+            (code, start, start + marked.len()),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn an_unavailable_or_borrowed_root_is_reported_first() {
     for (function, expected) in [
         // L0131 "r"、"s"、"xs"：根已移出（含条件移出）。

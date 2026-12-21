@@ -1,10 +1,4 @@
 {
   "version": 1,
-  "limitations": [
-    {
-      "id": "map-captured-counter",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "4 6 2\n"
-    }
-  ]
+  "limitations": []
 }

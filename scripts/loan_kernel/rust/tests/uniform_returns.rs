@@ -68,6 +68,7 @@ fn call(callee: usize, local: usize) -> Op {
             local,
             span: SITE,
             field: None,
+            element: None,
             receiver: false,
             name: None,
         }],

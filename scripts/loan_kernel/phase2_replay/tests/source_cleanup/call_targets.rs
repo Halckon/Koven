@@ -116,6 +116,22 @@ fn swapping_the_true_and_false_successors_cannot_reverse_the_condition_for_a_cal
 }
 
 #[test]
+fn an_element_move_cannot_stand_in_for_a_whole_resource_handoff() {
+    use lang_frontend_kernel::input::ElementIndex;
+    let mut candidate = cleanup_input::project_source(SOURCE, "atJoin").unwrap();
+    let Op::CallUnit { arguments, .. } = &mut candidate.input.blocks[3].statements[0].op else {
+        panic!("expected a direct source call")
+    };
+    let arg = &mut arguments[0];
+    arg.element = Some(ElementIndex::Unknown);
+    let mut name = arg.span;
+    name.end = name.start + 1;
+    arg.name = Some(name);
+    // 独立来源核对本身就应拒绝，不能依赖后续清理图的准入限制。
+    assert!(candidate.verify().is_err());
+}
+
+#[test]
 fn matching_a_callee_still_requires_its_own_mode_and_the_resolved_root_operand() {
     use lang_frontend_kernel::input::Mode;
     for change in ["mode", "different-roots", "operand-anchor"] {

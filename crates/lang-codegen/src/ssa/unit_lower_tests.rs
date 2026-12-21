@@ -2,7 +2,7 @@ use crate::test_support::diagnostics::assert_text_eq;
 use lang_frontend::{
     name_resolution::SourceUnitInput,
     ownership_checking::{UnitDropPoint, UnitDropTarget},
-    source::SourceMap,
+    source::{SourceId, SourceMap},
     type_checking::standard_environments,
 };
 
@@ -82,6 +82,126 @@ fn lowers_cross_package_generic_alias_call_to_deterministic_verified_ssa() {
             .count(),
         1
     );
+}
+
+mod direct_resource_abi;
+
+fn for_each_abi01_order(
+    entry: &str,
+    mut check: impl FnMut(&SourceMap, &[SourceUnitInput<'_>], [SourceId; 2]),
+) {
+    let mut sources = SourceMap::new();
+    let (app_id, app) = parsed(&mut sources, "app/Entry.ko", entry);
+    let (left_id, left) = parsed(
+        &mut sources,
+        "left/Dispatch.ko",
+        include_str!("../../tests/fixtures/abi01_same_basename_generics/left-src/left/Dispatch.ko"),
+    );
+    let (right_id, right) = parsed(
+        &mut sources,
+        "right/Dispatch.ko",
+        include_str!(
+            "../../tests/fixtures/abi01_same_basename_generics/right-src/right/Dispatch.ko"
+        ),
+    );
+    let inputs = [
+        SourceUnitInput::new("app-src", "app/Entry.ko", app_id, &app),
+        SourceUnitInput::new("left-src", "left/Dispatch.ko", left_id, &left),
+        SourceUnitInput::new("right-src", "right/Dispatch.ko", right_id, &right),
+    ];
+    for order in [inputs, [inputs[2], inputs[1], inputs[0]]] {
+        check(&sources, &order, [left_id, right_id]);
+    }
+}
+
+#[test]
+fn same_basename_generic_calls_keep_targets_and_value_abi_in_both_unit_orders() {
+    use super::model::{EntityType, SsaTypeKind};
+    use crate::abi::{ArgumentAbi, CallResult, CallSitePlan, FnAbiPlan, ParamAbi, ResultAbi};
+
+    let (environment, types) = standard_environments();
+    let entry =
+        include_str!("../../tests/fixtures/abi01_same_basename_generics/app-src/app/Entry.ko");
+    for_each_abi01_order(entry, |sources, order, [left_id, right_id]| {
+        let (names, typed, owned) = analyze(sources, order, &environment, &types);
+        let main = declaration(&names, "app", "main");
+        let (lowered, routed) = super::refine::observe_routing(|| {
+            lower_scalar_unit_with_entry(sources, order, &names, &types, &typed, &owned, main)
+        });
+        let (program, entry) = lowered.expect("valid generic calls");
+        super::verify::verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let caller = module.function(entry).unwrap();
+        // A set of four instances would still pass if the two same-width callees were swapped.
+        let mut calls = Vec::new();
+        for row in &caller.instructions {
+            let Operation::DirectCall {
+                callee,
+                receiver,
+                arguments,
+            } = &row.operation
+            else {
+                continue;
+            };
+            assert!(receiver.is_none());
+            let target = module.function(*callee).unwrap();
+            assert!(routed.contains(&target.name));
+            let Ok(abi) = FnAbiPlan::koven_native(module, target) else {
+                panic!("verified target has a native ABI");
+            };
+            let ([ParamAbi::Value { entity, ty }], ResultAbi::Value(ret)) =
+                (abi.parameters.as_slice(), abi.result)
+            else {
+                panic!("one direct value parameter and result");
+            };
+            assert_eq!(target.blocks[0].parameters, [EntityId::Value(*entity)]);
+            assert_eq!(*ty, ret);
+            let Some(SsaTypeKind::Integer { bits, signed: true }) = module.type_kind(*ty) else {
+                panic!("signed Int or Long");
+            };
+            let ([EntityId::Value(arg)], [EntityId::Value(out)]) =
+                (arguments.as_slice(), row.results.as_slice())
+            else {
+                panic!("one actual value and result");
+            };
+            let Ok(call) = CallSitePlan::direct(&abi, arguments, &[*out]) else {
+                panic!("matching direct call");
+            };
+            assert!(matches!(call.operands().next(), Some(Ok(ArgumentAbi::Value(v))) if v == *arg));
+            assert!(matches!(call.result, CallResult::Value(v) if v == *out));
+            assert_eq!(
+                caller.entity(EntityId::Value(*out)).unwrap().ty,
+                EntityType::Value(ret)
+            );
+            let input = caller.entity(EntityId::Value(*arg)).unwrap();
+            assert_eq!(input.ty, EntityType::Value(*ty));
+            let Definition::InstructionResult { instruction, .. } = input.definition else {
+                panic!("argument is a literal");
+            };
+            let Operation::Constant(ScalarConstant::Integer(value)) =
+                caller.instruction(instruction).unwrap().operation
+            else {
+                panic!("integer argument");
+            };
+            let site = sources.slice(row.origin.span()).unwrap();
+            calls.push((site, target.origin.span().source_id(), *bits, value));
+        }
+        assert_eq!(
+            calls,
+            [
+                ("fromLeft<Int>(17)", left_id, 32, 17),
+                ("fromRight<Int>(23)", right_id, 32, 23),
+                ("fromRight<Long>(4294967297L)", right_id, 64, 4_294_967_297),
+                ("fromLeft<Long>(8589934593L)", left_id, 64, 8_589_934_593),
+            ]
+        );
+        super::range_lowering_tests::local_control::support::run_unmodified(
+            &program,
+            entry,
+            "abi01",
+            include_bytes!("../../tests/fixtures/abi01_same_basename_generics/expected.stdout"),
+        );
+    });
 }
 
 #[test]

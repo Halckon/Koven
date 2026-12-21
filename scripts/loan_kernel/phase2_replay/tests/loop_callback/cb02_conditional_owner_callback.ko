@@ -1,0 +1,30 @@
+class Ticket(val generation: Int) {
+    deinit() { println("drop ${this.generation}") }
+}
+
+fun consumeTicket(own item: Ticket): Unit { println("transfer") }
+fun observeTicket(item: Ticket): Unit { println("callback ${item.generation}") }
+fun invokeTicket(action: () -> Unit): Unit { val used = action() }
+
+fun runTickets(jumpAt: Int): Unit {
+    var slot = 0
+    var transfer = false
+    while (slot < 4) {
+        val item = Ticket(slot)
+        if (transfer) {
+            consumeTicket(item)
+        } else {
+            val used = invokeTicket({ observeTicket(item) })
+        }
+        transfer = !transfer
+        slot = slot + 1
+        if (slot == jumpAt) { println("continue"); continue }
+        println("tail")
+    }
+}
+
+fun main(): Unit {
+    runTickets(1)
+    println("reverse")
+    runTickets(3)
+}

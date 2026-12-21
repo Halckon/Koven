@@ -34,6 +34,7 @@ impl<'a> Facts<'a> {
                 local,
                 span: bytes(self.expression(expr)?.span()),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             });

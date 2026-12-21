@@ -19,7 +19,9 @@ mod field_arg;
 mod intrinsic;
 mod lambda_body;
 mod producer;
+mod query;
 mod reservation;
+mod selection;
 mod unselected;
 mod verdict;
 mod write;
@@ -40,22 +42,39 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Argument, Block, BlockId, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
     Statement as Step, TypeClass,
 };
 use source::{Source, bytes, type_class};
 
 /// 投影结果：函数体的内核输入、各 lambda 体单独的内核输入（闭包捕获 L3），以及被跟踪的槽数
 /// （为 0 时投影不含任何所有权效果）。输入不直接暴露，只经 [`Projection::check`] 合并判定：只检查
-/// 外层会漏掉 lambda 体内的拒绝。
+/// 外层会漏掉 lambda 体内的拒绝及返回来源错误。
 pub struct Projection {
     input: Input,
+    /// 已证明的二选一返回位置与借用闭包形成位置。
+    selected_escape: Option<(Span, Span)>,
+    /// 同一操作在两个选择分支上分别得到的完整拒绝，按选臂顺序排列。
+    selected_conflicts: Option<Box<[lang_frontend_kernel::Failure; 2]>>,
+    /// 仅保留可达出口的借用返回来源错误。
+    return_errors: Vec<ReturnError>,
     /// 直接嵌套的 lambda 体，带该 lambda 表达式的源码区间与形成处词法外层的循环头（见 `check`）。
     lambdas: Vec<Lambda>,
     /// 各循环的（循环头，循环体入口），交给内核界定循环条件（SPEC-1006）。
     bodies: Vec<(BlockId, BlockId)>,
+    /// 持有借用时的整根替换，按右值求值完成的次序登记目标名与右值区间。
+    replacements: Vec<(Span, Span)>,
+    /// 仅在下标正常完成后复核的字段根、右方括号和完整下标区间。
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
+}
+
+/// 返回来源错误发生在循环体首轮，前端因此跳过所在循环的回边检查。
+struct ReturnError {
+    block: BlockId,
+    loops: Vec<BlockId>,
+    failure: lang_frontend_kernel::Failure,
 }
 
 /// 名称解析到的值来源。
@@ -112,6 +131,7 @@ struct Builder<'a> {
     copyable_borrows: Vec<UnitSymbolId>,
     /// 值携带借用捕获的局部（Guide 07 borrowed closure 及捕获它的 move closure，见 `escape`）。
     borrowed_closures: Vec<UnitSymbolId>,
+    selection: Option<selection::Selection>,
     callees: Vec<Vec<Parameter>>,
     blocks: Vec<Block>,
     current: BlockId,
@@ -122,8 +142,16 @@ struct Builder<'a> {
     enclosing_loop: bool,
     /// 借用返回函数的来源合同；为 None 时返回值整值交付。
     borrow_return: Option<borrow_return::BorrowReturn>,
+    /// 借用返回函数中，已由同轮初值事实证明独立持有值的局部槽。
+    proven_owned_locals: Vec<LocalId>,
+    /// 借用返回来源错误及所在块，待 CFG 完整后去除不可达出口。
+    return_errors: Vec<ReturnError>,
     /// 已证明来源的那个返回借用调用；其余借用结果调用都在范围外。
     allowed_borrow_call: Option<crate::ast::ExpressionId>,
+    /// 选择闭包体内经借用局部声明核验的真实初始化调用，使用去括号的同轮身份。
+    bound_borrow_calls: Option<Vec<ExpressionId>>,
+    /// 正在求值的普通借用返回调用的已解析根，实参需逐项保留读取位置。
+    return_call_root: Option<LocalId>,
     /// 函数体是否满足前端借用调用实参的直线条件（无 if、when、return、二元运算与循环）。
     straight: bool,
     /// The direct Map relay excludes lambda shapes even with straight-line bodies.
@@ -145,6 +173,8 @@ struct Builder<'a> {
     owned_captures: Vec<LocalId>,
     /// 已降级循环的（循环头，循环体入口）（SPEC-1006）。
     loop_bodies: Vec<(BlockId, BlockId)>,
+    replacements: Vec<(Span, Span)>,
+    field_reads: Vec<(LocalId, Span, Span)>,
     /// 同一调用中经成员折算为整根共享保留、正被后续操作数触及的根（SPEC-1005）：操作数求值期间对它们
     /// 只能共享使用，其余使用记为范围外（见 `push`）。
     shared_only: Vec<LocalId>,
@@ -160,7 +190,7 @@ struct PendingCall {
     late_receiver: bool,
     /// 晚检查的 receiver 产生的操作数个数（0 或 1），跳转时不在部分调用中。
     skip: usize,
-    /// 当前操作数求值期间开启的隐藏共享借用。
+    /// 当前操作数求值期间开启的隐藏共享借用和接收者保留。
     held: Vec<lang_frontend_kernel::input::BorrowId>,
     parameters: Vec<Parameter>,
     arguments: Vec<lang_frontend_kernel::input::Argument>,
@@ -244,7 +274,9 @@ pub fn project_function(
         builder.parameters = builder.locals.len();
         match body {
             Some(Ok(block)) => {
-                builder.statements(builder.src.block(block)?, false)?;
+                let elements = builder.src.block(block)?;
+                builder.selection = builder.find_selection(elements, decl)?;
+                builder.statements(elements, false)?;
                 builder.close_loans(0);
             }
             Some(Err(expression)) => {
@@ -279,6 +311,7 @@ impl<'a> Builder<'a> {
             borrowed: Vec::new(),
             copyable_borrows: Vec::new(),
             borrowed_closures: Vec::new(),
+            selection: None,
             callees: Vec::new(),
             blocks: Vec::new(),
             current: 0,
@@ -287,7 +320,11 @@ impl<'a> Builder<'a> {
             enclosing_loop: false,
             pending: Vec::new(),
             borrow_return: None,
+            proven_owned_locals: Vec::new(),
+            return_errors: Vec::new(),
             allowed_borrow_call: None,
+            bound_borrow_calls: None,
+            return_call_root: None,
             straight: false,
             map_argument_straight: false,
             inout_parameters: Vec::new(),
@@ -298,9 +335,11 @@ impl<'a> Builder<'a> {
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
             loop_bodies: Vec::new(),
+            replacements: Vec::new(),
+            field_reads: Vec::new(),
             shared_only: Vec::new(),
         };
-        (builder.straight, builder.map_argument_straight) = builder.straight_function();
+        (builder.straight, builder.map_argument_straight) = builder.straight_function(false)?;
         builder.exclusive_copyables = builder.exclusive_names()?;
         Ok(builder)
     }
@@ -379,7 +418,9 @@ impl<'a> Builder<'a> {
         // lambda 体的槽同样是本函数的所有权效果。
         let tracked =
             self.locals.len() + lambdas.iter().map(|l| l.projection.tracked).sum::<usize>();
-        Ok(Projection {
+        let mut projection = Projection {
+            selected_escape: self.selection.and_then(|s| s.escape),
+            selected_conflicts: None,
             input: Input {
                 source_len: self.text.len(),
                 types: self.types,
@@ -389,9 +430,20 @@ impl<'a> Builder<'a> {
                 blocks: self.blocks,
             },
             lambdas,
+            return_errors: self
+                .return_errors
+                .into_iter()
+                .filter(|error| reachable[error.block])
+                .collect(),
             bodies: self.loop_bodies,
+            replacements: self.replacements,
+            field_reads: self.field_reads,
             tracked,
-        })
+        };
+        if let Some(choice) = self.selection {
+            choice.prove_diagnostic_origin(&mut projection, &self.loans)?;
+        }
+        Ok(projection)
     }
 }
 
@@ -412,6 +464,11 @@ fn reachable_blocks(blocks: &[Block]) -> Vec<bool> {
     seen
 }
 
+/// 字段复制与失败的字段、元素移出都不交付整根。
+fn takes_whole_root(parameter: &Parameter, argument: &Argument) -> bool {
+    parameter.mode == Mode::Own && argument.field.is_none() && argument.element.is_none()
+}
+
 impl Builder<'_> {
     fn block(&mut self) -> BlockId {
         self.blocks.push(Block {
@@ -425,6 +482,7 @@ impl Builder<'_> {
     fn push(&mut self, op: Op, span: Span) {
         let consumed = match &op {
             Op::Move(local)
+            | Op::MoveCapture(local)
             | Op::Transfer { from: local, .. }
             | Op::BindOwn { from: local, .. } => vec![*local],
             // 两个操作数按源码次序排列，不区分哪个是 Own：一并计入，只会更保守。
@@ -435,10 +493,7 @@ impl Builder<'_> {
             } => arguments
                 .iter()
                 .zip(&self.callees[*callee])
-                // 带字段的 Own 实参是复制，不是移出。
-                .filter(|(argument, parameter)| {
-                    parameter.mode == Mode::Own && argument.field.is_none()
-                })
+                .filter(|(argument, parameter)| takes_whole_root(parameter, argument))
                 .map(|(argument, _)| argument.local)
                 .collect(),
             _ => Vec::new(),
@@ -450,43 +505,13 @@ impl Builder<'_> {
         {
             self.fault = Some("general: lambda moves out of an owned capture");
         }
-        if self.touches_shared_only(&op) {
+        if self.exceeds_shared_use(&op, &self.shared_only) {
             self.fault = Some("general: operand touches a root reserved by the same call");
         }
-        self.blocks[self.current].statements.push(Step { op, span });
-    }
-
-    /// `op` 是否以共享使用之外的方式触及 `shared_only` 中的根：只有 Shared 实参、按值复制的字段实参
-    /// 与非独占借用算共享使用（SPEC-1005）。
-    fn touches_shared_only(&self, op: &Op) -> bool {
-        let guarded = |local: &LocalId| self.shared_only.contains(local);
-        match op {
-            Op::CallUnit {
-                callee, arguments, ..
-            } => arguments
-                .iter()
-                .zip(&self.callees[*callee])
-                .any(|(argument, parameter)| {
-                    guarded(&argument.local)
-                        && !(parameter.mode == Mode::Shared
-                            || parameter.mode == Mode::Own && argument.field.is_some())
-                }),
-            Op::BorrowOpen {
-                source, exclusive, ..
-            } => *exclusive && guarded(&source.local),
-            Op::BorrowUse(_) | Op::BorrowClose(_) | Op::StorageLive(_) | Op::StorageDead(_) => {
-                false
-            }
-            Op::Init(local) | Op::ReplaceFresh(local) | Op::Move(local) => guarded(local),
-            Op::ReplaceFrom { source, to } => guarded(&source.local) || guarded(to),
-            Op::Transfer { from, to } | Op::BindOwn { from, to } => guarded(from) || guarded(to),
-            Op::CallSharedFieldOwn { arguments, .. } => {
-                arguments.iter().any(|argument| guarded(&argument.local))
-            }
-            Op::ThreadCapture { .. } => false,
-            Op::Write(argument) | Op::Escape(argument) => guarded(&argument.local),
-            Op::MoveComponent { place, .. } => guarded(&place.local),
+        if self.uses_closed_capture(&op) {
+            self.fault = Some("general: reachable use after closure hold ended");
         }
+        self.blocks[self.current].statements.push(Step { op, span });
     }
 
     /// 以 `edge` 结束当前块，并转入一个新块；跳转之后的语句落在不可达块中。
@@ -593,8 +618,20 @@ impl Builder<'_> {
 
     /// 读取跟踪槽：投影成单形参 Shared 调用，使内核检查其可用性。
     fn read(&mut self, local: LocalId, span: Span) {
+        self.read_root(Argument {
+            local,
+            span,
+            field: None,
+            element: None,
+            receiver: false,
+            name: None,
+        });
+    }
+
+    /// 元素共享读取同时保留整个下标表达式及根名，供冲突与不可用诊断分别使用。
+    fn read_root(&mut self, place: Argument) {
         self.callees.push(vec![Parameter {
-            ty: self.locals[local].ty,
+            ty: self.locals[place.local].ty,
             mode: Mode::Shared,
         }]);
         let callee = self.callees.len() - 1;
@@ -602,15 +639,9 @@ impl Builder<'_> {
             Op::CallUnit {
                 reserved_receiver: false,
                 callee,
-                arguments: vec![lang_frontend_kernel::input::Argument {
-                    local,
-                    span,
-                    field: None,
-                    receiver: false,
-                    name: None,
-                }],
+                arguments: vec![place],
             },
-            span,
+            place.span,
         );
     }
 
@@ -714,16 +745,7 @@ impl Builder<'_> {
             }
             Statement::While {
                 condition, body, ..
-            } => {
-                let header = self.block();
-                self.finish(Edge::Goto(header));
-                self.current = header;
-                // 条件每轮都求值，属于循环内（分量移出等闸门据此报告范围外）。
-                let outer = std::mem::replace(&mut self.enclosing_loop, true);
-                self.read_expr(*condition)?;
-                self.enclosing_loop = outer;
-                self.looped(header, *body, None)
-            }
+            } => self.while_loop(*condition, *body),
             Statement::For {
                 binding,
                 source,
@@ -739,7 +761,7 @@ impl Builder<'_> {
                 let header = self.block();
                 self.finish(Edge::Goto(header));
                 self.current = header;
-                self.looped(header, *body, provider)
+                self.looped(header, *body, true, provider)
             }
             Statement::Loop { body, .. } => {
                 let header = self.block();
@@ -789,12 +811,13 @@ impl Builder<'_> {
         Ok(false)
     }
 
-    /// 当前块是循环头：分出循环体与出口，循环体末尾回到头部。带 source 借用时，正常耗尽
+    /// 条件已求值，分出循环体与出口。带 source 借用时，正常耗尽
     /// 经单独的块结束它再到出口，`break` 自行结束后直达出口，两条路径不会重复关闭。
     fn looped(
         &mut self,
         header: BlockId,
         body: StatementId,
+        can_skip: bool,
         provider: Option<lang_frontend_kernel::input::BorrowId>,
     ) -> Result<(), String> {
         let entry = self.block();
@@ -804,7 +827,11 @@ impl Builder<'_> {
         } else {
             exit
         };
-        self.finish(Edge::Branch(entry, done));
+        self.finish(if can_skip {
+            Edge::Branch(entry, done)
+        } else {
+            Edge::Goto(entry)
+        });
         self.current = entry;
         self.loop_bodies.push((header, entry));
         self.loops.push(Loop {
@@ -875,10 +902,10 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_))
+        if let crate::parser::VariableKind::BorrowVal(borrow_span) = kind
             && !self.borrows_a_move_only_element(symbol, *initializer)?
         {
-            return self.declare_borrow(symbol, *initializer, span);
+            return self.declare_borrow(symbol, *initializer, bytes(*borrow_span), span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {
@@ -898,8 +925,11 @@ impl Builder<'_> {
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
             && self.project_case_initializer(*initializer, class.0)?)
-            || self.reject_component_move(*initializer)?
-        {
+            || if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                self.reject_borrow_element_move(*initializer)?
+            } else {
+                self.reject_component_move(*initializer)?
+            } {
             Val::Other
         } else {
             self.value(*initializer)?
@@ -921,7 +951,13 @@ impl Builder<'_> {
                 self.consume_loan(loan, *initializer, at)?;
                 self.push(Op::Init(local), span);
             }
-            Val::Other => self.push(Op::Init(local), span),
+            Val::Other => {
+                self.push(Op::Init(local), span);
+                // 借用局部的元素移出等拒绝路径也可能建槽，不作为自有来源。
+                if !matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                    self.record_owned_local(local, class.0, *initializer)?;
+                }
+            }
         }
         Ok(())
     }

@@ -17,7 +17,7 @@
 | 语言语义变更 | 是（Guide v0.87） |
 | 开发分支 | `codex/net1-tcp`（PR #887 合入 36d2ff488）；`codex/net1-followup`（PR #889 合入 c03280185）；`feature/spec-0971-macos-leaks`（macOS 独立泄漏证据） |
 
-前置 Spec 链接：[SPEC-0927](../../specs/active/0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
+前置 Spec 链接：[SPEC-0927](0927-net0-socket-owner-adapter.md)（NET0 owner、release token 与适配层）、
 [SPEC-0932](0932-refine-result-class-and-field-reborrow.md)（C7 MoveOnly Result 的 `?`、C8 借用字段交给受信任入口）、
 [SPEC-0933](0933-conditional-resource-result-propagation.md)（条件消费资源接收者与 Result 错误退出）、
 [SPEC-0943](0943-conditional-resource-observation.md)（C1 条件消费前的资源获取与可失败借用观察）、

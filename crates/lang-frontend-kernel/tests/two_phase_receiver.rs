@@ -39,6 +39,7 @@ fn arg(index: usize, place: Option<usize>, mode: Mode) -> (Argument, Parameter) 
                 end: start + 3,
             },
             field: place.map(field),
+            element: None,
             receiver: false,
             name: None,
         },
@@ -171,6 +172,14 @@ fn an_activated_receiver_conflicts_with_live_argument_loans() {
             "{argument:?}"
         );
     }
+}
+
+#[test]
+fn a_move_from_an_inout_receiver_conflicts_with_its_reservation_first() {
+    // h.eat(h) 的实参在激活之前尝试移出，先于 Inout 形参本身的移出限制。
+    let mut flow = call(true, vec![receiver(), arg(1, None, Mode::Own)]);
+    flow.locals[0].root = Root::Exclusive;
+    assert_eq!(verdict(flow), Some(("LOAN_CONFLICT", 15, Some(11))));
 }
 
 #[test]
