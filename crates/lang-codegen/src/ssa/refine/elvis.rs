@@ -335,8 +335,7 @@ pub(super) fn copyable_value_join(
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
             }
-            if scalar_fallback
-                && scalar
+            if scalar
                 && inputs.typed.integer_operation(at(source)).is_some_and(|op| {
                     let simple_operand = |operand: UnitExpressionId| {
                         operand.source_unit() == inputs.source_unit
