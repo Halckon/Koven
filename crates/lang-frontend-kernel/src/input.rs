@@ -37,12 +37,18 @@ pub enum TypeClass {
 pub struct Local {
     /// 局部类型，下标指向 `Input::types`。
     pub ty: usize,
-    /// 是否声明为可变，决定整值替换与整根可写访问是否允许。
+    /// 声明的可变性。共享捕获保留外层可变性以区分错误，但体内不能替换。
     pub mutable: bool,
     /// 根槽从入口开放；显式寿命槽由 StorageLive 开启、StorageDead 关闭。
     pub scoped: bool,
     /// 局部作为 place 根的能力，见 [`Root`]。
     pub root: Root,
+}
+
+impl Local {
+    pub(crate) fn replaceable(&self) -> bool {
+        self.mutable && matches!(self.root, Root::Owned | Root::Exclusive)
+    }
 }
 
 /// 局部作为 place 根的能力。Inout 与 Borrow 形参槽绑定调用者的 place：入口已初始化（由宿主在入口
@@ -56,6 +62,8 @@ pub enum Root {
     Exclusive,
     /// Borrow 形参槽：只能共享使用，不可变。
     Shared,
+    /// 只读捕获及受限访问的代理槽。写入原本可写的 place 报 L0135，原本不可写报 L0134。
+    Captured,
 }
 
 /// Phase 2 已解析的形参传递模式。
@@ -67,6 +75,19 @@ pub enum Mode {
     Inout,
     /// 按值接收形参（Own）。
     Own,
+}
+
+/// 跨语句持有的来源。两阶段预留与迭代来源允许共享读取，移出时先检查冲突。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BorrowKind {
+    /// 普通共享持有，含较早的 Borrow 实参对嵌套求值的保留。
+    Shared,
+    /// mutating closure 独占捕获本函数可写的自有整根。持有期间共享读取也冲突。
+    Exclusive,
+    /// 外层调用的两阶段 Inout 接收者，在嵌套实参求值期间预留整根。
+    Reserved,
+    /// 借用式 for 在循环期间保护的来源，允许整根或字段链。
+    IterationSource,
 }
 
 /// 已选值形参。类型索引属于当前中立输入，诊断区间涵盖整个形参声明。
@@ -89,7 +110,7 @@ pub struct Parameter {
     pub mode: Mode,
 }
 
-/// 已解析的一级字段声明，字段身份由声明区间 `span` 与所属类型共同确定。
+/// 已解析的字段声明，字段身份由声明区间 `span` 与所属类型共同确定。
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
     /// 所属的实例化类型与字段实例化后的类型，均为 types 中的索引。
@@ -100,10 +121,10 @@ pub struct Field {
     pub span: Span,
 }
 
-/// 调用实参所借的一级字段及其可写规则。
+/// 字段路径中的一级及其可写规则。
 #[derive(Clone, Copy, Debug)]
 pub struct FieldPlace {
-    /// 被借用的一级字段。
+    /// 被访问的字段。
     pub field: Field,
     /// 该字段的可写规则。
     pub access: FieldAccess,
@@ -160,25 +181,53 @@ pub(crate) fn validate_field_table<F: Copy + Ord>(
     Ok(())
 }
 
-/// 已解析操作数的根局部与表达式区间；字段调用另含字段身份。
+/// 顺序容器的逻辑下标。宿主从同轮定型事实及源码交付，身份与书写形式、内存地址无关。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ElementIndex {
+    /// 已确定的逻辑值。同一调用中只有不同的已知值能分离同根的两个元素。
+    Known(i128),
+    /// 未获证明的下标，可能与同根任一元素重叠。
+    Unknown,
+}
+
+/// 已解析操作数的根局部与表达式区间；字段和元素互斥，均缺省时访问整根。
 #[derive(Clone, Copy, Debug)]
 pub struct Argument {
     /// 操作数所属的根局部。
     pub local: LocalId,
     /// 该操作数表达式在源码中的区间。
     pub span: Span,
-    /// 操作数落在的根局部一级字段；`None` 为整个根局部。只允许出现在 `CallUnit` 的 Shared 与
-    /// Inout 实参、写入与借用局部的来源上，其余操作数一律交付整根。Inout 字段的可写性按字段的
-    /// 可写规则与根判定。
+    /// 操作数落在的根局部一级字段；Inout 字段的可写性按字段的可写规则与根判定。
+    /// CallUnit 的 Own 字段按字段类型区分复制与移出尝试。移出时 `span` 与 `name` 均标在
+    /// 字段名处，按实参次序检查重叠，拒绝后保留根。
     pub field: Option<FieldPlace>,
+    /// 直接名称根的顺序容器元素。只允许 `Write` 及 `CallUnit` 的非 receiver 实参，形参类型记根类型。
+    /// 宿主须证明写入与 Inout 的容器支持元素替换。Own 仅表示尝试移出已证实不可复制的元素，
+    /// 须附根名并按实参次序检查冲突。拒绝移出不消费容器。可复制元素由宿主另作读取。
+    pub element: Option<ElementIndex>,
     /// 普通 class handle 的 Inout receiver（Guide 08）：callee 独占的是 payload，只要求根能力不是
     /// `Shared`，不要求根可变。只允许出现在调用的第一个实参上，形参为 Inout，实参为整根；其余
     /// receiver 与显式 `&handle` 不带标志，按整根可变性判定。
     pub receiver: bool,
     /// 带 `&` 标记的实参：标记之后的 place 名称区间（字段实参为字段名，元素实参为根名）。前端先在
     /// 名称处判定根可用（L0131），不可变（L0134）与冲突（L0135）才标在 `span`（`&` 起）；根不可用时
-    /// 内核报在这里，且先于不可变判定（SPEC-0976）。`None` 时一律报在 `span`。
+    /// 内核报在这里，且先于不可变判定（SPEC-0976）。元素赋值目标、元素移出与
+    /// 相应共享读取用整个 `xs[i]` 作 `span`，根名 `xs` 落在区间内。借用开启时记录冲突来源区间。
+    /// ReplaceFrom 的操作数另以此记录赋值目标名称，来源读取仍在 `span`。
     pub name: Option<Span>,
+}
+
+impl Argument {
+    /// 元素移出操作的根名在下标表达式开头。
+    pub(crate) fn element_target_root(&self) -> Option<Span> {
+        self.name.filter(|name| {
+            self.field.is_none()
+                && !self.receiver
+                && name.start == self.span.start
+                && name.start < name.end
+                && name.end < self.span.end
+        })
+    }
 }
 
 /// CFG 块内的一条所有权相关操作，由宿主从函数体投影而来。
@@ -201,6 +250,9 @@ pub enum Op {
     },
     /// 整个局部被移出，之后不可用（Copyable 局部不受影响）。
     Move(LocalId),
+    /// move 闭包形成时移出被捕获的局部（Guide 07）：与 `Move` 相同，但非拥有根报
+    /// `ILLEGAL_OWNED_CAPTURE`（前端 L0138）。只由 `check_flow` 检查。
+    MoveCapture(LocalId),
     /// 整值转移：`from` 的实例交给 `to`，`from` 随后不可用。
     Transfer {
         /// 被移出的来源局部。
@@ -236,37 +288,36 @@ pub enum Op {
         /// `Argument::receiver`（不可变 handle 的可写性）独立。
         reserved_receiver: bool,
     },
-    /// 建立借用局部：对 `source` 根（或其一级字段）的借用持续到 BorrowClose。派生借用由宿主折算到
-    /// 同一根与字段。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
-    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入；独占持有见
-    /// `exclusive`。
+    /// 建立借用局部：对 `source` 根或字段链的借用持续到 BorrowClose。派生借用由宿主折算到
+    /// 同一根与路径。共享持有期间，与之重叠的排他访问都与之冲突：整根的移动、替换、Own 或 Inout
+    /// 实参与关闭存储，以及同一字段（借整根时为任一字段）的 Inout 字段实参与字段写入。
+    /// 整根共享保留若不指定冲突来源（`source.name`），其开启冲突与后续冲突来源
+    /// 均使用整个语句区间，可用性检查仍在 `source.span`。
     BorrowOpen {
         /// 被借用的 place，根局部或其一级字段。
         borrow: BorrowId,
-        /// 是否独占持有，见上文；`false` 为共享持有。
+        /// 所借的根或字段。
         source: Argument,
-        /// 独占持有（闭包捕获提案 L0，Guide 07 mutating closure 绑定到局部）：持有期间与之重叠的一切
-        /// 访问都冲突，包括读取、复制与开启借用局部；只借本函数局部（`Root::Owned`）的整根，否则输入
-        /// 无效；要求根可写（同 Inout 实参）。
-        exclusive: bool,
+        /// 一级字段之后的声明路径，按从根到叶的次序。空路径无需分配。
+        tail: Box<[FieldPlace]>,
+        /// 宿主根据已选中的调用、循环或借用绑定提供的持有种类。
+        kind: BorrowKind,
     },
     /// 读取借用局部，要求其仍被持有；用于发现宿主过早放置的关闭。
     BorrowUse(BorrowId),
     /// 结束借用局部的持有。终止点由宿主按前端规则放置，内核只校验开闭序列。
     BorrowClose(BorrowId),
-    /// 对根的一级字段（任意类型，SPEC-1007）或 Copyable 根整值的一次写入：瞬时独占访问，要求可写、
-    /// 与持有中的借用局部无冲突、根可用，不改变可用性。字段的可写性同 Inout 字段实参；整值按根
-    /// 是否可变。移动专属字段的新值由宿主先行移入，旧值的回收不影响判定（分量不单独移出）。不带
-    /// receiver 标志。只由 `check_flow` 检查。
+    /// 对一级字段、顺序容器元素或 Copyable 根整值的瞬时独占写入。不带 receiver 标志。
+    /// 宿主先行投影右值，语句区间覆盖整个赋值。元素目标须提供根名，先检查根可用性。
+    /// 可写性同 Inout 实参，写入与持有中借用不能冲突，不改变根的可用性。只由 `check_flow` 检查。
     Write(Argument),
-    /// 从移动专属聚合中移出分量（字段或元素）的尝试（剩余分组 6）。Guide 08、12 禁止部分移动：先判定
-    /// 与持有中借用局部的冲突（前端 L0135），再要求根可用（L0131），最后拒绝：元素报 MOVE_ELEMENT
-    /// （L0136，不论根），Inout 与 Borrow 根的字段报 MOVE_BORROWED（L0133），拥有根的字段报
-    /// MOVE_COMPONENT（L0132）。被拒绝的移出视为未发生，不改变可用性。`place.field` 只标出一级字段的
-    /// 身份供冲突判定，未逐项投影的成员链按整根给出。只由 `check_flow` 检查。
+    /// 从移动专属聚合中移出字段或元素的尝试。借用根字段先查移出权限，两阶段预留与迭代来源
+    /// 仍使重叠冲突优先。移出失败不改变可用性。只由 `check_flow` 检查。
     MoveComponent {
         /// 被移出分量的 place；`place.field` 仅标出一级字段身份。
         place: Argument,
+        /// 一级字段之后的声明路径，用于和持有中的字段链比较前缀。
+        tail: Box<[FieldPlace]>,
         /// 分量是否为元素（而非字段）。
         element: bool,
     },

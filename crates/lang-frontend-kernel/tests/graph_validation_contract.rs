@@ -62,6 +62,7 @@ fn arg(local: usize, span: Span) -> Argument {
     Argument {
         local,
         field: None,
+        element: None,
         span,
         receiver: false,
         name: None,
@@ -83,7 +84,7 @@ fn root_capability_matrix_enforces_mutability_and_scope_rules() {
                 let expected_invalid = match root {
                     Root::Owned => false,
                     Root::Exclusive => !mutable || scoped,
-                    Root::Shared => mutable || scoped,
+                    Root::Shared | Root::Captured => mutable || scoped,
                 };
                 let res = validate(input);
                 if expected_invalid {
@@ -417,6 +418,7 @@ fn write_component_escape_and_duplicate_field_access_contracts() {
     bad_elem.blocks[0].statements.push(Statement {
         op: Op::MoveComponent {
             place: p,
+            tail: Box::new([]),
             element: true,
         },
         span: S,

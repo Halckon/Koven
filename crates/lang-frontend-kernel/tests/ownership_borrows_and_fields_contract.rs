@@ -4,8 +4,8 @@
 
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter, Root,
-    Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op,
+    Parameter, Root, Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::check_flow;
 
@@ -18,6 +18,7 @@ fn whole(local: usize, span: Span) -> Argument {
         local,
         span,
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }
@@ -28,6 +29,7 @@ fn field_arg(local: usize, field: Field, access: FieldAccess, span: Span) -> Arg
         local,
         span,
         field: Some(FieldPlace { field, access }),
+        element: None,
         receiver: false,
         name: None,
     }
@@ -83,7 +85,8 @@ fn disjoint_field_shared_borrows_allow_sibling_writes_but_block_same_field_write
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source: field_arg(0, f_a, FieldAccess::Inline, sp(10, 14)),
-                    exclusive: false,
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
                 },
                 span: sp(10, 14),
             },
@@ -116,7 +119,8 @@ fn disjoint_field_shared_borrows_allow_sibling_writes_but_block_same_field_write
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source: field_arg(0, f_a, FieldAccess::Inline, sp(10, 14)),
-                    exclusive: false,
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
                 },
                 span: sp(10, 14),
             },
@@ -179,7 +183,8 @@ fn exclusive_borrow_conflicts_with_shared_call_write_and_replace_until_closed() 
                     op: Op::BorrowOpen {
                         borrow: 0,
                         source: whole(0, sp(10, 14)),
-                        exclusive: true,
+                        tail: Box::new([]),
+                    kind: BorrowKind::Exclusive,
                     },
                     span: sp(10, 14),
                 },
@@ -215,7 +220,8 @@ fn exclusive_borrow_conflicts_with_shared_call_write_and_replace_until_closed() 
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source: whole(0, sp(10, 14)),
-                    exclusive: true,
+                    tail: Box::new([]),
+                    kind: BorrowKind::Exclusive,
                 },
                 span: sp(10, 14),
             },
@@ -268,13 +274,15 @@ fn move_component_and_escape_priority_rules() {
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source: whole(0, sp(10, 14)),
-                    exclusive: false,
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
                 },
                 span: sp(10, 14),
             },
             Statement {
                 op: Op::MoveComponent {
                     place: field_arg(0, f, FieldAccess::Inline, sp(20, 24)),
+                    tail: Box::new([]),
                     element: false,
                 },
                 span: sp(20, 24),
@@ -355,7 +363,8 @@ fn storage_dead_while_borrow_held_conflicts_until_closed() {
                 op: Op::BorrowOpen {
                     borrow: 0,
                     source: whole(0, sp(10, 14)),
-                    exclusive: false,
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
                 },
                 span: sp(10, 14),
             },

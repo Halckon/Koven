@@ -10,8 +10,8 @@
 - `fold`、`contains`、`indexOf` 把 receiver 作为 Borrow 实参转交私有顶层函数。`contains` 检查 `indexOf` 的结果是否非负。
 - 可信扩展的 receiver 模板参与 lambda 结果类型补解。`map` 通过同步列表初始化器按升序调用回调，
   对非零起点使用视图相对下标。源元素保持共享借用，回调返回的新元素归结果列表所有。
-  对 [List<Int> 及其视图上的局部计数器](../archive/specs/1109-synchronous-list-callback-captures.md)，内联回调可独占借用局部 Int 并返回 Int。
-  空视图不调用回调，调用结束时写回各自的局部变量。
+  对 [List、视图](../archive/specs/1109-synchronous-list-callback-captures.md)及 [Array、MutableList](../archive/specs/1113-array-mutable-list-map-captures.md)，内联回调可共享借用[任意输入元素](../archive/specs/1117-non-scalar-input-synchronous-map-captures.md)（含 `String`、MoveOnly `class`、`value class` 与[全部 12 种非 Unit 标量基元](../archive/specs/1136-scalar-synchronous-map-captures.md)），独占借用局部标量（支持直接赋值、[整数复合赋值](../archive/specs/1135-inout-and-callback-compound-assignment.md)与[浮点复合赋值](../archive/specs/1116-floating-inout-and-callback-compound-assignment.md)）并返回任意标量基元。
+  空输入不调用回调，调用结束时写回各自的局部变量。
   Unit 输入仍逐项求值和检查下标。普通读取不加载载荷，传给同步回调时复用元素位置及共享借用，
   回调显式返回 Unit 时先求值再清理，只退出当前回调。传到 Unit? 形参或写入 Unit? 局部时仍构造存在位。
   `if` 和 `when` 汇合为 Unit? 时源于正常分支的实际尾表达式，缺少来源时报告 UnsupportedNode。

@@ -8,8 +8,8 @@
 //! 独占借用与写入的可写性、冲突与移动专属值相同。前端对照见注释（`n: Int`）。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BorrowKind, Edge, Input, Local, LocalId, Mode, Op, Parameter, Root, Span,
+    Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -42,6 +42,7 @@ fn argument(local: LocalId, start: usize) -> Argument {
         local,
         span: at(start),
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }
@@ -214,8 +215,9 @@ fn exclusive_borrows_of_copyable_locals_follow_writability() {
 #[test]
 fn a_borrow_local_on_a_copyable_local_blocks_writes_but_not_copies() {
     let open = Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: argument(0, 11),
     };
     // `borrow val x = n; take(n); m = n; val k = n`：前端接受。

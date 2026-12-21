@@ -5,11 +5,11 @@ use super::Builder;
 use super::source::bytes;
 use super::source::constant_facts;
 use crate::{
-    ast::ExpressionId,
+    ast::{ExpressionId, StatementId},
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
     type_checking::{ConstValue, Copyability},
 };
-use lang_frontend_kernel::input::{Argument, BorrowId, Edge, Mode, Op, Parameter, Span};
+use lang_frontend_kernel::input::{Argument, BlockId, BorrowId, Edge, Mode, Op, Parameter, Span};
 
 /// `&&`/`||` 右操作数的执行（前端 `UnitShortCircuitRhs`）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +69,61 @@ impl Builder<'_> {
         })
     }
 
+    /// 常量单元沿用独立短路计划。有 subject 的 `when` 匹配的是比较结果，
+    /// 不能用选择器本身的 Boolean 结果决定分支。
+    pub(super) fn condition_outcomes(&self, condition: Option<ExpressionId>) -> (bool, bool) {
+        let typed = self.src.typed;
+        match condition {
+            Some(condition) if constant_facts(typed).is_none() => {
+                typed.ordinary_boolean_outcomes(self.src.id(condition))
+            }
+            _ => (true, true),
+        }
+    }
+
+    /// 条件本身已求值，只连接可能的正常结果。
+    fn finish_condition(&mut self, condition: Option<ExpressionId>, yes: BlockId, no: BlockId) {
+        match self.condition_outcomes(condition) {
+            (true, true) => self.finish(Edge::Branch(yes, no)),
+            (true, false) => self.finish(Edge::Goto(yes)),
+            (false, true) => self.finish(Edge::Goto(no)),
+            // 内层控制流可能保守地留下汇合块，但条件已无正常后继。
+            (false, false) => self.finish_return(),
+        }
+    }
+
+    pub(super) fn while_loop(
+        &mut self,
+        condition: ExpressionId,
+        body: StatementId,
+    ) -> Result<(), String> {
+        let header = self.block();
+        self.finish(Edge::Goto(header));
+        self.current = header;
+        // 条件每轮都求值，属于循环内。此处不能提前压入循环，条件里的跳转仍指向外层。
+        let outer = std::mem::replace(&mut self.enclosing_loop, true);
+        let errors = self.return_errors.len();
+        let lambdas = self.lambdas.len();
+        self.read_expr(condition)?;
+        self.enclosing_loop = outer;
+        let (can_enter, can_skip) = self.condition_outcomes(Some(condition));
+        if !can_enter {
+            // 与前端 while 一致，保留求值条件后实际留下的路径。
+            return Ok(());
+        }
+        // 条件中的来源错误和闭包体错误都阻止本循环的回边检查。投影完成后
+        // 统一按实际可达性过滤，闭包的循环头仍按由内向外排列。
+        for error in &mut self.return_errors[errors..] {
+            error.loops.push(header);
+        }
+        for (_, lambda) in &mut self.lambdas[lambdas..] {
+            lambda
+                .loops
+                .insert(lambda.loops.len() - self.loops.len(), header);
+        }
+        self.looped(header, body, can_skip, None)
+    }
+
     /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
     pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
         let node = self.src.expression(expr)?;
@@ -76,11 +131,8 @@ impl Builder<'_> {
             // 语句级的 Nothing 调用照常求值，此后与 `return` 相同地离开（其后的代码不可达）。
             self.call(expr, bytes(node.span()))?;
             // 值位置的 Nothing 调用离开时，外层调用已求值的操作数照常检查。
-            let closed = self.abandon_pending(0);
-            self.close_loans(0);
-            self.close_storage_to(0);
-            self.jump(Edge::Return);
-            self.reopen(closed);
+            self.finish_return();
+            self.current = self.block();
             return Ok(());
         }
         match node.payload().clone() {
@@ -98,7 +150,7 @@ impl Builder<'_> {
                 } else {
                     join
                 };
-                self.finish(Edge::Branch(then_block, else_block));
+                self.finish_condition(Some(condition), then_block, else_block);
                 self.current = then_block;
                 self.result_arm(then_branch, result)?;
                 self.finish(Edge::Goto(join));
@@ -117,7 +169,7 @@ impl Builder<'_> {
                 if let Some(subject) = subject {
                     self.read_expr(subject)?;
                 }
-                self.when(&entries, result)
+                self.when(expr, subject.is_some(), &entries, result)
             }
             Expression::Return { value, .. } => {
                 // 返回值在外层调用的已求值操作数仍被保留时求值（前端 `lk2(r, return num(r))` 报
@@ -125,12 +177,8 @@ impl Builder<'_> {
                 if let Some(value) = value {
                     self.returned(value)?;
                 }
-                let closed = self.abandon_pending(0);
-                // 借用局部（含函数根作用域的）在返回值交付之后结束。
-                self.close_loans(0);
-                self.close_storage_to(0);
-                self.jump(Edge::Return);
-                self.reopen(closed);
+                self.finish_return();
+                self.current = self.block();
                 Ok(())
             }
             Expression::Break { .. } | Expression::Continue { .. } => {
@@ -155,6 +203,17 @@ impl Builder<'_> {
                 self.reopen(closed);
                 Ok(())
             }
+            // 独立丢弃 MoveOnly 元素与 borrow val 初值相同，读取后报 L0136。
+            // 仅下标本身适用，`xs[0].n` 等外层成员仍按原读取路径处理。
+            _ if self
+                .src
+                .typed
+                .element_place(self.src.id(self.ungroup(expr)?))
+                .is_some()
+                && self.reject_borrow_element_move(expr)? =>
+            {
+                Ok(())
+            }
             _ => self.read_expr(expr),
         }
     }
@@ -165,12 +224,18 @@ impl Builder<'_> {
         let (error, ok) = (self.block(), self.block());
         self.finish(Edge::Branch(error, ok));
         self.current = error;
+        self.finish_return();
+        self.current = ok;
+    }
+
+    /// 结束没有正常后继的路径。已求值实参仍参与检查，借用局部（含根作用域）
+    /// 在返回值交付之后、所借槽离开之前结束。
+    fn finish_return(&mut self) {
         let closed = self.abandon_pending(0);
         self.close_loans(0);
         self.close_storage_to(0);
         self.finish(Edge::Return);
         self.reopen(closed);
-        self.current = ok;
     }
 
     /// 跳转离开循环层数不少于 `loops` 的调用（`return` 传 0，全部）：外层调用节点不再可达，把各调用
@@ -276,27 +341,48 @@ impl Builder<'_> {
         }
     }
 
-    /// 逐个条件测试 `when` 的各臂；没有 else 臂时，最后一次测试失败直接汇合。
-    fn when(&mut self, entries: &[WhenEntry], result: bool) -> Result<(), String> {
+    /// 每个选择器匹配即可进入同一臂，只有失配路径继续求值。有限域耗尽时最后的
+    /// 选择器没有失配边；正常完成的臂仍汇入后续语句。
+    fn when(
+        &mut self,
+        expr: ExpressionId,
+        has_subject: bool,
+        entries: &[WhenEntry],
+        result: bool,
+    ) -> Result<(), String> {
+        let control = self.src.id(expr);
+        let closed_after = self.src.typed.when_closed_after(control);
         let join = self.block();
-        for entry in entries {
+        for (index, entry) in entries.iter().enumerate() {
             if entry.else_span.is_some() {
                 self.result_arm(entry.body, result)?;
-                self.finish(Edge::Goto(join));
-                self.current = join;
-                return Ok(());
+                break;
             }
-            for condition in &entry.conditions {
-                match condition {
+            let body = self.block();
+            let final_count = self.src.typed.when_final_selector_count(control, index);
+            for (selector, condition) in entry.conditions.iter().enumerate() {
+                let test = match condition {
                     WhenCondition::Expression(expression)
-                    | WhenCondition::Contains { expression, .. } => self.read_expr(*expression)?,
-                    WhenCondition::TypeTest { .. } => {}
+                    | WhenCondition::Contains { expression, .. } => {
+                        self.read_expr(*expression)?;
+                        (!has_subject).then_some(*expression)
+                    }
+                    WhenCondition::TypeTest { .. } => None,
+                };
+                if final_count == Some(selector + 1) {
+                    self.finish(Edge::Goto(body));
+                    break;
                 }
+                let next = self.block();
+                self.finish_condition(test, body, next);
+                self.current = next;
             }
-            let (body, next) = (self.block(), self.block());
-            self.finish(Edge::Branch(body, next));
+            let next = self.current;
             self.current = body;
             self.result_arm(entry.body, result)?;
+            if closed_after == Some(index + 1) {
+                break;
+            }
             self.finish(Edge::Goto(join));
             self.current = next;
         }

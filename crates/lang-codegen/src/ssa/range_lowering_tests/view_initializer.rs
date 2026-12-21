@@ -1,6 +1,6 @@
 //! A real synchronous initializer is the only witness for the borrowed range field.
 use super::*;
-use crate::ssa::verify::VerifyErrorKind;
+use crate::ssa::verify::{VerifyErrorKind, VerifyLocation};
 
 const MAP: &str = r#"package app
 import koven.algorithms.*
@@ -201,6 +201,85 @@ fn generation(module: &mut Module) -> (&mut Function, usize) {
     }).expect("a private worker with a synchronous initializer")
 }
 
+fn generation_source(module: &mut Module) -> (InstructionId, SsaTypeId, SsaTypeId) {
+    let (worker, index) = generation(module);
+    let op = &worker.instructions[index];
+    let Operation::ContainerGenerate {
+        container,
+        ref arguments,
+        ..
+    } = op.operation
+    else {
+        unreachable!()
+    };
+    let EntityType::Loan {
+        kind: LoanKind::Shared,
+        target,
+    } = worker.entity(arguments[0]).unwrap().ty
+    else {
+        panic!("the source must stay shared")
+    };
+    let id = op.id;
+    let (result, element) = module.sequential_container(container).unwrap();
+    assert_eq!(result, SequentialContainerKind::List);
+    (id, target, element)
+}
+
+fn assert_rejected_at_generation(program: &Program, id: InstructionId) {
+    let errors = verify_program(program).expect_err("invalid initializer loan provenance");
+    assert!(
+        errors
+            .errors
+            .iter()
+            .any(|e| e.location == VerifyLocation::Instruction(id)
+                && matches!(e.kind, VerifyErrorKind::OperationContract { .. })),
+        "{errors:?}"
+    );
+}
+
+/// A differently named trusted extension must borrow the actual container
+/// while retaining List as the result and keeping the capture loans ordered.
+#[test]
+fn mutating_sequence_map_borrows_the_concrete_source() {
+    use SequentialContainerKind::{Array, MutableList};
+    for (kind, factory) in [(Array, "arrayOf"), (MutableList, "mutableListOf")] {
+        let consumer = MUTATING
+            .replace("listOf", factory)
+            .replace("xs.drop(1).map", "xs.project");
+        let provider = format!(
+            "borrow fun <T, R> {kind:?}<T>.project(f: (T) -> R): List<R> = List<R>(this.size) {{ i -> f(this[i]) }}"
+        );
+        let (mut program, _) = unit_with_provider_entry(&consumer, &provider);
+        let module = &mut program.modules[0];
+        let (id, target, element) = generation_source(module);
+        assert_eq!(module.sequential_container(target), Some((kind, element)));
+        let (worker, index) = generation(module);
+        let Operation::ContainerGenerate { arguments, .. } =
+            &mut worker.instructions[index].operation
+        else {
+            unreachable!()
+        };
+        arguments.swap(1, 2);
+        assert_rejected_at_generation(&program, id);
+    }
+}
+
+/// Allowing these sources directly must not authorize a View of either one.
+#[test]
+fn mutating_sequence_map_rejects_a_forged_non_list_view_at_generation() {
+    for kind in [
+        SequentialContainerKind::Array,
+        SequentialContainerKind::MutableList,
+    ] {
+        let mut program = unit(MUTATING);
+        let module = &mut program.modules[0];
+        let (id, view, element) = generation_source(module);
+        let source = module.add_sequential_container_type(kind, element).unwrap();
+        module.types[view.index()] = SsaTypeKind::RangeView { source };
+        assert_rejected_at_generation(&program, id);
+    }
+}
+
 #[test]
 fn mutating_view_initializer_preserves_the_view_index_and_exact_capture_modes() {
     let mut program = unit(MUTATING);
@@ -398,4 +477,60 @@ fn mutating_view_initializer_rejects_substitution_at_the_thunk_call() {
             "{change}: {errors:?}"
         );
     }
+}
+
+/// Scalar inputs, outputs, and exclusive captures may differ in type while the
+/// generated container remains List<R> and the loop index remains Koven Int.
+#[test]
+fn mutating_sequence_map_supports_mixed_scalar_elements_and_captures() {
+    let source = r#"package app
+import koven.algorithms.*
+fun main() {
+    val xs = listOf(10L, 20L, 30L)
+    var sum = 0L
+    val ys = xs.drop(1).map { x ->
+        sum += x
+        x >= 25L
+    }
+    println("${ys[0]},${ys[1]},$sum")
+}
+"#;
+    let mut program = unit(source);
+    let module = &mut program.modules[0];
+    let (_id, target, element) = generation_source(module);
+    assert_eq!(module.type_kind(element), Some(&SsaTypeKind::Boolean));
+    assert!(matches!(
+        module.type_kind(target),
+        Some(SsaTypeKind::RangeView { .. })
+    ));
+    verify_program(&program).expect("mixed scalar synchronous map verifies");
+}
+
+/// Synchronous map with exclusive scalar captures may borrow non-scalar elements
+/// (such as MoveOnly classes and Strings) as long as the generated List<R> and
+/// captured locals remain scalar primitives.
+#[test]
+fn mutating_sequence_map_borrows_move_only_and_string_elements_into_scalar_lists() {
+    let source = r#"package app
+import koven.algorithms.*
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun main() {
+    val xs = listOf(Item(1), Item(2), Item(3))
+    var sum = 0
+    val ys = xs.drop(1).map { item ->
+        sum += item.n
+        item.n * 10
+    }
+    println("${ys[0]},${ys[1]},$sum")
+}
+"#;
+    let mut program = unit(source);
+    let module = &mut program.modules[0];
+    let (_id, target, element) = generation_source(module);
+    assert!(crate::ssa::verify_operation::is_koven_int(module, element));
+    assert!(matches!(
+        module.type_kind(target),
+        Some(SsaTypeKind::RangeView { .. })
+    ));
+    verify_program(&program).expect("MoveOnly input synchronous map verifies");
 }

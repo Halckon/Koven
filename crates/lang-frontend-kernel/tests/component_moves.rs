@@ -1,12 +1,12 @@
 //! 分量移出（剩余分组 6）。Guide 08、12 禁止部分移动：v1 不能用字段读取或元素读取从不可复制聚合中
-//! 移出分量。`Op::MoveComponent` 是这样一次移出的尝试：先判定与持有中借用局部的冲突（前端 L0135），
-//! 再要求根可用（L0131），最后按分量与根的种类拒绝：元素报 MOVE_ELEMENT（L0136，不论根），Inout 与
-//! Borrow 根的字段报 MOVE_BORROWED（L0133），拥有根的字段报 MOVE_COMPONENT（L0132）。只有 `check_flow` 接纳它。前端对照见注释（`class H(val r: R, var s: R)`）。
+//! 移出分量。借用根的字段先报 MOVE_BORROWED（L0133），除非预留接收者或迭代来源要求先报冲突。
+//! 拥有根的字段和元素先检查持有冲突（L0135）和可用性（L0131），再分别报 MOVE_COMPONENT（L0132）
+//! 和 MOVE_ELEMENT（L0136）。前端对照见注释（`class H(val r: R, var s: R)`）。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::graph;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BorrowKind, Edge, Field, FieldAccess, FieldPlace, Input, Local, Op, Root,
+    Span, Statement, TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -24,6 +24,7 @@ fn place() -> FieldPlace {
 
 fn component(field: Option<FieldPlace>, element: bool, start: usize) -> Op {
     Op::MoveComponent {
+        tail: Box::default(),
         place: Argument {
             local: 0,
             span: Span {
@@ -31,6 +32,7 @@ fn component(field: Option<FieldPlace>, element: bool, start: usize) -> Op {
                 end: start + 3,
             },
             field,
+            element: None,
             receiver: false,
             name: None,
         },
@@ -123,14 +125,114 @@ fn an_unavailable_root_is_reported_first() {
 }
 
 #[test]
+fn deeper_conflicts_follow_declarations_and_require_a_connected_path() {
+    let child = |start| FieldPlace {
+        field: Field {
+            owner: 1,
+            ty: 1,
+            span: Span {
+                start,
+                end: start + 1,
+            },
+        },
+        access: FieldAccess::ReadOnly,
+    };
+    let case = |read: &[FieldPlace], moved: &[FieldPlace]| {
+        let open = Op::BorrowOpen {
+            borrow: 0,
+            kind: BorrowKind::Shared,
+            source: Argument {
+                local: 0,
+                span: Span { start: 11, end: 12 },
+                field: Some(place()),
+                element: None,
+                receiver: false,
+                name: None,
+            },
+            tail: read.into(),
+        };
+        let mut attempt = component(Some(place()), false, 21);
+        if let Op::MoveComponent { tail, .. } = &mut attempt {
+            *tail = moved.into();
+        }
+        input(Root::Owned, vec![open, attempt, Op::BorrowClose(0)])
+    };
+    let (a, b) = (child(6), child(7));
+    for flow in [case(&[a], &[a, b]), case(&[a, b], &[a]), case(&[b], &[b])] {
+        assert_eq!(verdict(flow), Some(("LOAN_CONFLICT", 21, Some(10))));
+    }
+    assert_eq!(
+        verdict(case(&[a, b], &[a, a])),
+        Some(("MOVE_COMPONENT", 21, None))
+    );
+    // 即使两侧都伪造为相同的字段，断开的所属类型也不能作为冲突证据。
+    for bad in [place(), child(200)] {
+        for flow in [case(&[bad], &[bad]), case(&[a], &[bad]), case(&[bad], &[a])] {
+            assert!(matches!(check_flow(flow), Err(Failure::Invalid(_))));
+        }
+    }
+    // 末级字段即使来自合法的所属类型，也不能把复制伪造成分量移出。
+    let mut copy = b;
+    copy.field.ty = 2;
+    let mut forged = case(&[a], &[copy]);
+    forged.types.push(TypeClass::Copyable);
+    assert!(matches!(check_flow(forged), Err(Failure::Invalid(_))));
+}
+
+#[test]
+fn a_borrowed_field_cannot_move_even_while_a_shared_loan_is_live() {
+    for root in [Root::Shared, Root::Exclusive] {
+        for (kind, expected) in [
+            (BorrowKind::Shared, ("MOVE_BORROWED", 21, None)),
+            (BorrowKind::Reserved, ("LOAN_CONFLICT", 21, Some(10))),
+            (BorrowKind::IterationSource, ("LOAN_CONFLICT", 21, Some(10))),
+        ] {
+            let open = Op::BorrowOpen {
+                tail: Box::default(),
+                borrow: 0,
+                kind,
+                source: Argument {
+                    local: 0,
+                    span: Span { start: 11, end: 12 },
+                    field: None,
+                    element: None,
+                    receiver: false,
+                    name: None,
+                },
+            };
+            let attempt = |field, element| {
+                verdict(input(
+                    root,
+                    vec![
+                        open.clone(),
+                        component(field, element, 21),
+                        Op::BorrowUse(0),
+                        Op::BorrowClose(0),
+                    ],
+                ))
+            };
+            assert_eq!(
+                attempt(Some(place()), false),
+                Some(expected),
+                "{root:?} {kind:?}"
+            );
+            // 元素移出保留原来的冲突优先级。
+            assert_eq!(attempt(None, true), Some(("LOAN_CONFLICT", 21, Some(10))));
+        }
+    }
+}
+
+#[test]
 fn a_held_borrow_conflicts_first() {
     let open = |field| Op::BorrowOpen {
+        tail: Box::default(),
         borrow: 0,
-        exclusive: false,
+        kind: BorrowKind::Shared,
         source: Argument {
             local: 0,
             span: Span { start: 11, end: 12 },
             field,
+            element: None,
             receiver: false,
             name: None,
         },
@@ -197,4 +299,25 @@ fn a_moved_element_has_no_field() {
         check_flow(input(Root::Owned, vec![component(Some(place()), true, 11)])),
         Err(Failure::Invalid(_))
     ));
+}
+
+#[test]
+fn an_element_root_name_must_be_a_nonempty_prefix_of_the_index() {
+    let make = |name| {
+        let mut element = component(None, true, 21);
+        if let Op::MoveComponent { place, .. } = &mut element {
+            place.name = Some(name);
+        }
+        input(Root::Owned, vec![Op::Move(0), element])
+    };
+    let root = Span { start: 21, end: 22 };
+    assert!(matches!(check_flow(make(root)), Err(Failure::Reject {
+        code: "MOVE_UNAVAILABLE", span, ..
+    }) if span == root));
+    for (start, end) in [(21, 21), (22, 23), (21, 24), (21, 25)] {
+        assert!(matches!(
+            check_flow(make(Span { start, end })),
+            Err(Failure::Invalid(_))
+        ));
+    }
 }

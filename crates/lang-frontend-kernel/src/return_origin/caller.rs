@@ -93,7 +93,10 @@ impl Input {
         expected_type: usize,
         within: Span,
     ) -> Result<(), Failure> {
-        if self.owners.get(arg.local) != Some(&expected_type) || !contains(within, arg.span) {
+        if arg.element.is_some()
+            || self.owners.get(arg.local) != Some(&expected_type)
+            || !contains(within, arg.span)
+        {
             return Err(Failure::Invalid(
                 "incorrect owner type or argument location",
             ));
@@ -534,6 +537,7 @@ mod tests {
                 local,
                 span: span(start + 5, start + 6),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
@@ -557,6 +561,7 @@ mod tests {
                     local: 0,
                     span: span(104, 105),
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },
@@ -564,6 +569,7 @@ mod tests {
                     local: 1,
                     span: span(110, 111),
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },
@@ -623,6 +629,7 @@ mod tests {
                     local: 0,
                     span: span(175, 176),
                     field: None,
+                    element: None,
                     receiver: false,
                     name: None,
                 },
@@ -676,6 +683,7 @@ mod tests {
                 local: 0,
                 span: span(155, 156),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
@@ -868,6 +876,7 @@ mod tests {
                 local: 1,
                 span: span(155, 156),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
@@ -954,6 +963,7 @@ mod tests {
             |i| i.arguments.swap(0, 1),
             |i| i.arguments[0].local = 2,
             |i| i.arguments[0].span = span(98, 99),
+            |i| i.arguments[0].element = Some(crate::input::ElementIndex::Unknown),
             |i| i.call.end = 119,
             |i| i.parameters[0].ty = 2,
             |i| i.parameters[0].span = span(500, 501),

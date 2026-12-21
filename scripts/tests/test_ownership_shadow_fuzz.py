@@ -59,6 +59,22 @@ class ProgramTest(unittest.TestCase):
         self.assertTrue(source.startswith(fuzz.PRELUDE))
         self.assertEqual(source.count("\nfun f("), 1)
 
+    def test_generated_corpus_covers_extended_v2_shapes(self):
+        corpus = "\n".join(fuzz.program(seed) for seed in range(200))
+        for token in (
+            "opt ?: ",
+            "opt!!",
+            "opt?.n ?: ",
+            "o.inner.a = ",
+            "bumpc(&ctr)",
+            "bumpi(&ctr.count)",
+            "keep(move { ",
+            "when { pick(c) ->",
+            " && lookb(",
+            " || lookb(",
+        ):
+            self.assertIn(token, corpus, f"missing shape token: {token}")
+
 
 class FuzzTest(unittest.TestCase):
     def test_divergence_and_crash_fail_and_keep_their_sources(self):

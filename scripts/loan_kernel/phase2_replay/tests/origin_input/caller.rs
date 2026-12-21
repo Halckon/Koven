@@ -271,6 +271,7 @@ impl Source<'_> {
                 local,
                 span: bytes(span),
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             })
@@ -341,6 +342,7 @@ impl Source<'_> {
                 local,
                 span: operand,
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
