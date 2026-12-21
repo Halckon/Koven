@@ -736,7 +736,14 @@ fun main(): Unit {
     }
     crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
 
-    for name in ["nullableErr", "nullableUnitErr", "userEnum"] {
+    // SPEC-1184 admits `Result` `?` propagation with nullable scalar `Err` payloads.
+    let err_sym = support::declaration(&names, "app", "nullableErr");
+    let (err_p, err_e) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+        &sources, &inputs, &names, &types, &typed, &owned, err_sym,
+    )
+    .expect("nullableErr admitted");
+    crate::llvm::render_verified_program_with_entry(&err_p, err_e).unwrap();
+    for name in ["nullableUnitErr", "userEnum"] {
         let Err(error) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
             &sources,
             &inputs,
