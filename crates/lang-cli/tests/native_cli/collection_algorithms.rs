@@ -966,3 +966,27 @@ fun main() {
         b"20,30,5\n1,2,3,6\n2,5,2\nfalse,true,3\n5,9,14\ndrop 3\ndrop 2\ndrop 1\n",
     );
 }
+
+#[test]
+fn mutating_sequence_map_supports_unit_returning_callbacks() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+import koven.text.byteLength
+fun main() {
+    val xs = listOf(1, 2, 3)
+    var total = 0
+    val us = xs.map { x -> total = total + x }
+    var viewTotal = 0
+    val vs = xs.drop(1).map { x -> viewTotal = viewTotal + x * 10 }
+    val arr = arrayOf("hi", "koven")
+    var arrLen = 0
+    val aws = arr.map { s -> arrLen = arrLen + s.byteLength() }
+    val ml = mutableListOf(4, 5)
+    var mlTotal = 0
+    val mws = ml.map { x -> mlTotal = mlTotal + x }
+    println("${us.size},${total},${vs.size},${viewTotal},${aws.size},${arrLen},${mws.size},${mlTotal}")
+}
+"#,
+        b"3,6,2,50,2,7,2,9\n",
+    );
+}

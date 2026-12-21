@@ -14,6 +14,7 @@ use crate::ssa::{
 use lang_frontend::ownership_checking::{
     LoanKind as CheckedLoanKind, UnitClosureCaptureDescriptor,
 };
+use std::collections::BTreeSet;
 
 type Site = (SourceToken, UnitExpressionId);
 pub(in crate::ssa) type Layouts = BTreeMap<Site, Layout>;
@@ -186,8 +187,8 @@ pub(super) fn prepare(
     span: Span,
 ) -> Result<Layout, LoweringError> {
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
-    if captures.len() != receipt.capture_order.len()
-        || !matches!(
+    let return_ok =
+        matches!(
             builtin_type(typed, return_type),
             Some(
                 BuiltinType::Unit
@@ -204,7 +205,9 @@ pub(super) fn prepare(
                     | BuiltinType::Float
                     | BuiltinType::Double
             )
-        )
+        ) || crate::ssa::unit_plan::is_scalar_value_class(typed, return_type, &mut BTreeSet::new());
+    if captures.len() != receipt.capture_order.len()
+        || !return_ok
         || lambda_entry.len() != param_symbols.len()
         || lambda_entry.len() != param_modes.len()
         || call.source_unit() != receipt.formation.source_unit()
@@ -318,39 +321,68 @@ fn variant_signature(
     };
     // Preserve the ordinary function and callback view results. The callback
     // itself stays scalar even when the worker builds a fresh scalar List.
-    let scalar = |types: &[SsaTypeId]| {
+    fn is_scalar_ssa(module: &Module, ty: SsaTypeId) -> bool {
+        matches!(
+            module.type_kind(ty),
+            Some(
+                SsaTypeKind::Boolean
+                    | SsaTypeKind::Char
+                    | SsaTypeKind::Integer { .. }
+                    | SsaTypeKind::Float32
+                    | SsaTypeKind::Float64
+            )
+        )
+    }
+    fn is_scalar_or_value_class(
+        module: &Module,
+        ty: SsaTypeId,
+        visited: &mut BTreeSet<SsaTypeId>,
+    ) -> bool {
+        if is_scalar_ssa(module, ty) {
+            return true;
+        }
+        match module.type_kind(ty) {
+            Some(SsaTypeKind::Aggregate {
+                fields,
+                ownership: crate::ssa::model::Ownership::Copyable,
+                ..
+            }) if !fields.is_empty() && visited.insert(ty) => {
+                let ok = fields
+                    .iter()
+                    .all(|&field| is_scalar_or_value_class(module, field, visited));
+                visited.remove(&ty);
+                ok
+            }
+            _ => false,
+        }
+    }
+    let scalar =
+        |types: &[SsaTypeId]| types.len() <= 1 && types.iter().all(|&ty| is_scalar_ssa(module, ty));
+    let scalar_or_vc = |types: &[SsaTypeId]| {
         types.len() <= 1
-            && types.iter().all(|&ty| {
-                matches!(
-                    module.type_kind(ty),
-                    Some(
-                        SsaTypeKind::Boolean
-                            | SsaTypeKind::Char
-                            | SsaTypeKind::Integer { .. }
-                            | SsaTypeKind::Float32
-                            | SsaTypeKind::Float64
-                    )
-                )
-            })
+            && types
+                .iter()
+                .all(|&ty| is_scalar_or_value_class(module, ty, &mut BTreeSet::new()))
     };
     let returns = ordinary.return_types.clone();
     let thunk_returns = signature.returns.clone();
+    let is_unit = |ty: SsaTypeId| matches!(module.type_kind(ty), Some(SsaTypeKind::Unit));
     let list = matches!(returns.as_slice(), [result]
     if matches!(module.sequential_container(*result),
         Some((crate::ssa::model::SequentialContainerKind::List, element))
-        if scalar(&[element])
-            && thunk_returns == [element]
+        if (scalar(&[element]) && thunk_returns == [element]
+            || is_unit(element) && thunk_returns.is_empty())
             && matches!(
                 signature.parameters.as_slice(),
                 [EntityType::Loan { kind: LoanKind::Shared, .. }]
             )));
     if ordinary.receiver.is_some()
         || ordinary.never_returns
-        || !(scalar(&returns) || list)
+        || !(scalar_or_vc(&returns) || list)
         || ordinary.borrow_return.is_some()
         || ordinary.carrier_return.is_some()
         || signature.parameters != layout.lambda_entry
-        || !scalar(&thunk_returns)
+        || !scalar_or_vc(&thunk_returns)
         || signature.never_returns
     {
         return Err(missing());

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，999 份）"]
+subgraph Garchive["已完成（archive，1006 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1008,6 +1008,13 @@ subgraph Garchive["已完成（archive，999 份）"]
   S1145["S1145<br/>inout 标量形参的整数与浮点复合赋值"]
   S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
   S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
+  S1157["S1157<br/>同步可变捕获 map 支持 Unit 返回值与 List&lt;Unit&gt; 生成"]
+  S1158["S1158<br/>Copyable Elvis 右侧准入非空受检标量转换调用"]
+  S1159["S1159<br/>同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器"]
+  S1160["S1160<br/>可空整数形参 Elvis 右侧准入带符号整数字面量回退"]
+  S1161["S1161<br/>可空标量形参 Elvis 右侧准入非空受检标量转换回退"]
+  S1162["S1162<br/>值类构造清理外层 expected_nullable 防止内层 null 实参污染"]
+  S1163["S1163<br/>safe_member 准入并支持可空 Copyable value class 借用形参"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3646,6 +3653,13 @@ S1126 --> S1127
 | SPEC-1145 | archive | [1145-inout-scalar-compound-assignment.md](1145-inout-scalar-compound-assignment.md) |
 | SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
 | SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
+| SPEC-1157 | archive | [1157-unit-return-synchronous-map.md](1157-unit-return-synchronous-map.md) |
+| SPEC-1158 | archive | [1158-elvis-checked-scalar-conversion-fallback.md](1158-elvis-checked-scalar-conversion-fallback.md) |
+| SPEC-1159 | archive | [1159-value-class-return-mutating-callbacks.md](1159-value-class-return-mutating-callbacks.md) |
+| SPEC-1160 | archive | [1160-elvis-param-signed-literal-fallback.md](1160-elvis-param-signed-literal-fallback.md) |
+| SPEC-1161 | archive | [1161-elvis-param-checked-scalar-conversion-fallback.md](1161-elvis-param-checked-scalar-conversion-fallback.md) |
+| SPEC-1162 | archive | [1162-value-construction-expected-nullable.md](1162-value-construction-expected-nullable.md) |
+| SPEC-1163 | archive | [1163-safe-member-nullable-value-class-param.md](1163-safe-member-nullable-value-class-param.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
