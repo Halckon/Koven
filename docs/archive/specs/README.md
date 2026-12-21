@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1017 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1026 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1237,6 +1237,15 @@
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
+- [SPEC-1148](1148-v2-return-origin-parameter-contract.md)：v2 `return_origin::check_parameter` 与 `check_units`/`prove_units` 契约验证
+- [SPEC-1149](1149-v2-cleanup-trace-replay-contract.md)：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
+- [SPEC-1150](1150-v2-destructure-edge-contract.md)：v2 `destructure::check` 边界、`copy` 与混用绑定契约验证
+- [SPEC-1151](1151-v2-ownership-thread-capture-contract.md)：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
+- [SPEC-1152](1152-v2-ownership-copyable-and-slot-contract.md)：v2 `Copyable`、`PureMoveOnly` 与 `BindOwn` 交互契约验证
+- [SPEC-1153](1153-v2-ownership-analyze-vs-flow-parity.md)：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性
+- [SPEC-1154](1154-v2-ownership-loop-order-contract.md)：v2 `ownership::check_flow_in_loop_order_with_round` 静音集合、嵌套回边与条件链契约
+- [SPEC-1155](1155-v2-ownership-loan-and-borrow-kind-contract.md)：v2 `BorrowKind` 与 `receiver` 两阶段借用契约
+- [SPEC-1156](1156-v2-return-origin-caller-contract.md)：v2 `return_origin::caller` 多单元边界、参数置换恢复与作用域结束契约
 - [SPEC-1157](1157-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
 - [SPEC-1158](1158-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
 - [SPEC-1159](1159-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
