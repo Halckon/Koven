@@ -134,3 +134,38 @@ stmt=2
         b"",
     );
 }
+
+#[test]
+fn copyable_value_class_and_enum_nullable_multi_arm_eq_when_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Score(val v: Int)
+enum class Color { Red, Green, Blue }
+
+fun scoreOf(s: Score?): Int = when (s) {
+    null -> -1
+    Score(1) -> 10
+    Score(2), Score(3) -> 20
+    else -> s.v
+}
+
+fun colorCode(c: Color?): Int = when (c) {
+    null -> 0
+    Color.Red, Color.Green -> 1
+    Color.Blue -> 2
+}
+
+fun colorElse(c: Color?): Int = when (c) {
+    Color.Red -> 9
+    null -> 0
+    else -> 4
+}
+
+fun main() {
+    println("${scoreOf(null)},${scoreOf(Score(1))},${scoreOf(Score(2))},${scoreOf(Score(3))},${scoreOf(Score(7))}")
+    println("${colorCode(null)},${colorCode(Color.Red)},${colorCode(Color.Green)},${colorCode(Color.Blue)}")
+    println("${colorElse(null)},${colorElse(Color.Red)},${colorElse(Color.Blue)}")
+}
+"#,
+        b"-1,10,20,20,7\n0,1,1,2\n0,9,4\n",
+    );
+}

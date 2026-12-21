@@ -229,11 +229,32 @@ impl Builder<'_, '_> {
             self.record_narrowing(symbol, payload, span)?;
         }
         if let Some(candidate) = candidate {
-            self.branch_payload_equality(payload, candidate, edges, span)?;
+            self.branch_payload_equality_for(selector, payload, candidate, edges, span)?;
         } else {
             self.branch_copied_selector(selector, payload, edges, span)?;
         }
         Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
+    }
+
+    fn branch_payload_equality_for(
+        &mut self,
+        selector: CopyableWhenSelector,
+        payload: Slot,
+        candidate: Slot,
+        edges: (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        if let CopyableWhenSelector::Value(expr) = selector {
+            let candidate_ty = self.expression_type(expr)?;
+            if let Some(plan) = crate::ssa::refine::value_equality::ValueEquality::nominal(
+                self.inputs,
+                candidate_ty,
+                candidate_ty,
+            ) {
+                return self.branch_value_equality(&plan, payload, candidate, edges, span);
+            }
+        }
+        self.branch_payload_equality(payload, candidate, edges, span)
     }
 
     fn branch_payload_equality(
@@ -274,11 +295,17 @@ impl Builder<'_, '_> {
             CopyableWhenSelector::Null => return self.goto(next, span),
             CopyableWhenSelector::Boolean(expected) => expected,
             // An earlier explicit null selector already established the payload.
-            CopyableWhenSelector::Value(candidate) => {
-                let Some(candidate) = self.required(candidate)? else {
+            CopyableWhenSelector::Value(candidate_expr) => {
+                let Some(candidate) = self.required(candidate_expr)? else {
                     return Ok(());
                 };
-                return self.branch_payload_equality(condition, candidate, (matched, next), span);
+                return self.branch_payload_equality_for(
+                    CopyableWhenSelector::Value(candidate_expr),
+                    condition,
+                    candidate,
+                    (matched, next),
+                    span,
+                );
             }
         };
         let (when_true, when_false) = if expected {

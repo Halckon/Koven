@@ -332,7 +332,11 @@ impl Checker<'_, '_> {
                     lang_frontend::type_checking::BuiltinType::Boolean
                 ))
             ) && (closed_after.is_some() || self.boolean_two_arms(entries));
-        if !subject_ok || !(self.unit(ty) || has_else || tagged || boolean_exhaustive) {
+        let nullable_enum_exhaustive = closed_after.is_some()
+            && nullable_inner.is_some_and(|inner| self.enum_type(inner));
+        if !subject_ok
+            || !(self.unit(ty) || has_else || tagged || boolean_exhaustive || nullable_enum_exhaustive)
+        {
             return false;
         }
         let mut can_reach_entry = true;
@@ -365,8 +369,12 @@ impl Checker<'_, '_> {
                             }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
-                                    || self.expression_type(*condition) == nullable_inner
-                                        && self.expression(*condition)
+                                    || (self.expression_type(*condition) == nullable_inner
+                                        && self.expression(*condition))
+                                    || nullable_inner.is_some_and(|inner| {
+                                        self.enum_type(inner)
+                                            && self.case_value_condition(*condition, inner)
+                                    })
                             }
                             WhenCondition::Expression(condition) => {
                                 self.expression_type(*condition) == Some(subject_type)

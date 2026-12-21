@@ -59,7 +59,7 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn branch_value_equality(
+    pub(super) fn branch_value_equality(
         &mut self,
         plan: &ValueEquality,
         left: Slot,
