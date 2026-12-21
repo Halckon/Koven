@@ -40,6 +40,12 @@ fn runtime_constructor_public_project_build_and_run_forward_callbacks() {
 
 #[test]
 fn constructor_while_returns_before_allocation_in_both_public_entries() {
+    for prefix in ["val result = ", ""] {
+        check_constructor_while_return(prefix);
+    }
+}
+
+fn check_constructor_while_return(prefix: &str) {
     let project = TestProject::create("constructor-while-return");
     let manifest = project.manifest(&["src"]);
     let definition = r#"
@@ -48,7 +54,7 @@ fun firstArgument(): Int { println("first argument"); return 1 }
 "#;
     let entry = r#"
 fun f(flag: Boolean): Unit {
-    val result = Plain(firstArgument(), if (flag) {
+    BINDING_PREFIXPlain(firstArgument(), if (flag) {
         while (true) { return }
         1
     } else {
@@ -58,7 +64,8 @@ fun f(flag: Boolean): Unit {
     println("unreachable suffix")
 }
 fun main(): Unit { f(true); f(false) }
-"#;
+"#
+    .replace("BINDING_PREFIX", prefix);
     project.write("single.ko", &format!("{definition}{entry}"));
     project.write("src/p/Plain.ko", &format!("package p\n{definition}"));
     project.write("src/p/Main.ko", &format!("package p\n{entry}"));

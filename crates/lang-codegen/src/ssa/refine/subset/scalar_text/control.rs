@@ -444,7 +444,7 @@ impl Checker<'_, '_> {
                             && else_branch
                                 .is_none_or(|branch| self.statement_may_continue(branch)));
                 }
-                true
+                self.expression_may_continue(*expression)
             }
             _ => true,
         }
