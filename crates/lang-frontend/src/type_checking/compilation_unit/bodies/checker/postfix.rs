@@ -261,6 +261,10 @@ impl BodyChecker<'_> {
                                 | (NominalKind::Class, Copyability::MoveOnly)
                         ))
         );
+        let nullable_scalar_error = matches!(
+            types.get(error_type),
+            Some(UnitTypeKind::Nullable(inner)) if builtin_scalar_payload(*inner)
+        );
         let closed_sequence_success =
             self.container_parts(success_type)
                 .is_some_and(|(_, element)| {
@@ -280,7 +284,7 @@ impl BodyChecker<'_> {
             || closed_sequence_success
             || nested_result_success
             || self.concrete_copyable_enum_success(success_type, declaration))
-            || !(builtin_payload(error_type) || nominal_error)
+            || !(builtin_payload(error_type) || nullable_scalar_error || nominal_error)
         {
             return None;
         }
