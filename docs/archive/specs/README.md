@@ -1240,3 +1240,7 @@
 - [SPEC-1148](1148-v2-ownership-scoped-loop-contract.md)：v2 `scoped` 显式寿命槽在分支与循环中的 `StorageLive`/`StorageDead` 契约
 - [SPEC-1149](1149-v2-cleanup-uniform-diamond-contract.md)：v2 `cleanup::uniform_returns` 与 `conditional_returns` 菱形合流契约
 - [SPEC-1150](1150-v2-field-call-shared-field-own-contract.md)：v2 `Op::CallSharedFieldOwn` 求值顺序与独占借用冲突契约
+- [SPEC-1151](1151-v2-ownership-element-index-contract.md)：v2 `ElementIndex::Known`/`Unknown` 同次调用重叠与分离契约
+- [SPEC-1152](1152-v2-ownership-closure-escape-move-contract.md)：v2 `Op::Escape` 与 `Op::MoveCapture` 诊断优先级及根能力契约
+- [SPEC-1153](1153-v2-ownership-replace-from-and-fresh-contract.md)：v2 `Op::ReplaceFrom` 与 `Op::ReplaceFresh` 自赋值、不可用与可变性契约
+- [SPEC-1154](1154-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
