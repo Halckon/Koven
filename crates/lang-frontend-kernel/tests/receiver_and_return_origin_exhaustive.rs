@@ -28,6 +28,7 @@ fn arg(local: usize, start: usize, end: usize) -> Argument {
         local,
         span: span(start, end),
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }
