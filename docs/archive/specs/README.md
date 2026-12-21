@@ -1265,3 +1265,4 @@
 - [SPEC-1173](1173-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
 - [SPEC-1174](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试
 - [SPEC-1175](1175-v1-nullable-integer-when-range.md)：可空整数 `when` 主体支持 `in` / `!in` 区间条件
+- [SPEC-1176](1176-v1-string-when-interpolated-and-borrowed-candidates.md)：`String` / `String?` `when` 支持插值字符串与借用形参候选
