@@ -1267,3 +1267,4 @@
 - [SPEC-1180](1180-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
 - [SPEC-1181](1181-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
 - [SPEC-1182](1182-v2-destructure-temporary-and-order-contract.md)：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
+- [SPEC-1183](1183-v2-field-reborrow-multi-arg-contract.md)：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
