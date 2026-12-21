@@ -255,3 +255,54 @@ fun f(): Double {
         );
     }
 }
+
+#[test]
+fn value_class_local_and_inout_parameter_field_compound_assignment() {
+    for source in [
+        r#"
+value class Point(var x: Int)
+fun bump(inout p: Point): Unit {
+    p.x += 1
+}
+fun f(): Unit {
+    var p = Point(4)
+    p.x += 2
+    bump(&p)
+    if (p.x == 7) { println("ok") }
+}
+"#,
+        r#"
+class C(var n: Int)
+fun bump(inout c: C): Unit {
+    (c.n) += 1
+}
+fun f(): Unit {
+    var c = C(4)
+    (c.n) += 2
+    bump(&c)
+    if (c.n == 7) { println("ok") }
+}
+"#,
+    ] {
+        let (result, routed) = route(source);
+        let program = result.expect("compound assignment must lower");
+        assert!(routed, "expected Refine routing for:\n{source}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}
+
+#[test]
+fn compound_assignment_with_diverging_rhs_routes_through_refine() {
+    for source in [
+        "fun f(inout x: Int): Unit { x += error(\"stop\") }\n",
+        "class C(var n: Int)\nfun f(inout c: C): Unit { c.n += error(\"stop\") }\n",
+        "fun f(inout a: Array<Int>): Unit { a[0] += error(\"stop\") }\n",
+    ] {
+        let (result, routed) = route(source);
+        let program = result.expect("diverging compound RHS must lower");
+        assert!(routed, "expected Refine routing for:\n{source}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
+}

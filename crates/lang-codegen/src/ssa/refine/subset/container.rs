@@ -495,7 +495,7 @@ impl Checker<'_, '_> {
                 && self
                     .named_container_owner(place_desc.receiver().expression(), container_ty, false)
                     .is_none())
-            || self.expression_type(value) != Some(element_ty)
+            || !self.compound_rhs_matches(value, element_ty)
         {
             return false;
         }

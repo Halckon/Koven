@@ -48,10 +48,15 @@ impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn field_assignment(
         &mut self,
         assignment: ExpressionId,
-        target: ExpressionId,
+        mut target: ExpressionId,
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
         let projection = self
             .inputs
             .typed
@@ -152,11 +157,16 @@ impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn field_compound_assignment(
         &mut self,
         assignment: ExpressionId,
-        target: ExpressionId,
+        mut target: ExpressionId,
         operator: AssignmentOperator,
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
         let projection = self
             .inputs
             .typed

@@ -311,7 +311,7 @@ impl Checker<'_, '_> {
     pub(super) fn is_field_target(&self, target: ExpressionId) -> bool {
         self.inputs
             .typed
-            .aggregate_projection(self.id(target))
+            .aggregate_projection(self.id(self.ungrouped(target)))
             .is_some()
     }
 

@@ -312,10 +312,15 @@ impl BodyChecker<'_> {
     fn field_compound_target(
         &self,
         source: SourceUnitId,
-        target: ExpressionId,
+        mut target: ExpressionId,
         target_type: Option<UnitTypeId>,
         target_result_ty: UnitTypeId,
     ) -> bool {
+        while let Ok(node) = self.file(source).ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
         let target_id = UnitExpressionId::new(source, target);
         self.parts.aggregate_projections.iter().any(|projection| {
             projection.expression() == target_id

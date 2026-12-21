@@ -11,6 +11,16 @@ impl Checker<'_, '_> {
             )
     }
 
+    pub(super) fn compound_rhs_matches(&self, value: ExpressionId, target_ty: UnitTypeId) -> bool {
+        self.expression_type(value).is_some_and(|ty| {
+            ty == target_ty
+                || matches!(
+                    self.kind(ty),
+                    Some(UnitTypeKind::Builtin(BuiltinType::Nothing))
+                )
+        })
+    }
+
     pub(super) fn compound_assignment(
         &mut self,
         assignment: ExpressionId,
@@ -43,7 +53,7 @@ impl Checker<'_, '_> {
             || !matches!(mode, None | Some(ParameterMode::Inout))
             || self.symbol_type(symbol) != Some(target_ty)
             || !self.numeric_type(target_ty)
-            || self.expression_type(value) != Some(target_ty)
+            || !self.compound_rhs_matches(value, target_ty)
         {
             return false;
         }
@@ -81,9 +91,10 @@ impl Checker<'_, '_> {
 
         let typed = self.inputs.typed;
         let (assignment_id, target_id) = (self.id(assignment), self.id(target));
+        let inner_target = self.ungrouped(target);
         let (Some(descriptor), Some(projection)) = (
             typed.assignment(assignment_id),
-            typed.aggregate_projection(target_id),
+            typed.aggregate_projection(self.id(inner_target)),
         ) else {
             return false;
         };
@@ -94,33 +105,25 @@ impl Checker<'_, '_> {
             || self.c(descriptor.target_type()) != field_type
             || projection.kind() != UnitAggregateProjectionKind::Field
             || !self.numeric_type(field_type)
-            || self.expression_type(value) != Some(field_type)
+            || !self.compound_rhs_matches(value, field_type)
         {
             return false;
         }
-        let (owner, is_this) = match projection.receiver() {
+        let owner = match projection.receiver() {
             UnitAggregateProjectionReceiver::Expression(receiver) => {
                 if receiver.source_unit() != self.inputs.source_unit {
                     return false;
                 }
-                let is_this = self
-                    .inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(self.ungrouped(receiver.expression()))
-                    .is_ok_and(|node| matches!(node.payload(), Expression::This));
-                (Owner::Expression(receiver.expression()), is_this)
+                Owner::Expression(receiver.expression())
             }
-            UnitAggregateProjectionReceiver::This(declaration) => (Owner::This(declaration), true),
+            UnitAggregateProjectionReceiver::This(declaration) => Owner::This(declaration),
         };
         let owner_ok = self
             .nested_receiver_owner(projection.receiver())
             .or_else(|| self.owner_type(owner, ParameterMode::Inout))
             .is_some_and(|owner| {
                 self.class_field(owner, projection.field())
-                    || (is_this
-                        && (self.value_class(owner) || self.move_value_class(owner))
+                    || ((self.value_class(owner) || self.move_value_class(owner))
                         && self.value_signature(owner).is_some_and(|(nominal, args)| {
                             args.is_empty()
                                 && nominal
