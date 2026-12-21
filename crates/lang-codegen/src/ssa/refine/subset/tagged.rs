@@ -54,19 +54,23 @@ impl Checker<'_, '_> {
             }) if Some(*declaration) == self.inputs.names.builtin_result_declaration()
                 && let [success, error] = arguments.as_slice() =>
             {
+                let nullable_error = matches!(
+                    self.kind(*error),
+                    Some(UnitTypeKind::Nullable(inner))
+                        if self.nullable_scalar_inner(*inner) || self.unit(*inner)
+                )
+                .then_some(*error);
                 let nullable_success = matches!(
                     self.kind(*success),
                     Some(UnitTypeKind::Nullable(inner))
                         if self.nullable_scalar_inner(*inner)
                             || (self.unit(*inner)
-                                && self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                                && (self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                                    || self.nullable_scalar_inner(*error)
+                                    || self.unit(*error)
+                                    || nullable_error.is_some()))
                 )
                 .then_some(*success);
-                let nullable_error = matches!(
-                    self.kind(*error),
-                    Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
-                )
-                .then_some(*error);
                 let non_generic_value = |ty| {
                     self.value_signature(ty)
                         .is_some_and(|(_, args)| args.is_empty())
