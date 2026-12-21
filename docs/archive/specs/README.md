@@ -1,6 +1,7 @@
 # 完成 Specs
 
 - [SPEC-1147](1147-field-compound-assignment.md)：普通类与值类字段的数值复合赋值（含 `this`/隐式字段、`inout` 形参与多层成员路径）。
+- [SPEC-1148](1148-v1-copyable-enum-unit-payload-equality.md)：Copyable `enum class` 的 `Unit` 载荷结构相等与 `Equatable`
 - [SPEC-1146](1146-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
 - [SPEC-1145](1145-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。
 - [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
