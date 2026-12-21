@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use lang_frontend::ast::ExpressionId;
 use lang_frontend::ownership_checking::OwnershipBindingKind;
 use lang_frontend::type_checking::{
-    BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionReceiver,
-    UnitNominalSignature, UnitTypeId, UnitTypeKind,
+    BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+    UnitAggregateProjectionReceiver, UnitCallTarget, UnitNominalSignature, UnitTypeId,
+    UnitTypeKind,
 };
 
 use super::Checker;
@@ -213,17 +214,30 @@ impl Checker<'_, '_> {
         ok
     }
 
-    pub(in crate::ssa::refine::subset) fn extension_property_value_class_field(
+    /// Copy an already computed aggregate, never a call's borrowed result.
+    pub(super) fn temporary_value_call(&self, inner: ExpressionId) -> bool {
+        let id = self.id(inner);
+        let typed = self.inputs.typed;
+        typed.expression_category(id) == Some(ExpressionCategory::Temporary)
+            && (typed.construction(id).is_some()
+                || typed.call(id).is_some_and(|call| {
+                    matches!(call.target(), UnitCallTarget::Declaration(_))
+                        && call.receiver().is_none()
+                        && call.result_source() == CallableResultSource::Owned
+                }))
+    }
+
+    pub(super) fn computed_value_class_field(
         &mut self,
         inner: ExpressionId,
         receiver_expr: ExpressionId,
-        inline_nullable: bool,
         field_symbol: lang_frontend::name_resolution::UnitSymbolId,
     ) -> bool {
         let Some(owner_type) = self.expression_type(inner) else {
             return false;
         };
-        if inline_nullable || !self.value_class(owner_type) {
+        if self.expression_type(receiver_expr) != Some(owner_type) || !self.value_class(owner_type)
+        {
             return false;
         }
         if !self.expression(receiver_expr) {

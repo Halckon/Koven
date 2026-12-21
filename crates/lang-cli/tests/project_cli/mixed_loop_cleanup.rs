@@ -136,3 +136,25 @@ fn mixed_loop_retained_callback_peer_does_not_validate_a_moved_generation() {
         );
     }
 }
+
+#[test]
+fn mixed_loop_retained_callback_orders_younger_peer_before_carrier() {
+    const SOURCE: &str = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/younger_peer.ko"
+    );
+    const EXPECTED: &str = include_str!(
+        "../../../lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/owner_transport/tests/lp01_retained_callback/younger_peer.stdout"
+    );
+    let (body, main) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("frozen original entry");
+    let entry = format!("fun main(): Unit{main}");
+    check_entries_with(body, &entry, EXPECTED);
+
+    // Select the other actual continue edge without changing either resource.
+    assert_eq!(body.matches("i == 3").count(), 1);
+    let moved_continue = EXPECTED
+        .replace("drop 1\nfallthrough\n", "drop 1\njump\n")
+        .replace("drop 2\njump\n", "drop 2\nfallthrough\n");
+    check_entries_with(&body.replace("i == 3", "i == 2"), &entry, &moved_continue);
+}

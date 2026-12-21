@@ -75,7 +75,7 @@
 - [SPEC-0970](0970-frontend-replay.md)：按源读取所有权事实，以类型表检查点隔离固定点重放。
 
 - [SPEC-0965：koven.io.Directory.list](0965-directory-list.md)。
-- [SPEC-0960](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
+- [SPEC-0961](0960-ownership-kernel-shadow.md)：所有权内核迁入 `lang-frontend-kernel`，以影子模式在 CLI 隐藏开关下与前端逐函数对照。
 - [SPEC-0958](0958-test-frontend-reuse.md)：项目测试阶段计时与前端复用。
 
 - [SPEC-0959](0959-loop-root-stack.md)：验证连续文件读取时的栈空间复用和每轮写入。
@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 955 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1002 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1159,6 +1159,10 @@
 - [SPEC-1094](1094-v2-short-circuit-guard.md)：V2 短路条件直接控制 if 的交付与清理
 - [SPEC-1097](1097-v2-indexed-field-origin.md)：V2 带下标的借用返回与前序字段移出
 - [SPEC-1098](1098-v2-selected-shared-roots.md)：V2 选择闭包的多根共享捕获
+- [SPEC-1103](1103-v2-local-short-circuit-guard.md)：V2 不可变局部保存短路条件后控制 if
+- [SPEC-1104](1104-v2-selected-origin-order.md)：V2 选择闭包合流后的同根冲突来源
+- [SPEC-1105](1105-v2-loop-callback-lifecycle.md)：V2 循环内条件交付与同步回调
+- [SPEC-1106](1106-v2-direct-resource-abi.md)：V2 同名泛型直调的资源交付与返回
 - [SPEC-1052](1052-v1-member-receivers.md)：v1 成员接收者的原生读取与调用
 - [SPEC-1053](1053-v1-fallible-expressions.md)：v1 可恢复表达式的短路与清理
 - [SPEC-1055](1055-v1-structural-equality.md)：v1 结构化值的等值能力
@@ -1197,9 +1201,42 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
-- [SPEC-1135](1135-v2-return-origin-parameter-contract.md)：v2 `return_origin::check_parameter` 与 `check_units`/`prove_units` 契约验证
-- [SPEC-1136](1136-v2-cleanup-trace-replay-contract.md)：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
-- [SPEC-1137](1137-v2-destructure-edge-contract.md)：v2 `destructure::check` 边界、`copy` 与混用绑定契约验证
-- [SPEC-1138](1138-v2-ownership-thread-capture-contract.md)：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
-- [SPEC-1139](1139-v2-ownership-copyable-and-slot-contract.md)：v2 `Copyable`、`PureMoveOnly` 与 `BindOwn` 交互契约验证
-- [SPEC-1140](1140-v2-ownership-analyze-vs-flow-parity.md)：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性
+- [SPEC-1128](1128-v2-graph-validation-contract.md)：v2 `graph::validate` 结构校验、不支持边界与拓扑序契约验证
+- [SPEC-1129](1129-v2-linear-and-prior-move-contract.md)：v2 `linear_diagnostics`、`prior_move` 与 `loop_order` 契约验证
+- [SPEC-1130](1130-v2-cleanup-uniform-conditional-contract.md)：v2 `uniform_returns` 与 `conditional_returns` 契约验证
+- [SPEC-1131](1131-v2-cleanup-origins-contract.md)：v2 `cleanup::return_resources` 来源并集与摘要一致性契约验证
+- [SPEC-1132](1132-v2-ownership-borrows-and-fields-contract.md)：v2 `ownership::check_flow` 借用与字段交互契约验证
+- [SPEC-1133](1133-v2-cleanup-flags-and-verify-contract.md)：v2 `cleanup::verify` 与 `dag_flags`/`flow_flags`/`return_flags` 契约验证
+- [SPEC-1134](1134-v2-field-reborrow-and-values-contract.md)：v2 `field_reborrow` 与 `field_values` 诊断及排列契约验证
+- [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
+- [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
+- [SPEC-1135](1135-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
+- [SPEC-1136](1136-scalar-synchronous-map-captures.md)：同步 map 独占捕获与生成扩展到全部标量基元类型
+- [SPEC-1116](1116-floating-inout-and-callback-compound-assignment.md)：inout 浮点与同步回调独占捕获的复合赋值
+- [SPEC-1117](1117-non-scalar-input-synchronous-map-captures.md)：同步 map 独占捕获借用非标量输入元素生成标量列表
+- [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
+- [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
+- [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
+- [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值
+- [SPEC-1137](1137-v1-generic-enum-floating-payload-equality.md)：闭合泛型 Copyable 枚举的直接浮点载荷判等
+- [SPEC-1138](1138-v1-value-class-embedded-floating-enum-equality.md)：值类嵌套直接浮点 Copyable 枚举字段判等
+- [SPEC-1139](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md)：Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退
+- [SPEC-1140](1140-v1-nested-elvis-map-safe-call-field.md)：嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影
+- [SPEC-1141](1141-v1-copyable-char-nominal-nullable-when.md)：可空 Char 与 Copyable 值类/枚举的 null/else when 窄化
+- [SPEC-1142](1142-v1-copyable-value-class-param-safe-member.md)：Copyable 值类形参的安全成员访问（`p?.field`）
+- [SPEC-1143](1143-v1-constructor-null-literal-expected-nullable.md)：构造器实参 null 字面量的期望可空类型传播
+- [SPEC-1144](1144-v1-floating-nullable-multi-arm-when.md)：浮点与可空浮点（Float?/Double?）多分支等值 when
+- [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖
+- [SPEC-1123](1123-v2-destructure-and-field-bounded-exhaustive.md)：`lang-frontend-kernel` 解构与字段重借/字段移交有界穷举验证
+- [SPEC-1124](1124-v2-cleanup-summary-and-trace-soundness.md)：`lang-frontend-kernel` cleanup 返回汇总与 trace 实例守恒可靠性验证
+- [SPEC-1125](1125-v2-kernel-cfg-differential-and-flags.md)：`lang-frontend-kernel` 确定性 CFG 差分与运行时标志机模拟验证
+- [SPEC-1126](1126-v2-immediate-release-and-return-flags.md)：`PureMoveOnly` 立即释放与 `return_flags` 投影不变量验证
+- [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
+- [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
+- [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
+- [SPEC-1148](1148-v2-return-origin-parameter-contract.md)：v2 `return_origin::check_parameter` 与 `check_units`/`prove_units` 契约验证
+- [SPEC-1149](1149-v2-cleanup-trace-replay-contract.md)：v2 `cleanup::trace` 的 `replay`/`all_returns`/`verify` 契约验证
+- [SPEC-1150](1150-v2-destructure-edge-contract.md)：v2 `destructure::check` 边界、`copy` 与混用绑定契约验证
+- [SPEC-1151](1151-v2-ownership-thread-capture-contract.md)：v2 `Op::ThreadCapture` 可传输性与不可达跳过契约验证
+- [SPEC-1152](1152-v2-ownership-copyable-and-slot-contract.md)：v2 `Copyable`、`PureMoveOnly` 与 `BindOwn` 交互契约验证
+- [SPEC-1153](1153-v2-ownership-analyze-vs-flow-parity.md)：v2 `analyze`/`return_flags` 与 `check_flow`/`dag_flags`/`flow_flags` 差分一致性

@@ -94,11 +94,13 @@ fn destructure_tracks_handoffs_and_reverse_drops_for_mixed_bindings() {
             (sp(0, 2), TypeClass::LexicalResource),
             (sp(3, 5), TypeClass::Copyable),
             (sp(6, 8), TypeClass::LexicalResource),
+            (sp(9, 11), TypeClass::LexicalResource),
         ],
-        bindings: vec![0, 1, 2],
+        // 绑定顺序不同于声明顺序；未移交资源按绑定顺序为 [2, 0]，逆序析构必须为 [0, 2]。
+        bindings: vec![2, 1, 0, 3],
         uses: vec![
             ValueUse {
-                field: Some(0),
+                field: Some(3),
                 span: sp(20, 24),
                 parameter: sp(25, 29),
             },
@@ -112,8 +114,8 @@ fn destructure_tracks_handoffs_and_reverse_drops_for_mixed_bindings() {
     assert_eq!(
         check(&input),
         Ok(Outcome::Accepted {
-            handoffs: vec![(0, sp(20, 24))],
-            drops: vec![2],
+            handoffs: vec![(3, sp(20, 24))],
+            drops: vec![0, 2],
         })
     );
 }

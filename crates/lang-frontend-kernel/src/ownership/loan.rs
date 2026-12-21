@@ -37,11 +37,15 @@ impl Place {
 /// 写入和借用共用前端的静态可写规则。元素、普通 class 的 receiver 和可变 payload 字段
 /// 都不替换根，但仍要求根可独占。只有原本可写的访问因捕获受限时才报 L0135。
 pub(super) fn write_error(root: &Local, argument: &Argument) -> Option<&'static str> {
-    let outer_writable = match argument.field.map(|place| place.access) {
-        None if argument.receiver || argument.element.is_some() => true,
-        None | Some(FieldAccess::Inline) => root.mutable,
-        Some(FieldAccess::Payload) => true,
-        Some(FieldAccess::ReadOnly) => false,
+    let outer_writable = if argument.element.is_some() {
+        true
+    } else {
+        match argument.field.map(|place| place.access) {
+            None if argument.receiver => true,
+            None | Some(FieldAccess::Inline) => root.mutable,
+            Some(FieldAccess::Payload) => true,
+            Some(FieldAccess::ReadOnly) => false,
+        }
     };
     if !outer_writable || root.root == Root::Shared {
         Some("LOAN_IMMUTABLE")

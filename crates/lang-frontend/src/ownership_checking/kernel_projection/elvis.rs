@@ -10,9 +10,10 @@ use crate::{
 use lang_frontend_kernel::input::{Edge, Op, TypeClass};
 
 impl Builder<'_> {
-    /// 投影 Elvis。只接受前端 `elvis_selection` 建立了移出的形状（结果 Copyable，或左侧是移动专属、
-    /// 无闭包存储的具名 nullable 局部）；其余形状前端两侧都按读取检查，触及移动专属跟踪值时报告
-    /// 范围外（按 Guide 消费右侧会比前端更严）。
+    /// 投影 Elvis。结果 Copyable 时两侧均按读取/复制投影（不消费借用局部或借用形参，SPEC-1121）；
+    /// 结果移动专属时只接受前端 `elvis_selection` 建立了移出的形状（左侧是移动专属、无闭包存储的
+    /// 具名 nullable 局部）；其余形状前端两侧都按读取检查，触及移动专属跟踪值时报告范围外（按
+    /// Guide 消费右侧会比前端更严）。
     pub(super) fn elvis(
         &mut self,
         expr: ExpressionId,
@@ -20,7 +21,24 @@ impl Builder<'_> {
         right: ExpressionId,
     ) -> Result<(), String> {
         // 借用调用结果由调用投影报告范围外；`?` 传播出口由 `abandon_pending` 处理。
-        if !self.selected_elvis(expr, left)?
+        let result = self
+            .src
+            .typed
+            .expression_type(self.src.id(expr))
+            .ok_or("general: unresolved elvis type")?;
+        if self.src.typed.copyability(result) == Copyability::Copyable {
+            self.read_expr(left)?;
+            let (non_null, null, join) = (self.block(), self.block(), self.block());
+            self.finish(Edge::Branch(non_null, null));
+            self.current = non_null;
+            self.finish(Edge::Goto(join));
+            self.current = null;
+            self.expression_statement(right)?;
+            self.finish(Edge::Goto(join));
+            self.current = join;
+            return Ok(());
+        }
+        if !self.selected_move_only_elvis(left)?
             && (self.touches_moved(left)? || self.touches_moved(right)?)
         {
             return Err("general: elvis outside the frontend's selection".into());
@@ -47,16 +65,10 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// 前端 `elvis_selection` 是否按 Guide 建立了提取：结果 Copyable，或左侧（括号透明）是移动专属、
+    /// 移动专属结果下前端 `elvis_selection` 是否按 Guide 建立了提取：左侧（括号透明）是移动专属、
     /// 无闭包存储的具名跟踪局部。
-    fn selected_elvis(&self, expr: ExpressionId, left: ExpressionId) -> Result<bool, String> {
+    fn selected_move_only_elvis(&self, left: ExpressionId) -> Result<bool, String> {
         let typed = self.src.typed;
-        let result = typed
-            .expression_type(self.src.id(expr))
-            .ok_or("general: unresolved elvis type")?;
-        if typed.copyability(result) == Copyability::Copyable {
-            return Ok(true);
-        }
         let left = self.ungroup(left)?;
         if !matches!(self.src.expression(left)?.payload(), Expression::Name) {
             return Ok(false);

@@ -9,6 +9,26 @@ use lang_frontend::{
 };
 
 impl Builder<'_, '_> {
+    pub(super) fn with_expected_nullable<T>(
+        &mut self,
+        expected: UnitTypeId,
+        span: Span,
+        f: impl FnOnce(&mut Self) -> Result<T, LoweringError>,
+    ) -> Result<T, LoweringError> {
+        let saved = self.expected_nullable;
+        self.expected_nullable = if matches!(
+            self.inputs.typed.types().get(expected),
+            Some(lang_frontend::type_checking::UnitTypeKind::Nullable(_))
+        ) {
+            self.ssa_type(expected, span).ok()
+        } else {
+            None
+        };
+        let result = f(self);
+        self.expected_nullable = saved;
+        result
+    }
+
     /// `Box(payload)` allocates a fresh heap box owner for the single payload argument.
     pub(super) fn box_construction(
         &mut self,
@@ -33,10 +53,12 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let value_expression = argument.argument().expression();
-        let Some(value) = self.required(value_expression)? else {
+        let payload_ty = self.c(argument.parameter_type());
+        let Some(value) =
+            self.with_expected_nullable(payload_ty, span, |this| this.required(value_expression))?
+        else {
             return Ok(Lowered::Diverged);
         };
-        let payload_ty = self.c(argument.parameter_type());
         let mut payload = self.adapt(value, value_expression, payload_ty)?;
         let payload_ssa = self.ssa_type(payload_ty, span)?;
         if argument.category() == lang_frontend::type_checking::ExpressionCategory::Place
@@ -80,20 +102,31 @@ impl Builder<'_, '_> {
         arguments.sort_by_key(|argument| argument.evaluation_index());
         let mut fields: Vec<Option<Slot>> = vec![None; arguments.len()];
         let mut delivered = Vec::with_capacity(arguments.len());
+        let expected_exit = self.inputs.typed.constructor_return_operand(id);
         let mut arguments = arguments.into_iter();
         while let Some(argument) = arguments.next() {
             if argument.argument().source_unit() != self.inputs.source_unit {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required_element(value_expression)? else {
+            let param_ty = self.c(argument.parameter_type());
+            let Some(value) = self.with_expected_nullable(param_ty, span, |this| {
+                this.required_element(value_expression)
+            })?
+            else {
+                if expected_exit.is_some_and(|operand| operand != argument.argument()) {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
                 for skipped in arguments {
                     self.unreachable_drop_scopes
                         .push(self.span(skipped.argument().expression()));
                 }
                 return Ok(Lowered::Diverged);
             };
-            let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            if expected_exit == Some(argument.argument()) {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let value = self.adapt(value, value_expression, param_ty)?;
             let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);

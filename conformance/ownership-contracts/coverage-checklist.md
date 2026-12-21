@@ -6,12 +6,14 @@
 
 ## 交付状态与证据边界
 
-[#922](https://github.com/Halckon/Koven/pull/922) 已开草稿，未合入。已核对的 PR 候选是
+[#922](https://github.com/Halckon/Koven/pull/922) 已以 `3f11e1b03f74b67e717d1ed6c1d4cc8e879fa207` 合入 main。
+本清单在 main `aaefbdff1ed07a5c852f1713a600e56c27308ba7`（#929）复核；仅核销下表列出的有界切片。
+下列定向结果仍归属历史 PR 候选
 `3a25cfd14fa5b48c096bf9c2b5d130243e590257`，基线 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。
 该树的本地合流定向 16/16，包括 inout 子 loan 清理 1 项、safe member/call 与 Elvis 14 项、
 M09 内层退出 1 项；这是新主干交界的测试，不是下表各行全部复验，也不替代
 [该候选的远端 CI](https://github.com/Halckon/Koven/actions/runs/50459219519) 或后续合并候选的验收。
-下表区分既有语义/架构依据、分片的历史验证、此次尚未获得的交付依据；
+下表区分既有语义/架构依据、分片的历史验证、已合入范围及仍未核销的条件；
 [SPEC-1043](../../docs/specs/README.md#spec-1043) 只覆盖 CB-03。
 
 ### 为什么这些窄片是补齐既有实现
@@ -36,14 +38,16 @@ LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早�
 
 | ID / 优先级 | 当前证据 | 下一条核销条件 |
 |---|---|---|
-| E2-BR-01 / BR-03 · P0 | [Guide 10 普通借用结果](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)、[ADR-0029](../../docs/adr/accepted/0029-ordinary-borrow-result-continuation.md) 约束唯一非 owning 来源和 caller continuation。实际 producer 是 `borrow xs`，局部 owner、`own` 与 Shared 形参是 **caller** 侧实参根，不新开从自身局部或 `own` 形参返回借用。历史 `49f71050` 的 `project_cli indexed_borrow_return` 12/12。 | #922 待交付；本轮是有实调调用方、真实 List 索引/字段来源的双入口窄片。错根 L0162、无见证或仍存活 L0164、越界 Abort 保留；不含 receiver/q17。未找到明确覆盖此生产交付切片的编号 Spec。 |
+| E2-BR-01 / BR-03 · P0 | [Guide 10 普通借用结果](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)、[ADR-0029](../../docs/adr/accepted/0029-ordinary-borrow-result-continuation.md) 约束唯一非 owning 来源和 caller continuation。实际 producer 是 `borrow xs`，局部 owner、`own` 与 Shared 形参是 **caller** 侧实参根，不新开从自身局部或 `own` 形参返回借用。历史 `49f71050` 的 `project_cli indexed_borrow_return` 12/12。 | #922 已合入；本轮是有实调调用方、真实 List 索引/字段来源的双入口窄片。错根 L0162、无见证或仍存活 L0164、越界 Abort 保留；不含 receiver/q17。未找到明确覆盖此生产交付切片的编号 Spec。 |
 | N09 / P0 | [#917](https://github.com/Halckon/Koven/pull/917) 已单独合入 `dd519fc3`；主干路线图登记 done，`q17_generic_class` 晋级 run_ok。 | 保留上游 N09 与 oracle；本批不重复实现或验证，不以旧的本地报告签收新合流。 |
-| BR-04 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) 已规定同步 Borrow 参数和同源包装转发；[Guide 12](../../docs/guide/12-collections-destructuring.md) 与 [SPEC-0288 §2.7](../../docs/archive/specs/0288-map-native-execution.md#27-requirevalue-的-generic-receiverslot-借用闭环) 规定 `requireValue` 真实 occupied slot、确定 Shared loan 与 missing Abort。历史 `49f71050`：`project_cli map_borrow_return` 5/5，前端直接实参 3/3。 | #922 待交付；仅有界同步 Shared 转借，保留 missing 先于 dispatch、L0135/L0163/L0164；不与 SPEC-0333 或 C9 混用。SPEC-0288 是真槽位和普通交付基线，不把历史证据当成本次组合的签收。 |
-| M09 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#循环体内的借用局部) 保留外层 loan 到真正退出，[Guide 12](../../docs/guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同) / [SPEC-0331](../../docs/archive/specs/0331-map-borrowed-iteration.md) 定义真实 Map 双分量和 provider。历史 `3f0bd642` 的实际 `when/continue` 保持；候选 `3a25cfd1` 的 `map_tuple_string_presence_inner_while_break_preserves_outer_provider` 双入口通过。 | #922 待交付；同源可空 String 分量的 presence 与内层退出组合，保持外层 provider；不新增从 Map 解构 binding 建立一般借用局部的权限。SPEC-0331 的基线不替代此组合的交付依据，未找到直接覆盖的编号 Spec。 |
-| E2-LP-01 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型) 规定资源退出清理；[SPEC-0943](../../docs/archive/specs/0943-conditional-resource-observation.md#net1-使用方的条件资源编译跟进) 是同源资源、条件消费和真实出口的实施基线。历史 `b5dd2963` 的本机 5/5 含同轮 `peer`/ `item` 和同步回调；CLI 选择器 `mixed_loop_retained_callback_orders_the_peer_on_each_actual_exit`、`mixed_loop_retained_callback_peer_does_not_validate_a_moved_generation`。 | #922 待交付；只接纳同轮两个已证明根，正常落尾/continue 的保留与转移四边如后表；L0131 必须仍拒绝复用。SPEC-0943 不授权一般循环、更多根、跨代际或任意回调组合；未找到直接覆盖此双根回调组合的编号 Spec。 |
-| E2-CF-01 / P1 | 基本跨分支转移已有双入口证据；复杂合流组合未核销。 | 实际选中 owner，未选分支不误清理，已移动值不得复用。 |
-| E2-CB-01 / P1 | 普通同步回调与 L0137 逃逸对照可复用；混合世代不因此完成。 | 核对逐臂真实捕获根和 0/1/多次调用；跨轮组合依赖 E2-LP-01，不开启逃逸。 |
-| E2-FX-01 / P1 | 无关类型错误的原子性负例已随 BR-01 准备。 | 核对 L0084 和无可消费成功凭据、无可执行产物；分别覆盖同文件及兄弟文件。 |
+| BR-04 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定) 已规定同步 Borrow 参数和同源包装转发；[Guide 12](../../docs/guide/12-collections-destructuring.md) 与 [SPEC-0288 §2.7](../../docs/archive/specs/0288-map-native-execution.md#27-requirevalue-的-generic-receiverslot-借用闭环) 规定 `requireValue` 真实 occupied slot、确定 Shared loan 与 missing Abort。历史 `49f71050`：`project_cli map_borrow_return` 5/5，前端直接实参 3/3。 | #922 已合入；仅有界同步 Shared 转借，保留 missing 先于 dispatch、L0135/L0163/L0164；不与 SPEC-0333 或 C9 混用。SPEC-0288 是真槽位和普通交付基线，不把历史证据当成本次组合的签收。 |
+| M09 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#循环体内的借用局部) 保留外层 loan 到真正退出，[Guide 12](../../docs/guide/12-collections-destructuring.md#整数-range-与-map-的独立迭代合同) / [SPEC-0331](../../docs/archive/specs/0331-map-borrowed-iteration.md) 定义真实 Map 双分量和 provider。历史 `3f0bd642` 的实际 `when/continue` 保持；候选 `3a25cfd1` 的 `map_tuple_string_presence_inner_while_break_preserves_outer_provider` 双入口通过。 | #922 已合入；同源可空 String 分量的 presence 与内层退出组合，保持外层 provider；不新增从 Map 解构 binding 建立一般借用局部的权限。SPEC-0331 的基线不替代此组合的交付依据，未找到直接覆盖的编号 Spec。 |
+| E2-LP-01 · P1 | [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md#双轨析构策略纯内存与资源类型) 规定资源退出清理；[SPEC-0943](../../docs/archive/specs/0943-conditional-resource-observation.md#net1-使用方的条件资源编译跟进) 是同源资源、条件消费和真实出口的实施基线。历史 `b5dd2963` 的本机 5/5 含同轮 `peer`/ `item` 和同步回调；CLI 选择器 `mixed_loop_retained_callback_orders_the_peer_on_each_actual_exit`、`mixed_loop_retained_callback_peer_does_not_validate_a_moved_generation`。 | #922 已合入；只接纳同轮两个已证明根，正常落尾/continue 的保留与转移四边如后表；L0131 必须仍拒绝复用。SPEC-0943 不授权一般循环、更多根、跨代际或任意回调组合；未找到直接覆盖此双根回调组合的编号 Spec。 |
+| E2-CF-01 / P1 | 本地 `6c149ca7` 的单文件定向 1/1：原样与镜像两次原生运行均按预期退出和逆序清理。该树的 Project 原样曾在宿主入口报 deferred；后继 `27634d91` 按单一生产用户 SourceId 接入，独立 Project 原样 1/1（精确 stdout、空 stderr、无临时产物）。历史 `f887d35a` 的合流后复用对照两入口均报 L0131、无可执行产物。 | 两项来自不同本地候选，不是同树双入口、远端 CI 或合入证据；合流只复验受影响交界，不重复原样验证，不开放一般控制流或跨源所有权。 |
+| E2-CB-01 / P1 | 普通同步回调与 L0137 逃逸对照可复用；本地 `df8607ad` 的逐臂捕获前端回归未完成验证。 | 核对逐臂真实捕获根和 0/1/多次同步调用；跨轮组合依赖 E2-LP-01，不开启逃逸。 |
+| E2-FX-01 / P1 | BR-01 已有同文件与兄弟文件公开入口的 L0084、无可执行产物对照；本地 `df8607ad` 前端原始凭据回归未完成验证。 | 单独核对有无关类型错误时不发布可供下游消费的成功借用凭据，不重复既有 CLI 对照。 |
+
+本地合流候选 `c955ce0d` 的三项定向已通过 3/3，不含独立 CF-01，也不是双宿主或全量验收。LP-01 独立本地 `4dc5f07a` 的 `mixed_loop_retained_callback_orders_younger_peer_before_carrier` 定向 1/1：原例与 guard-2 分别通过单文件与分文件 Project（共 4 次运行），精确 stdout、空 stderr。此结果只属于该独立候选，不覆盖合流树。BR-01/03 与 BR-04 优先复用既有同源/错根证据，只核本次实际受影响的交界，不重复历史整套。
 
 LP-01 本地证据口径：候选 `b5dd2963d6b392721febd27be6e246cd66d562a2`，基线
 `d01aad7a5ebbe6aef1278d27b5174694cfcc11e6`。5 项定向由前端同次重放证明 1 项、

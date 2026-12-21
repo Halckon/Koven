@@ -224,7 +224,7 @@ fn visit_block(
             state.check_storage(&stmt.op)?;
             borrows::check_sequence(&stmt.op, &state.held)?;
         }
-        // 元素赋值先在根名检查可用性。宿主已排除下标或右值改变容器根的情况。
+        // 元素赋值未重访根时，在写入点借由根名提前检查前置可用性；重访根时由宿主前置读取，此处留给写入点按目标区间复核。
         if let Op::Write(place) = stmt.op
             && place.element.is_some()
             && let Some(name) = place.name
@@ -233,8 +233,8 @@ fn visit_block(
             emit(Rejected((name, place.local, "LOAN_UNAVAILABLE", None)));
             continue;
         }
-        // 右值求值中已有拒绝的赋值或捕获形成失败的实参，跳过后续目标/跨线程检查。
-        // 右值跨块（`if` 表达式）时不追溯。
+        // 同块中下标或右值求值已拒绝，前端不再检查目标可写性及借用冲突；右值跨块（`if` 表达式）时不追溯。
+        // 同理，若实参内已有捕获形成失败，则不再按更靠前的整个实参区间报跨线程交付错误。
         if matches!(stmt.op, Op::Write(_) | Op::ThreadCapture { .. })
             && rejected.borrow().iter().any(|&earlier| {
                 let inner = block.statements[earlier].span;
@@ -623,7 +623,7 @@ fn borrowed_move_source(input: &Input, stmt: &Statement) -> Option<(LocalId, Spa
         .then_some((local, at, code))
 }
 
-/// 写入、分量移出、逃逸、move 捕获与闭包交付检查只由 `check_flow` 支持，其余分析入口报告范围外。
+/// 写入、分量移出、逃逸、move 捕获与跨线程捕获检查只由 `check_flow` 支持，其余分析入口报告范围外。
 pub(crate) fn has_writes_or_checks(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(

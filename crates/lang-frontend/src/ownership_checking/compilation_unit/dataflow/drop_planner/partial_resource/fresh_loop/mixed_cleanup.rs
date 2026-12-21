@@ -18,7 +18,7 @@ pub(super) struct PendingCleanupPair {
     pub(super) transfer_guard: GuardedTransfer,
     pub(super) natural: PendingCarrierDrop,
     pub(super) explicit: PendingCarrierDrop,
-    // The exact older peer retirement on each authored edge, in natural/continue order.
+    // The exact peer retirement on each authored edge, in natural/continue order.
     peer_retirements: Option<[PlannerDropFact; 2]>,
 }
 
@@ -181,7 +181,10 @@ impl PendingCleanupPair {
             if !watch.callback_retained
                 || !transfer.post_edge_empty
                 || !super::retained_callback::same_live_value(actual, expected)
-                || expected.declaration.start() >= split.retained.declaration.start()
+                || expected.declaration.source_id() != split.retained.declaration.source_id()
+                || expected.declaration.start() == split.retained.declaration.start()
+                || (expected.declaration.start() < split.retained.declaration.start())
+                    != peer.precedes_carrier
                 || body_facts.iter().any(|fact| {
                     fact.target() == PlannerDropTarget::Named(peer.root)
                         && ![natural, explicit].contains(&fact.point())

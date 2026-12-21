@@ -349,8 +349,7 @@ pub(in crate::ssa) mod integer {
             SequentialContainerKind, SsaTypeId, SsaTypeKind, ValueId,
         },
         verify_operation::{
-            entity_type, integer_fits, is_bitwise_integer, is_boolean, is_koven_int,
-            single_value_result, value_type,
+            entity_type, integer_fits, is_boolean, is_koven_int, single_value_result, value_type,
         },
     };
 
@@ -477,18 +476,31 @@ pub(in crate::ssa) mod integer {
         let [EntityType::Value(target), EntityType::Value(failed)] = results else {
             return false;
         };
-        // SPEC-0882/0883：任一端可为 Float/Double/Char；精确组合由前端转换事实固定。
-        let numeric = |ty: Option<SsaTypeId>| {
-            is_bitwise_integer(module, ty)
-                || ty.is_some_and(|ty| {
-                    matches!(
-                        module.type_kind(ty),
-                        Some(SsaTypeKind::Float32 | SsaTypeKind::Float64 | SsaTypeKind::Char)
-                    )
-                })
+        use lang_frontend::type_checking::{BuiltinType, admits_checked_numeric_representation};
+
+        // Preserve width and signedness when applying the source-independent
+        // endpoint contract to the two physical SSA types.
+        let builtin = |ty: SsaTypeId| match module.type_kind(ty)? {
+            SsaTypeKind::Integer { bits, signed } => match (*bits, *signed) {
+                (8, true) => Some(BuiltinType::Byte),
+                (16, true) => Some(BuiltinType::Short),
+                (32, true) => Some(BuiltinType::Int),
+                (64, true) => Some(BuiltinType::Long),
+                (8, false) => Some(BuiltinType::UByte),
+                (16, false) => Some(BuiltinType::UShort),
+                (32, false) => Some(BuiltinType::UInt),
+                (64, false) => Some(BuiltinType::ULong),
+                _ => None,
+            },
+            SsaTypeKind::Float32 => Some(BuiltinType::Float),
+            SsaTypeKind::Float64 => Some(BuiltinType::Double),
+            SsaTypeKind::Char => Some(BuiltinType::Char),
+            _ => None,
         };
-        numeric(value_type(function, operand))
-            && numeric(Some(*target))
+        value_type(function, operand)
+            .and_then(builtin)
+            .zip(builtin(*target))
+            .is_some_and(|(source, target)| admits_checked_numeric_representation(source, target))
             && is_boolean(module, *failed)
     }
 

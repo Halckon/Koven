@@ -1,6 +1,7 @@
 //! `validate` + `analyze` + `return_flags` 与 `check_flow` + `dag_flags` + `flow_flags`
 //! 跨入口差分一致性验证（SPEC-1140）。
 
+use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::cleanup::{dag_flags, flow_flags, return_flags};
 use lang_frontend_kernel::graph::validate;
 use lang_frontend_kernel::input::{
@@ -121,6 +122,7 @@ fn analyze_and_check_flow_agree_across_300_seeded_lexical_dags() {
     let mut rng = Rng(0x51EC_1140_CAFE_BABEu64);
     let mut accepted = 0usize;
     let mut rejected = 0usize;
+    let mut invalid = 0usize;
 
     for case in 0..300 {
         let input = gen_dag(&mut rng);
@@ -128,33 +130,42 @@ fn analyze_and_check_flow_agree_across_300_seeded_lexical_dags() {
         let analyze_res = analyze(validated);
         let flow_res = check_flow(input.clone());
 
-        assert_eq!(
-            analyze_res.is_ok(),
-            flow_res.is_ok(),
-            "case {case}: analyze={:?} vs check_flow={flow_res:?}",
-            analyze_res.as_ref().err()
-        );
-
-        if let Ok(checked) = analyze_res {
-            accepted += 1;
-            let ret = return_flags(&checked).expect("return_flags");
-            let dag = dag_flags(&input).expect("dag_flags");
-            let flow = flow_flags(&input).expect("flow_flags");
-            assert_eq!(dag, flow, "case {case}: dag_flags != flow_flags");
-            assert_eq!(ret.returns, dag.returns, "case {case}: returns mismatch");
-            assert_eq!(
-                ret.overwrites, dag.overwrites,
-                "case {case}: overwrites mismatch"
-            );
-            assert_eq!(ret.flags, dag.flags, "case {case}: flags mismatch");
-            assert_eq!(ret.writes, dag.writes, "case {case}: writes mismatch");
-        } else {
-            rejected += 1;
+        match (analyze_res, flow_res) {
+            (Ok(checked), Ok(())) => {
+                accepted += 1;
+                let ret = return_flags(&checked).expect("return_flags");
+                let dag = dag_flags(&input).expect("dag_flags");
+                let flow = flow_flags(&input).expect("flow_flags");
+                assert_eq!(dag, flow, "case {case}: dag_flags != flow_flags");
+                assert_eq!(ret.returns, dag.returns, "case {case}: returns mismatch");
+                assert_eq!(
+                    ret.overwrites, dag.overwrites,
+                    "case {case}: overwrites mismatch"
+                );
+                assert_eq!(ret.flags, dag.flags, "case {case}: flags mismatch");
+                assert_eq!(ret.writes, dag.writes, "case {case}: writes mismatch");
+            }
+            (Err(a @ Failure::Reject { .. }), Err(f @ Failure::Reject { .. })) => {
+                assert_eq!(a, f, "case {case}: reject mismatch");
+                rejected += 1;
+            }
+            (Err(Failure::Invalid(_)), Err(Failure::Invalid(_))) => {
+                invalid += 1;
+            }
+            (Err(Failure::Unsupported(a)), Err(Failure::Unsupported(f))) => {
+                assert_eq!(a, f, "case {case}: unsupported mismatch");
+            }
+            (analyze_res, flow_res) => {
+                panic!(
+                    "case {case}: outcome class mismatch: analyze={:?} vs check_flow={flow_res:?}",
+                    analyze_res.as_ref().err()
+                );
+            }
         }
     }
 
     assert!(
         accepted > 0 && rejected > 0,
-        "corpus should cover both accepted and rejected DAGs"
+        "corpus should cover both accepted and rejected DAGs (accepted={accepted}, rejected={rejected}, invalid={invalid})"
     );
 }
