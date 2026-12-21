@@ -339,7 +339,12 @@ fn supports_structural_capability<'a>(
                             || *builtin == BuiltinType::String
                             || (context == PayloadContext::Enum
                                 && *copyable_equality
-                                && matches!(builtin, BuiltinType::IntRange | BuiltinType::LongRange))
+                                && matches!(
+                                    builtin,
+                                    BuiltinType::Unit
+                                        | BuiltinType::IntRange
+                                        | BuiltinType::LongRange
+                                ))
                     }
                 };
                 if !supported {

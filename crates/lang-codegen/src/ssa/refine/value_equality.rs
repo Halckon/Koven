@@ -167,7 +167,8 @@ impl ValueEquality {
         let typed = inputs.typed;
         match typed.types().get(ty)? {
             UnitTypeKind::Builtin(builtin) => {
-                Self::builtin(*builtin).filter(|plan| matches!(plan, Self::Scalar | Self::Range))
+                Self::builtin(*builtin)
+                    .filter(|plan| matches!(plan, Self::Scalar | Self::Range | Self::Always))
             }
             UnitTypeKind::Nominal {
                 declaration,

@@ -636,3 +636,28 @@ fun main(): Unit {
         b"range enum payloads\n",
     );
 }
+
+#[test]
+fn copyable_enum_equality_compares_unit_payloads() {
+    assert_both_native_entries(
+        r#"enum class UnitPay { Empty, HasUnit(u: Unit), Pair(u: Unit, code: Int) }
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    val a = UnitPay.HasUnit(noop())
+    val b = UnitPay.HasUnit(noop())
+    if (a != b || !same(a, b) || different(a, b)) { error("Unit payload equality") }
+    if (same(a, UnitPay.Empty) || !different(a, UnitPay.Empty)) { error("tag") }
+    val p1 = UnitPay.Pair(noop(), 7)
+    val p2 = UnitPay.Pair(noop(), 7)
+    val p3 = UnitPay.Pair(noop(), 8)
+    if (!same(p1, p2) || same(p1, p3) || same(p1, a)) { error("Unit + Int payload") }
+    println("unit enum payloads")
+}
+"#,
+        b"unit enum payloads\n",
+    );
+}
