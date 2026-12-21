@@ -46,9 +46,12 @@ pub(super) fn container_generate_contract(
     let Some((&index, formals)) = entry.parameters.split_last() else {
         return false;
     };
+    let is_unit = |ty| matches!(module.type_kind(ty), Some(SsaTypeKind::Unit));
+    let returns_match = initializer.return_types == [element]
+        || (is_unit(element) && initializer.return_types.is_empty());
     if !value_type(function, length).is_some_and(|ty| is_koven_int(module, ty))
         || single_value_result(results) != Some(container)
-        || initializer.return_types != [element]
+        || !returns_match
         || initializer.receiver.is_some()
         || initializer.never_returns
         || initializer.borrow_return.is_some()
@@ -76,7 +79,7 @@ pub(super) fn container_generate_contract(
         )
     };
     if kind != SequentialContainerKind::List
-        || !is_scalar_primitive(element)
+        || !(is_scalar_primitive(element) || is_unit(element))
         || !matches!(
             index,
             Some(EntityType::Loan {
@@ -146,12 +149,17 @@ pub(in crate::ssa) fn list_initializer_thunk(init: &Function) -> Option<Function
             } => Some((*callee, receiver, arguments, row.results.as_slice())),
             _ => None,
         });
-    let (thunk, None, arguments, [EntityId::Value(result)]) = calls.next()? else {
+    let (thunk, None, arguments, results) = calls.next()? else {
         return None;
     };
-    if !matches!(&block.terminator.as_ref()?.kind,
-        TerminatorKind::Return { values } if values.as_slice() == [*result])
-    {
+    let return_ok = match results {
+        [EntityId::Value(result)] => matches!(&block.terminator.as_ref()?.kind,
+            TerminatorKind::Return { values } if values.as_slice() == [*result]),
+        [] => matches!(&block.terminator.as_ref()?.kind,
+            TerminatorKind::Return { values } if values.is_empty()),
+        _ => false,
+    };
+    if !return_ok {
         return None;
     }
     let (&element, prefix) = arguments.split_last()?;

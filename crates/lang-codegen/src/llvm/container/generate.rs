@@ -125,15 +125,18 @@ pub(in crate::llvm) fn lower<'ctx>(
             } else {
                 arguments.push(initializer_index.into());
             }
-            let ValueKind::Basic(value) = builder
+            match builder
                 .build_call(function, &arguments, &format!("{name}.element"))?
                 .try_as_basic_value()
-            else {
-                return Err(LlvmAdapterError::Build(
-                    "容器 initializer 未返回元素值".to_owned(),
-                ));
-            };
-            value
+            {
+                ValueKind::Basic(value) => value,
+                ValueKind::Instruction(_) if layout.stride == 0 => layout.element.const_zero(),
+                ValueKind::Instruction(_) => {
+                    return Err(LlvmAdapterError::Build(
+                        "容器 initializer 未返回元素值".to_owned(),
+                    ));
+                }
+            }
         }
         Prepared::Borrowed { callable, index } => {
             builder.build_store(index, initializer_index)?;

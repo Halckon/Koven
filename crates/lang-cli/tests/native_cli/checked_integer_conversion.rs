@@ -146,3 +146,40 @@ fn single_out_of_range_integer_conversions_abort() {
         super::assert_build_entry_count(&directory.0, &executable, 2);
     }
 }
+
+#[test]
+fn or_null_conversion_elvis_accepts_checked_scalar_conversion_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun main() {
+    val fb = 9
+    val b = 300.toByteOrNull() ?: 7.toByte()
+    val bOk = 42.toByteOrNull() ?: fb.toByte()
+    val s = 100000.toShortOrNull() ?: 11.toShort()
+    val ub = 300.toUByteOrNull() ?: 13.toUByte()
+    val us = 100000.toUShortOrNull() ?: 17.toUShort()
+    val g = listOf(1, 2).getOrNull(5) ?: 99
+    val p = 2000000000.checkedPlus(2000000000) ?: 19.toInt()
+    println("${b},${bOk},${s},${ub},${us},${g},${p}")
+}
+"#,
+        b"7,42,11,13,17,99,19\n",
+    );
+}
+
+#[test]
+fn nullable_scalar_parameter_elvis_accepts_checked_scalar_conversion_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun fromLong(a: Int?, b: Long): Int = a ?: b.toInt()
+fun fromDouble(a: Int?, b: Double): Int = a ?: b.toInt()
+fun fromFloat(a: Long?, b: Float): Long = a ?: b.toLong()
+fun fromIntToShort(a: Short?, b: Int): Short = a ?: b.toShort()
+fun main() {
+    println("${fromLong(null, 42L)} ${fromLong(10, 42L)}")
+    println("${fromDouble(null, 3.5)} ${fromDouble(10, 3.5)}")
+    println("${fromFloat(null, 8.25f)} ${fromFloat(2L, 8.25f)}")
+    println("${fromIntToShort(null, 7)} ${fromIntToShort(1.toShort(), 7)}")
+}
+"#,
+        b"42 10\n3 10\n8 2\n7 1\n",
+    );
+}

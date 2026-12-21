@@ -257,3 +257,35 @@ fun main(): Unit { var log = ""; val r = listOf(1, 2).fold(0) { acc, x -> log = 
 "#,
     );
 }
+
+/// 可复制纯标量 `value class` 累加器在带独占捕获的 `fold` 中往返（含嵌套 `value class` 与多种容器）。
+#[test]
+fn stdlib_fold_with_mutating_callback_supports_scalar_value_class_accumulator() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+value class Stats(val sum: Int, val cnt: Int)
+value class Summary(val stats: Stats, val max: Int)
+fun main(): Unit {
+    val xs = listOf(3, 1, 4, 2)
+    var seen = 0
+    val r = xs.fold(Stats(0, 0)) { acc, x ->
+        seen += 1
+        Stats(acc.sum + x, acc.cnt + 1)
+    }
+    var viewSeen = 0
+    val s = xs.drop(1).fold(Summary(Stats(0, 0), 0)) { acc, x ->
+        viewSeen += 1
+        val nextMax = if (x > acc.max) x else acc.max
+        Summary(Stats(acc.stats.sum + x, acc.stats.cnt + 1), nextMax)
+    }
+    var arrSeen = 0
+    val a = arrayOf(5, 6).fold(Stats(0, 0)) { acc, x ->
+        arrSeen += 1
+        Stats(acc.sum + x, acc.cnt + 1)
+    }
+    println("${r.sum},${r.cnt},${seen}|${s.stats.sum},${s.stats.cnt},${s.max},${viewSeen}|${a.sum},${a.cnt},${arrSeen}")
+}
+"#,
+        b"10,4,4|7,3,4,3|11,2,2\n",
+    );
+}

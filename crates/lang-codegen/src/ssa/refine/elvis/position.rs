@@ -520,3 +520,35 @@ pub(super) fn copyable_diverging_elvis(
         && inputs.typed.copyability(wrapper) == Copyability::Copyable)
         .then_some(payload)
 }
+
+/// SPEC-1158: Copyable Elvis 右侧准入接收者（及可选实参）为字面量或名称读取的非空受检标量转换调用。
+pub(super) fn checked_scalar_conversion_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ast = inputs.parsed.ast();
+    let ungroup =
+        |expr| crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).ok();
+    inputs
+        .typed
+        .integer_operation(at(source))
+        .is_some_and(|op| {
+            let simple_operand = |operand: UnitExpressionId| {
+                operand.source_unit() == inputs.source_unit
+                    && inputs.typed.expression_falls_through(operand) == Some(true)
+                    && matches!(
+                        ungroup(operand.expression())
+                            .and_then(|root| ast.expressions().get(root).ok())
+                            .map(|node| node.payload()),
+                        Some(Expression::Literal(_) | Expression::Name)
+                    )
+            };
+            op.expression() == at(source)
+                && !op.kind().has_nullable_result()
+                && inputs.concrete(op.result_type()) == Some(payload)
+                && simple_operand(op.receiver())
+                && op.argument().is_none_or(simple_operand)
+        })
+}
