@@ -281,29 +281,17 @@ pub(super) fn copyable_value_join(
                     && signed_integer_literal(right))
                 .then_some(payload);
             }
-            // Only follow the returned value's Elvis chain, never a nested
-            // argument, initializer or arithmetic operand.
-            let mut tail = ungroup(position::direct_return_value(inputs)?)?;
-            while tail != expression {
-                let Expression::Binary {
-                    operator: BinaryOperator::Elvis,
-                    right,
-                    ..
-                } = ast.expressions().get(tail).ok()?.payload()
-                else {
-                    return None;
-                };
-                tail = ungroup(*right)?;
-            }
-            if inputs.return_type != payload
-                || !inputs
-                    .parameters
-                    .iter()
-                    .zip(&inputs.modes)
-                    .any(|(parameter, mode)| {
-                        parameter == symbol
-                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                    })
+            // SPEC-1178 (N03): allow Copyable nullable Value/Borrow parameters in
+            // general expression positions (initializers, arguments, arithmetic),
+            // not only as the tail of a direct return expression.
+            if !inputs
+                .parameters
+                .iter()
+                .zip(&inputs.modes)
+                .any(|(parameter, mode)| {
+                    parameter == symbol
+                        && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+                })
             {
                 return None;
             }

@@ -1,5 +1,5 @@
 //! Statement positions and call operands supported by Elvis joins.
-use super::super::{RefineBody, RefineInputs};
+use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
@@ -10,28 +10,6 @@ use lang_frontend::{
         UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
-
-/// The whole expression body or the explicit return ending the function block.
-pub(super) fn direct_return_value(inputs: &RefineInputs<'_>) -> Option<ExpressionId> {
-    let body = match inputs.body {
-        RefineBody::Expression(value) => return Some(value),
-        RefineBody::Block(body) => body,
-        RefineBody::Lambda(_) => return None,
-    };
-    let ast = inputs.parsed.ast();
-    let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
-        return None;
-    };
-    let Statement::Expression { expression } =
-        ast.statements().get(*elements.last()?).ok()?.payload()
-    else {
-        return None;
-    };
-    match ast.expressions().get(*expression).ok()?.payload() {
-        Expression::Return { value, .. } => *value,
-        _ => None,
-    }
-}
 
 /// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
 /// value of the block body, or the sole value of a call argument in such a position
