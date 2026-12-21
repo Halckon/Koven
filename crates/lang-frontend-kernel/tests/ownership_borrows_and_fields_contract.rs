@@ -184,7 +184,7 @@ fn exclusive_borrow_conflicts_with_shared_call_write_and_replace_until_closed() 
                         borrow: 0,
                         source: whole(0, sp(10, 14)),
                         tail: Box::new([]),
-                    kind: BorrowKind::Exclusive,
+                        kind: BorrowKind::Exclusive,
                     },
                     span: sp(10, 14),
                 },

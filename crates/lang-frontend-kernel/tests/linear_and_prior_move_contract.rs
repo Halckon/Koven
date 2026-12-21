@@ -19,6 +19,7 @@ fn arg(local: usize, span: Span) -> Argument {
         local,
         span,
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }
@@ -425,11 +426,11 @@ fn loop_order_check_matches_check_flow_and_distinguishes_round() {
     );
     assert_eq!(check_flow(quiet.clone()), Ok(()));
     assert_eq!(
-        check_flow_in_loop_order(quiet.clone(), &[], &[(2, 1)]),
+        check_flow_in_loop_order(&quiet.clone(), &[], &[(2, 1)]),
         Ok(())
     );
     assert_eq!(
-        check_flow_in_loop_order_with_round(quiet, &[], &[(2, 1)]),
+        check_flow_in_loop_order_with_round(&quiet, &[], &[(2, 1)]),
         (Ok(()), false)
     );
 
@@ -465,7 +466,7 @@ fn loop_order_check_matches_check_flow_and_distinguishes_round() {
     );
     let flow_res = check_flow(first_round_reject.clone());
     let (loop_res, is_first_round) =
-        check_flow_in_loop_order_with_round(first_round_reject, &[], &[(2, 1)]);
+        check_flow_in_loop_order_with_round(&first_round_reject, &[], &[(2, 1)]);
     assert_eq!(loop_res, flow_res);
     assert!(loop_res.is_err());
     assert!(is_first_round);
@@ -505,14 +506,14 @@ fn loop_order_check_matches_check_flow_and_distinguishes_round() {
     );
     let flow_res = check_flow(back_edge_reject.clone());
     let (loop_res, is_first_round) =
-        check_flow_in_loop_order_with_round(back_edge_reject.clone(), &[], &[(2, 1)]);
+        check_flow_in_loop_order_with_round(&back_edge_reject.clone(), &[], &[(2, 1)]);
     assert_eq!(loop_res, flow_res);
     assert!(loop_res.is_err());
     assert!(!is_first_round);
 
     // 将循环头 1 标记为 quiet 时，仅经回边造成的拒绝被静默（SPEC-0996）。
     assert_eq!(
-        check_flow_in_loop_order_with_round(back_edge_reject, &[1], &[(2, 1)]),
+        check_flow_in_loop_order_with_round(&back_edge_reject, &[1], &[(2, 1)]),
         (Ok(()), false)
     );
 }
