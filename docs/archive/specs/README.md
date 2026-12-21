@@ -1222,3 +1222,7 @@
 - [SPEC-1140](1140-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
 - [SPEC-1141](1141-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
 - [SPEC-1142](1142-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
+- [SPEC-1143](1143-elvis-param-signed-literal-fallback.md)：可空整数形参 Elvis 右侧准入带符号整数字面量回退
+- [SPEC-1144](1144-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
+- [SPEC-1145](1145-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
+- [SPEC-1146](1146-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参
