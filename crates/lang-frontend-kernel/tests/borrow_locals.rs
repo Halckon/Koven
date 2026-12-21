@@ -2,7 +2,8 @@
 //! 终止点由宿主放置，这里按前端规则手工放置，检查内核在开闭序列下的冲突判定。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
-    Argument, Block, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement, TypeClass,
+    Argument, Block, BorrowKind, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
+    TypeClass,
 };
 use lang_frontend_kernel::ownership::{check_flow, linear_diagnostics};
 
@@ -27,6 +28,7 @@ fn arg(local: usize, pos: usize) -> Argument {
         local,
         span: at(pos),
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }
@@ -35,8 +37,9 @@ fn arg(local: usize, pos: usize) -> Argument {
 fn open(borrow: usize, pos: usize) -> (Op, usize) {
     (
         Op::BorrowOpen {
+            tail: Box::default(),
             borrow,
-            exclusive: false,
+            kind: BorrowKind::Shared,
             source: arg(H, pos),
         },
         pos,
@@ -210,6 +213,37 @@ fn b3_every_exclusive_access_to_the_root_conflicts_only_while_held() {
 }
 
 #[test]
+fn a_replacement_distinguishes_the_target_name_from_its_rhs() {
+    let replace = |name| {
+        let mut flow = input(vec![block(
+            &[
+                (Op::Init(H), 1),
+                (Op::Init(G), 2),
+                open(0, 10),
+                (
+                    Op::ReplaceFrom {
+                        source: Argument {
+                            name: Some(name),
+                            ..arg(G, 24)
+                        },
+                        to: H,
+                    },
+                    20,
+                ),
+                (Op::BorrowClose(0), 30),
+            ],
+            Edge::Return,
+        )]);
+        flow.blocks[0].statements[3].span.end = 25;
+        check_flow(flow)
+    };
+    assert_eq!(replace(at(20)), conflict(20, 10));
+    for invalid in [at(19), Span { start: 20, end: 20 }, at(24)] {
+        assert!(matches!(replace(invalid), Err(Failure::Invalid(_))));
+    }
+}
+
+#[test]
 fn closing_the_root_storage_while_held_conflicts() {
     let mut ops = input(vec![block(
         &[
@@ -217,8 +251,9 @@ fn closing_the_root_storage_while_held_conflicts() {
             (Op::Init(SCOPED), 2),
             (
                 Op::BorrowOpen {
+                    tail: Box::default(),
                     borrow: 0,
-                    exclusive: false,
+                    kind: BorrowKind::Shared,
                     source: arg(SCOPED, 10),
                 },
                 10,
@@ -240,6 +275,53 @@ fn closing_the_root_storage_while_held_conflicts() {
     // 宿主在作用域退出时先关闭借用，再关闭存储。
     ops.blocks[0].statements.swap(3, 4);
     assert_eq!(check_flow(ops), Ok(()));
+}
+
+#[test]
+fn move_priority_uses_active_hold_kinds_but_labels_the_first_conflict() {
+    // 对 Inout 形参尝试按值交付。普通共享持有不改变 L0133，预留接收者与迭代来源先报冲突。
+    let mut flow = input(vec![block(
+        &[
+            (Op::Init(H), 1),
+            (Op::Init(G), 2),
+            open(0, 10),
+            open(1, 15),
+            call(LOOK, H, 19),
+            call(TAKE, H, 20),
+            (Op::BorrowClose(1), 25),
+            (Op::BorrowClose(0), 30),
+        ],
+        Edge::Return,
+    )]);
+    flow.locals[H].root = Root::Exclusive;
+    let borrowed = Err(Failure::Reject {
+        code: "MOVE_BORROWED",
+        local: H,
+        span: at(20),
+        conflict: None,
+    });
+    assert_eq!(check_flow(flow.clone()), borrowed);
+    for priority in [BorrowKind::Reserved, BorrowKind::IterationSource] {
+        for (index, local, expected) in [
+            (2, H, conflict(20, 10)),
+            (3, H, conflict(20, 10)),
+            (3, G, borrowed.clone()),
+        ] {
+            let mut probe = flow.clone();
+            let Op::BorrowOpen { kind, source, .. } = &mut probe.blocks[0].statements[index].op
+            else {
+                unreachable!()
+            };
+            *kind = priority;
+            source.local = local;
+            assert_eq!(check_flow(probe.clone()), expected);
+            if index == 3 {
+                // 关闭第二笔持有后，第一笔普通共享持有仍活跃，恢复 L0133。
+                probe.blocks[0].statements.swap(5, 6);
+                assert_eq!(check_flow(probe), borrowed);
+            }
+        }
+    }
 }
 
 /// `if (c) { arm } else { other }` 之后执行 `rest`；借用在入口块开启。
@@ -399,8 +481,9 @@ fn malformed_open_close_sequences_are_host_errors() {
             Op::BorrowUse(borrow),
             Op::BorrowClose(borrow),
             Op::BorrowOpen {
+                tail: Box::default(),
                 borrow,
-                exclusive: false,
+                kind: BorrowKind::Shared,
                 source: arg(H, 10),
             },
         ] {
@@ -434,7 +517,6 @@ fn other_flow_analyses_report_borrow_locals_out_of_scope() {
 #[test]
 fn a_rejected_conflicting_access_has_no_effect() {
     // 前端把与持有中借用冲突的操作数视为未发生（s8：内层 `for` 中移动 source 再 break）；
-    // 内核跳过整条语句，比前端粗，只影响首个诊断之后的诊断。
     // 若照常移出，下一轮重新借用时会在更早的位置派生“不可用”，掩盖真正的冲突。
     let outer = input(vec![
         block(&[(Op::Init(H), 1)], Edge::Goto(1)),

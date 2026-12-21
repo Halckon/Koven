@@ -13,43 +13,11 @@
 
 ## `View` 上的 `koven.algorithms` 的 `map`
 
-[视图映射](../archive/specs/1050-view-map-initializer.md)支持只读回调。
-对 `List<Int>` 和从它借出的视图，内联回调还可以[更新局部计数器](../archive/specs/1109-synchronous-list-callback-captures.md)并返回 `Int`。
-使用 `calls = calls + 1`。在此回调里写 `calls += 1` 仍会在原生构建时报 `UnsupportedNode`。
-例如对 `listOf(1, 2, 3)` 先调用 `drop(1)`，再把每项乘二，会依次得到 4、6，计数器为 2。
-空视图的计数器保持不变。见[原始示例与双入口验证](../../crates/lang-cli/tests/native_cli/collection_algorithms.rs)。
-
-把同样的回调用在 `Array<Int>` 或 `MutableList<Int>` 上，原生构建仍会报 `UnsupportedNode`。
-下面以数组为例。
-
-```koven limit-map-captured-counter
-import koven.algorithms.*
-fun main() {
-  val xs = arrayOf(2, 3)
-  var calls = 0
-  val ys = xs.map { x ->
-      calls = calls + 1
-      x * 2
-  }
-  println("${ys[0]} ${ys[1]} ${calls}")
-}
-```
-
-需要计数时，可以用 `for` 按原顺序处理元素，将计算结果追加到可变列表。
-
-```koven fix-map-captured-counter
-import koven.algorithms.*
-fun main() {
-    val xs = arrayOf(2, 3)
-    var calls = 0
-    var ys = mutableListOf<Int>()
-    for (x in xs) {
-        calls = calls + 1
-        ys.add(x * 2)
-    }
-    println("${ys[0]} ${ys[1]} ${calls}")
-}
-```
+已解除：[视图映射](../archive/specs/1050-view-map-initializer.md)支持只读回调；
+`List<Int>` 与其借出视图（见 [SPEC-1109](../archive/specs/1109-synchronous-list-callback-captures.md)）、
+`Array<Int>` 与 `MutableList<Int>`（见 [SPEC-1113](../archive/specs/1113-array-mutable-list-map-captures.md)）
+的内联 `map` 回调均已支持通过直接赋值或复合赋值（见 [SPEC-1135](../archive/specs/1135-inout-and-callback-compound-assignment.md)）
+更新局部 `Int` 计数器并返回 `Int`。本节只保留供旧链接定位，不再有限制条目。
 
 ## 循环体内的借用局部
 

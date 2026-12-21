@@ -1,0 +1,9 @@
+fun <T : Copyable> first(xs: List<T>): T? = xs.getOrNull(0)
+fun main(): Unit {
+    val a = arrayOf(7).getOrNull(0)
+    val b = listOf(11).getOrNull(0)
+    val c = mutableListOf(13).getOrNull(0)
+    val d = listOf<Int?>(17).getOrNull(0)
+    val e = first(listOf(19))
+    println("${a ?: 0} ${b ?: 0} ${c ?: 0} ${d ?: 0} ${e ?: 0}")
+}

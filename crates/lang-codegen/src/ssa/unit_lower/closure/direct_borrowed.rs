@@ -317,7 +317,7 @@ fn variant_signature(
         return Err(missing());
     };
     // Preserve the ordinary function and callback view results. The callback
-    // itself stays scalar even when the worker builds a fresh Int list.
+    // itself stays scalar even when the worker builds a fresh scalar List.
     let scalar = |types: &[SsaTypeId]| {
         types.len() <= 1
             && types.iter().all(|&ty| {
@@ -336,11 +336,14 @@ fn variant_signature(
     let returns = ordinary.return_types.clone();
     let thunk_returns = signature.returns.clone();
     let list = matches!(returns.as_slice(), [result]
-        if matches!(module.sequential_container(*result),
-            Some((crate::ssa::model::SequentialContainerKind::List, int))
-            if crate::ssa::verify_operation::is_koven_int(module, int)
-                && thunk_returns == [int]
-                && signature.parameters == [EntityType::Loan { kind: LoanKind::Shared, target: int }]));
+    if matches!(module.sequential_container(*result),
+        Some((crate::ssa::model::SequentialContainerKind::List, element))
+        if scalar(&[element])
+            && thunk_returns == [element]
+            && matches!(
+                signature.parameters.as_slice(),
+                [EntityType::Loan { kind: LoanKind::Shared, .. }]
+            )));
     if ordinary.receiver.is_some()
         || ordinary.never_returns
         || !(scalar(&returns) || list)
@@ -394,9 +397,16 @@ pub(in crate::ssa::unit_lower) fn declare(
             };
         let initializer = if receipt.initializer.is_some() {
             // The initializer borrows the same source and captures as the worker,
-            // followed by its index, without constructing a closure environment.
+            // followed by its Koven Int index, without constructing a closure environment.
+            let index = module.intern_type(SsaTypeKind::Integer {
+                bits: 32,
+                signed: true,
+            });
             let mut inputs = parameters.clone();
-            inputs.extend_from_slice(&layout.lambda_entry);
+            inputs.push(EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: index,
+            });
             Some(register(
                 module,
                 "initializer",

@@ -1,4 +1,4 @@
-//! 一层具名包装的 Shared 返回来源。宿主给出已解析的形参、稳定字段和所有正常返回。
+//! 形参返回来源与一层具名包装的 Shared 返回来源。宿主给出已解析的形参、稳定字段和所有正常返回。
 //! 类型及字段按本份输入的表项编号；形参身份是其所在函数的借用形参下标。
 pub mod caller;
 
@@ -216,13 +216,42 @@ impl<S> Input<S> {
     }
 }
 
-fn mismatch(unit: OriginUnit, signature: &Signature, actual: usize, span: Span) -> UnitFailure {
-    UnitFailure::Mismatch {
+/// 核对一个正常返回的实际根与 `from` 声明的形参。宿主须在同一函数的同一槽表中解析两者，
+/// 实际根可为形参或独立持有值的局部，不可用借用别名的槽替代其来源。区间分别为形参声明名
+/// 与完整返回表达式。此项不证明字段、调用或流本身合法。
+pub fn check_parameter(
+    (source, declared): (input::LocalId, Span),
+    (actual, span): (input::LocalId, Span),
+) -> Result<(), Failure> {
+    if source == actual {
+        Ok(())
+    } else {
+        Err(reject(actual, span, declared))
+    }
+}
+
+fn reject(local: usize, span: Span, declared: Span) -> Failure {
+    Failure::Reject {
+        code: "L0162",
+        local,
+        span,
+        conflict: Some(declared),
+    }
+}
+
+fn check_unit_parameter(
+    unit: OriginUnit,
+    signature: &Signature,
+    actual: usize,
+    span: Span,
+) -> Result<(), UnitFailure> {
+    let declared = signature.parameters[signature.from].span;
+    check_parameter((signature.from, declared), (actual, span)).map_err(|_| UnitFailure::Mismatch {
         unit,
         local: actual,
         span,
-        declared: signature.parameters[signature.from].span,
-    }
+        declared,
+    })
 }
 
 fn prove<S>(input: &Input<S>, lengths: UnitLengths) -> Result<Proof<'_, S>, UnitFailure> {
@@ -246,23 +275,20 @@ fn prove<S>(input: &Input<S>, lengths: UnitLengths) -> Result<Proof<'_, S>, Unit
         }
     }
     let root = input.returned.root;
-    if root != input.leaf.from {
-        return Err(mismatch(
-            OriginUnit::Leaf,
-            &input.leaf,
-            root,
-            input.returned.span,
-        ));
-    }
+    check_unit_parameter(OriginUnit::Leaf, &input.leaf, root, input.returned.span)?;
     // 同一份输入的出口可按 CFG 任意顺序排列；诊断取源码中最早的不匹配。
-    if let Some((span, actual)) = input
+    if let Some((_, error)) = input
         .exits
         .iter()
-        .map(|exit| (exit.span, exit.arguments[root]))
-        .filter(|(_, actual)| *actual != input.wrapper.from)
-        .min()
+        .filter_map(|exit| {
+            let actual = exit.arguments[root];
+            check_unit_parameter(OriginUnit::Wrapper, &input.wrapper, actual, exit.span)
+                .err()
+                .map(|error| ((exit.span, actual), error))
+        })
+        .min_by_key(|(key, _)| *key)
     {
-        return Err(mismatch(OriginUnit::Wrapper, &input.wrapper, actual, span));
+        return Err(error);
     }
     Ok(Proof { input })
 }
@@ -291,12 +317,7 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
             span,
             declared,
             ..
-        } => Failure::Reject {
-            code: "L0162",
-            local,
-            span,
-            conflict: Some(declared),
-        },
+        } => reject(local, span, declared),
     })
 }
 

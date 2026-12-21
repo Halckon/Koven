@@ -1,0 +1,14 @@
+package app
+import left.dispatch as fromLeft
+import right.dispatch as fromRight
+
+fun main(): Unit {
+    val leftInt = fromLeft<Int>(17)
+    println("${leftInt}")
+    val rightInt = fromRight<Int>(23)
+    println("${rightInt}")
+    val rightLong = fromRight<Long>(4294967297L)
+    println("${rightLong}")
+    val leftLong = fromLeft<Long>(8589934593L)
+    println("${leftLong}")
+}

@@ -1,0 +1,14 @@
+
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun run(flag: Boolean): Unit {
+    val original = Guard("original")
+    val unrelated = Guard("unrelated")
+    if (flag) { sink(original) } else { println("retain") }
+    println("join")
+    return
+}
+fun main(): Unit {
+    run(true)
+    run(false)
+}

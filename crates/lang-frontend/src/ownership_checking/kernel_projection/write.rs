@@ -19,6 +19,34 @@ use lang_frontend_kernel::input::{
 };
 
 impl Builder<'_> {
+    /// 右值先求值，成功后才替换整根。保留同调用内字段链实参仍持有目标时的嵌套写入边界。
+    pub(super) fn replace_fresh(
+        &mut self,
+        to: LocalId,
+        value: ExpressionId,
+        name: Span,
+    ) -> Result<(), String> {
+        if self
+            .pending
+            .iter()
+            .flat_map(|frame| &frame.held)
+            .any(|&id| {
+                let loan = &self.loans[id];
+                loan.open && loan.root == to && loan.deep.is_some()
+            })
+            && self.touches(value)?
+        {
+            return Err("general: operand touches a root reserved by the same call".into());
+        }
+        // 仅目标仍被借用时可能报冲突。右值可能跨多个块，内核按其完整区间核对本次求值的拒绝。
+        if self.loans.iter().any(|loan| loan.open && loan.root == to) {
+            let rhs = bytes(self.src.expression(value)?.span());
+            self.replacements.push((name, rhs));
+        }
+        self.push(Op::ReplaceFresh(to), name);
+        Ok(())
+    }
+
     /// `target` 为跟踪槽的一级字段时投影这次写入并返回 true；其余形状返回 false，由调用方沿用原有处理。
     pub(super) fn write_field(
         &mut self,
@@ -40,7 +68,7 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        if self.mutating_captures.contains(&local) {
+        if self.mutating_captures.contains(&local) && self.field_writable(local, place.access) {
             self.reject_mutating_capture_write(target, rhs, span)?;
         } else {
             self.write(target, local, Some(place), rhs, span)?;
@@ -107,7 +135,7 @@ impl Builder<'_> {
         if self
             .loans
             .iter()
-            .any(|loan| loan.open && loan.root == local && loan.deep)
+            .any(|loan| loan.open && loan.root == local && loan.deep.is_some())
         {
             return Err("general: nested field write under a deeper borrow".into());
         }
@@ -126,7 +154,7 @@ impl Builder<'_> {
             }
             self.move_into_field(rhs)?
         };
-        if self.mutating_captures.contains(&local) {
+        if self.mutating_captures.contains(&local) && self.field_writable(local, first.access) {
             self.reject_mutating_capture_write(target, rhs, span)?;
         } else {
             self.write(target, local, Some(first), rhs, span)?;
@@ -177,6 +205,7 @@ impl Builder<'_> {
             local,
             span: bytes(self.src.expression(target)?.span()),
             field,
+            element: None,
             receiver: false,
             name: None,
         };
@@ -184,15 +213,15 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经 Copyable `Root::Shared` 代理槽以
-    /// `Op::Write` 交给内核，在右值无错时于目标区间报 `LOAN_IMMUTABLE`（前端 L0135）（SPEC-1040、SPEC-1041）。
+    /// mutating 捕获仅允许直接整值赋值，对其字段的写入经 Copyable `Root::Captured` 代理槽以
+    /// `Op::Write` 交给内核，在右值无错时于目标区间报 `IMMUTABLE_CAPTURE`（前端 L0135）（SPEC-1040、SPEC-1041）。
     fn reject_mutating_capture_write(
         &mut self,
         target: ExpressionId,
         rhs: Val,
         span: Span,
     ) -> Result<(), String> {
-        let proxy = self.copyable_shared_proxy();
+        let proxy = self.copyable_capture_proxy();
         self.write(target, proxy, None, rhs, span)
     }
 }

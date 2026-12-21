@@ -5,10 +5,9 @@
     - docs/proposals/offline-kernel-formal-verification.md (T1, T2)
     - docs/proposals/v2-kernel-formal-verification-plan.md (§2)
 
-  Proves that for any CFG with `B` reachable blocks and `S` slots (both value
-  and storage tables = `2S` slots per block), the worklist algorithm terminates
-  in at most `B * (1 + 2 * S)` block-entry updates, for arbitrary (even
-  non-monotone) transfer functions.
+  Bounds strict entry updates in the dual-table model and queue pops with
+  held borrows (values + storage + held = 2S + H slots per block). Transfer
+  functions need not be monotone.
 
   Zero Mathlib; pinned to Lean 4 v4.14.0.
   Evidence level: proved (model, unbounded).
@@ -294,5 +293,42 @@ theorem t2_worklist_termination_bound (B S n : Nat) (cEnd : List (Option (List S
   have hle := worklist_steps_le_pot (2 * S) n (List.replicate B none) cEnd hwf ht
   rw [cfgPot_replicate_none] at hle
   exact hle
+
+/-- Queue accounting for graph::entries_along. The initial seed is the first
+    changed entry. A later change enqueues once unless already queued. Stable
+    merges contribute neither a change nor a push and can be omitted. A pop
+    pays for one block transfer, including when no successor changes. -/
+inductive QueueTrace (W : Nat) : Nat → List (Option (List SlotVal)) → Nat → Prop where
+  | stop {q cfg} : QueueTrace W q cfg 0
+  | pop {q cfg n} : QueueTrace W q cfg n → QueueTrace W (q + 1) cfg (n + 1)
+  | changed {q cfg cfg' n} (queued : Bool) :
+      validStep W cfg cfg' →
+      QueueTrace W (if queued then q else q + 1) cfg' n →
+      QueueTrace W q cfg n
+
+theorem queue_pops_le_pot (W q n : Nat) (cfg : List (Option (List SlotVal)))
+    (hwf : wfCfg W cfg) (ht : QueueTrace W q cfg n) :
+    n ≤ q + cfgPot W cfg := by
+  induction ht with
+  | stop => exact Nat.zero_le _
+  | pop _ ih =>
+    have h := ih hwf
+    omega
+  | changed queued hstep _ ih =>
+    rcases hstep with ⟨idx, inc, _, hinc, rfl, hne⟩
+    have hlt := cfgPot_update_lt_of_ne W idx inc _ hinc hwf hne
+    have h := ih (updateCfg_preserves_wf W idx inc _ hinc hwf)
+    split at h <;> omega
+
+/-- Flatten the equal-width values, storage and held tables of FlowState.
+    Roots are fixed during propagation. H = 0 recovers the dual-table bound. -/
+theorem t2_queue_transfer_bound (B S H n : Nat)
+    (ht : QueueTrace (2 * S + H) 0 (List.replicate B none) n) :
+    n ≤ B * (1 + 2 * S + H) := by
+  have hwf : wfCfg (2 * S + H) (List.replicate B none) := by
+    intro b hb s hs
+    rw [List.eq_of_mem_replicate hb] at hs
+    cases hs
+  simpa [cfgPot_replicate_none, Nat.add_assoc] using queue_pops_le_pot _ _ _ _ hwf ht
 
 end V2CfgWorklistTermination

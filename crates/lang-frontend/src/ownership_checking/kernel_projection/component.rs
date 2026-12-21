@@ -12,7 +12,9 @@ use crate::{
         UnitTypeId, UnitTypeKind,
     },
 };
-use lang_frontend_kernel::input::{Argument, FieldPlace, LocalId, Op, Root, TypeClass};
+use lang_frontend_kernel::input::{
+    Argument, BorrowId, BorrowKind, FieldPlace, LocalId, Mode, Op, Root, Span, TypeClass,
+};
 
 impl Builder<'_> {
     /// Exact `val` initializers outside loops. SPEC-0935 consumes an owned
@@ -151,17 +153,76 @@ impl Builder<'_> {
             local,
             span,
             field: self.first_field(expr)?,
+            element: None,
             receiver: false,
             name: None,
         };
         self.push(
             Op::MoveComponent {
                 place,
+                tail: Box::default(),
                 element: false,
             },
             span,
         );
         Ok(true)
+    }
+
+    /// 一级字段可直接参加 CallUnit。多级字段移出通常由 MoveComponent 逐级比较，须先为
+    /// 同调用前面的共享实参保留各自的声明路径。前序整根交付或父级独占已覆盖整个前缀，
+    /// 此时把前缀交给 CallUnit，按实参次序检查根可用性和独占冲突。
+    pub(super) fn prepare_field_operand(
+        &mut self,
+        expr: ExpressionId,
+        mode: Mode,
+        folded_at: &[(usize, ExpressionId)],
+        held: &mut Vec<BorrowId>,
+    ) -> Result<Option<(LocalId, FieldPlace, Span)>, String> {
+        let direct = self.field_place(expr, true)?;
+        if direct.is_some()
+            || mode != Mode::Own
+            || !matches!(
+                self.src.expression(expr)?.payload(),
+                Expression::Member { .. }
+            )
+            || !self.component(expr)?
+        {
+            return Ok(direct);
+        }
+        let Some((place, false)) = self.component_place(expr)? else {
+            return Ok(None);
+        };
+        let (Some(first), Some(frame)) = (place.field, self.pending.last()) else {
+            return Ok(None);
+        };
+        let mut shared = Vec::new();
+        for (index, (param, arg)) in frame.parameters.iter().zip(&frame.arguments).enumerate() {
+            if arg.local != place.local {
+                continue;
+            }
+            if super::takes_whole_root(param, arg)
+                || param.mode == Mode::Inout
+                    && arg
+                        .field
+                        .is_none_or(|field| field.field.span == first.field.span)
+            {
+                self.field_tail(Some(expr), Some(first))?;
+                return Ok(Some((place.local, first, place.span)));
+            }
+            if param.mode == Mode::Shared {
+                let deep = folded_at
+                    .iter()
+                    .find_map(|&(i, e)| (i == index).then_some(e));
+                if deep.is_some() && arg.field.is_none() {
+                    return Err("general: operand touches a root reserved by the same call".into());
+                }
+                shared.push((*arg, deep));
+            }
+        }
+        for (arg, deep) in shared {
+            held.push(self.open_reserved(arg, BorrowKind::Shared, deep)?);
+        }
+        Ok(None)
     }
 
     /// 被消费的表达式（括号透明）若是移动专属的成员或元素，即部分移出：根为跟踪槽的纯字段链或纯
@@ -178,7 +239,52 @@ impl Builder<'_> {
         let Some((place, element)) = self.component_place(current)? else {
             return Err("general: moves a component of a value".into());
         };
-        self.push(Op::MoveComponent { place, element }, place.span);
+        let tail = self.field_tail(Some(current), place.field)?;
+        self.push(
+            Op::MoveComponent {
+                place,
+                element,
+                tail,
+            },
+            place.span,
+        );
+        Ok(true)
+    }
+
+    /// `borrow val` 初值为移动专属元素下标（`borrow val l0 = xs[0]`）：前端在 `check_borrow_binding`
+    /// 中以 `ExpressionUse::Read` 检查初值，因此先按共享读取检查根的可用性（L0131）及与独占借用
+    /// 的冲突（L0135），不与共享借用（如 `for (item in xs)`）冲突，随后报元素移出（L0136）。
+    /// 投影先在元素区间对根做共享读取，再借不可变代理槽发出 `Op::MoveComponent { element: true }`：
+    /// 根不可用时优先报根名；独占冲突与代理槽的移出错误同区间，按 `place.local < proxy` 先报冲突。
+    /// 仅有共享借用时读取通过，由代理槽报 `MOVE_ELEMENT`（L0136）。
+    pub(super) fn reject_borrow_element_move(
+        &mut self,
+        expr: ExpressionId,
+    ) -> Result<bool, String> {
+        let current = self.ungroup(expr)?;
+        if !self.component(current)? {
+            return Ok(false);
+        }
+        let Some((place, true)) = self.component_place(current)? else {
+            return Err("general: moves a component of a value".into());
+        };
+        self.read_root(place);
+        let proxy = self.shared_proxy(current)?;
+        self.push(
+            Op::MoveComponent {
+                tail: Box::default(),
+                place: Argument {
+                    local: proxy,
+                    span: place.span,
+                    field: None,
+                    element: None,
+                    receiver: false,
+                    name: None,
+                },
+                element: true,
+            },
+            place.span,
+        );
         Ok(true)
     }
 
@@ -220,7 +326,7 @@ impl Builder<'_> {
     }
 
     /// 分量的 place 与是否为元素。诊断区间与前端相同：字段取最外层成员名，元素取整个下标表达式。
-    /// 字段链只标出一级字段的身份供冲突判定。
+    /// 元素链另记根名，供根不可用诊断使用。字段链只标出一级字段的身份供冲突判定。
     fn component_place(&mut self, expr: ExpressionId) -> Result<Option<(Argument, bool)>, String> {
         let node = self.src.expression(expr)?;
         let (element, span) = match node.payload() {
@@ -258,7 +364,7 @@ impl Builder<'_> {
         if grouped_root {
             return Ok(None);
         }
-        let Some(Val::Place(local, _)) = self.name(current)? else {
+        let Some(Val::Place(local, name)) = self.name(current)? else {
             return Ok(None);
         };
         if enum_receiver && !self.shared_only.contains(&local) {
@@ -274,8 +380,9 @@ impl Builder<'_> {
                 local,
                 span,
                 field,
+                element: None,
                 receiver: false,
-                name: None,
+                name: element.then_some(name),
             },
             element,
         )))

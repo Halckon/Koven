@@ -41,6 +41,9 @@ pub struct Input<'a> {
 pub fn check(input: &Input<'_>) -> Result<(), Failure> {
     let receiver = input.receiver;
     let operand = input.operand;
+    if receiver.element.is_some() || operand.element.is_some() {
+        return Err(Failure::Invalid("整根接收者检查不接受元素"));
+    }
     let Some(&mutable) = input.root_mutability.get(receiver.local) else {
         return Err(Failure::Invalid("invalid receiver root"));
     };
@@ -90,7 +93,7 @@ pub fn check(input: &Input<'_>) -> Result<(), Failure> {
 /// 核对同一次调用后立即按值返回的根。所有根在调用前均已初始化，
 /// 调用正常完成后只有唯一的 Move 实参可能使根不可用。
 pub fn check_then_return(input: &Input<'_>, returned: Argument) -> Result<(), Failure> {
-    if returned.local >= input.root_mutability.len() {
+    if returned.element.is_some() || returned.local >= input.root_mutability.len() {
         return Err(Failure::Invalid("invalid return root"));
     }
     let span = returned.span;
@@ -122,6 +125,7 @@ mod tests {
                 local: 0,
                 span: Span { start: 1, end: 4 },
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
@@ -129,6 +133,7 @@ mod tests {
                 local: 0,
                 span: Span { start: 7, end: 10 },
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             },
@@ -187,6 +192,7 @@ mod tests {
             local: 0,
             span: Span { start: 12, end: 13 },
             field: None,
+            element: None,
             receiver: false,
             name: None,
         };
@@ -235,6 +241,7 @@ mod tests {
                 local,
                 span: Span { start, end },
                 field: None,
+                element: None,
                 receiver: false,
                 name: None,
             };
@@ -243,6 +250,27 @@ mod tests {
                 Err(Failure::Invalid(_))
             ));
         }
+    }
+
+    #[test]
+    fn whole_root_effects_cannot_silently_treat_an_element_as_its_owner() {
+        let mut input = call(Effect::Move);
+        input.source_len = 13;
+        let element = Some(crate::input::ElementIndex::Known(0));
+        let returned = Argument {
+            span: Span { start: 12, end: 13 },
+            element,
+            ..input.operand
+        };
+        assert!(matches!(
+            check_then_return(&input, returned),
+            Err(Failure::Invalid(_))
+        ));
+        input.receiver.element = element;
+        assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+        input.receiver.element = None;
+        input.operand.element = element;
+        assert!(matches!(check(&input), Err(Failure::Invalid(_))));
     }
 
     #[test]

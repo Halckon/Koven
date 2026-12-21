@@ -222,6 +222,15 @@ impl Builder<'_> {
 
     /// lambda 是否有捕获（Guide 07）：体内引用了在 lambda 之外声明的局部、形参或绑定，或 `this`。
     fn captures_anything(&self, lambda: ExpressionId) -> Result<bool, String> {
+        self.captures_except(lambda, &[])
+    }
+
+    /// 二选一还须排除跟踪槽以外的捕获，例如只读的 Copyable 形参。
+    pub(super) fn captures_except(
+        &self,
+        lambda: ExpressionId,
+        known: &[UnitSymbolId],
+    ) -> Result<bool, String> {
         let span = self.src.expression(lambda)?.span();
         for (id, node) in self.src.ast.expressions().iter() {
             let inner = node.span();
@@ -230,7 +239,13 @@ impl Builder<'_> {
             }
             match node.payload() {
                 Expression::This => return Ok(true),
-                Expression::Name if self.captured_symbol(id, span)?.is_some() => return Ok(true),
+                Expression::Name => {
+                    if let Some(symbol) = self.captured_symbol(id, span)?
+                        && !known.contains(&symbol)
+                    {
+                        return Ok(true);
+                    }
+                }
                 _ => {}
             }
         }
@@ -238,11 +253,12 @@ impl Builder<'_> {
     }
 }
 
-fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
+pub(super) fn whole(local: usize, span: lang_frontend_kernel::input::Span) -> Argument {
     Argument {
         local,
         span,
         field: None,
+        element: None,
         receiver: false,
         name: None,
     }

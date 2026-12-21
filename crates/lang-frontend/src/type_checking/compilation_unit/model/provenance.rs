@@ -54,11 +54,16 @@ impl CompilationUnitSignatures {
         environment: &TypeEnvironment,
     ) -> bool {
         index == &self.provenance.input_index
-            && unit_names.index() == &self.provenance.input_index
             && Arc::ptr_eq(
                 &self.provenance.environment_snapshot_owner,
                 environment.snapshot_owner(),
             )
+            && self.is_compatible_with_names(unit_names)
+    }
+
+    /// 同一索引可以重复解析。只有签名使用的那一轮名称身份才可解释其中的符号。
+    pub(crate) fn is_compatible_with_names(&self, unit_names: &CompilationUnitNames) -> bool {
+        unit_names.index() == &self.provenance.input_index
             && self.provenance.name_analysis_owners.len() == unit_names.source_units().len()
             && self
                 .provenance
