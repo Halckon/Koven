@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1006 份）"]
+subgraph Garchive["已完成（archive，1007 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1015,6 +1015,7 @@ subgraph Garchive["已完成（archive，1006 份）"]
   S1152["S1152<br/>v2 Op::Escape 与 Op::MoveCapture 诊断优先级及根能力契约"]
   S1153["S1153<br/>v2 Op::ReplaceFrom 与 Op::ReplaceFresh 自赋值、不可用与可变性契约"]
   S1154["S1154<br/>v2 200 组 scoped 显式寿命 DAG 的 dag_flags vs flow_flags 差分一致性"]
+  S1155["S1155<br/>v2 1,000 组混合 CFG（循环 + scoped + BorrowKind + 多出口）压力与差分测试"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3660,6 +3661,7 @@ S1126 --> S1127
 | SPEC-1152 | archive | [1152-v2-ownership-closure-escape-move-contract.md](1152-v2-ownership-closure-escape-move-contract.md) |
 | SPEC-1153 | archive | [1153-v2-ownership-replace-from-and-fresh-contract.md](1153-v2-ownership-replace-from-and-fresh-contract.md) |
 | SPEC-1154 | archive | [1154-v2-ownership-scoped-flow-vs-dag-parity.md](1154-v2-ownership-scoped-flow-vs-dag-parity.md) |
+| SPEC-1155 | archive | [1155-v2-ownership-mixed-cyclic-scoped-fuzz.md](1155-v2-ownership-mixed-cyclic-scoped-fuzz.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

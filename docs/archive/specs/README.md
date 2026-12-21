@@ -1244,3 +1244,4 @@
 - [SPEC-1152](1152-v2-ownership-closure-escape-move-contract.md)：v2 `Op::Escape` 与 `Op::MoveCapture` 诊断优先级及根能力契约
 - [SPEC-1153](1153-v2-ownership-replace-from-and-fresh-contract.md)：v2 `Op::ReplaceFrom` 与 `Op::ReplaceFresh` 自赋值、不可用与可变性契约
 - [SPEC-1154](1154-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
+- [SPEC-1155](1155-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试
