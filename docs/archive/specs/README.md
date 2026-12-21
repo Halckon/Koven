@@ -1264,3 +1264,4 @@
 - [SPEC-1172](1172-v2-ownership-replace-from-and-fresh-contract.md)：v2 `Op::ReplaceFrom` 与 `Op::ReplaceFresh` 自赋值、不可用与可变性契约
 - [SPEC-1173](1173-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
 - [SPEC-1174](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试
+- [SPEC-1175](1175-v1-nullable-integer-when-range.md)：可空整数 `when` 主体支持 `in` / `!in` 区间条件
