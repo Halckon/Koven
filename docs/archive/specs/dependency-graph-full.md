@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1028 份）"]
+subgraph Garchive["已完成（archive，1029 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1037,6 +1037,7 @@ subgraph Garchive["已完成（archive，1028 份）"]
   S1174["S1174<br/>v2 1,000 组混合 CFG（循环 + scoped + BorrowKind + 多出口）压力与差分测试"]
   S1180["S1180<br/>v2 receiver::check 与 check_then_return 契约测试"]
   S1181["S1181<br/>v2 ownership::unique_prior_move 与 common_prior_move 契约测试"]
+  S1182["S1182<br/>v2 destructure::check 字段重排析构顺序与 prior_handoff 契约测试"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3704,6 +3705,7 @@ S1126 --> S1127
 | SPEC-1174 | archive | [1174-v2-ownership-mixed-cyclic-scoped-fuzz.md](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md) |
 | SPEC-1180 | archive | [1180-v2-receiver-call-and-return-contract.md](1180-v2-receiver-call-and-return-contract.md) |
 | SPEC-1181 | archive | [1181-v2-ownership-prior-move-contract.md](1181-v2-ownership-prior-move-contract.md) |
+| SPEC-1182 | archive | [1182-v2-destructure-temporary-and-order-contract.md](1182-v2-destructure-temporary-and-order-contract.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
