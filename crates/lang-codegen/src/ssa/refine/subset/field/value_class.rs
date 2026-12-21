@@ -48,6 +48,9 @@ impl Checker<'_, '_> {
             && (self
                 .inputs
                 .owned_local_result_success_value_class(id, owner_type)
+                || self
+                    .inputs
+                    .owned_local_result_error_value_class(id, owner_type)
                 || self.borrowed_result_ok_int_field(inner, owner_type, field_type)))
             || (self.enum_type(field_type)
                 && self

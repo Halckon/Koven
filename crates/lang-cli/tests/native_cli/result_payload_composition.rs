@@ -333,3 +333,51 @@ fun main() {
         b"d:7:3\nb:9:1\nl:42\nu:3:4\n",
     );
 }
+
+#[test]
+fn result_string_with_copyable_value_class_error_propagates_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun fetchText(flag: Boolean): Result<String, ErrInfo> =
+    if (flag) Ok("hi") else Err(ErrInfo(4, 2))
+
+fun wrapText(flag: Boolean): Result<String, ErrInfo> {
+    val s = fetchText(flag)?
+    return Ok("${s}!")
+}
+
+fun main() {
+    val a = wrapText(true)
+    when (a) { is Ok -> println(a.success); is Err -> println("${a.error.code}:${a.error.sub}") }
+    val b = wrapText(false)
+    when (b) { is Ok -> println(b.success); is Err -> println("${b.error.code}:${b.error.sub}") }
+}
+"#,
+        b"hi!\n4:2\n",
+    );
+}
+
+#[test]
+fn result_error_value_class_chained_projection_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun noop() {}
+
+fun fetchDouble(flag: Boolean): Result<Double, ErrInfo> =
+    if (flag) Ok(2.5) else Err(ErrInfo(7, 3))
+
+fun fetchUnit(flag: Boolean): Result<Unit, ErrInfo> =
+    if (flag) Ok(noop()) else Err(ErrInfo(5, 9))
+
+fun main() {
+    val a = fetchDouble(false)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("${a.error.code}:${a.error.sub}") }
+    val b = fetchUnit(false)
+    when (b) { is Ok -> println("ok"); is Err -> println("${b.error.code}:${b.error.sub}") }
+}
+"#,
+        b"7:3\n5:9\n",
+    );
+}
