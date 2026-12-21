@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1015 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1026 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1253,3 +1253,14 @@
 - [SPEC-1161](1161-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
 - [SPEC-1162](1162-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
 - [SPEC-1163](1163-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参
+- [SPEC-1164](1164-v2-field-reborrow-perm-contract.md)：v2 `field_reborrow` 多实参置换、`diagnostics` 恢复与结构守卫契约
+- [SPEC-1165](1165-v2-field-values-diagnostics-contract.md)：v2 `field_values` 的 `Copyable`/部分移出/整值转移与 `diagnostics` 恢复契约
+- [SPEC-1166](1166-v2-cleanup-origins-merge-contract.md)：v2 `cleanup::return_resources` 合流、部分持有与多出口逆声明序契约
+- [SPEC-1167](1167-v2-ownership-scoped-loop-contract.md)：v2 `scoped` 显式寿命槽在分支与循环中的 `StorageLive`/`StorageDead` 契约
+- [SPEC-1168](1168-v2-cleanup-uniform-diamond-contract.md)：v2 `cleanup::uniform_returns` 与 `conditional_returns` 菱形合流契约
+- [SPEC-1169](1169-v2-field-call-shared-field-own-contract.md)：v2 `Op::CallSharedFieldOwn` 求值顺序与独占借用冲突契约
+- [SPEC-1170](1170-v2-ownership-element-index-contract.md)：v2 `ElementIndex::Known`/`Unknown` 同次调用重叠与分离契约
+- [SPEC-1171](1171-v2-ownership-closure-escape-move-contract.md)：v2 `Op::Escape` 与 `Op::MoveCapture` 诊断优先级及根能力契约
+- [SPEC-1172](1172-v2-ownership-replace-from-and-fresh-contract.md)：v2 `Op::ReplaceFrom` 与 `Op::ReplaceFresh` 自赋值、不可用与可变性契约
+- [SPEC-1173](1173-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
+- [SPEC-1174](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试

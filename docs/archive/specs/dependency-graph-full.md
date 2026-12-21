@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1015 份）"]
+subgraph Garchive["已完成（archive，1026 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1024,6 +1024,17 @@ subgraph Garchive["已完成（archive，1015 份）"]
   S1161["S1161<br/>可空标量形参 Elvis 右侧准入非空受检标量转换回退"]
   S1162["S1162<br/>值类构造清理外层 expected_nullable 防止内层 null 实参污染"]
   S1163["S1163<br/>safe_member 准入并支持可空 Copyable value class 借用形参"]
+  S1164["S1164<br/>v2 field_reborrow 多实参置换、diagnostics 恢复与结构守卫契约"]
+  S1165["S1165<br/>v2 field_values 的 Copyable/部分移出/整值转移与 diagnostics 恢复契约"]
+  S1166["S1166<br/>v2 cleanup::return_resources 合流、部分持有与多出口逆声明序契约"]
+  S1167["S1167<br/>v2 scoped 显式寿命槽在分支与循环中的 StorageLive/StorageDead 契约"]
+  S1168["S1168<br/>v2 cleanup::uniform_returns 与 conditional_returns 菱形合流契约"]
+  S1169["S1169<br/>v2 Op::CallSharedFieldOwn 求值顺序与独占借用冲突契约"]
+  S1170["S1170<br/>v2 ElementIndex::Known/Unknown 同次调用重叠与分离契约"]
+  S1171["S1171<br/>v2 Op::Escape 与 Op::MoveCapture 诊断优先级及根能力契约"]
+  S1172["S1172<br/>v2 Op::ReplaceFrom 与 Op::ReplaceFresh 自赋值、不可用与可变性契约"]
+  S1173["S1173<br/>v2 200 组 scoped 显式寿命 DAG 的 dag_flags vs flow_flags 差分一致性"]
+  S1174["S1174<br/>v2 1,000 组混合 CFG（循环 + scoped + BorrowKind + 多出口）压力与差分测试"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3678,6 +3689,17 @@ S1126 --> S1127
 | SPEC-1161 | archive | [1161-elvis-param-checked-scalar-conversion-fallback.md](1161-elvis-param-checked-scalar-conversion-fallback.md) |
 | SPEC-1162 | archive | [1162-value-construction-expected-nullable.md](1162-value-construction-expected-nullable.md) |
 | SPEC-1163 | archive | [1163-safe-member-nullable-value-class-param.md](1163-safe-member-nullable-value-class-param.md) |
+| SPEC-1164 | archive | [1164-v2-field-reborrow-perm-contract.md](1164-v2-field-reborrow-perm-contract.md) |
+| SPEC-1165 | archive | [1165-v2-field-values-diagnostics-contract.md](1165-v2-field-values-diagnostics-contract.md) |
+| SPEC-1166 | archive | [1166-v2-cleanup-origins-merge-contract.md](1166-v2-cleanup-origins-merge-contract.md) |
+| SPEC-1167 | archive | [1167-v2-ownership-scoped-loop-contract.md](1167-v2-ownership-scoped-loop-contract.md) |
+| SPEC-1168 | archive | [1168-v2-cleanup-uniform-diamond-contract.md](1168-v2-cleanup-uniform-diamond-contract.md) |
+| SPEC-1169 | archive | [1169-v2-field-call-shared-field-own-contract.md](1169-v2-field-call-shared-field-own-contract.md) |
+| SPEC-1170 | archive | [1170-v2-ownership-element-index-contract.md](1170-v2-ownership-element-index-contract.md) |
+| SPEC-1171 | archive | [1171-v2-ownership-closure-escape-move-contract.md](1171-v2-ownership-closure-escape-move-contract.md) |
+| SPEC-1172 | archive | [1172-v2-ownership-replace-from-and-fresh-contract.md](1172-v2-ownership-replace-from-and-fresh-contract.md) |
+| SPEC-1173 | archive | [1173-v2-ownership-scoped-flow-vs-dag-parity.md](1173-v2-ownership-scoped-flow-vs-dag-parity.md) |
+| SPEC-1174 | archive | [1174-v2-ownership-mixed-cyclic-scoped-fuzz.md](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
