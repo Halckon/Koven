@@ -8,6 +8,7 @@
 - [SPEC-1152](1152-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
 - [SPEC-1153](1153-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
 - [SPEC-1154](1154-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
+- [SPEC-1155](1155-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
 - [SPEC-1146](1146-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
 - [SPEC-1145](1145-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。
 - [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。

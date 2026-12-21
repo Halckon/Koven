@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1006 份）"]
+subgraph Garchive["已完成（archive，1007 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1015,6 +1015,7 @@ subgraph Garchive["已完成（archive，1006 份）"]
   S1152["S1152<br/>Copyable enum class 的可空标量与浮点载荷结构相等与 Equatable"]
   S1153["S1153<br/>闭合泛型 Copyable enum class 的 Unit 与可空标量/浮点载荷 Equatable"]
   S1154["S1154<br/>Copyable enum class 值类载荷的可空标量与浮点字段相等与 Equatable"]
+  S1155["S1155<br/>泛型 value class 嵌套 nominal 字段的 Equatable 准入与运行时布局"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3660,6 +3661,7 @@ S1126 --> S1127
 | SPEC-1152 | archive | [1152-v1-copyable-enum-nullable-scalar-float-equality.md](1152-v1-copyable-enum-nullable-scalar-float-equality.md) |
 | SPEC-1153 | archive | [1153-v1-closed-generic-enum-unit-nullable-equality.md](1153-v1-closed-generic-enum-unit-nullable-equality.md) |
 | SPEC-1154 | archive | [1154-v1-copyable-enum-value-payload-nullable-fields.md](1154-v1-copyable-enum-value-payload-nullable-fields.md) |
+| SPEC-1155 | archive | [1155-v1-generic-value-class-nested-nominal-equatable.md](1155-v1-generic-value-class-nested-nominal-equatable.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
