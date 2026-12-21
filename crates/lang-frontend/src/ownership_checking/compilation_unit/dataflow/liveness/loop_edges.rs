@@ -7,14 +7,12 @@ use super::{
 impl Builder<'_, '_> {
     pub(super) fn while_live_in(
         &mut self,
-        id: StatementId,
         condition: ExpressionId,
         body: StatementId,
         live_after: LiveSet,
     ) -> Result<LiveSet, OwnershipCheckingError> {
         // The condition can kill exit-live values before control reaches either edge.
         let (can_enter, can_skip) = self.checker.ordinary_condition_outcomes(condition);
-        let can_skip = can_skip && !self.checker.constructor_while_returns(id, condition, body);
         let mut header = LiveSet::new();
         loop {
             self.loop_stack.push((live_after.clone(), header.clone()));

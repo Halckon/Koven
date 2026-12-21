@@ -3,21 +3,6 @@ use super::*;
 use crate::parser::VariableKind;
 
 impl Checker<'_> {
-    pub(in crate::ownership_checking::compilation_unit::dataflow) fn constructor_while_returns(
-        &self,
-        id: StatementId,
-        condition: ExpressionId,
-        body: StatementId,
-    ) -> bool {
-        use crate::type_checking::UnitStatementId;
-        self.typed.constructor_while_returns(
-            UnitStatementId::new(self.source_unit, id),
-            self.unit_expression(condition),
-            UnitStatementId::new(self.source_unit, body),
-            None,
-        )
-    }
-
     #[inline(never)]
     pub(super) fn check_non_scope_statement(
         &mut self,
@@ -91,10 +76,8 @@ impl Checker<'_> {
                 let _zero = self.research_zero_header(id, body, &state);
                 let headers = state.origins.begin_loop();
                 let prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
-                let (can_enter, mut can_skip) = self.ordinary_condition_outcomes(condition);
-                if self.constructor_while_returns(id, condition, body) {
-                    can_skip = false;
-                }
+                // Delivery-only constructor proofs do not narrow the diagnostic CFG.
+                let (can_enter, can_skip) = self.ordinary_condition_outcomes(condition);
                 if can_enter {
                     let (mut flows, no_backedge) =
                         self.check_maybe_loop(prefix, body, id, errors, &headers, can_skip)?;

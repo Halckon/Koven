@@ -241,7 +241,7 @@ impl Builder<'_, '_> {
             }
             Statement::While {
                 condition, body, ..
-            } => self.while_live_in(id, condition, body, live_after),
+            } => self.while_live_in(condition, body, live_after),
             Statement::For { source, body, .. } => self.for_live_in(id, source, body, live_after),
             Statement::Loop { body, .. } => self.loop_live_in(body, live_after),
         }
