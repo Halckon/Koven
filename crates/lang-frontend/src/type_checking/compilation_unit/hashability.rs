@@ -374,9 +374,7 @@ fn supports_structural_capability<'a>(
                         if enum_scalar(*builtin) || floating(*builtin) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
-                    Some(UnitTypeKind::Nominal { .. })
-                        if context == PayloadContext::ValueClass =>
-                    {
+                    Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
                         fields.push((*inner, context))
                     }
                     _ => return false,

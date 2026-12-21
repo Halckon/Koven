@@ -12,9 +12,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{Expression, WhenCondition, WhenEntry},
     source::Span,
-    type_checking::{
-        BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind,
-    },
+    type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 use super::{Builder, Lowered, View};

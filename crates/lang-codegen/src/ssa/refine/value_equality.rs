@@ -170,14 +170,12 @@ impl ValueEquality {
     ) -> Option<Self> {
         let typed = inputs.typed;
         match typed.types().get(ty)? {
-            UnitTypeKind::Builtin(builtin) => {
-                Self::builtin(*builtin)
-                    .filter(|plan| matches!(plan, Self::Scalar | Self::Range | Self::Always))
-            }
+            UnitTypeKind::Builtin(builtin) => Self::builtin(*builtin)
+                .filter(|plan| matches!(plan, Self::Scalar | Self::Range | Self::Always)),
             UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
                 UnitTypeKind::Builtin(builtin) => {
-                    let plan = Self::builtin(*builtin)
-                        .filter(|plan| matches!(plan, Self::Scalar))?;
+                    let plan =
+                        Self::builtin(*builtin).filter(|plan| matches!(plan, Self::Scalar))?;
                     Some(Self::Nullable(*inner, Box::new(plan)))
                 }
                 _ => None,

@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1015 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1029 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1253,3 +1253,17 @@
 - [SPEC-1161](1161-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
 - [SPEC-1162](1162-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
 - [SPEC-1163](1163-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参
+- [SPEC-1175](1175-v1-elvis-initialized-local-signed-scalars.md)：已初始化可空标量局部 Elvis 扩展至全部整数与浮点负字面量回退
+- [SPEC-1176](1176-v1-nullable-copyable-nominal-multi-arm-when.md)：可空 Copyable value class 与 enum class 多分支等值 when
+- [SPEC-1177](1177-v1-result-nullable-copyable-nominal-ok.md)：`Result` 接纳可空 Copyable `value class?` 与 `enum class?` 的 `Ok` 载荷
+- [SPEC-1178](1178-v1-copyable-elvis-result-propagation-fallback.md)：Copyable Elvis 右侧支持纯标量实参的 `Result` `?` 错误传播回退
+- [SPEC-1179](1179-v1-result-value-class-error-scalar-unit-ok.md)：`Result` 非泛型 Copyable `value class` 错误载荷扩展至全部标量与 `Unit` 成功侧
+- [SPEC-1180](1180-v1-result-error-value-class-chained-projection.md)：`Result` 的 `Err` 非泛型 Copyable `value class` 载荷链式标量字段投影
+- [SPEC-1181](1181-v1-result-nullable-copyable-nominal-propagation.md)：`Result` 携带可空 Copyable `value class` / `enum class` 成功载荷的 `?` 传播
+- [SPEC-1182](1182-v1-copyable-enum-range-equality.md)：Copyable `enum class` 直接 `IntRange` / `LongRange` 载荷的结构相等与 `Equatable`
+- [SPEC-1183](1183-v1-copyable-enum-unit-payload-equality.md)：Copyable `enum class` 的 `Unit` 载荷结构相等与 `Equatable`
+- [SPEC-1184](1184-v1-result-nullable-scalar-error-propagation.md)：`Result` 可空标量错误载荷的 `?` 传播
+- [SPEC-1185](1185-v1-embedded-enum-unit-payload-equality.md)：值类内嵌 Copyable `enum class` 的 `Unit` 载荷相等与 `Equatable`
+- [SPEC-1186](1186-v1-nullable-integer-when-range.md)：可空整数 `when` 主体的 `in`/`!in` Range 成员条件
+- [SPEC-1187](1187-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
+- [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`

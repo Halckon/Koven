@@ -281,7 +281,7 @@ pub(super) fn copyable_value_join(
                     && inputs.concrete(inputs.typed.expression_type(at(right))?) == Some(payload)
                     && inputs.typed.expression_falls_through(at(right)) == Some(true)
                     && signed_ok)
-                .then_some(payload);
+                    .then_some(payload);
             }
             // Only follow the returned value's Elvis chain, never a nested
             // argument, initializer or arithmetic operand.

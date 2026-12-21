@@ -363,13 +363,9 @@ impl RefineInputs<'_> {
         cases: ResultCaseScope,
         carrier_read: ResultCarrierRead,
     ) -> bool {
-        let Some((_, symbol)) = self.owned_result_payload_with(
-            operand,
-            ty,
-            Copyability::Copyable,
-            cases,
-            carrier_read,
-        ) else {
+        let Some((_, symbol)) =
+            self.owned_result_payload_with(operand, ty, Copyability::Copyable, cases, carrier_read)
+        else {
             return false;
         };
         let Some(UnitTypeKind::Nominal {

@@ -270,7 +270,15 @@ impl Builder<'_, '_> {
         let Some((lower_bound, upper, upper_bound)) = self.eval_range_bounds(range, span)? else {
             return Ok(());
         };
-        self.emit_range_compare(subject, lower_bound, upper, upper_bound, inside, outside, span)
+        self.emit_range_compare(
+            subject,
+            lower_bound,
+            upper,
+            upper_bound,
+            inside,
+            outside,
+            span,
+        )
     }
 
     /// N02: 可空整数 `when` 主体在尚未判空时执行 `in`/`!in` 范围条件。先按源序求值
@@ -347,7 +355,15 @@ impl Builder<'_, '_> {
         {
             self.record_narrowing(symbol, payload, span)?;
         }
-        self.emit_range_compare(payload, lower_bound, upper, upper_bound, inside, outside, span)
+        self.emit_range_compare(
+            payload,
+            lower_bound,
+            upper,
+            upper_bound,
+            inside,
+            outside,
+            span,
+        )
     }
 
     fn eval_range_bounds(

@@ -332,10 +332,14 @@ impl Checker<'_, '_> {
                     lang_frontend::type_checking::BuiltinType::Boolean
                 ))
             ) && (closed_after.is_some() || self.boolean_two_arms(entries));
-        let nullable_enum_exhaustive = closed_after.is_some()
-            && nullable_inner.is_some_and(|inner| self.enum_type(inner));
+        let nullable_enum_exhaustive =
+            closed_after.is_some() && nullable_inner.is_some_and(|inner| self.enum_type(inner));
         if !subject_ok
-            || !(self.unit(ty) || has_else || tagged || boolean_exhaustive || nullable_enum_exhaustive)
+            || !(self.unit(ty)
+                || has_else
+                || tagged
+                || boolean_exhaustive
+                || nullable_enum_exhaustive)
         {
             return false;
         }
