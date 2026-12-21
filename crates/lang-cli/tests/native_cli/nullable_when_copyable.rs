@@ -134,3 +134,47 @@ stmt=2
         b"",
     );
 }
+
+#[test]
+fn nullable_integer_when_supports_range_membership_conditions() {
+    assert_both_native_entries(
+        r#"
+fun afterNull(x: Int?): Int = when (x) {
+    null -> -1
+    in 1..5 -> 1
+    in 6..<9 -> 2
+    else -> 0
+}
+
+fun beforeNull(x: Int?): Int = when (x) {
+    in 1..5 -> 1
+    null -> -1
+    else -> 0
+}
+
+fun negatedRange(x: Long?): Int = when (x) {
+    !in 10L..20L -> 1
+    else -> 2
+}
+
+fun bound(label: String, v: Int): Int {
+    println(label)
+    return v
+}
+
+fun main(): Unit {
+    println("${afterNull(null)}:${afterNull(0)}:${afterNull(1)}:${afterNull(5)}:${afterNull(6)}:${afterNull(8)}:${afterNull(9)}")
+    println("${beforeNull(null)}:${beforeNull(3)}:${beforeNull(9)}")
+    println("${negatedRange(null)}:${negatedRange(10L)}:${negatedRange(25L)}")
+    val none: Int? = null
+    val r = when (none) {
+        in bound("lo", 1)..bound("hi", 5) -> 1
+        null -> -1
+        else -> 0
+    }
+    println("order=${r}")
+}
+"#,
+        b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
+    );
+}

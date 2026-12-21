@@ -236,6 +236,183 @@ impl Builder<'_, '_> {
         Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
     }
 
+    /// `subject in lo..hi` / `lo..<hi`: both endpoints are evaluated in order, then the
+    /// subject is tested against the lower and the upper bound.
+    pub(super) fn range_condition(
+        &mut self,
+        subject: Slot,
+        range: ExpressionId,
+        inside: BlockRef,
+        outside: BlockRef,
+    ) -> Result<(), LoweringError> {
+        let span = self.span(range);
+        let Some((lower_bound, upper, upper_bound)) = self.eval_range_bounds(range, span)? else {
+            return Ok(());
+        };
+        self.emit_range_compare(subject, lower_bound, upper, upper_bound, inside, outside, span)
+    }
+
+    /// N02: 可空整数 `when` 主体在尚未判空时执行 `in`/`!in` 范围条件。先按源序求值
+    /// 区间两端，再检查存在位：缺值直接跳往 `outside`，有值则提取载荷比较区间。
+    pub(super) fn copyable_nullable_range_condition(
+        &mut self,
+        owner: Slot,
+        inner: SsaTypeId,
+        symbol: Option<UnitSymbolId>,
+        range: ExpressionId,
+        inside: BlockRef,
+        outside: BlockRef,
+    ) -> Result<(), LoweringError> {
+        let span = self.span(range);
+        let Some((lower_bound, upper, upper_bound)) = self.eval_range_bounds(range, span)? else {
+            return Ok(());
+        };
+        let Some(&EntityType::Value(wrapper)) = self.body.slots.get(owner.0) else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let present = self.body.block();
+        let payload = if self.types.map_results.get(&wrapper) == Some(&inner) {
+            let boolean = self.boolean_type(span)?;
+            let condition = self.value(
+                ROp::AggregateProject {
+                    aggregate: owner,
+                    field: 0,
+                },
+                EntityType::Value(boolean),
+                span,
+            )?;
+            self.terminate(
+                RTerm::Branch {
+                    condition,
+                    when_true: present,
+                    when_false: outside,
+                },
+                span,
+            )?;
+            self.block = Some(present);
+            self.value(
+                ROp::MapResultUnwrap { result: owner },
+                EntityType::Value(inner),
+                span,
+            )?
+        } else {
+            if !matches!(self.types.ssa_types.get(wrapper.index()),
+                Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }) if *actual == inner)
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let proof = self.body.slot(EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: inner,
+            });
+            self.body.blocks[present.0].view = Some(proof);
+            self.terminate(
+                RTerm::NullBranch {
+                    owner,
+                    when_null: outside,
+                    when_non_null: present,
+                },
+                span,
+            )?;
+            self.block = Some(present);
+            self.value(
+                ROp::NullableTake { owner, proof },
+                EntityType::Value(inner),
+                span,
+            )?
+        };
+        if let Some(symbol) = symbol
+            && self.narrowed_value(symbol).is_none()
+        {
+            self.record_narrowing(symbol, payload, span)?;
+        }
+        self.emit_range_compare(payload, lower_bound, upper, upper_bound, inside, outside, span)
+    }
+
+    fn eval_range_bounds(
+        &mut self,
+        range: ExpressionId,
+        span: Span,
+    ) -> Result<Option<(Slot, crate::ssa::model::ComparisonOperator, Slot)>, LoweringError> {
+        use crate::ssa::model::ComparisonOperator;
+        use lang_frontend::type_checking::IntegerRangeOperationKind;
+        let operation = self
+            .inputs
+            .typed
+            .integer_range_operation(self.unit(range))
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let upper = match operation.kind() {
+            IntegerRangeOperationKind::Inclusive => ComparisonOperator::LessThanOrEqual,
+            IntegerRangeOperationKind::Exclusive => ComparisonOperator::LessThan,
+            _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
+        };
+        if operation.left().source_unit() != self.inputs.source_unit
+            || operation.right().source_unit() != self.inputs.source_unit
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
+        let Some((lower_bound, upper_bound)) = self.required_binary_operands(
+            operation.left().expression(),
+            operation.right().expression(),
+        )?
+        else {
+            return Ok(None);
+        };
+        self.drops(UnitDropPoint::AfterExpression(self.unit(range)))?;
+        Ok(Some((lower_bound, upper, upper_bound)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_range_compare(
+        &mut self,
+        subject: Slot,
+        lower_bound: Slot,
+        upper: crate::ssa::model::ComparisonOperator,
+        upper_bound: Slot,
+        inside: BlockRef,
+        outside: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let boolean = self.boolean_type(span)?;
+        let above = self.value(
+            ROp::Compare {
+                operator: crate::ssa::model::ComparisonOperator::GreaterThanOrEqual,
+                left: subject,
+                right: lower_bound,
+            },
+            EntityType::Value(boolean),
+            span,
+        )?;
+        let upper_test = self.body.block();
+        self.terminate(
+            RTerm::Branch {
+                condition: above,
+                when_true: upper_test,
+                when_false: outside,
+            },
+            span,
+        )?;
+        self.block = Some(upper_test);
+        let below = self.value(
+            ROp::Compare {
+                operator: upper,
+                left: subject,
+                right: upper_bound,
+            },
+            EntityType::Value(boolean),
+            span,
+        )?;
+        self.terminate(
+            RTerm::Branch {
+                condition: below,
+                when_true: inside,
+                when_false: outside,
+            },
+            span,
+        )
+    }
+
     fn branch_payload_equality(
         &mut self,
         payload: Slot,
