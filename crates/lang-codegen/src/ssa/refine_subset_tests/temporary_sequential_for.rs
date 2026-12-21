@@ -395,9 +395,11 @@ fn terminating_constructor_prefix_retains_both_native_exits() {
     use crate::ssa::model::{Operation, TerminatorKind};
 
     let source = TERMINATING_CONSTRUCTOR_PREFIX;
+    let standalone = source.replace("val result = Plain(", "Plain(");
     let continuing = source.replace("while (true) { return }\n                2", "2");
+    assert_ne!(standalone, source);
     assert_ne!(continuing, source);
-    for (text, terminating) in [(source, true), (&continuing, false)] {
+    for (text, terminating) in [(source, true), (&standalone, true), (&continuing, false)] {
         let (lowered, refined) = route(text);
         let program = lowered.expect("retained lowering still accepts both valid programs");
         crate::ssa::verify::verify_program(&program).unwrap();
