@@ -507,10 +507,12 @@ fn supports_structural_capability<'a>(
                         resolve(template).is_some_and(|actual| {
                             scalar_payload(actual)
                                 || (*copyable_equality
-                                    && matches!(
-                                        types.get(actual),
-                                        Some(UnitTypeKind::Builtin(b)) if floating(*b)
-                                    ))
+                                    && (nullable_scalar_payload(actual)
+                                        || matches!(
+                                            types.get(actual),
+                                            Some(UnitTypeKind::Builtin(b))
+                                                if floating(*b) || *b == BuiltinType::Unit
+                                        )))
                                 || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })

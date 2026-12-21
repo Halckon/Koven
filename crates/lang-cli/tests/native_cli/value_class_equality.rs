@@ -673,3 +673,53 @@ fun main(): Unit {
         b"nullable enum payloads\n",
     );
 }
+
+#[test]
+fn closed_generic_enum_equality_supports_unit_and_nullable_scalar_float_payloads() {
+    assert_both_native_entries(
+        r#"enum class Opt<T> { Some(value: T), Empty }
+value class WrapDouble(val opt: Opt<Double?>, val k: Int)
+value class WrapUnit(val opt: Opt<Unit>, val k: Int)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val dPos: Opt<Double?> = Opt.Some(0.0)
+    val dNeg: Opt<Double?> = Opt.Some(-0.0)
+    val dNull: Opt<Double?> = Opt.Some(null)
+    val dEmpty: Opt<Double?> = Opt.Empty
+    val dNan: Opt<Double?> = Opt.Some(nanDouble(0.0))
+    if (!same(dPos, dNeg) || dPos != dNeg) { error("Opt<Double?> signed zero") }
+    if (!same(dNull, dNull) || same(dNull, dPos) || same(dNull, dEmpty)) { error("Opt<Double?> null") }
+    if (same(dNan, dNan) || !different(dNan, dNan)) { error("Opt<Double?> NaN") }
+
+    val u1: Opt<Unit> = Opt.Some(noop())
+    val u2: Opt<Unit> = Opt.Some(noop())
+    val uEmpty: Opt<Unit> = Opt.Empty
+    if (!same(u1, u2) || same(u1, uEmpty)) { error("Opt<Unit>") }
+
+    val i1: Opt<Int?> = Opt.Some(7)
+    val i2: Opt<Int?> = Opt.Some(7)
+    val iNull: Opt<Int?> = Opt.Some(null)
+    val iNull2: Opt<Int?> = Opt.Some(null)
+    if (!same(i1, i2) || same(i1, iNull) || !same(iNull, iNull2)) { error("Opt<Int?>") }
+
+    val w1 = WrapDouble(Opt.Some(0.0), 1)
+    val w2 = WrapDouble(Opt.Some(-0.0), 1)
+    val w3 = WrapDouble(Opt.Some(null), 1)
+    if (!same(w1, w2) || same(w1, w3) || same(w1, WrapDouble(Opt.Some(0.0), 2))) { error("WrapDouble") }
+
+    val wu1 = WrapUnit(Opt.Some(noop()), 2)
+    val wu2 = WrapUnit(Opt.Some(noop()), 2)
+    val wuEmpty = WrapUnit(Opt.Empty, 2)
+    if (!same(wu1, wu2) || same(wu1, wuEmpty)) { error("WrapUnit") }
+
+    println("generic unit and nullable enum payloads")
+}
+"#,
+        b"generic unit and nullable enum payloads\n",
+    );
+}
