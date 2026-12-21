@@ -335,3 +335,75 @@ fn guarded_projection(
         outputs,
     ))
 }
+
+/// B06 保留已核验的基本块和边。这里仅复用声明、构造、调用与循环局部槽的投影。
+#[allow(dead_code)]
+pub(super) enum SourceEffect {
+    Statement(StatementId),
+    BooleanRhs(ExpressionId),
+}
+
+#[allow(dead_code)]
+pub(super) struct SourceBlock {
+    pub(super) edge: Edge,
+    pub(super) span: Span,
+    pub(super) statements: Vec<SourceEffect>,
+    pub(super) iteration_end: Option<Span>,
+}
+
+#[allow(dead_code)]
+pub(super) fn from_blocks(
+    facts: &Source<'_>,
+    source_len: usize,
+    blocks: Vec<SourceBlock>,
+) -> Result<(Input, Vec<DeclarationId>), String> {
+    let mut slots = Slots::default();
+    let mut outputs = output::Outputs::default();
+    let mut result = Vec::new();
+    for (block, source) in blocks.into_iter().enumerate() {
+        let mut statements = Vec::new();
+        let mut active = Vec::new();
+        for effect in source.statements {
+            let id = match effect {
+                SourceEffect::Statement(id) => id,
+                SourceEffect::BooleanRhs(rhs) => {
+                    let (call, value) = facts.unary_call_returning(rhs, BuiltinType::Boolean)?;
+                    statements.push(Step {
+                        op: facts.handoff(call, value, &mut slots, &mut outputs)?,
+                        span: bytes(facts.expression(rhs)?.span()),
+                    });
+                    continue;
+                }
+            };
+            if source.iteration_end.is_some() {
+                facts.iteration_step(
+                    id,
+                    &mut slots,
+                    block,
+                    &mut active,
+                    &mut statements,
+                    &mut outputs,
+                )?;
+            } else {
+                facts.project_statement(
+                    id,
+                    true,
+                    &mut slots,
+                    block,
+                    &mut statements,
+                    &mut outputs,
+                )?;
+            }
+        }
+        if let Some(end) = source.iteration_end {
+            roots::close_slots(&active, at_end(end), &mut statements);
+        }
+        result.push(Block {
+            statements,
+            edge: source.edge,
+            span: source.span,
+        });
+    }
+    let declarations = slots.declarations();
+    Ok((slots.into_input(source_len, result), declarations))
+}

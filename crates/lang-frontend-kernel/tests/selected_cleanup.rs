@@ -108,6 +108,7 @@ fn validate_the_entire_path_before_reporting_an_opaque_call() {
             local: 0,
             span: SITE,
             field: None,
+            element: None,
             receiver: false,
             name: None,
         }],

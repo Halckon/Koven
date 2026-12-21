@@ -1,11 +1,11 @@
-# SPEC-1128：普通类与值类字段的数值复合赋值
+# SPEC-1147：普通类与值类字段的数值复合赋值
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查类字段、值类字段、`this` 字段与多层成员路径字段的复合赋值 · **唯一真源**：本片范围与验收
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `feature/v1-1126-1128`，接续 SPEC-1127，提交 `8c1d9d600` |
+| 基点 | `feature/v1-1126-1128`，接续 SPEC-1146，提交 `8c1d9d600` |
 | 所属 Phase | 2、4，原生验证覆盖 5 |
 | 路线图 | [N01](../../roadmap/by-stage.md) |
 | 规范 | [Guide 04](../../guide/04-expressions-operators.md)、[Guide 08](../../guide/08-class-family-members.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md) |

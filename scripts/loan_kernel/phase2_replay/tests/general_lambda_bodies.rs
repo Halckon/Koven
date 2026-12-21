@@ -212,17 +212,16 @@ fn a_captured_lambda_body_binds_its_captures() {
             Some(("MOVE_UNAVAILABLE", 60)),
         ),
         ("fun f() { val h = Res(1); keepm(move { look(h) }) }", None),
-        // SPEC-1040：mutating 捕获只作直接赋值目标，体内对它的独占借用由内核报 LOAN_IMMUTABLE（前端 L0135）。
+        // SPEC-1040：mutating 捕获只作直接赋值目标，体内对它的独占借用由内核报 IMMUTABLE_CAPTURE（前端 L0135）。
         (
             "fun f() { var x = 0; run({ x = 1; bumpi(&x) }) }",
-            Some(("LOAN_IMMUTABLE", 40)),
+            Some(("IMMUTABLE_CAPTURE", 40)),
         ),
     ]);
     // move closure 体内移出移动专属捕获：Guide 未作规定（前端报 L0133，待查），报告范围外；对其他捕获的独占
-    // 使用（前端 L0135）报告范围外。
+    // 使用仅在明确跟踪其来源时投影。
     for function in [
         "fun f() { val h = Res(1); keepm(move { eat(h) }) }",
-        "fun f() { var x = 0; run({ bumpi(&x) }) }",
         // move 捕获作内建 Inout receiver：前端接受 `var` 来源（与 Guide 07 move 捕获是快照的说法
         // 待查），体内按不可变局部建槽会更严，报告范围外（复审 L3b）。
         "fun f() { var xs = MutableList<Int>(); keepm(move { xs.add(1) }) }",
@@ -333,11 +332,18 @@ fn lambdas_inside_an_index_stay_out_of_scope() {
 }
 
 #[test]
-fn writes_outside_the_body_stay_out_of_scope() {
-    // 对 lambda 外符号的赋值与独占借用按捕获规则判定，体的输入看不到（前端 L0135）。根在 lambda 内
-    // 声明的字段等赋值目标由体的投影判定（SPEC-1016，见 general_closure_captures）。
-    let function = "fun f() { var n = 1; run({ bumpi(&n) }) }";
-    assert!(projected(function).is_err(), "{function}");
+fn exclusive_access_to_a_tracked_copyable_capture_is_checked_in_the_body() {
+    // 捕获的外层 var 在闭包内只读。同名的体内 var 则仍可独占借用。
+    judged(&[
+        (
+            "fun f() { var n = 1; run({ bumpi(&n) }) }",
+            Some(("IMMUTABLE_CAPTURE", 33)),
+        ),
+        (
+            "fun f() { var n = 1; run({ var n = 2; bumpi(&n) }); bumpi(&n) }",
+            None,
+        ),
+    ]);
 }
 
 #[test]
@@ -494,19 +500,20 @@ fn borrow_calls_inside_lambda_bodies_are_judged() {
             "fun f() { run({ val q = Res(1); borrow val l0 = view(q); look(l0) }) }",
             None,
         ),
-        (
-            "fun f(own a: Res) { run({ look(view(a)) }) }",
-            None,
-        ),
-        // 体内移出被借用的捕获（活跃借用下内核报 LOAN_CONFLICT、同主区间；借用结束后报 MOVE_BORROWED）
-        // 或局部（L0135）。
+        ("fun f(own a: Res) { run({ look(view(a)) }) }", None),
+        // 共享捕获本身无移出权限（L0133），普通持有不改变这一点。
+        // lambda 的 own 形参和体内局部拥有该值，活跃借用才使移出冲突（L0135）。
         (
             "fun f(own a: Res) { run({ borrow val l0 = view(a); eat(a); look(l0) }) }",
-            Some(("LOAN_CONFLICT", 55)),
+            Some(("MOVE_BORROWED", 55)),
         ),
         (
             "fun f(own a: Res) { run({ borrow val l0 = view(a); look(l0); eat(a) }) }",
             Some(("MOVE_BORROWED", 65)),
+        ),
+        (
+            "fun f() { applyo { q -> borrow val l0 = view(q); eat(q); look(l0) } }",
+            Some(("LOAN_CONFLICT", 53)),
         ),
         (
             "fun f() { run({ val q = Res(1); borrow val l0 = view(q); eat(q); look(l0) }) }",

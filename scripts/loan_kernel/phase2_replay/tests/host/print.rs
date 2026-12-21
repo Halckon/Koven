@@ -39,6 +39,15 @@ impl<'a> Source<'a> {
         &self,
         expr: ExpressionId,
     ) -> Result<(&'a UnitCallDescriptor, ExpressionId), String> {
+        self.unary_call_returning(expr, BuiltinType::Unit)
+    }
+
+    /// 共享同轮签名与实参核对。仅由调用方选择本次求值位置允许的返回类型。
+    pub(crate) fn unary_call_returning(
+        &self,
+        expr: ExpressionId,
+        result: BuiltinType,
+    ) -> Result<(&'a UnitCallDescriptor, ExpressionId), String> {
         let value = self.direct_operand(expr)?;
         let call = self
             .typed
@@ -52,13 +61,15 @@ impl<'a> Source<'a> {
             || arg.crosses_thread()
             || !call.instance().type_arguments().is_empty()
             || call.result_source() != CallableResultSource::Owned
-            || call.return_type() != self.builtin(BuiltinType::Unit)?
+            || call.return_type() != self.builtin(result)?
             || self.typed.expression_type(self.id(expr)) != Some(call.return_type())
             || arg.argument_index() != 0
             || arg.parameter_index() != 0
             || self.typed.expression_type(self.id(value)) != Some(arg.parameter_type())
         {
-            return Err("expected a resolved synchronous unary Unit call".into());
+            return Err(format!(
+                "expected a resolved synchronous unary {result:?} call"
+            ));
         }
         Ok((call, value))
     }

@@ -95,10 +95,6 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
         ("", "IntRange?"),
         ("", "String?"),
         ("value class C(val text: String)", "C?"),
-        ("enum class E { Item(x: Float), Empty }", "E?"),
-        ("enum class E<T> { Item(x: T), Empty }", "E<Float>?"),
-        ("enum class E { Item(x: Float), Empty }", "E"),
-        ("enum class E<T> { Item(x: T), Empty }", "E<Float>"),
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
         (
             "value class C(val x: Double?)\nenum class E { Item(c: C), Empty }",
@@ -238,5 +234,52 @@ fn composite_generic_value_keys_keep_copyability_and_enum_boundaries() {
                 assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), "Outer");
             }
         }
+    }
+}
+
+#[test]
+fn value_class_embedded_direct_floating_enum_fields_satisfy_equatable_not_hashable() {
+    let ok_source = r#"
+        enum class Reading { Sample(single: Float, wide: Double), Empty }
+        enum class Boxed<T> { Value(v: T), Empty }
+        value class Record(val r: Reading, val optR: Reading?, val g: Boxed<Double>, val optG: Boxed<Float>?)
+        class Holder<T: Equatable>(val item: T)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun compare(x: Holder<Record>, y: Record): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(ok_source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+    let bad_source = r#"
+        enum class Reading { Sample(single: Float), Empty }
+        enum class Boxed<T> { Value(v: T), Empty }
+        value class Record(val r: Reading, val g: Boxed<Double>?)
+        fun <K: Hashable> hashed(key: K): Unit {}
+        fun bad(table: Map<Record, Int>, item: Record): Unit { hashed(item) }
+    "#;
+    let (sources, entries) = checked_entries(bad_source);
+    for typed in entries {
+        let diagnostics = typed.diagnostics();
+        let expected = ["Record", "item"];
+        assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
+        for (diagnostic, primary) in diagnostics.iter().zip(expected) {
+            assert_eq!(diagnostic.code().to_string(), "L0161");
+            assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), primary);
+        }
+    }
+}
+
+#[test]
+fn value_class_embedded_floating_generic_enum_with_sub_enum_satisfies_equatable() {
+    let ok_source = r#"
+        enum class Cause { Invalid(offset: Long), Other }
+        enum class Response<T, E> { Hit(value: T), Miss(error: E) }
+        value class Record(val result: Response<Double, Cause>, val optResult: Response<Double, Cause>?)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun direct(x: Record, y: Record): Boolean = x == y
+        fun generic(x: Record, y: Record): Boolean = same(x, y)
+    "#;
+    for typed in checked_entries(ok_source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     }
 }

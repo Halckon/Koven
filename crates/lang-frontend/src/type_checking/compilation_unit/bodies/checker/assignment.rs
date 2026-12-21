@@ -3,10 +3,7 @@
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
-    name_resolution::{
-        Namespace, ReferenceTarget, ScopeKind, SourceUnitId, SymbolKind, UnitReferenceTarget,
-        UnitSymbolId,
-    },
+    name_resolution::{Namespace, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
     parser::{AssignmentOperator, Expression},
     source::Span,
     type_checking::{
@@ -155,25 +152,10 @@ impl BodyChecker<'_> {
         let target_contract = self.assignment_target_contract(source, target)?;
         let target_type = target_contract.map(|(ty, _)| ty);
         // Context comes from the AST owner, not expected type or source spelling.
-        // Floating compounds are admitted for callable-local variable/inout parameter bindings
-        // and numeric class/value-class field projections.
         let compound_statement = operator != AssignmentOperator::Assign
             && self.expression_use(source, expression) == ExpressionUse::Statement
-            && (self
-                .root_assignment_binding(source, target)?
-                .is_some_and(|(symbol, kind)| {
-                    target_type.is_some_and(|ty| {
-                        ty == target_result.ty
-                            && (self.is_integer(ty)
-                                || matches!(
-                                    kind,
-                                    SymbolKind::Variable | SymbolKind::ValueParameter
-                                ) && matches!(
-                                    self.builtin_kind(ty),
-                                    Some(BuiltinType::Float | BuiltinType::Double)
-                                ) && self.is_callable_local_binding(source, target, symbol))
-                    })
-                })
+            && ((self.root_assignment_binding(source, target)?.is_some()
+                && target_type.is_some_and(|ty| ty == target_result.ty && self.is_numeric(ty)))
                 || self.field_compound_target(source, target, target_type, target_result.ty));
         let checks_storage = operator == AssignmentOperator::Assign || compound_statement;
         let deferred = self.deferred_facts.len();
@@ -380,39 +362,6 @@ impl BodyChecker<'_> {
                 | SymbolKind::DestructuringBinding
         )
         .then_some((symbol, kind)))
-    }
-
-    fn is_callable_local_binding(
-        &self,
-        source: SourceUnitId,
-        target: ExpressionId,
-        symbol: UnitSymbolId,
-    ) -> bool {
-        if symbol.source_unit() != source {
-            return false;
-        }
-        let resolution = self.names.source_units()[source.index()].resolution();
-        let Ok(expression) = self.file(source).ast().expressions().get(target) else {
-            return false;
-        };
-        let Some(reference) = resolution.references().iter().find(|reference| {
-            reference.span() == expression.span()
-                && reference.namespace() == Namespace::Value
-                && reference.target() == &ReferenceTarget::Symbol(symbol.symbol())
-        }) else {
-            return false;
-        };
-        let scopes = resolution.scopes();
-        let callable = |scope: usize| {
-            std::iter::successors(scopes.get(scope), |scope| {
-                scope.parent().and_then(|parent| scopes.get(parent.index()))
-            })
-            .find(|scope| matches!(scope.kind(), ScopeKind::Function | ScopeKind::Lambda))
-            .map(|scope| scope.id())
-        };
-        let declaration = resolution.symbols()[symbol.symbol().index()].scope();
-        callable(declaration.index())
-            .is_some_and(|owner| callable(reference.scope().index()) == Some(owner))
     }
 
     fn assignment_target_contract(

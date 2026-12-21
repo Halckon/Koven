@@ -164,11 +164,11 @@ pub(super) fn with_snapshot<T>(
     with_validated_types(snap, &type_env, project)
 }
 
-fn with_validated_types<T>(
-    snap: UnitNameSnapshot,
+/// 用本轮输入完成基础定型。调用方仍须为所需能力验证完整类型产物。
+pub(super) fn checked_types(
+    snap: &UnitNameSnapshot,
     type_env: &TypeEnvironment,
-    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<CompilationUnitTypes, String> {
     for parsed in snap.parsed_files() {
         if !parsed.diagnostics().is_empty() {
             return Err(format!("syntax diagnostics: {:?}", parsed.diagnostics()));
@@ -188,6 +188,15 @@ fn with_validated_types<T>(
     if !typed.diagnostics().is_empty() {
         return Err(format!("type diagnostics: {:?}", typed.diagnostics()));
     }
+    Ok(typed)
+}
+
+fn with_validated_types<T>(
+    snap: UnitNameSnapshot,
+    type_env: &TypeEnvironment,
+    project: impl FnOnce(&UnitNameSnapshot, &CompilationUnitTypes) -> Result<T, String>,
+) -> Result<T, String> {
+    let typed = checked_types(&snap, type_env)?;
     // 含常量声明或读取的单元不发布基础视图，改走独立的常量能力（前端
     // `check_compilation_unit_constant_ownership` 判定同一单元）。常量读取每次物化新值，投影中与
     // 字面量相同。

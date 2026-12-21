@@ -1,0 +1,50 @@
+class Trace { deinit() { println("drop") } }
+value class Point(val x: Int)
+fun make(): KIND<Int> {
+    println("receiver")
+    return CREATE(7, 11)
+}
+fun next(i: Int): Int {
+    println("index ${i}")
+    return i
+}
+fun miss(): Int {
+    println("miss")
+    return -5
+}
+fun read(i: Int): Unit {
+    val trace = Trace()
+    val value = make().getOrNull(index = next(i))
+    println("${value ?: miss()}")
+}
+fun early(): Int? {
+    val trace = Trace()
+    return make().getOrNull(return 47)
+}
+fun earlyElvis(): Int {
+    val trace = Trace()
+    return make().getOrNull(return 42) ?: miss()
+}
+fun main(): Unit {
+    read(-2147483648)
+    read(-1)
+    read(0)
+    read(1)
+    read(2)
+    read(2147483647)
+    val empty: KIND<Int> = CREATE()
+    val absent = empty.getOrNull(next(0))
+    println("${absent ?: miss()}")
+    val exited = early()
+    println("${exited ?: miss()}")
+    val skipped = earlyElvis()
+    println("${skipped}")
+    val point = CREATE(Point(42)).getOrNull(0)
+    if (point == null || point.x != 42) { error("bad point") }
+    println("point")
+    val nullable: KIND<Int?> = CREATE(null, 11)
+    val a: Int? = nullable.getOrNull(0)
+    val b: Int? = nullable.getOrNull(1)
+    val c: Int? = nullable.getOrNull(2)
+    println("${a ?: 0} ${b ?: 0} ${c ?: 0}")
+}

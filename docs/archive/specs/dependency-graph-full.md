@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，940 份）"]
+subgraph Garchive["已完成（archive，999 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -907,48 +907,107 @@ subgraph Garchive["已完成（archive，940 份）"]
   S1042["S1042<br/>Copyable 跟踪槽只读下标与 Copy 模式结构解构投影"]
   S1044["S1044<br/>NET3 剩余超时重载"]
   S1045["S1045<br/>NET3 主机名解析超时"]
+  S1046["S1046<br/>V2 调用构图与迁移前实验"]
   S1047["S1047<br/>v1 可空标量相等、文件写入与进程入口"]
+  S1048["S1048<br/>V2 调用借用与资源清理对照"]
+  S1049["S1049<br/>V2 借用返回与闭包捕获的影子覆盖"]
   S1050["S1050<br/>同步列表初始化器中的 View.map"]
   S1051["S1051<br/>可空 String 的多分支 when"]
   S1052["S1052<br/>v1 成员接收者的原生读取与调用"]
   S1053["S1053<br/>v1 可恢复表达式的短路与清理"]
+  S1054["S1054<br/>V2 顺序容器元素访问的影子对照"]
   S1055["S1055<br/>v1 结构化值的等值能力"]
   S1056["S1056<br/>调用与遍历中的 Result 提前退出"]
   S1057["S1057<br/>可空字符串多分支匹配中的非空读取"]
+  S1058["S1058<br/>V2 调用的短路求值与局部返回来源"]
   S1059["S1059<br/>临时父对象字段的安全读取"]
   S1060["S1060<br/>浮点与码点转换的可恢复回退"]
+  S1061["S1061<br/>V2 条件交付的调用目标与资源路径核对"]
   S1062["S1062<br/>顺序集合中的 Unit 元素与同步调用"]
   S1063["S1063<br/>Box 只读载荷的可空字段读取"]
+  S1064["S1064<br/>V2 条件资源的实际 SSA 与离线路径对照"]
   S1065["S1065<br/>实例方法共享实参中的连续 Result 传播"]
+  S1066["S1066<br/>V2 借用返回调用中的下标实参"]
   S1067["S1067<br/>跨线程移动闭包的捕获能力影子判定"]
+  S1068["S1068<br/>V2 影子调用中已持有借用与实参首错次序"]
   S1069["S1069<br/>值类中已具现枚举字段的等值上界"]
+  S1070["S1070<br/>V2 布尔短路右侧的资源交付"]
   S1071["S1071<br/>可空标量的嵌套 Elvis 回退"]
   S1072["S1072<br/>顺序集合的可空 Unit 元素写入"]
+  S1073["S1073<br/>V2 同调用借用后移出字段的首错"]
   S1074["S1074<br/>Map 借用遍历中的 Result 传播"]
   S1075["S1075<br/>含可空值类或枚举字段的等值上界"]
   S1076["S1076<br/>值类中可空名义字段的只读投影"]
   S1077["S1077<br/>同步函数值的按值 Unit 参数"]
+  S1078["S1078<br/>V2 持有借用与字段前缀的移出判定"]
+  S1079["S1079<br/>V2 循环逐轮资源交付与清理"]
+  S1080["S1080<br/>V2 选择闭包的捕获来源与借用结束"]
   S1081["S1081<br/>临时接收者的共享方法实参传播"]
   S1082["S1082<br/>共享可空普通类形参的 when 分支读取"]
+  S1083["S1083<br/>所有权内核影子对照与 V2 接管前评估"]
   S1084["S1084<br/>移动闭包的共享 Unit 实参"]
   S1085["S1085<br/>构造、下标和表达式保留已求值的副本"]
+  S1086["S1086<br/>V2 短路初始化中的资源交付与清理"]
   S1087["S1087<br/>显式返回中的可空标量形参回退"]
+  S1088["S1088<br/>V2 字段复制与后续嵌套实参的次序"]
+  S1089["S1089<br/>V2 整根替换时右值错误的诊断次序"]
   S1090["S1090<br/>名义构造中的可空 Unit 字段"]
   S1091["S1091<br/>枚举的直接比较与 Equatable 上界"]
   S1092["S1092<br/>可空标量回退链中的顺序容器查询"]
+  S1093["S1093<br/>V2 嵌套调用前的字段移出首错"]
+  S1094["S1094<br/>V2 短路条件直接控制 if 的交付与清理"]
   S1095["S1095<br/>可空 Unit 与可复制集合元素的非空断言"]
   S1096["S1096<br/>可空字符串匹配中的具名比较值"]
+  S1097["S1097<br/>V2 带下标的借用返回与前序字段移出"]
+  S1098["S1098<br/>V2 选择闭包的多根共享捕获"]
   S1099["S1099<br/>自有可空类主体在非空分支读取字段"]
   S1100["S1100<br/>非空断言操作数提前退出"]
   S1101["S1101<br/>后续实参提前退出时归还 clone 结果的借用"]
   S1102["S1102<br/>下标提前退出时保留 MoveOnly 元素"]
+  S1103["S1103<br/>V2 不可变局部保存短路条件后控制 if"]
+  S1104["S1104<br/>V2 选择闭包合流后的同根冲突来源"]
+  S1105["S1105<br/>V2 循环内条件交付与同步回调"]
+  S1106["S1106<br/>V2 同名泛型直调的资源交付与返回"]
   S1107["S1107<br/>顺序容器字段下标的部分分支退出"]
   S1108["S1108<br/>直接携带浮点数的 Copyable 枚举判等"]
   S1109["S1109<br/>同步列表回调修改局部计数器"]
   S1110["S1110<br/>下标条件调用在实参内退出"]
-  S1126["S1126<br/>inout 标量形参的整数与浮点复合赋值"]
-  S1127["S1127<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
-  S1128["S1128<br/>普通类与值类字段的数值复合赋值"]
+  S1111["S1111<br/>V2 字段下标求值后的根可用性"]
+  S1112["S1112<br/>临时可复制值类的可空字段读取"]
+  S1113["S1113<br/>数组和可变列表的同步映射回调"]
+  S1114["S1114<br/>V2 直接名称根连续下标与独占捕获读取对齐"]
+  S1115["S1115<br/>V2 直接名称根元素赋值重访目标根对齐"]
+  S1116["S1116<br/>inout 浮点与同步回调独占捕获的复合赋值"]
+  S1117["S1117<br/>同步 map 独占捕获借用非标量输入元素生成标量列表"]
+  S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
+  S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
+  S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
+  S1122["S1122<br/>所有权影子随机差分扩展现代 V2 形状覆盖"]
+  S1123["S1123<br/>lang-frontend-kernel 解构与字段重借/字段移交有界穷举验证"]
+  S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
+  S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
+  S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
+  S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
+  S1128["S1128<br/>v2 graph::validate 结构校验、不支持边界与拓扑序契约验证"]
+  S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
+  S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
+  S1131["S1131<br/>v2 cleanup::return_resources 来源并集与摘要一致性契约验证"]
+  S1132["S1132<br/>v2 ownership::check_flow 借用与字段交互契约验证"]
+  S1133["S1133<br/>v2 cleanup::verify 与 dag_flags/flow_flags/return_flags 契约验证"]
+  S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
+  S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
+  S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
+  S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
+  S1138["S1138<br/>值类嵌套直接浮点 Copyable 枚举字段判等"]
+  S1139["S1139<br/>Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退"]
+  S1140["S1140<br/>嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影"]
+  S1141["S1141<br/>可空 Char 与 Copyable 值类/枚举的 null/else when 窄化"]
+  S1142["S1142<br/>Copyable 值类形参的安全成员访问（p?.field）"]
+  S1143["S1143<br/>构造器实参 null 字面量的期望可空类型传播"]
+  S1144["S1144<br/>浮点与可空浮点（Float?/Double?）多分支等值 when"]
+  S1145["S1145<br/>inout 标量形参的整数与浮点复合赋值"]
+  S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
+  S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2441,6 +2500,7 @@ S0957 --> S0979
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
+S0960 --> S1123
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -2452,6 +2512,7 @@ S0975 --> S1005
 S0976 --> S0978
 S0976 --> S1003
 S0976 --> S1018
+S0976 --> S1122
 S0977 --> S0976
 S0978 --> S0990
 S0978 --> S0996
@@ -2516,7 +2577,70 @@ S1037 --> S1040
 S1039 --> S1041
 S1040 --> S1041
 S1041 --> S1042
+S1042 --> S1120
 S1044 --> S1045
+S1046 --> S1048
+S1046 --> S1049
+S1046 --> S1054
+S1046 --> S1058
+S1046 --> S1106
+S1048 --> S1058
+S1048 --> S1061
+S1048 --> S1064
+S1048 --> S1079
+S1049 --> S1058
+S1049 --> S1080
+S1054 --> S1066
+S1054 --> S1068
+S1054 --> S1073
+S1054 --> S1111
+S1054 --> S1114
+S1054 --> S1115
+S1058 --> S1061
+S1058 --> S1066
+S1058 --> S1068
+S1058 --> S1070
+S1061 --> S1064
+S1061 --> S1070
+S1061 --> S1079
+S1064 --> S1070
+S1064 --> S1105
+S1066 --> S1097
+S1068 --> S1073
+S1068 --> S1078
+S1070 --> S1079
+S1070 --> S1086
+S1070 --> S1094
+S1073 --> S1078
+S1073 --> S1088
+S1073 --> S1093
+S1073 --> S1097
+S1078 --> S1088
+S1078 --> S1089
+S1078 --> S1093
+S1079 --> S1086
+S1079 --> S1094
+S1079 --> S1105
+S1080 --> S1098
+S1080 --> S1105
+S1083 --> S1046
+S1083 --> S1049
+S1083 --> S1054
+S1086 --> S1094
+S1086 --> S1103
+S1088 --> S1093
+S1088 --> S1097
+S1094 --> S1103
+S1098 --> S1104
+S1111 --> S1114
+S1114 --> S1115
+S1114 --> S1118
+S1115 --> S1118
+S1120 --> S1121
+S1123 --> S1124
+S1124 --> S1125
+S1125 --> S1126
+S1126 --> S1127
 ```
 
 ## 节点链接
@@ -3421,48 +3545,107 @@ S1044 --> S1045
 | SPEC-1042 | archive | [1042-ownership-shadow-copyable-index-and-copy-destructure.md](1042-ownership-shadow-copyable-index-and-copy-destructure.md) |
 | SPEC-1044 | archive | [1044-net3-remaining-timeouts.md](1044-net3-remaining-timeouts.md) |
 | SPEC-1045 | archive | [1045-net3-resolve-timeout.md](1045-net3-resolve-timeout.md) |
+| SPEC-1046 | archive | [1046-v2-checked-calls.md](1046-v2-checked-calls.md) |
 | SPEC-1047 | archive | [1047-v1-value-and-io.md](1047-v1-value-and-io.md) |
+| SPEC-1048 | archive | [1048-v2-loan-cleanup.md](1048-v2-loan-cleanup.md) |
+| SPEC-1049 | archive | [1049-v2-shadow-origins.md](1049-v2-shadow-origins.md) |
 | SPEC-1050 | archive | [1050-view-map-initializer.md](1050-view-map-initializer.md) |
 | SPEC-1051 | archive | [1051-nullable-string-when.md](1051-nullable-string-when.md) |
 | SPEC-1052 | archive | [1052-v1-member-receivers.md](1052-v1-member-receivers.md) |
 | SPEC-1053 | archive | [1053-v1-fallible-expressions.md](1053-v1-fallible-expressions.md) |
+| SPEC-1054 | archive | [1054-v2-element-access.md](1054-v2-element-access.md) |
 | SPEC-1055 | archive | [1055-v1-structural-equality.md](1055-v1-structural-equality.md) |
 | SPEC-1056 | archive | [1056-v1-result-exits.md](1056-v1-result-exits.md) |
 | SPEC-1057 | archive | [1057-v1-nullable-string-narrowing.md](1057-v1-nullable-string-narrowing.md) |
+| SPEC-1058 | archive | [1058-v2-call-evaluation.md](1058-v2-call-evaluation.md) |
 | SPEC-1059 | archive | [1059-v1-temporary-parent-field.md](1059-v1-temporary-parent-field.md) |
 | SPEC-1060 | archive | [1060-v1-nullable-conversion-elvis.md](1060-v1-nullable-conversion-elvis.md) |
+| SPEC-1061 | archive | [1061-v2-conditional-handoff.md](1061-v2-conditional-handoff.md) |
 | SPEC-1062 | archive | [1062-v1-unit-map-input.md](1062-v1-unit-map-input.md) |
 | SPEC-1063 | archive | [1063-v1-nullable-box-fields.md](1063-v1-nullable-box-fields.md) |
+| SPEC-1064 | archive | [1064-v2-prepared-resource-evidence.md](1064-v2-prepared-resource-evidence.md) |
 | SPEC-1065 | archive | [1065-v1-method-result-arguments.md](1065-v1-method-result-arguments.md) |
+| SPEC-1066 | archive | [1066-v2-indexed-arguments.md](1066-v2-indexed-arguments.md) |
 | SPEC-1067 | archive | [1067-v1-thread-capture-shadow.md](1067-v1-thread-capture-shadow.md) |
+| SPEC-1068 | archive | [1068-v2-held-call-order.md](1068-v2-held-call-order.md) |
 | SPEC-1069 | archive | [1069-v1-concrete-enum-field-equality.md](1069-v1-concrete-enum-field-equality.md) |
+| SPEC-1070 | archive | [1070-v2-short-circuit-delivery.md](1070-v2-short-circuit-delivery.md) |
 | SPEC-1071 | archive | [1071-v1-nested-scalar-elvis.md](1071-v1-nested-scalar-elvis.md) |
 | SPEC-1072 | archive | [1072-v1-nullable-unit-element-writes.md](1072-v1-nullable-unit-element-writes.md) |
+| SPEC-1073 | archive | [1073-v2-field-call-order.md](1073-v2-field-call-order.md) |
 | SPEC-1074 | archive | [1074-v1-result-in-map-iteration.md](1074-v1-result-in-map-iteration.md) |
 | SPEC-1075 | archive | [1075-v1-optional-equatable-fields.md](1075-v1-optional-equatable-fields.md) |
 | SPEC-1076 | archive | [1076-v1-optional-value-projection.md](1076-v1-optional-value-projection.md) |
 | SPEC-1077 | archive | [1077-v1-unit-by-value-call.md](1077-v1-unit-by-value-call.md) |
+| SPEC-1078 | archive | [1078-v2-held-field-prefix.md](1078-v2-held-field-prefix.md) |
+| SPEC-1079 | archive | [1079-v2-loop-resource-handoffs.md](1079-v2-loop-resource-handoffs.md) |
+| SPEC-1080 | archive | [1080-v2-selected-capture.md](1080-v2-selected-capture.md) |
 | SPEC-1081 | archive | [1081-v1-temporary-method-propagation.md](1081-v1-temporary-method-propagation.md) |
 | SPEC-1082 | archive | [1082-v1-borrowed-nullable-class-when.md](1082-v1-borrowed-nullable-class-when.md) |
+| SPEC-1083 | archive | [1083-kernel-shadow-readiness.md](1083-kernel-shadow-readiness.md) |
 | SPEC-1084 | archive | [1084-v1-move-closure-unit-borrow.md](1084-v1-move-closure-unit-borrow.md) |
 | SPEC-1085 | archive | [1085-v1-list-form-value-snapshots.md](1085-v1-list-form-value-snapshots.md) |
+| SPEC-1086 | archive | [1086-v2-short-circuit-initializer.md](1086-v2-short-circuit-initializer.md) |
 | SPEC-1087 | archive | [1087-v1-returned-scalar-elvis.md](1087-v1-returned-scalar-elvis.md) |
+| SPEC-1088 | archive | [1088-v2-field-copy-order.md](1088-v2-field-copy-order.md) |
+| SPEC-1089 | archive | [1089-v2-assignment-evaluation.md](1089-v2-assignment-evaluation.md) |
 | SPEC-1090 | archive | [1090-nullable-unit-constructor-fields.md](1090-nullable-unit-constructor-fields.md) |
 | SPEC-1091 | archive | [1091-v1-enum-equatable-bounds.md](1091-v1-enum-equatable-bounds.md) |
 | SPEC-1092 | archive | [1092-v1-nested-get-or-null.md](1092-v1-nested-get-or-null.md) |
+| SPEC-1093 | archive | [1093-v2-nested-field-call-prefix.md](1093-v2-nested-field-call-prefix.md) |
+| SPEC-1094 | archive | [1094-v2-short-circuit-guard.md](1094-v2-short-circuit-guard.md) |
 | SPEC-1095 | archive | [1095-nullable-unit-assertion.md](1095-nullable-unit-assertion.md) |
 | SPEC-1096 | archive | [1096-v1-named-string-selector.md](1096-v1-named-string-selector.md) |
+| SPEC-1097 | archive | [1097-v2-indexed-field-origin.md](1097-v2-indexed-field-origin.md) |
+| SPEC-1098 | archive | [1098-v2-selected-shared-roots.md](1098-v2-selected-shared-roots.md) |
 | SPEC-1099 | archive | [1099-v1-owned-nullable-class-fields.md](1099-v1-owned-nullable-class-fields.md) |
 | SPEC-1100 | archive | [1100-v1-terminating-assertion-operands.md](1100-v1-terminating-assertion-operands.md) |
 | SPEC-1101 | archive | [1101-v1-temporary-clone-arguments.md](1101-v1-temporary-clone-arguments.md) |
 | SPEC-1102 | archive | [1102-v1-diverging-move-only-element-index.md](1102-v1-diverging-move-only-element-index.md) |
+| SPEC-1103 | archive | [1103-v2-local-short-circuit-guard.md](1103-v2-local-short-circuit-guard.md) |
+| SPEC-1104 | archive | [1104-v2-selected-origin-order.md](1104-v2-selected-origin-order.md) |
+| SPEC-1105 | archive | [1105-v2-loop-callback-lifecycle.md](1105-v2-loop-callback-lifecycle.md) |
+| SPEC-1106 | archive | [1106-v2-direct-resource-abi.md](1106-v2-direct-resource-abi.md) |
 | SPEC-1107 | archive | [1107-v1-field-index-branch-exit.md](1107-v1-field-index-branch-exit.md) |
 | SPEC-1108 | archive | [1108-v1-enum-floating-payload-equality.md](1108-v1-enum-floating-payload-equality.md) |
 | SPEC-1109 | archive | [1109-synchronous-list-callback-captures.md](1109-synchronous-list-callback-captures.md) |
 | SPEC-1110 | archive | [1110-v1-field-index-predicate-exits.md](1110-v1-field-index-predicate-exits.md) |
-| SPEC-1126 | archive | [1126-inout-scalar-compound-assignment.md](1126-inout-scalar-compound-assignment.md) |
-| SPEC-1127 | archive | [1127-container-float-and-inout-array-compound-assignment.md](1127-container-float-and-inout-array-compound-assignment.md) |
-| SPEC-1128 | archive | [1128-field-compound-assignment.md](1128-field-compound-assignment.md) |
+| SPEC-1111 | archive | [1111-v2-indexed-field-root.md](1111-v2-indexed-field-root.md) |
+| SPEC-1112 | archive | [1112-v1-temporary-nullable-value-field.md](1112-v1-temporary-nullable-value-field.md) |
+| SPEC-1113 | archive | [1113-array-mutable-list-map-captures.md](1113-array-mutable-list-map-captures.md) |
+| SPEC-1114 | archive | [1114-v2-direct-indexed-root.md](1114-v2-direct-indexed-root.md) |
+| SPEC-1115 | archive | [1115-v2-element-assign-revisit-root.md](1115-v2-element-assign-revisit-root.md) |
+| SPEC-1116 | archive | [1116-floating-inout-and-callback-compound-assignment.md](1116-floating-inout-and-callback-compound-assignment.md) |
+| SPEC-1117 | archive | [1117-non-scalar-input-synchronous-map-captures.md](1117-non-scalar-input-synchronous-map-captures.md) |
+| SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
+| SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
+| SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
+| SPEC-1122 | archive | [1122-v2-shadow-fuzz-v2-shapes.md](1122-v2-shadow-fuzz-v2-shapes.md) |
+| SPEC-1123 | archive | [1123-v2-destructure-and-field-bounded-exhaustive.md](1123-v2-destructure-and-field-bounded-exhaustive.md) |
+| SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
+| SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
+| SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
+| SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
+| SPEC-1128 | archive | [1128-v2-graph-validation-contract.md](1128-v2-graph-validation-contract.md) |
+| SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
+| SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
+| SPEC-1131 | archive | [1131-v2-cleanup-origins-contract.md](1131-v2-cleanup-origins-contract.md) |
+| SPEC-1132 | archive | [1132-v2-ownership-borrows-and-fields-contract.md](1132-v2-ownership-borrows-and-fields-contract.md) |
+| SPEC-1133 | archive | [1133-v2-cleanup-flags-and-verify-contract.md](1133-v2-cleanup-flags-and-verify-contract.md) |
+| SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
+| SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
+| SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
+| SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
+| SPEC-1138 | archive | [1138-v1-value-class-embedded-floating-enum-equality.md](1138-v1-value-class-embedded-floating-enum-equality.md) |
+| SPEC-1139 | archive | [1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md) |
+| SPEC-1140 | archive | [1140-v1-nested-elvis-map-safe-call-field.md](1140-v1-nested-elvis-map-safe-call-field.md) |
+| SPEC-1141 | archive | [1141-v1-copyable-char-nominal-nullable-when.md](1141-v1-copyable-char-nominal-nullable-when.md) |
+| SPEC-1142 | archive | [1142-v1-copyable-value-class-param-safe-member.md](1142-v1-copyable-value-class-param-safe-member.md) |
+| SPEC-1143 | archive | [1143-v1-constructor-null-literal-expected-nullable.md](1143-v1-constructor-null-literal-expected-nullable.md) |
+| SPEC-1144 | archive | [1144-v1-floating-nullable-multi-arm-when.md](1144-v1-floating-nullable-multi-arm-when.md) |
+| SPEC-1145 | archive | [1145-inout-scalar-compound-assignment.md](1145-inout-scalar-compound-assignment.md) |
+| SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
+| SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

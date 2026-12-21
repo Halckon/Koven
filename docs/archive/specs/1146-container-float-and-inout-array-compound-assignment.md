@@ -1,11 +1,11 @@
-# SPEC-1127：顺序容器浮点元素与 `inout Array<T>` 复合赋值
+# SPEC-1146：顺序容器浮点元素与 `inout Array<T>` 复合赋值
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查顺序容器元素的浮点复合赋值与 `inout Array<T>` 形参下标复合赋值 · **唯一真源**：本片范围与验收
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `feature/v1-1126-1128`，接续 SPEC-1126，提交 `bb0912d36` |
+| 基点 | `feature/v1-1126-1128`，接续 SPEC-1145，提交 `bb0912d36` |
 | 所属 Phase | 4，原生验证覆盖 5 |
 | 路线图 | [N01](../../roadmap/by-stage.md) |
 | 规范 | [Guide 04](../../guide/04-expressions-operators.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md)、[Guide 12](../../guide/12-collections-destructuring.md) |

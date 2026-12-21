@@ -6,7 +6,8 @@ use lang_frontend::{
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
-        UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -225,6 +226,56 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
             matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
         }) && read(lookup.receiver()) && read(lookup.index());
+    }
+    if let Some(lookup) = inputs.typed.map_get(id) {
+        let is_named_receiver = lookup.receiver().source_unit() == inputs.source_unit
+            && ungroup(lookup.receiver().expression()).is_ok_and(|r| {
+                ast.expressions()
+                    .get(r)
+                    .is_ok_and(|n| matches!(n.payload(), Expression::Name))
+            });
+        return is_named_receiver && read(lookup.receiver()) && read(lookup.key());
+    }
+    if let Some(safe) = inputs.typed.safe_member(id) {
+        return read(safe.receiver());
+    }
+    if let Some(projection) = inputs.typed.aggregate_projection(id)
+        && projection.kind() == UnitAggregateProjectionKind::Field
+        && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+    {
+        return read(receiver);
+    }
+    if let Some(wrapper) = inputs
+        .typed
+        .expression_type(id)
+        .and_then(|ty| inputs.concrete(ty))
+        && is_safe_call_temporary(inputs, source, source, wrapper)
+    {
+        let receiver = match ast.expressions().get(source).ok().map(|n| n.payload()) {
+            Some(Expression::Call { callee, .. }) => {
+                ast.expressions()
+                    .get(*callee)
+                    .ok()
+                    .and_then(|n| match n.payload() {
+                        Expression::Member {
+                            receiver,
+                            safe: true,
+                            ..
+                        } => Some(*receiver),
+                        _ => None,
+                    })
+            }
+            Some(Expression::Member {
+                receiver,
+                safe: true,
+                ..
+            }) => Some(*receiver),
+            _ => None,
+        };
+        return receiver.is_some_and(|r| read(UnitExpressionId::new(inputs.source_unit, r)))
+            && inputs.typed.call(id).is_some_and(|call| {
+                call.arguments().is_empty() || super::scalar_call_arguments(inputs, source)
+            });
     }
     match inputs.typed.integer_operation(id) {
         Some(op) => read(op.receiver()) && op.argument().is_none_or(read),

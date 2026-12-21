@@ -1,8 +1,5 @@
-//! 通用投影：同一调用中，前面经成员折算为整根共享借用的实参（多级字段链 `h.a.id`、枚举变体载荷
-//! `e.op`），被后续操作数再次触及（SPEC-1005）。后续操作数对该根只作共享使用时，与整根共享保留
-//! 相同：以隐藏共享借用覆盖其求值，照常投影；对该根有移出、独占借用或写入时，整根保留会把前端按
-//! 字段判定不重叠的访问判为冲突，仍报告范围外。期望值与 `kovenc check` 的前端诊断逐例对照，偏移从
-//! `fun f` 起算，None 为双方接受。
+//! 通用投影：共享字段链按已解析的前缀保留，后续操作数仍能独占兄弟字段。
+//! 枚举变体载荷等无法投影的成员继续按整根保留（SPEC-1005）。期望偏移从 `fun f` 起算。
 mod general_input;
 #[allow(dead_code)]
 mod host;
@@ -72,27 +69,46 @@ fn later_shared_uses_of_a_folded_member_root_are_projected() {
 }
 
 #[test]
-fn other_accesses_to_a_folded_member_root_stay_out_of_scope() {
-    for function in [
-        // 移出兄弟字段（前端 L0132）、独占借用兄弟字段（前端接受）：整根保留会误判冲突。
-        "fun f() { var h = H(R(1), R(2)); gi(h.a.id, take(h.b)) }",
-        "fun f() { var h = H(R(1), R(2)); gi(h.a.id, bump(&h.b)) }",
-        // 移出或独占借用整根（前端 L0135）。
-        "fun f() { var h = H(R(1), R(2)); gi(h.a.id, takeh(h)) }",
-        "fun f() { var h = H(R(1), R(2)); gi(h.a.id, bumph(&h)) }",
-        "fun f(e: E): Int = when (e) {\n    is E.Num -> 0\n    is E.Bin -> { gi(e.op, take(e.r)); 1 }\n}",
-        // 操作数内的语句：绑定移出兄弟字段或整根、重新赋值整根、独占借用兄弟字段（复审补充，覆盖
-        // `touches_shared_only` 的绑定、替换与独占借用分支；写入在调用实参内另有闸门）。
-        "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { val z = h.b; 1 } else { 2 }) }",
-        "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { val z = h; 1 } else { 2 }) }",
-        "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { h = H(R(5), R(6)); 1 } else { 2 }) }",
-        "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { bump(&h.b) } else { 2 }) }",
+fn a_reserved_prefix_distinguishes_sibling_accesses_and_root_replacement() {
+    for (function, expected) in [
+        (
+            "fun f() { var h = H(R(1), R(2)); gi(h.a.id, take(h.b)) }",
+            Some(("MOVE_COMPONENT", 51)),
+        ),
+        (
+            "fun f() { var h = H(R(1), R(2)); gi(h.a.id, bump(&h.b)) }",
+            None,
+        ),
+        (
+            "fun f() { var h = H(R(1), R(2)); gi(h.a.id, takeh(h)) }",
+            Some(("LOAN_CONFLICT", 50)),
+        ),
+        (
+            "fun f() { var h = H(R(1), R(2)); gi(h.a.id, bumph(&h)) }",
+            Some(("LOAN_CONFLICT", 50)),
+        ),
+        (
+            "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { val z = h.b; 1 } else { 2 }) }",
+            Some(("MOVE_COMPONENT", 73)),
+        ),
+        (
+            "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { val z = h; 1 } else { 2 }) }",
+            Some(("LOAN_CONFLICT", 71)),
+        ),
+        (
+            "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { h = H(R(5), R(6)); 1 } else { 2 }) }",
+            Some(("LOAN_CONFLICT", 63)),
+        ),
+        (
+            "fun f(c: Boolean) { var h = H(R(1), R(2)); gi(h.a.id, if (c) { bump(&h.b) } else { 2 }) }",
+            None,
+        ),
     ] {
-        let error = project(&format!("{PRE}{function}\n"), "f").err();
-        assert_eq!(
-            error.as_deref(),
-            Some("general: operand touches a root reserved by the same call"),
-            "{function}"
-        );
+        assert_eq!(judged(function), expected, "{function}");
     }
+    let variant = "fun f(e: E): Int = when (e) {\n    is E.Num -> 0\n    is E.Bin -> { gi(e.op, take(e.r)); 1 }\n}";
+    assert_eq!(
+        project(&format!("{PRE}{variant}\n"), "f").err().as_deref(),
+        Some("general: operand touches a root reserved by the same call")
+    );
 }

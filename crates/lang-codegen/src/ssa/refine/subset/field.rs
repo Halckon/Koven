@@ -869,8 +869,7 @@ impl Checker<'_, '_> {
             })
     }
 
-    /// The value-class owner of a projection, read by copy: a known name or the current
-    /// receiver (explicit or implicit `this`).
+    /// Read a Copyable field through the projection's verified value-class receiver.
     pub(super) fn value_projection(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let typed = self.inputs.typed;
@@ -939,6 +938,13 @@ impl Checker<'_, '_> {
                                 .any(|field| field.symbol() == projection.field())
                         });
                 }
+                if inline_nullable && self.temporary_value_call(inner) {
+                    return self.computed_value_class_field(
+                        inner,
+                        receiver_expr,
+                        projection.field(),
+                    );
+                }
                 if !self.plain(receiver_expr) {
                     return false;
                 }
@@ -965,12 +971,11 @@ impl Checker<'_, '_> {
                     }
                     Expression::This => (Owner::Expression(inner), true),
                     Expression::Member { safe: false, .. }
-                        if typed.call(self.id(inner)).is_some() =>
+                        if !inline_nullable && typed.call(self.id(inner)).is_some() =>
                     {
-                        return self.extension_property_value_class_field(
+                        return self.computed_value_class_field(
                             inner,
                             receiver_expr,
-                            inline_nullable,
                             projection.field(),
                         );
                     }

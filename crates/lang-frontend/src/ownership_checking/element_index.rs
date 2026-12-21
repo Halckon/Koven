@@ -7,7 +7,8 @@ use super::{
 };
 use crate::{
     ast::ExpressionId,
-    parser::{Expression, LiteralKind, PrefixOperator},
+    parser::{Expression, LiteralKind, PrefixOperator, SyntaxAst},
+    source::{SourceError, Span},
 };
 
 pub(super) fn element_index_identity(
@@ -15,23 +16,32 @@ pub(super) fn element_index_identity(
     parsed: &crate::parser::ParsedFile,
     expression: ExpressionId,
 ) -> Result<ElementIndexIdentity, OwnershipCheckingError> {
-    let node = parsed.ast().expressions().get(expression)?;
+    syntax_index(parsed.ast(), expression, |span| sources.slice(span))
+}
+
+/// 两个正式入口与影子投影共用语法折叠，调用方从各自的同源快照读取字面量。
+pub(super) fn syntax_index<'a>(
+    ast: &SyntaxAst,
+    expression: ExpressionId,
+    slice: impl Fn(Span) -> Result<&'a str, SourceError> + Copy,
+) -> Result<ElementIndexIdentity, OwnershipCheckingError> {
+    let node = ast.expressions().get(expression)?;
     match node.payload() {
         Expression::Literal(LiteralKind::Integer(kind)) => {
             let value = fold_integer_magnitude(crate::type_checking::integer_literal_magnitude(
-                sources.slice(node.span())?,
+                slice(node.span())?,
                 *kind,
             ));
             Ok(index_identity_from_value(value))
         }
-        Expression::Group { expression } => element_index_identity(sources, parsed, *expression),
+        Expression::Group { expression } => syntax_index(ast, *expression, slice),
         Expression::Prefix {
             operator: PrefixOperator::Minus,
             operand,
             ..
         } => Ok(fold_prefix_identity(
             true,
-            element_index_identity(sources, parsed, *operand)?,
+            syntax_index(ast, *operand, slice)?,
         )),
         Expression::Prefix {
             operator: PrefixOperator::Plus,
@@ -39,7 +49,7 @@ pub(super) fn element_index_identity(
             ..
         } => Ok(fold_prefix_identity(
             false,
-            element_index_identity(sources, parsed, *operand)?,
+            syntax_index(ast, *operand, slice)?,
         )),
         _ => Ok(ElementIndexIdentity::Unknown),
     }

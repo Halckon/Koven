@@ -290,10 +290,14 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required_element(value_expression)? else {
+            let param_ty = self.c(argument.parameter_type());
+            let Some(value) = self.with_expected_nullable(param_ty, span, |this| {
+                this.required_element(value_expression)
+            })?
+            else {
                 return Ok(Lowered::Diverged);
             };
-            let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
+            let value = self.adapt(value, value_expression, param_ty)?;
             let value = self.snapshot_binding_if_name(value_expression, value)?;
             self.repoint_temporary(value_expression, value);
             delivered.push(value_expression);
@@ -453,8 +457,11 @@ impl Builder<'_, '_> {
                         let symbol = self.reference(receiver_span)?;
                         match self.borrowed.get(&symbol).copied() {
                             Some(loan)
-                                if let EntityType::Loan { kind, .. } = self.body.slots[loan.0]
-                                    && (kind == LoanKind::Shared || non_null_use.is_none()) =>
+                                if non_null_use.is_none()
+                                    && matches!(
+                                        self.body.slots[loan.0],
+                                        EntityType::Loan { .. }
+                                    ) =>
                             {
                                 loan
                             }
@@ -462,6 +469,17 @@ impl Builder<'_, '_> {
                                 .required(receiver)?
                                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
                         }
+                    }
+                    Expression::Call { .. } => {
+                        // The expected nullable belongs to the projected field. A null
+                        // in another constructor argument must keep its own type.
+                        let outer_nullable = self.expected_nullable.take();
+                        let result = self.required(grouped_receiver);
+                        self.expected_nullable = outer_nullable;
+                        let Some(value) = result? else {
+                            return Ok(Lowered::Diverged);
+                        };
+                        value
                     }
                     _ if self
                         .inputs

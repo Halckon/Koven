@@ -130,11 +130,11 @@ fn field_borrows_hold_the_root_for_the_whole_call() {
 
 #[test]
 fn diagnostic_spans_follow_the_frontend_conventions() {
-    // 独占借用的主区间从 `&` 开始；复制已移出根的字段时标在字段名上（字段复制与 K4 的复制同码，
+    // 独占借用不可写时主区间只含 `&`；复制已移出根的字段时标在字段名上（字段复制与 K4 的复制同码，
     // 前端 L0131）。
     assert_eq!(
         verdict(IMMUTABLE, "transfer").as_deref(),
-        Some("LOAN_IMMUTABLE &original")
+        Some("LOAN_IMMUTABLE &")
     );
     assert_eq!(
         verdict(FIELD_AFTER, "fail").as_deref(),
@@ -165,12 +165,12 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         (
             "",
             "val p = Point(1, Resource(0))\n    bump(&p.x)",
-            "LOAN_IMMUTABLE &p.x",
+            "LOAN_IMMUTABLE &",
         ),
         (
             "borrow input: Resource",
             "val keep = Resource(0)\n    mutate(&input)",
-            "LOAN_IMMUTABLE &input",
+            "LOAN_IMMUTABLE &",
         ),
         // 跟踪槽一级 Copyable 字段的写入（K5）：前端 L0134 `input.id`、`q.x`。
         (
@@ -187,12 +187,12 @@ fun two(inout a: Int, inout b: Int): Unit {}\nvalue class Pair(var x: Int)\n";
         (
             "",
             "val keep = Resource(0)\n    val n = 1\n    bump(&n)",
-            "LOAN_IMMUTABLE &n",
+            "LOAN_IMMUTABLE &",
         ),
         (
             "",
             "val keep = Resource(0)\n    var n = 1\n    two(&n, &n)",
-            "LOAN_CONFLICT &n",
+            "LOAN_CONFLICT &",
         ),
     ] {
         let source = format!("{base}fun run({signature}) {{\n    {body}\n}}\n");
@@ -281,7 +281,7 @@ fun run(own k: String, own v: String) {\n    ";
         ),
         (
             "var l = mutableListOf(k, v)\n    both(l[0], &l)",
-            Some("LOAN_CONFLICT &l"),
+            Some("LOAN_CONFLICT &"),
         ),
     ] {
         let source = format!("{head}{body}\n}}\n");
@@ -398,24 +398,114 @@ fn borrowed_result_bodies_read_their_declared_source() {
 }
 
 #[test]
+fn borrowed_results_check_the_actual_root_and_keep_both_complete_spans() {
+    use lang_frontend_kernel::input::Span;
+
+    for (function, expression) in [
+        ("fun f(a: H, b: H): borrow R from a = b.r", "b.r"),
+        ("fun f(a: H, b: H): borrow R from a = v2(a, b)", "v2(a, b)"),
+        (
+            "fun f(a: H, b: H): borrow R from a = (v2(b = b, a = a))",
+            "(v2(b = b, a = a))",
+        ),
+        (
+            "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return a.r }; return b.r }",
+            "b.r",
+        ),
+        ("fun f(a: H, own b: H): borrow H from a = b", "b"),
+        (
+            "fun f(h: H): borrow R from h { val local = R(2); return local }",
+            "local",
+        ),
+        (
+            "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return b.r }; val t = R(1); return t }",
+            "b.r",
+        ),
+        (
+            "fun f(h: H): borrow R from h { val h = H(R(1), null, listOf()); return h.r }",
+            "h.r",
+        ),
+        (
+            "fun f(h: H): borrow R from h { val g = H(R(1), null, listOf()); return view(g) }",
+            "view(g)",
+        ),
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        let projection = project(&source, "f").unwrap_or_else(|err| panic!("{function}: {err}"));
+        let start = source.rfind(expression).unwrap();
+        // 每例均由首个形参声明来源，不能让同名局部取代它。
+        let declared = BORROW_RESULT.len() + "fun f(".len();
+        assert!(projection.tracked > 0);
+        assert_eq!(
+            projection.check(),
+            Err(Failure::Reject {
+                code: "L0162",
+                local: 1,
+                span: Span {
+                    start,
+                    end: start + expression.len()
+                },
+                conflict: Some(Span {
+                    start: declared,
+                    end: declared + 1
+                }),
+            }),
+            "{function}"
+        );
+        assert!(projection.single().is_err(), "只检查外层流会丢失来源拒绝");
+    }
+}
+
+#[test]
+fn a_wrong_return_origin_does_not_hide_flow_errors_or_reject_dead_returns() {
+    for (function, expected) in [
+        // 体内已经报错的循环不再检查回边。相同控制流的合法来源仍需检查下一轮移出。
+        (
+            "fun f(a: H, b: H, own t: R, c: Boolean, d: Boolean): borrow R from a {
+                while (c) { if (d) { return b.r }; take(t) }; return a.r }",
+            Some("L0162 b.r"),
+        ),
+        (
+            "fun f(a: H, b: H, own t: R, c: Boolean, d: Boolean): borrow R from a {
+                while (c) { if (d) { return a.r }; take(t) }; return a.r }",
+            Some("MOVE_UNAVAILABLE t"),
+        ),
+        (
+            "fun f(a: H, b: H, own t: R): borrow R from a { take(t); take(t); return b.r }",
+            Some("MOVE_UNAVAILABLE t"),
+        ),
+        (
+            "fun f(a: H, b: H, own t: R): borrow R from a { take(t); return pick(b, t) }",
+            Some("MOVE_UNAVAILABLE t"),
+        ),
+        (
+            "fun f(a: H, b: H): borrow R from a { return a.r; return b.r }",
+            None,
+        ),
+        ("fun f(a: H, b: H): borrow R from a = v2(b, a)", None),
+    ] {
+        let source = format!("{BORROW_RESULT}{function}\n");
+        assert_eq!(verdict(&source, "f").as_deref(), expected, "{function}");
+    }
+}
+
+#[test]
 fn borrowed_results_without_a_proven_source_stay_out_of_scope() {
-    // 前端以 L0162 或 L0164 拒绝这些返回：来源是局部、另一形参、遮蔽同名形参的局部、借用局部、
+    // 前端以 L0162 或 L0164 拒绝这些返回。来源可能是借用别名、
     // 需要可空转换、元素下标、内建 `size`、借用调用结果的成员、表达式内控制流、嵌套借用调用，
-    // 或 Inout 形参（前端尚不支持其延续）。根级内核不表达来源合同，投影若把它们当作读取就会
-    // 接受，必须报告范围外。
+    // 或 Inout 形参（前端尚不支持其延续）。未跟踪的形参没有槽身份，不能只以读取合法放行。
+    // 即使已有其他出口不匹配，无法证明的出口仍令整个函数范围外。
     for function in [
-        "fun f(h: H): borrow R from h { val local = R(2); return local }",
-        "fun f(a: H, b: H): borrow R from a = b.r",
-        "fun f(a: H, b: H): borrow R from a = v2(a, b)",
+        "fun f(a: H, b: H, c: Boolean): borrow R from a { if (c) { return b.r }; borrow val t = view(a); return t }",
+        "fun f(a: H, inout b: H): borrow R from a = b.r",
+        "fun f(a: Int, b: Int): borrow Int from a = b",
         "fun f(h: H): borrow R from h { borrow val x = view(h); return x }",
         "fun f(inout h: H): borrow R from h { h = H(R(2), null, listOf()); return h.r }",
-        "fun f(h: H): borrow R from h { val h = H(R(1), null, listOf()); return h.r }",
         "fun f(h: H): borrow R? from h = h.r",
         "fun f(h: H): borrow R from h = h.l[0]",
         "fun f(h: H): borrow R from h = view(h).r",
         "fun f(h: H, c: Boolean): borrow R from h = if (c) h.r else h.r",
         "fun f(w: W): borrow R from w = view(inner(w))",
-        "fun f(h: H): borrow R from h { val g = H(R(1), null, listOf()); return view(g) }",
         "fun f(inout h: H): borrow R from h = h.r",
         "fun f(h: H): borrow Int from h = h.l.size",
         "fun f(h: H): borrow H? from h = viewn(h)",
@@ -577,7 +667,7 @@ fun pred(r: R): Boolean = true\n\
     }
     // L0135：借出 `g` 的同一调用中再独占借用 `g`，双方都标在 `&`。
     let source = format!("{pre}fun f(own h: H) {{ var g = h; mix(vr(g), &g) }}\n");
-    assert_eq!(verdict(&source, "f").as_deref(), Some("LOAN_CONFLICT &g"));
+    assert_eq!(verdict(&source, "f").as_deref(), Some("LOAN_CONFLICT &"));
 }
 
 #[test]
