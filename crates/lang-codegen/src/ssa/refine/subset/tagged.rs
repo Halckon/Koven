@@ -116,7 +116,13 @@ impl Checker<'_, '_> {
             && self.copyability_of(ty) == Copyability::Copyable
             && self.value_fields(ty).is_some_and(|fields| {
                 fields.into_iter().all(|field| {
-                    self.unit(field) || self.nullable_scalar_inner(field) || self.range_type(field)
+                    self.unit(field)
+                        || self.nullable_scalar_inner(field)
+                        || matches!(
+                            self.kind(field),
+                            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
+                        )
+                        || self.range_type(field)
                 })
             })
     }

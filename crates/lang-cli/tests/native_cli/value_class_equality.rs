@@ -723,3 +723,33 @@ fun main(): Unit {
         b"generic unit and nullable enum payloads\n",
     );
 }
+
+#[test]
+fn copyable_enum_value_class_payload_supports_nullable_scalar_and_float_fields() {
+    assert_both_native_entries(
+        r#"value class Reading(val x: Double?, val tag: Int?, val span: IntRange)
+enum class Ev { Got(reading: Reading), Empty }
+value class BoxEv(val ev: Ev, val k: Int)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val a = Ev.Got(Reading(0.0, 3, 1..3))
+    val b = Ev.Got(Reading(-0.0, 3, 1..<4))
+    val c = Ev.Got(Reading(null, null, 1..3))
+    val nan = Ev.Got(Reading(nanDouble(0.0), 3, 1..3))
+    if (!same(a, b) || a != b) { error("signed zero and range") }
+    if (same(a, c) || !same(c, Ev.Got(Reading(null, null, 1..3)))) { error("null fields") }
+    if (same(nan, nan) || !different(nan, nan)) { error("NaN field") }
+    if (same(a, Ev.Empty)) { error("tag") }
+    val boxA = BoxEv(a, 1)
+    val boxB = BoxEv(b, 1)
+    if (!same(boxA, boxB) || same(boxA, BoxEv(c, 1)) || same(boxA, BoxEv(a, 2))) { error("embedded") }
+    println("enum value class nullable fields")
+}
+"#,
+        b"enum value class nullable fields\n",
+    );
+}

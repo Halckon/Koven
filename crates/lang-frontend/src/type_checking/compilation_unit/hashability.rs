@@ -400,14 +400,25 @@ fn supports_structural_capability<'a>(
                         if embedded && !*copyable_equality {
                             return false;
                         }
-                        if !descriptor.fields().iter().all(|field| {
-                            matches!(
-                                types.get(field.ty()),
-                                Some(UnitTypeKind::Builtin(builtin))
-                                    if enum_scalar(*builtin)
-                                        || (floating(*builtin) && (embedded || *floating_enum_payload))
-                                        || matches!(builtin, BuiltinType::IntRange | BuiltinType::LongRange)
-                            )
+                        if !descriptor.fields().iter().all(|field| match types.get(field.ty()) {
+                            Some(UnitTypeKind::Builtin(builtin)) => {
+                                enum_scalar(*builtin)
+                                    || (floating(*builtin) && (embedded || *floating_enum_payload))
+                                    || matches!(
+                                        builtin,
+                                        BuiltinType::IntRange | BuiltinType::LongRange
+                                    )
+                            }
+                            Some(UnitTypeKind::Nullable(inner)) if *copyable_equality => {
+                                matches!(
+                                    types.get(*inner),
+                                    Some(UnitTypeKind::Builtin(builtin))
+                                        if enum_scalar(*builtin)
+                                            || (floating(*builtin)
+                                                && (embedded || *floating_enum_payload))
+                                )
+                            }
+                            _ => false,
                         }) {
                             return false;
                         }
