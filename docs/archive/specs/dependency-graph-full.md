@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，989 份）"]
+subgraph Garchive["已完成（archive，996 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -988,6 +988,13 @@ subgraph Garchive["已完成（archive，989 份）"]
   S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
   S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
   S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
+  S1128["S1128<br/>v2 graph::validate 结构校验、不支持边界与拓扑序契约验证"]
+  S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
+  S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
+  S1131["S1131<br/>v2 cleanup::return_resources 来源并集与摘要一致性契约验证"]
+  S1132["S1132<br/>v2 ownership::check_flow 借用与字段交互契约验证"]
+  S1133["S1133<br/>v2 cleanup::verify 与 dag_flags/flow_flags/return_flags 契约验证"]
+  S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
   S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
   S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
@@ -3616,6 +3623,13 @@ S1126 --> S1127
 | SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
 | SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
 | SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
+| SPEC-1128 | archive | [1128-v2-graph-validation-contract.md](1128-v2-graph-validation-contract.md) |
+| SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
+| SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
+| SPEC-1131 | archive | [1131-v2-cleanup-origins-contract.md](1131-v2-cleanup-origins-contract.md) |
+| SPEC-1132 | archive | [1132-v2-ownership-borrows-and-fields-contract.md](1132-v2-ownership-borrows-and-fields-contract.md) |
+| SPEC-1133 | archive | [1133-v2-cleanup-flags-and-verify-contract.md](1133-v2-cleanup-flags-and-verify-contract.md) |
+| SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
 | SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
 | SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
 | SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
