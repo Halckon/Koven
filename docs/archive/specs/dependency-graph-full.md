@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1005 份）"]
+subgraph Garchive["已完成（archive，1008 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1005,6 +1005,9 @@ subgraph Garchive["已完成（archive，1005 份）"]
   S1142["S1142<br/>Copyable 值类形参的安全成员访问（p?.field）"]
   S1143["S1143<br/>构造器实参 null 字面量的期望可空类型传播"]
   S1144["S1144<br/>浮点与可空浮点（Float?/Double?）多分支等值 when"]
+  S1145["S1145<br/>inout 标量形参的整数与浮点复合赋值"]
+  S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
+  S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
   S1148["S1148<br/>v2 return_origin::check_parameter 与 check_units/prove_units 契约验证"]
   S1149["S1149<br/>v2 cleanup::trace 的 replay/all_returns/verify 契约验证"]
   S1150["S1150<br/>v2 destructure::check 边界、copy 与混用绑定契约验证"]
@@ -3649,6 +3652,9 @@ S1126 --> S1127
 | SPEC-1142 | archive | [1142-v1-copyable-value-class-param-safe-member.md](1142-v1-copyable-value-class-param-safe-member.md) |
 | SPEC-1143 | archive | [1143-v1-constructor-null-literal-expected-nullable.md](1143-v1-constructor-null-literal-expected-nullable.md) |
 | SPEC-1144 | archive | [1144-v1-floating-nullable-multi-arm-when.md](1144-v1-floating-nullable-multi-arm-when.md) |
+| SPEC-1145 | archive | [1145-inout-scalar-compound-assignment.md](1145-inout-scalar-compound-assignment.md) |
+| SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
+| SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
 | SPEC-1148 | archive | [1148-v2-return-origin-parameter-contract.md](1148-v2-return-origin-parameter-contract.md) |
 | SPEC-1149 | archive | [1149-v2-cleanup-trace-replay-contract.md](1149-v2-cleanup-trace-replay-contract.md) |
 | SPEC-1150 | archive | [1150-v2-destructure-edge-contract.md](1150-v2-destructure-edge-contract.md) |

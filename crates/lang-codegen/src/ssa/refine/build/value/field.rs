@@ -160,7 +160,12 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    pub(in crate::ssa::refine::build) fn is_field_target(&self, target: ExpressionId) -> bool {
+    pub(in crate::ssa::refine::build) fn is_field_target(&self, mut target: ExpressionId) -> bool {
+        while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
         self.inputs
             .typed
             .aggregate_projection(self.unit(target))

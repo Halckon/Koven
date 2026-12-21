@@ -290,22 +290,15 @@ fn bare_field_compound_keeps_its_real_projection_and_deferred_boundary() {
             lang_frontend::name_resolution::SymbolKind::Field
         );
         assert_eq!(sources.slice(symbol.span()), Ok("number"));
-        assert!(raw.assignment(expression).is_none());
+        let assignment = raw
+            .assignment(expression)
+            .expect("bare This field compound assignment is admitted");
+        assert_eq!(assignment.target(), target);
         assert_eq!(
-            raw.expression_type(expression)
-                .and_then(|ty| raw.types().get(ty)),
-            Some(&UnitTypeKind::Deferred(DeferredReason::Assignment))
+            raw.types().get(assignment.target_type()),
+            Some(&UnitTypeKind::Builtin(BuiltinType::Int))
         );
-        let Err(FinalTypeAdmissionError::Diagnostics(diagnostics)) =
-            complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw)
-        else {
-            panic!("bare field remains outside this root statement slice")
-        };
-        let [diagnostic] = diagnostics.as_slice() else {
-            panic!("{diagnostics:?}")
-        };
-        assert_eq!(diagnostic.code().to_string(), "L0165");
-        assert_eq!(diagnostic.primary_span(), node.span());
-        assert_eq!(sources.slice(diagnostic.primary_span()), Ok("number += 2"));
+        let _ = complete_compilation_unit_types(&sources, &inputs, &names, &types, &raw)
+            .expect("bare field compound assignment passes final type admission");
     }
 }

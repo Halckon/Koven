@@ -97,7 +97,9 @@ impl RefineInputs<'_> {
         (arguments.as_slice() == [element]
             && matches!(
                 self.typed.types().get(element)?,
-                UnitTypeKind::Builtin(BuiltinType::Int | BuiltinType::UByte)
+                UnitTypeKind::Builtin(b)
+                    if crate::ssa::lowering_support::is_integer_builtin(*b)
+                        || crate::ssa::lowering_support::is_float_builtin(*b)
             ))
         .then_some(owner)
     }

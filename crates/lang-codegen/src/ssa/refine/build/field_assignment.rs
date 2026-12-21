@@ -11,7 +11,7 @@ use crate::ssa::{
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::UnitDropPoint,
-    parser::Expression,
+    parser::{AssignmentOperator, Expression},
     source::Span,
     type_checking::{
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
@@ -48,10 +48,15 @@ impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn field_assignment(
         &mut self,
         assignment: ExpressionId,
-        target: ExpressionId,
+        mut target: ExpressionId,
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
         let projection = self
             .inputs
             .typed
@@ -136,6 +141,174 @@ impl Builder<'_, '_> {
                     receiver: loan.loan,
                     field,
                     value: replacement,
+                }
+            };
+            self.push(op, Vec::new(), span)?;
+            self.end_owner_loan(loan, span)?;
+        }
+        let replaced = self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
+        self.finish_drops(&replaced);
+        Ok(Lowered::Unit)
+    }
+
+    /// `owner.f op= v` on a numeric class or value-class field: snapshots the pre-RHS field
+    /// value, evaluates RHS, computes checked/float arithmetic, and writes back through an
+    /// exclusive field borrow.
+    pub(in crate::ssa::refine::build) fn field_compound_assignment(
+        &mut self,
+        assignment: ExpressionId,
+        mut target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
+            && let Expression::Group { expression } = node.payload()
+        {
+            target = *expression;
+        }
+        let projection = self
+            .inputs
+            .typed
+            .aggregate_projection(self.unit(target))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let (owner, owner_type, _) = self.projection_owner(projection.receiver(), span)?;
+        let field = self
+            .types
+            .field_indices
+            .get(&(owner_type, projection.field()))
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let field_type = self.c(projection.ty());
+        let ssa_field_ty = self.ssa_type(field_type, span)?;
+        let nested = match projection.receiver() {
+            UnitAggregateProjectionReceiver::Expression(receiver)
+                if self.field_projection(receiver.expression()).is_some() =>
+            {
+                Some(receiver.expression())
+            }
+            _ => None,
+        };
+        let direct = match owner {
+            OwnerRef::Expression(expression) if nested.is_none() => {
+                self.argument_owned_class(expression, span)?
+            }
+            OwnerRef::Expression(_) | OwnerRef::This(_) => None,
+        };
+        // Snapshot the current field value before RHS evaluation can read or mutate it.
+        let current = if let Some(receiver) = nested {
+            let loans = self.nested_owner_loans(receiver, span)?;
+            let leaf = loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            let current = self.value(
+                ROp::HeapFieldRead {
+                    receiver: leaf,
+                    field,
+                },
+                EntityType::Value(ssa_field_ty),
+                span,
+            )?;
+            for loan in loans.into_iter().rev() {
+                self.end_owner_loan(loan, span)?;
+            }
+            current
+        } else if let Some(owner_slot) = direct {
+            let loan = self.borrow_owned_heap_field(owner_slot, field, ssa_field_ty, span)?;
+            let current = self.value(
+                ROp::ReadLoan { loan },
+                EntityType::Value(ssa_field_ty),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            current
+        } else if self.is_value_class(owner_type) {
+            let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
+            let shared = self.shared_operand(loan, span)?;
+            let field_loan = self.value(
+                ROp::SharedFieldLoan {
+                    base: shared.loan,
+                    field,
+                },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: ssa_field_ty,
+                },
+                span,
+            )?;
+            let current = self.value(
+                ROp::ReadLoan { loan: field_loan },
+                EntityType::Value(ssa_field_ty),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan: field_loan }, Vec::new(), span)?;
+            self.end_owner_loan(shared, span)?;
+            self.end_owner_loan(loan, span)?;
+            current
+        } else {
+            let loan = self.owner_loan(owner, LoanKind::Shared, span)?;
+            let current = self.value(
+                ROp::HeapFieldRead {
+                    receiver: loan.loan,
+                    field,
+                },
+                EntityType::Value(ssa_field_ty),
+                span,
+            )?;
+            self.end_owner_loan(loan, span)?;
+            current
+        };
+        let Some(right) = self.required(value)? else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        self.deliver(value);
+        let result = self.scalar_compound_arithmetic(current, right, field_type, operator, span)?;
+        if let Some(receiver) = nested {
+            let loans = self.nested_owner_loans(receiver, span)?;
+            let leaf = loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            self.push(
+                ROp::HeapFieldReplace {
+                    receiver: leaf,
+                    field,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+            for loan in loans.into_iter().rev() {
+                self.end_owner_loan(loan, span)?;
+            }
+        } else if let Some(owner_slot) = direct {
+            let loan = self.borrow_owned_heap_field(owner_slot, field, ssa_field_ty, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else {
+            let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
+            let op = if self.is_value_class(owner_type) {
+                ROp::InlineFieldReplace {
+                    receiver: loan.loan,
+                    field,
+                    value: result,
+                }
+            } else {
+                ROp::HeapFieldReplace {
+                    receiver: loan.loan,
+                    field,
+                    value: result,
                 }
             };
             self.push(op, Vec::new(), span)?;
