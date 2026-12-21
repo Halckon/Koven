@@ -136,6 +136,20 @@ impl Builder<'_, '_> {
             return Ok(Some(Lowered::Value(wrapped)));
         }
 
+        let owner = if !non_null
+            && !self.move_only(receiver_type)
+            && self.is_value_class(inner_type)
+            && matches!(self.body.slots[owner.0], EntityType::Loan { .. })
+        {
+            let target = self.ssa_type(receiver_type, span)?;
+            self.value(
+                ROp::ReadLoan { loan: owner },
+                EntityType::Value(target),
+                span,
+            )?
+        } else {
+            owner
+        };
         let result = self.body.slot(EntityType::Value(nullable));
         let present = self.body.block();
         let absent = self.body.block();

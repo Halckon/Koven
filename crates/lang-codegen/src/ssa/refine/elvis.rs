@@ -351,6 +351,9 @@ pub(super) fn copyable_value_join(
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
             }
+            if scalar && position::checked_scalar_conversion_fallback(inputs, source, payload) {
+                return Some(payload);
+            }
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.

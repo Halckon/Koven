@@ -673,6 +673,54 @@ fun main(): Unit {
     );
 }
 
+/// 可空外层值类标注下构造含可空内层字段的值类时，不把外层可空预期泄漏给内层 null 实参。
+#[test]
+fn nullable_value_class_annotation_preserves_inner_null_argument_type() {
+    let source = r#"
+value class Inner(val v: Int)
+value class Outer(val inner: Inner?)
+
+fun main(): Unit {
+    val o1: Outer? = null
+    val o2: Outer? = Outer(null)
+    val o3: Outer? = Outer(Inner(7))
+    println("${o1?.inner?.v ?: -1}")
+    println("${o2?.inner?.v ?: -2}")
+    println("${o3?.inner?.v ?: -3}")
+}
+"#;
+    assert_both_native_streams(source, b"-1\n-2\n7\n", b"");
+}
+
+/// 可空与非空 Copyable 值类形参（按值传递）作为安全成员链 receiver。
+#[test]
+fn safe_member_reads_nullable_copyable_value_class_parameter() {
+    let source = r#"
+value class Inner(val v: Int)
+value class Outer(val inner: Inner?)
+
+fun readOpt(o: Outer?): Int? = o?.inner?.v
+fun readNonNull(o: Outer): Int? = o?.inner?.v
+
+fun main(): Unit {
+    val o1: Outer? = null
+    val o2: Outer? = Outer(null)
+    val o3: Outer? = Outer(Inner(11))
+    val r1 = readOpt(o1)
+    val r2 = readOpt(o2)
+    val r3 = readOpt(o3)
+    val r4 = readNonNull(Outer(null))
+    val r5 = readNonNull(Outer(Inner(13)))
+    println("${r1 ?: -1}")
+    println("${r2 ?: -2}")
+    println("${r3 ?: -3}")
+    println("${r4 ?: -4}")
+    println("${r5 ?: -5}")
+}
+"#;
+    assert_both_native_streams(source, b"-1\n-2\n11\n-4\n13\n", b"");
+}
+
 #[test]
 fn copyable_value_class_parameter_safe_member_runs_on_both_entries() {
     let source = r#"

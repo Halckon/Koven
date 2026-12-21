@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1010 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1017 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1237,6 +1237,13 @@
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
+- [SPEC-1157](1157-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
+- [SPEC-1158](1158-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
+- [SPEC-1159](1159-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
+- [SPEC-1160](1160-elvis-param-signed-literal-fallback.md)：可空整数形参 Elvis 右侧准入带符号整数字面量回退
+- [SPEC-1161](1161-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
+- [SPEC-1162](1162-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
+- [SPEC-1163](1163-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参
 - [SPEC-1164](1164-v2-field-reborrow-perm-contract.md)：v2 `field_reborrow` 多实参置换、`diagnostics` 恢复与结构守卫契约
 - [SPEC-1165](1165-v2-field-values-diagnostics-contract.md)：v2 `field_values` 的 `Copyable`/部分移出/整值转移与 `diagnostics` 恢复契约
 - [SPEC-1166](1166-v2-cleanup-origins-merge-contract.md)：v2 `cleanup::return_resources` 合流、部分持有与多出口逆声明序契约

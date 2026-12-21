@@ -934,3 +934,27 @@ fun run(body: () -> Unit) { body() }
         assert!(!stderr.contains("InvalidModel"), "{index}: {built:?}");
     }
 }
+
+/// SPEC-1143：Copyable 可空整数参数 Elvis 右侧支持带符号整数字面量回退（如 `a ?: -1`）。
+#[test]
+fn nullable_integer_parameter_elvis_accepts_signed_integer_literal_fallbacks() {
+    assert_both_native_entries(
+        r#"
+fun fallbackByte(a: Byte?): Byte = a ?: -1
+fun fallbackShort(a: Short?): Short = a ?: -2
+fun fallbackInt(a: Int?): Int = a ?: -3
+fun fallbackLong(a: Long?): Long = a ?: -4
+fun fallbackBlock(a: Short?): Short {
+    return a ?: -5
+}
+fun main(): Unit {
+    println("${fallbackByte(null)} ${fallbackByte(3.toByte())}")
+    println("${fallbackShort(null)} ${fallbackShort(4.toShort())}")
+    println("${fallbackInt(null)} ${fallbackInt(5)}")
+    println("${fallbackLong(null)} ${fallbackLong(6L)}")
+    println("${fallbackBlock(null)} ${fallbackBlock(7.toShort())}")
+}
+"#,
+        b"-1 3\n-2 4\n-3 5\n-4 6\n-5 7\n",
+    );
+}
