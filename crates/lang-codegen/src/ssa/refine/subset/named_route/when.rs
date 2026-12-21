@@ -385,8 +385,10 @@ impl Checker<'_, '_> {
                                     && !floating
                                     && !string
                                     && !nullable_string
-                                    && !nullable_scalar
-                                    && self.range_condition(*expression, subject_type)
+                                    && self.range_condition(
+                                        *expression,
+                                        nullable_inner.unwrap_or(subject_type),
+                                    )
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {
                                 tagged && self.type_test_target(*type_ref, subject_type)
