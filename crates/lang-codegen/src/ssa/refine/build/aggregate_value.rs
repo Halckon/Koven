@@ -9,6 +9,26 @@ use lang_frontend::{
 };
 
 impl Builder<'_, '_> {
+    pub(super) fn with_expected_nullable<T>(
+        &mut self,
+        expected: UnitTypeId,
+        span: Span,
+        f: impl FnOnce(&mut Self) -> Result<T, LoweringError>,
+    ) -> Result<T, LoweringError> {
+        let saved = self.expected_nullable;
+        self.expected_nullable = if matches!(
+            self.inputs.typed.types().get(expected),
+            Some(lang_frontend::type_checking::UnitTypeKind::Nullable(_))
+        ) {
+            self.ssa_type(expected, span).ok()
+        } else {
+            None
+        };
+        let result = f(self);
+        self.expected_nullable = saved;
+        result
+    }
+
     /// `Box(payload)` allocates a fresh heap box owner for the single payload argument.
     pub(super) fn box_construction(
         &mut self,
@@ -33,10 +53,12 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let value_expression = argument.argument().expression();
-        let Some(value) = self.required(value_expression)? else {
+        let payload_ty = self.c(argument.parameter_type());
+        let Some(value) =
+            self.with_expected_nullable(payload_ty, span, |this| this.required(value_expression))?
+        else {
             return Ok(Lowered::Diverged);
         };
-        let payload_ty = self.c(argument.parameter_type());
         let mut payload = self.adapt(value, value_expression, payload_ty)?;
         let payload_ssa = self.ssa_type(payload_ty, span)?;
         if argument.category() == lang_frontend::type_checking::ExpressionCategory::Place
@@ -86,7 +108,11 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required_element(value_expression)? else {
+            let param_ty = self.c(argument.parameter_type());
+            let Some(value) = self.with_expected_nullable(param_ty, span, |this| {
+                this.required_element(value_expression)
+            })?
+            else {
                 for skipped in arguments {
                     self.unreachable_drop_scopes
                         .push(self.span(skipped.argument().expression()));

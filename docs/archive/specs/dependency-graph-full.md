@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，988 份）"]
+subgraph Garchive["已完成（archive，996 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -997,6 +997,14 @@ subgraph Garchive["已完成（archive，988 份）"]
   S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
   S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
+  S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
+  S1138["S1138<br/>值类嵌套直接浮点 Copyable 枚举字段判等"]
+  S1139["S1139<br/>Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退"]
+  S1140["S1140<br/>嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影"]
+  S1141["S1141<br/>可空 Char 与 Copyable 值类/枚举的 null/else when 窄化"]
+  S1142["S1142<br/>Copyable 值类形参的安全成员访问（p?.field）"]
+  S1143["S1143<br/>构造器实参 null 字面量的期望可空类型传播"]
+  S1144["S1144<br/>浮点与可空浮点（Float?/Double?）多分支等值 when"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3624,6 +3632,14 @@ S1126 --> S1127
 | SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
 | SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
 | SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
+| SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
+| SPEC-1138 | archive | [1138-v1-value-class-embedded-floating-enum-equality.md](1138-v1-value-class-embedded-floating-enum-equality.md) |
+| SPEC-1139 | archive | [1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md) |
+| SPEC-1140 | archive | [1140-v1-nested-elvis-map-safe-call-field.md](1140-v1-nested-elvis-map-safe-call-field.md) |
+| SPEC-1141 | archive | [1141-v1-copyable-char-nominal-nullable-when.md](1141-v1-copyable-char-nominal-nullable-when.md) |
+| SPEC-1142 | archive | [1142-v1-copyable-value-class-param-safe-member.md](1142-v1-copyable-value-class-param-safe-member.md) |
+| SPEC-1143 | archive | [1143-v1-constructor-null-literal-expected-nullable.md](1143-v1-constructor-null-literal-expected-nullable.md) |
+| SPEC-1144 | archive | [1144-v1-floating-nullable-multi-arm-when.md](1144-v1-floating-nullable-multi-arm-when.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

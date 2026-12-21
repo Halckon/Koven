@@ -100,7 +100,7 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
             same(unsupported)
             same(labelled)
             same(duplicate)
-            same(generic)
+            hash(generic)
         }
     "#;
     let (sources, entries) = checked_entries(source);
@@ -193,5 +193,22 @@ fn generic_enum_keys_reject_open_instantiations_even_with_hashable_bound() {
             sources.slice(diagnostics[0].primary_span()).unwrap(),
             "Key<T>"
         );
+    }
+}
+
+#[test]
+fn enum_equatable_bounds_accept_closed_generic_floating_payloads() {
+    let source = r#"
+        enum class Cause { Invalid(offset: Long), Other }
+        enum class Sample<A, B> { Pair(single: A, wide: B), Empty }
+        enum class Response<T, E> { Hit(value: T), Miss(error: E) }
+        class Holder<T: Equatable>(val item: T)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun checkFloat(x: Holder<Sample<Float, Double>>, y: Sample<Float, Double>): Boolean = same(x.item, y)
+        fun checkMixed(x: Holder<Response<Long, Double>>, y: Response<Long, Double>): Boolean = same(x.item, y)
+        fun checkSibling(x: Holder<Response<Double, Cause>>, y: Response<Double, Cause>): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     }
 }
