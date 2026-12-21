@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1006 份）"]
+subgraph Garchive["已完成（archive，1015 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1008,6 +1008,15 @@ subgraph Garchive["已完成（archive，1006 份）"]
   S1145["S1145<br/>inout 标量形参的整数与浮点复合赋值"]
   S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
   S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
+  S1148["S1148<br/>v2 return_origin::check_parameter 与 check_units/prove_units 契约验证"]
+  S1149["S1149<br/>v2 cleanup::trace 的 replay/all_returns/verify 契约验证"]
+  S1150["S1150<br/>v2 destructure::check 边界、copy 与混用绑定契约验证"]
+  S1151["S1151<br/>v2 Op::ThreadCapture 可传输性与不可达跳过契约验证"]
+  S1152["S1152<br/>v2 Copyable、PureMoveOnly 与 BindOwn 交互契约验证"]
+  S1153["S1153<br/>v2 analyze/return_flags 与 check_flow/dag_flags/flow_flags 差分一致性"]
+  S1154["S1154<br/>v2 ownership::check_flow_in_loop_order_with_round 静音集合、嵌套回边与条件链契约"]
+  S1155["S1155<br/>v2 BorrowKind 与 receiver 两阶段借用契约"]
+  S1156["S1156<br/>v2 return_origin::caller 多单元边界、参数置换恢复与作用域结束契约"]
   S1157["S1157<br/>同步可变捕获 map 支持 Unit 返回值与 List&lt;Unit&gt; 生成"]
   S1158["S1158<br/>Copyable Elvis 右侧准入非空受检标量转换调用"]
   S1159["S1159<br/>同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器"]
@@ -3653,6 +3662,15 @@ S1126 --> S1127
 | SPEC-1145 | archive | [1145-inout-scalar-compound-assignment.md](1145-inout-scalar-compound-assignment.md) |
 | SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
 | SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
+| SPEC-1148 | archive | [1148-v2-return-origin-parameter-contract.md](1148-v2-return-origin-parameter-contract.md) |
+| SPEC-1149 | archive | [1149-v2-cleanup-trace-replay-contract.md](1149-v2-cleanup-trace-replay-contract.md) |
+| SPEC-1150 | archive | [1150-v2-destructure-edge-contract.md](1150-v2-destructure-edge-contract.md) |
+| SPEC-1151 | archive | [1151-v2-ownership-thread-capture-contract.md](1151-v2-ownership-thread-capture-contract.md) |
+| SPEC-1152 | archive | [1152-v2-ownership-copyable-and-slot-contract.md](1152-v2-ownership-copyable-and-slot-contract.md) |
+| SPEC-1153 | archive | [1153-v2-ownership-analyze-vs-flow-parity.md](1153-v2-ownership-analyze-vs-flow-parity.md) |
+| SPEC-1154 | archive | [1154-v2-ownership-loop-order-contract.md](1154-v2-ownership-loop-order-contract.md) |
+| SPEC-1155 | archive | [1155-v2-ownership-loan-and-borrow-kind-contract.md](1155-v2-ownership-loan-and-borrow-kind-contract.md) |
+| SPEC-1156 | archive | [1156-v2-return-origin-caller-contract.md](1156-v2-return-origin-caller-contract.md) |
 | SPEC-1157 | archive | [1157-unit-return-synchronous-map.md](1157-unit-return-synchronous-map.md) |
 | SPEC-1158 | archive | [1158-elvis-checked-scalar-conversion-fallback.md](1158-elvis-checked-scalar-conversion-fallback.md) |
 | SPEC-1159 | archive | [1159-value-class-return-mutating-callbacks.md](1159-value-class-return-mutating-callbacks.md) |
