@@ -464,6 +464,17 @@ impl Builder<'_, '_> {
                                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
                         }
                     }
+                    Expression::Call { .. } => {
+                        // The expected nullable belongs to the projected field. A null
+                        // in another constructor argument must keep its own type.
+                        let outer_nullable = self.expected_nullable.take();
+                        let result = self.required(grouped_receiver);
+                        self.expected_nullable = outer_nullable;
+                        let Some(value) = result? else {
+                            return Ok(Lowered::Diverged);
+                        };
+                        value
+                    }
                     _ if self
                         .inputs
                         .typed
@@ -633,13 +644,24 @@ impl Builder<'_, '_> {
             return self.element_compound_assignment(expression, target, operator, value, span);
         }
         let symbol = self.reference(self.span(target))?;
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        // Capture the local before the RHS can reassign it on a branch.
-        let current = self.body.slot(self.body.slots[binding.0]);
-        self.push(ROp::Alias { source: binding }, vec![current], span)?;
+        let inout = self.inout_loan(symbol);
+        let (binding, current) = if let Some(loan) = inout {
+            let EntityType::Loan { target: ty, .. } = self.body.slots[loan.0] else {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            };
+            // Read the exclusive loan before evaluating the RHS.
+            let current = self.value(ROp::ReadLoan { loan }, EntityType::Value(ty), span)?;
+            (None, current)
+        } else {
+            let binding = *self
+                .bindings
+                .get(&symbol)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            // Capture the local before the RHS can reassign it on a branch.
+            let current = self.body.slot(self.body.slots[binding.0]);
+            self.push(ROp::Alias { source: binding }, vec![current], span)?;
+            (Some(binding), current)
+        };
         let Some(right) = self.required(value)? else {
             return Ok(Lowered::Diverged);
         };
@@ -701,6 +723,19 @@ impl Builder<'_, '_> {
             result
         };
         self.end_views_of(symbol, span)?;
+        if let Some(loan) = inout {
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.forget_narrowing(symbol);
+            return Ok(Lowered::Unit);
+        }
+        let binding = binding.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         self.sync_dead();
         self.dead.remove(&symbol);
         self.push(ROp::Alias { source: result }, vec![binding], span)?;

@@ -382,3 +382,143 @@ fn nullable_unit_constructor_wraps_the_completed_read_before_storing_the_field()
         crate::llvm::render_verified_program(&program).expect("the checked Unit field verifies");
     }
 }
+
+#[test]
+fn temporary_value_field_tests_the_projected_presence_after_the_checked_read() {
+    use crate::ssa::model::{EntityId, Operation};
+
+    let source = r#"value class Pair(val left: Unit?, val right: Unit?)
+fun f(xs: List<Unit>): Boolean = ((Pair(right = xs[0], left = null))).right == null"#;
+    let (program, refined) = route(source);
+    let program = program.expect("a temporary value class projects its whole nullable field");
+    assert!(refined);
+    let module = &program.modules[0];
+    let function = module
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap();
+    let mut code = function.instructions.iter();
+    assert!(code.any(|i| matches!(i.operation, Operation::ContainerElementPlace { .. })));
+    let wrap = code
+        .find(|i| matches!(i.operation, Operation::NullableWrap { .. }))
+        .expect("a completed Unit read supplies the presence bit");
+    let [EntityId::Value(present)] = wrap.results.as_slice() else {
+        panic!("one wrapped Unit")
+    };
+    let pair = code
+        .find(|i| {
+            matches!(&i.operation, Operation::AggregateConstruct { fields, .. }
+            if fields.get(1) == Some(present))
+        })
+        .expect("the first argument initializes the second field");
+    let [EntityId::Value(owner)] = pair.results.as_slice() else {
+        panic!("one temporary value")
+    };
+    let field = code
+        .find(|i| {
+            matches!(i.operation, Operation::AggregateProject { aggregate, field: 1 }
+            if aggregate == *owner)
+        })
+        .expect("project the declared field of this temporary");
+    let [value @ EntityId::Value(projected)] = field.results.as_slice() else {
+        panic!("one nullable field")
+    };
+    let ty = function.entity(*value).unwrap().ty.semantic_type();
+    assert!(matches!(
+        module.type_kind(ty),
+        Some(SsaTypeKind::InlineNullable { inner, niche: false })
+            if module.type_kind(*inner) == Some(&SsaTypeKind::Unit)
+    ));
+    assert!(code.any(
+        |i| matches!(i.operation, Operation::NullableIsNull { owner } if owner == *projected)
+    ));
+    crate::llvm::render_verified_program(&program).expect("temporary field LLVM verifies");
+}
+
+#[test]
+fn temporary_value_field_preserves_effects_presence_and_bounds() {
+    use crate::native_tests::emit_link_and_run;
+    use std::os::unix::process::ExitStatusExt;
+
+    let source = r#"value class Holder(val item: Unit?)
+value class Pair(val a: Unit?, val b: Unit?)
+fun index(): Int { println("index"); return 0 }
+fun main() {
+    if (Holder(println("direct")).item == null) { error("missing") }
+    val xs = listOf(println("source"))
+    if ((((Pair(b = (xs[index()]), a = println("later")))).b) == null) { error("lost") }
+    if (Pair(println("other"), null).b != null) { error("made up") }
+    println("after")
+}
+"#;
+    let run = emit_link_and_run("projection.ko", source, "main");
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"direct\nsource\nindex\nlater\nother\nafter\n");
+    assert!(run.stderr.is_empty());
+
+    let invalid = source.replace("return 0", "return -1");
+    let run = emit_link_and_run("projection.ko", &invalid, "main");
+    assert_eq!(run.status.signal(), Some(6), "{run:?}");
+    assert_eq!(run.stdout, b"direct\nsource\nindex\n");
+    assert!(
+        run.stderr
+            .starts_with(b"abort: index -1 out of bounds for size 1\n")
+    );
+}
+
+#[test]
+fn temporary_value_field_keeps_the_nullable_scalar_payload() {
+    let source = r#"value class Holder(val item: Int?)
+fun main() {
+    val n = Holder(42).item
+    if (n == null || n != 42 || Holder(null).item != null) { error("wrong int") }
+    println("after")
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("after\n".to_owned(), Some(0))
+    );
+}
+
+#[test]
+fn temporary_value_field_does_not_copy_a_move_only_owner() {
+    let source = r#"class Guard
+value class Holder(val item: Unit?, val guard: Guard)
+fun f(): Unit? = Holder(null, Guard()).item"#;
+    assert!(!route(source).1);
+}
+
+#[test]
+fn temporary_value_field_uses_the_owned_call_result_after_argument_cleanup() {
+    let source = r#"class Guard { deinit() { println("drop") } }
+value class Holder(val item: Unit?)
+fun factory(guard: Guard): Holder { println("factory"); return Holder(null) }
+fun main() {
+    if (null != ((factory(Guard()))).item) { error("bad") }
+    println("after")
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("factory\ndrop\nafter\n".to_owned(), Some(0))
+    );
+}
+
+#[test]
+fn temporary_value_field_does_not_retype_null_in_a_sibling() {
+    let source = r#"value class Pair(val number: Int?, val flag: Boolean?)
+value class Packet(val number: Int?, val item: Unit?)
+fun read(): Unit? { return Packet(null, println("source")).item }
+fun main() {
+    val number = Pair(42, null).number
+    if (number != 42 || read() == null) { error("wrong") }
+    println("after")
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("source\nafter\n".to_owned(), Some(0))
+    );
+}

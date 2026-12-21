@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 967 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 973 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1201,6 +1201,12 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
+- [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
+- [SPEC-1135](1135-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
+- [SPEC-1136](1136-scalar-synchronous-map-captures.md)：同步 map 独占捕获与生成扩展到全部标量基元类型
+- [SPEC-1116](1116-floating-inout-and-callback-compound-assignment.md)：inout 浮点与同步回调独占捕获的复合赋值
+- [SPEC-1117](1117-non-scalar-input-synchronous-map-captures.md)：同步 map 独占捕获借用非标量输入元素生成标量列表
 - [SPEC-1111](1111-v2-indexed-field-root.md)：V2 字段下标求值后的根可用性
 - [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
 - [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐

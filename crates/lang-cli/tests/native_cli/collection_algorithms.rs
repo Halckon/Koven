@@ -530,6 +530,123 @@ fun main() {
     );
 }
 
+/// 教程的数组计数例和可变列表对照，两个入口使用同一份源码。
+#[test]
+fn mutating_sequence_map_runs_the_counter_examples() {
+    let source = r#"import koven.algorithms.*
+fun main() {
+  val xs = arrayOf(2, 3)
+  var calls = 0
+  val ys = xs.map { x ->
+      calls = calls + 1
+      x * 2
+  }
+  println("${ys[0]} ${ys[1]} ${calls}")
+}
+"#;
+    for (factory, mutation) in [("arrayOf", "xs[0] = x"), ("mutableListOf", "xs.add(x)")] {
+        let program = source.replace("arrayOf", factory);
+        assert_both_native_entries(&program, b"4 6 2\n");
+        // 捕获计数器的写权限不适用于共享借用的接收者。
+        let conflict = program
+            .replace("val xs", "var xs")
+            .replace("x * 2", &format!("{mutation}\n      x * 2"));
+        assert_rejected_with(&conflict, "L0135");
+    }
+}
+
+#[test]
+fn mutating_sequence_map_returns_independent_lists_and_releases_the_sources() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    var a = arrayOf(7, 2)
+    var b = mutableListOf(3, 6)
+    var trace = 0
+    val factor = 10
+    val first = a.map { x -> trace = trace * factor + x; trace }
+    a[0] = 9
+    val second = b.map { x -> trace = trace * factor + x; trace }
+    b.add(8)
+    val emptyA = arrayOf<Int>().map { x -> trace = trace + 1; x }
+    val emptyB = mutableListOf<Int>().map { x -> trace = trace + 1; x }
+    trace = trace + 1
+    println("${first[0]} ${first[1]} ${second[0]} ${second[1]}")
+    println("${emptyA.size} ${emptyB.size} ${a[0]} ${b[2]} ${trace}")
+}
+"#,
+        b"7 72 723 7236\n0 0 9 8 7237\n",
+    );
+}
+
+/// 同步映射回调内支持使用复合赋值更新局部 Int 计数器（List、View、Array、MutableList）。
+#[test]
+fn mutating_sequence_map_supports_compound_assignment_counters() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val xs = listOf(1, 2, 3)
+    var calls = 0
+    val a = xs.map { x -> calls += 1; x * 2 }
+    val b = xs.drop(1).map { x -> calls += 2; x * 3 }
+    val c = arrayOf(2, 3).map { x -> calls *= 2; x + calls }
+    val d = mutableListOf(4, 5).map { x -> calls -= 1; x + calls }
+    println("${a[0]} ${a[1]} ${a[2]} | ${b[0]} ${b[1]} | ${c[0]} ${c[1]} | ${d[0]} ${d[1]} | ${calls}")
+}
+"#,
+        b"2 4 6 | 6 9 | 16 31 | 31 31 | 26\n",
+    );
+}
+
+/// 同步映射回调支持通用标量输入、输出与独占捕获（如 Long、Double、Boolean 及异型映射）。
+#[test]
+fn mutating_sequence_map_supports_general_scalar_elements_and_captures() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun main() {
+    val longs = listOf(10L, 20L, 30L)
+    var sum = 0L
+    var anyLarge = false
+    val flags = longs.drop(1).map { x ->
+        sum += x
+        if (x >= 25L) { anyLarge = true }
+        x >= 25L
+    }
+    var acc = 1.5
+    val scaled = arrayOf(2.0, 4.0).map { d ->
+        acc = acc + d
+        acc
+    }
+    var count = 0L
+    val widened = mutableListOf(3, 5).map { n ->
+        count += 1L
+        n.toLong() + count
+    }
+    println("${flags[0]} ${flags[1]} ${sum} ${anyLarge}")
+    println("${scaled[0]} ${scaled[1]} ${acc}")
+    println("${widened[0]} ${widened[1]} ${count}")
+}
+"#,
+        b"false true 50 true\n3.5 7.5 7.5\n4 7 2\n",
+    );
+}
+
+#[test]
+fn mutating_sequence_map_does_not_authorize_an_ordinary_borrow_formal() {
+    for (ty, factory) in [("Array", "arrayOf"), ("MutableList", "mutableListOf")] {
+        let source = r#"fun map(xs: TYPE<Int>, f: (Int) -> Int): List<Int> = List<Int>(xs.size) { i -> f(xs[i]) }
+fun main() {
+    var calls = 0
+    val ys = map(FACTORY(2, 3)) { x -> calls = calls + 1; x * 2 }
+    println("${ys[0]} ${calls}")
+}
+"#;
+        assert_checked_but_native_unsupported(
+            &source.replace("TYPE", ty).replace("FACTORY", factory),
+        );
+    }
+}
+
 #[test]
 fn mutating_list_callback_preserves_order_and_releases_the_counter() {
     assert_both_native_entries(
@@ -760,5 +877,92 @@ fun bad(v: View<Int>): Int = v[0]
 fun generated(v: View<Int>): List<Int> = List<Int>(v.size) { index -> v.size + index }
 fun main() { val xs = listOf(7, 8); println("${generated(xs.take(2))[1]}") }
 "#,
+    );
+}
+
+#[test]
+fn mutating_sequence_map_supports_floating_compound_assignment_accumulators() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+fun bump(inout acc: Double, step: Double) {
+    acc += step
+    acc *= 2.0
+}
+fun main() {
+    val xs = listOf(1.5, 2.5, 4.0)
+    var total = 0.0
+    val ys = xs.drop(1).map { x ->
+        total += x
+        x * 2.0
+    }
+    var arr = Array<Float>(2) { i -> if (i == 0) 1.0f else 2.5f }
+    var fsum = 0.0f
+    val zs = arr.map { x ->
+        fsum += x
+        x + 0.5f
+    }
+    val ml = mutableListOf(0.5, 1.5)
+    var msum = 1.0
+    val ws = ml.map { x ->
+        msum += x
+        x >= 1.0
+    }
+    bump(&msum, 0.5)
+    if (ys[0] == 5.0 && ys[1] == 8.0 && total == 6.5 && zs[0] == 1.5f && zs[1] == 3.0f && fsum == 3.5f && !ws[0] && ws[1] && msum == 7.0) {
+        println("ok")
+    }
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
+fn mutating_sequence_map_borrows_non_scalar_elements_with_deterministic_drop() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+import koven.text.byteLength
+class Item(val n: Int) { deinit() { println("drop ${this.n}") } }
+value class Pair(val a: Int, val b: Int)
+fun main() {
+    val items = listOf(Item(1), Item(2), Item(3))
+    var itemSum = 0
+    val scaled = items.drop(1).map { item ->
+        itemSum += item.n
+        item.n * 10
+    }
+    val words = listOf("a", "bc", "def")
+    var wordTotal = 0
+    val lens = words.map { w ->
+        wordTotal += w.byteLength()
+        w.byteLength()
+    }
+    var arr = Array<String>(2) { i -> if (i == 0) "hi" else "koven" }
+    var arrSeen = 0
+    val arrLens = arr.map { s ->
+        arrSeen += 1
+        s.byteLength()
+    }
+    val ml = mutableListOf("x", "yz")
+    var mlChars = 0
+    val mlLong = ml.map { s ->
+        mlChars += s.byteLength()
+        s.byteLength() > 1
+    }
+    val pairs = listOf(Pair(2, 3), Pair(4, 5))
+    var pairSum = 0
+    val sums = pairs.map { p ->
+        val s = p.a + p.b
+        pairSum += s
+        s
+    }
+    println("${scaled[0]},${scaled[1]},${itemSum}")
+    println("${lens[0]},${lens[1]},${lens[2]},${wordTotal}")
+    println("${arrLens[0]},${arrLens[1]},${arrSeen}")
+    println("${mlLong[0]},${mlLong[1]},${mlChars}")
+    println("${sums[0]},${sums[1]},${pairSum}")
+}
+"#,
+        b"20,30,5\n1,2,3,6\n2,5,2\nfalse,true,3\n5,9,14\ndrop 3\ndrop 2\ndrop 1\n",
     );
 }
