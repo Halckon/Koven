@@ -1234,3 +1234,6 @@
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
+- [SPEC-1145](1145-v2-field-reborrow-perm-contract.md)：v2 `field_reborrow` 多实参置换、`diagnostics` 恢复与结构守卫契约
+- [SPEC-1146](1146-v2-field-values-diagnostics-contract.md)：v2 `field_values` 的 `Copyable`/部分移出/整值转移与 `diagnostics` 恢复契约
+- [SPEC-1147](1147-v2-cleanup-origins-merge-contract.md)：v2 `cleanup::return_resources` 合流、部分持有与多出口逆声明序契约
