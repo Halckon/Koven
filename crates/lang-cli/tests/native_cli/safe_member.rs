@@ -672,3 +672,22 @@ fun main(): Unit {
         b"",
     );
 }
+
+/// 可空外层值类标注下构造含可空内层字段的值类时，不把外层可空预期泄漏给内层 null 实参。
+#[test]
+fn nullable_value_class_annotation_preserves_inner_null_argument_type() {
+    let source = r#"
+value class Inner(val v: Int)
+value class Outer(val inner: Inner?)
+
+fun main(): Unit {
+    val o1: Outer? = null
+    val o2: Outer? = Outer(null)
+    val o3: Outer? = Outer(Inner(7))
+    println("${o1?.inner?.v ?: -1}")
+    println("${o2?.inner?.v ?: -2}")
+    println("${o3?.inner?.v ?: -3}")
+}
+"#;
+    assert_both_native_streams(source, b"-1\n-2\n7\n", b"");
+}

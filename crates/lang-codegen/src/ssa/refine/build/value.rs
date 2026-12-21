@@ -291,7 +291,10 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
             let value_expression = argument.argument().expression();
-            let Some(value) = self.required_element(value_expression)? else {
+            let outer_nullable = self.expected_nullable.take();
+            let lowered = self.required_element(value_expression);
+            self.expected_nullable = outer_nullable;
+            let Some(value) = lowered? else {
                 return Ok(Lowered::Diverged);
             };
             let value = self.adapt(value, value_expression, self.c(argument.parameter_type()))?;
