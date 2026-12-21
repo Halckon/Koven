@@ -489,8 +489,7 @@ fn supports_structural_capability<'a>(
                                         types.get(actual),
                                         Some(UnitTypeKind::Builtin(b)) if floating(*b)
                                     ))
-                                || (field == ty
-                                    && capability == Capability::Equatable
+                                || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })
                     }) {

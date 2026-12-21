@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `main@aaefbdff1`，接续 SPEC-1118 (`3523cc8b1`) |
+| 基点 | `main@aaefbdff1`，接续 SPEC-1137 (`3523cc8b1`) |
 | 所属 Phase | 2、4，原生验收覆盖 5 |
 | 路线图 | [L1](../../roadmap/by-stage.md#p3-语言增量) |
 | 规范 | [值语义能力](../../guide/03-types-generics.md#值语义能力)、[值类](../../guide/08-class-family-members.md)、[Copyable](../../guide/11-copyability-layout-construction.md) |

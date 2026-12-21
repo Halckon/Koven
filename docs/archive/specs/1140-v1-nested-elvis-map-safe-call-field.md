@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `main@aaefbdff1`，接续 SPEC-1120 (`4938543ae`) |
+| 基点 | `main@aaefbdff1`，接续 SPEC-1139 (`4938543ae`) |
 | 所属 Phase | 4、5 |
 | 路线图 | [N03](../../roadmap/by-stage.md)、[L20](../../roadmap/by-stage.md) |
 | 规范 | [Guide 09](../../guide/09-nullability-errors.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md)、[Guide 12](../../guide/12-collections-destructuring.md) |

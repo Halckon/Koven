@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `main@aaefbdff1`，接续 SPEC-1124 (`ed40a8eab`) |
+| 基点 | `main@aaefbdff1`，接续 SPEC-1143 (`ed40a8eab`) |
 | 所属 Phase | 4、5 |
 | 路线图 | [N02](../../roadmap/by-stage.md) |
 | 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 09](../../guide/09-nullability-errors.md) |

@@ -366,7 +366,11 @@ impl Builder<'_, '_> {
                         view_reads.push(value_expr);
                         lowered_slots[arg.parameter_index()] = Some(view);
                     } else {
-                        let Some(slot) = self.required(value_expr)? else {
+                        let Some(slot) =
+                            self.with_expected_nullable(param_ty, call_arg_span, |this| {
+                                this.required(value_expr)
+                            })?
+                        else {
                             for skipped in arg_iter {
                                 if let Some(skipped_arg) = arguments.get(skipped.argument_index()) {
                                     self.unreachable_drop_scopes

@@ -268,3 +268,18 @@ fn value_class_embedded_direct_floating_enum_fields_satisfy_equatable_not_hashab
         }
     }
 }
+
+#[test]
+fn value_class_embedded_floating_generic_enum_with_sub_enum_satisfies_equatable() {
+    let ok_source = r#"
+        enum class Cause { Invalid(offset: Long), Other }
+        enum class Response<T, E> { Hit(value: T), Miss(error: E) }
+        value class Record(val result: Response<Double, Cause>, val optResult: Response<Double, Cause>?)
+        fun <T: Equatable> same(x: T, y: T): Boolean = x == y
+        fun direct(x: Record, y: Record): Boolean = x == y
+        fun generic(x: Record, y: Record): Boolean = same(x, y)
+    "#;
+    for typed in checked_entries(ok_source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}

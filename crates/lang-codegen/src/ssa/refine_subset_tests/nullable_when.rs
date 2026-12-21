@@ -502,6 +502,13 @@ fun f(): Int {
     return b.value.inner?.x ?: -4
 }
 "#,
+        r#"
+class Reader(val base: Int) {
+    fun read(flag: Boolean?): Int = if (flag == null) this.base else 0
+}
+value class Row(val n: Int?)
+fun f(r: Reader?): Row = Row(r?.read(null))
+"#,
     ] {
         let (result, routed) =
             crate::ssa::refine_subset_tests::routing::routes_from_entry(source, "f");

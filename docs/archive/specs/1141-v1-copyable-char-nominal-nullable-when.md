@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `main@aaefbdff1`，接续 SPEC-1121 (`045aa5b31`) |
+| 基点 | `main@aaefbdff1`，接续 SPEC-1140 (`045aa5b31`) |
 | 所属 Phase | 4、5 |
 | 路线图 | [N02](../../roadmap/by-stage.md) |
 | 规范 | [Guide 08](../../guide/08-class-family-members.md)、[Guide 09](../../guide/09-nullability-errors.md) |

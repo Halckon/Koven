@@ -5,7 +5,7 @@
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | `main@aaefbdff1`，接续 SPEC-1118..1119 |
+| 基点 | `main@aaefbdff1`，接续 SPEC-1137..1138 |
 | 所属 Phase | 4、5 |
 | 路线图 | [N03](../../roadmap/by-stage.md) |
 | 规范 | [Guide 09](../../guide/09-nullability-errors.md)、[Guide 11](../../guide/11-copyability-layout-construction.md) |
