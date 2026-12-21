@@ -407,3 +407,39 @@ fun main() {
         b"2\n-1\ne:9\n",
     );
 }
+
+#[test]
+fn result_nullable_scalar_error_propagates_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"fun fetchInt(code: Int): Result<Int, Int?> =
+    if (code > 0) Ok(code) else if (code == 0) Err(null) else Err(code)
+
+fun wrapInt(code: Int): Result<Int, Int?> {
+    val x = fetchInt(code)?
+    return Ok(x + 10)
+}
+
+fun noop() {}
+
+fun fetchUnit(flag: Boolean): Result<Unit, Boolean?> =
+    if (flag) Ok(noop()) else Err(null)
+
+fun wrapUnit(flag: Boolean): Result<Unit, Boolean?> {
+    fetchUnit(flag)?
+    return Ok(noop())
+}
+
+fun main() {
+    val a = wrapInt(3)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("e:${a.error ?: -1}") }
+    val b = wrapInt(0)
+    when (b) { is Ok -> println("${b.success}"); is Err -> println("e:${b.error ?: -1}") }
+    val c = wrapInt(-5)
+    when (c) { is Ok -> println("${c.success}"); is Err -> println("e:${c.error ?: -1}") }
+    val u = wrapUnit(false)
+    when (u) { is Ok -> println("ok"); is Err -> println("u:${u.error ?: true}") }
+}
+"#,
+        b"13\ne:-1\ne:-5\nu:true\n",
+    );
+}

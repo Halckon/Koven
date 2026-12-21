@@ -42,9 +42,12 @@ impl Checker<'_, '_> {
         if !active.insert(ty) {
             return false;
         }
-        let (nullable_result_success, result_value_success, result_value_error) = match self
-            .kind(ty)
-        {
+        let (
+            nullable_result_success,
+            nullable_result_error,
+            result_value_success,
+            result_value_error,
+        ) = match self.kind(ty) {
             Some(UnitTypeKind::Nominal {
                 declaration,
                 arguments,
@@ -65,15 +68,20 @@ impl Checker<'_, '_> {
                             || self.copyable_enum_type_seen(*inner, active, completed)
                 )
                 .then_some(*success);
+                let nullable_error = matches!(
+                    self.kind(*error),
+                    Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
+                )
+                .then_some(*error);
                 let value_success = non_generic_value(*success).then_some(*success);
                 let value_error = ((self.nullable_scalar_inner(*success)
                     || self.unit(*success)
                     || value_success.is_some())
                     && non_generic_value(*error))
                 .then_some(*error);
-                (nullable_success, value_success, value_error)
+                (nullable_success, nullable_error, value_success, value_error)
             }
-            _ => (None, None, None),
+            _ => (None, None, None, None),
         };
         let inline_value_payloads = signature.type_parameters().is_empty();
         let supported = cases
@@ -85,6 +93,7 @@ impl Checker<'_, '_> {
                         || self.nullable_scalar_inner(payload)
                         || self.range_type(payload)
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
+                        || (case.name() == "Err" && nullable_result_error == Some(payload))
                         || (case.name() == "Ok"
                             && result_value_success == Some(payload)
                             && self.value_class_seen(payload, active))
