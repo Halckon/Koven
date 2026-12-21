@@ -307,3 +307,29 @@ fun main() {
         b"ok:11\nfetch\nok:6\nfetch\nboom\n",
     );
 }
+
+#[test]
+fn result_copyable_scalar_and_unit_with_value_class_error_run_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun getDouble(flag: Boolean): Result<Double, ErrInfo> = if (flag) Ok(1.5) else Err(ErrInfo(7, 3))
+fun getBool(flag: Boolean): Result<Boolean, ErrInfo> = if (flag) Ok(true) else Err(ErrInfo(9, 1))
+fun getLong(flag: Boolean): Result<Long, ErrInfo> = if (flag) Ok(42L) else Err(ErrInfo(5, 2))
+fun noop() {}
+fun getUnit(flag: Boolean): Result<Unit, ErrInfo> = if (flag) Ok(noop()) else Err(ErrInfo(3, 4))
+
+fun main() {
+    val d = getDouble(false)
+    when (d) { is Ok -> println("d:${d.success}"); is Err -> { val e = d.error; println("d:${e.code}:${e.sub}") } }
+    val b = getBool(false)
+    when (b) { is Ok -> println("b:${b.success}"); is Err -> { val e = b.error; println("b:${e.code}:${e.sub}") } }
+    val l = getLong(true)
+    when (l) { is Ok -> println("l:${l.success}"); is Err -> { val e = l.error; println("l:${e.code}:${e.sub}") } }
+    val u = getUnit(false)
+    when (u) { is Ok -> println("u:ok"); is Err -> { val e = u.error; println("u:${e.code}:${e.sub}") } }
+}
+"#,
+        b"d:7:3\nb:9:1\nl:42\nu:3:4\n",
+    );
+}

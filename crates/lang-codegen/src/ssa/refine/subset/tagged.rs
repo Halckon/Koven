@@ -66,8 +66,8 @@ impl Checker<'_, '_> {
                 )
                 .then_some(*success);
                 let value_success = non_generic_value(*success).then_some(*success);
-                let value_error = ((self.kind(*success)
-                    == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                let value_error = ((self.nullable_scalar_inner(*success)
+                    || self.unit(*success)
                     || value_success.is_some())
                     && non_generic_value(*error))
                 .then_some(*error);
