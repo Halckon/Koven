@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，983 份）"]
+subgraph Garchive["已完成（archive，989 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -982,6 +982,12 @@ subgraph Garchive["已完成（archive，983 份）"]
   S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
   S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
   S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
+  S1122["S1122<br/>所有权影子随机差分扩展现代 V2 形状覆盖"]
+  S1123["S1123<br/>lang-frontend-kernel 解构与字段重借/字段移交有界穷举验证"]
+  S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
+  S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
+  S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
+  S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
   S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
   S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
@@ -2484,6 +2490,7 @@ S0957 --> S0979
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
+S0960 --> S1123
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -2495,6 +2502,7 @@ S0975 --> S1005
 S0976 --> S0978
 S0976 --> S1003
 S0976 --> S1018
+S0976 --> S1122
 S0977 --> S0976
 S0978 --> S0990
 S0978 --> S0996
@@ -2619,6 +2627,10 @@ S1114 --> S1115
 S1114 --> S1118
 S1115 --> S1118
 S1120 --> S1121
+S1123 --> S1124
+S1124 --> S1125
+S1125 --> S1126
+S1126 --> S1127
 ```
 
 ## 节点链接
@@ -3598,6 +3610,12 @@ S1120 --> S1121
 | SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
 | SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
 | SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
+| SPEC-1122 | archive | [1122-v2-shadow-fuzz-v2-shapes.md](1122-v2-shadow-fuzz-v2-shapes.md) |
+| SPEC-1123 | archive | [1123-v2-destructure-and-field-bounded-exhaustive.md](1123-v2-destructure-and-field-bounded-exhaustive.md) |
+| SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
+| SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
+| SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
+| SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
 | SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
 | SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
 | SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
