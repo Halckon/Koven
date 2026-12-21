@@ -1,4 +1,4 @@
-# SPEC-1142：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
+# SPEC-1159：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护同步高阶回调独占捕获对可复制纯标量 value class 返回值与 fold 累加器的支持时 · **唯一真源**：本片范围与验收
 
@@ -9,7 +9,7 @@
 | 路线图 | [N04、S3](../../roadmap/by-stage.md) |
 | 所属 Phase | 4、5 |
 | 规范 | [Guide 07](../../guide/07-calls-lambdas-closures.md#mutating-closure)、[Guide 12](../../guide/12-collections-destructuring.md#回调合同) |
-| 前置 | [SPEC-1140](1140-unit-return-synchronous-map.md) |
+| 前置 | [SPEC-1157](1157-unit-return-synchronous-map.md) |
 
 ## 背景与目标
 

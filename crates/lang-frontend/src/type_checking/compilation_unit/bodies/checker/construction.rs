@@ -832,6 +832,19 @@ impl BodyChecker<'_> {
                 falls_through,
             });
         }
+        if matches!(shape.target, UnitConstructionTarget::Nominal(id)
+            if self.signatures.declaration(id).and_then(|d| d.nominal())
+                .is_some_and(|nominal| nominal.kind() == crate::type_checking::NominalKind::Class))
+            && instance.arguments.is_empty()
+            && descriptors.iter().all(|(_, argument)| {
+                self.is_builtin(
+                    argument.parameter_type(),
+                    crate::type_checking::BuiltinType::Int,
+                )
+            })
+        {
+            self.select_constructor_return_operand(source, expression, arguments);
+        }
         descriptors.sort_by_key(|(index, _)| *index);
         self.parts.constructions.push(UnitConstructionDescriptor {
             expression: UnitExpressionId::new(source, expression),

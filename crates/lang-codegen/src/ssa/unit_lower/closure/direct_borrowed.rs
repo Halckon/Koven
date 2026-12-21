@@ -4,7 +4,6 @@ mod fold_iteration;
 
 pub(in crate::ssa::unit_lower) use fold_iteration::FoldCompanion;
 
-use std::collections::BTreeSet;
 use super::*;
 use crate::ssa::{
     lowering_support::callable_instances::SourceToken,
@@ -15,6 +14,7 @@ use crate::ssa::{
 use lang_frontend::ownership_checking::{
     LoanKind as CheckedLoanKind, UnitClosureCaptureDescriptor,
 };
+use std::collections::BTreeSet;
 
 type Site = (SourceToken, UnitExpressionId);
 pub(in crate::ssa) type Layouts = BTreeMap<Site, Layout>;
@@ -187,28 +187,25 @@ pub(super) fn prepare(
     span: Span,
 ) -> Result<Layout, LoweringError> {
     let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
-    let return_ok = matches!(
-        builtin_type(typed, return_type),
-        Some(
-            BuiltinType::Unit
-                | BuiltinType::Boolean
-                | BuiltinType::Char
-                | BuiltinType::Byte
-                | BuiltinType::Short
-                | BuiltinType::Int
-                | BuiltinType::Long
-                | BuiltinType::UByte
-                | BuiltinType::UShort
-                | BuiltinType::UInt
-                | BuiltinType::ULong
-                | BuiltinType::Float
-                | BuiltinType::Double
-        )
-    ) || crate::ssa::unit_plan::is_scalar_value_class(
-        typed,
-        return_type,
-        &mut BTreeSet::new(),
-    );
+    let return_ok =
+        matches!(
+            builtin_type(typed, return_type),
+            Some(
+                BuiltinType::Unit
+                    | BuiltinType::Boolean
+                    | BuiltinType::Char
+                    | BuiltinType::Byte
+                    | BuiltinType::Short
+                    | BuiltinType::Int
+                    | BuiltinType::Long
+                    | BuiltinType::UByte
+                    | BuiltinType::UShort
+                    | BuiltinType::UInt
+                    | BuiltinType::ULong
+                    | BuiltinType::Float
+                    | BuiltinType::Double
+            )
+        ) || crate::ssa::unit_plan::is_scalar_value_class(typed, return_type, &mut BTreeSet::new());
     if captures.len() != receipt.capture_order.len()
         || !return_ok
         || lambda_entry.len() != param_symbols.len()
@@ -359,9 +356,8 @@ fn variant_signature(
             _ => false,
         }
     }
-    let scalar = |types: &[SsaTypeId]| {
-        types.len() <= 1 && types.iter().all(|&ty| is_scalar_ssa(module, ty))
-    };
+    let scalar =
+        |types: &[SsaTypeId]| types.len() <= 1 && types.iter().all(|&ty| is_scalar_ssa(module, ty));
     let scalar_or_vc = |types: &[SsaTypeId]| {
         types.len() <= 1
             && types

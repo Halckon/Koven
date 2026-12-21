@@ -1,4 +1,4 @@
-# SPEC-1145：值类构造清理外层 expected_nullable 防止内层 null 实参污染
+# SPEC-1162：值类构造清理外层 expected_nullable 防止内层 null 实参污染
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 value_construction 与 expected_nullable 传播边界时 · **唯一真源**：本片范围与验收
 

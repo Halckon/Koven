@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，988 份）"]
+subgraph Garchive["已完成（archive，1006 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -988,15 +988,33 @@ subgraph Garchive["已完成（archive，988 份）"]
   S1125["S1125<br/>lang-frontend-kernel 确定性 CFG 差分与运行时标志机模拟验证"]
   S1126["S1126<br/>PureMoveOnly 立即释放与 return_flags 投影不变量验证"]
   S1127["S1127<br/>receiver 与 return_origin 全组合有界穷举规格验证"]
+  S1128["S1128<br/>v2 graph::validate 结构校验、不支持边界与拓扑序契约验证"]
+  S1129["S1129<br/>v2 linear_diagnostics、prior_move 与 loop_order 契约验证"]
+  S1130["S1130<br/>v2 uniform_returns 与 conditional_returns 契约验证"]
+  S1131["S1131<br/>v2 cleanup::return_resources 来源并集与摘要一致性契约验证"]
+  S1132["S1132<br/>v2 ownership::check_flow 借用与字段交互契约验证"]
+  S1133["S1133<br/>v2 cleanup::verify 与 dag_flags/flow_flags/return_flags 契约验证"]
+  S1134["S1134<br/>v2 field_reborrow 与 field_values 诊断及排列契约验证"]
   S1135["S1135<br/>inout 整数与同步回调独占捕获的复合赋值"]
   S1136["S1136<br/>同步 map 独占捕获与生成扩展到全部标量基元类型"]
-  S1140["S1140<br/>同步可变捕获 map 支持 Unit 返回值与 List&lt;Unit&gt; 生成"]
-  S1141["S1141<br/>Copyable Elvis 右侧准入非空受检标量转换调用"]
-  S1142["S1142<br/>同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器"]
-  S1143["S1143<br/>可空整数形参 Elvis 右侧准入带符号整数字面量回退"]
-  S1144["S1144<br/>可空标量形参 Elvis 右侧准入非空受检标量转换回退"]
-  S1145["S1145<br/>值类构造清理外层 expected_nullable 防止内层 null 实参污染"]
-  S1146["S1146<br/>safe_member 准入并支持可空 Copyable value class 借用形参"]
+  S1137["S1137<br/>闭合泛型 Copyable 枚举的直接浮点载荷判等"]
+  S1138["S1138<br/>值类嵌套直接浮点 Copyable 枚举字段判等"]
+  S1139["S1139<br/>Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退"]
+  S1140["S1140<br/>嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影"]
+  S1141["S1141<br/>可空 Char 与 Copyable 值类/枚举的 null/else when 窄化"]
+  S1142["S1142<br/>Copyable 值类形参的安全成员访问（p?.field）"]
+  S1143["S1143<br/>构造器实参 null 字面量的期望可空类型传播"]
+  S1144["S1144<br/>浮点与可空浮点（Float?/Double?）多分支等值 when"]
+  S1145["S1145<br/>inout 标量形参的整数与浮点复合赋值"]
+  S1146["S1146<br/>顺序容器浮点元素与 inout Array&lt;T&gt; 复合赋值"]
+  S1147["S1147<br/>普通类与值类字段的数值复合赋值"]
+  S1157["S1157<br/>同步可变捕获 map 支持 Unit 返回值与 List&lt;Unit&gt; 生成"]
+  S1158["S1158<br/>Copyable Elvis 右侧准入非空受检标量转换调用"]
+  S1159["S1159<br/>同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器"]
+  S1160["S1160<br/>可空整数形参 Elvis 右侧准入带符号整数字面量回退"]
+  S1161["S1161<br/>可空标量形参 Elvis 右侧准入非空受检标量转换回退"]
+  S1162["S1162<br/>值类构造清理外层 expected_nullable 防止内层 null 实参污染"]
+  S1163["S1163<br/>safe_member 准入并支持可空 Copyable value class 借用形参"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3615,15 +3633,33 @@ S1126 --> S1127
 | SPEC-1125 | archive | [1125-v2-kernel-cfg-differential-and-flags.md](1125-v2-kernel-cfg-differential-and-flags.md) |
 | SPEC-1126 | archive | [1126-v2-immediate-release-and-return-flags.md](1126-v2-immediate-release-and-return-flags.md) |
 | SPEC-1127 | archive | [1127-v2-receiver-and-return-origin-exhaustive.md](1127-v2-receiver-and-return-origin-exhaustive.md) |
+| SPEC-1128 | archive | [1128-v2-graph-validation-contract.md](1128-v2-graph-validation-contract.md) |
+| SPEC-1129 | archive | [1129-v2-linear-and-prior-move-contract.md](1129-v2-linear-and-prior-move-contract.md) |
+| SPEC-1130 | archive | [1130-v2-cleanup-uniform-conditional-contract.md](1130-v2-cleanup-uniform-conditional-contract.md) |
+| SPEC-1131 | archive | [1131-v2-cleanup-origins-contract.md](1131-v2-cleanup-origins-contract.md) |
+| SPEC-1132 | archive | [1132-v2-ownership-borrows-and-fields-contract.md](1132-v2-ownership-borrows-and-fields-contract.md) |
+| SPEC-1133 | archive | [1133-v2-cleanup-flags-and-verify-contract.md](1133-v2-cleanup-flags-and-verify-contract.md) |
+| SPEC-1134 | archive | [1134-v2-field-reborrow-and-values-contract.md](1134-v2-field-reborrow-and-values-contract.md) |
 | SPEC-1135 | archive | [1135-inout-and-callback-compound-assignment.md](1135-inout-and-callback-compound-assignment.md) |
 | SPEC-1136 | archive | [1136-scalar-synchronous-map-captures.md](1136-scalar-synchronous-map-captures.md) |
-| SPEC-1140 | archive | [1140-unit-return-synchronous-map.md](1140-unit-return-synchronous-map.md) |
-| SPEC-1141 | archive | [1141-elvis-checked-scalar-conversion-fallback.md](1141-elvis-checked-scalar-conversion-fallback.md) |
-| SPEC-1142 | archive | [1142-value-class-return-mutating-callbacks.md](1142-value-class-return-mutating-callbacks.md) |
-| SPEC-1143 | archive | [1143-elvis-param-signed-literal-fallback.md](1143-elvis-param-signed-literal-fallback.md) |
-| SPEC-1144 | archive | [1144-elvis-param-checked-scalar-conversion-fallback.md](1144-elvis-param-checked-scalar-conversion-fallback.md) |
-| SPEC-1145 | archive | [1145-value-construction-expected-nullable.md](1145-value-construction-expected-nullable.md) |
-| SPEC-1146 | archive | [1146-safe-member-nullable-value-class-param.md](1146-safe-member-nullable-value-class-param.md) |
+| SPEC-1137 | archive | [1137-v1-generic-enum-floating-payload-equality.md](1137-v1-generic-enum-floating-payload-equality.md) |
+| SPEC-1138 | archive | [1138-v1-value-class-embedded-floating-enum-equality.md](1138-v1-value-class-embedded-floating-enum-equality.md) |
+| SPEC-1139 | archive | [1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md) |
+| SPEC-1140 | archive | [1140-v1-nested-elvis-map-safe-call-field.md](1140-v1-nested-elvis-map-safe-call-field.md) |
+| SPEC-1141 | archive | [1141-v1-copyable-char-nominal-nullable-when.md](1141-v1-copyable-char-nominal-nullable-when.md) |
+| SPEC-1142 | archive | [1142-v1-copyable-value-class-param-safe-member.md](1142-v1-copyable-value-class-param-safe-member.md) |
+| SPEC-1143 | archive | [1143-v1-constructor-null-literal-expected-nullable.md](1143-v1-constructor-null-literal-expected-nullable.md) |
+| SPEC-1144 | archive | [1144-v1-floating-nullable-multi-arm-when.md](1144-v1-floating-nullable-multi-arm-when.md) |
+| SPEC-1145 | archive | [1145-inout-scalar-compound-assignment.md](1145-inout-scalar-compound-assignment.md) |
+| SPEC-1146 | archive | [1146-container-float-and-inout-array-compound-assignment.md](1146-container-float-and-inout-array-compound-assignment.md) |
+| SPEC-1147 | archive | [1147-field-compound-assignment.md](1147-field-compound-assignment.md) |
+| SPEC-1157 | archive | [1157-unit-return-synchronous-map.md](1157-unit-return-synchronous-map.md) |
+| SPEC-1158 | archive | [1158-elvis-checked-scalar-conversion-fallback.md](1158-elvis-checked-scalar-conversion-fallback.md) |
+| SPEC-1159 | archive | [1159-value-class-return-mutating-callbacks.md](1159-value-class-return-mutating-callbacks.md) |
+| SPEC-1160 | archive | [1160-elvis-param-signed-literal-fallback.md](1160-elvis-param-signed-literal-fallback.md) |
+| SPEC-1161 | archive | [1161-elvis-param-checked-scalar-conversion-fallback.md](1161-elvis-param-checked-scalar-conversion-fallback.md) |
+| SPEC-1162 | archive | [1162-value-construction-expected-nullable.md](1162-value-construction-expected-nullable.md) |
+| SPEC-1163 | archive | [1163-safe-member-nullable-value-class-param.md](1163-safe-member-nullable-value-class-param.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

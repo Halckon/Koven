@@ -1,4 +1,4 @@
-# SPEC-1146：safe_member 准入并支持可空 Copyable value class 借用形参
+# SPEC-1163：safe_member 准入并支持可空 Copyable value class 借用形参
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护可空 Copyable 值类形参的 `?.` 安全成员链时 · **唯一真源**：本片范围与验收
 
@@ -9,7 +9,7 @@
 | 路线图 | [N03](../../roadmap/by-stage.md) |
 | 所属 Phase | 4、5 |
 | 规范 | [Guide 09](../../guide/09-nullability-errors.md) |
-| 前置 | [SPEC-0931](0931-safe-member.md)、[SPEC-1145](1145-value-construction-expected-nullable.md) |
+| 前置 | [SPEC-0931](0931-safe-member.md)、[SPEC-1162](1162-value-construction-expected-nullable.md) |
 
 ## 背景与目标
 

@@ -295,6 +295,11 @@ impl Checker<'_, '_> {
         let string = self.string(subject_type);
         let nullable_string = self.inputs.is_nullable_string(subject_type);
         let character = self.kind(subject_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Char));
+        let floating = matches!(
+            self.kind(subject_type),
+            Some(UnitTypeKind::Builtin(builtin))
+                if crate::ssa::lowering_support::is_float_builtin(*builtin)
+        );
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
         let nullable_inner = self.inputs.nullable_scalar_inner(subject);
         let nullable_scalar = nullable_inner.is_some();
@@ -316,7 +321,7 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || character || copy_enum || nullable_scalar)
+            (self.scalar(subject_type) || character || floating || copy_enum || nullable_scalar)
                 && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
@@ -369,6 +374,7 @@ impl Checker<'_, '_> {
                             }
                             WhenCondition::Contains { expression, .. } => {
                                 !tagged
+                                    && !floating
                                     && !string
                                     && !nullable_string
                                     && !nullable_scalar

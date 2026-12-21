@@ -80,7 +80,20 @@ impl Builder<'_, '_> {
         )?;
         self.goto(header, span)?;
         self.block = Some(header);
-        self.condition(condition, body_block, finished)?;
+        if self.inputs.typed.constructor_while_returns(
+            statement,
+            self.unit(condition),
+            UnitStatementId::new(self.inputs.source_unit, loop_body),
+            self.inputs.scope_span(),
+        ) {
+            // The checked literal is still evaluated. Only its authenticated
+            // true edge is emitted; ordinary while lowering remains unchanged.
+            self.required(condition)?
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+            self.goto(body_block, span)?;
+        } else {
+            self.condition(condition, body_block, finished)?;
+        }
         self.no_carry_boundary(no_carry.as_ref(), span)?;
         self.arm_boundary(arm_carry.as_ref(), span)?;
         self.invariant_while_boundary(invariant.as_ref(), span)?;

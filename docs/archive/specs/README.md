@@ -1,5 +1,8 @@
 # 完成 Specs
 
+- [SPEC-1147](1147-field-compound-assignment.md)：普通类与值类字段的数值复合赋值（含 `this`/隐式字段、`inout` 形参与多层成员路径）。
+- [SPEC-1146](1146-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
+- [SPEC-1145](1145-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。
 - [SPEC-1033](1033-net3-scoped-ipv6.md)：NET3 带 scope 的 IPv6 地址 `IpAddr.V6Scoped`；两宿主链路本地往返与不存在接口的宿主 errno 记录（Guide v0.94，PR #913）。
 - [SPEC-1032](1032-net3-host-resolution.md)：NET3 主机名解析 `SocketAddr.resolve`、`TcpStream.connectHost` 与 `HostNotFound`；受控 hosts 的真实解析路径入 CI（Guide v0.94，PR #913）。
 - [SPEC-0927](0927-net0-socket-owner-adapter.md)：NET0 socket owner、release token 与平台适配层；`TcpListener`、两宿主 leaks／sanitizer 与 close/EINTR 宿主记录（Guide v0.79）。
@@ -298,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 981 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1006 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1201,6 +1204,13 @@
 - [SPEC-1107](1107-v1-field-index-branch-exit.md)：顺序容器字段下标的部分分支退出
 - [SPEC-1109](1109-synchronous-list-callback-captures.md)：同步列表回调修改局部计数器
 - [SPEC-1110](1110-v1-field-index-predicate-exits.md)：下标条件调用在实参内退出
+- [SPEC-1128](1128-v2-graph-validation-contract.md)：v2 `graph::validate` 结构校验、不支持边界与拓扑序契约验证
+- [SPEC-1129](1129-v2-linear-and-prior-move-contract.md)：v2 `linear_diagnostics`、`prior_move` 与 `loop_order` 契约验证
+- [SPEC-1130](1130-v2-cleanup-uniform-conditional-contract.md)：v2 `uniform_returns` 与 `conditional_returns` 契约验证
+- [SPEC-1131](1131-v2-cleanup-origins-contract.md)：v2 `cleanup::return_resources` 来源并集与摘要一致性契约验证
+- [SPEC-1132](1132-v2-ownership-borrows-and-fields-contract.md)：v2 `ownership::check_flow` 借用与字段交互契约验证
+- [SPEC-1133](1133-v2-cleanup-flags-and-verify-contract.md)：v2 `cleanup::verify` 与 `dag_flags`/`flow_flags`/`return_flags` 契约验证
+- [SPEC-1134](1134-v2-field-reborrow-and-values-contract.md)：v2 `field_reborrow` 与 `field_values` 诊断及排列契约验证
 - [SPEC-1112](1112-v1-temporary-nullable-value-field.md)：临时可复制值类的可空字段读取
 - [SPEC-1113](1113-array-mutable-list-map-captures.md)：数组和可变列表的同步映射回调
 - [SPEC-1135](1135-inout-and-callback-compound-assignment.md)：inout 整数与同步回调独占捕获的复合赋值
@@ -1211,6 +1221,14 @@
 - [SPEC-1114](1114-v2-direct-indexed-root.md)：V2 直接名称根连续下标与独占捕获读取对齐
 - [SPEC-1115](1115-v2-element-assign-revisit-root.md)：V2 直接名称根元素赋值重访目标根对齐
 - [SPEC-1118](1118-v2-borrow-local-and-field-element-writes.md)：V2 借用局部元素冲突码对齐与字段链根元素赋值
+- [SPEC-1137](1137-v1-generic-enum-floating-payload-equality.md)：闭合泛型 Copyable 枚举的直接浮点载荷判等
+- [SPEC-1138](1138-v1-value-class-embedded-floating-enum-equality.md)：值类嵌套直接浮点 Copyable 枚举字段判等
+- [SPEC-1139](1139-v1-copyable-nominal-elvis-and-signed-float-fallback.md)：Copyable 值类/枚举局部与直返参数 Elvis 及带符号浮点回退
+- [SPEC-1140](1140-v1-nested-elvis-map-safe-call-field.md)：嵌套标量 Elvis 链中的具名 Map 查询、安全调用与字段投影
+- [SPEC-1141](1141-v1-copyable-char-nominal-nullable-when.md)：可空 Char 与 Copyable 值类/枚举的 null/else when 窄化
+- [SPEC-1142](1142-v1-copyable-value-class-param-safe-member.md)：Copyable 值类形参的安全成员访问（`p?.field`）
+- [SPEC-1143](1143-v1-constructor-null-literal-expected-nullable.md)：构造器实参 null 字面量的期望可空类型传播
+- [SPEC-1144](1144-v1-floating-nullable-multi-arm-when.md)：浮点与可空浮点（Float?/Double?）多分支等值 when
 - [SPEC-1122](1122-v2-shadow-fuzz-v2-shapes.md)：所有权影子随机差分扩展现代 V2 形状覆盖
 - [SPEC-1123](1123-v2-destructure-and-field-bounded-exhaustive.md)：`lang-frontend-kernel` 解构与字段重借/字段移交有界穷举验证
 - [SPEC-1124](1124-v2-cleanup-summary-and-trace-soundness.md)：`lang-frontend-kernel` cleanup 返回汇总与 trace 实例守恒可靠性验证
@@ -1219,10 +1237,10 @@
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
 - [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
 - [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数
-- [SPEC-1140](1140-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
-- [SPEC-1141](1141-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
-- [SPEC-1142](1142-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
-- [SPEC-1143](1143-elvis-param-signed-literal-fallback.md)：可空整数形参 Elvis 右侧准入带符号整数字面量回退
-- [SPEC-1144](1144-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
-- [SPEC-1145](1145-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
-- [SPEC-1146](1146-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参
+- [SPEC-1157](1157-unit-return-synchronous-map.md)：同步可变捕获 map 支持 Unit 返回值与 List<Unit> 生成
+- [SPEC-1158](1158-elvis-checked-scalar-conversion-fallback.md)：Copyable Elvis 右侧准入非空受检标量转换调用
+- [SPEC-1159](1159-value-class-return-mutating-callbacks.md)：同步可变捕获回调支持可复制纯标量 value class 返回值与 fold 累加器
+- [SPEC-1160](1160-elvis-param-signed-literal-fallback.md)：可空整数形参 Elvis 右侧准入带符号整数字面量回退
+- [SPEC-1161](1161-elvis-param-checked-scalar-conversion-fallback.md)：可空标量形参 Elvis 右侧准入非空受检标量转换回退
+- [SPEC-1162](1162-value-construction-expected-nullable.md)：值类构造清理外层 expected_nullable 防止内层 null 实参污染
+- [SPEC-1163](1163-safe-member-nullable-value-class-param.md)：safe_member 准入并支持可空 Copyable value class 借用形参

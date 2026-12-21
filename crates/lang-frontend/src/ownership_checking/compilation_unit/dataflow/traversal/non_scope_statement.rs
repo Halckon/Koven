@@ -76,6 +76,7 @@ impl Checker<'_> {
                 let _zero = self.research_zero_header(id, body, &state);
                 let headers = state.origins.begin_loop();
                 let prefix = self.check_expression(condition, state, ExpressionUse::Read)?;
+                // Delivery-only constructor proofs do not narrow the diagnostic CFG.
                 let (can_enter, can_skip) = self.ordinary_condition_outcomes(condition);
                 if can_enter {
                     let (mut flows, no_backedge) =

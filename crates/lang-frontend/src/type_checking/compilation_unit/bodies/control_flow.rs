@@ -22,7 +22,41 @@ pub(super) struct OrdinaryBooleanFlow {
     bypassed_rhs: BTreeSet<UnitExpressionId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ConstructorWhileExit {
+    pub(super) condition: UnitExpressionId,
+    pub(super) body: UnitStatementId,
+    pub(super) callable: crate::source::Span,
+}
+
 impl CompilationUnitTypes {
+    /// A typed, source-local loop proof selected only by a constructor's
+    /// all-return operand. It does not change ordinary Boolean/loop facts.
+    #[must_use]
+    pub fn constructor_while_returns(
+        &self,
+        statement: UnitStatementId,
+        condition: UnitExpressionId,
+        body: UnitStatementId,
+        callable: Option<crate::source::Span>,
+    ) -> bool {
+        self.constructor_return_whiles
+            .get(&statement)
+            .is_some_and(|proof| {
+                proof.condition == condition
+                    && proof.body == body
+                    && callable.is_none_or(|span| span == proof.callable)
+            })
+    }
+
+    /// The exact two-arm operand that abandons this nominal construction.
+    #[must_use]
+    pub fn constructor_return_operand(
+        &self,
+        construction: UnitExpressionId,
+    ) -> Option<UnitExpressionId> {
+        self.constructor_return_operands.get(&construction).copied()
+    }
     /// Whether a loop or while has a possible ordinary exit.
     #[must_use]
     pub fn loop_falls_through(&self, statement: UnitStatementId) -> Option<bool> {

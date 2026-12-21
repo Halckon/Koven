@@ -139,12 +139,12 @@ pub(super) fn copyable_value_join(
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let ungroup =
         |expr| crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).ok();
-    let signed_integer_literal = |expr| {
-        matches!(
-            ungroup(expr).and_then(|root| position::signed_literal(inputs, root)),
-            Some(LiteralKind::Integer(_))
-        )
-    };
+    let signed_literal_kind =
+        |expr| ungroup(expr).and_then(|root| position::signed_literal(inputs, root));
+    let signed_integer_literal =
+        |expr| matches!(signed_literal_kind(expr), Some(LiteralKind::Integer(_)));
+    let signed_float_literal =
+        |expr| matches!(signed_literal_kind(expr), Some(LiteralKind::Float(_)));
     let is_scalar = |kind: &UnitTypeKind| {
         matches!(kind, UnitTypeKind::Builtin(builtin)
             if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
@@ -159,6 +159,10 @@ pub(super) fn copyable_value_join(
     let integer = |ty| {
         matches!(types.get(ty), Some(UnitTypeKind::Builtin(builtin))
             if crate::ssa::lowering_support::is_integer_builtin(*builtin))
+    };
+    let float = |ty| {
+        matches!(types.get(ty), Some(UnitTypeKind::Builtin(builtin))
+            if crate::ssa::lowering_support::is_float_builtin(*builtin))
     };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -246,7 +250,15 @@ pub(super) fn copyable_value_join(
             return None;
         }
     } else {
-        if !scalar {
+        let inline_payload = scalar
+            || matches!(kind, UnitTypeKind::Nominal { declaration, .. }
+            if inputs.typed.signatures().declaration(*declaration)
+                .and_then(|signature| signature.nominal())
+                .is_some_and(|nominal| matches!(
+                    nominal.kind(),
+                    NominalKind::ValueClass | NominalKind::EnumClass
+                )));
+        if !inline_payload {
             return None;
         }
         local_slot = copyable_local_nullable_slot(inputs, source, left, wrapper);
@@ -325,7 +337,11 @@ pub(super) fn copyable_value_join(
         {
             Some(payload)
         }
-        Expression::Prefix { .. } if integer(payload) && signed_integer_literal(source) => {
+        Expression::Prefix { .. }
+            if (scalar_fallback || scalar)
+                && ((integer(payload) && signed_integer_literal(source))
+                    || (float(payload) && signed_float_literal(source))) =>
+        {
             Some(payload)
         }
         Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
@@ -336,23 +352,26 @@ pub(super) fn copyable_value_join(
                 return Some(payload);
             }
             if scalar
-                && inputs.typed.integer_operation(at(source)).is_some_and(|op| {
-                    let simple_operand = |operand: UnitExpressionId| {
-                        operand.source_unit() == inputs.source_unit
-                            && inputs.typed.expression_falls_through(operand) == Some(true)
-                            && matches!(
-                                ungroup(operand.expression())
-                                    .and_then(|root| ast.expressions().get(root).ok())
-                                    .map(|node| node.payload()),
-                                Some(Expression::Literal(_) | Expression::Name)
-                            )
-                    };
-                    op.expression() == at(source)
-                        && !op.kind().has_nullable_result()
-                        && inputs.concrete(op.result_type()) == Some(payload)
-                        && simple_operand(op.receiver())
-                        && op.argument().is_none_or(simple_operand)
-                })
+                && inputs
+                    .typed
+                    .integer_operation(at(source))
+                    .is_some_and(|op| {
+                        let simple_operand = |operand: UnitExpressionId| {
+                            operand.source_unit() == inputs.source_unit
+                                && inputs.typed.expression_falls_through(operand) == Some(true)
+                                && matches!(
+                                    ungroup(operand.expression())
+                                        .and_then(|root| ast.expressions().get(root).ok())
+                                        .map(|node| node.payload()),
+                                    Some(Expression::Literal(_) | Expression::Name)
+                                )
+                        };
+                        op.expression() == at(source)
+                            && !op.kind().has_nullable_result()
+                            && inputs.concrete(op.result_type()) == Some(payload)
+                            && simple_operand(op.receiver())
+                            && op.argument().is_none_or(simple_operand)
+                    })
             {
                 return Some(payload);
             }

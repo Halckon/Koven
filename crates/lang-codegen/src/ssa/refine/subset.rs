@@ -3,6 +3,7 @@
 //! the subset keeps the existing per-family path.
 mod callable;
 mod callback_prefix;
+mod compound;
 mod conditional_alias;
 mod container;
 #[cfg(test)]

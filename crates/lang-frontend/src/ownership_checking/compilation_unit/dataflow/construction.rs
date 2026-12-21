@@ -277,6 +277,27 @@ impl Checker<'_> {
                 .typed
                 .is_diagnostic_error_type(descriptor.result_type())
         {
+            // The exact typed constructor proof governs native delivery, not
+            // the conservative ownership walk above. Publish its checked
+            // prefix only after checking every ordinary successor.
+            if let Some(terminating) = self
+                .typed
+                .constructor_return_operand(descriptor.expression())
+                && let Some(stop) = deliveries
+                    .iter()
+                    .position(|delivery| delivery.argument() == terminating)
+            {
+                deliveries.truncate(stop);
+                self.construction_plans
+                    .push(UnitConstructionOwnershipPlan::new(
+                        descriptor.expression(),
+                        descriptor.target(),
+                        deliveries,
+                        None,
+                        Some(terminating),
+                    ));
+                return Ok(flows);
+            }
             let root_obligation = match self.typed.copyability(descriptor.result_type()) {
                 Copyability::Copyable => None,
                 Copyability::MoveOnly => Some(UnitConstructionRootDropObligation::new(

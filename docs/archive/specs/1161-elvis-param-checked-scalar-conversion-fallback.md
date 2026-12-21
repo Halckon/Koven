@@ -1,4 +1,4 @@
-# SPEC-1144：可空标量形参 Elvis 右侧准入非空受检标量转换回退
+# SPEC-1161：可空标量形参 Elvis 右侧准入非空受检标量转换回退
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护可空标量形参 Elvis 的受检标量转换回退准入时 · **唯一真源**：本片范围与验收
 
@@ -9,7 +9,7 @@
 | 路线图 | [L20](../../roadmap/by-stage.md)、[N03](../../roadmap/by-stage.md) |
 | 所属 Phase | 4、5 |
 | 规范 | [Guide 04](../../guide/04-expressions-operators.md)、[Guide 09](../../guide/09-nullability-errors.md) |
-| 前置 | [SPEC-1141](1141-elvis-checked-scalar-conversion-fallback.md) |
+| 前置 | [SPEC-1158](1158-elvis-checked-scalar-conversion-fallback.md) |
 
 ## 背景与目标
 

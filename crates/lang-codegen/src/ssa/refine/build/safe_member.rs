@@ -58,7 +58,13 @@ impl Builder<'_, '_> {
                 {
                     self.name(receiver, receiver_span)?
                 } else {
-                    self.named_safe_receiver(receiver_span, inner_type, non_null, span)?
+                    self.named_safe_receiver(
+                        receiver_span,
+                        receiver_type,
+                        inner_type,
+                        non_null,
+                        span,
+                    )?
                 }
             }
             (Expression::Call { .. }, _) => {
@@ -187,6 +193,7 @@ impl Builder<'_, '_> {
     fn named_safe_receiver(
         &mut self,
         receiver_span: Span,
+        receiver_type: UnitTypeId,
         inner_type: UnitTypeId,
         non_null: bool,
         span: Span,
@@ -195,16 +202,27 @@ impl Builder<'_, '_> {
         match self.bindings.get(&symbol) {
             Some(owner) => Ok(*owner),
             None if non_null
-                || self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
-                || (self.is_value_class(inner_type)
-                    && !self.move_only(inner_type)
-                    && self.borrowed.contains_key(&symbol)) =>
+                && self.borrowed.get(&symbol).is_some_and(|loan| {
+                    matches!(
+                        self.body.slots[loan.0],
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }
+                    )
+                }) =>
             {
                 self.borrowed
                     .get(&symbol)
                     .copied()
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             }
+            None if !self.move_only(receiver_type) => self.copyable_read(symbol, receiver_span),
+            None if self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) => self
+                .borrowed
+                .get(&symbol)
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
             None => Err(error(LoweringErrorKind::MissingFact, span)),
         }
     }

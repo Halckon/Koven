@@ -63,13 +63,20 @@ impl Checker<'_, '_> {
             .flatten();
         let named = named
             && borrowed.is_none_or(|symbol| {
+                let copyable_value_param = self.copyability_of(receiver_type)
+                    == Copyability::Copyable
+                    && self.value_class(inner_type)
+                    && self.storage_type(receiver_type)
+                    && matches!(
+                        self.parameter_mode(symbol),
+                        Some(ParameterMode::Borrow | ParameterMode::Value | ParameterMode::Inout)
+                    );
                 if non_null {
                     self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                        || copyable_value_param
                 } else {
                     self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
-                        || (self.copyability_of(receiver_type) == Copyability::Copyable
-                            && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
-                            && self.value_class(inner_type))
+                        || copyable_value_param
                 }
             });
         // 调用临时值（含非空调用、构造调用、方法调用与链式 `?.`）均可作 receiver：

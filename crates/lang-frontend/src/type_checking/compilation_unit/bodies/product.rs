@@ -76,6 +76,8 @@ impl CompilationUnitTypes {
             expression_categories: parts.expression_categories,
             expression_falls_through: parts.expression_falls_through,
             loop_falls_through: parts.loop_falls_through,
+            constructor_return_whiles: parts.constructor_return_whiles,
+            constructor_return_operands: parts.constructor_return_operands,
             when_closed_after: parts.when_closed_after,
             ordinary_boolean_flow: parts.ordinary_boolean_flow,
             storage_recovery: parts.storage_recovery,
