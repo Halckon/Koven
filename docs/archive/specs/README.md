@@ -298,7 +298,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 979 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 981 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1217,3 +1217,5 @@
 - [SPEC-1125](1125-v2-kernel-cfg-differential-and-flags.md)：`lang-frontend-kernel` 确定性 CFG 差分与运行时标志机模拟验证
 - [SPEC-1126](1126-v2-immediate-release-and-return-flags.md)：`PureMoveOnly` 立即释放与 `return_flags` 投影不变量验证
 - [SPEC-1127](1127-v2-receiver-and-return-origin-exhaustive.md)：`receiver` 与 `return_origin` 全组合有界穷举规格验证
+- [SPEC-1120](1120-v2-copyable-exclusive-place-roots.md)：Copyable 独占位置沿多层字段链与透明括号追踪根槽
+- [SPEC-1121](1121-v2-copyable-elvis-borrowed-operands.md)：Copyable Elvis 两侧按读取与复制投影借用操作数

@@ -24,7 +24,9 @@ fun idn(own r: Res?): Res? = r\n\
 fun lookn(r: Res?): Boolean = true\n\
 class W(val g: () -> Unit)\n\
 fun nn(): Int? = null\n\
-fun takew(own w: W): Unit {}\n";
+fun takew(own w: W): Unit {}\n\
+class OptHolder(val opt: Int?, val n: Int)\n\
+fun takeoh(own h: OptHolder): Unit {}\n";
 
 /// 内核拒绝时返回码与相对 `fun f` 的偏移；投影报告范围外时返回 Err。
 fn projected(function: &str) -> Result<Option<(&'static str, usize)>, String> {
@@ -199,4 +201,52 @@ fn elvis_shapes_outside_the_frontend_selection_stay_out_of_scope() {
     ] {
         assert!(projected(function).is_err(), "{function}");
     }
+}
+
+#[test]
+fn copyable_elvis_reads_borrowed_locals_and_parameters() {
+    // SPEC-1121：结果 Copyable 的 Elvis 两侧都是复制/读取，不消费借用局部或借用形参；
+    // 来源在借用期间被交付仍由内核按 LOAN_CONFLICT / LOAN_UNAVAILABLE 拒绝。
+    verdicts(&[
+        (
+            "fun f(own h: OptHolder) { borrow val p = h.opt; val k = p ?: 0 }",
+            None,
+        ),
+        (
+            "fun f(own h: OptHolder) { borrow val p = h.opt; takeoh(h); val k = p ?: 0 }",
+            Some(("LOAN_CONFLICT", 55)),
+        ),
+        (
+            "fun f(own h: OptHolder) { borrow val p = h.n; val k = nn() ?: p }",
+            None,
+        ),
+        (
+            "fun f(own h: OptHolder) { borrow val p = h.n; takeoh(h); val k = nn() ?: p }",
+            Some(("LOAN_CONFLICT", 53)),
+        ),
+        (
+            "fun f(h: OptHolder) { borrow val p = h.opt; val k = p ?: 0 }",
+            None,
+        ),
+        (
+            "fun f(h: OptHolder) { borrow val p = h.n; val k = nn() ?: p }",
+            None,
+        ),
+        (
+            "fun f(h: OptHolder) { borrow val p = h.opt; borrow val q = h.n; val k = (p) ?: (q) }",
+            None,
+        ),
+        (
+            "fun f(h: OptHolder, c: Boolean): Int { borrow val p = h.opt; borrow val q = h.n; return p ?: if (c) return 1 else q }",
+            None,
+        ),
+        (
+            "fun f(own h: OptHolder) { var x: Int? = 1; val k = x ?: h.n; takeoh(h) }",
+            None,
+        ),
+        (
+            "fun f(own h: OptHolder) { var x: Int? = 1; takeoh(h); val k = x ?: h.n }",
+            Some(("LOAN_UNAVAILABLE", 69)),
+        ),
+    ]);
 }

@@ -86,12 +86,27 @@ impl Builder<'_> {
             .is_some_and(|s| matches!(s.kind(), SymbolKind::Variable | SymbolKind::ValueParameter)))
     }
 
-    /// 函数区间内出现在独占位置的名称所指的符号（含 lambda 体内）。只取直接是名称的表达式；字段、
-    /// 元素等其余形状由原有处理决定。
+    /// 沿透明括号与非安全字段链向下定位独占位置的根表达式（SPEC-1120）。
+    fn exclusive_place_root(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
+        loop {
+            match self.src.expression(expr)?.payload() {
+                Expression::Group { expression } => expr = *expression,
+                Expression::Member {
+                    receiver,
+                    safe: false,
+                    ..
+                } => expr = *receiver,
+                _ => return Ok(expr),
+            }
+        }
+    }
+
+    /// 函数区间内出现在独占位置的根名称所指的符号（含 lambda 体内、透明括号与多级字段链根）。
     pub(super) fn exclusive_names(&self) -> Result<Vec<UnitSymbolId>, String> {
         let mut found = Vec::new();
         for place in self.exclusive_places((self.span.start, self.span.end))? {
-            if let Some(symbol) = self.symbol_of(place)?
+            let root = self.exclusive_place_root(place)?;
+            if let Some(symbol) = self.symbol_of(root)?
                 && !found.contains(&symbol)
             {
                 found.push(symbol);

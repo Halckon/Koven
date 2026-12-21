@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，979 份）"]
+subgraph Garchive["已完成（archive，981 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -980,6 +980,8 @@ subgraph Garchive["已完成（archive，979 份）"]
   S1116["S1116<br/>inout 浮点与同步回调独占捕获的复合赋值"]
   S1117["S1117<br/>同步 map 独占捕获借用非标量输入元素生成标量列表"]
   S1118["S1118<br/>V2 借用局部元素冲突码对齐与字段链根元素赋值"]
+  S1120["S1120<br/>Copyable 独占位置沿多层字段链与透明括号追踪根槽"]
+  S1121["S1121<br/>Copyable Elvis 两侧按读取与复制投影借用操作数"]
   S1122["S1122<br/>所有权影子随机差分扩展现代 V2 形状覆盖"]
   S1123["S1123<br/>lang-frontend-kernel 解构与字段重借/字段移交有界穷举验证"]
   S1124["S1124<br/>lang-frontend-kernel cleanup 返回汇总与 trace 实例守恒可靠性验证"]
@@ -2557,6 +2559,7 @@ S1037 --> S1040
 S1039 --> S1041
 S1040 --> S1041
 S1041 --> S1042
+S1042 --> S1120
 S1044 --> S1045
 S1046 --> S1048
 S1046 --> S1049
@@ -2615,6 +2618,7 @@ S1111 --> S1114
 S1114 --> S1115
 S1114 --> S1118
 S1115 --> S1118
+S1120 --> S1121
 S1123 --> S1124
 S1124 --> S1125
 S1125 --> S1126
@@ -3596,6 +3600,8 @@ S1126 --> S1127
 | SPEC-1116 | archive | [1116-floating-inout-and-callback-compound-assignment.md](1116-floating-inout-and-callback-compound-assignment.md) |
 | SPEC-1117 | archive | [1117-non-scalar-input-synchronous-map-captures.md](1117-non-scalar-input-synchronous-map-captures.md) |
 | SPEC-1118 | archive | [1118-v2-borrow-local-and-field-element-writes.md](1118-v2-borrow-local-and-field-element-writes.md) |
+| SPEC-1120 | archive | [1120-v2-copyable-exclusive-place-roots.md](1120-v2-copyable-exclusive-place-roots.md) |
+| SPEC-1121 | archive | [1121-v2-copyable-elvis-borrowed-operands.md](1121-v2-copyable-elvis-borrowed-operands.md) |
 | SPEC-1122 | archive | [1122-v2-shadow-fuzz-v2-shapes.md](1122-v2-shadow-fuzz-v2-shapes.md) |
 | SPEC-1123 | archive | [1123-v2-destructure-and-field-bounded-exhaustive.md](1123-v2-destructure-and-field-bounded-exhaustive.md) |
 | SPEC-1124 | archive | [1124-v2-cleanup-summary-and-trace-soundness.md](1124-v2-cleanup-summary-and-trace-soundness.md) |
