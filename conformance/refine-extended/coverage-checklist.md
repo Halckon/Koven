@@ -101,4 +101,10 @@ Refine 路由或退役证据；各用例均准备单文件与 Project 入口。
 | `mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges` | 0/2/4 轮对照，外层不变 owner 在循环后可读，每轮新 carrier 在正常回边和 `continue` 上按保留/转移的实际路径各清理一次。 |
 | `mixed_loop_continue_cannot_reuse_a_consumed_outer_owner` | 将外层 owner 移交后立即在 `continue` 分支读取；预期 `L0131` 精确指向注入读取的源码及字节跨度，不拿循环后读取代替。 |
 
+**具名 Value 实参（复用历史证据，待新树验证）。** `775f246f`／`94175ddd` 历史批次在
+Rooted 与 MemoryDocument 两种 Unit 布局验证了有界 Refine 路径。后续候选 `bb2a3424` 的
+生产检查与单根用例文件和 `94175ddd` 逐字节一致；当前双根测试仅把具名右根那项的预期改为
+Refine，同根重复移动负例保持不变。不放开一般具名实参；本候选未构建，历史 Unit 证据不算
+本候选验收或实际 Project 路由。
+
 每项记负责人、原始源码/选择器、候选 SHA、入口、路由、SSA 和原样行为，按证据分层核销。复用同合同证据，只有相关源码、实际入口或最终合流变化才补定向验证。未运行、失败或取消不能记通过。
