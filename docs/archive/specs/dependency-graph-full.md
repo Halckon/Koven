@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1088 份）"]
+subgraph Garchive["已完成（archive，1089 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1097,6 +1097,7 @@ subgraph Garchive["已完成（archive，1088 份）"]
   S1235["S1235<br/>自有可空调用 Elvis 准入 var 初始化与表达式体等值比较"]
   S1236["S1236<br/>自有可空调用 Elvis 准入具名变量重赋值右值"]
   S1237["S1237<br/>自有可空调用 Elvis 准入表达式体 if 与无 subject when 分支"]
+  S1238["S1238<br/>Copyable 标量 Elvis 右侧准入纯标量 if 表达式回退"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3824,6 +3825,7 @@ S1126 --> S1127
 | SPEC-1235 | archive | [1235-v1-elvis-var-init-and-expr-body-equality.md](1235-v1-elvis-var-init-and-expr-body-equality.md) |
 | SPEC-1236 | archive | [1236-v1-elvis-var-assignment.md](1236-v1-elvis-var-assignment.md) |
 | SPEC-1237 | archive | [1237-v1-elvis-expr-body-if-and-when.md](1237-v1-elvis-expr-body-if-and-when.md) |
+| SPEC-1238 | archive | [1238-v1-elvis-scalar-if-fallback.md](1238-v1-elvis-scalar-if-fallback.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
