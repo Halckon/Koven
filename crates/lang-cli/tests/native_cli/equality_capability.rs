@@ -144,3 +144,24 @@ true true false false
 ",
     );
 }
+
+/// SPEC-1207 (N03/L1)：`IntRange?` 与 `LongRange?` 局部变量初始化、判空比较与 smart-cast。
+#[test]
+fn nullable_integer_range_local_and_null_check_work() {
+    super::assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val r0: IntRange? = null
+    val r1: IntRange? = 1..3
+    val l0: LongRange? = null
+    val l1: LongRange? = 10L..20L
+    println("${r0 == null} ${r1 != null} ${null == r0} ${null != r1}")
+    println("${l0 == null} ${l1 != null} ${null == l0} ${null != l1}")
+    val hitInt = if (r1 != null) { 2 in r1 } else { false }
+    val hitLong = if (l1 != null) { 15L in l1 } else { false }
+    println("${hitInt} ${hitLong}")
+}
+"#,
+        b"true true true true\ntrue true true true\ntrue true\n",
+    );
+}
