@@ -28,7 +28,7 @@ proposed
 
 - 当前仅执行 ADR-0048 范围内的工作。完整主区间、已知诊断码和内核提供的冲突来源须同时匹配同一条前端语义拒绝。映射可以多对一，例如两种不可用均映射到 L0131。未映射的拒绝必须暴露差异。
 - 在拟接管范围内补齐多错误、历史移动点、冲突标签角色、作用域和精确来源。对照公开清理事实和独立轨迹，保留范围外、未运行以及内核输入无效的计数和原因。
-- 按[验证计划](../../proposals/v2-kernel-formal-verification-plan.md)核对错误优先级、支配顺序、所有权与借用分类、算术与索引边界。已于 `feature/spec-1180-v2-next` 补齐 `ownership::slots`（3 个 harness）、`field_reborrow`（2 个 harness）与 `cleanup`（2 个 harness）共 7 个 `#[cfg(kani)]` harness，本机 `cargo kani -p lang-frontend-kernel` 全部通过（7/7 成功、0 失败，含编译总耗时 `13.46s`）。Lean 模型与有界 Kani/差分均不替代完整生产精化证明。
+- 按[验证计划](../../proposals/v2-kernel-formal-verification-plan.md)核对错误优先级、支配顺序、所有权与借用分类、算术与索引边界。已于 `feature/spec-1180-v2-next` 覆盖全部 8 个顶层业务模块，共 17 个 `#[cfg(kani)]` harness：`ownership::slots`（3）、`field_reborrow`（2）、`cleanup`（2）、`graph`（2）、`destructure`（2）、`receiver`（2）、`return_origin`（2）与 `field_values`（2），本机 `cargo kani -p lang-frontend-kernel` 全部通过（17/17 成功、0 失败，含编译总耗时 `24.04s`）。Lean 模型与有界 Kani/差分均不替代完整生产精化证明。
 - 满足 [M1 和 M2](../../proposals/v2-kernel-roadmap.md) 及相应切片的验收后，再评审是否切换。当前没有任何获批的生产接管范围。
 
 ### 阶段 B 按能力切换诊断
