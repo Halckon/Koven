@@ -847,3 +847,34 @@ fun main(): Unit {
         b"generic nested nominal equatable\n",
     );
 }
+
+#[test]
+fn enum_nullable_range_payload_and_inline_value_class_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Span(val r: IntRange?)
+enum class Tok { R(r: IntRange?), L(r: LongRange?), S(s: Span), End }
+fun main(): Unit {
+    val a = Tok.R(1..3)
+    val b = Tok.R(1..3)
+    val c = Tok.R(1..4)
+    val n = Tok.R(null)
+    val n2 = Tok.R(null)
+    if (a != b || a == c || a == n || n != n2 || a == Tok.End) { error("IntRange?") }
+
+    val la = Tok.L(1L..3L)
+    val lb = Tok.L(1L..3L)
+    val ln = Tok.L(null)
+    if (la != lb || la == ln || ln != Tok.L(null)) { error("LongRange?") }
+
+    val sa = Tok.S(Span(2..5))
+    val sb = Tok.S(Span(2..5))
+    val sn = Tok.S(Span(null))
+    if (sa != sb || sa == sn || sn != Tok.S(Span(null))) { error("Span") }
+
+    println("enum nullable range eq ok")
+}
+"#,
+        b"enum nullable range eq ok\n",
+    );
+}

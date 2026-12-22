@@ -192,8 +192,8 @@ impl ValueEquality {
                 .filter(|plan| matches!(plan, Self::Scalar | Self::Range | Self::Always)),
             UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
                 UnitTypeKind::Builtin(builtin) => {
-                    let plan =
-                        Self::builtin(*builtin).filter(|plan| matches!(plan, Self::Scalar))?;
+                    let plan = Self::builtin(*builtin)
+                        .filter(|plan| matches!(plan, Self::Scalar | Self::Range))?;
                     Some(Self::Nullable(*inner, Box::new(plan)))
                 }
                 _ => None,
@@ -228,8 +228,9 @@ impl ValueEquality {
                             }
                             UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
                                 UnitTypeKind::Builtin(builtin) => {
-                                    let inner_plan = Self::builtin(*builtin)
-                                        .filter(|plan| matches!(plan, Self::Scalar))?;
+                                    let inner_plan = Self::builtin(*builtin).filter(|plan| {
+                                        matches!(plan, Self::Scalar | Self::Range)
+                                    })?;
                                     Self::Nullable(*inner, Box::new(inner_plan))
                                 }
                                 _ => return None,
