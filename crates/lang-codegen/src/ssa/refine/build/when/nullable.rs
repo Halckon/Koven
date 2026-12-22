@@ -176,7 +176,11 @@ impl Builder<'_, '_> {
             self.record_narrowing(symbol, payload, span)?;
         }
         if let Some(candidate) = candidate {
-            self.branch_payload_equality(payload, candidate, edges, span)?;
+            let candidate_type = match selector {
+                CopyableWhenSelector::Value(expr) => Some(self.expression_type(expr)?),
+                _ => None,
+            };
+            self.branch_payload_equality(payload, candidate, candidate_type, edges, span)?;
         } else {
             self.branch_copied_selector(selector, payload, edges, span)?;
         }
@@ -295,9 +299,16 @@ impl Builder<'_, '_> {
         &mut self,
         payload: Slot,
         candidate: Slot,
+        candidate_type: Option<UnitTypeId>,
         (matched, next): (BlockRef, BlockRef),
         span: Span,
     ) -> Result<(), LoweringError> {
+        if let Some(ty) = candidate_type
+            && let Some(plan) =
+                crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty)
+        {
+            return self.branch_value_equality(&plan, payload, candidate, (matched, next), span);
+        }
         let boolean = self.boolean_type(span)?;
         let condition = self.value(
             ROp::Compare {
@@ -329,11 +340,18 @@ impl Builder<'_, '_> {
             CopyableWhenSelector::Null => return self.goto(next, span),
             CopyableWhenSelector::Boolean(expected) => expected,
             // An earlier explicit null selector already established the payload.
-            CopyableWhenSelector::Value(candidate) => {
-                let Some(candidate) = self.required(candidate)? else {
+            CopyableWhenSelector::Value(candidate_expr) => {
+                let candidate_type = self.expression_type(candidate_expr)?;
+                let Some(candidate) = self.required(candidate_expr)? else {
                     return Ok(());
                 };
-                return self.branch_payload_equality(condition, candidate, (matched, next), span);
+                return self.branch_payload_equality(
+                    condition,
+                    candidate,
+                    Some(candidate_type),
+                    (matched, next),
+                    span,
+                );
             }
         };
         let (when_true, when_false) = if expected {

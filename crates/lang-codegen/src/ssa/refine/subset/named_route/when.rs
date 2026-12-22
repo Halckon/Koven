@@ -306,10 +306,14 @@ impl Checker<'_, '_> {
             .inputs
             .nullable_copyable_enum_inner(subject)
             .filter(|inner| self.enum_type(*inner));
+        // SPEC-1183：Copyable `value class` 与可空 `value class?` 复用结构相等分支。
+        let copy_value_class = self.inputs.copyable_value_class_type(subject_type);
+        let nullable_copy_vc_inner = self.inputs.nullable_copyable_value_class_inner(subject);
         let nullable_inner = self
             .inputs
             .nullable_scalar_inner(subject)
-            .or(nullable_copy_enum_inner);
+            .or(nullable_copy_enum_inner)
+            .or(nullable_copy_vc_inner);
         let nullable_scalar = nullable_inner.is_some();
         let nullable_enum = nullable_copy_enum_inner.is_some();
         let nullable_boolean = nullable_inner.is_some_and(|inner| {
@@ -330,7 +334,12 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || character || floating || copy_enum || nullable_scalar)
+            (self.scalar(subject_type)
+                || character
+                || floating
+                || copy_enum
+                || copy_value_class
+                || nullable_scalar)
                 && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());

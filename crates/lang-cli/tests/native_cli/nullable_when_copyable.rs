@@ -240,3 +240,52 @@ fun main(): Unit {
         b"",
     );
 }
+
+/// SPEC-1183 (N02)：非空与可空 Copyable `value class` 主体 `when` 支持结构等值匹配、null 前后序及 else 窄化读取。
+#[test]
+fn copyable_value_class_when_supports_structural_equality_and_null_branches() {
+    let source = r#"
+value class Tag(val v: Int)
+value class Pair(val a: Int, val b: Int)
+
+fun tagNonNull(t: Tag): Int = when (t) {
+    Tag(1) -> 10
+    Tag(2) -> 20
+    else -> t.v
+}
+
+fun tagNullable(t: Tag?): Int = when (t) {
+    null -> -1
+    Tag(1) -> 10
+    else -> t.v
+}
+
+fun tagNullableLate(t: Tag?): Int = when (t) {
+    Tag(1) -> 10
+    null -> -1
+    else -> t.v
+}
+
+fun pairNullable(p: Pair?): Int = when (p) {
+    null -> -1
+    Pair(1, 2) -> 100
+    else -> p.a + p.b
+}
+
+fun main(): Unit {
+    println("${tagNonNull(Tag(1))} ${tagNonNull(Tag(2))} ${tagNonNull(Tag(5))}")
+    println("${tagNullable(Tag(1))} ${tagNullable(Tag(5))} ${tagNullable(null)}")
+    println("${tagNullableLate(Tag(1))} ${tagNullableLate(Tag(5))} ${tagNullableLate(null)}")
+    println("${pairNullable(Pair(1, 2))} ${pairNullable(Pair(1, 3))} ${pairNullable(null)}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"10 20 5
+10 5 -1
+10 5 -1
+100 4 -1
+",
+        b"",
+    );
+}

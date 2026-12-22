@@ -804,6 +804,11 @@ impl Builder<'_, '_> {
                     left: subject,
                     right: candidate,
                 }
+            } else if let Some(plan) = {
+                let ty = self.expression_type(condition)?;
+                crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty)
+            } {
+                return self.branch_value_equality(&plan, subject, candidate, (matched, next), condition_span);
             } else {
                 ROp::Compare {
                     operator: ComparisonOperator::Equal,
@@ -843,6 +848,7 @@ impl Builder<'_, '_> {
             .inputs
             .nullable_scalar_inner(expression)
             .or_else(|| self.inputs.nullable_copyable_enum_inner(expression))
+            .or_else(|| self.inputs.nullable_copyable_value_class_inner(expression))
         {
             return self.nullable_scalar_when_subject(expression, inner);
         }
