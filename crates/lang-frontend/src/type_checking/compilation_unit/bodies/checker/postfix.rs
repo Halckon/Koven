@@ -278,10 +278,6 @@ impl BodyChecker<'_> {
                                 ))
                 )
         );
-        let nullable_scalar_error = matches!(
-            types.get(error_type),
-            Some(UnitTypeKind::Nullable(inner)) if builtin_scalar_payload(*inner)
-        );
         let closed_sequence_success =
             self.container_parts(success_type)
                 .is_some_and(|(_, element)| {

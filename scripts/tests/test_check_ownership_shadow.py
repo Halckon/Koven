@@ -149,7 +149,7 @@ class CheckTest(unittest.TestCase):
         totals, _ = self.run_gate(a=AGREE)
         self.assertEqual(len(gate.coverage_failures(totals)), 2)
         totals.agree = gate.MIN_AGREEMENTS
-        # 替换一个已有范围外函数或重复排除同名重载，均不能靠总数相等蒙混过关。
+        # 任何新增范围外函数（KNOWN_EXCLUSIONS 已清空）与超出基线的前端不支持均必须失败。
         self.assertIn("a.ko", gate.coverage_failures(totals)[0])
         totals.exclusions = []
         self.assertEqual(gate.coverage_failures(totals), [])

@@ -1287,6 +1287,17 @@
 - [SPEC-1195](1195-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
+- [SPEC-1198](1198-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
+- [SPEC-1199](1199-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
+- [SPEC-1200](1200-v2-destructure-temporary-and-order-contract.md)：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
+- [SPEC-1201](1201-v2-field-reborrow-multi-arg-contract.md)：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
+- [SPEC-1202](1202-v2-field-values-transfer-sequence-contract.md)：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
+- [SPEC-1203](1203-v2-graph-validation-edges-contract.md)：v2 `graph::validate` 边与结构守卫契约测试
+- [SPEC-1204](1204-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
+- [SPEC-1205](1205-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
+- [SPEC-1206](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
+- [SPEC-1207](1207-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
+- [SPEC-1208](1208-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
 - [SPEC-1214](1214-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
 - [SPEC-1215](1215-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
 - [SPEC-1216](1216-v1-result-nullable-unit-propagation.md)：`Result` 可空 `Unit` 载荷的 `?` 传播
