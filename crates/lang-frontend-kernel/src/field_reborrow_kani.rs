@@ -19,6 +19,7 @@ fn any_span(max_len: usize) -> Span {
 }
 
 #[kani::proof]
+#[kani::unwind(6)]
 fn field_reborrow_validate_arithmetic_never_panics() {
     let source_len = 24_usize;
     let root_span = any_span(source_len);
@@ -81,6 +82,7 @@ fn field_reborrow_validate_arithmetic_never_panics() {
 }
 
 #[kani::proof]
+#[kani::unwind(6)]
 fn field_reborrow_two_arg_conflict_and_writability_contract() {
     let parent_mode = any_mode();
     let m0 = any_mode();
@@ -89,27 +91,25 @@ fn field_reborrow_two_arg_conflict_and_writability_contract() {
     let f1_mut: bool = kani::any();
     let same_field: bool = kani::any();
 
-    let mut fields = vec![FieldDecl {
-        field: Field {
-            owner: 0,
-            ty: 1,
-            span: Span { start: 10, end: 11 },
+    let fields = vec![
+        FieldDecl {
+            field: Field {
+                owner: 0,
+                ty: 1,
+                span: Span { start: 10, end: 11 },
+            },
+            mutable: f0_mut,
         },
-        mutable: f0_mut,
-    }];
-    let arg1_field = if same_field {
-        0
-    } else {
-        fields.push(FieldDecl {
+        FieldDecl {
             field: Field {
                 owner: 0,
                 ty: 1,
                 span: Span { start: 12, end: 13 },
             },
             mutable: f1_mut,
-        });
-        1
-    };
+        },
+    ];
+    let arg1_field = usize::from(!same_field);
 
     let input = Input {
         source_len: 40,

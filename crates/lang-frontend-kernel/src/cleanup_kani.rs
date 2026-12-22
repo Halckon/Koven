@@ -29,23 +29,21 @@ fn cleanup_budget_checked_sub_never_underflows() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn cleanup_check_profile_diamond_and_branch_bounded() {
     let split: bool = kani::any();
-    let blocks = if split {
-        vec![
-            empty_block(Edge::Branch(1, 2)),
-            empty_block(Edge::Goto(3)),
-            empty_block(Edge::Goto(3)),
-            empty_block(Edge::Return),
-        ]
+    let b0_edge = if split {
+        Edge::Branch(1, 2)
     } else {
-        vec![
-            empty_block(Edge::Goto(1)),
-            empty_block(Edge::Goto(2)),
-            empty_block(Edge::Goto(3)),
-            empty_block(Edge::Return),
-        ]
+        Edge::Goto(1)
     };
+    let b1_edge = if split { Edge::Goto(3) } else { Edge::Goto(2) };
+    let blocks = vec![
+        empty_block(b0_edge),
+        empty_block(b1_edge),
+        empty_block(Edge::Goto(3)),
+        empty_block(Edge::Return),
+    ];
     let input = Input {
         source_len: 1,
         types: vec![TypeClass::LexicalResource],
