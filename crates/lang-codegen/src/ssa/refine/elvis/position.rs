@@ -7,9 +7,9 @@ use lang_frontend::{
         BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind,
     },
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, NominalKind,
-        ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
+        UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -124,8 +124,7 @@ pub(super) fn expr_body_position(
     expr: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
-    if interpolation_operand(inputs, expr, expression)
-        || condition_value(inputs, expr, expression)
+    if interpolation_operand(inputs, expr, expression) || condition_value(inputs, expr, expression)
     {
         return true;
     }
@@ -145,7 +144,8 @@ pub(super) fn expr_body_position(
         }) => {
             condition_value(inputs, *condition, expression)
                 || control_branch_value(inputs, *then_branch, expression)
-                || else_branch.is_some_and(|branch| control_branch_value(inputs, branch, expression))
+                || else_branch
+                    .is_some_and(|branch| control_branch_value(inputs, branch, expression))
         }
         Some(Expression::When {
             subject, entries, ..
@@ -168,13 +168,15 @@ fn control_branch_value(
     let ast = inputs.parsed.ast();
     match ast.statements().get(branch).map(|node| node.payload()) {
         Ok(Statement::ControlBody { elements } | Statement::Block { elements }) => {
-            elements.last().is_some_and(|last| match ast.statements().get(*last).map(|n| n.payload()) {
-                Ok(Statement::Expression { expression: value }) => {
-                    *value == expression
-                        || call_argument(inputs, *value, expression)
-                        || expr_body_position(inputs, *value, expression)
+            elements.last().is_some_and(|last| {
+                match ast.statements().get(*last).map(|n| n.payload()) {
+                    Ok(Statement::Expression { expression: value }) => {
+                        *value == expression
+                            || call_argument(inputs, *value, expression)
+                            || expr_body_position(inputs, *value, expression)
+                    }
+                    _ => false,
                 }
-                _ => false,
             })
         }
         Ok(Statement::Expression { expression: value }) => {
@@ -661,19 +663,21 @@ fn pure_copyable_read(inputs: &RefineInputs<'_>, mut expr: ExpressionId, depth: 
     }
     match ast.expressions().get(expr).map(|node| node.payload()) {
         Ok(Expression::Literal(_) | Expression::Name) => true,
-        Ok(Expression::Member { .. }) => inputs
-            .typed
-            .aggregate_projection(at(expr))
-            .is_some_and(|projection| {
-                projection.kind() == UnitAggregateProjectionKind::Field
-                    && inputs.concrete(projection.ty()) == Some(ty)
-                    && matches!(
-                        projection.receiver(),
-                        UnitAggregateProjectionReceiver::Expression(receiver)
-                            if receiver.source_unit() == inputs.source_unit
-                                && pure_copyable_read(inputs, receiver.expression(), depth + 1)
-                    )
-            }),
+        Ok(Expression::Member { .. }) => {
+            inputs
+                .typed
+                .aggregate_projection(at(expr))
+                .is_some_and(|projection| {
+                    projection.kind() == UnitAggregateProjectionKind::Field
+                        && inputs.concrete(projection.ty()) == Some(ty)
+                        && matches!(
+                            projection.receiver(),
+                            UnitAggregateProjectionReceiver::Expression(receiver)
+                                if receiver.source_unit() == inputs.source_unit
+                                    && pure_copyable_read(inputs, receiver.expression(), depth + 1)
+                        )
+                })
+        }
         Ok(Expression::Prefix {
             operator: PrefixOperator::Plus | PrefixOperator::Minus | PrefixOperator::Not,
             operand,
