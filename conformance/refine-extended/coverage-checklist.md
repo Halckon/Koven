@@ -86,4 +86,19 @@ lang-frontend、lang-codegen、lang-cli 的 all-target Clippy（`-D warnings`）
 
 A、B 各有专属 target/build，38 项不重复累加到旧树证据；不能据此核销 Compatibility 退役。
 
+### 后续组合探针（仅测试、待运行）
+
+本地测试候选 `8bf3e778`，不进入前述交付候选。以下七项仅列出预期断言，尚未观察入口行为、
+Refine 路由或退役证据；各用例均准备单文件与 Project 入口。
+
+| 测试选择器 | 待核对的预期 |
+| --- | --- |
+| `map_borrowed_string_binary_membership_retains_key_and_named_map` | 借用 String 键的二元对照：`in` / `!in` 命中与未命中，调用后键和具名 Map 仍可用，精确输出 `present / missing / 1`。 |
+| `map_borrowed_string_when_membership_retains_key_and_named_map` | 相同输入与输出，用 `when` 选择器核对键借用与具名 Map 生命周期，不从二元对照推定后端行为。 |
+| `binary_membership_reads_guarded_nullable_range_values` | 已判非空的可空 Range 右值参与二元成员判断，命中和未命中；空值不执行判断，预期 `true / false / absent`。 |
+| `when_membership_reads_guarded_nullable_range_values` | 同样的右值判空和输出，改用 `when` 选择器；不同于此前的可空主体。 |
+| `when_range_endpoint_result_propagates_original_error_before_any_later_effect` | 下界 `?` 传播原 `Err(71)`，失败时不求上界、不执行尾部；较早匹配分支不求两端，正常命中与未命中保留完整输出。 |
+| `mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges` | 0/2/4 轮对照，外层不变 owner 在循环后可读，每轮新 carrier 在正常回边和 `continue` 上按保留/转移的实际路径各清理一次。 |
+| `mixed_loop_continue_cannot_reuse_a_consumed_outer_owner` | 将外层 owner 移交后立即在 `continue` 分支读取；预期 `L0131` 精确指向注入读取的源码及字节跨度，不拿循环后读取代替。 |
+
 每项记负责人、原始源码/选择器、候选 SHA、入口、路由、SSA 和原样行为，按证据分层核销。复用同合同证据，只有相关源码、实际入口或最终合流变化才补定向验证。未运行、失败或取消不能记通过。
