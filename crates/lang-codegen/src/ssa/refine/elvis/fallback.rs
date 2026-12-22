@@ -26,6 +26,73 @@ pub(super) fn scalar_binary_fallback(
         )
     }
 
+    fn branch_ok(
+        inputs: &RefineInputs<'_>,
+        branch: lang_frontend::ast::StatementId,
+        expected: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        match ast.statements().get(branch).ok().map(|n| n.payload()) {
+            Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                operand_ok(inputs, *expression, expected, depth)
+            }
+            Some(
+                lang_frontend::parser::Statement::ControlBody { elements }
+                | lang_frontend::parser::Statement::Block { elements },
+            ) if !elements.is_empty() => {
+                let (last, leading) = elements.split_last().expect("non-empty");
+                if leading.is_empty() {
+                    return match ast.statements().get(*last).ok().map(|n| n.payload()) {
+                        Some(lang_frontend::parser::Statement::Block { .. }) => {
+                            branch_ok(inputs, *last, expected, depth + 1)
+                        }
+                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                            operand_ok(inputs, *expression, expected, depth)
+                        }
+                        _ => false,
+                    };
+                }
+                let leading_ok = leading.iter().all(|stmt| {
+                    let Some(lang_frontend::parser::Statement::LocalVariable { declaration }) =
+                        ast.statements().get(*stmt).ok().map(|n| n.payload())
+                    else {
+                        return false;
+                    };
+                    let Some(lang_frontend::parser::Item::Variable {
+                        kind: lang_frontend::parser::VariableKind::Val,
+                        initializer,
+                        ..
+                    }) = ast.items().get(*declaration).ok().map(|n| n.payload())
+                    else {
+                        return false;
+                    };
+                    let init_id = UnitExpressionId::new(inputs.source_unit, *initializer);
+                    let Some(init_ty) = inputs
+                        .typed
+                        .expression_type(init_id)
+                        .and_then(|t| inputs.concrete(t))
+                    else {
+                        return false;
+                    };
+                    inputs.typed.copyability(init_ty)
+                        == lang_frontend::type_checking::Copyability::Copyable
+                        && operand_ok(inputs, *initializer, init_ty, depth + 1)
+                });
+                leading_ok
+                    && matches!(
+                        ast.statements().get(*last).ok().map(|n| n.payload()),
+                        Some(lang_frontend::parser::Statement::Expression { expression })
+                            if operand_ok(inputs, *expression, expected, depth)
+                    )
+            }
+            _ => false,
+        }
+    }
+
     fn operand_ok(
         inputs: &RefineInputs<'_>,
         expression: ExpressionId,
@@ -204,24 +271,6 @@ pub(super) fn scalar_binary_fallback(
                     ) || boolean_fallback(inputs, root, cond_ty)
                         || super::position::copyable_construction_fallback(inputs, root, cond_ty)
                 };
-                let branch_tail =
-                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
-                        Some(
-                            lang_frontend::parser::Statement::ControlBody { elements }
-                            | lang_frontend::parser::Statement::Block { elements },
-                        ) if elements.len() == 1 => {
-                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
-                                Some(lang_frontend::parser::Statement::Expression {
-                                    expression,
-                                }) => Some(*expression),
-                                _ => None,
-                            }
-                        }
-                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                            Some(*expression)
-                        }
-                        _ => None,
-                    };
                 matches!(
                     inputs.typed.types().get(cond_ty),
                     Some(UnitTypeKind::Builtin(
@@ -229,10 +278,8 @@ pub(super) fn scalar_binary_fallback(
                     ))
                 ) && inputs.typed.expression_falls_through(cond_id) == Some(true)
                     && cond_simple
-                    && branch_tail(*then_branch)
-                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
-                    && branch_tail(*else_branch)
-                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                    && branch_ok(inputs, *then_branch, expected, depth + 1)
+                    && branch_ok(inputs, *else_branch, expected, depth + 1)
             }
             Some(Expression::When {
                 subject, entries, ..
@@ -305,29 +352,10 @@ pub(super) fn scalar_binary_fallback(
                     }
                     _ => false,
                 };
-                let branch_tail =
-                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
-                        Some(
-                            lang_frontend::parser::Statement::ControlBody { elements }
-                            | lang_frontend::parser::Statement::Block { elements },
-                        ) if elements.len() == 1 => {
-                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
-                                Some(lang_frontend::parser::Statement::Expression {
-                                    expression,
-                                }) => Some(*expression),
-                                _ => None,
-                            }
-                        }
-                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                            Some(*expression)
-                        }
-                        _ => None,
-                    };
                 entries.iter().all(|entry| {
                     (entry.else_span.is_some()
                         || (!entry.conditions.is_empty() && entry.conditions.iter().all(cond_ok)))
-                        && branch_tail(entry.body)
-                            .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                        && branch_ok(inputs, entry.body, expected, depth + 1)
                 })
             }
             _ => false,

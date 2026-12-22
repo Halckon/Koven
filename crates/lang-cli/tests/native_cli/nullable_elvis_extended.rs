@@ -742,3 +742,40 @@ ok!
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_if_and_when_block_val_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIfBlockVal(x: Int?, flag: Boolean, k: Int): Int = x ?: if (flag) {
+    val t = k + 1
+    t * 2
+} else {
+    0
+}
+
+fun pickWhenBlockVal(x: Int?, k: Int): Int = x ?: when (k) {
+    0 -> {
+        val base = 10
+        base + 5
+    }
+    else -> 1
+}
+
+fun main(): Unit {
+    println(pickIfBlockVal(null, true, 3).toString())
+    println(pickIfBlockVal(null, false, 3).toString())
+    println(pickIfBlockVal(9, true, 3).toString())
+    println(pickWhenBlockVal(null, 0).toString())
+    println(pickWhenBlockVal(null, 2).toString())
+    println(pickWhenBlockVal(4, 0).toString())
+}
+"#,
+        b"8
+0
+9
+15
+1
+4
+",
+    );
+}
