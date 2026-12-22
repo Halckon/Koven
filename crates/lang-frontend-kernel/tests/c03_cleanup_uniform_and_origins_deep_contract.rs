@@ -15,7 +15,9 @@ fn rid(block: usize, init_index: usize) -> ResourceId {
     ResourceId { block, init_index }
 }
 use lang_frontend_kernel::graph;
-use lang_frontend_kernel::input::{Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass};
+use lang_frontend_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use lang_frontend_kernel::ownership::analyze;
 
 fn sp(start: usize, end: usize) -> Span {
@@ -106,7 +108,8 @@ fn c03_conditional_single_init_diamond_yields_if_owned_and_rejects_uniform() {
             },
         ],
     };
-    let checked = analyze(graph::validate(input).expect("valid")).expect("checked conditional diamond");
+    let checked =
+        analyze(graph::validate(input).expect("valid")).expect("checked conditional diamond");
 
     assert!(matches!(
         uniform_returns(&checked),
@@ -171,7 +174,8 @@ fn c03_two_init_sites_diamond_tracks_both_origins_and_rejects_uniform_and_condit
             },
         ],
     };
-    let checked = analyze(graph::validate(input).expect("valid")).expect("checked two-init diamond");
+    let checked =
+        analyze(graph::validate(input).expect("valid")).expect("checked two-init diamond");
 
     assert!(matches!(
         uniform_returns(&checked),

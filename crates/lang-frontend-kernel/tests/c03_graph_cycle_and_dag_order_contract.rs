@@ -5,7 +5,9 @@
 
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::graph;
-use lang_frontend_kernel::input::{Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass};
+use lang_frontend_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 use lang_frontend_kernel::ownership::check_flow;
 
 fn sp(start: usize, end: usize) -> Span {

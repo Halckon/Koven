@@ -112,10 +112,7 @@ fn f02_transfer_and_bind_own_enforce_ownership_and_scoped_target_rules() {
             span: sp(0, 20),
         }],
     };
-    assert!(matches!(
-        check_flow(bad_bind_own),
-        Err(Failure::Invalid(_))
-    ));
+    assert!(matches!(check_flow(bad_bind_own), Err(Failure::Invalid(_))));
 }
 
 #[test]

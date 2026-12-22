@@ -150,8 +150,8 @@ fn f02_receiver_invalid_precedes_unsupported_and_rejects_element_or_bad_return_o
 #[test]
 fn f02_field_reborrow_permutation_ampersand_and_own_parent_fail_closed() {
     let root_span = sp(10, 13);
-    let make_input = |root: ReborrowRoot, root_ty_class: TypeClass, amp: Option<Span>| {
-        ReborrowInput {
+    let make_input =
+        |root: ReborrowRoot, root_ty_class: TypeClass, amp: Option<Span>| ReborrowInput {
             source_len: 100,
             types: vec![root_ty_class, TypeClass::Copyable],
             root,
@@ -187,8 +187,7 @@ fn f02_field_reborrow_permutation_ampersand_and_own_parent_fail_closed() {
                     ampersand: None,
                 },
             ],
-        }
-    };
+        };
 
     let local_root = ReborrowRoot::LocalOwner {
         ty: 0,

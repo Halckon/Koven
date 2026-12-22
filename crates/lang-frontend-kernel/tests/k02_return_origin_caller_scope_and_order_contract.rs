@@ -141,8 +141,14 @@ fn k02_caller_reversed_order_tracks_selected_source_and_reports_l0135_l0131() {
         .expect("valid caller trace")
         .collect();
     assert_eq!(diags.len(), 2);
-    assert_eq!((diags[0].code, diags[0].local, diags[0].origin), ("L0135", 0, sp(85, 90)));
-    assert_eq!((diags[1].code, diags[1].local, diags[1].origin), ("L0131", 1, sp(100, 104)));
+    assert_eq!(
+        (diags[0].code, diags[0].local, diags[0].origin),
+        ("L0135", 0, sp(85, 90))
+    );
+    assert_eq!(
+        (diags[1].code, diags[1].local, diags[1].origin),
+        ("L0131", 1, sp(100, 104))
+    );
 }
 
 #[test]

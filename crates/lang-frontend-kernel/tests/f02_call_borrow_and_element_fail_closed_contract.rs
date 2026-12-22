@@ -94,10 +94,7 @@ fn f02_call_unit_invalid_callee_and_reserved_receiver_mode_fail_closed() {
             span: sp(0, 20),
         }],
     };
-    assert!(matches!(
-        check_flow(bad_reserved),
-        Err(Failure::Invalid(_))
-    ));
+    assert!(matches!(check_flow(bad_reserved), Err(Failure::Invalid(_))));
 }
 
 #[test]
@@ -284,8 +281,5 @@ fn f02_replace_from_type_mismatch_and_immutable_target_fail_closed() {
             span: sp(0, 28),
         }],
     };
-    assert!(matches!(
-        check_flow(immut_target),
-        Err(Failure::Invalid(_))
-    ));
+    assert!(matches!(check_flow(immut_target), Err(Failure::Invalid(_))));
 }
