@@ -1,0 +1,142 @@
+//! Kani bounded verification harnesses for `field_values` partial-move rejection,
+//! Copyable field idempotence, and first-transfer origin preservation (ADR-0050 Phase A).
+use super::{FieldValueConflict, step_field_value_use};
+use crate::input::{Span, TypeClass};
+
+fn any_resolved_type_class() -> TypeClass {
+    match kani::any::<u8>() % 3 {
+        0 => TypeClass::Copyable,
+        1 => TypeClass::PureMoveOnly,
+        _ => TypeClass::LexicalResource,
+    }
+}
+
+fn any_use_kind(field_span: Span) -> Option<(TypeClass, Span)> {
+    if kani::any::<bool>() {
+        None
+    } else {
+        Some((any_resolved_type_class(), field_span))
+    }
+}
+
+#[kani::proof]
+fn field_values_l0132_recovery_and_copyable_field_idempotence() {
+    let f1_span = Span { start: 2, end: 4 };
+    let f2_span = Span { start: 5, end: 7 };
+    let f3_span = Span { start: 8, end: 10 };
+
+    let u1_span = Span { start: 20, end: 22 };
+    let u2_span = Span { start: 30, end: 32 };
+    let u3_span = Span { start: 40, end: 42 };
+
+    let u1 = any_use_kind(f1_span);
+    let u2 = any_use_kind(f2_span);
+    let u3 = any_use_kind(f3_span);
+
+    let mut transferred = None;
+
+    let r1 = step_field_value_use(u1, u1_span, &mut transferred);
+    match u1 {
+        None => {
+            assert!(r1.is_none());
+            assert!(transferred == Some(u1_span));
+        }
+        Some((TypeClass::Copyable, _)) => {
+            assert!(r1.is_none());
+            assert!(transferred.is_none());
+        }
+        Some((_, f_span)) => {
+            // 非法部分移出返回 L0132，且不消费根。
+            assert!(r1 == Some(FieldValueConflict::PartialMove(f_span)));
+            assert!(transferred.is_none());
+        }
+    }
+
+    let before_u2 = transferred;
+    let r2 = step_field_value_use(u2, u2_span, &mut transferred);
+    if let Some(origin) = before_u2 {
+        assert!(r2 == Some(FieldValueConflict::AlreadyTransferred(origin)));
+        assert!(transferred == Some(origin));
+    } else {
+        match u2 {
+            None => {
+                assert!(r2.is_none());
+                assert!(transferred == Some(u2_span));
+            }
+            Some((TypeClass::Copyable, _)) => {
+                assert!(r2.is_none());
+                assert!(transferred.is_none());
+            }
+            Some((_, f_span)) => {
+                assert!(r2 == Some(FieldValueConflict::PartialMove(f_span)));
+                assert!(transferred.is_none());
+            }
+        }
+    }
+
+    let before_u3 = transferred;
+    let r3 = step_field_value_use(u3, u3_span, &mut transferred);
+    if let Some(origin) = before_u3 {
+        assert!(r3 == Some(FieldValueConflict::AlreadyTransferred(origin)));
+        assert!(transferred == Some(origin));
+    } else {
+        match u3 {
+            None => {
+                assert!(r3.is_none());
+                assert!(transferred == Some(u3_span));
+            }
+            Some((TypeClass::Copyable, _)) => {
+                assert!(r3.is_none());
+                assert!(transferred.is_none());
+            }
+            Some((_, f_span)) => {
+                assert!(r3 == Some(FieldValueConflict::PartialMove(f_span)));
+                assert!(transferred.is_none());
+            }
+        }
+    }
+}
+
+#[kani::proof]
+fn field_values_outcome_conservation_over_three_uses() {
+    let uses = [
+        (
+            any_use_kind(Span { start: 1, end: 2 }),
+            Span { start: 10, end: 12 },
+        ),
+        (
+            any_use_kind(Span { start: 3, end: 4 }),
+            Span { start: 20, end: 22 },
+        ),
+        (
+            any_use_kind(Span { start: 5, end: 6 }),
+            Span { start: 30, end: 32 },
+        ),
+    ];
+
+    let mut transferred = None;
+    let mut rejected_count: usize = 0;
+    let mut whole_moves: usize = 0;
+
+    let mut i = 0;
+    while i < 3 {
+        let (kind, span) = uses[i];
+        if kind.is_none() {
+            whole_moves += 1;
+        }
+        if step_field_value_use(kind, span, &mut transferred).is_some() {
+            rejected_count += 1;
+        }
+        i += 1;
+    }
+
+    if rejected_count == 0 {
+        // 无拒绝时，整值交付至多一次，且 transferred 状态与整值交付严格等价。
+        assert!(whole_moves <= 1);
+        assert!(transferred.is_some() == (whole_moves == 1));
+    }
+    if whole_moves >= 2 {
+        // 同一 MoveOnly 根在直线流中不可能被无错整值交付两次。
+        assert!(rejected_count >= 1);
+    }
+}
