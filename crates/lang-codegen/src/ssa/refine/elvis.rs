@@ -424,28 +424,15 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                     )
                     && !argument.crosses_thread()
                     && {
-                        let is_scalar = |target| {
-                            types.get(target).is_some_and(|kind| {
-                                matches!(kind,
-                                UnitTypeKind::Builtin(builtin)
-                                    if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                                        || crate::ssa::lowering_support::is_integer_builtin(*builtin)
-                                        || crate::ssa::lowering_support::is_float_builtin(*builtin))
-                            })
-                        };
-                        let actual_ty = inputs
-                            .typed
-                            .expression_type(expression)
-                            .and_then(|actual_ty| inputs.concrete(actual_ty));
+                        let is_scalar = |t| matches!(types.get(t), Some(UnitTypeKind::Builtin(b))
+                            if matches!(b, BuiltinType::Boolean | BuiltinType::Char)
+                                || crate::ssa::lowering_support::is_integer_builtin(*b)
+                                || crate::ssa::lowering_support::is_float_builtin(*b));
+                        let actual_ty = inputs.typed.expression_type(expression)
+                            .and_then(|a| inputs.concrete(a));
                         match types.get(ty) {
-                            Some(UnitTypeKind::Nullable(inner)) => {
-                                is_scalar(*inner)
-                                    && actual_ty.is_some_and(|actual_ty| {
-                                        actual_ty == ty
-                                            || actual_ty == *inner
-                                            || is_null_only(inputs, actual_ty)
-                                    })
-                            }
+                            Some(UnitTypeKind::Nullable(inner)) => is_scalar(*inner)
+                                && actual_ty.is_some_and(|a| a == ty || a == *inner || is_null_only(inputs, a)),
                             _ => is_scalar(ty) && actual_ty == Some(ty),
                         }
                     }
