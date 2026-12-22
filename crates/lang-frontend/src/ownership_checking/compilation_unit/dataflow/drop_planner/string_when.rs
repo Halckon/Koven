@@ -124,7 +124,7 @@ impl DropPlanner<'_, '_> {
                     Expression::Binary {
                         operator: crate::parser::BinaryOperator::Add,
                         ..
-                    } if !nullable && self.is_plain_string_literal_concat(candidate)? => {
+                    } if self.is_plain_string_literal_concat(candidate)? => {
                         StringWhenCandidate::Literal(candidate)
                     }
                     _ => return Ok(None),

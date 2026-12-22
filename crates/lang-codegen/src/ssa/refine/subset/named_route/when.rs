@@ -600,9 +600,7 @@ impl Checker<'_, '_> {
             Expression::Binary {
                 operator: lang_frontend::parser::BinaryOperator::Add,
                 ..
-            } => !nullable
-                && self.is_plain_string_literal_concat(expression)
-                && self.expression(expression),
+            } => self.is_plain_string_literal_concat(expression) && self.expression(expression),
             _ => false,
         }
     }

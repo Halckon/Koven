@@ -564,3 +564,28 @@ fun main(): Unit {
         b"ab\nc\nhello\n0 1 1 1\n",
     );
 }
+
+/// SPEC-1198 (N02)：可空 `String?` 主体 `when` 同样支持纯字面量 `+` 拼接临时候选，并可与 `null` / 共享形参 / 非空分支窄化混用。
+#[test]
+fn nullable_string_when_supports_literal_concat_candidates() {
+    assert_both_entries(
+        r#"
+fun take(s: String): Int = if (s == "z") 9 else 4
+
+fun tag(s: String?, expected: String): Int = when (s) {
+    null -> 0
+    "a" + "b" -> 1
+    ("c" + "d") + "e" -> 2
+    expected -> 3
+    else -> take(s)
+}
+
+fun main(): Unit {
+    val key = "item-k".clone()
+    println("${tag(null, key)} ${tag("ab", key)} ${tag("cde", key)} ${tag("item-k", key)} ${tag("z", key)} ${tag("other", key)}")
+    println(key)
+}
+"#,
+        b"0 1 2 3 9 4\nitem-k\n",
+    );
+}
