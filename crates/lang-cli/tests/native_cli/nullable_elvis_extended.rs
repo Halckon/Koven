@@ -391,3 +391,47 @@ true
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_in_var_assignment_and_arg_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeWord(k: Int): String? = if (k > 0) "ok" else null
+
+fun wrap(s: String): String = "[${s}]"
+
+fun assignDirect(k: Int): String {
+    var s = "init"
+    s = maybeWord(k) ?: "no"
+    return s
+}
+
+fun assignCallArg(k: Int): String {
+    var out = ""
+    out = wrap(maybeWord(k) ?: "none")
+    return out
+}
+
+fun assignInterp(k: Int): String {
+    var out = ""
+    out = "v=${maybeWord(k) ?: "empty"}"
+    return out
+}
+
+fun main(): Unit {
+    println(assignDirect(1))
+    println(assignDirect(0))
+    println(assignCallArg(1))
+    println(assignCallArg(0))
+    println(assignInterp(1))
+    println(assignInterp(0))
+}
+"#,
+        b"ok
+no
+[ok]
+[none]
+v=ok
+v=empty
+",
+    );
+}

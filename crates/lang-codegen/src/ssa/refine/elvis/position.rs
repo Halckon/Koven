@@ -74,6 +74,20 @@ fn statement_value(
                     || interpolation_operand(inputs, *value, expression)
             }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
+            Ok(Expression::Assignment {
+                target,
+                operator: lang_frontend::parser::AssignmentOperator::Assign,
+                value,
+                ..
+            }) if ast
+                .expressions()
+                .get(*target)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
+            {
+                *value == expression
+                    || call_argument(inputs, *value, expression)
+                    || interpolation_operand(inputs, *value, expression)
+            }
             Ok(Expression::If {
                 condition,
                 then_branch,
