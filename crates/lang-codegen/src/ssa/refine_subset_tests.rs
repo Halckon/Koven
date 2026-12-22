@@ -35,6 +35,7 @@ mod result_error_field;
 mod result_nullable_string_payload;
 mod routing;
 mod scalar;
+mod shared_print_scalar_return;
 
 use routing::route;
 

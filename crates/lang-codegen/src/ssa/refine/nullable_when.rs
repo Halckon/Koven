@@ -533,6 +533,7 @@ pub(super) struct StringWhenBorrow {
     pub(super) symbol: UnitSymbolId,
     pub(super) inner: UnitTypeId,
     pub(super) arguments: Vec<UnitExpressionId>,
+    pub(super) narrowed_arms: Vec<usize>,
 }
 
 impl RefineInputs<'_> {
@@ -543,7 +544,6 @@ impl RefineInputs<'_> {
         subject: ExpressionId,
         entries: &[WhenEntry],
     ) -> Option<StringWhenBorrow> {
-        let arm = entries.last().filter(|entry| entry.else_span.is_some())?;
         let node = self.parsed.ast().expressions().get(subject).ok()?;
         if !matches!(node.payload(), Expression::Name) {
             return None;
@@ -563,72 +563,84 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
             return None;
         };
-        let null = entries
+        let (null_entry, null) = entries
             .iter()
-            .flat_map(|entry| &entry.conditions)
-            .find_map(|condition| {
-                let WhenCondition::Expression(candidate) = condition else {
-                    return None;
-                };
-                matches!(
-                    self.copyable_when_selector(*candidate),
-                    Some(CopyableWhenSelector::Null)
-                )
-                .then_some(*candidate)
+            .enumerate()
+            .find_map(|(entry_index, entry)| {
+                entry.conditions.iter().find_map(|condition| {
+                    let WhenCondition::Expression(candidate) = condition else {
+                        return None;
+                    };
+                    matches!(
+                        self.copyable_when_selector(*candidate),
+                        Some(CopyableWhenSelector::Null)
+                    )
+                    .then_some((entry_index, *candidate))
+                })
             })?;
         let index = self.drop_index?;
         let ast = self.parsed.ast();
-        let statements = match ast.statements().get(arm.body).ok()?.payload() {
-            Statement::ControlBody { elements } => elements.as_slice(),
-            _ => std::slice::from_ref(&arm.body),
-        };
-        let ungroup =
-            |expr| crate::ssa::borrow_result_support::ungroup(self.parsed, expr, arm.span).ok();
         let mut arguments = Vec::new();
-        for &statement in statements {
-            let Statement::Expression { expression } =
-                ast.statements().get(statement).ok()?.payload()
-            else {
-                continue;
-            };
-            // Do not admit uses from a callback or an independently guarded nested arm.
-            let mut call = ungroup(*expression)?;
-            if let Expression::Return {
-                value: Some(value), ..
-            } = ast.expressions().get(call).ok()?.payload()
-            {
-                call = ungroup(*value)?;
-            }
-            let call = UnitExpressionId::new(self.source_unit, call);
-            let Some(callee) = self.typed.call(call) else {
-                continue;
-            };
-            if callee.receiver().is_some()
-                || callee.result_source() != CallableResultSource::Owned
-                || !(matches!(callee.target(), UnitCallTarget::Declaration(_))
-                    || callee.prints_line())
-            {
+        let mut narrowed_arms = Vec::new();
+        for (arm_index, arm) in entries.iter().enumerate() {
+            if arm_index <= null_entry {
                 continue;
             }
-            let contracts = self.owned.call_argument_contracts();
-            for &row in index.argument_contract_rows(call, contracts) {
-                let contract = &contracts[row];
-                let argument = contract.argument();
-                if contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
-                    && contract.category() == ExpressionCategory::Place
-                    && !contract.crosses_thread()
-                    && self.concrete(contract.parameter_type()) == Some(inner)
-                    && let Some(fact) =
-                        index.fresh_non_null_use(argument, self.typed.non_null_uses())
-                    && fact.string_when_subject()
-                        == Some(UnitExpressionId::new(self.source_unit, subject))
-                    && fact.symbol() == symbol
-                    && fact.declared_type() == declared
-                    && self.concrete(fact.narrowed_type()) == Some(inner)
-                    && self.has_shared_call_place(call, argument, symbol, &[])
+            let statements = match ast.statements().get(arm.body).ok()?.payload() {
+                Statement::ControlBody { elements } => elements.as_slice(),
+                _ => std::slice::from_ref(&arm.body),
+            };
+            let ungroup =
+                |expr| crate::ssa::borrow_result_support::ungroup(self.parsed, expr, arm.span).ok();
+            let arm_start = arguments.len();
+            for &statement in statements {
+                let Statement::Expression { expression } =
+                    ast.statements().get(statement).ok()?.payload()
+                else {
+                    continue;
+                };
+                // Do not admit uses from a callback or an independently guarded nested arm.
+                let mut call = ungroup(*expression)?;
+                if let Expression::Return {
+                    value: Some(value), ..
+                } = ast.expressions().get(call).ok()?.payload()
                 {
-                    arguments.push(argument);
+                    call = ungroup(*value)?;
                 }
+                let call = UnitExpressionId::new(self.source_unit, call);
+                let Some(callee) = self.typed.call(call) else {
+                    continue;
+                };
+                if callee.receiver().is_some()
+                    || callee.result_source() != CallableResultSource::Owned
+                    || !(matches!(callee.target(), UnitCallTarget::Declaration(_))
+                        || callee.prints_line())
+                {
+                    continue;
+                }
+                let contracts = self.owned.call_argument_contracts();
+                for &row in index.argument_contract_rows(call, contracts) {
+                    let contract = &contracts[row];
+                    let argument = contract.argument();
+                    if contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan
+                        && contract.category() == ExpressionCategory::Place
+                        && !contract.crosses_thread()
+                        && self.concrete(contract.parameter_type()) == Some(inner)
+                        && let Some(fact) =
+                            index.fresh_non_null_use(argument, self.typed.non_null_uses())
+                        && fact.string_when_subject()
+                            == Some(UnitExpressionId::new(self.source_unit, subject))
+                        && fact.symbol() == symbol
+                        && fact.declared_type() == declared
+                        && self.concrete(fact.narrowed_type()) == Some(inner)
+                        && self.has_shared_call_place(call, argument, symbol, &[])
+                    {
+                        arguments.push(argument);
+                    }
+                }
+            }
+            if arguments.len() > arm_start {
+                narrowed_arms.push(arm_index);
             }
         }
         (!arguments.is_empty()).then_some(StringWhenBorrow {
@@ -636,6 +648,7 @@ impl RefineInputs<'_> {
             symbol,
             inner,
             arguments,
+            narrowed_arms,
         })
     }
 

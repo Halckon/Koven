@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1063 份）"]
+subgraph Garchive["已完成（archive，1068 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1069,6 +1069,11 @@ subgraph Garchive["已完成（archive，1063 份）"]
   S1206["S1206<br/>v2 return_origin::caller 求值顺序与 wrapper 作用域退出契约测试"]
   S1207["S1207<br/>v2 ownership::check_flow_in_evaluation_order 多替换与联合路径恢复契约测试"]
   S1208["S1208<br/>v2 return_origin 与 return_origin::caller 跨单元深化契约测试"]
+  S1209["S1209<br/>非空字符串 when 复用共享 String 形参候选"]
+  S1210["S1210<br/>非空字符串 when 支持纯字面量拼接候选"]
+  S1211["S1211<br/>可空 String? when 在非空值比较分支内窄化借用"]
+  S1212["S1212<br/>可空字符串 when 支持纯字面量拼接候选"]
+  S1213["S1213<br/>同步可变捕获 map 支持可复制纯标量 value class 返回值与 List&lt;T&gt; 生成"]
   S1214["S1214<br/>Copyable enum class 值类载荷的可空标量与浮点字段相等与 Equatable"]
   S1215["S1215<br/>泛型 value class 嵌套 nominal 字段的 Equatable 准入与运行时布局"]
   S1216["S1216<br/>Result 可空 Unit 载荷的 ? 传播"]
@@ -3771,6 +3776,11 @@ S1126 --> S1127
 | SPEC-1206 | archive | [1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md) |
 | SPEC-1207 | archive | [1207-v2-ownership-evaluation-order-advanced-contract.md](1207-v2-ownership-evaluation-order-advanced-contract.md) |
 | SPEC-1208 | archive | [1208-v2-return-origin-cross-unit-and-param-deep-contract.md](1208-v2-return-origin-cross-unit-and-param-deep-contract.md) |
+| SPEC-1209 | archive | [1209-v1-non-null-string-when-borrowed-candidate.md](1209-v1-non-null-string-when-borrowed-candidate.md) |
+| SPEC-1210 | archive | [1210-v1-non-null-string-when-literal-concat.md](1210-v1-non-null-string-when-literal-concat.md) |
+| SPEC-1211 | archive | [1211-v1-nullable-string-when-arm-narrowing.md](1211-v1-nullable-string-when-arm-narrowing.md) |
+| SPEC-1212 | archive | [1212-v1-nullable-string-when-literal-concat.md](1212-v1-nullable-string-when-literal-concat.md) |
+| SPEC-1213 | archive | [1213-v1-mutating-map-value-class-return.md](1213-v1-mutating-map-value-class-return.md) |
 | SPEC-1214 | archive | [1214-v1-copyable-enum-value-payload-nullable-fields.md](1214-v1-copyable-enum-value-payload-nullable-fields.md) |
 | SPEC-1215 | archive | [1215-v1-generic-value-class-nested-nominal-equatable.md](1215-v1-generic-value-class-nested-nominal-equatable.md) |
 | SPEC-1216 | archive | [1216-v1-result-nullable-unit-propagation.md](1216-v1-result-nullable-unit-propagation.md) |

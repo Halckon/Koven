@@ -294,15 +294,12 @@ fn check_unit_frontend_for<'a>(
     type_environment: &TypeEnvironment,
     intake: ResourceIntake<'_>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
-    if !crate::ownership_shadow::enabled() {
+    if !crate::ownership_shadow::any_enabled() {
         return check_unit_frontend_with(snapshot, type_environment, intake, None);
     }
-    let mut slot = None;
+    let mut slot = crate::ownership_shadow::ShadowSlot::default();
     let result = check_unit_frontend_with(snapshot, type_environment, intake, Some(&mut slot));
-    eprint!(
-        "{}",
-        crate::ownership_shadow::render(snapshot.sources(), &slot)
-    );
+    crate::ownership_shadow::emit_slot(snapshot.sources(), &slot);
     result
 }
 
@@ -388,21 +385,17 @@ fn check_typed_unit_once<'a>(
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
     intake: ResourceIntake<'_>,
-    shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
+    mut shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
     retry_display: bool,
 ) -> Result<CheckedAttempt<'a>, UnitBuildError> {
-    // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
-    // 未对照，而不是沿用已被替换的结果。
-    let shadow = shadow.map(|slot| {
-        *slot = None;
-        slot
-    });
+    // 先清空上次的结果，避免本次在所有权检查前失败或走常量分支时沿用旧结果。
+    if let Some(slot) = shadow.as_deref_mut() {
+        slot.clear();
+    }
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
-        // SPEC-0890：调用实参内未知成员等 deferred 根因只在 final admission 报出（如 L0080）。
-        // 已有主体诊断时仍运行该门，报告主体诊断与门新增的独立根因；门本身无法在 poisoned
-        // 主体上完成时，回退为原主体诊断，不把内部错误暴露给用户。
+        // SPEC-0890：已有主体诊断时仍运行 final admission 以报告新增根因；无法完成时回退原诊断。
         let diagnostics = match complete_compilation_unit_types(
             sources,
             &inputs,
@@ -440,15 +433,16 @@ fn check_typed_unit_once<'a>(
     // 影子对照须在所有权检查取走 typed 之前借用它算出内核结果。
     let shadow = shadow.map(|slot| {
         let user = crate::standard_sources::user_source_ids(sources, &inputs);
-        let verdicts =
+        let verdicts = crate::ownership_shadow::enabled().then(|| {
             lang_frontend::ownership_checking::kernel_projection::shadow::kernel_verdicts(
                 sources,
                 &inputs,
                 names.names(),
                 &typed,
                 &user,
-            );
-        (verdicts, slot)
+            )
+        });
+        (user, verdicts, slot)
     });
     let outcome = analyze_final_basic_unit_ownership(
         sources,
@@ -487,7 +481,8 @@ fn finish_checked_unit<'a>(
     intake: ResourceIntake<'_>,
     retry_display: bool,
     shadow: Option<(
-        lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts,
+        Vec<SourceId>,
+        Option<lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts>,
         &mut crate::ownership_shadow::ShadowSlot,
     )>,
 ) -> Result<CheckedAttempt<'a>, UnitBuildError> {
@@ -500,8 +495,19 @@ fn finish_checked_unit<'a>(
                 .map(CheckedAttempt::Continue);
         }
     };
-    if let Some((verdicts, slot)) = shadow {
-        *slot = Some(verdicts.compare(owned.diagnostics()));
+    if let Some((user, verdicts, slot)) = shadow {
+        if let Some(verdicts) = verdicts {
+            slot.verdicts = Some(verdicts.compare(owned.diagnostics()));
+        }
+        crate::ownership_shadow::record_k02(
+            slot,
+            sources,
+            inputs,
+            names.names(),
+            typed.types(),
+            &user,
+            &owned,
+        );
     }
     if !owned.diagnostics().is_empty() {
         return Err(frontend_diagnostics(

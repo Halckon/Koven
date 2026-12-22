@@ -537,3 +537,110 @@ fn nullable_string_when_releases_dynamic_values_on_both_entries() {
     );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// SPEC-1209 (N02)：非空 `String` 主体 `when` 复用共享 `String` 形参候选（含临时主体只求值一次与 `else`）。
+#[test]
+fn non_null_string_when_reuses_shared_parameter_selectors() {
+    assert_both_entries(
+        r#"
+fun pick(k: Int): String {
+    println("pick ${k}")
+    return if (k == 0) "item-0" else "item-${k}"
+}
+fun classify(s: String, expected: String): Int = when (s) {
+    expected -> 1
+    "c" -> 2
+    else -> 3
+}
+fun checkTemp(k: Int, key: String): Unit {
+    when (pick(k)) {
+        "item-0", ((key)) -> println("match")
+        else -> println("miss")
+    }
+    println(key)
+}
+fun main(): Unit {
+    val key = "item-2".clone()
+    println("${classify("ab", "ab")} ${classify("c", "ab")} ${classify("z", "ab")}")
+    checkTemp(0, key)
+    checkTemp(2, key)
+    checkTemp(3, key)
+    println(key)
+}
+"#,
+        b"1 2 3\npick 0\nmatch\nitem-2\npick 2\nmatch\nitem-2\npick 3\nmiss\nitem-2\nitem-2\n",
+    );
+}
+
+/// SPEC-1210 (N02)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接临时候选。
+#[test]
+fn non_null_string_when_supports_literal_concat_candidates() {
+    assert_both_entries(
+        r#"
+fun tag(s: String, expected: String): Int = when (s) {
+    "a" + "b" -> 1
+    ("c" + "d") + "e" -> 2
+    expected -> 3
+    "f" -> 4
+    else -> 5
+}
+
+fun main(): Unit {
+    val key = "item-x".clone()
+    println("${tag("ab", key)} ${tag("cde", key)} ${tag("item-x", key)} ${tag("f", key)} ${tag("z", key)}")
+    println(key)
+}
+"#,
+        b"1 2 3 4 5\nitem-x\n",
+    );
+}
+
+/// SPEC-1211 (N02)：可空 `String?` 多分支 `when` 在 `null` 之后的值比较分支与 `else` 中均可窄化借用给普通调用。
+#[test]
+fn nullable_string_when_narrows_in_non_null_comparison_arms() {
+    assert_both_entries(
+        r#"
+fun take(s: String): Int {
+    println(s)
+    return 1
+}
+
+fun classify(x: String?): Int = when (x) {
+    null -> 0
+    "ab" -> take(x)
+    "c" -> take(x)
+    else -> take(x)
+}
+
+fun main(): Unit {
+    println("${classify(null)} ${classify("ab")} ${classify("c")} ${classify("hello")}")
+}
+"#,
+        b"ab\nc\nhello\n0 1 1 1\n",
+    );
+}
+
+/// SPEC-1212 (N02)：可空 `String?` 主体 `when` 同样支持纯字面量 `+` 拼接临时候选，并可与 `null` / 共享形参 / 非空分支窄化混用。
+#[test]
+fn nullable_string_when_supports_literal_concat_candidates() {
+    assert_both_entries(
+        r#"
+fun take(s: String): Int = if (s == "z") 9 else 4
+
+fun tag(s: String?, expected: String): Int = when (s) {
+    null -> 0
+    "a" + "b" -> 1
+    ("c" + "d") + "e" -> 2
+    expected -> 3
+    else -> take(s)
+}
+
+fun main(): Unit {
+    val key = "item-k".clone()
+    println("${tag(null, key)} ${tag("ab", key)} ${tag("cde", key)} ${tag("item-k", key)} ${tag("z", key)} ${tag("other", key)}")
+    println(key)
+}
+"#,
+        b"0 1 2 3 9 4\nitem-k\n",
+    );
+}

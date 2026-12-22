@@ -349,3 +349,7 @@ pub(super) fn check_sequence(op: &Op, held: &[Availability]) -> Result<(), Failu
     }
     Ok(())
 }
+
+#[cfg(kani)]
+#[path = "borrows_kani.rs"]
+mod borrows_kani;
