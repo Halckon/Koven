@@ -53,21 +53,30 @@ fn checked_order(input: &Input) -> Result<Vec<BlockId>, Failure> {
 // 因此单链也按长度收费，串联菱形在枚举或构造部分计划之前就会超限。
 const MAX_PATH_PREFIXES: usize = 4096;
 
+fn charge_block_prefixes(
+    id: BlockId,
+    edge: Edge,
+    paths: &mut [usize],
+    budget: usize,
+) -> Result<usize, Failure> {
+    let count = paths[id];
+    let remaining = budget.checked_sub(count).ok_or(Failure::Unsupported(
+        "cleanup exceeds the 4096 reachable path-prefix budget",
+    ))?;
+    for successor in edge.successors() {
+        // 每个前驱均已扣费，汇入单块的总数不会超过原始预算。
+        paths[successor] += count;
+    }
+    Ok(remaining)
+}
+
 fn check_profile(input: &Input, order: &[BlockId]) -> Result<(), Failure> {
     let mut paths = vec![0; input.blocks.len()];
     paths[input.entry] = 1;
     let mut budget = MAX_PATH_PREFIXES;
     for &id in order {
-        let count = paths[id];
-        budget = budget.checked_sub(count).ok_or(Failure::Unsupported(
-            "cleanup exceeds the 4096 reachable path-prefix budget",
-        ))?;
-        let block = &input.blocks[id];
-        check_effects(input, block)?;
-        for successor in block.edge.successors() {
-            // 每个前驱均已扣费，汇入单块的总数不会超过原始预算。
-            paths[successor] += count;
-        }
+        budget = charge_block_prefixes(id, input.blocks[id].edge, &mut paths, budget)?;
+        check_effects(input, &input.blocks[id])?;
     }
     Ok(())
 }

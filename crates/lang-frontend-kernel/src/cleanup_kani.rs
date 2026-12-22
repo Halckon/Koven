@@ -1,56 +1,50 @@
-//! Kani bounded verification harnesses for `cleanup::check_profile` path-prefix
-//! budget accounting and overflow safety (ADR-0050 Phase A).
-use super::{MAX_PATH_PREFIXES, check_profile};
-use crate::input::{Block, Edge, Input, Span, TypeClass};
-
-const SITE: Span = Span { start: 0, end: 1 };
-
-fn empty_block(edge: Edge) -> Block {
-    Block {
-        statements: Vec::new(),
-        edge,
-        span: SITE,
-    }
-}
+//! Kani bounded verification harnesses for `cleanup` path-prefix budget
+//! accounting and overflow safety (ADR-0050 Phase A).
+use super::{MAX_PATH_PREFIXES, charge_block_prefixes};
+use crate::input::Edge;
 
 #[kani::proof]
 fn cleanup_budget_checked_sub_never_underflows() {
     let count: usize = kani::any();
-    let mut budget = MAX_PATH_PREFIXES;
-    let res = budget.checked_sub(count);
+    let mut paths = [count];
+    let res = charge_block_prefixes(0, Edge::Return, &mut paths, MAX_PATH_PREFIXES);
     if count <= MAX_PATH_PREFIXES {
-        let remaining = res.expect("within budget");
+        let Ok(remaining) = res else {
+            unreachable!("within budget");
+        };
         assert!(remaining <= MAX_PATH_PREFIXES);
-        budget = remaining;
-        assert_eq!(budget + count, MAX_PATH_PREFIXES);
+        assert!(remaining + count == MAX_PATH_PREFIXES);
     } else {
-        assert!(res.is_none());
+        assert!(res.is_err());
     }
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(6)]
 fn cleanup_check_profile_diamond_and_branch_bounded() {
     let split: bool = kani::any();
-    let b0_edge = if split {
-        Edge::Branch(1, 2)
-    } else {
-        Edge::Goto(1)
-    };
-    let b1_edge = if split { Edge::Goto(3) } else { Edge::Goto(2) };
-    let blocks = vec![
-        empty_block(b0_edge),
-        empty_block(b1_edge),
-        empty_block(Edge::Goto(3)),
-        empty_block(Edge::Return),
+    let edges = [
+        if split {
+            Edge::Branch(1, 2)
+        } else {
+            Edge::Goto(1)
+        },
+        if split { Edge::Goto(3) } else { Edge::Goto(2) },
+        Edge::Goto(3),
+        Edge::Return,
     ];
-    let input = Input {
-        source_len: 1,
-        types: vec![TypeClass::LexicalResource],
-        locals: Vec::new(),
-        callees: Vec::new(),
-        entry: 0,
-        blocks,
+    let mut paths = [1usize, 0, 0, 0];
+    let mut budget = MAX_PATH_PREFIXES;
+    for id in 0..4 {
+        let Ok(next) = charge_block_prefixes(id, edges[id], &mut paths, budget) else {
+            unreachable!("4-block DAG fits within 4096 prefix budget");
+        };
+        budget = next;
+    }
+    let expected = if split {
+        MAX_PATH_PREFIXES - 5
+    } else {
+        MAX_PATH_PREFIXES - 4
     };
-    assert!(check_profile(&input, &[0, 1, 2, 3]).is_ok());
+    assert!(budget == expected);
 }
