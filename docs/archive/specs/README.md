@@ -1287,3 +1287,4 @@
 - [SPEC-1195](1195-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
+- [SPEC-1205](1205-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
