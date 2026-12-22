@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1043 份）"]
+subgraph Garchive["已完成（archive，1044 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1052,6 +1052,7 @@ subgraph Garchive["已完成（archive，1043 份）"]
   S1195["S1195<br/>非空字符串 when 复用共享 String 形参候选"]
   S1196["S1196<br/>非空字符串 when 支持纯字面量拼接候选"]
   S1197["S1197<br/>可空 String? when 在非空值比较分支内窄化借用"]
+  S1198["S1198<br/>可空字符串 when 支持纯字面量拼接候选"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3734,6 +3735,7 @@ S1126 --> S1127
 | SPEC-1195 | archive | [1195-v1-non-null-string-when-borrowed-candidate.md](1195-v1-non-null-string-when-borrowed-candidate.md) |
 | SPEC-1196 | archive | [1196-v1-non-null-string-when-literal-concat.md](1196-v1-non-null-string-when-literal-concat.md) |
 | SPEC-1197 | archive | [1197-v1-nullable-string-when-arm-narrowing.md](1197-v1-nullable-string-when-arm-narrowing.md) |
+| SPEC-1198 | archive | [1198-v1-nullable-string-when-literal-concat.md](1198-v1-nullable-string-when-literal-concat.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
