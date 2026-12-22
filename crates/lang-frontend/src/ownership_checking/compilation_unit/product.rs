@@ -985,6 +985,10 @@ impl CompilationUnitOwnership {
         &self.drops
     }
 
+    pub(in crate::ownership_checking) fn has_deferred_facts(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
     /// 返回源码/控制流顺序稳定的 `StaticSelf` Value receiver 条件析构事实。
     #[must_use]
     pub fn conditional_receiver_drops(&self) -> &[UnitConditionalReceiverDropFact] {

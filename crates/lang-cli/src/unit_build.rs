@@ -294,15 +294,23 @@ fn check_unit_frontend_for<'a>(
     type_environment: &TypeEnvironment,
     intake: ResourceIntake<'_>,
 ) -> Result<CheckedUnit<'a>, UnitBuildError> {
-    if !crate::ownership_shadow::enabled() {
+    if !crate::ownership_shadow::any_enabled() {
         return check_unit_frontend_with(snapshot, type_environment, intake, None);
     }
-    let mut slot = None;
+    let mut slot = crate::ownership_shadow::ShadowSlot::default();
     let result = check_unit_frontend_with(snapshot, type_environment, intake, Some(&mut slot));
-    eprint!(
-        "{}",
-        crate::ownership_shadow::render(snapshot.sources(), &slot)
-    );
+    if crate::ownership_shadow::enabled() {
+        eprint!(
+            "{}",
+            crate::ownership_shadow::render(snapshot.sources(), &slot.verdicts)
+        );
+    }
+    if crate::ownership_shadow::k02_enabled() {
+        eprint!(
+            "{}",
+            crate::ownership_shadow::render_k02(snapshot.sources(), &slot.k02)
+        );
+    }
     result
 }
 
@@ -394,7 +402,7 @@ fn check_typed_unit_once<'a>(
     // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
     // 未对照，而不是沿用已被替换的结果。
     let shadow = shadow.map(|slot| {
-        *slot = None;
+        slot.clear();
         slot
     });
     let sources = snapshot.sources();
@@ -440,15 +448,16 @@ fn check_typed_unit_once<'a>(
     // 影子对照须在所有权检查取走 typed 之前借用它算出内核结果。
     let shadow = shadow.map(|slot| {
         let user = crate::standard_sources::user_source_ids(sources, &inputs);
-        let verdicts =
+        let verdicts = crate::ownership_shadow::enabled().then(|| {
             lang_frontend::ownership_checking::kernel_projection::shadow::kernel_verdicts(
                 sources,
                 &inputs,
                 names.names(),
                 &typed,
                 &user,
-            );
-        (verdicts, slot)
+            )
+        });
+        (user, verdicts, slot)
     });
     let outcome = analyze_final_basic_unit_ownership(
         sources,
@@ -487,7 +496,8 @@ fn finish_checked_unit<'a>(
     intake: ResourceIntake<'_>,
     retry_display: bool,
     shadow: Option<(
-        lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts,
+        Vec<SourceId>,
+        Option<lang_frontend::ownership_checking::kernel_projection::shadow::KernelVerdicts>,
         &mut crate::ownership_shadow::ShadowSlot,
     )>,
 ) -> Result<CheckedAttempt<'a>, UnitBuildError> {
@@ -500,8 +510,22 @@ fn finish_checked_unit<'a>(
                 .map(CheckedAttempt::Continue);
         }
     };
-    if let Some((verdicts, slot)) = shadow {
-        *slot = Some(verdicts.compare(owned.diagnostics()));
+    if let Some((user, verdicts, slot)) = shadow {
+        if let Some(verdicts) = verdicts {
+            slot.verdicts = Some(verdicts.compare(owned.diagnostics()));
+        }
+        if crate::ownership_shadow::k02_enabled() {
+            slot.k02 = Some(
+                lang_frontend::ownership_checking::kernel_projection::shadow::k02::k02_shadow_compare(
+                    sources,
+                    inputs,
+                    names.names(),
+                    typed.types(),
+                    &user,
+                    &owned,
+                ),
+            );
+        }
     }
     if !owned.diagnostics().is_empty() {
         return Err(frontend_diagnostics(

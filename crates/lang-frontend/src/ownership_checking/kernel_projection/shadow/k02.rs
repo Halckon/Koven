@@ -29,11 +29,13 @@ pub enum K02Outcome {
     },
     /// 双方接受，且内核 `cleanup::dag_flags` 与前端公开 `UnitDropFact` 的具名释放身份和词法逆序一致。
     AgreeAcceptedAndCleanup {
-        /// 词法资源（`LexicalResource`）在返回处的逆声明序析构数量。
+        /// 词法资源（`LexicalResource`）在作用域离域、覆盖及返回处的析构数量。
         lexical_drops: usize,
         /// 纯移动（`PureMoveOnly`）槽的立即释放数量。
         immediate_releases: usize,
     },
+    /// 双方均接受本函数且内核 `dag_flags` 成功，但同编译单元存在其他函数报错或 deferred codegen facts 导致前端未产出公开 `drops()`。
+    AgreeAcceptedWithoutUnitDrops,
     /// 前端与内核对接受/拒绝的判定不一致。
     VerdictDiffers {
         /// 内核是否拒绝。
@@ -289,6 +291,10 @@ fn compare_projection(
         }
     };
 
+    if !owned.diagnostics().is_empty() || owned.has_deferred_facts() {
+        return K02Outcome::AgreeAcceptedWithoutUnitDrops;
+    }
+
     compare_cleanup(&projection, &plan, owned)
 }
 
@@ -358,20 +364,30 @@ fn compare_cleanup(
     owned: &CompilationUnitOwnership,
 ) -> K02Outcome {
     let entry = projection.input.entry;
-    let kernel_lexical: Vec<UnitSymbolId> = plan
-        .returns
-        .get(&entry)
-        .into_iter()
-        .flatten()
-        .filter_map(|slot| symbol_of(projection, slot.owner))
+    let mut lexical_events: Vec<(usize, UnitSymbolId)> = plan
+        .overwrites
+        .iter()
+        .chain(plan.storage_ends.iter())
+        .filter(|&(&(block, _), _)| block == entry)
+        .filter_map(|(&(_, stmt), slot)| symbol_of(projection, slot.owner).map(|sym| (stmt, sym)))
         .collect();
+    lexical_events.sort_by_key(|&(stmt, _)| stmt);
+    let mut kernel_lexical: Vec<UnitSymbolId> =
+        lexical_events.into_iter().map(|(_, sym)| sym).collect();
+    kernel_lexical.extend(
+        plan.returns
+            .get(&entry)
+            .into_iter()
+            .flatten()
+            .filter_map(|slot| symbol_of(projection, slot.owner)),
+    );
 
     let mut kernel_immediate: Vec<UnitSymbolId> = plan
         .immediate
-        .returns
-        .get(&entry)
-        .into_iter()
-        .flatten()
+        .overwrites
+        .values()
+        .chain(plan.immediate.storage_ends.values())
+        .chain(plan.immediate.returns.get(&entry).into_iter().flatten())
         .filter_map(|slot| symbol_of(projection, slot.owner))
         .collect();
     kernel_immediate.sort_unstable();
