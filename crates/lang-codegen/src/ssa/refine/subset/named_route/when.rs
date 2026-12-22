@@ -423,7 +423,6 @@ impl Checker<'_, '_> {
                 self.borrowed_cases.push(case);
             }
             if nullable_string
-                && entry.else_span.is_some()
                 && let Some(borrow) = self
                     .inputs
                     .string_when_else_borrow(self.ungrouped(subject), entries)

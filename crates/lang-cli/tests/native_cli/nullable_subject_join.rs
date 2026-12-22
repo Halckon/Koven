@@ -539,3 +539,28 @@ fun main(): Unit {
         b"1 2 3 4 5\nitem-x\n",
     );
 }
+
+/// SPEC-1197 (N02)：可空 `String?` 多分支 `when` 在 `null` 之后的值比较分支与 `else` 中均可窄化借用给普通调用。
+#[test]
+fn nullable_string_when_narrows_in_non_null_comparison_arms() {
+    assert_both_entries(
+        r#"
+fun take(s: String): Int {
+    println(s)
+    return 1
+}
+
+fun classify(x: String?): Int = when (x) {
+    null -> 0
+    "ab" -> take(x)
+    "c" -> take(x)
+    else -> take(x)
+}
+
+fun main(): Unit {
+    println("${classify(null)} ${classify("ab")} ${classify("c")} ${classify("hello")}")
+}
+"#,
+        b"ab\nc\nhello\n0 1 1 1\n",
+    );
+}
