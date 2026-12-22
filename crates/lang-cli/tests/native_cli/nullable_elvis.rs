@@ -958,3 +958,39 @@ fun main(): Unit {
         b"-1 3\n-2 4\n-3 5\n-4 6\n-5 7\n",
     );
 }
+
+#[test]
+fn initialized_local_nullable_scalars_accept_signed_literal_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun main() {
+    val lAbsent: Long? = null
+    val lZero: Long? = 0L
+    val dAbsent: Double? = null
+    val dPresent: Double? = 1.25
+    val fAbsent: Float? = null
+    val fPresent: Float? = 2.5f
+    val iAbsent: Int? = null
+    val iPresent: Int? = 7
+    println("${iAbsent ?: -3},${iPresent ?: -3},${lAbsent ?: -5L},${lZero ?: -5L}")
+    println("${dAbsent ?: -2.5},${dPresent ?: -2.5},${fAbsent ?: -1.5f},${fPresent ?: -1.5f}")
+}
+"#,
+        b"-3,7,-5,0\n-2.5,1.25,-1.5,2.5\n",
+    );
+}
+
+#[test]
+fn nullable_scalar_parameter_elvis_accepts_signed_literal_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun intOr(a: Int?): Int = a ?: -9
+fun longOr(a: Long?): Long = a ?: -12L
+fun doubleOr(a: Double?): Double = a ?: -3.5
+fun floatOr(a: Float?): Float = a ?: -1.25f
+fun main() {
+    println("${intOr(null)},${intOr(4)},${longOr(null)},${longOr(8L)}")
+    println("${doubleOr(null)},${doubleOr(0.5)},${floatOr(null)},${floatOr(2.0f)}")
+}
+"#,
+        b"-9,4,-12,8\n-3.5,0.5,-1.25,2.0\n",
+    );
+}

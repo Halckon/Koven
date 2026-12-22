@@ -319,9 +319,24 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> bool {
-        self.owned_local_result_success_value_class_with(
+        self.owned_local_result_value_class_with(
             operand,
             ty,
+            ResultCaseScope::Ok,
+            ResultCarrierRead::ActiveLocalValueWithInactiveString,
+        )
+    }
+
+    /// One concrete Copyable inline value-class snapshot from an active owned local Err.
+    pub(super) fn owned_local_result_error_value_class(
+        &self,
+        operand: UnitExpressionId,
+        ty: UnitTypeId,
+    ) -> bool {
+        self.owned_local_result_value_class_with(
+            operand,
+            ty,
+            ResultCaseScope::Err,
             ResultCarrierRead::ActiveLocalValueWithInactiveString,
         )
     }
@@ -333,26 +348,24 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> bool {
-        self.owned_local_result_success_value_class_with(
+        self.owned_local_result_value_class_with(
             operand,
             ty,
+            ResultCaseScope::Ok,
             ResultCarrierRead::ActiveCopyablePayload,
         )
     }
 
-    fn owned_local_result_success_value_class_with(
+    fn owned_local_result_value_class_with(
         &self,
         operand: UnitExpressionId,
         ty: UnitTypeId,
+        cases: ResultCaseScope,
         carrier_read: ResultCarrierRead,
     ) -> bool {
-        let Some((_, symbol)) = self.owned_result_payload_with(
-            operand,
-            ty,
-            Copyability::Copyable,
-            ResultCaseScope::Ok,
-            carrier_read,
-        ) else {
+        let Some((_, symbol)) =
+            self.owned_result_payload_with(operand, ty, Copyability::Copyable, cases, carrier_read)
+        else {
             return false;
         };
         let Some(UnitTypeKind::Nominal {
@@ -402,8 +415,17 @@ impl RefineInputs<'_> {
     ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
         let types = self.typed.types();
         // 载荷为具名类型，或 nullable String（判空经字段借用读取，见 SPEC-0945）。
-        if (!matches!(carrier_read, ResultCarrierRead::ExistingContract)
-            && (copyability != Copyability::Copyable || !matches!(cases, ResultCaseScope::Ok)))
+        let scope_ok = match carrier_read {
+            ResultCarrierRead::ExistingContract => true,
+            ResultCarrierRead::ActiveCopyablePayload => {
+                copyability == Copyability::Copyable && matches!(cases, ResultCaseScope::Ok)
+            }
+            ResultCarrierRead::ActiveLocalValueWithInactiveString => {
+                copyability == Copyability::Copyable
+                    && matches!(cases, ResultCaseScope::Ok | ResultCaseScope::Err)
+            }
+        };
+        if !scope_ok
             || operand.source_unit() != self.source_unit
             || !(matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
                 || self.is_nullable_string(ty))
@@ -439,14 +461,18 @@ impl RefineInputs<'_> {
             return None;
         };
         let carrier_copyability = self.typed.copyability(carrier);
-        // Only the C4 local-Ok snapshot accepts an inactive String here.
+        // Only the C4 local-Ok/Err snapshot accepts an inactive String here.
         // The C9 policy is reached solely by the explicit Copyable enum-field route.
+        let inactive = match cases {
+            ResultCaseScope::Ok | ResultCaseScope::Both => *error,
+            ResultCaseScope::Err => *success,
+        };
         let inactive_string = matches!(
             carrier_read,
             ResultCarrierRead::ActiveLocalValueWithInactiveString
         ) && carrier_copyability == Copyability::MoveOnly
             && matches!(
-                types.get(*error),
+                types.get(inactive),
                 Some(UnitTypeKind::Builtin(BuiltinType::String))
             );
         let admits_noncopyable_carrier =

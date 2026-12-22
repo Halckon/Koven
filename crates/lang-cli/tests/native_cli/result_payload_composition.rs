@@ -234,3 +234,212 @@ fn owned_result_value_class_success_does_not_leave_a_second_owner() {
         }
     }
 }
+
+#[test]
+fn result_with_nullable_copyable_value_class_and_enum_ok_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Score(val v: Int)
+enum class Color { Red, Green, Blue }
+
+fun getScore(k: Int): Result<Score?, Int> = when (k) {
+    0 -> Ok(null)
+    1 -> Ok(Score(1))
+    else -> Ok(Score(4))
+}
+
+fun getColor(k: Int): Result<Color?, Int> = when (k) {
+    0 -> Ok(null)
+    1 -> Ok(Color.Red)
+    else -> Err(9)
+}
+
+fun describeScore(r: Result<Score?, Int>): Int = when (r) {
+    is Ok -> when (r.success) {
+        null -> -1
+        Score(1) -> 10
+        else -> 20
+    }
+    is Err -> -9
+}
+
+fun describeColor(r: Result<Color?, Int>): Int = when (r) {
+    is Ok -> when (r.success) {
+        null -> 0
+        Color.Red, Color.Green -> 1
+        Color.Blue -> 2
+    }
+    is Err -> -9
+}
+
+fun main() {
+    println("${describeScore(getScore(0))},${describeScore(getScore(1))},${describeScore(getScore(2))}")
+    println("${describeColor(getColor(0))},${describeColor(getColor(1))},${describeColor(getColor(2))}")
+}
+"#,
+        b"-1,10,20\n0,1,-9\n",
+    );
+}
+
+#[test]
+fn copyable_elvis_right_propagates_result_and_short_circuits_when_present() {
+    super::assert_both_native_entries(
+        r#"fun fetch(flag: Boolean): Result<Int, String> {
+    println("fetch")
+    if (flag) return Ok(5)
+    return Err("boom")
+}
+
+fun resolve(a: Int?, flag: Boolean): Result<Int, String> {
+    val opt: Int? = a
+    val x = opt ?: fetch(flag)?
+    return Ok(x + 1)
+}
+
+fun main() {
+    val r0 = resolve(10, false)
+    when (r0) { is Ok -> println("ok:${r0.success}"); is Err -> println(r0.error) }
+    val r1 = resolve(null, true)
+    when (r1) { is Ok -> println("ok:${r1.success}"); is Err -> println(r1.error) }
+    val r2 = resolve(null, false)
+    when (r2) { is Ok -> println("ok:${r2.success}"); is Err -> println(r2.error) }
+}
+"#,
+        b"ok:11\nfetch\nok:6\nfetch\nboom\n",
+    );
+}
+
+#[test]
+fn result_copyable_scalar_and_unit_with_value_class_error_run_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun getDouble(flag: Boolean): Result<Double, ErrInfo> = if (flag) Ok(1.5) else Err(ErrInfo(7, 3))
+fun getBool(flag: Boolean): Result<Boolean, ErrInfo> = if (flag) Ok(true) else Err(ErrInfo(9, 1))
+fun getLong(flag: Boolean): Result<Long, ErrInfo> = if (flag) Ok(42L) else Err(ErrInfo(5, 2))
+fun noop() {}
+fun getUnit(flag: Boolean): Result<Unit, ErrInfo> = if (flag) Ok(noop()) else Err(ErrInfo(3, 4))
+
+fun main() {
+    val d = getDouble(false)
+    when (d) { is Ok -> println("d:${d.success}"); is Err -> { val e = d.error; println("d:${e.code}:${e.sub}") } }
+    val b = getBool(false)
+    when (b) { is Ok -> println("b:${b.success}"); is Err -> { val e = b.error; println("b:${e.code}:${e.sub}") } }
+    val l = getLong(true)
+    when (l) { is Ok -> println("l:${l.success}"); is Err -> { val e = l.error; println("l:${e.code}:${e.sub}") } }
+    val u = getUnit(false)
+    when (u) { is Ok -> println("u:ok"); is Err -> { val e = u.error; println("u:${e.code}:${e.sub}") } }
+}
+"#,
+        b"d:7:3\nb:9:1\nl:42\nu:3:4\n",
+    );
+}
+
+#[test]
+fn result_string_with_copyable_value_class_error_propagates_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun fetchText(flag: Boolean): Result<String, ErrInfo> =
+    if (flag) Ok("hi") else Err(ErrInfo(4, 2))
+
+fun wrapText(flag: Boolean): Result<String, ErrInfo> {
+    val s = fetchText(flag)?
+    return Ok("${s}!")
+}
+
+fun main() {
+    val a = wrapText(true)
+    when (a) { is Ok -> println(a.success); is Err -> println("${a.error.code}:${a.error.sub}") }
+    val b = wrapText(false)
+    when (b) { is Ok -> println(b.success); is Err -> println("${b.error.code}:${b.error.sub}") }
+}
+"#,
+        b"hi!\n4:2\n",
+    );
+}
+
+#[test]
+fn result_error_value_class_chained_projection_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class ErrInfo(val code: Int, val sub: Int)
+
+fun noop() {}
+
+fun fetchDouble(flag: Boolean): Result<Double, ErrInfo> =
+    if (flag) Ok(2.5) else Err(ErrInfo(7, 3))
+
+fun fetchUnit(flag: Boolean): Result<Unit, ErrInfo> =
+    if (flag) Ok(noop()) else Err(ErrInfo(5, 9))
+
+fun main() {
+    val a = fetchDouble(false)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("${a.error.code}:${a.error.sub}") }
+    val b = fetchUnit(false)
+    when (b) { is Ok -> println("ok"); is Err -> println("${b.error.code}:${b.error.sub}") }
+}
+"#,
+        b"7:3\n5:9\n",
+    );
+}
+
+#[test]
+fn result_nullable_copyable_nominal_propagates_and_safe_calls_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Pair(val x: Int, val y: Int)
+
+fun findPair(k: Int): Result<Pair?, Int> =
+    if (k > 0) Ok(Pair(k, k + 1)) else if (k == 0) Ok(null) else Err(9)
+
+fun readX(k: Int): Result<Int, Int> {
+    val p = findPair(k)?
+    return Ok(p?.x ?: -1)
+}
+
+fun main() {
+    val a = readX(2)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("e:${a.error}") }
+    val b = readX(0)
+    when (b) { is Ok -> println("${b.success}"); is Err -> println("e:${b.error}") }
+    val c = readX(-1)
+    when (c) { is Ok -> println("${c.success}"); is Err -> println("e:${c.error}") }
+}
+"#,
+        b"2\n-1\ne:9\n",
+    );
+}
+
+#[test]
+fn result_nullable_scalar_error_propagates_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"fun fetchInt(code: Int): Result<Int, Int?> =
+    if (code > 0) Ok(code) else if (code == 0) Err(null) else Err(code)
+
+fun wrapInt(code: Int): Result<Int, Int?> {
+    val x = fetchInt(code)?
+    return Ok(x + 10)
+}
+
+fun noop() {}
+
+fun fetchUnit(flag: Boolean): Result<Unit, Boolean?> =
+    if (flag) Ok(noop()) else Err(null)
+
+fun wrapUnit(flag: Boolean): Result<Unit, Boolean?> {
+    fetchUnit(flag)?
+    return Ok(noop())
+}
+
+fun main() {
+    val a = wrapInt(3)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("e:${a.error ?: -1}") }
+    val b = wrapInt(0)
+    when (b) { is Ok -> println("${b.success}"); is Err -> println("e:${b.error ?: -1}") }
+    val c = wrapInt(-5)
+    when (c) { is Ok -> println("${c.success}"); is Err -> println("e:${c.error ?: -1}") }
+    val u = wrapUnit(false)
+    when (u) { is Ok -> println("ok"); is Err -> println("u:${u.error ?: true}") }
+}
+"#,
+        b"13\ne:-1\ne:-5\nu:true\n",
+    );
+}

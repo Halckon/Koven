@@ -648,11 +648,30 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
             return None;
         };
-        matches!(types.get(*inner), Some(UnitTypeKind::Builtin(builtin))
-            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                || super::subset::integer(*builtin)
-                || crate::ssa::lowering_support::is_float_builtin(*builtin))
-        .then_some(*inner)
+        let ok = match types.get(*inner) {
+            Some(UnitTypeKind::Builtin(builtin)) => {
+                matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                    || super::subset::integer(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+            }
+            Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                self.typed.copyability(*inner) == Copyability::Copyable
+                    && self
+                        .typed
+                        .signatures()
+                        .declaration(*declaration)
+                        .and_then(|sig| sig.nominal())
+                        .is_some_and(|nominal| {
+                            matches!(
+                                nominal.kind(),
+                                NominalKind::ValueClass | NominalKind::EnumClass
+                            )
+                        })
+                    && super::value_equality::ValueEquality::nominal(self, *inner, *inner).is_some()
+            }
+            _ => false,
+        };
+        ok.then_some(*inner)
     }
 
     /// Decode the canonical literal for a checked finite-domain selector.
