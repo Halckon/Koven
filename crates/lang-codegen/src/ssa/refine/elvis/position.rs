@@ -57,7 +57,7 @@ fn statement_value(
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
-                    Item::Variable { kind: VariableKind::Val, initializer, .. }
+                    Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
                         if *initializer == expression
                             || call_argument(inputs, *initializer, expression)
                             || interpolation_operand(inputs, *initializer, expression))
@@ -100,6 +100,16 @@ fn statement_value(
         },
         _ => false,
     }
+}
+
+/// N03: expression-body positions beyond the whole body or direct call arguments:
+/// interpolation operands and equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`).
+pub(super) fn expr_body_position(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    interpolation_operand(inputs, expr, expression) || condition_value(inputs, expr, expression)
 }
 
 /// N03: `expression` is an `if` condition, a `when` subject, or the operand of an

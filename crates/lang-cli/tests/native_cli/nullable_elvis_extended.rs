@@ -358,3 +358,36 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_in_var_init_and_expr_body_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeText(k: Int): String? = if (k > 0) "ok" else null
+
+fun initVar(k: Int): String {
+    var s = maybeText(k) ?: "no"
+    return s
+}
+
+fun isOk(k: Int): Boolean = (maybeText(k) ?: "no") == "ok"
+
+fun isTarget(k: Int, target: String): Boolean = target == (maybeText(k) ?: "no")
+
+fun main(): Unit {
+    println(initVar(1))
+    println(initVar(0))
+    println(isOk(1).toString())
+    println(isOk(0).toString())
+    println(isTarget(1, "ok").toString())
+    println(isTarget(0, "no").toString())
+}
+"#,
+        b"ok
+no
+true
+false
+true
+true
+",
+    );
+}

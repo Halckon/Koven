@@ -819,7 +819,7 @@ pub(super) fn owned_call_temporary_join(
         RefineBody::Expression(body) => {
             ungroup(body) == Some(expression)
                 || position::call_argument(inputs, body, expression)
-                || position::interpolation_operand(inputs, body, expression)
+                || position::expr_body_position(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,
     };
