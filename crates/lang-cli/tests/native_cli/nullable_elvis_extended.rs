@@ -714,3 +714,31 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_in_string_concat_and_var_assign_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeStr(k: Int): String? = if (k == 0) null else "ok"
+
+fun fmt(k: Int): String = (maybeStr(k) ?: "x") + "!"
+
+fun fmtAssign(k: Int): String {
+    var out = "init"
+    out = (maybeStr(k) ?: "b") + "!"
+    return out
+}
+
+fun main(): Unit {
+    println(fmt(0))
+    println(fmt(1))
+    println(fmtAssign(0))
+    println(fmtAssign(1))
+}
+"#,
+        b"x!
+ok!
+b!
+ok!
+",
+    );
+}
