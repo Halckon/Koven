@@ -334,6 +334,48 @@ fun main(): Unit {
     );
 }
 
+fn assert_membership_after_nullable_range_guard(membership: impl Fn(&str, &str) -> String) {
+    let hit = membership("2", "present");
+    let miss = membership("4", "present");
+    let unreachable = membership("2", "missing");
+    super::assert_both_native_entries(
+        &format!(
+            r#"fun main(): Unit {{
+    val present: IntRange? = 1..3
+    val missing: IntRange? = null
+    if (present != null) {{
+        val hit = {hit}
+        val miss = {miss}
+        println("${{hit}}")
+        println("${{miss}}")
+    }} else {{
+        error("non-null range lost")
+    }}
+    if (missing != null) {{
+        val skipped = {unreachable}
+        println("unexpected:${{skipped}}")
+    }} else {{
+        println("absent")
+    }}
+}}
+"#
+        ),
+        b"true\nfalse\nabsent\n",
+    );
+}
+
+#[test]
+fn binary_membership_reads_guarded_nullable_range_values() {
+    assert_membership_after_nullable_range_guard(|key, range| format!("{key} in {range}"));
+}
+
+#[test]
+fn when_membership_reads_guarded_nullable_range_values() {
+    assert_membership_after_nullable_range_guard(|key, range| {
+        format!("when ({key}) {{ in {range} -> true; else -> false }}")
+    });
+}
+
 #[test]
 fn single_integer_range_values_and_storage_execute() {
     let directory = TestDirectory::create();

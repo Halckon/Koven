@@ -338,3 +338,49 @@ fun main(): Unit {
         b"subject\nreturn\ndrop\n7\nsubject\nfirst\nselected\n10\nsubject\nfirst\nlater\n30\n",
     );
 }
+
+fn assert_borrowed_string_map_membership(selectors: &str) {
+    let entry = r#"
+fun main(): Unit {
+    var values = mutableMapOf<String, Int>()
+    values.put("present".clone(), 17)
+    val table = values.consume()
+    val hit = "present".clone()
+    val miss = "missing".clone()
+    if (!positive(hit, table)) { error("in present key") }
+    if (positive(miss, table)) { error("in absent key") }
+    if (negative(hit, table)) { error("!in present key") }
+    if (!negative(miss, table)) { error("!in absent key") }
+    println(hit)
+    println(miss)
+    println(table.size)
+}
+"#;
+    assert_both_native_entries(&format!("{selectors}{entry}"), b"present\nmissing\n1\n");
+}
+
+#[test]
+fn map_borrowed_string_binary_membership_retains_key_and_named_map() {
+    assert_borrowed_string_map_membership(
+        r#"
+fun positive(borrow word: String, table: Map<String, Int>): Boolean = word in table
+fun negative(borrow word: String, table: Map<String, Int>): Boolean = word !in table
+"#,
+    );
+}
+
+#[test]
+fn map_borrowed_string_when_membership_retains_key_and_named_map() {
+    assert_borrowed_string_map_membership(
+        r#"
+fun positive(borrow word: String, table: Map<String, Int>): Boolean = when (word) {
+    in table -> true
+    else -> false
+}
+fun negative(borrow word: String, table: Map<String, Int>): Boolean = when (word) {
+    !in table -> true
+    else -> false
+}
+"#,
+    );
+}
