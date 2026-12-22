@@ -1,6 +1,6 @@
 //! Ordinary Range storage reaches its value ABI; independent nullable use stays bounded.
 use super::{
-    LoweringError, LoweringErrorKind,
+    LoweringError,
     model::Program,
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,

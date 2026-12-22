@@ -1,6 +1,6 @@
 //! Shared admission receipts for the supported Elvis shapes.
-#[cfg(test)]
 mod call_args;
+#[cfg(test)]
 mod cleanup_work;
 mod fallback;
 mod position;
@@ -224,10 +224,8 @@ pub(super) fn copyable_value_join(
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
-            || inputs
-                .typed
-                .safe_member(at(source))
-                .is_some_and(|fact| inputs.concrete(fact.result_type()) == Some(wrapper)));
+            || inputs.typed.safe_member(at(source)).is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
+            || position::copyable_control_lhs(inputs, source, wrapper, payload));
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
         // lowering 求值一次，结果是自有的 Copyable 可空值，汇合不需要额外清理。
@@ -342,7 +340,7 @@ pub(super) fn copyable_value_join(
         _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
             Some(payload)
         }
-        _ if scalar && position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
+        _ if position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
         _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
@@ -819,7 +817,7 @@ pub(super) fn owned_call_temporary_join(
         RefineBody::Expression(body) => {
             ungroup(body) == Some(expression)
                 || position::call_argument(inputs, body, expression)
-                || position::interpolation_operand(inputs, body, expression)
+                || position::expr_body_position(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,
     };
