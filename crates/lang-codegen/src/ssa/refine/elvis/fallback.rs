@@ -136,23 +136,24 @@ pub(super) fn scalar_binary_fallback(
                         Some(Expression::Literal(_) | Expression::Name)
                     ) || boolean_fallback(inputs, root, cond_ty)
                 };
-                let branch_tail = |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
-                    Some(
-                        lang_frontend::parser::Statement::ControlBody { elements }
-                        | lang_frontend::parser::Statement::Block { elements },
-                    ) if elements.len() == 1 => {
-                        match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
-                            Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                                Some(*expression)
+                let branch_tail =
+                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                        Some(
+                            lang_frontend::parser::Statement::ControlBody { elements }
+                            | lang_frontend::parser::Statement::Block { elements },
+                        ) if elements.len() == 1 => {
+                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                                Some(lang_frontend::parser::Statement::Expression {
+                                    expression,
+                                }) => Some(*expression),
+                                _ => None,
                             }
-                            _ => None,
                         }
-                    }
-                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                        Some(*expression)
-                    }
-                    _ => None,
-                };
+                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                            Some(*expression)
+                        }
+                        _ => None,
+                    };
                 matches!(
                     inputs.typed.types().get(cond_ty),
                     Some(UnitTypeKind::Builtin(
@@ -239,27 +240,27 @@ pub(super) fn scalar_binary_fallback(
                     }
                     _ => false,
                 };
-                let branch_tail = |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
-                    Some(
-                        lang_frontend::parser::Statement::ControlBody { elements }
-                        | lang_frontend::parser::Statement::Block { elements },
-                    ) if elements.len() == 1 => {
-                        match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
-                            Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                                Some(*expression)
+                let branch_tail =
+                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                        Some(
+                            lang_frontend::parser::Statement::ControlBody { elements }
+                            | lang_frontend::parser::Statement::Block { elements },
+                        ) if elements.len() == 1 => {
+                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                                Some(lang_frontend::parser::Statement::Expression {
+                                    expression,
+                                }) => Some(*expression),
+                                _ => None,
                             }
-                            _ => None,
                         }
-                    }
-                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
-                        Some(*expression)
-                    }
-                    _ => None,
-                };
+                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                            Some(*expression)
+                        }
+                        _ => None,
+                    };
                 entries.iter().all(|entry| {
                     (entry.else_span.is_some()
-                        || (!entry.conditions.is_empty()
-                            && entry.conditions.iter().all(cond_ok)))
+                        || (!entry.conditions.is_empty() && entry.conditions.iter().all(cond_ok)))
                         && branch_tail(entry.body)
                             .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
                 })
