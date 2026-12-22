@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1051 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1052 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1332,3 +1332,4 @@
 - [SPEC-1241](1241-v1-elvis-copyable-control-lhs.md)：Copyable Elvis 左侧准入纯 `if` 与 `when` 可空表达式
 - [SPEC-1249](1249-v1-n08-inout-receiver-prefix-string-propagation.md)：`inout` 接收者与前缀 `String` 借用实参配合后缀 `?` 传播
 - [SPEC-1250](1250-v1-l1-enum-nullable-range-equality.md)：Copyable 枚举载荷与内联值类字段支持可空 `IntRange?` / `LongRange?` 构造与相等性
+- [SPEC-1251](1251-v1-l1-enum-nested-value-class-equality.md)：Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性
