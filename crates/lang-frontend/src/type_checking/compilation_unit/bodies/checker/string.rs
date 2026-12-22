@@ -44,12 +44,11 @@ impl BodyChecker<'_> {
         else {
             return Ok(None);
         };
-        if safe
-            || self
-                .sources
-                .slice(name_span)
-                .map_err(TypeCheckingError::from)?
-                != "clone"
+        if self
+            .sources
+            .slice(name_span)
+            .map_err(TypeCheckingError::from)?
+            != "clone"
             || self.is_resolved_package_receiver(source, receiver)?
         {
             return Ok(None);
@@ -60,13 +59,27 @@ impl BodyChecker<'_> {
         let receiver_exits = self.has_pending_expression_exit(source, receiver, receiver_result)?;
         let expression_site =
             PendingControlSite::Expression(UnitExpressionId::new(source, expression));
-        if !matches!(
-            self.signatures.types().get(receiver_result.ty),
-            Some(UnitTypeKind::Builtin(BuiltinType::String))
-        ) {
+        let receiver_kind = self.signatures.types().get(receiver_result.ty).cloned();
+        let string_inner = match receiver_kind {
+            Some(UnitTypeKind::Builtin(BuiltinType::String)) => Some(receiver_result.ty),
+            Some(UnitTypeKind::Nullable(inner))
+                if safe
+                    && matches!(
+                        self.signatures.types().get(inner),
+                        Some(UnitTypeKind::Builtin(BuiltinType::String))
+                    ) =>
+            {
+                Some(inner)
+            }
+            _ => None,
+        };
+        let Some(string_inner) = string_inner else {
+            if safe {
+                return Ok(None);
+            }
             // SPEC-0917：`Sender<T>.clone()` 是 channel 端点的内建成员，交给成员候选。
             let sender = matches!(
-                self.signatures.types().get(receiver_result.ty),
+                receiver_kind,
                 Some(UnitTypeKind::Intrinsic {
                     constructor: crate::type_checking::IntrinsicTypeConstructor::Sender,
                     ..
@@ -74,7 +87,7 @@ impl BodyChecker<'_> {
             );
             if !sender
                 && matches!(
-                    self.signatures.types().get(receiver_result.ty),
+                    receiver_kind,
                     Some(
                         UnitTypeKind::Builtin(_)
                             | UnitTypeKind::Intrinsic { .. }
@@ -97,7 +110,7 @@ impl BodyChecker<'_> {
                 }));
             }
             return Ok(None);
-        }
+        };
         self.note_pending_exit(expression_site, receiver_exits);
         if !type_arguments.is_empty() {
             self.emit(
@@ -142,25 +155,40 @@ impl BodyChecker<'_> {
             );
             return Ok(Some(receiver_result));
         }
+        let result_type = if safe {
+            self.signatures
+                .types_mut()
+                .intern(UnitTypeKind::Nullable(string_inner))
+        } else {
+            string_inner
+        };
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
             parameters: Vec::<UnitFunctionParameterType>::new(),
-            return_type: receiver_result.ty,
+            return_type: string_inner,
         });
         self.record_expression(source, callee, function);
         self.parts.expression_categories.insert(
             UnitExpressionId::new(source, callee),
             ExpressionCategory::Temporary,
         );
-        self.parts
-            .string_operations
-            .push(UnitStringOperationDescriptor::new(
+        let descriptor = if safe {
+            UnitStringOperationDescriptor::new_safe(
                 UnitExpressionId::new(source, expression),
                 UnitExpressionId::new(source, receiver),
                 receiver_result.ty,
-            ));
+                result_type,
+            )
+        } else {
+            UnitStringOperationDescriptor::new(
+                UnitExpressionId::new(source, expression),
+                UnitExpressionId::new(source, receiver),
+                receiver_result.ty,
+            )
+        };
+        self.parts.string_operations.push(descriptor);
         Ok(Some(ExpressionCheck {
-            ty: receiver_result.ty,
+            ty: result_type,
             falls_through: receiver_result.falls_through,
         }))
     }
