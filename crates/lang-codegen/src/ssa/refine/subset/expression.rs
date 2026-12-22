@@ -139,6 +139,14 @@ impl Checker<'_, '_> {
                 && self.expression(receiver.expression());
         }
         if let Some(descriptor) = self.inputs.typed.call(id)
+            && !matches!(
+                node.payload(),
+                Expression::Call { callee, .. }
+                    if matches!(
+                        self.inputs.parsed.ast().expressions().get(*callee).map(|n| n.payload()),
+                        Ok(Expression::Member { safe: true, .. })
+                    )
+            )
             && let receiver = descriptor
                 .receiver()
                 .and_then(|r| self.inputs.concrete(r.ty()))

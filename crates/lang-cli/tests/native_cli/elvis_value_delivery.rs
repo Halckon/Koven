@@ -265,3 +265,34 @@ fun main() {
         b"3 -1 7 -1\n42 -1\nk z\ntrue false\n",
     );
 }
+
+/// SPEC-1191 (N03)：Copyable 标量 `?.toString()` 在可空与非空 receiver、Elvis 与可空局部路径上均可正确 lowering。
+#[test]
+fn safe_scalar_to_string_lowers_nullable_and_non_null_receivers() {
+    assert_both_native_entries(
+        r#"
+fun intStr(x: Int?): String = x?.toString() ?: "none"
+fun intOpt(x: Int?): String? = x?.toString()
+fun intLocal(x: Int?): String {
+    val s = x?.toString()
+    return s ?: "n"
+}
+fun longStr(x: Long?): String = x?.toString() ?: "none"
+fun boolStr(b: Boolean?): String = b?.toString() ?: "none"
+fun charStr(c: Char?): String = c?.toString() ?: "none"
+fun nonNullInt(x: Int): String = x?.toString() ?: "none"
+fun main() {
+    println("${intStr(3)} ${intStr(null)}")
+    val o1 = intOpt(7) ?: "x"
+    val o2 = intOpt(null) ?: "x"
+    println("${o1} ${o2}")
+    println("${intLocal(9)} ${intLocal(null)}")
+    println("${longStr(42L)} ${longStr(null)}")
+    println("${boolStr(true)} ${boolStr(false)} ${boolStr(null)}")
+    println("${charStr('k')} ${charStr(null)}")
+    println(nonNullInt(5))
+}
+"#,
+        b"3 none\n7 x\n9 n\n42 none\ntrue false none\nk none\n5\n",
+    );
+}

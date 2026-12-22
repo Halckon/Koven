@@ -25,6 +25,22 @@ impl Builder<'_, '_> {
             .call(call)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
             .clone();
+        if arguments.is_empty()
+            && let Some(inner_ty) = descriptor
+                .receiver()
+                .and_then(|r| self.inputs.concrete(r.ty()))
+            && let Some((operand, builtin)) = crate::ssa::lowering_support::builtin_display_call(
+                self.inputs.typed,
+                &descriptor,
+                Some(inner_ty),
+            )
+            && builtin != lang_frontend::type_checking::BuiltinType::String
+        {
+            if operand.source_unit() != self.inputs.source_unit || operand.expression() != receiver {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            return self.lower_safe_scalar_display(call, expression, receiver, inner_ty, &descriptor, span);
+        }
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
@@ -440,6 +456,96 @@ impl Builder<'_, '_> {
             self.pending_call_loans.retain(|&active| active != loan);
         }
         Ok(Some((wrapped, view_reads)))
+    }
+
+    fn lower_safe_scalar_display(
+        &mut self,
+        call: UnitExpressionId,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        inner_ty: UnitTypeId,
+        descriptor: &UnitCallDescriptor,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let receiver_ty = self.expression_type(receiver)?;
+        let non_null = receiver_ty == inner_ty;
+        let inner_ssa = self.ssa_type(inner_ty, span)?;
+        let return_ty = self.c(descriptor.return_type());
+        let return_ssa = self.ssa_type(return_ty, span)?;
+        let result_ssa = self.ssa_type(self.expression_type(expression)?, span)?;
+
+        let owner = match self.expression_inner(receiver)? {
+            Lowered::Value(slot) => {
+                self.register_temporary(receiver, slot)?;
+                slot
+            }
+            Lowered::Diverged => {
+                self.unreachable_drop_points.extend([
+                    UnitDropPoint::AfterExpression(self.unit(receiver)),
+                    UnitDropPoint::CallReturn(call),
+                ]);
+                return Ok(Lowered::Diverged);
+            }
+            Lowered::Unit => return Err(error(LoweringErrorKind::InvalidModel, span)),
+        };
+
+        if non_null {
+            let raw = self.value(
+                ROp::StringFromScalar { scalar: owner },
+                EntityType::Value(return_ssa),
+                span,
+            )?;
+            let wrapped = self.wrap_safe_result(raw, return_ssa, result_ssa, span)?;
+            self.drops(UnitDropPoint::CallReturn(call))?;
+            self.safe_receiver_drops(receiver)?;
+            return Ok(Lowered::Value(wrapped));
+        }
+
+        let result = self.body.slot(EntityType::Value(result_ssa));
+        let present = self.body.block();
+        let absent = self.body.block();
+        let join = self.body.block();
+        let view = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        });
+        self.body.blocks[present.0].view = Some(view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+
+        self.enter(present);
+        let scalar = self.value(ROp::ReadLoan { loan: view }, EntityType::Value(inner_ssa), span)?;
+        self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+        let raw = self.value(
+            ROp::StringFromScalar { scalar },
+            EntityType::Value(return_ssa),
+            span,
+        )?;
+        let wrapped = self.wrap_safe_result(raw, return_ssa, result_ssa, span)?;
+        self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.enter(absent);
+        let null = self.value(
+            ROp::NullableNull {
+                nullable: result_ssa,
+            },
+            EntityType::Value(result_ssa),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.goto(join, span)?;
+
+        self.enter(join);
+        self.drops(UnitDropPoint::CallReturn(call))?;
+        self.safe_receiver_drops(receiver)?;
+        Ok(Lowered::Value(result))
     }
 
     fn safe_receiver_drops(&mut self, mut operand: ExpressionId) -> Result<(), LoweringError> {

@@ -21,6 +21,46 @@ impl Checker<'_, '_> {
         let Some(descriptor) = self.inputs.typed.call(id).cloned() else {
             return false;
         };
+        if values.is_empty()
+            && let Some(inner_ty) = descriptor
+                .receiver()
+                .and_then(|r| self.inputs.concrete(r.ty()))
+            && let Some((operand, builtin)) = crate::ssa::lowering_support::builtin_display_call(
+                self.inputs.typed,
+                &descriptor,
+                Some(inner_ty),
+            )
+            && builtin != lang_frontend::type_checking::BuiltinType::String
+        {
+            if operand.source_unit() != self.inputs.source_unit || operand.expression() != receiver {
+                return false;
+            }
+            let Some(receiver_ty) = self.expression_type(receiver) else {
+                return false;
+            };
+            let non_null = receiver_ty == inner_ty;
+            let receiver_matches = non_null
+                || matches!(
+                    self.kind(receiver_ty),
+                    Some(UnitTypeKind::Nullable(inner)) if self.c(*inner) == inner_ty
+                );
+            let return_ty = self.c(descriptor.return_type());
+            let Some(result_ty) = self.expression_type(expression) else {
+                return false;
+            };
+            if !receiver_matches
+                || !self.storage_type(receiver_ty)
+                || !self.storage_type(inner_ty)
+                || !self.storage_type(return_ty)
+                || !self.storage_type(result_ty)
+            {
+                return false;
+            }
+            self.note_nullable(receiver_ty);
+            self.note_nullable(result_ty);
+            self.migrated = true;
+            return self.expression(receiver);
+        }
         if descriptor.arguments().len() != values.len()
             || !matches!(
                 descriptor.target(),
