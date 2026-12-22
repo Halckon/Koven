@@ -51,11 +51,13 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
 
 pub(super) enum OrderedPeers {
     None,
-    Single(OrderedPeer),
-    Sandwich {
-        younger: OrderedPeer,
-        older: OrderedPeer,
-    },
+    Single(Box<OrderedPeer>),
+    Sandwich(Box<OrderedPeerPair>),
+}
+
+pub(super) struct OrderedPeerPair {
+    pub(super) younger: OrderedPeer,
+    pub(super) older: OrderedPeer,
 }
 
 pub(super) struct OrderedPeer {
@@ -493,7 +495,7 @@ impl<'proof> MixedLoopInput<'proof> {
                     {
                         return None;
                     }
-                    OrderedPeers::Sandwich { younger, older }
+                    OrderedPeers::Sandwich(Box::new(OrderedPeerPair { younger, older }))
                 } else {
                     let (peer, birth, rows) = single?;
                     let [first, second, ..] = elements.as_slice() else {
@@ -528,14 +530,14 @@ impl<'proof> MixedLoopInput<'proof> {
                     {
                         return None;
                     }
-                    OrderedPeers::Single(OrderedPeer {
+                    OrderedPeers::Single(Box::new(OrderedPeer {
                         root: peer,
                         birth,
                         marker: peer_marker,
                         formation_span: span(birth)?,
                         precedes_carrier,
                         rows,
-                    })
+                    }))
                 }
             }
         };

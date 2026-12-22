@@ -238,9 +238,9 @@ impl Builder<'_, '_> {
             return Ok(());
         };
         let (index, peer) = match state.plan.peers() {
-            OrderedPeers::Single(peer) if peer.root == root => (0, peer),
-            OrderedPeers::Sandwich { younger, .. } if younger.root == root => (0, younger),
-            OrderedPeers::Sandwich { older, .. } if older.root == root => (1, older),
+            OrderedPeers::Single(peer) if peer.root == root => (0, peer.as_ref()),
+            OrderedPeers::Sandwich(pair) if pair.younger.root == root => (0, &pair.younger),
+            OrderedPeers::Sandwich(pair) if pair.older.root == root => (1, &pair.older),
             _ => return Ok(()),
         };
         let block = self.current(span)?;
@@ -464,9 +464,9 @@ impl Builder<'_, '_> {
                 peer: anchor(0, peer)?,
                 carrier_first: peer.precedes_carrier,
             }),
-            OrderedPeers::Sandwich { younger, older } if observed.len() == 2 => {
-                let younger = anchor(0, younger)?;
-                let older = anchor(1, older)?;
+            OrderedPeers::Sandwich(pair) if observed.len() == 2 => {
+                let younger = anchor(0, &pair.younger)?;
+                let older = anchor(1, &pair.older)?;
                 let LoopResourcePhase::Joined { original, .. } = self.loop_resource else {
                     return Err(invalid(self.inputs.span));
                 };
@@ -553,7 +553,7 @@ impl Builder<'_, '_> {
         let valid = match (state.plan.peers(), anchor) {
             (OrderedPeers::None, None) => true,
             (OrderedPeers::Single(_), Some(anchor @ RetainedDropSuffix::Single { .. }))
-            | (OrderedPeers::Sandwich { .. }, Some(anchor @ RetainedDropSuffix::Sandwich { .. })) => {
+            | (OrderedPeers::Sandwich(_), Some(anchor @ RetainedDropSuffix::Sandwich { .. })) => {
                 order_carrier_drop(
                     anchor,
                     point,
