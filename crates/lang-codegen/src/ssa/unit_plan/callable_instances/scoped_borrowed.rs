@@ -349,7 +349,9 @@ impl CallablePlanner<'_> {
                 constructor: IntrinsicTypeConstructor::List,
                 arguments,
             }) => match arguments.as_slice() {
-                [elem] if self.scalar_or_unit(*elem, unit) => Some(*elem),
+                [elem] if self.scalar_or_unit(*elem, unit) || self.scalar_value_class(*elem) => {
+                    Some(*elem)
+                }
                 _ => None,
             },
             _ => None,
@@ -441,7 +443,7 @@ impl CallablePlanner<'_> {
                 || self.typed.expression_type(formation) != Some(expected)
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, parameters,
-                }) if (self.scalar_or_unit(*return_type, unit) || (!list && self.scalar_value_class(*return_type)))
+                }) if (self.scalar_or_unit(*return_type, unit) || self.scalar_value_class(*return_type))
                     && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
                        [p] if p.mode() == ParameterMode::Borrow))))
                 || !matches!(
