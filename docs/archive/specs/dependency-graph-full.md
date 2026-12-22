@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1040 份）"]
+subgraph Garchive["已完成（archive，1041 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1049,6 +1049,7 @@ subgraph Garchive["已完成（archive，1040 份）"]
   S1186["S1186<br/>可空整数 when 主体的 in/!in Range 成员条件"]
   S1187["S1187<br/>Copyable enum class 的可空标量与浮点载荷结构相等与 Equatable"]
   S1188["S1188<br/>闭合泛型 Copyable enum class 的 Unit 与可空标量/浮点载荷 Equatable"]
+  S1195["S1195<br/>非空字符串 when 复用共享 String 形参候选"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3728,6 +3729,7 @@ S1126 --> S1127
 | SPEC-1186 | archive | [1186-v1-nullable-integer-when-range.md](1186-v1-nullable-integer-when-range.md) |
 | SPEC-1187 | archive | [1187-v1-copyable-enum-nullable-scalar-float-equality.md](1187-v1-copyable-enum-nullable-scalar-float-equality.md) |
 | SPEC-1188 | archive | [1188-v1-closed-generic-enum-unit-nullable-equality.md](1188-v1-closed-generic-enum-unit-nullable-equality.md) |
+| SPEC-1195 | archive | [1195-v1-non-null-string-when-borrowed-candidate.md](1195-v1-non-null-string-when-borrowed-candidate.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
