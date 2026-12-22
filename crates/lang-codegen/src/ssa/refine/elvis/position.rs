@@ -810,6 +810,4 @@ pub(super) fn result_propagation_fallback(
     }
 }
 
-pub(super) use super::fallback::{
-    boolean_fallback, copyable_control_lhs, scalar_binary_fallback,
-};
+pub(super) use super::fallback::{boolean_fallback, copyable_control_lhs, scalar_binary_fallback};
