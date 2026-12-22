@@ -353,3 +353,34 @@ fun main(): Unit {
         }
     }
 }
+
+#[test]
+fn map_require_value_borrows_a_direct_owned_field_through_a_local_binding() {
+    const SOURCE: &str = r#"
+class Table(val values: MutableMap<String, String>)
+fun main(): Unit {
+    val table = Table(mutableMapOf("key" to "left"))
+    val key = "key"
+    borrow val item = table.values.requireValue(key)
+    println(item)
+}
+"#;
+    let dir = TestProject::create("br04-map-field-read");
+    dir.write("map.ko", SOURCE);
+    dir.write("src/Main.ko", SOURCE);
+    let manifest = dir.manifest(&["src"]);
+    for result in [
+        run([OsStr::new("run"), dir.join("map.ko").as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ]),
+    ] {
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"left\n", "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
