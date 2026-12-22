@@ -45,7 +45,13 @@ impl ValueEquality {
         let supported = |ty| match types.get(ty) {
             Some(UnitTypeKind::Nominal { .. }) => true,
             Some(UnitTypeKind::Nullable(inner)) => {
-                matches!(types.get(*inner), Some(UnitTypeKind::Nominal { .. }))
+                matches!(
+                    types.get(*inner),
+                    Some(
+                        UnitTypeKind::Nominal { .. }
+                            | UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+                    )
+                )
             }
             _ => false,
         };

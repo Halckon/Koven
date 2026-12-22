@@ -223,6 +223,8 @@ pub(super) fn is_equatable_type<'a>(
                             | BuiltinType::Float
                             | BuiltinType::Double
                             | BuiltinType::String
+                            | BuiltinType::IntRange
+                            | BuiltinType::LongRange
                     )
             }
             Some(UnitTypeKind::Nominal { .. }) => {

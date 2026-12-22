@@ -165,3 +165,32 @@ fun main(): Unit {
         b"true true true true\ntrue true true true\ntrue true\n",
     );
 }
+
+/// SPEC-1208 (L1/N03)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界。
+#[test]
+fn nullable_integer_range_equality_and_equatable_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val r0: IntRange? = null
+    val r1: IntRange? = 1..3
+    val r2: IntRange? = 1..3
+    val r3: IntRange? = 1..4
+    println("${r0 == r0} ${r1 == r2} ${r1 == r3} ${r0 == r1} ${r1 != r3}")
+    println("${same(r0, r0)} ${same(r1, r2)} ${same(r1, r3)} ${diff(r0, r1)}")
+
+    val l0: LongRange? = null
+    val l1: LongRange? = 10L..20L
+    val l2: LongRange? = 10L..20L
+    val l3: LongRange? = 10L..21L
+    println("${l0 == l0} ${l1 == l2} ${l1 == l3} ${l0 == l1} ${l1 != l3}")
+    println("${same(l0, l0)} ${same(l1, l2)} ${same(l1, l3)} ${diff(l0, l1)}")
+}
+"#,
+        b"true true false false true\ntrue true false true\ntrue true false false true\ntrue true false true\n",
+    );
+}
