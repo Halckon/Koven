@@ -235,18 +235,50 @@ fn mixed_loop_continue_cannot_reuse_a_consumed_outer_owner() {
         "src/app/Main.ko",
         &format!("package app\nfun main(): Unit{main}"),
     );
-    for result in [
-        run([OsStr::new("check"), single.as_os_str()]),
-        run([
-            OsStr::new("check"),
-            OsStr::new("--project"),
-            manifest.as_os_str(),
-        ]),
+    // Diagnose the immediate read in the authored continue arm, not the
+    // separate use after the loop or any inferred next-iteration behavior.
+    let injected = "sink(outer); show(";
+    assert_eq!(source.matches(injected).count(), 1);
+    let outer = source.find(injected).unwrap() + injected.len();
+    for (result, expected_name, source_prefix) in [
+        (
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                single.as_os_str(),
+            ]),
+            "moved.ko",
+            0,
+        ),
+        (
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            "Work.ko",
+            "package app\n".len(),
+        ),
     ] {
         assert!(!result.status.success(), "{result:?}");
+        let start = (source_prefix + outer) as u64;
+        let stderr = String::from_utf8(result.stderr).unwrap();
         assert!(
-            String::from_utf8_lossy(&result.stderr).contains("L0131"),
-            "{result:?}"
+            stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .any(|diagnostic| {
+                    let primary = &diagnostic["primary"];
+                    diagnostic["code"] == "L0131"
+                        && primary["source"].as_str().is_some_and(|source| {
+                            std::path::Path::new(source).file_name()
+                                == Some(OsStr::new(expected_name))
+                        })
+                        && primary["byte_start"].as_u64() == Some(start)
+                        && primary["byte_end"].as_u64() == Some(start + "outer".len() as u64)
+                }),
+            "expected L0131 at {expected_name}:{start}, got {stderr}"
         );
     }
 }
