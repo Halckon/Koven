@@ -339,6 +339,30 @@ pub fn diagnostics<'a>(
     Ok(rejections(input, input.arguments[proof.source_parameter()]))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallerConflict {
+    BorrowedSource(Span),
+    PriorMove(Span),
+}
+
+pub(crate) fn step_caller_consume(
+    live: bool,
+    source: Argument,
+    argument: Argument,
+    moved: &mut [Option<Span>],
+) -> Option<CallerConflict> {
+    let slot = &mut moved[argument.local];
+    if live && argument.local == source.local {
+        Some(CallerConflict::BorrowedSource(source.span))
+    } else if let Some(prior) = *slot {
+        Some(CallerConflict::PriorMove(prior))
+    } else {
+        // 只有成功交付才写入移动来源，拒绝后仍可继续检查其他局部。
+        *slot = Some(argument.span);
+        None
+    }
+}
+
 fn rejections(input: &Input, source: Argument) -> impl Iterator<Item = Rejection> + '_ {
     let mut live = true;
     let mut moved = vec![None; input.owners.len()];
@@ -355,15 +379,9 @@ fn rejections(input: &Input, source: Argument) -> impl Iterator<Item = Rejection
                 ..
             } => (argument, parameter),
         };
-        let slot = &mut moved[argument.local];
-        let (code, origin) = if live && argument.local == source.local {
-            ("L0135", source.span)
-        } else if let Some(prior) = *slot {
-            ("L0131", prior)
-        } else {
-            // 只有成功交付才写入移动来源，拒绝后仍可继续检查其他局部。
-            *slot = Some(argument.span);
-            return None;
+        let (code, origin) = match step_caller_consume(live, source, argument, &mut moved)? {
+            CallerConflict::BorrowedSource(origin) => ("L0135", origin),
+            CallerConflict::PriorMove(origin) => ("L0131", origin),
         };
         Some(Rejection {
             code,
