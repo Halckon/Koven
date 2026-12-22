@@ -144,6 +144,105 @@ pub(super) fn scalar_binary_fallback(
                     && branch_tail(*else_branch)
                         .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
             }
+            Some(Expression::When {
+                subject, entries, ..
+            }) if !entries.is_empty() => {
+                let unwrap = |mut expr: ExpressionId| {
+                    for _ in 0..64 {
+                        match ast.expressions().get(expr).ok().map(|n| n.payload()) {
+                            Some(Expression::Group { expression }) => expr = *expression,
+                            _ => break,
+                        }
+                    }
+                    expr
+                };
+                let subject_ty = match subject {
+                    Some(subj) => {
+                        let root = unwrap(*subj);
+                        let subj_id = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(ty) = inputs
+                            .typed
+                            .expression_type(subj_id)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.copyability(ty)
+                            != lang_frontend::type_checking::Copyability::Copyable
+                            || inputs.typed.expression_falls_through(subj_id) != Some(true)
+                            || !matches!(
+                                ast.expressions().get(root).ok().map(|n| n.payload()),
+                                Some(Expression::Literal(_) | Expression::Name)
+                            )
+                        {
+                            return false;
+                        }
+                        Some(ty)
+                    }
+                    None => None,
+                };
+                let cond_ok = |cond: &lang_frontend::parser::WhenCondition| match cond {
+                    lang_frontend::parser::WhenCondition::Expression(expr) => {
+                        let root = unwrap(*expr);
+                        let cid = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(cty) = inputs
+                            .typed
+                            .expression_type(cid)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.expression_falls_through(cid) != Some(true) {
+                            return false;
+                        }
+                        match subject_ty {
+                            Some(sty) => {
+                                cty == sty
+                                    && matches!(
+                                        ast.expressions().get(root).ok().map(|n| n.payload()),
+                                        Some(Expression::Literal(_) | Expression::Name)
+                                    )
+                            }
+                            None => {
+                                matches!(
+                                    inputs.typed.types().get(cty),
+                                    Some(UnitTypeKind::Builtin(
+                                        lang_frontend::type_checking::BuiltinType::Boolean
+                                    ))
+                                ) && (matches!(
+                                    ast.expressions().get(root).ok().map(|n| n.payload()),
+                                    Some(Expression::Literal(_) | Expression::Name)
+                                ) || boolean_fallback(inputs, root, cty))
+                            }
+                        }
+                    }
+                    _ => false,
+                };
+                let branch_tail = |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                    Some(
+                        lang_frontend::parser::Statement::ControlBody { elements }
+                        | lang_frontend::parser::Statement::Block { elements },
+                    ) if elements.len() == 1 => {
+                        match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                            Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                                Some(*expression)
+                            }
+                            _ => None,
+                        }
+                    }
+                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                        Some(*expression)
+                    }
+                    _ => None,
+                };
+                entries.iter().all(|entry| {
+                    (entry.else_span.is_some()
+                        || (!entry.conditions.is_empty()
+                            && entry.conditions.iter().all(cond_ok)))
+                        && branch_tail(entry.body)
+                            .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                })
+            }
             _ => false,
         }
     }
@@ -155,7 +254,8 @@ pub(super) fn scalar_binary_fallback(
             Expression::If {
                 else_branch: Some(_),
                 ..
-            } | Expression::Binary {
+            } | Expression::When { .. }
+                | Expression::Binary {
                 operator: lang_frontend::parser::BinaryOperator::Add
                     | lang_frontend::parser::BinaryOperator::Subtract
                     | lang_frontend::parser::BinaryOperator::Multiply

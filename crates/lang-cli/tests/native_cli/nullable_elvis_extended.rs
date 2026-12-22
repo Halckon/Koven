@@ -493,3 +493,50 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_scalar_elvis_admits_pure_when_fallback_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickWhen(x: Int?, k: Int): Int = x ?: when (k) {
+    0 -> 10
+    1 -> 20
+    else -> 30
+}
+
+fun pickWhenNoSubject(x: Int?, k: Int): Int = x ?: when {
+    k > 0 -> k + 100
+    k == 0 -> 0
+    else -> -k
+}
+
+fun pickWhenInArith(x: Int?, k: Int): Int = x ?: (when (k) {
+    0 -> 10
+    else -> 20
+} + 1)
+
+fun main(): Unit {
+    println(pickWhen(null, 0).toString())
+    println(pickWhen(null, 1).toString())
+    println(pickWhen(null, 9).toString())
+    println(pickWhen(7, 0).toString())
+    println(pickWhenNoSubject(null, 5).toString())
+    println(pickWhenNoSubject(null, 0).toString())
+    println(pickWhenNoSubject(null, -4).toString())
+    println(pickWhenInArith(null, 0).toString())
+    println(pickWhenInArith(null, 2).toString())
+    println(pickWhenInArith(3, 2).toString())
+}
+"#,
+        b"10
+20
+30
+7
+105
+0
+4
+11
+21
+3
+",
+    );
+}
