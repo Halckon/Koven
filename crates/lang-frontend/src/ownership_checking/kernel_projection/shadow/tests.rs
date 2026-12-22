@@ -229,6 +229,14 @@ fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
             reason: "general: x".into()
         }
     );
+    // 前端自身已报告不支持时，归类为 FrontendUnsupported，不掩盖为 OutOfScope。
+    assert_eq!(
+        outcome(
+            Kernel::OutOfScope("general: x".into()),
+            &[diag(1, 3, "L0164", true)]
+        ),
+        ShadowOutcome::FrontendUnsupported
+    );
 }
 
 #[test]

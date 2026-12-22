@@ -138,18 +138,13 @@ impl Input {
     }
 
     fn rejection(&self, usage: &ValueUse, transferred: &mut Option<Span>) -> Option<Rejection> {
-        let (code, origin) = if let Some(origin) = *transferred {
-            ("L0131", origin)
-        } else if let Some(id) = usage.field {
+        let field_info = usage.field.map(|id| {
             let field = self.fields[id];
-            if self.types[field.ty] == TypeClass::Copyable {
-                return None;
-            }
-            // 非法的部分移出不消费根，后续整值交付仍可成功。
-            ("L0132", field.span)
-        } else {
-            *transferred = Some(usage.span);
-            return None;
+            (self.types[field.ty], field.span)
+        });
+        let (code, origin) = match step_field_value_use(field_info, usage.span, transferred)? {
+            FieldValueConflict::AlreadyTransferred(origin) => ("L0131", origin),
+            FieldValueConflict::PartialMove(origin) => ("L0132", origin),
         };
         Some(Rejection {
             code,
@@ -157,6 +152,32 @@ impl Input {
             origin,
             parameter: self.parameters[usage.parameter].span,
         })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldValueConflict {
+    AlreadyTransferred(Span),
+    PartialMove(Span),
+}
+
+pub(crate) fn step_field_value_use(
+    field_info: Option<(TypeClass, Span)>,
+    usage_span: Span,
+    transferred: &mut Option<Span>,
+) -> Option<FieldValueConflict> {
+    if let Some(origin) = *transferred {
+        Some(FieldValueConflict::AlreadyTransferred(origin))
+    } else if let Some((field_ty, field_span)) = field_info {
+        if field_ty == TypeClass::Copyable {
+            None
+        } else {
+            // 非法的部分移出不消费根，后续整值交付仍可成功。
+            Some(FieldValueConflict::PartialMove(field_span))
+        }
+    } else {
+        *transferred = Some(usage_span);
+        None
     }
 }
 
@@ -196,3 +217,7 @@ pub fn check(input: &Input) -> Result<Outcome, Failure> {
         Outcome::Retained
     })
 }
+
+#[cfg(kani)]
+#[path = "field_values_kani.rs"]
+mod kani_proofs;
