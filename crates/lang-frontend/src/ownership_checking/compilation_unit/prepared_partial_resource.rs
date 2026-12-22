@@ -34,6 +34,7 @@ pub struct PreparedResourceColumn {
     pub(crate) error_drop: Option<UnitDropFact>,
     pub(crate) rank: usize,
     pub(crate) split: Option<(UnitOwnershipDeferredFact, usize)>,
+    pub(crate) opposite: bool,
 }
 
 impl PreparedResourceColumn {
@@ -64,6 +65,10 @@ impl PreparedResourceColumn {
     /// Separate actual split and polarity, or use the enclosing primary split.
     pub fn separate_split(&self) -> Option<(UnitExpressionId, usize)> {
         self.split.map(|(marker, arm)| (marker.expression(), arm))
+    }
+    /// Same source If; the column is consumed on the primary retaining arm.
+    pub fn consumes_on_opposite_arm(&self) -> bool {
+        self.opposite
     }
     /// Position in the original lexical cleanup order.
     pub fn rank(&self) -> usize {
@@ -510,7 +515,7 @@ impl PreparedPartialResource {
                 None => {
                     self.preceding == usize::from(ordinary.is_some() && self.acquisitions.is_none())
                 }
-                Some(_) if paired => true,
+                Some(column) if paired => !column.opposite,
                 Some(column) => {
                     let nominal = match typed.types().get(column.resource) {
                         Some(UnitTypeKind::Nominal {
@@ -524,6 +529,9 @@ impl PreparedPartialResource {
                     };
                     self.preceding == 2 && column.rank == 0 && self.early.is_none() && self.reinit.is_none()
                         && Some(UnitDropTarget::Named(column.root)) != other && column.root != self.root && column.root.source_unit() == source
+                        && (!column.opposite || (column.split.is_none()
+                            && self.propagation.is_none() && column.propagation.is_none()
+                            && matches!(self.callee, UnitCallableTarget::Declaration(_))))
                         && column.split.is_none_or(|(marker, arm)| {
                             let control = marker.expression();
                             arm < 2 && marker.reason() == OwnershipDeferredReason::ResourceLifetime

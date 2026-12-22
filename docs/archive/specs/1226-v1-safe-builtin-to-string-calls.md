@@ -1,4 +1,4 @@
-# SPEC-1209：内建 `toString()` 安全调用（`x?.toString()`）
+# SPEC-1226：内建 `toString()` 安全调用（`x?.toString()`）
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护安全调用（`?.`）在内建 `builtin_display_call`（`Int?`/`Long?`/`Boolean?`/`Char?`/`Float?`/`Double?`/`String?` 及不可空接收者）上的 SSA 准入与降级时 · **唯一真源**：本片范围与实测结果
 

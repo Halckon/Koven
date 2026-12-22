@@ -1,6 +1,8 @@
 //! Shared admission receipts for the supported Elvis shapes.
 #[cfg(test)]
+mod call_args;
 mod cleanup_work;
+mod fallback;
 mod position;
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
@@ -340,6 +342,8 @@ pub(super) fn copyable_value_join(
         _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
             Some(payload)
         }
+        _ if scalar && position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
+        _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
@@ -844,7 +848,7 @@ pub(super) fn owned_call_temporary_join(
         && call.result_source() == CallableResultSource::Owned
         && inputs.concrete(call.return_type()) == Some(nullable)
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || position::closed_string_call_arguments(inputs, source));
+        && (call.arguments().is_empty() || call_args::closed_string_call_arguments(inputs, source));
     let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
     (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs

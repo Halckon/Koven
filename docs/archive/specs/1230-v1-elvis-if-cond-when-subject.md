@@ -1,4 +1,4 @@
-# SPEC-1213：`if` 条件与 `when` subject 准入自有可空调用 Elvis
+# SPEC-1230：`if` 条件与 `when` subject 准入自有可空调用 Elvis
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 Elvis 在语句级 `if` 条件、`when` subject 及其等值/不等值比较中的位置准入时 · **唯一真源**：本片范围与实测结果
 

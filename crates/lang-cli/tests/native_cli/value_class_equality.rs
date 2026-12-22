@@ -767,3 +767,83 @@ fun main(): Unit {
         b"generic unit and nullable enum payloads\n",
     );
 }
+
+#[test]
+fn copyable_enum_value_class_payload_supports_nullable_scalar_and_float_fields() {
+    assert_both_native_entries(
+        r#"value class Reading(val x: Double?, val tag: Int?, val span: IntRange)
+enum class Ev { Got(reading: Reading), Empty }
+value class BoxEv(val ev: Ev, val k: Int)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val a = Ev.Got(Reading(0.0, 3, 1..3))
+    val b = Ev.Got(Reading(-0.0, 3, 1..<4))
+    val c = Ev.Got(Reading(null, null, 1..3))
+    val nan = Ev.Got(Reading(nanDouble(0.0), 3, 1..3))
+    if (!same(a, b) || a != b) { error("signed zero and range") }
+    if (same(a, c) || !same(c, Ev.Got(Reading(null, null, 1..3)))) { error("null fields") }
+    if (same(nan, nan) || !different(nan, nan)) { error("NaN field") }
+    if (same(a, Ev.Empty)) { error("tag") }
+    val boxA = BoxEv(a, 1)
+    val boxB = BoxEv(b, 1)
+    if (!same(boxA, boxB) || same(boxA, BoxEv(c, 1)) || same(boxA, BoxEv(a, 2))) { error("embedded") }
+    println("enum value class nullable fields")
+}
+"#,
+        b"enum value class nullable fields\n",
+    );
+}
+
+#[test]
+fn generic_value_class_nested_nominal_fields_satisfy_equatable() {
+    assert_both_native_entries(
+        r#"enum class Opt<T> { Some(value: T), Empty }
+value class Wrap<T>(val opt: Opt<T>, val k: Int)
+value class WrapOpt<T>(val opt: Opt<T>?, val k: Int)
+value class Outer<T>(val wrap: Wrap<T>)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val dPos: Wrap<Double?> = Wrap(Opt.Some(0.0), 1)
+    val dNeg: Wrap<Double?> = Wrap(Opt.Some(-0.0), 1)
+    val dNull: Wrap<Double?> = Wrap(Opt.Some(null), 1)
+    val dEmpty: Wrap<Double?> = Wrap(Opt.Empty, 1)
+    val dNan: Wrap<Double?> = Wrap(Opt.Some(nanDouble(0.0)), 1)
+    if (!same(dPos, dNeg) || dPos != dNeg) { error("Wrap<Double?> signed zero") }
+    val dNull2: Wrap<Double?> = Wrap(Opt.Some(null), 1)
+    if (same(dPos, dNull) || same(dNull, dEmpty) || !same(dNull, dNull2)) { error("Wrap<Double?> null") }
+    if (same(dNan, dNan) || !different(dNan, dNan)) { error("Wrap<Double?> NaN") }
+
+    val u1: Wrap<Unit> = Wrap(Opt.Some(noop()), 2)
+    val u2: Wrap<Unit> = Wrap(Opt.Some(noop()), 2)
+    val uEmpty: Wrap<Unit> = Wrap(Opt.Empty, 2)
+    if (!same(u1, u2) || same(u1, uEmpty) || same(u1, Wrap(Opt.Some(noop()), 3))) { error("Wrap<Unit>") }
+
+    val opt1: WrapOpt<Int?> = WrapOpt(Opt.Some(7), 1)
+    val opt2: WrapOpt<Int?> = WrapOpt(Opt.Some(7), 1)
+    val optNull: WrapOpt<Int?> = WrapOpt(null, 1)
+    val optNull2: WrapOpt<Int?> = WrapOpt(null, 1)
+    val optSomeNull: WrapOpt<Int?> = WrapOpt(Opt.Some(null), 1)
+    if (!same(opt1, opt2) || same(opt1, optNull) || same(optNull, optSomeNull) || !same(optNull, optNull2)) {
+        error("WrapOpt<Int?>")
+    }
+
+    val o1: Outer<Double?> = Outer(Wrap(Opt.Some(0.0), 4))
+    val o2: Outer<Double?> = Outer(Wrap(Opt.Some(-0.0), 4))
+    val o3: Outer<Double?> = Outer(Wrap(Opt.Some(null), 4))
+    if (!same(o1, o2) || same(o1, o3)) { error("Outer<Double?>") }
+
+    println("generic nested nominal equatable")
+}
+"#,
+        b"generic nested nominal equatable\n",
+    );
+}

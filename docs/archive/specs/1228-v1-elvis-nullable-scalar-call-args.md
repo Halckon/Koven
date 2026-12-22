@@ -1,4 +1,4 @@
-# SPEC-1211：Elvis `scalar_call_arguments` 准入可空标量形参
+# SPEC-1228：Elvis `scalar_call_arguments` 准入可空标量形参
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 Elvis 连接表达式左侧/右侧调用的纯标量实参准入（`scalar_call_arguments`）时 · **唯一真源**：本片范围与实测结果
 

@@ -805,7 +805,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1209：内建 `toString()` 的安全调用（`Int?`/`Long?`/`Boolean?`/`Char?`/`Float?`/`Double?`/`String?`
+/// SPEC-1226：内建 `toString()` 的安全调用（`Int?`/`Long?`/`Boolean?`/`Char?`/`Float?`/`Double?`/`String?`
 /// 及不可空 `Int`/`String` 接收者、Elvis 回退与 `x?.toLong()?.toString()` 链式调用）。
 #[test]
 fn safe_builtin_to_string_calls_run_on_both_entries() {
@@ -869,7 +869,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1210：可空安全方法调用的 `present` 实参内含嵌套 `NullBranch`（`b?.n ?: 0` / `b?.get() ?: 0`）
+/// SPEC-1227：可空安全方法调用的 `present` 实参内含嵌套 `NullBranch`（`b?.n ?: 0` / `b?.get() ?: 0`）
 /// 时，若 `present` 执行了外层 MoveOnly 具名绑定 `b` 的最后一次使用析构，空边 `absent` 须补齐对称析构；
 /// 若 `b` 在调用后仍被使用，则两条路径均保留 `b`。
 #[test]

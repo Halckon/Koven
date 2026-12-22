@@ -50,27 +50,13 @@ pub fn check(input: &Input<'_>) -> Result<(), Failure> {
     if operand.local >= input.root_mutability.len() {
         return Err(Failure::Invalid("invalid operand root"));
     }
-    let inner_end = match input.effect {
-        Effect::Shared(SharedEnd::InnerReturn(span)) => Some(span),
-        _ => None,
-    };
     let mut previous_end = 0;
-    for span in [
-        Some(receiver.span),
-        Some(operand.span),
-        inner_end,
-        Some(input.activation),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if span.start < previous_end || span.start >= span.end || span.end > input.source_len {
-            return Err(Failure::Invalid(
-                "invalid receiver event span or source order",
-            ));
-        }
-        previous_end = span.end;
+    valid_span_step(receiver.span, &mut previous_end, input.source_len)?;
+    valid_span_step(operand.span, &mut previous_end, input.source_len)?;
+    if let Effect::Shared(SharedEnd::InnerReturn(span)) = input.effect {
+        valid_span_step(span, &mut previous_end, input.source_len)?;
     }
+    valid_span_step(input.activation, &mut previous_end, input.source_len)?;
     if !mutable {
         return Err(Failure::Unsupported("requires a mutable receiver root"));
     }
@@ -111,6 +97,20 @@ pub fn check_then_return(input: &Input<'_>, returned: Argument) -> Result<(), Fa
     }
     Ok(())
 }
+
+fn valid_span_step(span: Span, previous_end: &mut usize, source_len: usize) -> Result<(), Failure> {
+    if span.start < *previous_end || span.start >= span.end || span.end > source_len {
+        return Err(Failure::Invalid(
+            "invalid receiver event span or source order",
+        ));
+    }
+    *previous_end = span.end;
+    Ok(())
+}
+
+#[cfg(kani)]
+#[path = "receiver_kani.rs"]
+mod kani_proofs;
 
 #[cfg(test)]
 mod tests {

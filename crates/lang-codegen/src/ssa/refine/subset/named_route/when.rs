@@ -453,7 +453,6 @@ impl Checker<'_, '_> {
                 self.borrowed_cases.push(case);
             }
             if nullable_string
-                && entry.else_span.is_some()
                 && let Some(borrow) = self
                     .inputs
                     .string_when_else_borrow(self.ungrouped(subject), entries)
@@ -582,6 +581,28 @@ impl Checker<'_, '_> {
         }
     }
 
+    fn is_plain_string_literal_concat(&self, expression: ExpressionId) -> bool {
+        let expression = self.ungrouped(expression);
+        let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
+            return false;
+        };
+        match node.payload() {
+            Expression::String { parts } => parts
+                .iter()
+                .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))),
+            Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::Add,
+                left,
+                right,
+                ..
+            } => {
+                self.is_plain_string_literal_concat(*left)
+                    && self.is_plain_string_literal_concat(*right)
+            }
+            _ => false,
+        }
+    }
+
     fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
         let expression = self.ungrouped(expression);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
@@ -605,6 +626,10 @@ impl Checker<'_, '_> {
                     == self.inputs.typed.types().builtin(BuiltinType::String)
                     && self.expression(expression)
             }
+            Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::Add,
+                ..
+            } => self.is_plain_string_literal_concat(expression) && self.expression(expression),
             _ => false,
         }
     }

@@ -321,6 +321,10 @@ pub fn check(input: &Input) -> Result<Proof<'_>, Failure> {
     })
 }
 
+#[cfg(kani)]
+#[path = "return_origin_kani.rs"]
+mod kani_proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -443,3 +443,55 @@ fun main() {
         b"13\ne:-1\ne:-5\nu:true\n",
     );
 }
+
+#[test]
+fn result_nullable_unit_payloads_propagate_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"fun noop() {}
+
+fun fetchUnitErr(flag: Boolean): Result<Int, Unit?> =
+    if (flag) Ok(7) else Err(null)
+
+fun wrapUnitErr(flag: Boolean): Result<Int, Unit?> {
+    val n = fetchUnitErr(flag)?
+    return Ok(n + 1)
+}
+
+fun fetchUnitBool(state: Int): Result<Unit?, Boolean?> {
+    val present: Unit? = noop()
+    return if (state == 0) Ok(present) else if (state == 1) Ok(null) else Err(null)
+}
+
+fun wrapUnitBool(state: Int): Result<Unit?, Boolean?> {
+    val u = fetchUnitBool(state)?
+    return Ok(u)
+}
+
+fun fetchUnitInt(state: Int): Result<Unit?, Int?> {
+    val present: Unit? = noop()
+    return if (state == 0) Ok(present) else if (state == 1) Ok(null) else Err(9)
+}
+
+fun wrapUnitInt(state: Int): Result<Unit?, Int?> {
+    val u = fetchUnitInt(state)?
+    return Ok(u)
+}
+
+fun main() {
+    val a = wrapUnitErr(true)
+    when (a) { is Ok -> println("${a.success}"); is Err -> println("ue") }
+    val b = wrapUnitErr(false)
+    when (b) { is Ok -> println("${b.success}"); is Err -> println("ue") }
+    val c = wrapUnitBool(0)
+    when (c) { is Ok -> println(if (c.success == null) "nb-null" else "nb-ok"); is Err -> println("nb-err") }
+    val d = wrapUnitBool(1)
+    when (d) { is Ok -> println(if (d.success == null) "nb-null" else "nb-ok"); is Err -> println("nb-err") }
+    val e = wrapUnitBool(2)
+    when (e) { is Ok -> println("nb-ok"); is Err -> println("nb-err") }
+    val f = wrapUnitInt(2)
+    when (f) { is Ok -> println("ni-ok"); is Err -> println("ni:${f.error ?: -1}") }
+}
+"#,
+        b"8\nue\nnb-ok\nnb-null\nnb-err\nni:9\n",
+    );
+}

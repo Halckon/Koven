@@ -110,6 +110,26 @@ print(Counter(c for _, _, c, _ in rows), Counter(c for _, _, c, g in rows if g =
 PY
 ```
 
+### 1.5 第二轮无重叠主干复核（`c073a0695..d44eb19cd`，2026-12-21）
+
+沿用 §1.4 的采样脚本与逐笔复核口径，固定无重叠新窗口 `c073a0695..d44eb19cd`（共 205 笔非合并提交），按[原采样器](../../scripts/loan_kernel/ir0_attribution_sampler.py)的提交前缀与路径筛出 **31 笔**样本（仅 2 笔为影子专用，29 笔为非影子生产修复）。逐笔核对前后端非测试源码改动：
+
+- **跨层严格复核（沿用 §1.4 规则：仅两侧同改规则分歧归 C1、事实协议扩张归 C2、两侧同步补分派归 C3，单层 Refine 准入归 C4）**：
+  - **C1（3 笔）**：`a800b0528321`（前端 `dataflow/liveness.rs` + Refine `container.rs`/`element_swap.rs`）、`fc5fa4fa5540`（前端 `drop_planner/field_read.rs` + Refine `safe_member.rs`）、`072b7844a19e`（前端 `drop_planner/call_loan_end.rs` + Refine `result_propagation.rs`/`subset/*`）。
+  - **C2（2 笔）**：`02df4028246d`、`ae3906f0095d`（前端 `product.rs`/`receiver.rs`/`drop_planner` 与 Refine `single_receiver_facts.rs`/`direct_unwind.rs` 扩展传播退出点借用/接收者事实协议）。
+  - **C3（1 笔）**：`a16590f8099e`（前端 `type_checking/.../nullable_when.rs` 与 Refine `nullable_when.rs`/`build/when.rs`/`subset/named_route/when.rs` 两侧同步扩展多分支 String 非空匹配）。
+  - **C4（25 笔）**：含 2 笔影子专用（`30a0dee5c159`、`138a2b683a57`）、1 笔仅前端（`56311f12f4e7`）与 22 笔仅后端（`refine/` 或 `unit_plan/`）。
+- **结构性发现（Refine 内部 AST 准入/构建重复分派）**：在 22 笔仅后端修复中，有 **17 笔**（`db9ecc324140`、`a40b19242b9b`、`793254d9daaa`、`18e7674f9604`、`c399bd29bdf0`、`6cec3a71d820`、`f6a93cebd35c`、`80784db49ef0`、`a6c313ee124c`、`8b7801217422`、`54ce085d7c66`、`e789e8005ae3`、`87f208f57903`、`c5aa0714f33b`、`005598fcb74b`、`03b066702e0e`、`2458a38f8c93`，占非影子样本 **58.6%**）集中在 `refine/subset/*`、`refine/elvis.rs` 与 `refine/box_value.rs` 的 AST 级准入与构建分派（初筛归 C3）。
+
+| 统计口径（`c073a0695..d44eb19cd`，31 笔） | C1 | C2 | C3 | C4 | C1–C3 占比 |
+|---|---:|---:|---:|---:|---:|
+| 路径和标题初筛（`ir0_attribution_sampler.py`） | 5 | 0 | 18 | 8 | 23/31（74.2%） |
+| 严格跨层逐笔复核（§1.4 口径，全部 31 笔） | 3 | 2 | 1 | 25 | 6/31（19.4%） |
+| 严格跨层逐笔复核（排除 2 笔仅影子，29 笔） | 3 | 2 | 1 | 23 | 6/29（20.7%） |
+| 含 Refine 内部 AST 准入/构建重复分派（§1.3 口径，排除 2 笔仅影子） | 3 | 2 | 18 | 6 | 23/29（79.3%） |
+
+**M1 复核结论**：在严格跨层口径下，纯 FE+CG 同步返工占比为 **6/29（20.7%）**，仍低于 50% 评审线；但将 Refine 内部重复解析 AST 语法与控制流的 **17/29（58.6%）** 纳入后，总计达到 **23/29（79.3%）**。这表明仅做 Phase 3 诊断切换的短期净收益有限，v2 所有权图真正的工程收益重心在于 **R01–R04（让 Refine 直接消费已检查图以退役 `refine/subset` AST 准入分支）**；因此维持 ADR-0050 提案状态，先通过 K02 多错与公开清理事实影子对照收口阶段 A 证据，再评审 K01 与 R01 试点。
+
 ## 2. 所有权图（Ownership Graph）最小规格草案（J27）
 
 本节定义位于 `lang-frontend` 逻辑边界的唯一中间表示。**硬约束（回应 ADR-0032）**：所有权图**严禁包含 SSA 值类型、寄存器/调用 ABI、指针 niche 或字节布局信息**；它只表达类型检查之后的控制流、place、所有权移动/借用/析构与源码来源映射。

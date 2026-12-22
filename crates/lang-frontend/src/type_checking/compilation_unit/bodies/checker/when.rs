@@ -419,7 +419,6 @@ impl BodyChecker<'_> {
             );
             if nullable_when.is_none()
                 && subject_completes
-                && entry.else_span.is_some()
                 && entry_source_valid
                 && body_domain.is_non_null()
                 && let (

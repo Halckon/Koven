@@ -1287,9 +1287,37 @@
 - [SPEC-1195](1195-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
-- [SPEC-1209](1209-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
-- [SPEC-1210](1210-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
-- [SPEC-1211](1211-v1-elvis-nullable-scalar-call-args.md)：Elvis `scalar_call_arguments` 准入可空标量形参
-- [SPEC-1212](1212-v1-elvis-string-interpolation.md)：字符串插值内准入自有可空调用 Elvis
-- [SPEC-1213](1213-v1-elvis-if-cond-when-subject.md)：`if` 条件与 `when` subject 准入自有可空调用 Elvis
-- [SPEC-1217](1217-v1-elvis-closed-string-borrow-arg.md)：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参
+- [SPEC-1198](1198-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
+- [SPEC-1199](1199-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
+- [SPEC-1200](1200-v2-destructure-temporary-and-order-contract.md)：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
+- [SPEC-1201](1201-v2-field-reborrow-multi-arg-contract.md)：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
+- [SPEC-1202](1202-v2-field-values-transfer-sequence-contract.md)：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
+- [SPEC-1203](1203-v2-graph-validation-edges-contract.md)：v2 `graph::validate` 边与结构守卫契约测试
+- [SPEC-1204](1204-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
+- [SPEC-1205](1205-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
+- [SPEC-1206](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
+- [SPEC-1207](1207-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
+- [SPEC-1208](1208-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
+- [SPEC-1209](1209-v1-non-null-string-when-borrowed-candidate.md)：非空 `String` 主体 `when` 复用共享 `String` 形参比较候选
+- [SPEC-1210](1210-v1-non-null-string-when-literal-concat.md)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1211](1211-v1-nullable-string-when-arm-narrowing.md)：可空 `String?` `when` 在 `null` 之后的非空比较分支内窄化借用给普通调用
+- [SPEC-1212](1212-v1-nullable-string-when-literal-concat.md)：可空 `String?` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1213](1213-v1-mutating-map-value-class-return.md)：同步可变捕获 `map` 支持可复制纯标量 `value class` 返回值与 `List<T>` 生成
+- [SPEC-1214](1214-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
+- [SPEC-1215](1215-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
+- [SPEC-1216](1216-v1-result-nullable-unit-propagation.md)：`Result` 可空 `Unit` 载荷的 `?` 传播
+- [SPEC-1217](1217-v1-elvis-scalar-binary-fallback.md)：Copyable 标量 Elvis 支持纯标量算术回退表达式
+- [SPEC-1218](1218-v1-elvis-scalar-unary-bitwise-fallback.md)：Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退
+- [SPEC-1219](1219-v1-boolean-elvis-logic-and-comparison.md)：`Boolean?` Elvis 支持纯逻辑非、标量比较与逻辑与/或回退
+- [SPEC-1220](1220-v1-equatable-unit-equality.md)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
+- [SPEC-1221](1221-v1-equatable-integer-range-equality.md)：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级
+- [SPEC-1222](1222-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
+- [SPEC-1223](1223-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
+- [SPEC-1224](1224-v1-nullable-integer-range-inline-storage.md)：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
+- [SPEC-1225](1225-v1-nullable-integer-range-equality-and-equatable.md)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
+- [SPEC-1226](1226-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
+- [SPEC-1227](1227-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
+- [SPEC-1228](1228-v1-elvis-nullable-scalar-call-args.md)：Elvis `scalar_call_arguments` 准入可空标量形参
+- [SPEC-1229](1229-v1-elvis-string-interpolation.md)：字符串插值内准入自有可空调用 Elvis
+- [SPEC-1230](1230-v1-elvis-if-cond-when-subject.md)：`if` 条件与 `when` subject 准入自有可空调用 Elvis
+- [SPEC-1231](1231-v1-elvis-closed-string-borrow-arg.md)：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参

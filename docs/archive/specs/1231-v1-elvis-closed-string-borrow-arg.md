@@ -1,4 +1,4 @@
-# SPEC-1217：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参
+# SPEC-1231：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `owned_call_temporary_join` 对调用实参中已闭合纯 `String` 字面量 `Borrow` 临时值的准入时 · **唯一真源**：本片范围与实测结果
 
