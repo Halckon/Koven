@@ -28,7 +28,7 @@ proposed
 
 - 当前仅执行 ADR-0048 范围内的工作。完整主区间、已知诊断码和内核提供的冲突来源须同时匹配同一条前端语义拒绝。映射可以多对一，例如两种不可用均映射到 L0131。未映射的拒绝必须暴露差异。
 - 在拟接管范围内补齐多错误、历史移动点、冲突标签角色、作用域和精确来源。对照公开清理事实和独立轨迹，保留范围外、未运行以及内核输入无效的计数和原因。
-- 按[验证计划](../../proposals/v2-kernel-formal-verification-plan.md)核对错误优先级、支配顺序、所有权与借用分类、算术与索引边界。Kani 检验仍待执行。Lean 模型和有界故障注入不替代实现审计。
+- 按[验证计划](../../proposals/v2-kernel-formal-verification-plan.md)核对错误优先级、支配顺序、所有权与借用分类、算术与索引边界。已于 `feature/spec-1180-v2-next` 补齐 `ownership::slots`（本机 Kani 首轮 `0 of 575 failed`，`1.41s`）以及 `field_reborrow` / `cleanup` 的 `#[cfg(kani)]` harness（待本机复跑）。Lean 模型与有界 Kani/差分均不替代完整生产精化证明。
 - 满足 [M1 和 M2](../../proposals/v2-kernel-roadmap.md) 及相应切片的验收后，再评审是否切换。当前没有任何获批的生产接管范围。
 
 ### 阶段 B 按能力切换诊断
@@ -48,7 +48,7 @@ Refine 读取已检查图的试点、正式切换和旧检查器退役分别设�
 ### 基线边界的处理
 
 - 原 6 个 L0162 中，5 个可按同函数的已跟踪形参身份核对。`z23_neg_borrow_escape.ko` 的局部来源按同类型构造与自有槽核对，借用别名等未获证明的来源仍须单列。
-- `g10-borrow-return.ko::scan` 和 `inout_result_source_boundary.ko::view` 涉及前端不支持的借用延续 L0164。不得用实现缺口推断语言拒绝。
+- `g10-borrow-return.ko::scan` 和 `inout_result_source_boundary.ko::view` 涉及前端不支持的借用延续 L0164。不得用实现缺口推断语言拒绝。`shadow.rs` 已将 `FrontendUnsupported` 置于 `OutOfScope` 之前，`check_ownership_shadow.py` 基线已收敛为 `out_of_scope=0`、`frontend_unsupported=2`（`KNOWN_EXCLUSIONS = ()`、`KNOWN_FRONTEND_UNSUPPORTED = 2`，全仓 `agree=2401 divergences_or_errors=0`）。
 - `sequential-containers.ko::containers` 与 `basic.ko::containerPass` 的元素写入和独占借用已能[对照现有前端](../../../scripts/loan_kernel/phase2_replay/tests/general_element_access.rs)。[Guide 12](../../guide/12-collections-destructuring.md) 分别说明元素替换与变异成员对接收者的要求。进入生产切片前仍需核对 `val` 根的权限边界，影子一致不构成接管批准。
 - [CB-01 的两个样例](../../../scripts/loan_kernel/phase2_replay/tests/selected_capture.rs)可以逐臂核对捕获和未选环境的清理。跨分支所选闭包的身份及捕获结束点仍无直接证据，两个选择函数继续列为范围外。
 
