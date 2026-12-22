@@ -626,3 +626,7 @@ mod tests {
         assert_eq!(at(&looped(&[Take], &[Read]), &[1]), Some(31));
     }
 }
+
+#[cfg(kani)]
+#[path = "loop_order_kani.rs"]
+mod loop_order_kani;
