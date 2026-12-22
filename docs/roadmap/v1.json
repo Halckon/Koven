@@ -1731,9 +1731,10 @@
         "1092",
         "1140",
         "1158",
-        "1161"
+        "1161",
+        "1200"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。 SPEC-1092 支持具名顺序容器的 getOrNull 作嵌套回退，命中前一项时跳过下一次索引求值。 SPEC-1140 扩展嵌套标量 Elvis 链中的具名 Map 查询、安全成员/调用与字段投影。 SPEC-1158 允许 Copyable Elvis 右侧使用接收者（及可选实参）为字面量或名称读取的非空受检标量转换调用（如 toByte/toShort/toUByte/toUShort）。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。 SPEC-1092 支持具名顺序容器的 getOrNull 作嵌套回退，命中前一项时跳过下一次索引求值。 SPEC-1140 扩展嵌套标量 Elvis 链中的具名 Map 查询、安全成员/调用与字段投影。 SPEC-1158 允许 Copyable Elvis 右侧使用接收者（及可选实参）为字面量或名称读取的非空受检标量转换调用（如 toByte/toShort/toUByte/toUShort）。 SPEC-1200 允许 Copyable 标量 Elvis 右侧使用纯标量算术二元/一元回退表达式（如 a.checkedDiv(b) ?: (a + 1)、x ?: (-y + 10)），保持短路求值与默认溢出检查。"
     },
     {
       "id": "L14",
