@@ -138,7 +138,22 @@ impl Checker<'_, '_> {
             return receiver.source_unit() == self.inputs.source_unit
                 && self.expression(receiver.expression());
         }
-        if let Some(descriptor) = self.inputs.typed.call(id)
+        let is_safe_call = matches!(
+            node.payload(),
+            Expression::Call { callee, .. }
+                if self
+                    .inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(*callee)
+                    .is_ok_and(|callee| matches!(
+                        callee.payload(),
+                        Expression::Member { safe: true, .. }
+                    ))
+        );
+        if !is_safe_call
+            && let Some(descriptor) = self.inputs.typed.call(id)
             && let receiver = descriptor
                 .receiver()
                 .and_then(|r| self.inputs.concrete(r.ty()))

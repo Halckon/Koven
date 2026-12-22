@@ -804,3 +804,67 @@ fun main(): Unit {
         b"",
     );
 }
+
+/// SPEC-1209：内建 `toString()` 的安全调用（`Int?`/`Long?`/`Boolean?`/`Char?`/`Float?`/`Double?`/`String?`
+/// 及不可空 `Int`/`String` 接收者、Elvis 回退与 `x?.toLong()?.toString()` 链式调用）。
+#[test]
+fn safe_builtin_to_string_calls_run_on_both_entries() {
+    let source = r#"
+fun intText(x: Int?): String? = x?.toString()
+fun longText(x: Long?): String? = x?.toString()
+fun boolText(x: Boolean?): String? = x?.toString()
+fun charText(x: Char?): String? = x?.toString()
+fun floatText(x: Float?): String? = x?.toString()
+fun doubleText(x: Double?): String? = x?.toString()
+fun strText(x: String?): String? = x?.toString()
+fun nonNullIntText(x: Int): String? = x?.toString()
+fun nonNullStrText(x: String): String? = x?.toString()
+fun chainText(x: Int?): String? = x?.toLong()?.toString()
+
+fun main(): Unit {
+    val i1 = intText(42)
+    val i2 = intText(null)
+    println(i1 ?: "null")
+    println(i2 ?: "null")
+    val l1 = longText(99L)
+    val l2 = longText(null)
+    println(l1 ?: "null")
+    println(l2 ?: "null")
+    val b1 = boolText(true)
+    val b2 = boolText(null)
+    println(b1 ?: "null")
+    println(b2 ?: "null")
+    val c1 = charText('Z')
+    val c2 = charText(null)
+    println(c1 ?: "null")
+    println(c2 ?: "null")
+    val f1 = floatText(1.5f)
+    val f2 = floatText(null)
+    println(f1 ?: "null")
+    println(f2 ?: "null")
+    val d1 = doubleText(2.25)
+    val d2 = doubleText(null)
+    println(d1 ?: "null")
+    println(d2 ?: "null")
+    val s: String? = "hi"
+    val s1 = strText(s)
+    val s2 = strText(null)
+    println(s1 ?: "null")
+    println(s2 ?: "null")
+    if (s != null) { println(s) }
+    val ni = nonNullIntText(7)
+    val ns = nonNullStrText("ok")
+    println(ni ?: "null")
+    println(ns ?: "null")
+    val ch1 = chainText(12)
+    val ch2 = chainText(null)
+    println(ch1 ?: "null")
+    println(ch2 ?: "null")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"42\nnull\n99\nnull\ntrue\nnull\nZ\nnull\n1.5\nnull\n2.25\nnull\nhi\nnull\nhi\n7\nok\n12\nnull\n",
+        b"",
+    );
+}
