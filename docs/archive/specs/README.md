@@ -1290,3 +1290,4 @@
 - [SPEC-1205](1205-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
 - [SPEC-1206](1206-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
 - [SPEC-1207](1207-v1-nullable-integer-range-inline-storage.md)：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
+- [SPEC-1208](1208-v1-nullable-integer-range-equality-and-equatable.md)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
