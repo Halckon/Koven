@@ -97,10 +97,6 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
         ("value class C(val text: String)", "C?"),
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
         (
-            "value class C(val x: Double?)\nenum class E { Item(c: C), Empty }",
-            "E",
-        ),
-        (
             "value class C<T>(val x: T)\nenum class E { Item(c: C<Double>), Empty }",
             "E",
         ),
@@ -170,10 +166,6 @@ fn concrete_generic_value_keys_require_supported_hashable_field_layouts() {
         ("value class Key<T>(val field: T)", "Key<Double>"),
         ("value class Key<T>(val field: T)", "Key<Int?>"),
         ("value class Key<T>(val field: T)", "Key<String>"),
-        (
-            "value class Inner<T>(val field: T)\nvalue class Key<T>(val field: Inner<T>)",
-            "Key<Int>",
-        ),
     ] {
         let source = format!(
             "{declarations}\n\

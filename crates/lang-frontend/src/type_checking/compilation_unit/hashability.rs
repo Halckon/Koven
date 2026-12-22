@@ -213,13 +213,32 @@ pub(super) fn is_equatable_type<'a>(
 ) -> bool {
     match types.get(ty) {
         Some(UnitTypeKind::Builtin(builtin)) => builtin.has_equatable_implementation(),
-        Some(UnitTypeKind::Nullable(inner)) => matches!(
-            types.get(*inner),
-            Some(UnitTypeKind::Builtin(builtin))
-                if is_integer_builtin(*builtin)
-                    || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char
-                        | BuiltinType::Float | BuiltinType::Double | BuiltinType::String)
-        ),
+        Some(UnitTypeKind::Nullable(inner)) => match types.get(*inner) {
+            Some(UnitTypeKind::Builtin(builtin)) => {
+                is_integer_builtin(*builtin)
+                    || matches!(
+                        builtin,
+                        BuiltinType::Boolean
+                            | BuiltinType::Char
+                            | BuiltinType::Float
+                            | BuiltinType::Double
+                            | BuiltinType::String
+                            | BuiltinType::IntRange
+                            | BuiltinType::LongRange
+                    )
+            }
+            Some(UnitTypeKind::Nominal { .. }) => {
+                copyability(*inner) == Copyability::Copyable
+                    && supports_structural_capability(
+                        types,
+                        *inner,
+                        nominal,
+                        copyability,
+                        Capability::Equatable,
+                    )
+            }
+            _ => false,
+        },
         Some(UnitTypeKind::TypeParameter(parameter)) => matches!(
             bound_of(*parameter),
             Some(UnitTypeParameterBound::Capability(
@@ -321,15 +340,127 @@ fn supports_structural_capability<'a>(
                     || admit_scalar_enum(payload, &mut expanded)
             })
     });
-    let mut fields = vec![(ty, root_context)];
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    enum WorkItem {
+        Type(UnitTypeId),
+        Nominal(DeclarationId, Vec<UnitTypeId>, bool),
+    }
+
+    let mut fields = vec![(WorkItem::Type(ty), root_context)];
     let mut seen = BTreeSet::new();
     let mut closed = ConcreteTypes::for_closed_arguments();
-    while let Some((field, context)) = fields.pop() {
-        if !seen.insert((field, context)) {
+    while let Some((item, context)) = fields.pop() {
+        if !seen.insert((item.clone(), context)) {
             continue;
         }
-        match types.get(field) {
-            Some(UnitTypeKind::Builtin(builtin)) => {
+        let resolved_kind = match &item {
+            WorkItem::Type(field) => match types.get(*field) {
+                Some(kind) => kind,
+                None => return false,
+            },
+            WorkItem::Nominal(declaration, arguments, is_root) => {
+                // Synthetic nominal item produced by substituting a parent generic
+                // value class's parameters into a nested nominal field template.
+                // Check it directly through the generic nominal branch below.
+                let Some(descriptor) = nominal(*declaration) else {
+                    return false;
+                };
+                let can_expand = context == PayloadContext::ValueClass
+                    || (context == PayloadContext::Enum && *is_root);
+                if !can_expand {
+                    return false;
+                }
+                let expected_kind = if context == PayloadContext::Enum
+                    || descriptor.kind() == NominalKind::EnumClass && *copyable_equality
+                {
+                    NominalKind::EnumClass
+                } else {
+                    NominalKind::ValueClass
+                };
+                let parameters = descriptor.type_parameters();
+                if descriptor.kind() != expected_kind
+                    || parameters.len() != arguments.len()
+                    || !arguments
+                        .iter()
+                        .all(|arg| closed.is_concrete(types, *arg).unwrap_or(false))
+                {
+                    return false;
+                }
+                let resolve_type = |template| match types.get(template) {
+                    Some(UnitTypeKind::TypeParameter(parameter)) => parameters
+                        .iter()
+                        .position(|id| id == parameter)
+                        .map(|index| arguments[index]),
+                    Some(_) => Some(template),
+                    None => None,
+                };
+                if expected_kind == NominalKind::EnumClass {
+                    let mut expanded = BTreeSet::new();
+                    if !layout_components(descriptor).all(|template| {
+                        resolve_type(template).is_some_and(|actual| {
+                            scalar_payload(actual)
+                                || (*copyable_equality
+                                    && (nullable_scalar_payload(actual)
+                                        || matches!(
+                                            types.get(actual),
+                                            Some(UnitTypeKind::Builtin(b))
+                                                if floating(*b) || *b == BuiltinType::Unit
+                                        )))
+                                || (capability == Capability::Equatable
+                                    && admit_scalar_enum(actual, &mut expanded))
+                        })
+                    }) {
+                        return false;
+                    }
+                    continue;
+                }
+                for field in descriptor.fields() {
+                    let Some(resolved) = (match types.get(field.ty()) {
+                        Some(UnitTypeKind::Nominal {
+                            declaration: nested_decl,
+                            arguments: nested_args,
+                        }) if !nested_args.is_empty() => nested_args
+                            .iter()
+                            .map(|arg| {
+                                resolve_type(*arg)
+                                    .filter(|ty| closed.is_concrete(types, *ty).unwrap_or(false))
+                            })
+                            .collect::<Option<Vec<_>>>()
+                            .map(|args| WorkItem::Nominal(*nested_decl, args, false)),
+                        Some(UnitTypeKind::Nullable(inner)) => match types.get(*inner) {
+                            Some(UnitTypeKind::Nominal {
+                                declaration: nested_decl,
+                                arguments: nested_args,
+                            }) if !nested_args.is_empty() && *copyable_equality => nested_args
+                                .iter()
+                                .map(|arg| {
+                                    resolve_type(*arg).filter(|ty| {
+                                        closed.is_concrete(types, *ty).unwrap_or(false)
+                                    })
+                                })
+                                .collect::<Option<Vec<_>>>()
+                                .map(|args| WorkItem::Nominal(*nested_decl, args, false)),
+                            _ => resolve_type(field.ty())
+                                .filter(|ty| closed.is_concrete(types, *ty).unwrap_or(false))
+                                .map(WorkItem::Type),
+                        },
+                        _ => resolve_type(field.ty())
+                            .filter(|ty| closed.is_concrete(types, *ty).unwrap_or(false))
+                            .map(WorkItem::Type),
+                    }) else {
+                        return false;
+                    };
+                    fields.push((resolved, context));
+                }
+                continue;
+            }
+        };
+        let field = match item {
+            WorkItem::Type(field) => field,
+            WorkItem::Nominal(..) => unreachable!(),
+        };
+        match resolved_kind {
+            UnitTypeKind::Builtin(builtin) => {
                 let supported = match context {
                     PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
@@ -358,7 +489,7 @@ fn supports_structural_capability<'a>(
                     return false;
                 }
             }
-            Some(UnitTypeKind::Nullable(inner))
+            UnitTypeKind::Nullable(inner)
                 if matches!(
                     context,
                     PayloadContext::ValueClass
@@ -375,15 +506,15 @@ fn supports_structural_capability<'a>(
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
                     Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
-                        fields.push((*inner, context))
+                        fields.push((WorkItem::Type(*inner), context))
                     }
                     _ => return false,
                 }
             }
-            Some(UnitTypeKind::Nominal {
+            UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) if arguments.is_empty() => {
+            } if arguments.is_empty() => {
                 let Some(descriptor) = nominal(*declaration) else {
                     return false;
                 };
@@ -403,15 +534,31 @@ fn supports_structural_capability<'a>(
                         if embedded && !*copyable_equality {
                             return false;
                         }
-                        if !descriptor.fields().iter().all(|field| {
-                            matches!(
-                                types.get(field.ty()),
-                                Some(UnitTypeKind::Builtin(builtin))
-                                    if enum_scalar(*builtin)
-                                        || (floating(*builtin) && (embedded || *floating_enum_payload))
-                                        || matches!(builtin, BuiltinType::IntRange | BuiltinType::LongRange)
-                            )
-                        }) {
+                        if !descriptor
+                            .fields()
+                            .iter()
+                            .all(|field| match types.get(field.ty()) {
+                                Some(UnitTypeKind::Builtin(builtin)) => {
+                                    enum_scalar(*builtin)
+                                        || (floating(*builtin)
+                                            && (embedded || *floating_enum_payload))
+                                        || matches!(
+                                            builtin,
+                                            BuiltinType::IntRange | BuiltinType::LongRange
+                                        )
+                                }
+                                Some(UnitTypeKind::Nullable(inner)) if *copyable_equality => {
+                                    matches!(
+                                        types.get(*inner),
+                                        Some(UnitTypeKind::Builtin(builtin))
+                                            if enum_scalar(*builtin)
+                                                || (floating(*builtin)
+                                                    && (embedded || *floating_enum_payload))
+                                    )
+                                }
+                                _ => false,
+                            })
+                        {
                             return false;
                         }
                     }
@@ -426,7 +573,7 @@ fn supports_structural_capability<'a>(
                             descriptor
                                 .fields()
                                 .iter()
-                                .map(|field| (field.ty(), context)),
+                                .map(|field| (WorkItem::Type(field.ty()), context)),
                         );
                     }
                     NominalKind::EnumClass if context == PayloadContext::ValueClass => {
@@ -438,7 +585,9 @@ fn supports_structural_capability<'a>(
                                 .enum_cases()
                                 .iter()
                                 .flat_map(|case| case.payloads())
-                                .map(|payload| (payload.ty(), PayloadContext::EmbeddedEnum)),
+                                .map(|payload| {
+                                    (WorkItem::Type(payload.ty()), PayloadContext::EmbeddedEnum)
+                                }),
                         );
                     }
                     NominalKind::EnumClass
@@ -461,79 +610,24 @@ fn supports_structural_capability<'a>(
                         } else {
                             PayloadContext::Enum
                         };
-                        fields.extend(payloads.map(|payload| (payload, context)));
+                        fields.extend(payloads.map(|payload| (WorkItem::Type(payload), context)));
                     }
                     _ => return false,
                 }
             }
-            Some(UnitTypeKind::Nominal {
+            UnitTypeKind::Nominal {
                 declaration,
                 arguments,
-            }) if context == PayloadContext::ValueClass
+            } if context == PayloadContext::ValueClass
                 || (context == PayloadContext::Enum && field == ty) =>
             {
-                let Some(descriptor) = nominal(*declaration) else {
-                    return false;
-                };
-                // An inline enum field can reuse the concrete scalar payload check for
-                // equality. Keep generic enum fields out of the structural Map key ABI.
-                let expected_kind = if context == PayloadContext::Enum
-                    || descriptor.kind() == NominalKind::EnumClass && *copyable_equality
-                {
-                    NominalKind::EnumClass
-                } else {
-                    NominalKind::ValueClass
-                };
-                let parameters = descriptor.type_parameters();
-                // All arguments must be closed. Only fields contribute to the capability.
-                if descriptor.kind() != expected_kind
-                    || parameters.len() != arguments.len()
-                    || !arguments
-                        .iter()
-                        .all(|arg| closed.is_concrete(types, *arg).unwrap_or(false))
-                    || copyability(field) != Copyability::Copyable
-                {
+                if copyability(field) != Copyability::Copyable {
                     return false;
                 }
-                // Match a direct owner parameter by declaration identity.
-                let resolve = |template| match types.get(template) {
-                    Some(UnitTypeKind::TypeParameter(parameter)) => parameters
-                        .iter()
-                        .position(|id| id == parameter)
-                        .map(|index| arguments[index]),
-                    Some(_) => Some(template),
-                    None => None,
-                };
-                if expected_kind == NominalKind::EnumClass {
-                    let mut expanded = BTreeSet::new();
-                    if !layout_components(descriptor).all(|template| {
-                        resolve(template).is_some_and(|actual| {
-                            scalar_payload(actual)
-                                || (*copyable_equality
-                                    && (nullable_scalar_payload(actual)
-                                        || matches!(
-                                            types.get(actual),
-                                            Some(UnitTypeKind::Builtin(b))
-                                                if floating(*b) || *b == BuiltinType::Unit
-                                        )))
-                                || (capability == Capability::Equatable
-                                    && admit_scalar_enum(actual, &mut expanded))
-                        })
-                    }) {
-                        return false;
-                    }
-                    continue;
-                }
-
-                // Non-parameter value fields still need an already closed template.
-                for field in descriptor.fields() {
-                    let Some(resolved) = resolve(field.ty())
-                        .filter(|ty| closed.is_concrete(types, *ty).unwrap_or(false))
-                    else {
-                        return false;
-                    };
-                    fields.push((resolved, context));
-                }
+                fields.push((
+                    WorkItem::Nominal(*declaration, arguments.clone(), field == ty),
+                    context,
+                ));
             }
             _ => return false,
         }

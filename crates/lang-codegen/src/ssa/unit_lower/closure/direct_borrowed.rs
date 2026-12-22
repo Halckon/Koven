@@ -356,8 +356,6 @@ fn variant_signature(
             _ => false,
         }
     }
-    let scalar =
-        |types: &[SsaTypeId]| types.len() <= 1 && types.iter().all(|&ty| is_scalar_ssa(module, ty));
     let scalar_or_vc = |types: &[SsaTypeId]| {
         types.len() <= 1
             && types
@@ -370,7 +368,7 @@ fn variant_signature(
     let list = matches!(returns.as_slice(), [result]
     if matches!(module.sequential_container(*result),
         Some((crate::ssa::model::SequentialContainerKind::List, element))
-        if (scalar(&[element]) && thunk_returns == [element]
+        if (scalar_or_vc(&[element]) && thunk_returns == [element]
             || is_unit(element) && thunk_returns.is_empty())
             && matches!(
                 signature.parameters.as_slice(),

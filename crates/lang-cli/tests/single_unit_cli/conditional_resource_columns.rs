@@ -71,6 +71,47 @@ sentinel
 }
 
 #[test]
+fn complementary_conditional_resource_columns_keep_the_shared_lexical_exit_order() {
+    let directory = Directory::new();
+    let source = r#"
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own item: Guard): Unit { println("consume") }
+fun work(takeFirst: Boolean): Unit {
+    val first = Guard("first")
+    val sentinel = Guard("sentinel")
+    val second = Guard("second")
+    if (takeFirst) { sink(first) } else { sink(second) }
+    println("join")
+    return
+}
+fun main(): Unit {
+    work(false)
+    work(true)
+}
+"#;
+    for (name, authored, expected) in [
+        (
+            "complementary-columns.ko",
+            source.to_owned(),
+            "consume\nsecond\njoin\nsentinel\nfirst\nconsume\nfirst\njoin\nsecond\nsentinel\n",
+        ),
+        (
+            "complementary-columns-mirrored.ko",
+            source.replace(
+                "sink(first) } else { sink(second)",
+                "sink(second) } else { sink(first)",
+            ),
+            "consume\nfirst\njoin\nsecond\nsentinel\nconsume\nsecond\njoin\nsentinel\nfirst\n",
+        ),
+    ] {
+        directory.write(name, &authored);
+        let observed = directory.invoke("human", &["run", name]);
+        assert_output(&observed, 0, expected, "");
+    }
+    directory.assert_no_temporaries();
+}
+
+#[test]
 fn sequential_conditional_resource_columns_keep_independent_edges_and_exit_order() {
     let directory = Directory::new();
     // The two consuming branches intentionally have opposite polarities.

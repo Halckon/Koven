@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Reproducible P0 M1 Window Attribution & Dual-Path Maintenance-Cost Auditor.
+
+Non-normative audit tool for ADR-0050 K01 gate readiness. It reuses
+`scripts.loan_kernel.ir0_attribution_sampler` for C1-C4 classification and adds:
+1. Full-denominator vs shadow-only split for in-scope `fix(...)` commits;
+2. Dual-path production `.rs` maintenance cost (commit counts, file touchpoints,
+   and added+deleted line churn across legacy frontend, legacy SSA backend,
+   kernel projection, and `lang-frontend-kernel`);
+3. Deterministic Markdown / JSON output for M1 & K01 gate reviews.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.loan_kernel.ir0_attribution_sampler import (  # noqa: E402
+    AttributionEntry,
+    CommitRecord,
+    classify_commit,
+    is_in_ir0_scope,
+)
+
+LEGACY_FE_MARKERS = (
+    "lang-frontend/src/ownership_checking/",
+    "lang-frontend/ownership_checking/",
+)
+KERNEL_PROJ_MARKERS = (
+    "ownership_checking/kernel_projection/",
+)
+KERNEL_CRATE_MARKERS = (
+    "lang-frontend-kernel/src/",
+)
+LEGACY_BE_MARKERS = (
+    "lang-codegen/src/ssa/",
+    "lang-codegen/ssa/",
+)
+
+
+@dataclass(frozen=True)
+class FileChurn:
+    path: str
+    added: int
+    deleted: int
+
+    @property
+    def total(self) -> int:
+        return self.added + self.deleted
+
+
+@dataclass(frozen=True)
+class NumstatCommit:
+    sha: str
+    subject: str
+    files: Tuple[FileChurn, ...]
+
+    def to_commit_record(self) -> CommitRecord:
+        return CommitRecord(
+            sha=self.sha,
+            subject=self.subject,
+            files=tuple(f.path for f in self.files),
+        )
+
+
+@dataclass(frozen=True)
+class FixAuditRow:
+    sha: str
+    short_sha: str
+    category: str
+    subject: str
+    shadow_only: bool
+    legacy_fe_files: int
+    legacy_be_files: int
+    kernel_files: int
+    legacy_churn: int
+    kernel_churn: int
+
+
+@dataclass(frozen=True)
+class DualPathCostSummary:
+    total_commits: int
+    legacy_fe_commits: int
+    legacy_be_commits: int
+    dual_legacy_commits: int
+    kernel_commits: int
+    both_legacy_and_kernel_commits: int
+    prod_churn: Dict[str, int]
+    prod_file_touches: Dict[str, int]
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    rev_range: str
+    threshold: float
+    total_non_merge_commits: int
+    in_scope_fix_commits: int
+    shadow_only_fix_commits: int
+    non_shadow_fix_commits: int
+    full_counts: Dict[str, int]
+    non_shadow_counts: Dict[str, int]
+    full_solvable_ratio: float
+    non_shadow_solvable_ratio: float
+    m1_gate_status: str  # PROCEED_K01_REVIEW | HOLD_SHADOW_ONLY
+    dual_path_cost: DualPathCostSummary
+    fix_rows: Tuple[FixAuditRow, ...]
+
+
+def is_test_rust_path(path: str) -> bool:
+    low = path.lower()
+    return (
+        "/tests/" in low
+        or "_tests/" in low
+        or low.endswith("_tests.rs")
+        or low.endswith("/tests.rs")
+    )
+
+
+def classify_prod_layer(path: str) -> Optional[str]:
+    """Map a production `.rs` file path to one of the four tracked layers."""
+    if not path.endswith(".rs") or is_test_rust_path(path):
+        return None
+    if any(m in path for m in KERNEL_PROJ_MARKERS):
+        return "kernel_proj"
+    if any(m in path for m in KERNEL_CRATE_MARKERS):
+        return "kernel_crate"
+    if any(m in path for m in LEGACY_FE_MARKERS):
+        return "legacy_fe"
+    if any(m in path for m in LEGACY_BE_MARKERS):
+        return "legacy_be"
+    return None
+
+
+def parse_git_numstat_text(text: str) -> List[NumstatCommit]:
+    """Parse `git log --no-merges --format='COMMIT %H %s' --numstat` output."""
+    commits: List[NumstatCommit] = []
+    cur_sha: Optional[str] = None
+    cur_subject = ""
+    cur_files: List[FileChurn] = []
+
+    def flush() -> None:
+        if cur_sha is not None:
+            commits.append(NumstatCommit(cur_sha, cur_subject, tuple(cur_files)))
+
+    for raw_line in text.splitlines():
+        if not raw_line.strip():
+            continue
+        if raw_line.startswith("COMMIT "):
+            flush()
+            parts = raw_line.split(" ", 2)
+            cur_sha = parts[1] if len(parts) > 1 else ""
+            cur_subject = parts[2] if len(parts) > 2 else ""
+            cur_files = []
+            continue
+        if "\t" not in raw_line:
+            continue
+        parts = raw_line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        added_s, deleted_s, path = parts
+        added = int(added_s) if added_s.isdigit() else 0
+        deleted = int(deleted_s) if deleted_s.isdigit() else 0
+        cur_files.append(FileChurn(path=path.strip(), added=added, deleted=deleted))
+
+    flush()
+    return commits
+
+
+def audit_commits(
+    commits: Sequence[NumstatCommit],
+    rev_range: str = "<synthetic>",
+    threshold: float = 0.5,
+) -> AuditReport:
+    """Compute M1 attribution and dual-path maintenance cost metrics."""
+    full_counts = {"C1": 0, "C2": 0, "C3": 0, "C4": 0}
+    non_shadow_counts = {"C1": 0, "C2": 0, "C3": 0, "C4": 0}
+    fix_rows: List[FixAuditRow] = []
+
+    legacy_fe_commits = 0
+    legacy_be_commits = 0
+    dual_legacy_commits = 0
+    kernel_commits = 0
+    both_legacy_and_kernel = 0
+    prod_churn = {"legacy_fe": 0, "legacy_be": 0, "kernel_proj": 0, "kernel_crate": 0}
+    prod_touches = {"legacy_fe": 0, "legacy_be": 0, "kernel_proj": 0, "kernel_crate": 0}
+
+    for commit in commits:
+        layer_files = {"legacy_fe": 0, "legacy_be": 0, "kernel_proj": 0, "kernel_crate": 0}
+        layer_churn = {"legacy_fe": 0, "legacy_be": 0, "kernel_proj": 0, "kernel_crate": 0}
+
+        for fc in commit.files:
+            layer = classify_prod_layer(fc.path)
+            if layer is None:
+                continue
+            layer_files[layer] += 1
+            layer_churn[layer] += fc.total
+            prod_touches[layer] += 1
+            prod_churn[layer] += fc.total
+
+        has_lfe = layer_files["legacy_fe"] > 0
+        has_lbe = layer_files["legacy_be"] > 0
+        has_k = (layer_files["kernel_proj"] + layer_files["kernel_crate"]) > 0
+
+        if has_lfe:
+            legacy_fe_commits += 1
+        if has_lbe:
+            legacy_be_commits += 1
+        if has_lfe and has_lbe:
+            dual_legacy_commits += 1
+        if has_k:
+            kernel_commits += 1
+        if (has_lfe or has_lbe) and has_k:
+            both_legacy_and_kernel += 1
+
+        rec = commit.to_commit_record()
+        if not is_in_ir0_scope(rec):
+            continue
+
+        entry: AttributionEntry = classify_commit(rec)
+        shadow_only = has_k and not has_lfe and not has_lbe
+        full_counts[entry.category] += 1
+        if not shadow_only:
+            non_shadow_counts[entry.category] += 1
+
+        fix_rows.append(
+            FixAuditRow(
+                sha=commit.sha,
+                short_sha=commit.sha[:9],
+                category=entry.category,
+                subject=commit.subject,
+                shadow_only=shadow_only,
+                legacy_fe_files=layer_files["legacy_fe"],
+                legacy_be_files=layer_files["legacy_be"],
+                kernel_files=layer_files["kernel_proj"] + layer_files["kernel_crate"],
+                legacy_churn=layer_churn["legacy_fe"] + layer_churn["legacy_be"],
+                kernel_churn=layer_churn["kernel_proj"] + layer_churn["kernel_crate"],
+            )
+        )
+
+    in_scope_total = len(fix_rows)
+    shadow_only_total = sum(1 for r in fix_rows if r.shadow_only)
+    non_shadow_total = in_scope_total - shadow_only_total
+
+    full_solvable = full_counts["C1"] + full_counts["C2"] + full_counts["C3"]
+    non_shadow_solvable = (
+        non_shadow_counts["C1"] + non_shadow_counts["C2"] + non_shadow_counts["C3"]
+    )
+    full_ratio = (full_solvable / in_scope_total) if in_scope_total > 0 else 0.0
+    non_shadow_ratio = (
+        (non_shadow_solvable / non_shadow_total) if non_shadow_total > 0 else 0.0
+    )
+
+    gate_status = (
+        "PROCEED_K01_REVIEW"
+        if (in_scope_total > 0 and full_ratio >= threshold)
+        else "HOLD_SHADOW_ONLY"
+    )
+
+    return AuditReport(
+        rev_range=rev_range,
+        threshold=threshold,
+        total_non_merge_commits=len(commits),
+        in_scope_fix_commits=in_scope_total,
+        shadow_only_fix_commits=shadow_only_total,
+        non_shadow_fix_commits=non_shadow_total,
+        full_counts=full_counts,
+        non_shadow_counts=non_shadow_counts,
+        full_solvable_ratio=full_ratio,
+        non_shadow_solvable_ratio=non_shadow_ratio,
+        m1_gate_status=gate_status,
+        dual_path_cost=DualPathCostSummary(
+            total_commits=len(commits),
+            legacy_fe_commits=legacy_fe_commits,
+            legacy_be_commits=legacy_be_commits,
+            dual_legacy_commits=dual_legacy_commits,
+            kernel_commits=kernel_commits,
+            both_legacy_and_kernel_commits=both_legacy_and_kernel,
+            prod_churn=prod_churn,
+            prod_file_touches=prod_touches,
+        ),
+        fix_rows=tuple(fix_rows),
+    )
+
+
+def format_markdown(report: AuditReport) -> str:
+    dp = report.dual_path_cost
+    lines = [
+        f"### M1 Window Attribution (`{report.rev_range}`)",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Non-merge commits in window | {report.total_non_merge_commits} |",
+        f"| In-scope `fix(...)` commits (full denominator) | {report.in_scope_fix_commits} |",
+        f"| Shadow-only `fix(...)` commits | {report.shadow_only_fix_commits} |",
+        f"| Non-shadow `fix(...)` commits | {report.non_shadow_fix_commits} |",
+        (
+            f"| Full C1/C2/C3/C4 | "
+            f"C1={report.full_counts['C1']}, C2={report.full_counts['C2']}, "
+            f"C3={report.full_counts['C3']}, C4={report.full_counts['C4']} |"
+        ),
+        (
+            f"| Full `(C1+C2+C3)/total` | "
+            f"{report.full_solvable_ratio * 100:.1f}% (threshold {report.threshold * 100:.0f}%) |"
+        ),
+        (
+            f"| Non-shadow `(C1+C2+C3)/non_shadow` | "
+            f"{report.non_shadow_solvable_ratio * 100:.1f}% |"
+        ),
+        f"| M1 Auto-Screen Gate Status | `{report.m1_gate_status}` |",
+        "",
+        "### Dual-Path Production `.rs` Maintenance Cost",
+        "",
+        "| Layer | Commits | Prod File Touches | Added+Deleted Lines |",
+        "| --- | --- | --- | --- |",
+        (
+            f"| Legacy Frontend (`ownership_checking`, excl. `kernel_projection`) | "
+            f"{dp.legacy_fe_commits} | {dp.prod_file_touches['legacy_fe']} | "
+            f"{dp.prod_churn['legacy_fe']} |"
+        ),
+        (
+            f"| Legacy SSA Backend (`lang-codegen/src/ssa`) | "
+            f"{dp.legacy_be_commits} | {dp.prod_file_touches['legacy_be']} | "
+            f"{dp.prod_churn['legacy_be']} |"
+        ),
+        (
+            f"| Dual-Legacy (`legacy_fe` + `legacy_be` in same commit) | "
+            f"{dp.dual_legacy_commits} | - | - |"
+        ),
+        (
+            f"| Kernel Projection (`ownership_checking/kernel_projection`) | "
+            f"- | {dp.prod_file_touches['kernel_proj']} | {dp.prod_churn['kernel_proj']} |"
+        ),
+        (
+            f"| Kernel Crate (`lang-frontend-kernel/src`) | "
+            f"- | {dp.prod_file_touches['kernel_crate']} | {dp.prod_churn['kernel_crate']} |"
+        ),
+        (
+            f"| Any Kernel/Shadow (`kernel_proj` or `kernel_crate`) | "
+            f"{dp.kernel_commits} | "
+            f"{dp.prod_file_touches['kernel_proj'] + dp.prod_file_touches['kernel_crate']} | "
+            f"{dp.prod_churn['kernel_proj'] + dp.prod_churn['kernel_crate']} |"
+        ),
+        (
+            f"| Both Legacy & Kernel in same commit | "
+            f"{dp.both_legacy_and_kernel_commits} | - | - |"
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def run_git_numstat(rev_range: str, repo_root: Path = REPO_ROOT) -> str:
+    return subprocess.check_output(
+        [
+            "git",
+            "log",
+            "--no-merges",
+            "--format=COMMIT %H %s",
+            "--numstat",
+            rev_range,
+        ],
+        cwd=str(repo_root),
+        text=True,
+    )
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit M1 attribution and dual-path maintenance cost for ADR-0050 K01 readiness."
+    )
+    parser.add_argument(
+        "--range",
+        dest="rev_range",
+        default="c073a0695..HEAD",
+        help="Git revision range to audit (default: c073a0695..HEAD).",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help="Stop-loss threshold for (C1+C2+C3)/total (default: 0.5).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit full structured report as JSON.",
+    )
+    parser.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Emit Markdown summary tables (default if --json is not set).",
+    )
+    args = parser.parse_args(argv)
+
+    raw = run_git_numstat(args.rev_range)
+    commits = parse_git_numstat_text(raw)
+    report = audit_commits(commits, rev_range=args.rev_range, threshold=args.threshold)
+
+    if args.json:
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+    else:
+        print(format_markdown(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

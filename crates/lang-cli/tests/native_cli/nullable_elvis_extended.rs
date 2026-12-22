@@ -147,3 +147,473 @@ ok
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_accepts_nullable_scalar_arguments_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun renderFlag(b: Boolean?): String? = b?.toString()
+
+fun fallbackText(x: Int?): String = x?.toString() ?: "missing"
+
+fun main(): Unit {
+    val present: Int? = 42
+    val absent: Int? = null
+    val a = renderOpt(1) ?: "none"
+    val b = renderOpt(null) ?: "none"
+    val c = renderOpt(present) ?: "none"
+    val d = renderOpt(absent) ?: "none"
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+    println(renderOpt(7) ?: "none")
+    println(renderFlag(true) ?: "none")
+    println(renderFlag(null) ?: "none")
+    println(renderOpt(null) ?: fallbackText(9))
+    println(renderOpt(null) ?: fallbackText(null))
+}
+"#,
+        b"1
+none
+42
+none
+7
+true
+none
+9
+missing
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_inside_string_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun maybeWord(flag: Boolean): String? = if (flag) { "hi" } else { null }
+
+fun fmt(x: Int?): String = "v=${x?.toString() ?: "none"}"
+
+fun main(): Unit {
+    val x: Int? = 1
+    val y: Int? = null
+    val a = "head"
+    val b = "tail"
+    println("v=${x?.toString() ?: "none"}")
+    println("v=${y?.toString() ?: "none"}")
+    println("v=${renderOpt(1) ?: "none"}")
+    println("v=${maybeWord(true) ?: "none"}")
+    val msg = "v=${x?.toString() ?: "none"}"
+    println(msg)
+    println(fmt(9))
+    println(fmt(null))
+    println("${a}-${renderOpt(3) ?: "none"}-${renderOpt(null) ?: "empty"}-${b}")
+}
+"#,
+        b"v=1
+v=none
+v=1
+v=hi
+v=1
+v=9
+v=none
+head-3-empty-tail
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_if_condition_and_when_subject_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun main(): Unit {
+    val target = "2"
+    if ((renderOpt(1) ?: "none") == "1") { println("yes") } else { println("no") }
+    if ((renderOpt(null) ?: "none") == "none") { println("null-yes") } else { println("null-no") }
+    if (target == (renderOpt(2) ?: "none")) { println("eq") } else { println("ne") }
+    if (target != (renderOpt(null) ?: "none")) { println("null-ne") } else { println("null-eq") }
+    when (renderOpt(2) ?: "none") {
+        "2" -> println("two")
+        else -> println("other")
+    }
+    when (renderOpt(null) ?: "none") {
+        "none" -> println("fallback")
+        else -> println("other")
+    }
+}
+"#,
+        b"yes
+null-yes
+eq
+null-ne
+two
+fallback
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_accepts_closed_string_literal_borrow_argument_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun greet(name: String): String? = if (name == "") { null } else { "hi:${name}" }
+
+fun main(): Unit {
+    val g = greet("koven") ?: "anon"
+    println(g)
+    println(greet("") ?: "anon")
+    println("msg=${greet("ada") ?: "anon"}")
+    if ((greet("bob") ?: "anon") == "hi:bob") { println("if-ok") }
+    when (greet("") ?: "anon") {
+        "anon" -> println("when-ok")
+        else -> println("when-bad")
+    }
+}
+"#,
+        b"hi:koven
+anon
+msg=hi:ada
+if-ok
+when-ok
+",
+    );
+}
+
+#[test]
+fn copyable_elvis_admits_field_and_expr_arg_construction_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Pair(val a: Int, val b: Int)
+value class Holder(val v: Int, val p: Pair)
+
+fun pickScalar(x: Int?, h: Holder): Int = x ?: h.v
+
+fun pickScalarPlus(x: Int?, h: Holder): Int = (x ?: h.v) + 1
+
+fun pickNestedField(x: Int?, h: Holder): Int = x ?: h.p.b
+
+fun pickPair(x: Pair?, h: Holder): Pair = x ?: h.p
+
+fun pickPairExpr(x: Pair?, k: Int): Pair = x ?: Pair(k + 1, k * 2)
+
+fun main(): Unit {
+    val h = Holder(7, Pair(11, 22))
+    println(pickScalar(null, h).toString())
+    println(pickScalar(3, h).toString())
+    println(pickScalarPlus(null, h).toString())
+    println(pickNestedField(null, h).toString())
+    val p1 = pickPair(null, h)
+    val p2 = pickPair(Pair(1, 2), h)
+    val p3 = pickPairExpr(null, 4)
+    val p4 = pickPairExpr(Pair(9, 8), 4)
+    println("${p1.a},${p1.b}")
+    println("${p2.a},${p2.b}")
+    println("${p3.a},${p3.b}")
+    println("${p4.a},${p4.b}")
+}
+"#,
+        b"7
+3
+8
+22
+11,22
+1,2
+5,8
+9,8
+",
+    );
+}
+
+#[test]
+fn copyable_scalar_binary_elvis_admits_conversions_calls_and_fields_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Box(val v: Int)
+
+fun doubleAdd(k: Int): Int = k * 2 + 1
+
+fun withConv(x: Int?, y: Long): Int = x ?: (y.toInt() + 1)
+
+fun withCall(x: Int?, k: Int): Int = x ?: (doubleAdd(k) + 2)
+
+fun withField(x: Int?, b: Box): Int = x ?: (b.v * 3)
+
+fun main(): Unit {
+    val b = Box(4)
+    println(withConv(null, 5L).toString())
+    println(withConv(9, 5L).toString())
+    println(withCall(null, 3).toString())
+    println(withCall(8, 3).toString())
+    println(withField(null, b).toString())
+    println(withField(7, b).toString())
+}
+"#,
+        b"6
+9
+9
+8
+12
+7
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_var_init_and_expr_body_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeText(k: Int): String? = if (k > 0) "ok" else null
+
+fun initVar(k: Int): String {
+    var s = maybeText(k) ?: "no"
+    return s
+}
+
+fun isOk(k: Int): Boolean = (maybeText(k) ?: "no") == "ok"
+
+fun isTarget(k: Int, target: String): Boolean = target == (maybeText(k) ?: "no")
+
+fun main(): Unit {
+    println(initVar(1))
+    println(initVar(0))
+    println(isOk(1).toString())
+    println(isOk(0).toString())
+    println(isTarget(1, "ok").toString())
+    println(isTarget(0, "no").toString())
+}
+"#,
+        b"ok
+no
+true
+false
+true
+true
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_var_assignment_and_arg_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeWord(k: Int): String? = if (k > 0) "ok" else null
+
+fun wrap(s: String): String = "[${s}]"
+
+fun assignDirect(k: Int): String {
+    var s = "init"
+    s = maybeWord(k) ?: "no"
+    return s
+}
+
+fun assignCallArg(k: Int): String {
+    var out = ""
+    out = wrap(maybeWord(k) ?: "none")
+    return out
+}
+
+fun assignInterp(k: Int): String {
+    var out = ""
+    out = "v=${maybeWord(k) ?: "empty"}"
+    return out
+}
+
+fun main(): Unit {
+    println(assignDirect(1))
+    println(assignDirect(0))
+    println(assignCallArg(1))
+    println(assignCallArg(0))
+    println(assignInterp(1))
+    println(assignInterp(0))
+}
+"#,
+        b"ok
+no
+[ok]
+[none]
+v=ok
+v=empty
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_expr_body_if_and_when_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeTag(k: Int): String? = if (k > 0) "ok" else null
+
+fun pickIf(k: Int): String = if (k >= 0) maybeTag(k) ?: "zero" else "neg"
+
+fun pickWhen(k: Int): String = when {
+    k > 0 -> maybeTag(k) ?: "pos-miss"
+    k == 0 -> maybeTag(k) ?: "zero"
+    else -> "neg"
+}
+
+fun main(): Unit {
+    println(pickIf(1))
+    println(pickIf(0))
+    println(pickIf(-1))
+    println(pickWhen(2))
+    println(pickWhen(0))
+    println(pickWhen(-3))
+}
+"#,
+        b"ok
+zero
+neg
+ok
+zero
+neg
+",
+    );
+}
+
+#[test]
+fn copyable_scalar_elvis_admits_pure_if_fallback_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIf(x: Int?, flag: Boolean, a: Int, b: Int): Int = x ?: if (flag) a else b
+
+fun pickIfArith(x: Int?, k: Int): Int = x ?: if (k > 0) k + 1 else -k
+
+fun main(): Unit {
+    println(pickIf(null, true, 10, 20).toString())
+    println(pickIf(null, false, 10, 20).toString())
+    println(pickIf(7, false, 10, 20).toString())
+    println(pickIfArith(null, 3).toString())
+    println(pickIfArith(null, -4).toString())
+    println(pickIfArith(9, -4).toString())
+}
+"#,
+        b"10
+20
+7
+4
+4
+9
+",
+    );
+}
+
+#[test]
+fn copyable_scalar_elvis_admits_pure_when_fallback_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickWhen(x: Int?, k: Int): Int = x ?: when (k) {
+    0 -> 10
+    1 -> 20
+    else -> 30
+}
+
+fun pickWhenNoSubject(x: Int?, k: Int): Int = x ?: when {
+    k > 0 -> k + 100
+    k == 0 -> 0
+    else -> -k
+}
+
+fun pickWhenInArith(x: Int?, k: Int): Int = x ?: (when (k) {
+    0 -> 10
+    else -> 20
+} + 1)
+
+fun main(): Unit {
+    println(pickWhen(null, 0).toString())
+    println(pickWhen(null, 1).toString())
+    println(pickWhen(null, 9).toString())
+    println(pickWhen(7, 0).toString())
+    println(pickWhenNoSubject(null, 5).toString())
+    println(pickWhenNoSubject(null, 0).toString())
+    println(pickWhenNoSubject(null, -4).toString())
+    println(pickWhenInArith(null, 0).toString())
+    println(pickWhenInArith(null, 2).toString())
+    println(pickWhenInArith(3, 2).toString())
+}
+"#,
+        b"10
+20
+30
+7
+105
+0
+4
+11
+21
+3
+",
+    );
+}
+
+#[test]
+fn copyable_non_scalar_elvis_admits_if_and_when_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Pair(val a: Int, val b: Int)
+
+fun pickPairIf(p: Pair?, flag: Boolean): Pair = p ?: if (flag) Pair(1, 2) else Pair(3, 4)
+
+fun pickPairWhen(p: Pair?, k: Int): Pair = p ?: when (k) {
+    0 -> Pair(10, 20)
+    else -> Pair(30, 40)
+}
+
+fun main(): Unit {
+    val r1 = pickPairIf(null, true)
+    val r2 = pickPairIf(null, false)
+    val r3 = pickPairIf(Pair(7, 8), false)
+    val r4 = pickPairWhen(null, 0)
+    val r5 = pickPairWhen(null, 2)
+    val r6 = pickPairWhen(Pair(5, 6), 2)
+    println("${r1.a}:${r1.b}")
+    println("${r2.a}:${r2.b}")
+    println("${r3.a}:${r3.b}")
+    println("${r4.a}:${r4.b}")
+    println("${r5.a}:${r5.b}")
+    println("${r6.a}:${r6.b}")
+}
+"#,
+        b"1:2
+3:4
+7:8
+10:20
+30:40
+5:6
+",
+    );
+}
+
+#[test]
+fn copyable_elvis_admits_if_and_when_on_lhs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIfLhs(flag: Boolean, x: Int?): Int = (if (flag) x else null) ?: 0
+
+fun pickIfLhsNonNull(flag: Boolean, a: Int, b: Int?): Int = (if (flag) a else b) ?: 99
+
+fun pickWhenLhs(k: Int, x: Int?): Int = (when (k) {
+    0 -> x
+    1 -> 42
+    else -> null
+}) ?: -1
+
+fun main(): Unit {
+    println(pickIfLhs(true, 7).toString())
+    println(pickIfLhs(true, null).toString())
+    println(pickIfLhs(false, 7).toString())
+    println(pickIfLhsNonNull(true, 5, null).toString())
+    println(pickIfLhsNonNull(false, 5, 8).toString())
+    println(pickIfLhsNonNull(false, 5, null).toString())
+    println(pickWhenLhs(0, 12).toString())
+    println(pickWhenLhs(0, null).toString())
+    println(pickWhenLhs(1, null).toString())
+    println(pickWhenLhs(3, 12).toString())
+}
+"#,
+        b"7
+0
+0
+5
+8
+99
+12
+-1
+42
+-1
+",
+    );
+}

@@ -1,4 +1,4 @@
-//! An Int copy is read from the current element before disposing its temporary provider.
+//! An Int copy is read before disposing the temporary Array provider.
 
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,
@@ -36,22 +36,32 @@ const FACTORY: &str = r#"fun make(seed: Int, next: Int): Array<Int> {
 
 #[test]
 fn literal_int_array_returns_the_live_element_before_closing_its_provider() {
-    assert_int_value_return(&format!("{WORKER}\n{DRIVER}"), false);
+    assert_int_value_return(&format!("{WORKER}\n{DRIVER}"), false, Operand::Element);
 }
 
 #[test]
 fn factory_int_array_separates_argument_cleanup_from_element_value_return() {
     let worker = WORKER.replace("arrayOf(7, 8, 9)", "make(7, 8)");
     let source = format!("{FACTORY}\n{worker}\n{DRIVER}");
-    assert_int_value_return(&source, true);
+    assert_int_value_return(&source, true, Operand::Element);
 
     let named = worker.replace("make(7, 8)", "make(7, next = 8)");
     assert_ne!(named, worker);
     // The named operand must keep the same actual producer and early-exit cleanup.
-    assert_int_value_return(&format!("{FACTORY}\n{named}\n{DRIVER}"), true);
+    assert_int_value_return(
+        &format!("{FACTORY}\n{named}\n{DRIVER}"),
+        true,
+        Operand::Element,
+    );
 }
 
-fn assert_int_value_return(source: &str, factory: bool) {
+#[derive(Clone, Copy)]
+enum Operand {
+    Element,
+    Formal,
+}
+
+fn assert_int_value_return(source: &str, factory: bool, operand: Operand) {
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("mixed-array-value-return.ko", source)
@@ -176,7 +186,23 @@ fn assert_int_value_return(source: &str, factory: bool) {
             })
             .expect("element backed by that same provider");
         let element_loan = shared(element);
-        let at = source.find("return item").unwrap();
+        let (read_loan, return_text) = match operand {
+            Operand::Element => (element_loan, "return item"),
+            Operand::Formal => {
+                let entry = worker.block(worker.entry_block().unwrap()).unwrap();
+                let [formal @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
+                    panic!("one imported Shared parameter loan");
+                };
+                assert_ne!(*formal, element_loan);
+                assert_ne!(*formal, source_loan);
+                assert!(!worker.instructions.iter().any(|inst| {
+                    matches!(&inst.operation, Operation::BorrowEnd { loan }
+                        if from_same_producer(worker, EntityId::Loan(*loan), *formal))
+                }));
+                (*formal, "return mode")
+            }
+        };
+        let at = source.find(return_text).unwrap();
         let early = worker
             .blocks
             .iter()
@@ -197,7 +223,7 @@ fn assert_int_value_return(source: &str, factory: bool) {
             .filter_map(|instruction| match &instruction.operation {
                 Operation::Read {
                     source: PlaceAccess::Loan(loan),
-                } if from_same_producer(worker, EntityId::Loan(*loan), element_loan)
+                } if from_same_producer(worker, EntityId::Loan(*loan), read_loan)
                     && instruction.results.iter().any(|value| {
                         from_same_producer(worker, EntityId::Value(*returned), *value)
                     }) =>
@@ -243,9 +269,16 @@ fn assert_int_value_return(source: &str, factory: bool) {
 }
 
 #[test]
+fn literal_int_array_copies_the_borrow_formal_before_closing_its_provider() {
+    let worker = WORKER.replace("return item", "return mode");
+    let driver = DRIVER.replace("f(0) == 8", "f(0) == 0");
+    assert_int_value_return(&format!("{worker}\n{driver}"), false, Operand::Formal);
+}
+
+#[test]
 fn literal_int_array_mixed_value_return_does_not_admit_other_return_operands() {
-    let changed = WORKER.replace("return item", "return mode");
+    let changed = WORKER.replace("return item", "return mode + 0");
     let (lowered, routed) = super::route(&changed);
-    assert!(!routed, "different bound Int is outside this slice");
+    assert!(!routed, "a computed operand is outside this slice");
     verify_program(&lowered.expect("the previous route still handles this program")).unwrap();
 }

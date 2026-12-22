@@ -515,6 +515,7 @@ impl Preparation {
                         .error_drop
                         .map(|row| row.into_unit(checker.source_unit)),
                     rank,
+                    opposite: column.opposite,
                     split: column.split.map(|(control, arm)| {
                         (
                             UnitOwnershipDeferredFact::new(

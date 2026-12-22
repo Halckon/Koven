@@ -42,7 +42,25 @@ impl ValueEquality {
         let left = storage(left);
         let right = storage(right);
         let types = inputs.typed.types();
-        if !matches!(types.get(left), Some(UnitTypeKind::Nominal { .. }))
+        let supported = |ty| match types.get(ty) {
+            Some(
+                UnitTypeKind::Nominal { .. }
+                | UnitTypeKind::Builtin(
+                    BuiltinType::Unit | BuiltinType::IntRange | BuiltinType::LongRange,
+                ),
+            ) => true,
+            Some(UnitTypeKind::Nullable(inner)) => {
+                matches!(
+                    types.get(*inner),
+                    Some(
+                        UnitTypeKind::Nominal { .. }
+                            | UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+                    )
+                )
+            }
+            _ => false,
+        };
+        if !supported(left)
             || (left != right
                 && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {
@@ -201,13 +219,24 @@ impl ValueEquality {
                     .map(|field| {
                         // A nominal enum payload has one inline value-class layer. Unit
                         // fields lack a first-class LLVM representation in that aggregate.
-                        let UnitTypeKind::Builtin(builtin) = typed.types().get(field)? else {
-                            return None;
+                        let plan = match typed.types().get(field)? {
+                            UnitTypeKind::Builtin(builtin) => {
+                                if *builtin == BuiltinType::Unit {
+                                    return None;
+                                }
+                                Self::builtin(*builtin)?
+                            }
+                            UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
+                                UnitTypeKind::Builtin(builtin) => {
+                                    let inner_plan = Self::builtin(*builtin)
+                                        .filter(|plan| matches!(plan, Self::Scalar))?;
+                                    Self::Nullable(*inner, Box::new(inner_plan))
+                                }
+                                _ => return None,
+                            },
+                            _ => return None,
                         };
-                        if *builtin == BuiltinType::Unit {
-                            return None;
-                        }
-                        Some((field, Self::builtin(*builtin)?))
+                        Some((field, plan))
                     })
                     .collect::<Option<_>>()?;
                 Some(Self::Fields(fields))

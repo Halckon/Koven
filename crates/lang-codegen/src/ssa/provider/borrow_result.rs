@@ -17,6 +17,7 @@ mod lexical_end_work;
 mod lexical_marker;
 mod local_range_binding;
 mod loop_observers;
+mod map_field_binding;
 #[cfg(test)]
 mod marker_scope_work;
 mod named_range_tail;
@@ -156,24 +157,9 @@ fn has_dedicated_binding_path(
     let source_unit = fact.binding().source_unit();
     let parent = fact.parent();
     if let Some(source) = fact.source_loan() {
-        let call = source.call();
-        let initializer = fact.initializer();
-        return Ok(typed.map_require_value(call).is_some_and(|descriptor| {
-            descriptor.expression() == call
-                && descriptor.receiver() == source.argument()
-                && call.source_unit() == source_unit
-                && descriptor.receiver().source_unit() == source_unit
-                && descriptor.key().source_unit() == source_unit
-                && initializer.source_unit() == source_unit
-                && place.root().source_unit() == source_unit
-                && place.is_root()
-                && parent.is_none()
-                && crate::ssa::borrow_result_support::ungroup(
-                    file,
-                    initializer.expression(),
-                    fact.marker_span(),
-                ) == Ok(call.expression())
-        }));
+        return Ok(map_field_binding::admitted(
+            file, names, typed, owned, fact, source, place,
+        ));
     }
     if observes_returned_field
         && let Some(parent) = parent

@@ -35,6 +35,7 @@ enum TemporaryArrayEdges {
     ContinueAndUnitReturn,
     ContinueAndNullableIntReturn,
     ContinueBreakAndIntReturn,
+    LiteralContinueBreakAndIntReturn,
 }
 
 impl Checker<'_, '_> {
@@ -218,15 +219,10 @@ impl Checker<'_, '_> {
                             })
                     })
             });
-        let exact_mixed_int_return = || {
-            self.standalone_temporary_array_edges(
-                statement,
-                plan,
-                TemporaryArrayEdges::ContinueBreakAndIntReturn,
-            )
-        };
+        let exact_mixed_int_return =
+            |edges| self.standalone_temporary_array_edges(statement, plan, edges);
         if has_int_fallback && literal_source {
-            return exact_mixed_int_return();
+            return exact_mixed_int_return(TemporaryArrayEdges::LiteralContinueBreakAndIntReturn);
         }
         let normal_edges = matches!(plan.exits(), [first, second]
             if matches!((first.kind(), second.kind()),
@@ -268,7 +264,7 @@ impl Checker<'_, '_> {
         // iteration opens; Value scalar literals carry no action across it.
         // That proof is separate from retirement of the returned temporary.
         if has_int_fallback {
-            return exact_mixed_int_return()
+            return exact_mixed_int_return(TemporaryArrayEdges::ContinueBreakAndIntReturn)
                 && (arguments.is_empty()
                     || self.standalone_array_scalar_arguments(source, arguments));
         }
@@ -391,7 +387,12 @@ impl Checker<'_, '_> {
                     && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
                     && !drop.is_conditional_temporary())
         };
-        let int_return = matches!(permitted, TemporaryArrayEdges::ContinueBreakAndIntReturn);
+        let literal_int_return = matches!(
+            permitted,
+            TemporaryArrayEdges::LiteralContinueBreakAndIntReturn
+        );
+        let int_return = literal_int_return
+            || matches!(permitted, TemporaryArrayEdges::ContinueBreakAndIntReturn);
         let nullable_return =
             matches!(permitted, TemporaryArrayEdges::ContinueAndNullableIntReturn);
         let mixed_return =
@@ -504,7 +505,13 @@ impl Checker<'_, '_> {
                                         == Some(self.c(self.inputs.return_type))
                                         && self.inputs.typed.expression_falls_through(value_id)
                                             == Some(true)
-                                        && self.reference(*value) == Some(*binding)
+                                        && self.reference(*value).is_some_and(|symbol| {
+                                            symbol == *binding
+                                                || (literal_int_return
+                                                    && self.exact_array_borrow_int_formal(
+                                                        symbol, value_id,
+                                                    ))
+                                        })
                                         && ast.expressions().get(*value).is_ok_and(|operand| {
                                             matches!(operand.payload(), Expression::Name)
                                         })
@@ -555,10 +562,31 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::ContinueAndNullableIntReturn => {
                     !fallthrough && continuing && returning
                 }
-                TemporaryArrayEdges::ContinueBreakAndIntReturn => {
+                TemporaryArrayEdges::ContinueBreakAndIntReturn
+                | TemporaryArrayEdges::LiteralContinueBreakAndIntReturn => {
                     fallthrough && continuing && breaking && returning
                 }
             }
+    }
+
+    /// Authenticate an incoming Shared loan by its declared formal slot, not
+    /// a loop binding, capture or inferred expression type on its own.
+    fn exact_array_borrow_int_formal(
+        &self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+        value: UnitExpressionId,
+    ) -> bool {
+        let ty = self.c(self.inputs.return_type);
+        self.kind(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            && self.symbol_type(symbol) == Some(ty)
+            && self.copyability_of(ty) == Copyability::Copyable
+            && self.inputs.typed.expression_category(value) == Some(ExpressionCategory::Place)
+            && self
+                .inputs
+                .parameters
+                .iter()
+                .zip(&self.inputs.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
     }
 
     /// Ordinary call lowering already owns argument evaluation and cleanup.

@@ -380,5 +380,7 @@ fn outcome(kernel: Kernel, inside: &[FrontendDiag]) -> ShadowOutcome {
     }
 }
 
+pub mod k02;
+
 #[cfg(test)]
 mod tests;

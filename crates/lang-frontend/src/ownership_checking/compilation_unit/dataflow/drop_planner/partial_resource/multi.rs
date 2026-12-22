@@ -9,6 +9,7 @@ pub(super) struct AdditionalEdge {
     pub(super) transfer: NormalResourceMove,
     pub(super) resource: UnitTypeId,
     pub(super) split: Option<(UnitExpressionId, usize)>,
+    pub(super) opposite: bool,
     pub(super) error_drop: Option<PlannerDropFact>,
 }
 
@@ -31,6 +32,32 @@ pub(super) fn paired_columns(
         || second.symbol == sentinel.symbol
     {
         return None;
+    }
+    if let Some((absent_arm, transferred, second_transfer)) = complementary_moves(
+        checker,
+        control,
+        arms,
+        [first, sentinel, second],
+        [then, otherwise],
+    ) {
+        return Some(PartialResourceEdges {
+            control,
+            transferred,
+            absent_arm,
+            retained: first.clone(),
+            original_rank: 0,
+            unaffected: vec![sentinel.clone()],
+            reinit: None,
+            additional: Some(AdditionalEdge {
+                retained: second.clone(),
+                rank: 2,
+                transfer: second_transfer,
+                resource: checker.typed.symbol_type(second.symbol)?,
+                split: None,
+                opposite: true,
+                error_drop: None,
+            }),
+        });
     }
     let absent_arm = match (then.values.as_slice(), otherwise.values.as_slice()) {
         ([only], retained) if only == sentinel && retained == incoming.values.as_slice() => 0,
@@ -60,9 +87,66 @@ pub(super) fn paired_columns(
             transfer: second_transfer,
             resource: checker.typed.symbol_type(second.symbol)?,
             split: None,
+            opposite: false,
             error_drop: None,
         }),
     })
+}
+
+// Only the exact two normal edges from the three-local source site enter here.
+fn complementary_moves(
+    checker: &Checker<'_>,
+    control: UnitExpressionId,
+    arms: [StatementId; 2],
+    [first, sentinel, second]: [&OwnedValue; 3],
+    [then, otherwise]: [&ValueState; 2],
+) -> Option<(usize, NormalResourceMove, NormalResourceMove)> {
+    let ast = checker.parsed.ast().expressions();
+    let Expression::If { condition, .. } = ast.get(control.expression()).ok()?.payload() else {
+        return None;
+    };
+    let selector = checker.place(*condition).ok()??;
+    if !selector.is_root()
+        || checker.symbol_kind(selector.root())
+            != Some(crate::name_resolution::SymbolKind::ValueParameter)
+        || ![first, sentinel, second].into_iter().all(|row| {
+            row.scope_depth == first.scope_depth
+                && row.symbol.source_unit() == checker.source_unit
+                && checker
+                    .typed
+                    .symbol_type(row.symbol)
+                    .and_then(|ty| checker.typed.is_resource_type(ty))
+                    == Some(true)
+        })
+    {
+        return None;
+    }
+    let [a, b] = then.values.as_slice() else {
+        return None;
+    };
+    let [c, d] = otherwise.values.as_slice() else {
+        return None;
+    };
+    let same = super::peer_exit::same_generation;
+    let first_arm = if same(a, sentinel) && same(b, second) && same(c, first) && same(d, sentinel) {
+        0
+    } else if same(a, first) && same(b, sentinel) && same(c, sentinel) && same(d, second) {
+        1
+    } else {
+        return None;
+    };
+    let first = observe_normal_resource_move(
+        checker,
+        arm_expression(checker, arms[first_arm])?,
+        first.symbol,
+    )?;
+    let second = observe_normal_resource_move(
+        checker,
+        arm_expression(checker, arms[1 - first_arm])?,
+        second.symbol,
+    )?;
+    (first.call != second.call && first.argument != second.argument)
+        .then_some((first_arm, first, second))
 }
 
 impl Preparation {
@@ -162,6 +246,7 @@ impl Preparation {
             transfer: edge.transferred,
             resource,
             split: Some((control, edge.absent_arm)),
+            opposite: false,
             error_drop: None,
         });
         prior.frontier = facts_written;
@@ -249,6 +334,7 @@ impl Preparation {
             transfer: edge.transferred,
             resource,
             split: Some((control, 0)),
+            opposite: false,
             error_drop: branch_facts.first().copied(),
         });
         prior.edge.unaffected = edge.unaffected;

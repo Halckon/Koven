@@ -1,6 +1,6 @@
 //! Ordinary Range storage reaches its value ABI; independent nullable use stays bounded.
 use super::{
-    LoweringError, LoweringErrorKind,
+    LoweringError,
     model::Program,
     render::render_program,
     unit_lower::lower_scalar_unit_with_entry,
@@ -92,24 +92,14 @@ fn range_type_uses_reach_value_abi_or_existing_nullable_boundary() {
         }
     }
     let mut supported = 0;
-    let mut nullable_rejected = 0;
-    for (nullable, result) in results {
-        if nullable {
-            let error = result
-                .err()
-                .expect("independent nullable Range retains its existing ABI boundary");
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-            assert!(error.span.is_some());
-            nullable_rejected += 1;
-        } else {
-            let program = result.expect("ordinary Range value storage is supported");
-            verify_program(&program).unwrap();
-            let llvm = crate::llvm::render_verified_program(&program).unwrap();
-            diagnostic!("TYPE USE LLVM {llvm}");
-            supported += 1;
-        }
+    for (_nullable, result) in results {
+        let program = result.expect("Range and nullable Range value storage are supported");
+        verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program(&program).unwrap();
+        diagnostic!("TYPE USE LLVM {llvm}");
+        supported += 1;
     }
-    assert_eq!((supported, nullable_rejected), (36, 8));
+    assert_eq!(supported, 44);
 }
 
 #[test]

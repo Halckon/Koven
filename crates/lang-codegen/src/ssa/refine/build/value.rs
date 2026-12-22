@@ -29,6 +29,23 @@ impl Builder<'_, '_> {
         plan: ValueEquality,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if matches!(plan, ValueEquality::Always) {
+            if matches!(self.expression(left)?, Lowered::Diverged) {
+                return Ok(Lowered::Diverged);
+            }
+            if matches!(self.expression(right)?, Lowered::Diverged) {
+                return Ok(Lowered::Diverged);
+            }
+            let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
+            let result = self.body.slot(EntityType::Value(boolean));
+            self.push(
+                ROp::Constant(ScalarConstant::Boolean(operator == BinaryOperator::Equal)),
+                vec![result],
+                span,
+            )?;
+            self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
+            return Ok(Lowered::Value(result));
+        }
         let Some(left) = self.required(left)? else {
             return Ok(Lowered::Diverged);
         };

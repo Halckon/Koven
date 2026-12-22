@@ -275,7 +275,11 @@ impl Builder<'_, '_> {
                     self.leave_unclaimed(mark, entry.span)?;
                     // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
-                    if let Some((_, loan, _)) = incoming_view {
+                    if let Some((_, loan, _)) = incoming_view
+                        && !string_borrow
+                            .as_ref()
+                            .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
+                    {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
                     }
                     self.drops(match_point)?;
@@ -361,7 +365,9 @@ impl Builder<'_, '_> {
             );
             let mark = self.enter(body);
             let case_mark = self.borrowed_cases.len();
-            if entry.else_span.is_some()
+            if string_borrow
+                .as_ref()
+                .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
                 && let Some((symbol, slot, borrowed_source)) = string_view
             {
                 self.active_views.push(View {

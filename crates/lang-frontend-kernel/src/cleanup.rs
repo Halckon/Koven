@@ -27,6 +27,8 @@ pub struct Action {
 /// 语句处的覆盖析构由 trace::replay 记录。
 pub type Plan = BTreeMap<Vec<BlockId>, Vec<Action>>;
 
+#[cfg(kani)]
+mod c03_kani;
 mod flags;
 mod origins;
 pub mod trace;

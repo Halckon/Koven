@@ -178,3 +178,7 @@ pub(super) fn check_call(
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "loan_kani.rs"]
+mod loan_kani;

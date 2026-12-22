@@ -78,8 +78,41 @@ pub(super) fn container_generate_contract(
             )
         )
     };
+    fn is_scalar_value_aggregate(
+        module: &Module,
+        ty: SsaTypeId,
+        visited: &mut std::collections::BTreeSet<SsaTypeId>,
+    ) -> bool {
+        if !visited.insert(ty) {
+            return false;
+        }
+        let ok = match module.type_kind(ty) {
+            Some(
+                SsaTypeKind::Boolean
+                | SsaTypeKind::Char
+                | SsaTypeKind::Integer { .. }
+                | SsaTypeKind::Float32
+                | SsaTypeKind::Float64,
+            ) => true,
+            Some(SsaTypeKind::Aggregate {
+                fields,
+                ownership: crate::ssa::model::Ownership::Copyable,
+                ..
+            }) => {
+                !fields.is_empty()
+                    && fields
+                        .iter()
+                        .all(|&field| is_scalar_value_aggregate(module, field, visited))
+            }
+            _ => false,
+        };
+        visited.remove(&ty);
+        ok
+    }
     if kind != SequentialContainerKind::List
-        || !(is_scalar_primitive(element) || is_unit(element))
+        || !(is_scalar_primitive(element)
+            || is_unit(element)
+            || is_scalar_value_aggregate(module, element, &mut std::collections::BTreeSet::new()))
         || !matches!(
             index,
             Some(EntityType::Loan {

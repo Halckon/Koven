@@ -167,3 +167,7 @@ pub(super) fn summarize<S: ReturnSlot, T>(
     }
     Ok(returns)
 }
+
+#[cfg(kani)]
+#[path = "uniform_kani.rs"]
+mod uniform_kani;

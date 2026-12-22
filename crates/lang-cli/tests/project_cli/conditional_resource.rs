@@ -962,3 +962,6 @@ fun main(): Unit {
 
 #[path = "conditional_resource_requests.rs"]
 mod requests;
+
+#[path = "complementary_resource_project.rs"]
+mod complementary_resource_project;

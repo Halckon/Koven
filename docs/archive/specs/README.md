@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1040 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1049 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1298,3 +1298,35 @@
 - [SPEC-1206](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
 - [SPEC-1207](1207-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
 - [SPEC-1208](1208-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
+- [SPEC-1209](1209-v1-non-null-string-when-borrowed-candidate.md)：非空 `String` 主体 `when` 复用共享 `String` 形参比较候选
+- [SPEC-1210](1210-v1-non-null-string-when-literal-concat.md)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1211](1211-v1-nullable-string-when-arm-narrowing.md)：可空 `String?` `when` 在 `null` 之后的非空比较分支内窄化借用给普通调用
+- [SPEC-1212](1212-v1-nullable-string-when-literal-concat.md)：可空 `String?` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1213](1213-v1-mutating-map-value-class-return.md)：同步可变捕获 `map` 支持可复制纯标量 `value class` 返回值与 `List<T>` 生成
+- [SPEC-1214](1214-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
+- [SPEC-1215](1215-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
+- [SPEC-1216](1216-v1-result-nullable-unit-propagation.md)：`Result` 可空 `Unit` 载荷的 `?` 传播
+- [SPEC-1217](1217-v1-elvis-scalar-binary-fallback.md)：Copyable 标量 Elvis 支持纯标量算术回退表达式
+- [SPEC-1218](1218-v1-elvis-scalar-unary-bitwise-fallback.md)：Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退
+- [SPEC-1219](1219-v1-boolean-elvis-logic-and-comparison.md)：`Boolean?` Elvis 支持纯逻辑非、标量比较与逻辑与/或回退
+- [SPEC-1220](1220-v1-equatable-unit-equality.md)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
+- [SPEC-1221](1221-v1-equatable-integer-range-equality.md)：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级
+- [SPEC-1222](1222-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
+- [SPEC-1223](1223-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
+- [SPEC-1224](1224-v1-nullable-integer-range-inline-storage.md)：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
+- [SPEC-1225](1225-v1-nullable-integer-range-equality-and-equatable.md)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
+- [SPEC-1226](1226-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
+- [SPEC-1227](1227-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
+- [SPEC-1228](1228-v1-elvis-nullable-scalar-call-args.md)：Elvis `scalar_call_arguments` 准入可空标量形参
+- [SPEC-1229](1229-v1-elvis-string-interpolation.md)：字符串插值内准入自有可空调用 Elvis
+- [SPEC-1230](1230-v1-elvis-if-cond-when-subject.md)：`if` 条件与 `when` subject 准入自有可空调用 Elvis
+- [SPEC-1231](1231-v1-elvis-closed-string-borrow-arg.md)：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参
+- [SPEC-1233](1233-v1-elvis-copyable-field-and-expr-arg-fallback.md)：Copyable Elvis 右侧准入纯字段投影与含算术实参的值类/枚举构造回退
+- [SPEC-1234](1234-v1-elvis-scalar-binary-conversions-calls-fields.md)：Copyable 标量二元 Elvis 回退准入受检转换、纯标量调用与字段投影
+- [SPEC-1235](1235-v1-elvis-var-init-and-expr-body-equality.md)：自有可空调用 Elvis 准入 `var` 初始化与表达式体等值比较
+- [SPEC-1236](1236-v1-elvis-var-assignment.md)：自有可空调用 Elvis 准入具名变量重赋值右值
+- [SPEC-1237](1237-v1-elvis-expr-body-if-and-when.md)：自有可空调用 Elvis 准入表达式体 `if` 与无 subject `when` 分支
+- [SPEC-1238](1238-v1-elvis-scalar-if-fallback.md)：Copyable 标量 Elvis 右侧准入纯标量 `if` 表达式回退
+- [SPEC-1239](1239-v1-elvis-scalar-when-fallback.md)：Copyable 标量 Elvis 右侧准入纯标量 `when` 表达式回退
+- [SPEC-1240](1240-v1-elvis-non-scalar-if-when-fallback.md)：非标量 Copyable Elvis 右侧准入 `if` 与 `when` 构造回退
+- [SPEC-1241](1241-v1-elvis-copyable-control-lhs.md)：Copyable Elvis 左侧准入纯 `if` 与 `when` 可空表达式

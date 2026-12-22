@@ -200,3 +200,7 @@ fn prior_site(input: &Input, local: LocalId) -> Option<Span> {
     }
     witness.map(|site| site.span)
 }
+
+#[cfg(kani)]
+#[path = "prior_move_kani.rs"]
+mod prior_move_kani;

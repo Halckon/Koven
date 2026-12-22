@@ -58,21 +58,25 @@ impl Checker<'_, '_> {
                     self.value_signature(ty)
                         .is_some_and(|(_, args)| args.is_empty())
                 };
+                let nullable_error = matches!(
+                    self.kind(*error),
+                    Some(UnitTypeKind::Nullable(inner))
+                        if self.nullable_scalar_inner(*inner) || self.unit(*inner)
+                )
+                .then_some(*error);
                 let nullable_success = matches!(
                     self.kind(*success),
                     Some(UnitTypeKind::Nullable(inner))
                         if self.nullable_scalar_inner(*inner)
                             || (self.unit(*inner)
-                                && self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+                                && (self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                                    || self.nullable_scalar_inner(*error)
+                                    || self.unit(*error)
+                                    || nullable_error.is_some()))
                             || (non_generic_value(*inner) && self.value_class_seen(*inner, active))
                             || self.copyable_enum_type_seen(*inner, active, completed)
                 )
                 .then_some(*success);
-                let nullable_error = matches!(
-                    self.kind(*error),
-                    Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
-                )
-                .then_some(*error);
                 let value_success = non_generic_value(*success).then_some(*success);
                 let value_error = ((self.nullable_scalar_inner(*success)
                     || self.unit(*success)
@@ -119,7 +123,13 @@ impl Checker<'_, '_> {
             && self.copyability_of(ty) == Copyability::Copyable
             && self.value_fields(ty).is_some_and(|fields| {
                 fields.into_iter().all(|field| {
-                    self.unit(field) || self.nullable_scalar_inner(field) || self.range_type(field)
+                    self.unit(field)
+                        || self.nullable_scalar_inner(field)
+                        || matches!(
+                            self.kind(field),
+                            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner)
+                        )
+                        || self.range_type(field)
                 })
             })
     }

@@ -66,6 +66,8 @@ pub struct Projection {
     replacements: Vec<(Span, Span)>,
     /// 仅在下标正常完成后复核的字段根、右方括号和完整下标区间。
     field_reads: Vec<(LocalId, Span, Span)>,
+    /// 本函数跟踪槽与 Phase 2 符号的对应表，供只读 K02 清理对照使用。
+    symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -438,6 +440,7 @@ impl<'a> Builder<'a> {
             bodies: self.loop_bodies,
             replacements: self.replacements,
             field_reads: self.field_reads,
+            symbols: self.symbols,
             tracked,
         };
         if let Some(choice) = self.selection {

@@ -427,7 +427,12 @@ impl PlannedBodyContext<'_> {
                         let call_span = parsed.ast().expressions().get(column.call().expression())
                             .map_err(|_| fail())?.span();
                         Ok((column.resource(), crate::ssa::refine::build::partial_resource::PartialResourceEdgeContract {
-                            root: column.root(), absent_arm: column.separate_split().map_or(proof.absent_arm(), |(_, arm)| arm), callee, call_span,
+                            root: column.root(),
+                            absent_arm: column.separate_split().map_or_else(
+                                || if column.consumes_on_opposite_arm() { 1 - proof.absent_arm() } else { proof.absent_arm() },
+                                |(_, arm)| arm,
+                            ),
+                            callee, call_span,
                             consumes_receiver: propagation.is_some(),
                             propagation, point, inline_carrier, ordinary: named_ordinary,
                         }))

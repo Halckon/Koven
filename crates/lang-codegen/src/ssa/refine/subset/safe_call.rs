@@ -50,16 +50,25 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let Some(key) = self
-            .inputs
-            .source_plan
-            .call_site(self.inputs.source_token, id)
-            .and_then(|site| site.dispatch_key())
-        else {
-            return false;
-        };
-        if !self.inputs.function_ids.contains_key(key) {
-            return false;
+        let receiver_concrete = self.inputs.concrete(rec.ty());
+        let is_builtin_display = crate::ssa::lowering_support::builtin_display_call(
+            self.inputs.typed,
+            &descriptor,
+            receiver_concrete,
+        )
+        .is_some_and(|(operand, _)| operand.source_unit() == self.inputs.source_unit);
+        if !is_builtin_display {
+            let Some(key) = self
+                .inputs
+                .source_plan
+                .call_site(self.inputs.source_token, id)
+                .and_then(|site| site.dispatch_key())
+            else {
+                return false;
+            };
+            if !self.inputs.function_ids.contains_key(key) {
+                return false;
+            }
         }
         let Some(receiver_ty) = self.expression_type(receiver) else {
             return false;

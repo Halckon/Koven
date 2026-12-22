@@ -324,3 +324,72 @@ fun main() {
         b"-9,4,-12,8\n-3.5,0.5,-1.25,2.0\n",
     );
 }
+
+/// SPEC-1217 (L20)：Copyable 标量 Elvis 右侧支持纯标量算术回退表达式（含嵌套与一元负号，且仅在左侧为 null 时求值）。
+#[test]
+fn copyable_elvis_supports_scalar_binary_arithmetic_fallback() {
+    super::assert_both_native_entries(
+        r#"
+fun divOrNext(a: Int, b: Int): Int = a.checkedDiv(b) ?: (a + 1)
+
+fun addOrScaled(a: Int, b: Int, c: Int): Int = a.checkedPlus(b) ?: (a - c * 2)
+
+fun paramOrNeg(x: Int?, y: Int): Int = x ?: (-y + 10)
+
+fun main(): Unit {
+    println("${divOrNext(10, 2)} ${divOrNext(10, 0)}")
+    println("${addOrScaled(3, 4, 1)} ${addOrScaled(2147483647, 1, 3)}")
+    println("${paramOrNeg(7, 3)} ${paramOrNeg(null, 3)}")
+}
+"#,
+        b"5 11\n7 2147483641\n7 7\n",
+    );
+}
+
+/// SPEC-1218 (L20)：Copyable 标量 Elvis 右侧支持顶层一元正负号与整数位运算回退表达式。
+#[test]
+fn copyable_elvis_supports_scalar_unary_and_bitwise_fallbacks() {
+    super::assert_both_native_entries(
+        r#"
+fun divOrNeg(a: Int, b: Int): Int = a.checkedDiv(b) ?: (-a)
+
+fun maskFallback(a: Int?, b: Int): Int = a ?: (b and 7)
+
+fun shiftFallback(a: Int?, b: Int): Int = a ?: ((b shl 1) or 1)
+
+fun main(): Unit {
+    println("${divOrNeg(10, 2)} ${divOrNeg(10, 0)}")
+    println("${maskFallback(null, 15)} ${maskFallback(2, 15)}")
+    println("${shiftFallback(null, 4)} ${shiftFallback(3, 4)}")
+}
+"#,
+        b"5 -10
+7 2
+9 3
+",
+    );
+}
+
+/// SPEC-1219 (N03/L20)：`Boolean?` Elvis 右侧支持纯逻辑非、标量比较与逻辑与/或回退。
+#[test]
+fn nullable_boolean_elvis_supports_not_comparison_and_logical_fallbacks() {
+    super::assert_both_native_entries(
+        r#"
+fun orNot(a: Boolean?, b: Boolean): Boolean = a ?: !b
+
+fun orPositive(a: Boolean?, x: Int): Boolean = a ?: (x > 0)
+
+fun orInBounds(a: Boolean?, x: Int, limit: Int): Boolean = a ?: (x >= 0 && x < limit)
+
+fun main(): Unit {
+    println("${orNot(null, true)} ${orNot(true, true)}")
+    println("${orPositive(null, 3)} ${orPositive(false, 3)}")
+    println("${orInBounds(null, 4, 10)} ${orInBounds(null, 12, 10)} ${orInBounds(true, 12, 10)}")
+}
+"#,
+        b"false true
+true false
+true false true
+",
+    );
+}

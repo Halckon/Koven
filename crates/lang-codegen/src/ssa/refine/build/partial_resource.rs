@@ -83,6 +83,82 @@ impl PartialResourceEdgeContract {
 }
 
 impl Builder<'_, '_> {
+    // Check the pair on the unchanged join before materializing either carrier.
+    pub(super) fn check_complementary_resource_pair(
+        &self,
+        proof: super::super::PartialResourceInput<'_>,
+        entries: [BlockRef; 2],
+        exits: &[BlockRef],
+        join: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some((_, secondary)) = proof
+            .additional
+            .filter(|_| proof.additional_control.is_none())
+        else {
+            return Ok(());
+        };
+        let primary = proof.edge;
+        if primary.absent_arm == secondary.absent_arm {
+            return Ok(());
+        }
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if proof.reinit.is_some()
+            || proof.early.is_some()
+            || primary.absent_arm >= 2
+            || secondary.absent_arm >= 2
+            || primary.consumes_receiver
+            || secondary.consumes_receiver
+            || primary.propagation.is_some()
+            || secondary.propagation.is_some()
+            || primary.inline_carrier.is_some()
+            || secondary.inline_carrier.is_some()
+            || primary.root == secondary.root
+            || primary.call_span == secondary.call_span
+            || primary.point != secondary.point
+            || primary.ordinary != secondary.ordinary
+            || primary.ordinary.is_none()
+            || entries[0] == entries[1]
+            || exits != entries
+            || self.current(span)? != join
+        {
+            return Err(invalid());
+        }
+        for &block in exits {
+            let edge = self.body.blocks.get(block.0).ok_or_else(invalid)?;
+            if !matches!(&edge.terminator, Some((RTerm::Goto(target), _)) if *target == join) {
+                return Err(invalid());
+            }
+        }
+        let first = self
+            .bindings
+            .get(&primary.root)
+            .copied()
+            .ok_or_else(invalid)?;
+        let second = self
+            .bindings
+            .get(&secondary.root)
+            .copied()
+            .ok_or_else(invalid)?;
+        if first == second {
+            return Err(invalid());
+        }
+        for (column, owner) in [(primary, first), (secondary, second)] {
+            let edge = column.move_edge();
+            if !self.partial_resource_delivery(edge, owner, entries[edge.absent_arm], span)?
+                || self.partial_resource_delivery(
+                    edge,
+                    owner,
+                    entries[1 - edge.absent_arm],
+                    span,
+                )?
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn attach_partial_resource_column(
         &self,
         carrier: &mut PartialResourceCarrier,

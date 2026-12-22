@@ -736,15 +736,9 @@ fun main(): Unit {
     }
     crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
 
-    // SPEC-1184 admits `Result` `?` propagation with nullable scalar `Err` payloads.
-    let err_sym = support::declaration(&names, "app", "nullableErr");
-    let (err_p, err_e) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
-        &sources, &inputs, &names, &types, &typed, &owned, err_sym,
-    )
-    .expect("nullableErr admitted");
-    crate::llvm::render_verified_program_with_entry(&err_p, err_e).unwrap();
-    for name in ["nullableUnitErr", "userEnum"] {
-        let Err(error) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+    // SPEC-1184/1216 admit nullable scalar and nullable Unit `Err` payloads.
+    for name in ["nullableErr", "nullableUnitErr"] {
+        let (p, e) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
             &sources,
             &inputs,
             &names,
@@ -752,15 +746,22 @@ fun main(): Unit {
             &typed,
             &owned,
             support::declaration(&names, "app", name),
-        ) else {
-            panic!("{name} must not share trusted Result Ok admission");
-        };
-        assert_eq!(
-            error.kind,
-            crate::ssa::LoweringErrorKind::UnsupportedNode,
-            "{name}"
-        );
+        )
+        .expect("nullable Err admitted");
+        crate::llvm::render_verified_program_with_entry(&p, e).unwrap();
     }
+    let Err(error) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &types,
+        &typed,
+        &owned,
+        support::declaration(&names, "app", "userEnum"),
+    ) else {
+        panic!("userEnum must not share trusted Result Ok admission");
+    };
+    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
 }
 
 #[test]

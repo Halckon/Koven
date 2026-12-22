@@ -419,6 +419,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || checker.closed_string_local_output().is_some()
             || checker.imported_string_field_output().is_some()
             || checker.imported_string_root_output().is_some()
+            || checker.imported_string_print_then_int_return().is_some()
             || checker.direct_owned_parameter_identity()
             || checker.empty_owned_class_sink()
             || checker.closed_string_binary_return()

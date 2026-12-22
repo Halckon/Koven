@@ -867,7 +867,9 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
             | BuiltinType::UByte
             | BuiltinType::UShort
             | BuiltinType::UInt
-            | BuiltinType::ULong,
+            | BuiltinType::ULong
+            | BuiltinType::IntRange
+            | BuiltinType::LongRange,
         )) => true,
         Some(UnitTypeKind::Nominal {
             declaration,

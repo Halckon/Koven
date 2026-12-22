@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1060 份）"]
+subgraph Garchive["已完成（archive，1092 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1069,6 +1069,38 @@ subgraph Garchive["已完成（archive，1060 份）"]
   S1206["S1206<br/>v2 return_origin::caller 求值顺序与 wrapper 作用域退出契约测试"]
   S1207["S1207<br/>v2 ownership::check_flow_in_evaluation_order 多替换与联合路径恢复契约测试"]
   S1208["S1208<br/>v2 return_origin 与 return_origin::caller 跨单元深化契约测试"]
+  S1209["S1209<br/>非空字符串 when 复用共享 String 形参候选"]
+  S1210["S1210<br/>非空字符串 when 支持纯字面量拼接候选"]
+  S1211["S1211<br/>可空 String? when 在非空值比较分支内窄化借用"]
+  S1212["S1212<br/>可空字符串 when 支持纯字面量拼接候选"]
+  S1213["S1213<br/>同步可变捕获 map 支持可复制纯标量 value class 返回值与 List&lt;T&gt; 生成"]
+  S1214["S1214<br/>Copyable enum class 值类载荷的可空标量与浮点字段相等与 Equatable"]
+  S1215["S1215<br/>泛型 value class 嵌套 nominal 字段的 Equatable 准入与运行时布局"]
+  S1216["S1216<br/>Result 可空 Unit 载荷的 ? 传播"]
+  S1217["S1217<br/>Copyable 标量 Elvis 支持纯标量算术回退表达式"]
+  S1218["S1218<br/>Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退"]
+  S1219["S1219<br/>Boolean? Elvis 支持纯逻辑非、标量比较与逻辑与/或回退"]
+  S1220["S1220<br/>Unit 直接与泛型 &lt;T : Equatable&gt; 等值比较降级"]
+  S1221["S1221<br/>IntRange 与 LongRange 的 &lt;T : Equatable&gt; 与直接 == / != 降级"]
+  S1222["S1222<br/>可空 Copyable value class 与 enum class 的直接 == / != 降级"]
+  S1223["S1223<br/>可空 Copyable value class 与 enum class 满足泛型 &lt;T : Equatable&gt; 上界"]
+  S1224["S1224<br/>将 IntRange? 与 LongRange? 纳入内联可空类型布局"]
+  S1225["S1225<br/>IntRange? 与 LongRange? 的直接 ==/!= 与泛型 &lt;T : Equatable&gt; 上界"]
+  S1226["S1226<br/>内建 toString() 安全调用（x?.toString()）"]
+  S1227["S1227<br/>可空安全调用实参含嵌套 NullBranch 时的外层绑定对称析构"]
+  S1228["S1228<br/>Elvis scalar_call_arguments 准入可空标量形参"]
+  S1229["S1229<br/>字符串插值内准入自有可空调用 Elvis"]
+  S1230["S1230<br/>if 条件与 when subject 准入自有可空调用 Elvis"]
+  S1231["S1231<br/>自有可空调用 Elvis 准入已闭合 String 字面量借用实参"]
+  S1233["S1233<br/>Copyable Elvis 右侧准入纯字段投影与含算术实参的值类/枚举构造回退"]
+  S1234["S1234<br/>Copyable 标量二元 Elvis 回退准入受检转换、纯标量调用与字段投影"]
+  S1235["S1235<br/>自有可空调用 Elvis 准入 var 初始化与表达式体等值比较"]
+  S1236["S1236<br/>自有可空调用 Elvis 准入具名变量重赋值右值"]
+  S1237["S1237<br/>自有可空调用 Elvis 准入表达式体 if 与无 subject when 分支"]
+  S1238["S1238<br/>Copyable 标量 Elvis 右侧准入纯标量 if 表达式回退"]
+  S1239["S1239<br/>Copyable 标量 Elvis 右侧准入纯标量 when 表达式回退"]
+  S1240["S1240<br/>非标量 Copyable Elvis 右侧准入 if 与 when 构造回退"]
+  S1241["S1241<br/>Copyable Elvis 左侧准入纯 if 与 when 可空表达式"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3768,6 +3800,38 @@ S1126 --> S1127
 | SPEC-1206 | archive | [1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md) |
 | SPEC-1207 | archive | [1207-v2-ownership-evaluation-order-advanced-contract.md](1207-v2-ownership-evaluation-order-advanced-contract.md) |
 | SPEC-1208 | archive | [1208-v2-return-origin-cross-unit-and-param-deep-contract.md](1208-v2-return-origin-cross-unit-and-param-deep-contract.md) |
+| SPEC-1209 | archive | [1209-v1-non-null-string-when-borrowed-candidate.md](1209-v1-non-null-string-when-borrowed-candidate.md) |
+| SPEC-1210 | archive | [1210-v1-non-null-string-when-literal-concat.md](1210-v1-non-null-string-when-literal-concat.md) |
+| SPEC-1211 | archive | [1211-v1-nullable-string-when-arm-narrowing.md](1211-v1-nullable-string-when-arm-narrowing.md) |
+| SPEC-1212 | archive | [1212-v1-nullable-string-when-literal-concat.md](1212-v1-nullable-string-when-literal-concat.md) |
+| SPEC-1213 | archive | [1213-v1-mutating-map-value-class-return.md](1213-v1-mutating-map-value-class-return.md) |
+| SPEC-1214 | archive | [1214-v1-copyable-enum-value-payload-nullable-fields.md](1214-v1-copyable-enum-value-payload-nullable-fields.md) |
+| SPEC-1215 | archive | [1215-v1-generic-value-class-nested-nominal-equatable.md](1215-v1-generic-value-class-nested-nominal-equatable.md) |
+| SPEC-1216 | archive | [1216-v1-result-nullable-unit-propagation.md](1216-v1-result-nullable-unit-propagation.md) |
+| SPEC-1217 | archive | [1217-v1-elvis-scalar-binary-fallback.md](1217-v1-elvis-scalar-binary-fallback.md) |
+| SPEC-1218 | archive | [1218-v1-elvis-scalar-unary-bitwise-fallback.md](1218-v1-elvis-scalar-unary-bitwise-fallback.md) |
+| SPEC-1219 | archive | [1219-v1-boolean-elvis-logic-and-comparison.md](1219-v1-boolean-elvis-logic-and-comparison.md) |
+| SPEC-1220 | archive | [1220-v1-equatable-unit-equality.md](1220-v1-equatable-unit-equality.md) |
+| SPEC-1221 | archive | [1221-v1-equatable-integer-range-equality.md](1221-v1-equatable-integer-range-equality.md) |
+| SPEC-1222 | archive | [1222-v1-nullable-copyable-nominal-equality.md](1222-v1-nullable-copyable-nominal-equality.md) |
+| SPEC-1223 | archive | [1223-v1-nullable-copyable-nominal-equatable-bound.md](1223-v1-nullable-copyable-nominal-equatable-bound.md) |
+| SPEC-1224 | archive | [1224-v1-nullable-integer-range-inline-storage.md](1224-v1-nullable-integer-range-inline-storage.md) |
+| SPEC-1225 | archive | [1225-v1-nullable-integer-range-equality-and-equatable.md](1225-v1-nullable-integer-range-equality-and-equatable.md) |
+| SPEC-1226 | archive | [1226-v1-safe-builtin-to-string-calls.md](1226-v1-safe-builtin-to-string-calls.md) |
+| SPEC-1227 | archive | [1227-v1-safe-call-nested-null-branch-args.md](1227-v1-safe-call-nested-null-branch-args.md) |
+| SPEC-1228 | archive | [1228-v1-elvis-nullable-scalar-call-args.md](1228-v1-elvis-nullable-scalar-call-args.md) |
+| SPEC-1229 | archive | [1229-v1-elvis-string-interpolation.md](1229-v1-elvis-string-interpolation.md) |
+| SPEC-1230 | archive | [1230-v1-elvis-if-cond-when-subject.md](1230-v1-elvis-if-cond-when-subject.md) |
+| SPEC-1231 | archive | [1231-v1-elvis-closed-string-borrow-arg.md](1231-v1-elvis-closed-string-borrow-arg.md) |
+| SPEC-1233 | archive | [1233-v1-elvis-copyable-field-and-expr-arg-fallback.md](1233-v1-elvis-copyable-field-and-expr-arg-fallback.md) |
+| SPEC-1234 | archive | [1234-v1-elvis-scalar-binary-conversions-calls-fields.md](1234-v1-elvis-scalar-binary-conversions-calls-fields.md) |
+| SPEC-1235 | archive | [1235-v1-elvis-var-init-and-expr-body-equality.md](1235-v1-elvis-var-init-and-expr-body-equality.md) |
+| SPEC-1236 | archive | [1236-v1-elvis-var-assignment.md](1236-v1-elvis-var-assignment.md) |
+| SPEC-1237 | archive | [1237-v1-elvis-expr-body-if-and-when.md](1237-v1-elvis-expr-body-if-and-when.md) |
+| SPEC-1238 | archive | [1238-v1-elvis-scalar-if-fallback.md](1238-v1-elvis-scalar-if-fallback.md) |
+| SPEC-1239 | archive | [1239-v1-elvis-scalar-when-fallback.md](1239-v1-elvis-scalar-when-fallback.md) |
+| SPEC-1240 | archive | [1240-v1-elvis-non-scalar-if-when-fallback.md](1240-v1-elvis-non-scalar-if-when-fallback.md) |
+| SPEC-1241 | archive | [1241-v1-elvis-copyable-control-lhs.md](1241-v1-elvis-copyable-control-lhs.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

@@ -406,10 +406,7 @@ impl Checker<'_, '_> {
     /// the ordinary print and its SSA lifetime behavior unchanged.
     pub(in crate::ssa::refine::subset) fn imported_string_root_output(&self) -> Option<()> {
         use super::super::RefineBody;
-        use lang_frontend::{
-            ownership_checking::OwnershipBindingKind,
-            parser::{Expression, Statement},
-        };
+        use lang_frontend::{ownership_checking::OwnershipBindingKind, parser::Statement};
         let inputs = self.inputs;
         let [root] = inputs.parameters.as_slice() else {
             return None;
@@ -437,7 +434,144 @@ impl Checker<'_, '_> {
         let [stmt] = elements.as_slice() else {
             return None;
         };
-        let Statement::Expression { expression } = ast.statements().get(*stmt).ok()?.payload()
+        self.checked_imported_string_print(*root, *stmt, body)
+    }
+
+    /// Two independently checked operations: observe the incoming String loan,
+    /// then return a typed Int literal or an owned copy of a distinct Int loan.
+    pub(in crate::ssa::refine::subset) fn imported_string_print_then_int_return(
+        &self,
+    ) -> Option<()> {
+        use super::super::RefineBody;
+        use lang_frontend::{
+            ownership_checking::{OwnershipBindingKind, UnitDropPoint},
+            parser::{Expression, Item, LiteralKind, Statement},
+            type_checking::{Copyability, UnitItemId, UnitStatementId},
+        };
+
+        let inputs = self.inputs;
+        let item = inputs.function_item?;
+        let ast = inputs.parsed.ast();
+        let Item::Function {
+            type_parameters, ..
+        } = ast.items().get(item).ok()?.payload()
+        else {
+            return None;
+        };
+        let int = inputs.typed.types().builtin(BuiltinType::Int)?;
+        let string = inputs.typed.types().builtin(BuiltinType::String)?;
+        if inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.substitutions.is_empty()
+            || !type_parameters.is_empty()
+            || inputs.return_type != int
+            || self.copyability_of(int) != Copyability::Copyable
+        {
+            return None;
+        }
+        let shared = |&formal: &lang_frontend::name_resolution::UnitSymbolId| {
+            formal.source_unit() == inputs.source_unit
+                && inputs.owned.binding_kind(formal) == Some(OwnershipBindingKind::Shared)
+        };
+        let (text, scalar) = match (inputs.parameters.as_slice(), inputs.modes.as_slice()) {
+            ([only], [ParameterMode::Borrow])
+                if shared(only) && inputs.typed.symbol_type(*only) == Some(string) =>
+            {
+                (*only, None)
+            }
+            ([first, second], [ParameterMode::Borrow, ParameterMode::Borrow])
+                if first != second && shared(first) && shared(second) =>
+            {
+                match (
+                    inputs.typed.symbol_type(*first),
+                    inputs.typed.symbol_type(*second),
+                ) {
+                    (Some(left), Some(right)) if left == string && right == int => {
+                        (*first, Some(*second))
+                    }
+                    (Some(left), Some(right)) if left == int && right == string => {
+                        (*second, Some(*first))
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let RefineBody::Block(body) = inputs.body else {
+            return None;
+        };
+        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+            return None;
+        };
+        let [print, ret] = elements.as_slice() else {
+            return None;
+        };
+        let Statement::Expression { expression } = ast.statements().get(*ret).ok()?.payload()
+        else {
+            return None;
+        };
+        let Expression::Return {
+            value: Some(value), ..
+        } = ast.expressions().get(*expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let value_id = self.id(*value);
+        let return_id = self.id(*expression);
+        let operand = ast.expressions().get(*value).ok()?;
+        let category = inputs.typed.expression_category(value_id);
+        let admitted_operand = match (operand.payload(), scalar) {
+            (Expression::Name, Some(scalar)) => {
+                self.reference(*value) == Some(scalar)
+                    && category == Some(ExpressionCategory::Place)
+            }
+            (Expression::Literal(LiteralKind::Integer(_)), None) => {
+                category == Some(ExpressionCategory::Temporary)
+            }
+            _ => false,
+        };
+        if !admitted_operand
+            || inputs.typed.expression_type(value_id) != Some(int)
+            || inputs.typed.non_null_use(value_id).is_some()
+            || inputs.typed.expression_falls_through(value_id) != Some(true)
+            || inputs.typed.expression_falls_through(return_id) != Some(false)
+        {
+            return None;
+        }
+        self.checked_imported_string_print(text, *print, body)?;
+
+        // Neither primitive operation forms a new owner or closes an imported loan.
+        let index = inputs.drop_index?;
+        let drops = inputs.owned.drops();
+        let ends = inputs.owned.direct_call_loan_ends();
+        [
+            UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item)),
+            UnitDropPoint::AfterExpression(value_id),
+            UnitDropPoint::ControlTransfer(return_id),
+            UnitDropPoint::AfterExpression(return_id),
+            UnitDropPoint::AfterStatement(UnitStatementId::new(inputs.source_unit, *ret)),
+        ]
+        .into_iter()
+        .all(|point| {
+            index.emission_rows(point, drops).is_empty()
+                && index.direct_call_end_rows(point, ends).is_empty()
+        })
+        .then_some(())
+    }
+
+    fn checked_imported_string_print(
+        &self,
+        root: lang_frontend::name_resolution::UnitSymbolId,
+        stmt: lang_frontend::ast::StatementId,
+        body: lang_frontend::ast::StatementId,
+    ) -> Option<()> {
+        use lang_frontend::parser::{Expression, Statement};
+
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(stmt).ok()?.payload()
         else {
             return None;
         };
@@ -463,7 +597,7 @@ impl Checker<'_, '_> {
                 ast.expressions().get(arg.value).ok()?.payload(),
                 Expression::Name
             )
-            || self.reference(arg.value) != Some(*root)
+            || self.reference(arg.value) != Some(root)
             || self.expression_type(arg.value) != Some(string)
             || inputs.typed.expression_category(operand) != Some(ExpressionCategory::Place)
             || inputs.typed.non_null_use(operand).is_some()
@@ -492,11 +626,11 @@ impl Checker<'_, '_> {
         let drops = inputs.owned.drops();
         (index.call_loan_count(call, loans) == 1
             && loan.kind() == LoanKind::Shared
-            && matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == *root)
+            && matches!(loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == root)
             && index.direct_call_end_count(call, ends) == 0
             && [UnitDropPoint::CallReturn(call), UnitDropPoint::AfterExpression(operand),
                 UnitDropPoint::AfterExpression(call), UnitDropPoint::AfterStatement(
-                    lang_frontend::type_checking::UnitStatementId::new(inputs.source_unit, *stmt)),
+                    lang_frontend::type_checking::UnitStatementId::new(inputs.source_unit, stmt)),
                 UnitDropPoint::AfterStatement(lang_frontend::type_checking::UnitStatementId::new(
                     inputs.source_unit, body))]
                 .into_iter().all(|point| index.emission_rows(point, drops).is_empty()

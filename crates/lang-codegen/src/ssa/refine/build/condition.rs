@@ -824,6 +824,13 @@ impl Builder<'_, '_> {
                 {
                     return Err(error(LoweringErrorKind::InvalidModel, span));
                 }
+                self.check_complementary_resource_pair(
+                    proof,
+                    [when_true, when_false],
+                    &branch_predecessors,
+                    join,
+                    span,
+                )?;
                 let mut carrier = if proof.reinit.is_some() {
                     let inner = self
                         .partial_resource_reinit

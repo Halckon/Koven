@@ -94,7 +94,12 @@
       "V2CfgAcyclicSoundness.step_preserves_compat",
       "V2CfgAcyclicSoundness.t3_acyclic_trace_soundness",
       "V2CfgAcyclicSoundness.t4_per_slot_not_separable",
-      "V2CfgAcyclicSoundness.t4_recovery_needs_correlation"
+      "V2CfgAcyclicSoundness.t4_recovery_needs_correlation",
+      "V2CfgAcyclicSoundness.joinSlot_comm",
+      "V2CfgAcyclicSoundness.joinSlot_assoc",
+      "V2CfgAcyclicSoundness.joinSlot_idem",
+      "V2CfgAcyclicSoundness.compatSlot_join_left",
+      "V2CfgAcyclicSoundness.compatSlot_join_right"
     ]
   },
   {
@@ -159,7 +164,12 @@
       "V2CfgLoopFixpointSoundness.trace_sound",
       "V2CfgLoopFixpointSoundness.loop_fixpoint_preserves_compat",
       "V2CfgLoopFixpointSoundness.f5_loop_fixpoint_soundness",
-      "V2CfgLoopFixpointSoundness.f5_loop_exit_continuation_sound"
+      "V2CfgLoopFixpointSoundness.f5_loop_exit_continuation_sound",
+      "V2CfgLoopFixpointSoundness.leSlot_refl",
+      "V2CfgLoopFixpointSoundness.leSlot_trans",
+      "V2CfgLoopFixpointSoundness.leState_refl",
+      "V2CfgLoopFixpointSoundness.leState_trans",
+      "V2CfgLoopFixpointSoundness.f5_nested_loop_safe"
     ]
   },
   {

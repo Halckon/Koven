@@ -144,6 +144,81 @@ impl ResourceIntake<'_> {
             return false;
         };
         if let Some(column) = proof.additional_column() {
+            if column.consumes_on_opposite_arm() {
+                use lang_frontend::{
+                    ownership_checking::{OwnershipDeferredReason, UnitDropPoint, UnitDropTarget},
+                    type_checking::UnitCallableTarget,
+                };
+
+                let unit = caller.source_unit();
+                let markers = view.ownership().deferred();
+                let (
+                    UnitCallableTarget::Declaration(_),
+                    UnitCallableTarget::Declaration(secondary),
+                ) = (proof.callee(), column.callee())
+                else {
+                    return false;
+                };
+                // The prepared view binds each call expression to its typed
+                // declaration. Both consumers must belong to the same
+                // host-registered production sibling when either is external.
+                // The resource and control provenance stays with the caller.
+                let admitted_sources =
+                    project.production_loop_roots.as_ref().is_some_and(|roots| {
+                        if callee == body {
+                            project.users.as_slice() == [body]
+                                && roots.as_slice() == [body]
+                                && declared_in(secondary) == Some(body)
+                        } else {
+                            declared_in(secondary) == Some(callee)
+                                && project.user_pair.is_some_and(|pair| {
+                                    pair.contains(&body) && pair.contains(&callee)
+                                })
+                                && project.users.len() == 2
+                                && project.users.contains(&body)
+                                && project.users.contains(&callee)
+                                && roots.len() == 2
+                                && roots.contains(&body)
+                                && roots.contains(&callee)
+                        }
+                    });
+                return admitted_sources
+                    && owner == body
+                    && column.resource() == proof.resource()
+                    && column.separate_split().is_none()
+                    && proof.propagation().is_none()
+                    && column.propagation().is_none()
+                    && proof.early_exit().is_none()
+                    && proof.nested_reinit().is_none()
+                    && proof.second_close_error_drop().is_none()
+                    && proof.absent_arm() < 2
+                    && column.rank() == 0
+                    && proof.root() != column.root()
+                    && proof.root().source_unit() == unit
+                    && column.root().source_unit() == unit
+                    && proof.call() != column.call()
+                    && [
+                        proof.control(),
+                        proof.call(),
+                        column.call(),
+                        proof.returned(),
+                    ]
+                    .into_iter()
+                    .all(|id| id.source_unit() == unit)
+                    // The validated receipt already equates both origin source IDs.
+                    && column.origin().source_id() == body
+                    && proof.ordinary().is_some_and(|row| {
+                        matches!(row.target(), UnitDropTarget::Named(peer)
+                            if peer.source_unit() == unit && peer != proof.root()
+                                && peer != column.root())
+                            && row.point() == UnitDropPoint::ControlTransfer(proof.returned())
+                            && row.value_origin().source_id() == body
+                            && !row.is_conditional_temporary()
+                    })
+                    && matches!(markers, [marker]
+                        if marker.expression() == proof.control()
+                            && marker.reason() == OwnershipDeferredReason::ResourceLifetime);
+            }
             // Distinct from SPEC-0612's single-column route; never pass a
             // two-column receipt to its kernel as if it had one column.
             // The validated view already checked both acquisition and

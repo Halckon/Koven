@@ -84,3 +84,160 @@ fun main(): Unit {
         b"nullable scalar equality\n",
     );
 }
+
+/// SPEC-1220 (L1)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较均按 `ValueEquality::Always` 降级，并按序求值两侧。
+#[test]
+fn equatable_unit_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun mark(tag: String): Unit {
+    println(tag)
+}
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val a = same(mark("L"), mark("R"))
+    println("${a}")
+    val b = diff(mark("A"), mark("B"))
+    println("${b}")
+    val c = mark("X") == mark("Y")
+    val d = mark("P") != mark("Q")
+    println("${c} ${d}")
+}
+"#,
+        b"L\nR\ntrue\nA\nB\nfalse\nX\nY\nP\nQ\ntrue false\n",
+    );
+}
+
+/// SPEC-1221 (L1)：`IntRange` 与 `LongRange` 支持泛型 `<T : Equatable>` 与直接 `==` / `!=` 降级（含半开与空区间）。
+#[test]
+fn equatable_integer_range_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    println("${same(1..3, 1..3)} ${same(1..3, 1..<4)} ${same(1..3, 1..4)} ${diff(1..3, 1..4)}")
+    println("${same(1L..3L, 1L..3L)} ${same(1L..3L, 1L..<4L)} ${same(1L..3L, 1L..4L)}")
+    println("${same(3..1, 5..2)} ${same(3L..1L, 5L..2L)}")
+}
+"#,
+        b"true true false true
+true true false
+true true
+",
+    );
+}
+
+/// SPEC-1222 (L1/N03)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级。
+#[test]
+fn nullable_copyable_value_and_enum_direct_equality_work() {
+    super::assert_both_native_entries(
+        r#"
+value class Point(val x: Int, val y: Int)
+
+enum class Color { Red, Green, Blue }
+
+fun main(): Unit {
+    val p0: Point? = null
+    val p1: Point? = Point(1, 2)
+    val p2: Point? = Point(1, 2)
+    val p3: Point? = Point(1, 3)
+    println("${p0 == p0} ${p1 == p2} ${p1 == p3} ${p0 == p1} ${p1 != p3}")
+
+    val c0: Color? = null
+    val c1: Color? = Color.Red
+    val c2: Color? = Color.Red
+    val c3: Color? = Color.Blue
+    println("${c0 == c0} ${c1 == c2} ${c1 == c3} ${c0 == c1}")
+}
+"#,
+        b"true true false false true\ntrue true false false\n",
+    );
+}
+
+/// SPEC-1223 (L1/N03)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界并支持 `==` / `!=`。
+#[test]
+fn nullable_copyable_value_and_enum_satisfy_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Point(val x: Int, val y: Int)
+
+enum class Color { Red, Green, Blue }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val p0: Point? = null
+    val p1: Point? = Point(1, 2)
+    val p2: Point? = Point(1, 2)
+    val p3: Point? = Point(1, 3)
+    println("${same(p0, p0)} ${same(p1, p2)} ${same(p1, p3)} ${same(p0, p1)} ${diff(p1, p3)}")
+
+    val c0: Color? = null
+    val c1: Color? = Color.Red
+    val c2: Color? = Color.Red
+    val c3: Color? = Color.Blue
+    println("${same(c0, c0)} ${same(c1, c2)} ${same(c1, c3)} ${same(c0, c1)}")
+}
+"#,
+        b"true true false false true\ntrue true false false\n",
+    );
+}
+
+/// SPEC-1224 (N03/L1)：`IntRange?` 与 `LongRange?` 局部变量初始化、判空比较与 smart-cast。
+#[test]
+fn nullable_integer_range_local_and_null_check_work() {
+    super::assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val r0: IntRange? = null
+    val r1: IntRange? = 1..3
+    val l0: LongRange? = null
+    val l1: LongRange? = 10L..20L
+    println("${r0 == null} ${r1 != null} ${null == r0} ${null != r1}")
+    println("${l0 == null} ${l1 != null} ${null == l0} ${null != l1}")
+    val hitInt = if (r1 != null) { 2 in r1 } else { false }
+    val hitLong = if (l1 != null) { 15L in l1 } else { false }
+    println("${hitInt} ${hitLong}")
+}
+"#,
+        b"true true true true\ntrue true true true\ntrue true\n",
+    );
+}
+
+/// SPEC-1225 (L1/N03)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界。
+#[test]
+fn nullable_integer_range_equality_and_equatable_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val r0: IntRange? = null
+    val r1: IntRange? = 1..3
+    val r2: IntRange? = 1..3
+    val r3: IntRange? = 1..4
+    println("${r0 == r0} ${r1 == r2} ${r1 == r3} ${r0 == r1} ${r1 != r3}")
+    println("${same(r0, r0)} ${same(r1, r2)} ${same(r1, r3)} ${diff(r0, r1)}")
+
+    val l0: LongRange? = null
+    val l1: LongRange? = 10L..20L
+    val l2: LongRange? = 10L..20L
+    val l3: LongRange? = 10L..21L
+    println("${l0 == l0} ${l1 == l2} ${l1 == l3} ${l0 == l1} ${l1 != l3}")
+    println("${same(l0, l0)} ${same(l1, l2)} ${same(l1, l3)} ${diff(l0, l1)}")
+}
+"#,
+        b"true true false false true\ntrue true false true\ntrue true false false true\ntrue true false true\n",
+    );
+}

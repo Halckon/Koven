@@ -216,6 +216,11 @@ fun optValueTypeTests(o: Opt?): Int = when (o) {
     is Opt.B -> o.v
 }
 
+fun optValueNegated(o: Opt?): Int = when (o) {
+    !is Opt.B -> -1
+    is Opt.B -> o.v
+}
+
 fun optValueWithElse(o: Opt?): Int = when (o) {
     is Opt.B -> o.v
     else -> -9
@@ -227,6 +232,7 @@ fun main(): Unit {
     println("${optValueMixed(null)} ${optValueMixed(Opt.A)} ${optValueMixed(Opt.B(7))}")
     println("${optValueTypeTests(null)} ${optValueTypeTests(Opt.A)} ${optValueTypeTests(Opt.B(9))}")
     println("${optValueWithElse(null)} ${optValueWithElse(Opt.A)} ${optValueWithElse(Opt.B(42))}")
+    println("${optValueNegated(null)} ${optValueNegated(Opt.A)} ${optValueNegated(Opt.B(7))}")
 }
 "#;
     assert_both_native_streams(
@@ -236,6 +242,7 @@ fun main(): Unit {
 -1 0 7
 -1 0 9
 -9 -9 42
+-1 -1 7
 ",
         b"",
     );
