@@ -1330,3 +1330,4 @@
 - [SPEC-1239](1239-v1-elvis-scalar-when-fallback.md)：Copyable 标量 Elvis 右侧准入纯标量 `when` 表达式回退
 - [SPEC-1240](1240-v1-elvis-non-scalar-if-when-fallback.md)：非标量 Copyable Elvis 右侧准入 `if` 与 `when` 构造回退
 - [SPEC-1241](1241-v1-elvis-copyable-control-lhs.md)：Copyable Elvis 左侧准入纯 `if` 与 `when` 可空表达式
+- [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合

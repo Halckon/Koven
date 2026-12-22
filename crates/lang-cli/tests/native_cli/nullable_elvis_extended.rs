@@ -617,3 +617,65 @@ fun main(): Unit {
 ",
     );
 }
+
+/// SPEC-1249 (N03)：链式 owned 调用 Elvis 汇合（`f(a) ?: g(b) ?: "c"`）短路求值且只释放一次。
+#[test]
+fn chained_owned_call_elvis_short_circuits_and_drops_once() {
+    assert_both_native_entries(
+        r#"class Tag(val name: String)
+
+fun makeStr(id: Int, present: Boolean): String? {
+    println("str:${id}")
+    if (present) { return "v-${id}" }
+    return null
+}
+
+fun makeTag(id: Int, present: Boolean): Tag? {
+    println("tag:${id}")
+    if (present) { return Tag("t${id}") }
+    return null
+}
+
+fun exprChain(a: Boolean, b: Boolean): String = makeStr(1, a) ?: makeStr(2, b) ?: "fb"
+
+fun blockChain(a: Boolean, b: Boolean): String {
+    return makeStr(1, a) ?: makeStr(2, b) ?: "bfb"
+}
+
+fun localTagChain(a: Boolean, b: Boolean): Unit {
+    val t = makeTag(1, a) ?: makeTag(2, b) ?: Tag("tfb")
+    println("got:${t.name}")
+}
+
+fun main(): Unit {
+    println(exprChain(true, true))
+    println(exprChain(false, true))
+    println(exprChain(false, false))
+    println(blockChain(false, true))
+    localTagChain(true, true)
+    localTagChain(false, true)
+    localTagChain(false, false)
+}
+"#,
+        b"str:1
+v-1
+str:1
+str:2
+v-2
+str:1
+str:2
+fb
+str:1
+str:2
+v-2
+tag:1
+got:t1
+tag:1
+tag:2
+got:t2
+tag:1
+tag:2
+got:tfb
+",
+    );
+}
