@@ -823,3 +823,34 @@ fn destructuring_a_componentless_source_reports_l0172_instead_of_l0165() {
     assert_eq!(stderr.matches("error[L0172]").count(), 2, "{stderr}");
     assert!(!stderr.contains("L0165"), "{stderr}");
 }
+
+/// SPEC-1181（N03）：可空 `String?` / `Int?` 安全调用不存在的内建成员时报 L0080，
+/// 不再泄漏最终准入的兜底诊断 L0165；`Int?` 上真实存在的 `toLong` 仍保持 L0165。
+#[test]
+fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
+    let directory = TestDirectory::create();
+    let missing = directory.join("missing.ko");
+    fs::write(
+        &missing,
+        "fun a(s: String?): Int = s?.length ?: -1\nfun b(s: String?): Int = s?.len() ?: -1\nfun c(x: Int?): Int = x?.missing ?: -1\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), missing.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(stderr.matches("error[L0080]").count(), 3, "{stderr}");
+    assert!(stderr.contains("receiver has no such member"), "{stderr}");
+    assert!(!stderr.contains("L0165"), "{stderr}");
+
+    let to_long = directory.join("tolong.ko");
+    fs::write(
+        &to_long,
+        "fun f(x: Int?): Int { val a = x?.toLong() ?: -1L; return a.toInt() }\n",
+    )
+    .expect("source write");
+    let output = kovenc([OsStr::new("check"), to_long.as_os_str()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(stderr.contains("error[L0165]"), "{stderr}");
+    assert!(!stderr.contains("L0080"), "{stderr}");
+}
