@@ -514,8 +514,9 @@ pub(super) fn owned_diverging_call_elvis(
     Some((source, payload, !explicit_transfer_drop))
 }
 
-/// N03: Copyable Elvis 右侧允许纯 Copyable 值类/枚举构造回退（如 `Point(0, 0)`、`Color.Red`），
-/// 实参仅限无副作用的 Copyable 字面量或具名读取。
+/// N03: Copyable Elvis 右侧允许纯 Copyable 字段投影（如 `b.v`、`h.p`、`h.p.a`）及
+/// 值类/枚举构造回退（如 `Point(0, 0)`、`Pair(k + 1, k * 2)`、`Color.Red`），
+/// 接收者与实参仅限无副作用的 Copyable 字面量、具名读取、字段投影或纯标量算术。
 pub(super) fn copyable_construction_fallback(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -523,32 +524,97 @@ pub(super) fn copyable_construction_fallback(
 ) -> bool {
     let ast = inputs.parsed.ast();
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    if inputs.typed.copyability(payload) != Copyability::Copyable {
+        return false;
+    }
+    if let Some(projection) = inputs.typed.aggregate_projection(at(source))
+        && projection.kind() == UnitAggregateProjectionKind::Field
+        && inputs.concrete(projection.ty()) == Some(payload)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+        && receiver.source_unit() == inputs.source_unit
+    {
+        return pure_copyable_read(inputs, receiver.expression(), 0);
+    }
     let Some(construction) = inputs.typed.construction(at(source)) else {
         return false;
     };
-    if inputs.concrete(construction.result_type()) != Some(payload)
-        || inputs.typed.copyability(payload) != Copyability::Copyable
-    {
+    if inputs.concrete(construction.result_type()) != Some(payload) {
         return false;
     }
-    let simple_copyable = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => {
-                return inputs
-                    .typed
-                    .expression_type(at(expr))
-                    .and_then(|ty| inputs.concrete(ty))
-                    .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::Copyable);
-            }
-            _ => return false,
-        }
-    };
     match ast.expressions().get(source).map(|node| node.payload()) {
         Ok(Expression::Call { arguments, .. }) => arguments
             .iter()
-            .all(|arg| arg.mode_marker.is_none() && simple_copyable(arg.value)),
+            .all(|arg| arg.mode_marker.is_none() && pure_copyable_read(inputs, arg.value, 0)),
         Ok(Expression::Member { .. }) => true,
+        _ => false,
+    }
+}
+
+fn pure_copyable_read(inputs: &RefineInputs<'_>, mut expr: ExpressionId, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    for _ in 0..64 {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            _ => break,
+        }
+    }
+    let Some(ty) = inputs
+        .typed
+        .expression_type(at(expr))
+        .and_then(|ty| inputs.concrete(ty))
+    else {
+        return false;
+    };
+    if inputs.typed.copyability(ty) != Copyability::Copyable
+        || inputs.typed.expression_falls_through(at(expr)) != Some(true)
+    {
+        return false;
+    }
+    match ast.expressions().get(expr).map(|node| node.payload()) {
+        Ok(Expression::Literal(_) | Expression::Name) => true,
+        Ok(Expression::Member { .. }) => inputs
+            .typed
+            .aggregate_projection(at(expr))
+            .is_some_and(|projection| {
+                projection.kind() == UnitAggregateProjectionKind::Field
+                    && inputs.concrete(projection.ty()) == Some(ty)
+                    && matches!(
+                        projection.receiver(),
+                        UnitAggregateProjectionReceiver::Expression(receiver)
+                            if receiver.source_unit() == inputs.source_unit
+                                && pure_copyable_read(inputs, receiver.expression(), depth + 1)
+                    )
+            }),
+        Ok(Expression::Prefix {
+            operator: PrefixOperator::Plus | PrefixOperator::Minus | PrefixOperator::Not,
+            operand,
+            ..
+        }) => pure_copyable_read(inputs, *operand, depth + 1),
+        Ok(Expression::Binary {
+            left,
+            operator:
+                BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Remainder
+                | BinaryOperator::Shl
+                | BinaryOperator::Shr
+                | BinaryOperator::Ushr
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::BitwiseOr,
+            right,
+            ..
+        }) => {
+            pure_copyable_read(inputs, *left, depth + 1)
+                && pure_copyable_read(inputs, *right, depth + 1)
+        }
         _ => false,
     }
 }

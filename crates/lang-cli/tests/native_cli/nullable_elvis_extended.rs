@@ -281,3 +281,47 @@ when-ok
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_field_and_expr_arg_construction_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Pair(val a: Int, val b: Int)
+value class Holder(val v: Int, val p: Pair)
+
+fun pickScalar(x: Int?, h: Holder): Int = x ?: h.v
+
+fun pickScalarPlus(x: Int?, h: Holder): Int = (x ?: h.v) + 1
+
+fun pickNestedField(x: Int?, h: Holder): Int = x ?: h.p.b
+
+fun pickPair(x: Pair?, h: Holder): Pair = x ?: h.p
+
+fun pickPairExpr(x: Pair?, k: Int): Pair = x ?: Pair(k + 1, k * 2)
+
+fun main(): Unit {
+    val h = Holder(7, Pair(11, 22))
+    println(pickScalar(null, h).toString())
+    println(pickScalar(3, h).toString())
+    println(pickScalarPlus(null, h).toString())
+    println(pickNestedField(null, h).toString())
+    val p1 = pickPair(null, h)
+    val p2 = pickPair(Pair(1, 2), h)
+    val p3 = pickPairExpr(null, 4)
+    val p4 = pickPairExpr(Pair(9, 8), 4)
+    println("${p1.a},${p1.b}")
+    println("${p2.a},${p2.b}")
+    println("${p3.a},${p3.b}")
+    println("${p4.a},${p4.b}")
+}
+"#,
+        b"7
+3
+8
+22
+11,22
+1,2
+5,8
+9,8
+",
+    );
+}
