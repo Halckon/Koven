@@ -714,9 +714,6 @@ pub(super) fn named_owned_parameter_join(
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<(UnitSymbolId, UnitTypeId)> {
-    let RefineBody::Block(body) = inputs.body else {
-        return None;
-    };
     if inputs.receiver.is_some()
         || inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -728,7 +725,15 @@ pub(super) fn named_owned_parameter_join(
     let ast = inputs.parsed.ast();
     let types = inputs.typed.types();
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    if !top_level_value(inputs, body, expression) {
+    let positioned = match inputs.body {
+        RefineBody::Block(body) => top_level_value(inputs, body, expression),
+        RefineBody::Expression(body) => {
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, body, inputs.span).ok()
+                == Some(expression)
+        }
+        RefineBody::Lambda(_) => false,
+    };
+    if !positioned {
         return None;
     }
     let operand = ast.expressions().get(left).ok()?;

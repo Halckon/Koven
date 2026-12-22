@@ -243,3 +243,22 @@ fun main() {
 L0\nR0\nr0\nL1\nl1\nL0\nR0\ntake r0\nL1\ntake l1\nL0\nR0\n[r0]\nL5\n[l5]\n",
     );
 }
+
+/// SPEC-1179 (N03)：表达式体中的 `own String?` / `own Box?` 形参 Elvis 支持直接返回汇合。
+#[test]
+fn expression_body_owned_parameter_elvis_joins_string_and_class_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Box(val v: Int)
+fun strOr(own s: String?): String = s ?: "fallback"
+fun interpOr(own s: String?): String = s ?: "a-${1}"
+fun boxOr(own b: Box?): Box = b ?: Box(9)
+fun main() {
+    println("${strOr("ok")} ${strOr(null)}")
+    println("${interpOr("ok")} ${interpOr(null)}")
+    println("${boxOr(Box(2)).v} ${boxOr(null).v}")
+}
+"#,
+        b"ok fallback\nok a-1\n2 9\n",
+    );
+}
