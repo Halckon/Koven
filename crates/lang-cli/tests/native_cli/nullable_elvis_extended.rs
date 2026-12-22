@@ -809,3 +809,23 @@ true
 ",
     );
 }
+
+#[test]
+fn boolean_elvis_admits_nested_checked_div_elvis_in_comparison_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun checkDiv(ok: Boolean?, a: Int, b: Int): Boolean = ok ?: ((a.checkedDiv(b) ?: 0) > 1)
+
+fun main(): Unit {
+    println(checkDiv(null, 10, 2).toString())
+    println(checkDiv(null, 10, 0).toString())
+    println(checkDiv(true, 10, 0).toString())
+    println(checkDiv(false, 10, 2).toString())
+}
+"#,
+        b"true
+false
+true
+false
+",
+    );
+}

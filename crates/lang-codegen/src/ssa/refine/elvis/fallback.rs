@@ -497,6 +497,25 @@ pub(super) fn boolean_fallback(
                 scalar_operand_ok(inputs, *left, expected, depth + 1)
                     && scalar_operand_ok(inputs, *right, expected, depth + 1)
             }
+            Some(Expression::Binary {
+                left,
+                operator: lang_frontend::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            }) => {
+                let left_root = unwrap_group(inputs, *left);
+                let right_root = unwrap_group(inputs, *right);
+                inputs
+                    .typed
+                    .expression_falls_through(UnitExpressionId::new(inputs.source_unit, left_root))
+                    == Some(true)
+                    && inputs.typed.expression_falls_through(UnitExpressionId::new(
+                        inputs.source_unit,
+                        right_root,
+                    )) == Some(true)
+                    && super::position::nested_scalar_source(inputs, left_root)
+                    && scalar_operand_ok(inputs, *right, expected, depth + 1)
+            }
             _ => false,
         }
     }
