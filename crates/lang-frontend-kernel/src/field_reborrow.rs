@@ -236,6 +236,21 @@ fn valid_argument_spans(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConflictKind {
+    UnwritableInout,
+    ConflictingBorrow,
+}
+
+impl ConflictKind {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::UnwritableInout => "L0134",
+            Self::ConflictingBorrow => "L0135",
+        }
+    }
+}
+
 fn step_field_access(
     parent_mode: Option<Mode>,
     root_span: Span,
@@ -243,13 +258,13 @@ fn step_field_access(
     param_mode: Mode,
     access: Span,
     granted: &mut Option<(Mode, Span)>,
-) -> Option<(&'static str, Span)> {
+) -> Option<(ConflictKind, Span)> {
     if param_mode == Mode::Inout && (parent_mode == Some(Mode::Shared) || !field_mutable) {
-        Some(("L0134", root_span))
+        Some((ConflictKind::UnwritableInout, root_span))
     } else if let Some((mode, origin)) = *granted
         && (param_mode == Mode::Inout || mode == Mode::Inout)
     {
-        Some(("L0135", origin))
+        Some((ConflictKind::ConflictingBorrow, origin))
     } else {
         granted.get_or_insert((param_mode, access));
         None
@@ -272,7 +287,7 @@ pub fn diagnostics<const N: usize>(
         .zip(parameter_indices)
         .filter_map(move |(arg, index)| {
             let param = input.parameters[index];
-            let (code, origin) = step_field_access(
+            let (kind, origin) = step_field_access(
                 parent_mode,
                 root_span,
                 input.fields[arg.field].mutable,
@@ -281,7 +296,7 @@ pub fn diagnostics<const N: usize>(
                 &mut granted[arg.field],
             )?;
             Some(Rejection {
-                code,
+                code: kind.code(),
                 primary: arg.access(),
                 origin,
                 parameter: param.span,

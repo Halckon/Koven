@@ -1,6 +1,6 @@
 //! Kani bounded verification harnesses for `field_reborrow` span arithmetic
 //! and two-argument borrow conflict/writability invariants (ADR-0050 Phase A).
-use super::{Argument, step_field_access, valid_argument_spans};
+use super::{Argument, ConflictKind, step_field_access, valid_argument_spans};
 use crate::input::{Mode, Span};
 
 fn any_mode() -> Mode {
@@ -83,14 +83,13 @@ fn field_reborrow_two_arg_conflict_and_writability_contract() {
         None => {
             assert!(!first_l0134 && !second_l0134 && !overlap_conflict);
         }
-        Some(("L0134", origin)) => {
+        Some((ConflictKind::UnwritableInout, origin)) => {
             assert!(first_l0134 || second_l0134);
             assert_eq!(origin, root_span);
         }
-        Some(("L0135", origin)) => {
+        Some((ConflictKind::ConflictingBorrow, origin)) => {
             assert!(!first_l0134 && !second_l0134 && overlap_conflict);
             assert_eq!(origin, access0);
         }
-        Some(_) => unreachable!("unexpected diagnostic code"),
     }
 }
