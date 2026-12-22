@@ -76,12 +76,15 @@ impl MixedLoopPeerBirth {
         }
     }
 
+    /// Binding identity in the original source unit.
     pub fn symbol(&self) -> UnitSymbolId {
         self.symbol
     }
+    /// Exact typed resource-construction expression.
     pub fn formation(&self) -> UnitExpressionId {
         self.formation
     }
+    /// Span of the local binding name, also the planner retirement origin.
     pub fn declaration(&self) -> Span {
         self.declaration
     }
@@ -109,15 +112,19 @@ impl MixedLoopSameRoundPeers {
         }
     }
 
+    /// The frontend lexical loop-frame depth, not an SSA block identifier.
     pub fn frame(&self) -> usize {
         self.frame
     }
+    /// Older then younger, in source declaration order.
     pub fn births(&self) -> &[MixedLoopPeerBirth; 2] {
         &self.births
     }
+    /// Younger then older on the natural backedge.
     pub fn natural_drops(&self) -> &[UnitDropFact; 2] {
         &self.rows[0]
     }
+    /// Younger then older on the identified authored continue edge.
     pub fn continue_drops(&self) -> &[UnitDropFact; 2] {
         &self.rows[1]
     }
