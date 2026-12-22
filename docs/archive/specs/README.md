@@ -1279,3 +1279,4 @@
 - [SPEC-1187](1187-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
 - [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
 - [SPEC-1195](1195-v1-non-null-string-when-borrowed-candidate.md)：非空 `String` 主体 `when` 复用共享 `String` 形参比较候选
+- [SPEC-1196](1196-v1-non-null-string-when-literal-concat.md)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接比较候选
