@@ -878,3 +878,24 @@ fun main(): Unit {
         b"enum nullable range eq ok\n",
     );
 }
+
+#[test]
+fn enum_nested_non_generic_value_class_payload_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Inner(val x: Int, val r: IntRange?)
+value class Outer(val inner: Inner, val flag: Boolean)
+enum class Tok { W(o: Outer), End }
+fun main(): Unit {
+    val a = Tok.W(Outer(Inner(1, 2..4), true))
+    val b = Tok.W(Outer(Inner(1, 2..4), true))
+    val c = Tok.W(Outer(Inner(2, 2..4), true))
+    val d = Tok.W(Outer(Inner(1, null), true))
+    val e = Tok.W(Outer(Inner(1, 2..4), false))
+    if (a != b || a == c || a == d || a == e || a == Tok.End) { error("nested value class payload") }
+    println("enum nested value class eq ok")
+}
+"#,
+        b"enum nested value class eq ok\n",
+    );
+}

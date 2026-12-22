@@ -109,7 +109,8 @@ impl Checker<'_, '_> {
                             && result_value_error == Some(payload)
                             && self.value_class_seen(payload, active))
                         || self.copyable_enum_type_seen(payload, active, completed)
-                        || (inline_value_payloads && self.copyable_enum_value_payload(payload))
+                        || (inline_value_payloads
+                            && self.copyable_enum_value_payload(payload, &mut BTreeSet::new()))
                 })
             });
         active.remove(&ty);
@@ -117,21 +118,32 @@ impl Checker<'_, '_> {
         supported
     }
 
-    /// A non-generic value-class payload with Copyable leaf storage.
-    fn copyable_enum_value_payload(&self, ty: UnitTypeId) -> bool {
-        matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
-            && self.copyability_of(ty) == Copyability::Copyable
-            && self.value_fields(ty).is_some_and(|fields| {
-                fields.into_iter().all(|field| {
-                    self.unit(field)
-                        || self.nullable_scalar_inner(field)
-                        || matches!(
-                            self.kind(field),
-                            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner) || self.range_type(*inner)
-                        )
-                        || self.range_type(field)
-                })
+    /// A non-generic value-class payload with Copyable leaf or nested value-class storage.
+    fn copyable_enum_value_payload(
+        &self,
+        ty: UnitTypeId,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> bool {
+        if !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
+            || self.copyability_of(ty) != Copyability::Copyable
+            || !active.insert(ty)
+        {
+            return false;
+        }
+        let ok = self.value_fields(ty).is_some_and(|fields| {
+            fields.into_iter().all(|field| {
+                self.unit(field)
+                    || self.nullable_scalar_inner(field)
+                    || matches!(
+                        self.kind(field),
+                        Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner) || self.range_type(*inner)
+                    )
+                    || self.range_type(field)
+                    || self.copyable_enum_value_payload(field, active)
             })
+        });
+        active.remove(&ty);
+        ok
     }
 
     /// A concrete MoveOnly `enum class` whose payloads are supported storage types.
