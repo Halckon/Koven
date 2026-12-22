@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1050 份）"]
+subgraph Garchive["已完成（archive，1051 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1059,6 +1059,7 @@ subgraph Garchive["已完成（archive，1050 份）"]
   S1196["S1196<br/>可空与非空整数安全一元内建操作（?.toLong() / ?.inv() / ?.toByteOrNull()）"]
   S1197["S1197<br/>非空与可空 Copyable value class 主体 when 结构等值匹配"]
   S1209["S1209<br/>内建 toString() 安全调用（x?.toString()）"]
+  S1210["S1210<br/>可空安全调用实参含嵌套 NullBranch 时的外层绑定对称析构"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3748,6 +3749,7 @@ S1126 --> S1127
 | SPEC-1196 | archive | [1196-v1-safe-unary-integer-operations.md](1196-v1-safe-unary-integer-operations.md) |
 | SPEC-1197 | archive | [1197-v1-copyable-value-class-when.md](1197-v1-copyable-value-class-when.md) |
 | SPEC-1209 | archive | [1209-v1-safe-builtin-to-string-calls.md](1209-v1-safe-builtin-to-string-calls.md) |
+| SPEC-1210 | archive | [1210-v1-safe-call-nested-null-branch-args.md](1210-v1-safe-call-nested-null-branch-args.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

@@ -1288,3 +1288,4 @@
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
 - [SPEC-1209](1209-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
+- [SPEC-1210](1210-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
