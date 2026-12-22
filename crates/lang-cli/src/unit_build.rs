@@ -299,18 +299,7 @@ fn check_unit_frontend_for<'a>(
     }
     let mut slot = crate::ownership_shadow::ShadowSlot::default();
     let result = check_unit_frontend_with(snapshot, type_environment, intake, Some(&mut slot));
-    if crate::ownership_shadow::enabled() {
-        eprint!(
-            "{}",
-            crate::ownership_shadow::render(snapshot.sources(), &slot.verdicts)
-        );
-    }
-    if crate::ownership_shadow::k02_enabled() {
-        eprint!(
-            "{}",
-            crate::ownership_shadow::render_k02(snapshot.sources(), &slot.k02)
-        );
-    }
+    crate::ownership_shadow::emit_slot(snapshot.sources(), &slot);
     result
 }
 
@@ -401,10 +390,7 @@ fn check_typed_unit_once<'a>(
 ) -> Result<CheckedAttempt<'a>, UnitBuildError> {
     // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
     // 未对照，而不是沿用已被替换的结果。
-    let shadow = shadow.map(|slot| {
-        slot.clear();
-        slot
-    });
+    let shadow = shadow.inspect(|slot| slot.clear());
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
@@ -514,18 +500,15 @@ fn finish_checked_unit<'a>(
         if let Some(verdicts) = verdicts {
             slot.verdicts = Some(verdicts.compare(owned.diagnostics()));
         }
-        if crate::ownership_shadow::k02_enabled() {
-            slot.k02 = Some(
-                lang_frontend::ownership_checking::kernel_projection::shadow::k02::k02_shadow_compare(
-                    sources,
-                    inputs,
-                    names.names(),
-                    typed.types(),
-                    &user,
-                    &owned,
-                ),
-            );
-        }
+        crate::ownership_shadow::record_k02(
+            slot,
+            sources,
+            inputs,
+            names.names(),
+            typed.types(),
+            &user,
+            &owned,
+        );
     }
     if !owned.diagnostics().is_empty() {
         return Err(frontend_diagnostics(

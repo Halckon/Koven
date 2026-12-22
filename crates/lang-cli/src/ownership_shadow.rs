@@ -222,6 +222,32 @@ pub(crate) fn render_k02(sources: &SourceMap, slot: &Option<Vec<K02ShadowFunctio
     out
 }
 
+pub(crate) fn emit_slot(sources: &SourceMap, slot: &ShadowSlot) {
+    if enabled() {
+        eprint!("{}", render(sources, &slot.verdicts));
+    }
+    if k02_enabled() {
+        eprint!("{}", render_k02(sources, &slot.k02));
+    }
+}
+
+pub(crate) fn record_k02(
+    slot: &mut ShadowSlot,
+    sources: &SourceMap,
+    inputs: &[lang_frontend::name_resolution::SourceUnitInput<'_>],
+    names: &lang_frontend::name_resolution::UnitNameTable,
+    types: &lang_frontend::type_checking::UnitTypeTable,
+    user: &[SourceId],
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+) {
+    if k02_enabled() {
+        use lang_frontend::ownership_checking::kernel_projection::shadow::k02;
+        slot.k02 = Some(k02::k02_shadow_compare(
+            sources, inputs, names, types, user, owned,
+        ));
+    }
+}
+
 /// `文件:行:列`；位置换算失败时退回字节偏移。
 fn location(sources: &SourceMap, source: SourceId, offset: usize) -> String {
     let name = sources.source_name(source).unwrap_or("<unknown>");
