@@ -50,9 +50,8 @@ impl ValueEquality {
                         BuiltinType::Unit | BuiltinType::IntRange | BuiltinType::LongRange
                     )
             )
-        )
-            || (left != right
-                && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
+        ) || (left != right
+            && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {
             return None;
         }

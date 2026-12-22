@@ -610,7 +610,8 @@ pub(super) fn scalar_binary_fallback(
         match ast.expressions().get(current).ok().map(|n| n.payload()) {
             Some(Expression::Literal(_) | Expression::Name) => true,
             Some(Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Minus
+                operator:
+                    lang_frontend::parser::PrefixOperator::Minus
                     | lang_frontend::parser::PrefixOperator::Plus,
                 operand,
                 ..
@@ -674,7 +675,9 @@ pub(super) fn boolean_fallback(
 ) -> bool {
     if !matches!(
         inputs.typed.types().get(payload),
-        Some(UnitTypeKind::Builtin(lang_frontend::type_checking::BuiltinType::Boolean))
+        Some(UnitTypeKind::Builtin(
+            lang_frontend::type_checking::BuiltinType::Boolean
+        ))
     ) {
         return false;
     }
@@ -683,7 +686,9 @@ pub(super) fn boolean_fallback(
         let ast = inputs.parsed.ast();
         for _ in 0..64 {
             match ast.expressions().get(expression).ok().map(|n| n.payload()) {
-                Some(Expression::Group { expression: inner, .. }) => expression = *inner,
+                Some(Expression::Group {
+                    expression: inner, ..
+                }) => expression = *inner,
                 _ => break,
             }
         }
@@ -722,10 +727,18 @@ pub(super) fn boolean_fallback(
         {
             return false;
         }
-        match inputs.parsed.ast().expressions().get(current).ok().map(|n| n.payload()) {
+        match inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload())
+        {
             Some(Expression::Literal(_) | Expression::Name) => true,
             Some(Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Minus
+                operator:
+                    lang_frontend::parser::PrefixOperator::Minus
                     | lang_frontend::parser::PrefixOperator::Plus,
                 operand,
                 ..
@@ -773,7 +786,14 @@ pub(super) fn boolean_fallback(
         {
             return false;
         }
-        match inputs.parsed.ast().expressions().get(current).ok().map(|n| n.payload()) {
+        match inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload())
+        {
             Some(Expression::Literal(_) | Expression::Name) => true,
             Some(Expression::Prefix {
                 operator: lang_frontend::parser::PrefixOperator::Not,
@@ -803,12 +823,22 @@ pub(super) fn boolean_fallback(
                 right,
                 ..
             }) => {
-                let left_id = UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *left));
-                let right_id = UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *right));
-                let Some(left_ty) = inputs.typed.expression_type(left_id).and_then(|t| inputs.concrete(t)) else {
+                let left_id =
+                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *left));
+                let right_id =
+                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *right));
+                let Some(left_ty) = inputs
+                    .typed
+                    .expression_type(left_id)
+                    .and_then(|t| inputs.concrete(t))
+                else {
                     return false;
                 };
-                let Some(right_ty) = inputs.typed.expression_type(right_id).and_then(|t| inputs.concrete(t)) else {
+                let Some(right_ty) = inputs
+                    .typed
+                    .expression_type(right_id)
+                    .and_then(|t| inputs.concrete(t))
+                else {
                     return false;
                 };
                 left_ty == right_ty
@@ -821,7 +851,13 @@ pub(super) fn boolean_fallback(
 
     let current = unwrap_group(inputs, expression);
     let matches_root = matches!(
-        inputs.parsed.ast().expressions().get(current).ok().map(|n| n.payload()),
+        inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload()),
         Some(
             Expression::Prefix {
                 operator: lang_frontend::parser::PrefixOperator::Not,
