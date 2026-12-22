@@ -435,3 +435,35 @@ v=empty
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_in_expr_body_if_and_when_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeTag(k: Int): String? = if (k > 0) "ok" else null
+
+fun pickIf(k: Int): String = if (k >= 0) maybeTag(k) ?: "zero" else "neg"
+
+fun pickWhen(k: Int): String = when {
+    k > 0 -> maybeTag(k) ?: "pos-miss"
+    k == 0 -> maybeTag(k) ?: "zero"
+    else -> "neg"
+}
+
+fun main(): Unit {
+    println(pickIf(1))
+    println(pickIf(0))
+    println(pickIf(-1))
+    println(pickWhen(2))
+    println(pickWhen(0))
+    println(pickWhen(-3))
+}
+"#,
+        b"ok
+zero
+neg
+ok
+zero
+neg
+",
+    );
+}

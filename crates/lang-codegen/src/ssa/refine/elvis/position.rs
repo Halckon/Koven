@@ -117,13 +117,73 @@ fn statement_value(
 }
 
 /// N03: expression-body positions beyond the whole body or direct call arguments:
-/// interpolation operands and equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`).
+/// interpolation operands, equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`),
+/// and the tail value of `if` / subject-less `when` branches.
 pub(super) fn expr_body_position(
     inputs: &RefineInputs<'_>,
     expr: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
-    interpolation_operand(inputs, expr, expression) || condition_value(inputs, expr, expression)
+    if interpolation_operand(inputs, expr, expression)
+        || condition_value(inputs, expr, expression)
+    {
+        return true;
+    }
+    let ast = inputs.parsed.ast();
+    let mut root = expr;
+    while let Ok(Expression::Group { expression: inner }) =
+        ast.expressions().get(root).map(|node| node.payload())
+    {
+        root = *inner;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        }) => {
+            condition_value(inputs, *condition, expression)
+                || control_branch_value(inputs, *then_branch, expression)
+                || else_branch.is_some_and(|branch| control_branch_value(inputs, branch, expression))
+        }
+        Some(Expression::When {
+            subject, entries, ..
+        }) => {
+            subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                || (subject.is_none()
+                    && entries
+                        .iter()
+                        .any(|entry| control_branch_value(inputs, entry.body, expression)))
+        }
+        _ => false,
+    }
+}
+
+fn control_branch_value(
+    inputs: &RefineInputs<'_>,
+    branch: StatementId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    match ast.statements().get(branch).map(|node| node.payload()) {
+        Ok(Statement::ControlBody { elements } | Statement::Block { elements }) => {
+            elements.last().is_some_and(|last| match ast.statements().get(*last).map(|n| n.payload()) {
+                Ok(Statement::Expression { expression: value }) => {
+                    *value == expression
+                        || call_argument(inputs, *value, expression)
+                        || expr_body_position(inputs, *value, expression)
+                }
+                _ => false,
+            })
+        }
+        Ok(Statement::Expression { expression: value }) => {
+            *value == expression
+                || call_argument(inputs, *value, expression)
+                || expr_body_position(inputs, *value, expression)
+        }
+        _ => false,
+    }
 }
 
 /// N03: `expression` is an `if` condition, a `when` subject, or the operand of an
