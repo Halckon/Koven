@@ -335,7 +335,10 @@ pub(super) fn copyable_value_join(
         {
             Some(payload)
         }
-        Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
+        Expression::Member { .. }
+            if copyable_construction_fallback(inputs, source, payload)
+                || position::copyable_field_projection_fallback(inputs, source, payload) =>
+        {
             Some(payload)
         }
         Expression::Binary { .. }

@@ -323,3 +323,29 @@ ok
 }
 
 
+
+#[test]
+fn copyable_elvis_field_projection_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Holder(val n: Int)
+value class Outer(val inner: Holder)
+
+fun directField(x: Int?, h: Holder): Int = x ?: h.n
+
+fun nestedField(x: Int?, o: Outer): Int = x ?: o.inner.n
+
+fun fieldInBinary(x: Int?, h: Holder): Int = x ?: (h.n + 1)
+
+fun main(): Unit {
+    val h = Holder(41)
+    val o = Outer(Holder(7))
+    if (directField(null, h) != 41 || directField(3, h) != 3) { error("directField") }
+    if (nestedField(null, o) != 7 || nestedField(2, o) != 2) { error("nestedField") }
+    if (fieldInBinary(null, h) != 42 || fieldInBinary(5, h) != 5) { error("fieldInBinary") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}

@@ -496,6 +496,53 @@ pub(super) fn copyable_construction_fallback(
     }
 }
 
+/// N03: Copyable Elvis 右侧允许纯字段投影（如 `h.n` 或嵌套 `outer.inner.n`），
+/// 接收者须为具名读取或递归纯字段投影，且整个投影会 fall-through。
+pub(super) fn copyable_field_projection_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    if inputs.typed.copyability(payload) != Copyability::Copyable {
+        return false;
+    }
+    let mut current = source;
+    let mut is_outer = true;
+    for _ in 0..64 {
+        let Ok(root) = crate::ssa::borrow_result_support::ungroup(inputs.parsed, current, inputs.span)
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(at(root)) != Some(true) {
+            return false;
+        }
+        let Some(projection) = inputs.typed.aggregate_projection(at(root)) else {
+            return !is_outer
+                && ast
+                    .expressions()
+                    .get(root)
+                    .is_ok_and(|node| matches!(node.payload(), Expression::Name));
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field {
+            return false;
+        }
+        if is_outer && inputs.concrete(projection.ty()) != Some(payload) {
+            return false;
+        }
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return false;
+        };
+        if receiver.source_unit() != inputs.source_unit {
+            return false;
+        }
+        current = receiver.expression();
+        is_outer = false;
+    }
+    false
+}
+
 /// N03: Copyable `Boolean?` Elvis 右侧允许纯逻辑非前缀（如 `!flag`、`!false`、`!!flag`）。
 pub(super) fn boolean_not_fallback(
     inputs: &RefineInputs<'_>,
@@ -635,6 +682,9 @@ pub(super) fn pure_scalar_binary_fallback(
             }
             Some(Expression::Call { .. }) => {
                 super::copyable_call_temporary(inputs, root, root, ty, false)
+            }
+            Some(Expression::Member { .. }) => {
+                copyable_field_projection_fallback(inputs, root, ty)
             }
             _ => false,
         }
