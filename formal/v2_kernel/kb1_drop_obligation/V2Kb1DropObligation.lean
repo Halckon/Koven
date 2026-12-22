@@ -172,4 +172,31 @@ theorem open_disarms_outer_and_transfers_fields (k : Nat) :
     | none => False := by
   simp [applyOpen, exitCleanup, runExitCleanup]
 
+-- ============================================================================
+-- Theorem 10: Partial-order, LUB, compatibility monotonicity & open guard
+-- ============================================================================
+
+theorem leAvail_refl (a : Avail) : leAvail a a := by
+  cases a <;> trivial
+
+theorem leAvail_antisymm (a b : Avail) (hab : leAvail a b) (hba : leAvail b a) : a = b := by
+  cases a <;> cases b <;> simp [leAvail] at hab hba ⊢
+
+theorem leAvail_trans (a b c : Avail) (hab : leAvail a b) (hbc : leAvail b c) : leAvail a c := by
+  cases a <;> cases b <;> cases c <;> simp [leAvail] at hab hbc ⊢
+
+theorem joinAvail_lub (a b c : Avail) (hac : leAvail a c) (hbc : leAvail b c) :
+    leAvail (joinAvail a b) c := by
+  cases a <;> cases b <;> cases c <;> simp [leAvail, joinAvail] at hac hbc ⊢
+
+theorem compatible_mono (c : ConcreteState) (a b : Avail)
+    (hcomp : compatible c a) (hle : leAvail a b) : compatible c b := by
+  cases c <;> cases a <;> cases b <;> simp [compatible, leAvail] at hcomp hle ⊢
+
+theorem applyOpen_rejects_non_live (k : Nat) (st : OpenState) (h : st.outer ≠ .liveOwned) :
+    applyOpen k st = none := by
+  cases st with
+  | mk outer runs fields =>
+    cases outer <;> simp [applyOpen] at h ⊢
+
 end V2Kb1DropObligation
