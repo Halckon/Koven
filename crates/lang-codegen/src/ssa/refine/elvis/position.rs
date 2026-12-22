@@ -474,17 +474,39 @@ pub(super) fn copyable_construction_fallback(
     {
         return false;
     }
-    let simple_copyable = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => {
-                return inputs
-                    .typed
-                    .expression_type(at(expr))
-                    .and_then(|ty| inputs.concrete(ty))
-                    .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::Copyable);
+    let simple_copyable = |expr: ExpressionId| {
+        let Ok(root) =
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span)
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(at(root)) != Some(true) {
+            return false;
+        }
+        let Some(ty) = inputs
+            .typed
+            .expression_type(at(root))
+            .and_then(|ty| inputs.concrete(ty))
+        else {
+            return false;
+        };
+        if inputs.typed.copyability(ty) != Copyability::Copyable {
+            return false;
+        }
+        match ast.expressions().get(root).map(|node| node.payload()) {
+            Ok(Expression::Literal(_) | Expression::Name) => true,
+            Ok(Expression::Prefix { .. }) => {
+                matches!(
+                    signed_literal(inputs, root),
+                    Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+                ) || boolean_not_fallback(inputs, root, ty)
             }
-            _ => return false,
+            Ok(Expression::Binary { .. }) => pure_scalar_binary_fallback(inputs, root, ty),
+            Ok(Expression::Member { .. }) => copyable_field_projection_fallback(inputs, root, ty),
+            Ok(Expression::Call { .. }) => {
+                super::copyable_call_temporary(inputs, root, root, ty, false)
+            }
+            _ => false,
         }
     };
     match ast.expressions().get(source).map(|node| node.payload()) {

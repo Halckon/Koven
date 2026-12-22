@@ -349,3 +349,43 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_construction_with_pure_expr_args_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Holder(val n: Int)
+value class Point(val x: Int, val y: Int)
+value class FlagBox(val ok: Boolean)
+
+fun inc(n: Int): Int {
+    println("inc:${n}")
+    return n + 1
+}
+
+fun pickPoint(p: Point?, a: Int, b: Int): Point = p ?: Point(a + 1, b)
+
+fun pickPointFieldCall(p: Point?, h: Holder, a: Int): Point = p ?: Point(h.n, inc(a))
+
+fun pickFlag(f: FlagBox?, raw: Boolean): FlagBox = f ?: FlagBox(!raw)
+
+fun main(): Unit {
+    val h = Holder(10)
+    val p1 = pickPoint(null, 2, 5)
+    val p2 = pickPoint(Point(9, 8), 2, 5)
+    val p3 = pickPointFieldCall(Point(1, 2), h, 10)
+    val p4 = pickPointFieldCall(null, h, 10)
+    val f1 = pickFlag(null, false)
+    val f2 = pickFlag(FlagBox(false), false)
+    if (p1.x != 3 || p1.y != 5) { error("p1") }
+    if (p2.x != 9 || p2.y != 8) { error("p2") }
+    if (p3.x != 1 || p3.y != 2) { error("p3") }
+    if (p4.x != 10 || p4.y != 11) { error("p4") }
+    if (!f1.ok || f2.ok) { error("flags") }
+    println("ok")
+}
+"#,
+        b"inc:10
+ok
+",
+    );
+}
