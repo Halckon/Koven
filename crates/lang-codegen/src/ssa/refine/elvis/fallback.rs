@@ -13,6 +13,19 @@ pub(super) fn scalar_binary_fallback(
     expression: ExpressionId,
     payload: UnitTypeId,
 ) -> bool {
+    fn is_scalar_ty(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
+        matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Builtin(builtin))
+                if matches!(
+                    builtin,
+                    lang_frontend::type_checking::BuiltinType::Boolean
+                        | lang_frontend::type_checking::BuiltinType::Char
+                ) || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+        )
+    }
+
     fn operand_ok(
         inputs: &RefineInputs<'_>,
         expression: ExpressionId,
@@ -45,6 +58,12 @@ pub(super) fn scalar_binary_fallback(
                 super::position::copyable_construction_fallback(inputs, current, expected)
             }
             Some(Expression::Call { .. }) => {
+                if super::position::copyable_construction_fallback(inputs, current, expected) {
+                    return true;
+                }
+                if !is_scalar_ty(inputs, expected) {
+                    return false;
+                }
                 if super::position::checked_scalar_conversion_fallback(inputs, current, expected) {
                     return true;
                 }
@@ -67,7 +86,9 @@ pub(super) fn scalar_binary_fallback(
                     | lang_frontend::parser::PrefixOperator::Plus,
                 operand,
                 ..
-            }) => operand_ok(inputs, *operand, expected, depth + 1),
+            }) if is_scalar_ty(inputs, expected) => {
+                operand_ok(inputs, *operand, expected, depth + 1)
+            }
             Some(Expression::Binary {
                 left,
                 operator:
@@ -84,7 +105,7 @@ pub(super) fn scalar_binary_fallback(
                     | lang_frontend::parser::BinaryOperator::BitwiseOr,
                 right,
                 ..
-            }) => {
+            }) if is_scalar_ty(inputs, expected) => {
                 operand_ok(inputs, *left, expected, depth + 1)
                     && operand_ok(inputs, *right, expected, depth + 1)
             }
@@ -255,26 +276,31 @@ pub(super) fn scalar_binary_fallback(
                 else_branch: Some(_),
                 ..
             } | Expression::When { .. }
-                | Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add
-                    | lang_frontend::parser::BinaryOperator::Subtract
-                    | lang_frontend::parser::BinaryOperator::Multiply
-                    | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder
-                    | lang_frontend::parser::BinaryOperator::Shl
-                    | lang_frontend::parser::BinaryOperator::Shr
-                    | lang_frontend::parser::BinaryOperator::Ushr
-                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
-                    | lang_frontend::parser::BinaryOperator::BitwiseXor
-                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
-                ..
-            } | Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Minus
-                    | lang_frontend::parser::PrefixOperator::Plus,
-                ..
-            }
         )
-    );
+    ) || (is_scalar_ty(inputs, payload)
+        && matches!(
+            ast.expressions().get(expression).ok().map(|n| n.payload()),
+            Some(
+                Expression::Binary {
+                    operator: lang_frontend::parser::BinaryOperator::Add
+                        | lang_frontend::parser::BinaryOperator::Subtract
+                        | lang_frontend::parser::BinaryOperator::Multiply
+                        | lang_frontend::parser::BinaryOperator::Divide
+                        | lang_frontend::parser::BinaryOperator::Remainder
+                        | lang_frontend::parser::BinaryOperator::Shl
+                        | lang_frontend::parser::BinaryOperator::Shr
+                        | lang_frontend::parser::BinaryOperator::Ushr
+                        | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                        | lang_frontend::parser::BinaryOperator::BitwiseXor
+                        | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                    ..
+                } | Expression::Prefix {
+                    operator: lang_frontend::parser::PrefixOperator::Minus
+                        | lang_frontend::parser::PrefixOperator::Plus,
+                    ..
+                }
+            )
+        ));
     matches_root && operand_ok(inputs, expression, payload, 0)
 }
 

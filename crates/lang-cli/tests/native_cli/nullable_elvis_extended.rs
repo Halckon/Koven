@@ -540,3 +540,40 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_non_scalar_elvis_admits_if_and_when_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Pair(val a: Int, val b: Int)
+
+fun pickPairIf(p: Pair?, flag: Boolean): Pair = p ?: if (flag) Pair(1, 2) else Pair(3, 4)
+
+fun pickPairWhen(p: Pair?, k: Int): Pair = p ?: when (k) {
+    0 -> Pair(10, 20)
+    else -> Pair(30, 40)
+}
+
+fun main(): Unit {
+    val r1 = pickPairIf(null, true)
+    val r2 = pickPairIf(null, false)
+    val r3 = pickPairIf(Pair(7, 8), false)
+    val r4 = pickPairWhen(null, 0)
+    val r5 = pickPairWhen(null, 2)
+    val r6 = pickPairWhen(Pair(5, 6), 2)
+    println("${r1.a}:${r1.b}")
+    println("${r2.a}:${r2.b}")
+    println("${r3.a}:${r3.b}")
+    println("${r4.a}:${r4.b}")
+    println("${r5.a}:${r5.b}")
+    println("${r6.a}:${r6.b}")
+}
+"#,
+        b"1:2
+3:4
+7:8
+10:20
+30:40
+5:6
+",
+    );
+}

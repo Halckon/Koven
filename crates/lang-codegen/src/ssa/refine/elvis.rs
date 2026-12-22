@@ -342,7 +342,7 @@ pub(super) fn copyable_value_join(
         _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
             Some(payload)
         }
-        _ if scalar && position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
+        _ if position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
         _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
