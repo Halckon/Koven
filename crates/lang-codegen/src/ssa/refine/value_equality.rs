@@ -42,16 +42,27 @@ impl ValueEquality {
         let left = storage(left);
         let right = storage(right);
         let types = inputs.typed.types();
-        if !matches!(
-            types.get(left),
+        let supported = |ty| match types.get(ty) {
             Some(
                 UnitTypeKind::Nominal { .. }
-                    | UnitTypeKind::Builtin(
-                        BuiltinType::Unit | BuiltinType::IntRange | BuiltinType::LongRange
+                | UnitTypeKind::Builtin(
+                    BuiltinType::Unit | BuiltinType::IntRange | BuiltinType::LongRange,
+                ),
+            ) => true,
+            Some(UnitTypeKind::Nullable(inner)) => {
+                matches!(
+                    types.get(*inner),
+                    Some(
+                        UnitTypeKind::Nominal { .. }
+                            | UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
                     )
-            )
-        ) || (left != right
-            && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
+                )
+            }
+            _ => false,
+        };
+        if !supported(left)
+            || (left != right
+                && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {
             return None;
         }

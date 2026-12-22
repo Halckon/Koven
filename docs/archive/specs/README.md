@@ -1311,3 +1311,7 @@
 - [SPEC-1219](1219-v1-boolean-elvis-logic-and-comparison.md)：`Boolean?` Elvis 支持纯逻辑非、标量比较与逻辑与/或回退
 - [SPEC-1220](1220-v1-equatable-unit-equality.md)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
 - [SPEC-1221](1221-v1-equatable-integer-range-equality.md)：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级
+- [SPEC-1222](1222-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
+- [SPEC-1223](1223-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
+- [SPEC-1224](1224-v1-nullable-integer-range-inline-storage.md)：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
+- [SPEC-1225](1225-v1-nullable-integer-range-equality-and-equatable.md)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
