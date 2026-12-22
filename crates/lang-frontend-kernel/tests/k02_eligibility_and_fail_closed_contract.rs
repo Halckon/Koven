@@ -10,9 +10,7 @@ use lang_frontend_kernel::input::{
     Argument, Block, BorrowKind, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
     TypeClass,
 };
-use lang_frontend_kernel::ownership::{
-    analyze, check_flow, check_flow_in_loop_order_with_round,
-};
+use lang_frontend_kernel::ownership::{analyze, check_flow, check_flow_in_loop_order_with_round};
 
 fn sp(start: usize, end: usize) -> Span {
     Span { start, end }
@@ -73,7 +71,10 @@ fn k02_straight_line_whole_value_move_and_reinit_agree_across_entrypoints() {
         span: sp(16, 20),
         conflict: None,
     });
-    assert_eq!(check_flow(double_move(TypeClass::LexicalResource)), expected);
+    assert_eq!(
+        check_flow(double_move(TypeClass::LexicalResource)),
+        expected
+    );
     assert_eq!(
         check_flow_in_loop_order_with_round(&double_move(TypeClass::LexicalResource), &[], &[]),
         (expected.clone(), true)
