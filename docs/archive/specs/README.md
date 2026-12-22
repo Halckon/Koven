@@ -1273,3 +1273,4 @@
 - [SPEC-1186](1186-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
 - [SPEC-1187](1187-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
 - [SPEC-1188](1188-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
+- [SPEC-1189](1189-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
