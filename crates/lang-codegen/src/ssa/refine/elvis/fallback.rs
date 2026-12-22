@@ -135,6 +135,7 @@ pub(super) fn scalar_binary_fallback(
                         ast.expressions().get(root).ok().map(|n| n.payload()),
                         Some(Expression::Literal(_) | Expression::Name)
                     ) || boolean_fallback(inputs, root, cond_ty)
+                        || super::position::copyable_construction_fallback(inputs, root, cond_ty)
                 };
                 let branch_tail =
                     |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
@@ -192,10 +193,7 @@ pub(super) fn scalar_binary_fallback(
                         if inputs.typed.copyability(ty)
                             != lang_frontend::type_checking::Copyability::Copyable
                             || inputs.typed.expression_falls_through(subj_id) != Some(true)
-                            || !matches!(
-                                ast.expressions().get(root).ok().map(|n| n.payload()),
-                                Some(Expression::Literal(_) | Expression::Name)
-                            )
+                            || !operand_ok(inputs, root, ty, depth + 1)
                         {
                             return false;
                         }

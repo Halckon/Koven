@@ -617,3 +617,46 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_field_cond_and_expr_when_subject_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class FlagBox(val flag: Boolean, val k: Int)
+
+fun pickFieldCond(x: Int?, b: FlagBox): Int = x ?: if (b.flag) 10 else 20
+
+fun pickWhenExprSubject(x: Int?, k: Int): Int = x ?: when (k + 1) {
+    1 -> 10
+    2 -> 20
+    else -> 30
+}
+
+fun pickWhenFieldSubject(x: Int?, b: FlagBox): Int = x ?: when (b.k) {
+    0 -> 100
+    else -> 200
+}
+
+fun main(): Unit {
+    println(pickFieldCond(null, FlagBox(true, 0)).toString())
+    println(pickFieldCond(null, FlagBox(false, 0)).toString())
+    println(pickFieldCond(7, FlagBox(true, 0)).toString())
+    println(pickWhenExprSubject(null, 0).toString())
+    println(pickWhenExprSubject(null, 1).toString())
+    println(pickWhenExprSubject(null, 5).toString())
+    println(pickWhenFieldSubject(null, FlagBox(false, 0)).toString())
+    println(pickWhenFieldSubject(null, FlagBox(false, 3)).toString())
+    println(pickWhenFieldSubject(9, FlagBox(false, 0)).toString())
+}
+"#,
+        b"10
+20
+7
+10
+20
+30
+100
+200
+9
+",
+    );
+}
