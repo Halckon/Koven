@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1053 份）"]
+subgraph Garchive["已完成（archive，1054 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1062,6 +1062,7 @@ subgraph Garchive["已完成（archive，1053 份）"]
   S1201["S1201<br/>Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退"]
   S1202["S1202<br/>Boolean? Elvis 支持纯逻辑非、标量比较与逻辑与/或回退"]
   S1203["S1203<br/>Unit 直接与泛型 &lt;T : Equatable&gt; 等值比较降级"]
+  S1204["S1204<br/>IntRange 与 LongRange 的 &lt;T : Equatable&gt; 与直接 == / != 降级"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3754,6 +3755,7 @@ S1126 --> S1127
 | SPEC-1201 | archive | [1201-v1-elvis-scalar-unary-bitwise-fallback.md](1201-v1-elvis-scalar-unary-bitwise-fallback.md) |
 | SPEC-1202 | archive | [1202-v1-boolean-elvis-logic-and-comparison.md](1202-v1-boolean-elvis-logic-and-comparison.md) |
 | SPEC-1203 | archive | [1203-v1-equatable-unit-equality.md](1203-v1-equatable-unit-equality.md) |
+| SPEC-1204 | archive | [1204-v1-equatable-integer-range-equality.md](1204-v1-equatable-integer-range-equality.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
