@@ -48,8 +48,6 @@ fn nullable_string_when_compares_the_shared_parameter_without_taking_it() {
 #[test]
 fn nullable_string_when_still_rejects_computed_and_non_shared_selectors() {
     for (parameter, key) in [
-        ("key: String", "key, key.clone()"),
-        ("key: String", r#""${key}""#),
         ("own key: String", "key"),
         ("inout key: String", "key"),
         ("key: String?", "key"),

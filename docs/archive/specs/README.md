@@ -1278,3 +1278,12 @@
 - [SPEC-1186](1186-v1-nullable-integer-when-range.md)：可空整数 `when` 主体的 `in`/`!in` Range 成员条件
 - [SPEC-1187](1187-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
 - [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
+- [SPEC-1189](1189-v1-nullable-integer-when-range.md)：可空整数 `when` 主体支持 `in` / `!in` 区间条件
+- [SPEC-1190](1190-v1-string-when-interpolated-and-borrowed-candidates.md)：`String` / `String?` `when` 支持插值字符串与借用形参候选
+- [SPEC-1191](1191-v1-string-when-call-candidates.md)：`String` / `String?` `when` 支持函数与方法调用候选
+- [SPEC-1192](1192-v1-copyable-parameter-elvis-positions.md)：Copyable 可空形参 Elvis 支持通用表达式位置
+- [SPEC-1193](1193-v1-expression-body-owned-elvis.md)：表达式体 `own` 可空形参 Elvis 支持直接返回汇合
+- [SPEC-1194](1194-v1-nullable-copyable-enum-when.md)：可空 Copyable `enum class` `when` 支持 case 等值与 `is` / `!is`
+- [SPEC-1195](1195-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
+- [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
+- [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配

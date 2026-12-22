@@ -259,11 +259,7 @@ fn reused_and_borrowed_subjects_are_not_released_at_comparisons() {
 
 #[test]
 fn unsupported_candidate_forms_are_explicit_deferred_not_complete_plans() {
-    for candidate in [
-        "subject",
-        "make()",
-        "if (true) { return } else { \"late\" }",
-    ] {
+    for candidate in ["subject", "if (true) { return } else { \"late\" }"] {
         let (_, owned) = analyze(
             &format!(
                 "fun make(): String = \"made\"\nfun entry(): Unit {{ val subject = \"subject\"\nwhen (subject) {{ {candidate} -> {{}} }} }}"
@@ -554,18 +550,13 @@ fn projected_subject_remains_deferred() {
 }
 
 #[test]
-fn interpolating_candidate_remains_deferred() {
+fn interpolating_candidate_publishes_complete_plan() {
     let (_, owned) = analyze(
         "fun entry(subject: String): Unit { when (subject) { \"${subject}\" -> {} } }",
         false,
     );
-    assert!(
-        owned
-            .deferred()
-            .iter()
-            .any(|fact| fact.reason() == OwnershipDeferredReason::StringWhenComparisonLifetime)
-    );
-    assert!(owned.validate().is_err());
+    assert!(owned.deferred().is_empty());
+    assert!(owned.validate().is_ok());
 }
 
 #[test]
