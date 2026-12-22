@@ -41,6 +41,26 @@ pub(super) fn scalar_binary_fallback(
         }
         match ast.expressions().get(current).ok().map(|n| n.payload()) {
             Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. }) => {
+                super::position::copyable_construction_fallback(inputs, current, expected)
+            }
+            Some(Expression::Call { .. }) => {
+                if super::position::checked_scalar_conversion_fallback(inputs, current, expected) {
+                    return true;
+                }
+                inputs.typed.call(id).is_some_and(|call| {
+                    matches!(
+                        call.target(),
+                        lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+                    ) && call.receiver().is_none()
+                        && (call.arguments().is_empty()
+                            || super::scalar_call_arguments(inputs, current))
+                        && inputs.concrete(call.return_type()) == Some(expected)
+                        && call.result_source()
+                            == lang_frontend::type_checking::CallableResultSource::Owned
+                        && inputs.owned.call_may_dispatch(id) == Some(true)
+                })
+            }
             Some(Expression::Prefix {
                 operator:
                     lang_frontend::parser::PrefixOperator::Minus

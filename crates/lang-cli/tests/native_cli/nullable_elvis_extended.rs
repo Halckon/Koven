@@ -325,3 +325,36 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_scalar_binary_elvis_admits_conversions_calls_and_fields_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Box(val v: Int)
+
+fun doubleAdd(k: Int): Int = k * 2 + 1
+
+fun withConv(x: Int?, y: Long): Int = x ?: (y.toInt() + 1)
+
+fun withCall(x: Int?, k: Int): Int = x ?: (doubleAdd(k) + 2)
+
+fun withField(x: Int?, b: Box): Int = x ?: (b.v * 3)
+
+fun main(): Unit {
+    val b = Box(4)
+    println(withConv(null, 5L).toString())
+    println(withConv(9, 5L).toString())
+    println(withCall(null, 3).toString())
+    println(withCall(8, 3).toString())
+    println(withField(null, b).toString())
+    println(withField(7, b).toString())
+}
+"#,
+        b"6
+9
+9
+8
+12
+7
+",
+    );
+}
