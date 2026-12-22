@@ -1,4 +1,4 @@
-//! SPEC-1183：`field_reborrow::check_with_bindings` 与 `diagnostics` 在三实参调用（`N = 3`）下的契约测试。
+//! SPEC-1201：`field_reborrow::check_with_bindings` 与 `diagnostics` 在三实参调用（`N = 3`）下的契约测试。
 //! 覆盖重排形参绑定、失败访问不建立借用（后续同字段共享访问不误报 `L0135`）、
 //! 共享父借用下多处独占借用的顺序诊断，以及不可变字段上的 `L0134` 归因。
 use lang_frontend_kernel::field_reborrow::{

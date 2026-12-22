@@ -301,8 +301,21 @@ impl Checker<'_, '_> {
                 if crate::ssa::lowering_support::is_float_builtin(*builtin)
         );
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
-        let nullable_inner = self.inputs.nullable_scalar_inner(subject);
+        // SPEC-1194：可空 Copyable `enum class` 主体复用同一 CopyableNullable CFG。
+        let nullable_copy_enum_inner = self
+            .inputs
+            .nullable_copyable_enum_inner(subject)
+            .filter(|inner| self.enum_type(*inner));
+        // SPEC-1197：Copyable `value class` 与可空 `value class?` 复用结构相等分支。
+        let copy_value_class = self.inputs.copyable_value_class_type(subject_type);
+        let nullable_copy_vc_inner = self.inputs.nullable_copyable_value_class_inner(subject);
+        let nullable_inner = self
+            .inputs
+            .nullable_scalar_inner(subject)
+            .or(nullable_copy_enum_inner)
+            .or(nullable_copy_vc_inner);
         let nullable_scalar = nullable_inner.is_some();
+        let nullable_enum = nullable_copy_enum_inner.is_some();
         let nullable_boolean = nullable_inner.is_some_and(|inner| {
             self.kind(inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
         });
@@ -321,18 +334,32 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || character || floating || copy_enum || nullable_scalar)
+            (self.scalar(subject_type)
+                || character
+                || floating
+                || copy_enum
+                || copy_value_class
+                || nullable_scalar)
                 && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
         let boolean_exhaustive = (nullable_boolean && closed_after.is_some())
+            || (nullable_enum && closed_after.is_some())
             || matches!(
                 self.kind(subject_type),
                 Some(lang_frontend::type_checking::UnitTypeKind::Builtin(
                     lang_frontend::type_checking::BuiltinType::Boolean
                 ))
             ) && (closed_after.is_some() || self.boolean_two_arms(entries));
-        if !subject_ok || !(self.unit(ty) || has_else || tagged || boolean_exhaustive) {
+        let nullable_enum_exhaustive =
+            closed_after.is_some() && nullable_inner.is_some_and(|inner| self.enum_type(inner));
+        if !subject_ok
+            || !(self.unit(ty)
+                || has_else
+                || tagged
+                || boolean_exhaustive
+                || nullable_enum_exhaustive)
+        {
             return false;
         }
         let mut can_reach_entry = true;
@@ -363,25 +390,42 @@ impl Checker<'_, '_> {
                             WhenCondition::Expression(condition) if tagged => {
                                 copy_enum && self.case_value_condition(*condition, subject_type)
                             }
+                            WhenCondition::Expression(condition) if nullable_enum => {
+                                matches!(
+                                self.inputs.copyable_when_selector(*condition),
+                                Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
+                            ) || nullable_copy_enum_inner.is_some_and(|inner| {
+                                    self.case_value_condition(*condition, inner)
+                                })
+                            }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
-                                    || self.expression_type(*condition) == nullable_inner
-                                        && self.expression(*condition)
+                                    || (self.expression_type(*condition) == nullable_inner
+                                        && self.expression(*condition))
+                                    || nullable_inner.is_some_and(|inner| {
+                                        self.enum_type(inner)
+                                            && self.case_value_condition(*condition, inner)
+                                    })
                             }
                             WhenCondition::Expression(condition) => {
                                 self.expression_type(*condition) == Some(subject_type)
                                     && self.expression(*condition)
                             }
                             WhenCondition::Contains { expression, .. } => {
-                                !tagged
-                                    && !floating
-                                    && !string
-                                    && !nullable_string
-                                    && !nullable_scalar
-                                    && self.range_condition(*expression, subject_type)
+                                let range_subject = if nullable_scalar {
+                                    nullable_inner.filter(|inner| self.integer_type(*inner))
+                                } else {
+                                    (!tagged && !floating && !string && !nullable_string)
+                                        .then_some(subject_type)
+                                };
+                                range_subject
+                                    .is_some_and(|target| self.range_condition(*expression, target))
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {
-                                tagged && self.type_test_target(*type_ref, subject_type)
+                                (tagged && self.type_test_target(*type_ref, subject_type))
+                                    || nullable_copy_enum_inner.is_some_and(|inner| {
+                                        self.type_test_target(*type_ref, inner)
+                                    })
                             }
                         };
                         if let WhenCondition::Expression(expression)
@@ -546,7 +590,7 @@ impl Checker<'_, '_> {
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
             // Only declared shared parameters have the comparison lifetime checked here.
-            Expression::Name if nullable => {
+            Expression::Name => {
                 self.inputs.function_item.is_some()
                     && self.borrowed_string_name(expression)
                     && self.reference(expression).is_some_and(|symbol| {
@@ -555,11 +599,10 @@ impl Checker<'_, '_> {
                                 == self.inputs.typed.types().builtin(BuiltinType::String)
                     })
             }
-            Expression::String { parts } => {
-                (!nullable
-                    || parts
-                        .iter()
-                        .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))))
+            Expression::String { .. } => self.expression(expression),
+            Expression::Call { .. } => {
+                self.expression_type(expression)
+                    == self.inputs.typed.types().builtin(BuiltinType::String)
                     && self.expression(expression)
             }
             _ => false,

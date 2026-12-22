@@ -1,4 +1,4 @@
-# SPEC-1184：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
+# SPEC-1202：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

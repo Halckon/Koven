@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1026 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1040 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1264,14 +1264,37 @@
 - [SPEC-1172](1172-v2-ownership-replace-from-and-fresh-contract.md)：v2 `Op::ReplaceFrom` 与 `Op::ReplaceFresh` 自赋值、不可用与可变性契约
 - [SPEC-1173](1173-v2-ownership-scoped-flow-vs-dag-parity.md)：v2 200 组 `scoped` 显式寿命 DAG 的 `dag_flags` vs `flow_flags` 差分一致性
 - [SPEC-1174](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md)：v2 1,000 组混合 CFG（循环 + `scoped` + `BorrowKind` + 多出口）压力与差分测试
-- [SPEC-1180](1180-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
-- [SPEC-1181](1181-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
-- [SPEC-1182](1182-v2-destructure-temporary-and-order-contract.md)：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
-- [SPEC-1183](1183-v2-field-reborrow-multi-arg-contract.md)：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
-- [SPEC-1184](1184-v2-field-values-transfer-sequence-contract.md)：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
-- [SPEC-1185](1185-v2-graph-validation-edges-contract.md)：v2 `graph::validate` 边与结构守卫契约测试
-- [SPEC-1186](1186-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
-- [SPEC-1187](1187-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
-- [SPEC-1188](1188-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
-- [SPEC-1189](1189-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
-- [SPEC-1190](1190-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
+- [SPEC-1175](1175-v1-elvis-initialized-local-signed-scalars.md)：已初始化可空标量局部 Elvis 扩展至全部整数与浮点负字面量回退
+- [SPEC-1176](1176-v1-nullable-copyable-nominal-multi-arm-when.md)：可空 Copyable value class 与 enum class 多分支等值 when
+- [SPEC-1177](1177-v1-result-nullable-copyable-nominal-ok.md)：`Result` 接纳可空 Copyable `value class?` 与 `enum class?` 的 `Ok` 载荷
+- [SPEC-1178](1178-v1-copyable-elvis-result-propagation-fallback.md)：Copyable Elvis 右侧支持纯标量实参的 `Result` `?` 错误传播回退
+- [SPEC-1179](1179-v1-result-value-class-error-scalar-unit-ok.md)：`Result` 非泛型 Copyable `value class` 错误载荷扩展至全部标量与 `Unit` 成功侧
+- [SPEC-1180](1180-v1-result-error-value-class-chained-projection.md)：`Result` 的 `Err` 非泛型 Copyable `value class` 载荷链式标量字段投影
+- [SPEC-1181](1181-v1-result-nullable-copyable-nominal-propagation.md)：`Result` 携带可空 Copyable `value class` / `enum class` 成功载荷的 `?` 传播
+- [SPEC-1182](1182-v1-copyable-enum-range-equality.md)：Copyable `enum class` 直接 `IntRange` / `LongRange` 载荷的结构相等与 `Equatable`
+- [SPEC-1183](1183-v1-copyable-enum-unit-payload-equality.md)：Copyable `enum class` 的 `Unit` 载荷结构相等与 `Equatable`
+- [SPEC-1184](1184-v1-result-nullable-scalar-error-propagation.md)：`Result` 可空标量错误载荷的 `?` 传播
+- [SPEC-1185](1185-v1-embedded-enum-unit-payload-equality.md)：值类内嵌 Copyable `enum class` 的 `Unit` 载荷相等与 `Equatable`
+- [SPEC-1186](1186-v1-nullable-integer-when-range.md)：可空整数 `when` 主体的 `in`/`!in` Range 成员条件
+- [SPEC-1187](1187-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
+- [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
+- [SPEC-1189](1189-v1-nullable-integer-when-range.md)：可空整数 `when` 主体支持 `in` / `!in` 区间条件
+- [SPEC-1190](1190-v1-string-when-interpolated-and-borrowed-candidates.md)：`String` / `String?` `when` 支持插值字符串与借用形参候选
+- [SPEC-1191](1191-v1-string-when-call-candidates.md)：`String` / `String?` `when` 支持函数与方法调用候选
+- [SPEC-1192](1192-v1-copyable-parameter-elvis-positions.md)：Copyable 可空形参 Elvis 支持通用表达式位置
+- [SPEC-1193](1193-v1-expression-body-owned-elvis.md)：表达式体 `own` 可空形参 Elvis 支持直接返回汇合
+- [SPEC-1194](1194-v1-nullable-copyable-enum-when.md)：可空 Copyable `enum class` `when` 支持 case 等值与 `is` / `!is`
+- [SPEC-1195](1195-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
+- [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
+- [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
+- [SPEC-1198](1198-v2-receiver-call-and-return-contract.md)：v2 `receiver::check` 与 `check_then_return` 契约测试
+- [SPEC-1199](1199-v2-ownership-prior-move-contract.md)：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
+- [SPEC-1200](1200-v2-destructure-temporary-and-order-contract.md)：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
+- [SPEC-1201](1201-v2-field-reborrow-multi-arg-contract.md)：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
+- [SPEC-1202](1202-v2-field-values-transfer-sequence-contract.md)：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
+- [SPEC-1203](1203-v2-graph-validation-edges-contract.md)：v2 `graph::validate` 边与结构守卫契约测试
+- [SPEC-1204](1204-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
+- [SPEC-1205](1205-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
+- [SPEC-1206](1206-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
+- [SPEC-1207](1207-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
+- [SPEC-1208](1208-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试

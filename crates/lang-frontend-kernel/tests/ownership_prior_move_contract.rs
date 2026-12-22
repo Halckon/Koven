@@ -1,4 +1,4 @@
-//! SPEC-1181：`ownership::unique_prior_move` 与 `ownership::common_prior_move` 的契约测试。
+//! SPEC-1199：`ownership::unique_prior_move` 与 `ownership::common_prior_move` 的契约测试。
 //! 覆盖未初始化根、线性移动、`CallUnit(Own)` 消费点定位、双路径不同来源合流（返回 `None`），
 //! 以及双出口同源失败（`unique_prior_move` 返回 `None`，`common_prior_move` 返回共同来源）。
 use lang_frontend_kernel::input::{

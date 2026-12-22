@@ -648,11 +648,81 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
             return None;
         };
-        matches!(types.get(*inner), Some(UnitTypeKind::Builtin(builtin))
-            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                || super::subset::integer(*builtin)
-                || crate::ssa::lowering_support::is_float_builtin(*builtin))
+        let ok = match types.get(*inner) {
+            Some(UnitTypeKind::Builtin(builtin)) => {
+                matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                    || super::subset::integer(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+            }
+            Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                self.typed.copyability(*inner) == Copyability::Copyable
+                    && self
+                        .typed
+                        .signatures()
+                        .declaration(*declaration)
+                        .and_then(|sig| sig.nominal())
+                        .is_some_and(|nominal| {
+                            matches!(
+                                nominal.kind(),
+                                NominalKind::ValueClass | NominalKind::EnumClass
+                            )
+                        })
+                    && super::value_equality::ValueEquality::nominal(self, *inner, *inner).is_some()
+            }
+            _ => false,
+        };
+        ok.then_some(*inner)
+    }
+
+    /// SPEC-1194：可空 Copyable `enum class` 主体（如 `Color?` / `Opt?`）的 inner 类型。
+    pub(super) fn nullable_copyable_enum_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
+        let nullable = self
+            .typed
+            .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
+        let types = self.typed.types();
+        let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
+            return None;
+        };
+        matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
+            if self.typed.copyability(*inner) == Copyability::Copyable
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|sig| sig.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass))
         .then_some(*inner)
+    }
+
+    /// SPEC-1197：Copyable `value class` 主体（存在结构相等计划时）。
+    pub(super) fn copyable_value_class_type(&self, ty: UnitTypeId) -> bool {
+        let Some(concrete) = self.concrete(ty) else {
+            return false;
+        };
+        matches!(self.typed.types().get(concrete), Some(UnitTypeKind::Nominal { declaration, .. })
+            if self.typed.copyability(concrete) == Copyability::Copyable
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|sig| sig.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::ValueClass))
+            && super::value_equality::ValueEquality::nominal(self, concrete, concrete).is_some()
+    }
+
+    /// SPEC-1197：可空 Copyable `value class` 主体（如 `Tag?`）的 inner 类型。
+    pub(super) fn nullable_copyable_value_class_inner(
+        &self,
+        subject: ExpressionId,
+    ) -> Option<UnitTypeId> {
+        let nullable = self
+            .typed
+            .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
+        let UnitTypeKind::Nullable(inner) = self.typed.types().get(self.concrete(nullable)?)?
+        else {
+            return None;
+        };
+        self.copyable_value_class_type(*inner).then_some(*inner)
     }
 
     /// Decode the canonical literal for a checked finite-domain selector.

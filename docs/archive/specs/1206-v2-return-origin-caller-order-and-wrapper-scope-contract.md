@@ -1,4 +1,4 @@
-# SPEC-1188：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
+# SPEC-1206：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

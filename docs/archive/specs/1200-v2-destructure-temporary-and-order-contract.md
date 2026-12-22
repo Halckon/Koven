@@ -1,4 +1,4 @@
-# SPEC-1182：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
+# SPEC-1200：v2 `destructure::check` 字段重排析构顺序与 `prior_handoff` 契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

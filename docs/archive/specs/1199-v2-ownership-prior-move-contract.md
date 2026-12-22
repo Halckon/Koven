@@ -1,4 +1,4 @@
-# SPEC-1181：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
+# SPEC-1199：v2 `ownership::unique_prior_move` 与 `common_prior_move` 契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

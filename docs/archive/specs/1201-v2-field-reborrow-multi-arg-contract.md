@@ -1,4 +1,4 @@
-# SPEC-1183：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
+# SPEC-1201：v2 `field_reborrow::check_with_bindings` 与 `diagnostics` 三实参契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

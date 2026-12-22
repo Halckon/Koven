@@ -1,5 +1,5 @@
 //! Statement positions and call operands supported by Elvis joins.
-use super::super::{RefineBody, RefineInputs};
+use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
@@ -10,28 +10,6 @@ use lang_frontend::{
         UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
-
-/// The whole expression body or the explicit return ending the function block.
-pub(super) fn direct_return_value(inputs: &RefineInputs<'_>) -> Option<ExpressionId> {
-    let body = match inputs.body {
-        RefineBody::Expression(value) => return Some(value),
-        RefineBody::Block(body) => body,
-        RefineBody::Lambda(_) => return None,
-    };
-    let ast = inputs.parsed.ast();
-    let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
-        return None;
-    };
-    let Statement::Expression { expression } =
-        ast.statements().get(*elements.last()?).ok()?.payload()
-    else {
-        return None;
-    };
-    match ast.expressions().get(*expression).ok()?.payload() {
-        Expression::Return { value, .. } => *value,
-        _ => None,
-    }
-}
 
 /// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
 /// value of the block body, or the sole value of a call argument in such a position
@@ -547,8 +525,51 @@ pub(super) fn checked_scalar_conversion_fallback(
             };
             op.expression() == at(source)
                 && !op.kind().has_nullable_result()
+                && !op.safe()
                 && inputs.concrete(op.result_type()) == Some(payload)
                 && simple_operand(op.receiver())
                 && op.argument().is_none_or(simple_operand)
         })
+}
+
+/// N08/N03: pure scalar-argument Result propagation (`f(...)?`) fallback in Copyable Elvis.
+pub(super) fn result_propagation_fallback(
+    inputs: &RefineInputs<'_>,
+    source: UnitExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
+        return false;
+    }
+    let Some(propagation) = inputs.typed.result_propagation(source) else {
+        return false;
+    };
+    let operand = propagation.operand();
+    if operand.source_unit() != inputs.source_unit
+        || inputs.concrete(propagation.success_type()) != Some(payload)
+        || inputs.concrete(propagation.return_carrier()) != Some(inputs.return_type)
+        || inputs.typed.expression_falls_through(operand) != Some(true)
+    {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let mut root = operand.expression();
+    for _ in 0..64 {
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Group { expression, .. }) => root = *expression,
+            _ => break,
+        }
+    }
+    let root_id = UnitExpressionId::new(inputs.source_unit, root);
+    match ast.expressions().get(root).ok().map(|n| n.payload()) {
+        Some(Expression::Name | Expression::Literal(_)) => true,
+        Some(Expression::Call { .. }) => inputs.typed.call(root_id).is_some_and(|call| {
+            matches!(call.target(), UnitCallTarget::Declaration(_))
+                && call.receiver().is_none()
+                && (call.arguments().is_empty() || super::scalar_call_arguments(inputs, root))
+                && call.result_source() == CallableResultSource::Owned
+                && inputs.owned.call_may_dispatch(root_id) == Some(true)
+        }),
+        _ => false,
+    }
 }

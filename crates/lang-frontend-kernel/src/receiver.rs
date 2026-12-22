@@ -98,11 +98,7 @@ pub fn check_then_return(input: &Input<'_>, returned: Argument) -> Result<(), Fa
     Ok(())
 }
 
-fn valid_span_step(
-    span: Span,
-    previous_end: &mut usize,
-    source_len: usize,
-) -> Result<(), Failure> {
+fn valid_span_step(span: Span, previous_end: &mut usize, source_len: usize) -> Result<(), Failure> {
     if span.start < *previous_end || span.start >= span.end || span.end > source_len {
         return Err(Failure::Invalid(
             "invalid receiver event span or source order",

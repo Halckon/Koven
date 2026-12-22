@@ -134,3 +134,237 @@ stmt=2
         b"",
     );
 }
+
+#[test]
+fn nullable_integer_when_supports_in_and_not_in_ranges() {
+    let source = r#"
+fun bound(label: String, value: Int): Int {
+    println(label)
+    return value
+}
+
+fun classify(x: Int?): Int = when (x) {
+    in 1..5 -> 10
+    null -> -1
+    in 6..<10 -> 20
+    else -> 30
+}
+
+fun classifyNotIn(x: Int?): Int = when (x) {
+    !in 1..5 -> 100
+    else -> 200
+}
+
+fun main(): Unit {
+    val none: Int? = null
+    val a: Int? = 3
+    val b: Int? = 5
+    val c: Int? = 6
+    val d: Int? = 10
+    println("${classify(none)} ${classify(a)} ${classify(b)} ${classify(c)} ${classify(d)}")
+    println("${classifyNotIn(none)} ${classifyNotIn(a)} ${classifyNotIn(d)}")
+
+    var out = 0
+    when (none) {
+        in bound("lo", 1)..bound("hi", 5) -> { out = 1 }
+        null -> { out = 2 }
+    }
+    println("out=${out}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1 10 10 20 30
+100 200 100
+lo
+hi
+out=2
+",
+        b"",
+    );
+}
+
+#[test]
+fn nullable_copyable_enum_when_supports_case_values_and_type_tests() {
+    let source = r#"
+enum class Color { R, G, B }
+enum class Opt { A, B(v: Int) }
+
+fun colorCode(c: Color?): Int = when (c) {
+    null -> -1
+    Color.R -> 1
+    Color.G -> 2
+    Color.B -> 3
+}
+
+fun colorCodeNullLate(c: Color?): Int = when (c) {
+    Color.R -> 10
+    null -> -2
+    Color.G -> 20
+    Color.B -> 30
+}
+
+fun optValueMixed(o: Opt?): Int = when (o) {
+    null -> -1
+    Opt.A -> 0
+    is Opt.B -> o.v
+}
+
+fun optValueTypeTests(o: Opt?): Int = when (o) {
+    null -> -1
+    is Opt.A -> 0
+    is Opt.B -> o.v
+}
+
+fun optValueWithElse(o: Opt?): Int = when (o) {
+    is Opt.B -> o.v
+    else -> -9
+}
+
+fun main(): Unit {
+    println("${colorCode(null)} ${colorCode(Color.R)} ${colorCode(Color.G)} ${colorCode(Color.B)}")
+    println("${colorCodeNullLate(null)} ${colorCodeNullLate(Color.R)} ${colorCodeNullLate(Color.G)} ${colorCodeNullLate(Color.B)}")
+    println("${optValueMixed(null)} ${optValueMixed(Opt.A)} ${optValueMixed(Opt.B(7))}")
+    println("${optValueTypeTests(null)} ${optValueTypeTests(Opt.A)} ${optValueTypeTests(Opt.B(9))}")
+    println("${optValueWithElse(null)} ${optValueWithElse(Opt.A)} ${optValueWithElse(Opt.B(42))}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"-1 1 2 3
+-2 10 20 30
+-1 0 7
+-1 0 9
+-9 -9 42
+",
+        b"",
+    );
+}
+
+/// SPEC-1197 (N02)：非空与可空 Copyable `value class` 主体 `when` 支持结构等值匹配、null 前后序及 else 窄化读取。
+#[test]
+fn copyable_value_class_when_supports_structural_equality_and_null_branches() {
+    let source = r#"
+value class Tag(val v: Int)
+value class Pair(val a: Int, val b: Int)
+
+fun tagNonNull(t: Tag): Int = when (t) {
+    Tag(1) -> 10
+    Tag(2) -> 20
+    else -> t.v
+}
+
+fun tagNullable(t: Tag?): Int = when (t) {
+    null -> -1
+    Tag(1) -> 10
+    else -> t.v
+}
+
+fun tagNullableLate(t: Tag?): Int = when (t) {
+    Tag(1) -> 10
+    null -> -1
+    else -> t.v
+}
+
+fun pairNullable(p: Pair?): Int = when (p) {
+    null -> -1
+    Pair(1, 2) -> 100
+    else -> p.a + p.b
+}
+
+fun main(): Unit {
+    println("${tagNonNull(Tag(1))} ${tagNonNull(Tag(2))} ${tagNonNull(Tag(5))}")
+    println("${tagNullable(Tag(1))} ${tagNullable(Tag(5))} ${tagNullable(null)}")
+    println("${tagNullableLate(Tag(1))} ${tagNullableLate(Tag(5))} ${tagNullableLate(null)}")
+    println("${pairNullable(Pair(1, 2))} ${pairNullable(Pair(1, 3))} ${pairNullable(null)}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"10 20 5
+10 5 -1
+10 5 -1
+100 4 -1
+",
+        b"",
+    );
+}
+
+#[test]
+fn copyable_value_class_and_enum_nullable_multi_arm_eq_when_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Score(val v: Int)
+enum class Color { Red, Green, Blue }
+
+fun scoreOf(s: Score?): Int = when (s) {
+    null -> -1
+    Score(1) -> 10
+    Score(2), Score(3) -> 20
+    else -> s.v
+}
+
+fun colorCode(c: Color?): Int = when (c) {
+    null -> 0
+    Color.Red, Color.Green -> 1
+    Color.Blue -> 2
+}
+
+fun colorElse(c: Color?): Int = when (c) {
+    Color.Red -> 9
+    null -> 0
+    else -> 4
+}
+
+fun main() {
+    println("${scoreOf(null)},${scoreOf(Score(1))},${scoreOf(Score(2))},${scoreOf(Score(3))},${scoreOf(Score(7))}")
+    println("${colorCode(null)},${colorCode(Color.Red)},${colorCode(Color.Green)},${colorCode(Color.Blue)}")
+    println("${colorElse(null)},${colorElse(Color.Red)},${colorElse(Color.Blue)}")
+}
+"#,
+        b"-1,10,20,20,7\n0,1,1,2\n0,9,4\n",
+    );
+}
+
+#[test]
+fn nullable_integer_when_supports_range_membership_conditions() {
+    assert_both_native_entries(
+        r#"
+fun afterNull(x: Int?): Int = when (x) {
+    null -> -1
+    in 1..5 -> 1
+    in 6..<9 -> 2
+    else -> 0
+}
+
+fun beforeNull(x: Int?): Int = when (x) {
+    in 1..5 -> 1
+    null -> -1
+    else -> 0
+}
+
+fun negatedRange(x: Long?): Int = when (x) {
+    !in 10L..20L -> 1
+    else -> 2
+}
+
+fun bound(label: String, v: Int): Int {
+    println(label)
+    return v
+}
+
+fun main(): Unit {
+    println("${afterNull(null)}:${afterNull(0)}:${afterNull(1)}:${afterNull(5)}:${afterNull(6)}:${afterNull(8)}:${afterNull(9)}")
+    println("${beforeNull(null)}:${beforeNull(3)}:${beforeNull(9)}")
+    println("${negatedRange(null)}:${negatedRange(10L)}:${negatedRange(25L)}")
+    val none: Int? = null
+    val r = when (none) {
+        in bound("lo", 1)..bound("hi", 5) -> 1
+        null -> -1
+        else -> 0
+    }
+    println("order=${r}")
+}
+"#,
+        b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
+    );
+}

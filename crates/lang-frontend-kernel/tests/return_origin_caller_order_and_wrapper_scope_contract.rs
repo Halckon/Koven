@@ -1,4 +1,4 @@
-//! SPEC-1188：`return_origin::caller::check_with_order` 与 `check_in_wrapper_at_scope_exit` 的求值顺序及 wrapper 作用域退出契约。
+//! SPEC-1206：`return_origin::caller::check_with_order` 与 `check_in_wrapper_at_scope_exit` 的求值顺序及 wrapper 作用域退出契约。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{Argument, Mode, Span, TypeClass, ValueParameter};
 use lang_frontend_kernel::return_origin::caller::{

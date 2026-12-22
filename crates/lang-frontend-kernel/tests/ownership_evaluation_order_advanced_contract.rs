@@ -1,4 +1,4 @@
-//! SPEC-1189：`ownership::check_flow_in_evaluation_order` 的多替换嵌套登记、`needs_witness` 联合路径恢复与范围外输入契约。
+//! SPEC-1207：`ownership::check_flow_in_evaluation_order` 的多替换嵌套登记、`needs_witness` 联合路径恢复与范围外输入契约。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
     Argument, Block, BorrowKind, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,

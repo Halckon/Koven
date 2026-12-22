@@ -1,4 +1,4 @@
-//! SPEC-1182：`destructure::check` 的字段重排析构顺序、`prior_handoff` 行为与诊断溯源契约测试。
+//! SPEC-1200：`destructure::check` 的字段重排析构顺序、`prior_handoff` 行为与诊断溯源契约测试。
 //! 覆盖三字段 `LexicalResource` 按模式逆序析构、`prior_handoff` 后再次读取根/字段报 `Rejected`、
 //! `Copy` 根忽略 `prior_handoff` 对后续读取的影响，以及按绑定顺序交付后剩余字段的析构集合。
 use lang_frontend_kernel::destructure::{Input, Outcome, ValueUse, check};

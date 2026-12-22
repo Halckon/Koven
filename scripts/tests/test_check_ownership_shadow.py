@@ -152,6 +152,7 @@ class CheckTest(unittest.TestCase):
         # 任何新增范围外函数（KNOWN_EXCLUSIONS 已清空）与超出基线的前端不支持均必须失败。
         self.assertIn("a.ko", gate.coverage_failures(totals)[0])
         totals.exclusions = []
+        self.assertEqual(gate.coverage_failures(totals), [])
         totals.frontend_unsupported = gate.KNOWN_FRONTEND_UNSUPPORTED
         self.assertEqual(gate.coverage_failures(totals), [])
         totals.frontend_unsupported = gate.KNOWN_FRONTEND_UNSUPPORTED + 1

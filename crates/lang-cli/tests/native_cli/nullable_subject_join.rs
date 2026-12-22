@@ -465,6 +465,61 @@ fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
     assert_both_entries(DYNAMIC_NULLABLE_WHEN, DYNAMIC_NULLABLE_OUTPUT);
 }
 
+/// SPEC-1190 (N02)：`String` / `String?` 主体的 `when` 支持插值字符串候选与借用 `String` 形参候选。
+#[test]
+fn string_when_accepts_interpolated_and_borrowed_candidates() {
+    assert_both_entries(
+        r#"
+fun f(s: String?, prefix: String): Int = when (s) {
+    null -> 0
+    "${prefix}-1" -> 1
+    "a-${2}", "hi" -> 2
+    else -> 3
+}
+fun g(s: String, prefix: String): Int = when (s) {
+    prefix -> 0
+    "${prefix}-2" -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "a")} ${f("a-1", "a")} ${f("a-2", "a")} ${f("hi", "a")} ${f("z", "a")}")
+    println("${g("p", "p")} ${g("p-2", "p")} ${g("x", "p")}")
+}
+"#,
+        b"0 1 2 2 3
+0 1 2
+",
+    );
+}
+
+/// SPEC-1191 (N02)：`String` / `String?` 主体的 `when` 支持返回 `String` 的调用与方法调用候选。
+#[test]
+fn string_when_accepts_call_candidates() {
+    assert_both_entries(
+        r#"
+fun make(x: String): String = x.clone()
+fun f(s: String?, y: String): Int = when (s) {
+    null -> 0
+    make("ok") -> 1
+    y.clone() -> 2
+    else -> 3
+}
+fun g(s: String, y: String): Int = when (s) {
+    make("hi") -> 0
+    y.clone() -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "k")} ${f("ok", "k")} ${f("k", "k")} ${f("z", "k")}")
+    println("${g("hi", "m")} ${g("m", "m")} ${g("x", "m")}")
+}
+"#,
+        b"0 1 2 3
+0 1 2
+",
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn nullable_string_when_releases_dynamic_values_on_both_entries() {

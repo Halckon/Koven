@@ -1,4 +1,4 @@
-//! SPEC-1185：`graph::validate`、`Edge::successors` 与结构/能力边界契约测试。
+//! SPEC-1203：`graph::validate`、`Edge::successors` 与结构/能力边界契约测试。
 //! 覆盖重复分支边去重、不可达块非法引用优先于可达环、根能力与可变性/寿命互斥、
 //! `BindOwn` 紧邻 `StorageLive` 约束以及 `CallUnit::reserved_receiver` 结构守卫。
 use lang_frontend_kernel::Failure;
@@ -45,10 +45,7 @@ fn base_input(locals: Vec<Local>, blocks: Vec<Block>) -> Input {
 fn edge_successors_dedupes_identical_branch_targets_and_orders_distinct_ones() {
     assert_eq!(Edge::Return.successors().collect::<Vec<_>>(), vec![]);
     assert_eq!(Edge::Goto(3).successors().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(
-        Edge::Branch(2, 2).successors().collect::<Vec<_>>(),
-        vec![2]
-    );
+    assert_eq!(Edge::Branch(2, 2).successors().collect::<Vec<_>>(), vec![2]);
     assert_eq!(
         Edge::Branch(2, 4).successors().collect::<Vec<_>>(),
         vec![2, 4]

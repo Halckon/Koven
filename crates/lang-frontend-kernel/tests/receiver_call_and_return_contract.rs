@@ -1,4 +1,4 @@
-//! SPEC-1180：`receiver::check` 与 `receiver::check_then_return` 的完整契约测试。
+//! SPEC-1198：`receiver::check` 与 `receiver::check_then_return` 的完整契约测试。
 //! 覆盖无效输入（元素、越界根、非单调/越界 span）、不可变接收者不支持、
 //! 同根/异根三类 `Effect` 判定，以及调用后立即返回时的 `MOVE_UNAVAILABLE`。
 use lang_frontend_kernel::Failure;

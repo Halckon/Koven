@@ -1,4 +1,4 @@
-# SPEC-1180：v2 `receiver::check` 与 `check_then_return` 契约测试
+# SPEC-1198：v2 `receiver::check` 与 `check_then_return` 契约测试
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核查 `lang-frontend-kernel` 对应公开接口契约 · **唯一真源**：本片范围与验收
 

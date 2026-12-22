@@ -101,12 +101,7 @@ fn receiver_check_then_return_precedence_and_move_contract() {
         effect,
         activation: Span { start: 11, end: 12 },
     };
-    let returned = arg(
-        ret_local,
-        if ret_span_ok { 12 } else { 11 },
-        14,
-        ret_elem,
-    );
+    let returned = arg(ret_local, if ret_span_ok { 12 } else { 11 }, 14, ret_elem);
 
     let res = check_then_return(&input, returned);
     if ret_elem || ret_local >= 3 || !ret_span_ok {

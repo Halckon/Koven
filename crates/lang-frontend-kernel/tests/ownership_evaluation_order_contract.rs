@@ -1,4 +1,4 @@
-//! SPEC-1187：`ownership::check_flow_in_evaluation_order` 的替换求值次序、跨块右值拒绝抑制与循环首轮标记契约。
+//! SPEC-1205：`ownership::check_flow_in_evaluation_order` 的替换求值次序、跨块右值拒绝抑制与循环首轮标记契约。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{
     Argument, Block, BorrowKind, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,

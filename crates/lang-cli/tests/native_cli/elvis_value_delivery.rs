@@ -243,3 +243,84 @@ fun main() {
 L0\nR0\nr0\nL1\nl1\nL0\nR0\ntake r0\nL1\ntake l1\nL0\nR0\n[r0]\nL5\n[l5]\n",
     );
 }
+
+/// SPEC-1193 (N03)：表达式体中的 `own String?` / `own Box?` 形参 Elvis 支持直接返回汇合。
+#[test]
+fn expression_body_owned_parameter_elvis_joins_string_and_class_fallbacks() {
+    assert_both_native_entries(
+        r#"
+class Box(val v: Int)
+fun strOr(own s: String?): String = s ?: "fallback"
+fun interpOr(own s: String?): String = s ?: "a-${1}"
+fun boxOr(own b: Box?): Box = b ?: Box(9)
+fun main() {
+    println("${strOr("ok")} ${strOr(null)}")
+    println("${interpOr("ok")} ${interpOr(null)}")
+    println("${boxOr(Box(2)).v} ${boxOr(null).v}")
+}
+"#,
+        b"ok fallback\nok a-1\n2 9\n",
+    );
+}
+
+/// SPEC-1196 (N03)：`Int?` / `Int` 安全一元整数操作（`toLong` / `inv` / `toByteOrNull`）与 Elvis / 链式安全调用。
+#[test]
+fn safe_unary_integer_operations_support_nullable_and_non_null_receivers() {
+    assert_both_native_entries(
+        r#"
+fun toLongOr(x: Int?): Int {
+    val a = x?.toLong() ?: -1L
+    return a.toInt()
+}
+fun invOr(x: Int?): Int = x?.inv() ?: 0
+fun byteOrNull(x: Int?): Int {
+    val b = x?.toByteOrNull()
+    return b?.toInt() ?: -1
+}
+fun nonNullToLong(n: Int): Int {
+    val a = n?.toLong() ?: -1L
+    return a.toInt()
+}
+fun main() {
+    println("${toLongOr(3)} ${toLongOr(null)} ${invOr(0)} ${invOr(null)} ${byteOrNull(12)} ${byteOrNull(999)} ${byteOrNull(null)} ${nonNullToLong(7)}")
+}
+"#,
+        b"3 -1 -1 0 12 -1 -1 7\n",
+    );
+}
+
+#[test]
+fn initialized_local_nullable_scalars_accept_signed_literal_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun main() {
+    val lAbsent: Long? = null
+    val lZero: Long? = 0L
+    val dAbsent: Double? = null
+    val dPresent: Double? = 1.25
+    val fAbsent: Float? = null
+    val fPresent: Float? = 2.5f
+    val iAbsent: Int? = null
+    val iPresent: Int? = 7
+    println("${iAbsent ?: -3},${iPresent ?: -3},${lAbsent ?: -5L},${lZero ?: -5L}")
+    println("${dAbsent ?: -2.5},${dPresent ?: -2.5},${fAbsent ?: -1.5f},${fPresent ?: -1.5f}")
+}
+"#,
+        b"-3,7,-5,0\n-2.5,1.25,-1.5,2.5\n",
+    );
+}
+
+#[test]
+fn nullable_scalar_parameter_elvis_accepts_signed_literal_fallbacks() {
+    super::assert_both_native_entries(
+        r#"fun intOr(a: Int?): Int = a ?: -9
+fun longOr(a: Long?): Long = a ?: -12L
+fun doubleOr(a: Double?): Double = a ?: -3.5
+fun floatOr(a: Float?): Float = a ?: -1.25f
+fun main() {
+    println("${intOr(null)},${intOr(4)},${longOr(null)},${longOr(8L)}")
+    println("${doubleOr(null)},${doubleOr(0.5)},${floatOr(null)},${floatOr(2.0f)}")
+}
+"#,
+        b"-9,4,-12,8\n-3.5,0.5,-1.25,2.0\n",
+    );
+}

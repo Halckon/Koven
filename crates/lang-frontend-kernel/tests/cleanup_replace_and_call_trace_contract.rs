@@ -1,4 +1,4 @@
-//! `cleanup::trace::replay` 与 `cleanup::plan`/`cleanup::verify` 在替换赋值与混合调用下的契约测试（SPEC-1186）。
+//! `cleanup::trace::replay` 与 `cleanup::plan`/`cleanup::verify` 在替换赋值与混合调用下的契约测试（SPEC-1204）。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::cleanup::{
     Action, Plan, ResourceId, plan,

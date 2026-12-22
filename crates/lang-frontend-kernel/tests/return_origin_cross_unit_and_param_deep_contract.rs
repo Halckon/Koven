@@ -1,4 +1,4 @@
-//! SPEC-1190：`return_origin` 与 `return_origin::caller` 跨单元坐标、别名实参、同句多读与参数来源深化契约。
+//! SPEC-1208：`return_origin` 与 `return_origin::caller` 跨单元坐标、别名实参、同句多读与参数来源深化契约。
 use lang_frontend_kernel::Failure;
 use lang_frontend_kernel::input::{Argument, Mode, Span, TypeClass, ValueParameter};
 use lang_frontend_kernel::return_origin::caller::{

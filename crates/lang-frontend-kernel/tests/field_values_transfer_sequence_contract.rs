@@ -1,4 +1,4 @@
-//! SPEC-1184：`field_values::check` 与 `diagnostics` 的序列状态转移契约测试。
+//! SPEC-1202：`field_values::check` 与 `diagnostics` 的序列状态转移契约测试。
 //! 覆盖 `Copyable` 字段移出保持 `Retained`、`MoveOnly` 字段部分移出报 `L0132` 但不消费整根、
 //! 以及首次整根交付后所有后续字段/整根用途统一报 `L0131` 并溯源到首次整根交付。
 use lang_frontend_kernel::field_values::{
