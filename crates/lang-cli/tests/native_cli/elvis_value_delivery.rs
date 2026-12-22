@@ -369,3 +369,27 @@ fun main(): Unit {
 ",
     );
 }
+
+/// SPEC-1202 (N03/L20)：`Boolean?` Elvis 右侧支持纯逻辑非、标量比较与逻辑与/或回退。
+#[test]
+fn nullable_boolean_elvis_supports_not_comparison_and_logical_fallbacks() {
+    super::assert_both_native_entries(
+        r#"
+fun orNot(a: Boolean?, b: Boolean): Boolean = a ?: !b
+
+fun orPositive(a: Boolean?, x: Int): Boolean = a ?: (x > 0)
+
+fun orInBounds(a: Boolean?, x: Int, limit: Int): Boolean = a ?: (x >= 0 && x < limit)
+
+fun main(): Unit {
+    println("${orNot(null, true)} ${orNot(true, true)}")
+    println("${orPositive(null, 3)} ${orPositive(false, 3)}")
+    println("${orInBounds(null, 4, 10)} ${orInBounds(null, 12, 10)} ${orInBounds(true, 12, 10)}")
+}
+"#,
+        b"false true
+true false
+true false true
+",
+    );
+}
