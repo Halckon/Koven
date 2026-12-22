@@ -362,7 +362,7 @@ pub(super) fn copyable_value_join(
             let call = inputs.typed.call(at(source))?;
             // This lazy edge may evaluate pure scalar reads but cannot mutate
             // caller storage or introduce a move-only argument retirement.
-            let scalar_arguments = scalar_fallback && scalar_call_arguments(inputs, source);
+            let scalar_arguments = scalar_fallback && position::scalar_call_arguments(inputs, source);
             // Reuse ordinary call lowering for a fresh borrowed String.
             // The normal planner must already close the borrow and retire
             // its temporary entirely inside the absent branch.
@@ -394,66 +394,6 @@ pub(super) fn copyable_value_join(
 
 /// Every actual of the call at `source` is a positional, Copyable scalar literal or
 /// name read: evaluating it cannot mutate caller storage or retire a MoveOnly owner.
-fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
-    let ast = inputs.parsed.ast();
-    let types = inputs.typed.types();
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let Ok(node) = ast.expressions().get(source) else {
-        return false;
-    };
-    let (Expression::Call { arguments, .. }, Some(call)) =
-        (node.payload(), inputs.typed.call(at(source)))
-    else {
-        return false;
-    };
-    let simple_read = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => return true,
-            _ => return false,
-        }
-    };
-    arguments.len() == call.arguments().len()
-        && call
-            .arguments()
-            .iter()
-            .enumerate()
-            .all(|(index, argument)| {
-                let Some(actual) = arguments.get(index) else {
-                    return false;
-                };
-                let Some(ty) = inputs.concrete(argument.parameter_type()) else {
-                    return false;
-                };
-                let expression = at(actual.value);
-                actual.mode_marker.is_none()
-                    && actual.named_prefix.is_none()
-                    && argument.argument_index() == index
-                    && argument.parameter_index() == index
-                    && matches!(
-                        argument.mode(),
-                        ParameterMode::Value | ParameterMode::Borrow
-                    )
-                    && !argument.crosses_thread()
-                    && types.get(ty).is_some_and(|kind| {
-                        matches!(kind,
-                        UnitTypeKind::Builtin(builtin)
-                            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                                || crate::ssa::lowering_support::is_integer_builtin(*builtin)
-                                || crate::ssa::lowering_support::is_float_builtin(*builtin))
-                    })
-                    && inputs.typed.copyability(ty) == Copyability::Copyable
-                    && inputs
-                        .typed
-                        .expression_type(expression)
-                        .and_then(|actual_ty| inputs.concrete(actual_ty))
-                        == Some(ty)
-                    && inputs.typed.expression_falls_through(expression) == Some(true)
-                    && inputs.owned.call_argument_completed(expression)
-                    && simple_read(actual.value)
-            })
-}
-
 /// A direct call with a Copyable result. Only an unconditional operand can
 /// borrow a class root whose last use might retire it in the caller.
 fn copyable_call_temporary(
@@ -478,7 +418,7 @@ fn copyable_call_temporary(
         && call.return_type() == result
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
         && (call.arguments().is_empty()
-            || scalar_call_arguments(inputs, source)
+            || position::scalar_call_arguments(inputs, source)
             || (allow_shared_class && position::shared_class_argument(inputs, source).is_some()))
 }
 
@@ -840,7 +780,7 @@ pub(super) fn owned_call_temporary_join(
         && call.result_source() == CallableResultSource::Owned
         && inputs.concrete(call.return_type()) == Some(nullable)
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source));
+        && (call.arguments().is_empty() || position::scalar_call_arguments(inputs, source));
     let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
     (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs

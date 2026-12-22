@@ -4,7 +4,7 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
     parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
-    type_checking::{
+    type_checking::{BuiltinType, 
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
         UnitExpressionId, UnitTypeId, UnitTypeKind,
@@ -274,7 +274,7 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         };
         return receiver.is_some_and(|r| read(UnitExpressionId::new(inputs.source_unit, r)))
             && inputs.typed.call(id).is_some_and(|call| {
-                call.arguments().is_empty() || super::scalar_call_arguments(inputs, source)
+                call.arguments().is_empty() || scalar_call_arguments(inputs, source)
             });
     }
     match inputs.typed.integer_operation(id) {
@@ -587,10 +587,83 @@ pub(super) fn result_propagation_fallback(
         Some(Expression::Call { .. }) => inputs.typed.call(root_id).is_some_and(|call| {
             matches!(call.target(), UnitCallTarget::Declaration(_))
                 && call.receiver().is_none()
-                && (call.arguments().is_empty() || super::scalar_call_arguments(inputs, root))
+                && (call.arguments().is_empty() || scalar_call_arguments(inputs, root))
                 && call.result_source() == CallableResultSource::Owned
                 && inputs.owned.call_may_dispatch(root_id) == Some(true)
         }),
         _ => false,
     }
+}
+
+pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(node) = ast.expressions().get(source) else {
+        return false;
+    };
+    let (Expression::Call { arguments, .. }, Some(call)) =
+        (node.payload(), inputs.typed.call(at(source)))
+    else {
+        return false;
+    };
+    let simple_read = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            Ok(Expression::Literal(_) | Expression::Name) => return true,
+            _ => return false,
+        }
+    };
+    arguments.len() == call.arguments().len()
+        && call
+            .arguments()
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| {
+                let Some(actual) = arguments.get(index) else {
+                    return false;
+                };
+                let Some(ty) = inputs.concrete(argument.parameter_type()) else {
+                    return false;
+                };
+                let expression = at(actual.value);
+                let is_scalar = |target: UnitTypeId| {
+                    types.get(target).is_some_and(|kind| {
+                        matches!(kind,
+                        UnitTypeKind::Builtin(builtin)
+                            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                                || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                                || crate::ssa::lowering_support::is_float_builtin(*builtin))
+                    })
+                };
+                // SPEC-1190：允许向可空 Copyable 标量形参传入同型可空、非空内层或 `null` 实参。
+                let scalar_param_ok = is_scalar(ty)
+                    || matches!(types.get(ty), Some(UnitTypeKind::Nullable(inner)) if is_scalar(*inner));
+                let actual_ty = inputs
+                    .typed
+                    .expression_type(expression)
+                    .and_then(|actual_ty| inputs.concrete(actual_ty));
+                let actual_matches = actual_ty == Some(ty)
+                    || matches!(
+                        (types.get(ty), actual_ty),
+                        (Some(UnitTypeKind::Nullable(inner)), Some(actual_id))
+                            if actual_id == *inner
+                                || matches!(types.get(actual_id), Some(UnitTypeKind::Builtin(BuiltinType::Nothing)))
+                    );
+                actual.mode_marker.is_none()
+                    && actual.named_prefix.is_none()
+                    && argument.argument_index() == index
+                    && argument.parameter_index() == index
+                    && matches!(
+                        argument.mode(),
+                        ParameterMode::Value | ParameterMode::Borrow
+                    )
+                    && !argument.crosses_thread()
+                    && scalar_param_ok
+                    && inputs.typed.copyability(ty) == Copyability::Copyable
+                    && actual_matches
+                    && inputs.typed.expression_falls_through(expression) == Some(true)
+                    && inputs.owned.call_argument_completed(expression)
+                    && simple_read(actual.value)
+            })
 }

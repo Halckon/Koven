@@ -243,3 +243,25 @@ fun main() {
 L0\nR0\nr0\nL1\nl1\nL0\nR0\ntake r0\nL1\ntake l1\nL0\nR0\n[r0]\nL5\n[l5]\n",
     );
 }
+
+/// SPEC-1190 (N03)：Elvis 左侧直接调用支持向可空 Copyable 标量形参传入同型可空、非空内层与 `null` 实参。
+#[test]
+fn elvis_direct_call_accepts_nullable_copyable_scalar_arguments() {
+    assert_both_native_entries(
+        r#"
+fun idInt(x: Int?): Int? = x
+fun idLong(x: Long?): Long? = x
+fun idChar(x: Char?): Char? = x
+fun idBool(x: Boolean?): Boolean? = x
+fun main() {
+    val a: Int? = 7
+    val b: Int? = null
+    println("${idInt(3) ?: -1} ${idInt(null) ?: -1} ${idInt(a) ?: -1} ${idInt(b) ?: -1}")
+    println("${idLong(42L) ?: -1L} ${idLong(null) ?: -1L}")
+    println("${idChar('k') ?: 'z'} ${idChar(null) ?: 'z'}")
+    println("${idBool(true) ?: false} ${idBool(null) ?: false}")
+}
+"#,
+        b"3 -1 7 -1\n42 -1\nk z\ntrue false\n",
+    );
+}
