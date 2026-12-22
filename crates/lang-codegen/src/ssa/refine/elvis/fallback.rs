@@ -3,7 +3,7 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::ExpressionId,
     parser::Expression,
-    type_checking::{UnitExpressionId, UnitTypeId},
+    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 /// SPEC-1217 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
@@ -13,6 +13,19 @@ pub(super) fn scalar_binary_fallback(
     expression: ExpressionId,
     payload: UnitTypeId,
 ) -> bool {
+    fn is_scalar_ty(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
+        matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Builtin(builtin))
+                if matches!(
+                    builtin,
+                    lang_frontend::type_checking::BuiltinType::Boolean
+                        | lang_frontend::type_checking::BuiltinType::Char
+                ) || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+        )
+    }
+
     fn operand_ok(
         inputs: &RefineInputs<'_>,
         expression: ExpressionId,
@@ -41,13 +54,41 @@ pub(super) fn scalar_binary_fallback(
         }
         match ast.expressions().get(current).ok().map(|n| n.payload()) {
             Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. }) => {
+                super::position::copyable_construction_fallback(inputs, current, expected)
+            }
+            Some(Expression::Call { .. }) => {
+                if super::position::copyable_construction_fallback(inputs, current, expected) {
+                    return true;
+                }
+                if !is_scalar_ty(inputs, expected) {
+                    return false;
+                }
+                if super::position::checked_scalar_conversion_fallback(inputs, current, expected) {
+                    return true;
+                }
+                inputs.typed.call(id).is_some_and(|call| {
+                    matches!(
+                        call.target(),
+                        lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+                    ) && call.receiver().is_none()
+                        && (call.arguments().is_empty()
+                            || super::scalar_call_arguments(inputs, current))
+                        && inputs.concrete(call.return_type()) == Some(expected)
+                        && call.result_source()
+                            == lang_frontend::type_checking::CallableResultSource::Owned
+                        && inputs.owned.call_may_dispatch(id) == Some(true)
+                })
+            }
             Some(Expression::Prefix {
                 operator:
                     lang_frontend::parser::PrefixOperator::Minus
                     | lang_frontend::parser::PrefixOperator::Plus,
                 operand,
                 ..
-            }) => operand_ok(inputs, *operand, expected, depth + 1),
+            }) if is_scalar_ty(inputs, expected) => {
+                operand_ok(inputs, *operand, expected, depth + 1)
+            }
             Some(Expression::Binary {
                 left,
                 operator:
@@ -64,9 +105,165 @@ pub(super) fn scalar_binary_fallback(
                     | lang_frontend::parser::BinaryOperator::BitwiseOr,
                 right,
                 ..
-            }) => {
+            }) if is_scalar_ty(inputs, expected) => {
                 operand_ok(inputs, *left, expected, depth + 1)
                     && operand_ok(inputs, *right, expected, depth + 1)
+            }
+            Some(Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            }) => {
+                let cond_id = UnitExpressionId::new(inputs.source_unit, *condition);
+                let Some(cond_ty) = inputs
+                    .typed
+                    .expression_type(cond_id)
+                    .and_then(|ty| inputs.concrete(ty))
+                else {
+                    return false;
+                };
+                let cond_simple = {
+                    let mut root = *condition;
+                    for _ in 0..64 {
+                        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                            Some(Expression::Group { expression }) => root = *expression,
+                            _ => break,
+                        }
+                    }
+                    matches!(
+                        ast.expressions().get(root).ok().map(|n| n.payload()),
+                        Some(Expression::Literal(_) | Expression::Name)
+                    ) || boolean_fallback(inputs, root, cond_ty)
+                };
+                let branch_tail =
+                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                        Some(
+                            lang_frontend::parser::Statement::ControlBody { elements }
+                            | lang_frontend::parser::Statement::Block { elements },
+                        ) if elements.len() == 1 => {
+                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                                Some(lang_frontend::parser::Statement::Expression {
+                                    expression,
+                                }) => Some(*expression),
+                                _ => None,
+                            }
+                        }
+                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                            Some(*expression)
+                        }
+                        _ => None,
+                    };
+                matches!(
+                    inputs.typed.types().get(cond_ty),
+                    Some(UnitTypeKind::Builtin(
+                        lang_frontend::type_checking::BuiltinType::Boolean
+                    ))
+                ) && inputs.typed.expression_falls_through(cond_id) == Some(true)
+                    && cond_simple
+                    && branch_tail(*then_branch)
+                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                    && branch_tail(*else_branch)
+                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+            }
+            Some(Expression::When {
+                subject, entries, ..
+            }) if !entries.is_empty() => {
+                let unwrap = |mut expr: ExpressionId| {
+                    for _ in 0..64 {
+                        match ast.expressions().get(expr).ok().map(|n| n.payload()) {
+                            Some(Expression::Group { expression }) => expr = *expression,
+                            _ => break,
+                        }
+                    }
+                    expr
+                };
+                let subject_ty = match subject {
+                    Some(subj) => {
+                        let root = unwrap(*subj);
+                        let subj_id = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(ty) = inputs
+                            .typed
+                            .expression_type(subj_id)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.copyability(ty)
+                            != lang_frontend::type_checking::Copyability::Copyable
+                            || inputs.typed.expression_falls_through(subj_id) != Some(true)
+                            || !matches!(
+                                ast.expressions().get(root).ok().map(|n| n.payload()),
+                                Some(Expression::Literal(_) | Expression::Name)
+                            )
+                        {
+                            return false;
+                        }
+                        Some(ty)
+                    }
+                    None => None,
+                };
+                let cond_ok = |cond: &lang_frontend::parser::WhenCondition| match cond {
+                    lang_frontend::parser::WhenCondition::Expression(expr) => {
+                        let root = unwrap(*expr);
+                        let cid = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(cty) = inputs
+                            .typed
+                            .expression_type(cid)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.expression_falls_through(cid) != Some(true) {
+                            return false;
+                        }
+                        match subject_ty {
+                            Some(sty) => {
+                                cty == sty
+                                    && matches!(
+                                        ast.expressions().get(root).ok().map(|n| n.payload()),
+                                        Some(Expression::Literal(_) | Expression::Name)
+                                    )
+                            }
+                            None => {
+                                matches!(
+                                    inputs.typed.types().get(cty),
+                                    Some(UnitTypeKind::Builtin(
+                                        lang_frontend::type_checking::BuiltinType::Boolean
+                                    ))
+                                ) && (matches!(
+                                    ast.expressions().get(root).ok().map(|n| n.payload()),
+                                    Some(Expression::Literal(_) | Expression::Name)
+                                ) || boolean_fallback(inputs, root, cty))
+                            }
+                        }
+                    }
+                    _ => false,
+                };
+                let branch_tail =
+                    |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                        Some(
+                            lang_frontend::parser::Statement::ControlBody { elements }
+                            | lang_frontend::parser::Statement::Block { elements },
+                        ) if elements.len() == 1 => {
+                            match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                                Some(lang_frontend::parser::Statement::Expression {
+                                    expression,
+                                }) => Some(*expression),
+                                _ => None,
+                            }
+                        }
+                        Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                            Some(*expression)
+                        }
+                        _ => None,
+                    };
+                entries.iter().all(|entry| {
+                    (entry.else_span.is_some()
+                        || (!entry.conditions.is_empty() && entry.conditions.iter().all(cond_ok)))
+                        && branch_tail(entry.body)
+                            .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                })
             }
             _ => false,
         }
@@ -76,26 +273,35 @@ pub(super) fn scalar_binary_fallback(
     let matches_root = matches!(
         ast.expressions().get(expression).ok().map(|n| n.payload()),
         Some(
-            Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add
-                    | lang_frontend::parser::BinaryOperator::Subtract
-                    | lang_frontend::parser::BinaryOperator::Multiply
-                    | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder
-                    | lang_frontend::parser::BinaryOperator::Shl
-                    | lang_frontend::parser::BinaryOperator::Shr
-                    | lang_frontend::parser::BinaryOperator::Ushr
-                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
-                    | lang_frontend::parser::BinaryOperator::BitwiseXor
-                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
+            Expression::If {
+                else_branch: Some(_),
                 ..
-            } | Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Minus
-                    | lang_frontend::parser::PrefixOperator::Plus,
-                ..
-            }
+            } | Expression::When { .. }
         )
-    );
+    ) || (is_scalar_ty(inputs, payload)
+        && matches!(
+            ast.expressions().get(expression).ok().map(|n| n.payload()),
+            Some(
+                Expression::Binary {
+                    operator: lang_frontend::parser::BinaryOperator::Add
+                        | lang_frontend::parser::BinaryOperator::Subtract
+                        | lang_frontend::parser::BinaryOperator::Multiply
+                        | lang_frontend::parser::BinaryOperator::Divide
+                        | lang_frontend::parser::BinaryOperator::Remainder
+                        | lang_frontend::parser::BinaryOperator::Shl
+                        | lang_frontend::parser::BinaryOperator::Shr
+                        | lang_frontend::parser::BinaryOperator::Ushr
+                        | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                        | lang_frontend::parser::BinaryOperator::BitwiseXor
+                        | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                    ..
+                } | Expression::Prefix {
+                    operator: lang_frontend::parser::PrefixOperator::Minus
+                        | lang_frontend::parser::PrefixOperator::Plus,
+                    ..
+                }
+            )
+        ));
     matches_root && operand_ok(inputs, expression, payload, 0)
 }
 
@@ -308,4 +514,226 @@ pub(super) fn boolean_fallback(
         )
     );
     matches_root && bool_ok(inputs, current, payload, 0)
+}
+
+/// SPEC-1241 (N03): Allow pure Copyable nullable `if` (and `when`) expressions on the
+/// Elvis LHS (e.g. `(if (flag) x else null) ?: 0`) whose branches evaluate to Copyable
+/// values of `wrapper`, `payload`, or `Nothing?` without moving caller storage.
+pub(super) fn copyable_control_lhs(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    wrapper: UnitTypeId,
+    payload: UnitTypeId,
+) -> bool {
+    fn branch_tail(
+        inputs: &RefineInputs<'_>,
+        branch: lang_frontend::ast::StatementId,
+    ) -> Option<ExpressionId> {
+        let ast = inputs.parsed.ast();
+        match ast.statements().get(branch).ok().map(|n| n.payload()) {
+            Some(
+                lang_frontend::parser::Statement::ControlBody { elements }
+                | lang_frontend::parser::Statement::Block { elements },
+            ) if elements.len() == 1 => {
+                match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                        Some(*expression)
+                    }
+                    _ => None,
+                }
+            }
+            Some(lang_frontend::parser::Statement::Expression { expression }) => Some(*expression),
+            _ => None,
+        }
+    }
+
+    fn arm_ok(
+        inputs: &RefineInputs<'_>,
+        expr: ExpressionId,
+        wrapper: UnitTypeId,
+        payload: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let mut root = expr;
+        for _ in 0..64 {
+            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression }) => root = *expression,
+                _ => break,
+            }
+        }
+        let id = UnitExpressionId::new(inputs.source_unit, root);
+        let Some(ty) = inputs
+            .typed
+            .expression_type(id)
+            .and_then(|t| inputs.concrete(t))
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(id) != Some(true)
+            || !(ty == wrapper || ty == payload || super::is_null_only(inputs, ty))
+        {
+            return false;
+        }
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. } | Expression::Call { .. }) => {
+                super::position::copyable_construction_fallback(inputs, root, ty)
+            }
+            Some(Expression::If { .. } | Expression::When { .. }) => {
+                control_ok(inputs, root, wrapper, payload, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_simple_bool(inputs: &RefineInputs<'_>, condition: ExpressionId) -> bool {
+        let ast = inputs.parsed.ast();
+        let mut root = condition;
+        for _ in 0..64 {
+            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression }) => root = *expression,
+                _ => break,
+            }
+        }
+        let cid = UnitExpressionId::new(inputs.source_unit, root);
+        let Some(cty) = inputs
+            .typed
+            .expression_type(cid)
+            .and_then(|t| inputs.concrete(t))
+        else {
+            return false;
+        };
+        matches!(
+            inputs.typed.types().get(cty),
+            Some(UnitTypeKind::Builtin(
+                lang_frontend::type_checking::BuiltinType::Boolean
+            ))
+        ) && inputs.typed.expression_falls_through(cid) == Some(true)
+            && (matches!(
+                ast.expressions().get(root).ok().map(|n| n.payload()),
+                Some(Expression::Literal(_) | Expression::Name)
+            ) || boolean_fallback(inputs, root, cty))
+    }
+
+    fn control_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        wrapper: UnitTypeId,
+        payload: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        match ast.expressions().get(expression).ok().map(|n| n.payload()) {
+            Some(Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            }) => {
+                cond_simple_bool(inputs, *condition)
+                    && branch_tail(inputs, *then_branch)
+                        .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+                    && branch_tail(inputs, *else_branch)
+                        .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+            }
+            Some(Expression::When {
+                subject, entries, ..
+            }) if !entries.is_empty() => {
+                let subject_ty = match subject {
+                    Some(subj) => {
+                        let mut root = *subj;
+                        for _ in 0..64 {
+                            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                                Some(Expression::Group { expression }) => root = *expression,
+                                _ => break,
+                            }
+                        }
+                        let sid = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(ty) = inputs
+                            .typed
+                            .expression_type(sid)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.copyability(ty)
+                            != lang_frontend::type_checking::Copyability::Copyable
+                            || inputs.typed.expression_falls_through(sid) != Some(true)
+                            || !matches!(
+                                ast.expressions().get(root).ok().map(|n| n.payload()),
+                                Some(Expression::Literal(_) | Expression::Name)
+                            )
+                        {
+                            return false;
+                        }
+                        Some(ty)
+                    }
+                    None => None,
+                };
+                entries.iter().all(|entry| {
+                    let conds_ok = entry.else_span.is_some()
+                        || (!entry.conditions.is_empty()
+                            && entry.conditions.iter().all(|cond| match cond {
+                                lang_frontend::parser::WhenCondition::Expression(expr) => {
+                                    match subject_ty {
+                                        Some(sty) => {
+                                            let mut root = *expr;
+                                            for _ in 0..64 {
+                                                match ast
+                                                    .expressions()
+                                                    .get(root)
+                                                    .ok()
+                                                    .map(|n| n.payload())
+                                                {
+                                                    Some(Expression::Group { expression }) => {
+                                                        root = *expression
+                                                    }
+                                                    _ => break,
+                                                }
+                                            }
+                                            let cid =
+                                                UnitExpressionId::new(inputs.source_unit, root);
+                                            inputs.typed.expression_falls_through(cid) == Some(true)
+                                                && inputs
+                                                    .typed
+                                                    .expression_type(cid)
+                                                    .and_then(|t| inputs.concrete(t))
+                                                    == Some(sty)
+                                                && matches!(
+                                                    ast.expressions()
+                                                        .get(root)
+                                                        .ok()
+                                                        .map(|n| n.payload()),
+                                                    Some(Expression::Literal(_) | Expression::Name)
+                                                )
+                                        }
+                                        None => cond_simple_bool(inputs, *expr),
+                                    }
+                                }
+                                _ => false,
+                            }));
+                    conds_ok
+                        && branch_tail(inputs, entry.body)
+                            .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    let id = UnitExpressionId::new(inputs.source_unit, expression);
+    inputs.typed.expression_falls_through(id) == Some(true)
+        && inputs
+            .typed
+            .expression_type(id)
+            .and_then(|t| inputs.concrete(t))
+            == Some(wrapper)
+        && control_ok(inputs, expression, wrapper, payload, 0)
 }
