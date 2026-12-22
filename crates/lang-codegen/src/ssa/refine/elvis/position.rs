@@ -7,7 +7,7 @@ use lang_frontend::{
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -54,7 +54,9 @@ fn statement_value(
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val, initializer, .. }
-                        if *initializer == expression || call_argument(inputs, *initializer, expression))
+                        if *initializer == expression
+                            || call_argument(inputs, *initializer, expression)
+                            || interpolation_operand(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -62,7 +64,11 @@ fn statement_value(
         }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
             Ok(Expression::Return {
                 value: Some(value), ..
-            }) => *value == expression || call_argument(inputs, *value, expression),
+            }) => {
+                *value == expression
+                    || call_argument(inputs, *value, expression)
+                    || interpolation_operand(inputs, *value, expression)
+            }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::If {
                 then_branch,
@@ -111,7 +117,9 @@ pub(super) fn call_argument(
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
     let Some(position) = arguments.iter().position(|actual| {
-        actual.value == expression || call_argument(inputs, actual.value, expression)
+        actual.value == expression
+            || call_argument(inputs, actual.value, expression)
+            || interpolation_operand(inputs, actual.value, expression)
     }) else {
         return false;
     };
@@ -148,6 +156,31 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// N03: `expression` is a `Format` operand of a string interpolation, or sits inside a
+/// call argument (or nested interpolation) inside one. Earlier interpolation parts have
+/// already finished lowering before this operand begins.
+pub(super) fn interpolation_operand(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let Some(parts) = inputs.typed.interpolation_plan(at(expr)) else {
+        return false;
+    };
+    parts.iter().any(|part| match *part {
+        UnitInterpolationPart::Format { operand, .. }
+            if operand.source_unit() == inputs.source_unit =>
+        {
+            let target = operand.expression();
+            target == expression
+                || call_argument(inputs, target, expression)
+                || interpolation_operand(inputs, target, expression)
+        }
+        _ => false,
+    })
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.

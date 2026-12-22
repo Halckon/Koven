@@ -312,12 +312,14 @@ impl Builder<'_, '_> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         let entry = JoinViews::capture(self);
         if !self.pending_views.is_empty()
-            || !self.temporaries.is_empty()
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
         {
             return Err(invalid());
         }
+        // Earlier operands (such as an earlier string interpolation segment) may
+        // still own temporaries waiting for the enclosing expression's drop point.
+        let outer_temporaries = std::mem::take(&mut self.temporaries);
         let owner = self.required(left)?.ok_or_else(invalid)?;
         // Grouping parentheses register the same owner under each group node.
         let aliases = self.temporaries.clone();
@@ -379,6 +381,7 @@ impl Builder<'_, '_> {
         }
         self.goto(join, span)?;
         self.enter(join);
+        self.temporaries = outer_temporaries;
         Ok(Lowered::Value(result))
     }
 }

@@ -187,3 +187,40 @@ missing
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_inside_string_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun maybeWord(flag: Boolean): String? = if (flag) { "hi" } else { null }
+
+fun fmt(x: Int?): String = "v=${x?.toString() ?: "none"}"
+
+fun main(): Unit {
+    val x: Int? = 1
+    val y: Int? = null
+    val a = "head"
+    val b = "tail"
+    println("v=${x?.toString() ?: "none"}")
+    println("v=${y?.toString() ?: "none"}")
+    println("v=${renderOpt(1) ?: "none"}")
+    println("v=${maybeWord(true) ?: "none"}")
+    val msg = "v=${x?.toString() ?: "none"}"
+    println(msg)
+    println(fmt(9))
+    println(fmt(null))
+    println("${a}-${renderOpt(3) ?: "none"}-${renderOpt(null) ?: "empty"}-${b}")
+}
+"#,
+        b"v=1
+v=none
+v=1
+v=hi
+v=1
+v=9
+v=none
+head-3-empty-tail
+",
+    );
+}

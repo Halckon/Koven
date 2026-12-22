@@ -818,7 +818,9 @@ pub(super) fn owned_call_temporary_join(
     let positioned = match inputs.body {
         RefineBody::Block(body) => top_level_value(inputs, body, expression),
         RefineBody::Expression(body) => {
-            ungroup(body) == Some(expression) || position::call_argument(inputs, body, expression)
+            ungroup(body) == Some(expression)
+                || position::call_argument(inputs, body, expression)
+                || position::interpolation_operand(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,
     };
