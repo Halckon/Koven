@@ -1281,3 +1281,4 @@
 - [SPEC-1189](1189-v1-non-null-copyable-value-class-when.md)：非空 Copyable `value class` 主体 `when` 结构等值匹配
 - [SPEC-1190](1190-v1-elvis-nullable-scalar-arguments.md)：Elvis 左侧直接调用支持可空 Copyable 标量形参与实参
 - [SPEC-1191](1191-v1-safe-scalar-to-string.md)：Copyable 标量 `?.toString()` 安全调用 lowering
+- [SPEC-1192](1192-v1-safe-string-clone.md)：`String?.clone()` 与非空 `String` 安全 `?.clone()` lowering
