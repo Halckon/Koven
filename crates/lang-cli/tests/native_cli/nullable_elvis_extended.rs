@@ -523,3 +523,26 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_nested_if_in_binary_and_ctor_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Point(val x: Int, val y: Int)
+
+fun ifInBin(x: Int?, b: Boolean, a: Int): Int = x ?: ((if (b) 1 else 2) + a)
+
+fun ifInCtor(p: Point?, b: Boolean, a: Int): Point = p ?: Point(if (b) a else 0, 1)
+
+fun main(): Unit {
+    if (ifInBin(null, true, 10) != 11 || ifInBin(null, false, 10) != 12) { error("ifInBin") }
+    if (ifInBin(5, true, 10) != 5) { error("ifInBinPresent") }
+    val p1 = ifInCtor(null, true, 7)
+    val p2 = ifInCtor(null, false, 7)
+    if (p1.x != 7 || p1.y != 1 || p2.x != 0 || p2.y != 1) { error("ifInCtor") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}

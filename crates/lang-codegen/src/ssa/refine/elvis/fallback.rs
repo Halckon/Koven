@@ -60,6 +60,7 @@ pub(super) fn copyable_construction_fallback(
             Ok(Expression::Call { .. }) => {
                 super::copyable_call_temporary(inputs, root, root, ty, false)
             }
+            Ok(Expression::If { .. }) => copyable_if_fallback(inputs, root, ty),
             _ => false,
         }
     };
@@ -263,6 +264,7 @@ pub(super) fn pure_scalar_binary_fallback(
             Some(Expression::Member { .. }) => {
                 copyable_field_projection_fallback(inputs, root, ty)
             }
+            Some(Expression::If { .. }) => copyable_if_fallback(inputs, root, ty),
             _ => false,
         }
     }
@@ -352,6 +354,7 @@ pub(super) fn pure_scalar_argument(
         }
         Some(Expression::Member { .. }) => copyable_field_projection_fallback(inputs, root, ty),
         Some(Expression::Binary { .. }) => pure_scalar_binary_fallback(inputs, root, ty),
+        Some(Expression::If { .. }) => copyable_if_fallback(inputs, root, ty),
         _ => false,
     }
 }
