@@ -54,7 +54,7 @@ fn statement_value(
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val, initializer, .. }
-                        if *initializer == expression || call_argument(inputs, *initializer, expression))
+                        if value_or_elvis_chain(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -62,7 +62,7 @@ fn statement_value(
         }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
             Ok(Expression::Return {
                 value: Some(value), ..
-            }) => *value == expression || call_argument(inputs, *value, expression),
+            }) => value_or_elvis_chain(inputs, *value, expression),
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::If {
                 then_branch,
@@ -85,6 +85,31 @@ fn statement_value(
         },
         _ => false,
     }
+}
+
+/// N03: 目标表达式是 `root` 本身、`root` 的准入调用实参，或外层 Elvis 右侧链中的一环
+/// （如 `f(a) ?: g(b) ?: "c"` 中内层的 `g(b) ?: "c"`）。
+pub(super) fn value_or_elvis_chain(
+    inputs: &RefineInputs<'_>,
+    mut root: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    for _ in 0..64 {
+        if root == expression || call_argument(inputs, root, expression) {
+            return true;
+        }
+        match ast.expressions().get(root).ok().map(|node| node.payload()) {
+            Some(Expression::Group { expression: inner }) => root = *inner,
+            Some(Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            }) => root = *right,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// SPEC-0964: `expression` is a positional, unmarked actual of a direct top-level or
