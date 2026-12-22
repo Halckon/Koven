@@ -59,7 +59,7 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn branch_value_equality(
+    pub(super) fn branch_value_equality(
         &mut self,
         plan: &ValueEquality,
         left: Slot,
@@ -206,11 +206,17 @@ impl Builder<'_, '_> {
             )?;
 
             self.block = Some(matched);
-            if !fields.is_empty() {
+            if fields
+                .iter()
+                .any(|(_, plan)| !matches!(plan, ValueEquality::Always))
+            {
                 // The positive tag tests on both owners dominate these payload reads.
                 let left_place = self.tagged_payload_place(left, variant, payload, span)?;
                 let right_place = self.tagged_payload_place(right, variant, payload, span)?;
                 for (field, (ty, plan)) in fields.iter().enumerate() {
+                    if matches!(plan, ValueEquality::Always) {
+                        continue;
+                    }
                     let ty = self.ssa_type(*ty, span)?;
                     let left_field = self.copy_tagged_payload_field(left_place, field, ty, span)?;
                     let right_field =

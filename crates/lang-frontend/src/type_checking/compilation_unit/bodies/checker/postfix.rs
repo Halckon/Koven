@@ -261,6 +261,26 @@ impl BodyChecker<'_> {
                                 | (NominalKind::Class, Copyability::MoveOnly)
                         ))
         );
+        let nullable_copyable_nominal_success = matches!(
+            types.get(success_type),
+            Some(UnitTypeKind::Nullable(inner))
+                if matches!(
+                    types.get(*inner),
+                    Some(UnitTypeKind::Nominal { declaration, arguments })
+                        if arguments.is_empty()
+                            && self.copyability_of(*inner) == Copyability::Copyable
+                            && self.signatures.declaration(*declaration)
+                                .and_then(|signature| signature.nominal())
+                                .is_some_and(|nominal| matches!(
+                                    nominal.kind(),
+                                    NominalKind::ValueClass | NominalKind::EnumClass
+                                ))
+                )
+        );
+        let nullable_scalar_error = matches!(
+            types.get(error_type),
+            Some(UnitTypeKind::Nullable(inner)) if builtin_scalar_payload(*inner)
+        );
         let closed_sequence_success =
             self.container_parts(success_type)
                 .is_some_and(|(_, element)| {
@@ -277,10 +297,11 @@ impl BodyChecker<'_> {
             || nullable_scalar_or_string_success
             || nullable_unit_with_int_or_string_error
             || nominal_success
+            || nullable_copyable_nominal_success
             || closed_sequence_success
             || nested_result_success
             || self.concrete_copyable_enum_success(success_type, declaration))
-            || !(builtin_payload(error_type) || nominal_error)
+            || !(builtin_payload(error_type) || nullable_scalar_error || nominal_error)
         {
             return None;
         }

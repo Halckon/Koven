@@ -592,3 +592,178 @@ fun main(): Unit {
         b"ok\n",
     );
 }
+
+#[test]
+fn copyable_enum_equality_compares_nullable_non_float_scalar_payloads() {
+    assert_both_native_entries(
+        r#"enum class Opt { Num(x: Int?), Flag(b: Boolean?), Sym(c: Char?), Wide(n: Long?), Empty }
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    if (!same(Opt.Num(7), Opt.Num(7)) || same(Opt.Num(7), Opt.Num(8))) { error("present Int") }
+    if (!same(Opt.Num(null), Opt.Num(null)) || same(Opt.Num(7), Opt.Num(null))) { error("null Int") }
+    if (!same(Opt.Flag(true), Opt.Flag(true)) || !different(Opt.Flag(true), Opt.Flag(null))) { error("Boolean?") }
+    if (!same(Opt.Sym('a'), Opt.Sym('a')) || same(Opt.Sym('a'), Opt.Sym('b'))) { error("Char?") }
+    if (!same(Opt.Wide(4294967297L), Opt.Wide(4294967297L)) ||
+        same(Opt.Wide(4294967297L), Opt.Wide(1L))) { error("Long?") }
+    if (same(Opt.Num(null), Opt.Flag(null)) || same(Opt.Num(null), Opt.Empty)) { error("tag") }
+    println("nullable scalar enum payloads")
+}
+"#,
+        b"nullable scalar enum payloads\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_compares_direct_range_payloads() {
+    assert_both_native_entries(
+        r#"enum class Span { Narrow(r: IntRange), Wide(r: LongRange), Empty }
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    if (!same(Span.Narrow(1..3), Span.Narrow(1..<4))) { error("normalized IntRange") }
+    if (!different(Span.Narrow(1..3), Span.Narrow(1..4))) { error("different IntRange") }
+    if (!same(Span.Wide(9L..<9L), Span.Wide(5L..<5L))) { error("empty LongRange") }
+    if (same(Span.Wide(1L..3L), Span.Wide(1L..4L))) { error("different LongRange") }
+    if (same(Span.Narrow(1..3), Span.Empty) || same(Span.Narrow(1..3), Span.Wide(1L..3L))) { error("tag") }
+    println("range enum payloads")
+}
+"#,
+        b"range enum payloads\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_compares_unit_payloads() {
+    assert_both_native_entries(
+        r#"enum class UnitPay { Empty, HasUnit(u: Unit), Pair(u: Unit, code: Int) }
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    val a = UnitPay.HasUnit(noop())
+    val b = UnitPay.HasUnit(noop())
+    if (a != b || !same(a, b) || different(a, b)) { error("Unit payload equality") }
+    if (same(a, UnitPay.Empty) || !different(a, UnitPay.Empty)) { error("tag") }
+    val p1 = UnitPay.Pair(noop(), 7)
+    val p2 = UnitPay.Pair(noop(), 7)
+    val p3 = UnitPay.Pair(noop(), 8)
+    if (!same(p1, p2) || same(p1, p3) || same(p1, a)) { error("Unit + Int payload") }
+    println("unit enum payloads")
+}
+"#,
+        b"unit enum payloads\n",
+    );
+}
+
+#[test]
+fn value_class_embedded_enum_equality_compares_unit_payloads() {
+    assert_both_native_entries(
+        r#"enum class UnitPay { Empty, HasUnit(u: Unit), Pair(u: Unit, code: Int) }
+value class BoxU(val p: UnitPay, val k: Int)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+
+fun main(): Unit {
+    val a = BoxU(UnitPay.HasUnit(noop()), 1)
+    val b = BoxU(UnitPay.HasUnit(noop()), 1)
+    if (a != b || !same(a, b) || different(a, b)) { error("embedded Unit payload equality") }
+    if (same(a, BoxU(UnitPay.Empty, 1)) || same(a, BoxU(UnitPay.HasUnit(noop()), 2))) { error("tag or sibling") }
+    val p1 = BoxU(UnitPay.Pair(noop(), 7), 3)
+    val p2 = BoxU(UnitPay.Pair(noop(), 7), 3)
+    val p3 = BoxU(UnitPay.Pair(noop(), 8), 3)
+    if (!same(p1, p2) || same(p1, p3)) { error("embedded Unit + Int payload") }
+    println("embedded unit enum payloads")
+}
+"#,
+        b"embedded unit enum payloads\n",
+    );
+}
+
+#[test]
+fn copyable_enum_equality_compares_nullable_scalar_and_float_payloads() {
+    assert_both_native_entries(
+        r#"enum class OptF { Num(x: Double?), Single(y: Float?), Tag(n: Int?), Empty }
+value class BoxOptF(val o: OptF, val k: Int)
+
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+fun nanFloat(zero: Float): Float = zero / zero
+
+fun main(): Unit {
+    if (!same(OptF.Num(0.0), OptF.Num(-0.0)) || OptF.Num(0.0) != OptF.Num(-0.0)) { error("Double -0.0") }
+    if (!same(OptF.Num(null), OptF.Num(null)) || same(OptF.Num(null), OptF.Num(0.0))) { error("Double null") }
+    if (same(OptF.Num(nanDouble(0.0)), OptF.Num(nanDouble(0.0))) || !different(OptF.Num(nanDouble(0.0)), OptF.Num(nanDouble(0.0)))) { error("Double NaN") }
+    if (!same(OptF.Single(0f), OptF.Single(-0f)) || same(OptF.Single(null), OptF.Single(0f))) { error("Float") }
+    if (same(OptF.Single(nanFloat(0f)), OptF.Single(nanFloat(0f)))) { error("Float NaN") }
+    if (!same(OptF.Tag(null), OptF.Tag(null)) || !same(OptF.Tag(7), OptF.Tag(7)) || same(OptF.Tag(null), OptF.Tag(7))) { error("Int?") }
+    if (same(OptF.Num(null), OptF.Empty) || same(OptF.Num(null), OptF.Tag(null))) { error("tag") }
+    val b1 = BoxOptF(OptF.Num(0.0), 1)
+    val b2 = BoxOptF(OptF.Num(-0.0), 1)
+    val b3 = BoxOptF(OptF.Num(null), 1)
+    if (!same(b1, b2) || same(b1, b3) || same(b1, BoxOptF(OptF.Num(0.0), 2))) { error("embedded") }
+    println("nullable enum payloads")
+}
+"#,
+        b"nullable enum payloads\n",
+    );
+}
+
+#[test]
+fn closed_generic_enum_equality_supports_unit_and_nullable_scalar_float_payloads() {
+    assert_both_native_entries(
+        r#"enum class Opt<T> { Some(value: T), Empty }
+value class WrapDouble(val opt: Opt<Double?>, val k: Int)
+value class WrapUnit(val opt: Opt<Unit>, val k: Int)
+
+fun noop() {}
+fun <T: Equatable> same(left: T, right: T): Boolean = left == right
+fun <T: Equatable> different(left: T, right: T): Boolean = left != right
+fun nanDouble(zero: Double): Double = zero / zero
+
+fun main(): Unit {
+    val dPos: Opt<Double?> = Opt.Some(0.0)
+    val dNeg: Opt<Double?> = Opt.Some(-0.0)
+    val dNull: Opt<Double?> = Opt.Some(null)
+    val dEmpty: Opt<Double?> = Opt.Empty
+    val dNan: Opt<Double?> = Opt.Some(nanDouble(0.0))
+    if (!same(dPos, dNeg) || dPos != dNeg) { error("Opt<Double?> signed zero") }
+    if (!same(dNull, dNull) || same(dNull, dPos) || same(dNull, dEmpty)) { error("Opt<Double?> null") }
+    if (same(dNan, dNan) || !different(dNan, dNan)) { error("Opt<Double?> NaN") }
+
+    val u1: Opt<Unit> = Opt.Some(noop())
+    val u2: Opt<Unit> = Opt.Some(noop())
+    val uEmpty: Opt<Unit> = Opt.Empty
+    if (!same(u1, u2) || same(u1, uEmpty)) { error("Opt<Unit>") }
+
+    val i1: Opt<Int?> = Opt.Some(7)
+    val i2: Opt<Int?> = Opt.Some(7)
+    val iNull: Opt<Int?> = Opt.Some(null)
+    val iNull2: Opt<Int?> = Opt.Some(null)
+    if (!same(i1, i2) || same(i1, iNull) || !same(iNull, iNull2)) { error("Opt<Int?>") }
+
+    val w1 = WrapDouble(Opt.Some(0.0), 1)
+    val w2 = WrapDouble(Opt.Some(-0.0), 1)
+    val w3 = WrapDouble(Opt.Some(null), 1)
+    if (!same(w1, w2) || same(w1, w3) || same(w1, WrapDouble(Opt.Some(0.0), 2))) { error("WrapDouble") }
+
+    val wu1 = WrapUnit(Opt.Some(noop()), 2)
+    val wu2 = WrapUnit(Opt.Some(noop()), 2)
+    val wuEmpty = WrapUnit(Opt.Empty, 2)
+    if (!same(wu1, wu2) || same(wu1, wuEmpty)) { error("WrapUnit") }
+
+    println("generic unit and nullable enum payloads")
+}
+"#,
+        b"generic unit and nullable enum payloads\n",
+    );
+}
