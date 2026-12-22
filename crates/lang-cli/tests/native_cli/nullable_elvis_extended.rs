@@ -434,3 +434,24 @@ ok
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_checked_conversion_in_binary_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun longConvArith(x: Long?, a: Int): Long = x ?: (a.toLong() + 1L)
+
+fun intConvLocal(x: Int?, b: Long): Int {
+    val local: Int? = x
+    return local ?: (b.toInt() * 2)
+}
+
+fun main(): Unit {
+    if (longConvArith(9L, 4) != 9L || longConvArith(null, 4) != 5L) { error("longConvArith") }
+    if (intConvLocal(7, 3L) != 7 || intConvLocal(null, 3L) != 6) { error("intConvLocal") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}

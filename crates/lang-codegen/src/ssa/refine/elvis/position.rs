@@ -704,6 +704,7 @@ pub(super) fn pure_scalar_binary_fallback(
             }
             Some(Expression::Call { .. }) => {
                 super::copyable_call_temporary(inputs, root, root, ty, false)
+                    || checked_scalar_conversion_fallback(inputs, root, ty)
             }
             Some(Expression::Member { .. }) => {
                 copyable_field_projection_fallback(inputs, root, ty)
