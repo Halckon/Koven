@@ -47,4 +47,32 @@ LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早�
 
 NET1 的 Linux fd 验收另见 [SPEC-0971](../../docs/archive/specs/0971-net1-tcp-stream.md)：26 份去重探针 × 双入口的严格 Linux 验收未签收，由 Socket 单列。macOS 行为检查、sanitizer 或软件包不能替代逐世代 fd 证据。
 
+## E2/E3 有界回归交付批次
+
+基线 `18935c3d`；代码候选 `fc3f4536cb8fd872f5f6a439e90728e8747cbb1c`（tree
+`dd6b1be73238de2c3da55b45f6a4a27b2d8bf875`，22 个变更路径）。只修复现行合同的有界组合，
+不扩大语义，不替代 [SPEC-0341](../../docs/specs/active/0341-shared-lowering-core.md) 退役验收。
+
+| 范围 | 本批边界和现行合同 |
+|---|---|
+| CF-01 互补分支资源清理 | 按 [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md) 保留真实两臂来源；仅处理可认证的一份同级源码内两条互补消费边，不放开任意跨源或多根。 |
+| BR-04 Map 字段借用 | 按 [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md) 和 [Guide 12](../../docs/guide/12-collections-destructuring.md)，直接 owned 字段可做已证明的 `requireValue` 词法借用；仍有效的借用阻止消费宿主（L0135），不开放一般字段投影。 |
+| 借用 String 打印后返回 Int | 保留经验证的 Borrow String 打印，后续只接纳当前 Borrow Int 形参的 Copyable 读取或现有窄 Int 字面量返回；见 [Guide 07](../../docs/guide/07-calls-lambdas-closures.md)、[Guide 10](../../docs/guide/10-ownership-borrowing-drop.md) 及 [SPEC-1186](../../docs/archive/specs/1186-v1-nullable-integer-when-range.md) 原样夹具。 |
+| 字面量 Array 循环提前返回 | 按 [Guide 06](../../docs/guide/06-blocks-control-flow.md) / [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md)，允许原样直接返回当前 Borrow Int 形参的 Copyable 值；保留既有退出清理及计算式负控，不扩大工厂路径。 |
+| SPEC-1194 可空枚举组合 | 按 [Guide 06](../../docs/guide/06-blocks-control-flow.md) 及 [SPEC-1194](../../docs/archive/specs/1194-v1-nullable-copyable-enum-when.md)，否定选择器未命中但载荷仍存在时保留载荷，正选择器只窄化已证明的 case；null、A、B(7) 输出 `-1 -1 7`。 |
+
+历史证据分树记账：`b06766d0` SSA **7/7**；`a49139a018` CLI **6/6**（CF-01 加三项对照，
+BR-04 原样正例单文件及 Project、新 L0135 负例单文件 `check`）；`be36a24af` SPEC-1194
+原生定向 **1/1**（单文件及 Project）。合流代码候选 `fc3f4536` 已独立静态复审，实际只复验
+SPEC-1194 原生选择器 **1/1**，单文件及 Project 输出精确匹配，stderr 为空；不把各历史候选
+结果相加为合流树通过，不据此声称 Project 实际路由。
+
+最终本地 Mac 验收：在 `fc3f4536` 精确代码树上使用全新独立构建目录，核实使用本候选
+`lang-frontend` 后，定向验证 **14/14**（SSA **7/7**、CF-01 / Map CLI **6/6**、
+SPEC-1194 **1/1**）。`cargo check --locked --workspace --all-targets` 通过；
+lang-frontend、lang-codegen、lang-cli 的 all-target Clippy（`-D warnings`）通过；
+全仓格式检查、diff 检查及 Rust 行数门禁均通过。最初共享缓存尝试在执行任何用例前报
+`E0599`，不计作验收证据。原生入口用例验证行为，未观测 Project 实际 lowering 路由；
+未运行双平台 CI、未推送，不代表全量或主干交付。
+
 每项记负责人、原始源码/选择器、候选 SHA、入口、路由、SSA 和原样行为，按证据分层核销。复用同合同证据，只有相关源码、实际入口或最终合流变化才补定向验证。未运行、失败或取消不能记通过。

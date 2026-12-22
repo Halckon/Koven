@@ -106,3 +106,7 @@ mod t1_exhaustive_tests {
         }
     }
 }
+
+#[cfg(kani)]
+#[path = "slots_kani.rs"]
+mod kani_proofs;

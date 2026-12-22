@@ -1,4 +1,4 @@
-# SPEC-1204：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级
+# SPEC-1221：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `ValueEquality::nominal` 与整数区间等值比较降级时 · **唯一真源**：本片范围与实测结果
 

@@ -12,7 +12,7 @@ pub(super) struct PeerExit {
     pub(super) carrier: OwnedValue,
 }
 
-fn same_generation(left: &OwnedValue, right: &OwnedValue) -> bool {
+pub(super) fn same_generation(left: &OwnedValue, right: &OwnedValue) -> bool {
     left == right
         && match (&left.indexed_generation, &right.indexed_generation) {
             (None, None) => true,

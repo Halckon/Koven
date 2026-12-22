@@ -325,7 +325,7 @@ fun main() {
     );
 }
 
-/// SPEC-1200 (L20)：Copyable 标量 Elvis 右侧支持纯标量算术回退表达式（含嵌套与一元负号，且仅在左侧为 null 时求值）。
+/// SPEC-1217 (L20)：Copyable 标量 Elvis 右侧支持纯标量算术回退表达式（含嵌套与一元负号，且仅在左侧为 null 时求值）。
 #[test]
 fn copyable_elvis_supports_scalar_binary_arithmetic_fallback() {
     super::assert_both_native_entries(
@@ -346,7 +346,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1201 (L20)：Copyable 标量 Elvis 右侧支持顶层一元正负号与整数位运算回退表达式。
+/// SPEC-1218 (L20)：Copyable 标量 Elvis 右侧支持顶层一元正负号与整数位运算回退表达式。
 #[test]
 fn copyable_elvis_supports_scalar_unary_and_bitwise_fallbacks() {
     super::assert_both_native_entries(
@@ -370,7 +370,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1202 (N03/L20)：`Boolean?` Elvis 右侧支持纯逻辑非、标量比较与逻辑与/或回退。
+/// SPEC-1219 (N03/L20)：`Boolean?` Elvis 右侧支持纯逻辑非、标量比较与逻辑与/或回退。
 #[test]
 fn nullable_boolean_elvis_supports_not_comparison_and_logical_fallbacks() {
     super::assert_both_native_entries(

@@ -574,7 +574,7 @@ pub(super) fn result_propagation_fallback(
     }
 }
 
-/// SPEC-1200 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
+/// SPEC-1217 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
 /// (e.g. `a.checkedDiv(b) ?: (a + 1)` or `x ?: (y * 2 - 1)`) without moving caller storage.
 pub(super) fn scalar_binary_fallback(
     inputs: &RefineInputs<'_>,
@@ -667,7 +667,7 @@ pub(super) fn scalar_binary_fallback(
     matches_root && operand_ok(inputs, expression, payload, 0)
 }
 
-/// SPEC-1202 (N03/L20)：允许纯布尔逻辑/比较表达式作为 `Boolean?` Elvis 右侧回退。
+/// SPEC-1219 (N03/L20)：允许纯布尔逻辑/比较表达式作为 `Boolean?` Elvis 右侧回退。
 pub(super) fn boolean_fallback(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,

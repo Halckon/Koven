@@ -1,4 +1,4 @@
-# SPEC-1203：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
+# SPEC-1220：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `ValueEquality::nominal` 与 `Unit` 的 `==` / `!=` 降级时 · **唯一真源**：本片范围与实测结果
 

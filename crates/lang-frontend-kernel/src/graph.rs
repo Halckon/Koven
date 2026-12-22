@@ -1,7 +1,7 @@
 //! 结构检查覆盖完整输入，可达拓扑序供后续分析合流使用。
 use crate::Failure;
 use crate::input::{
-    Argument, BlockId, Edge, Field, FieldPlace, Input, Mode, Op, Root, Span, TypeClass,
+    Argument, BlockId, Edge, Field, FieldPlace, Input, Local, Mode, Op, Root, Span, TypeClass,
 };
 use std::collections::VecDeque;
 
@@ -329,12 +329,7 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
         return Err(Failure::Invalid("invalid local type"));
     }
     // Exclusive 根可整值替换，Shared 根不可；Captured 根保留外层绑定可变性以区分 L0134 与 L0135。
-    if input.locals.iter().any(|local| match local.root {
-        Root::Owned => false,
-        Root::Exclusive => !local.mutable || local.scoped,
-        Root::Shared => local.mutable || local.scoped,
-        Root::Captured => local.scoped,
-    }) {
+    if input.locals.iter().any(|local| !valid_local_root(local)) {
         return Err(Failure::Invalid("根能力与可变性或寿命不符"));
     }
     if input
@@ -640,6 +635,19 @@ pub(crate) fn validated_dag_order(input: &Input) -> Result<Vec<BlockId>, Failure
     order.reverse();
     Ok(order)
 }
+
+pub(crate) fn valid_local_root(local: &Local) -> bool {
+    match local.root {
+        Root::Owned => true,
+        Root::Exclusive => local.mutable && !local.scoped,
+        Root::Shared => !local.mutable && !local.scoped,
+        Root::Captured => !local.scoped,
+    }
+}
+
+#[cfg(kani)]
+#[path = "graph_kani.rs"]
+mod kani_proofs;
 
 #[cfg(test)]
 mod tests {

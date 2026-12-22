@@ -85,7 +85,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1203 (L1)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较均按 `ValueEquality::Always` 降级，并按序求值两侧。
+/// SPEC-1220 (L1)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较均按 `ValueEquality::Always` 降级，并按序求值两侧。
 #[test]
 fn equatable_unit_equality_and_generic_bound_work() {
     super::assert_both_native_entries(
@@ -112,7 +112,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1204 (L1)：`IntRange` 与 `LongRange` 支持泛型 `<T : Equatable>` 与直接 `==` / `!=` 降级（含半开与空区间）。
+/// SPEC-1221 (L1)：`IntRange` 与 `LongRange` 支持泛型 `<T : Equatable>` 与直接 `==` / `!=` 降级（含半开与空区间）。
 #[test]
 fn equatable_integer_range_equality_and_generic_bound_work() {
     super::assert_both_native_entries(
