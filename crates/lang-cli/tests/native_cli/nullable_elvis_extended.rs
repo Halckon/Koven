@@ -455,3 +455,28 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_nominal_eq_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"enum class Color { Red, Blue }
+value class Id(val n: Int)
+
+fun eqColor(x: Boolean?, a: Color, b: Color): Boolean = x ?: (a == b)
+
+fun neColor(x: Boolean?, a: Color): Boolean = x ?: (a != Color.Blue)
+
+fun eqId(x: Boolean?, a: Id, b: Id): Boolean = x ?: (a == b)
+
+fun main(): Unit {
+    if (!eqColor(null, Color.Red, Color.Red) || eqColor(null, Color.Red, Color.Blue)) { error("eqColor") }
+    if (eqColor(false, Color.Red, Color.Red)) { error("eqColorPresent") }
+    if (!neColor(null, Color.Red) || neColor(null, Color.Blue)) { error("neColor") }
+    if (!eqId(null, Id(1), Id(1)) || eqId(null, Id(1), Id(2))) { error("eqId") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
