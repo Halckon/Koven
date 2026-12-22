@@ -100,12 +100,10 @@ struct PeerBirth {
     value: Option<OwnedValue>,
 }
 
-// Existing lowering still accepts at most one peer. Authenticate this
-// preparatory pair without publishing a MixedLoopPlan.
+// Two distinct same-frame spectators, in declaration order.
 struct OrderedLoopPeers<'a>([(&'a PeerBirth, &'a OwnedValue); 2]);
 
 impl OrderedLoopPeers<'_> {
-    #[cfg(test)]
     fn matches_lives(&self, actual: &[OwnedValue]) -> bool {
         let [older, younger] = actual else {
             return false;
@@ -223,9 +221,6 @@ impl Watch {
             if expression(*split).is_some() {
                 (*split, tail, Some(second_birth), None)
             } else {
-                if !cfg!(test) {
-                    return None;
-                }
                 let [control, tail @ ..] = tail else {
                     return None;
                 };
@@ -262,7 +257,7 @@ impl Watch {
                     Some((rank, retained_callback::find_site(checker, arms, birth.0)?))
                 });
                 let (carrier_rank, site) = sites.next()?;
-                if sites.next().is_some() {
+                if carrier_rank != 1 || sites.next().is_some() {
                     return None;
                 }
                 let mut peers = births
@@ -406,8 +401,7 @@ impl Watch {
         Some(OrderedLoopPeers([(older, values[0]), (younger, values[1])]))
     }
 
-    /// Observation only: both spectator births must be authenticated in
-    /// this frame. Planner rows are in reverse lexical declaration order.
+    /// Both spectator births must belong to this same iteration frame.
     fn two_peer_rows(
         &self,
         point: PlannerDropPoint,
@@ -426,7 +420,6 @@ impl Watch {
     }
 
     fn callback_values<'a>(&self, state: &'a ValueState) -> Option<&'a OwnedValue> {
-        #[cfg(test)]
         if let Some(younger) = &self.second_peer {
             let older = self.peer.as_ref()?;
             let [first, carrier, third] = state.values.as_slice() else {
@@ -496,7 +489,6 @@ impl Watch {
             self.root,
             None,
         );
-        #[cfg(test)]
         if self.second_peer.is_some() {
             self.callback_retained = callback
                 && self.edge.as_ref().is_some_and(|candidate| {
@@ -607,27 +599,23 @@ impl Watch {
         });
     }
 
-    #[cfg(test)]
-    fn three_root_receipt(
+    fn same_round_peers(
         &self,
         checker: &Checker<'_>,
-        backedge: &ValueState,
+        edges: &mixed_cleanup::AuthenticatedCleanupEdges,
+        unaffected: &[OwnedValue],
         body_facts: &[PlannerDropFact],
-        deferred: &[UnitOwnershipDeferredFact],
-    ) -> Option<ThreeRootReceipt> {
+    ) -> Option<crate::ownership_checking::MixedLoopSameRoundPeers> {
+        use crate::ownership_checking::{MixedLoopPeerBirth, MixedLoopSameRoundPeers};
+
         let peers = self.ordered_loop_peers()?;
-        let [(older, older_value), (younger, younger_value)] = peers.0;
+        let [(older, _), (younger, _)] = peers.0;
         let carrier = self.callback_birth.as_ref()?;
         let transfer = self.observed.as_ref()?;
-        let edge = self.edge.as_ref()?;
         let callback = &self.callback.as_ref()?.receipt;
-        let mixed_cleanup::AuthenticatedCleanupEdges {
-            split,
-            points: [natural_point, explicit_point],
-            facts: [natural, explicit],
-        } = mixed_cleanup::AuthenticatedCleanupEdges::observe(
-            self, edge, backedge, body_facts, deferred,
-        )?;
+        let split = &edges.split;
+        let [natural_point, explicit_point] = edges.points;
+        let [natural, explicit] = &edges.facts;
         if transfer.guard.role != TransferExit::Continue
             || !transfer.post_edge_empty
             || self.callback_ambiguous
@@ -636,7 +624,7 @@ impl Watch {
             || callback.birth != self.formed
             || callback.frame != self.frame
             || !retained_callback::same_live_value(&split.retained, carrier)
-            || !peers.matches_lives(&edge.unaffected)
+            || !peers.matches_lives(unaffected)
             || carrier.symbol != self.root
             || carrier.scope_depth != self.frame
             || carrier.origin != carrier.declaration
@@ -659,24 +647,36 @@ impl Watch {
         }
         let retirement = mixed_cleanup::CheckedPeerExitPair::authenticate(
             [natural_point, explicit_point],
-            [&natural, &explicit],
+            [natural, explicit],
             peers.drop_order(),
         )?;
-        Some(ThreeRootReceipt {
-            frame: self.frame,
-            births: [
-                (older.root, older.formation, older_value.scope_depth),
-                (carrier.symbol, self.formed, carrier.scope_depth),
-                (younger.root, younger.formation, younger_value.scope_depth),
-            ],
-            caller: self.callable,
-            split: (split.control, 1 - split.absent_arm),
-            body: UnitStatementId::new(checker.source_unit, self.body),
-            points: [natural_point, explicit_point]
-                .map(|point| point.into_unit(checker.source_unit)),
-            rows: retirement.unit_rows(checker.source_unit),
-            planner_rows: retirement.planner_rows(),
-        })
+        let source = checker.source_unit;
+        let rows = retirement.unit_rows(source);
+        #[cfg(test)]
+        if tests::observing_three() {
+            tests::assert_same_round_replay_guards(self, checker, edges, unaffected, body_facts);
+            tests::observe_three(ThreeRootReceipt {
+                frame: self.frame,
+                births: [
+                    (older.root, older.formation, self.frame),
+                    (carrier.symbol, self.formed, carrier.scope_depth),
+                    (younger.root, younger.formation, self.frame),
+                ],
+                caller: self.callable,
+                split: (split.control, 1 - split.absent_arm),
+                body: UnitStatementId::new(checker.source_unit, self.body),
+                points: [natural_point, explicit_point]
+                    .map(|point| point.into_unit(checker.source_unit)),
+                rows,
+                planner_rows: retirement.planner_rows(),
+            });
+        }
+        Some(MixedLoopSameRoundPeers::new(
+            self.frame,
+            [older, younger]
+                .map(|peer| MixedLoopPeerBirth::new(peer.root, peer.formation, peer.marker)),
+            rows,
+        ))
     }
 
     fn mixed_plan(
@@ -689,16 +689,6 @@ impl Watch {
         UnitOwnershipDeferredFact,
         crate::ownership_checking::MixedLoopPlan,
     )> {
-        if self.second_peer.is_some() {
-            // No production receipt until split, liveness and Refine consumers
-            // support all three roots. Observe both real cleanup points only.
-            #[cfg(test)]
-            if let Some(receipt) = self.three_root_receipt(checker, backedge, body_facts, deferred)
-            {
-                tests::observe_three(receipt);
-            }
-            return None;
-        }
         mixed_cleanup::PendingCleanupPair::seal(
             self,
             checker,
@@ -720,7 +710,9 @@ impl Watch {
         let edge = self.edge.as_ref()?;
         let cleanup = PlannerDropPoint::AfterStatement(self.body);
         #[cfg(test)]
-        tests::observe(&self, checker, edge, backedge, body_facts, deferred);
+        if self.second_peer.is_none() {
+            tests::observe(&self, checker, edge, backedge, body_facts, deferred);
+        }
         // Do not let a zero-drop explicit transfer masquerade as the only
         // natural backedge. A mixed receipt must validate all observed points.
         if self.callback_retained || self.peer.is_some() {

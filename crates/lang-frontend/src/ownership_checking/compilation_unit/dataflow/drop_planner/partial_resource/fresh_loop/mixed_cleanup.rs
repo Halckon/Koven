@@ -20,6 +20,7 @@ pub(super) struct PendingCleanupPair {
     pub(super) explicit: PendingCarrierDrop,
     // The exact peer retirement on each authored edge, in natural/continue order.
     peer_retirements: Option<CheckedPeerExitPair<1>>,
+    same_round_peers: Option<crate::ownership_checking::MixedLoopSameRoundPeers>,
 }
 
 /// Authenticate every ordinary lexical retirement in planner order. Each
@@ -49,7 +50,7 @@ pub(super) struct PeerRetirementKey {
 
 /// Natural and authored explicit exits in that order; peer columns are in
 /// actual destruction order. One peer can project to the old public plan.
-/// Two peers are currently retained only by the bounded observation.
+/// Two peers keep their full source identities and both row arrays.
 #[derive(Debug)]
 pub(super) struct CheckedPeerExitPair<const N: usize> {
     keys: [PeerRetirementKey; N],
@@ -83,7 +84,6 @@ impl<const N: usize> CheckedPeerExitPair<N> {
         self.rows
     }
 
-    #[cfg(test)]
     pub(super) fn unit_rows(
         &self,
         source: crate::name_resolution::SourceUnitId,
@@ -180,7 +180,8 @@ impl PendingCleanupPair {
     )> {
         use crate::ownership_checking::{MixedLoopPlan, MixedLoopTransfer};
 
-        if (self.peer_retirements.is_some() != watch.peer.is_some())
+        if (self.peer_retirements.is_some() || self.same_round_peers.is_some())
+            != watch.peer.is_some()
             || self.natural.root != self.explicit.root
             || self.natural.carrier_split != self.explicit.carrier_split
             || self.natural.retained_arm != self.explicit.retained_arm
@@ -204,8 +205,12 @@ impl PendingCleanupPair {
                 .collect()
         });
         let moved = self.split.transferred;
-        let ordered_peer = match (self.peer_retirements, watch.peer.as_ref()) {
-            (Some(pair), Some(peer))
+        let ordered_peer = match (
+            self.peer_retirements,
+            watch.peer.as_ref(),
+            self.same_round_peers.is_some(),
+        ) {
+            (Some(pair), Some(peer), false)
                 if watch.callback_retained && guard.role == TransferExit::Continue =>
             {
                 let [key] = pair.keys;
@@ -229,7 +234,7 @@ impl PendingCleanupPair {
                     rows.map(|row| row.into_unit(source)),
                 ))
             }
-            (None, None) => None,
+            (None, None, false) | (None, Some(_), true) => None,
             _ => return None,
         };
         Some((
@@ -257,6 +262,7 @@ impl PendingCleanupPair {
                 points: [self.natural.point, self.explicit.point],
                 actions,
                 ordered_peer,
+                same_round_peers: self.same_round_peers,
                 retained_callback: if watch.callback_retained {
                     Some(watch.callback.as_ref()?.receipt.clone())
                 } else {
@@ -275,43 +281,51 @@ impl PendingCleanupPair {
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<Self> {
         let unaffected = &split.unaffected;
+        let edges =
+            AuthenticatedCleanupEdges::observe(watch, split, backedge, body_facts, deferred)?;
+        let same_round_peers = if watch.second_peer.is_some() {
+            Some(watch.same_round_peers(checker, &edges, unaffected, body_facts)?)
+        } else {
+            None
+        };
         let AuthenticatedCleanupEdges {
             split,
             points: [natural, explicit],
             facts: [natural_facts, explicit_facts],
-        } = AuthenticatedCleanupEdges::observe(watch, split, backedge, body_facts, deferred)?;
+        } = edges;
         let transfer = watch.observed.as_ref()?;
-        let peer_retirements = if let Some(peer) = &watch.peer {
-            let expected = peer.value.as_ref()?;
-            let [actual] = unaffected.as_slice() else {
-                return None;
+        let peer_retirements =
+            if let Some(peer) = watch.peer.as_ref().filter(|_| same_round_peers.is_none()) {
+                let expected = peer.value.as_ref()?;
+                let [actual] = unaffected.as_slice() else {
+                    return None;
+                };
+                if !watch.callback_retained
+                    || !transfer.post_edge_empty
+                    || !super::retained_callback::same_live_value(actual, expected)
+                    || expected.declaration.source_id() != split.retained.declaration.source_id()
+                    || expected.declaration.start() == split.retained.declaration.start()
+                    || (expected.declaration.start() < split.retained.declaration.start())
+                        != peer.precedes_carrier
+                    || body_facts.iter().any(|fact| {
+                        fact.target() == PlannerDropTarget::Named(peer.root)
+                            && ![natural, explicit].contains(&fact.point())
+                    })
+                {
+                    return None;
+                }
+                Some(CheckedPeerExitPair::authenticate(
+                    [natural, explicit],
+                    [&natural_facts, &explicit_facts],
+                    [PeerRetirementKey {
+                        root: peer.root,
+                        formation: peer.formation,
+                        origin: expected.origin,
+                    }],
+                )?)
+            } else {
+                None
             };
-            if !watch.callback_retained
-                || !transfer.post_edge_empty
-                || !super::retained_callback::same_live_value(actual, expected)
-                || expected.declaration.source_id() != split.retained.declaration.source_id()
-                || expected.declaration.start() == split.retained.declaration.start()
-                || (expected.declaration.start() < split.retained.declaration.start())
-                    != peer.precedes_carrier
-                || body_facts.iter().any(|fact| {
-                    fact.target() == PlannerDropTarget::Named(peer.root)
-                        && ![natural, explicit].contains(&fact.point())
-                })
-            {
-                return None;
-            }
-            Some(CheckedPeerExitPair::authenticate(
-                [natural, explicit],
-                [&natural_facts, &explicit_facts],
-                [PeerRetirementKey {
-                    root: peer.root,
-                    formation: peer.formation,
-                    origin: expected.origin,
-                }],
-            )?)
-        } else {
-            None
-        };
         let retire = |point: PlannerDropPoint, ordinary| PendingCarrierDrop {
             point: point.into_unit(checker.source_unit),
             root: watch.root,
@@ -332,6 +346,7 @@ impl PendingCleanupPair {
             natural,
             explicit,
             peer_retirements,
+            same_round_peers,
         })
     }
 }

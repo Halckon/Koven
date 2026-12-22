@@ -349,6 +349,40 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+pub(super) fn observing_three() -> bool {
+    THREE_ROOT_CAPTURE.with(|slot| slot.borrow().is_some())
+}
+
+pub(super) fn assert_same_round_replay_guards(
+    watch: &Watch,
+    checker: &Checker<'_>,
+    edges: &mixed_cleanup::AuthenticatedCleanupEdges,
+    unaffected: &[OwnedValue],
+    body_facts: &[PlannerDropFact],
+) {
+    // Keep the exact authenticated planner transaction and rows; replace only
+    // the supposedly unaffected live value or its generation.
+    let capture = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None));
+    let outside = unaffected[1].symbol;
+    let mut impostor = unaffected.to_vec();
+    impostor[0].symbol = outside;
+    assert!(
+        watch
+            .same_round_peers(checker, edges, &impostor, body_facts)
+            .is_none(),
+        "same-type duplicate binding cannot stand in for the older birth"
+    );
+    let mut replaced_generation = unaffected.to_vec();
+    replaced_generation[1].indexed_generation = Some(std::sync::Arc::new(()));
+    assert!(
+        watch
+            .same_round_peers(checker, edges, &replaced_generation, body_facts)
+            .is_none(),
+        "same binding/span cannot stand in for another generation"
+    );
+    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(capture).is_none()));
+}
+
 pub(super) fn observe_three(receipt: ThreeRootReceipt) {
     THREE_ROOT_CAPTURE.with(|slot| {
         if let Some(rows) = slot.borrow_mut().as_mut() {
@@ -358,14 +392,11 @@ pub(super) fn observe_three(receipt: ThreeRootReceipt) {
 }
 
 #[test]
-fn three_same_round_roots_observe_both_actual_exits_without_publishing() {
-    const PENDING: &str = include_str!(
-        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
+fn three_same_round_roots_seal_both_actual_exits_without_ordinary_admission() {
+    const EXACT: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
     );
-    assert_eq!(PENDING.matches("i >= 3").count(), 1);
-    // Keep the observer within the existing equality guard shape.
-    let source = PENDING.replace("i >= 3", "i == 3");
-    let fixture = Fixture::standard_source("lp01-three-roots.ko", &source, true);
+    let fixture = Fixture::standard_source("lp01-three-roots.ko", EXACT, true);
     let inputs = fixture.inputs();
     let final_types = crate::type_checking::complete_compilation_unit_types(
         &fixture.sources,
@@ -388,10 +419,13 @@ fn three_same_round_roots_observe_both_actual_exits_without_publishing() {
     .unwrap();
     let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
     assert!(owned.diagnostics().is_empty());
-    assert!(
-        proof.is_none(),
-        "observation must not publish a production proof"
-    );
+    let proof = proof.expect("exact same-round plan is sealed");
+    assert!(proof.matches_ownership(&owned));
+    let plan = proof
+        .validated_plan(&fixture.typed, &final_types, &owned)
+        .unwrap();
+    let peers = plan.same_round_peers().expect("bounded spectator payload");
+    assert!(plan.ordered_peer.is_none());
     let [
         ThreeRootReceipt {
             frame,
@@ -407,6 +441,20 @@ fn three_same_round_roots_observe_both_actual_exits_without_publishing() {
     else {
         panic!("expected one authenticated three-root observation: {rows:?}");
     };
+    assert_eq!(peers.frame(), *frame);
+    assert_eq!(peers.natural_drops(), natural);
+    assert_eq!(peers.continue_drops(), explicit);
+    for (peer, (symbol, formation, _)) in peers.births().iter().zip([births[0], births[2]]) {
+        assert_eq!(peer.symbol(), symbol);
+        assert_eq!(peer.formation(), formation);
+        assert_eq!(
+            peer.declaration(),
+            fixture.names.names().source_units()[symbol.source_unit().index()]
+                .resolution()
+                .symbols()[symbol.symbol().index()]
+            .span()
+        );
+    }
     let older = fixture.local(0, "older");
     let younger = fixture.local(0, "peer");
     let birth = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
@@ -544,6 +592,10 @@ fn three_same_round_roots_observe_both_actual_exits_without_publishing() {
             .is_none()
         );
     }
+    assert!(
+        owned.validate().is_err(),
+        "sealed evidence is not ordinary admission"
+    );
 }
 
 #[test]
@@ -626,7 +678,7 @@ fn an_outer_owner_is_not_a_third_same_round_resource() {
     .unwrap()
     .to_owned_receipt();
     THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
-    let (owned, _) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+    let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
         &fixture.sources,
         &inputs,
         &fixture.names,
@@ -636,6 +688,7 @@ fn an_outer_owner_is_not_a_third_same_round_resource() {
     )
     .unwrap();
     let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    assert!(proof.is_none());
     assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
     assert!(
         rows.is_empty(),

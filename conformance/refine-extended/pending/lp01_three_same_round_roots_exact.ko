@@ -1,0 +1,23 @@
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own incoming: Guard): Unit { println("transfer") }
+fun show(item: Guard): Unit { println("callback"); println(item.label) }
+fun once(action: () -> Unit): Unit { val used = action() }
+fun work(outside: Guard): Unit {
+    var i = 0
+    var take = false
+    while (i < 4) {
+        val older = Guard("older ${i}")
+        val item = Guard("drop ${i}")
+        val peer = Guard("peer ${i}")
+        if (take) { sink(item) } else { once({ show(item) }) }
+        take = !take
+        i = i + 1
+        if (i == 3) { println("jump"); continue }
+        println("fallthrough")
+    }
+    println("done")
+}
+fun main(): Unit {
+    val outside = Guard("outside")
+    work(outside)
+}
