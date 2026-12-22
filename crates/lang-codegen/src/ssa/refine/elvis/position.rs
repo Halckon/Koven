@@ -802,6 +802,70 @@ pub(super) fn pure_scalar_argument(
     }
 }
 
+/// N03: Copyable Elvis 右侧允许纯条件 `if` 表达式回退（如 `if (b) 1 else 2` 或 `if (b) (a + 1) else (a - 1)`），
+/// 条件与两个分支均须为 fall-through 的纯 Copyable 标量/字段/二元表达式，不含副作用或控制流转移。
+pub(super) fn copyable_if_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    use lang_frontend::type_checking::BuiltinType;
+    if inputs.typed.copyability(payload) != Copyability::Copyable {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Expression::If {
+        condition,
+        then_branch,
+        else_branch: Some(else_branch),
+        ..
+    } = (match ast.expressions().get(source).ok().map(|n| n.payload()) {
+        Some(payload) => payload,
+        None => return false,
+    })
+    else {
+        return false;
+    };
+    let Some(cond_ty) = inputs
+        .typed
+        .expression_type(at(*condition))
+        .and_then(|t| inputs.concrete(t))
+    else {
+        return false;
+    };
+    if inputs.typed.types().get(cond_ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+        || inputs.typed.expression_falls_through(at(*condition)) != Some(true)
+        || !pure_scalar_argument(inputs, *condition, cond_ty)
+    {
+        return false;
+    }
+    let branch_ok = |stmt: StatementId| -> bool {
+        let inner = match ast.statements().get(stmt).ok().map(|n| n.payload()) {
+            Some(Statement::Block { elements } | Statement::ControlBody { elements }) => {
+                let [only] = elements.as_slice() else {
+                    return false;
+                };
+                match ast.statements().get(*only).ok().map(|n| n.payload()) {
+                    Some(Statement::Expression { expression }) => *expression,
+                    _ => return false,
+                }
+            }
+            Some(Statement::Expression { expression }) => *expression,
+            _ => return false,
+        };
+        inputs.typed.expression_falls_through(at(inner)) == Some(true)
+            && inputs
+                .typed
+                .expression_type(at(inner))
+                .and_then(|t| inputs.concrete(t))
+                == Some(payload)
+            && (pure_scalar_argument(inputs, inner, payload)
+                || copyable_if_fallback(inputs, inner, payload))
+    };
+    branch_ok(*then_branch) && branch_ok(*else_branch)
+}
+
 /// N03: 任意 Copyable 可空左侧配发散右侧（`return` / `break` / `continue` / `error(...)`）。
 pub(super) fn copyable_diverging_elvis(
     inputs: &RefineInputs<'_>,

@@ -499,3 +499,27 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_pure_if_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun ifLit(x: Int?, b: Boolean): Int = x ?: if (b) 1 else 2
+
+fun ifArith(x: Int?, a: Int, b: Boolean): Int = x ?: if (b) (a + 1) else (a - 1)
+
+fun ifLocal(x: Int?, a: Int, b: Boolean): Int {
+    val local: Int? = x
+    return local ?: if (b && a > 0) a * 2 else -1
+}
+
+fun main(): Unit {
+    if (ifLit(null, true) != 1 || ifLit(null, false) != 2 || ifLit(9, true) != 9) { error("ifLit") }
+    if (ifArith(null, 5, true) != 6 || ifArith(null, 5, false) != 4) { error("ifArith") }
+    if (ifLocal(null, 3, true) != 6 || ifLocal(null, 0, true) != -1 || ifLocal(8, 3, true) != 8) { error("ifLocal") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
