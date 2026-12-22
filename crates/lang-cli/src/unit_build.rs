@@ -385,18 +385,17 @@ fn check_typed_unit_once<'a>(
     type_environment: &TypeEnvironment,
     typed: lang_frontend::type_checking::CompilationUnitTypes,
     intake: ResourceIntake<'_>,
-    shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
+    mut shadow: Option<&mut crate::ownership_shadow::ShadowSlot>,
     retry_display: bool,
 ) -> Result<CheckedAttempt<'a>, UnitBuildError> {
-    // 先清空上次（display completion 前）的结果：本次在所有权检查前失败或走常量分支时报告为
-    // 未对照，而不是沿用已被替换的结果。
-    let shadow = shadow.inspect(|slot| slot.clear());
+    // 先清空上次的结果，避免本次在所有权检查前失败或走常量分支时沿用旧结果。
+    if let Some(slot) = shadow.as_deref_mut() {
+        slot.clear();
+    }
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     if !typed.diagnostics().is_empty() {
-        // SPEC-0890：调用实参内未知成员等 deferred 根因只在 final admission 报出（如 L0080）。
-        // 已有主体诊断时仍运行该门，报告主体诊断与门新增的独立根因；门本身无法在 poisoned
-        // 主体上完成时，回退为原主体诊断，不把内部错误暴露给用户。
+        // SPEC-0890：已有主体诊断时仍运行 final admission 以报告新增根因；无法完成时回退原诊断。
         let diagnostics = match complete_compilation_unit_types(
             sources,
             &inputs,

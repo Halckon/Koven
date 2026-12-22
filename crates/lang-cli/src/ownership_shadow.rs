@@ -235,8 +235,8 @@ pub(crate) fn record_k02(
     slot: &mut ShadowSlot,
     sources: &SourceMap,
     inputs: &[lang_frontend::name_resolution::SourceUnitInput<'_>],
-    names: &lang_frontend::name_resolution::UnitNameTable,
-    types: &lang_frontend::type_checking::UnitTypeTable,
+    names: &lang_frontend::name_resolution::CompilationUnitNames,
+    types: &lang_frontend::type_checking::CompilationUnitTypes,
     user: &[SourceId],
     owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
 ) {
