@@ -89,4 +89,43 @@ theorem lending_gen_restores_advance_and_drop_when_dead :
     allowLendingGenAdvance false = true ∧ allowLendingGenDrop false = true := by
   exact ⟨rfl, rfl⟩
 
+-- ============================================================================
+-- Theorem 8–15: Strict-order laws for LIFO cleanup & exact yield characterizations
+-- ============================================================================
+
+theorem dropsBefore_irrefl (i : Nat) : ¬dropsBefore i i := by
+  unfold dropsBefore
+  omega
+
+theorem dropsBefore_asymm (i j : Nat) (h : dropsBefore i j) : ¬dropsBefore j i := by
+  unfold dropsBefore at h ⊢
+  omega
+
+theorem dropsBefore_trans (i j k : Nat)
+    (hij : dropsBefore i j) (hjk : dropsBefore j k) : dropsBefore i k := by
+  unfold dropsBefore at hij hjk ⊢
+  omega
+
+theorem scopeCleanupSafe_irrefl (i : Nat) : scopeCleanupSafe i i = false := by
+  simp [scopeCleanupSafe]
+
+theorem scopeCleanupSafe_trans (i j k : Nat)
+    (hij : scopeCleanupSafe i j = true) (hjk : scopeCleanupSafe j k = true) :
+    scopeCleanupSafe i k = true := by
+  simp [scopeCleanupSafe] at hij hjk ⊢
+  omega
+
+theorem allowYieldSite_iff (inSusp inDeinit : Bool) :
+    allowYieldSite inSusp inDeinit = true ↔ inSusp = true ∧ inDeinit = false := by
+  cases inSusp <;> cases inDeinit <;> simp [allowYieldSite]
+
+theorem allowYieldOrigin_iff (o : YieldOrigin) :
+    allowYieldOrigin o = true ↔ ∃ pid, o = .declaredSource pid := by
+  cases o with
+  | frameLocal _ => simp [allowYieldOrigin]
+  | declaredSource pid => simp [allowYieldOrigin]
+
+theorem lending_gen_advance_eq_drop (live : Bool) :
+    allowLendingGenAdvance live = allowLendingGenDrop live := rfl
+
 end V2Kb8StructuredScopeAndGenerator
