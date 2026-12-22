@@ -1282,3 +1282,4 @@
 - [SPEC-1196](1196-v1-non-null-string-when-literal-concat.md)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接比较候选
 - [SPEC-1197](1197-v1-nullable-string-when-arm-narrowing.md)：可空 `String?` `when` 在 `null` 之后的非空比较分支内窄化借用给普通调用
 - [SPEC-1198](1198-v1-nullable-string-when-literal-concat.md)：可空 `String?` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1199](1199-v1-mutating-map-value-class-return.md)：同步可变捕获 `map` 支持可复制纯标量 `value class` 返回值与 `List<T>` 生成
