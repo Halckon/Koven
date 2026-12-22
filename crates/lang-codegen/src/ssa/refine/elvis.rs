@@ -210,7 +210,7 @@ pub(super) fn copyable_value_join(
             .integer_operation(at(source))
             .is_some_and(|op| {
                 op.expression() == at(source)
-                    && op.kind().has_nullable_result()
+                    && (op.kind().has_nullable_result() || op.safe())
                     && inputs.concrete(op.result_type()) == Some(wrapper)
             });
     if nullable_operation && !inputs.typed.expression_falls_through(at(left))? {
@@ -283,29 +283,17 @@ pub(super) fn copyable_value_join(
                     && signed_ok)
                     .then_some(payload);
             }
-            // Only follow the returned value's Elvis chain, never a nested
-            // argument, initializer or arithmetic operand.
-            let mut tail = ungroup(position::direct_return_value(inputs)?)?;
-            while tail != expression {
-                let Expression::Binary {
-                    operator: BinaryOperator::Elvis,
-                    right,
-                    ..
-                } = ast.expressions().get(tail).ok()?.payload()
-                else {
-                    return None;
-                };
-                tail = ungroup(*right)?;
-            }
-            if inputs.return_type != payload
-                || !inputs
-                    .parameters
-                    .iter()
-                    .zip(&inputs.modes)
-                    .any(|(parameter, mode)| {
-                        parameter == symbol
-                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                    })
+            // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
+            // general expression positions (initializers, arguments, arithmetic),
+            // not only as the tail of a direct return expression.
+            if !inputs
+                .parameters
+                .iter()
+                .zip(&inputs.modes)
+                .any(|(parameter, mode)| {
+                    parameter == symbol
+                        && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+                })
             {
                 return None;
             }
@@ -731,9 +719,6 @@ pub(super) fn named_owned_parameter_join(
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<(UnitSymbolId, UnitTypeId)> {
-    let RefineBody::Block(body) = inputs.body else {
-        return None;
-    };
     if inputs.receiver.is_some()
         || inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -745,7 +730,15 @@ pub(super) fn named_owned_parameter_join(
     let ast = inputs.parsed.ast();
     let types = inputs.typed.types();
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    if !top_level_value(inputs, body, expression) {
+    let positioned = match inputs.body {
+        RefineBody::Block(body) => top_level_value(inputs, body, expression),
+        RefineBody::Expression(body) => {
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, body, inputs.span).ok()
+                == Some(expression)
+        }
+        RefineBody::Lambda(_) => false,
+    };
+    if !positioned {
         return None;
     }
     let operand = ast.expressions().get(left).ok()?;

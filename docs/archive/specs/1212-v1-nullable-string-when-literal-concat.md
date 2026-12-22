@@ -1,18 +1,18 @@
-# SPEC-1198：可空字符串 when 支持纯字面量拼接候选
+# SPEC-1212：可空字符串 when 支持纯字面量拼接候选
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对可空 String? 主体 when 中纯字面量 `+` 拼接比较候选的清理与 lowering 时 · **唯一真源**：本片范围与实测结果
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | 分支基点 `e7252f5cf`（[SPEC-1197](1197-v1-nullable-string-when-arm-narrowing.md)），代码提交 `713903e53` |
+| 基点 | 分支基点 `e7252f5cf`（[SPEC-1211](1211-v1-nullable-string-when-arm-narrowing.md)），代码提交 `713903e53` |
 | 所属 Phase | 2、3、4 |
 | 路线图 | [N02](../../roadmap/by-stage.md) |
 | 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 09](../../guide/09-nullability-errors.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md) |
 
 ## 目标与边界
 
-将 [SPEC-1196](1196-v1-non-null-string-when-literal-concat.md) 的递归纯文本字面量 `+` 拼接比较候选规则对称扩展到可空 `String?` 主体的 `when` 表达式，使其可与 `null`、共享 `String` 形参及 `null` 之后的非空分支窄化混用。
+将 [SPEC-1210](1210-v1-non-null-string-when-literal-concat.md) 的递归纯文本字面量 `+` 拼接比较候选规则对称扩展到可空 `String?` 主体的 `when` 表达式，使其可与 `null`、共享 `String` 形参及 `null` 之后的非空分支窄化混用。
 
 - `crates/lang-frontend/src/ownership_checking/compilation_unit/dataflow/drop_planner/string_when.rs`：移除 `is_plain_string_literal_concat` 调用分支上的 `!nullable &&` 守卫。
 - `crates/lang-codegen/src/ssa/refine/subset/named_route/when.rs`：移除 `string_when_candidate` 中 `BinaryOperator::Add` 分支上的 `!nullable &&` 守卫。

@@ -71,6 +71,7 @@ pub(in crate::ssa) mod integer {
         expression: ExpressionId,
         receiver: ExpressionId,
         argument: Option<ExpressionId>,
+        safe: bool,
     ) -> bool {
         let Ok(call) = parsed.ast().expressions().get(expression) else {
             return false;
@@ -90,7 +91,7 @@ pub(in crate::ssa) mod integer {
         let Ok(callee) = parsed.ast().expressions().get(*callee) else {
             return false;
         };
-        matches!(callee.payload(), Expression::Member { receiver: actual, safe: false, .. } if *actual == receiver)
+        matches!(callee.payload(), Expression::Member { receiver: actual, safe: actual_safe, .. } if *actual == receiver && *actual_safe == safe)
     }
 
     pub(in crate::ssa) fn matches_range_fact(

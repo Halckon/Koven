@@ -1,11 +1,11 @@
-# SPEC-1196：非空字符串 when 支持纯字面量拼接候选
+# SPEC-1210：非空字符串 when 支持纯字面量拼接候选
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对非空 String 主体 when 中纯字面量 `+` 拼接比较候选的清理与 lowering 时 · **唯一真源**：本片范围与实测结果
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | 分支基点 `920eb1251`（[SPEC-1195](1195-v1-non-null-string-when-borrowed-candidate.md)），代码提交 `294450667` |
+| 基点 | 分支基点 `920eb1251`（[SPEC-1209](1209-v1-non-null-string-when-borrowed-candidate.md)），代码提交 `294450667` |
 | 所属 Phase | 2、3、4 |
 | 路线图 | [N02](../../roadmap/by-stage.md) |
 | 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md) |

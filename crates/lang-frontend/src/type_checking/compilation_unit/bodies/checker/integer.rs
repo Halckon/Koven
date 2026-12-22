@@ -49,9 +49,6 @@ impl BodyChecker<'_> {
         else {
             return Ok(None);
         };
-        if safe {
-            return Ok(None);
-        }
         let member = self
             .sources
             .slice(name_span)
@@ -59,17 +56,28 @@ impl BodyChecker<'_> {
         let Some((operation_kind, target_builtin)) = integer_member(member) else {
             return Ok(None);
         };
+        if safe && matches!(operation_kind, IntegerOperationKind::CheckedArithmetic(_)) {
+            return Ok(None);
+        }
         if self.is_resolved_package_receiver(source, receiver)? {
             return Ok(None);
         }
         let extension_start = self.argument_check_start();
         let deferred = self.deferred_facts.len();
         let receiver_result = self.check_expression(source, receiver, None, None, return_type)?;
+        let effective_receiver_ty = if safe {
+            match self.signatures.types().get(receiver_result.ty) {
+                Some(UnitTypeKind::Nullable(inner)) => *inner,
+                _ => receiver_result.ty,
+            }
+        } else {
+            receiver_result.ty
+        };
         // 成员优先：只有 receiver 没有该内建数值成员、且有可见可信扩展匹配时才交给普通解析
         // （SPEC-0966；如 String.checkedPlus）。Ordinary resolution reuses the cached receiver
         // and must see its diagnostics.
         if !matches!(
-            self.signatures.types().get(receiver_result.ty),
+            self.signatures.types().get(effective_receiver_ty),
             Some(UnitTypeKind::Builtin(receiver))
                 if admits_numeric_operation(*receiver, operation_kind, target_builtin)
         ) && self.has_trusted_extension(source, receiver_result.ty, name_span)?
@@ -81,7 +89,7 @@ impl BodyChecker<'_> {
         let expression_site =
             PendingControlSite::Expression(UnitExpressionId::new(source, expression));
         if !matches!(
-            self.signatures.types().get(receiver_result.ty),
+            self.signatures.types().get(effective_receiver_ty),
             Some(UnitTypeKind::Builtin(receiver))
                 if admits_numeric_operation(*receiver, operation_kind, target_builtin)
         ) {
@@ -201,8 +209,9 @@ impl BodyChecker<'_> {
                 }));
             }
         }
-        let target_type = target_builtin.map_or(receiver_result.ty, |target| self.builtin(target));
-        let result_type = if operation_kind.has_nullable_result() {
+        let target_type =
+            target_builtin.map_or(effective_receiver_ty, |target| self.builtin(target));
+        let result_type = if safe || operation_kind.has_nullable_result() {
             self.signatures
                 .types_mut()
                 .intern(UnitTypeKind::Nullable(target_type))
@@ -232,16 +241,17 @@ impl BodyChecker<'_> {
             UnitExpressionId::new(source, callee),
             ExpressionCategory::Temporary,
         );
-        self.parts
-            .integer_operations
-            .push(UnitIntegerOperationDescriptor::new(
+        self.parts.integer_operations.push(
+            UnitIntegerOperationDescriptor::new(
                 expression,
                 UnitExpressionId::new(source, receiver),
                 argument,
                 receiver_result.ty,
                 result_type,
                 operation_kind,
-            ));
+            )
+            .with_safe(safe),
+        );
         Ok(Some(ExpressionCheck {
             ty: result_type,
             falls_through,

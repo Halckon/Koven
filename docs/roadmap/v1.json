@@ -1089,12 +1089,17 @@
         "1099",
         "1141",
         "1144",
-        "1195",
-        "1196",
-        "1197",
-        "1198"
+        "1175",
+        "1176",
+        "1177",
+        "1180",
+        "1183",
+        "1209",
+        "1210",
+        "1211",
+        "1212"
       ],
-      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，字面量子集由 SPEC-0360 消费，双宿主 CI 已逐项复核；复杂候选等边界继续开放。SPEC-0893 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。SPEC-0954 接通可空 Copyable 标量主体（Int?、Long?、Char?、Boolean?）的 null、等值与 else 分支，含表达式与语句位置、窄化使用、调用临时值主体；SPEC-1051 复用可空 String 的分支与字面量比较，普通类主体及更宽的非空窄化保留后继。 SPEC-1057 多分支 String? 主体显式排除 null 后，可在最终 else 借给普通调用。重赋值后的判空独立证明新值非空。 SPEC-1082 允许共享普通类可空形参在 null/else 匹配中借给只读函数、读取直接 Copyable 字段。SPEC-1085 保留条件执行前的标量主体和区间下界，主体为空时仍按顺序求值已到达的条件。 SPEC-1096 支持可空 String 主体与非空 String 共享形参直接比较，候选借用归原调用方所有。 SPEC-1099 自有局部或 own 可空普通类形参在非空分支可以直接读取可复制字段。 SPEC-1141 将两分支 null/else 可空 when 扩展到 Char?、Copyable value class? 与 Copyable enum class?，并打通非空分支内的值类字段投影与嵌套枚举 case 读取。 SPEC-1144 接通 Float/Double 与可空 Float?/Double? 主体的多分支等值 when（含正负字面量、计算候选、else 窄化、语句位置及 IEEE-754 -0.0/NaN 语义）。 SPEC-1195 将共享 String 形参比较候选规则扩展至非空 String 主体 when。 SPEC-1196 放行非空 String 主体 when 的纯字面量 + 拼接比较候选。 SPEC-1197 将可空 String? when 的非空借用窄化从 else 扩展至 null 之后的比较分支。 SPEC-1198 将纯字面量 + 拼接比较候选规则对称扩展至可空 String? 主体 when；至此 N02 核心分支形态已覆盖，仅保留契约要求保持 deferred 的非字面量 String 候选（局部 val、调用、插值、发散候选）。"
+      "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，字面量子集由 SPEC-0360 消费，双宿主 CI 已逐项复核；复杂候选等边界继续开放。SPEC-0893 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。SPEC-0954 接通可空 Copyable 标量主体（Int?、Long?、Char?、Boolean?）的 null、等值与 else 分支，含表达式与语句位置、窄化使用、调用临时值主体；SPEC-1051 复用可空 String 的分支与字面量比较，普通类主体及更宽的非空窄化保留后继。 SPEC-1057 多分支 String? 主体显式排除 null 后，可在最终 else 借给普通调用。重赋值后的判空独立证明新值非空。 SPEC-1082 允许共享普通类可空形参在 null/else 匹配中借给只读函数、读取直接 Copyable 字段。SPEC-1085 保留条件执行前的标量主体和区间下界，主体为空时仍按顺序求值已到达的条件。 SPEC-1096 支持可空 String 主体与非空 String 共享形参直接比较，候选借用归原调用方所有。 SPEC-1099 自有局部或 own 可空普通类形参在非空分支可以直接读取可复制字段。 SPEC-1141 将两分支 null/else 可空 when 扩展到 Char?、Copyable value class? 与 Copyable enum class?，并打通非空分支内的值类字段投影与嵌套枚举 case 读取。 SPEC-1144 接通 Float/Double 与可空 Float?/Double? 主体的多分支等值 when（含正负字面量、计算候选、else 窄化、语句位置及 IEEE-754 -0.0/NaN 语义）。 SPEC-1209 将共享 String 形参比较候选规则扩展至非空 String 主体 when。 SPEC-1210 放行非空 String 主体 when 的纯字面量 + 拼接比较候选。 SPEC-1211 将可空 String? when 的非空借用窄化从 else 扩展至 null 之后的比较分支。 SPEC-1212 将纯字面量 + 拼接比较候选规则对称扩展至可空 String? 主体 when；至此 N02 核心分支形态已覆盖，仅保留契约要求保持 deferred 的非字面量 String 候选（局部 val、调用、插值、发散候选）。"
     },
     {
       "id": "N03",
@@ -1149,7 +1154,11 @@
         "1160",
         "1161",
         "1162",
-        "1163"
+        "1163",
+        "1178",
+        "1179",
+        "1181",
+        "1182"
       ],
       "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0946 让普通类的直接可空 Copyable 标量字段复用内联存在位布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。SPEC-0921 接通直接调用临时值作 Elvis 左侧：Copyable 标量，以及 String 或普通类负载在顶层 val 初始化、return 与表达式体中的汇合。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（lambda 内仍不准入）。SPEC-0964 把 owned 汇合扩展到循环体与调用实参位置，并在回退读取另一收窄局部时按两条边出口对齐视图。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；临时 receiver、方法调用与链式 `?.` 待后继。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（循环与 lambda 内仍不准入）。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；SPEC-0954 接通可空普通类的直接调用临时值作 `?.` receiver 读取 Copyable 字段，临时值在汇合后析构一次；PR #927 补齐安全方法调用的临时值、链式调用、扩展与 Elvis 对照。 SPEC-1052 补齐具名根和 this 的普通类字段接收者及借入具名类实参的调用结果 Elvis。 SPEC-1059 构造或普通调用返回的临时父对象支持经字段投影执行安全读取，判空后先归还借用再释放父对象。 SPEC-1063 具名 Box 的值类载荷支持可空标量字段的 Elvis 与可空类字段的安全成员读取，借用结束后仍可拆箱。 SPEC-1072 可空 Unit 元素支持替换、追加与插入。下标值在右侧求值前确定，正常写入前保持目标活跃。 SPEC-1071 同型标量 Elvis 支持逐层回退，表达式体形参只沿返回值右链延伸。 SPEC-1076 普通自有局部、own 或共享形参可读取可复制值类的可空值类与枚举字段，共享读取后归还借用。 SPEC-1087 接通函数块末尾显式返回中的可空标量形参回退。SPEC-1090 允许 Unit 下标读取交给普通类和值类的 Unit? 字段，保留存在位和越界检查。 SPEC-1095 支持可空 Unit 和顺序集合可复制元素的非空断言，越界先于空值中止。 SPEC-1100 断言操作数提前退出时保留原有跳转和清理，不再发出不可达的判空与提取。 SPEC-1102 下标必然退出时先归还本次字段投影借用，保留退出清理并跳过不可达的元素读取，支持 MoveOnly 元素。 SPEC-1107 顺序容器字段的下标分支可在移交或替换父对象后退出，继续执行的分支仍按原顺序检查下标和读取元素。 SPEC-1110 顺序容器字段下标的短路条件和无主体 when 条件若在实参中退出，可先交付父对象。跳过该条件时仍按原位置读取。 SPEC-1112 接通直接构造和普通调用返回的临时可复制值类读取 Unit? 与可空标量字段，隔离兄弟实参的空值类型。 SPEC-1139 扩展 Copyable 值类/枚举局部与直返形参 Elvis 及带符号浮点字面量回退。 SPEC-1140 接通嵌套标量 Elvis 链中的具名 Map 查询、安全成员/方法调用与字段投影，并按序释放被跳过分支的所有者。 SPEC-1142 接通 Copyable value class? 与非空 value class 形参（borrow/own/inout）的 ?. 安全成员访问及链式/Elvis 组合。 SPEC-1143 为值类/普通类/枚举/Box 构造器实参传播期望可空类型，修复 `Outer(null)` 等构造位置 `null` 字面量降级缺口。"
     },
@@ -1185,13 +1194,13 @@
         "1117",
         "1157",
         "1159",
-        "1199"
+        "1213"
       ],
       "links": [
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1135 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1136 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。 SPEC-1157 支持同步可变捕获 map 返回 Unit 并生成 List<Unit>。 SPEC-1159 支持同步可变捕获回调返回可复制纯标量 value class（含 fold 累加器）。 SPEC-1199 将同步可变捕获 map 返回值扩展至可复制纯标量 value class（含嵌套聚合，覆盖 List、View、Array、MutableList）。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1135 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1136 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。 SPEC-1157 支持同步可变捕获 map 返回 Unit 并生成 List<Unit>。 SPEC-1159 支持同步可变捕获回调返回可复制纯标量 value class（含 fold 累加器）。 SPEC-1213 将同步可变捕获 map 返回值扩展至可复制纯标量 value class（含嵌套聚合，覆盖 List、View、Array、MutableList）。"
     },
     {
       "id": "N05",

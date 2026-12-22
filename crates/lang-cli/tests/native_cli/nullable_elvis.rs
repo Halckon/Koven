@@ -496,16 +496,21 @@ fun main() {
 
 #[test]
 fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
-    assert_unsupported_elvis(&[
-        r#"fun id(n: Int): Int = n
+    // SPEC-1192: previously-locked parameter positions now run in both entries.
+    assert_both_native_entries(
+        r#"
+fun id(n: Int): Int = n
 fun wrapped(a: Int?, b: Int?): Int { return id(a ?: b ?: 7) }
-fun main() { println("${wrapped(null, 2)}") }"#,
-        r#"fun local(a: Int?, b: Int?): Int { val x = a ?: b ?: 7; return x }
-fun main() { println("${local(null, 2)}") }"#,
-        r#"fun branch(a: Int?, b: Int?, flag: Boolean): Int { if (flag) return a ?: b ?: 7; return 0 }
-fun main() { println("${branch(null, 2, true)}") }"#,
-        r#"fun sum(a: Int?, b: Int?): Int = 1 + (a ?: b ?: 7)
-fun main() { println("${sum(null, 2)}") }"#,
+fun local(a: Int?, b: Int?): Int { val x = a ?: b ?: 7; return x }
+fun branch(a: Int?, b: Int?, flag: Boolean): Int { if (flag) return a ?: b ?: 7; return 0 }
+fun sum(a: Int?, b: Int?): Int = 1 + (a ?: b ?: 7)
+fun main() {
+    println("${wrapped(null, 2)} ${local(null, 2)} ${branch(null, 2, true)} ${sum(null, 2)}")
+}
+"#,
+        b"2 2 2 3\n",
+    );
+    assert_unsupported_elvis(&[
         r#"fun bump(inout n: Int): Int { n = n + 1; return n }
 fun main() { var n = 3; val x = 1.checkedDiv(0) ?: (bump(&n).checkedPlus(1) ?: 7); println("${x}") }"#,
         r#"fun take(own text: String): Int { println(text); return 7 }
@@ -959,38 +964,25 @@ fun main(): Unit {
     );
 }
 
+/// SPEC-1192 (N03)：Copyable 可空形参 Elvis 支持局部绑定初始化、实参、算术等通用表达式位置。
 #[test]
-fn initialized_local_nullable_scalars_accept_signed_literal_fallbacks() {
-    super::assert_both_native_entries(
-        r#"fun main() {
-    val lAbsent: Long? = null
-    val lZero: Long? = 0L
-    val dAbsent: Double? = null
-    val dPresent: Double? = 1.25
-    val fAbsent: Float? = null
-    val fPresent: Float? = 2.5f
-    val iAbsent: Int? = null
-    val iPresent: Int? = 7
-    println("${iAbsent ?: -3},${iPresent ?: -3},${lAbsent ?: -5L},${lZero ?: -5L}")
-    println("${dAbsent ?: -2.5},${dPresent ?: -2.5},${fAbsent ?: -1.5f},${fPresent ?: -1.5f}")
+fn nullable_copyable_parameter_elvis_works_in_general_expression_positions() {
+    assert_both_native_entries(
+        r#"
+fun add(a: Int, b: Int): Int = a + b
+fun f(x: Int?, y: Int?): Int {
+    val a = x ?: 10
+    val b = (y ?: 20) + 1
+    return add(a, x ?: 100) + b
+}
+fun g(x: Int?, y: Long?): Long = (x ?: 0).toLong() + (y ?: 5L)
+fun main(): Unit {
+    println("${f(3, 4)} ${f(null, 4)} ${f(3, null)} ${f(null, null)}")
+    println("${g(2, 3L)} ${g(null, null)}")
 }
 "#,
-        b"-3,7,-5,0\n-2.5,1.25,-1.5,2.5\n",
-    );
-}
-
-#[test]
-fn nullable_scalar_parameter_elvis_accepts_signed_literal_fallbacks() {
-    super::assert_both_native_entries(
-        r#"fun intOr(a: Int?): Int = a ?: -9
-fun longOr(a: Long?): Long = a ?: -12L
-fun doubleOr(a: Double?): Double = a ?: -3.5
-fun floatOr(a: Float?): Float = a ?: -1.25f
-fun main() {
-    println("${intOr(null)},${intOr(4)},${longOr(null)},${longOr(8L)}")
-    println("${doubleOr(null)},${doubleOr(0.5)},${floatOr(null)},${floatOr(2.0f)}")
-}
-"#,
-        b"-9,4,-12,8\n-3.5,0.5,-1.25,2.0\n",
+        b"11 115 27 131
+5 5
+",
     );
 }

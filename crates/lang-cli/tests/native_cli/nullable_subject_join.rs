@@ -465,6 +465,61 @@ fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
     assert_both_entries(DYNAMIC_NULLABLE_WHEN, DYNAMIC_NULLABLE_OUTPUT);
 }
 
+/// SPEC-1190 (N02)：`String` / `String?` 主体的 `when` 支持插值字符串候选与借用 `String` 形参候选。
+#[test]
+fn string_when_accepts_interpolated_and_borrowed_candidates() {
+    assert_both_entries(
+        r#"
+fun f(s: String?, prefix: String): Int = when (s) {
+    null -> 0
+    "${prefix}-1" -> 1
+    "a-${2}", "hi" -> 2
+    else -> 3
+}
+fun g(s: String, prefix: String): Int = when (s) {
+    prefix -> 0
+    "${prefix}-2" -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "a")} ${f("a-1", "a")} ${f("a-2", "a")} ${f("hi", "a")} ${f("z", "a")}")
+    println("${g("p", "p")} ${g("p-2", "p")} ${g("x", "p")}")
+}
+"#,
+        b"0 1 2 2 3
+0 1 2
+",
+    );
+}
+
+/// SPEC-1191 (N02)：`String` / `String?` 主体的 `when` 支持返回 `String` 的调用与方法调用候选。
+#[test]
+fn string_when_accepts_call_candidates() {
+    assert_both_entries(
+        r#"
+fun make(x: String): String = x.clone()
+fun f(s: String?, y: String): Int = when (s) {
+    null -> 0
+    make("ok") -> 1
+    y.clone() -> 2
+    else -> 3
+}
+fun g(s: String, y: String): Int = when (s) {
+    make("hi") -> 0
+    y.clone() -> 1
+    else -> 2
+}
+fun main(): Unit {
+    println("${f(null, "k")} ${f("ok", "k")} ${f("k", "k")} ${f("z", "k")}")
+    println("${g("hi", "m")} ${g("m", "m")} ${g("x", "m")}")
+}
+"#,
+        b"0 1 2 3
+0 1 2
+",
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn nullable_string_when_releases_dynamic_values_on_both_entries() {
@@ -483,7 +538,7 @@ fn nullable_string_when_releases_dynamic_values_on_both_entries() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// SPEC-1195 (N02)：非空 `String` 主体 `when` 复用共享 `String` 形参候选（含临时主体只求值一次与 `else`）。
+/// SPEC-1209 (N02)：非空 `String` 主体 `when` 复用共享 `String` 形参候选（含临时主体只求值一次与 `else`）。
 #[test]
 fn non_null_string_when_reuses_shared_parameter_selectors() {
     assert_both_entries(
@@ -517,7 +572,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1196 (N02)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接临时候选。
+/// SPEC-1210 (N02)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接临时候选。
 #[test]
 fn non_null_string_when_supports_literal_concat_candidates() {
     assert_both_entries(
@@ -540,7 +595,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1197 (N02)：可空 `String?` 多分支 `when` 在 `null` 之后的值比较分支与 `else` 中均可窄化借用给普通调用。
+/// SPEC-1211 (N02)：可空 `String?` 多分支 `when` 在 `null` 之后的值比较分支与 `else` 中均可窄化借用给普通调用。
 #[test]
 fn nullable_string_when_narrows_in_non_null_comparison_arms() {
     assert_both_entries(
@@ -565,7 +620,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1198 (N02)：可空 `String?` 主体 `when` 同样支持纯字面量 `+` 拼接临时候选，并可与 `null` / 共享形参 / 非空分支窄化混用。
+/// SPEC-1212 (N02)：可空 `String?` 主体 `when` 同样支持纯字面量 `+` 拼接临时候选，并可与 `null` / 共享形参 / 非空分支窄化混用。
 #[test]
 fn nullable_string_when_supports_literal_concat_candidates() {
     assert_both_entries(

@@ -1,11 +1,11 @@
-# SPEC-1197：可空 String? when 在非空值比较分支内窄化借用
+# SPEC-1211：可空 String? when 在非空值比较分支内窄化借用
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对可空 String? 多分支 when 在 null 之后的比较分支与 else 中窄化借用给普通调用时 · **唯一真源**：本片范围与实测结果
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | 分支基点 `eb07454ff`（[SPEC-1196](1196-v1-non-null-string-when-literal-concat.md)），代码提交 `d5a62fe66` |
+| 基点 | 分支基点 `eb07454ff`（[SPEC-1210](1210-v1-non-null-string-when-literal-concat.md)），代码提交 `d5a62fe66` |
 | 所属 Phase | 2、3、4 |
 | 路线图 | [N02](../../roadmap/by-stage.md) |
 | 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 09](../../guide/09-nullability-errors.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md) |

@@ -816,6 +816,7 @@ impl<F: Facts> Checker<'_, F> {
             Expression::Member {
                 receiver,
                 name_span,
+                safe,
                 ..
             } => {
                 let receiver_node = parsed
@@ -856,10 +857,14 @@ impl<F: Facts> Checker<'_, F> {
                     complete &= self.expression(*receiver, false)?;
                 }
                 if complete && selection.is_none() {
-                    let receiver_kind = self
+                    let raw_receiver_kind = self
                         .facts
                         .expression_type(*receiver)
                         .and_then(|ty| self.facts.shape(ty));
+                    let receiver_kind = match (*safe, raw_receiver_kind) {
+                        (true, Some(Shape::Nullable(inner))) => self.facts.shape(inner),
+                        (_, other) => other,
+                    };
                     let name = self
                         .sources
                         .slice(*name_span)
@@ -867,6 +872,8 @@ impl<F: Facts> Checker<'_, F> {
                     let closed_missing =
                         matches!(receiver_kind, Some(Shape::Builtin(BuiltinType::Int)))
                             && name != "inv"
+                            && !(*safe
+                                && crate::type_checking::integer::integer_member(name).is_some())
                             || matches!(receiver_kind, Some(Shape::Builtin(BuiltinType::String)))
                                 && name != "clone";
                     // SPEC-0890：失败调用传入的 callee 壳（recovery）已有实参或调用级根因，

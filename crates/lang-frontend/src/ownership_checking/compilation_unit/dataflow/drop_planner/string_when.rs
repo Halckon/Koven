@@ -17,7 +17,6 @@ enum StringWhenCandidate {
 type StringWhenCandidates = Vec<(usize, usize, StringWhenCandidate)>;
 
 impl DropPlanner<'_, '_> {
-
     fn is_plain_string_literal_concat(
         &self,
         id: ExpressionId,
@@ -114,10 +113,12 @@ impl DropPlanner<'_, '_> {
                     {
                         StringWhenCandidate::Borrowed(candidate)
                     }
-                    Expression::String { parts }
+                    Expression::String { .. } | Expression::Call { .. }
                         if self.is_string_expression(candidate)
                             && self.is_move_only_temporary(candidate)
-                            && parts.iter().all(|part| matches!(part, StringPart::Text(_))) =>
+                            && self.checker.typed.expression_falls_through(
+                                self.checker.unit_expression(candidate),
+                            ) != Some(false) =>
                     {
                         StringWhenCandidate::Literal(candidate)
                     }

@@ -1,11 +1,11 @@
-# SPEC-1199：同步可变捕获 map 支持可复制纯标量 value class 返回值与 List<T> 生成
+# SPEC-1213：同步可变捕获 map 支持可复制纯标量 value class 返回值与 List<T> 生成
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护同步映射回调独占捕获对可复制纯标量 value class 返回值与 List 生成的支持时 · **唯一真源**：本片范围与验收
 
 | 字段 | 值 |
 |---|---|
 | 状态 | done |
-| 基点 | 分支基点 `1249ed291`（[SPEC-1198](1198-v1-nullable-string-when-literal-concat.md)），代码提交 `d4e961331` |
+| 基点 | 分支基点 `1249ed291`（[SPEC-1212](1212-v1-nullable-string-when-literal-concat.md)），代码提交 `d4e961331` |
 | 所属 Phase | 2、3、4 |
 | 路线图 | [N04](../../roadmap/by-stage.md) |
 | 规范 | [Guide 07](../../guide/07-calls-lambdas-closures.md)、[Guide 12](../../guide/12-collections-destructuring.md) |
