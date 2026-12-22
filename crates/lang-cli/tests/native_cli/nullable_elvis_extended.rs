@@ -660,3 +660,31 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_nested_elvis_in_if_and_arith_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickNestedIf(x: Int?, y: Int?, flag: Boolean): Int = x ?: if (flag) (y ?: 5) else 0
+
+fun pickNestedArith(x: Int?, y: Int?): Int = x ?: ((y ?: 5) + 1)
+
+fun main(): Unit {
+    println(pickNestedIf(null, null, true).toString())
+    println(pickNestedIf(null, 8, true).toString())
+    println(pickNestedIf(null, 8, false).toString())
+    println(pickNestedIf(3, null, true).toString())
+    println(pickNestedArith(null, null).toString())
+    println(pickNestedArith(null, 10).toString())
+    println(pickNestedArith(4, null).toString())
+}
+"#,
+        b"5
+8
+0
+3
+6
+11
+4
+",
+    );
+}

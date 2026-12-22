@@ -109,6 +109,33 @@ pub(super) fn scalar_binary_fallback(
                 operand_ok(inputs, *left, expected, depth + 1)
                     && operand_ok(inputs, *right, expected, depth + 1)
             }
+            Some(Expression::Binary {
+                left,
+                operator: lang_frontend::parser::BinaryOperator::Elvis,
+                right,
+                ..
+            }) if is_scalar_ty(inputs, expected)
+                && inputs
+                    .typed
+                    .expression_falls_through(UnitExpressionId::new(inputs.source_unit, *left))
+                    == Some(true)
+                && inputs
+                    .typed
+                    .expression_falls_through(UnitExpressionId::new(inputs.source_unit, *right))
+                    == Some(true)
+                && {
+                    let mut root = *left;
+                    for _ in 0..64 {
+                        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                            Some(Expression::Group { expression }) => root = *expression,
+                            _ => break,
+                        }
+                    }
+                    super::position::nested_scalar_source(inputs, root)
+                } =>
+            {
+                operand_ok(inputs, *right, expected, depth + 1)
+            }
             Some(Expression::If {
                 condition,
                 then_branch,
