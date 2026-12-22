@@ -111,3 +111,25 @@ fun main(): Unit {
         b"L\nR\ntrue\nA\nB\nfalse\nX\nY\nP\nQ\ntrue false\n",
     );
 }
+
+/// SPEC-1204 (L1)：`IntRange` 与 `LongRange` 支持泛型 `<T : Equatable>` 与直接 `==` / `!=` 降级（含半开与空区间）。
+#[test]
+fn equatable_integer_range_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    println("${same(1..3, 1..3)} ${same(1..3, 1..<4)} ${same(1..3, 1..4)} ${diff(1..3, 1..4)}")
+    println("${same(1L..3L, 1L..3L)} ${same(1L..3L, 1L..<4L)} ${same(1L..3L, 1L..4L)}")
+    println("${same(3..1, 5..2)} ${same(3L..1L, 5L..2L)}")
+}
+"#,
+        b"true true false true
+true true false
+true true
+",
+    );
+}
