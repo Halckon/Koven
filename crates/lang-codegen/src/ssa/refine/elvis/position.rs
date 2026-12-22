@@ -573,3 +573,77 @@ pub(super) fn result_propagation_fallback(
         _ => false,
     }
 }
+
+/// SPEC-1200 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
+/// (e.g. `a.checkedDiv(b) ?: (a + 1)` or `x ?: (y * 2 - 1)`) without moving caller storage.
+pub(super) fn scalar_binary_fallback(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    fn operand_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        expected: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let mut current = expression;
+        for _ in 0..64 {
+            match ast.expressions().get(current).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression, .. }) => current = *expression,
+                _ => break,
+            }
+        }
+        let id = UnitExpressionId::new(inputs.source_unit, current);
+        if inputs.concrete(match inputs.typed.expression_type(id) {
+            Some(ty) => ty,
+            None => return false,
+        }) != Some(expected)
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        match ast.expressions().get(current).ok().map(|n| n.payload()) {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Prefix {
+                operator: lang_frontend::parser::PrefixOperator::Minus
+                    | lang_frontend::parser::PrefixOperator::Plus,
+                operand,
+                ..
+            }) => operand_ok(inputs, *operand, expected, depth + 1),
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Subtract
+                    | lang_frontend::parser::BinaryOperator::Multiply
+                    | lang_frontend::parser::BinaryOperator::Divide
+                    | lang_frontend::parser::BinaryOperator::Remainder,
+                right,
+                ..
+            }) => {
+                operand_ok(inputs, *left, expected, depth + 1)
+                    && operand_ok(inputs, *right, expected, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    let ast = inputs.parsed.ast();
+    let matches_binary = matches!(
+        ast.expressions().get(expression).ok().map(|n| n.payload()),
+        Some(Expression::Binary {
+            operator: lang_frontend::parser::BinaryOperator::Add
+                | lang_frontend::parser::BinaryOperator::Subtract
+                | lang_frontend::parser::BinaryOperator::Multiply
+                | lang_frontend::parser::BinaryOperator::Divide
+                | lang_frontend::parser::BinaryOperator::Remainder,
+            ..
+        })
+    );
+    matches_binary && operand_ok(inputs, expression, payload, 0)
+}

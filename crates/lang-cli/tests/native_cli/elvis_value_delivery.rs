@@ -324,3 +324,24 @@ fun main() {
         b"-9,4,-12,8\n-3.5,0.5,-1.25,2.0\n",
     );
 }
+
+/// SPEC-1200 (L20)：Copyable 标量 Elvis 右侧支持纯标量算术回退表达式（含嵌套与一元负号，且仅在左侧为 null 时求值）。
+#[test]
+fn copyable_elvis_supports_scalar_binary_arithmetic_fallback() {
+    super::assert_both_native_entries(
+        r#"
+fun divOrNext(a: Int, b: Int): Int = a.checkedDiv(b) ?: (a + 1)
+
+fun addOrScaled(a: Int, b: Int, c: Int): Int = a.checkedPlus(b) ?: (a - c * 2)
+
+fun paramOrNeg(x: Int?, y: Int): Int = x ?: (-y + 10)
+
+fun main(): Unit {
+    println("${divOrNext(10, 2)} ${divOrNext(10, 0)}")
+    println("${addOrScaled(3, 4, 1)} ${addOrScaled(2147483647, 1, 3)}")
+    println("${paramOrNeg(7, 3)} ${paramOrNeg(null, 3)}")
+}
+"#,
+        b"5 11\n7 2147483641\n7 7\n",
+    );
+}
