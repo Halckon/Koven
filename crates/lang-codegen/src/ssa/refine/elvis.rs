@@ -224,10 +224,8 @@ pub(super) fn copyable_value_join(
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
-            || inputs
-                .typed
-                .safe_member(at(source))
-                .is_some_and(|fact| inputs.concrete(fact.result_type()) == Some(wrapper)));
+            || inputs.typed.safe_member(at(source)).is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
+            || position::copyable_control_lhs(inputs, source, wrapper, payload));
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
         // lowering 求值一次，结果是自有的 Copyable 可空值，汇合不需要额外清理。

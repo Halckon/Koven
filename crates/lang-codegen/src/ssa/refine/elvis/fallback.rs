@@ -514,3 +514,225 @@ pub(super) fn boolean_fallback(
     );
     matches_root && bool_ok(inputs, current, payload, 0)
 }
+
+/// SPEC-1241 (N03): Allow pure Copyable nullable `if` (and `when`) expressions on the
+/// Elvis LHS (e.g. `(if (flag) x else null) ?: 0`) whose branches evaluate to Copyable
+/// values of `wrapper`, `payload`, or `Nothing?` without moving caller storage.
+pub(super) fn copyable_control_lhs(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    wrapper: UnitTypeId,
+    payload: UnitTypeId,
+) -> bool {
+    fn branch_tail(
+        inputs: &RefineInputs<'_>,
+        branch: lang_frontend::ast::StatementId,
+    ) -> Option<ExpressionId> {
+        let ast = inputs.parsed.ast();
+        match ast.statements().get(branch).ok().map(|n| n.payload()) {
+            Some(
+                lang_frontend::parser::Statement::ControlBody { elements }
+                | lang_frontend::parser::Statement::Block { elements },
+            ) if elements.len() == 1 => {
+                match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                        Some(*expression)
+                    }
+                    _ => None,
+                }
+            }
+            Some(lang_frontend::parser::Statement::Expression { expression }) => Some(*expression),
+            _ => None,
+        }
+    }
+
+    fn arm_ok(
+        inputs: &RefineInputs<'_>,
+        expr: ExpressionId,
+        wrapper: UnitTypeId,
+        payload: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let mut root = expr;
+        for _ in 0..64 {
+            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression }) => root = *expression,
+                _ => break,
+            }
+        }
+        let id = UnitExpressionId::new(inputs.source_unit, root);
+        let Some(ty) = inputs
+            .typed
+            .expression_type(id)
+            .and_then(|t| inputs.concrete(t))
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(id) != Some(true)
+            || !(ty == wrapper || ty == payload || super::is_null_only(inputs, ty))
+        {
+            return false;
+        }
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. } | Expression::Call { .. }) => {
+                super::position::copyable_construction_fallback(inputs, root, ty)
+            }
+            Some(Expression::If { .. } | Expression::When { .. }) => {
+                control_ok(inputs, root, wrapper, payload, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_simple_bool(inputs: &RefineInputs<'_>, condition: ExpressionId) -> bool {
+        let ast = inputs.parsed.ast();
+        let mut root = condition;
+        for _ in 0..64 {
+            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression }) => root = *expression,
+                _ => break,
+            }
+        }
+        let cid = UnitExpressionId::new(inputs.source_unit, root);
+        let Some(cty) = inputs
+            .typed
+            .expression_type(cid)
+            .and_then(|t| inputs.concrete(t))
+        else {
+            return false;
+        };
+        matches!(
+            inputs.typed.types().get(cty),
+            Some(UnitTypeKind::Builtin(
+                lang_frontend::type_checking::BuiltinType::Boolean
+            ))
+        ) && inputs.typed.expression_falls_through(cid) == Some(true)
+            && (matches!(
+                ast.expressions().get(root).ok().map(|n| n.payload()),
+                Some(Expression::Literal(_) | Expression::Name)
+            ) || boolean_fallback(inputs, root, cty))
+    }
+
+    fn control_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        wrapper: UnitTypeId,
+        payload: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        match ast.expressions().get(expression).ok().map(|n| n.payload()) {
+            Some(Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            }) => {
+                cond_simple_bool(inputs, *condition)
+                    && branch_tail(inputs, *then_branch)
+                        .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+                    && branch_tail(inputs, *else_branch)
+                        .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+            }
+            Some(Expression::When {
+                subject, entries, ..
+            }) if !entries.is_empty() => {
+                let subject_ty = match subject {
+                    Some(subj) => {
+                        let mut root = *subj;
+                        for _ in 0..64 {
+                            match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                                Some(Expression::Group { expression }) => root = *expression,
+                                _ => break,
+                            }
+                        }
+                        let sid = UnitExpressionId::new(inputs.source_unit, root);
+                        let Some(ty) = inputs
+                            .typed
+                            .expression_type(sid)
+                            .and_then(|t| inputs.concrete(t))
+                        else {
+                            return false;
+                        };
+                        if inputs.typed.copyability(ty)
+                            != lang_frontend::type_checking::Copyability::Copyable
+                            || inputs.typed.expression_falls_through(sid) != Some(true)
+                            || !matches!(
+                                ast.expressions().get(root).ok().map(|n| n.payload()),
+                                Some(Expression::Literal(_) | Expression::Name)
+                            )
+                        {
+                            return false;
+                        }
+                        Some(ty)
+                    }
+                    None => None,
+                };
+                entries.iter().all(|entry| {
+                    let conds_ok = entry.else_span.is_some()
+                        || (!entry.conditions.is_empty()
+                            && entry.conditions.iter().all(|cond| match cond {
+                                lang_frontend::parser::WhenCondition::Expression(expr) => {
+                                    match subject_ty {
+                                        Some(sty) => {
+                                            let mut root = *expr;
+                                            for _ in 0..64 {
+                                                match ast
+                                                    .expressions()
+                                                    .get(root)
+                                                    .ok()
+                                                    .map(|n| n.payload())
+                                                {
+                                                    Some(Expression::Group { expression }) => {
+                                                        root = *expression
+                                                    }
+                                                    _ => break,
+                                                }
+                                            }
+                                            let cid =
+                                                UnitExpressionId::new(inputs.source_unit, root);
+                                            inputs.typed.expression_falls_through(cid) == Some(true)
+                                                && inputs
+                                                    .typed
+                                                    .expression_type(cid)
+                                                    .and_then(|t| inputs.concrete(t))
+                                                    == Some(sty)
+                                                && matches!(
+                                                    ast.expressions()
+                                                        .get(root)
+                                                        .ok()
+                                                        .map(|n| n.payload()),
+                                                    Some(Expression::Literal(_) | Expression::Name)
+                                                )
+                                        }
+                                        None => cond_simple_bool(inputs, *expr),
+                                    }
+                                }
+                                _ => false,
+                            }));
+                    conds_ok
+                        && branch_tail(inputs, entry.body)
+                            .is_some_and(|e| arm_ok(inputs, e, wrapper, payload, depth + 1))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    let id = UnitExpressionId::new(inputs.source_unit, expression);
+    inputs.typed.expression_falls_through(id) == Some(true)
+        && inputs
+            .typed
+            .expression_type(id)
+            .and_then(|t| inputs.concrete(t))
+            == Some(wrapper)
+        && control_ok(inputs, expression, wrapper, payload, 0)
+}

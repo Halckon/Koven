@@ -577,3 +577,43 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_if_and_when_on_lhs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIfLhs(flag: Boolean, x: Int?): Int = (if (flag) x else null) ?: 0
+
+fun pickIfLhsNonNull(flag: Boolean, a: Int, b: Int?): Int = (if (flag) a else b) ?: 99
+
+fun pickWhenLhs(k: Int, x: Int?): Int = (when (k) {
+    0 -> x
+    1 -> 42
+    else -> null
+}) ?: -1
+
+fun main(): Unit {
+    println(pickIfLhs(true, 7).toString())
+    println(pickIfLhs(true, null).toString())
+    println(pickIfLhs(false, 7).toString())
+    println(pickIfLhsNonNull(true, 5, null).toString())
+    println(pickIfLhsNonNull(false, 5, 8).toString())
+    println(pickIfLhsNonNull(false, 5, null).toString())
+    println(pickWhenLhs(0, 12).toString())
+    println(pickWhenLhs(0, null).toString())
+    println(pickWhenLhs(1, null).toString())
+    println(pickWhenLhs(3, 12).toString())
+}
+"#,
+        b"7
+0
+0
+5
+8
+99
+12
+-1
+42
+-1
+",
+    );
+}
