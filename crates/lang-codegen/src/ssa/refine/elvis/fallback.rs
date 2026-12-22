@@ -3,7 +3,7 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::ExpressionId,
     parser::Expression,
-    type_checking::{UnitExpressionId, UnitTypeId},
+    type_checking::{UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 /// SPEC-1217 (L20): Allow pure Copyable scalar binary arithmetic fallbacks

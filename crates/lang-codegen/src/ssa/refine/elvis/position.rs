@@ -4,11 +4,10 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
     parser::{
-        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart,
-        VariableKind,
+        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind,
         ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
         UnitCallTarget, UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },

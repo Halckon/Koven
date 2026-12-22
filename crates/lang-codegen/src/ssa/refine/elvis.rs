@@ -1,6 +1,6 @@
 //! Shared admission receipts for the supported Elvis shapes.
-#[cfg(test)]
 mod call_args;
+#[cfg(test)]
 mod cleanup_work;
 mod fallback;
 mod position;
