@@ -156,3 +156,177 @@ fun branched(flag: Boolean): Unit {
     );
     assert!(!outcome.is_divergence());
 }
+
+#[test]
+fn k02_nested_block_storage_ends_and_outer_returns_preserve_lexical_and_immediate_cleanup() {
+    let text = r#"
+class Pure(val id: Int)
+class Handle(val id: Int) { deinit() {} }
+fun takePure(own p: Pure): Unit {}
+fun takeHandle(own h: Handle): Unit {}
+
+fun nestedBlocks(): Unit {
+    val outerLex = Handle(1)
+    val outerPure = Pure(2)
+    block {
+        val innerLex1 = Handle(3)
+        val innerLex2 = Handle(4)
+        val innerPure = Pure(5)
+    }
+    block {
+        val movedLex = Handle(6)
+        val movedPure = Pure(7)
+        takeHandle(movedLex)
+        takePure(movedPure)
+    }
+}
+"#;
+    let rows = compare_k02(text);
+    assert_eq!(
+        outcome_of(&rows, "nestedBlocks"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 3,
+            immediate_releases: 2,
+        }
+    );
+}
+
+#[test]
+fn k02_reassignment_overwrites_and_prior_move_refresh_match_frontend() {
+    let accepted = r#"
+class Pure(val id: Int)
+class Handle(val id: Int) { deinit() {} }
+
+fun overwriteBoth(): Unit {
+    var h = Handle(1)
+    h = Handle(2)
+    var p = Pure(1)
+    p = Pure(2)
+}
+"#;
+    let rows = compare_k02(accepted);
+    let outcome = outcome_of(&rows, "overwriteBoth");
+    assert!(!outcome.is_divergence(), "{outcome:?}");
+
+    let rejected = r#"
+class Token(val id: Int)
+fun take(own t: Token): Unit {}
+
+fun refreshThenDoubleReuse(): Unit {
+    var t = Token(1)
+    take(t)
+    t = Token(2)
+    take(t)
+    take(t)
+    take(t)
+}
+"#;
+    let rows = compare_k02(rejected);
+    assert_eq!(
+        outcome_of(&rows, "refreshThenDoubleReuse"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+    );
+}
+
+#[test]
+fn k02_mixed_accepted_and_rejected_unit_reports_without_unit_drops_cleanly() {
+    let text = r#"
+class Handle(val id: Int) { deinit() {} }
+fun take(own h: Handle): Unit {}
+
+fun cleanHelper(): Unit {
+    val kept = Handle(1)
+}
+
+fun brokenCaller(): Unit {
+    val h = Handle(2)
+    take(h)
+    take(h)
+}
+"#;
+    let rows = compare_k02(text);
+    assert_eq!(
+        outcome_of(&rows, "cleanHelper"),
+        &K02Outcome::AgreeAcceptedWithoutUnitDrops
+    );
+    assert_eq!(
+        outcome_of(&rows, "brokenCaller"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
+}
+
+#[test]
+fn k02_own_parameter_consumed_vs_retained_matches_cleanup_facts() {
+    let text = r#"
+class Pure(val id: Int)
+class Handle(val id: Int) { deinit() {} }
+fun eatPure(own p: Pure): Unit {}
+fun eatHandle(own h: Handle): Unit {}
+
+fun retainParams(own h: Handle, own p: Pure): Unit {}
+
+fun consumeParams(own h: Handle, own p: Pure): Unit {
+    eatHandle(h)
+    eatPure(p)
+}
+"#;
+    let rows = compare_k02(text);
+    assert_eq!(
+        outcome_of(&rows, "retainParams"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 1,
+            immediate_releases: 1,
+        }
+    );
+    assert_eq!(
+        outcome_of(&rows, "consumeParams"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 0,
+            immediate_releases: 0,
+        }
+    );
+}
+
+#[test]
+fn k02_value_class_destructuring_cleanup_and_reuse_match_frontend() {
+    let accepted = r#"
+class Pure(val id: Int)
+class Handle(val id: Int) { deinit() {} }
+value class Pair(val a: Pure, val b: Handle)
+fun makePair(): Pair = Pair(Pure(1), Handle(2))
+
+fun destructureClean(): Unit {
+    block {
+        val (a, b) = makePair()
+    }
+}
+"#;
+    let rows = compare_k02(accepted);
+    assert_eq!(
+        outcome_of(&rows, "destructureClean"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 1,
+            immediate_releases: 1,
+        }
+    );
+
+    let rejected = r#"
+class Pure(val id: Int)
+value class Pair(val a: Pure, val b: Pure)
+fun makePair(): Pair = Pair(Pure(1), Pure(2))
+fun take(own p: Pure): Unit {}
+
+fun destructureDoubleReuse(): Unit {
+    val (a, b) = makePair()
+    take(a)
+    take(b)
+    take(a)
+    take(b)
+}
+"#;
+    let rows = compare_k02(rejected);
+    assert_eq!(
+        outcome_of(&rows, "destructureDoubleReuse"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+    );
+}
