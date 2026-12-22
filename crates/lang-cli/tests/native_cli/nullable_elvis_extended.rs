@@ -147,3 +147,137 @@ ok
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_accepts_nullable_scalar_arguments_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun renderFlag(b: Boolean?): String? = b?.toString()
+
+fun fallbackText(x: Int?): String = x?.toString() ?: "missing"
+
+fun main(): Unit {
+    val present: Int? = 42
+    val absent: Int? = null
+    val a = renderOpt(1) ?: "none"
+    val b = renderOpt(null) ?: "none"
+    val c = renderOpt(present) ?: "none"
+    val d = renderOpt(absent) ?: "none"
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+    println(renderOpt(7) ?: "none")
+    println(renderFlag(true) ?: "none")
+    println(renderFlag(null) ?: "none")
+    println(renderOpt(null) ?: fallbackText(9))
+    println(renderOpt(null) ?: fallbackText(null))
+}
+"#,
+        b"1
+none
+42
+none
+7
+true
+none
+9
+missing
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_inside_string_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun maybeWord(flag: Boolean): String? = if (flag) { "hi" } else { null }
+
+fun fmt(x: Int?): String = "v=${x?.toString() ?: "none"}"
+
+fun main(): Unit {
+    val x: Int? = 1
+    val y: Int? = null
+    val a = "head"
+    val b = "tail"
+    println("v=${x?.toString() ?: "none"}")
+    println("v=${y?.toString() ?: "none"}")
+    println("v=${renderOpt(1) ?: "none"}")
+    println("v=${maybeWord(true) ?: "none"}")
+    val msg = "v=${x?.toString() ?: "none"}"
+    println(msg)
+    println(fmt(9))
+    println(fmt(null))
+    println("${a}-${renderOpt(3) ?: "none"}-${renderOpt(null) ?: "empty"}-${b}")
+}
+"#,
+        b"v=1
+v=none
+v=1
+v=hi
+v=1
+v=9
+v=none
+head-3-empty-tail
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_if_condition_and_when_subject_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun main(): Unit {
+    val target = "2"
+    if ((renderOpt(1) ?: "none") == "1") { println("yes") } else { println("no") }
+    if ((renderOpt(null) ?: "none") == "none") { println("null-yes") } else { println("null-no") }
+    if (target == (renderOpt(2) ?: "none")) { println("eq") } else { println("ne") }
+    if (target != (renderOpt(null) ?: "none")) { println("null-ne") } else { println("null-eq") }
+    when (renderOpt(2) ?: "none") {
+        "2" -> println("two")
+        else -> println("other")
+    }
+    when (renderOpt(null) ?: "none") {
+        "none" -> println("fallback")
+        else -> println("other")
+    }
+}
+"#,
+        b"yes
+null-yes
+eq
+null-ne
+two
+fallback
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_accepts_closed_string_literal_borrow_argument_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun greet(name: String): String? = if (name == "") { null } else { "hi:${name}" }
+
+fun main(): Unit {
+    val g = greet("koven") ?: "anon"
+    println(g)
+    println(greet("") ?: "anon")
+    println("msg=${greet("ada") ?: "anon"}")
+    if ((greet("bob") ?: "anon") == "hi:bob") { println("if-ok") }
+    when (greet("") ?: "anon") {
+        "anon" -> println("when-ok")
+        else -> println("when-bad")
+    }
+}
+"#,
+        b"hi:koven
+anon
+msg=hi:ada
+if-ok
+when-ok
+",
+    );
+}

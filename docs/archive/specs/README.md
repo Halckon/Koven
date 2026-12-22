@@ -1315,3 +1315,9 @@
 - [SPEC-1223](1223-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
 - [SPEC-1224](1224-v1-nullable-integer-range-inline-storage.md)：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
 - [SPEC-1225](1225-v1-nullable-integer-range-equality-and-equatable.md)：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
+- [SPEC-1226](1226-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
+- [SPEC-1227](1227-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
+- [SPEC-1228](1228-v1-elvis-nullable-scalar-call-args.md)：Elvis `scalar_call_arguments` 准入可空标量形参
+- [SPEC-1229](1229-v1-elvis-string-interpolation.md)：字符串插值内准入自有可空调用 Elvis
+- [SPEC-1230](1230-v1-elvis-if-cond-when-subject.md)：`if` 条件与 `when` subject 准入自有可空调用 Elvis
+- [SPEC-1231](1231-v1-elvis-closed-string-borrow-arg.md)：自有可空调用 Elvis 准入已闭合 `String` 字面量借用实参

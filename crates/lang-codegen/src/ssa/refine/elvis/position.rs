@@ -3,11 +3,14 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
-    parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
+    parser::{
+        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart,
+        VariableKind,
+    },
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
+        ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitCallTarget, UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -47,14 +50,18 @@ fn statement_value(
         }
         // SPEC-0964: the loop condition / source is evaluated before the body, so a
         // body statement starts without pending loans of its own.
-        Ok(Statement::While { body, .. } | Statement::For { body, .. } | Statement::Loop { body, .. }) => {
-            top_level_value(inputs, *body, expression)
-        }
+        Ok(
+            Statement::While { body, .. }
+            | Statement::For { body, .. }
+            | Statement::Loop { body, .. },
+        ) => top_level_value(inputs, *body, expression),
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val, initializer, .. }
-                        if *initializer == expression || call_argument(inputs, *initializer, expression))
+                        if *initializer == expression
+                            || call_argument(inputs, *initializer, expression)
+                            || interpolation_operand(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -62,27 +69,76 @@ fn statement_value(
         }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
             Ok(Expression::Return {
                 value: Some(value), ..
-            }) => *value == expression || call_argument(inputs, *value, expression),
+            }) => {
+                *value == expression
+                    || call_argument(inputs, *value, expression)
+                    || interpolation_operand(inputs, *value, expression)
+            }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::If {
+                condition,
                 then_branch,
                 else_branch,
                 ..
             }) => {
-                top_level_value(inputs, *then_branch, expression)
+                condition_value(inputs, *condition, expression)
+                    || top_level_value(inputs, *then_branch, expression)
                     || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
             }
-            // Only a subject-less `when`: a subject may keep a loan or payload view
-            // open across the entries, which the join's entry checks refuse.
+            // Only a subject-less `when` searches entry bodies: a subject may keep a
+            // loan or payload view open across the entries. The subject expression itself
+            // runs before any entry, with no pending loans of its own.
             Ok(Expression::When {
-                subject: None,
-                entries,
-                ..
-            }) => entries
-                .iter()
-                .any(|entry| top_level_value(inputs, entry.body, expression)),
+                subject, entries, ..
+            }) => {
+                subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                    || (subject.is_none()
+                        && entries
+                            .iter()
+                            .any(|entry| top_level_value(inputs, entry.body, expression)))
+            }
             _ => false,
         },
+        _ => false,
+    }
+}
+
+/// N03: `expression` is an `if` condition, a `when` subject, or the operand of an
+/// equality comparison used in that position (with a simple literal/name on the left if
+/// `expression` sits on the right).
+fn condition_value(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup = |mut id: ExpressionId| loop {
+        match ast.expressions().get(id).ok()?.payload() {
+            Expression::Group { expression } => id = *expression,
+            _ => return Some(id),
+        }
+    };
+    let Some(root) = ungroup(expr) else {
+        return false;
+    };
+    if root == expression {
+        return true;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            right,
+            ..
+        }) => {
+            ungroup(*left) == Some(expression)
+                || (ungroup(*right) == Some(expression)
+                    && ungroup(*left).is_some_and(|l| {
+                        ast.expressions().get(l).is_ok_and(|n| {
+                            matches!(n.payload(), Expression::Literal(_) | Expression::Name)
+                        })
+                    }))
+        }
         _ => false,
     }
 }
@@ -111,7 +167,9 @@ pub(super) fn call_argument(
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
     let Some(position) = arguments.iter().position(|actual| {
-        actual.value == expression || call_argument(inputs, actual.value, expression)
+        actual.value == expression
+            || call_argument(inputs, actual.value, expression)
+            || interpolation_operand(inputs, actual.value, expression)
     }) else {
         return false;
     };
@@ -148,6 +206,31 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// N03: `expression` is a `Format` operand of a string interpolation, or sits inside a
+/// call argument (or nested interpolation) inside one. Earlier interpolation parts have
+/// already finished lowering before this operand begins.
+pub(super) fn interpolation_operand(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let Some(parts) = inputs.typed.interpolation_plan(at(expr)) else {
+        return false;
+    };
+    parts.iter().any(|part| match *part {
+        UnitInterpolationPart::Format { operand, .. }
+            if operand.source_unit() == inputs.source_unit =>
+        {
+            let target = operand.expression();
+            target == expression
+                || call_argument(inputs, target, expression)
+                || interpolation_operand(inputs, target, expression)
+        }
+        _ => false,
+    })
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.
@@ -358,7 +441,7 @@ pub(super) fn owned_diverging_call_elvis(
 ) -> Option<(ExpressionId, UnitTypeId, bool)> {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget},
-        type_checking::{NominalKind, UnitTypeKind},
+        type_checking::{BuiltinType, NominalKind, UnitTypeKind},
     };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -388,7 +471,7 @@ pub(super) fn owned_diverging_call_elvis(
         return None;
     }
     let payload_ok = match inputs.typed.types().get(payload) {
-        Some(UnitTypeKind::Builtin(lang_frontend::type_checking::BuiltinType::String)) => true,
+        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()
@@ -574,306 +657,4 @@ pub(super) fn result_propagation_fallback(
     }
 }
 
-/// SPEC-1217 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
-/// (e.g. `a.checkedDiv(b) ?: (a + 1)` or `x ?: (y * 2 - 1)`) without moving caller storage.
-pub(super) fn scalar_binary_fallback(
-    inputs: &RefineInputs<'_>,
-    expression: ExpressionId,
-    payload: UnitTypeId,
-) -> bool {
-    fn operand_ok(
-        inputs: &RefineInputs<'_>,
-        expression: ExpressionId,
-        expected: UnitTypeId,
-        depth: usize,
-    ) -> bool {
-        if depth > 16 {
-            return false;
-        }
-        let ast = inputs.parsed.ast();
-        let mut current = expression;
-        for _ in 0..64 {
-            match ast.expressions().get(current).ok().map(|n| n.payload()) {
-                Some(Expression::Group { expression, .. }) => current = *expression,
-                _ => break,
-            }
-        }
-        let id = UnitExpressionId::new(inputs.source_unit, current);
-        if inputs.concrete(match inputs.typed.expression_type(id) {
-            Some(ty) => ty,
-            None => return false,
-        }) != Some(expected)
-            || inputs.typed.expression_falls_through(id) != Some(true)
-        {
-            return false;
-        }
-        match ast.expressions().get(current).ok().map(|n| n.payload()) {
-            Some(Expression::Literal(_) | Expression::Name) => true,
-            Some(Expression::Prefix {
-                operator:
-                    lang_frontend::parser::PrefixOperator::Minus
-                    | lang_frontend::parser::PrefixOperator::Plus,
-                operand,
-                ..
-            }) => operand_ok(inputs, *operand, expected, depth + 1),
-            Some(Expression::Binary {
-                left,
-                operator:
-                    lang_frontend::parser::BinaryOperator::Add
-                    | lang_frontend::parser::BinaryOperator::Subtract
-                    | lang_frontend::parser::BinaryOperator::Multiply
-                    | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder
-                    | lang_frontend::parser::BinaryOperator::Shl
-                    | lang_frontend::parser::BinaryOperator::Shr
-                    | lang_frontend::parser::BinaryOperator::Ushr
-                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
-                    | lang_frontend::parser::BinaryOperator::BitwiseXor
-                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
-                right,
-                ..
-            }) => {
-                operand_ok(inputs, *left, expected, depth + 1)
-                    && operand_ok(inputs, *right, expected, depth + 1)
-            }
-            _ => false,
-        }
-    }
-
-    let ast = inputs.parsed.ast();
-    let matches_root = matches!(
-        ast.expressions().get(expression).ok().map(|n| n.payload()),
-        Some(
-            Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add
-                    | lang_frontend::parser::BinaryOperator::Subtract
-                    | lang_frontend::parser::BinaryOperator::Multiply
-                    | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder
-                    | lang_frontend::parser::BinaryOperator::Shl
-                    | lang_frontend::parser::BinaryOperator::Shr
-                    | lang_frontend::parser::BinaryOperator::Ushr
-                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
-                    | lang_frontend::parser::BinaryOperator::BitwiseXor
-                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
-                ..
-            } | Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Minus
-                    | lang_frontend::parser::PrefixOperator::Plus,
-                ..
-            }
-        )
-    );
-    matches_root && operand_ok(inputs, expression, payload, 0)
-}
-
-/// SPEC-1219 (N03/L20)：允许纯布尔逻辑/比较表达式作为 `Boolean?` Elvis 右侧回退。
-pub(super) fn boolean_fallback(
-    inputs: &RefineInputs<'_>,
-    expression: ExpressionId,
-    payload: UnitTypeId,
-) -> bool {
-    if !matches!(
-        inputs.typed.types().get(payload),
-        Some(UnitTypeKind::Builtin(
-            lang_frontend::type_checking::BuiltinType::Boolean
-        ))
-    ) {
-        return false;
-    }
-
-    fn unwrap_group(inputs: &RefineInputs<'_>, mut expression: ExpressionId) -> ExpressionId {
-        let ast = inputs.parsed.ast();
-        for _ in 0..64 {
-            match ast.expressions().get(expression).ok().map(|n| n.payload()) {
-                Some(Expression::Group {
-                    expression: inner, ..
-                }) => expression = *inner,
-                _ => break,
-            }
-        }
-        expression
-    }
-
-    fn is_scalar_type(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
-        matches!(
-            inputs.typed.types().get(ty),
-            Some(UnitTypeKind::Builtin(builtin))
-                if matches!(
-                    builtin,
-                    lang_frontend::type_checking::BuiltinType::Boolean
-                        | lang_frontend::type_checking::BuiltinType::Char
-                ) || crate::ssa::lowering_support::is_integer_builtin(*builtin)
-                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
-        )
-    }
-
-    fn scalar_operand_ok(
-        inputs: &RefineInputs<'_>,
-        expression: ExpressionId,
-        expected: UnitTypeId,
-        depth: usize,
-    ) -> bool {
-        if depth > 16 || !is_scalar_type(inputs, expected) {
-            return false;
-        }
-        let current = unwrap_group(inputs, expression);
-        let id = UnitExpressionId::new(inputs.source_unit, current);
-        if inputs.concrete(match inputs.typed.expression_type(id) {
-            Some(ty) => ty,
-            None => return false,
-        }) != Some(expected)
-            || inputs.typed.expression_falls_through(id) != Some(true)
-        {
-            return false;
-        }
-        match inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(current)
-            .ok()
-            .map(|n| n.payload())
-        {
-            Some(Expression::Literal(_) | Expression::Name) => true,
-            Some(Expression::Prefix {
-                operator:
-                    lang_frontend::parser::PrefixOperator::Minus
-                    | lang_frontend::parser::PrefixOperator::Plus,
-                operand,
-                ..
-            }) => scalar_operand_ok(inputs, *operand, expected, depth + 1),
-            Some(Expression::Binary {
-                left,
-                operator:
-                    lang_frontend::parser::BinaryOperator::Add
-                    | lang_frontend::parser::BinaryOperator::Subtract
-                    | lang_frontend::parser::BinaryOperator::Multiply
-                    | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder
-                    | lang_frontend::parser::BinaryOperator::Shl
-                    | lang_frontend::parser::BinaryOperator::Shr
-                    | lang_frontend::parser::BinaryOperator::Ushr
-                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
-                    | lang_frontend::parser::BinaryOperator::BitwiseXor
-                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
-                right,
-                ..
-            }) => {
-                scalar_operand_ok(inputs, *left, expected, depth + 1)
-                    && scalar_operand_ok(inputs, *right, expected, depth + 1)
-            }
-            _ => false,
-        }
-    }
-
-    fn bool_ok(
-        inputs: &RefineInputs<'_>,
-        expression: ExpressionId,
-        bool_ty: UnitTypeId,
-        depth: usize,
-    ) -> bool {
-        if depth > 16 {
-            return false;
-        }
-        let current = unwrap_group(inputs, expression);
-        let id = UnitExpressionId::new(inputs.source_unit, current);
-        if inputs.concrete(match inputs.typed.expression_type(id) {
-            Some(ty) => ty,
-            None => return false,
-        }) != Some(bool_ty)
-            || inputs.typed.expression_falls_through(id) != Some(true)
-        {
-            return false;
-        }
-        match inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(current)
-            .ok()
-            .map(|n| n.payload())
-        {
-            Some(Expression::Literal(_) | Expression::Name) => true,
-            Some(Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Not,
-                operand,
-                ..
-            }) => bool_ok(inputs, *operand, bool_ty, depth + 1),
-            Some(Expression::Binary {
-                left,
-                operator:
-                    lang_frontend::parser::BinaryOperator::LogicalAnd
-                    | lang_frontend::parser::BinaryOperator::LogicalOr,
-                right,
-                ..
-            }) => {
-                bool_ok(inputs, *left, bool_ty, depth + 1)
-                    && bool_ok(inputs, *right, bool_ty, depth + 1)
-            }
-            Some(Expression::Binary {
-                left,
-                operator:
-                    lang_frontend::parser::BinaryOperator::Equal
-                    | lang_frontend::parser::BinaryOperator::NotEqual
-                    | lang_frontend::parser::BinaryOperator::Less
-                    | lang_frontend::parser::BinaryOperator::Greater
-                    | lang_frontend::parser::BinaryOperator::LessEqual
-                    | lang_frontend::parser::BinaryOperator::GreaterEqual,
-                right,
-                ..
-            }) => {
-                let left_id =
-                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *left));
-                let right_id =
-                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *right));
-                let Some(left_ty) = inputs
-                    .typed
-                    .expression_type(left_id)
-                    .and_then(|t| inputs.concrete(t))
-                else {
-                    return false;
-                };
-                let Some(right_ty) = inputs
-                    .typed
-                    .expression_type(right_id)
-                    .and_then(|t| inputs.concrete(t))
-                else {
-                    return false;
-                };
-                left_ty == right_ty
-                    && scalar_operand_ok(inputs, *left, left_ty, depth + 1)
-                    && scalar_operand_ok(inputs, *right, right_ty, depth + 1)
-            }
-            _ => false,
-        }
-    }
-
-    let current = unwrap_group(inputs, expression);
-    let matches_root = matches!(
-        inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(current)
-            .ok()
-            .map(|n| n.payload()),
-        Some(
-            Expression::Prefix {
-                operator: lang_frontend::parser::PrefixOperator::Not,
-                ..
-            } | Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::LogicalAnd
-                    | lang_frontend::parser::BinaryOperator::LogicalOr
-                    | lang_frontend::parser::BinaryOperator::Equal
-                    | lang_frontend::parser::BinaryOperator::NotEqual
-                    | lang_frontend::parser::BinaryOperator::Less
-                    | lang_frontend::parser::BinaryOperator::Greater
-                    | lang_frontend::parser::BinaryOperator::LessEqual
-                    | lang_frontend::parser::BinaryOperator::GreaterEqual,
-                ..
-            }
-        )
-    );
-    matches_root && bool_ok(inputs, current, payload, 0)
-}
+pub(super) use super::fallback::{boolean_fallback, scalar_binary_fallback};

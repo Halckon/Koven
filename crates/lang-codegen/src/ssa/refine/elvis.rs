@@ -1,6 +1,8 @@
 //! Shared admission receipts for the supported Elvis shapes.
 #[cfg(test)]
+mod call_args;
 mod cleanup_work;
+mod fallback;
 mod position;
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{
@@ -425,19 +427,28 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                         ParameterMode::Value | ParameterMode::Borrow
                     )
                     && !argument.crosses_thread()
-                    && types.get(ty).is_some_and(|kind| {
-                        matches!(kind,
-                        UnitTypeKind::Builtin(builtin)
-                            if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
-                                || crate::ssa::lowering_support::is_integer_builtin(*builtin)
-                                || crate::ssa::lowering_support::is_float_builtin(*builtin))
-                    })
+                    && {
+                        let is_scalar = |t| {
+                            matches!(types.get(t), Some(UnitTypeKind::Builtin(b))
+                            if matches!(b, BuiltinType::Boolean | BuiltinType::Char)
+                                || crate::ssa::lowering_support::is_integer_builtin(*b)
+                                || crate::ssa::lowering_support::is_float_builtin(*b))
+                        };
+                        let actual_ty = inputs
+                            .typed
+                            .expression_type(expression)
+                            .and_then(|a| inputs.concrete(a));
+                        match types.get(ty) {
+                            Some(UnitTypeKind::Nullable(inner)) => {
+                                is_scalar(*inner)
+                                    && actual_ty.is_some_and(|a| {
+                                        a == ty || a == *inner || is_null_only(inputs, a)
+                                    })
+                            }
+                            _ => is_scalar(ty) && actual_ty == Some(ty),
+                        }
+                    }
                     && inputs.typed.copyability(ty) == Copyability::Copyable
-                    && inputs
-                        .typed
-                        .expression_type(expression)
-                        .and_then(|actual_ty| inputs.concrete(actual_ty))
-                        == Some(ty)
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
                     && simple_read(actual.value)
@@ -806,7 +817,9 @@ pub(super) fn owned_call_temporary_join(
     let positioned = match inputs.body {
         RefineBody::Block(body) => top_level_value(inputs, body, expression),
         RefineBody::Expression(body) => {
-            ungroup(body) == Some(expression) || position::call_argument(inputs, body, expression)
+            ungroup(body) == Some(expression)
+                || position::call_argument(inputs, body, expression)
+                || position::interpolation_operand(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,
     };
@@ -835,7 +848,7 @@ pub(super) fn owned_call_temporary_join(
         && call.result_source() == CallableResultSource::Owned
         && inputs.concrete(call.return_type()) == Some(nullable)
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source));
+        && (call.arguments().is_empty() || call_args::closed_string_call_arguments(inputs, source));
     let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
     (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs

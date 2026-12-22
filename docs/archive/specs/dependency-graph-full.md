@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1077 份）"]
+subgraph Garchive["已完成（archive，1083 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1086,6 +1086,12 @@ subgraph Garchive["已完成（archive，1077 份）"]
   S1223["S1223<br/>可空 Copyable value class 与 enum class 满足泛型 &lt;T : Equatable&gt; 上界"]
   S1224["S1224<br/>将 IntRange? 与 LongRange? 纳入内联可空类型布局"]
   S1225["S1225<br/>IntRange? 与 LongRange? 的直接 ==/!= 与泛型 &lt;T : Equatable&gt; 上界"]
+  S1226["S1226<br/>内建 toString() 安全调用（x?.toString()）"]
+  S1227["S1227<br/>可空安全调用实参含嵌套 NullBranch 时的外层绑定对称析构"]
+  S1228["S1228<br/>Elvis scalar_call_arguments 准入可空标量形参"]
+  S1229["S1229<br/>字符串插值内准入自有可空调用 Elvis"]
+  S1230["S1230<br/>if 条件与 when subject 准入自有可空调用 Elvis"]
+  S1231["S1231<br/>自有可空调用 Elvis 准入已闭合 String 字面量借用实参"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3802,6 +3808,12 @@ S1126 --> S1127
 | SPEC-1223 | archive | [1223-v1-nullable-copyable-nominal-equatable-bound.md](1223-v1-nullable-copyable-nominal-equatable-bound.md) |
 | SPEC-1224 | archive | [1224-v1-nullable-integer-range-inline-storage.md](1224-v1-nullable-integer-range-inline-storage.md) |
 | SPEC-1225 | archive | [1225-v1-nullable-integer-range-equality-and-equatable.md](1225-v1-nullable-integer-range-equality-and-equatable.md) |
+| SPEC-1226 | archive | [1226-v1-safe-builtin-to-string-calls.md](1226-v1-safe-builtin-to-string-calls.md) |
+| SPEC-1227 | archive | [1227-v1-safe-call-nested-null-branch-args.md](1227-v1-safe-call-nested-null-branch-args.md) |
+| SPEC-1228 | archive | [1228-v1-elvis-nullable-scalar-call-args.md](1228-v1-elvis-nullable-scalar-call-args.md) |
+| SPEC-1229 | archive | [1229-v1-elvis-string-interpolation.md](1229-v1-elvis-string-interpolation.md) |
+| SPEC-1230 | archive | [1230-v1-elvis-if-cond-when-subject.md](1230-v1-elvis-if-cond-when-subject.md) |
+| SPEC-1231 | archive | [1231-v1-elvis-closed-string-borrow-arg.md](1231-v1-elvis-closed-string-borrow-arg.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

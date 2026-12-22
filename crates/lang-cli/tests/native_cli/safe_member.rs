@@ -804,3 +804,116 @@ fun main(): Unit {
         b"",
     );
 }
+
+/// SPEC-1226：内建 `toString()` 的安全调用（`Int?`/`Long?`/`Boolean?`/`Char?`/`Float?`/`Double?`/`String?`
+/// 及不可空 `Int`/`String` 接收者、Elvis 回退与 `x?.toLong()?.toString()` 链式调用）。
+#[test]
+fn safe_builtin_to_string_calls_run_on_both_entries() {
+    let source = r#"
+fun intText(x: Int?): String? = x?.toString()
+fun longText(x: Long?): String? = x?.toString()
+fun boolText(x: Boolean?): String? = x?.toString()
+fun charText(x: Char?): String? = x?.toString()
+fun floatText(x: Float?): String? = x?.toString()
+fun doubleText(x: Double?): String? = x?.toString()
+fun strText(x: String?): String? = x?.toString()
+fun nonNullIntText(x: Int): String? = x?.toString()
+fun nonNullStrText(x: String): String? = x?.toString()
+fun chainText(x: Int?): String? = x?.toLong()?.toString()
+
+fun main(): Unit {
+    val i1 = intText(42)
+    val i2 = intText(null)
+    println(i1 ?: "null")
+    println(i2 ?: "null")
+    val l1 = longText(99L)
+    val l2 = longText(null)
+    println(l1 ?: "null")
+    println(l2 ?: "null")
+    val b1 = boolText(true)
+    val b2 = boolText(null)
+    println(b1 ?: "null")
+    println(b2 ?: "null")
+    val c1 = charText('Z')
+    val c2 = charText(null)
+    println(c1 ?: "null")
+    println(c2 ?: "null")
+    val f1 = floatText(1.5f)
+    val f2 = floatText(null)
+    println(f1 ?: "null")
+    println(f2 ?: "null")
+    val d1 = doubleText(2.25)
+    val d2 = doubleText(null)
+    println(d1 ?: "null")
+    println(d2 ?: "null")
+    val s: String? = "hi"
+    val s1 = strText(s)
+    val s2 = strText(null)
+    println(s1 ?: "null")
+    println(s2 ?: "null")
+    if (s != null) { println(s) }
+    val ni = nonNullIntText(7)
+    val ns = nonNullStrText("ok")
+    println(ni ?: "null")
+    println(ns ?: "null")
+    val ch1 = chainText(12)
+    val ch2 = chainText(null)
+    println(ch1 ?: "null")
+    println(ch2 ?: "null")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"42\nnull\n99\nnull\ntrue\nnull\nZ\nnull\n1.5\nnull\n2.25\nnull\nhi\nnull\nhi\n7\nok\n12\nnull\n",
+        b"",
+    );
+}
+
+/// SPEC-1227：可空安全方法调用的 `present` 实参内含嵌套 `NullBranch`（`b?.n ?: 0` / `b?.get() ?: 0`）
+/// 时，若 `present` 执行了外层 MoveOnly 具名绑定 `b` 的最后一次使用析构，空边 `absent` 须补齐对称析构；
+/// 若 `b` 在调用后仍被使用，则两条路径均保留 `b`。
+#[test]
+fn safe_call_nested_null_branch_arguments_drop_symmetrically_in_both_entries() {
+    let source = r#"
+class C(val n: Int) {
+    deinit() { println("drop ${this.n}") }
+    fun get(): Int = this.n
+    fun add(v: Int): Int = this.n + v
+}
+
+fun combineMember(hasA: Boolean, hasB: Boolean): Int {
+    val a: C? = if (hasA) C(10) else null
+    val b: C? = if (hasB) C(2) else null
+    return a?.add(b?.n ?: 0) ?: -1
+}
+
+fun combineCall(hasA: Boolean, hasB: Boolean): Int {
+    val a: C? = if (hasA) C(20) else null
+    val b: C? = if (hasB) C(3) else null
+    return a?.add(b?.get() ?: 0) ?: -2
+}
+
+fun keepB(hasA: Boolean, hasB: Boolean): Int {
+    val a: C? = if (hasA) C(30) else null
+    val b: C? = if (hasB) C(4) else null
+    val r = a?.add(b?.n ?: 0) ?: 0
+    return r + (b?.n ?: 0)
+}
+
+fun main(): Unit {
+    println("${combineMember(true, true)}")
+    println("${combineMember(true, false)}")
+    println("${combineMember(false, true)}")
+    println("${combineMember(false, false)}")
+    println("${combineCall(true, true)}")
+    println("${combineCall(false, true)}")
+    println("${keepB(true, true)}")
+    println("${keepB(false, true)}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"drop 2\ndrop 10\n12\ndrop 10\n10\ndrop 2\n-1\n-1\ndrop 3\ndrop 20\n23\ndrop 3\n-2\ndrop 4\ndrop 30\n38\ndrop 4\n4\n",
+        b"",
+    );
+}
