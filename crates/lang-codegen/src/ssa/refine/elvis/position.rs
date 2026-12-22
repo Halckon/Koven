@@ -47,9 +47,11 @@ fn statement_value(
         }
         // SPEC-0964: the loop condition / source is evaluated before the body, so a
         // body statement starts without pending loans of its own.
-        Ok(Statement::While { body, .. } | Statement::For { body, .. } | Statement::Loop { body, .. }) => {
-            top_level_value(inputs, *body, expression)
-        }
+        Ok(
+            Statement::While { body, .. }
+            | Statement::For { body, .. }
+            | Statement::Loop { body, .. },
+        ) => top_level_value(inputs, *body, expression),
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),

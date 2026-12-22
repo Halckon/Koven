@@ -264,7 +264,9 @@ impl Builder<'_, '_> {
                 .filter(|symbol| {
                     !dead_before_present.contains(symbol)
                         && self.bindings.contains_key(symbol)
-                        && self.symbol_type(*symbol).is_some_and(|ty| self.move_only(ty))
+                        && self
+                            .symbol_type(*symbol)
+                            .is_some_and(|ty| self.move_only(ty))
                 })
                 .collect();
             self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
