@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1091 份）"]
+subgraph Garchive["已完成（archive，1092 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1100,6 +1100,7 @@ subgraph Garchive["已完成（archive，1091 份）"]
   S1238["S1238<br/>Copyable 标量 Elvis 右侧准入纯标量 if 表达式回退"]
   S1239["S1239<br/>Copyable 标量 Elvis 右侧准入纯标量 when 表达式回退"]
   S1240["S1240<br/>非标量 Copyable Elvis 右侧准入 if 与 when 构造回退"]
+  S1241["S1241<br/>Copyable Elvis 左侧准入纯 if 与 when 可空表达式"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3830,6 +3831,7 @@ S1126 --> S1127
 | SPEC-1238 | archive | [1238-v1-elvis-scalar-if-fallback.md](1238-v1-elvis-scalar-if-fallback.md) |
 | SPEC-1239 | archive | [1239-v1-elvis-scalar-when-fallback.md](1239-v1-elvis-scalar-when-fallback.md) |
 | SPEC-1240 | archive | [1240-v1-elvis-non-scalar-if-when-fallback.md](1240-v1-elvis-non-scalar-if-when-fallback.md) |
+| SPEC-1241 | archive | [1241-v1-elvis-copyable-control-lhs.md](1241-v1-elvis-copyable-control-lhs.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
