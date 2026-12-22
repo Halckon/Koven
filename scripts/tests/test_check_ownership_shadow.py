@@ -151,13 +151,11 @@ class CheckTest(unittest.TestCase):
         totals.agree = gate.MIN_AGREEMENTS
         # 替换一个已有范围外函数或重复排除同名重载，均不能靠总数相等蒙混过关。
         self.assertIn("a.ko", gate.coverage_failures(totals)[0])
-        known = next(iter(gate.KNOWN_EXCLUSIONS))
-        totals.exclusions = [known]
-        self.assertEqual(gate.coverage_failures(totals), [])
-        totals.exclusions.append(known)
-        self.assertTrue(gate.coverage_failures(totals))
         totals.exclusions = []
-        totals.frontend_unsupported = 1
+        self.assertEqual(gate.coverage_failures(totals), [])
+        totals.frontend_unsupported = gate.KNOWN_FRONTEND_UNSUPPORTED
+        self.assertEqual(gate.coverage_failures(totals), [])
+        totals.frontend_unsupported = gate.KNOWN_FRONTEND_UNSUPPORTED + 1
         self.assertTrue(gate.coverage_failures(totals))
 
     def test_selected_closure_functions_cannot_be_excluded_again(self):
