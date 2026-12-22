@@ -1088,7 +1088,8 @@
         "1096",
         "1099",
         "1141",
-        "1144"
+        "1144",
+        "1189"
       ],
       "note": "SPEC-0356 分步迁入细化层（步 1 无 subject、步 2 有 subject 等值与 in range、步 3 enum is 与 enum 方法内 when (this)）。普通 enum subject 的 when（e01–e04、p49、u01）、enum 方法内 when (this)（p50）、Int subject 与 in range（p08、v16）、语句位置混型（v19）已通过；MoveOnly enum subject 的 is/!is when 与 case 载荷借用由 SPEC-0379 迁入细化层；String subject（p41）的 frontend 清理事实由 SPEC-0357（String when Unit 清理事实）提供，字面量子集由 SPEC-0360 消费，双宿主 CI 已逐项复核；复杂候选等边界继续开放。SPEC-0893 接通非空 Char 主体的原生等值选择，两宿主的定向原生回归与分解对照通过。SPEC-0954 接通可空 Copyable 标量主体（Int?、Long?、Char?、Boolean?）的 null、等值与 else 分支，含表达式与语句位置、窄化使用、调用临时值主体；SPEC-1051 复用可空 String 的分支与字面量比较，普通类主体及更宽的非空窄化保留后继。 SPEC-1057 多分支 String? 主体显式排除 null 后，可在最终 else 借给普通调用。重赋值后的判空独立证明新值非空。 SPEC-1082 允许共享普通类可空形参在 null/else 匹配中借给只读函数、读取直接 Copyable 字段。SPEC-1085 保留条件执行前的标量主体和区间下界，主体为空时仍按顺序求值已到达的条件。 SPEC-1096 支持可空 String 主体与非空 String 共享形参直接比较，候选借用归原调用方所有。 SPEC-1099 自有局部或 own 可空普通类形参在非空分支可以直接读取可复制字段。 SPEC-1141 将两分支 null/else 可空 when 扩展到 Char?、Copyable value class? 与 Copyable enum class?，并打通非空分支内的值类字段投影与嵌套枚举 case 读取。 SPEC-1144 接通 Float/Double 与可空 Float?/Double? 主体的多分支等值 when（含正负字面量、计算候选、else 窄化、语句位置及 IEEE-754 -0.0/NaN 语义）。"
     },
