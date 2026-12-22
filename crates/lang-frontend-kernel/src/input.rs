@@ -384,3 +384,7 @@ pub struct Input {
     /// 块表，`BlockId` 指向这里。
     pub blocks: Vec<Block>,
 }
+
+#[cfg(kani)]
+#[path = "input_kani.rs"]
+mod input_kani;
