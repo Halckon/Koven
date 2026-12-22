@@ -1280,3 +1280,4 @@
 - [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
 - [SPEC-1195](1195-v1-non-null-string-when-borrowed-candidate.md)：非空 `String` 主体 `when` 复用共享 `String` 形参比较候选
 - [SPEC-1196](1196-v1-non-null-string-when-literal-concat.md)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接比较候选
+- [SPEC-1197](1197-v1-nullable-string-when-arm-narrowing.md)：可空 `String?` `when` 在 `null` 之后的非空比较分支内窄化借用给普通调用
