@@ -221,16 +221,17 @@ impl BodyChecker<'_> {
                 if builtin_scalar_payload(*inner)
                     || types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
         );
-        let nullable_unit_with_int_or_string_error = matches!(
+        let nullable_scalar_error = matches!(
+            types.get(error_type),
+            Some(UnitTypeKind::Nullable(inner))
+                if builtin_scalar_payload(*inner)
+                    || types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        );
+        let nullable_unit_success = matches!(
             types.get(success_type),
             Some(UnitTypeKind::Nullable(inner))
                 if types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-        ) && matches!(
-            types.get(error_type),
-            Some(UnitTypeKind::Builtin(
-                BuiltinType::Int | BuiltinType::String
-            ))
-        );
+        ) && (builtin_payload(error_type) || nullable_scalar_error);
         let nominal_error = matches!(
             types.get(error_type),
             Some(UnitTypeKind::Nominal { declaration, arguments })
@@ -295,7 +296,7 @@ impl BodyChecker<'_> {
             });
         if !(builtin_payload(success_type)
             || nullable_scalar_or_string_success
-            || nullable_unit_with_int_or_string_error
+            || nullable_unit_success
             || nominal_success
             || nullable_copyable_nominal_success
             || closed_sequence_success
