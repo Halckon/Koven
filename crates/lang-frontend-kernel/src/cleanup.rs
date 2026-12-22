@@ -542,3 +542,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(kani)]
+#[path = "cleanup_kani.rs"]
+mod kani_proofs;
