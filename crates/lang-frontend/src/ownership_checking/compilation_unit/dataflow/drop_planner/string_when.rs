@@ -17,6 +17,30 @@ enum StringWhenCandidate {
 type StringWhenCandidates = Vec<(usize, usize, StringWhenCandidate)>;
 
 impl DropPlanner<'_, '_> {
+
+    fn is_plain_string_literal_concat(
+        &self,
+        id: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let id = self.ungroup_string_when(id)?;
+        let node = self.checker.parsed.ast().expressions().get(id)?;
+        match node.payload() {
+            Expression::String { parts } => Ok(self.is_string_expression(id)
+                && self.is_move_only_temporary(id)
+                && parts.iter().all(|part| matches!(part, StringPart::Text(_)))),
+            Expression::Binary {
+                operator: crate::parser::BinaryOperator::Add,
+                left,
+                right,
+                ..
+            } => Ok(self.is_string_expression(id)
+                && self.is_move_only_temporary(id)
+                && self.is_plain_string_literal_concat(*left)?
+                && self.is_plain_string_literal_concat(*right)?),
+            _ => Ok(false),
+        }
+    }
+
     fn ungroup_string_when(
         &self,
         mut id: ExpressionId,
@@ -95,6 +119,12 @@ impl DropPlanner<'_, '_> {
                             && self.is_move_only_temporary(candidate)
                             && parts.iter().all(|part| matches!(part, StringPart::Text(_))) =>
                     {
+                        StringWhenCandidate::Literal(candidate)
+                    }
+                    Expression::Binary {
+                        operator: crate::parser::BinaryOperator::Add,
+                        ..
+                    } if !nullable && self.is_plain_string_literal_concat(candidate)? => {
                         StringWhenCandidate::Literal(candidate)
                     }
                     _ => return Ok(None),

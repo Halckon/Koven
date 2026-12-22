@@ -516,3 +516,26 @@ fun main(): Unit {
         b"1 2 3\npick 0\nmatch\nitem-2\npick 2\nmatch\nitem-2\npick 3\nmiss\nitem-2\nitem-2\n",
     );
 }
+
+/// SPEC-1196 (N02)：非空 `String` 主体 `when` 支持纯字面量 `+` 拼接临时候选。
+#[test]
+fn non_null_string_when_supports_literal_concat_candidates() {
+    assert_both_entries(
+        r#"
+fun tag(s: String, expected: String): Int = when (s) {
+    "a" + "b" -> 1
+    ("c" + "d") + "e" -> 2
+    expected -> 3
+    "f" -> 4
+    else -> 5
+}
+
+fun main(): Unit {
+    val key = "item-x".clone()
+    println("${tag("ab", key)} ${tag("cde", key)} ${tag("item-x", key)} ${tag("f", key)} ${tag("z", key)}")
+    println(key)
+}
+"#,
+        b"1 2 3 4 5\nitem-x\n",
+    );
+}
