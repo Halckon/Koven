@@ -254,8 +254,10 @@ pub(super) fn pure_scalar_binary_fallback(
                 right,
                 ..
             }) if is_pure_op(*operator) => {
-                is_pure_operand(inputs, *left, is_scalar, is_pure_op, depth + 1)
-                    && is_pure_operand(inputs, *right, is_scalar, is_pure_op, depth + 1)
+                (is_pure_operand(inputs, *left, is_scalar, is_pure_op, depth + 1)
+                    && is_pure_operand(inputs, *right, is_scalar, is_pure_op, depth + 1))
+                    || (matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+                        && is_pure_nominal_or_string_eq(inputs, *left, *right, ty))
             }
             Some(Expression::Call { .. }) => {
                 super::copyable_call_temporary(inputs, root, root, ty, false)
@@ -278,46 +280,6 @@ pub(super) fn pure_scalar_binary_fallback(
     {
         return false;
     }
-    let is_pure_nominal_eq = |left: ExpressionId, right: ExpressionId| {
-        if inputs.typed.types().get(payload) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean)) {
-            return false;
-        }
-        let operand_ty = |expr: ExpressionId| {
-            let root =
-                crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).ok()?;
-            if inputs.typed.expression_falls_through(at(root)) != Some(true) {
-                return None;
-            }
-            let ty = inputs.concrete(inputs.typed.expression_type(at(root))?)?;
-            let is_string =
-                inputs.typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::String));
-            let is_nominal = matches!(
-                inputs.typed.types().get(ty),
-                Some(UnitTypeKind::Nominal { declaration, .. })
-                    if inputs
-                        .typed
-                        .signatures()
-                        .declaration(*declaration)
-                        .and_then(|s| s.nominal())
-                        .is_some_and(|n| matches!(n.kind(), NominalKind::EnumClass | NominalKind::ValueClass))
-            );
-            let node_payload = ast.expressions().get(root).ok()?.payload();
-            if is_string {
-                let pure_str = matches!(node_payload, Expression::Name)
-                    || matches!(node_payload, Expression::String { parts }
-                        if parts.iter().all(|part| matches!(part, StringPart::Text(_))));
-                return pure_str.then_some(ty);
-            }
-            if !is_nominal || inputs.typed.copyability(ty) != Copyability::Copyable {
-                return None;
-            }
-            let pure = matches!(node_payload, Expression::Name)
-                || copyable_construction_fallback(inputs, root, ty)
-                || copyable_field_projection_fallback(inputs, root, ty);
-            pure.then_some(ty)
-        };
-        matches!((operand_ty(left), operand_ty(right)), (Some(l), Some(r)) if l == r)
-    };
     matches!(
         ast.expressions().get(source).ok().map(|n| n.payload()),
         Some(Expression::Binary {
@@ -329,8 +291,56 @@ pub(super) fn pure_scalar_binary_fallback(
             && ((is_pure_operand(inputs, *left, &is_scalar, &is_pure_op, 0)
                 && is_pure_operand(inputs, *right, &is_scalar, &is_pure_op, 0))
                 || (matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-                    && is_pure_nominal_eq(*left, *right)))
+                    && is_pure_nominal_or_string_eq(inputs, *left, *right, payload)))
     )
+}
+
+fn is_pure_nominal_or_string_eq(
+    inputs: &RefineInputs<'_>,
+    left: ExpressionId,
+    right: ExpressionId,
+    result_ty: UnitTypeId,
+) -> bool {
+    if inputs.typed.types().get(result_ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean)) {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let operand_ty = |expr: ExpressionId| {
+        let root =
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).ok()?;
+        if inputs.typed.expression_falls_through(at(root)) != Some(true) {
+            return None;
+        }
+        let ty = inputs.concrete(inputs.typed.expression_type(at(root))?)?;
+        let is_string =
+            inputs.typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::String));
+        let is_nominal = matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Nominal { declaration, .. })
+                if inputs
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|s| s.nominal())
+                    .is_some_and(|n| matches!(n.kind(), NominalKind::EnumClass | NominalKind::ValueClass))
+        );
+        let node_payload = ast.expressions().get(root).ok()?.payload();
+        if is_string {
+            let pure_str = matches!(node_payload, Expression::Name)
+                || matches!(node_payload, Expression::String { parts }
+                    if parts.iter().all(|part| matches!(part, StringPart::Text(_))));
+            return pure_str.then_some(ty);
+        }
+        if !is_nominal || inputs.typed.copyability(ty) != Copyability::Copyable {
+            return None;
+        }
+        let pure = matches!(node_payload, Expression::Name)
+            || copyable_construction_fallback(inputs, root, ty)
+            || copyable_field_projection_fallback(inputs, root, ty);
+        pure.then_some(ty)
+    };
+    matches!((operand_ty(left), operand_ty(right)), (Some(l), Some(r)) if l == r)
 }
 
 /// N03: 标量调用实参允许字面量、具名读取、带符号字面量、逻辑非前缀、纯字段投影与纯标量二元运算。

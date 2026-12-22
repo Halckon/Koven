@@ -546,3 +546,27 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_nested_nominal_and_string_eq_in_logical_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"enum class Color { Red, Blue }
+
+fun strEqAnd(x: Boolean?, a: String, b: String, flag: Boolean): Boolean =
+    x ?: (a == b && flag)
+
+fun enumEqOr(x: Boolean?, c: Color, flag: Boolean): Boolean =
+    x ?: (c == Color.Red || flag)
+
+fun main(): Unit {
+    if (!strEqAnd(null, "hi", "hi", true) || strEqAnd(null, "hi", "bye", true)) { error("strEqAnd") }
+    if (strEqAnd(false, "hi", "hi", true)) { error("strEqAndPresent") }
+    if (!enumEqOr(null, Color.Red, false) || enumEqOr(null, Color.Blue, false)) { error("enumEqOr") }
+    if (!enumEqOr(null, Color.Blue, true)) { error("enumEqOrFlag") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
