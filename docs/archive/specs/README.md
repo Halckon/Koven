@@ -1274,3 +1274,4 @@
 - [SPEC-1187](1187-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
 - [SPEC-1188](1188-v2-return-origin-caller-order-and-wrapper-scope-contract.md)：v2 `return_origin::caller` 求值顺序与 wrapper 作用域退出契约测试
 - [SPEC-1189](1189-v2-ownership-evaluation-order-advanced-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 多替换与联合路径恢复契约测试
+- [SPEC-1190](1190-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
