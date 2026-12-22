@@ -346,3 +346,24 @@ fun main() {
         b"pos\nv=x!\nr=pos\n",
     );
 }
+
+/// SPEC-1194 (N03)：Elvis 左侧普通调用传入借用 `String?` / `String` 具名局部实参（`cloneOpt(a) ?: "x"`）。
+#[test]
+fn owned_elvis_accepts_borrowed_string_call_argument() {
+    assert_both_native_entries(
+        r#"
+fun cloneOpt(s: String?): String? = s?.clone()
+fun main() {
+    val a: String? = "abc"
+    val b: String? = null
+    val c1 = cloneOpt(a) ?: "x"
+    val c2 = cloneOpt(b) ?: "x"
+    println("${c1} ${c2}")
+    println("${cloneOpt(a) ?: "y"}")
+    println("${cloneOpt(b) ?: "y"}")
+    println(a ?: "still")
+}
+"#,
+        b"abc x\nabc\ny\nabc\n",
+    );
+}

@@ -784,7 +784,9 @@ pub(super) fn owned_call_temporary_join(
                 && call.result_source() == CallableResultSource::Owned
                 && inputs.concrete(call.return_type()) == Some(nullable)
                 && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-                && (call.arguments().is_empty() || position::scalar_call_arguments(inputs, source))
+                && (call.arguments().is_empty()
+                    || position::scalar_call_arguments(inputs, source)
+                    || position::shared_string_argument(inputs, source).is_some())
         });
     let safe_call = !safe_string_clone && is_safe_call_temporary(inputs, source, left, nullable);
     let unplanned = !inputs
