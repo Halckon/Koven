@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1087 份"))
+ARCH(("已完成<br/>archive 1088 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S0392["S0392<br/>编译器分层复审与前端合同修复"]
@@ -53,4 +53,4 @@ ARCH --> S1043
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1087 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1088 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
