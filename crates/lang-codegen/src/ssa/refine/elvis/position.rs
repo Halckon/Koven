@@ -3,7 +3,10 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
-    parser::{BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart, VariableKind},
+    parser::{
+        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart,
+        VariableKind,
+    },
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
         ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
@@ -86,9 +89,7 @@ fn statement_value(
             // loan or payload view open across the entries. The subject expression itself
             // runs before any entry, with no pending loans of its own.
             Ok(Expression::When {
-                subject,
-                entries,
-                ..
+                subject, entries, ..
             }) => {
                 subject.is_some_and(|subject| condition_value(inputs, subject, expression))
                     || (subject.is_none()
@@ -133,9 +134,9 @@ fn condition_value(
             ungroup(*left) == Some(expression)
                 || (ungroup(*right) == Some(expression)
                     && ungroup(*left).is_some_and(|l| {
-                        ast.expressions()
-                            .get(l)
-                            .is_ok_and(|n| matches!(n.payload(), Expression::Literal(_) | Expression::Name))
+                        ast.expressions().get(l).is_ok_and(|n| {
+                            matches!(n.payload(), Expression::Literal(_) | Expression::Name)
+                        })
                     }))
         }
         _ => false,
