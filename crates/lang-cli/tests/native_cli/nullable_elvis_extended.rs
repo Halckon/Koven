@@ -688,3 +688,29 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_scalar_call_expr_args_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun double(v: Int): Int = v * 2
+
+fun pickCallExprArg(x: Int?, k: Int): Int = x ?: (double(k + 1) + 1)
+
+fun pickNestedCallArg(x: Int?, y: Int?): Int = x ?: double(y ?: 4)
+
+fun main(): Unit {
+    println(pickCallExprArg(null, 3).toString())
+    println(pickCallExprArg(7, 3).toString())
+    println(pickNestedCallArg(null, null).toString())
+    println(pickNestedCallArg(null, 6).toString())
+    println(pickNestedCallArg(5, 6).toString())
+}
+"#,
+        b"9
+7
+8
+12
+5
+",
+    );
+}

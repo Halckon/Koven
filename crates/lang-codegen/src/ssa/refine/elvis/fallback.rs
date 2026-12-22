@@ -73,7 +73,47 @@ pub(super) fn scalar_binary_fallback(
                         lang_frontend::type_checking::UnitCallTarget::Declaration(_)
                     ) && call.receiver().is_none()
                         && (call.arguments().is_empty()
-                            || super::scalar_call_arguments(inputs, current))
+                            || super::scalar_call_arguments(inputs, current)
+                            || match ast.expressions().get(current).ok().map(|n| n.payload()) {
+                                Some(Expression::Call { arguments, .. }) => {
+                                    arguments.len() == call.arguments().len()
+                                        && call.arguments().iter().enumerate().all(|(index, arg)| {
+                                            let Some(actual) = arguments.get(index) else {
+                                                return false;
+                                            };
+                                            let Some(param_ty) =
+                                                inputs.concrete(arg.parameter_type())
+                                            else {
+                                                return false;
+                                            };
+                                            let expr = UnitExpressionId::new(
+                                                inputs.source_unit,
+                                                actual.value,
+                                            );
+                                            actual.mode_marker.is_none()
+                                                && actual.named_prefix.is_none()
+                                                && arg.argument_index() == index
+                                                && arg.parameter_index() == index
+                                                && !arg.crosses_thread()
+                                                && matches!(
+                                                    arg.mode(),
+                                                    lang_frontend::type_checking::ParameterMode::Value
+                                                        | lang_frontend::type_checking::ParameterMode::Borrow
+                                                )
+                                                && inputs.typed.copyability(param_ty)
+                                                    == lang_frontend::type_checking::Copyability::Copyable
+                                                && is_scalar_ty(inputs, param_ty)
+                                                && inputs.owned.call_argument_completed(expr)
+                                                && operand_ok(
+                                                    inputs,
+                                                    actual.value,
+                                                    param_ty,
+                                                    depth + 1,
+                                                )
+                                        })
+                                }
+                                _ => false,
+                            })
                         && inputs.concrete(call.return_type()) == Some(expected)
                         && call.result_source()
                             == lang_frontend::type_checking::CallableResultSource::Owned
@@ -119,10 +159,10 @@ pub(super) fn scalar_binary_fallback(
                     .typed
                     .expression_falls_through(UnitExpressionId::new(inputs.source_unit, *left))
                     == Some(true)
-                && inputs
-                    .typed
-                    .expression_falls_through(UnitExpressionId::new(inputs.source_unit, *right))
-                    == Some(true)
+                && inputs.typed.expression_falls_through(UnitExpressionId::new(
+                    inputs.source_unit,
+                    *right,
+                )) == Some(true)
                 && {
                     let mut root = *left;
                     for _ in 0..64 {
@@ -324,7 +364,7 @@ pub(super) fn scalar_binary_fallback(
                     operator: lang_frontend::parser::PrefixOperator::Minus
                         | lang_frontend::parser::PrefixOperator::Plus,
                     ..
-                }
+                } | Expression::Call { .. }
             )
         ));
     matches_root && operand_ok(inputs, expression, payload, 0)
