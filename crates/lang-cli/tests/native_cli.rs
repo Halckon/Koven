@@ -289,6 +289,7 @@ mod resource_scope_drop;
 mod channel_frontend;
 #[path = "native_cli/channel_native.rs"]
 mod channel_native;
+#[path = "native_cli/collection_algorithms_value_class.rs"]
 mod collection_algorithms_value_class;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
