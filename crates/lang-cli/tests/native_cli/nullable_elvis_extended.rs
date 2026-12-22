@@ -224,3 +224,34 @@ head-3-empty-tail
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_runs_in_if_condition_and_when_subject_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun main(): Unit {
+    val target = "2"
+    if ((renderOpt(1) ?: "none") == "1") { println("yes") } else { println("no") }
+    if ((renderOpt(null) ?: "none") == "none") { println("null-yes") } else { println("null-no") }
+    if (target == (renderOpt(2) ?: "none")) { println("eq") } else { println("ne") }
+    if (target != (renderOpt(null) ?: "none")) { println("null-ne") } else { println("null-eq") }
+    when (renderOpt(2) ?: "none") {
+        "2" -> println("two")
+        else -> println("other")
+    }
+    when (renderOpt(null) ?: "none") {
+        "none" -> println("fallback")
+        else -> println("other")
+    }
+}
+"#,
+        b"yes
+null-yes
+eq
+null-ne
+two
+fallback
+",
+    );
+}

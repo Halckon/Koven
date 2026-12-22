@@ -3,7 +3,7 @@ use super::super::RefineInputs;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
-    parser::{Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
+    parser::{BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind},
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
@@ -71,24 +71,71 @@ fn statement_value(
             }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::If {
+                condition,
                 then_branch,
                 else_branch,
                 ..
             }) => {
-                top_level_value(inputs, *then_branch, expression)
+                condition_value(inputs, *condition, expression)
+                    || top_level_value(inputs, *then_branch, expression)
                     || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
             }
-            // Only a subject-less `when`: a subject may keep a loan or payload view
-            // open across the entries, which the join's entry checks refuse.
+            // Only a subject-less `when` searches entry bodies: a subject may keep a
+            // loan or payload view open across the entries. The subject expression itself
+            // runs before any entry, with no pending loans of its own.
             Ok(Expression::When {
-                subject: None,
+                subject,
                 entries,
                 ..
-            }) => entries
-                .iter()
-                .any(|entry| top_level_value(inputs, entry.body, expression)),
+            }) => {
+                subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                    || (subject.is_none()
+                        && entries
+                            .iter()
+                            .any(|entry| top_level_value(inputs, entry.body, expression)))
+            }
             _ => false,
         },
+        _ => false,
+    }
+}
+
+/// N03: `expression` is an `if` condition, a `when` subject, or the operand of an
+/// equality comparison used in that position (with a simple literal/name on the left if
+/// `expression` sits on the right).
+fn condition_value(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup = |mut id: ExpressionId| loop {
+        match ast.expressions().get(id).ok()?.payload() {
+            Expression::Group { expression } => id = *expression,
+            _ => return Some(id),
+        }
+    };
+    let Some(root) = ungroup(expr) else {
+        return false;
+    };
+    if root == expression {
+        return true;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::Binary {
+            left,
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            right,
+            ..
+        }) => {
+            ungroup(*left) == Some(expression)
+                || (ungroup(*right) == Some(expression)
+                    && ungroup(*left).is_some_and(|l| {
+                        ast.expressions()
+                            .get(l)
+                            .is_ok_and(|n| matches!(n.payload(), Expression::Literal(_) | Expression::Name))
+                    }))
+        }
         _ => false,
     }
 }
