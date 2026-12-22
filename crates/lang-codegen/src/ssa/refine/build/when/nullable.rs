@@ -167,11 +167,34 @@ impl Builder<'_, '_> {
                 (next, Some(value))
             }
         };
+        let payload = self.unwrap_copyable_nullable(owner, inner, when_null, span)?;
+        // A selector can rebind the local and prove its new value non-null.
+        // Preserve that proof on both edges. The payload still tests the original subject.
+        if let Some(symbol) = symbol
+            && self.narrowed_value(symbol).is_none()
+        {
+            self.record_narrowing(symbol, payload, span)?;
+        }
+        if let Some(candidate) = candidate {
+            self.branch_payload_equality(payload, candidate, edges, span)?;
+        } else {
+            self.branch_copied_selector(selector, payload, edges, span)?;
+        }
+        Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
+    }
+
+    fn unwrap_copyable_nullable(
+        &mut self,
+        owner: Slot,
+        inner: SsaTypeId,
+        when_null: BlockRef,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
         let Some(&EntityType::Value(wrapper)) = self.body.slots.get(owner.0) else {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let present = self.body.block();
-        let payload = if self.types.map_results.get(&wrapper) == Some(&inner) {
+        if self.types.map_results.get(&wrapper) == Some(&inner) {
             let boolean = self.boolean_type(span)?;
             let condition = self.value(
                 ROp::AggregateProject {
@@ -194,7 +217,7 @@ impl Builder<'_, '_> {
                 ROp::MapResultUnwrap { result: owner },
                 EntityType::Value(inner),
                 span,
-            )?
+            )
         } else {
             if !matches!(self.types.ssa_types.get(wrapper.index()),
                 Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }) if *actual == inner)
@@ -219,21 +242,53 @@ impl Builder<'_, '_> {
                 ROp::NullableTake { owner, proof },
                 EntityType::Value(inner),
                 span,
-            )?
-        };
-        // A selector can rebind the local and prove its new value non-null.
-        // Preserve that proof on both edges. The payload still tests the original subject.
-        if let Some(symbol) = symbol
-            && self.narrowed_value(symbol).is_none()
-        {
-            self.record_narrowing(symbol, payload, span)?;
+            )
         }
-        if let Some(candidate) = candidate {
-            self.branch_payload_equality(payload, candidate, edges, span)?;
+    }
+
+    /// SPEC-1180：可空 Copyable `enum class` 主体的 case 等值 / `is` / `!is` 分支。
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::ssa::refine::build) fn copyable_nullable_enum_branch(
+        &mut self,
+        owner: Slot,
+        inner: SsaTypeId,
+        symbol: Option<UnitSymbolId>,
+        payload_on_miss: Option<Slot>,
+        root: UnitTypeId,
+        case_value: Option<ExpressionId>,
+        type_test: Option<(lang_frontend::ast::TypeRefId, bool)>,
+        (matched, next): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let negated = type_test.is_some_and(|(_, negated)| negated);
+        let payload = if let Some(payload) = payload_on_miss {
+            payload
         } else {
-            self.branch_copied_selector(selector, payload, edges, span)?;
-        }
-        Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
+            let when_null = if negated { matched } else { next };
+            let payload = self.unwrap_copyable_nullable(owner, inner, when_null, span)?;
+            if !negated
+                && let Some(symbol) = symbol
+                && self.narrowed_value(symbol).is_none()
+            {
+                self.record_narrowing(symbol, payload, span)?;
+            }
+            payload
+        };
+        let condition = if let Some(expression) = case_value {
+            self.case_value_test(payload, root, expression, span)?
+        } else if let Some((type_ref, negated)) = type_test {
+            self.type_test(payload, root, type_ref, negated, span)?
+        } else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: matched,
+                when_false: next,
+            },
+            span,
+        )
     }
 
     fn branch_payload_equality(

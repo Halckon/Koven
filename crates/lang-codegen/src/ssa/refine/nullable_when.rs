@@ -655,6 +655,26 @@ impl RefineInputs<'_> {
         .then_some(*inner)
     }
 
+    /// SPEC-1180：可空 Copyable `enum class` 主体（如 `Color?` / `Opt?`）的 inner 类型。
+    pub(super) fn nullable_copyable_enum_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
+        let nullable = self
+            .typed
+            .expression_type(UnitExpressionId::new(self.source_unit, subject))?;
+        let types = self.typed.types();
+        let UnitTypeKind::Nullable(inner) = types.get(self.concrete(nullable)?)? else {
+            return None;
+        };
+        matches!(types.get(*inner), Some(UnitTypeKind::Nominal { declaration, .. })
+            if self.typed.copyability(*inner) == Copyability::Copyable
+                && self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|sig| sig.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::EnumClass))
+        .then_some(*inner)
+    }
+
     /// Decode the canonical literal for a checked finite-domain selector.
     pub(super) fn copyable_when_selector(
         &self,

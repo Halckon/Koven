@@ -301,8 +301,17 @@ impl Checker<'_, '_> {
                 if crate::ssa::lowering_support::is_float_builtin(*builtin)
         );
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
-        let nullable_inner = self.inputs.nullable_scalar_inner(subject);
+        // SPEC-1180：可空 Copyable `enum class` 主体复用同一 CopyableNullable CFG。
+        let nullable_copy_enum_inner = self
+            .inputs
+            .nullable_copyable_enum_inner(subject)
+            .filter(|inner| self.enum_type(*inner));
+        let nullable_inner = self
+            .inputs
+            .nullable_scalar_inner(subject)
+            .or(nullable_copy_enum_inner);
         let nullable_scalar = nullable_inner.is_some();
+        let nullable_enum = nullable_copy_enum_inner.is_some();
         let nullable_boolean = nullable_inner.is_some_and(|inner| {
             self.kind(inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
         });
@@ -326,6 +335,7 @@ impl Checker<'_, '_> {
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
         let boolean_exhaustive = (nullable_boolean && closed_after.is_some())
+            || (nullable_enum && closed_after.is_some())
             || matches!(
                 self.kind(subject_type),
                 Some(lang_frontend::type_checking::UnitTypeKind::Builtin(
@@ -363,6 +373,14 @@ impl Checker<'_, '_> {
                             WhenCondition::Expression(condition) if tagged => {
                                 copy_enum && self.case_value_condition(*condition, subject_type)
                             }
+                            WhenCondition::Expression(condition) if nullable_enum => {
+                                matches!(
+                                    self.inputs.copyable_when_selector(*condition),
+                                    Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
+                                ) || nullable_copy_enum_inner.is_some_and(|inner| {
+                                    self.case_value_condition(*condition, inner)
+                                })
+                            }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
                                     || self.expression_type(*condition) == nullable_inner
@@ -383,7 +401,9 @@ impl Checker<'_, '_> {
                                     .is_some_and(|target| self.range_condition(*expression, target))
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {
-                                tagged && self.type_test_target(*type_ref, subject_type)
+                                (tagged && self.type_test_target(*type_ref, subject_type))
+                                    || nullable_copy_enum_inner
+                                        .is_some_and(|inner| self.type_test_target(*type_ref, inner))
                             }
                         };
                         if let WhenCondition::Expression(expression)

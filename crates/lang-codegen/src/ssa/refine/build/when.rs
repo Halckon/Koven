@@ -87,6 +87,8 @@ impl Builder<'_, '_> {
             Some(self.body.slot(EntityType::Value(ssa_ty)))
         };
         // A Copyable enum subject is tested by case; its domain is closed.
+        let nullable_enum_root = subject
+            .and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
         let root = match subject {
             Some(subject) => {
                 let ty = self.expression_type(subject)?;
@@ -247,7 +249,7 @@ impl Builder<'_, '_> {
                 } else {
                     self.when_condition(
                         &mut subject,
-                        root,
+                        root.or(nullable_enum_root),
                         condition,
                         (matched, next),
                         entry.span,
@@ -583,6 +585,17 @@ impl Builder<'_, '_> {
         {
             match condition {
                 WhenCondition::Expression(condition) => {
+                    if let Some(root) = root
+                        && !matches!(
+                            self.inputs.copyable_when_selector(*condition),
+                            Some(CopyableWhenSelector::Null)
+                        )
+                    {
+                        return self.copyable_nullable_enum_branch(
+                            *owner, *inner, *symbol, *payload_on_miss, root,
+                            Some(*condition), None, edges, span,
+                        );
+                    }
                     // SPEC-0954：非字面量 selector 是与 inner 同类型的等值比较。
                     let selector = self
                         .inputs
@@ -595,6 +608,16 @@ impl Builder<'_, '_> {
                         *owner, *inner, *symbol, selector, edges, span,
                     )?;
                     return Ok(());
+                }
+                WhenCondition::TypeTest {
+                    negated, type_ref, ..
+                } => {
+                    if let Some(root) = root {
+                        return self.copyable_nullable_enum_branch(
+                            *owner, *inner, *symbol, *payload_on_miss, root,
+                            None, Some((*type_ref, *negated)), edges, span,
+                        );
+                    }
                 }
                 WhenCondition::Contains {
                     negated,
@@ -617,7 +640,6 @@ impl Builder<'_, '_> {
                         (inside, outside),
                     );
                 }
-                _ => {}
             }
         }
         let (subject, condition) = match (*subject, condition) {
@@ -817,7 +839,11 @@ impl Builder<'_, '_> {
         string: bool,
         root: Option<UnitTypeId>,
     ) -> Result<Option<WhenSubject>, LoweringError> {
-        if let Some(inner) = self.inputs.nullable_scalar_inner(expression) {
+        if let Some(inner) = self
+            .inputs
+            .nullable_scalar_inner(expression)
+            .or_else(|| self.inputs.nullable_copyable_enum_inner(expression))
+        {
             return self.nullable_scalar_when_subject(expression, inner);
         }
         if string {
