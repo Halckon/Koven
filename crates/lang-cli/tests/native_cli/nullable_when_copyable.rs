@@ -213,3 +213,35 @@ fun main(): Unit {
         b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
     );
 }
+
+/// SPEC-1189 (N02)：非空 Copyable `value class` 主体 `when` 支持结构等值匹配（单字段与多字段）。
+#[test]
+fn non_null_copyable_value_class_when_supports_structural_equality() {
+    let source = r#"
+value class Tag(val v: Int)
+value class Pair(val a: Int, val b: Int)
+
+fun tagCode(t: Tag): Int = when (t) {
+    Tag(1) -> 10
+    Tag(2) -> 20
+    else -> t.v
+}
+
+fun pairCode(p: Pair): Int = when (p) {
+    Pair(1, 2) -> 100
+    else -> p.a + p.b
+}
+
+fun main(): Unit {
+    println("${tagCode(Tag(1))} ${tagCode(Tag(2))} ${tagCode(Tag(5))}")
+    println("${pairCode(Pair(1, 2))} ${pairCode(Pair(1, 3))}")
+}
+"#;
+    assert_both_native_streams(
+        source,
+        b"10 20 5
+100 4
+",
+        b"",
+    );
+}

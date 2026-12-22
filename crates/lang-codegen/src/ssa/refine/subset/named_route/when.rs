@@ -303,6 +303,28 @@ impl Checker<'_, '_> {
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
         let nullable_inner = self.inputs.nullable_scalar_inner(subject);
         let nullable_scalar = nullable_inner.is_some();
+        // SPEC-1189：非空 Copyable `value class` 主体复用 `ValueEquality::nominal` 结构等值分支。
+        let copy_value_class = self.inputs.typed.copyability(subject_type)
+            == lang_frontend::type_checking::Copyability::Copyable
+            && matches!(
+                self.kind(subject_type),
+                Some(UnitTypeKind::Nominal { declaration, .. })
+                    if self
+                        .inputs
+                        .typed
+                        .signatures()
+                        .declaration(*declaration)
+                        .and_then(|sig| sig.nominal())
+                        .is_some_and(|nominal| {
+                            nominal.kind() == lang_frontend::type_checking::NominalKind::ValueClass
+                        })
+            )
+            && crate::ssa::refine::value_equality::ValueEquality::nominal(
+                self.inputs,
+                subject_type,
+                subject_type,
+            )
+            .is_some();
         let nullable_boolean = nullable_inner.is_some_and(|inner| {
             self.kind(inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
         });
@@ -321,7 +343,12 @@ impl Checker<'_, '_> {
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
         } else {
-            (self.scalar(subject_type) || character || floating || copy_enum || nullable_scalar)
+            (self.scalar(subject_type)
+                || character
+                || floating
+                || copy_enum
+                || copy_value_class
+                || nullable_scalar)
                 && self.expression(subject)
         };
         let has_else = entries.iter().any(|entry| entry.else_span.is_some());
