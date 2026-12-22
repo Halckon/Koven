@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1083 份）"]
+subgraph Garchive["已完成（archive，1084 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1092,6 +1092,7 @@ subgraph Garchive["已完成（archive，1083 份）"]
   S1229["S1229<br/>字符串插值内准入自有可空调用 Elvis"]
   S1230["S1230<br/>if 条件与 when subject 准入自有可空调用 Elvis"]
   S1231["S1231<br/>自有可空调用 Elvis 准入已闭合 String 字面量借用实参"]
+  S1233["S1233<br/>Copyable Elvis 右侧准入纯字段投影与含算术实参的值类/枚举构造回退"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3814,6 +3815,7 @@ S1126 --> S1127
 | SPEC-1229 | archive | [1229-v1-elvis-string-interpolation.md](1229-v1-elvis-string-interpolation.md) |
 | SPEC-1230 | archive | [1230-v1-elvis-if-cond-when-subject.md](1230-v1-elvis-if-cond-when-subject.md) |
 | SPEC-1231 | archive | [1231-v1-elvis-closed-string-borrow-arg.md](1231-v1-elvis-closed-string-borrow-arg.md) |
+| SPEC-1233 | archive | [1233-v1-elvis-copyable-field-and-expr-arg-fallback.md](1233-v1-elvis-copyable-field-and-expr-arg-fallback.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
