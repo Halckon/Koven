@@ -622,7 +622,13 @@ pub(super) fn scalar_binary_fallback(
                     | lang_frontend::parser::BinaryOperator::Subtract
                     | lang_frontend::parser::BinaryOperator::Multiply
                     | lang_frontend::parser::BinaryOperator::Divide
-                    | lang_frontend::parser::BinaryOperator::Remainder,
+                    | lang_frontend::parser::BinaryOperator::Remainder
+                    | lang_frontend::parser::BinaryOperator::Shl
+                    | lang_frontend::parser::BinaryOperator::Shr
+                    | lang_frontend::parser::BinaryOperator::Ushr
+                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                    | lang_frontend::parser::BinaryOperator::BitwiseXor
+                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
                 right,
                 ..
             }) => {
@@ -634,16 +640,28 @@ pub(super) fn scalar_binary_fallback(
     }
 
     let ast = inputs.parsed.ast();
-    let matches_binary = matches!(
+    let matches_root = matches!(
         ast.expressions().get(expression).ok().map(|n| n.payload()),
-        Some(Expression::Binary {
-            operator: lang_frontend::parser::BinaryOperator::Add
-                | lang_frontend::parser::BinaryOperator::Subtract
-                | lang_frontend::parser::BinaryOperator::Multiply
-                | lang_frontend::parser::BinaryOperator::Divide
-                | lang_frontend::parser::BinaryOperator::Remainder,
-            ..
-        })
+        Some(
+            Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Subtract
+                    | lang_frontend::parser::BinaryOperator::Multiply
+                    | lang_frontend::parser::BinaryOperator::Divide
+                    | lang_frontend::parser::BinaryOperator::Remainder
+                    | lang_frontend::parser::BinaryOperator::Shl
+                    | lang_frontend::parser::BinaryOperator::Shr
+                    | lang_frontend::parser::BinaryOperator::Ushr
+                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                    | lang_frontend::parser::BinaryOperator::BitwiseXor
+                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                ..
+            } | Expression::Prefix {
+                operator: lang_frontend::parser::PrefixOperator::Minus
+                    | lang_frontend::parser::PrefixOperator::Plus,
+                ..
+            }
+        )
     );
-    matches_binary && operand_ok(inputs, expression, payload, 0)
+    matches_root && operand_ok(inputs, expression, payload, 0)
 }

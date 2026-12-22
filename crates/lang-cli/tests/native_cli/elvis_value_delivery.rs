@@ -345,3 +345,27 @@ fun main(): Unit {
         b"5 11\n7 2147483641\n7 7\n",
     );
 }
+
+/// SPEC-1201 (L20)：Copyable 标量 Elvis 右侧支持顶层一元正负号与整数位运算回退表达式。
+#[test]
+fn copyable_elvis_supports_scalar_unary_and_bitwise_fallbacks() {
+    super::assert_both_native_entries(
+        r#"
+fun divOrNeg(a: Int, b: Int): Int = a.checkedDiv(b) ?: (-a)
+
+fun maskFallback(a: Int?, b: Int): Int = a ?: (b and 7)
+
+fun shiftFallback(a: Int?, b: Int): Int = a ?: ((b shl 1) or 1)
+
+fun main(): Unit {
+    println("${divOrNeg(10, 2)} ${divOrNeg(10, 0)}")
+    println("${maskFallback(null, 15)} ${maskFallback(2, 15)}")
+    println("${shiftFallback(null, 4)} ${shiftFallback(3, 4)}")
+}
+"#,
+        b"5 -10
+7 2
+9 3
+",
+    );
+}
