@@ -1303,3 +1303,6 @@
 - [SPEC-1211](1211-v1-nullable-string-when-arm-narrowing.md)：可空 `String?` `when` 在 `null` 之后的非空比较分支内窄化借用给普通调用
 - [SPEC-1212](1212-v1-nullable-string-when-literal-concat.md)：可空 `String?` 主体 `when` 支持纯字面量 `+` 拼接比较候选
 - [SPEC-1213](1213-v1-mutating-map-value-class-return.md)：同步可变捕获 `map` 支持可复制纯标量 `value class` 返回值与 `List<T>` 生成
+- [SPEC-1214](1214-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
+- [SPEC-1215](1215-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
+- [SPEC-1216](1216-v1-result-nullable-unit-propagation.md)：`Result` 可空 `Unit` 载荷的 `?` 传播

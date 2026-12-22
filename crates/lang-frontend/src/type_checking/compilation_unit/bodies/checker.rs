@@ -454,7 +454,9 @@ impl<'a> BodyChecker<'a> {
                 .and_then(|signature| signature.nominal())
                 .cloned()
                 .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
-            if nominal.kind() != NominalKind::Class {
+            if nominal.kind() != NominalKind::Class
+                && (nominal.kind() != NominalKind::ValueClass || arguments.is_empty())
+            {
                 continue;
             }
             if nominal.type_parameters().len() != arguments.len() {
