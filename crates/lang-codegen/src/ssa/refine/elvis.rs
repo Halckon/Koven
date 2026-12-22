@@ -330,7 +330,8 @@ pub(super) fn copyable_value_join(
         Expression::Prefix { .. }
             if (scalar_fallback || scalar)
                 && ((integer(payload) && signed_integer_literal(source))
-                    || (float(payload) && signed_float_literal(source))) =>
+                    || (float(payload) && signed_float_literal(source))
+                    || position::boolean_not_fallback(inputs, source, payload)) =>
         {
             Some(payload)
         }

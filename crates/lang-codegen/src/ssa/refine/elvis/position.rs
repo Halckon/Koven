@@ -496,6 +496,52 @@ pub(super) fn copyable_construction_fallback(
     }
 }
 
+/// N03: Copyable `Boolean?` Elvis 右侧允许纯逻辑非前缀（如 `!flag`、`!false`、`!!flag`）。
+pub(super) fn boolean_not_fallback(
+    inputs: &RefineInputs<'_>,
+    mut source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    use lang_frontend::type_checking::BuiltinType;
+    if inputs.typed.types().get(payload) != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean)) {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let mut saw_not = false;
+    for _ in 0..64 {
+        let Ok(root) =
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, source, inputs.span)
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(at(root)) != Some(true)
+            || inputs
+                .typed
+                .expression_type(at(root))
+                .and_then(|t| inputs.concrete(t))
+                != Some(payload)
+        {
+            return false;
+        }
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Prefix {
+                operator: PrefixOperator::Not,
+                operand,
+                ..
+            }) => {
+                saw_not = true;
+                source = *operand;
+            }
+            Some(Expression::Literal(LiteralKind::Boolean(_)) | Expression::Name) => {
+                return saw_not;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// N03: Copyable Elvis 右侧允许纯 Copyable 标量算术/位运算表达式（如 `1 + 2`、`a * 2 + 1`、`x or 1`），
 /// 操作数仅限会 fall-through 的 Copyable 标量字面量、具名读取、带符号字面量或递归的纯标量二元运算。
 pub(super) fn pure_scalar_binary_fallback(

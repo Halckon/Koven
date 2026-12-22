@@ -236,4 +236,28 @@ got:tfb
     );
 }
 
+#[test]
+fn copyable_elvis_boolean_not_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun notParam(x: Boolean?, flag: Boolean): Boolean = x ?: !flag
+
+fun notLiteral(x: Boolean?): Boolean = x ?: !false
+
+fun doubleNotLocal(x: Boolean?, flag: Boolean): Boolean {
+    val local: Boolean? = x
+    return local ?: !(!flag)
+}
+
+fun main(): Unit {
+    if (!notParam(null, false) || notParam(false, false)) { error("notParam") }
+    if (!notLiteral(null) || notLiteral(false)) { error("notLiteral") }
+    if (doubleNotLocal(null, false) || !doubleNotLocal(null, true)) { error("doubleNotLocal") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
+
 
