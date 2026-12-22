@@ -825,7 +825,7 @@ fn destructuring_a_componentless_source_reports_l0172_instead_of_l0165() {
 }
 
 /// SPEC-1181（N03）：可空 `String?` / `Int?` 安全调用不存在的内建成员时报 L0080，
-/// 不再泄漏最终准入的兜底诊断 L0165；`Int?` 上真实存在的 `toLong` 仍保持 L0165。
+/// 不再泄漏最终准入的兜底诊断 L0165；`Int?` 上真实存在的 `toLong` 已在 SPEC-1182 中打通并检查通过。
 #[test]
 fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     let directory = TestDirectory::create();
@@ -850,7 +850,6 @@ fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     .expect("source write");
     let output = kovenc([OsStr::new("check"), to_long.as_os_str()]);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(stderr.contains("error[L0165]"), "{stderr}");
-    assert!(!stderr.contains("L0080"), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 }

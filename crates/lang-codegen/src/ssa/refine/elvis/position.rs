@@ -524,7 +524,7 @@ pub(super) fn checked_scalar_conversion_fallback(
                     )
             };
             op.expression() == at(source)
-                && !op.kind().has_nullable_result()
+                && !op.kind().has_nullable_result() && !op.safe()
                 && inputs.concrete(op.result_type()) == Some(payload)
                 && simple_operand(op.receiver())
                 && op.argument().is_none_or(simple_operand)

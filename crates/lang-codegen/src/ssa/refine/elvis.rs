@@ -210,7 +210,7 @@ pub(super) fn copyable_value_join(
             .integer_operation(at(source))
             .is_some_and(|op| {
                 op.expression() == at(source)
-                    && op.kind().has_nullable_result()
+                    && (op.kind().has_nullable_result() || op.safe())
                     && inputs.concrete(op.result_type()) == Some(wrapper)
             });
     if nullable_operation && !inputs.typed.expression_falls_through(at(left))? {

@@ -12,13 +12,12 @@ use lang_frontend::{
     },
 };
 
+mod integer;
+
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{
-        CheckedArithmeticOperator, EntityType, FileCall, LoanKind, NetCall, ScalarConstant,
-        SsaTypeId,
-    },
+    model::{CheckedArithmeticOperator, EntityType, FileCall, LoanKind, NetCall, ScalarConstant},
     refine::body::{RAbort, ROp, RTerm, Slot},
 };
 
@@ -148,46 +147,30 @@ impl Builder<'_, '_> {
             .typed
             .integer_operation(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let Some(operand) = self.required(descriptor.receiver().expression())? else {
+        let safe = descriptor.safe();
+        let kind = descriptor.kind();
+        let receiver_expr = descriptor.receiver().expression();
+        let receiver_unit_ty = descriptor.receiver_type();
+        let argument = descriptor.argument();
+        let Some(operand) = self.required(receiver_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let result_type = self.expression_type(expression)?;
         let ty = self.ssa_type(result_type, span)?;
-        match descriptor.kind() {
-            IntegerOperationKind::Invert => Ok(Lowered::Value(self.value(
-                ROp::IntegerNot { operand },
-                EntityType::Value(ty),
+        if safe {
+            return self.safe_integer_operation(
+                kind,
+                operand,
+                receiver_unit_ty,
+                result_type,
+                ty,
                 span,
-            )?)),
-            IntegerOperationKind::CheckedConvert => {
-                let boolean = self
-                    .inputs
-                    .typed
-                    .types()
-                    .builtin(BuiltinType::Boolean)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                let boolean = self.ssa_type(boolean, span)?;
-                let result = self.body.slot(EntityType::Value(ty));
-                let failed = self.body.slot(EntityType::Value(boolean));
-                self.push(
-                    ROp::CheckedIntegerConvert { operand },
-                    vec![result, failed],
-                    span,
-                )?;
-                let abort = self.body.block();
-                let success = self.body.block();
-                self.terminate(
-                    RTerm::Branch {
-                        condition: failed,
-                        when_true: abort,
-                        when_false: success,
-                    },
-                    span,
-                )?;
-                self.block = Some(abort);
-                self.terminate(RTerm::Abort(RAbort::CheckedConversion { target: ty }), span)?;
-                self.block = Some(success);
-                Ok(Lowered::Value(result))
+            );
+        }
+
+        match kind {
+            IntegerOperationKind::Invert | IntegerOperationKind::CheckedConvert => {
+                self.emit_unary_integer_op(kind, operand, ty, ty, span)
             }
             IntegerOperationKind::ConvertOrNull => {
                 let Some(UnitTypeKind::Nullable(inner)) =
@@ -204,18 +187,13 @@ impl Builder<'_, '_> {
                 )
             }
             IntegerOperationKind::CheckedArithmetic(operator) => {
-                let argument = descriptor
-                    .argument()
+                let argument = argument
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                let operand =
-                    self.snapshot_binding_if_name(descriptor.receiver().expression(), operand)?;
+                let operand = self.snapshot_binding_if_name(receiver_expr, operand)?;
                 let Some(right) = self.required(argument.expression())? else {
                     return Ok(Lowered::Diverged);
                 };
-                let payload = self.ssa_type(
-                    self.expression_type(descriptor.receiver().expression())?,
-                    span,
-                )?;
+                let payload = self.ssa_type(self.expression_type(receiver_expr)?, span)?;
                 let operator = match operator {
                     CheckedIntegerOperator::Add => CheckedArithmeticOperator::Add,
                     CheckedIntegerOperator::Subtract => CheckedArithmeticOperator::Subtract,
@@ -235,52 +213,6 @@ impl Builder<'_, '_> {
                 )
             }
         }
-    }
-
-    fn nullable_checked_integer_operation(
-        &mut self,
-        operation: ROp,
-        payload: SsaTypeId,
-        nullable: SsaTypeId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let boolean = self
-            .inputs
-            .typed
-            .types()
-            .builtin(BuiltinType::Boolean)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let boolean = self.ssa_type(boolean, span)?;
-        let payload = self.body.slot(EntityType::Value(payload));
-        let failed = self.body.slot(EntityType::Value(boolean));
-        self.push(operation, vec![payload, failed], span)?;
-        let failure = self.body.block();
-        let success = self.body.block();
-        let join = self.body.block();
-        self.terminate(
-            RTerm::Branch {
-                condition: failed,
-                when_true: failure,
-                when_false: success,
-            },
-            span,
-        )?;
-        let result = self.body.slot(EntityType::Value(nullable));
-        self.block = Some(failure);
-        self.push(ROp::NullableNull { nullable }, vec![result], span)?;
-        self.goto(join, span)?;
-        self.block = Some(success);
-        self.push(
-            ROp::NullableWrap {
-                nullable,
-                owner: payload,
-            },
-            vec![result],
-            span,
-        )?;
-        self.goto(join, span)?;
-        self.block = Some(join);
-        Ok(Lowered::Value(result))
     }
 
     pub(super) fn integer_range_operation(

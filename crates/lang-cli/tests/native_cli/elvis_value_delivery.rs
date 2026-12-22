@@ -262,3 +262,29 @@ fun main() {
         b"ok fallback\nok a-1\n2 9\n",
     );
 }
+
+/// SPEC-1182 (N03)：`Int?` / `Int` 安全一元整数操作（`toLong` / `inv` / `toByteOrNull`）与 Elvis / 链式安全调用。
+#[test]
+fn safe_unary_integer_operations_support_nullable_and_non_null_receivers() {
+    assert_both_native_entries(
+        r#"
+fun toLongOr(x: Int?): Int {
+    val a = x?.toLong() ?: -1L
+    return a.toInt()
+}
+fun invOr(x: Int?): Int = x?.inv() ?: 0
+fun byteOrNull(x: Int?): Int {
+    val b = x?.toByteOrNull()
+    return b?.toInt() ?: -1
+}
+fun nonNullToLong(n: Int): Int {
+    val a = n?.toLong() ?: -1L
+    return a.toInt()
+}
+fun main() {
+    println("${toLongOr(3)} ${toLongOr(null)} ${invOr(0)} ${invOr(null)} ${byteOrNull(12)} ${byteOrNull(999)} ${byteOrNull(null)} ${nonNullToLong(7)}")
+}
+"#,
+        b"3 -1 -1 0 12 -1 -1 7\n",
+    );
+}

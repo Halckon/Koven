@@ -469,20 +469,38 @@ impl Checker<'_, '_> {
                     ))
                 )
         };
+        let effective_receiver_ty = if descriptor.safe() {
+            match self.kind(receiver_ty) {
+                Some(UnitTypeKind::Nullable(inner)) => *inner,
+                _ => receiver_ty,
+            }
+        } else {
+            receiver_ty
+        };
         let kind_ok = match descriptor.kind() {
+            IntegerOperationKind::Invert if descriptor.safe() => {
+                self.integer_type(effective_receiver_ty)
+                    && self.kind(result_ty) == Some(&UnitTypeKind::Nullable(effective_receiver_ty))
+            }
             IntegerOperationKind::Invert => {
                 self.integer_type(receiver_ty) && receiver_ty == result_ty
+            }
+            IntegerOperationKind::CheckedConvert if descriptor.safe() => {
+                numeric(self, effective_receiver_ty)
+                    && matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
+                        if numeric(self, *inner))
             }
             IntegerOperationKind::CheckedConvert => {
                 numeric(self, receiver_ty) && numeric(self, result_ty)
             }
             IntegerOperationKind::ConvertOrNull => {
-                numeric(self, receiver_ty)
+                numeric(self, effective_receiver_ty)
                     && matches!(self.kind(result_ty), Some(UnitTypeKind::Nullable(inner))
                         if numeric(self, *inner))
             }
             IntegerOperationKind::CheckedArithmetic(_) => {
-                self.integer_type(receiver_ty)
+                !descriptor.safe()
+                    && self.integer_type(receiver_ty)
                     && self.kind(result_ty) == Some(&UnitTypeKind::Nullable(receiver_ty))
                     && descriptor.argument().is_some_and(|argument| {
                         argument.source_unit() == self.inputs.source_unit
@@ -502,7 +520,9 @@ impl Checker<'_, '_> {
                 expression,
                 descriptor.receiver().expression(),
                 descriptor.argument().map(UnitExpressionId::expression),
-            ) || (descriptor.argument().is_none()
+                descriptor.safe(),
+            ) || (!descriptor.safe()
+                && descriptor.argument().is_none()
                 && code_point_matches(
                     self.inputs.parsed,
                     expression,
