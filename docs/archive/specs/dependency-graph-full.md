@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1093 份）"]
+subgraph Garchive["已完成（archive，1094 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1102,6 +1102,7 @@ subgraph Garchive["已完成（archive，1093 份）"]
   S1240["S1240<br/>非标量 Copyable Elvis 右侧准入 if 与 when 构造回退"]
   S1241["S1241<br/>Copyable Elvis 左侧准入纯 if 与 when 可空表达式"]
   S1249["S1249<br/>inout 接收者与前缀 String 借用实参配合后缀 ? 传播"]
+  S1250["S1250<br/>Copyable 枚举载荷与内联值类字段支持可空 IntRange? / LongRange? 构造与相等性"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3834,6 +3835,7 @@ S1126 --> S1127
 | SPEC-1240 | archive | [1240-v1-elvis-non-scalar-if-when-fallback.md](1240-v1-elvis-non-scalar-if-when-fallback.md) |
 | SPEC-1241 | archive | [1241-v1-elvis-copyable-control-lhs.md](1241-v1-elvis-copyable-control-lhs.md) |
 | SPEC-1249 | archive | [1249-v1-n08-inout-receiver-prefix-string-propagation.md](1249-v1-n08-inout-receiver-prefix-string-propagation.md) |
+| SPEC-1250 | archive | [1250-v1-l1-enum-nullable-range-equality.md](1250-v1-l1-enum-nullable-range-equality.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
