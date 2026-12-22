@@ -142,7 +142,14 @@ fn runtime_field_layouts_are_owner_qualified_and_recursively_substituted() {
             })
             .expect("Inline<Int> is canonical");
         assert!(typed.runtime_field_layout(holder_template).is_none());
-        assert!(typed.runtime_field_layout(inline_int).is_none());
+        assert_eq!(
+            typed
+                .runtime_field_layout(inline_int)
+                .expect("concrete nested generic value class receives its own layout")
+                .fields()[0]
+                .concrete_type(),
+            int
+        );
         let generic_holder = typed
             .signatures()
             .declaration(declaration(&names, "generic"))
