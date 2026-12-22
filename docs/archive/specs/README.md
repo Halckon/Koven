@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1051 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1052 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1332,3 +1332,4 @@
 - [SPEC-1241](1241-v1-elvis-copyable-control-lhs.md)：Copyable Elvis 左侧准入纯 `if` 与 `when` 可空表达式
 - [SPEC-1242](1242-v1-elvis-field-cond-expr-when-subject.md)：Copyable Elvis 回退中的 `if` 条件与 `when` 主语准入字段投影及纯算术
 - [SPEC-1243](1243-v1-elvis-nested-elvis-in-fallback.md)：Copyable 标量 Elvis 回退分支内准入嵌套纯标量 Elvis
+- [SPEC-1244](1244-v1-elvis-scalar-call-expr-args.md)：Copyable 标量 Elvis 回退准入纯标量调用表达式实参
