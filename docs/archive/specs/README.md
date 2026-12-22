@@ -1279,3 +1279,4 @@
 - [SPEC-1187](1187-v1-copyable-enum-nullable-scalar-float-equality.md)：Copyable `enum class` 的可空标量与浮点载荷结构相等与 `Equatable`
 - [SPEC-1188](1188-v1-closed-generic-enum-unit-nullable-equality.md)：闭合泛型 Copyable `enum class` 的 `Unit` 与可空标量/浮点载荷 `Equatable`
 - [SPEC-1189](1189-v1-non-null-copyable-value-class-when.md)：非空 Copyable `value class` 主体 `when` 结构等值匹配
+- [SPEC-1190](1190-v1-elvis-nullable-scalar-arguments.md)：Elvis 左侧直接调用支持可空 Copyable 标量形参与实参
