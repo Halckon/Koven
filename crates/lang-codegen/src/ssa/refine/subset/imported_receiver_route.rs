@@ -89,6 +89,8 @@ impl Checker<'_, '_> {
         let mut previous = None;
         let mut used_roots = [false; 2];
         let mut operand_sites = [None::<bool>; 2];
+        let mut saw_named_int = false;
+        let mut saw_complex_operands = false;
         for statement in elements {
             let Statement::Expression { expression } =
                 ast.statements().get(*statement).ok()?.payload()
@@ -136,41 +138,47 @@ impl Checker<'_, '_> {
                     {
                         return None;
                     }
-                    if inputs.parameters.len() == 2 {
-                        let literal = matches!(
-                            ast.expressions().get(argument.value).ok()?.payload(),
-                            Expression::Literal(LiteralKind::Integer(
-                                IntegerLiteralKind::Unsuffixed,
-                            ))
-                        );
-                        // A single named scalar has only one lexical and ABI
-                        // slot. Do not compose it with another operand site,
-                        // and require the evaluated literal and actual dispatch.
-                        if named
-                            && (!literal
-                                || !inputs
-                                    .owned
-                                    .call_argument_completed(self.id(argument.value))
-                                || inputs.owned.call_may_dispatch(id) != Some(true))
-                        {
-                            return None;
-                        }
-                        let composable = literal && !named;
-                        if operand_sites[slot].is_some()
-                            || operand_sites[1 - slot]
-                                .is_some_and(|previous| !previous || !composable)
-                        {
-                            return None;
-                        }
-                        operand_sites[slot] = Some(composable);
-                    } else if named {
+                    let literal = matches!(
+                        ast.expressions().get(argument.value).ok()?.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    );
+                    // One named literal in the sequence is supported only at a
+                    // checked single lexical/formal slot, after actual operand
+                    // completion and with a real dispatch. Its label cannot
+                    // reorder evaluation or change the mapped Value parameter.
+                    if named
+                        && (saw_named_int
+                            || saw_complex_operands
+                            || !literal
+                            || !inputs
+                                .owned
+                                .call_argument_completed(self.id(argument.value))
+                            || inputs.owned.call_may_dispatch(id) != Some(true))
+                    {
                         return None;
+                    }
+                    if saw_named_int && !literal {
+                        return None;
+                    }
+                    saw_named_int |= named;
+                    saw_complex_operands |= !literal;
+                    if inputs.parameters.len() == 2 {
+                        if operand_sites[slot].is_some()
+                            || operand_sites[1 - slot].is_some_and(|previous| !previous || !literal)
+                        {
+                            return None;
+                        }
+                        operand_sites[slot] = Some(literal);
                     }
                 }
                 (raw @ [_, _], mappings @ [_, _])
                     if inputs.parameters.len() == 1
+                        && !saw_named_int
                         && inputs.owned.call_may_dispatch(id) == Some(true)
-                        && self.imported_receiver_scalar_pair(raw, mappings) => {}
+                        && self.imported_receiver_scalar_pair(raw, mappings) =>
+                {
+                    saw_complex_operands = true;
+                }
                 _ => return None,
             }
             if call.aborts()

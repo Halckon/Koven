@@ -97,7 +97,7 @@ fun entry(): Unit { val left = Node(7); val right = Node(9); run(left, right) }"
             ("right.touchValue(x = 13)", Some(13)),
             ("left.touch()", None),
         ],
-        false,
+        true,
         b"left-value\nright-value\nleft\n",
     );
 
