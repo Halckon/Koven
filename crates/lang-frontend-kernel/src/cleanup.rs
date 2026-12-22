@@ -63,9 +63,16 @@ fn charge_block_prefixes(
     let remaining = budget.checked_sub(count).ok_or(Failure::Unsupported(
         "cleanup exceeds the 4096 reachable path-prefix budget",
     ))?;
-    for successor in edge.successors() {
-        // 每个前驱均已扣费，汇入单块的总数不会超过原始预算。
-        paths[successor] += count;
+    // 每个前驱均已扣费，汇入单块的总数不会超过原始预算。
+    match edge {
+        Edge::Return => {}
+        Edge::Goto(target) => paths[target] += count,
+        Edge::Branch(left, right) => {
+            paths[left] += count;
+            if right != left {
+                paths[right] += count;
+            }
+        }
     }
     Ok(remaining)
 }
