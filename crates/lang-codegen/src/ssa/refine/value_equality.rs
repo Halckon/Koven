@@ -42,7 +42,7 @@ impl ValueEquality {
         let left = storage(left);
         let right = storage(right);
         let types = inputs.typed.types();
-        if !matches!(types.get(left), Some(UnitTypeKind::Nominal { .. }))
+        if !matches!(types.get(left), Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Builtin(BuiltinType::Unit)))
             || (left != right
                 && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {

@@ -84,3 +84,30 @@ fun main(): Unit {
         b"nullable scalar equality\n",
     );
 }
+
+/// SPEC-1203 (L1)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较均按 `ValueEquality::Always` 降级，并按序求值两侧。
+#[test]
+fn equatable_unit_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun mark(tag: String): Unit {
+    println(tag)
+}
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val a = same(mark("L"), mark("R"))
+    println("${a}")
+    val b = diff(mark("A"), mark("B"))
+    println("${b}")
+    val c = mark("X") == mark("Y")
+    val d = mark("P") != mark("Q")
+    println("${c} ${d}")
+}
+"#,
+        b"L\nR\ntrue\nA\nB\nfalse\nX\nY\nP\nQ\ntrue false\n",
+    );
+}
