@@ -1306,3 +1306,8 @@
 - [SPEC-1214](1214-v1-copyable-enum-value-payload-nullable-fields.md)：Copyable `enum class` 值类载荷的可空标量与浮点字段相等与 `Equatable`
 - [SPEC-1215](1215-v1-generic-value-class-nested-nominal-equatable.md)：泛型 `value class` 嵌套 nominal 字段的 `Equatable` 准入与运行时布局
 - [SPEC-1216](1216-v1-result-nullable-unit-propagation.md)：`Result` 可空 `Unit` 载荷的 `?` 传播
+- [SPEC-1217](1217-v1-elvis-scalar-binary-fallback.md)：Copyable 标量 Elvis 支持纯标量算术回退表达式
+- [SPEC-1218](1218-v1-elvis-scalar-unary-bitwise-fallback.md)：Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退
+- [SPEC-1219](1219-v1-boolean-elvis-logic-and-comparison.md)：`Boolean?` Elvis 支持纯逻辑非、标量比较与逻辑与/或回退
+- [SPEC-1220](1220-v1-equatable-unit-equality.md)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较降级
+- [SPEC-1221](1221-v1-equatable-integer-range-equality.md)：`IntRange` 与 `LongRange` 的 `<T : Equatable>` 与直接 `==` / `!=` 降级

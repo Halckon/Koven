@@ -84,3 +84,52 @@ fun main(): Unit {
         b"nullable scalar equality\n",
     );
 }
+
+/// SPEC-1220 (L1)：`Unit` 直接与泛型 `<T : Equatable>` 等值比较均按 `ValueEquality::Always` 降级，并按序求值两侧。
+#[test]
+fn equatable_unit_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun mark(tag: String): Unit {
+    println(tag)
+}
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val a = same(mark("L"), mark("R"))
+    println("${a}")
+    val b = diff(mark("A"), mark("B"))
+    println("${b}")
+    val c = mark("X") == mark("Y")
+    val d = mark("P") != mark("Q")
+    println("${c} ${d}")
+}
+"#,
+        b"L\nR\ntrue\nA\nB\nfalse\nX\nY\nP\nQ\ntrue false\n",
+    );
+}
+
+/// SPEC-1221 (L1)：`IntRange` 与 `LongRange` 支持泛型 `<T : Equatable>` 与直接 `==` / `!=` 降级（含半开与空区间）。
+#[test]
+fn equatable_integer_range_equality_and_generic_bound_work() {
+    super::assert_both_native_entries(
+        r#"
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    println("${same(1..3, 1..3)} ${same(1..3, 1..<4)} ${same(1..3, 1..4)} ${diff(1..3, 1..4)}")
+    println("${same(1L..3L, 1L..3L)} ${same(1L..3L, 1L..<4L)} ${same(1L..3L, 1L..4L)}")
+    println("${same(3..1, 5..2)} ${same(3L..1L, 5L..2L)}")
+}
+"#,
+        b"true true false true
+true true false
+true true
+",
+    );
+}
