@@ -1288,3 +1288,5 @@
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
 - [SPEC-1200](1200-v1-elvis-scalar-binary-fallback.md)：Copyable 标量 Elvis 支持纯标量算术回退表达式
+- [SPEC-1201](1201-v1-elvis-scalar-unary-bitwise-fallback.md)：Copyable 标量 Elvis 支持顶层一元正负号与整数位运算回退
+- [SPEC-1202](1202-v1-boolean-elvis-logic-and-comparison.md)：`Boolean?` Elvis 支持纯逻辑非、标量比较与逻辑与/或回退
