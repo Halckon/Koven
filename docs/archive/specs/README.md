@@ -1271,3 +1271,4 @@
 - [SPEC-1179](1179-v1-expression-body-owned-elvis.md)：表达式体 `own` 可空形参 Elvis 支持直接返回汇合
 - [SPEC-1180](1180-v1-nullable-copyable-enum-when.md)：可空 Copyable `enum class` `when` 支持 case 等值与 `is` / `!is`
 - [SPEC-1181](1181-v1-safe-call-closed-builtin-member-l0080.md)：可空 `String?` / `Int?` 安全调用不存在内建成员时报 `L0080`
+- [SPEC-1182](1182-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
