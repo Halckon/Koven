@@ -287,4 +287,27 @@ theorem t4_recovery_needs_correlation :
   rw [same] at opposite
   contradiction
 
+-- ============================================================================
+-- Theorem 6–10: Semilattice laws for `joinSlot` and soundness bounds for `compatSlot`
+-- ============================================================================
+
+theorem joinSlot_comm (a b : AbsSlot) : joinSlot a b = joinSlot b a := by
+  cases a <;> cases b <;> rfl
+
+theorem joinSlot_assoc (a b c : AbsSlot) :
+    joinSlot (joinSlot a b) c = joinSlot a (joinSlot b c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem joinSlot_idem (a : AbsSlot) : joinSlot a a = a := by
+  cases a <;> rfl
+
+theorem compatSlot_join_left (c : ConcSlot) (a b : AbsSlot) (h : compatSlot c a) :
+    compatSlot c (joinSlot a b) := by
+  cases c <;> cases a <;> cases b <;> simp [compatSlot, joinSlot] at h ⊢
+
+theorem compatSlot_join_right (c : ConcSlot) (a b : AbsSlot) (h : compatSlot c b) :
+    compatSlot c (joinSlot a b) := by
+  rw [joinSlot_comm]
+  exact compatSlot_join_left c b a h
+
 end V2CfgAcyclicSoundness
