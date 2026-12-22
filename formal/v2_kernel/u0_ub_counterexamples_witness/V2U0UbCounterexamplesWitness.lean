@@ -119,4 +119,56 @@ theorem ub_non_transferable_witness_rejected :
 theorem ub_non_shareable_witness_rejected :
     checkUbFree { safeBaseline with crossThreadSharedRead := true, isShareable := false } = false := rfl
 
+-- ============================================================================
+-- Theorem 11–16: General rejection laws for every UB class (UB1..UB6)
+-- ============================================================================
+
+theorem ub_dangling_general_rejected (r : AccessRequest) (h : r.alive = false) :
+    checkUbFree r = false := by
+  simp [checkUbFree, h]
+
+theorem ub_zero_align_rejected (r : AccessRequest) (h : r.align = 0) :
+    checkUbFree r = false := by
+  simp [checkUbFree, h]
+
+theorem ub_aliased_write_general_rejected (r : AccessRequest)
+    (h : r.hasAliasedWriteConflict = true) :
+    checkUbFree r = false := by
+  simp [checkUbFree, h]
+
+theorem ub_non_transferable_general_rejected (r : AccessRequest)
+    (hm : r.crossThreadMove = true) (ht : r.isTransferable = false) :
+    checkUbFree r = false := by
+  simp [checkUbFree, hm, ht]
+
+theorem ub_non_shareable_general_rejected (r : AccessRequest)
+    (hs : r.crossThreadSharedRead = true) (hsh : r.isShareable = false) :
+    checkUbFree r = false := by
+  simp [checkUbFree, hs, hsh]
+
+theorem checkUbFree_iff (r : AccessRequest) :
+    checkUbFree r = true ↔
+      r.alive = true ∧
+      r.offset + r.accessBytes ≤ r.allocSize ∧
+      r.align > 0 ∧
+      (r.addr + r.offset) % r.align = 0 ∧
+      r.hasAliasedWriteConflict = false ∧
+      (r.crossThreadMove = true → r.isTransferable = true) ∧
+      (r.crossThreadSharedRead = true → r.isShareable = true) := by
+  constructor
+  · intro h
+    have ⟨h1, h2, h3, h4, h5⟩ := ubFree_implies_alive_and_inbounds_and_aligned r h
+    have ⟨h6, h7⟩ := ubFree_implies_thread_safety r h
+    exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+  · intro ⟨h1, h2, h3, h4, h5, h6, h7⟩
+    unfold checkUbFree
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq]
+    refine ⟨⟨⟨⟨⟨h1, h2⟩, h3, h4⟩, h5⟩, ?_⟩, ?_⟩
+    · cases hm : r.crossThreadMove
+      · exact Or.inl rfl
+      · exact Or.inr (h6 hm)
+    · cases hs : r.crossThreadSharedRead
+      · exact Or.inl rfl
+      · exact Or.inr (h7 hs)
+
 end V2U0UbCounterexamplesWitness
