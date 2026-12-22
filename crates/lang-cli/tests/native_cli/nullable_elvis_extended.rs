@@ -260,4 +260,31 @@ fun main(): Unit {
     );
 }
 
+#[test]
+fn copyable_elvis_comparison_and_logical_binary_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun cmpParam(x: Boolean?, a: Int, b: Int): Boolean = x ?: (a < b)
+
+fun eqParam(x: Boolean?, a: Int, b: Int): Boolean = x ?: (a == b)
+
+fun logicAnd(x: Boolean?, a: Boolean, b: Boolean): Boolean = x ?: (a && b)
+
+fun logicOrLocal(x: Boolean?, a: Boolean, b: Boolean): Boolean {
+    val local: Boolean? = x
+    return local ?: (a || !b)
+}
+
+fun main(): Unit {
+    if (!cmpParam(null, 1, 2) || cmpParam(false, 1, 2)) { error("cmpParam") }
+    if (!eqParam(null, 5, 5) || eqParam(null, 5, 6)) { error("eqParam") }
+    if (logicAnd(null, true, false) || !logicAnd(null, true, true)) { error("logicAnd") }
+    if (!logicOrLocal(null, false, false) || logicOrLocal(null, false, true)) { error("logicOrLocal") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
+
 

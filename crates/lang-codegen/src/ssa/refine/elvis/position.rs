@@ -576,6 +576,14 @@ pub(super) fn pure_scalar_binary_fallback(
                 | BinaryOperator::BitwiseAnd
                 | BinaryOperator::BitwiseXor
                 | BinaryOperator::BitwiseOr
+                | BinaryOperator::Less
+                | BinaryOperator::Greater
+                | BinaryOperator::LessEqual
+                | BinaryOperator::GreaterEqual
+                | BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::LogicalAnd
+                | BinaryOperator::LogicalOr
         )
     };
     fn is_pure_operand(
@@ -610,10 +618,12 @@ pub(super) fn pure_scalar_binary_fallback(
         }
         match ast.expressions().get(root).ok().map(|n| n.payload()) {
             Some(Expression::Literal(_) | Expression::Name) => true,
-            Some(Expression::Prefix { .. }) => matches!(
-                signed_literal(inputs, root),
-                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
-            ),
+            Some(Expression::Prefix { .. }) => {
+                matches!(
+                    signed_literal(inputs, root),
+                    Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+                ) || boolean_not_fallback(inputs, root, ty)
+            }
             Some(Expression::Binary {
                 left,
                 operator,
