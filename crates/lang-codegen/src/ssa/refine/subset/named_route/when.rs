@@ -301,12 +301,12 @@ impl Checker<'_, '_> {
                 if crate::ssa::lowering_support::is_float_builtin(*builtin)
         );
         // SPEC-0954：可空 Copyable 标量主体按存在位分支，null 与等值 selector 共用同一 CFG。
-        // SPEC-1180：可空 Copyable `enum class` 主体复用同一 CopyableNullable CFG。
+        // SPEC-1194：可空 Copyable `enum class` 主体复用同一 CopyableNullable CFG。
         let nullable_copy_enum_inner = self
             .inputs
             .nullable_copyable_enum_inner(subject)
             .filter(|inner| self.enum_type(*inner));
-        // SPEC-1183：Copyable `value class` 与可空 `value class?` 复用结构相等分支。
+        // SPEC-1197：Copyable `value class` 与可空 `value class?` 复用结构相等分支。
         let copy_value_class = self.inputs.copyable_value_class_type(subject_type);
         let nullable_copy_vc_inner = self.inputs.nullable_copyable_value_class_inner(subject);
         let nullable_inner = self
@@ -351,7 +351,15 @@ impl Checker<'_, '_> {
                     lang_frontend::type_checking::BuiltinType::Boolean
                 ))
             ) && (closed_after.is_some() || self.boolean_two_arms(entries));
-        if !subject_ok || !(self.unit(ty) || has_else || tagged || boolean_exhaustive) {
+        let nullable_enum_exhaustive =
+            closed_after.is_some() && nullable_inner.is_some_and(|inner| self.enum_type(inner));
+        if !subject_ok
+            || !(self.unit(ty)
+                || has_else
+                || tagged
+                || boolean_exhaustive
+                || nullable_enum_exhaustive)
+        {
             return false;
         }
         let mut can_reach_entry = true;
@@ -384,16 +392,20 @@ impl Checker<'_, '_> {
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(
-                                    self.inputs.copyable_when_selector(*condition),
-                                    Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
-                                ) || nullable_copy_enum_inner.is_some_and(|inner| {
+                                self.inputs.copyable_when_selector(*condition),
+                                Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
+                            ) || nullable_copy_enum_inner.is_some_and(|inner| {
                                     self.case_value_condition(*condition, inner)
                                 })
                             }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
-                                    || self.expression_type(*condition) == nullable_inner
-                                        && self.expression(*condition)
+                                    || (self.expression_type(*condition) == nullable_inner
+                                        && self.expression(*condition))
+                                    || nullable_inner.is_some_and(|inner| {
+                                        self.enum_type(inner)
+                                            && self.case_value_condition(*condition, inner)
+                                    })
                             }
                             WhenCondition::Expression(condition) => {
                                 self.expression_type(*condition) == Some(subject_type)
@@ -411,8 +423,9 @@ impl Checker<'_, '_> {
                             }
                             WhenCondition::TypeTest { type_ref, .. } => {
                                 (tagged && self.type_test_target(*type_ref, subject_type))
-                                    || nullable_copy_enum_inner
-                                        .is_some_and(|inner| self.type_test_target(*type_ref, inner))
+                                    || nullable_copy_enum_inner.is_some_and(|inner| {
+                                        self.type_test_target(*type_ref, inner)
+                                    })
                             }
                         };
                         if let WhenCondition::Expression(expression)

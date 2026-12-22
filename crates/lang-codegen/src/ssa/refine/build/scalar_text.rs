@@ -187,8 +187,8 @@ impl Builder<'_, '_> {
                 )
             }
             IntegerOperationKind::CheckedArithmetic(operator) => {
-                let argument = argument
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let argument =
+                    argument.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 let operand = self.snapshot_binding_if_name(receiver_expr, operand)?;
                 let Some(right) = self.required(argument.expression())? else {
                     return Ok(Lowered::Diverged);

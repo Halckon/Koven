@@ -1,4 +1,4 @@
-//! Safe and unary integer operation lowering helpers for the refined CFG (SPEC-1182).
+//! Safe and unary integer operation lowering helpers for the refined CFG (SPEC-1196).
 use lang_frontend::{
     source::Span,
     type_checking::{BuiltinType, IntegerOperationKind, UnitTypeId, UnitTypeKind},

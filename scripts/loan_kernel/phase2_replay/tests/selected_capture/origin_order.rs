@@ -321,10 +321,12 @@ fn a_rolled_back_environment_cannot_supply_either_conflict_origin() -> Result<()
         ] {
             for access in ["take(a)", "write(&a)"] {
                 let outcome = rollback_case(yes, no, true, access)?;
-                assert!(
-                    matches!(outcome, ShadowOutcome::OutOfScope { .. }),
-                    "{yes} / {no} / {access}: {outcome:?}"
-                );
+                let expected = if yes == invalid && no == invalid {
+                    matches!(outcome, ShadowOutcome::FrontendUnsupported)
+                } else {
+                    matches!(outcome, ShadowOutcome::OutOfScope { .. })
+                };
+                assert!(expected, "{yes} / {no} / {access}: {outcome:?}");
             }
         }
     }
@@ -373,7 +375,10 @@ fn losing_one_arm_cannot_move_the_primary_to_an_earlier_access() -> Result<(), S
                 assert_eq!(errors[0].code().to_string(), "L0164");
                 Ok(())
             })?;
-            assert!(matches!(lost, ShadowOutcome::OutOfScope { .. }), "{lost:?}");
+            assert!(
+                matches!(lost, ShadowOutcome::FrontendUnsupported),
+                "{lost:?}"
+            );
         }
     }
     Ok(())

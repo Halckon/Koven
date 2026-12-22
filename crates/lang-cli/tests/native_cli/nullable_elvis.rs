@@ -496,7 +496,7 @@ fun main() {
 
 #[test]
 fn nested_scalar_elvis_preserves_parameter_positions_and_rejects_unproven_effects() {
-    // SPEC-1178: previously-locked parameter positions now run in both entries.
+    // SPEC-1192: previously-locked parameter positions now run in both entries.
     assert_both_native_entries(
         r#"
 fun id(n: Int): Int = n
@@ -964,7 +964,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1178 (N03)：Copyable 可空形参 Elvis 支持局部绑定初始化、实参、算术等通用表达式位置。
+/// SPEC-1192 (N03)：Copyable 可空形参 Elvis 支持局部绑定初始化、实参、算术等通用表达式位置。
 #[test]
 fn nullable_copyable_parameter_elvis_works_in_general_expression_positions() {
     assert_both_native_entries(

@@ -271,17 +271,19 @@ pub(super) fn copyable_value_join(
             }
             let span = node.span();
             let symbol = inputs.references.get(&(span.start(), span.end()))?;
-            if matches!(kind, UnitTypeKind::Builtin(BuiltinType::Int))
+            if (integer(payload) || float(payload))
                 && inputs.typed.symbol_type(*symbol) == Some(wrapper)
                 && has_initialized_local(*symbol)
             {
+                let signed_ok = (integer(payload) && signed_integer_literal(right))
+                    || (float(payload) && signed_float_literal(right));
                 return (inputs.typed.expression_falls_through(at(left)) == Some(true)
                     && inputs.concrete(inputs.typed.expression_type(at(right))?) == Some(payload)
                     && inputs.typed.expression_falls_through(at(right)) == Some(true)
-                    && signed_integer_literal(right))
-                .then_some(payload);
+                    && signed_ok)
+                    .then_some(payload);
             }
-            // SPEC-1178 (N03): allow Copyable nullable Value/Borrow parameters in
+            // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
             // general expression positions (initializers, arguments, arithmetic),
             // not only as the tail of a direct return expression.
             if !inputs
@@ -333,6 +335,9 @@ pub(super) fn copyable_value_join(
             Some(payload)
         }
         Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
+            Some(payload)
+        }
+        _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
             Some(payload)
         }
         Expression::Call { arguments, .. } => {

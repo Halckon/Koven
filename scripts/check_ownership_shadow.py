@@ -39,12 +39,11 @@ KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
 
 # SPEC-1073 的 2359 个函数，加上 SPEC-1080 的 escape 和 probe。
 MIN_AGREEMENTS = 2361
-KNOWN_EXCLUSIONS = (
-    ("crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko", "scan",
-     "general: borrowed call result outside a proven return"),
-    ("crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko", "view",
-     "general: borrowed result from an own or inout parameter"),
-)
+KNOWN_EXCLUSIONS = ()
+# 正式前端仍报 L0164 的两个既有函数（调整分类优先级后从 KNOWN_EXCLUSIONS 迁出）：
+# - crates/lang-codegen/tests/fixtures/map-provider-prerequisites/g10-borrow-return.ko: scan
+# - crates/lang-codegen/tests/fixtures/mixed_borrow/inout_result_source_boundary.ko: view
+KNOWN_FRONTEND_UNSUPPORTED = 2
 
 
 def _sources(groups):
@@ -159,8 +158,11 @@ def coverage_failures(totals, root=ROOT):
     failures = []
     if totals.agree < MIN_AGREEMENTS:
         failures.append(f"shadow coverage dropped: agree={totals.agree}, minimum={MIN_AGREEMENTS}")
-    if totals.frontend_unsupported:
-        failures.append(f"new frontend unsupported functions: {totals.frontend_unsupported}")
+    if totals.frontend_unsupported > KNOWN_FRONTEND_UNSUPPORTED:
+        failures.append(
+            f"new frontend unsupported functions: {totals.frontend_unsupported} "
+            f"(baseline={KNOWN_FRONTEND_UNSUPPORTED})"
+        )
     for path, status, code in totals.skipped:
         if path in KNOWN_SKIPS[status]:
             continue

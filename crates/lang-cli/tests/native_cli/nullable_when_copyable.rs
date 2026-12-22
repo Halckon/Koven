@@ -241,7 +241,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1183 (N02)：非空与可空 Copyable `value class` 主体 `when` 支持结构等值匹配、null 前后序及 else 窄化读取。
+/// SPEC-1197 (N02)：非空与可空 Copyable `value class` 主体 `when` 支持结构等值匹配、null 前后序及 else 窄化读取。
 #[test]
 fn copyable_value_class_when_supports_structural_equality_and_null_branches() {
     let source = r#"
@@ -287,5 +287,84 @@ fun main(): Unit {
 100 4 -1
 ",
         b"",
+    );
+}
+
+#[test]
+fn copyable_value_class_and_enum_nullable_multi_arm_eq_when_runs_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"value class Score(val v: Int)
+enum class Color { Red, Green, Blue }
+
+fun scoreOf(s: Score?): Int = when (s) {
+    null -> -1
+    Score(1) -> 10
+    Score(2), Score(3) -> 20
+    else -> s.v
+}
+
+fun colorCode(c: Color?): Int = when (c) {
+    null -> 0
+    Color.Red, Color.Green -> 1
+    Color.Blue -> 2
+}
+
+fun colorElse(c: Color?): Int = when (c) {
+    Color.Red -> 9
+    null -> 0
+    else -> 4
+}
+
+fun main() {
+    println("${scoreOf(null)},${scoreOf(Score(1))},${scoreOf(Score(2))},${scoreOf(Score(3))},${scoreOf(Score(7))}")
+    println("${colorCode(null)},${colorCode(Color.Red)},${colorCode(Color.Green)},${colorCode(Color.Blue)}")
+    println("${colorElse(null)},${colorElse(Color.Red)},${colorElse(Color.Blue)}")
+}
+"#,
+        b"-1,10,20,20,7\n0,1,1,2\n0,9,4\n",
+    );
+}
+
+#[test]
+fn nullable_integer_when_supports_range_membership_conditions() {
+    assert_both_native_entries(
+        r#"
+fun afterNull(x: Int?): Int = when (x) {
+    null -> -1
+    in 1..5 -> 1
+    in 6..<9 -> 2
+    else -> 0
+}
+
+fun beforeNull(x: Int?): Int = when (x) {
+    in 1..5 -> 1
+    null -> -1
+    else -> 0
+}
+
+fun negatedRange(x: Long?): Int = when (x) {
+    !in 10L..20L -> 1
+    else -> 2
+}
+
+fun bound(label: String, v: Int): Int {
+    println(label)
+    return v
+}
+
+fun main(): Unit {
+    println("${afterNull(null)}:${afterNull(0)}:${afterNull(1)}:${afterNull(5)}:${afterNull(6)}:${afterNull(8)}:${afterNull(9)}")
+    println("${beforeNull(null)}:${beforeNull(3)}:${beforeNull(9)}")
+    println("${negatedRange(null)}:${negatedRange(10L)}:${negatedRange(25L)}")
+    val none: Int? = null
+    val r = when (none) {
+        in bound("lo", 1)..bound("hi", 5) -> 1
+        null -> -1
+        else -> 0
+    }
+    println("order=${r}")
+}
+"#,
+        b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
     );
 }

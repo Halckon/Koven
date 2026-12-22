@@ -1,4 +1,4 @@
-# SPEC-1180：可空 Copyable `enum class` `when` 支持 case 等值与 `is` / `!is`
+# SPEC-1194：可空 Copyable `enum class` `when` 支持 case 等值与 `is` / `!is`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `Color?` / `Opt?` 等可空 Copyable `enum class` 主体 `when` 准入与 lowering 时 · **唯一真源**：本片范围与实测结果
 

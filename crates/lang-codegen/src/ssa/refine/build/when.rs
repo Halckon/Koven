@@ -19,10 +19,7 @@ use super::{Builder, Lowered, View};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
-    refine::{
-        body::{BlockRef, RAbort, ROp, RTerm, Slot},
-        nullable_when::CopyableWhenSelector,
-    },
+    refine::body::{BlockRef, RAbort, ROp, RTerm, Slot},
 };
 
 #[derive(Clone, Debug)]
@@ -87,8 +84,8 @@ impl Builder<'_, '_> {
             Some(self.body.slot(EntityType::Value(ssa_ty)))
         };
         // A Copyable enum subject is tested by case; its domain is closed.
-        let nullable_enum_root = subject
-            .and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
+        let nullable_enum_root =
+            subject.and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
         let root = match subject {
             Some(subject) => {
                 let ty = self.expression_type(subject)?;
@@ -582,65 +579,18 @@ impl Builder<'_, '_> {
             symbol,
             payload_on_miss,
         }) = subject.as_mut()
+            && self.copyable_nullable_condition(
+                *owner,
+                *inner,
+                *symbol,
+                payload_on_miss,
+                root,
+                condition,
+                edges,
+                span,
+            )?
         {
-            match condition {
-                WhenCondition::Expression(condition) => {
-                    if let Some(root) = root
-                        && !matches!(
-                            self.inputs.copyable_when_selector(*condition),
-                            Some(CopyableWhenSelector::Null)
-                        )
-                    {
-                        return self.copyable_nullable_enum_branch(
-                            *owner, *inner, *symbol, *payload_on_miss, root,
-                            Some(*condition), None, edges, span,
-                        );
-                    }
-                    // SPEC-0954：非字面量 selector 是与 inner 同类型的等值比较。
-                    let selector = self
-                        .inputs
-                        .copyable_when_selector(*condition)
-                        .unwrap_or(CopyableWhenSelector::Value(*condition));
-                    if let Some(payload) = *payload_on_miss {
-                        return self.branch_copied_selector(selector, payload, edges, span);
-                    }
-                    *payload_on_miss = self.copyable_nullable_when_branch(
-                        *owner, *inner, *symbol, selector, edges, span,
-                    )?;
-                    return Ok(());
-                }
-                WhenCondition::TypeTest {
-                    negated, type_ref, ..
-                } => {
-                    if let Some(root) = root {
-                        return self.copyable_nullable_enum_branch(
-                            *owner, *inner, *symbol, *payload_on_miss, root,
-                            None, Some((*type_ref, *negated)), edges, span,
-                        );
-                    }
-                }
-                WhenCondition::Contains {
-                    negated,
-                    expression,
-                    ..
-                } => {
-                    let (inside, outside) = if *negated {
-                        (next, matched)
-                    } else {
-                        (matched, next)
-                    };
-                    if let Some(payload) = *payload_on_miss {
-                        return self.range_condition(payload, *expression, inside, outside);
-                    }
-                    return self.copyable_nullable_range_condition(
-                        *owner,
-                        *inner,
-                        *symbol,
-                        *expression,
-                        (inside, outside),
-                    );
-                }
-            }
+            return Ok(());
         }
         let (subject, condition) = match (*subject, condition) {
             (
@@ -808,7 +758,13 @@ impl Builder<'_, '_> {
                 let ty = self.expression_type(condition)?;
                 crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty)
             } {
-                return self.branch_value_equality(&plan, subject, candidate, (matched, next), condition_span);
+                return self.branch_value_equality(
+                    &plan,
+                    subject,
+                    candidate,
+                    (matched, next),
+                    condition_span,
+                );
             } else {
                 ROp::Compare {
                     operator: ComparisonOperator::Equal,

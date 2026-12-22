@@ -1,4 +1,4 @@
-# SPEC-1183：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
+# SPEC-1197：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `when` 对 Copyable `value class` / `value class?` 主体的准入与结构相等分支降级时 · **唯一真源**：本片范围与实测结果
 

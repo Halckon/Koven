@@ -93,11 +93,9 @@ impl DropPlanner<'_, '_> {
                     Expression::String { .. } | Expression::Call { .. }
                         if self.is_string_expression(candidate)
                             && self.is_move_only_temporary(candidate)
-                            && self
-                                .checker
-                                .typed
-                                .expression_falls_through(self.checker.unit_expression(candidate))
-                                != Some(false) =>
+                            && self.checker.typed.expression_falls_through(
+                                self.checker.unit_expression(candidate),
+                            ) != Some(false) =>
                     {
                         StringWhenCandidate::Literal(candidate)
                     }

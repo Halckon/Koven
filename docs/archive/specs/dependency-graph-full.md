@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1035 份）"]
+subgraph Garchive["已完成（archive，1049 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1035,15 +1035,29 @@ subgraph Garchive["已完成（archive，1035 份）"]
   S1172["S1172<br/>v2 Op::ReplaceFrom 与 Op::ReplaceFresh 自赋值、不可用与可变性契约"]
   S1173["S1173<br/>v2 200 组 scoped 显式寿命 DAG 的 dag_flags vs flow_flags 差分一致性"]
   S1174["S1174<br/>v2 1,000 组混合 CFG（循环 + scoped + BorrowKind + 多出口）压力与差分测试"]
-  S1175["S1175<br/>可空整数 when 主体支持 in / !in 区间条件"]
-  S1176["S1176<br/>String / String? when 支持插值字符串与借用形参候选"]
-  S1177["S1177<br/>String / String? when 支持函数与方法调用候选"]
-  S1178["S1178<br/>Copyable 可空形参 Elvis 支持通用表达式位置"]
-  S1179["S1179<br/>表达式体 own 可空形参 Elvis 支持直接返回汇合"]
-  S1180["S1180<br/>可空 Copyable enum class when 支持 case 等值与 is / !is"]
-  S1181["S1181<br/>可空 String? / Int? 安全调用不存在内建成员时报 L0080"]
-  S1182["S1182<br/>可空与非空整数安全一元内建操作（?.toLong() / ?.inv() / ?.toByteOrNull()）"]
-  S1183["S1183<br/>非空与可空 Copyable value class 主体 when 结构等值匹配"]
+  S1175["S1175<br/>已初始化可空标量局部 Elvis 扩展至全部整数与浮点负字面量回退"]
+  S1176["S1176<br/>可空 Copyable value class 与 enum class 多分支等值 when"]
+  S1177["S1177<br/>Result 接纳可空 Copyable value class? 与 enum class? 的 Ok 载荷"]
+  S1178["S1178<br/>Copyable Elvis 右侧支持纯标量实参的 Result ? 错误传播回退"]
+  S1179["S1179<br/>Result 非泛型 Copyable value class 错误载荷扩展至全部标量与 Unit 成功侧"]
+  S1180["S1180<br/>Result 的 Err 非泛型 Copyable value class 载荷链式标量字段投影"]
+  S1181["S1181<br/>Result 携带可空 Copyable value class / enum class 成功载荷的 ? 传播"]
+  S1182["S1182<br/>Copyable enum class 直接 IntRange / LongRange 载荷的结构相等与 Equatable"]
+  S1183["S1183<br/>Copyable enum class 的 Unit 载荷结构相等与 Equatable"]
+  S1184["S1184<br/>Result 可空标量错误载荷的 ? 传播"]
+  S1185["S1185<br/>值类内嵌 Copyable enum class 的 Unit 载荷相等与 Equatable"]
+  S1186["S1186<br/>可空整数 when 主体的 in/!in Range 成员条件"]
+  S1187["S1187<br/>Copyable enum class 的可空标量与浮点载荷结构相等与 Equatable"]
+  S1188["S1188<br/>闭合泛型 Copyable enum class 的 Unit 与可空标量/浮点载荷 Equatable"]
+  S1189["S1189<br/>可空整数 when 主体支持 in / !in 区间条件"]
+  S1190["S1190<br/>String / String? when 支持插值字符串与借用形参候选"]
+  S1191["S1191<br/>String / String? when 支持函数与方法调用候选"]
+  S1192["S1192<br/>Copyable 可空形参 Elvis 支持通用表达式位置"]
+  S1193["S1193<br/>表达式体 own 可空形参 Elvis 支持直接返回汇合"]
+  S1194["S1194<br/>可空 Copyable enum class when 支持 case 等值与 is / !is"]
+  S1195["S1195<br/>可空 String? / Int? 安全调用不存在内建成员时报 L0080"]
+  S1196["S1196<br/>可空与非空整数安全一元内建操作（?.toLong() / ?.inv() / ?.toByteOrNull()）"]
+  S1197["S1197<br/>非空与可空 Copyable value class 主体 when 结构等值匹配"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3709,15 +3723,29 @@ S1126 --> S1127
 | SPEC-1172 | archive | [1172-v2-ownership-replace-from-and-fresh-contract.md](1172-v2-ownership-replace-from-and-fresh-contract.md) |
 | SPEC-1173 | archive | [1173-v2-ownership-scoped-flow-vs-dag-parity.md](1173-v2-ownership-scoped-flow-vs-dag-parity.md) |
 | SPEC-1174 | archive | [1174-v2-ownership-mixed-cyclic-scoped-fuzz.md](1174-v2-ownership-mixed-cyclic-scoped-fuzz.md) |
-| SPEC-1175 | archive | [1175-v1-nullable-integer-when-range.md](1175-v1-nullable-integer-when-range.md) |
-| SPEC-1176 | archive | [1176-v1-string-when-interpolated-and-borrowed-candidates.md](1176-v1-string-when-interpolated-and-borrowed-candidates.md) |
-| SPEC-1177 | archive | [1177-v1-string-when-call-candidates.md](1177-v1-string-when-call-candidates.md) |
-| SPEC-1178 | archive | [1178-v1-copyable-parameter-elvis-positions.md](1178-v1-copyable-parameter-elvis-positions.md) |
-| SPEC-1179 | archive | [1179-v1-expression-body-owned-elvis.md](1179-v1-expression-body-owned-elvis.md) |
-| SPEC-1180 | archive | [1180-v1-nullable-copyable-enum-when.md](1180-v1-nullable-copyable-enum-when.md) |
-| SPEC-1181 | archive | [1181-v1-safe-call-closed-builtin-member-l0080.md](1181-v1-safe-call-closed-builtin-member-l0080.md) |
-| SPEC-1182 | archive | [1182-v1-safe-unary-integer-operations.md](1182-v1-safe-unary-integer-operations.md) |
-| SPEC-1183 | archive | [1183-v1-copyable-value-class-when.md](1183-v1-copyable-value-class-when.md) |
+| SPEC-1175 | archive | [1175-v1-elvis-initialized-local-signed-scalars.md](1175-v1-elvis-initialized-local-signed-scalars.md) |
+| SPEC-1176 | archive | [1176-v1-nullable-copyable-nominal-multi-arm-when.md](1176-v1-nullable-copyable-nominal-multi-arm-when.md) |
+| SPEC-1177 | archive | [1177-v1-result-nullable-copyable-nominal-ok.md](1177-v1-result-nullable-copyable-nominal-ok.md) |
+| SPEC-1178 | archive | [1178-v1-copyable-elvis-result-propagation-fallback.md](1178-v1-copyable-elvis-result-propagation-fallback.md) |
+| SPEC-1179 | archive | [1179-v1-result-value-class-error-scalar-unit-ok.md](1179-v1-result-value-class-error-scalar-unit-ok.md) |
+| SPEC-1180 | archive | [1180-v1-result-error-value-class-chained-projection.md](1180-v1-result-error-value-class-chained-projection.md) |
+| SPEC-1181 | archive | [1181-v1-result-nullable-copyable-nominal-propagation.md](1181-v1-result-nullable-copyable-nominal-propagation.md) |
+| SPEC-1182 | archive | [1182-v1-copyable-enum-range-equality.md](1182-v1-copyable-enum-range-equality.md) |
+| SPEC-1183 | archive | [1183-v1-copyable-enum-unit-payload-equality.md](1183-v1-copyable-enum-unit-payload-equality.md) |
+| SPEC-1184 | archive | [1184-v1-result-nullable-scalar-error-propagation.md](1184-v1-result-nullable-scalar-error-propagation.md) |
+| SPEC-1185 | archive | [1185-v1-embedded-enum-unit-payload-equality.md](1185-v1-embedded-enum-unit-payload-equality.md) |
+| SPEC-1186 | archive | [1186-v1-nullable-integer-when-range.md](1186-v1-nullable-integer-when-range.md) |
+| SPEC-1187 | archive | [1187-v1-copyable-enum-nullable-scalar-float-equality.md](1187-v1-copyable-enum-nullable-scalar-float-equality.md) |
+| SPEC-1188 | archive | [1188-v1-closed-generic-enum-unit-nullable-equality.md](1188-v1-closed-generic-enum-unit-nullable-equality.md) |
+| SPEC-1189 | archive | [1189-v1-nullable-integer-when-range.md](1189-v1-nullable-integer-when-range.md) |
+| SPEC-1190 | archive | [1190-v1-string-when-interpolated-and-borrowed-candidates.md](1190-v1-string-when-interpolated-and-borrowed-candidates.md) |
+| SPEC-1191 | archive | [1191-v1-string-when-call-candidates.md](1191-v1-string-when-call-candidates.md) |
+| SPEC-1192 | archive | [1192-v1-copyable-parameter-elvis-positions.md](1192-v1-copyable-parameter-elvis-positions.md) |
+| SPEC-1193 | archive | [1193-v1-expression-body-owned-elvis.md](1193-v1-expression-body-owned-elvis.md) |
+| SPEC-1194 | archive | [1194-v1-nullable-copyable-enum-when.md](1194-v1-nullable-copyable-enum-when.md) |
+| SPEC-1195 | archive | [1195-v1-safe-call-closed-builtin-member-l0080.md](1195-v1-safe-call-closed-builtin-member-l0080.md) |
+| SPEC-1196 | archive | [1196-v1-safe-unary-integer-operations.md](1196-v1-safe-unary-integer-operations.md) |
+| SPEC-1197 | archive | [1197-v1-copyable-value-class-when.md](1197-v1-copyable-value-class-when.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

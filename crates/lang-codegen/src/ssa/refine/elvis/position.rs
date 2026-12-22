@@ -524,9 +524,52 @@ pub(super) fn checked_scalar_conversion_fallback(
                     )
             };
             op.expression() == at(source)
-                && !op.kind().has_nullable_result() && !op.safe()
+                && !op.kind().has_nullable_result()
+                && !op.safe()
                 && inputs.concrete(op.result_type()) == Some(payload)
                 && simple_operand(op.receiver())
                 && op.argument().is_none_or(simple_operand)
         })
+}
+
+/// N08/N03: pure scalar-argument Result propagation (`f(...)?`) fallback in Copyable Elvis.
+pub(super) fn result_propagation_fallback(
+    inputs: &RefineInputs<'_>,
+    source: UnitExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
+        return false;
+    }
+    let Some(propagation) = inputs.typed.result_propagation(source) else {
+        return false;
+    };
+    let operand = propagation.operand();
+    if operand.source_unit() != inputs.source_unit
+        || inputs.concrete(propagation.success_type()) != Some(payload)
+        || inputs.concrete(propagation.return_carrier()) != Some(inputs.return_type)
+        || inputs.typed.expression_falls_through(operand) != Some(true)
+    {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let mut root = operand.expression();
+    for _ in 0..64 {
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Group { expression, .. }) => root = *expression,
+            _ => break,
+        }
+    }
+    let root_id = UnitExpressionId::new(inputs.source_unit, root);
+    match ast.expressions().get(root).ok().map(|n| n.payload()) {
+        Some(Expression::Name | Expression::Literal(_)) => true,
+        Some(Expression::Call { .. }) => inputs.typed.call(root_id).is_some_and(|call| {
+            matches!(call.target(), UnitCallTarget::Declaration(_))
+                && call.receiver().is_none()
+                && (call.arguments().is_empty() || super::scalar_call_arguments(inputs, root))
+                && call.result_source() == CallableResultSource::Owned
+                && inputs.owned.call_may_dispatch(root_id) == Some(true)
+        }),
+        _ => false,
+    }
 }

@@ -465,7 +465,7 @@ fn nullable_string_when_keeps_dynamic_named_values_and_evaluates_calls_once() {
     assert_both_entries(DYNAMIC_NULLABLE_WHEN, DYNAMIC_NULLABLE_OUTPUT);
 }
 
-/// SPEC-1176 (N02)：`String` / `String?` 主体的 `when` 支持插值字符串候选与借用 `String` 形参候选。
+/// SPEC-1190 (N02)：`String` / `String?` 主体的 `when` 支持插值字符串候选与借用 `String` 形参候选。
 #[test]
 fn string_when_accepts_interpolated_and_borrowed_candidates() {
     assert_both_entries(
@@ -492,7 +492,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1177 (N02)：`String` / `String?` 主体的 `when` 支持返回 `String` 的调用与方法调用候选。
+/// SPEC-1191 (N02)：`String` / `String?` 主体的 `when` 支持返回 `String` 的调用与方法调用候选。
 #[test]
 fn string_when_accepts_call_candidates() {
     assert_both_entries(

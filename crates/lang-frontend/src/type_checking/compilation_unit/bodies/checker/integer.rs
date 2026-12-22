@@ -209,7 +209,8 @@ impl BodyChecker<'_> {
                 }));
             }
         }
-        let target_type = target_builtin.map_or(effective_receiver_ty, |target| self.builtin(target));
+        let target_type =
+            target_builtin.map_or(effective_receiver_ty, |target| self.builtin(target));
         let result_type = if safe || operation_kind.has_nullable_result() {
             self.signatures
                 .types_mut()
@@ -240,19 +241,17 @@ impl BodyChecker<'_> {
             UnitExpressionId::new(source, callee),
             ExpressionCategory::Temporary,
         );
-        self.parts
-            .integer_operations
-            .push(
-                UnitIntegerOperationDescriptor::new(
-                    expression,
-                    UnitExpressionId::new(source, receiver),
-                    argument,
-                    receiver_result.ty,
-                    result_type,
-                    operation_kind,
-                )
-                .with_safe(safe),
-            );
+        self.parts.integer_operations.push(
+            UnitIntegerOperationDescriptor::new(
+                expression,
+                UnitExpressionId::new(source, receiver),
+                argument,
+                receiver_result.ty,
+                result_type,
+                operation_kind,
+            )
+            .with_safe(safe),
+        );
         Ok(Some(ExpressionCheck {
             ty: result_type,
             falls_through,

@@ -306,11 +306,16 @@ fn supports_structural_capability<'a>(
     });
     // Direct floats and inline floating value classes share the same root check.
     // Child enums still use the narrower scalar layout, with one expansion each.
+    let nullable_scalar_payload = |ty| {
+        matches!(types.get(ty), Some(UnitTypeKind::Nullable(inner))
+            if matches!(types.get(*inner), Some(UnitTypeKind::Builtin(b)) if enum_scalar(*b) || floating(*b)))
+    };
     let floating_enum_payload = std::cell::LazyCell::new(|| {
         let mut expanded = BTreeSet::new();
         *copyable_equality
             && layout_components(root).all(|payload| {
                 scalar_payload(payload)
+                    || nullable_scalar_payload(payload)
                     || matches!(types.get(payload), Some(UnitTypeKind::Builtin(b)) if floating(*b))
                     || value_payload(payload)
                     || admit_scalar_enum(payload, &mut expanded)
@@ -329,20 +334,38 @@ fn supports_structural_capability<'a>(
                     PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
                     PayloadContext::EmbeddedEnum => {
-                        enum_scalar(*builtin) || (floating(*builtin) && *copyable_equality)
+                        enum_scalar(*builtin)
+                            || (*copyable_equality
+                                && (floating(*builtin) || *builtin == BuiltinType::Unit))
                     }
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()
                     }
                     PayloadContext::Enum | PayloadContext::MoveOnlyEnum => {
-                        enum_scalar(*builtin) || *builtin == BuiltinType::String
+                        enum_scalar(*builtin)
+                            || *builtin == BuiltinType::String
+                            || (context == PayloadContext::Enum
+                                && *copyable_equality
+                                && matches!(
+                                    builtin,
+                                    BuiltinType::Unit
+                                        | BuiltinType::IntRange
+                                        | BuiltinType::LongRange
+                                ))
                     }
                 };
                 if !supported {
                     return false;
                 }
             }
-            Some(UnitTypeKind::Nullable(inner)) if context == PayloadContext::ValueClass => {
+            Some(UnitTypeKind::Nullable(inner))
+                if matches!(
+                    context,
+                    PayloadContext::ValueClass
+                        | PayloadContext::Enum
+                        | PayloadContext::EmbeddedEnum
+                ) =>
+            {
                 if !*copyable_equality {
                     return false;
                 }
@@ -351,7 +374,9 @@ fn supports_structural_capability<'a>(
                         if enum_scalar(*builtin) || floating(*builtin) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
-                    Some(UnitTypeKind::Nominal { .. }) => fields.push((*inner, context)),
+                    Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
+                        fields.push((*inner, context))
+                    }
                     _ => return false,
                 }
             }
@@ -485,10 +510,12 @@ fn supports_structural_capability<'a>(
                         resolve(template).is_some_and(|actual| {
                             scalar_payload(actual)
                                 || (*copyable_equality
-                                    && matches!(
-                                        types.get(actual),
-                                        Some(UnitTypeKind::Builtin(b)) if floating(*b)
-                                    ))
+                                    && (nullable_scalar_payload(actual)
+                                        || matches!(
+                                            types.get(actual),
+                                            Some(UnitTypeKind::Builtin(b))
+                                                if floating(*b) || *b == BuiltinType::Unit
+                                        )))
                                 || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })

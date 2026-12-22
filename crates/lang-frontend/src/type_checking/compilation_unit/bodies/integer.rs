@@ -64,7 +64,7 @@ impl UnitIntegerOperationDescriptor {
     pub const fn kind(self) -> IntegerOperationKind {
         self.kind
     }
-    /// SPEC-1182：是否为安全调用 `r?.op()`。
+    /// SPEC-1196：是否为安全调用 `r?.op()`。
     #[must_use]
     pub const fn safe(self) -> bool {
         self.safe
@@ -112,50 +112,51 @@ impl super::CompilationUnitTypes {
                         fact.receiver_type
                     };
                     match fact.kind {
-                    IntegerOperationKind::Invert if fact.safe => {
-                        integer(effective_receiver)
-                            && fact.argument.is_none()
-                            && self.types().get(fact.result_type)
-                                == Some(&UnitTypeKind::Nullable(effective_receiver))
-                    }
-                    IntegerOperationKind::Invert => {
-                        integer(fact.receiver_type)
-                            && fact.argument.is_none()
-                            && fact.receiver_type == fact.result_type
-                    }
-                    IntegerOperationKind::CheckedConvert if fact.safe => {
-                        fact.argument.is_none()
-                            && matches!(self.types().get(fact.result_type),
+                        IntegerOperationKind::Invert if fact.safe => {
+                            integer(effective_receiver)
+                                && fact.argument.is_none()
+                                && self.types().get(fact.result_type)
+                                    == Some(&UnitTypeKind::Nullable(effective_receiver))
+                        }
+                        IntegerOperationKind::Invert => {
+                            integer(fact.receiver_type)
+                                && fact.argument.is_none()
+                                && fact.receiver_type == fact.result_type
+                        }
+                        IntegerOperationKind::CheckedConvert if fact.safe => {
+                            fact.argument.is_none()
+                                && matches!(self.types().get(fact.result_type),
                                 Some(UnitTypeKind::Nullable(inner))
                                     if admitted(effective_receiver, fact.kind, *inner))
-                    }
-                    IntegerOperationKind::CheckedConvert => {
-                        fact.argument.is_none()
-                            && admitted(fact.receiver_type, fact.kind, fact.result_type)
-                    }
-                    IntegerOperationKind::ConvertOrNull => {
-                        fact.argument.is_none()
-                            && matches!(self.types().get(fact.result_type),
+                        }
+                        IntegerOperationKind::CheckedConvert => {
+                            fact.argument.is_none()
+                                && admitted(fact.receiver_type, fact.kind, fact.result_type)
+                        }
+                        IntegerOperationKind::ConvertOrNull => {
+                            fact.argument.is_none()
+                                && matches!(self.types().get(fact.result_type),
                                 Some(UnitTypeKind::Nullable(inner))
                                     if admitted(effective_receiver, fact.kind, *inner))
+                        }
+                        IntegerOperationKind::CheckedArithmetic(_) => {
+                            integer(fact.receiver_type)
+                                && self.types().get(fact.result_type)
+                                    == Some(&UnitTypeKind::Nullable(fact.receiver_type))
+                                && fact.argument.is_some_and(|argument| {
+                                    argument != fact.expression
+                                        && argument.source_unit() == fact.expression.source_unit()
+                                        && self.expression_type(argument).is_some_and(|ty| {
+                                            ty == fact.receiver_type
+                                                || self.types().get(ty)
+                                                    == Some(&UnitTypeKind::Builtin(
+                                                        crate::type_checking::BuiltinType::Nothing,
+                                                    ))
+                                        })
+                                })
+                                && !fact.safe
+                        }
                     }
-                    IntegerOperationKind::CheckedArithmetic(_) => {
-                        integer(fact.receiver_type)
-                            && self.types().get(fact.result_type)
-                                == Some(&UnitTypeKind::Nullable(fact.receiver_type))
-                            && fact.argument.is_some_and(|argument| {
-                                argument != fact.expression
-                                    && argument.source_unit() == fact.expression.source_unit()
-                                    && self.expression_type(argument).is_some_and(|ty| {
-                                        ty == fact.receiver_type
-                                            || self.types().get(ty)
-                                                == Some(&UnitTypeKind::Builtin(
-                                                    crate::type_checking::BuiltinType::Nothing,
-                                                ))
-                                    })
-                            }) && !fact.safe
-                    }
-                }
                 }
         })
     }
