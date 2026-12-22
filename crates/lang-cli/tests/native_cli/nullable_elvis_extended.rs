@@ -570,3 +570,27 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_scalar_call_in_if_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun inc(n: Int): Int {
+    println("inc:${n}")
+    return n + 1
+}
+
+fun ifCall(x: Int?, b: Boolean, a: Int): Int = x ?: if (b) inc(a) else 0
+
+fun main(): Unit {
+    val r1 = ifCall(9, true, 4)
+    val r2 = ifCall(null, false, 4)
+    val r3 = ifCall(null, true, 4)
+    if (r1 != 9 || r2 != 0 || r3 != 5) { error("results") }
+    println("ok")
+}
+"#,
+        b"inc:4
+ok
+",
+    );
+}

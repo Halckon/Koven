@@ -428,7 +428,11 @@ pub(super) fn copyable_if_fallback(
                 .and_then(|t| inputs.concrete(t))
                 == Some(payload)
             && (pure_scalar_argument(inputs, inner, payload)
-                || copyable_if_fallback(inputs, inner, payload))
+                || copyable_if_fallback(inputs, inner, payload)
+                || crate::ssa::borrow_result_support::ungroup(inputs.parsed, inner, inputs.span)
+                    .is_ok_and(|root| {
+                        super::copyable_call_temporary(inputs, root, inner, payload, false)
+                    }))
     };
     branch_ok(*then_branch) && branch_ok(*else_branch)
 }
