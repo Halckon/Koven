@@ -70,8 +70,40 @@ impl DropPlanner<'_, '_> {
         operands: [ExpressionId; 2],
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
+        self.map_query_to(id, &operands, PlannerDropPoint::CallReturn(id), id, state)
+    }
+
+    pub(super) fn map_when_query(
+        &mut self,
+        control: ExpressionId,
+        entry: usize,
+        alternative: usize,
+        receiver: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        self.map_query_to(
+            control,
+            &[receiver],
+            PlannerDropPoint::WhenComparisonCompleted {
+                control,
+                entry,
+                alternative,
+            },
+            receiver,
+            state,
+        )
+    }
+
+    fn map_query_to(
+        &mut self,
+        id: ExpressionId,
+        operands: &[ExpressionId],
+        completion: PlannerDropPoint,
+        live_after: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
         let mut roots = Vec::new();
-        for operand in operands {
+        for &operand in operands {
             if !self.expression(operand, DropExpressionUse::Place, state)? {
                 state.pending_borrows.retain(|(call, _)| *call != id);
                 state
@@ -90,10 +122,10 @@ impl DropPlanner<'_, '_> {
             }
         }
         state.pending_borrows.retain(|(call, _)| *call != id);
-        self.finish_pending_temporaries(id, PlannerDropPoint::CallReturn(id), state);
+        self.finish_pending_temporaries(id, completion, state);
         for root in roots {
-            if !self.liveness.expression_after[id.index()].contains(&root) {
-                self.drop_named_asap(PlannerDropPoint::CallReturn(id), root, state);
+            if !self.liveness.expression_after[live_after.index()].contains(&root) {
+                self.drop_named_asap(completion, root, state);
             }
         }
         Ok(true)

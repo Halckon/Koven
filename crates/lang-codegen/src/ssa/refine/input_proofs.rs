@@ -2,6 +2,75 @@
 use super::*;
 
 impl RefineInputs<'_> {
+    /// Revalidate the checked Map selector against its actual `when` site.
+    pub(super) fn map_when_selector(
+        &self,
+        (control, entry, alternative): (
+            lang_frontend::type_checking::UnitExpressionId,
+            usize,
+            usize,
+        ),
+        subject: lang_frontend::ast::ExpressionId,
+        condition: &lang_frontend::parser::WhenCondition,
+    ) -> Option<lang_frontend::type_checking::UnitMapWhenMembershipDescriptor> {
+        use lang_frontend::{
+            parser::WhenCondition,
+            type_checking::{
+                Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeKind,
+            },
+        };
+        let WhenCondition::Contains {
+            expression,
+            negated,
+            ..
+        } = condition
+        else {
+            return None;
+        };
+        let fact = *self
+            .typed
+            .map_when_membership(control, entry, alternative)?;
+        let subject = UnitExpressionId::new(self.source_unit, subject);
+        let receiver = UnitExpressionId::new(self.source_unit, *expression);
+        if control.source_unit() != self.source_unit
+            || fact.control() != control
+            || fact.entry() != entry
+            || fact.alternative() != alternative
+            || fact.subject() != subject
+            || fact.receiver() != receiver
+            || fact.negated() != *negated
+        {
+            return None;
+        }
+        let key = self.concrete(fact.key_type())?;
+        let map = self.concrete(fact.map_type())?;
+        let UnitTypeKind::Intrinsic {
+            constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap,
+            arguments,
+        } = self.typed.types().get(map)?
+        else {
+            return None;
+        };
+        let [expected_key, _] = arguments.as_slice() else {
+            return None;
+        };
+        (*expected_key == key
+            && !matches!(self.typed.types().get(key)?, UnitTypeKind::Nullable(_))
+            && self.typed.copyability(key) == Copyability::Copyable
+            && self.typed.signatures().satisfies_hashable_bound(key)
+            && self
+                .typed
+                .expression_type(subject)
+                .and_then(|ty| self.concrete(ty))
+                == Some(key)
+            && self
+                .typed
+                .expression_type(receiver)
+                .and_then(|ty| self.concrete(ty))
+                == Some(map))
+        .then_some(fact)
+    }
+
     /// Only frontend-published exits of a single statement, independent of
     /// the subset's additional reachability checks for composite controls.
     pub(super) fn statement_falls_through(

@@ -23,6 +23,7 @@ mod pending_callback_exit;
 mod range_borrow;
 #[cfg(test)]
 mod reference_scaling_probe;
+mod result_temporary_borrow;
 mod safe_call;
 mod safe_extension_property;
 mod safe_member;
@@ -410,6 +411,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             || checker.closed_branch_named_string_borrow().is_some()
             || checker.closed_named_class_moves().is_some()
             || checker.bounded_temporary_call().is_some()
+            || checker.bounded_result_temporary_borrows().is_some()
             || checker.bounded_constructed_generic_borrow().is_some()
             || checker.linear_scalar_body()
             || checker.borrowed_receiver_field_arithmetic().is_some()

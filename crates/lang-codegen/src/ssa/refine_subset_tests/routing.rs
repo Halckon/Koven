@@ -655,6 +655,7 @@ fun f(): Unit {
 
 #[path = "routing/map_lookup_elvis.rs"]
 mod map_lookup_elvis;
+mod map_when_membership;
 #[path = "routing/singleton_exit.rs"]
 mod singleton_exit;
 

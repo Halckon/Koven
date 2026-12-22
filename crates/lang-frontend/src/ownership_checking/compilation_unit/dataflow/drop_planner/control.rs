@@ -394,7 +394,25 @@ impl DropPlanner<'_, '_> {
                 let (can_match, can_miss) = match condition {
                     WhenCondition::Expression(expression)
                     | WhenCondition::Contains { expression, .. } => {
-                        if !self.expression(*expression, DropExpressionUse::Read, &mut input)? {
+                        let map_selector = self
+                            .checker
+                            .typed
+                            .map_when_membership(control, entry_index, alternative)
+                            .is_some_and(|descriptor| {
+                                descriptor.receiver() == self.checker.unit_expression(*expression)
+                            });
+                        let continues = if map_selector {
+                            self.map_when_query(
+                                id,
+                                entry_index,
+                                alternative,
+                                *expression,
+                                &mut input,
+                            )?
+                        } else {
+                            self.expression(*expression, DropExpressionUse::Read, &mut input)?
+                        };
+                        if !continues {
                             break;
                         }
                         self.comma_when.selector_evaluated(

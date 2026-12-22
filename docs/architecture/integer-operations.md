@@ -83,3 +83,8 @@ receiver一次及有限资源控制；PR113实施CI双host另核7个畸形SSA ex
 requireValue仍须显式borrow val再复制，复杂全函数borrow CFG与一般Range?仍保留结构化边界。
 数值 Range for 的 owned 快照/终值先判 CFG 与有界 native 已在 [SPEC-0329](../archive/specs/0329-integer-range-iteration.md) 按 PR115 实现 CI 有界验收；
 值 ABI 的本地/CI 分账见 [SPEC-0328](../archive/specs/0328-integer-range-values.md)。
+
+Unit Refine 的 subjectful `when` 保留直接区间构造的逐端点求值与退出清理；同宽的普通 Range
+选择器则整值求值一次，复用二元包含的 typed SSA 运算。可空主体先求值已到达的选择器，再按
+存在位分流；`!in` 只交换包含与不包含的目标。仅接受环境绑定的 Int/IntRange 与
+Long/LongRange 组合，不改变 Map 或其他选择器准入。本地候选的双入口定向验证尚未运行。
