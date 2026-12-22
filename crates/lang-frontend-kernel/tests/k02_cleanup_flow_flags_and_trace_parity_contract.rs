@@ -7,7 +7,9 @@ use lang_frontend_kernel::cleanup::{
     flow_flags,
     trace::{self, Disposition},
 };
-use lang_frontend_kernel::input::{Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass};
+use lang_frontend_kernel::input::{
+    Block, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+};
 
 fn sp(start: usize, end: usize) -> Span {
     Span { start, end }
@@ -65,10 +67,16 @@ fn c03_diamond_conditional_move_emits_conditional_return_drop_and_flag_clear() {
     assert_eq!(traces.len(), 2);
     let moved = &traces[&vec![0, 1, 3]];
     assert_eq!(moved.len(), 1);
-    assert_eq!((moved[0].owner, moved[0].disposition), (0, Disposition::Move));
+    assert_eq!(
+        (moved[0].owner, moved[0].disposition),
+        (0, Disposition::Move)
+    );
     let kept = &traces[&vec![0, 2, 3]];
     assert_eq!(kept.len(), 1);
-    assert_eq!((kept[0].owner, kept[0].disposition), (0, Disposition::Return));
+    assert_eq!(
+        (kept[0].owner, kept[0].disposition),
+        (0, Disposition::Return)
+    );
 
     let plan = flow_flags(&input).expect("diamond flow flags");
     let exit_drops = &plan.returns[&3];

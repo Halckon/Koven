@@ -148,7 +148,10 @@ fn k02_field_write_enforces_mutability_and_root_capability() {
         (Root::Shared, false, FieldAccess::Payload),
     ] {
         assert!(
-            matches!(check_flow(build(root, mutable, access)), Err(Failure::Reject { .. })),
+            matches!(
+                check_flow(build(root, mutable, access)),
+                Err(Failure::Reject { .. })
+            ),
             "expected reject for ({root:?}, {mutable}, {access:?})"
         );
     }

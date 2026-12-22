@@ -165,10 +165,7 @@ fn k02_two_phase_reserved_receiver_and_loop_order_parity() {
                 Statement {
                     op: Op::CallUnit {
                         callee: 0,
-                        arguments: vec![
-                            receiver(0, sp(8, 10)),
-                            copyable_field_arg(0, sp(14, 16)),
-                        ],
+                        arguments: vec![receiver(0, sp(8, 10)), copyable_field_arg(0, sp(14, 16))],
                         reserved_receiver,
                     },
                     span: sp(6, 20),

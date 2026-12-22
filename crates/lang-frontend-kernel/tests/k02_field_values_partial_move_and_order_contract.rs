@@ -139,7 +139,10 @@ fn k02_field_values_malformed_types_and_modes_fail_closed() {
         parameter: 2,
         span: sp(40, 44),
     });
-    assert!(matches!(field_values::check(&bad_ty), Err(Failure::Invalid(_))));
+    assert!(matches!(
+        field_values::check(&bad_ty),
+        Err(Failure::Invalid(_))
+    ));
 
     // 非 Own 形参 -> Failure::Unsupported。
     let mut shared_param = base_input();
