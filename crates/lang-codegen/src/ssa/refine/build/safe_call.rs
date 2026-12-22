@@ -220,6 +220,7 @@ impl Builder<'_, '_> {
         )?;
 
         let outer_pending_loans = self.pending_call_loans.clone();
+        let dead_before_present = self.dead.clone();
         self.enter(present);
         self.pending_call_loans.push(view);
         let present_outcome = self.lower_safe_call_body(
@@ -236,6 +237,7 @@ impl Builder<'_, '_> {
         let receiver_unit = self.unit(receiver);
         let receiver_root_unit = self.unit(root);
         let mut present_view_reads = Vec::new();
+        let mut newly_dead_in_present = Vec::new();
         if let Some((wrapped, view_reads)) = present_outcome {
             present_view_reads = view_reads;
             self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
@@ -254,6 +256,17 @@ impl Builder<'_, '_> {
                 self.emit_drops(&arg_temp_drops)?;
                 self.finish_drops(&arg_temp_drops);
             }
+            self.sync_dead();
+            newly_dead_in_present = self
+                .dead
+                .iter()
+                .copied()
+                .filter(|symbol| {
+                    !dead_before_present.contains(symbol)
+                        && self.bindings.contains_key(symbol)
+                        && self.symbol_type(*symbol).is_some_and(|ty| self.move_only(ty))
+                })
+                .collect();
             self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
             self.goto(join, span)?;
         } else {
@@ -270,10 +283,19 @@ impl Builder<'_, '_> {
                 })
                 .collect();
             self.finish_drops(&skipped_arg_temps);
+            self.dead = dead_before_present;
         }
         self.pending_call_loans = outer_pending_loans;
 
         self.enter(absent);
+        // 若 `present` 分支内对短路求值实参所引用的外层 MoveOnly 具名绑定执行了最后一次使用析构，
+        // 空边跳过了这些实参，必须在 `absent` 补齐同样的析构以保持汇合点所有权状态对称。
+        for symbol in newly_dead_in_present {
+            if let Some(&slot) = self.bindings.get(&symbol) {
+                self.end_views_of(symbol, span)?;
+                self.push(ROp::Drop { owner: slot }, Vec::new(), span)?;
+            }
+        }
         let null = self.value(
             ROp::NullableNull {
                 nullable: result_ssa,
