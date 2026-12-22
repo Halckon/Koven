@@ -75,8 +75,7 @@ impl DropPlanner<'_, '_> {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
-                        if nullable
-                            && self.is_string_expression(candidate)
+                        if self.is_string_expression(candidate)
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
                             && self.checker.symbol_kind(symbol)
                                 == Some(SymbolKind::ValueParameter)

@@ -482,3 +482,37 @@ fn nullable_string_when_releases_dynamic_values_on_both_entries() {
     );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// SPEC-1195 (N02)：非空 `String` 主体 `when` 复用共享 `String` 形参候选（含临时主体只求值一次与 `else`）。
+#[test]
+fn non_null_string_when_reuses_shared_parameter_selectors() {
+    assert_both_entries(
+        r#"
+fun pick(k: Int): String {
+    println("pick ${k}")
+    return if (k == 0) "item-0" else "item-${k}"
+}
+fun classify(s: String, expected: String): Int = when (s) {
+    expected -> 1
+    "c" -> 2
+    else -> 3
+}
+fun checkTemp(k: Int, key: String): Unit {
+    when (pick(k)) {
+        "item-0", ((key)) -> println("match")
+        else -> println("miss")
+    }
+    println(key)
+}
+fun main(): Unit {
+    val key = "item-2".clone()
+    println("${classify("ab", "ab")} ${classify("c", "ab")} ${classify("z", "ab")}")
+    checkTemp(0, key)
+    checkTemp(2, key)
+    checkTemp(3, key)
+    println(key)
+}
+"#,
+        b"1 2 3\npick 0\nmatch\nitem-2\npick 2\nmatch\nitem-2\npick 3\nmiss\nitem-2\nitem-2\n",
+    );
+}
