@@ -326,3 +326,23 @@ fun main() {
         b"true true\nabc none\nhi m\nok\nabc\n",
     );
 }
+
+/// SPEC-1193 (N03)：字符串插值操作数内直接写 owned `String` Elvis（`"${intOpt(7) ?: "x"}"`）。
+#[test]
+fn interpolation_operand_accepts_owned_string_elvis() {
+    assert_both_native_entries(
+        r#"
+fun intOpt(v: Int): String? {
+    if (v > 0) { return "pos" }
+    return null
+}
+fun main() {
+    println("${intOpt(7) ?: "x"}")
+    println("v=${intOpt(0) ?: "x"}!")
+    val msg = "r=${intOpt(3) ?: "z"}"
+    println(msg)
+}
+"#,
+        b"pos\nv=x!\nr=pos\n",
+    );
+}

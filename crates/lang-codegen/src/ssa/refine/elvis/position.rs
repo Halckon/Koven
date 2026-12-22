@@ -76,7 +76,9 @@ fn statement_value(
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val, initializer, .. }
-                        if *initializer == expression || call_argument(inputs, *initializer, expression))
+                        if *initializer == expression
+                            || interpolation_operand(inputs, *initializer, expression)
+                            || call_argument(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -84,7 +86,11 @@ fn statement_value(
         }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
             Ok(Expression::Return {
                 value: Some(value), ..
-            }) => *value == expression || call_argument(inputs, *value, expression),
+            }) => {
+                *value == expression
+                    || interpolation_operand(inputs, *value, expression)
+                    || call_argument(inputs, *value, expression)
+            }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::If {
                 then_branch,
@@ -133,7 +139,9 @@ pub(super) fn call_argument(
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
     let Some(position) = arguments.iter().position(|actual| {
-        actual.value == expression || call_argument(inputs, actual.value, expression)
+        actual.value == expression
+            || interpolation_operand(inputs, actual.value, expression)
+            || call_argument(inputs, actual.value, expression)
     }) else {
         return false;
     };
@@ -170,6 +178,44 @@ pub(super) fn call_argument(
                             == Copyability::Copyable
                             && simple_read(arguments[index].value)))
             })
+}
+
+/// SPEC-1193 (N03): `expression` 是字符串插值中的内建 `String` 格式化操作数。
+/// 仅当此前部分全是纯文本片段时准入，确保进入 Elvis 分支前没有额外的 pending loan 或临时值。
+fn interpolation_operand(
+    inputs: &RefineInputs<'_>,
+    string_expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    use lang_frontend::type_checking::{UnitDisplayTarget, UnitInterpolationPart};
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    if !matches!(
+        ast.expressions().get(string_expr).map(|n| n.payload()),
+        Ok(Expression::String { .. })
+    ) {
+        return false;
+    }
+    let Some(parts) = inputs.typed.interpolation_plan(at(string_expr)) else {
+        return false;
+    };
+    let mut target_found = false;
+    for part in parts {
+        match *part {
+            UnitInterpolationPart::Text(_) => {}
+            UnitInterpolationPart::Format { operand, target }
+                if !target_found
+                    && operand.source_unit() == inputs.source_unit
+                    && operand.expression() == expression
+                    && target == UnitDisplayTarget::Builtin(BuiltinType::String) =>
+            {
+                target_found = true;
+            }
+            _ if target_found => break,
+            _ => return false,
+        }
+    }
+    target_found
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.
