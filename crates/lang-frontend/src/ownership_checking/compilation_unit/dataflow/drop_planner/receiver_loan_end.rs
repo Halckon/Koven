@@ -658,6 +658,7 @@ impl DropPlanner<'_, '_> {
                 Action::EndReceiverLoan(receiver) => {
                     let observed = if propagation {
                         self.propagating_class_method(receiver)
+                            || self.observes_exclusive_root_return(receiver)
                     } else {
                         self.observes_bounded_receiver(receiver)
                     };
