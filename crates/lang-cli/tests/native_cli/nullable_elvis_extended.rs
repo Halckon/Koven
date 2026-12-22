@@ -779,3 +779,33 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn boolean_elvis_admits_copyable_field_projections_in_logic_and_comparisons_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Gate(val flag: Boolean, val k: Int)
+
+fun checkGate(x: Boolean?, g: Gate): Boolean = x ?: (!g.flag && g.k > 0)
+
+fun pickByGate(x: Int?, g: Gate): Int = x ?: if (g.k > 0) 10 else 20
+
+fun main(): Unit {
+    println(checkGate(null, Gate(false, 3)).toString())
+    println(checkGate(null, Gate(true, 3)).toString())
+    println(checkGate(null, Gate(false, 0)).toString())
+    println(checkGate(true, Gate(true, 0)).toString())
+    println(pickByGate(null, Gate(false, 2)).toString())
+    println(pickByGate(null, Gate(false, 0)).toString())
+    println(pickByGate(7, Gate(false, 0)).toString())
+}
+"#,
+        b"true
+false
+false
+true
+10
+20
+7
+",
+    );
+}

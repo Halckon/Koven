@@ -467,6 +467,9 @@ pub(super) fn boolean_fallback(
             .map(|n| n.payload())
         {
             Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. }) => {
+                super::position::copyable_construction_fallback(inputs, current, expected)
+            }
             Some(Expression::Prefix {
                 operator:
                     lang_frontend::parser::PrefixOperator::Minus
@@ -526,6 +529,9 @@ pub(super) fn boolean_fallback(
             .map(|n| n.payload())
         {
             Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Member { .. }) => {
+                super::position::copyable_construction_fallback(inputs, current, bool_ty)
+            }
             Some(Expression::Prefix {
                 operator: lang_frontend::parser::PrefixOperator::Not,
                 operand,
