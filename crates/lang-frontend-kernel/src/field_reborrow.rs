@@ -254,3 +254,7 @@ pub fn diagnostics<const N: usize>(
             })
         }))
 }
+
+#[cfg(kani)]
+#[path = "field_reborrow_kani.rs"]
+mod kani_proofs;
