@@ -84,3 +84,30 @@ fun main(): Unit {
         b"nullable scalar equality\n",
     );
 }
+
+/// SPEC-1205 (L1/N03)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级。
+#[test]
+fn nullable_copyable_value_and_enum_direct_equality_work() {
+    super::assert_both_native_entries(
+        r#"
+value class Point(val x: Int, val y: Int)
+
+enum class Color { Red, Green, Blue }
+
+fun main(): Unit {
+    val p0: Point? = null
+    val p1: Point? = Point(1, 2)
+    val p2: Point? = Point(1, 2)
+    val p3: Point? = Point(1, 3)
+    println("${p0 == p0} ${p1 == p2} ${p1 == p3} ${p0 == p1} ${p1 != p3}")
+
+    val c0: Color? = null
+    val c1: Color? = Color.Red
+    val c2: Color? = Color.Red
+    val c3: Color? = Color.Blue
+    println("${c0 == c0} ${c1 == c2} ${c1 == c3} ${c0 == c1}")
+}
+"#,
+        b"true true false false true\ntrue true false false\n",
+    );
+}
