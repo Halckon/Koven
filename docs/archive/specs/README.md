@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1042 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1043 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1300,3 +1300,4 @@
 - [SPEC-1208](1208-v2-return-origin-cross-unit-and-param-deep-contract.md)：v2 `return_origin` 与 `return_origin::caller` 跨单元深化契约测试
 - [SPEC-1218](1218-copyable-elvis-scalar-binary-fallback.md)：Copyable Elvis 右侧支持纯标量二元运算回退
 - [SPEC-1219](1219-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
+- [SPEC-1220](1220-copyable-elvis-boolean-not-fallback.md)：Copyable `Boolean?` Elvis 右侧支持纯逻辑非前缀回退
