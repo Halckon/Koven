@@ -46,7 +46,16 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     transfer: MixedLoopTransfer,
     points: [UnitDropPoint; 2],
     ordinary: [&'proof [UnitDropFact]; 2],
-    ordered_peer: Option<OrderedPeer>,
+    peers: OrderedPeers,
+}
+
+pub(super) enum OrderedPeers {
+    None,
+    Single(OrderedPeer),
+    Sandwich {
+        younger: OrderedPeer,
+        older: OrderedPeer,
+    },
 }
 
 pub(super) struct OrderedPeer {
@@ -55,7 +64,7 @@ pub(super) struct OrderedPeer {
     pub(super) marker: Span,
     pub(super) formation_span: Span,
     pub(super) precedes_carrier: bool,
-    rows: [UnitDropFact; 2],
+    pub(super) rows: [UnitDropFact; 2],
 }
 
 impl<'proof> MixedLoopInput<'proof> {
@@ -367,88 +376,168 @@ impl<'proof> MixedLoopInput<'proof> {
             }
         }
 
-        let ordered_peer = if let Some((peer, birth, rows)) = plan.ordered_peer {
-            let Statement::Block { elements } = body_row.payload() else {
-                return None;
-            };
-            let [first, second, ..] = elements.as_slice() else {
-                return None;
-            };
-            let names = input
-                .names
-                .names()
-                .source_units()
-                .iter()
-                .find(|row| row.source_unit() == source)?;
-            let declared = |statement: StatementId, root: UnitSymbolId| {
-                let Statement::LocalVariable { declaration } =
-                    ast.statements().get(statement).ok()?.payload()
-                else {
+        let peers = match (plan.ordered_peer, plan.same_round_peers()) {
+            (None, None) => OrderedPeers::None,
+            (Some(_), Some(_)) => return None,
+            (single, sandwich) => {
+                let Statement::Block { elements } = body_row.payload() else {
                     return None;
                 };
-                let Item::Variable {
-                    kind: VariableKind::Val,
-                    name: NameMarker::Present(marker),
-                    initializer,
-                    ..
-                } = ast.items().get(*declaration).ok()?.payload()
-                else {
-                    return None;
+                let names = input
+                    .names
+                    .names()
+                    .source_units()
+                    .iter()
+                    .find(|row| row.source_unit() == source)?;
+                let declared = |statement: StatementId, root: UnitSymbolId| {
+                    let Statement::LocalVariable { declaration } =
+                        ast.statements().get(statement).ok()?.payload()
+                    else {
+                        return None;
+                    };
+                    let Item::Variable {
+                        kind: VariableKind::Val,
+                        name: NameMarker::Present(marker),
+                        initializer,
+                        ..
+                    } = ast.items().get(*declaration).ok()?.payload()
+                    else {
+                        return None;
+                    };
+                    let symbol = names.resolution().symbols().get(root.symbol().index())?;
+                    if root.source_unit() != source
+                        || symbol.id() != root.symbol()
+                        || symbol.span() != *marker
+                        || symbol.kind() != SymbolKind::Variable
+                        || symbol.is_synthetic()
+                    {
+                        return None;
+                    }
+                    Some((*marker, UnitExpressionId::new(source, *initializer)))
                 };
-                let symbol = names.resolution().symbols().get(root.symbol().index())?;
-                if root.source_unit() != source
-                    || symbol.id() != root.symbol()
-                    || symbol.span() != *marker
-                    || symbol.kind() != SymbolKind::Variable
-                    || symbol.is_synthetic()
-                {
+                if retained.is_none() || !matches!(plan.transfer, MixedLoopTransfer::Continue) {
                     return None;
                 }
-                Some((*marker, UnitExpressionId::new(source, *initializer)))
-            };
-            let precedes_carrier = declared(*first, peer).is_some();
-            let (peer_statement, carrier_statement) = if precedes_carrier {
-                (*first, *second)
-            } else {
-                (*second, *first)
-            };
-            let (peer_marker, peer_birth) = declared(peer_statement, peer)?;
-            let (carrier_marker, carrier_birth) = declared(carrier_statement, root)?;
-            if peer == root
-                || birth.source_unit() != source
-                || peer_birth != birth
-                || input.typed.symbol_type(peer) != Some(resource)
-                || input.typed.expression_type(birth) != Some(resource)
-                || carrier_birth != formed
-                || carrier_marker != original
-                || peer_marker.source_id() != carrier_marker.source_id()
-                || peer_marker.start() == carrier_marker.start()
-                || (peer_marker.start() < carrier_marker.start()) != precedes_carrier
-                || retained.is_none()
-                || !matches!(plan.transfer, MixedLoopTransfer::Continue)
-                || !rows
-                    .iter()
-                    .zip(plan.points)
-                    .zip(ordinary)
-                    .all(|((row, point), actions)| {
-                        row.point() == point
-                            && row.target() == UnitDropTarget::Named(peer)
-                            && row.value_origin() == peer_marker
-                            && actions == [*row]
+                if let Some(peers) = sandwich {
+                    let [first, middle, third, ..] = elements.as_slice() else {
+                        return None;
+                    };
+                    let [older, younger] = peers.births();
+                    let (carrier_marker, carrier_birth) = declared(*middle, root)?;
+                    let make_peer = |statement,
+                                     symbol,
+                                     formation,
+                                     declaration,
+                                     rows: [UnitDropFact; 2],
+                                     precedes_carrier| {
+                        let (marker, birth) = declared(statement, symbol)?;
+                        if symbol == root
+                            || birth == formed
+                            || birth != formation
+                            || marker != declaration
+                            || input.typed.symbol_type(symbol) != Some(resource)
+                            || input.typed.expression_type(birth) != Some(resource)
+                            || !rows.iter().zip(plan.points).all(|(row, point)| {
+                                row.point() == point
+                                    && row.target() == UnitDropTarget::Named(symbol)
+                                    && row.value_origin() == marker
+                            })
+                        {
+                            return None;
+                        }
+                        Some(OrderedPeer {
+                            root: symbol,
+                            birth,
+                            marker,
+                            formation_span: span(birth)?,
+                            precedes_carrier,
+                            rows,
+                        })
+                    };
+                    let [natural, continued] = [peers.natural_drops(), peers.continue_drops()];
+                    if plan.retained_callback.as_ref()?.frame != peers.frame()
+                        || ordinary != [natural.as_slice(), continued.as_slice()]
+                        || carrier_marker != original
+                        || carrier_birth != formed
+                    {
+                        return None;
+                    }
+                    let older = make_peer(
+                        *first,
+                        older.symbol(),
+                        older.formation(),
+                        older.declaration(),
+                        [natural[1], continued[1]],
+                        true,
+                    )?;
+                    let younger = make_peer(
+                        *third,
+                        younger.symbol(),
+                        younger.formation(),
+                        younger.declaration(),
+                        [natural[0], continued[0]],
+                        false,
+                    )?;
+                    if older.root == younger.root
+                        || older.birth == younger.birth
+                        || ![
+                            older.marker,
+                            older.formation_span,
+                            younger.marker,
+                            younger.formation_span,
+                        ]
+                        .into_iter()
+                        .all(|span| contains(body_row.span(), span))
+                        || !(older.marker.start() < original.start()
+                            && original.start() < younger.marker.start())
+                    {
+                        return None;
+                    }
+                    OrderedPeers::Sandwich { younger, older }
+                } else {
+                    let (peer, birth, rows) = single?;
+                    let [first, second, ..] = elements.as_slice() else {
+                        return None;
+                    };
+                    let precedes_carrier = declared(*first, peer).is_some();
+                    let (peer_statement, carrier_statement) = if precedes_carrier {
+                        (*first, *second)
+                    } else {
+                        (*second, *first)
+                    };
+                    let (peer_marker, peer_birth) = declared(peer_statement, peer)?;
+                    let (carrier_marker, carrier_birth) = declared(carrier_statement, root)?;
+                    if peer == root
+                        || birth.source_unit() != source
+                        || peer_birth != birth
+                        || input.typed.symbol_type(peer) != Some(resource)
+                        || input.typed.expression_type(birth) != Some(resource)
+                        || carrier_birth != formed
+                        || carrier_marker != original
+                        || peer_marker.source_id() != carrier_marker.source_id()
+                        || peer_marker.start() == carrier_marker.start()
+                        || (peer_marker.start() < carrier_marker.start()) != precedes_carrier
+                        || !rows.iter().zip(plan.points).zip(ordinary).all(
+                            |((row, point), actions)| {
+                                row.point() == point
+                                    && row.target() == UnitDropTarget::Named(peer)
+                                    && row.value_origin() == peer_marker
+                                    && actions == [*row]
+                            },
+                        )
+                    {
+                        return None;
+                    }
+                    OrderedPeers::Single(OrderedPeer {
+                        root: peer,
+                        birth,
+                        marker: peer_marker,
+                        formation_span: span(birth)?,
+                        precedes_carrier,
+                        rows,
                     })
-            {
-                return None;
+                }
             }
-            Some(OrderedPeer {
-                root: peer,
-                birth,
-                marker: peer_marker,
-                formation_span: span(birth)?,
-                precedes_carrier,
-                rows,
-            })
-        } else {
-            None
         };
 
         Some(Self {
@@ -476,7 +565,7 @@ impl<'proof> MixedLoopInput<'proof> {
             transfer: plan.transfer,
             points: plan.points,
             ordinary,
-            ordered_peer,
+            peers,
         })
     }
 
@@ -498,16 +587,8 @@ impl<'proof> MixedLoopInput<'proof> {
         (self.guard, self.transfer)
     }
 
-    pub(super) fn peer_birth(&self) -> Option<&OrderedPeer> {
-        self.ordered_peer.as_ref()
-    }
-
-    pub(super) fn peer_at(&self, point: UnitDropPoint) -> Option<(UnitSymbolId, UnitDropFact)> {
-        let peer = self.peer_birth()?;
-        peer.rows
-            .into_iter()
-            .find(|row| row.point() == point)
-            .map(|row| (peer.root, row))
+    pub(super) fn peers(&self) -> &OrderedPeers {
+        &self.peers
     }
 
     /// Return the planner's ordered actions only at the authenticated point.

@@ -1,6 +1,9 @@
 //! Consume a checked mixed loop once on the taken edge and once on its sibling.
 use super::super::LoopFrame;
-use super::{Builder, LoopResourcePhase, mixed_loop_input::MixedLoopInput};
+use super::{
+    Builder, LoopResourcePhase,
+    mixed_loop_input::{MixedLoopInput, OrderedPeer, OrderedPeers},
+};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
@@ -21,8 +24,8 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     pending: Option<Exit>,
     seen_cleanup: OrdinaryCompletion,
     retained_seen: bool,
-    peer_drops: [Option<PeerDrop>; 2],
-    peer_owner: Option<Slot>,
+    peer_drops: [Option<RetainedDropSuffix>; 2],
+    peer_owners: [Option<Slot>; 2],
 }
 
 enum Exit {
@@ -63,6 +66,7 @@ impl PeerDrop {
             && row.fresh_loop_tag.is_none()
             && row.loan_tag.is_none()
     }
+    #[cfg(test)]
     fn order_carrier_drop(
         self,
         point: UnitDropPoint,
@@ -84,18 +88,10 @@ impl PeerDrop {
     }
 }
 
-/// This internal boundary has no arbitrary peer count. A sandwich is only
-/// constructed by the scoped matcher test until intake authenticates both peers.
+/// Exact already-emitted ordinary drop suffix on one authenticated edge.
 enum RetainedDropSuffix {
-    Single {
-        peer: PeerDrop,
-        carrier_first: bool,
-    },
-    #[cfg(test)]
-    Sandwich {
-        younger: PeerDrop,
-        older: PeerDrop,
-    },
+    Single { peer: PeerDrop, carrier_first: bool },
+    Sandwich { younger: PeerDrop, older: PeerDrop },
 }
 
 /// The peer rows already appear in reverse declaration order. Insert the
@@ -107,14 +103,12 @@ fn order_carrier_drop(
     carrier: Slot,
     rows: &mut [RStmt],
 ) -> bool {
-    #[cfg(test)]
     let sandwich;
     let (peers, younger_peers): (&[PeerDrop], usize) = match &checked {
         RetainedDropSuffix::Single {
             peer,
             carrier_first,
         } => (std::slice::from_ref(peer), usize::from(!carrier_first)),
-        #[cfg(test)]
         RetainedDropSuffix::Sandwich { younger, older } => {
             sandwich = [*younger, *older];
             (&sandwich, 1)
@@ -187,7 +181,7 @@ struct OrdinaryCleanup {
     point: UnitDropPoint,
     block: BlockRef,
     start: usize,
-    peer: Option<PeerDrop>,
+    peer: Option<RetainedDropSuffix>,
 }
 
 impl<'proof> State<'proof> {
@@ -200,8 +194,8 @@ impl<'proof> State<'proof> {
             pending: None,
             seen_cleanup: OrdinaryCompletion::default(),
             retained_seen: false,
-            peer_drops: [None; 2],
-            peer_owner: None,
+            peer_drops: [None, None],
+            peer_owners: [None; 2],
         }
     }
 
@@ -243,15 +237,19 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(());
         };
-        let Some(peer) = state.plan.peer_birth().filter(|peer| peer.root == root) else {
-            return Ok(());
+        let (index, peer) = match state.plan.peers() {
+            OrderedPeers::Single(peer) if peer.root == root => (0, peer),
+            OrderedPeers::Sandwich { younger, .. } if younger.root == root => (0, younger),
+            OrderedPeers::Sandwich { older, .. } if older.root == root => (1, older),
+            _ => return Ok(()),
         };
         let block = self.current(span)?;
         let rows = &self.body.blocks[block.0].statements;
         let Some(EntityType::Value(ty)) = self.body.slots.get(owner.0) else {
             return Err(invalid(span));
         };
-        if state.peer_owner.is_some()
+        if state.peer_owners[index].is_some()
+            || state.peer_owners.contains(&Some(owner))
             || !matches!(
                 (peer.precedes_carrier, self.loop_resource),
                 (true, LoopResourcePhase::Entered { .. })
@@ -278,7 +276,7 @@ impl Builder<'_, '_> {
         self.mixed_loop_cleanup
             .as_mut()
             .ok_or_else(|| invalid(span))?
-            .peer_owner = Some(owner);
+            .peer_owners[index] = Some(owner);
         Ok(())
     }
 
@@ -432,7 +430,7 @@ impl Builder<'_, '_> {
             return Err(invalid(self.inputs.span));
         }
         let start = self.body.blocks[block.0].statements.len();
-        let peer = if let Some((root, fact)) = state.plan.peer_at(point) {
+        let anchor = |index, peer: &OrderedPeer| -> Result<PeerDrop, LoweringError> {
             let LoopResourcePhase::Joined {
                 original, carrier, ..
             } = self.loop_resource
@@ -441,25 +439,48 @@ impl Builder<'_, '_> {
             };
             let owner = *self
                 .bindings
-                .get(&root)
+                .get(&peer.root)
                 .ok_or_else(|| invalid(self.inputs.span))?;
+            let fact = peer.rows[edge.index()];
             if owner == original
                 || owner == carrier
-                || state.peer_owner != Some(owner)
-                || observed.as_slice() != [fact]
-                || self.dead.contains(&root)
+                || state.peer_owners[index] != Some(owner)
+                || observed.get(index) != Some(&fact)
+                || self.dead.contains(&peer.root)
             {
                 return Err(invalid(self.inputs.span));
             }
-            Some(PeerDrop {
+            Ok(PeerDrop {
                 point,
                 block,
-                start,
+                start: start + index,
                 owner,
                 origin: fact.value_origin(),
             })
-        } else {
-            None
+        };
+        let peer = match state.plan.peers() {
+            OrderedPeers::None => None,
+            OrderedPeers::Single(peer) if observed.len() == 1 => Some(RetainedDropSuffix::Single {
+                peer: anchor(0, peer)?,
+                carrier_first: peer.precedes_carrier,
+            }),
+            OrderedPeers::Sandwich { younger, older } if observed.len() == 2 => {
+                let younger = anchor(0, younger)?;
+                let older = anchor(1, older)?;
+                let LoopResourcePhase::Joined { original, .. } = self.loop_resource else {
+                    return Err(invalid(self.inputs.span));
+                };
+                let slots = &self.body.slots;
+                if younger.owner == older.owner
+                    || !matches!(slots.get(original.0), Some(EntityType::Value(_)))
+                    || slots.get(younger.owner.0) != slots.get(original.0)
+                    || slots.get(older.owner.0) != slots.get(original.0)
+                {
+                    return Err(invalid(self.inputs.span));
+                }
+                Some(RetainedDropSuffix::Sandwich { younger, older })
+            }
+            _ => return Err(invalid(self.inputs.span)),
         };
         Ok(Some(OrdinaryCleanup {
             edge,
@@ -498,13 +519,15 @@ impl Builder<'_, '_> {
             return Err(invalid(span));
         }
         if let Some(peer) = peer {
-            let [row] = &self.body.blocks[block.0].statements[start..] else {
-                return Err(invalid(span));
+            let rows = &self.body.blocks[block.0].statements[start..];
+            let exact = match (&peer, rows) {
+                (RetainedDropSuffix::Single { peer, .. }, [row]) => peer.matches(row),
+                (RetainedDropSuffix::Sandwich { younger, older }, [yr, or]) => {
+                    younger.matches(yr) && older.matches(or)
+                }
+                _ => false,
             };
-            if !peer.matches(row)
-                || state.peer_owner != Some(peer.owner)
-                || state.peer_drops[edge.index()].replace(peer).is_some()
-            {
+            if !exact || state.peer_drops[edge.index()].replace(peer).is_some() {
                 return Err(invalid(span));
             }
         }
@@ -527,21 +550,21 @@ impl Builder<'_, '_> {
             .as_mut()
             .ok_or_else(|| invalid(span))?;
         let anchor = state.peer_drops[edge.index()].take();
-        match (state.plan.peer_birth(), state.plan.peer_at(point), anchor) {
-            (None, None, None) => Ok(()),
-            (Some(peer), Some(_), Some(anchor))
-                if anchor.order_carrier_drop(
+        let valid = match (state.plan.peers(), anchor) {
+            (OrderedPeers::None, None) => true,
+            (OrderedPeers::Single(_), Some(anchor @ RetainedDropSuffix::Single { .. }))
+            | (OrderedPeers::Sandwich { .. }, Some(anchor @ RetainedDropSuffix::Sandwich { .. })) => {
+                order_carrier_drop(
+                    anchor,
                     point,
                     block,
                     carrier,
                     &mut self.body.blocks[block.0].statements,
-                    peer.precedes_carrier,
-                ) =>
-            {
-                Ok(())
+                )
             }
-            _ => Err(invalid(span)),
-        }
+            _ => false,
+        };
+        if valid { Ok(()) } else { Err(invalid(span)) }
     }
 
     pub(in crate::ssa::refine::build) fn arm_mixed_loop_goto(
@@ -872,6 +895,27 @@ mod tests {
                 )
             };
             assert!(!order(point, BlockRef(9), &mut rows));
+            let mut swapped = [
+                bare(older, older_span),
+                bare(younger, younger_span),
+                bare(carrier, carrier_span),
+            ];
+            assert!(!order(point, block, &mut swapped));
+            let mut duplicate = [
+                bare(younger, younger_span),
+                bare(younger, older_span),
+                bare(carrier, carrier_span),
+            ];
+            assert!(!order(point, block, &mut duplicate));
+            let mut extra = [
+                bare(younger, younger_span),
+                bare(carrier, carrier_span),
+                bare(older, older_span),
+                bare(carrier, carrier_span),
+            ];
+            assert!(!order(point, block, &mut extra));
+            let mut only_one_peer = [bare(younger, younger_span), bare(carrier, carrier_span)];
+            assert!(!order(point, block, &mut only_one_peer));
             assert_eq!(
                 rows.each_ref().map(signature),
                 [
