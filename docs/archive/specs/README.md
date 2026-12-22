@@ -1268,3 +1268,4 @@
 - [SPEC-1176](1176-v1-string-when-interpolated-and-borrowed-candidates.md)：`String` / `String?` `when` 支持插值字符串与借用形参候选
 - [SPEC-1177](1177-v1-string-when-call-candidates.md)：`String` / `String?` `when` 支持函数与方法调用候选
 - [SPEC-1178](1178-v1-copyable-parameter-elvis-positions.md)：Copyable 可空形参 Elvis 支持通用表达式位置
+- [SPEC-1179](1179-v1-expression-body-owned-elvis.md)：表达式体 `own` 可空形参 Elvis 支持直接返回汇合
