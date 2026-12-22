@@ -403,13 +403,6 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
     else {
         return false;
     };
-    let simple_read = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => return true,
-            _ => return false,
-        }
-    };
     arguments.len() == call.arguments().len()
         && call
             .arguments()
@@ -447,7 +440,7 @@ fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> boo
                         == Some(ty)
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
-                    && simple_read(actual.value)
+                    && position::pure_scalar_argument(inputs, actual.value, ty)
             })
 }
 

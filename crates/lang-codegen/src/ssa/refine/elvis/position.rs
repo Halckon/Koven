@@ -734,6 +734,31 @@ pub(super) fn pure_scalar_binary_fallback(
     )
 }
 
+/// N03: 标量调用实参允许字面量、具名读取、带符号字面量、逻辑非前缀、纯字段投影与纯标量二元运算。
+pub(super) fn pure_scalar_argument(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    ty: UnitTypeId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let Ok(root) = crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span)
+    else {
+        return false;
+    };
+    match ast.expressions().get(root).ok().map(|n| n.payload()) {
+        Some(Expression::Literal(_) | Expression::Name) => true,
+        Some(Expression::Prefix { .. }) => {
+            matches!(
+                signed_literal(inputs, root),
+                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+            ) || boolean_not_fallback(inputs, root, ty)
+        }
+        Some(Expression::Member { .. }) => copyable_field_projection_fallback(inputs, root, ty),
+        Some(Expression::Binary { .. }) => pure_scalar_binary_fallback(inputs, root, ty),
+        _ => false,
+    }
+}
+
 /// N03: 任意 Copyable 可空左侧配发散右侧（`return` / `break` / `continue` / `error(...)`）。
 pub(super) fn copyable_diverging_elvis(
     inputs: &RefineInputs<'_>,

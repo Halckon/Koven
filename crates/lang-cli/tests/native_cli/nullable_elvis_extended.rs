@@ -389,3 +389,48 @@ ok
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_pure_expr_scalar_call_args_run_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Holder(val n: Int)
+value class Point(val x: Int, val y: Int)
+
+fun inc(n: Int): Int {
+    println("inc:${n}")
+    return n + 1
+}
+
+fun opt(n: Int): Int? = if (n > 0) n else null
+
+fun fallbackField(x: Int?, h: Holder): Int {
+    val local: Int? = x
+    return local ?: inc(h.n)
+}
+
+fun fallbackBin(x: Int?, a: Int): Int {
+    val local: Int? = x
+    return local ?: inc(a + 1)
+}
+
+fun leftField(h: Holder): Int = opt(h.n) ?: 0
+
+fun ctorFieldCall(p: Point?, h: Holder): Point = p ?: Point(h.n, inc(h.n))
+
+fun main(): Unit {
+    val h = Holder(5)
+    if (fallbackField(9, h) != 9 || fallbackField(null, h) != 6) { error("fallbackField") }
+    if (fallbackBin(9, 4) != 9 || fallbackBin(null, 4) != 6) { error("fallbackBin") }
+    if (leftField(h) != 5 || leftField(Holder(0)) != 0) { error("leftField") }
+    val p = ctorFieldCall(null, h)
+    if (p.x != 5 || p.y != 6) { error("ctorFieldCall") }
+    println("ok")
+}
+"#,
+        b"inc:5
+inc:5
+inc:5
+ok
+",
+    );
+}
