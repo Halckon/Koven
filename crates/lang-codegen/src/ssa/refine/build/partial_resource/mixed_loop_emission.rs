@@ -63,7 +63,6 @@ impl PeerDrop {
             && row.fresh_loop_tag.is_none()
             && row.loan_tag.is_none()
     }
-
     fn order_carrier_drop(
         self,
         point: UnitDropPoint,
@@ -72,26 +71,87 @@ impl PeerDrop {
         rows: &mut [RStmt],
         carrier_first: bool,
     ) -> bool {
-        if self.point != point || self.block != block || self.owner == carrier {
-            return false;
-        }
-        let Some([peer, tail]) = rows.get(self.start..) else {
-            return false;
-        };
-        if !self.matches(peer)
-            || !matches!(tail.op, ROp::Drop { owner } if owner == carrier)
-            || !tail.results.is_empty()
-            || tail.loop_tag.is_some()
-            || tail.fresh_loop_tag.is_some()
-            || tail.loan_tag.is_some()
-        {
-            return false;
-        }
-        if carrier_first {
-            rows.swap(self.start, self.start + 1);
-        }
-        true
+        order_carrier_drop(
+            RetainedDropSuffix::Single {
+                peer: self,
+                carrier_first,
+            },
+            point,
+            block,
+            carrier,
+            rows,
+        )
     }
+}
+
+/// This internal boundary has no arbitrary peer count. A sandwich is only
+/// constructed by the scoped matcher test until intake authenticates both peers.
+enum RetainedDropSuffix {
+    Single {
+        peer: PeerDrop,
+        carrier_first: bool,
+    },
+    #[cfg(test)]
+    Sandwich {
+        younger: PeerDrop,
+        older: PeerDrop,
+    },
+}
+
+/// The peer rows already appear in reverse declaration order. Insert the
+/// retained carrier after the independently authenticated younger peers.
+fn order_carrier_drop(
+    checked: RetainedDropSuffix,
+    point: UnitDropPoint,
+    block: BlockRef,
+    carrier: Slot,
+    rows: &mut [RStmt],
+) -> bool {
+    #[cfg(test)]
+    let sandwich;
+    let (peers, younger_peers): (&[PeerDrop], usize) = match &checked {
+        RetainedDropSuffix::Single {
+            peer,
+            carrier_first,
+        } => (std::slice::from_ref(peer), usize::from(!carrier_first)),
+        #[cfg(test)]
+        RetainedDropSuffix::Sandwich { younger, older } => {
+            sandwich = [*younger, *older];
+            (&sandwich, 1)
+        }
+    };
+    let start = peers[0].start;
+    let Some(suffix) = rows.get_mut(start..) else {
+        return false;
+    };
+    let Some((tail, lexical_rows)) = suffix.split_last() else {
+        return false;
+    };
+    if lexical_rows.len() != peers.len()
+        || !matches!(tail.op, ROp::Drop { owner } if owner == carrier)
+        || !tail.results.is_empty()
+        || tail.loop_tag.is_some()
+        || tail.fresh_loop_tag.is_some()
+        || tail.loan_tag.is_some()
+        || !peers
+            .iter()
+            .zip(lexical_rows.iter())
+            .enumerate()
+            .all(|(index, (peer, row))| {
+                peer.point == point
+                    && peer.block == block
+                    && peer.start == start + index
+                    && peer.owner != carrier
+                    && !peers[..index]
+                        .iter()
+                        .any(|earlier| earlier.owner == peer.owner)
+                    && peer.matches(row)
+            })
+    {
+        return false;
+    }
+    suffix[younger_peers..].rotate_right(1);
+    true
 }
 
 #[derive(Default)]
@@ -716,6 +776,118 @@ mod tests {
             assert_eq!(
                 extra.each_ref().map(owner),
                 [unrelated, older, unrelated, carrier]
+            );
+        }
+    }
+    #[test]
+    fn exact_sandwich_suffix_orders_the_carrier_between_its_peers() {
+        let text = "fun work(): Unit { while (true) { val older = 1; val item = 2; val younger = 3; continue } }";
+        let mut sources = SourceMap::new();
+        let file = sources.add_source("peer-order.ko", text).unwrap();
+        let lexed = lang_frontend::lexer::lex(&sources, file).unwrap();
+        let parsed = lang_frontend::parser::parse_file(&sources, &lexed).unwrap();
+        let inputs = [SourceUnitInput::new("root", "peer-order.ko", file, &parsed)];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let source = index.source_units()[0].id();
+        let ast = parsed.ast();
+        let body = ast
+            .statements()
+            .iter()
+            .find_map(|(_, node)| match node.payload() {
+                lang_frontend::parser::Statement::While { body, .. } => Some(*body),
+                _ => None,
+            })
+            .unwrap();
+        let jump = ast
+            .expressions()
+            .iter()
+            .find_map(|(id, node)| {
+                matches!(
+                    node.payload(),
+                    lang_frontend::parser::Expression::Continue { .. }
+                )
+                .then_some(id)
+            })
+            .unwrap();
+        let location = |name: &str| {
+            let start = text.find(name).unwrap();
+            sources.span(file, start, start + name.len()).unwrap()
+        };
+        let [older, carrier, younger] = [Slot(2), Slot(3), Slot(4)];
+        let [older_span, carrier_span, younger_span] = ["older", "item", "younger"].map(location);
+        let bare = |owner, span| RStmt {
+            loop_tag: None,
+            fresh_loop_tag: None,
+            loan_tag: None,
+            op: ROp::Drop { owner },
+            results: vec![],
+            span,
+        };
+        let signature = |row: &RStmt| match row.op {
+            ROp::Drop { owner } => (owner, row.span),
+            _ => panic!("expected a bare drop"),
+        };
+        for (point, block) in [
+            (
+                UnitDropPoint::AfterStatement(UnitStatementId::new(source, body)),
+                BlockRef(1),
+            ),
+            (
+                UnitDropPoint::ControlTransfer(UnitExpressionId::new(source, jump)),
+                BlockRef(2),
+            ),
+        ] {
+            let peers = [
+                PeerDrop {
+                    point,
+                    block,
+                    start: 0,
+                    owner: younger,
+                    origin: younger_span,
+                },
+                PeerDrop {
+                    point,
+                    block,
+                    start: 1,
+                    owner: older,
+                    origin: older_span,
+                },
+            ];
+            let mut rows = [
+                bare(younger, younger_span),
+                bare(older, older_span),
+                bare(carrier, carrier_span),
+            ];
+            let [younger_anchor, older_anchor] = peers;
+            let order = |at, current_block, rows: &mut [RStmt]| {
+                order_carrier_drop(
+                    RetainedDropSuffix::Sandwich {
+                        younger: younger_anchor,
+                        older: older_anchor,
+                    },
+                    at,
+                    current_block,
+                    carrier,
+                    rows,
+                )
+            };
+            assert!(!order(point, BlockRef(9), &mut rows));
+            assert_eq!(
+                rows.each_ref().map(signature),
+                [
+                    (younger, younger_span),
+                    (older, older_span),
+                    (carrier, carrier_span)
+                ]
+            );
+            assert!(order(point, block, &mut rows));
+            assert_eq!(
+                rows.each_ref().map(signature),
+                [
+                    (younger, younger_span),
+                    (carrier, carrier_span),
+                    (older, older_span)
+                ]
             );
         }
     }

@@ -19,109 +19,90 @@ pub(super) struct PendingCleanupPair {
     pub(super) natural: PendingCarrierDrop,
     pub(super) explicit: PendingCarrierDrop,
     // The exact peer retirement on each authored edge, in natural/continue order.
-    peer_retirements: Option<[PlannerDropFact; 2]>,
+    peer_retirements: Option<CheckedPeerExitPair<1>>,
 }
 
-impl PendingCleanupPair {
-    #[cfg(test)]
-    pub(super) fn observed_peer_retirements(&self) -> Option<[PlannerDropFact; 2]> {
-        self.peer_retirements
-    }
+/// Authenticate every ordinary lexical retirement in planner order. Each
+/// observed row must match the watched root and origin at this exact exit.
+pub(super) fn checked_peer_retirements<const N: usize>(
+    point: PlannerDropPoint,
+    facts: &[PlannerDropFact],
+    expected: [(UnitSymbolId, Span); N],
+) -> Option<[PlannerDropFact; N]> {
+    let rows: [PlannerDropFact; N] = facts.try_into().ok()?;
+    rows.iter()
+        .zip(expected)
+        .all(|(row, (root, origin))| {
+            *row == PlannerDropFact::new(point, PlannerDropTarget::Named(root), origin)
+        })
+        .then_some(rows)
+}
 
-    pub(super) fn into_plan(
-        self,
-        watch: &Watch,
-        checker: &Checker<'_>,
-    ) -> Option<(
-        UnitOwnershipDeferredFact,
-        crate::ownership_checking::MixedLoopPlan,
-    )> {
-        use crate::ownership_checking::{MixedLoopPlan, MixedLoopTransfer};
+/// A peer's existing source declaration and retirement origin, carried
+/// alongside the original planner records rather than inferred from SSA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PeerRetirementKey {
+    pub(super) root: UnitSymbolId,
+    pub(super) formation: UnitExpressionId,
+    pub(super) origin: Span,
+}
 
-        if (self.peer_retirements.is_some() != watch.peer.is_some())
-            || self.natural.root != self.explicit.root
-            || self.natural.carrier_split != self.explicit.carrier_split
-            || self.natural.retained_arm != self.explicit.retained_arm
+/// Natural and authored explicit exits in that order; peer columns are in
+/// actual destruction order. One peer can project to the old public plan.
+/// Two peers are currently retained only by the bounded observation.
+#[derive(Debug)]
+pub(super) struct CheckedPeerExitPair<const N: usize> {
+    keys: [PeerRetirementKey; N],
+    rows: [[PlannerDropFact; N]; 2],
+}
+
+impl<const N: usize> CheckedPeerExitPair<N> {
+    pub(super) fn authenticate(
+        points: [PlannerDropPoint; 2],
+        facts: [&[PlannerDropFact]; 2],
+        keys: [PeerRetirementKey; N],
+    ) -> Option<Self> {
+        let expected = keys.map(|key| (key.root, key.origin));
+        let [natural, explicit] = points;
+        if !matches!(natural, PlannerDropPoint::AfterStatement(_))
+            || !matches!(explicit, PlannerDropPoint::ControlTransfer(_))
         {
             return None;
         }
-        let source = checker.source_unit;
-        let qualifier = |stmt| UnitStatementId::new(source, stmt);
-        let guard = self.transfer_guard;
-        let transfer = match guard.role {
-            TransferExit::Continue => MixedLoopTransfer::Continue,
-            TransferExit::Break => MixedLoopTransfer::Break,
-            TransferExit::Return => MixedLoopTransfer::Return,
-        };
-        // Carry the real planner rows in their existing sequence; the inserted
-        // carrier cleanup itself is still an obligation, not a UnitDropFact.
-        let actions = [self.natural.ordinary, self.explicit.ordinary].map(|facts| {
-            facts
-                .into_iter()
-                .map(|fact| fact.into_unit(source))
-                .collect()
-        });
-        let moved = self.split.transferred;
-        let ordered_peer = match (self.peer_retirements, watch.peer.as_ref()) {
-            (Some(rows), Some(peer))
-                if watch.callback_retained && guard.role == TransferExit::Continue =>
-            {
-                let born = peer.value.as_ref()?;
-                if born.symbol != peer.root
-                    || born.declaration != peer.marker
-                    || born.scope_depth != watch.frame
-                    || peer.root == self.natural.root
-                    || rows[0].point().into_unit(source) != self.natural.point
-                    || rows[1].point().into_unit(source) != self.explicit.point
-                {
-                    return None;
-                }
-                Some((
-                    peer.root,
-                    peer.formation,
-                    rows.map(|row| row.into_unit(source)),
-                ))
-            }
-            (None, None) => None,
-            _ => return None,
-        };
-        Some((
-            UnitOwnershipDeferredFact::new(
-                watch.control,
-                OwnershipDeferredReason::ResourceLifetime,
-            ),
-            MixedLoopPlan {
-                caller: watch.callable,
-                loop_scope: (
-                    qualifier(watch.statement),
-                    watch.condition,
-                    qualifier(watch.body),
-                ),
-                split: (self.natural.carrier_split, self.natural.retained_arm),
-                generation: (
-                    self.natural.root,
-                    watch.formed,
-                    self.split.retained.origin,
-                    watch.resource,
-                ),
-                move_call: (moved.call, moved.argument, moved.free_declaration()?),
-                guard: (guard.control, guard.condition, guard.arm, guard.jump),
-                transfer,
-                points: [self.natural.point, self.explicit.point],
-                actions,
-                ordered_peer,
-                retained_callback: if watch.callback_retained {
-                    Some(watch.callback.as_ref()?.receipt.clone())
-                } else {
-                    None
-                },
-            },
-        ))
+        Some(Self {
+            keys,
+            rows: [
+                checked_peer_retirements(natural, facts[0], expected)?,
+                checked_peer_retirements(explicit, facts[1], expected)?,
+            ],
+        })
     }
 
-    pub(super) fn seal(
+    #[cfg(test)]
+    pub(super) fn planner_rows(&self) -> [[PlannerDropFact; N]; 2] {
+        self.rows
+    }
+
+    #[cfg(test)]
+    pub(super) fn unit_rows(
+        &self,
+        source: crate::name_resolution::SourceUnitId,
+    ) -> [[crate::ownership_checking::UnitDropFact; N]; 2] {
+        self.rows.map(|rows| rows.map(|row| row.into_unit(source)))
+    }
+}
+
+/// Common actual-edge authentication. This does not publish either the
+/// conditional carrier or an order for its ordinary peer drops.
+pub(super) struct AuthenticatedCleanupEdges {
+    pub(super) split: SplitIdentity,
+    pub(super) points: [PlannerDropPoint; 2],
+    pub(super) facts: [Vec<PlannerDropFact>; 2],
+}
+
+impl AuthenticatedCleanupEdges {
+    pub(super) fn observe(
         watch: &Watch,
-        checker: &Checker<'_>,
         split: &PartialResourceEdges,
         backedge: &ValueState,
         body_facts: &[PlannerDropFact],
@@ -173,6 +154,133 @@ impl PendingCleanupPair {
             return None;
         }
         let natural_facts: Vec<_> = ordinary(natural).collect();
+        Some(Self {
+            split,
+            points: [natural, explicit],
+            facts: [natural_facts, explicit_facts],
+        })
+    }
+}
+
+impl PendingCleanupPair {
+    #[cfg(test)]
+    pub(super) fn observed_peer_retirements(&self) -> Option<[PlannerDropFact; 2]> {
+        self.peer_retirements
+            .as_ref()
+            .map(|pair| pair.rows.map(|[row]| row))
+    }
+
+    pub(super) fn into_plan(
+        self,
+        watch: &Watch,
+        checker: &Checker<'_>,
+    ) -> Option<(
+        UnitOwnershipDeferredFact,
+        crate::ownership_checking::MixedLoopPlan,
+    )> {
+        use crate::ownership_checking::{MixedLoopPlan, MixedLoopTransfer};
+
+        if (self.peer_retirements.is_some() != watch.peer.is_some())
+            || self.natural.root != self.explicit.root
+            || self.natural.carrier_split != self.explicit.carrier_split
+            || self.natural.retained_arm != self.explicit.retained_arm
+        {
+            return None;
+        }
+        let source = checker.source_unit;
+        let qualifier = |stmt| UnitStatementId::new(source, stmt);
+        let guard = self.transfer_guard;
+        let transfer = match guard.role {
+            TransferExit::Continue => MixedLoopTransfer::Continue,
+            TransferExit::Break => MixedLoopTransfer::Break,
+            TransferExit::Return => MixedLoopTransfer::Return,
+        };
+        // Carry the real planner rows in their existing sequence; the inserted
+        // carrier cleanup itself is still an obligation, not a UnitDropFact.
+        let actions = [self.natural.ordinary, self.explicit.ordinary].map(|facts| {
+            facts
+                .into_iter()
+                .map(|fact| fact.into_unit(source))
+                .collect()
+        });
+        let moved = self.split.transferred;
+        let ordered_peer = match (self.peer_retirements, watch.peer.as_ref()) {
+            (Some(pair), Some(peer))
+                if watch.callback_retained && guard.role == TransferExit::Continue =>
+            {
+                let [key] = pair.keys;
+                let rows = pair.rows.map(|[row]| row);
+                let born = peer.value.as_ref()?;
+                if key.root != peer.root
+                    || key.formation != peer.formation
+                    || key.origin != born.origin
+                    || born.symbol != peer.root
+                    || born.declaration != peer.marker
+                    || born.scope_depth != watch.frame
+                    || peer.root == self.natural.root
+                    || rows[0].point().into_unit(source) != self.natural.point
+                    || rows[1].point().into_unit(source) != self.explicit.point
+                {
+                    return None;
+                }
+                Some((
+                    key.root,
+                    key.formation,
+                    rows.map(|row| row.into_unit(source)),
+                ))
+            }
+            (None, None) => None,
+            _ => return None,
+        };
+        Some((
+            UnitOwnershipDeferredFact::new(
+                watch.control,
+                OwnershipDeferredReason::ResourceLifetime,
+            ),
+            MixedLoopPlan {
+                caller: watch.callable,
+                loop_scope: (
+                    qualifier(watch.statement),
+                    watch.condition,
+                    qualifier(watch.body),
+                ),
+                split: (self.natural.carrier_split, self.natural.retained_arm),
+                generation: (
+                    self.natural.root,
+                    watch.formed,
+                    self.split.retained.origin,
+                    watch.resource,
+                ),
+                move_call: (moved.call, moved.argument, moved.free_declaration()?),
+                guard: (guard.control, guard.condition, guard.arm, guard.jump),
+                transfer,
+                points: [self.natural.point, self.explicit.point],
+                actions,
+                ordered_peer,
+                retained_callback: if watch.callback_retained {
+                    Some(watch.callback.as_ref()?.receipt.clone())
+                } else {
+                    None
+                },
+            },
+        ))
+    }
+
+    pub(super) fn seal(
+        watch: &Watch,
+        checker: &Checker<'_>,
+        split: &PartialResourceEdges,
+        backedge: &ValueState,
+        body_facts: &[PlannerDropFact],
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<Self> {
+        let unaffected = &split.unaffected;
+        let AuthenticatedCleanupEdges {
+            split,
+            points: [natural, explicit],
+            facts: [natural_facts, explicit_facts],
+        } = AuthenticatedCleanupEdges::observe(watch, split, backedge, body_facts, deferred)?;
+        let transfer = watch.observed.as_ref()?;
         let peer_retirements = if let Some(peer) = &watch.peer {
             let expected = peer.value.as_ref()?;
             let [actual] = unaffected.as_slice() else {
@@ -192,25 +300,15 @@ impl PendingCleanupPair {
             {
                 return None;
             }
-            let [natural_peer] = natural_facts.as_slice() else {
-                return None;
-            };
-            let [explicit_peer] = explicit_facts.as_slice() else {
-                return None;
-            };
-            if [(natural, natural_peer), (explicit, explicit_peer)]
-                .into_iter()
-                .any(|(point, row)| {
-                    *row != PlannerDropFact::new(
-                        point,
-                        PlannerDropTarget::Named(peer.root),
-                        expected.origin,
-                    )
-                })
-            {
-                return None;
-            }
-            Some([*natural_peer, *explicit_peer])
+            Some(CheckedPeerExitPair::authenticate(
+                [natural, explicit],
+                [&natural_facts, &explicit_facts],
+                [PeerRetirementKey {
+                    root: peer.root,
+                    formation: peer.formation,
+                    origin: expected.origin,
+                }],
+            )?)
         } else {
             None
         };
