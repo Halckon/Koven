@@ -1271,3 +1271,4 @@
 - [SPEC-1184](1184-v2-field-values-transfer-sequence-contract.md)：v2 `field_values::check` 与 `diagnostics` 序列状态转移契约测试
 - [SPEC-1185](1185-v2-graph-validation-edges-contract.md)：v2 `graph::validate` 边与结构守卫契约测试
 - [SPEC-1186](1186-v2-cleanup-replace-and-call-trace-contract.md)：v2 `cleanup::trace` 替换自赋值与混合调用处置契约测试
+- [SPEC-1187](1187-v2-ownership-evaluation-order-contract.md)：v2 `ownership::check_flow_in_evaluation_order` 替换求值次序契约测试
