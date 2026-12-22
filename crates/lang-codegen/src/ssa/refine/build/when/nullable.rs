@@ -272,7 +272,7 @@ impl Builder<'_, '_> {
                         owner,
                         inner,
                         symbol,
-                        *payload_on_miss,
+                        payload_on_miss,
                         root,
                         Some(*condition),
                         None,
@@ -302,7 +302,7 @@ impl Builder<'_, '_> {
                         owner,
                         inner,
                         symbol,
-                        *payload_on_miss,
+                        payload_on_miss,
                         root,
                         None,
                         Some((*type_ref, *negated)),
@@ -347,7 +347,7 @@ impl Builder<'_, '_> {
         owner: Slot,
         inner: SsaTypeId,
         symbol: Option<UnitSymbolId>,
-        payload_on_miss: Option<Slot>,
+        payload_on_miss: &mut Option<Slot>,
         root: UnitTypeId,
         case_value: Option<ExpressionId>,
         type_test: Option<(lang_frontend::ast::TypeRefId, bool)>,
@@ -355,19 +355,18 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         let negated = type_test.is_some_and(|(_, negated)| negated);
-        let payload = if let Some(payload) = payload_on_miss {
+        let payload = if let Some(payload) = *payload_on_miss {
             payload
         } else {
             let when_null = if negated { matched } else { next };
-            let payload = self.unwrap_copyable_nullable(owner, inner, when_null, span)?;
-            if !negated
-                && let Some(symbol) = symbol
-                && self.narrowed_value(symbol).is_none()
-            {
-                self.record_narrowing(symbol, payload, span)?;
-            }
-            payload
+            self.unwrap_copyable_nullable(owner, inner, when_null, span)?
         };
+        if !negated
+            && let Some(symbol) = symbol
+            && self.narrowed_value(symbol).is_none()
+        {
+            self.record_narrowing(symbol, payload, span)?;
+        }
         let condition = if let Some(expression) = case_value {
             self.case_value_test(payload, root, expression, span)?
         } else if let Some((type_ref, negated)) = type_test {
@@ -382,7 +381,13 @@ impl Builder<'_, '_> {
                 when_false: next,
             },
             span,
-        )
+        )?;
+        // A negated enum case matches null. Only its miss guarantees that
+        // the original subject is present on every incoming path.
+        if negated {
+            *payload_on_miss = Some(payload);
+        }
+        Ok(())
     }
 
     fn branch_payload_equality_for(

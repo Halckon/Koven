@@ -1,4 +1,4 @@
-# SPEC-1207：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
+# SPEC-1224：将 `IntRange?` 与 `LongRange?` 纳入内联可空类型布局
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `is_inline_nullable_inner` 对整数区间可空局部槽位与判空布局的准入时 · **唯一真源**：本片范围与实测结果
 

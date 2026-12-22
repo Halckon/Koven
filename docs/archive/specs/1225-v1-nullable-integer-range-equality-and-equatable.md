@@ -1,4 +1,4 @@
-# SPEC-1208：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
+# SPEC-1225：`IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与泛型 `<T : Equatable>` 上界
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `is_equatable_type` 与 `ValueEquality::nominal` 对可空整数区间的等值比较与能力上界准入时 · **唯一真源**：本片范围与实测结果
 
@@ -12,7 +12,7 @@
 
 ## 范围
 
-1. 在 `crates/lang-frontend/src/type_checking/compilation_unit/hashability.rs` 的 `is_equatable_type` 中，对 `UnitTypeKind::Nullable(inner)` 额外放行 `BuiltinType::IntRange | BuiltinType::LongRange`（接续 `SPEC-1207` 的内联可空布局）。
+1. 在 `crates/lang-frontend/src/type_checking/compilation_unit/hashability.rs` 的 `is_equatable_type` 中，对 `UnitTypeKind::Nullable(inner)` 额外放行 `BuiltinType::IntRange | BuiltinType::LongRange`（接续 `SPEC-1224` 的内联可空布局）。
 2. 在 `crates/lang-codegen/src/ssa/refine/value_equality.rs` 的 `ValueEquality::nominal` 中，允许 `UnitTypeKind::Nullable(inner)` 的 `inner` 为 `BuiltinType::IntRange | BuiltinType::LongRange`，复用既有的 `ValueEquality::Nullable` 与 `ValueEquality::Range` 降级路径。
 3. 在 `crates/lang-cli/tests/native_cli/equality_capability.rs` 新增 `nullable_integer_range_equality_and_equatable_bound_work`，经 `super::assert_both_native_entries` 覆盖 `IntRange?` 与 `LongRange?` 的直接 `==`/`!=` 与 `<T : Equatable>` 泛型比较。
 

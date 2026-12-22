@@ -1,4 +1,4 @@
-# SPEC-1205：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
+# SPEC-1222：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `ValueEquality::nominal` 对可空 Copyable 具名值类型等值比较准入时 · **唯一真源**：本片范围与实测结果
 

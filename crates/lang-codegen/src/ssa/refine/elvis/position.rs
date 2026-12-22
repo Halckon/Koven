@@ -358,7 +358,7 @@ pub(super) fn owned_diverging_call_elvis(
 ) -> Option<(ExpressionId, UnitTypeId, bool)> {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget},
-        type_checking::{BuiltinType, NominalKind, UnitTypeKind},
+        type_checking::{NominalKind, UnitTypeKind},
     };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -388,7 +388,7 @@ pub(super) fn owned_diverging_call_elvis(
         return None;
     }
     let payload_ok = match inputs.typed.types().get(payload) {
-        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Builtin(lang_frontend::type_checking::BuiltinType::String)) => true,
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()
@@ -572,4 +572,308 @@ pub(super) fn result_propagation_fallback(
         }),
         _ => false,
     }
+}
+
+/// SPEC-1217 (L20): Allow pure Copyable scalar binary arithmetic fallbacks
+/// (e.g. `a.checkedDiv(b) ?: (a + 1)` or `x ?: (y * 2 - 1)`) without moving caller storage.
+pub(super) fn scalar_binary_fallback(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    fn operand_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        expected: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let mut current = expression;
+        for _ in 0..64 {
+            match ast.expressions().get(current).ok().map(|n| n.payload()) {
+                Some(Expression::Group { expression, .. }) => current = *expression,
+                _ => break,
+            }
+        }
+        let id = UnitExpressionId::new(inputs.source_unit, current);
+        if inputs.concrete(match inputs.typed.expression_type(id) {
+            Some(ty) => ty,
+            None => return false,
+        }) != Some(expected)
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        match ast.expressions().get(current).ok().map(|n| n.payload()) {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Prefix {
+                operator:
+                    lang_frontend::parser::PrefixOperator::Minus
+                    | lang_frontend::parser::PrefixOperator::Plus,
+                operand,
+                ..
+            }) => operand_ok(inputs, *operand, expected, depth + 1),
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Subtract
+                    | lang_frontend::parser::BinaryOperator::Multiply
+                    | lang_frontend::parser::BinaryOperator::Divide
+                    | lang_frontend::parser::BinaryOperator::Remainder
+                    | lang_frontend::parser::BinaryOperator::Shl
+                    | lang_frontend::parser::BinaryOperator::Shr
+                    | lang_frontend::parser::BinaryOperator::Ushr
+                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                    | lang_frontend::parser::BinaryOperator::BitwiseXor
+                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                right,
+                ..
+            }) => {
+                operand_ok(inputs, *left, expected, depth + 1)
+                    && operand_ok(inputs, *right, expected, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    let ast = inputs.parsed.ast();
+    let matches_root = matches!(
+        ast.expressions().get(expression).ok().map(|n| n.payload()),
+        Some(
+            Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Subtract
+                    | lang_frontend::parser::BinaryOperator::Multiply
+                    | lang_frontend::parser::BinaryOperator::Divide
+                    | lang_frontend::parser::BinaryOperator::Remainder
+                    | lang_frontend::parser::BinaryOperator::Shl
+                    | lang_frontend::parser::BinaryOperator::Shr
+                    | lang_frontend::parser::BinaryOperator::Ushr
+                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                    | lang_frontend::parser::BinaryOperator::BitwiseXor
+                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                ..
+            } | Expression::Prefix {
+                operator: lang_frontend::parser::PrefixOperator::Minus
+                    | lang_frontend::parser::PrefixOperator::Plus,
+                ..
+            }
+        )
+    );
+    matches_root && operand_ok(inputs, expression, payload, 0)
+}
+
+/// SPEC-1219 (N03/L20)：允许纯布尔逻辑/比较表达式作为 `Boolean?` Elvis 右侧回退。
+pub(super) fn boolean_fallback(
+    inputs: &RefineInputs<'_>,
+    expression: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    if !matches!(
+        inputs.typed.types().get(payload),
+        Some(UnitTypeKind::Builtin(
+            lang_frontend::type_checking::BuiltinType::Boolean
+        ))
+    ) {
+        return false;
+    }
+
+    fn unwrap_group(inputs: &RefineInputs<'_>, mut expression: ExpressionId) -> ExpressionId {
+        let ast = inputs.parsed.ast();
+        for _ in 0..64 {
+            match ast.expressions().get(expression).ok().map(|n| n.payload()) {
+                Some(Expression::Group {
+                    expression: inner, ..
+                }) => expression = *inner,
+                _ => break,
+            }
+        }
+        expression
+    }
+
+    fn is_scalar_type(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
+        matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Builtin(builtin))
+                if matches!(
+                    builtin,
+                    lang_frontend::type_checking::BuiltinType::Boolean
+                        | lang_frontend::type_checking::BuiltinType::Char
+                ) || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+        )
+    }
+
+    fn scalar_operand_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        expected: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 || !is_scalar_type(inputs, expected) {
+            return false;
+        }
+        let current = unwrap_group(inputs, expression);
+        let id = UnitExpressionId::new(inputs.source_unit, current);
+        if inputs.concrete(match inputs.typed.expression_type(id) {
+            Some(ty) => ty,
+            None => return false,
+        }) != Some(expected)
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        match inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload())
+        {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Prefix {
+                operator:
+                    lang_frontend::parser::PrefixOperator::Minus
+                    | lang_frontend::parser::PrefixOperator::Plus,
+                operand,
+                ..
+            }) => scalar_operand_ok(inputs, *operand, expected, depth + 1),
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Subtract
+                    | lang_frontend::parser::BinaryOperator::Multiply
+                    | lang_frontend::parser::BinaryOperator::Divide
+                    | lang_frontend::parser::BinaryOperator::Remainder
+                    | lang_frontend::parser::BinaryOperator::Shl
+                    | lang_frontend::parser::BinaryOperator::Shr
+                    | lang_frontend::parser::BinaryOperator::Ushr
+                    | lang_frontend::parser::BinaryOperator::BitwiseAnd
+                    | lang_frontend::parser::BinaryOperator::BitwiseXor
+                    | lang_frontend::parser::BinaryOperator::BitwiseOr,
+                right,
+                ..
+            }) => {
+                scalar_operand_ok(inputs, *left, expected, depth + 1)
+                    && scalar_operand_ok(inputs, *right, expected, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    fn bool_ok(
+        inputs: &RefineInputs<'_>,
+        expression: ExpressionId,
+        bool_ty: UnitTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let current = unwrap_group(inputs, expression);
+        let id = UnitExpressionId::new(inputs.source_unit, current);
+        if inputs.concrete(match inputs.typed.expression_type(id) {
+            Some(ty) => ty,
+            None => return false,
+        }) != Some(bool_ty)
+            || inputs.typed.expression_falls_through(id) != Some(true)
+        {
+            return false;
+        }
+        match inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload())
+        {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Prefix {
+                operator: lang_frontend::parser::PrefixOperator::Not,
+                operand,
+                ..
+            }) => bool_ok(inputs, *operand, bool_ty, depth + 1),
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::LogicalAnd
+                    | lang_frontend::parser::BinaryOperator::LogicalOr,
+                right,
+                ..
+            }) => {
+                bool_ok(inputs, *left, bool_ty, depth + 1)
+                    && bool_ok(inputs, *right, bool_ty, depth + 1)
+            }
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Equal
+                    | lang_frontend::parser::BinaryOperator::NotEqual
+                    | lang_frontend::parser::BinaryOperator::Less
+                    | lang_frontend::parser::BinaryOperator::Greater
+                    | lang_frontend::parser::BinaryOperator::LessEqual
+                    | lang_frontend::parser::BinaryOperator::GreaterEqual,
+                right,
+                ..
+            }) => {
+                let left_id =
+                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *left));
+                let right_id =
+                    UnitExpressionId::new(inputs.source_unit, unwrap_group(inputs, *right));
+                let Some(left_ty) = inputs
+                    .typed
+                    .expression_type(left_id)
+                    .and_then(|t| inputs.concrete(t))
+                else {
+                    return false;
+                };
+                let Some(right_ty) = inputs
+                    .typed
+                    .expression_type(right_id)
+                    .and_then(|t| inputs.concrete(t))
+                else {
+                    return false;
+                };
+                left_ty == right_ty
+                    && scalar_operand_ok(inputs, *left, left_ty, depth + 1)
+                    && scalar_operand_ok(inputs, *right, right_ty, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    let current = unwrap_group(inputs, expression);
+    let matches_root = matches!(
+        inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(current)
+            .ok()
+            .map(|n| n.payload()),
+        Some(
+            Expression::Prefix {
+                operator: lang_frontend::parser::PrefixOperator::Not,
+                ..
+            } | Expression::Binary {
+                operator: lang_frontend::parser::BinaryOperator::LogicalAnd
+                    | lang_frontend::parser::BinaryOperator::LogicalOr
+                    | lang_frontend::parser::BinaryOperator::Equal
+                    | lang_frontend::parser::BinaryOperator::NotEqual
+                    | lang_frontend::parser::BinaryOperator::Less
+                    | lang_frontend::parser::BinaryOperator::Greater
+                    | lang_frontend::parser::BinaryOperator::LessEqual
+                    | lang_frontend::parser::BinaryOperator::GreaterEqual,
+                ..
+            }
+        )
+    );
+    matches_root && bool_ok(inputs, current, payload, 0)
 }

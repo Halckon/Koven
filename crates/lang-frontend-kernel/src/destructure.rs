@@ -108,6 +108,45 @@ impl Input {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UseStep {
+    Skip,
+    Handoff(usize),
+    RejectRoot,
+    RejectField(Span),
+}
+
+pub(crate) fn step_destructure_use(
+    copy: bool,
+    field: Option<usize>,
+    class: Option<TypeClass>,
+    moved: &mut [Option<Span>],
+    at: Span,
+) -> UseStep {
+    let Some(id) = field else {
+        return if copy {
+            UseStep::Skip
+        } else {
+            UseStep::RejectRoot
+        };
+    };
+    let Some(class) = class else {
+        return UseStep::Skip;
+    };
+    if class == TypeClass::Copyable {
+        return UseStep::Skip;
+    }
+    if let Some(origin) = moved[id] {
+        return UseStep::RejectField(origin);
+    }
+    moved[id] = Some(at);
+    if class == TypeClass::LexicalResource {
+        UseStep::Handoff(id)
+    } else {
+        UseStep::Skip
+    }
+}
+
 /// 校验整个输入后，仅在根仍可用时一次建立全部绑定，不创建新资源。
 pub fn check(input: &Input) -> Result<Outcome, Failure> {
     input.validate()?;
@@ -128,22 +167,12 @@ pub fn check(input: &Input) -> Result<Outcome, Failure> {
             origin,
             parameter: Some(usage.parameter),
         };
-        let Some(id) = usage.field else {
-            if !input.copy {
-                return Ok(rejected(input.initializer));
-            }
-            continue;
-        };
-        let class = input.fields[id].1;
-        if class == TypeClass::Copyable {
-            continue;
-        }
-        if let Some(origin) = moved[id] {
-            return Ok(rejected(origin));
-        }
-        moved[id] = Some(usage.span);
-        if class == TypeClass::LexicalResource {
-            handoffs.push((id, usage.span));
+        let class = usage.field.map(|id| input.fields[id].1);
+        match step_destructure_use(input.copy, usage.field, class, &mut moved, usage.span) {
+            UseStep::Skip => {}
+            UseStep::Handoff(id) => handoffs.push((id, usage.span)),
+            UseStep::RejectRoot => return Ok(rejected(input.initializer)),
+            UseStep::RejectField(origin) => return Ok(rejected(origin)),
         }
     }
     let drops = input
@@ -155,3 +184,7 @@ pub fn check(input: &Input) -> Result<Outcome, Failure> {
         .collect();
     Ok(Outcome::Accepted { handoffs, drops })
 }
+
+#[cfg(kani)]
+#[path = "destructure_kani.rs"]
+mod kani_proofs;
