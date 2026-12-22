@@ -212,7 +212,7 @@ fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
         ),
         ShadowOutcome::SilentLoss { frontend: 8 }
     );
-    // 范围外优先：投影不能证明的函数不参与对照。
+    // 范围外优先于内核成功/失败：投影不能证明的函数不参与对照。
     assert_eq!(
         outcome(
             Kernel::OutOfScope("general: x".into()),
@@ -221,6 +221,14 @@ fn unsupported_frontend_shapes_and_out_of_scope_projections_are_not_judged() {
         ShadowOutcome::OutOfScope {
             reason: "general: x".into()
         }
+    );
+    // 前端自身已报告不支持时，归类为 FrontendUnsupported，不掩盖为 OutOfScope。
+    assert_eq!(
+        outcome(
+            Kernel::OutOfScope("general: x".into()),
+            &[diag(1, 3, "L0164", true)]
+        ),
+        ShadowOutcome::FrontendUnsupported
     );
 }
 

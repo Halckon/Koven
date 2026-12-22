@@ -309,8 +309,8 @@ fn outcome(kernel: Kernel, inside: &[FrontendDiag]) -> ShadowOutcome {
     let rejects: Vec<&FrontendDiag> = inside.iter().filter(|d| !d.unsupported).collect();
     let frontend_unsupported = !inside.is_empty() && rejects.is_empty();
     match kernel {
-        Kernel::OutOfScope(reason) => ShadowOutcome::OutOfScope { reason },
         _ if frontend_unsupported => ShadowOutcome::FrontendUnsupported,
+        Kernel::OutOfScope(reason) => ShadowOutcome::OutOfScope { reason },
         Kernel::Failed(reason) => ShadowOutcome::KernelFailed { reason },
         Kernel::Trivial | Kernel::Accept => match rejects.first() {
             None => ShadowOutcome::Agree { rejected: false },
