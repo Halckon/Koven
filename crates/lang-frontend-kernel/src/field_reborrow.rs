@@ -136,28 +136,14 @@ impl<const N: usize> Input<N> {
                     "field owner or selected parameter differs",
                 ));
             }
-            let name_width = root_span.end - root_span.start;
-            let field_width = decl.field.span.end - decl.field.span.start;
-            if !in_source(arg.place)
-                || arg.access().start <= previous_end
-                || (arg.place.end - arg.place.start).saturating_sub(name_width) <= field_width
-            {
-                return Err(Failure::Invalid(
-                    "invalid field argument span or source order",
-                ));
-            }
-            if let Some(marker) = arg.ampersand
-                && (!in_source(marker)
-                    || marker.end - marker.start != 1
-                    || marker.end > arg.place.start)
-            {
-                return Err(Failure::Invalid("invalid field borrow marker"));
-            }
-            if (param.mode == Mode::Inout) != arg.ampersand.is_some() {
-                return Err(Failure::Invalid(
-                    "field borrow marker differs from parameter mode",
-                ));
-            }
+            valid_argument_spans(
+                self.source_len,
+                root_span,
+                decl.field.span,
+                previous_end,
+                arg,
+                param.mode,
+            )?;
             previous_end = arg.place.end;
         }
         if parent_mode == Some(Mode::Own)
@@ -218,6 +204,58 @@ pub struct Rejection {
     pub parameter: Span,
 }
 
+fn valid_argument_spans(
+    source_len: usize,
+    root_span: Span,
+    field_span: Span,
+    previous_end: usize,
+    arg: &Argument,
+    param_mode: Mode,
+) -> Result<(), Failure> {
+    let in_source = |s: Span| s.start < s.end && s.end <= source_len;
+    let name_width = root_span.end - root_span.start;
+    let field_width = field_span.end - field_span.start;
+    if !in_source(arg.place)
+        || arg.access().start <= previous_end
+        || (arg.place.end - arg.place.start).saturating_sub(name_width) <= field_width
+    {
+        return Err(Failure::Invalid(
+            "invalid field argument span or source order",
+        ));
+    }
+    if let Some(marker) = arg.ampersand
+        && (!in_source(marker) || marker.end - marker.start != 1 || marker.end > arg.place.start)
+    {
+        return Err(Failure::Invalid("invalid field borrow marker"));
+    }
+    if (param_mode == Mode::Inout) != arg.ampersand.is_some() {
+        return Err(Failure::Invalid(
+            "field borrow marker differs from parameter mode",
+        ));
+    }
+    Ok(())
+}
+
+fn step_field_access(
+    parent_mode: Option<Mode>,
+    root_span: Span,
+    field_mutable: bool,
+    param_mode: Mode,
+    access: Span,
+    granted: &mut Option<(Mode, Span)>,
+) -> Option<(&'static str, Span)> {
+    if param_mode == Mode::Inout && (parent_mode == Some(Mode::Shared) || !field_mutable) {
+        Some(("L0134", root_span))
+    } else if let Some((mode, origin)) = *granted
+        && (param_mode == Mode::Inout || mode == Mode::Inout)
+    {
+        Some(("L0135", origin))
+    } else {
+        granted.get_or_insert((param_mode, access));
+        None
+    }
+}
+
 /// 全部实参通过结构校验后，按源码顺序报告拒绝。失败的访问不建立借用。
 pub fn diagnostics<const N: usize>(
     input: &Input<N>,
@@ -234,18 +272,14 @@ pub fn diagnostics<const N: usize>(
         .zip(parameter_indices)
         .filter_map(move |(arg, index)| {
             let param = input.parameters[index];
-            let (code, origin) = if param.mode == Mode::Inout
-                && (parent_mode == Some(Mode::Shared) || !input.fields[arg.field].mutable)
-            {
-                ("L0134", root_span)
-            } else if let Some((mode, origin)) = granted[arg.field]
-                && (param.mode == Mode::Inout || mode == Mode::Inout)
-            {
-                ("L0135", origin)
-            } else {
-                granted[arg.field].get_or_insert((param.mode, arg.access()));
-                return None;
-            };
+            let (code, origin) = step_field_access(
+                parent_mode,
+                root_span,
+                input.fields[arg.field].mutable,
+                param.mode,
+                arg.access(),
+                &mut granted[arg.field],
+            )?;
             Some(Rejection {
                 code,
                 primary: arg.access(),
