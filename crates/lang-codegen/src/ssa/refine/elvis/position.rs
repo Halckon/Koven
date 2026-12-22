@@ -471,6 +471,113 @@ pub(super) fn copyable_construction_fallback(
     }
 }
 
+/// N03: Copyable Elvis 右侧允许纯 Copyable 标量算术/位运算表达式（如 `1 + 2`、`a * 2 + 1`、`x or 1`），
+/// 操作数仅限会 fall-through 的 Copyable 标量字面量、具名读取、带符号字面量或递归的纯标量二元运算。
+pub(super) fn pure_scalar_binary_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    use lang_frontend::parser::BinaryOperator;
+    use lang_frontend::type_checking::BuiltinType;
+    let ast = inputs.parsed.ast();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let is_scalar = |ty: UnitTypeId| {
+        matches!(
+            inputs.typed.types().get(ty),
+            Some(lang_frontend::type_checking::UnitTypeKind::Builtin(builtin))
+                if matches!(builtin, BuiltinType::Boolean | BuiltinType::Char)
+                    || crate::ssa::lowering_support::is_integer_builtin(*builtin)
+                    || crate::ssa::lowering_support::is_float_builtin(*builtin)
+        )
+    };
+    let is_pure_op = |op: BinaryOperator| {
+        matches!(
+            op,
+            BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Remainder
+                | BinaryOperator::Shl
+                | BinaryOperator::Shr
+                | BinaryOperator::Ushr
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::BitwiseOr
+        )
+    };
+    fn is_pure_operand(
+        inputs: &RefineInputs<'_>,
+        expr: ExpressionId,
+        is_scalar: &dyn Fn(UnitTypeId) -> bool,
+        is_pure_op: &dyn Fn(BinaryOperator) -> bool,
+        depth: usize,
+    ) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let at = |e| UnitExpressionId::new(inputs.source_unit, e);
+        let Ok(root) =
+            crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span)
+        else {
+            return false;
+        };
+        if inputs.typed.expression_falls_through(at(root)) != Some(true) {
+            return false;
+        }
+        let Some(ty) = inputs
+            .typed
+            .expression_type(at(root))
+            .and_then(|t| inputs.concrete(t))
+        else {
+            return false;
+        };
+        if !is_scalar(ty) {
+            return false;
+        }
+        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+            Some(Expression::Literal(_) | Expression::Name) => true,
+            Some(Expression::Prefix { .. }) => matches!(
+                signed_literal(inputs, root),
+                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+            ),
+            Some(Expression::Binary {
+                left,
+                operator,
+                right,
+                ..
+            }) if is_pure_op(*operator) => {
+                is_pure_operand(inputs, *left, is_scalar, is_pure_op, depth + 1)
+                    && is_pure_operand(inputs, *right, is_scalar, is_pure_op, depth + 1)
+            }
+            _ => false,
+        }
+    }
+    if !is_scalar(payload)
+        || inputs.typed.expression_falls_through(at(source)) != Some(true)
+        || inputs
+            .typed
+            .expression_type(at(source))
+            .and_then(|t| inputs.concrete(t))
+            != Some(payload)
+    {
+        return false;
+    }
+    matches!(
+        ast.expressions().get(source).ok().map(|n| n.payload()),
+        Some(Expression::Binary {
+            left,
+            operator,
+            right,
+            ..
+        }) if is_pure_op(*operator)
+            && is_pure_operand(inputs, *left, &is_scalar, &is_pure_op, 0)
+            && is_pure_operand(inputs, *right, &is_scalar, &is_pure_op, 0)
+    )
+}
+
 /// N03: 任意 Copyable 可空左侧配发散右侧（`return` / `break` / `continue` / `error(...)`）。
 pub(super) fn copyable_diverging_elvis(
     inputs: &RefineInputs<'_>,

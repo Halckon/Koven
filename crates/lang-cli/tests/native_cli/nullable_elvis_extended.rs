@@ -147,3 +147,31 @@ ok
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_pure_scalar_binary_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun arithParam(x: Int?, a: Int): Int = x ?: (a * 2 + 1)
+
+fun arithConst(x: Int?): Int = x ?: (1 + 2)
+
+fun bitwiseLocal(x: Int?, mask: Int): Int {
+    val local: Int? = x
+    return local ?: (mask or 4)
+}
+
+fun floatFallback(x: Double?, base: Double): Double = x ?: (base + 1.5)
+
+fun main(): Unit {
+    if (arithParam(10, 5) != 10 || arithParam(null, 5) != 11) { error("arithParam") }
+    if (arithConst(9) != 9 || arithConst(null) != 3) { error("arithConst") }
+    if (bitwiseLocal(8, 1) != 8 || bitwiseLocal(null, 1) != 5) { error("bitwiseLocal") }
+    if (floatFallback(2.0, 3.0) != 2.0 || floatFallback(null, 3.0) != 4.5) { error("floatFallback") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
+
