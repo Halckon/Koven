@@ -131,4 +131,53 @@ theorem opened_rejects_unrelated_iface (ifaceId otherId siteId : Nat) (hne : ifa
     satisfiesIfaceBound (dispatchExistential .payloadAccess ifaceId siteId) otherId = false := by
   simp [dispatchExistential, satisfiesIfaceBound, beq_false_of_ne hne]
 
+-- ============================================================================
+-- Theorem 7–11: Bound inclusion, profile monotonicity & mono/open dichotomy
+-- ============================================================================
+
+theorem rcWellFormed_implies_boxWellFormed (p : CapProfile)
+    (h : rcWellFormed p = true) : boxWellFormed p = true := by
+  cases p with
+  | mk e f i tr =>
+    cases e <;> cases f <;> cases i <;>
+      simp [rcWellFormed, boxWellFormed, satisfiesBound, defaultParamBound, boxOptOutBound] at h ⊢
+
+theorem rcWellFormed_implies_view_bound (p : CapProfile)
+    (h : rcWellFormed p = true) : satisfiesBound p viewParamBound = true := by
+  cases p with
+  | mk e f i tr =>
+    cases e <;> cases f <;> cases i <;>
+      simp [rcWellFormed, satisfiesBound, defaultParamBound, viewParamBound] at h ⊢
+
+theorem satisfiesBound_mono_profile (p1 p2 : CapProfile) (b : ParamBound)
+    (he : p1.escapable = true → p2.escapable = true)
+    (hf : p1.forgettable = true → p2.forgettable = true)
+    (hi : p1.implicitDrop = true → p2.implicitDrop = true)
+    (ht : p1.transferable = true → p2.transferable = true)
+    (hsat : satisfiesBound p1 b = true) :
+    satisfiesBound p2 b = true := by
+  cases p1; cases p2; cases b
+  simp only [satisfiesBound, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hsat ⊢
+  refine ⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩
+  · cases hsat.1.1.1 with
+    | inl h => exact Or.inl h
+    | inr h => exact Or.inr (he h)
+  · cases hsat.1.1.2 with
+    | inl h => exact Or.inl h
+    | inr h => exact Or.inr (hf h)
+  · cases hsat.1.2 with
+    | inl h => exact Or.inl h
+    | inr h => exact Or.inr (hi h)
+  · cases hsat.2 with
+    | inl h => exact Or.inl h
+    | inr h => exact Or.inr (ht h)
+
+theorem dispatch_exclusive_slot_vs_iface (mode : AccessMode) (ifaceId siteId : Nat) :
+    supportsWholeSlotOps (dispatchExistential mode ifaceId siteId) = true ↔
+      satisfiesIfaceBound (dispatchExistential mode ifaceId siteId) ifaceId = false := by
+  cases mode <;> simp [dispatchExistential, supportsWholeSlotOps, satisfiesIfaceBound]
+
+theorem monomorphized_rejects_all_ifaces (i j : Nat) :
+    satisfiesIfaceBound (.monomorphized i) j = false := rfl
+
 end V2Kb4Kb5GenericBoundsAndOpening
