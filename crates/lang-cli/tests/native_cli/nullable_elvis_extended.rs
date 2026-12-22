@@ -255,3 +255,29 @@ fallback
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_accepts_closed_string_literal_borrow_argument_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun greet(name: String): String? = if (name == "") { null } else { "hi:${name}" }
+
+fun main(): Unit {
+    val g = greet("koven") ?: "anon"
+    println(g)
+    println(greet("") ?: "anon")
+    println("msg=${greet("ada") ?: "anon"}")
+    if ((greet("bob") ?: "anon") == "hi:bob") { println("if-ok") }
+    when (greet("") ?: "anon") {
+        "anon" -> println("when-ok")
+        else -> println("when-bad")
+    }
+}
+"#,
+        b"hi:koven
+anon
+msg=hi:ada
+if-ok
+when-ok
+",
+    );
+}

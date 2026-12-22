@@ -836,7 +836,7 @@ pub(super) fn owned_call_temporary_join(
         && call.result_source() == CallableResultSource::Owned
         && inputs.concrete(call.return_type()) == Some(nullable)
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source));
+        && (call.arguments().is_empty() || position::closed_string_call_arguments(inputs, source));
     let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
     (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs
