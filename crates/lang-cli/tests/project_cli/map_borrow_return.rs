@@ -105,6 +105,20 @@ fun main(): Unit {
             "error[L0135]",
         ),
         (
+            "consume-direct-field-owner-while-live",
+            r#"class Table(val values: MutableMap<String, String>)
+fun consumeTable(own table: Table): Unit {}
+fun main(): Unit {
+    val table = Table(mutableMapOf("key" to "left"))
+    val key = "key"
+    borrow val item = table.values.requireValue(key)
+    consumeTable(table)
+    println(item)
+}
+"#,
+            "error[L0135]",
+        ),
+        (
             "same-call-owned-escape",
             r#"fun main(): Unit {
     var m = mutableMapOf<String, String>()
