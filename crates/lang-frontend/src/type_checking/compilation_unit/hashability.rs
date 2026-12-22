@@ -213,13 +213,30 @@ pub(super) fn is_equatable_type<'a>(
 ) -> bool {
     match types.get(ty) {
         Some(UnitTypeKind::Builtin(builtin)) => builtin.has_equatable_implementation(),
-        Some(UnitTypeKind::Nullable(inner)) => matches!(
-            types.get(*inner),
-            Some(UnitTypeKind::Builtin(builtin))
-                if is_integer_builtin(*builtin)
-                    || matches!(builtin, BuiltinType::Boolean | BuiltinType::Char
-                        | BuiltinType::Float | BuiltinType::Double | BuiltinType::String)
-        ),
+        Some(UnitTypeKind::Nullable(inner)) => match types.get(*inner) {
+            Some(UnitTypeKind::Builtin(builtin)) => {
+                is_integer_builtin(*builtin)
+                    || matches!(
+                        builtin,
+                        BuiltinType::Boolean
+                            | BuiltinType::Char
+                            | BuiltinType::Float
+                            | BuiltinType::Double
+                            | BuiltinType::String
+                    )
+            }
+            Some(UnitTypeKind::Nominal { .. }) => {
+                copyability(*inner) == Copyability::Copyable
+                    && supports_structural_capability(
+                        types,
+                        *inner,
+                        nominal,
+                        copyability,
+                        Capability::Equatable,
+                    )
+            }
+            _ => false,
+        },
         Some(UnitTypeKind::TypeParameter(parameter)) => matches!(
             bound_of(*parameter),
             Some(UnitTypeParameterBound::Capability(

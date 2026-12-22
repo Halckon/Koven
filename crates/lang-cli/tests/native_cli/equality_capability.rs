@@ -111,3 +111,36 @@ fun main(): Unit {
         b"true true false false true\ntrue true false false\n",
     );
 }
+
+/// SPEC-1206 (L1/N03)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界并支持 `==` / `!=`。
+#[test]
+fn nullable_copyable_value_and_enum_satisfy_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Point(val x: Int, val y: Int)
+
+enum class Color { Red, Green, Blue }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun <T : Equatable> diff(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val p0: Point? = null
+    val p1: Point? = Point(1, 2)
+    val p2: Point? = Point(1, 2)
+    val p3: Point? = Point(1, 3)
+    println("${same(p0, p0)} ${same(p1, p2)} ${same(p1, p3)} ${same(p0, p1)} ${diff(p1, p3)}")
+
+    val c0: Color? = null
+    val c1: Color? = Color.Red
+    val c2: Color? = Color.Red
+    val c3: Color? = Color.Blue
+    println("${same(c0, c0)} ${same(c1, c2)} ${same(c1, c3)} ${same(c0, c1)}")
+}
+"#,
+        b"true true false false true
+true true false false
+",
+    );
+}
