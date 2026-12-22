@@ -1283,3 +1283,4 @@
 - [SPEC-1191](1191-v1-safe-scalar-to-string.md)：Copyable 标量 `?.toString()` 安全调用 lowering
 - [SPEC-1192](1192-v1-safe-string-clone.md)：`String?.clone()` 与非空 `String` 安全 `?.clone()` lowering
 - [SPEC-1193](1193-v1-interpolation-owned-elvis.md)：字符串插值操作数内支持 owned `String` Elvis
+- [SPEC-1194](1194-v1-elvis-borrowed-string-argument.md)：owned Elvis 左侧直接调用支持借用 `String` / `String?` 实参
