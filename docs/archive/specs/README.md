@@ -1288,3 +1288,4 @@
 - [SPEC-1196](1196-v1-safe-unary-integer-operations.md)：可空与非空整数安全一元内建操作（`?.toLong()` / `?.inv()` / `?.toByteOrNull()`）
 - [SPEC-1197](1197-v1-copyable-value-class-when.md)：非空与可空 Copyable `value class` 主体 `when` 结构等值匹配
 - [SPEC-1205](1205-v1-nullable-copyable-nominal-equality.md)：可空 Copyable `value class` 与 `enum class` 的直接 `==` / `!=` 降级
+- [SPEC-1206](1206-v1-nullable-copyable-nominal-equatable-bound.md)：可空 Copyable `value class` 与 `enum class` 满足泛型 `<T : Equatable>` 上界
