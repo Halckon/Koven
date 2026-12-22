@@ -287,4 +287,33 @@ theorem f5_loop_exit_continuation_sound (body tail : List Op) (inv : List AbsSlo
   have hcomp_exit := loop_fixpoint_preserves_compat body inv hfix k c hc
   exact trace_sound tail (iterConc body k c) inv hcomp_exit htail
 
+-- ============================================================================
+-- Theorem 4–8: Preorder laws for `leSlot` / `leState` and nested-loop soundness
+-- ============================================================================
+
+theorem leSlot_refl (a : AbsSlot) : leSlot a a := by
+  cases a <;> trivial
+
+theorem leSlot_trans (a b c : AbsSlot) (hab : leSlot a b) (hbc : leSlot b c) :
+    leSlot a c := by
+  cases a <;> cases b <;> cases c <;> simp [leSlot] at hab hbc ⊢
+
+theorem leState_refl (a : List AbsSlot) : leState a a :=
+  ⟨rfl, fun i => leSlot_refl (getAbs a i)⟩
+
+theorem leState_trans (a b c : List AbsSlot) (hab : leState a b) (hbc : leState b c) :
+    leState a c :=
+  ⟨hab.1.trans hbc.1, fun i => leSlot_trans _ _ _ (hab.2 i) (hbc.2 i)⟩
+
+/-- After any `k` iterations of a loop body whose post-fixpoint stays within `outerInv`,
+    running `m` iterations of an inner loop accepted under `outerInv` stays concrete-safe. -/
+theorem f5_nested_loop_safe (outer inner : List Op) (inv : List AbsSlot)
+    (houter : leState (runAbs outer inv) inv)
+    (hinner_fix : leState (runAbs inner inv) inv)
+    (hinner_acc : acceptAbs inner inv = true)
+    (k m : Nat) (c : List ConcSlot) (hc : compatState c inv) :
+    safeIterConc inner m (iterConc outer k c) = true := by
+  have hcomp := loop_fixpoint_preserves_compat outer inv houter k c hc
+  exact f5_loop_fixpoint_soundness inner inv hinner_fix hinner_acc m (iterConc outer k c) hcomp
+
 end V2CfgLoopFixpointSoundness
