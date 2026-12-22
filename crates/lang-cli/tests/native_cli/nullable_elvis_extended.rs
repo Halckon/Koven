@@ -287,4 +287,39 @@ fun main(): Unit {
     );
 }
 
+#[test]
+fn copyable_elvis_scalar_call_in_binary_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun scale(n: Int): Int {
+    println("scale:${n}")
+    return n * 3
+}
+
+fun check(n: Int): Boolean {
+    println("check:${n}")
+    return n > 2
+}
+
+fun callArith(x: Int?, a: Int): Int = x ?: (scale(a) + 1)
+
+fun callCmp(x: Boolean?, a: Int): Boolean = x ?: (check(a) && a < 10)
+
+fun main(): Unit {
+    val r1 = callArith(9, 2)
+    val r2 = callArith(null, 2)
+    val r3 = callCmp(true, 5)
+    val r4 = callCmp(null, 5)
+    val r5 = callCmp(null, 1)
+    if (r1 != 9 || r2 != 7 || !r3 || !r4 || r5) { error("results") }
+    println("ok")
+}
+"#,
+        b"scale:2
+check:5
+check:1
+ok
+",
+    );
+}
+
 

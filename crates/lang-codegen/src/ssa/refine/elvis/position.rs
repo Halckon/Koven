@@ -633,6 +633,9 @@ pub(super) fn pure_scalar_binary_fallback(
                 is_pure_operand(inputs, *left, is_scalar, is_pure_op, depth + 1)
                     && is_pure_operand(inputs, *right, is_scalar, is_pure_op, depth + 1)
             }
+            Some(Expression::Call { .. }) => {
+                super::copyable_call_temporary(inputs, root, root, ty, false)
+            }
             _ => false,
         }
     }
