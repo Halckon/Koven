@@ -467,3 +467,29 @@ neg
 ",
     );
 }
+
+#[test]
+fn copyable_scalar_elvis_admits_pure_if_fallback_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIf(x: Int?, flag: Boolean, a: Int, b: Int): Int = x ?: if (flag) a else b
+
+fun pickIfArith(x: Int?, k: Int): Int = x ?: if (k > 0) k + 1 else -k
+
+fun main(): Unit {
+    println(pickIf(null, true, 10, 20).toString())
+    println(pickIf(null, false, 10, 20).toString())
+    println(pickIf(7, false, 10, 20).toString())
+    println(pickIfArith(null, 3).toString())
+    println(pickIfArith(null, -4).toString())
+    println(pickIfArith(9, -4).toString())
+}
+"#,
+        b"10
+20
+7
+4
+4
+9
+",
+    );
+}

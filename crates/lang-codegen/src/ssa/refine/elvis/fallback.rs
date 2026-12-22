@@ -88,6 +88,62 @@ pub(super) fn scalar_binary_fallback(
                 operand_ok(inputs, *left, expected, depth + 1)
                     && operand_ok(inputs, *right, expected, depth + 1)
             }
+            Some(Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            }) => {
+                let cond_id = UnitExpressionId::new(inputs.source_unit, *condition);
+                let Some(cond_ty) = inputs
+                    .typed
+                    .expression_type(cond_id)
+                    .and_then(|ty| inputs.concrete(ty))
+                else {
+                    return false;
+                };
+                let cond_simple = {
+                    let mut root = *condition;
+                    for _ in 0..64 {
+                        match ast.expressions().get(root).ok().map(|n| n.payload()) {
+                            Some(Expression::Group { expression }) => root = *expression,
+                            _ => break,
+                        }
+                    }
+                    matches!(
+                        ast.expressions().get(root).ok().map(|n| n.payload()),
+                        Some(Expression::Literal(_) | Expression::Name)
+                    ) || boolean_fallback(inputs, root, cond_ty)
+                };
+                let branch_tail = |branch| match ast.statements().get(branch).ok().map(|n| n.payload()) {
+                    Some(
+                        lang_frontend::parser::Statement::ControlBody { elements }
+                        | lang_frontend::parser::Statement::Block { elements },
+                    ) if elements.len() == 1 => {
+                        match ast.statements().get(elements[0]).ok().map(|n| n.payload()) {
+                            Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                                Some(*expression)
+                            }
+                            _ => None,
+                        }
+                    }
+                    Some(lang_frontend::parser::Statement::Expression { expression }) => {
+                        Some(*expression)
+                    }
+                    _ => None,
+                };
+                matches!(
+                    inputs.typed.types().get(cond_ty),
+                    Some(UnitTypeKind::Builtin(
+                        lang_frontend::type_checking::BuiltinType::Boolean
+                    ))
+                ) && inputs.typed.expression_falls_through(cond_id) == Some(true)
+                    && cond_simple
+                    && branch_tail(*then_branch)
+                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+                    && branch_tail(*else_branch)
+                        .is_some_and(|expr| operand_ok(inputs, expr, expected, depth + 1))
+            }
             _ => false,
         }
     }
@@ -96,7 +152,10 @@ pub(super) fn scalar_binary_fallback(
     let matches_root = matches!(
         ast.expressions().get(expression).ok().map(|n| n.payload()),
         Some(
-            Expression::Binary {
+            Expression::If {
+                else_branch: Some(_),
+                ..
+            } | Expression::Binary {
                 operator: lang_frontend::parser::BinaryOperator::Add
                     | lang_frontend::parser::BinaryOperator::Subtract
                     | lang_frontend::parser::BinaryOperator::Multiply
