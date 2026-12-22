@@ -147,3 +147,43 @@ ok
 ",
     );
 }
+
+#[test]
+fn owned_call_elvis_accepts_nullable_scalar_arguments_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun renderOpt(x: Int?): String? = x?.toString()
+
+fun renderFlag(b: Boolean?): String? = b?.toString()
+
+fun fallbackText(x: Int?): String = x?.toString() ?: "missing"
+
+fun main(): Unit {
+    val present: Int? = 42
+    val absent: Int? = null
+    val a = renderOpt(1) ?: "none"
+    val b = renderOpt(null) ?: "none"
+    val c = renderOpt(present) ?: "none"
+    val d = renderOpt(absent) ?: "none"
+    println(a)
+    println(b)
+    println(c)
+    println(d)
+    println(renderOpt(7) ?: "none")
+    println(renderFlag(true) ?: "none")
+    println(renderFlag(null) ?: "none")
+    println(renderOpt(null) ?: fallbackText(9))
+    println(renderOpt(null) ?: fallbackText(null))
+}
+"#,
+        b"1
+none
+42
+none
+7
+true
+none
+9
+missing
+",
+    );
+}
