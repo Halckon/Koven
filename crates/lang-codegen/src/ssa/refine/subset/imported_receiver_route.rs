@@ -238,10 +238,10 @@ impl Checker<'_, '_> {
         &self,
         argument: &CallArgument,
         mapped: &UnitCallArgumentDescriptor,
-        allow_temporary_producer: bool,
+        allow_single_input_producer: bool,
     ) -> bool {
         argument.mode_marker.is_none()
-            && self.imported_receiver_int_operand(argument.value, allow_temporary_producer)
+            && self.imported_receiver_int_operand(argument.value, allow_single_input_producer)
             && mapped.mode() == ParameterMode::Value
             && !mapped.crosses_thread()
             && self.kind(self.c(mapped.parameter_type()))
@@ -286,7 +286,7 @@ impl Checker<'_, '_> {
     fn imported_receiver_int_operand(
         &self,
         value: ExpressionId,
-        allow_temporary_producer: bool,
+        allow_single_input_producer: bool,
     ) -> bool {
         let inputs = self.inputs;
         let ast = inputs.parsed.ast();
@@ -313,9 +313,12 @@ impl Checker<'_, '_> {
                         producer.receiver().is_none()
                             && match (arguments.as_slice(), producer.arguments()) {
                                 ([], []) => true,
-                                ([argument], [mapping]) if allow_temporary_producer => self
-                                    .imported_int_producer_temporary(id, argument, mapping)
-                                    .is_some(),
+                                ([argument], [mapping]) if allow_single_input_producer => {
+                                    self.imported_int_producer_literal(argument, mapping)
+                                        || self
+                                            .imported_int_producer_temporary(id, argument, mapping)
+                                            .is_some()
+                                }
                                 _ => false,
                             }
                             && !producer.aborts()
@@ -341,6 +344,41 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn imported_int_producer_literal(
+        &self,
+        argument: &CallArgument,
+        mapping: &UnitCallArgumentDescriptor,
+    ) -> bool {
+        let inputs = self.inputs;
+        let source = self.id(argument.value);
+        // Only a completed, positionally mapped scalar literal can use
+        // this branch. The enclosing producer still needs the exact typed
+        // declaration, ordinary dispatch and a completed owned Int result.
+        argument.named_prefix.is_none()
+            && argument.mode_marker.is_none()
+            && mapping.argument_index() == 0
+            && mapping.parameter_index() == 0
+            && mapping.mode() == ParameterMode::Value
+            && mapping.category() == ExpressionCategory::Temporary
+            && !mapping.crosses_thread()
+            && inputs.typed.expression_category(source) == Some(ExpressionCategory::Temporary)
+            && inputs.typed.expression_type(source) == Some(mapping.parameter_type())
+            && self.kind(self.c(mapping.parameter_type()))
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            && inputs.owned.call_argument_completed(source)
+            && inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(argument.value)
+                .is_ok_and(|node| {
+                    matches!(
+                        node.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                })
     }
 
     fn imported_int_producer_temporary(
