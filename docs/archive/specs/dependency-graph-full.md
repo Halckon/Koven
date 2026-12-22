@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1071 份）"]
+subgraph Garchive["已完成（archive，1072 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1080,6 +1080,7 @@ subgraph Garchive["已完成（archive，1071 份）"]
   S1226["S1226<br/>Copyable Elvis 二元运算回退准入受检标量转换操作数"]
   S1227["S1227<br/>Copyable Elvis 二元运算回退准入枚举与值类判等"]
   S1228["S1228<br/>Copyable Elvis 二元运算回退准入纯 String 判等"]
+  S1229["S1229<br/>Copyable Elvis 右侧准入纯条件 if 表达式回退"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3790,6 +3791,7 @@ S1126 --> S1127
 | SPEC-1226 | archive | [1226-copyable-elvis-checked-conversion-binary-fallback.md](1226-copyable-elvis-checked-conversion-binary-fallback.md) |
 | SPEC-1227 | archive | [1227-copyable-elvis-nominal-eq-fallback.md](1227-copyable-elvis-nominal-eq-fallback.md) |
 | SPEC-1228 | archive | [1228-copyable-elvis-string-eq-fallback.md](1228-copyable-elvis-string-eq-fallback.md) |
+| SPEC-1229 | archive | [1229-copyable-elvis-pure-if-fallback.md](1229-copyable-elvis-pure-if-fallback.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
