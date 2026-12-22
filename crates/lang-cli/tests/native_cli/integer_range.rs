@@ -297,6 +297,44 @@ fun main() { loopCheck(2) }
 }
 
 #[test]
+fn when_range_endpoint_result_propagates_original_error_before_any_later_effect() {
+    super::assert_both_native_entries(
+        r#"fun low(fail: Boolean): Result<Int, Int> {
+    println("lo")
+    if (fail) { return Err(71) }
+    return Ok(1)
+}
+fun high(): Int { println("hi"); return 3 }
+
+fun probe(n: Int, fail: Boolean): Result<Boolean, Int> {
+    val hit = when (n) {
+        0 -> true
+        in (low(fail)?)..high() -> true
+        else -> false
+    }
+    println("tail")
+    return Ok(hit)
+}
+
+fun show(outcome: Result<Boolean, Int>): Unit {
+    when (outcome) {
+        is Ok -> println("ok:${outcome.success}")
+        is Err -> println("err:${outcome.error}")
+    }
+}
+
+fun main(): Unit {
+    show(probe(2, false))
+    show(probe(4, false))
+    show(probe(2, true))
+    show(probe(0, true))
+}
+"#,
+        b"lo\nhi\ntail\nok:true\nlo\nhi\ntail\nok:false\nlo\nerr:71\ntail\nok:true\n",
+    );
+}
+
+#[test]
 fn single_integer_range_values_and_storage_execute() {
     let directory = TestDirectory::create();
     let source = directory.join("range.ko");

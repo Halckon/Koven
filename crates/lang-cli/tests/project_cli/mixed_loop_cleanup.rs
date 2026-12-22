@@ -183,3 +183,70 @@ fn mixed_loop_same_round_three_roots_keep_exact_cleanup_order() {
         "callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\nolder 0\ntransfer\ndrop 1\njump\npeer 1\nolder 1\ncallback\ndrop 2\nfallthrough\npeer 2\ndrop 2\nolder 2\ntransfer\ndrop 3\nfallthrough\npeer 3\nolder 3\ndone\noutside\n",
     );
 }
+
+const OUTER_LIVE_FRESH_CARRIER: &str = include_str!(
+    "../../../../conformance/refine-extended/pending/lp01_outer_live_fresh_carrier.ko"
+);
+
+#[test]
+fn mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges() {
+    let (body, main) = OUTER_LIVE_FRESH_CARRIER
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    const TAIL: &str = "outer still live\nread\ndrop outer\ndone\ndrop outer\n";
+    check_entries_with(&body.replace("i < 4", "i < 0"), &entry, TAIL);
+    // Round 1 transfers to sink and follows the authored continue.
+    check_entries_with(
+        &body.replace("i < 4", "i < 2").replace("i == 3", "i == 2"),
+        &entry,
+        &format!("retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\njump\n{TAIL}"),
+    );
+    // Round 2 instead retains its carrier on continue; taken and retained
+    // generations both also traverse the natural edge in this run.
+    check_entries_with(
+        body,
+        &entry,
+        &format!(
+            "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\nretain\njump\ndrop 2\ntransfer\ndrop 3\nfallthrough\n{TAIL}"
+        ),
+    );
+}
+
+#[test]
+fn mixed_loop_continue_cannot_reuse_a_consumed_outer_owner() {
+    let jump = r#"if (i == 3) { println("jump"); continue }"#;
+    assert_eq!(OUTER_LIVE_FRESH_CARRIER.matches(jump).count(), 1);
+    let source = OUTER_LIVE_FRESH_CARRIER.replace(
+        jump,
+        r#"if (i == 3) { println("jump"); sink(outer); show(outer); continue }"#,
+    );
+    let project = TestProject::create("mixed-loop-outer-owner-moved");
+    let single = project.join("moved.ko");
+    project.write("moved.ko", &source);
+    let manifest = project.manifest(&["src"]);
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    project.write("src/app/Work.ko", &format!("package app\n{body}"));
+    project.write(
+        "src/app/Main.ko",
+        &format!("package app\nfun main(): Unit{main}"),
+    );
+    for result in [
+        run([OsStr::new("check"), single.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("L0131"),
+            "{result:?}"
+        );
+    }
+}
