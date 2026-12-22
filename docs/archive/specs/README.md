@@ -1290,3 +1290,4 @@
 - [SPEC-1209](1209-v1-safe-builtin-to-string-calls.md)：内建 `toString()` 安全调用（`x?.toString()`）
 - [SPEC-1210](1210-v1-safe-call-nested-null-branch-args.md)：可空安全调用实参含嵌套 `NullBranch` 时的外层绑定对称析构
 - [SPEC-1211](1211-v1-elvis-nullable-scalar-call-args.md)：Elvis `scalar_call_arguments` 准入可空标量形参
+- [SPEC-1212](1212-v1-elvis-string-interpolation.md)：字符串插值内准入自有可空调用 Elvis
