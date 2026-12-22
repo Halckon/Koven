@@ -733,6 +733,8 @@ pub(super) fn pure_scalar_binary_fallback(
                 return None;
             }
             let ty = inputs.concrete(inputs.typed.expression_type(at(root))?)?;
+            let is_string =
+                inputs.typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::String));
             let is_nominal = matches!(
                 inputs.typed.types().get(ty),
                 Some(UnitTypeKind::Nominal { declaration, .. })
@@ -743,13 +745,18 @@ pub(super) fn pure_scalar_binary_fallback(
                         .and_then(|s| s.nominal())
                         .is_some_and(|n| matches!(n.kind(), NominalKind::EnumClass | NominalKind::ValueClass))
             );
+            let node_payload = ast.expressions().get(root).ok()?.payload();
+            if is_string {
+                let pure_str = matches!(node_payload, Expression::Name)
+                    || matches!(node_payload, Expression::String { parts }
+                        if parts.iter().all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))));
+                return pure_str.then_some(ty);
+            }
             if !is_nominal || inputs.typed.copyability(ty) != Copyability::Copyable {
                 return None;
             }
-            let pure = matches!(
-                ast.expressions().get(root).ok()?.payload(),
-                Expression::Name
-            ) || copyable_construction_fallback(inputs, root, ty)
+            let pure = matches!(node_payload, Expression::Name)
+                || copyable_construction_fallback(inputs, root, ty)
                 || copyable_field_projection_fallback(inputs, root, ty);
             pure.then_some(ty)
         };

@@ -480,3 +480,22 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_string_eq_fallback_runs_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun eqStr(x: Boolean?, a: String, b: String): Boolean = x ?: (a == b)
+
+fun neStrLit(x: Boolean?, a: String): Boolean = x ?: (a != "no")
+
+fun main(): Unit {
+    if (!eqStr(null, "hi", "hi") || eqStr(null, "hi", "bye")) { error("eqStr") }
+    if (eqStr(false, "hi", "hi")) { error("eqStrPresent") }
+    if (!neStrLit(null, "yes") || neStrLit(null, "no")) { error("neStrLit") }
+    println("ok")
+}
+"#,
+        b"ok
+",
+    );
+}
