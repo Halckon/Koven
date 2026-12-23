@@ -552,4 +552,3 @@ fun main(): Unit {
         b"move enum string eq ok\n",
     );
 }
-

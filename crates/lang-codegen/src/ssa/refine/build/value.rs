@@ -58,7 +58,11 @@ impl Builder<'_, '_> {
             if let Some(temp) = right_temp {
                 owned_temps.push(temp);
             }
-            (left_loan.loan, right_loan.loan, Some((left_loan, right_loan)))
+            (
+                left_loan.loan,
+                right_loan.loan,
+                Some((left_loan, right_loan)),
+            )
         } else {
             let Some(left) = self.required(left)? else {
                 return Ok(Lowered::Diverged);
@@ -125,7 +129,11 @@ impl Builder<'_, '_> {
         }
         if matches!(self.node(inner)?.0, Expression::Name | Expression::This) {
             return Ok((
-                self.owner_loan(field::OwnerRef::Expression(expression), LoanKind::Shared, span)?,
+                self.owner_loan(
+                    field::OwnerRef::Expression(expression),
+                    LoanKind::Shared,
+                    span,
+                )?,
                 None,
             ));
         }
