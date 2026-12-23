@@ -12,19 +12,12 @@ pub(crate) fn span_range(sources: &SourceMap, span: Span) -> Result<Range, Posit
     ))
 }
 
-/// 把 UTF-8 byte offset 转成 0-based UTF-16 position；行尾按 LSP 规范识别 LF、CRLF 与裸 CR。
 pub(crate) fn utf16_position(
     sources: &SourceMap,
     source_id: SourceId,
     offset: usize,
 ) -> Result<Position, PositionMappingError> {
-    // `SourceMap` 先校验 offset 边界；它只按 LF 分行，含裸 CR 的文本改用 LSP 分行规则。
-    let mut mapped = sources.position_utf16(source_id, offset)?;
-    let text = sources.source_text(source_id)?;
-    if has_standalone_cr(text.as_bytes()) {
-        mapped = utf16_offset_in_text(text, offset);
-    }
-    let (line, column) = mapped;
+    let (line, column) = sources.position_utf16(source_id, offset)?;
     let (line, column) = crate::position_adapter_kernel::u32_position_in_bounds(line, column)
         .ok_or(PositionMappingError::PositionOverflow)?;
     Ok(Position::new(line, column))
@@ -33,20 +26,12 @@ pub(crate) fn utf16_position(
 /// 把打开 buffer 中的 0-based UTF-16 cursor 转回 UTF-8 byte boundary。
 ///
 /// 不存在的行或超过行内容的 character 返回 `Ok(None)`；surrogate pair 中间位置是无效 LSP
-/// position，返回具体错误。LF、CRLF 与裸 CR terminator 不属于可寻址行内容。
+/// position，返回具体错误。LF/CRLF terminator 不属于可寻址行内容。
 pub(crate) fn byte_offset(
     sources: &SourceMap,
     source_id: SourceId,
     position: Position,
 ) -> Result<Option<usize>, PositionMappingError> {
-    let text = sources.source_text(source_id)?;
-    if has_standalone_cr(text.as_bytes()) {
-        return match utf16_pos_in_text(text, position) {
-            Ok(offset) => Ok(Some(offset)),
-            Err(PositionMappingError::InvalidChangeRange) => Ok(None),
-            Err(error) => Err(error),
-        };
-    }
     let line =
         usize::try_from(position.line).map_err(|_| PositionMappingError::PositionOverflow)?;
     let column =
@@ -111,30 +96,6 @@ fn utf16_pos_in_text(text: &str, pos: Position) -> Result<usize, PositionMapping
     }
 }
 
-/// 文本是否含有不属于 CRLF 的 `\r`。
-fn has_standalone_cr(bytes: &[u8]) -> bool {
-    bytes
-        .iter()
-        .enumerate()
-        .any(|(index, &byte)| byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
-}
-
-/// 按 LSP 行尾规则定位已校验的 byte offset，返回 (行, UTF-16 列)。
-fn utf16_offset_in_text(text: &str, offset: usize) -> (usize, usize) {
-    let bytes = text.as_bytes();
-    let mut line = 0usize;
-    let mut line_start = 0usize;
-    loop {
-        let (content_end, next_start) = next_line_bounds(bytes, line_start);
-        if next_start == content_end || offset < next_start {
-            let column = text[line_start..offset].encode_utf16().count();
-            return (line, column);
-        }
-        line += 1;
-        line_start = next_start;
-    }
-}
-
 fn next_line_bounds(bytes: &[u8], start: usize) -> (usize, usize) {
     crate::position_adapter_kernel::next_line_bounds(bytes, start)
 }
@@ -175,7 +136,7 @@ mod tests {
     use lang_frontend::source::SourceMap;
     use lsp_types::{Position, Range};
 
-    use super::{PositionMappingError, byte_offset, span_range, utf16_position};
+    use super::{PositionMappingError, byte_offset, span_range};
 
     #[test]
     fn maps_utf8_and_utf16_both_directions_across_crlf_and_eof() {
@@ -199,76 +160,6 @@ mod tests {
         assert_eq!(
             byte_offset(&sources, source, Position::new(2, 0)).expect("EOF line"),
             Some(13)
-        );
-    }
-
-    #[test]
-    fn maps_standalone_cr_mixed_with_crlf_and_lf_in_both_directions() {
-        let mut sources = SourceMap::new();
-        // Trailing lone CR: EOF is (1, 0), and (0, 2) is out of range (CR is a line terminator).
-        let lone_cr = sources.add_source("lone-cr.ko", "x\r").expect("source");
-        assert_eq!(
-            utf16_position(&sources, lone_cr, 0).expect("pos 0"),
-            Position::new(0, 0)
-        );
-        assert_eq!(
-            utf16_position(&sources, lone_cr, 1).expect("pos 1"),
-            Position::new(0, 1)
-        );
-        assert_eq!(
-            utf16_position(&sources, lone_cr, 2).expect("EOF"),
-            Position::new(1, 0)
-        );
-        assert_eq!(
-            byte_offset(&sources, lone_cr, Position::new(0, 1)).expect("line 0 end"),
-            Some(1)
-        );
-        assert_eq!(
-            byte_offset(&sources, lone_cr, Position::new(0, 2)).expect("past CR"),
-            None
-        );
-        assert_eq!(
-            byte_offset(&sources, lone_cr, Position::new(1, 0)).expect("EOF"),
-            Some(2)
-        );
-
-        // Mixed CR, CRLF, LF with surrogate pair:
-        // "a😀\r" -> [0..6], "b\r\n" -> [6..9], "c\n" -> [9..11], EOF -> 11
-        let mixed = sources
-            .add_source("mixed.ko", "a😀\rb\r\nc\n")
-            .expect("source");
-        for (offset, pos) in [
-            (0, Position::new(0, 0)),
-            (1, Position::new(0, 1)),
-            (5, Position::new(0, 3)),
-            (6, Position::new(1, 0)),
-            (7, Position::new(1, 1)),
-            (9, Position::new(2, 0)),
-            (10, Position::new(2, 1)),
-            (11, Position::new(3, 0)),
-        ] {
-            assert_eq!(
-                utf16_position(&sources, mixed, offset).expect("forward"),
-                pos,
-                "offset {offset}"
-            );
-            assert_eq!(
-                byte_offset(&sources, mixed, pos).expect("reverse"),
-                Some(offset),
-                "pos {pos:?}"
-            );
-        }
-        assert!(matches!(
-            byte_offset(&sources, mixed, Position::new(0, 2)),
-            Err(PositionMappingError::InsideSurrogatePair)
-        ));
-        assert_eq!(
-            byte_offset(&sources, mixed, Position::new(0, 4)).expect("CR column"),
-            None
-        );
-        assert_eq!(
-            byte_offset(&sources, mixed, Position::new(4, 0)).expect("past EOF line"),
-            None
         );
     }
 

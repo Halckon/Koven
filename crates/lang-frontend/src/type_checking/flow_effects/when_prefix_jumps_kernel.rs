@@ -26,7 +26,7 @@ pub(crate) enum CallEvalScope {
     ArgumentsOnly,
     ReceiverAndArguments,
     ReceiverOnly,
-    CalleeAndArguments,
+    ConservativeNoStop,
 }
 
 /// 选取单个 `when` 条件的抽象布尔结果：仅无 subject 的表达式条件使用 `expr_outcome`，
@@ -100,14 +100,13 @@ pub(crate) fn sequence_stops_by<T>(items: &[T], mut item_stops: impl FnMut(&T) -
     false
 }
 
-/// 判定调用表达式 callee 形态对应的无条件求值范围（`?.` 安全成员调用仅无条件求值 receiver；
-/// 分组、下标、调用结果等其他 callee 先求值 callee 自身，再求值全部实参）。
+/// 判定调用表达式 callee 形态对应的无条件求值范围（`?.` 安全成员调用仅无条件求值 receiver）。
 #[inline]
 pub(crate) const fn call_callee_eval_scope(shape: CallCalleeShape) -> CallEvalScope {
     match shape {
         CallCalleeShape::NameOrSuper => CallEvalScope::ArgumentsOnly,
         CallCalleeShape::DirectMember => CallEvalScope::ReceiverAndArguments,
         CallCalleeShape::SafeMember => CallEvalScope::ReceiverOnly,
-        CallCalleeShape::Other => CallEvalScope::CalleeAndArguments,
+        CallCalleeShape::Other => CallEvalScope::ConservativeNoStop,
     }
 }

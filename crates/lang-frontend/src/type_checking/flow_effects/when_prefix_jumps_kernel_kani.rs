@@ -108,19 +108,15 @@ fn verify_if_when_and_call_callee_stop_rules_exhaustive() {
     if shape == CallCalleeShape::SafeMember {
         assert_eq!(scope, CallEvalScope::ReceiverOnly);
     }
-    // 其余 callee 形态都无条件求值全部实参
     assert_eq!(
         matches!(
             scope,
-            CallEvalScope::ArgumentsOnly
-                | CallEvalScope::ReceiverAndArguments
-                | CallEvalScope::CalleeAndArguments
+            CallEvalScope::ArgumentsOnly | CallEvalScope::ReceiverAndArguments
         ),
-        shape != CallCalleeShape::SafeMember
-    );
-    assert_eq!(
-        scope == CallEvalScope::CalleeAndArguments,
-        shape == CallCalleeShape::Other
+        matches!(
+            shape,
+            CallCalleeShape::NameOrSuper | CallCalleeShape::DirectMember
+        )
     );
 }
 

@@ -21,7 +21,7 @@ inductive CallEvalScope where
   | argumentsOnly
   | receiverAndArguments
   | receiverOnly
-  | calleeAndArguments
+  | conservativeNoStop
   deriving DecidableEq, Repr
 
 def whenConditionOutcome
@@ -56,7 +56,7 @@ def callCalleeEvalScope : CallCalleeShape → CallEvalScope
   | .nameOrSuper => .argumentsOnly
   | .directMember => .receiverAndArguments
   | .safeMember => .receiverOnly
-  | .other => .calleeAndArguments
+  | .other => .conservativeNoStop
 
 /-- 1. 无界定理：对任意长度 `xs : List Bool`，`sequenceStops xs = true` 当且仅当存在子节点必停。 -/
 theorem sequenceStops_iff_exists_true (xs : List Bool) :
