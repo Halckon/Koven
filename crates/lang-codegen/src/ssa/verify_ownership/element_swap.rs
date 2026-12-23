@@ -439,6 +439,7 @@ pub(super) fn loan_parameter_requirement(
             Some("LoanReplace requires an Inout parameter loan or a direct owned heap field loan")
         }
         Operation::ContainerAppendInout { .. }
+        | Operation::ContainerMutateInout { .. }
             if !receiver_field_exchange::is_current_receiver_field_loan(
                 function,
                 dependencies,
@@ -557,5 +558,62 @@ pub(super) fn verify_container_swap(
             }
         }
         EntityId::Place(_) => unreachable!("operation contract rejects a place owner"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_container_mutate_inout(
+    module: &Module,
+    function: &Function,
+    loan: LoanId,
+    index: Option<ValueId>,
+    element: Option<ValueId>,
+    aliases: &AliasRoots,
+    reborrows: &ReborrowDependencies,
+    state: &mut BlockState,
+    location: VerifyLocation,
+    origin: &crate::ssa::model::Origin,
+    errors: &mut Vec<VerifyError>,
+) {
+    if !receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
+        && !inout::is_parameter_loan(function, reborrows, loan)
+    {
+        errors.push(error(
+            VerifyErrorKind::OperationContract {
+                reason: "ContainerMutateInout requires an Inout parameter loan or a direct current receiver field loan",
+            },
+            location.clone(),
+            origin,
+        ));
+    }
+    if !state.loans.contains(&loan) {
+        errors.push(error(
+            VerifyErrorKind::LoanInactive { loan },
+            location.clone(),
+            origin,
+        ));
+    } else if let Some(dependent) = reborrows.active_descendant(loan, aliases, state) {
+        errors.push(error(
+            VerifyErrorKind::LoanDependencyActive {
+                parent: loan,
+                dependent,
+            },
+            location.clone(),
+            origin,
+        ));
+    }
+    for value in index.into_iter().chain(element) {
+        consume_value(
+            module,
+            function,
+            value,
+            aliases,
+            state,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            location.clone(),
+            origin,
+            errors,
+        );
     }
 }

@@ -438,3 +438,36 @@ pub(super) fn container_swap_contract(
         && value_type(function, first_index).is_some_and(|ty| is_koven_int(module, ty))
         && value_type(function, second_index).is_some_and(|ty| is_koven_int(module, ty))
 }
+
+pub(super) fn container_mutate_inout_contract(
+    module: &Module,
+    function: &Function,
+    loan: super::super::model::LoanId,
+    kind: super::super::model::MutableListMutationKind,
+    index: Option<ValueId>,
+    element: Option<ValueId>,
+    results: &[EntityType],
+) -> bool {
+    use super::super::model::MutableListMutationKind as K;
+    let EntityType::Loan {
+        kind: LoanKind::Exclusive,
+        target,
+    } = super::entity_type(function, EntityId::Loan(loan))
+    else {
+        return false;
+    };
+    let Some((SequentialContainerKind::MutableList, elem_ty)) = module.sequential_container(target)
+    else {
+        return false;
+    };
+    let int_ok = |idx: ValueId| value_type(function, idx).is_some_and(|ty| is_koven_int(module, ty));
+    match (kind, index, element) {
+        (K::Clear, None, None) => results.is_empty(),
+        (K::RemoveAt, Some(idx), None) => int_ok(idx) && results == [EntityType::Value(elem_ty)],
+        (K::RemoveFirst | K::RemoveLast, None, None) => results == [EntityType::Value(elem_ty)],
+        (K::InsertAt, Some(idx), Some(elem)) => {
+            results.is_empty() && int_ok(idx) && value_type(function, elem) == Some(elem_ty)
+        }
+        _ => false,
+    }
+}

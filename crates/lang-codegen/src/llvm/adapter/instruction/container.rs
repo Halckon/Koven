@@ -261,6 +261,131 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.builder.build_store(pointer, updated)?;
             }
+            Operation::ContainerMutateInout {
+                loan,
+                kind,
+                index,
+                element,
+            } => {
+                use crate::ssa::model::MutableListMutationKind as K;
+                let container_type = access_type(self.function, PlaceAccess::Loan(*loan))?;
+                let pointer = self.access(PlaceAccess::Loan(*loan))?;
+                let name = format!("mutate_inout.i{}", instruction.id.index());
+                let header = self
+                    .builder
+                    .build_load(
+                        self.dependencies.type_map.basic_type(container_type)?,
+                        pointer,
+                        &format!("{name}.header"),
+                    )?
+                    .into_struct_value();
+                let updated = match kind {
+                    K::Clear => container::clear(
+                        self.llvm,
+                        &self.builder,
+                        self.llvm_function,
+                        self.module,
+                        self.dependencies.type_map,
+                        self.dependencies.runtime,
+                        container_type,
+                        header,
+                        &name,
+                    )?,
+                    K::RemoveAt => {
+                        let [removed_result] = results.as_slice() else {
+                            return Err(invalid_result_count(
+                                "container removeAt inout",
+                                1,
+                                results.len(),
+                            ));
+                        };
+                        let idx = index.ok_or_else(|| {
+                            LlvmAdapterError::InvalidSsa("removeAt inout missing index".to_owned())
+                        })?;
+                        let (removed, updated) = container::remove_at(
+                            self.llvm,
+                            &self.builder,
+                            self.llvm_function,
+                            self.module,
+                            self.dependencies.type_map,
+                            self.dependencies.runtime,
+                            container_type,
+                            header,
+                            self.int_value(idx)?,
+                            &name,
+                        )?;
+                        self.values.insert(*removed_result, removed);
+                        updated
+                    }
+                    K::RemoveFirst => {
+                        let [removed_result] = results.as_slice() else {
+                            return Err(invalid_result_count(
+                                "container removeFirst inout",
+                                1,
+                                results.len(),
+                            ));
+                        };
+                        let (removed, updated) = container::remove_first(
+                            self.llvm,
+                            &self.builder,
+                            self.llvm_function,
+                            self.module,
+                            self.dependencies.type_map,
+                            self.dependencies.runtime,
+                            container_type,
+                            header,
+                            &name,
+                        )?;
+                        self.values.insert(*removed_result, removed);
+                        updated
+                    }
+                    K::RemoveLast => {
+                        let [removed_result] = results.as_slice() else {
+                            return Err(invalid_result_count(
+                                "container removeLast inout",
+                                1,
+                                results.len(),
+                            ));
+                        };
+                        let (removed, updated) = container::remove_last(
+                            &self.builder,
+                            self.llvm_function,
+                            self.module,
+                            self.dependencies.type_map,
+                            self.dependencies.runtime,
+                            container_type,
+                            header,
+                            &name,
+                        )?;
+                        self.values.insert(*removed_result, removed);
+                        updated
+                    }
+                    K::InsertAt => {
+                        let idx = index.ok_or_else(|| {
+                            LlvmAdapterError::InvalidSsa("insertAt inout missing index".to_owned())
+                        })?;
+                        let elem = element.ok_or_else(|| {
+                            LlvmAdapterError::InvalidSsa(
+                                "insertAt inout missing element".to_owned(),
+                            )
+                        })?;
+                        container::insert_at(
+                            self.llvm,
+                            &self.builder,
+                            self.llvm_function,
+                            self.module,
+                            self.dependencies.type_map,
+                            self.dependencies.runtime,
+                            container_type,
+                            header,
+                            self.int_value(idx)?,
+                            self.value(elem)?,
+                            &name,
+                        )?
+                    }
+                };
+                self.builder.build_store(pointer, updated)?;
+            }
             Operation::ContainerClear { owner } => {
                 let [result] = results.as_slice() else {
                     return Err(invalid_result_count("container clear", 1, results.len()));

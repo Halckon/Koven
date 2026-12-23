@@ -317,3 +317,44 @@ fun main(): Unit {
     assert_eq!(ran.status.code(), Some(0), "project run: {ran:?}");
     assert_eq!(ran.stdout, expected, "project stdout: {ran:?}");
 }
+
+#[test]
+fn inout_mutable_list_mutating_ops_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+fun mutateInts(inout xs: MutableList<Int>): Unit {
+    xs.insertAt(0, 9)
+    val a = xs.removeFirst()
+    val b = xs.removeLast()
+    val c = xs.removeAt(1)
+    xs.clear()
+    println("${a},${b},${c},${xs.size}")
+}
+
+fun mutateTokens(inout xs: MutableList<Token>): Unit {
+    xs.insertAt(1, Token("mid"))
+    val first = xs.removeFirst()
+    val last = xs.removeLast()
+    val mid = xs.removeAt(0)
+    println("${first.label},${last.label},${mid.label},${xs.size}")
+    xs.insertAt(0, Token("leftover"))
+    xs.clear()
+}
+
+fun main(): Unit {
+    var ints = mutableListOf(1, 2, 3, 4)
+    mutateInts(&ints)
+
+    var tokens = mutableListOf(Token("a"), Token("b"))
+    mutateTokens(&tokens)
+}
+"#,
+        b"9,4,2,0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
+    );
+}

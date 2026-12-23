@@ -48,7 +48,8 @@ pub(in crate::ssa) mod proof {
                     | Operation::InlineFieldReplace { receiver, .. }
                     | Operation::LoanMutate { loan: receiver, .. }
                     | Operation::LoanReplace { loan: receiver, .. }
-                    | Operation::ContainerAppendInout { loan: receiver, .. } => {
+                    | Operation::ContainerAppendInout { loan: receiver, .. }
+                    | Operation::ContainerMutateInout { loan: receiver, .. } => {
                         EntityId::Loan(receiver)
                     }
                     Operation::HeapFieldExchange { owner, .. }
@@ -274,6 +275,11 @@ pub(in crate::ssa) mod proof {
                 | Operation::ContainerAppendInout {
                     loan: receiver,
                     element: value,
+                } => Some((EntityId::Loan(receiver), may(value), false)),
+                Operation::ContainerMutateInout {
+                    loan: receiver,
+                    element: Some(value),
+                    ..
                 } => Some((EntityId::Loan(receiver), may(value), false)),
                 Operation::HeapFieldExchange {
                     owner, replacement, ..
@@ -667,6 +673,10 @@ pub(in crate::ssa) fn verify(
                 | Operation::ContainerReplace { value, .. }
                 | Operation::ContainerAppend { element: value, .. }
                 | Operation::ContainerAppendInout { element: value, .. }
+                | Operation::ContainerMutateInout {
+                    element: Some(value),
+                    ..
+                }
                 | Operation::ContainerInsertAt { element: value, .. } => may(*value),
                 // Source admission defers closure storage swaps. Keep raw SSA from
                 // moving borrowed environments into a previously clean container.

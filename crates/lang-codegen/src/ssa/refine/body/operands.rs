@@ -286,6 +286,15 @@ impl ROp {
                 .copied()
                 .chain(std::iter::once(*source))
                 .collect(),
+            Self::ContainerMutateInout {
+                loan,
+                index,
+                element,
+                ..
+            } => std::iter::once(*loan)
+                .chain(*index)
+                .chain(*element)
+                .collect(),
             Self::AggregateConstruct {
                 fields: arguments, ..
             }
@@ -392,6 +401,9 @@ impl ROp {
             | Self::LoanReplace { value, .. }
             | Self::ContainerAppendInout { element: value, .. }
             | Self::ChannelSend { value, .. } => vec![*value],
+            Self::ContainerMutateInout {
+                index, element, ..
+            } => index.iter().copied().chain(element.iter().copied()).collect(),
 
             Self::ProjectedSwap { root, loans } => root.iter().chain(loans).copied().collect(),
             Self::HeapReceiverFieldExchange { loan, replacement }

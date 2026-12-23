@@ -643,8 +643,8 @@ impl Checker<'_, '_> {
     ) -> bool {
         self.mutable_list_type(receiver, container_ty, element_ty)
             && self
-                .named_container_owner(receiver.expression(), container_ty, false)
-                .is_some()
+                .named_container_binding(receiver.expression(), container_ty)
+                .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
     }
 
     fn mutable_list_type(
