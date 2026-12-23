@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1114 份）"]
+subgraph Garchive["已完成（archive，1115 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1123,6 +1123,7 @@ subgraph Garchive["已完成（archive，1114 份）"]
   S1278["S1278<br/>含 String 字段的 MoveOnly value class 支持直接 ==/!="]
   S1279["S1279<br/>含 String 载荷的 MoveOnly enum class 支持直接 ==/!="]
   S1294["S1294<br/>可空 MoveOnly enum class? 构造、判空、!! 解包与值类字段存储"]
+  S1295["S1295<br/>可空 MoveOnly 枚举两分支 when 支持"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3876,6 +3877,7 @@ S1126 --> S1127
 | SPEC-1278 | archive | [1278-v1-l1-move-value-class-string-equality.md](1278-v1-l1-move-value-class-string-equality.md) |
 | SPEC-1279 | archive | [1279-v1-l1-move-enum-string-equality.md](1279-v1-l1-move-enum-string-equality.md) |
 | SPEC-1294 | archive | [1294-v1-l1-nullable-move-enum-construction.md](1294-v1-l1-nullable-move-enum-construction.md) |
+| SPEC-1295 | archive | [1295-v1-n02-nullable-move-enum-when.md](1295-v1-n02-nullable-move-enum-when.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
