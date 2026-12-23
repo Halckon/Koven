@@ -92,6 +92,8 @@ pub(crate) struct PreparedProjectUnit {
 #[derive(Debug)]
 pub(crate) struct ProjectResourceSources {
     pub(crate) user_pair: Option<[SourceId; 2]>,
+    // Only the complementary two-arm receipt may use this production triple.
+    pub(crate) complementary_user_triple: Option<[SourceId; 3]>,
     pub(crate) users: Vec<SourceId>,
     pub(crate) standard: Vec<SourceId>,
     // Host-issued root source IDs for production only; test discovery never gets this capability.
@@ -213,7 +215,18 @@ fn prepare_unit(
     // A user root or path resembling a standard source confers no authority.
     let admits_standard = user_count == 1
         || lang_cli_kernel::project_path_guard::project_user_pair_enabled(user_count);
-    let resource_sources = (admits_standard || user_pair.is_some()).then(|| {
+    let complementary_user_triple = match root_sources.as_slice() {
+        [body, first, second]
+            if mode == ProjectMode::Production && !has_dependencies && user_count == 3 =>
+        {
+            Some([*body, *first, *second])
+        }
+        _ => None,
+    };
+    let resource_sources = (admits_standard
+        || user_pair.is_some()
+        || complementary_user_triple.is_some())
+    .then(|| {
         let (users, standard) = descriptors.split_at(user_count);
         // The test-only production pair does not widen the standard-source gate.
         let (users, standard) = if admits_standard {
@@ -229,9 +242,12 @@ fn prepare_unit(
             .filter(|id| standard.contains(id) && !users.contains(id));
         ProjectResourceSources {
             user_pair,
+            complementary_user_triple,
             users,
             standard,
-            production_loop_roots: (mode == ProjectMode::Production).then(|| root_sources.clone()),
+            production_loop_roots: (mode == ProjectMode::Production
+                && complementary_user_triple.is_none())
+            .then(|| root_sources.clone()),
             builtin_result,
         }
     });

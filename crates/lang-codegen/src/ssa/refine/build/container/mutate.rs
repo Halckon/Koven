@@ -2,9 +2,7 @@
 //! `removeLast`, `insertAt`) for owned locals, `inout` parameter loans, and
 //! mutable field projection receivers.
 use lang_frontend::{
-    ast::ExpressionId,
-    ownership_checking::UnitDropPoint,
-    source::Span,
+    ast::ExpressionId, ownership_checking::UnitDropPoint, source::Span,
     type_checking::UnitExpressionId,
 };
 

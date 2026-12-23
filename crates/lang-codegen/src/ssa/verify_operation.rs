@@ -551,9 +551,14 @@ pub(super) fn verify_operation(
                                 && value_type(function, *element) == Some(ty))
                 )
         }
-        Operation::ContainerMutateInout { loan, kind, index, element } => {
-            container_mutate_inout_contract(module, function, *loan, *kind, *index, *element, &results)
-        }
+        Operation::ContainerMutateInout {
+            loan,
+            kind,
+            index,
+            element,
+        } => container_mutate_inout_contract(
+            module, function, *loan, *kind, *index, *element, &results,
+        ),
         Operation::ContainerClear { owner } => {
             container_clear_contract(module, function, *owner, &results)
         }

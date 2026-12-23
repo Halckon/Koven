@@ -131,3 +131,329 @@ fun f(): Int = when (key()) {
     assert_eq!(arm_value(when_true.target), 1, "hit takes else for !in");
     assert_eq!(arm_value(when_false.target), 2, "miss selects the !in arm");
 }
+
+#[test]
+fn borrowed_string_map_when_reuses_both_incoming_shared_slots() {
+    for relation in ["in", "!in"] {
+        let source = format!(
+            "package p\nfun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) {{ {relation} table -> true; else -> false }}"
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        for input in [
+            SourceUnitInput::new("root", "p/main.ko", source_id, &file),
+            SourceUnitInput::memory_document(source_id, &file),
+        ] {
+            let (program, routed) = lower(&sources, &[input], "f");
+            let program = program.expect("authenticated borrowed String Map selector");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|function| function.name.starts_with("koven.p.f.d"))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            let comparisons: Vec<_> = function
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.operation {
+                    Operation::MapContains { owner, key } => Some((owner, key)),
+                    _ => None,
+                })
+                .collect();
+            let [(owner, key)] = comparisons.as_slice() else {
+                panic!("one actual comparison");
+            };
+            let parameters = &function.blocks[function.entry_block().unwrap().index()].parameters;
+            let [word, table] = parameters.as_slice() else {
+                panic!("two explicit formals");
+            };
+            assert!(matches!(word, EntityId::Loan(_)) && matches!(table, EntityId::Loan(_)));
+            assert!(from_same_producer(function, *key, *word));
+            assert!(from_same_producer(function, *owner, *table));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|instruction| !matches!(instruction.operation, Operation::Drop { .. }))
+            );
+        }
+    }
+}
+
+#[test]
+fn nullable_int_map_when_uses_saved_full_key_on_the_actual_refine_route() {
+    use crate::ssa::model::{EntityType, SsaTypeKind};
+    for (relation, early_null) in [("in", false), ("!in", false), ("in", true)] {
+        for registered in [false, true] {
+            let source = format!(
+                r#"package p
+fun table(): Map<Int?, Int> {{
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    var values = mutableMapOf<Int?, Int>()
+    values.put(nullKey, 11)
+    values.put(zero, 22)
+    {}
+    return values.consume()
+}}
+fun f(key: Int?): Boolean = when (key) {{
+    {}
+    {relation} table() -> true
+    else -> false
+}}
+"#,
+                if registered {
+                    "if (values.get(zero) != 22) { error(\"query\") }"
+                } else {
+                    ""
+                },
+                if early_null { "null -> true" } else { "" },
+            );
+            let mut sources = SourceMap::new();
+            let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+            for input in [
+                SourceUnitInput::new("root", "p/main.ko", source_id, &file),
+                SourceUnitInput::memory_document(source_id, &file),
+            ] {
+                let (program, routed) = lower(&sources, &[input], "f");
+                let program = program.expect("actual nullable Int Map when selector");
+                crate::ssa::verify::verify_program(&program).unwrap();
+                let module = &program.modules[0];
+                let function = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.starts_with("koven.p.f.d"))
+                    .unwrap();
+                assert!(routed.contains(&function.name), "actual Refine route");
+                let table = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.starts_with("koven.p.table.d"))
+                    .unwrap();
+                let calls: Vec<_> = function
+                    .instructions
+                    .iter()
+                    .filter(|i| matches!(i.operation, Operation::DirectCall { .. }))
+                    .collect();
+                let [call] = calls.as_slice() else {
+                    panic!("exactly one reached Map receiver call in the CFG")
+                };
+                assert!(
+                    matches!(call.operation, Operation::DirectCall { callee, .. } if callee==table.id)
+                );
+                let [map] = call.results.as_slice() else {
+                    panic!("actual Map owner")
+                };
+                let comparisons: Vec<_> = function
+                    .instructions
+                    .iter()
+                    .filter_map(|i| match i.operation {
+                        Operation::MapContains { owner, key } => Some((i, owner, key)),
+                        _ => None,
+                    })
+                    .collect();
+                let [(comparison, owner, key)] = comparisons.as_slice() else {
+                    panic!("one complete MapContains")
+                };
+                assert!(from_same_producer(function, *owner, *map));
+                let EntityType::Value(key_ty) = function.entity(*key).unwrap().ty else {
+                    panic!("full saved Copyable nullable key, not a payload or loan")
+                };
+                let entry = function.block(function.entry_block().unwrap()).unwrap();
+                let [parameter] = entry.parameters.as_slice() else {
+                    panic!("exact original f(key) entry formal");
+                };
+                assert_eq!(
+                    function.entity(*parameter).unwrap().ty,
+                    EntityType::Loan {
+                        kind: crate::ssa::model::LoanKind::Shared,
+                        target: key_ty,
+                    }
+                );
+                assert!(
+                    parameter_through_copy_and_edges(function, *key, *parameter),
+                    "membership observes the original full key parameter, never its unwrapped payload or a fabricated key"
+                );
+
+                let map_ty = function.entity(*owner).unwrap().ty.semantic_type();
+                assert!(
+                    matches!(module.type_kind(map_ty),Some(SsaTypeKind::MapContainer{key,..}) if *key==key_ty)
+                );
+                let inner = module
+                    .nullable_int_map_key_payload(key_ty)
+                    .expect("authenticated root nullable Int identity");
+                if registered {
+                    assert_eq!(module.map_result_value(key_ty), Some(inner));
+                } else {
+                    assert_eq!(module.inline_nullable(key_ty), Some((inner, false)));
+                }
+                let rows:Vec<_>=function.instructions.iter().filter(|i|matches!(i.operation,Operation::Drop{owner} if from_same_producer(function,EntityId::Value(owner),*map))).collect();
+                let [drop] = rows.as_slice() else {
+                    panic!("one actual receiver cleanup")
+                };
+                assert_eq!(call.block, comparison.block);
+                assert_eq!(drop.block, comparison.block);
+                let comparison_block = &function.blocks[comparison.block.index()];
+                let position = |id| {
+                    comparison_block
+                        .instructions
+                        .iter()
+                        .position(|actual| *actual == id)
+                        .unwrap()
+                };
+                assert!(position(call.id) < position(comparison.id));
+                assert!(position(comparison.id) < position(drop.id));
+                if early_null {
+                    let (null_edge, present_edge) = match &entry.terminator.as_ref().unwrap().kind {
+                        TerminatorKind::NullableBranch {
+                            owner,
+                            when_null,
+                            when_non_null,
+                            ..
+                        } if !registered => {
+                            assert!(parameter_through_copy_and_edges(
+                                function,
+                                EntityId::Value(*owner),
+                                *parameter
+                            ));
+                            (when_null.target, when_non_null.target)
+                        }
+                        TerminatorKind::Conditional {
+                            condition,
+                            when_true,
+                            when_false,
+                        } if registered => {
+                            let projected = EntityId::Value(*condition);
+                            let crate::ssa::model::Definition::InstructionResult {
+                                instruction,
+                                ..
+                            } = function.entity(projected).unwrap().definition
+                            else {
+                                panic!("actual presence projection")
+                            };
+                            let presence = function.instruction(instruction).unwrap();
+                            let Operation::AggregateProject {
+                                aggregate,
+                                field: 0,
+                            } = presence.operation
+                            else {
+                                panic!(
+                                    "registered presence bit, not payload or unrelated predicate"
+                                )
+                            };
+                            assert_eq!(presence.block, entry.id);
+                            assert!(parameter_through_copy_and_edges(
+                                function,
+                                EntityId::Value(aggregate),
+                                *parameter
+                            ));
+                            (when_false.target, when_true.target)
+                        }
+                        other => panic!("authentic first null selector: {other:?}"),
+                    };
+                    assert!(
+                        !selector_cfg_reaches(function, null_edge, call.block),
+                        "null match cannot reach the Map receiver"
+                    );
+                    assert!(
+                        selector_cfg_reaches(function, present_edge, call.block),
+                        "the present miss reaches its Map selector"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Resolve only typed whole-value copies, actual edge transport, and reads
+// of the original Shared formal. No computed value, place read, or
+// presence/payload projection may qualify just because it has the same type.
+fn parameter_through_copy_and_edges(
+    f: &crate::ssa::model::Function,
+    actual: EntityId,
+    expected: EntityId,
+) -> bool {
+    use crate::ssa::borrow_memory_test_support::borrowed_cleanup_carrier::incoming;
+    use crate::ssa::model::{Definition, EntityType, LoanKind, PlaceAccess};
+    let expected_type = f.entity(expected).unwrap().ty;
+    let EntityType::Loan {
+        kind: LoanKind::Shared,
+        target,
+    } = expected_type
+    else {
+        return false;
+    };
+    let mut reached_expected = false;
+    let mut pending = vec![actual];
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        if !visited.insert(value) {
+            continue;
+        }
+        let Some(entity) = f.entity(value) else {
+            return false;
+        };
+        if entity.ty != EntityType::Value(target) {
+            return false;
+        }
+        match entity.definition {
+            Definition::InstructionResult { instruction, .. } => {
+                let Some(instruction) = f.instruction(instruction) else {
+                    return false;
+                };
+                match instruction.operation {
+                    Operation::Copy { source } => pending.push(EntityId::Value(source)),
+                    Operation::Read {
+                        source: PlaceAccess::Loan(source),
+                    } => {
+                        let source = EntityId::Loan(source);
+                        if f.entity(source).is_none_or(|loan| loan.ty != expected_type)
+                            || !from_same_producer(f, source, expected)
+                        {
+                            return false;
+                        }
+                        reached_expected = true;
+                    }
+                    _ => return false,
+                }
+            }
+            Definition::BlockParameter { block, index } if Some(block) != f.entry_block() => {
+                let predecessors = incoming(f, block);
+                if predecessors.is_empty() {
+                    return false;
+                }
+                for (_, edge) in predecessors {
+                    let Some(input) = edge.arguments.get(index) else {
+                        return false;
+                    };
+                    pending.push(*input);
+                }
+            }
+            _ => return false,
+        }
+    }
+    reached_expected
+}
+
+fn selector_cfg_reaches(f: &crate::ssa::model::Function, start: BlockId, target: BlockId) -> bool {
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pending = vec![start];
+    while let Some(block) = pending.pop() {
+        if block == target {
+            return true;
+        }
+        if visited.insert(block) {
+            pending.extend(
+                f.block(block)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind
+                    .targets(),
+            );
+        }
+    }
+    false
+}

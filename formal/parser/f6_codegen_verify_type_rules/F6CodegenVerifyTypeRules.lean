@@ -20,13 +20,14 @@ inductive MapKeyKind where
   | signedInt32
   | otherMachineInteger
   | structuralComposite
+  | nullableInt32
   | other
   deriving DecidableEq, Repr
 
 def isSupportedMapKey (k : MapKeyKind) : Bool :=
   match k with
   | .stringOwner | .boolean | .char | .signedInt32
-  | .otherMachineInteger | .structuralComposite => true
+  | .otherMachineInteger | .structuralComposite | .nullableInt32 => true
   | .other => false
 
 def requiresMemberCheck (k : MapKeyKind) : Bool :=

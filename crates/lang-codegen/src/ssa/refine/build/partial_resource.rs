@@ -808,6 +808,7 @@ impl Builder<'_, '_> {
         original: Slot,
         span: Span,
     ) -> Result<(), LoweringError> {
+        self.bind_invariant_outer_birth(formed, root, name, value, original, span)?;
         self.bind_mixed_peer_birth(formed, root, name, value, original, span)?;
         let Some(proof) = self
             .inputs

@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1061 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1056 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1338,8 +1338,26 @@
 - [SPEC-1247](1247-v1-boolean-elvis-field-projections.md)：布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影
 - [SPEC-1248](1248-v1-boolean-elvis-nested-checked-elvis.md)：布尔比较 Elvis 回退准入嵌套受检标量 Elvis
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
-- [SPEC-1281](1281-inout-mutable-list-mutating-ops.md)：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
-- [SPEC-1282](1282-mutable-list-field-mutating-ops.md)：可变字段接收者的 `MutableList<T>` 变更方法支持
-- [SPEC-1283](1283-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
-- [SPEC-1284](1284-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
-- [SPEC-1285](1285-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
+- [SPEC-1262](1262-v1-n02-string-when-concat-candidates.md)：String `when` 非字面量 `+` 拼接候选准入
+- [SPEC-1263](1263-v1-n02-string-when-local-val-candidates.md)：String `when` 局部 `val` 候选准入
+- [SPEC-1264](1264-v1-n02-string-when-if-when-candidates.md)：String `when` 的 `if`/`when` 表达式候选准入
+- [SPEC-1265](1265-v1-n02-string-when-elvis-candidates.md)：String `when` 的 Elvis 候选准入
+- [SPEC-1266](1266-v1-n02-string-when-diverging-candidates.md)：String `when` 直接 diverging 候选准入
+- [SPEC-1267](1267-v1-n08-inout-receiver-prefix-string-propagation.md)：`inout` 接收者与前缀 `String` 借用实参配合后缀 `?` 传播
+- [SPEC-1268](1268-v1-l1-enum-nullable-range-equality.md)：Copyable 枚举载荷与内联值类字段支持可空 `IntRange?` / `LongRange?` 构造与相等性
+- [SPEC-1269](1269-v1-l1-enum-nested-value-class-equality.md)：Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性
+- [SPEC-1270](1270-v1-l1-enum-generic-value-class-equality.md)：Copyable 枚举载荷支持封闭泛型值类构造与直接相等性
+- [SPEC-1271](1271-v1-l1-enum-nullable-value-class-equality.md)：Copyable 枚举载荷与内联值类字段支持可空值类构造与直接相等性
+- [SPEC-1272](1272-v1-l1-enum-nullable-range-equatable-bound.md)：Copyable 枚举载荷与内联值类字段的可空 Range 满足 Equatable 上界
+- [SPEC-1273](1273-v1-l1-enum-nested-nullable-value-class-equatable-bound.md)：Copyable 枚举载荷中的嵌套与可空非泛型值类满足 Equatable 上界
+- [SPEC-1274](1274-v1-l1-enum-generic-value-class-equatable-bound.md)：Copyable 枚举载荷中的封闭泛型值类满足 Equatable 上界
+- [SPEC-1275](1275-v1-l1-embedded-enum-range-equatable-bound.md)：值类内嵌 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
+- [SPEC-1276](1276-v1-l1-generic-enum-range-equatable-bound.md)：闭合泛型 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
+- [SPEC-1277](1277-v1-l1-generic-enum-value-class-payload-equatable.md)：闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界
+- [SPEC-1278](1278-v1-l1-move-value-class-string-equality.md)：含 `String` 字段的 MoveOnly `value class` 支持直接 `==`/`!=`
+- [SPEC-1279](1279-v1-l1-move-enum-string-equality.md)：含 `String` 载荷的 MoveOnly `enum class` 支持直接 `==`/`!=`
+- [SPEC-1295](1295-inout-mutable-list-mutating-ops.md)：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
+- [SPEC-1296](1296-mutable-list-field-mutating-ops.md)：可变字段接收者的 `MutableList<T>` 变更方法支持
+- [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
+- [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
+- [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持

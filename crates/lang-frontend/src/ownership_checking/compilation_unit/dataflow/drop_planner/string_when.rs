@@ -11,35 +11,13 @@ enum StringWhenCandidate {
     Literal(ExpressionId),
     Borrowed(ExpressionId),
     Null(ExpressionId),
+    Diverging(ExpressionId),
 }
 
 /// Source-order (entry, alternative, normalized candidate) inventory.
 type StringWhenCandidates = Vec<(usize, usize, StringWhenCandidate)>;
 
 impl DropPlanner<'_, '_> {
-    fn is_plain_string_literal_concat(
-        &self,
-        id: ExpressionId,
-    ) -> Result<bool, OwnershipCheckingError> {
-        let id = self.ungroup_string_when(id)?;
-        let node = self.checker.parsed.ast().expressions().get(id)?;
-        match node.payload() {
-            Expression::String { parts } => Ok(self.is_string_expression(id)
-                && self.is_move_only_temporary(id)
-                && parts.iter().all(|part| matches!(part, StringPart::Text(_)))),
-            Expression::Binary {
-                operator: crate::parser::BinaryOperator::Add,
-                left,
-                right,
-                ..
-            } => Ok(self.is_string_expression(id)
-                && self.is_move_only_temporary(id)
-                && self.is_plain_string_literal_concat(*left)?
-                && self.is_plain_string_literal_concat(*right)?),
-            _ => Ok(false),
-        }
-    }
-
     fn ungroup_string_when(
         &self,
         mut id: ExpressionId,
@@ -98,13 +76,17 @@ impl DropPlanner<'_, '_> {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
-                        if self.is_string_expression(candidate)
+                        if !self.checker.is_constant_use(candidate)
+                            && self.is_string_expression(candidate)
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
-                            && self.checker.symbol_kind(symbol)
+                            && ((self.checker.symbol_kind(symbol)
                                 == Some(SymbolKind::ValueParameter)
-                            && self.checker.bindings.get(&symbol).is_some_and(|binding| {
-                                binding.kind() == OwnershipBindingKind::Shared
-                            })
+                                && self.checker.bindings.get(&symbol).is_some_and(
+                                    |binding| binding.kind() == OwnershipBindingKind::Shared,
+                                ))
+                                || (self.checker.symbol_kind(symbol)
+                                    == Some(SymbolKind::Variable)
+                                    && !self.checker.bindings.contains_key(&symbol)))
                             && self
                                 .checker
                                 .typed
@@ -113,20 +95,31 @@ impl DropPlanner<'_, '_> {
                     {
                         StringWhenCandidate::Borrowed(candidate)
                     }
-                    Expression::String { .. } | Expression::Call { .. }
-                        if self.is_string_expression(candidate)
-                            && self.is_move_only_temporary(candidate)
-                            && self.checker.typed.expression_falls_through(
-                                self.checker.unit_expression(candidate),
-                            ) != Some(false) =>
+                    Expression::String { .. }
+                    | Expression::Call { .. }
+                    | Expression::If { .. }
+                    | Expression::When { .. }
+                    | Expression::Binary {
+                        operator:
+                            crate::parser::BinaryOperator::Add | crate::parser::BinaryOperator::Elvis,
+                        ..
+                    } if self.is_string_expression(candidate)
+                        && self.is_move_only_temporary(candidate)
+                        && self
+                            .checker
+                            .typed
+                            .expression_falls_through(self.checker.unit_expression(candidate))
+                            != Some(false) =>
                     {
                         StringWhenCandidate::Literal(candidate)
                     }
-                    Expression::Binary {
-                        operator: crate::parser::BinaryOperator::Add,
-                        ..
-                    } if self.is_plain_string_literal_concat(candidate)? => {
-                        StringWhenCandidate::Literal(candidate)
+                    _ if self
+                        .checker
+                        .typed
+                        .expression_falls_through(self.checker.unit_expression(candidate))
+                        == Some(false) =>
+                    {
+                        StringWhenCandidate::Diverging(candidate)
                     }
                     _ => return Ok(None),
                 };
@@ -238,6 +231,10 @@ impl DropPlanner<'_, '_> {
                             break;
                         }
                     }
+                    StringWhenCandidate::Diverging(candidate) => {
+                        let _ = self.expression(candidate, DropExpressionUse::Read, &mut input)?;
+                        break;
+                    }
                 }
                 let mut selected = input.clone();
                 let live = self.liveness.when_entry_live_in[&(id.index(), entry_index)].clone();
@@ -341,7 +338,12 @@ impl DropPlanner<'_, '_> {
         state: &ValueState,
     ) -> Result<Vec<PlannerDropFact>, OwnershipCheckingError> {
         let mut required = Vec::new();
+        let mut diverged = false;
         for &(entry, alternative, candidate) in candidates {
+            if matches!(candidate, StringWhenCandidate::Diverging(_)) {
+                diverged = true;
+                break;
+            }
             if let StringWhenCandidate::Literal(candidate) = candidate {
                 required.push(PlannerDropFact::new(
                     PlannerDropPoint::WhenComparisonCompleted {
@@ -372,26 +374,28 @@ impl DropPlanner<'_, '_> {
                 required.push(fact);
             }
         }
-        let live = entries
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| entry.else_span.is_some())
-            .and_then(|(entry, _)| {
-                self.liveness
-                    .when_entry_live_in
-                    .get(&(control.index(), entry))
-            })
-            .unwrap_or(&self.liveness.expression_after[control.index()]);
-        let point = candidates.last().map_or(
-            PlannerDropPoint::AfterExpression(subject_expression),
-            |&(entry, alternative, _)| PlannerDropPoint::WhenAlternativeNoMatch {
-                control,
-                entry,
-                alternative,
-            },
-        );
-        if let Some(fact) = self.required_string_when_subject(point, subject, live, state) {
-            required.push(fact);
+        if !diverged {
+            let live = entries
+                .iter()
+                .enumerate()
+                .find(|(_, entry)| entry.else_span.is_some())
+                .and_then(|(entry, _)| {
+                    self.liveness
+                        .when_entry_live_in
+                        .get(&(control.index(), entry))
+                })
+                .unwrap_or(&self.liveness.expression_after[control.index()]);
+            let point = candidates.last().map_or(
+                PlannerDropPoint::AfterExpression(subject_expression),
+                |&(entry, alternative, _)| PlannerDropPoint::WhenAlternativeNoMatch {
+                    control,
+                    entry,
+                    alternative,
+                },
+            );
+            if let Some(fact) = self.required_string_when_subject(point, subject, live, state) {
+                required.push(fact);
+            }
         }
         Ok(required)
     }

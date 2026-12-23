@@ -197,3 +197,44 @@ fn loop_order_quiet_exits_exact_single_condition_predecessor_contract() {
         assert_eq!(exits, vec![(1, None)]);
     }
 }
+
+/// 证明嵌套自然循环的包含关系：在 5 块嵌套循环图（`0 -> 1(outer) -> 2(inner) -> 3(inner_body) -> 2`，
+/// `2 -> 4(outer_latch) -> 1`，可选 `3 -> 4` 跳出内层回外层）中，内层自然循环恒为外层自然循环的真子集，
+/// 且外层 preheader `0` 恒被两者排除。
+#[kani::proof]
+#[kani::unwind(7)]
+fn loop_order_natural_loop_nested_inner_is_subset_of_outer() {
+    use super::natural_loop;
+
+    let inner_breaks_to_latch: bool = kani::any();
+    let preds: [Vec<usize>; 5] = if inner_breaks_to_latch {
+        [
+            vec![],     // 0: preheader
+            vec![0, 4], // 1: outer header
+            vec![1, 3], // 2: inner header
+            vec![2],    // 3: inner body
+            vec![2, 3], // 4: outer latch
+        ]
+    } else {
+        [
+            vec![],     // 0: preheader
+            vec![0, 4], // 1: outer header
+            vec![1, 3], // 2: inner header
+            vec![2],    // 3: inner body
+            vec![2],    // 4: outer latch
+        ]
+    };
+
+    let outer = natural_loop(&preds, 4, 1);
+    let inner = natural_loop(&preds, 3, 2);
+
+    assert!(!outer[0] && !inner[0]);
+    assert!(outer[1] && !inner[1]);
+    assert!(outer[4] && !inner[4]);
+    assert!(!inner[2] || outer[2]);
+    assert!(!inner[3] || outer[3]);
+
+    std::mem::forget(outer);
+    std::mem::forget(inner);
+    std::mem::forget(preds);
+}

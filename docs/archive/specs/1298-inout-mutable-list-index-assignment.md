@@ -1,4 +1,4 @@
-# SPEC-1284：`inout MutableList<T>` 元素赋值与复合赋值支持
+# SPEC-1298：`inout MutableList<T>` 元素赋值与复合赋值支持
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `inout MutableList<T>` 的 `xs[i] = v` / `xs[i] += d` 时 · **唯一真源**：本片范围与实测结果
 

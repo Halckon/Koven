@@ -803,7 +803,9 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             match kind {
                 super::model::MutableListMutationKind::Clear => "container.clear_inout",
                 super::model::MutableListMutationKind::RemoveAt => "container.remove_at_inout",
-                super::model::MutableListMutationKind::RemoveFirst => "container.remove_first_inout",
+                super::model::MutableListMutationKind::RemoveFirst => {
+                    "container.remove_first_inout"
+                }
                 super::model::MutableListMutationKind::RemoveLast => "container.remove_last_inout",
                 super::model::MutableListMutationKind::InsertAt => "container.insert_at_inout",
             },

@@ -1,4 +1,4 @@
-# SPEC-1283：可变字段接收者的 `MutableList<T>.add` 支持
+# SPEC-1297：可变字段接收者的 `MutableList<T>.add` 支持
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `h.xs.add(v)` / `outer.inner.xs.add(v)` 的 `MutableList<T>.add` 时 · **唯一真源**：本片范围与实测结果
 

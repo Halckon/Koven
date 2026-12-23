@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::UnitSymbolId,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{ConstructionRootKind, LoanKind, RcOwnershipEffectKind},
     parser::{Expression, WhenCondition, WhenEntry},
     type_checking::{
@@ -286,7 +286,12 @@ impl Checker<'_, '_> {
         entries: &[WhenEntry],
     ) -> bool {
         self.migrated = true;
-        let Some(subject_type) = self.expression_type(subject) else {
+        let Some(subject_type) = self
+            .inputs
+            .owned_active_enum_when_subject(subject)
+            .map(|(root, _)| root)
+            .or_else(|| self.expression_type(subject))
+        else {
             return false;
         };
         let copy_enum = self.enum_type(subject_type);
@@ -519,7 +524,13 @@ impl Checker<'_, '_> {
                 None | Some(ParameterMode::Value)
             )
             || self.symbol_type(symbol) != Some(subject_type)
-            || !self.expression(subject)
+            || !(if self.inputs.owned_active_enum_when_subject(subject)
+                == Some((subject_type, symbol))
+            {
+                self.plain(subject) && self.name(subject)
+            } else {
+                self.expression(subject)
+            })
         {
             return false;
         }
@@ -605,28 +616,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn is_plain_string_literal_concat(&self, expression: ExpressionId) -> bool {
-        let expression = self.ungrouped(expression);
-        let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
-            return false;
-        };
-        match node.payload() {
-            Expression::String { parts } => parts
-                .iter()
-                .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))),
-            Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add,
-                left,
-                right,
-                ..
-            } => {
-                self.is_plain_string_literal_concat(*left)
-                    && self.is_plain_string_literal_concat(*right)
-            }
-            _ => false,
-        }
-    }
-
     fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
         let expression = self.ungrouped(expression);
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
@@ -634,26 +623,67 @@ impl Checker<'_, '_> {
         };
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
-            // Only declared shared parameters have the comparison lifetime checked here.
+            // Declared shared parameters and owned local String bindings can be borrowed
+            // directly for the duration of the comparison.
             Expression::Name => {
                 self.inputs.function_item.is_some()
-                    && self.borrowed_string_name(expression)
-                    && self.reference(expression).is_some_and(|symbol| {
-                        self.inputs.parameters.contains(&symbol)
-                            && self.inputs.typed.symbol_type(symbol)
-                                == self.inputs.typed.types().builtin(BuiltinType::String)
-                    })
+                    && ((self.borrowed_string_name(expression)
+                        && self.reference(expression).is_some_and(|symbol| {
+                            self.inputs.parameters.contains(&symbol)
+                                && self.inputs.typed.symbol_type(symbol)
+                                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                        }))
+                        || (self
+                            .inputs
+                            .typed
+                            .non_null_use(self.id(expression))
+                            .is_none()
+                            && self.reference(expression).is_some_and(|symbol| {
+                                symbol.source_unit() == self.inputs.source_unit
+                                    && self
+                                        .inputs
+                                        .names
+                                        .names()
+                                        .source_units()
+                                        .get(symbol.source_unit().index())
+                                        .and_then(|unit| {
+                                            unit.resolution().symbols().get(symbol.symbol().index())
+                                        })
+                                        .is_some_and(|declared| {
+                                            declared.kind() == SymbolKind::Variable
+                                        })
+                                    && self
+                                        .inputs
+                                        .owned
+                                        .formed_owned_locals()
+                                        .binary_search(&symbol)
+                                        .is_ok()
+                                    && self.inputs.typed.symbol_type(symbol)
+                                        == self.inputs.typed.types().builtin(BuiltinType::String)
+                            })))
             }
             Expression::String { .. } => self.expression(expression),
-            Expression::Call { .. } => {
+            Expression::Call { .. }
+            | Expression::If { .. }
+            | Expression::When { .. }
+            | Expression::Binary {
+                operator:
+                    lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Elvis,
+                ..
+            } => {
                 self.expression_type(expression)
                     == self.inputs.typed.types().builtin(BuiltinType::String)
                     && self.expression(expression)
             }
-            Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add,
-                ..
-            } => self.is_plain_string_literal_concat(expression) && self.expression(expression),
+            _ if self
+                .inputs
+                .typed
+                .expression_falls_through(self.id(expression))
+                == Some(false) =>
+            {
+                self.expression(expression)
+            }
             _ => false,
         }
     }

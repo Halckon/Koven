@@ -30,7 +30,7 @@ impl<'a> Selection<'a> {
         final_types: &'a UnitFinalTypeReceipt,
         proof: &'a MixedLoopCleanupProof,
     ) -> Option<Self> {
-        let plan = proof.validated_plan(typed, final_types, owned)?;
+        let plan = proof.validated_plan_with_invariant_outer(typed, final_types, owned)?;
         if plan.retained_callback.is_some() != scoped.is_some()
             || scoped.is_some_and(|pair| !pair.matches(owned, proof))
         {
@@ -98,7 +98,7 @@ impl<'a> Selection<'a> {
             || !self.proof.matches_ownership(self.owned)
             || self
                 .proof
-                .for_site(typed, self.final_types, self.caller, root, jump)
+                .for_site_with_invariant_outer(typed, self.final_types, self.caller, root, jump)
                 .is_none()
         {
             return Err(LoweringError {

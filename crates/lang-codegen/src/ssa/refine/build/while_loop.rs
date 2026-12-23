@@ -41,6 +41,7 @@ impl Builder<'_, '_> {
         let body_block = self.body.block();
         let finished = self.body.block();
         let exit = self.body.block();
+        self.begin_invariant_outer_loop(statement, [header, body_block, finished, exit], span)?;
         self.arm_loop_begin(
             statement,
             [self.current(span)?, header, body_block, finished, exit],
@@ -204,6 +205,7 @@ impl Builder<'_, '_> {
             self.owner_false_edge(statement, exit, span)?;
             self.goto(exit, span)?;
         }
+        self.finish_invariant_outer_loop(statement, span)?;
         if !self.body.blocks[exit.0].has_predecessor {
             self.unreachable_drop_points.push(exit_point);
             return Ok(Lowered::Diverged);

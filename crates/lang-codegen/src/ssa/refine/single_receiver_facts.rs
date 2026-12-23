@@ -193,11 +193,21 @@ impl SingleReceiverFacts {
             unique_rows(ends.iter().map(|end| (end.receiver().call(), end.point())))
         });
         let end = ends.get((*index.get(&(call, exit))?)?)?;
+        let receiver = end.receiver();
+        let normal_ok = match receiver.kind() {
+            UnitReceiverOwnershipKind::SharedLoan => {
+                self.unique_call_return_end(owned, call)?.receiver() == receiver
+            }
+            UnitReceiverOwnershipKind::ExclusiveLoan => {
+                receiver.is_receiver_reservation() && receiver.activation_point() == Some(call)
+            }
+            _ => false,
+        };
         (end.point() == exit
             && end.preceding_drops() == 0
-            && self.receiver(owned, call)? == end.receiver()
-            && self.unique_call_return_end(owned, call)?.receiver() == end.receiver())
-        .then_some(end)
+            && self.receiver(owned, call)? == receiver
+            && normal_ok)
+            .then_some(end)
     }
 
     pub(super) fn binding<'a>(

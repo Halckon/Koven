@@ -1,5 +1,8 @@
 //! Prove an adjacent conditional formation, optional alias move, and terminal call.
 mod nested_choice;
+mod retained;
+mod views;
+pub(in crate::ownership_checking::compilation_unit) use retained::RetainedSite;
 mod owned;
 pub(super) mod previous_pick;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::NestedWitness;
@@ -54,6 +57,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
     pub(in crate::ownership_checking::compilation_unit) initial: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) chosen: UnitSymbolId,
     pub(in crate::ownership_checking::compilation_unit) arms: [Identity; 2],
+    pub(in crate::ownership_checking::compilation_unit) retained: Option<RetainedSite>,
     capture: CapturePolicy,
 }
 
@@ -68,6 +72,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Witness {
     pub(in crate::ownership_checking::compilation_unit) site: Site,
     pub(super) loans: [ActiveLoan; 2],
     pub(super) view: Option<UnitLoanFact>,
+    pub(super) retained_scalar: Option<UnitLoanFact>,
 }
 
 pub(super) struct Scope {
@@ -82,6 +87,8 @@ pub(super) struct Scope {
     diagnostics: usize,
     view: Option<UnitLoanFact>,
     view_ended: bool,
+    scalar: Option<UnitLoanFact>,
+    scalar_ended: bool,
 }
 
 #[derive(Default)]
@@ -153,7 +160,10 @@ impl Checker<'_> {
         if self.conditional_alias.current.is_some() || self.conditional_alias.nested.active() {
             return false;
         }
-        let Some(site) = self.conditional_alias_site(scope_id, elements) else {
+        let Some(site) = self
+            .conditional_alias_site(scope_id, elements)
+            .or_else(|| self.retained_alias_site(scope_id, elements))
+        else {
             return self.enter_nested_callable_choice(scope_id, elements);
         };
         self.conditional_alias.current = Some(Box::new(Scope {
@@ -168,6 +178,8 @@ impl Checker<'_> {
             diagnostics: self.diagnostics.len(),
             view: None,
             view_ended: false,
+            scalar: None,
+            scalar_ended: false,
         }));
         true
     }
@@ -196,6 +208,8 @@ impl Checker<'_> {
             diagnostics,
             view,
             view_ended,
+            scalar,
+            scalar_ended,
         } = *scope;
         if site.capture == CapturePolicy::Owned {
             let idle_verified = site.idle_provider.is_some() == prefix_completed;
@@ -220,6 +234,7 @@ impl Checker<'_> {
                 && retired
                 && site.when_condition.is_some() == when_split_seen
                 && site.view_operand.is_some() == view_ended
+                && site.retained.is_some() == scalar_ended
                 && diagnostics == self.diagnostics.len()
                 && observed_statements
                     == 2 + usize::from(site.alias.is_some()) + usize::from(site.prefix.is_some())
@@ -231,6 +246,7 @@ impl Checker<'_> {
                 site: site.clone(),
                 loans: [left, right],
                 view,
+                retained_scalar: scalar,
             })
         })();
         self.conditional_alias
@@ -371,7 +387,16 @@ impl Checker<'_> {
                     && scope.retains_arms(state)
                     && scope.binding_is_pair(state, scope.site.chosen)
             }
-            _ => scope.retired && !state.closures.contains_key(&scope.site.chosen),
+            _ => {
+                scope.retired
+                    && !state.closures.contains_key(&scope.site.chosen)
+                    && (scope.site.retained.is_none()
+                        || scope
+                            .site
+                            .arms
+                            .iter()
+                            .all(|arm| !state.moved.contains_key(&arm.source)))
+            }
         };
         scope.invalid |= !accepted || flows.breaks.is_some() || flows.continues.is_some();
         scope.observed_statements += 1;
@@ -394,62 +419,6 @@ impl Checker<'_> {
             });
         scope.invalid |= !preserved || scope.prefix_completed;
         scope.prefix_completed = !scope.invalid;
-    }
-
-    pub(super) fn observe_alias_view_fact(&mut self, loan: &UnitLoanFact) {
-        let Some(scope) = self.conditional_alias.current.as_mut() else {
-            return;
-        };
-        if scope.site.call == loan.call() && scope.site.view_operand == Some(loan.argument()) {
-            if loan.kind() != LoanKind::Shared
-                || !matches!(loan.target(), UnitLoanTarget::Place(place)
-                    if place.is_root() && place.root() == scope.site.chosen)
-            {
-                scope.invalid = true;
-            } else {
-                scope.invalid |= scope.view.replace(loan.clone()).is_some();
-            }
-        }
-    }
-
-    pub(super) fn alias_view_at_dispatch(
-        &self,
-        call: UnitExpressionId,
-        state: &State,
-    ) -> Option<ActiveLoan> {
-        let scope = self.conditional_alias.current.as_ref()?;
-        let fact = scope.view.as_ref()?;
-        if scope.site.call != call
-            || scope.invalid
-            || scope.observed_statements != 1 + usize::from(scope.site.alias.is_some())
-            || !scope.binding_is_pair(state, scope.site.chosen)
-            || scope.live_pair(state).is_none()
-        {
-            return None;
-        }
-        let mut exact = state.loans.iter().filter(|loan| loan.owner == ActiveLoanOwner::Call(call)
-            && !loan.reserved && loan.kind == LoanKind::Shared && loan.origin == fact.begin_span()
-            && matches!((&loan.target, fact.target()), (ActiveLoanTarget::Place(place), UnitLoanTarget::Place(actual)) if place == actual));
-        let active = exact.next()?;
-        exact.next().is_none().then(|| active.clone())
-    }
-
-    pub(super) fn close_alias_view(
-        &mut self,
-        call: UnitExpressionId,
-        before: Option<ActiveLoan>,
-        state: &State,
-    ) {
-        let Some(scope) = self
-            .conditional_alias
-            .current
-            .as_mut()
-            .filter(|scope| scope.site.call == call && scope.site.view_operand.is_some())
-        else {
-            return;
-        };
-        scope.invalid |= scope.view_ended;
-        scope.view_ended = before.is_some_and(|actual| !state.loans.contains(&actual));
     }
 
     pub(super) fn start_conditional_alias_retirement(
@@ -936,6 +905,7 @@ impl Checker<'_> {
             initial,
             chosen,
             arms,
+            retained: None,
             capture,
         })
     }

@@ -805,8 +805,6 @@ impl Builder<'_, '_> {
         Ok(Lowered::Unit)
     }
 
-
-
     /// The borrowed `this` of a receiver function, read through its loan (`this.size`).
     pub(super) fn this_receiver_loan(
         &self,

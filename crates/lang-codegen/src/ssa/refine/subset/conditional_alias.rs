@@ -3,6 +3,50 @@ use super::*;
 use lang_frontend::type_checking::UnitStatementId;
 
 impl Checker<'_, '_> {
+    pub(super) fn retained_alias_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(proof) = self.inputs.owned.retained_alias_cleanup(scope).cloned() else {
+            return false;
+        };
+        let Some(shape) =
+            super::super::conditional_alias::retained_shape(self.inputs, scope, elements, &proof)
+        else {
+            return false;
+        };
+        for statement in proof.prelude() {
+            if !self.statement(statement.statement()) {
+                return false;
+            }
+        }
+        for ((_, holder), (formation, root)) in proof.preformed().into_iter().zip(proof.arms()) {
+            if self.shared_capture_bindings.get(&holder) != Some(&formation)
+                || !self.known.contains(&root)
+            {
+                return false;
+            }
+        }
+        let ok = self.expression(shape.condition)
+            && proof
+                .between()
+                .iter()
+                .all(|statement| self.statement(statement.statement()))
+            && self.expression(shape.scalar)
+            && self.reference(shape.callback) == Some(proof.bindings().1)
+            && self.call(
+                proof.points().1.expression(),
+                &[shape.scalar, shape.callback],
+            )
+            && proof
+                .suffix()
+                .iter()
+                .all(|statement| self.statement(statement.statement()));
+        self.migrated |= ok;
+        ok
+    }
+
     pub(super) fn previous_choice_scope(
         &mut self,
         scope: UnitStatementId,

@@ -19,6 +19,7 @@ pub(super) enum ValueEquality {
     Always,
     Scalar,
     Range,
+    String,
     Nullable(UnitTypeId, Box<ValueEquality>),
     Fields(Vec<(UnitTypeId, ValueEquality)>),
     Enum(UnitTypeId, Vec<EnumCaseEquality>),
@@ -67,6 +68,130 @@ impl ValueEquality {
             return None;
         }
         Self::for_type(inputs, left, &mut BTreeSet::new())
+    }
+
+    /// Equality plan for a MoveOnly `value class` or `enum class` that owns `String` fields/payloads.
+    pub(super) fn move_value_class(
+        inputs: &RefineInputs<'_>,
+        left: UnitTypeId,
+        right: UnitTypeId,
+    ) -> Option<Self> {
+        let storage = |ty| match inputs.typed.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => inputs.concrete(*root).unwrap_or(*root),
+            _ => ty,
+        };
+        let left = storage(left);
+        let right = storage(right);
+        let typed = inputs.typed;
+        let types = typed.types();
+        if left != right && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
+            return None;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = types.get(left)?
+        else {
+            return None;
+        };
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        if typed.copyability(left) == Copyability::Copyable {
+            return None;
+        }
+        let mut active = BTreeSet::new();
+        let plan = match nominal.kind() {
+            NominalKind::ValueClass => {
+                active.insert(left);
+                let fields = resolve_nominal_runtime_field_types(typed, left, nominal, arguments)
+                    .ok()?
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_move_field(inputs, field, &mut active)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                Self::Fields(fields)
+            }
+            NominalKind::EnumClass => Self::inline_move_enum(inputs, left, nominal, &mut active)?,
+            _ => return None,
+        };
+        plan.uses_loans().then_some(plan)
+    }
+
+    fn inline_move_enum(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        nominal: &UnitNominalSignature,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        if typed.copyability(ty) == Copyability::Copyable || !active.insert(ty) {
+            return None;
+        }
+        let payloads = resolve_enum_runtime_payload_types(typed, ty, inputs.span).ok()?;
+        let cases = nominal
+            .enum_cases()
+            .iter()
+            .zip(payloads)
+            .map(|(case, fields)| {
+                let fields = fields
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_move_field(inputs, field, active)?)))
+                    .collect::<Option<_>>()?;
+                Some(EnumCaseEquality {
+                    case: case.type_symbol(),
+                    fields,
+                })
+            })
+            .collect::<Option<_>>()?;
+        active.remove(&ty);
+        Some(Self::Enum(ty, cases))
+    }
+
+    fn for_move_field(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        match typed.types().get(ty)? {
+            UnitTypeKind::Builtin(BuiltinType::String) => Some(Self::String),
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } if typed.copyability(ty) != Copyability::Copyable => {
+                let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                match nominal.kind() {
+                    NominalKind::ValueClass => {
+                        if !active.insert(ty) {
+                            return None;
+                        }
+                        let fields =
+                            resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+                                .ok()?
+                                .into_iter()
+                                .map(|field| {
+                                    Some((field, Self::for_move_field(inputs, field, active)?))
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                        active.remove(&ty);
+                        Some(Self::Fields(fields))
+                    }
+                    NominalKind::EnumClass => Self::inline_move_enum(inputs, ty, nominal, active),
+                    _ => None,
+                }
+            }
+            _ => Self::for_type(inputs, ty, active),
+        }
+    }
+
+    pub(super) fn uses_loans(&self) -> bool {
+        match self {
+            Self::String => true,
+            Self::Fields(fields) => fields.iter().any(|(_, plan)| plan.uses_loans()),
+            Self::Nullable(_, plan) => plan.uses_loans(),
+            Self::Enum(_, cases) => cases
+                .iter()
+                .any(|case| case.fields.iter().any(|(_, plan)| plan.uses_loans())),
+            _ => false,
+        }
     }
 
     pub(super) fn requires_discriminant(&self) -> bool {
@@ -192,8 +317,25 @@ impl ValueEquality {
                 .filter(|plan| matches!(plan, Self::Scalar | Self::Range | Self::Always)),
             UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
                 UnitTypeKind::Builtin(builtin) => {
-                    let plan =
-                        Self::builtin(*builtin).filter(|plan| matches!(plan, Self::Scalar))?;
+                    let plan = Self::builtin(*builtin)
+                        .filter(|plan| matches!(plan, Self::Scalar | Self::Range))?;
+                    Some(Self::Nullable(*inner, Box::new(plan)))
+                }
+                UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                } => {
+                    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                    if nominal.kind() != NominalKind::ValueClass {
+                        return None;
+                    }
+                    let plan = Self::enum_value_class(
+                        inputs,
+                        *inner,
+                        nominal,
+                        arguments,
+                        &mut BTreeSet::new(),
+                    )?;
                     Some(Self::Nullable(*inner, Box::new(plan)))
                 }
                 _ => None,
@@ -206,42 +348,78 @@ impl ValueEquality {
                 if nominal.kind() == NominalKind::EnumClass {
                     return Self::inline_enum(inputs, ty, nominal, seen, false);
                 }
-                if nominal.kind() != NominalKind::ValueClass
-                    || !nominal.type_parameters().is_empty()
-                    || !arguments.is_empty()
-                    || typed.copyability(ty) != Copyability::Copyable
-                {
+                if nominal.kind() != NominalKind::ValueClass {
                     return None;
                 }
-                let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
-                    .ok()?
-                    .into_iter()
-                    .map(|field| {
-                        // A nominal enum payload has one inline value-class layer. Unit
-                        // fields lack a first-class LLVM representation in that aggregate.
-                        let plan = match typed.types().get(field)? {
-                            UnitTypeKind::Builtin(builtin) => {
-                                if *builtin == BuiltinType::Unit {
-                                    return None;
-                                }
-                                Self::builtin(*builtin)?
-                            }
-                            UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
-                                UnitTypeKind::Builtin(builtin) => {
-                                    let inner_plan = Self::builtin(*builtin)
-                                        .filter(|plan| matches!(plan, Self::Scalar))?;
-                                    Self::Nullable(*inner, Box::new(inner_plan))
-                                }
-                                _ => return None,
-                            },
-                            _ => return None,
-                        };
-                        Some((field, plan))
-                    })
-                    .collect::<Option<_>>()?;
-                Some(Self::Fields(fields))
+                Self::enum_value_class(inputs, ty, nominal, arguments, &mut BTreeSet::new())
             }
             _ => None,
         }
+    }
+
+    fn enum_value_class(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        nominal: &UnitNominalSignature,
+        arguments: &[UnitTypeId],
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        if arguments.len() != nominal.type_parameters().len()
+            || typed.copyability(ty) != Copyability::Copyable
+            || !active.insert(ty)
+        {
+            return None;
+        }
+        let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+            .ok()?
+            .into_iter()
+            .map(|field| {
+                // A nominal enum payload supports inline value-class layers. Unit
+                // fields lack a first-class LLVM representation in that aggregate.
+                let plan = match typed.types().get(field)? {
+                    UnitTypeKind::Builtin(builtin) => {
+                        if *builtin == BuiltinType::Unit {
+                            return None;
+                        }
+                        Self::builtin(*builtin)?
+                    }
+                    UnitTypeKind::Nullable(inner) => match typed.types().get(*inner)? {
+                        UnitTypeKind::Builtin(builtin) => {
+                            let inner_plan = Self::builtin(*builtin)
+                                .filter(|plan| matches!(plan, Self::Scalar | Self::Range))?;
+                            Self::Nullable(*inner, Box::new(inner_plan))
+                        }
+                        UnitTypeKind::Nominal {
+                            declaration,
+                            arguments,
+                        } => {
+                            let nested = typed.signatures().declaration(*declaration)?.nominal()?;
+                            if nested.kind() != NominalKind::ValueClass {
+                                return None;
+                            }
+                            let inner_plan =
+                                Self::enum_value_class(inputs, *inner, nested, arguments, active)?;
+                            Self::Nullable(*inner, Box::new(inner_plan))
+                        }
+                        _ => return None,
+                    },
+                    UnitTypeKind::Nominal {
+                        declaration,
+                        arguments,
+                    } => {
+                        let nested = typed.signatures().declaration(*declaration)?.nominal()?;
+                        if nested.kind() != NominalKind::ValueClass {
+                            return None;
+                        }
+                        Self::enum_value_class(inputs, field, nested, arguments, active)?
+                    }
+                    _ => return None,
+                };
+                Some((field, plan))
+            })
+            .collect::<Option<_>>();
+        active.remove(&ty);
+        fields.map(Self::Fields)
     }
 }

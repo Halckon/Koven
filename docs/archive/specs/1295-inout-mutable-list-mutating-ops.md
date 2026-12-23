@@ -1,4 +1,4 @@
-# SPEC-1281：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
+# SPEC-1295：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `inout MutableList<T>` 变更方法 SSA/LLVM lowering 时 · **唯一真源**：本片范围与实测结果
 

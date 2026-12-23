@@ -460,7 +460,8 @@ pub(super) fn container_mutate_inout_contract(
     else {
         return false;
     };
-    let int_ok = |idx: ValueId| value_type(function, idx).is_some_and(|ty| is_koven_int(module, ty));
+    let int_ok =
+        |idx: ValueId| value_type(function, idx).is_some_and(|ty| is_koven_int(module, ty));
     match (kind, index, element) {
         (K::Clear, None, None) => results.is_empty(),
         (K::RemoveAt, Some(idx), None) => int_ok(idx) && results == [EntityType::Value(elem_ty)],

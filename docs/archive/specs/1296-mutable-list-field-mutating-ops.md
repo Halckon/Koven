@@ -1,4 +1,4 @@
-# SPEC-1282：可变字段接收者的 `MutableList<T>` 变更方法支持
+# SPEC-1296：可变字段接收者的 `MutableList<T>` 变更方法支持
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `h.xs.*` / `this.xs.*` / `outer.inner.xs.*` 的 `MutableList<T>` 变更方法时 · **唯一真源**：本片范围与实测结果
 

@@ -8,7 +8,7 @@ use lang_frontend::{
     },
     parser::Expression,
     type_checking::{
-        BuiltinType, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
+        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
         UnitExpressionId, UnitTypeKind,
     },
@@ -105,6 +105,89 @@ impl RefineInputs<'_> {
                 .iter()
                 .any(|field| field.symbol() == projection.field()))
         .then_some(())
+    }
+
+    /// A completed built-in String interpolation reads the selected field of a
+    /// named, formed MoveOnly enum local without taking the case payload.
+    pub(super) fn interpolated_owned_enum_string_payload(
+        &self,
+        operand: UnitExpressionId,
+    ) -> Option<UnitAggregateProjectionDescriptor> {
+        if operand.source_unit() != self.source_unit
+            || self.owned.interpolation_operand_completes(operand) != Some(true)
+        {
+            return None;
+        }
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let arg = UnitExpressionId::new(self.source_unit, ungroup(operand.expression())?);
+        let projection = self.typed.aggregate_projection(arg)?;
+        let ty = self.concrete(projection.ty())?;
+        if projection.expression() != arg
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || self.concrete(self.typed.expression_type(arg)?) != Some(ty)
+            || self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        {
+            return None;
+        }
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if receiver.source_unit() != self.source_unit {
+            return None;
+        }
+        let UnitTypeKind::EnumCase { root, case } = self
+            .typed
+            .types()
+            .get(self.typed.expression_type(receiver)?)?
+        else {
+            return None;
+        };
+        let carrier = self.concrete(*root)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(carrier)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty() || self.typed.copyability(carrier) != Copyability::MoveOnly {
+            return None;
+        }
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        if nominal.kind() != NominalKind::EnumClass
+            || !nominal.enum_cases().iter().any(|variant| {
+                variant.type_symbol() == *case
+                    && variant.payloads().iter().any(|field| {
+                        field.symbol() == projection.field()
+                            && self.concrete(field.ty()) == Some(ty)
+                    })
+            })
+        {
+            return None;
+        }
+        let root = ungroup(receiver.expression())?;
+        let root_id = UnitExpressionId::new(self.source_unit, root);
+        if self.typed.non_null_use(receiver).is_some() || self.typed.non_null_use(root_id).is_some()
+        {
+            return None;
+        }
+        let node = self.parsed.ast().expressions().get(root).ok()?;
+        let span = node.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        (matches!(node.payload(), Expression::Name)
+            && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
+            && self
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_ok())
+        .then_some(projection)
     }
 
     /// Matches a sequential provider against a single field of a named, owned Result.Ok.

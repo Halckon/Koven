@@ -858,3 +858,115 @@ fun main(): Unit {
             .any(|i| i.operation == Operation::BorrowEnd { loan: *imported })
     );
 }
+
+#[test]
+fn owned_active_enum_string_interpolation_ends_loan_before_the_named_drop() {
+    const SOURCE: &str = r#"
+enum class Message { Text(text: String), Number(n: Int) }
+fun main(): Unit {
+    val message: Message = Message.Text("payload")
+    when (message) {
+        is Message.Text -> println("owner ${message.text}")
+        is Message.Number -> println("owner ${message.n}")
+    }
+}
+"#;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("owned-enum-string.ko", SOURCE)
+        } else {
+            UnitSource::analyze("owned-enum-string.ko", SOURCE)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let [named] = unit
+            .ownership()
+            .drops()
+            .iter()
+            .filter(|row| {
+                let UnitDropPoint::AfterExpression(id) = row.point() else {
+                    return false;
+                };
+                matches!(row.target(), UnitDropTarget::Named(_))
+                    && unit
+                        .parsed()
+                        .ast()
+                        .expressions()
+                        .get(id.expression())
+                        .is_ok_and(|node| unit.sources().slice(node.span()) == Ok("message.text"))
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("the actual Text-arm last-use owner drop")
+        };
+        let (lowered, routes) =
+            observe_routing(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+        let (program, entry) = lowered.expect("active owned enum field is read through a loan");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let f = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert!(routes.contains(&f.name), "{routes:?}");
+        assert!(
+            !f.instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
+        );
+        let tagged = f
+            .instructions
+            .iter()
+            .find(|i| {
+                matches!(
+                    i.operation,
+                    Operation::TaggedPayloadPlace { variant: 0, .. }
+                )
+            })
+            .expect("the active Text payload place");
+        let Operation::TaggedPayloadPlace { owner, .. } = tagged.operation else {
+            unreachable!()
+        };
+        let [EntityId::Place(payload)] = tagged.results.as_slice() else {
+            panic!("payload place")
+        };
+        let field = f.instructions.iter().find(|i| {
+            matches!(i.operation, Operation::FieldPlace { base, field: 0 } if base == *payload)
+        }).expect("exact Text.text field");
+        let [EntityId::Place(place)] = field.results.as_slice() else {
+            panic!("field place")
+        };
+        let begin = f.instructions.iter().find(|i| {
+            matches!(i.operation, Operation::BorrowBegin { place: p, kind: LoanKind::Shared } if p == *place)
+        }).expect("shared borrow of the active field");
+        let [EntityId::Loan(loan)] = begin.results.as_slice() else {
+            panic!("field loan")
+        };
+        let append = f.instructions.iter().find(|i| {
+            matches!(i.operation, Operation::StringAppend { fragment: EntityId::Loan(fragment), .. } if fragment == *loan)
+        }).expect("append reads through the shared field loan");
+        let end = f
+            .instructions
+            .iter()
+            .find(|i| i.operation == Operation::BorrowEnd { loan: *loan })
+            .expect("close the field loan");
+        let drop = f
+            .instructions
+            .iter()
+            .find(|i| {
+                i.operation == Operation::Drop { owner } && i.origin.span() == named.value_origin()
+            })
+            .expect("drop the same original enum, not an extracted payload");
+        let block = f.block(begin.block).unwrap();
+        let at = |id| {
+            block
+                .instructions
+                .iter()
+                .position(|&actual| actual == id)
+                .unwrap()
+        };
+        assert!(at(tagged.id) < at(field.id) && at(field.id) < at(begin.id));
+        assert!(at(begin.id) < at(append.id) && at(append.id) < at(end.id));
+        assert!(at(end.id) < at(drop.id));
+    }
+}

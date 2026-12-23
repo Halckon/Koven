@@ -184,7 +184,7 @@ pub use compilation_unit::{
     UnitComputedCalleeCleanup, UnitConditionalAliasCleanup, UnitGuardedCaptureLayout,
     UnitMapCallbackChoice, UnitNamedCallableArm, UnitNamedCallableCleanup,
     UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup,
-    UnitPreviousPickCleanup, UnitReplacementChoiceCleanup,
+    UnitPreviousPickCleanup, UnitReplacementChoiceCleanup, UnitRetainedConditionalAliasCleanup,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{
@@ -351,7 +351,7 @@ pub(crate) use mixed_loop_cleanup::prepare_final_unit;
 pub use mixed_loop_cleanup::prepare_mixed_loop_cleanup as check_with_mixed_loop_cleanup;
 #[doc(hidden)]
 pub use mixed_loop_cleanup::{
-    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopPeerBirth, MixedLoopPlan,
-    MixedLoopRetainedCallback, MixedLoopSameRoundPeers, MixedLoopTransfer,
+    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopInvariantOuter, MixedLoopPeerBirth,
+    MixedLoopPlan, MixedLoopRetainedCallback, MixedLoopSameRoundPeers, MixedLoopTransfer,
     prepare_mixed_loop_cleanup,
 };

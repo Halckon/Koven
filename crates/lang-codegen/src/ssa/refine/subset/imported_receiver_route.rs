@@ -89,6 +89,8 @@ impl Checker<'_, '_> {
         let mut previous = None;
         let mut used_roots = [false; 2];
         let mut operand_sites = [None::<bool>; 2];
+        let mut saw_named_int = false;
+        let mut saw_complex_operands = false;
         for statement in elements {
             let Statement::Expression { expression } =
                 ast.statements().get(*statement).ok()?.payload()
@@ -136,41 +138,47 @@ impl Checker<'_, '_> {
                     {
                         return None;
                     }
-                    if inputs.parameters.len() == 2 {
-                        let literal = matches!(
-                            ast.expressions().get(argument.value).ok()?.payload(),
-                            Expression::Literal(LiteralKind::Integer(
-                                IntegerLiteralKind::Unsuffixed,
-                            ))
-                        );
-                        // A single named scalar has only one lexical and ABI
-                        // slot. Do not compose it with another operand site,
-                        // and require the evaluated literal and actual dispatch.
-                        if named
-                            && (!literal
-                                || !inputs
-                                    .owned
-                                    .call_argument_completed(self.id(argument.value))
-                                || inputs.owned.call_may_dispatch(id) != Some(true))
-                        {
-                            return None;
-                        }
-                        let composable = literal && !named;
-                        if operand_sites[slot].is_some()
-                            || operand_sites[1 - slot]
-                                .is_some_and(|previous| !previous || !composable)
-                        {
-                            return None;
-                        }
-                        operand_sites[slot] = Some(composable);
-                    } else if named {
+                    let literal = matches!(
+                        ast.expressions().get(argument.value).ok()?.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    );
+                    // One named literal in the sequence is supported only at a
+                    // checked single lexical/formal slot, after actual operand
+                    // completion and with a real dispatch. Its label cannot
+                    // reorder evaluation or change the mapped Value parameter.
+                    if named
+                        && (saw_named_int
+                            || saw_complex_operands
+                            || !literal
+                            || !inputs
+                                .owned
+                                .call_argument_completed(self.id(argument.value))
+                            || inputs.owned.call_may_dispatch(id) != Some(true))
+                    {
                         return None;
+                    }
+                    if saw_named_int && !literal {
+                        return None;
+                    }
+                    saw_named_int |= named;
+                    saw_complex_operands |= !literal;
+                    if inputs.parameters.len() == 2 {
+                        if operand_sites[slot].is_some()
+                            || operand_sites[1 - slot].is_some_and(|previous| !previous || !literal)
+                        {
+                            return None;
+                        }
+                        operand_sites[slot] = Some(literal);
                     }
                 }
                 (raw @ [_, _], mappings @ [_, _])
                     if inputs.parameters.len() == 1
+                        && !saw_named_int
                         && inputs.owned.call_may_dispatch(id) == Some(true)
-                        && self.imported_receiver_scalar_pair(raw, mappings) => {}
+                        && self.imported_receiver_scalar_pair(raw, mappings) =>
+                {
+                    saw_complex_operands = true;
+                }
                 _ => return None,
             }
             if call.aborts()
@@ -230,10 +238,10 @@ impl Checker<'_, '_> {
         &self,
         argument: &CallArgument,
         mapped: &UnitCallArgumentDescriptor,
-        allow_temporary_producer: bool,
+        allow_single_input_producer: bool,
     ) -> bool {
         argument.mode_marker.is_none()
-            && self.imported_receiver_int_operand(argument.value, allow_temporary_producer)
+            && self.imported_receiver_int_operand(argument.value, allow_single_input_producer)
             && mapped.mode() == ParameterMode::Value
             && !mapped.crosses_thread()
             && self.kind(self.c(mapped.parameter_type()))
@@ -278,7 +286,7 @@ impl Checker<'_, '_> {
     fn imported_receiver_int_operand(
         &self,
         value: ExpressionId,
-        allow_temporary_producer: bool,
+        allow_single_input_producer: bool,
     ) -> bool {
         let inputs = self.inputs;
         let ast = inputs.parsed.ast();
@@ -305,9 +313,12 @@ impl Checker<'_, '_> {
                         producer.receiver().is_none()
                             && match (arguments.as_slice(), producer.arguments()) {
                                 ([], []) => true,
-                                ([argument], [mapping]) if allow_temporary_producer => self
-                                    .imported_int_producer_temporary(id, argument, mapping)
-                                    .is_some(),
+                                ([argument], [mapping]) if allow_single_input_producer => {
+                                    self.imported_int_producer_literal(argument, mapping)
+                                        || self
+                                            .imported_int_producer_temporary(id, argument, mapping)
+                                            .is_some()
+                                }
                                 _ => false,
                             }
                             && !producer.aborts()
@@ -333,6 +344,41 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn imported_int_producer_literal(
+        &self,
+        argument: &CallArgument,
+        mapping: &UnitCallArgumentDescriptor,
+    ) -> bool {
+        let inputs = self.inputs;
+        let source = self.id(argument.value);
+        // Only a completed, positionally mapped scalar literal can use
+        // this branch. The enclosing producer still needs the exact typed
+        // declaration, ordinary dispatch and a completed owned Int result.
+        argument.named_prefix.is_none()
+            && argument.mode_marker.is_none()
+            && mapping.argument_index() == 0
+            && mapping.parameter_index() == 0
+            && mapping.mode() == ParameterMode::Value
+            && mapping.category() == ExpressionCategory::Temporary
+            && !mapping.crosses_thread()
+            && inputs.typed.expression_category(source) == Some(ExpressionCategory::Temporary)
+            && inputs.typed.expression_type(source) == Some(mapping.parameter_type())
+            && self.kind(self.c(mapping.parameter_type()))
+                == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            && inputs.owned.call_argument_completed(source)
+            && inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(argument.value)
+                .is_ok_and(|node| {
+                    matches!(
+                        node.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                })
     }
 
     fn imported_int_producer_temporary(

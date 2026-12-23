@@ -592,10 +592,10 @@ pub(super) fn verify_container_mutate_inout(
     origin: &crate::ssa::model::Origin,
     errors: &mut Vec<VerifyError>,
 ) {
-    let valid_loan = receiver_field_exchange::is_current_receiver_field_loan(
-        function, reborrows, loan,
-    ) || inout::is_parameter_loan(function, reborrows, loan)
-        || is_exclusive_field_loan(function, reborrows, loan);
+    let valid_loan =
+        receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
+            || inout::is_parameter_loan(function, reborrows, loan)
+            || is_exclusive_field_loan(function, reborrows, loan);
     if !valid_loan {
         errors.push(error(
             VerifyErrorKind::OperationContract {
