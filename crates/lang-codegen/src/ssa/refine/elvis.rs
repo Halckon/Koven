@@ -879,7 +879,8 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String, concrete class, or enum class payload.
+/// The owned joins carry a MoveOnly, non-resource String, concrete class, enum class,
+/// sequential container, or map payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload) != Some(false)
@@ -888,6 +889,14 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     }
     match inputs.typed.types().get(payload) {
         Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+            constructor,
+            lang_frontend::type_checking::IntrinsicTypeConstructor::List
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+        ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()

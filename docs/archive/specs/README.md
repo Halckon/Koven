@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1059 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1060 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1359,3 +1359,4 @@
 - [SPEC-1296](1296-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1297](1297-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1298](1298-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+- [SPEC-1299](1299-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合

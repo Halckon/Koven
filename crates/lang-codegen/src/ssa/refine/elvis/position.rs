@@ -658,12 +658,22 @@ pub(super) fn owned_diverging_call_elvis(
     }
     let payload_ok = match inputs.typed.types().get(payload) {
         Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+            constructor,
+            lang_frontend::type_checking::IntrinsicTypeConstructor::List
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+        ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()
             .declaration(*declaration)
             .and_then(|sig| sig.nominal())
-            .is_some_and(|nominal| matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)),
+            .is_some_and(|nominal| {
+                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+            }),
         _ => false,
     };
     if !payload_ok {
