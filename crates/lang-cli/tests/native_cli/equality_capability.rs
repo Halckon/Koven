@@ -552,3 +552,230 @@ fun main(): Unit {
         b"move enum string eq ok\n",
     );
 }
+
+#[test]
+fn move_only_nullable_string_fields_and_payloads_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class User(val name: String, val nick: String?)
+value class Profile(val user: User, val note: String?)
+enum class Entry {
+    Label(text: String?),
+    Empty
+}
+
+fun main(): Unit {
+    val u1 = User("a", "b")
+    val u2 = User("a", "b")
+    val u3 = User("a", null)
+    val u4 = User("a", null)
+    println("${u1 == u2},${u1 == u3},${u3 == u4},${u1 != u3}")
+
+    val p1 = Profile(User("a", "b"), "n")
+    val p2 = Profile(User("a", "b"), "n")
+    val p3 = Profile(User("a", null), null)
+    val p4 = Profile(User("a", null), null)
+    println("${p1 == p2},${p1 == p3},${p3 == p4}")
+
+    val e1: Entry = Entry.Label("hi")
+    val e2: Entry = Entry.Label("hi")
+    val e3: Entry = Entry.Label(null)
+    val e4: Entry = Entry.Label(null)
+    println("${e1 == e2},${e1 == e3},${e3 == e4},${e3 == Entry.Empty}")
+}
+"#,
+        b"true,false,true,true\ntrue,false,true\ntrue,false,true,false\n",
+    );
+}
+
+#[test]
+fn move_only_nullable_value_class_fields_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+value class Outer(val holder: Holder?)
+
+fun main(): Unit {
+    val h1 = Holder(Tag("x"))
+    val h2 = Holder(Tag("x"))
+    val h3 = Holder(Tag("y"))
+    val h4 = Holder(null)
+    val h5 = Holder(null)
+    println("${h1 == h2},${h1 == h3},${h1 == h4},${h4 == h5}")
+
+    val o1 = Outer(Holder(Tag("x")))
+    val o2 = Outer(Holder(Tag("x")))
+    val o3 = Outer(Holder(null))
+    val o4 = Outer(null)
+    println("${o1 == o2},${o1 == o3},${o3 == o4},${o4 == Outer(null)}")
+}
+"#,
+        b"true,false,false,true\ntrue,false,false,true\n",
+    );
+}
+
+#[test]
+fn top_level_nullable_move_only_value_class_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+
+fun main(): Unit {
+    val t1: Tag? = Tag("x")
+    val t2: Tag? = Tag("x")
+    val t3: Tag? = Tag("y")
+    val t4: Tag? = null
+    val t5: Tag? = null
+    println("${t1 == t2},${t1 == t3},${t1 == t4},${t4 == t5},${t1 != t4}")
+
+    val h1: Holder? = Holder(Tag("x"))
+    val h2: Holder? = Holder(Tag("x"))
+    val h3: Holder? = Holder(null)
+    val h4: Holder? = null
+    println("${h1 == h2},${h1 == h3},${h1 == h4},${h4 == null}")
+}
+"#,
+        b"true,false,false,true,true\ntrue,false,false,true\n",
+    );
+}
+
+#[test]
+fn generic_equatable_move_only_value_and_enum_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+enum class Msg {
+    Text(body: String),
+    Empty
+}
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+fun <T: Equatable> neq(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val t1 = Tag("a")
+    val t2 = Tag("a")
+    val t3 = Tag("b")
+    println("${eq(t1, t2)},${eq(t1, t3)},${neq(t1, t3)}")
+
+    val m1: Msg = Msg.Text("hi")
+    val m2: Msg = Msg.Text("hi")
+    val m3: Msg = Msg.Empty
+    println("${eq(m1, m2)},${eq(m1, m3)}")
+}
+"#,
+        b"true,false,true\ntrue,false\n",
+    );
+}
+
+#[test]
+fn move_only_nullable_string_and_value_class_satisfy_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class User(val name: String, val nick: String?)
+value class Holder(val tag: Tag?)
+enum class Entry {
+    Label(text: String?),
+    Empty
+}
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val u1 = User("a", null)
+    val u2 = User("a", null)
+    val u3 = User("a", "b")
+    println("${eq(u1, u2)},${eq(u1, u3)}")
+
+    val h1 = Holder(Tag("x"))
+    val h2 = Holder(Tag("x"))
+    val h3 = Holder(null)
+    println("${eq(h1, h2)},${eq(h1, h3)}")
+
+    val e1: Entry = Entry.Label("hi")
+    val e2: Entry = Entry.Label(null)
+    println("${eq(e1, e1)},${eq(e1, e2)},${eq(e2, Entry.Empty)}")
+}
+"#,
+        b"true,false\ntrue,false\ntrue,false,false\n",
+    );
+}
+
+#[test]
+fn top_level_nullable_move_only_value_class_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val t1: Tag? = Tag("x")
+    val t2: Tag? = Tag("x")
+    val t3: Tag? = null
+    val t4: Tag? = null
+    println("${eq(t1, t2)},${eq(t1, t3)},${eq(t3, t4)}")
+
+    val h1: Holder? = Holder(Tag("x"))
+    val h2: Holder? = Holder(null)
+    val h3: Holder? = null
+    println("${eq(h1, h1)},${eq(h1, h2)},${eq(h2, h3)}")
+}
+"#,
+        b"true,false,true\ntrue,false,false\n",
+    );
+}
+
+#[test]
+fn move_only_value_class_with_floating_fields_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Metric(val name: String, val score: Double, val ratio: Float, val range: IntRange)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val m1 = Metric("a", 1.5, 0.5f, 1..3)
+    val m2 = Metric("a", 1.5, 0.5f, 1..3)
+    val m3 = Metric("a", 2.0, 0.5f, 1..3)
+    val m4 = Metric("a", 1.5, 0.25f, 1..3)
+    val m5 = Metric("a", 1.5, 0.5f, 1..4)
+    println("${m1 == m2},${m1 == m3},${eq(m1, m2)},${eq(m1, m3)},${eq(m1, m4)},${eq(m1, m5)}")
+}
+"#,
+        b"true,false,true,false,false,false\n",
+    );
+}
+
+#[test]
+fn closed_generic_move_only_value_class_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Box<T>(val item: T)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val b1 = Box("a")
+    val b2 = Box("a")
+    val b3 = Box("b")
+    println("${eq(b1, b2)},${eq(b1, b3)}")
+
+    val o1: Box<String?> = Box("hi")
+    val o2: Box<String?> = Box(null)
+    val o3: Box<String?> = Box(null)
+    println("${eq(o1, o1)},${eq(o1, o2)},${eq(o2, o3)}")
+
+    val n1 = Box(Box("x"))
+    val n2 = Box(Box("x"))
+    val n3 = Box(Box("y"))
+    println("${eq(n1, n2)},${eq(n1, n3)}")
+}
+"#,
+        b"true,false\ntrue,false,true\ntrue,false\n",
+    );
+}
