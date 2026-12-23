@@ -255,4 +255,43 @@ theorem execCleanup_decrements_liveCount (acts : List Nat) (slots slots' : List 
       simp only [List.length_cons]
       omega
 
+-- ============================================================================
+-- Theorem 14–19: Absorption, list homomorphism, empty rejection, and composition
+-- ============================================================================
+
+theorem joinAvail_maybeMoved_absorbing_left (a : Avail) :
+    joinAvail .maybeMoved a = .maybeMoved := by
+  cases a <;> rfl
+
+theorem joinAvail_maybeMoved_absorbing_right (a : Avail) :
+    joinAvail a .maybeMoved = .maybeMoved := by
+  cases a <;> rfl
+
+theorem cleanupOrder_append (xs ys : List TempSlot) :
+    cleanupOrder (xs ++ ys) = cleanupOrder xs ++ cleanupOrder ys := by
+  induction xs with
+  | nil => rfl
+  | cons s rest ih =>
+    cases h : s.live <;> simp [cleanupOrder, h, ih]
+
+theorem liveCount_append (xs ys : List TempSlot) :
+    liveCount (xs ++ ys) = liveCount xs + liveCount ys := by
+  induction xs with
+  | nil => simp [liveCount]
+  | cons s rest ih =>
+    cases h : s.live <;> simp [liveCount, h, ih] <;> omega
+
+theorem applyDrop_rejects_empty (d : Nat) :
+    applyDrop d [] = none := rfl
+
+theorem execCleanup_append (a b : List Nat) (slots : List TempSlot) :
+    execCleanup (a ++ b) slots = (execCleanup a slots).bind (execCleanup b) := by
+  induction a generalizing slots with
+  | nil => rfl
+  | cons d ds ih =>
+    simp only [List.cons_append, execCleanup]
+    cases h : applyDrop d slots with
+    | none => rfl
+    | some mid => exact ih mid
+
 end V2Kb1BreakAndTemporaryCleanup

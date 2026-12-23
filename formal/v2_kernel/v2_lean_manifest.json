@@ -308,7 +308,13 @@
       "V2Kb1BreakAndTemporaryCleanup.move_then_break_joins_exit_to_maybeMoved",
       "V2Kb1BreakAndTemporaryCleanup.mid_expr_fail_zero_leaks_and_lifo",
       "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount",
-      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one"
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one",
+      "V2Kb1BreakAndTemporaryCleanup.joinAvail_maybeMoved_absorbing_left",
+      "V2Kb1BreakAndTemporaryCleanup.joinAvail_maybeMoved_absorbing_right",
+      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_append",
+      "V2Kb1BreakAndTemporaryCleanup.liveCount_append",
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_rejects_empty",
+      "V2Kb1BreakAndTemporaryCleanup.execCleanup_append"
     ]
   },
   {
