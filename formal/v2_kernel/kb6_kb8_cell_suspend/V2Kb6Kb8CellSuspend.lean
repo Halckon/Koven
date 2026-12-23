@@ -135,4 +135,41 @@ theorem k19_borrow_flow_iff_cell (isCell : Bool) :
     allowBorrowFlowTarget true isCell = isCell := by
   cases isCell <;> rfl
 
+-- ============================================================================
+-- Theorem 9–16: `suspendRefines` partial order, frame append, cleanup bound & S2
+-- ============================================================================
+
+theorem suspendRefines_refl (b : Bool) : suspendRefines b b = true := by
+  cases b <;> rfl
+
+theorem suspendRefines_antisymm (a b : Bool)
+    (hab : suspendRefines a b = true) (hba : suspendRefines b a = true) : a = b := by
+  cases a <;> cases b <;> simp [suspendRefines] at hab hba <;> rfl
+
+theorem suspendRefines_trans (a b c : Bool)
+    (hab : suspendRefines a b = true) (hbc : suspendRefines b c = true) :
+    suspendRefines a c = true := by
+  cases a <;> cases b <;> cases c <;> simp [suspendRefines] at hab hbc ⊢
+
+theorem parallelSuspendOk_nil : parallelSuspendOk [] = true := rfl
+
+theorem parallelSuspendOk_append (f1 f2 : List FrameBinding) :
+    parallelSuspendOk (f1 ++ f2) = (parallelSuspendOk f1 && parallelSuspendOk f2) := by
+  simp [parallelSuspendOk, List.all_append]
+
+theorem suspendCleanupCount_le_length (frame : List FrameBinding) :
+    suspendCleanupCount frame ≤ frame.length := by
+  unfold suspendCleanupCount
+  exact List.length_filter_le _ _
+
+theorem s2_usedLater_or_loan_retained (b : FrameBinding)
+    (h : b.usedLater = true ∨ b.hasActiveLoan = true) :
+    retainedInFrame b = true := by
+  cases b with
+  | mk own used loan obs addr tr =>
+    cases used <;> cases loan <;> simp_all [retainedInFrame]
+
+theorem k19_non_borrow_always_allowed (isCell : Bool) :
+    allowBorrowFlowTarget false isCell = true := rfl
+
 end V2Kb6Kb8CellSuspend

@@ -343,3 +343,355 @@ fn peer_pair_seals_and_publishes_the_same_two_physical_exits() {
         assert!(owned.validate().is_err());
     }
 }
+
+thread_local! {
+    static THREE_ROOT_CAPTURE: RefCell<Option<Vec<ThreeRootReceipt>>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn observing_three() -> bool {
+    THREE_ROOT_CAPTURE.with(|slot| slot.borrow().is_some())
+}
+
+pub(super) fn assert_same_round_replay_guards(
+    watch: &Watch,
+    checker: &Checker<'_>,
+    edges: &mixed_cleanup::AuthenticatedCleanupEdges,
+    unaffected: &[OwnedValue],
+    body_facts: &[PlannerDropFact],
+) {
+    // Keep the exact authenticated planner transaction and rows; replace only
+    // the supposedly unaffected live value or its generation.
+    let capture = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None));
+    let outside = unaffected[1].symbol;
+    let mut impostor = unaffected.to_vec();
+    impostor[0].symbol = outside;
+    assert!(
+        watch
+            .same_round_peers(checker, edges, &impostor, body_facts)
+            .is_none(),
+        "same-type duplicate binding cannot stand in for the older birth"
+    );
+    let mut replaced_generation = unaffected.to_vec();
+    replaced_generation[1].indexed_generation = Some(std::sync::Arc::new(()));
+    assert!(
+        watch
+            .same_round_peers(checker, edges, &replaced_generation, body_facts)
+            .is_none(),
+        "same binding/span cannot stand in for another generation"
+    );
+    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(capture).is_none()));
+}
+
+pub(super) fn observe_three(receipt: ThreeRootReceipt) {
+    THREE_ROOT_CAPTURE.with(|slot| {
+        if let Some(rows) = slot.borrow_mut().as_mut() {
+            rows.push(receipt);
+        }
+    });
+}
+
+#[test]
+fn three_same_round_roots_seal_both_actual_exits_without_ordinary_admission() {
+    const EXACT: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
+    );
+    let fixture = Fixture::standard_source("lp01-three-roots.ko", EXACT, true);
+    let inputs = fixture.inputs();
+    let final_types = crate::type_checking::complete_compilation_unit_types(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        fixture.typed.types(),
+    )
+    .unwrap()
+    .to_owned_receipt();
+    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+    let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        &fixture.typed,
+        &final_types,
+    )
+    .unwrap();
+    let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    assert!(owned.diagnostics().is_empty());
+    let proof = proof.expect("exact same-round plan is sealed");
+    assert!(proof.matches_ownership(&owned));
+    let plan = proof
+        .validated_plan(&fixture.typed, &final_types, &owned)
+        .unwrap();
+    let peers = plan.same_round_peers().expect("bounded spectator payload");
+    assert!(plan.ordered_peer.is_none());
+    let [
+        ThreeRootReceipt {
+            frame,
+            births,
+            caller,
+            split,
+            body,
+            points,
+            rows: [natural, explicit],
+            planner_rows,
+        },
+    ] = rows.as_slice()
+    else {
+        panic!("expected one authenticated three-root observation: {rows:?}");
+    };
+    assert_eq!(peers.frame(), *frame);
+    assert_eq!(peers.natural_drops(), natural);
+    assert_eq!(peers.continue_drops(), explicit);
+    for (peer, (symbol, formation, _)) in peers.births().iter().zip([births[0], births[2]]) {
+        assert_eq!(peer.symbol(), symbol);
+        assert_eq!(peer.formation(), formation);
+        assert_eq!(
+            peer.declaration(),
+            fixture.names.names().source_units()[symbol.source_unit().index()]
+                .resolution()
+                .symbols()[symbol.symbol().index()]
+            .span()
+        );
+    }
+    let older = fixture.local(0, "older");
+    let younger = fixture.local(0, "peer");
+    let birth = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+    let carrier_birth = birth(r#"Guard("drop ${i}")"#);
+    let mut markers = fixture.parsed[0]
+        .ast()
+        .items()
+        .iter()
+        .filter_map(|(_, node)| match node.payload() {
+            Item::Variable {
+                kind: VariableKind::Val,
+                name: crate::parser::NameMarker::Present(marker),
+                initializer,
+                ..
+            } if *initializer == carrier_birth.expression() => Some(*marker),
+            _ => None,
+        });
+    let marker = markers
+        .next()
+        .expect("carrier constructor initializes a local");
+    assert!(markers.next().is_none());
+    let source = fixture.source(0);
+    let resolution = fixture.names.names().source_units()[source.index()].resolution();
+    let mut carrier_symbols = resolution
+        .symbols()
+        .iter()
+        .filter(|symbol| symbol.span() == marker);
+    let carrier = carrier_symbols
+        .next()
+        .expect("carrier declaration resolves");
+    assert_eq!(carrier.name(), "item");
+    assert!(carrier_symbols.next().is_none());
+    let carrier = UnitSymbolId::new(source, carrier.id());
+    assert_eq!(
+        *births,
+        [
+            (older, birth(r#"Guard("older ${i}")"#), *frame),
+            (carrier, carrier_birth, *frame),
+            (younger, birth(r#"Guard("peer ${i}")"#), *frame),
+        ]
+    );
+    use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+    assert_eq!(caller.source_unit(), source);
+    assert_eq!(
+        split.0,
+        birth("if (take) { sink(item) } else { once({ show(item) }) }")
+    );
+    assert_eq!(
+        split.1, 1,
+        "the actual callback is in the retained else arm"
+    );
+    assert_eq!(body.source_unit(), source);
+    assert_eq!(
+        *points,
+        [
+            UnitDropPoint::AfterStatement(*body),
+            UnitDropPoint::ControlTransfer(UnitExpressionId::new(
+                source,
+                fixture.expression(0, "continue"),
+            )),
+        ]
+    );
+    let declaration_origin = |root: UnitSymbolId| {
+        resolution
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.id() == root.symbol())
+            .expect("spectator declaration resolves")
+            .span()
+    };
+    let expected = [
+        (younger, declaration_origin(younger)),
+        (older, declaration_origin(older)),
+    ];
+    let [natural_rows, explicit_rows] = *planner_rows;
+    let points_for_pair = [natural_rows[0].point(), explicit_rows[0].point()];
+    let keys = [
+        mixed_cleanup::PeerRetirementKey {
+            root: younger,
+            formation: births[2].1,
+            origin: expected[0].1,
+        },
+        mixed_cleanup::PeerRetirementKey {
+            root: older,
+            formation: births[0].1,
+            origin: expected[1].1,
+        },
+    ];
+    let authenticate =
+        |rows| mixed_cleanup::CheckedPeerExitPair::authenticate(points_for_pair, rows, keys);
+    assert!(authenticate([&natural_rows, &explicit_rows]).is_some());
+    let extra_explicit = [explicit_rows[0], explicit_rows[1], explicit_rows[1]];
+    assert!(authenticate([&natural_rows, &extra_explicit]).is_none());
+    // The same symbol and declaration origin are retired on both paths.
+    // A row from the natural edge cannot certify even that same peer at continue.
+    let replayed_explicit = [explicit_rows[0], natural_rows[1]];
+    assert!(authenticate([&natural_rows, &replayed_explicit]).is_none());
+    let replayed_natural = [explicit_rows[0], natural_rows[1]];
+    assert!(authenticate([&replayed_natural, &explicit_rows]).is_none());
+    for ((point, rows), actual) in points
+        .iter()
+        .copied()
+        .zip([*natural, *explicit])
+        .zip(planner_rows.iter().copied())
+    {
+        assert_eq!(rows.each_ref().map(|row| row.point()), [point; 2]);
+        assert_eq!(
+            rows.each_ref().map(|row| row.target()),
+            [UnitDropTarget::Named(younger), UnitDropTarget::Named(older)]
+        );
+        assert_eq!(
+            rows.map(|row| row.value_origin()),
+            expected.map(|(_, origin)| origin)
+        );
+        let planner_point = actual[0].point();
+        assert_eq!(planner_point.into_unit(source), point);
+        assert_eq!(
+            mixed_cleanup::checked_peer_retirements(planner_point, &actual, expected),
+            Some(actual)
+        );
+        assert!(
+            mixed_cleanup::checked_peer_retirements(
+                planner_point,
+                &actual,
+                [expected[1], expected[0]],
+            )
+            .is_none()
+        );
+        assert!(
+            mixed_cleanup::checked_peer_retirements(
+                planner_point,
+                &actual,
+                [(younger, marker), expected[1]],
+            )
+            .is_none()
+        );
+    }
+    assert!(
+        owned.validate().is_err(),
+        "sealed evidence is not ordinary admission"
+    );
+}
+
+#[test]
+fn an_outer_owner_is_not_a_third_same_round_resource() {
+    const PENDING: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
+    );
+    let inside = "        val older = Guard(\"older ${i}\")\n";
+    let header = "    while (i < 4) {\n";
+    let after = "    println(\"done\")\n";
+    for fragment in [inside, header, after, "i >= 3"] {
+        assert_eq!(PENDING.matches(fragment).count(), 1);
+    }
+    let source = PENDING
+        .replace(inside, "")
+        .replace(
+            header,
+            &format!("    val older = Guard(\"older ${{i}}\")\n{header}"),
+        )
+        .replace(after, &format!("    show(older)\n{after}"))
+        .replace("i >= 3", "i == 3");
+    let fixture = Fixture::standard_source("lp01-outer-owner.ko", &source, true);
+    let older = fixture.local(0, "older");
+    let formation = fixture.expression(0, r#"Guard("older ${i}")"#);
+    let unit_formation = UnitExpressionId::new(fixture.source(0), formation);
+    let typed = fixture.typed.types();
+    let resource = typed
+        .construction(unit_formation)
+        .expect("the authored outer initializer constructs a resource")
+        .result_type();
+    assert_eq!(typed.symbol_type(older), Some(resource));
+    assert_eq!(typed.is_resource_type(resource), Some(true));
+    let ast = fixture.parsed[0].ast();
+    let resolution = fixture.names.names().source_units()[older.source_unit().index()].resolution();
+    let marker = resolution.symbols()[older.symbol().index()].span();
+    let mut outer_blocks = ast.statements().iter().filter_map(|(_, block)| {
+        let Statement::Block { elements } = block.payload() else {
+            return None;
+        };
+        elements.windows(3).find_map(|triple| {
+            let [first, second, third] = <[_; 3]>::try_from(triple).ok()?;
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(first).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                name: crate::parser::NameMarker::Present(name),
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            let Statement::Expression { expression } = ast.statements().get(third).ok()?.payload()
+            else {
+                return None;
+            };
+            (*name == marker
+                && *initializer == formation
+                && matches!(
+                    ast.statements().get(second).ok()?.payload(),
+                    Statement::While { .. }
+                )
+                && *expression == fixture.expression(0, "show(older)"))
+            .then_some(())
+        })
+    });
+    assert_eq!(outer_blocks.next(), Some(()));
+    assert!(outer_blocks.next().is_none());
+
+    let inputs = fixture.inputs();
+    let final_types = crate::type_checking::complete_compilation_unit_types(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        typed,
+    )
+    .unwrap()
+    .to_owned_receipt();
+    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+    let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        &fixture.typed,
+        &final_types,
+    )
+    .unwrap();
+    let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    assert!(proof.is_none());
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    assert!(
+        rows.is_empty(),
+        "outer owner must not join the paired receipt: {rows:?}"
+    );
+}

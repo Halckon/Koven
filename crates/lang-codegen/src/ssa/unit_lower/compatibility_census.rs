@@ -3,6 +3,8 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
+mod first_class_range_when;
+mod result_temporary_borrow;
 mod v1_delivery;
 
 type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;

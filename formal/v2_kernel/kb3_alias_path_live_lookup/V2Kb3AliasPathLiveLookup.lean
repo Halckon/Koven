@@ -169,4 +169,39 @@ theorem caller_flow_keeps_origin_live (L : Ledger) (paramOid newLid : Nat)
     callerHolderKeepsLive (writeOrigins true L [paramOid] newOrigins) paramOid newLid := by
   simp [callerHolderKeepsLive, writeOrigins, mergeTargets, hnew]
 
+-- ============================================================================
+-- Theorem 6–11: Empty ledger, singleton lookup, target monotonicity & owner update
+-- ============================================================================
+
+theorem liveLookup_nil_targets (L : Ledger) :
+    liveLookup L [] = [] := rfl
+
+theorem liveLookup_singleton (L : Ledger) (oid : Nat) :
+    liveLookup L [oid] = L oid := by
+  simp [liveLookup]
+
+theorem emptyLedger_liveLookup_none (targets : List Nat) (lid : Nat) :
+    lid ∉ liveLookup emptyLedger targets := by
+  rw [mem_liveLookup_iff]
+  intro ⟨_, _, hmem⟩
+  simp [emptyLedger] at hmem
+
+theorem liveLookup_mono_targets (L : Ledger) (t1 t2 : List Nat)
+    (hsub : ∀ oid ∈ t1, oid ∈ t2) (lid : Nat)
+    (hmem : lid ∈ liveLookup L t1) :
+    lid ∈ liveLookup L t2 := by
+  rw [mem_liveLookup_iff] at hmem ⊢
+  rcases hmem with ⟨oid, hoid, hlid⟩
+  exact ⟨oid, hsub oid hoid, hlid⟩
+
+theorem replaceOwner_self (L : Ledger) (oid : Nat) (newOrigins : List Nat) :
+    replaceOwner L oid newOrigins oid = newOrigins := by
+  simp [replaceOwner]
+
+theorem replaceOwner_other (L : Ledger) (oid k : Nat) (newOrigins : List Nat)
+    (hne : k ≠ oid) :
+    replaceOwner L oid newOrigins k = L k := by
+  have hb : (k == oid) = false := beq_false_of_ne hne
+  simp [replaceOwner, hb]
+
 end V2Kb3AliasPathLiveLookup

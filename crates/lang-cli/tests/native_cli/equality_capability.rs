@@ -242,7 +242,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1252 (L1)：封闭泛型 Copyable `value class` 作为枚举载荷的构造与直接相等性。
+/// SPEC-1270 (L1)：封闭泛型 Copyable `value class` 作为枚举载荷的构造与直接相等性。
 #[test]
 fn enum_generic_value_class_payload_equality_on_both_entries() {
     super::assert_both_native_entries(
@@ -273,7 +273,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1253 (L1)：Copyable 枚举载荷与内联值类字段支持可空值类 `P?` 的构造与直接相等性。
+/// SPEC-1271 (L1)：Copyable 枚举载荷与内联值类字段支持可空值类 `P?` 的构造与直接相等性。
 #[test]
 fn enum_nullable_value_class_payload_equality_on_both_entries() {
     super::assert_both_native_entries(
@@ -303,7 +303,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1254 (L1)：Copyable 枚举载荷与内联值类字段的可空 `IntRange?`/`LongRange?` 满足 `<T: Equatable>` 上界。
+/// SPEC-1272 (L1)：Copyable 枚举载荷与内联值类字段的可空 `IntRange?`/`LongRange?` 满足 `<T: Equatable>` 上界。
 #[test]
 fn enum_nullable_range_payload_satisfies_equatable_bound() {
     super::assert_both_native_entries(
@@ -330,7 +330,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1255 (L1)：Copyable 枚举载荷中的嵌套非泛型值类与可空值类满足 `<T: Equatable>` 上界。
+/// SPEC-1273 (L1)：Copyable 枚举载荷中的嵌套非泛型值类与可空值类满足 `<T: Equatable>` 上界。
 #[test]
 fn enum_nested_and_nullable_value_class_satisfy_equatable_bound() {
     super::assert_both_native_entries(
@@ -361,7 +361,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1256 (L1)：Copyable 枚举载荷中的封闭泛型值类满足 `<T: Equatable>` 上界。
+/// SPEC-1274 (L1)：Copyable 枚举载荷中的封闭泛型值类满足 `<T: Equatable>` 上界。
 #[test]
 fn enum_generic_value_class_payload_satisfies_equatable_bound() {
     super::assert_both_native_entries(
@@ -388,7 +388,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1257 (L1)：值类内嵌 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+/// SPEC-1275 (L1)：值类内嵌 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
 #[test]
 fn value_class_embedded_enum_range_and_nullable_range_satisfy_equatable() {
     super::assert_both_native_entries(
@@ -421,7 +421,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1258 (L1)：闭合泛型 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+/// SPEC-1276 (L1)：闭合泛型 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
 #[test]
 fn closed_generic_enum_range_and_nullable_range_satisfy_equatable() {
     super::assert_both_native_entries(
@@ -460,7 +460,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1259 (L1)：闭合泛型 Copyable 枚举携带 Copyable `value class` 与可空 `value class` 载荷满足直接相等与 `<T: Equatable>`。
+/// SPEC-1277 (L1)：闭合泛型 Copyable 枚举携带 Copyable `value class` 与可空 `value class` 载荷满足直接相等与 `<T: Equatable>`。
 #[test]
 fn closed_generic_enum_value_class_payload_satisfies_equatable() {
     super::assert_both_native_entries(
@@ -493,7 +493,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1260 (L1)：含 `String` 字段的 MoveOnly `value class`（含嵌套值类与临时构造）支持直接 `==`/`!=`。
+/// SPEC-1278 (L1)：含 `String` 字段的 MoveOnly `value class`（含嵌套值类与临时构造）支持直接 `==`/`!=`。
 #[test]
 fn move_only_value_class_with_string_fields_equality_on_both_entries() {
     super::assert_both_native_entries(
@@ -521,7 +521,7 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-1261 (L1)：含 `String` 载荷的 MoveOnly `enum class`（含空 case、混合载荷、嵌套值类与临时构造）支持直接 `==`/`!=`。
+/// SPEC-1279 (L1)：含 `String` 载荷的 MoveOnly `enum class`（含空 case、混合载荷、嵌套值类与临时构造）支持直接 `==`/`!=`。
 #[test]
 fn move_only_enum_with_string_payload_equality_on_both_entries() {
     super::assert_both_native_entries(

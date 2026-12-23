@@ -148,4 +148,60 @@ theorem observable_holder_keeps_origin_live
   refine ⟨(usedLater, true, orig), hmem, ?_, hl⟩
   simp [holderAlive]
 
+-- ============================================================================
+-- Theorem 10–15: Prefix order algebra, origin join LUB, and holder monotonicity
+-- ============================================================================
+
+theorem isPrefix_trans (xs ys zs : List Nat)
+    (hxy : isPrefix xs ys = true) (hyz : isPrefix ys zs = true) :
+    isPrefix xs zs = true := by
+  induction xs generalizing ys zs with
+  | nil => rfl
+  | cons x xs ih =>
+    cases ys with
+    | nil => simp [isPrefix] at hxy
+    | cons y ys =>
+      cases zs with
+      | nil => simp [isPrefix] at hyz
+      | cons z zs =>
+        simp only [isPrefix, Bool.and_eq_true, beq_iff_eq] at hxy hyz ⊢
+        exact ⟨hxy.1.trans hyz.1, ih ys zs hxy.2 hyz.2⟩
+
+theorem isPrefix_antisymm (xs ys : List Nat)
+    (hxy : isPrefix xs ys = true) (hyx : isPrefix ys xs = true) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons _ _ => simp [isPrefix] at hyx
+  | cons x xs ih =>
+    cases ys with
+    | nil => simp [isPrefix] at hxy
+    | cons y ys =>
+      simp only [isPrefix, Bool.and_eq_true, beq_iff_eq] at hxy hyx
+      rw [hxy.1, ih ys hxy.2 hyx.2]
+
+theorem originSub_refl (o : Origin) : originSub o o :=
+  fun _ h => h
+
+theorem originSub_trans (o1 o2 o3 : Origin)
+    (h12 : originSub o1 o2) (h23 : originSub o2 o3) :
+    originSub o1 o3 :=
+  fun l hl => h23 l (h12 l hl)
+
+theorem originJoin_lub (o1 o2 o3 : Origin)
+    (h1 : originSub o1 o3) (h2 : originSub o2 o3) :
+    originSub (originJoin o1 o2) o3 := by
+  intro l hl
+  rcases List.mem_append.mp hl with hl1 | hl2
+  · exact h1 l hl1
+  · exact h2 l hl2
+
+theorem loanLive_mono_holders (hs1 hs2 : List (Bool × Bool × Origin)) (lid : Nat)
+    (hsub : ∀ h ∈ hs1, h ∈ hs2) (hlive : loanLive hs1 lid) :
+    loanLive hs2 lid := by
+  rcases hlive with ⟨h, hmem, halive, horig⟩
+  exact ⟨h, hsub h hmem, halive, horig⟩
+
 end V2Kb2Kb3LoanOrigin

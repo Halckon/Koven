@@ -100,4 +100,37 @@ theorem k22_accepts_source_before_holder (obs : Bool) (sourceDeclIdx holderDeclI
 theorem k22_non_observable_always_safe (sourceDeclIdx holderDeclIdx : Nat) :
     k22CallSiteSafe false sourceDeclIdx holderDeclIdx = true := rfl
 
+-- ============================================================================
+-- Theorem 7–12: Strict-order laws for K22 failure order & branch drop totals
+-- ============================================================================
+
+theorem failureOrderSafe_irrefl (i : Nat) :
+    failureOrderSafe i i = false := by
+  simp [failureOrderSafe]
+
+theorem failureOrderSafe_asymm (i j : Nat) (h : failureOrderSafe i j = true) :
+    failureOrderSafe j i = false := by
+  simp [failureOrderSafe] at h ⊢
+  omega
+
+theorem failureOrderSafe_trans (i j k : Nat)
+    (hij : failureOrderSafe i j = true) (hjk : failureOrderSafe j k = true) :
+    failureOrderSafe i k = true := by
+  simp [failureOrderSafe] at hij hjk ⊢
+  omega
+
+theorem k22_rejects_same_decl_idx (i : Nat) :
+    k22CallSiteSafe true i i = false := by
+  simp [k22CallSiteSafe, failureOrderSafe]
+
+theorem singleBranchMove_total_drops_across_branches (observable : Bool) :
+    branchDrops (planSingleBranchMove observable) true +
+      branchDrops (planSingleBranchMove observable) false = 1 := by
+  cases observable <;> rfl
+
+theorem observable_defers_drop_to_scope_exit :
+    (planSingleBranchMove true).dropAtElseEnd = false ∧
+    (planSingleBranchMove true).dropAtScopeExitIfFlag = true :=
+  ⟨rfl, rfl⟩
+
 end V2Kb1EarlyDropCompensationAndFailureOrder

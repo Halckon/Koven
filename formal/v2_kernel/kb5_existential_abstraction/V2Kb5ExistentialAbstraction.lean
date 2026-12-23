@@ -137,4 +137,44 @@ theorem modeRefines_slot_to_payload_asymmetric :
     modeRefines .payloadAccess .slotAccess = false := by
   exact ⟨rfl, rfl⟩
 
+-- ============================================================================
+-- Theorem 9–15: `modeRefines` partial order, `swap` symmetry & mixed-mode rejection
+-- ============================================================================
+
+theorem modeRefines_refl (m : AccessMode) : modeRefines m m = true := by
+  cases m <;> rfl
+
+theorem modeRefines_antisymm (a b : AccessMode)
+    (hab : modeRefines a b = true) (hba : modeRefines b a = true) : a = b := by
+  cases a <;> cases b <;> simp [modeRefines] at hab hba <;> rfl
+
+theorem modeRefines_trans (a b c : AccessMode)
+    (hab : modeRefines a b = true) (hbc : modeRefines b c = true) :
+    modeRefines a c = true := by
+  cases a <;> cases b <;> cases c <;> simp [modeRefines] at hab hbc ⊢
+
+theorem allowGenericSwap_symm (mA : AccessMode) (tA : Ty) (sA : Nat)
+    (mB : AccessMode) (tB : Ty) (sB : Nat) :
+    allowGenericSwap mA tA sA mB tB sB = allowGenericSwap mB tB sB mA tA sA := by
+  unfold allowGenericSwap
+  cases h : (bindGenericInout mA tA sA == bindGenericInout mB tB sB)
+  · have hne : bindGenericInout mA tA sA ≠ bindGenericInout mB tB sB := by
+      intro heq; rw [heq] at h; simp at h
+    exact (beq_false_of_ne (Ne.symm hne)).symm
+  · have heq : bindGenericInout mA tA sA = bindGenericInout mB tB sB := beq_iff_eq.mp h
+    rw [heq]; simp
+
+theorem allowOverwrite_refl_slot (ty : Ty) :
+    allowOverwrite .slotAccess ty ty = true := by
+  simp [allowOverwrite]
+
+theorem bindGenericInout_concrete_unchanged (mode : AccessMode) (id site : Nat) :
+    bindGenericInout mode (.concrete id) site = .concrete id := by
+  cases mode <;> rfl
+
+theorem swap_rejects_slot_and_payload_same_iface (ifaceId siteA siteB : Nat) :
+    allowGenericSwap .slotAccess (.anyIface ifaceId) siteA
+                     .payloadAccess (.anyIface ifaceId) siteB = false := by
+  rfl
+
 end V2Kb5ExistentialAbstraction

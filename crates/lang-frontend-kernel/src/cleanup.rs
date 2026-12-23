@@ -35,7 +35,7 @@ pub mod trace;
 mod uniform;
 pub use flags::{
     FlagWrite, FlowFlagPlan, FlowFlagPlan as DagFlagPlan, ImmediateReleases, ReturnFlagPlan,
-    dag_flags, flow_flags, return_flags,
+    checked_flow_flags, dag_flags, flow_flags, return_flags,
 };
 pub use origins::{OwnerResources, return_resources};
 pub use uniform::{GuardedAction, conditional_returns, uniform_returns};
@@ -101,7 +101,7 @@ fn check_effects(input: &Input, block: &Block) -> Result<(), Failure> {
     Ok(())
 }
 
-// 两种同步调用都按已校验的形参模式交付整值。先编号再筛选，保留原始实参位置。
+// 两种同步调用都按已校验的形参模式交付整值；字段复制与分量实参不交付整根。先编号再筛选，保留原始实参位置。
 fn owned_arguments<'a>(
     input: &'a Input,
     callee: usize,
@@ -111,7 +111,9 @@ fn owned_arguments<'a>(
         .iter()
         .zip(arguments)
         .enumerate()
-        .filter(|(_, (param, _))| param.mode == Mode::Own)
+        .filter(|(_, (param, arg))| {
+            param.mode == Mode::Own && arg.field.is_none() && arg.element.is_none()
+        })
         .map(|(index, (_, arg))| (index, arg.local))
 }
 
@@ -191,12 +193,25 @@ fn replay_events<T>(
                 emit(init_index, trace::Disposition::Move, *local, resource);
             }
             Op::ReplaceFrom { source, to } => {
+                let rhs = if tracked(source.local) {
+                    Some(owners.remove(&source.local).ok_or(Failure::Invalid(
+                        "checked assignment has no source resource",
+                    ))?)
+                } else {
+                    None
+                };
                 if !tracked(*to) {
+                    if let Some(resource) = rhs {
+                        emit(init_index, trace::Disposition::Move, source.local, resource);
+                    }
                     continue;
                 }
-                let rhs = owners.remove(&source.local).ok_or(Failure::Invalid(
-                    "checked assignment has no source resource",
-                ))?;
+                let rhs = rhs.unwrap_or_else(|| {
+                    init(ResourceId {
+                        block: id,
+                        init_index,
+                    })
+                });
                 // 先取出 RHS，确保同槽赋值不会析构待写回的实例。
                 if let Some(old) = owners.remove(to) {
                     emit(init_index, trace::Disposition::Overwrite, *to, old);
@@ -204,12 +219,24 @@ fn replay_events<T>(
                 owners.insert(*to, rhs);
             }
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
+                let resource = if tracked(*from) {
+                    Some(
+                        owners
+                            .remove(from)
+                            .ok_or(Failure::Invalid("checked transfer has no source resource"))?,
+                    )
+                } else {
+                    None
+                };
                 if !tracked(*to) {
                     continue;
                 }
-                let resource = owners
-                    .remove(from)
-                    .ok_or(Failure::Invalid("checked transfer has no source resource"))?;
+                let resource = resource.unwrap_or_else(|| {
+                    init(ResourceId {
+                        block: id,
+                        init_index,
+                    })
+                });
                 owners.insert(*to, resource);
             }
             Op::CallUnit {

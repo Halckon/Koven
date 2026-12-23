@@ -1,4 +1,4 @@
-//! Loan-based structural equality for MoveOnly `value class` and `enum class` values (SPEC-1260/1261).
+//! Loan-based structural equality for MoveOnly `value class` and `enum class` values (SPEC-1278/1261).
 use lang_frontend::{source::Span, type_checking::UnitTypeId};
 
 use super::Builder;

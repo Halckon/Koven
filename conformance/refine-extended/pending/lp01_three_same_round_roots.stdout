@@ -1,0 +1,24 @@
+callback
+drop 0
+fallthrough
+peer 0
+drop 0
+older 0
+transfer
+drop 1
+fallthrough
+peer 1
+older 1
+callback
+drop 2
+jump
+peer 2
+drop 2
+older 2
+transfer
+drop 3
+jump
+peer 3
+older 3
+done
+outside

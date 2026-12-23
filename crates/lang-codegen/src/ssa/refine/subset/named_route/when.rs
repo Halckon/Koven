@@ -379,7 +379,8 @@ impl Checker<'_, '_> {
                     .conditions
                     .iter()
                     .take(selector_count)
-                    .all(|condition| {
+                    .enumerate()
+                    .all(|(alternative, condition)| {
                         if !can_reach_entry {
                             return true;
                         }
@@ -410,6 +411,29 @@ impl Checker<'_, '_> {
                             WhenCondition::Expression(condition) => {
                                 self.expression_type(*condition) == Some(subject_type)
                                     && self.expression(*condition)
+                            }
+                            WhenCondition::Contains { expression, .. }
+                                if self
+                                    .inputs
+                                    .typed
+                                    .map_when_membership(control, index, alternative)
+                                    .is_some() =>
+                            {
+                                self.inputs
+                                    .map_when_selector(
+                                        (control, index, alternative),
+                                        subject,
+                                        condition,
+                                    )
+                                    .is_some_and(|fact| {
+                                        let map = self.c(fact.map_type());
+                                        let key = self.c(fact.key_type());
+                                        self.map_kv(map).is_some_and(|(map_key, _)| map_key == key)
+                                            && (self
+                                                .named_container_owner(*expression, map, true)
+                                                .is_some()
+                                                || self.expression(*expression))
+                                    })
                             }
                             WhenCondition::Contains { expression, .. } => {
                                 let range_subject = if nullable_scalar {
@@ -641,7 +665,19 @@ impl Checker<'_, '_> {
             .integer_range_operation(self.id(range))
             .copied()
         else {
-            return false;
+            let types = self.inputs.typed.types();
+            let expected = if types.builtin(BuiltinType::Int) == Some(subject_type) {
+                BuiltinType::IntRange
+            } else if types.builtin(BuiltinType::Long) == Some(subject_type) {
+                BuiltinType::LongRange
+            } else {
+                return false;
+            };
+            return self
+                .expression_type(range)
+                .zip(types.builtin(expected))
+                .is_some_and(|(actual, expected)| actual == expected)
+                && self.expression(range);
         };
         matches!(
             operation.kind(),

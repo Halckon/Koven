@@ -193,4 +193,77 @@ theorem open_field_cleanup_zero_leaks (fs : List FieldKind) :
         rw [execFieldCleanup_cons_dead (fieldCleanupOrder rest) { f with live := false } rest rfl, hexec]
       · simp [liveFieldCount, hzero]
 
+-- ============================================================================
+-- Theorem 7–13: `isLocal` invariance, length/count bounds, and exact multi-step
+--               field cleanup accounting
+-- ============================================================================
+
+theorem allowOpenReceiver_ignores_isLocal (m : OpenReceiverMeta) (b : Bool) :
+    allowOpenReceiver { m with isLocal := b } = allowOpenReceiver m := by
+  cases m; rfl
+
+theorem openFieldObligations_length (fs : List FieldKind) :
+    (openFieldObligations fs).length = fs.length := by
+  induction fs with
+  | nil => rfl
+  | cons f rest ih => cases f <;> simp [openFieldObligations, ih]
+
+theorem ownedFieldCount_le_length (fs : List FieldKind) :
+    ownedFieldCount fs ≤ fs.length := by
+  induction fs with
+  | nil => simp [ownedFieldCount]
+  | cons f rest ih => cases f <;> simp [ownedFieldCount] <;> omega
+
+theorem liveFieldCount_le_length (obls : List FieldObligation) :
+    liveFieldCount obls ≤ obls.length := by
+  induction obls with
+  | nil => simp [liveFieldCount]
+  | cons f rest ih =>
+    cases h : f.live <;> simp [liveFieldCount, h] <;> omega
+
+theorem fieldCleanupOrder_length_eq_liveFieldCount (obls : List FieldObligation) :
+    (fieldCleanupOrder obls).length = liveFieldCount obls := by
+  induction obls with
+  | nil => rfl
+  | cons f rest ih =>
+    cases h : f.live <;> simp [fieldCleanupOrder, liveFieldCount, h, ih] <;> omega
+
+theorem applyFieldDrop_preserves_length (d : Nat) (fs fs' : List FieldObligation)
+    (h : applyFieldDrop d fs = some fs') :
+    fs'.length = fs.length := by
+  induction fs generalizing fs' with
+  | nil => simp [applyFieldDrop] at h
+  | cons f rest ih =>
+    unfold applyFieldDrop at h
+    by_cases hm : (f.id == d && f.live) = true
+    · simp only [hm, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      rfl
+    · simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases hr : applyFieldDrop d rest with
+      | none => simp [hr] at h
+      | some rest' =>
+        simp only [hr, Option.some.injEq] at h
+        subst h
+        simp [ih rest' hr]
+
+theorem execFieldCleanup_decrements_liveFieldCount (acts : List Nat) (fs fs' : List FieldObligation)
+    (h : execFieldCleanup acts fs = some fs') :
+    liveFieldCount fs' + acts.length = liveFieldCount fs := by
+  induction acts generalizing fs with
+  | nil =>
+    simp only [execFieldCleanup, Option.some.injEq] at h
+    subst h
+    simp
+  | cons a rest ih =>
+    unfold execFieldCleanup at h
+    cases hd : applyFieldDrop a fs with
+    | none => simp [hd] at h
+    | some mid =>
+      simp only [hd] at h
+      have h1 := applyFieldDrop_decrements_liveFieldCount_by_one a fs mid hd
+      have h2 := ih mid h
+      simp only [List.length_cons]
+      omega
+
 end V2Kb1OpenAndDeinitComposition

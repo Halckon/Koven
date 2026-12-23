@@ -25,6 +25,134 @@ fun main() {
 }
 
 #[test]
+fn when_range_value_controls_match_and_exclude_the_upper_endpoint() {
+    super::assert_both_native_entries(
+        r#"fun probe(x: Int) {
+    val bounds: IntRange = 1..<5
+    if (x in bounds) { println("binary hit") } else { println("binary miss") }
+    when (x) {
+        in 1..<5 -> println("direct hit")
+        else -> println("direct miss")
+    }
+}
+fun main() { probe(1); probe(5) }
+"#,
+        b"binary hit\ndirect hit\nbinary miss\ndirect miss\n",
+    );
+}
+
+#[test]
+fn when_accepts_a_named_range_value() {
+    super::assert_both_native_entries(
+        r#"fun probe(x: Int) {
+    val bounds: IntRange = 1..<5
+    when (x) {
+        in bounds -> println("hit")
+        else -> println("miss")
+    }
+}
+fun main() { probe(1); probe(5) }
+"#,
+        b"hit\nmiss\n",
+    );
+}
+
+#[test]
+fn when_accepts_a_range_parameter() {
+    super::assert_both_native_entries(
+        r#"fun probe(x: Int, bounds: IntRange) {
+    when (x) {
+        in bounds -> println("hit")
+        else -> println("miss")
+    }
+}
+fun main() { probe(1, 1..<5); probe(5, 1..<5) }
+"#,
+        b"hit\nmiss\n",
+    );
+}
+
+#[test]
+fn when_evaluates_a_range_factory_once_per_reached_selector() {
+    super::assert_both_native_entries(
+        r#"fun bounds(): IntRange { println("factory"); return 1..<5 }
+fun probe(x: Int) {
+    when (x) {
+        !in bounds() -> println("miss")
+        else -> println("hit")
+    }
+}
+fun main() { probe(1); probe(5) }
+"#,
+        b"factory\nhit\nfactory\nmiss\n",
+    );
+}
+
+#[test]
+fn when_preserves_long_range_and_empty_range_membership() {
+    super::assert_both_native_entries(
+        r#"fun probe(x: Long, bounds: LongRange) {
+    when (x) {
+        !in bounds -> println("out")
+        else -> println("in")
+    }
+}
+fun main() {
+    probe(1L, 1L..<5L)
+    probe(5L, 1L..<5L)
+    probe(3L, 3L..<3L)
+    probe(3L, 5L..1L)
+}
+"#,
+        b"in\nout\nout\nout\n",
+    );
+}
+
+#[test]
+fn when_range_factory_checks_nullable_subject_after_evaluating_reached_selector() {
+    super::assert_both_native_entries(
+        r#"fun bounds(): IntRange { println("factory"); return 1..<5 }
+fun probe(x: Int?) {
+    when (x) {
+        in bounds() -> println("hit")
+        null -> println("null after")
+        else -> println("miss")
+    }
+    when (x) {
+        null -> println("null before")
+        in bounds() -> println("later hit")
+        else -> println("later miss")
+    }
+    when (x) {
+        !in bounds() -> println("outside")
+        else -> println("inside")
+    }
+}
+fun main() { probe(null); probe(1); probe(5) }
+"#,
+        b"factory\nnull after\nnull before\nfactory\noutside\nfactory\nhit\nfactory\nlater hit\nfactory\ninside\nfactory\nmiss\nfactory\nlater miss\nfactory\noutside\n",
+    );
+}
+
+#[test]
+fn when_range_rhs_early_return_skips_membership_and_later_selectors() {
+    super::assert_both_native_entries(
+        r#"fun later(): IntRange { println("later"); return 1..<5 }
+fun probe(x: Int, leave: Boolean): Int {
+    val bounds: IntRange = 1..<5
+    return when (x) {
+        in (if (leave) { println("return"); return 7 } else { bounds }) -> 1
+        in later() -> 2
+        else -> 3
+    }
+}
+fun main() { println("${probe(1, true)}"); println("${probe(1, false)}"); println("${probe(5, false)}") }
+"#,
+        b"return\n7\n1\nlater\n3\n",
+    );
+}
+
+#[test]
 fn nullable_when_keeps_the_old_subject_but_later_reads_use_the_current_value() {
     super::assert_both_native_entries(
         r#"fun next(inout i: Int?): Int { i = 1; return 3 }

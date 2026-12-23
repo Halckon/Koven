@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1105 份）"]
+subgraph Garchive["已完成（archive，1113 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1101,19 +1101,27 @@ subgraph Garchive["已完成（archive，1105 份）"]
   S1239["S1239<br/>Copyable 标量 Elvis 右侧准入纯标量 when 表达式回退"]
   S1240["S1240<br/>非标量 Copyable Elvis 右侧准入 if 与 when 构造回退"]
   S1241["S1241<br/>Copyable Elvis 左侧准入纯 if 与 when 可空表达式"]
-  S1249["S1249<br/>inout 接收者与前缀 String 借用实参配合后缀 ? 传播"]
-  S1250["S1250<br/>Copyable 枚举载荷与内联值类字段支持可空 IntRange? / LongRange? 构造与相等性"]
-  S1251["S1251<br/>Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性"]
-  S1252["S1252<br/>Copyable 枚举载荷支持封闭泛型值类构造与直接相等性"]
-  S1253["S1253<br/>Copyable 枚举载荷与内联值类字段支持可空值类构造与直接相等性"]
-  S1254["S1254<br/>Copyable 枚举载荷与内联值类字段的可空 Range 满足 Equatable 上界"]
-  S1255["S1255<br/>Copyable 枚举载荷中的嵌套与可空非泛型值类满足 Equatable 上界"]
-  S1256["S1256<br/>Copyable 枚举载荷中的封闭泛型值类满足 Equatable 上界"]
-  S1257["S1257<br/>值类内嵌 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界"]
-  S1258["S1258<br/>闭合泛型 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界"]
-  S1259["S1259<br/>闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界"]
-  S1260["S1260<br/>含 String 字段的 MoveOnly value class 支持直接 ==/!="]
-  S1261["S1261<br/>含 String 载荷的 MoveOnly enum class 支持直接 ==/!="]
+  S1242["S1242<br/>Copyable Elvis 回退中的 if 条件与 when 主语准入字段投影及纯算术"]
+  S1243["S1243<br/>Copyable 标量 Elvis 回退分支内准入嵌套纯标量 Elvis"]
+  S1244["S1244<br/>Copyable 标量 Elvis 回退准入纯标量调用表达式实参"]
+  S1245["S1245<br/>自有可空调用 Elvis 准入 String 拼接操作数位置"]
+  S1246["S1246<br/>Copyable Elvis if/when 回退分支准入纯局部 val 块"]
+  S1247["S1247<br/>布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影"]
+  S1248["S1248<br/>布尔比较 Elvis 回退准入嵌套受检标量 Elvis"]
+  S1249["S1249<br/>链式 owned 可空调用临时值 Elvis 汇合"]
+  S1267["S1267<br/>inout 接收者与前缀 String 借用实参配合后缀 ? 传播"]
+  S1268["S1268<br/>Copyable 枚举载荷与内联值类字段支持可空 IntRange? / LongRange? 构造与相等性"]
+  S1269["S1269<br/>Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性"]
+  S1270["S1270<br/>Copyable 枚举载荷支持封闭泛型值类构造与直接相等性"]
+  S1271["S1271<br/>Copyable 枚举载荷与内联值类字段支持可空值类构造与直接相等性"]
+  S1272["S1272<br/>Copyable 枚举载荷与内联值类字段的可空 Range 满足 Equatable 上界"]
+  S1273["S1273<br/>Copyable 枚举载荷中的嵌套与可空非泛型值类满足 Equatable 上界"]
+  S1274["S1274<br/>Copyable 枚举载荷中的封闭泛型值类满足 Equatable 上界"]
+  S1275["S1275<br/>值类内嵌 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界"]
+  S1276["S1276<br/>闭合泛型 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界"]
+  S1277["S1277<br/>闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界"]
+  S1278["S1278<br/>含 String 字段的 MoveOnly value class 支持直接 ==/!="]
+  S1279["S1279<br/>含 String 载荷的 MoveOnly enum class 支持直接 ==/!="]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3845,19 +3853,27 @@ S1126 --> S1127
 | SPEC-1239 | archive | [1239-v1-elvis-scalar-when-fallback.md](1239-v1-elvis-scalar-when-fallback.md) |
 | SPEC-1240 | archive | [1240-v1-elvis-non-scalar-if-when-fallback.md](1240-v1-elvis-non-scalar-if-when-fallback.md) |
 | SPEC-1241 | archive | [1241-v1-elvis-copyable-control-lhs.md](1241-v1-elvis-copyable-control-lhs.md) |
-| SPEC-1249 | archive | [1249-v1-n08-inout-receiver-prefix-string-propagation.md](1249-v1-n08-inout-receiver-prefix-string-propagation.md) |
-| SPEC-1250 | archive | [1250-v1-l1-enum-nullable-range-equality.md](1250-v1-l1-enum-nullable-range-equality.md) |
-| SPEC-1251 | archive | [1251-v1-l1-enum-nested-value-class-equality.md](1251-v1-l1-enum-nested-value-class-equality.md) |
-| SPEC-1252 | archive | [1252-v1-l1-enum-generic-value-class-equality.md](1252-v1-l1-enum-generic-value-class-equality.md) |
-| SPEC-1253 | archive | [1253-v1-l1-enum-nullable-value-class-equality.md](1253-v1-l1-enum-nullable-value-class-equality.md) |
-| SPEC-1254 | archive | [1254-v1-l1-enum-nullable-range-equatable-bound.md](1254-v1-l1-enum-nullable-range-equatable-bound.md) |
-| SPEC-1255 | archive | [1255-v1-l1-enum-nested-nullable-value-class-equatable-bound.md](1255-v1-l1-enum-nested-nullable-value-class-equatable-bound.md) |
-| SPEC-1256 | archive | [1256-v1-l1-enum-generic-value-class-equatable-bound.md](1256-v1-l1-enum-generic-value-class-equatable-bound.md) |
-| SPEC-1257 | archive | [1257-v1-l1-embedded-enum-range-equatable-bound.md](1257-v1-l1-embedded-enum-range-equatable-bound.md) |
-| SPEC-1258 | archive | [1258-v1-l1-generic-enum-range-equatable-bound.md](1258-v1-l1-generic-enum-range-equatable-bound.md) |
-| SPEC-1259 | archive | [1259-v1-l1-generic-enum-value-class-payload-equatable.md](1259-v1-l1-generic-enum-value-class-payload-equatable.md) |
-| SPEC-1260 | archive | [1260-v1-l1-move-value-class-string-equality.md](1260-v1-l1-move-value-class-string-equality.md) |
-| SPEC-1261 | archive | [1261-v1-l1-move-enum-string-equality.md](1261-v1-l1-move-enum-string-equality.md) |
+| SPEC-1242 | archive | [1242-v1-elvis-field-cond-expr-when-subject.md](1242-v1-elvis-field-cond-expr-when-subject.md) |
+| SPEC-1243 | archive | [1243-v1-elvis-nested-elvis-in-fallback.md](1243-v1-elvis-nested-elvis-in-fallback.md) |
+| SPEC-1244 | archive | [1244-v1-elvis-scalar-call-expr-args.md](1244-v1-elvis-scalar-call-expr-args.md) |
+| SPEC-1245 | archive | [1245-v1-elvis-string-concat-operand.md](1245-v1-elvis-string-concat-operand.md) |
+| SPEC-1246 | archive | [1246-v1-elvis-if-when-block-val-fallback.md](1246-v1-elvis-if-when-block-val-fallback.md) |
+| SPEC-1247 | archive | [1247-v1-boolean-elvis-field-projections.md](1247-v1-boolean-elvis-field-projections.md) |
+| SPEC-1248 | archive | [1248-v1-boolean-elvis-nested-checked-elvis.md](1248-v1-boolean-elvis-nested-checked-elvis.md) |
+| SPEC-1249 | archive | [1249-chained-owned-call-elvis.md](1249-chained-owned-call-elvis.md) |
+| SPEC-1267 | archive | [1267-v1-n08-inout-receiver-prefix-string-propagation.md](1267-v1-n08-inout-receiver-prefix-string-propagation.md) |
+| SPEC-1268 | archive | [1268-v1-l1-enum-nullable-range-equality.md](1268-v1-l1-enum-nullable-range-equality.md) |
+| SPEC-1269 | archive | [1269-v1-l1-enum-nested-value-class-equality.md](1269-v1-l1-enum-nested-value-class-equality.md) |
+| SPEC-1270 | archive | [1270-v1-l1-enum-generic-value-class-equality.md](1270-v1-l1-enum-generic-value-class-equality.md) |
+| SPEC-1271 | archive | [1271-v1-l1-enum-nullable-value-class-equality.md](1271-v1-l1-enum-nullable-value-class-equality.md) |
+| SPEC-1272 | archive | [1272-v1-l1-enum-nullable-range-equatable-bound.md](1272-v1-l1-enum-nullable-range-equatable-bound.md) |
+| SPEC-1273 | archive | [1273-v1-l1-enum-nested-nullable-value-class-equatable-bound.md](1273-v1-l1-enum-nested-nullable-value-class-equatable-bound.md) |
+| SPEC-1274 | archive | [1274-v1-l1-enum-generic-value-class-equatable-bound.md](1274-v1-l1-enum-generic-value-class-equatable-bound.md) |
+| SPEC-1275 | archive | [1275-v1-l1-embedded-enum-range-equatable-bound.md](1275-v1-l1-embedded-enum-range-equatable-bound.md) |
+| SPEC-1276 | archive | [1276-v1-l1-generic-enum-range-equatable-bound.md](1276-v1-l1-generic-enum-range-equatable-bound.md) |
+| SPEC-1277 | archive | [1277-v1-l1-generic-enum-value-class-payload-equatable.md](1277-v1-l1-generic-enum-value-class-payload-equatable.md) |
+| SPEC-1278 | archive | [1278-v1-l1-move-value-class-string-equality.md](1278-v1-l1-move-value-class-string-equality.md) |
+| SPEC-1279 | archive | [1279-v1-l1-move-enum-string-equality.md](1279-v1-l1-move-enum-string-equality.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
