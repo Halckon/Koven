@@ -61,9 +61,15 @@
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 待修 |
 | L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 待修 |
 | L4 | when→if 丢穷尽性与 statement 语义；给尾 lambda 加实参名；去括号或 Flip 产生泛型调用歧义；拼接转插值注入 | 待修 |
+| O1 | `own this` 被条件消费时，未消费路径提前析构资源（误编译） | 待修：`merge_resource_states` 未比较 `this` |
+| O2 | `Sender.send` 不检查 value 的 `Transferable` | 待修：`channel_members.rs` |
+| O3 | 经借用返回函数得到的闭包别名不延续内层捕获借用；当前仅 check 误接受 | 待修 |
+| O4 | 循环内新建的共享闭包捕获 Copyable 变量，跨回边写入不报冲突；当前仅 check 误接受 | 待修 |
+| O5 | `this` 作 `own` 实参时 check 以无位置的内部错误退出 | 待修：`dataflow/places.rs` |
+| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 待中后端归类 |
 
 L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
-S、T、R 各项由复审者用探针复现，尚未独立复核。r3、r4 两个切面未交结论。
+S、T、R 各项由复审者用探针复现，尚未独立复核。r4 切面未交结论。
 
 待用户裁定：
 
@@ -83,5 +89,5 @@ S、T、R 各项由复审者用探针复现，尚未独立复核。r3、r4 两�
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
 | B0 与 SPEC-0392 §656：frontend `--lib`（source、flow_effects、single_flow_parity）及 5 个集成目标 | 871 通过，0 失败 | macOS arm64 |
-| 同上：`cargo test -p lang-lsp`；两 crate clippy；`F6WhenPrefixJumps.lean` | 421 通过，0 失败；clippy 与 Lean 通过 | Kani 未运行 |
+| 同上：`cargo test -p lang-lsp`；两 crate clippy；`F6WhenPrefixJumps.lean` | 421 通过，0 失败；clippy 与 Lean 通过 | Kani `verify_if_when_and_call_callee_stop_rules_exhaustive` 通过 |
 | 合流候选 | 未执行 | 等待修复 |
