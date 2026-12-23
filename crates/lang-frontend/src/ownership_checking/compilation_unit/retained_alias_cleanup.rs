@@ -7,6 +7,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Sealed proof of a selected callback's normal continuation with two retained roots.
+/// Authenticates only the original holder cleanups and later ordinary root drops;
+/// it never authorizes backing-root destruction at the branch or callback return.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnitRetainedConditionalAliasCleanup {
     scope: UnitStatementId,
