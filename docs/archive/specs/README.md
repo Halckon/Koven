@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1058 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1059 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1339,3 +1339,4 @@
 - [SPEC-1255](1255-v1-l1-enum-nested-nullable-value-class-equatable-bound.md)：Copyable 枚举载荷中的嵌套与可空非泛型值类满足 Equatable 上界
 - [SPEC-1256](1256-v1-l1-enum-generic-value-class-equatable-bound.md)：Copyable 枚举载荷中的封闭泛型值类满足 Equatable 上界
 - [SPEC-1257](1257-v1-l1-embedded-enum-range-equatable-bound.md)：值类内嵌 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
+- [SPEC-1258](1258-v1-l1-generic-enum-range-equatable-bound.md)：闭合泛型 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
