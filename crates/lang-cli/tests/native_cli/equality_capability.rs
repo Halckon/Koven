@@ -360,3 +360,30 @@ fun main(): Unit {
         b"enum nested nullable value class equatable ok\n",
     );
 }
+
+/// SPEC-1256 (L1)：Copyable 枚举载荷中的封闭泛型值类满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_generic_value_class_payload_satisfies_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Box1<T>(val v: T)
+enum class Tok { B(b: Box1<Int>), P(p: Box1<IntRange?>), N(n: Box1<Box1<Int>>), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    if (!same(Tok.B(Box1(1)), Tok.B(Box1(1))) || same(Tok.B(Box1(1)), Tok.B(Box1(2))) || same(Tok.B(Box1(1)), Tok.End)) {
+        error("Box1<Int>")
+    }
+    if (!same(Tok.P(Box1(1..3)), Tok.P(Box1(1..3))) || same(Tok.P(Box1(1..3)), Tok.P(Box1(null)))) {
+        error("Box1<IntRange?>")
+    }
+    if (!same(Tok.N(Box1(Box1(7))), Tok.N(Box1(Box1(7)))) || same(Tok.N(Box1(Box1(7))), Tok.N(Box1(Box1(8))))) {
+        error("Box1<Box1<Int>>")
+    }
+    println("enum generic value class equatable ok")
+}
+"#,
+        b"enum generic value class equatable ok\n",
+    );
+}

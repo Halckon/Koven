@@ -365,12 +365,19 @@ fn supports_structural_capability<'a>(
                 let Some(descriptor) = nominal(*declaration) else {
                     return false;
                 };
+                let is_enum_value_class = context == PayloadContext::Enum
+                    && !*is_root
+                    && *copyable_equality
+                    && descriptor.kind() == NominalKind::ValueClass;
                 let can_expand = context == PayloadContext::ValueClass
-                    || (context == PayloadContext::Enum && *is_root);
+                    || (context == PayloadContext::Enum && *is_root)
+                    || is_enum_value_class;
                 if !can_expand {
                     return false;
                 }
-                let expected_kind = if context == PayloadContext::Enum
+                let expected_kind = if is_enum_value_class {
+                    NominalKind::ValueClass
+                } else if context == PayloadContext::Enum
                     || descriptor.kind() == NominalKind::EnumClass && *copyable_equality
                 {
                     NominalKind::EnumClass
@@ -647,7 +654,11 @@ fn supports_structural_capability<'a>(
                 declaration,
                 arguments,
             } if context == PayloadContext::ValueClass
-                || (context == PayloadContext::Enum && field == ty) =>
+                || (context == PayloadContext::Enum
+                    && (field == ty
+                        || (*copyable_equality
+                            && nominal(*declaration)
+                                .is_some_and(|d| d.kind() == NominalKind::ValueClass)))) =>
             {
                 if copyability(field) != Copyability::Copyable {
                     return false;
