@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1064 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1065 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1346,3 +1346,4 @@
 - [SPEC-1272](1272-v1-l1-value-class-string-display.md)：L1 值类 `String` 字段直接插值与泛型 `Display` 特化
 - [SPEC-1273](1273-v1-l1-generic-value-string-map-keys.md)：L1 闭合 `MoveOnly` 泛型值类 `String` Map 键
 - [SPEC-1274](1274-v1-l1-generic-enum-string-map-keys.md)：L1 闭合泛型枚举 `String` Map 键
+- [SPEC-1275](1275-v1-l20-map-remove-elvis.md)：L20 `MutableMap.remove` Elvis 汇合与插值
