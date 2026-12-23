@@ -290,7 +290,13 @@
       "V2CfgScopedStorageSoundness.return_closed_sound",
       "V2CfgScopedStorageSoundness.compatDual_join_left",
       "V2CfgScopedStorageSoundness.compatDual_join_right",
-      "V2CfgScopedStorageSoundness.t3_joined_path_sound"
+      "V2CfgScopedStorageSoundness.t3_joined_path_sound",
+      "V2CfgScopedStorageSoundness.joinSlot_assoc",
+      "V2CfgScopedStorageSoundness.joinSlot_maybe_absorbing_left",
+      "V2CfgScopedStorageSoundness.joinSlot_maybe_absorbing_right",
+      "V2CfgScopedStorageSoundness.joinVec_assoc",
+      "V2CfgScopedStorageSoundness.joinDual_assoc",
+      "V2CfgScopedStorageSoundness.returnClosedAbs_joinDual"
     ]
   },
   {
