@@ -92,6 +92,11 @@ fn infix_membership_rejects_wrong_key_types_and_overlapping_key_access() {
                 "expression type does not match the expected type",
             ),
             (
+                format!("fun wrong(key: Boolean): Boolean = key {operator} mapOf<Int?, Int>()\n"),
+                "L0084",
+                "expression type does not match the expected type",
+            ),
+            (
                 format!(
                     "fun take(own input: String): Map<String, Int> = mapOf<String, Int>()\n\
                      fun conflict(own key: String): Boolean = key {operator} take(key)\n"
@@ -336,5 +341,52 @@ fun main(): Unit {
 }
 "#,
         b"subject\nreturn\ndrop\n7\nsubject\nfirst\nselected\n10\nsubject\nfirst\nlater\n30\n",
+    );
+}
+
+fn assert_borrowed_string_map_membership(selectors: &str) {
+    let entry = r#"
+fun main(): Unit {
+    var values = mutableMapOf<String, Int>()
+    values.put("present".clone(), 17)
+    val table = values.consume()
+    val hit = "present".clone()
+    val miss = "missing".clone()
+    if (!positive(hit, table)) { error("in present key") }
+    if (positive(miss, table)) { error("in absent key") }
+    if (negative(hit, table)) { error("!in present key") }
+    if (!negative(miss, table)) { error("!in absent key") }
+    println(hit)
+    println(miss)
+    if (table.size != 1) { error("map size changed") }
+    println("1")
+}
+"#;
+    assert_both_native_entries(&format!("{selectors}{entry}"), b"present\nmissing\n1\n");
+}
+
+#[test]
+fn map_borrowed_string_binary_membership_retains_key_and_named_map() {
+    assert_borrowed_string_map_membership(
+        r#"
+fun positive(borrow word: String, table: Map<String, Int>): Boolean = word in table
+fun negative(borrow word: String, table: Map<String, Int>): Boolean = word !in table
+"#,
+    );
+}
+
+#[test]
+fn map_borrowed_string_when_membership_retains_key_and_named_map() {
+    assert_borrowed_string_map_membership(
+        r#"
+fun positive(borrow word: String, table: Map<String, Int>): Boolean = when (word) {
+    in table -> true
+    else -> false
+}
+fun negative(borrow word: String, table: Map<String, Int>): Boolean = when (word) {
+    !in table -> true
+    else -> false
+}
+"#,
     );
 }

@@ -129,6 +129,18 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.comma_when.get(&scope)
     }
 
+    fn retained_alias_cleanup(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitRetainedConditionalAliasCleanup> {
+        self.retained_aliases.scope(scope)
+    }
+    fn retained_alias_view(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<&UnitRetainedConditionalAliasCleanup> {
+        self.retained_aliases.call(call)
+    }
     fn conditional_alias_view(
         &self,
         call: UnitExpressionId,

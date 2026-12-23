@@ -23,6 +23,10 @@ enum Expected {
     },
     ExitingRhs,
     InvalidKey,
+    BorrowedString {
+        negated: bool,
+        admitted: bool,
+    },
 }
 
 fn observe(text: &str, expected: Expected) {
@@ -128,6 +132,28 @@ fn observe(text: &str, expected: Expected) {
                 assert_eq!(raw.expression_type(subject), Some(fact.key_type()));
                 assert_eq!(raw.expression_type(receiver), Some(fact.map_type()));
             }
+            Expected::BorrowedString { negated, admitted } => {
+                if admitted {
+                    let fact = fact.expect("actual borrowed String selector");
+                    let (key, map) = fact
+                        .borrowed_formals()
+                        .expect("two source-qualified formals");
+                    assert_eq!(fact.negated(), negated);
+                    assert_eq!(
+                        raw.types().builtin(BuiltinType::String),
+                        Some(fact.key_type())
+                    );
+                    for (id, symbol) in [(subject, key), (receiver, map)] {
+                        let span = ast.expressions().get(id.expression()).unwrap().span();
+                        let [reference] = names.names().references_at(unit, span) else {
+                            panic!("one formal reference");
+                        };
+                        assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(symbol));
+                    }
+                } else {
+                    assert!(fact.is_none(), "no authenticated shared selector");
+                }
+            }
             Expected::ExitingRhs => assert!(fact.is_none(), "no completed membership"),
             Expected::InvalidKey => unreachable!(),
         }
@@ -136,6 +162,17 @@ fn observe(text: &str, expected: Expected) {
             .expect("actual ownership");
         assert!(owned.is_compatible_with(&typed));
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        if matches!(
+            expected,
+            Expected::BorrowedString {
+                admitted: false,
+                ..
+            }
+        ) {
+            assert!(owned.deferred().iter().any(|fact|
+                fact.reason() == lang_frontend::ownership_checking::OwnershipDeferredReason::StringWhenComparisonLifetime));
+            continue;
+        }
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
         let receiver_rows = owned
             .drops()
@@ -284,5 +321,109 @@ fn map_when_membership_preserves_grouped_and_named_receiver_liveness() {
                 named_last_use,
             },
         );
+    }
+}
+
+#[test]
+fn borrowed_string_map_when_authenticates_actual_incoming_names_only() {
+    for (mode, negated, admitted) in [
+        ("borrow ", false, true),
+        ("borrow ", true, true),
+        ("own ", false, false),
+    ] {
+        let relation = if negated { "!in" } else { "in" };
+        observe(
+            &format!(
+                "fun f({mode}word: String, table: Map<String, Int>): Boolean = when (word) {{ {relation} table -> true; else -> false }}"
+            ),
+            Expected::BorrowedString { negated, admitted },
+        );
+    }
+}
+
+/// Scope tests deliberately inspect the actual typed selector, not an inferred
+/// native route. Lambda borrowing has its own lifetime/admission boundary.
+#[test]
+fn borrowed_string_map_when_does_not_publish_outer_or_nonformal_operands() {
+    let cases = [
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean { val nested: () -> Boolean = { when (word) { in table -> true; else -> false } }; return when (word) { in table -> true; else -> false } }",
+            1,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean { val nested: (String) -> Boolean = { key -> when (key) { in table -> true; else -> false } }; return false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, own table: Map<String, Int>): Boolean = when (word) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, inout table: MutableMap<String, Int>): Boolean = when (word) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when ((word)) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) { in (table) -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) { in table, !in table -> true; else -> false }",
+            0,
+        ),
+    ];
+    for (text, expected) in cases {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("when-map.ko", text).unwrap();
+        let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+        assert!(
+            parsed.diagnostics().is_empty(),
+            "{text}: {:?}",
+            parsed.diagnostics()
+        );
+        let (environment, types) = standard_environments();
+        for input in [
+            SourceUnitInput::new("root", "when-map.ko", source, &parsed),
+            SourceUnitInput::memory_document(source, &parsed),
+        ] {
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+                .unwrap()
+                .validate()
+                .expect("actual names");
+            let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+            let unit = names.names().index().source_units()[0].id();
+            let mut admitted = Vec::new();
+            for (id, node) in parsed.ast().expressions().iter() {
+                if let Expression::When { entries, .. } = node.payload() {
+                    for (entry, arm) in entries.iter().enumerate() {
+                        for alternative in 0..arm.conditions.len() {
+                            if raw
+                                .map_when_membership(
+                                    UnitExpressionId::new(unit, id),
+                                    entry,
+                                    alternative,
+                                )
+                                .is_some()
+                            {
+                                admitted.push(node.span().start());
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(admitted.len(), expected, "{text}");
+            if expected == 1 {
+                assert_eq!(
+                    admitted[0],
+                    text.rfind("when (word)").unwrap(),
+                    "only the enclosing declaration's actual formals qualify"
+                );
+            }
+        }
     }
 }

@@ -36,7 +36,7 @@ fn verify_codegen_callable_sig_shape_full_usize() {
 #[kani::proof]
 fn verify_codegen_map_key_kind_exhaustive() {
     let kind: u8 = kani::any();
-    kani::assume(kind < 7);
+    kani::assume(kind < 8);
     let k = match kind {
         0 => MapKeyKind::StringOwner,
         1 => MapKeyKind::Boolean,
@@ -44,8 +44,9 @@ fn verify_codegen_map_key_kind_exhaustive() {
         3 => MapKeyKind::SignedInt32,
         4 => MapKeyKind::OtherMachineInteger,
         5 => MapKeyKind::StructuralComposite,
+        6 => MapKeyKind::NullableInt32,
         _ => MapKeyKind::Other,
     };
-    assert_eq!(is_supported_map_key_kind(k), kind < 6);
+    assert_eq!(is_supported_map_key_kind(k), kind < 7);
     assert_eq!(map_key_requires_member_check(k), kind == 5);
 }

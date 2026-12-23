@@ -131,6 +131,9 @@ fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
             continue;
         }
         let kind = match module.type_kind(ty) {
+            _ if ty == key && module.nullable_int_map_key_payload(ty).is_some() => {
+                MapKeyKind::NullableInt32
+            }
             Some(SsaTypeKind::StringOwner) => MapKeyKind::StringOwner,
             Some(SsaTypeKind::Boolean) => MapKeyKind::Boolean,
             Some(SsaTypeKind::Char) => MapKeyKind::Char,

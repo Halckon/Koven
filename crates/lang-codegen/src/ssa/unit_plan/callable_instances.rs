@@ -1,5 +1,6 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
 mod freeze_return;
+mod guarded_borrowed;
 mod pending_owned;
 mod route_plan;
 use pending_owned::PendingOwnedArm;
@@ -556,20 +557,13 @@ impl<'a> CallablePlanner<'a> {
                     .entry(expected)
                     .or_insert(operand_span);
             }
-            let guarded_arms = self
-                .owned
-                .callback_cleanup(call.expression())
-                .and_then(|proof| (proof.points().2 == expression).then(|| proof.arms()))
-                .or_else(|| {
-                    let proof = self.owned.conditional_alias_view(call.expression())?;
-                    let view = proof.view_end()?;
-                    (view.call() == call.expression() && view.argument() == expression)
-                        .then(|| proof.arms())
-                });
-            if let Some(arms) = guarded_arms {
-                if mapping.parameter_index() != 0 {
-                    return Err(lowering_error(LoweringErrorKind::MissingFact, operand_span));
-                }
+            if let Some(arms) = self.guarded_borrowed_arms(
+                &current,
+                call,
+                expression,
+                mapping.parameter_index(),
+                operand_span,
+            )? {
                 // The proven caller branches form two distinct concrete lambdas;
                 // the original callee still receives the one view ABI. Never
                 // intern a concrete token for the conditional expression itself.

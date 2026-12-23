@@ -50,3 +50,45 @@ fn generic_mutating_callback_rejects_owned_delivery() {
         );
     }
 }
+
+// The original selected-capture sources already have frontend/shadow receipts.
+// Keep the native/Project behavior and rejection evidence separate.
+const CB01_REPEAT: &str = include_str!(
+    "../../../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko"
+);
+const CB01_ESCAPE: &str = include_str!(
+    "../../../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_escape_rejected.ko"
+);
+
+fn run_cb01(name: &str, source: &str) -> [std::process::Output; 2] {
+    let (helper, body) = source
+        .split_once("\nfun main(): Unit")
+        .expect("the original fixture has one main");
+    let entry = format!("fun main(): Unit{body}");
+    assert_eq!(format!("{helper}\n{entry}"), source);
+    run_both(name, helper, &entry)
+}
+
+#[test]
+fn ordinary_selected_callback_executes_zero_one_and_two_calls_per_arm() {
+    for output in run_cb01("cb01-selected-repeat", CB01_REPEAT) {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"start 0\nowners left/right\nstart 0\nowners left/right\nstart 1\nleft\nowners left/right\nstart 1\nright\nowners left/right\nstart 2\nleft\nleft\nowners left/right\nstart 2\nright\nright\nowners left/right\n"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn ordinary_selected_callback_escape_keeps_the_original_diagnostic() {
+    for output in run_cb01("cb01-selected-escape", CB01_ESCAPE) {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0137"),
+            "{output:?}"
+        );
+    }
+}

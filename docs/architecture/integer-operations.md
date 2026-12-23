@@ -87,4 +87,6 @@ requireValue仍须显式borrow val再复制，复杂全函数borrow CFG与一般
 Unit Refine 的 subjectful `when` 保留直接区间构造的逐端点求值与退出清理；同宽的普通 Range
 选择器则整值求值一次，复用二元包含的 typed SSA 运算。可空主体先求值已到达的选择器，再按
 存在位分流；`!in` 只交换包含与不包含的目标。仅接受环境绑定的 Int/IntRange 与
-Long/LongRange 组合，不改变 Map 或其他选择器准入。本地候选的双入口定向验证尚未运行。
+Long/LongRange 组合，不改变 Map 或其他选择器准入。该同宽选择器切片已随 #969 合入
+`6202aa37`；PR head `5c2d943a` 的定向双入口原生用例验证有界行为，不代表当前合入树
+全量或 Project 实际 lowering 路由。

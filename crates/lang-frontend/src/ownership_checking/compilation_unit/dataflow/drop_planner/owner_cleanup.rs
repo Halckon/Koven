@@ -238,7 +238,7 @@ impl DropPlanner<'_, '_> {
                 }
             }
         }
-        self.observe_alias_call_drop(point, &value, before);
+        self.observe_alias_call_drop(point, &value, before, state);
         self.drop_normal_header(point, &value, state);
         self.drop_replace_consumer(point, &value, state);
         for source in shared_sources.into_iter().chain(inherited) {

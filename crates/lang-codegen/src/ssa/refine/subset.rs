@@ -823,6 +823,9 @@ impl Checker<'_, '_> {
                 if self.inputs.owned.previous_pick_cleanup(scope).is_some() {
                     return self.previous_pick_scope(scope, &elements);
                 }
+                if self.inputs.owned.retained_alias_cleanup(scope).is_some() {
+                    return self.retained_alias_scope(scope, &elements);
+                }
                 if self.inputs.owned.conditional_alias_cleanup(scope).is_some() {
                     return self.conditional_alias_scope(scope, &elements);
                 }

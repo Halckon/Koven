@@ -499,6 +499,9 @@ impl Checker<'_> {
                 let alias_view = completes
                     .then(|| self.alias_view_at_dispatch(call, state))
                     .flatten();
+                let retained_scalar = completes
+                    .then(|| self.retained_scalar_at_dispatch(call, state))
+                    .flatten();
                 #[cfg(test)]
                 let before = super::super::tests::borrow_binding_origin_probe::before(
                     &state.loans,
@@ -516,6 +519,7 @@ impl Checker<'_> {
                 });
                 if completes {
                     self.close_alias_view(call, alias_view, state);
+                    self.close_retained_scalar(call, retained_scalar, state);
                 }
                 #[cfg(test)]
                 if completes {

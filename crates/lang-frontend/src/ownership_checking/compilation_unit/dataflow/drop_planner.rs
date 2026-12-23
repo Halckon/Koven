@@ -134,6 +134,7 @@ pub(super) struct Analysis {
     pub(super) owned_conditional_aliases: Vec<conditional_alias_cleanup::OwnedReceipt>,
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
+    pub(super) retained_aliases: Vec<conditional_alias_cleanup::RetainedReceipt>,
     pub(super) map_callback_choices: Vec<crate::ownership_checking::UnitMapCallbackChoice>,
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,

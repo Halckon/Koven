@@ -206,6 +206,7 @@ pub(super) fn analyze(
     let mut owned_conditional_aliases = Vec::new();
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
+    let mut retained_aliases = Vec::new();
     let mut map_callback_choices = BTreeMap::new();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
@@ -463,6 +464,7 @@ pub(super) fn analyze(
         drops.extend(drop_analysis.drops);
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
+        retained_aliases.extend(drop_analysis.retained_aliases);
         map_callback_choices.extend(
             drop_analysis
                 .map_callback_choices
@@ -732,6 +734,7 @@ pub(super) fn analyze(
             });
         }
         conditional_aliases.clear();
+        retained_aliases.clear();
         map_callback_choices.clear();
         callback_prefixes.clear();
     }
@@ -777,6 +780,7 @@ pub(super) fn analyze(
         owned_conditional_aliases,
         nested_callable_choices,
         conditional_aliases,
+        retained_aliases,
         map_callback_choices,
         callback_prefixes,
         named_callable_prefixes,

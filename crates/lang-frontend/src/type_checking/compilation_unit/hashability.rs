@@ -258,6 +258,12 @@ pub(super) fn is_hashable_type<'a>(
 ) -> bool {
     match types.get(ty) {
         Some(UnitTypeKind::Builtin(builtin)) => builtin.has_hashable_implementation(),
+        Some(UnitTypeKind::Nullable(inner)) => {
+            matches!(
+                types.get(*inner),
+                Some(UnitTypeKind::Builtin(BuiltinType::Int))
+            )
+        }
         Some(UnitTypeKind::TypeParameter(parameter)) => has_bound(*parameter),
         _ => supports_structural_capability(types, ty, nominal, copyability, Capability::Hashable),
     }

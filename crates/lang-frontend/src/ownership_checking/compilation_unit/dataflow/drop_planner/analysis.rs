@@ -392,6 +392,12 @@ pub(super) fn finish_analyzed_planner(
             .into_values()
             .flatten()
             .collect(),
+        retained_aliases: planner
+            .alias_cleanup
+            .retained_complete
+            .into_values()
+            .flatten()
+            .collect(),
         map_callback_choices,
         callback_prefixes: planner
             .callback_cleanup

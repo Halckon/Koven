@@ -398,3 +398,71 @@ fun main(): Unit {
         assert!(result.stderr.is_empty(), "{result:?}");
     }
 }
+
+// Exercise a child of the actual Map slot borrowed through an owned class
+// field, not a new lookup or a child of a plain named Map root. The parent
+// name has no use after forming the child; its source must still be live.
+const FIELD_CHILD: &str = r#"
+class Table(val values: MutableMap<String, String>)
+fun consumeTable(own table: Table): Unit { println("consumed") }
+fun main(): Unit {
+    val table = Table(mutableMapOf("key" to "left"))
+    val key = "key"
+    block {
+        borrow val parent = table.values.requireValue(key)
+        borrow val child = parent
+        println(child)
+    }
+    consumeTable(table)
+}
+"#;
+
+#[test]
+fn map_field_result_child_ends_before_consuming_its_owner() {
+    let dir = TestProject::create("br04-map-field-child");
+    dir.write("map.ko", FIELD_CHILD);
+    dir.write("src/Main.ko", FIELD_CHILD);
+    let manifest = dir.manifest(&["src"]);
+    for result in [
+        run([OsStr::new("run"), dir.join("map.ko").as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ]),
+    ] {
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"left\nconsumed\n", "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
+#[test]
+fn map_field_result_child_prevents_consuming_its_owner_before_child_use() {
+    // Move only the consume call into the original child's lifetime, without
+    // adding a use of the parent or looking up the key again.
+    let source = FIELD_CHILD.replace(
+        "        println(child)\n    }\n    consumeTable(table)",
+        "        consumeTable(table)\n        println(child)\n    }",
+    );
+    assert_ne!(source, FIELD_CHILD);
+    let dir = TestProject::create("br04-map-field-child-live");
+    dir.write("map.ko", &source);
+    dir.write("src/Main.ko", &source);
+    let manifest = dir.manifest(&["src"]);
+    for result in [
+        run([OsStr::new("check"), dir.join("map.ko").as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("error[L0135]"), "{stderr}");
+    }
+}

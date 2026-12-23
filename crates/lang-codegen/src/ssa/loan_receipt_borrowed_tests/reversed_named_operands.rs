@@ -14,7 +14,7 @@ fun nextA(): Int { println("eval A"); return 7 }
 fun nextB(): Int { println("eval B"); return 9 }
 fun run(node: Node): Unit { node.touch(second = nextB(), first = nextA()) }
 fun entry(): Unit { val node = Node(); run(node) }"#;
-    verify_reversed_named(text, "nextB()", true);
+    verify_reversed_named(text, "nextB()", false);
     let with_input = text
         .replace(
             r#"fun nextB(): Int { println("eval B"); return 9 }"#,
@@ -22,10 +22,10 @@ fun entry(): Unit { val node = Node(); run(node) }"#;
         )
         .replace("second = nextB()", "second = nextB(9)");
     assert_ne!(with_input, text);
-    verify_reversed_named(&with_input, "nextB(9)", false);
+    verify_reversed_named(&with_input, "nextB(9)", true);
 }
 
-fn verify_reversed_named(text: &str, second_producer: &str, refine: bool) {
+fn verify_reversed_named(text: &str, second_producer: &str, has_input: bool) {
     let member = format!("node.touch(second = {second_producer}, first = nextA())");
     let mut sources = SourceMap::new();
     let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "reverse_named.ko", text);
@@ -134,10 +134,9 @@ fn verify_reversed_named(text: &str, second_producer: &str, refine: bool) {
         assert!(call_at < end_at && end_at < drop_at);
 
         let run = module.function(*callee).unwrap();
-        assert_eq!(
+        assert!(
             routes.contains(&run.name),
-            refine,
-            "ordinary route mismatch: {routes:?}"
+            "ordinary Refine route required: {routes:?}"
         );
         let [block] = run.blocks.as_slice() else {
             panic!("straight-line inherited borrower");
@@ -151,8 +150,8 @@ fn verify_reversed_named(text: &str, second_producer: &str, refine: bool) {
             .map(|id| run.instruction(*id).unwrap())
             .collect::<Vec<_>>();
         let (produce_b, produce_a, forward, b_inputs) = match rows.as_slice() {
-            [b, a, forward] if refine => (*b, *a, *forward, Vec::new()),
-            [input, b, a, forward] if !refine => {
+            [b, a, forward] if !has_input => (*b, *a, *forward, Vec::new()),
+            [input, b, a, forward] if has_input => {
                 assert_eq!(
                     input.operation,
                     Operation::Constant(ScalarConstant::Integer(9))

@@ -118,6 +118,11 @@ impl Builder<'_, '_> {
             root = expression;
             expressions.push(root);
         }
+        let owned_enum_string = target == UnitDisplayTarget::Builtin(BuiltinType::String)
+            && self
+                .inputs
+                .interpolated_owned_enum_string_payload(operand)
+                .is_some();
         let mut field_loans = Vec::new();
         let mut field_reads = Vec::new();
         let view = if copyable_scalar
@@ -130,6 +135,7 @@ impl Builder<'_, '_> {
         } else if (!string_receiver
             || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
                 && self.inputs.interpolated_class_string_field(operand))
+            || owned_enum_string
             || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
                 && self.inputs.borrowed_case_field(self.unit(root)).is_some()))
             && self
@@ -141,10 +147,11 @@ impl Builder<'_, '_> {
                         == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
                 })
         {
-            let (loan, created, reads) = if self
-                .inputs
-                .owned_result_error_display_payload(self.unit(root), ty)
-                .is_some()
+            let (loan, created, reads) = if owned_enum_string
+                || self
+                    .inputs
+                    .owned_result_error_display_payload(self.unit(root), ty)
+                    .is_some()
             {
                 self.borrowed_string_field_loan(root, ty, operand_span)?
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?

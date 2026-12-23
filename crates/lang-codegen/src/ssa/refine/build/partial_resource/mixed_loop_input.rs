@@ -22,6 +22,9 @@ use crate::ssa::{
     refine::{RefineBody, RefineInputs},
 };
 
+mod invariant_outer;
+pub(super) use invariant_outer::InvariantOuter;
+
 pub(super) struct Retained {
     pub(super) arm: usize,
     pub(super) formation: UnitExpressionId,
@@ -47,6 +50,7 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     points: [UnitDropPoint; 2],
     ordinary: [&'proof [UnitDropFact]; 2],
     peers: OrderedPeers,
+    pub(super) outer: Option<InvariantOuter>,
 }
 
 pub(super) enum OrderedPeers {
@@ -93,7 +97,13 @@ impl<'proof> MixedLoopInput<'proof> {
         let source = input.source_unit;
         let item = input.function_item?;
         let caller_site = UnitItemId::new(source, item);
-        let plan = proof.for_site(input.typed, final_types, caller_site, root, jump)?;
+        let plan = proof.for_site_with_invariant_outer(
+            input.typed,
+            final_types,
+            caller_site,
+            root,
+            jump,
+        )?;
         let (statement, condition, body) = plan.loop_scope;
         let (control, retained_arm) = plan.split;
         let (symbol, formed, original, resource) = plan.generation;
@@ -542,7 +552,12 @@ impl<'proof> MixedLoopInput<'proof> {
             }
         };
 
+        let outer = match plan.invariant_outer() {
+            Some(outer) => Some(InvariantOuter::checked(input, plan, outer, *function_body)?),
+            None => None,
+        };
         Some(Self {
+            outer,
             carrier: LoopResourceInput {
                 statement,
                 body,

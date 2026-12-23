@@ -194,6 +194,21 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Exact retained-root continuation, distinct from terminal backing cleanup.
+    fn retained_alias_cleanup(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitRetainedConditionalAliasCleanup> {
+        None
+    }
+    /// Lookup by the actual direct callback call.
+    fn retained_alias_view(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitRetainedConditionalAliasCleanup> {
+        None
+    }
+
     /// Sealed scope of an immutable conditional formation followed by an alias and call.
     fn conditional_alias_cleanup(
         &self,
