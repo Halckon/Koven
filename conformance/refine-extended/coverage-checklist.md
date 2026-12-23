@@ -132,7 +132,7 @@ Refine，同根重复移动负例保持不变。不放开一般具名实参；�
 | E2 CF-01 · `be70d2fc36b726d4c56393ea330f81a410d55304` / `0eca89d1370170b8a96f37a9310bb7142343e49f` | Project 定向 **6/6**：`project_complementary_conditional_resource_resolves_split_sibling_sinks` 在原先失败的真实三个 authored sources（entry 与各一份直接消费函数）通过；L0131 错误复用、额外无关第三/第四源码、同 sibling 与清理顺序邻控均保持。 | 此窄 slice 已本地核销，待合批/PR；mixed caller+sibling 的有界夹具初始 `50d81a3a` 两种方向失败；修正 `0c0dc1b2` 实际定向通过两源码两方向的私有 prepare_project_unit receipt/准入、公开 Project 原样和三项旧 split/无关 source/L0131 对照；此窄片本地核销待交付。任意跨源 CFG、额外根或依赖源码仍未放开。不从 Project 行为推定全函数实际 lowering route。 |
 | E3 Map 借用 String 成员选择器 · 同 `be70d2fc` | 定向 **8/8**：新增 FE scope/形参身份 2、Unit 实际 Shared 槽 Refine 1、二元与 `when` 双入口行为 2，旧 Copyable/清理与提前返回邻控 3。`map_borrowed_string_when_membership_retains_key_and_named_map` 由 deferred 恢复原样行为。 | 仅同一当前 callable 的两个具名 Shared 形参、一个 contains 选择器加 else；保留 own/inout、外层捕获、grouped/computed 与多选择器拒绝。一般 Map 字段投影、任意生命周期或 Project 路由不随之核销。 |
 | E3 Array 工厂元素或 Borrow Int 形参返回 · 同 `be70d2fc` | 定向 **2/2**：`factory_int_array_element_and_formal_return_routes` 实际 Unit 路由与 `factory_int_array_return_copies_element_or_borrow_formal` 双入口原样输出。该树 workspace all-target check、三 crate all-target Clippy（`-D warnings`）均通过。 | 仅实际 Int Array 工厂/元素或当前 Borrow Int 形参 Copyable 返回；不开放其他工厂/元素所有权或任意计算式早退。未测真实 Project lowering route。 |
-| E2 LP-01 · `1c11614f1db15214b42dd7d84e2e63920dab53fd` / `fcd524425507d1d930424f91e969ed1a0400553b` | 定向 **13/13**（FE 5、公开原生/诊断 8），workspace all-target check、三 crate all-target Clippy（`-D warnings`）通过。原 `mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges` 的 0/2/4 轮双入口，通过同一外层不变 owner 与每轮 fresh carrier 的自然/continue 保留或转移，原样输出与清理顺序核对通过；已消费后复用仍 L0131，旧双/三根同轮及 break/return 邻控均通过。 | 仅一个不在循环内读取/修改/移交的不变外层具名 owner 与一个 fresh carrier。更一般多外根、跨轮生成/替换、活外层 Borrow 组合、外根与同轮 peer/回调组合以及历史 `i >= 3` 形状仍未核销。不把 break/return 旧邻控视为新 outer 路径证据。另 `50d81a3a` outer + fresh carrier break 正例失败、已消费外根循环后复用的负控通过。后继 `0c0dc1b2` 定位两 Unit 布局实际 Break callback、自然及 header exit 同 owner，四项 flags 均为 true，当时尚有一项 deferred、未发布 plan；只诊断通过。后继 `4c8710b6` 以真实 Break receipt 与原始退役证据完成生产有界路径，原 break 0 轮/移动/保留双入口、L0131 负控及旧 outer Continue 与普通 break/return/0 轮邻控均通过；raw 普通诊断的 deferred 保留，不将旧 Continue 凭据替代 Break 凭据。此窄片本地核销待交付。 |
+| E2 LP-01 · `1c11614f1db15214b42dd7d84e2e63920dab53fd` / `fcd524425507d1d930424f91e969ed1a0400553b` | 定向 **13/13**（FE 5、公开原生/诊断 8），workspace all-target check、三 crate all-target Clippy（`-D warnings`）通过。原 `mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges` 的 0/2/4 轮双入口，通过同一外层不变 owner 与每轮 fresh carrier 的自然/continue 保留或转移，原样输出与清理顺序核对通过；已消费后复用仍 L0131，旧双/三根同轮及 break/return 邻控均通过。 | 仅一个不在循环内读取/修改/移交的不变外层具名 owner 与一个 fresh carrier。在该历史树上，更一般多外根、跨轮生成/替换、活外层 Borrow 组合、外根与同轮 peer/回调组合以及历史 `i >= 3` 形状仍未核销；下方另记后继 common-tail 窄片。不把 break/return 旧邻控视为新 outer 路径证据。另 `50d81a3a` outer + fresh carrier break 正例失败、已消费外根循环后复用的负控通过。后继 `0c0dc1b2` 定位两 Unit 布局实际 Break callback、自然及 header exit 同 owner，四项 flags 均为 true，当时尚有一项 deferred、未发布 plan；只诊断通过。后继 `4c8710b6` 以真实 Break receipt 与原始退役证据完成生产有界路径，原 break 0 轮/移动/保留双入口、L0131 负控及旧 outer Continue 与普通 break/return/0 轮邻控均通过；raw 普通诊断的 deferred 保留，不将旧 Continue 凭据替代 Break 凭据。此窄片本地核销待交付。 |
 | E3 L1 可空 Int Map key · `59b38e171ed1ba25c5ec53f68e786f6e72ca5b6d` / `532b301223bcb5f4be9dc475d9c9dde19751328a`；夹具修复子树 `ea93724d27e4faf3d4fa0994a664f11ede311e1a` / `a1ce1658cba91bd0e95add811e02b37ec5ca1948` | 59b 树 workspace all-target check、四 crate all-target Clippy（含 lang-codegen-kernel）通过；Rust/原生定向 **9/10**，唯一失败是测试字符串语句分隔 L0169。F6 Lean 1 slice（6 theorems）及 Kani map-key kind 1 harness 通过。ea 树仅修复夹具换行，原失败 `nullable_int_map_key_identity_follows_actual_unit_query_registration` **1/1**，验证真实 InlineNullable 与登记 MapResult 共享表示身份的实际 Unit Refine。原生原样检查 null/zero、重复键/查询/扩容/删除以及失败与缺失分离；inactive payload 与普通结构体对照保持。 | 仅根层 non-niche nullable Int，其余 nullable key 类型、嵌套 Nullable、Niche、一般 Hashable 与 Map ABI 不随之开放。9 项和形式化证据归属 59b，1 项归属 ea，不宣称 ea 全量或双宿主已验收。 |
 | E2 CB-01 · `291cffc74257e59ba4d08c64754fef7543142b69` / `4e144e12539c8917a854737ca9cd2ea3f1e3a7fe` | 修正真实普通 Member 读取完成点后，workspace all-target check、三 crate all-target Clippy（`-D warnings`）与定向 **6/6** 通过：FE 3 项（原样、own/inout 不发凭据、三条 holder 清理记录缺/重负控），实际 Unit SSA Refine 1 项（两布局，真实 0/1 槽借用、逐臂原环境与两根在合流后仍存活），公开单文件/Project 2 项（原样双臂各 0/1/2 次精确原生输出、逃逸 L0137）。此组不与初版结果叠加。 | 此有界 retained-root 同步回调片已本地核销，待合批/PR；更多捕获、一般预绑定选择器、存储/返回/逃逸、跨层转发或任意回调计数仍独立。仅 Unit 实际 Refine 与 Project 原生行为，不宣称真实 Project route 或双宿主已验收。 |
 | E3 L1 可空 Int Map key 的二元/when 补充 · `c2fac7de`（`ea93724d` 子树） | 在合批 `a59bc071` 上二元控制通过，两条 when 原生入口 UnsupportedNode；后继 `1389769e` 的两条 when 双入口实测通过（含较早 null 匹配时不求值 receiver），FE 两项及 String/Range 邻控通过。Unit 新增路由测试到达实际 SSA 但误将默认 Shared Loan 形参断言为 Value，失败。仅测试修正 `5c1b18de` 在后继 `9b878033` 实际通过：两布局、两种真实 key 表示身份、完整 wrapper Read 源自原 Shared 形参、早期 null 的 CFG 不可达 receiver。 | 此 Unit 路由证据与前述历史双入口原生行为分别归属各树；生产代码在刷新中保持，未在 b512 基线上重跑原生。只核销根层 nullable Int 已有合同，不预认一般 nullable Hashable 或 Project 实际去向。 |
@@ -158,9 +158,40 @@ CB-01 历史对照（不计入修正后 6/6）：`be70d2fc` 的公开 L0137 负�
 
 `849a3f8e` 上 LP-01 原始 raw observer 亦实际 **1/1**（与 CB 诊断分开）：只观测真实 begin/split/continue/natural 状态与外围原始词法 drop 行，不生成执行授权。该历史观察不替代 1c116 的生产路径证据。
 
+**LP-01 · 外层 owner 在共同尾部的同步 Borrow（本地有界核销，待合批交付）。**
+基线 main `cb193bbb17656eaee85ed7fa818eb9c83d06d8ae`；测试原样为
+[`lp01_outer_live_fresh_carrier.ko`](pending/lp01_outer_live_fresh_carrier.ko)
+仅在条件消费 fresh carrier 后、原 continue guard 前插入一次 `show(outer)`，
+沿用循环后对同一 outer 的读取及唯一原词法退役。旧 `35b135e760f207270e02fa3bad5b55f0a0e15352`
+（tree `9ee7dad3c58d20d73ffd198c78e13a7efb9919e0`）实际 **7/10**：
+FE、prepared SSA 测试均已取得真实 sealed common receipt，但错误地要求 ordinary deferred 产品公开
+direct-call end，原样 native 单文件因此报 MissingFact，未到 Project；另七项原有邻控通过
+（FE 2，外层 preheader 与 Break receipt；公开入口 5，旧 Continue/Break 正反及普通 break/return/零轮）。
+日志 `e23-lp-witness-35b135e7.7mve4843/01–10.log`；不把旧失败记为通过。
+
+修正候选 `88f6a31b31a0a8bc8a81a63c09f0ef69cae48050`
+（tree `86fb39da7e23f9f5d6f53239a5db8d91ba21f3b1`）实际重验原失败项 **3/3**，
+未重复旧七项（日志 `e23-lp-scoped-end-88f6a31b.iwvg5m31/01–03.log`）：
+
+- FE `mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generation`：两种 Unit 布局
+  封存原代际和真实完成 tape 上唯一完整 CallReturn EndCallLoan（同 source/call/argument/root，
+  先前 drop 与 call-loan end 均为 0），普通 deferred 产品仍不公开该行，旧普通入口拒绝与 nonce 隔离保留。
+- SSA `lp01_common_outer_borrow_emits_actual_prepared_refine_chain_and_both_cleanup_edges`：
+  两种 Unit 布局使用原生产 mixed-loop prepared Refine 路径，验证实际 outer RootPlace → Shared BorrowBegin →
+  正确 DirectCall → BorrowEnd；同一物理链在真实自然/continue 两条 fresh cleanup 边之前闭合，
+  外层 owner 原词法退役不变。此为真实 prepared Refine 发射/验证，不是普通 Unit 或 Project 的全函数路由普查。
+- CLI `mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup`：
+  原样单文件和分文件 Project，0/4 轮以及两种 guard 精确覆盖保留/转移 × 自然/continue，
+  原样输出、清理顺序及退出状态核对通过。
+
+只核销一个不变外层具名 owner + 一个 fresh carrier + 同源、普通一元同步 Shared 读取的共同尾部，
+不开放跨外层代际重新生成、替换、多外根、新 peer/回调、读取与 Break/return 的任意组合。
+当前合流 `9ce9552d` 另含 BR collector 变更，仍需其实际合流冒烟/门禁；上述结果归属 88f6 与 35b，
+不相加为最终树验收，不是 PR/main 交付、实际 Project route、双宿主或 D10 全局退役证据。
+
 **仍未完成核销（不要重复上述已经验证的窄片）**：
 
-- E2：更一般的跨源合流、多根跨轮清理及上列外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01/ABI-01 的实际扩展证据没有在上述批次核销。
+- E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01/ABI-01 的实际扩展证据没有在上述批次核销。
 - E3：本批可空 Range RHS when 与反序具名 Borrow 实际 Unit 邻控已过，不重复；可空 Range RHS 的二元对照、Range 端点 `?` 原错误/副作用顺序、其余两项历史具名 Value Unit 路由仍待确切树定向；上表 BR child 和 N02 的有界功能、Map Unit 来源检查已在各后继确切树实际通过，待最终交付；更一般 BR 投影与活动载荷组合未核销。
 - V1 conformance 应按已启用 Spec → 原 probe/program → oracle → 实际去向核验；静态 75 条覆盖索引不是运行 route census，199 probe + 13 验收程序仍需最终固定树/双入口/适用双宿主完整证据。query_pipeline 的当前真实 Project route 未授权恢复观察桥，历史 Unit/Project 证据不能替代。
 - 最终 E2/E3 清单的原样、扩展与 Spec 补漏应在最终合流后按改动交界定向验证，随后才能对剩余 Compatibility 消费者逐项核销并处理 SPEC-0341 退役；目前不得将整个 E2/E3、Compatibility 或所有平台门禁记为完成。
