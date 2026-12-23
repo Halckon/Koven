@@ -395,3 +395,6 @@ fn rejections(input: &Input, source: Argument) -> impl Iterator<Item = Rejection
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(kani)]
+mod kani_proofs;

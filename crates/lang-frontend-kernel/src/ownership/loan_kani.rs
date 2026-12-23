@@ -128,3 +128,85 @@ fn loan_write_error_matches_static_writability_spec() {
         assert!(actual.is_none());
     }
 }
+
+#[kani::proof]
+fn loan_place_ord_is_total_and_whole_is_minimum() {
+    let a = any_place();
+    let b = any_place();
+    let c = any_place();
+
+    // Whole 必须是最小元素，确保 check_call 的 range((local, Place::Whole)..) 覆盖同根所有位置。
+    assert!(Place::Whole <= a);
+    assert!(Place::Whole <= b);
+
+    // 自反性、反对称性与传递性。
+    assert_eq!(a.cmp(&a), std::cmp::Ordering::Equal);
+    if a <= b && b <= a {
+        assert_eq!(a, b);
+    }
+    if a <= b && b <= c {
+        assert!(a <= c);
+    }
+}
+
+fn is_loan_immutable(err: Option<&'static str>) -> bool {
+    matches!(err, Some(code) if code.len() == b"LOAN_IMMUTABLE".len() && code.as_bytes()[0] == b'L')
+}
+
+fn is_immutable_capture(err: Option<&'static str>) -> bool {
+    matches!(err, Some(code) if code.len() == b"IMMUTABLE_CAPTURE".len() && code.as_bytes()[0] == b'I')
+}
+
+#[kani::proof]
+fn loan_write_error_precedence_for_shared_readonly_and_element() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: any_root(),
+        mutable: kani::any(),
+    };
+    let access = any_field_access();
+    let receiver: bool = kani::any();
+    let has_field: bool = kani::any();
+    let has_element: bool = kani::any();
+
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: has_field.then_some(FieldPlace {
+            field: Field {
+                owner: 0,
+                span: Span { start: 0, end: 1 },
+                ty: 0,
+            },
+            access,
+        }),
+        element: has_element.then_some(ElementIndex::Unknown),
+        receiver,
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    // Shared 根无论可变性、元素、字段或 receiver 如何，一律返回 LOAN_IMMUTABLE。
+    if root.root == Root::Shared {
+        assert!(is_loan_immutable(err));
+    }
+    // 非元素访问的 ReadOnly 字段一律报 LOAN_IMMUTABLE（优先于 IMMUTABLE_CAPTURE）。
+    if !has_element && has_field && access == FieldAccess::ReadOnly {
+        assert!(is_loan_immutable(err));
+    }
+    // 元素访问不受 root.mutable 或 ReadOnly 字段影响：Owned/Exclusive 可写，Captured 报 L0135。
+    if has_element {
+        match root.root {
+            Root::Owned | Root::Exclusive => {
+                assert!(err.is_none());
+            }
+            Root::Captured => {
+                assert!(is_immutable_capture(err));
+            }
+            Root::Shared => {
+                assert!(is_loan_immutable(err));
+            }
+        }
+    }
+}

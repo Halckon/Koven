@@ -78,3 +78,56 @@ fn merge_slots_shared_rc_is_noop() {
     assert!(!changed);
     assert!(std::rc::Rc::ptr_eq(&lhs, &same));
 }
+
+#[kani::proof]
+fn set_slot_updates_exact_index_and_preserves_sharing_on_noop() {
+    let a0 = any_availability();
+    let a1 = any_availability();
+    let a2 = any_availability();
+    let idx: usize = kani::any();
+    kani::assume(idx < 3);
+    let val = any_availability();
+
+    let mut slots: Slots = vec![a0, a1, a2].into();
+    let before = std::rc::Rc::clone(&slots);
+    let unchanged = before[idx] == val;
+
+    super::set_slot(&mut slots, idx, val);
+
+    assert_eq!(slots[idx], val);
+    if idx != 0 {
+        assert_eq!(slots[0], a0);
+    }
+    if idx != 1 {
+        assert_eq!(slots[1], a1);
+    }
+    if idx != 2 {
+        assert_eq!(slots[2], a2);
+    }
+    assert_eq!(std::rc::Rc::ptr_eq(&slots, &before), unchanged);
+}
+
+#[kani::proof]
+fn merge_slots_preserves_rc_sharing_when_unchanged_and_maybe_absorbs() {
+    let a0 = any_availability();
+    let a1 = any_availability();
+    let b0 = any_availability();
+    let b1 = any_availability();
+
+    let mut lhs: Slots = vec![a0, a1].into();
+    let before = std::rc::Rc::clone(&lhs);
+    let rhs: Slots = vec![b0, b1].into();
+
+    let changed = merge_slots(&mut lhs, &rhs);
+
+    assert_eq!(changed, lhs[0] != a0 || lhs[1] != a1);
+    if !changed {
+        assert!(std::rc::Rc::ptr_eq(&lhs, &before));
+    }
+    if a0 == Availability::Maybe {
+        assert_eq!(lhs[0], Availability::Maybe);
+    }
+    if a1 == Availability::Maybe {
+        assert_eq!(lhs[1], Availability::Maybe);
+    }
+}

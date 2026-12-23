@@ -12,7 +12,13 @@
       "V2Kb1DropObligation.exitCleanup_sound",
       "V2Kb1DropObligation.compatible_join_left",
       "V2Kb1DropObligation.compatible_join_right",
-      "V2Kb1DropObligation.open_disarms_outer_and_transfers_fields"
+      "V2Kb1DropObligation.open_disarms_outer_and_transfers_fields",
+      "V2Kb1DropObligation.uniformSlot_merge_idem",
+      "V2Kb1DropObligation.uniformSlot_merge_multiple_absorbing",
+      "V2Kb1DropObligation.uniformSlot_merge_comm",
+      "V2Kb1DropObligation.uniformSlot_merge_assoc",
+      "V2Kb1DropObligation.uniformSlot_merge_none_comm",
+      "V2Kb1DropObligation.uniformSlot_rank_strict_on_change"
     ]
   },
   {
@@ -28,7 +34,14 @@
       "V2Kb2Kb3LoanOrigin.accessConflicts_monotone",
       "V2Kb2Kb3LoanOrigin.originJoin_upper_bounds",
       "V2Kb2Kb3LoanOrigin.originJoin_inflationary",
-      "V2Kb2Kb3LoanOrigin.observable_holder_keeps_origin_live"
+      "V2Kb2Kb3LoanOrigin.observable_holder_keeps_origin_live",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_whole_left",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_whole_right",
+      "V2Kb2Kb3LoanOrigin.originJoin_comm_mem",
+      "V2Kb2Kb3LoanOrigin.originJoin_assoc_mem",
+      "V2Kb2Kb3LoanOrigin.writeError_shared_always_immutable",
+      "V2Kb2Kb3LoanOrigin.writeError_readonly_field_always_immutable",
+      "V2Kb2Kb3LoanOrigin.writeError_element_overrides_mutability_and_readonly"
     ]
   },
   {
@@ -78,7 +91,11 @@
       "V2CfgWorklistTermination.worklist_steps_le_pot",
       "V2CfgWorklistTermination.t2_worklist_termination_bound",
       "V2CfgWorklistTermination.queue_pops_le_pot",
-      "V2CfgWorklistTermination.t2_queue_transfer_bound"
+      "V2CfgWorklistTermination.t2_queue_transfer_bound",
+      "V2CfgWorklistTermination.priorMove_admit_available_idem",
+      "V2CfgWorklistTermination.priorMove_admit_unknown_absorbing",
+      "V2CfgWorklistTermination.priorMove_admit_comm",
+      "V2CfgWorklistTermination.priorMove_admit_pot_strict_decrease"
     ]
   },
   {
@@ -184,7 +201,9 @@
       "V2Kb3OriginContractRefinement.allOrigins_covers_paths_not_self",
       "V2Kb3OriginContractRefinement.covers_trans",
       "V2Kb3OriginContractRefinement.k12_contract_refinement_sound",
-      "V2Kb3OriginContractRefinement.k20_flow_target_rejects_allOrigins_and_local"
+      "V2Kb3OriginContractRefinement.k20_flow_target_rejects_allOrigins_and_local",
+      "V2Kb3OriginContractRefinement.wrapper_forward_preserves_param_origin",
+      "V2Kb3OriginContractRefinement.two_exit_mismatch_order_indep"
     ]
   },
   {
@@ -198,7 +217,10 @@
       "V2Kb2TwoPhaseAndReborrow.k4_live_exclusive_child_blocks_all",
       "V2Kb2TwoPhaseAndReborrow.k4_live_shared_child_blocks_write",
       "V2Kb2TwoPhaseAndReborrow.k4_all_dead_children_restore_parent",
-      "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend"
+      "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend",
+      "V2Kb2TwoPhaseAndReborrow.receiver_innerReturn_allows_activation",
+      "V2Kb2TwoPhaseAndReborrow.receiver_callReturn_same_root_blocks_activation",
+      "V2Kb2TwoPhaseAndReborrow.receiver_distinct_root_always_allows_activation"
     ]
   },
   {

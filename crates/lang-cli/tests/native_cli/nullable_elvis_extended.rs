@@ -891,3 +891,74 @@ got:tfb
 ",
     );
 }
+
+#[test]
+fn parenthesized_owned_call_elvis_runs_in_var_init_and_reassignment_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeWord(k: Int): String? = if (k > 0) "ok" else null
+
+fun wrap(s: String): String = "[${s}]"
+
+fun initParenVar(k: Int): String {
+    var s = (maybeWord(k) ?: "no")
+    return s
+}
+
+fun assignParenDirect(k: Int): String {
+    var s = "init"
+    s = (maybeWord(k) ?: "no")
+    return s
+}
+
+fun assignParenNested(k: Int): String {
+    var s = "init"
+    s = ((wrap((maybeWord(k) ?: "none"))))
+    return s
+}
+
+fun returnParen(k: Int): String {
+    return (maybeWord(k) ?: "ret")
+}
+
+fun main(): Unit {
+    println(initParenVar(1))
+    println(initParenVar(0))
+    println(assignParenDirect(1))
+    println(assignParenDirect(0))
+    println(assignParenNested(1))
+    println(assignParenNested(0))
+    println(returnParen(1))
+    println(returnParen(0))
+}
+"#,
+        b"ok
+no
+ok
+no
+[ok]
+[none]
+ok
+ret
+",
+    );
+}
+
+#[test]
+fn deeply_parenthesized_copyable_fallback_exceeds_64_layers_on_both_entries() {
+    let open = "(".repeat(65);
+    let close = ")".repeat(65);
+    let source = format!(
+        r#"value class Pair(val a: Int, val b: Int)
+
+fun pickPairDeep(x: Pair?, k: Int): Pair = x ?: Pair({open}k{close}, 0)
+
+fun main(): Unit {{
+    val p1 = pickPairDeep(null, 42)
+    val p2 = pickPairDeep(Pair(7, 8), 42)
+    println("${{p1.a}},${{p1.b}}")
+    println("${{p2.a}},${{p2.b}}")
+}}
+"#
+    );
+    assert_both_native_entries(&source, b"42,0\n7,8\n");
+}

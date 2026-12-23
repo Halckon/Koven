@@ -151,3 +151,51 @@ fn input_element_index_and_span_total_order() {
         assert!(s1 <= s3);
     }
 }
+
+#[kani::proof]
+fn input_argument_element_target_root_rejects_whole_or_shifted_name() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    kani::assume(start < end && end < 32);
+    let span = Span { start, end };
+
+    // name == span（非真前缀）必返回 None。
+    let whole = Argument {
+        local: 0,
+        span,
+        field: None,
+        element: None,
+        receiver: false,
+        name: Some(span),
+    };
+    assert_eq!(whole.element_target_root(), None);
+
+    // name 起点不等于 span 起点必返回 None。
+    let shifted = Argument {
+        local: 0,
+        span,
+        field: None,
+        element: None,
+        receiver: false,
+        name: Some(Span {
+            start: start + 1,
+            end,
+        }),
+    };
+    assert_eq!(shifted.element_target_root(), None);
+}
+
+#[kani::proof]
+fn input_span_ord_is_exact_lexicographic() {
+    let a = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let b = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let lex_lt = a.start < b.start || (a.start == b.start && a.end < b.end);
+    assert_eq!(a < b, lex_lt);
+    assert_eq!(a == b, a.start == b.start && a.end == b.end);
+}
