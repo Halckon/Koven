@@ -521,7 +521,9 @@ fn supports_structural_capability<'a>(
         match resolved_kind {
             UnitTypeKind::Builtin(builtin) => {
                 let supported = match context {
-                    PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
+                    PayloadContext::ValueClass if floating(*builtin) => {
+                        *copyable_equality || capability == Capability::Equatable
+                    }
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
                     PayloadContext::EmbeddedEnum => {
                         enum_scalar(*builtin)

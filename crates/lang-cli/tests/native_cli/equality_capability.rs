@@ -729,3 +729,24 @@ fun main(): Unit {
         b"true,false,true\ntrue,false,false\n",
     );
 }
+
+#[test]
+fn move_only_value_class_with_floating_fields_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Metric(val name: String, val score: Double, val ratio: Float, val range: IntRange)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val m1 = Metric("a", 1.5, 0.5f, 1..3)
+    val m2 = Metric("a", 1.5, 0.5f, 1..3)
+    val m3 = Metric("a", 2.0, 0.5f, 1..3)
+    val m4 = Metric("a", 1.5, 0.25f, 1..3)
+    val m5 = Metric("a", 1.5, 0.5f, 1..4)
+    println("${m1 == m2},${m1 == m3},${eq(m1, m2)},${eq(m1, m3)},${eq(m1, m4)},${eq(m1, m5)}")
+}
+"#,
+        b"true,false,true,false,false,false\n",
+    );
+}
