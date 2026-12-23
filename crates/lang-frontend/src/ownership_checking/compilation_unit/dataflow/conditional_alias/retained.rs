@@ -372,6 +372,97 @@ mod tests {
     }
 
     #[test]
+    fn callback_first_retained_alias_uses_real_positional_call_loans() {
+        let source = SOURCE
+            .replace(
+                "fun invoke(times: Int, action: () -> Unit)",
+                "fun invoke(action: () -> Unit, times: Int)",
+            )
+            .replace("invoke(times, selected)", "invoke(selected, times)");
+        assert_ne!(source, SOURCE);
+        assert_eq!(
+            source
+                .replace(
+                    "fun invoke(action: () -> Unit, times: Int)",
+                    "fun invoke(times: Int, action: () -> Unit)"
+                )
+                .replace("invoke(selected, times)", "invoke(times, selected)"),
+            SOURCE
+        );
+        for rooted in [false, true] {
+            let f = Fixture::standard_source("cb01-callback-first.ko", &source, rooted);
+            let shared = f.shared();
+            assert!(
+                shared.diagnostics().is_empty(),
+                "{:?}",
+                shared.diagnostics()
+            );
+            assert!(shared.deferred().is_empty(), "{:?}", shared.deferred());
+            let call =
+                UnitExpressionId::new(f.source(0), f.expression(0, "invoke(selected, times)"));
+            let proof = shared
+                .retained_alias_view(call)
+                .expect("actual retained continuation with callback in positional slot zero");
+            assert_eq!(proof.callback_slot(), 0);
+            assert_eq!(shared.retained_alias_cleanup(proof.scope()), Some(proof));
+            assert!(shared.conditional_alias_view(call).is_none());
+            assert_eq!(proof.view_end().call(), call);
+            assert_eq!(proof.scalar_loan().call(), call);
+            let ast = f.parsed[0].ast();
+            let call_node = ast.expressions().get(call.expression()).unwrap();
+            let Expression::Call { arguments, .. } = call_node.payload() else {
+                panic!("the authored call");
+            };
+            let [callback, scalar] = arguments.as_slice() else {
+                panic!("exact positional pair");
+            };
+            assert_eq!(
+                proof.view_end().argument(),
+                UnitExpressionId::new(f.source(0), callback.value)
+            );
+            assert_eq!(
+                proof.scalar_loan().argument(),
+                UnitExpressionId::new(f.source(0), scalar.value)
+            );
+            assert_eq!(proof.flat_chosen().point(), UnitDropPoint::CallReturn(call));
+            assert_eq!(proof.ordered_statements().count(), 8);
+            for (i, row) in proof.skipped_holders().iter().enumerate() {
+                assert_eq!(
+                    row.point(),
+                    UnitDropPoint::BranchEntry {
+                        control: proof.points().0,
+                        branch: i
+                    }
+                );
+                assert_eq!(
+                    row.target(),
+                    UnitDropTarget::Named(proof.preformed()[1 - i].1)
+                );
+                assert!(shared.drops().contains(row));
+            }
+            for ((root, row), member) in proof
+                .arms()
+                .iter()
+                .zip(proof.root_drops())
+                .zip(["a.marker", "b.marker"])
+            {
+                let read = UnitExpressionId::new(f.source(0), f.expression(0, member));
+                assert_eq!(row.target(), UnitDropTarget::Named(root.1));
+                assert_eq!(row.point(), UnitDropPoint::AfterExpression(read));
+                assert_eq!(
+                    shared
+                        .drops()
+                        .iter()
+                        .filter(|actual| actual.target() == row.target())
+                        .count(),
+                    1
+                );
+                assert!(shared.drops().contains(row));
+            }
+        }
+    }
+
+    #[test]
     fn retained_alias_requires_original_shared_scalar_formal() {
         for rooted in [false, true] {
             for mode in ["own", "inout"] {
