@@ -189,6 +189,39 @@ direct-call end，原样 native 单文件因此报 MissingFact，未到 Project�
 当前合流 `9ce9552d` 另含 BR collector 变更，仍需其实际合流冒烟/门禁；上述结果归属 88f6 与 35b，
 不相加为最终树验收，不是 PR/main 交付、实际 Project route、双宿主或 D10 全局退役证据。
 
+**其余历史窄片的独立定向记录（未计入最终合批）：**
+
+- **CB-01 · 回调实参与已有 Shared 标量的两种位置顺序。**
+  `dd0e527fef62250705451f9824c4951b89d269b6`（tree `f52374e2dbc0eb401aa3466476b8f1b9180931e8`，
+  基线 `a958b736`）CB 专属 **9/9**：FE 4 项（callback-first 及原顺序的真实位置 loan、原 Shared 标量形参、
+  唯一 holder 行的发布约束）；Unit 2 项（`callback_first_cb01_retains_both_roots_through_actual_refine_delivery`
+  与原顺序对照的真实两根 Refine 交付）；CLI 3 项（两种顺序各自 0/1/2 次的单文件/Project 行为及 L0137 逃逸）。
+  日志 `e23-future-dd0e527f.3lv3xfmh/01–04,06–07,12–14.log`。
+  整个历史批次实为 **10/14**，另有 BR 负控 1 项通过，BR/LP 正例及 N02 Unit/native 共 4 项失败。
+  此窄片本地核销，不计为主干、最终树或真实 Project route；一般预绑定、其他实参形式、存储/返回/逃逸不随之开启。
+- **N02 · 已缩窄活动 enum 的原具名 owner 继续传给根 Borrow formal。**
+  同上 `dd0e527f` 的新 Unit 与 native 均 UnsupportedNode；后继
+  `3ed49f0c6720300b3c374adb2e8117091bb923ae`（tree `f54d4a20325e7c04749b974a0f8e3d13f76e69d5`，
+  基线 `a958b736`）N02 专属 **5/5**：
+  `retained_active_enum_case_borrow_formal_uses_same_live_root_and_ends_before_drop` 实际 Unit、
+  `retained_active_enum_case_can_be_passed_to_root_borrow_formal` 双入口原生；
+  原活动 case rematch Unit、原插值保留 owner 双入口及 L0165/L0133 负控三项亦通过。
+  日志 `e23-br-lp-n02-3ed49f0c.16j8va2h/04–08.log`；该树其余三项为 BR 两条和 LP 一条定位诊断，
+  不计作额外功能验收。只核销稳定同一活根的有界同步 Borrow formal，仍待合批交付，不放开一般 receiver、
+  跨作用域借用或任意 rematch，非实际 Project route。
+- **BR-04 · Map 字段结果的具名投影 child。** 新正例在 `dd0e527f` 单文件 UnsupportedNode，
+  原 child 活借用 L0135 负控通过。后继
+  `71e3838923529460c99d1ab76942d0083f9f9e28`（tree `51629bf871d1007d5d57ae6fd736f4cee72a0472`，
+  基线 `cb193bbb`）阶段定向 **3/3**：FE
+  `projected_print_marker_requires_one_exact_normal_record` 与
+  `projected_print_marker_does_not_substitute_a_different_checked_operand` 保留真实取得、唯一正常记录和错 operand 拒绝；
+  parent-only 实际 Unit 诊断 `projected_map_field_parent_only_reports_actual_unit_boundary`
+  核对原 receiver 同源 root/field、实际 print Shared loan、普通 CallReturn end（drop/end 先前计数均 0）已发布，
+  parent binding 后续词法结束独立。两种 binding 准入均 Ok，但实际 projected Unit 仍在原
+  `mutableMapOf("key" to Packet("left"))` 报 UnsupportedNode，诊断通过不等于后端或原生通过。
+  日志 `e23-br04-pub-71e38389.qgd63h9_/01–03.log`；仅前端 publication 阶段有证据。
+  当前最终合流仍待实际严格 Unit/SSA、原 child 全链和双入口正反验收，不核销新投影组合或 D10 退役。
+
 **仍未完成核销（不要重复上述已经验证的窄片）**：
 
 - E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01/ABI-01 的实际扩展证据没有在上述批次核销。
