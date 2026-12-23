@@ -308,7 +308,13 @@
       "V2Kb2ClosureCaptureAndEscape.shared_only_closure_is_copyable",
       "V2Kb2ClosureCaptureAndEscape.non_shareable_shared_capture_blocks_transferable",
       "V2Kb2ClosureCaptureAndEscape.non_transferable_val_or_excl_blocks_transferable",
-      "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable"
+      "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable",
+      "V2Kb2ClosureCaptureAndEscape.entryCopyable_shared_true",
+      "V2Kb2ClosureCaptureAndEscape.entryCopyable_exclusive_false",
+      "V2Kb2ClosureCaptureAndEscape.entryEscapable_byValue_iff",
+      "V2Kb2ClosureCaptureAndEscape.closureCopyable_cons",
+      "V2Kb2ClosureCaptureAndEscape.closureEscapable_cons",
+      "V2Kb2ClosureCaptureAndEscape.closureTransferable_cons"
     ]
   },
   {

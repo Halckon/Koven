@@ -191,4 +191,32 @@ theorem byValue_non_copyable_blocks_copyable (env : List CaptureEntry) (e : Capt
     have he := h e hmem
     simp [entryCopyable, hv, hnc] at he
 
+-- ============================================================================
+-- Theorem 14–19: Per-entry rules & cons composition for closure capabilities
+-- ============================================================================
+
+theorem entryCopyable_shared_true (e : CaptureEntry) (h : e.mode = .byShared) :
+    entryCopyable e = true := by
+  simp [entryCopyable, h]
+
+theorem entryCopyable_exclusive_false (e : CaptureEntry) (h : e.mode = .byExclusive) :
+    entryCopyable e = false := by
+  simp [entryCopyable, h]
+
+theorem entryEscapable_byValue_iff (e : CaptureEntry) (h : e.mode = .byValue) :
+    entryEscapable e = true ↔ e.valEscapable = true := by
+  simp [entryEscapable, h]
+
+theorem closureCopyable_cons (e : CaptureEntry) (es : List CaptureEntry) :
+    closureCopyable (e :: es) = (entryCopyable e && closureCopyable es) := by
+  rfl
+
+theorem closureEscapable_cons (e : CaptureEntry) (es : List CaptureEntry) :
+    closureEscapable (e :: es) = (entryEscapable e && closureEscapable es) := by
+  rfl
+
+theorem closureTransferable_cons (e : CaptureEntry) (es : List CaptureEntry) :
+    closureTransferable (e :: es) = (entryTransferable e && closureTransferable es) := by
+  rfl
+
 end V2Kb2ClosureCaptureAndEscape
