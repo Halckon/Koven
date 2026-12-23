@@ -17,7 +17,7 @@ use super::{
     UnitOwnershipDeferredFact, compilation_unit::check_with_mixed_loop_capture,
 };
 
-use super::{UnitDropPoint, UnitDropTarget, UnitLoanFact};
+use super::{UnitDirectCallLoanEndFact, UnitDropPoint, UnitDropTarget, UnitLoanFact};
 mod private_list_iteration;
 mod scoped_facts;
 pub(super) use private_list_iteration::CheckedPrivateListIteration;
@@ -139,6 +139,7 @@ pub struct MixedLoopOuterBorrow {
     argument: UnitExpressionId,
     callee: DeclarationId,
     loan: UnitLoanFact,
+    completed_end: Option<UnitDirectCallLoanEndFact>,
 }
 
 impl MixedLoopOuterBorrow {
@@ -153,6 +154,7 @@ impl MixedLoopOuterBorrow {
             argument,
             callee,
             loan,
+            completed_end: None,
         }
     }
     /// Exact common-tail call.
@@ -170,6 +172,32 @@ impl MixedLoopOuterBorrow {
     /// The actual shared root-place loan, ended at this call's normal return.
     pub fn loan(&self) -> &UnitLoanFact {
         &self.loan
+    }
+
+    /// The actual completed planner row in this scoped transaction, not
+    /// an ordinary Unit publication. Only a sealed plan exposes this receipt.
+    pub fn completed_end(&self) -> Option<&UnitDirectCallLoanEndFact> {
+        self.completed_end.as_ref()
+    }
+
+    fn matches_end(&self, end: &UnitDirectCallLoanEndFact) -> bool {
+        end.loan() == &self.loan
+            && end.point() == UnitDropPoint::CallReturn(self.call)
+            && end.preceding_drops() == 0
+            && end.preceding_call_loan_ends() == 0
+    }
+
+    fn seal_completed_end(&mut self, rows: &[UnitDirectCallLoanEndFact]) -> Option<()> {
+        let point = UnitDropPoint::CallReturn(self.call);
+        let mut ends = rows
+            .iter()
+            .filter(|end| end.loan().call() == self.call || end.point() == point);
+        let end = ends.next()?;
+        if self.completed_end.is_some() || !self.matches_end(end) || ends.next().is_some() {
+            return None;
+        }
+        self.completed_end = Some(end.clone());
+        Some(())
     }
 }
 
@@ -227,6 +255,12 @@ impl MixedLoopOuterPending {
                     || borrow.loan.call() != borrow.call
                     || borrow.loan.argument() != borrow.argument
                     || borrow.loan.kind() != super::LoanKind::Shared
+                    || !borrow
+                        .completed_end()
+                        .is_some_and(|end| borrow.matches_end(end))
+                    || drops
+                        .iter()
+                        .any(|row| row.point() == UnitDropPoint::CallReturn(borrow.call))
                     || !matches!(borrow.loan.target(), super::UnitLoanTarget::Place(place)
                         if place.is_root() && place.root() == self.symbol)
             })
@@ -565,12 +599,41 @@ impl Capture {
         });
     }
 
+    /// Only request the completed tape for the same sole rejected source,
+    /// when the actual pre/post call receipt already exists.
+    pub(super) fn common_outer_end_candidate(
+        &self,
+        typed: &CompilationUnitTypes,
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<UnitLoanFact> {
+        let rows = self.0.borrow();
+        let [row] = rows.as_slice() else {
+            return None;
+        };
+        if deferred != [row.marker]
+            || !Arc::ptr_eq(&row.typed, typed.analysis_owner())
+            || row.ordinary.is_some()
+        {
+            return None;
+        }
+        Some(
+            row.plan
+                .outer_pending
+                .as_ref()?
+                .common_borrow
+                .as_ref()?
+                .loan
+                .clone(),
+        )
+    }
+
     // Only at the ordinary fail-closed boundary, after the completed source
     // traversal committed its original rows and before they are discarded.
     pub(super) fn record_rejected_evidence(
         &self,
         typed: &CompilationUnitTypes,
         deferred: &[UnitOwnershipDeferredFact],
+        completed_outer_ends: Option<Vec<UnitDirectCallLoanEndFact>>,
         drops: impl FnOnce() -> Vec<UnitDropFact>,
         preformed_alias: impl FnOnce() -> Option<UnitConditionalAliasCleanup>,
     ) {
@@ -579,6 +642,19 @@ impl Capture {
             && Arc::ptr_eq(&row.typed, typed.analysis_owner())
             && row.ordinary.is_none()
         {
+            if let Some(borrow) = row
+                .plan
+                .outer_pending
+                .as_mut()
+                .and_then(|outer| outer.common_borrow.as_mut())
+            {
+                let Some(ends) = completed_outer_ends.as_deref() else {
+                    return;
+                };
+                if borrow.seal_completed_end(ends).is_none() {
+                    return;
+                }
+            }
             if row.plan.retained_callback.is_some() {
                 row.alias = preformed_alias().map(Box::new);
             }

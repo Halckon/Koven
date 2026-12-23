@@ -263,9 +263,13 @@ impl CommonBorrow {
             .direct_call_loan_ends()
             .iter()
             .filter(|row| row.loan().call() == call || row.point() == point);
-        let end = ends.next()?;
+        let end = receipt.completed_end()?;
+        // The same nonce-bound scoped receipt carries the exact completed
+        // planner end. A deferred ordinary product intentionally omits it;
+        // any ordinary duplicate or disagreement is still inadmissible.
         if loans.next()? != loan
             || loans.next().is_some()
+            || ends.next().is_some_and(|ordinary| ordinary != end)
             || ends.next().is_some()
             || end.loan() != loan
             || end.point() != point

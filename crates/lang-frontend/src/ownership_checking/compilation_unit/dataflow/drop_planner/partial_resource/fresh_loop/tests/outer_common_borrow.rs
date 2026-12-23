@@ -107,14 +107,17 @@ fn mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generatio
             Ok("item: Guard")
         );
         let point = UnitDropPoint::CallReturn(call);
-        let ends: Vec<_> = owned
-            .direct_call_loan_ends()
-            .iter()
-            .filter(|end| end.loan().call() == call || end.point() == point)
-            .collect();
-        let [end] = ends.as_slice() else {
-            panic!("one actual direct end: {ends:?}")
-        };
+        // Ordinary publication is deliberately fenced while the mixed marker
+        // is deferred. The same completed source row belongs to this sealed plan.
+        assert!(
+            !owned
+                .direct_call_loan_ends()
+                .iter()
+                .any(|end| end.loan().call() == call || end.point() == point)
+        );
+        let end = borrow
+            .completed_end()
+            .expect("one actual scoped direct end");
         assert_eq!(end.loan(), loan);
         assert_eq!(end.point(), point);
         assert_eq!(end.preceding_drops(), 0);

@@ -172,16 +172,19 @@ fn lp01_common_outer_borrow_emits_actual_prepared_refine_chain_and_both_cleanup_
             matches!(borrow.loan().target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == outer.symbol())
         );
         let point = UnitDropPoint::CallReturn(borrow.call());
-        let ends: Vec<_> = owned
-            .direct_call_loan_ends()
-            .iter()
-            .filter(|end| end.point() == point || end.loan().call() == borrow.call())
-            .collect();
-        let [end] = ends.as_slice() else {
-            panic!("one actual emitted-source loan end: {ends:?}")
-        };
+        assert!(
+            !owned
+                .direct_call_loan_ends()
+                .iter()
+                .any(|end| end.point() == point || end.loan().call() == borrow.call())
+        );
+        let end = borrow
+            .completed_end()
+            .expect("actual scoped source loan end");
         assert_eq!(end.loan(), borrow.loan());
         assert_eq!(end.point(), point);
+        assert_eq!(end.preceding_drops(), 0);
+        assert_eq!(end.preceding_call_loan_ends(), 0);
         let main = declaration(&names, "main");
         let work_decl = declaration(&names, "work");
         let show_decl = declaration(&names, "show");
