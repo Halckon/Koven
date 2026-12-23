@@ -107,7 +107,13 @@
       "V2CfgWorklistTermination.priorMove_admit_available_idem",
       "V2CfgWorklistTermination.priorMove_admit_unknown_absorbing",
       "V2CfgWorklistTermination.priorMove_admit_comm",
-      "V2CfgWorklistTermination.priorMove_admit_pot_strict_decrease"
+      "V2CfgWorklistTermination.priorMove_admit_pot_strict_decrease",
+      "V2CfgWorklistTermination.mergeSlot_maybe_left",
+      "V2CfgWorklistTermination.mergeSlot_maybe_right",
+      "V2CfgWorklistTermination.slotPot_le_one",
+      "V2CfgWorklistTermination.priorEntryPot_le_three",
+      "V2CfgWorklistTermination.priorMove_admit_none_preserves_entry",
+      "V2CfgWorklistTermination.priorMove_admit_pot_le"
     ]
   },
   {
