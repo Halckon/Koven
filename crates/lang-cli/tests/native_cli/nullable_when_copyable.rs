@@ -513,3 +513,31 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn string_when_supports_direct_diverging_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String): Int = when (s) {
+    "a" -> 1
+    return 9 -> 2
+    else -> 0
+}
+
+fun matchNullable(s: String?): Int = when (s) {
+    null -> -1
+    "ok" -> 2
+    return 7 -> 3
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a")} ${matchNonNull("b")}")
+    println("${matchNullable(null)} ${matchNullable("ok")} ${matchNullable("z")}")
+}
+"#,
+        b"1 9
+-1 2 7
+",
+    );
+}

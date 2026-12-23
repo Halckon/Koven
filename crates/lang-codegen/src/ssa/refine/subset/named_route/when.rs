@@ -663,6 +663,11 @@ impl Checker<'_, '_> {
                     == self.inputs.typed.types().builtin(BuiltinType::String)
                     && self.expression(expression)
             }
+            _ if self.inputs.typed.expression_falls_through(self.id(expression))
+                == Some(false) =>
+            {
+                self.expression(expression)
+            }
             _ => false,
         }
     }
