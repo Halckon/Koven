@@ -72,3 +72,56 @@ fn prior_move_entry_admit_unknown_is_absorbing() {
     assert_eq!(entry.admit(other), None);
     assert_eq!(entry.unavailable, Some(State::Unknown));
 }
+
+fn any_state() -> State {
+    match kani::any::<u8>() % 3 {
+        0 => State::Available,
+        1 => State::Moved(any_site()),
+        _ => State::Unknown,
+    }
+}
+
+#[kani::proof]
+fn prior_move_entry_admit_order_independent_for_any_two_states() {
+    let s1 = any_state();
+    let s2 = any_state();
+
+    let mut e1 = Entry::default();
+    let _ = e1.admit(s1);
+    let _ = e1.admit(s2);
+
+    let mut e2 = Entry::default();
+    let _ = e2.admit(s2);
+    let _ = e2.admit(s1);
+
+    assert_eq!(e1.available, e2.available);
+    assert_eq!(e1.unavailable, e2.unavailable);
+}
+
+#[kani::proof]
+fn prior_move_entry_admit_monotone_and_exact_change_semantics() {
+    let mut entry = Entry::default();
+    let s1 = any_state();
+    let s2 = any_state();
+    let s3 = any_state();
+
+    for s in [s1, s2, s3] {
+        let prev_avail = entry.available;
+        let prev_unavail = entry.unavailable;
+        let res = entry.admit(s);
+
+        // 单调性：available 不回退，unavailable 只从 None -> Moved -> Unknown 单调上升。
+        if prev_avail {
+            assert!(entry.available);
+        }
+        if prev_unavail.is_some() {
+            assert!(entry.unavailable.is_some());
+        }
+        if prev_unavail == Some(State::Unknown) {
+            assert_eq!(entry.unavailable, Some(State::Unknown));
+        }
+        // 返回 Some 当且仅当对应通道状态实际发生跃迁。
+        let changed = entry.available != prev_avail || entry.unavailable != prev_unavail;
+        assert_eq!(res.is_some(), changed);
+    }
+}
