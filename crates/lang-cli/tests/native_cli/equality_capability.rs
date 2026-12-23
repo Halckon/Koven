@@ -552,3 +552,38 @@ fun main(): Unit {
         b"move enum string eq ok\n",
     );
 }
+
+#[test]
+fn move_only_nullable_string_fields_and_payloads_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class User(val name: String, val nick: String?)
+value class Profile(val user: User, val note: String?)
+enum class Entry {
+    Label(text: String?),
+    Empty
+}
+
+fun main(): Unit {
+    val u1 = User("a", "b")
+    val u2 = User("a", "b")
+    val u3 = User("a", null)
+    val u4 = User("a", null)
+    println("${u1 == u2},${u1 == u3},${u3 == u4},${u1 != u3}")
+
+    val p1 = Profile(User("a", "b"), "n")
+    val p2 = Profile(User("a", "b"), "n")
+    val p3 = Profile(User("a", null), null)
+    val p4 = Profile(User("a", null), null)
+    println("${p1 == p2},${p1 == p3},${p3 == p4}")
+
+    val e1: Entry = Entry.Label("hi")
+    val e2: Entry = Entry.Label("hi")
+    val e3: Entry = Entry.Label(null)
+    val e4: Entry = Entry.Label(null)
+    println("${e1 == e2},${e1 == e3},${e3 == e4},${e3 == Entry.Empty}")
+}
+"#,
+        b"true,false,true,true\ntrue,false,true\ntrue,false,true,false\n",
+    );
+}

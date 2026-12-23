@@ -153,6 +153,14 @@ impl ValueEquality {
         let typed = inputs.typed;
         match typed.types().get(ty)? {
             UnitTypeKind::Builtin(BuiltinType::String) => Some(Self::String),
+            UnitTypeKind::Nullable(inner)
+                if typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::String)) =>
+            {
+                Some(Self::Nullable(
+                    *inner,
+                    Box::new(Self::for_move_field(inputs, *inner, active)?),
+                ))
+            }
             UnitTypeKind::Nominal {
                 declaration,
                 arguments,
