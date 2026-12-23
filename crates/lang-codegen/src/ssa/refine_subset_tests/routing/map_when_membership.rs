@@ -260,6 +260,19 @@ fun f(key: Int?): Boolean = when (key) {{
                 let EntityType::Value(key_ty) = function.entity(*key).unwrap().ty else {
                     panic!("full saved Copyable nullable key, not a payload or loan")
                 };
+                let entry = function.block(function.entry_block().unwrap()).unwrap();
+                let [parameter] = entry.parameters.as_slice() else {
+                    panic!("exact original f(key) entry formal");
+                };
+                assert_eq!(
+                    function.entity(*parameter).unwrap().ty,
+                    EntityType::Value(key_ty)
+                );
+                assert!(
+                    parameter_through_copy_and_edges(function, *key, *parameter),
+                    "membership observes the original full key parameter, never its unwrapped payload or a fabricated key"
+                );
+
                 let map_ty = function.entity(*owner).unwrap().ty.semantic_type();
                 assert!(
                     matches!(module.type_kind(map_ty),Some(SsaTypeKind::MapContainer{key,..}) if *key==key_ty)
@@ -289,13 +302,141 @@ fun f(key: Int?): Boolean = when (key) {{
                 assert!(position(call.id) < position(comparison.id));
                 assert!(position(comparison.id) < position(drop.id));
                 if early_null {
-                    assert_ne!(
-                        Some(call.block),
-                        function.entry_block(),
-                        "earlier null arm must branch before receiver evaluation"
+                    let (null_edge, present_edge) = match &entry.terminator.as_ref().unwrap().kind {
+                        TerminatorKind::NullableBranch {
+                            owner,
+                            when_null,
+                            when_non_null,
+                            ..
+                        } if !registered => {
+                            assert!(parameter_through_copy_and_edges(
+                                function,
+                                EntityId::Value(*owner),
+                                *parameter
+                            ));
+                            (when_null.target, when_non_null.target)
+                        }
+                        TerminatorKind::Conditional {
+                            condition,
+                            when_true,
+                            when_false,
+                        } if registered => {
+                            let projected = EntityId::Value(*condition);
+                            let crate::ssa::model::Definition::InstructionResult {
+                                instruction,
+                                ..
+                            } = function.entity(projected).unwrap().definition
+                            else {
+                                panic!("actual presence projection")
+                            };
+                            let presence = function.instruction(instruction).unwrap();
+                            let Operation::AggregateProject {
+                                aggregate,
+                                field: 0,
+                            } = presence.operation
+                            else {
+                                panic!(
+                                    "registered presence bit, not payload or unrelated predicate"
+                                )
+                            };
+                            assert_eq!(presence.block, entry.id);
+                            assert!(parameter_through_copy_and_edges(
+                                function,
+                                EntityId::Value(aggregate),
+                                *parameter
+                            ));
+                            (when_false.target, when_true.target)
+                        }
+                        other => panic!("authentic first null selector: {other:?}"),
+                    };
+                    assert!(
+                        !selector_cfg_reaches(function, null_edge, call.block),
+                        "null match cannot reach the Map receiver"
+                    );
+                    assert!(
+                        selector_cfg_reaches(function, present_edge, call.block),
+                        "the present miss reaches its Map selector"
                     );
                 }
             }
         }
     }
+}
+
+// Resolve only typed whole-value copies and actual edge transport back to
+// the single original entry formal. No computed value or presence/payload
+// projection may qualify just because it has the same type.
+fn parameter_through_copy_and_edges(
+    f: &crate::ssa::model::Function,
+    actual: EntityId,
+    expected: EntityId,
+) -> bool {
+    use crate::ssa::borrow_memory_test_support::borrowed_cleanup_carrier::incoming;
+    use crate::ssa::model::Definition;
+    let expected_type = f.entity(expected).unwrap().ty;
+    let mut reached_expected = false;
+    let mut pending = vec![actual];
+    let mut visited = std::collections::BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        if !visited.insert(value) {
+            continue;
+        }
+        let Some(entity) = f.entity(value) else {
+            return false;
+        };
+        if entity.ty != expected_type {
+            return false;
+        }
+        if value == expected {
+            reached_expected = true;
+            continue;
+        }
+        match entity.definition {
+            Definition::InstructionResult { instruction, .. } => {
+                let Some(instruction) = f.instruction(instruction) else {
+                    return false;
+                };
+                let Operation::Copy { source } = instruction.operation else {
+                    return false;
+                };
+                pending.push(EntityId::Value(source));
+            }
+            Definition::BlockParameter { block, index } if Some(block) != f.entry_block() => {
+                let predecessors = incoming(f, block);
+                if predecessors.is_empty() {
+                    return false;
+                }
+                for (_, edge) in predecessors {
+                    let Some(input) = edge.arguments.get(index) else {
+                        return false;
+                    };
+                    pending.push(*input);
+                }
+            }
+            _ => return false,
+        }
+    }
+    reached_expected
+}
+
+fn selector_cfg_reaches(f: &crate::ssa::model::Function, start: BlockId, target: BlockId) -> bool {
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pending = vec![start];
+    while let Some(block) = pending.pop() {
+        if block == target {
+            return true;
+        }
+        if visited.insert(block) {
+            pending.extend(
+                f.block(block)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind
+                    .targets(),
+            );
+        }
+    }
+    false
 }
