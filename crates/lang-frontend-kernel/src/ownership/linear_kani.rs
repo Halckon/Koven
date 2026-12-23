@@ -1,0 +1,286 @@
+//! K02（`linear_flow_diagnostics`）核心无 BTree 判定逻辑的有界形式化证明（Kani）。
+//!
+//! 说明：与 `cleanup/c03_kani.rs` 一致，Kani 0.68.0 对 `loan::check_call` 中的大值
+//! `BTreeMap<(usize, Place), ActiveLoans>` 生成 CBMC IR 会触发 `TryFromIntError(PosOverflow)` ICE，
+//! 因此本模块直接对 `single_returning_block`、`LinearCollector::observe`、`copyable`
+//! 与 `borrowed_move_source` 做有界符号证明；端到端 `linear_flow_diagnostics` 行为由
+//! `tests/linear_flow_diagnostics_contract.rs` 与 2,413 函数全仓 K02 影子对照验证。
+
+use super::{LinearCollector, single_returning_block};
+use crate::{
+    Failure,
+    input::{
+        Argument, Block, BorrowKind, Edge, Input, Local, Op, Root, Span, Statement, TypeClass,
+    },
+    ownership::{FlowEvent, borrowed_move_source, copyable},
+};
+
+fn any_span() -> Span {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    kani::assume(start < end && end <= 32);
+    Span { start, end }
+}
+
+fn any_root() -> Root {
+    match kani::any::<u8>() % 3 {
+        0 => Root::Owned,
+        1 => Root::Shared,
+        _ => Root::Exclusive,
+    }
+}
+
+fn any_type_class() -> TypeClass {
+    match kani::any::<u8>() % 5 {
+        0 => TypeClass::PureMoveOnly,
+        1 => TypeClass::LexicalResource,
+        2 => TypeClass::Copyable,
+        3 => TypeClass::Unknown,
+        _ => TypeClass::Error,
+    }
+}
+
+fn dummy_stmt(op: Op, span: Span) -> Statement {
+    Statement { op, span }
+}
+
+/// `single_returning_block` 接受输入当且仅当恰好有 1 个基本块且其出口为 `Edge::Return`。
+#[kani::proof]
+#[kani::unwind(5)]
+fn linear_single_returning_block_exact_admission() {
+    let s = Span { start: 0, end: 1 };
+    let count: u8 = kani::any();
+    kani::assume(count <= 2);
+    let edge_kind: u8 = kani::any();
+    kani::assume(edge_kind < 3);
+    let edge = match edge_kind {
+        0 => Edge::Return,
+        1 => Edge::Goto(0),
+        _ => Edge::Branch(0, 0),
+    };
+    let blocks = match count {
+        0 => vec![],
+        1 => vec![Block {
+            statements: vec![],
+            edge,
+            span: s,
+        }],
+        _ => vec![
+            Block {
+                statements: vec![],
+                edge: Edge::Goto(1),
+                span: s,
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Return,
+                span: s,
+            },
+        ],
+    };
+    let input = Input {
+        source_len: 32,
+        types: vec![TypeClass::PureMoveOnly],
+        locals: vec![],
+        callees: vec![],
+        entry: 0,
+        blocks,
+    };
+
+    let res = single_returning_block(&input);
+    let expected_ok = count == 1 && edge_kind == 0;
+    assert_eq!(res.is_ok(), expected_ok);
+    if !expected_ok {
+        assert!(matches!(res, Err(Failure::Unsupported(_))));
+    }
+    std::mem::forget(input);
+}
+
+/// `LinearCollector::observe` 对任意区间与错误码严格保持：
+/// 1) 仅 `MOVE_UNAVAILABLE`/`LOAN_UNAVAILABLE` 附带最近一次 `Moved` 区间；
+/// 2) `Forget` 必清空 `prior_move`；
+/// 3) `MOVE_BORROWED`/`LOAN_CONFLICT` 永不附带 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_tracks_prior_move_and_forgets_on_reinit() {
+    let s_move1 = any_span();
+    let s_rej1 = any_span();
+    let s_rej2 = any_span();
+    let s_move2 = any_span();
+    let s_rej3 = any_span();
+
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(0), s_move1),
+            dummy_stmt(Op::Move(0), s_rej1),
+            dummy_stmt(Op::ReplaceFresh(0), s_rej2),
+            dummy_stmt(Op::Move(0), s_move2),
+            dummy_stmt(Op::Move(0), s_rej3),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let code_kind: u8 = kani::any();
+    kani::assume(code_kind < 4);
+    let code = match code_kind {
+        0 => "MOVE_UNAVAILABLE",
+        1 => "LOAN_UNAVAILABLE",
+        2 => "MOVE_BORROWED",
+        _ => "LOAN_CONFLICT",
+    };
+
+    let mut collector = LinearCollector::new(1);
+    collector.observe(&block, 0, FlowEvent::Moved(0, s_move1));
+    collector.observe(&block, 1, FlowEvent::Rejected((s_rej1, 0, code, None)));
+    collector.observe(&block, 2, FlowEvent::Forget(0));
+    collector.observe(
+        &block,
+        2,
+        FlowEvent::Rejected((s_rej2, 0, "MOVE_UNAVAILABLE", None)),
+    );
+    collector.observe(&block, 3, FlowEvent::Moved(0, s_move2));
+    collector.observe(
+        &block,
+        4,
+        FlowEvent::Rejected((s_rej3, 0, "LOAN_UNAVAILABLE", None)),
+    );
+
+    assert_eq!(collector.errors.len(), 3);
+    let expected_first_prior = if code_kind < 2 { Some(s_move1) } else { None };
+    assert_eq!(collector.errors[0].prior_move, expected_first_prior);
+    assert_eq!(collector.errors[1].prior_move, None);
+    assert_eq!(collector.errors[2].prior_move, Some(s_move2));
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// `LinearCollector::observe` 的 `BorrowOpen` 重复抑制仅在同局部且前序拒绝落入 `BorrowOpen`
+/// 语句区间内时生效，绝不误吞不同局部或区间外的独立拒绝。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_suppresses_duplicate_borrow_open_iff_contained_same_local() {
+    let prev_local: usize = usize::from(kani::any::<bool>());
+    let open_local: usize = usize::from(kani::any::<bool>());
+    let prev_span = any_span();
+    let open_stmt_span = any_span();
+    let open_src_span = any_span();
+    let is_loan_unavail: bool = kani::any();
+    let code = if is_loan_unavail {
+        "LOAN_UNAVAILABLE"
+    } else {
+        "LOAN_CONFLICT"
+    };
+
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(prev_local), prev_span),
+            dummy_stmt(
+                Op::BorrowOpen {
+                    borrow: 0,
+                    source: Argument {
+                        local: open_local,
+                        span: open_src_span,
+                        field: None,
+                        element: None,
+                        receiver: false,
+                        name: None,
+                    },
+                    tail: Box::new([]),
+                    kind: BorrowKind::Shared,
+                },
+                open_stmt_span,
+            ),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let mut collector = LinearCollector::new(2);
+    collector.observe(
+        &block,
+        0,
+        FlowEvent::Rejected((prev_span, prev_local, "LOAN_UNAVAILABLE", None)),
+    );
+    collector.observe(
+        &block,
+        1,
+        FlowEvent::Rejected((open_src_span, open_local, code, None)),
+    );
+
+    let should_suppress = is_loan_unavail
+        && prev_local == open_local
+        && open_stmt_span.start <= prev_span.start
+        && prev_span.end <= open_stmt_span.end;
+    assert_eq!(collector.errors.len(), if should_suppress { 1 } else { 2 });
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// `copyable` 与 `borrowed_move_source` 在所有 `(TypeClass, Root, Op)` 组合下满足：
+/// - `Copyable` 局部在任何根种类上永不触发 `MOVE_BORROWED` 或 `ILLEGAL_OWNED_CAPTURE`；
+/// - 非 `Owned` 的非 `Copyable` 根对 `Move`/`Transfer`/`BindOwn`/`ReplaceFrom` 必报 `MOVE_BORROWED`，
+///   对 `MoveCapture` 必报 `ILLEGAL_OWNED_CAPTURE`；
+/// - `Owned` 根永不触发 `borrowed_move_source`。
+#[kani::proof]
+#[kani::unwind(5)]
+fn linear_copyable_and_borrowed_move_source_exact_rules() {
+    let class = any_type_class();
+    let root = any_root();
+    let op_kind: u8 = kani::any();
+    kani::assume(op_kind < 5);
+    let s = any_span();
+    let op = match op_kind {
+        0 => Op::Move(0),
+        1 => Op::MoveCapture(0),
+        2 => Op::Transfer { from: 0, to: 0 },
+        3 => Op::BindOwn { from: 0, to: 0 },
+        _ => Op::ReplaceFrom {
+            source: Argument {
+                local: 0,
+                span: s,
+                field: None,
+                element: None,
+                receiver: false,
+                name: None,
+            },
+            to: 0,
+        },
+    };
+    let stmt = dummy_stmt(op, s);
+
+    let input = Input {
+        source_len: 32,
+        types: vec![class],
+        locals: vec![Local {
+            ty: 0,
+            scoped: false,
+            root,
+            mutable: false,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+
+    assert_eq!(copyable(&input, 0), class == TypeClass::Copyable);
+
+    let borrowed = borrowed_move_source(&input, &stmt);
+    if root != Root::Owned && class != TypeClass::Copyable {
+        let Some((local, span, code)) = borrowed else {
+            panic!("expected borrowed move rejection");
+        };
+        assert_eq!(local, 0);
+        assert_eq!(span, s);
+        if op_kind == 1 {
+            assert_eq!(code.as_bytes()[0], b'I');
+            assert_eq!(code.len(), "ILLEGAL_OWNED_CAPTURE".len());
+        } else {
+            assert_eq!(code.as_bytes()[0], b'M');
+            assert_eq!(code.len(), "MOVE_BORROWED".len());
+        }
+    } else {
+        assert!(borrowed.is_none());
+    }
+    std::mem::forget(input);
+}
