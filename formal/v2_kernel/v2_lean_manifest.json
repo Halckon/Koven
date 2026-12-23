@@ -18,7 +18,13 @@
       "V2Kb1DropObligation.uniformSlot_merge_comm",
       "V2Kb1DropObligation.uniformSlot_merge_assoc",
       "V2Kb1DropObligation.uniformSlot_merge_none_comm",
-      "V2Kb1DropObligation.uniformSlot_rank_strict_on_change"
+      "V2Kb1DropObligation.uniformSlot_rank_strict_on_change",
+      "V2Kb1DropObligation.exitCleanup_noDrop_iff_moved",
+      "V2Kb1DropObligation.exitCleanup_unconditional_iff_owned",
+      "V2Kb1DropObligation.exitCleanup_conditional_iff_maybeMoved",
+      "V2Kb1DropObligation.runExitCleanup_conditional_never_drops_moved",
+      "V2Kb1DropObligation.uniformSlot_rank_le_two",
+      "V2Kb1DropObligation.uniformSlot_rank_mono"
     ]
   },
   {
