@@ -159,19 +159,23 @@ impl DropPlanner<'_, '_> {
         let Some(watch) = self.partial_resource.fresh_loop.as_mut() else {
             return;
         };
-        if let Some(peer) = watch.peer.as_mut()
-            && symbol == peer.root
-            && self.checker.unit_expression(initializer) == peer.formation
-            && self.loop_boundaries == [watch.frame - 1]
-            && let Some(actual) = state
-                .position(symbol)
-                .and_then(|index| state.values.get(index))
-            && actual.scope_depth == watch.frame
-            && actual.declaration == peer.marker
-            && actual.origin == peer.marker
+        for peer in [watch.peer.as_mut(), watch.second_peer.as_mut()]
+            .into_iter()
+            .flatten()
         {
-            watch.callback_ambiguous |= peer.value.replace(actual.clone()).is_some();
-            return;
+            if symbol == peer.root
+                && self.checker.unit_expression(initializer) == peer.formation
+                && self.loop_boundaries == [watch.frame - 1]
+                && let Some(actual) = state
+                    .position(symbol)
+                    .and_then(|index| state.values.get(index))
+                && actual.scope_depth == watch.frame
+                && actual.declaration == peer.marker
+                && actual.origin == peer.marker
+            {
+                watch.callback_ambiguous |= peer.value.replace(actual.clone()).is_some();
+                return;
+            }
         }
         if watch.callback_site.is_none()
             || symbol != watch.root

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::UnitDropPoint,
+    ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::{Expression, WhenCondition, WhenEntry},
     source::Span,
     type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
@@ -126,8 +126,17 @@ impl Builder<'_, '_> {
         };
         // Selectors compare the original scalar, even if one of them rebinds
         // the local. Keep its symbol for the existing narrowing checks.
+        let map_selector = root.is_some_and(|ty| !self.move_only(ty))
+            && entries.iter().enumerate().any(|(entry, row)| {
+                row.conditions.iter().enumerate().any(|(alternative, _)| {
+                    self.inputs
+                        .typed
+                        .map_when_membership(control, entry, alternative)
+                        .is_some()
+                })
+            });
         if !string
-            && root.is_none()
+            && (root.is_none() || map_selector)
             && let Some(expression) = subject_expression
             && let Some(
                 WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
@@ -243,6 +252,25 @@ impl Builder<'_, '_> {
                         _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
                     };
                     string_view = Some((borrow.symbol, slot, borrowed_source));
+                } else if self
+                    .inputs
+                    .typed
+                    .map_when_membership(control, index, alternative)
+                    .is_some()
+                {
+                    let input = subject_expression
+                        .and_then(|expression| {
+                            self.inputs.map_when_selector(
+                                (control, index, alternative),
+                                expression,
+                                condition,
+                            )
+                        })
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, entry.span))?;
+                    let Some(WhenSubject::Value(key)) = subject else {
+                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    };
+                    self.map_when_contains(input, key, (matched, next), entry.span)?;
                 } else {
                     self.when_condition(
                         &mut subject,
@@ -566,6 +594,32 @@ impl Builder<'_, '_> {
                 alternative,
             },
         ]);
+    }
+
+    pub(super) fn reject_early_map_selector_drops(
+        &self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let mut aliases = BTreeSet::new();
+        let mut expression = receiver;
+        loop {
+            aliases.insert(self.unit(expression));
+            let (payload, _) = self.node(expression)?;
+            let Expression::Group { expression: inner } = payload else {
+                break;
+            };
+            expression = inner;
+        }
+        for id in &aliases {
+            let rows = self.collect_drops(UnitDropPoint::AfterExpression(*id));
+            if rows.iter().any(|(_, target, _)| {
+                matches!(target, UnitDropTarget::Temporary(target) if aliases.contains(target))
+            }) {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+        }
+        Ok(())
     }
 
     /// Ends the current block with a branch to `matched` / `next`.

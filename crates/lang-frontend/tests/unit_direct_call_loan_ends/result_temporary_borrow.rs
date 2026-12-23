@@ -1,0 +1,122 @@
+//! Bounded normal Shared call ends for a caller-owned MoveOnly Result.
+use super::*;
+use lang_frontend::analysis::{UnitNameSnapshot, UnitSourceDescriptor, analyze_unit_names};
+
+fn observe_with_real_result(
+    source: &str,
+    root: &str,
+) -> (UnitNameSnapshot, CompilationUnitOwnership) {
+    const RESULT_PATH: &str = "koven/core/result.ko";
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("n08.ko", source).unwrap();
+    let result = sources
+        .add_source(
+            "koven-std/koven/core/result.ko",
+            include_str!("../../../lang-std/koven/core/result.ko"),
+        )
+        .unwrap();
+    let user = UnitSourceDescriptor::new(root, "n08.ko", source);
+    let (mut environment, types) = standard_environments();
+    environment
+        .authorize_builtin_source(&sources, result)
+        .unwrap();
+    let unit = analyze_unit_names(
+        sources,
+        vec![
+            user,
+            UnitSourceDescriptor::new("koven-std", RESULT_PATH, result),
+        ],
+        environment,
+    )
+    .unwrap();
+    assert!(
+        unit.names().diagnostics().is_empty(),
+        "{:?}",
+        unit.names().diagnostics()
+    );
+    let names = unit
+        .validated_names()
+        .expect("validated names with the real Result");
+    let inputs = unit.inputs();
+    let typed = check_compilation_unit_types(unit.sources(), &inputs, names, &types).unwrap();
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    complete_compilation_unit_types(unit.sources(), &inputs, names, &types, &typed).unwrap();
+    let typed = typed.validate().unwrap();
+    let owned =
+        check_compilation_unit_ownership(unit.sources(), &inputs, names, &types, &typed).unwrap();
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+    owned.clone().validate().unwrap();
+    (unit, owned)
+}
+
+#[test]
+fn owned_result_temporary_loan_end_requires_completed_positional_scalar_literals() {
+    for (arguments, admitted) in [
+        ("true, 7", true),
+        ("true, 3 + 4", false),
+        ("fail = true, code = 7", false),
+    ] {
+        let producer = format!("make({arguments})");
+        let source = format!(
+            r#"class Failure(val code: Int)
+fun make(fail: Boolean, code: Int): Result<Unit, Failure> {{
+    if (fail) {{ return Err(Failure(code)) }}
+    return Ok(println("ok"))
+}}
+fun show(outcome: Result<Unit, Failure>): Unit {{}}
+fun run(): Unit {{ show({producer}) }}"#
+        );
+        // Result is a real additional rooted source; MemoryDocument does not
+        // admit it. These are both supported rooted layouts, not CLI launches.
+        for root in ["single", "src"] {
+            let (snapshot, unit) = observe_with_real_result(&source, root);
+            let sources = snapshot.sources();
+            let matching: Vec<_> = unit
+                .loans()
+                .iter()
+                .filter(|loan| {
+                    loan.kind() == LoanKind::Shared
+                        && loan.target() == &UnitLoanTarget::Temporary(loan.argument())
+                        && sources.slice(loan.begin_span()).ok() == Some(producer.as_str())
+                })
+                .collect();
+            let [loan] = matching.as_slice() else {
+                panic!("one actual Shared temporary loan for {producer}: {matching:?}");
+            };
+            assert!(unit.call_argument_completed(loan.argument()), "{producer}");
+            assert_eq!(
+                unit.call_may_dispatch(loan.call()),
+                Some(true),
+                "{producer}"
+            );
+            let point = UnitDropPoint::CallReturn(loan.call());
+            let ends: Vec<_> = unit
+                .direct_call_loan_ends()
+                .iter()
+                .filter(|end| end.point() == point)
+                .collect();
+            if admitted {
+                let [end] = ends.as_slice() else {
+                    panic!("one ordinary loan end before the Result drop: {ends:?}");
+                };
+                assert_eq!(end.loan(), *loan);
+                assert_eq!(end.preceding_drops(), 0);
+                assert_eq!(end.preceding_call_loan_ends(), 0);
+                let drops: Vec<_> = unit
+                    .drops()
+                    .iter()
+                    .filter(|drop| drop.point() == point)
+                    .collect();
+                let [drop] = drops.as_slice() else {
+                    panic!("one Result drop after its Shared loan end: {drops:?}");
+                };
+                assert_eq!(drop.target(), UnitDropTarget::Temporary(loan.argument()));
+                assert_eq!(drop.value_origin(), loan.begin_span());
+                assert!(!drop.is_conditional_temporary());
+            } else {
+                assert!(ends.is_empty(), "{producer}: {ends:?}");
+            }
+        }
+    }
+}
