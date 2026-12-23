@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1107 份）"]
+subgraph Garchive["已完成（archive，1108 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1116,6 +1116,7 @@ subgraph Garchive["已完成（archive，1107 份）"]
   S1271["S1271<br/>L20 嵌套 Elvis 准入内层发散右侧"]
   S1272["S1272<br/>L1 值类 String 字段直接插值与泛型 Display 特化"]
   S1273["S1273<br/>L1 闭合 MoveOnly 泛型值类 String Map 键"]
+  S1274["S1274<br/>L1 闭合泛型枚举 String Map 键"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3862,6 +3863,7 @@ S1126 --> S1127
 | SPEC-1271 | archive | [1271-v1-l20-nested-elvis-diverging-rhs.md](1271-v1-l20-nested-elvis-diverging-rhs.md) |
 | SPEC-1272 | archive | [1272-v1-l1-value-class-string-display.md](1272-v1-l1-value-class-string-display.md) |
 | SPEC-1273 | archive | [1273-v1-l1-generic-value-string-map-keys.md](1273-v1-l1-generic-value-string-map-keys.md) |
+| SPEC-1274 | archive | [1274-v1-l1-generic-enum-string-map-keys.md](1274-v1-l1-generic-enum-string-map-keys.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
