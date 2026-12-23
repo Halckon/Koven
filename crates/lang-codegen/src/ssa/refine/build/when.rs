@@ -800,18 +800,18 @@ impl Builder<'_, '_> {
                 EntityType::Place(_) => return Err(error(LoweringErrorKind::MissingFact, span)),
             }
         } else {
-            let candidate =
-                if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
-                    let (loan, scoped) =
-                        self.string_when_name_candidate(condition, condition_span)?;
-                    candidate_loan = scoped;
-                    loan
-                } else {
-                    let Some(value) = self.required(condition)? else {
-                        return Ok(());
-                    };
-                    value
+            let candidate = if completed.is_some()
+                && matches!(self.node(condition)?.0, Expression::Name)
+            {
+                let (loan, scoped) = self.string_when_name_candidate(condition, condition_span)?;
+                candidate_loan = scoped;
+                loan
+            } else {
+                let Some(value) = self.required(condition)? else {
+                    return Ok(());
                 };
+                value
+            };
             if completed.is_some() {
                 ROp::StringEqual {
                     left: subject,

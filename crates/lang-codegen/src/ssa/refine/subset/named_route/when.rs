@@ -622,7 +622,11 @@ impl Checker<'_, '_> {
                                 && self.inputs.typed.symbol_type(symbol)
                                     == self.inputs.typed.types().builtin(BuiltinType::String)
                         }))
-                        || (self.inputs.typed.non_null_use(self.id(expression)).is_none()
+                        || (self
+                            .inputs
+                            .typed
+                            .non_null_use(self.id(expression))
+                            .is_none()
                             && self.reference(expression).is_some_and(|symbol| {
                                 symbol.source_unit() == self.inputs.source_unit
                                     && self
@@ -632,9 +636,7 @@ impl Checker<'_, '_> {
                                         .source_units()
                                         .get(symbol.source_unit().index())
                                         .and_then(|unit| {
-                                            unit.resolution()
-                                                .symbols()
-                                                .get(symbol.symbol().index())
+                                            unit.resolution().symbols().get(symbol.symbol().index())
                                         })
                                         .is_some_and(|declared| {
                                             declared.kind() == SymbolKind::Variable
@@ -663,7 +665,10 @@ impl Checker<'_, '_> {
                     == self.inputs.typed.types().builtin(BuiltinType::String)
                     && self.expression(expression)
             }
-            _ if self.inputs.typed.expression_falls_through(self.id(expression))
+            _ if self
+                .inputs
+                .typed
+                .expression_falls_through(self.id(expression))
                 == Some(false) =>
             {
                 self.expression(expression)

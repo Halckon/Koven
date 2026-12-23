@@ -81,10 +81,11 @@ impl DropPlanner<'_, '_> {
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
                             && ((self.checker.symbol_kind(symbol)
                                 == Some(SymbolKind::ValueParameter)
-                                && self.checker.bindings.get(&symbol).is_some_and(|binding| {
-                                    binding.kind() == OwnershipBindingKind::Shared
-                                }))
-                                || (self.checker.symbol_kind(symbol) == Some(SymbolKind::Variable)
+                                && self.checker.bindings.get(&symbol).is_some_and(
+                                    |binding| binding.kind() == OwnershipBindingKind::Shared,
+                                ))
+                                || (self.checker.symbol_kind(symbol)
+                                    == Some(SymbolKind::Variable)
                                     && !self.checker.bindings.contains_key(&symbol)))
                             && self
                                 .checker
@@ -100,20 +101,23 @@ impl DropPlanner<'_, '_> {
                     | Expression::When { .. }
                     | Expression::Binary {
                         operator:
-                            crate::parser::BinaryOperator::Add
-                            | crate::parser::BinaryOperator::Elvis,
+                            crate::parser::BinaryOperator::Add | crate::parser::BinaryOperator::Elvis,
                         ..
                     } if self.is_string_expression(candidate)
                         && self.is_move_only_temporary(candidate)
-                        && self.checker.typed.expression_falls_through(
-                            self.checker.unit_expression(candidate),
-                        ) != Some(false) =>
+                        && self
+                            .checker
+                            .typed
+                            .expression_falls_through(self.checker.unit_expression(candidate))
+                            != Some(false) =>
                     {
                         StringWhenCandidate::Literal(candidate)
                     }
-                    _ if self.checker.typed.expression_falls_through(
-                        self.checker.unit_expression(candidate),
-                    ) == Some(false) =>
+                    _ if self
+                        .checker
+                        .typed
+                        .expression_falls_through(self.checker.unit_expression(candidate))
+                        == Some(false) =>
                     {
                         StringWhenCandidate::Diverging(candidate)
                     }
