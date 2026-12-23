@@ -1,0 +1,19 @@
+fun make(seed: Int, next: Int): Array<Int> {
+    println("make")
+    return arrayOf(seed, next, 9)
+}
+
+fun f(mode: Int): Int {
+    for (item in make(7, 8)) {
+        if (item == 7) { continue }
+        if (mode == 9) { return mode }
+        if (mode == 1) { break }
+    }
+    return 0
+}
+
+fun main(): Unit {
+    if (f(9) == 9) { println("value") }
+    if (f(1) == 0) { println("break") }
+    if (f(2) == 0) { println("exhausted") }
+}

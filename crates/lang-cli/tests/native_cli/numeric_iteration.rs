@@ -1,4 +1,4 @@
-//! SPEC-0329 ordinary numeric Range values; bounded successful source only.
+//! Ordinary numeric Range and Array iteration through public native entry points.
 use super::bounded_iteration_run as bounded_run;
 
 use super::{OsStr, TestDirectory, fs, run};
@@ -32,4 +32,14 @@ fn single_numeric_range_iteration_executes_bounded_extremes_and_cleanup() {
     );
     assert!(launched.stderr.is_empty(), "{launched:?}");
     super::assert_build_entry_count(&directory.0, &executable, 2);
+}
+
+#[path = "../fixtures/factory_array_formal_return.rs"]
+mod factory_array_formal_return;
+
+#[test]
+fn factory_int_array_return_copies_element_or_borrow_formal() {
+    for (_, source) in factory_array_formal_return::cases() {
+        super::assert_both_native_entries(&source, b"make\nvalue\nmake\nbreak\nmake\nexhausted\n");
+    }
 }
