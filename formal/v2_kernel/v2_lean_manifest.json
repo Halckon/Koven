@@ -87,7 +87,13 @@
       "V2Kb5ExistentialAbstraction.swap_accepts_two_slot_accesses",
       "V2Kb5ExistentialAbstraction.opened_payload_never_matches_concrete_or_any",
       "V2Kb5ExistentialAbstraction.same_preserves_access_mode",
-      "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric"
+      "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric",
+      "V2Kb5ExistentialAbstraction.packValue_iface_and_payload",
+      "V2Kb5ExistentialAbstraction.allowOverwrite_false_of_ne",
+      "V2Kb5ExistentialAbstraction.bindGenericInout_slotAccess_unchanged",
+      "V2Kb5ExistentialAbstraction.bindGenericInout_openedSkolem_unchanged",
+      "V2Kb5ExistentialAbstraction.allowGenericSwap_refl_concrete",
+      "V2Kb5ExistentialAbstraction.allowGenericSwap_distinct_concrete_false"
     ]
   },
   {
