@@ -259,3 +259,93 @@ fun main(): Unit {
         b"registered nullable keys\n",
     );
 }
+
+// These probes compare the same nullable key domain and actual receivers.
+// Membership alone must distinguish an occupied null key from a miss, and
+// inserting null and zero must create separate keys (size == 2).
+const NULLABLE_MAP_SELECTOR_TABLE: &str = r#"
+fun selectorMap(): MutableMap<Int?, Int> {
+    println("map")
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(nullKey, 11)
+    table.put(zero, 22)
+    if (table.size != 2) { error("nullable key identity") }
+    return table
+}
+"#;
+
+fn assert_nullable_map_selector_membership(selectors: &str) {
+    let entry = r#"
+fun main(): Unit {
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    val absent: Int? = 7
+    if (positive(nullKey)) { println("in null") } else { error("stored null must hit") }
+    if (positive(zero)) { println("in zero") } else { error("stored zero must hit") }
+    if (!positive(absent)) { println("in absent") } else { error("absent value must miss") }
+    if (!negative(nullKey)) { println("!in null") } else { error("negated null hit") }
+    if (!negative(zero)) { println("!in zero") } else { error("negated zero hit") }
+    if (negative(absent)) { println("!in absent") } else { error("negated absent miss") }
+}
+"#;
+    assert_both_native_entries(
+        &format!("{NULLABLE_MAP_SELECTOR_TABLE}{selectors}{entry}"),
+        b"map\nin null\nmap\nin zero\nmap\nin absent\nmap\n!in null\nmap\n!in zero\nmap\n!in absent\n",
+    );
+}
+
+#[test]
+fn nullable_int_map_binary_membership_is_selector_control() {
+    assert_nullable_map_selector_membership(
+        r#"
+fun positive(key: Int?): Boolean = key in selectorMap()
+fun negative(key: Int?): Boolean = key !in selectorMap()
+"#,
+    );
+}
+
+#[test]
+fn nullable_int_map_when_membership_matches_binary_control() {
+    assert_nullable_map_selector_membership(
+        r#"
+fun positive(key: Int?): Boolean = when (key) {
+    in selectorMap() -> true
+    else -> false
+}
+fun negative(key: Int?): Boolean = when (key) {
+    !in selectorMap() -> true
+    else -> false
+}
+"#,
+    );
+}
+
+#[test]
+fn nullable_int_map_when_earlier_null_match_skips_receiver() {
+    // Distinct from the simple membership control above: a literal null arm
+    // matches before reaching the receiver. On other paths the Map is
+    // evaluated exactly once and its original occupancy checks still apply.
+    assert_both_native_entries(
+        &format!(
+            "{NULLABLE_MAP_SELECTOR_TABLE}{}",
+            r#"
+fun select(key: Int?): Boolean = when (key) {
+    null -> true
+    in selectorMap() -> true
+    else -> false
+}
+fun main(): Unit {
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    val absent: Int? = 7
+    if (select(nullKey)) { println("early null") } else { error("null arm missed") }
+    if (select(zero)) { println("zero hit") } else { error("stored zero must hit") }
+    if (!select(absent)) { println("absent miss") } else { error("absent value must miss") }
+}
+"#,
+        ),
+        b"early null\nmap\nzero hit\nmap\nabsent miss\n",
+    );
+}
