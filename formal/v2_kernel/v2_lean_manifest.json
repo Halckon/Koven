@@ -186,7 +186,12 @@
       "V2CfgLoopFixpointSoundness.leSlot_trans",
       "V2CfgLoopFixpointSoundness.leState_refl",
       "V2CfgLoopFixpointSoundness.leState_trans",
-      "V2CfgLoopFixpointSoundness.f5_nested_loop_safe"
+      "V2CfgLoopFixpointSoundness.f5_nested_loop_safe",
+      "V2CfgLoopFixpointSoundness.iterConc_succ_right",
+      "V2CfgLoopFixpointSoundness.safeIterConc_succ_right",
+      "V2CfgLoopFixpointSoundness.f5_loop_prefix_safe",
+      "V2CfgLoopFixpointSoundness.f5_loop_suffix_safe",
+      "V2CfgLoopFixpointSoundness.f5_loop_fixpoint_weaken"
     ]
   },
   {
@@ -234,7 +239,12 @@
       "V2Kb1PartialMoveAndReplace.k26_replace_requires_empty",
       "V2Kb1PartialMoveAndReplace.k26_replace_preserves_mask",
       "V2Kb1PartialMoveAndReplace.all_moved_implies_zero_remainingDrops",
-      "V2Kb1PartialMoveAndReplace.whole_reinit_restores_wholeUse"
+      "V2Kb1PartialMoveAndReplace.whole_reinit_restores_wholeUse",
+      "V2Kb1PartialMoveAndReplace.getField_setField",
+      "V2Kb1PartialMoveAndReplace.allowPartialMove_false_after_move",
+      "V2Kb1PartialMoveAndReplace.allowReplace_false_after_move",
+      "V2Kb1PartialMoveAndReplace.applyPartialMove_preserves_other_field",
+      "V2Kb1PartialMoveAndReplace.remainingDrops_zero_iff_all_false"
     ]
   },
   {
