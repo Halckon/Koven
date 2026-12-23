@@ -28,7 +28,9 @@ pub(super) fn check_provider(
     let kind = match lang_codegen_kernel::element_swap_gate::check_element_provider(
         state.loans.contains(&loan),
         loan_kind(function, loan) == LoanKind::Exclusive,
-        inout::is_parameter_loan(function, reborrows, loan),
+        inout::is_parameter_loan(function, reborrows, loan)
+            || receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
+            || is_exclusive_field_loan(function, reborrows, loan),
     ) {
         lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {
             VerifyErrorKind::LoanInactive { loan }
@@ -89,7 +91,10 @@ fn borrow_conflicts(
     }
     state.loans.iter().any(|loan| {
         lang_codegen_kernel::element_swap_gate::loan_borrow_conflicts(
-            provider.is_some_and(|provider| reborrows.same_origin(provider, *loan)),
+            provider.is_some_and(|provider| {
+                reborrows.same_origin(provider, *loan)
+                    || reborrows.has_exact_ancestor(provider, *loan)
+            }),
             aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan)),
             aliases
                 .direct_fields

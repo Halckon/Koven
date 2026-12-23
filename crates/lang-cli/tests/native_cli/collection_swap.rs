@@ -489,3 +489,45 @@ fun main(): Unit {
         b"10,25,3\n6.5,4.0\n",
     );
 }
+
+#[test]
+fn container_field_index_and_compound_assignment_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class ArrayHolder(var xs: Array<Int>) {
+    inout fun setSelf(i: Int, v: Int): Unit {
+        this.xs[i] = v
+    }
+}
+class ListHolder(var xs: MutableList<Int>)
+class Outer(var inner: ListHolder)
+
+fun editArray(inout h: ArrayHolder): Unit {
+    h.xs[0] = 10
+    h.xs[1] += 5
+}
+
+fun editList(inout h: ListHolder): Unit {
+    h.xs[0] = 100
+    h.xs[1] += 20
+}
+
+fun main(): Unit {
+    var ah = ArrayHolder(arrayOf(1, 2, 3))
+    editArray(&ah)
+    ah.setSelf(2, 30)
+    println("${ah.xs[0]},${ah.xs[1]},${ah.xs[2]}")
+
+    var lh = ListHolder(mutableListOf(1, 2, 3))
+    editList(&lh)
+    println("${lh.xs[0]},${lh.xs[1]},${lh.xs[2]}")
+
+    var outer = Outer(ListHolder(mutableListOf(7, 8)))
+    outer.inner.xs[0] = 70
+    outer.inner.xs[1] += 2
+    println("${outer.inner.xs[0]},${outer.inner.xs[1]}")
+}
+"#,
+        b"10,7,30\n100,22,3\n70,10\n",
+    );
+}

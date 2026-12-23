@@ -177,18 +177,26 @@ impl Builder<'_, '_> {
             .typed
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let inout_array = if let Some(parent) = self.inout_loan(symbol) {
-            if self
-                .inputs
-                .inout_mutable_element_formal(self.unit(root_target))
-                != Some(symbol)
-            {
-                return Err(error(LoweringErrorKind::MissingFact, span));
-            }
-            Some(parent)
+        let receiver = descriptor.receiver();
+        let receiver_expr = receiver.expression();
+        let is_field = self.inputs.is_field_projection(receiver_expr);
+        let (symbol, inout_array) = if is_field {
+            (None, None)
         } else {
-            None
+            let symbol = self.named_container_symbol(receiver_expr, span)?;
+            let parent = if let Some(parent) = self.inout_loan(symbol) {
+                if self
+                    .inputs
+                    .inout_mutable_element_formal(self.unit(root_target))
+                    != Some(symbol)
+                {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
+                Some(parent)
+            } else {
+                None
+            };
+            (Some(symbol), parent)
         };
         let index_expr = descriptor.index().expression();
         let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
@@ -209,7 +217,28 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
-        if let Some(parent) = inout_array {
+        if is_field {
+            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+            let parent = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            let target = self.ssa_type(element_ty, span)?;
+            let loan = self.borrow_exclusive_element(parent, index, target, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: replacement,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            for field_loan in field_loans.into_iter().rev() {
+                self.end_owner_loan(field_loan, span)?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(receiver))?;
+        } else if let Some(parent) = inout_array {
             // Receiver and index were evaluated first. Start the child loan only
             // when both operands complete; a terminal operand cannot write.
             let target = self.ssa_type(element_ty, span)?;
@@ -224,6 +253,7 @@ impl Builder<'_, '_> {
             )?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         } else {
+            let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let owner = *self
                 .bindings
                 .get(&symbol)
