@@ -115,3 +115,58 @@ fn destructure_non_copy_root_use_always_rejects_and_preserves_moved() {
     assert_eq!(step, UseStep::RejectRoot);
     assert_eq!(moved, initial);
 }
+
+/// 三字段值类对任意两个不同字段 `(f0, f1)` 按正反顺序移出，最终已移出掩码与剩余词法析构数严格一致。
+#[kani::proof]
+fn destructure_three_field_distinct_move_order_preserves_cleanup_count() {
+    let classes = [
+        any_resolved_class(),
+        any_resolved_class(),
+        any_resolved_class(),
+    ];
+    let copy = classes.iter().all(|&c| c == TypeClass::Copyable);
+    let f0: usize = kani::any::<u8>() as usize % 3;
+    let f1: usize = kani::any::<u8>() as usize % 3;
+    kani::assume(f0 != f1);
+
+    let s0 = Span { start: 10, end: 12 };
+    let s1 = Span { start: 20, end: 22 };
+
+    let mut moved_ab: [Option<Span>; 3] = [None; 3];
+    let step_a1 = step_destructure_use(copy, Some(f0), Some(classes[f0]), &mut moved_ab, s0);
+    let step_a2 = step_destructure_use(copy, Some(f1), Some(classes[f1]), &mut moved_ab, s1);
+
+    let mut moved_ba: [Option<Span>; 3] = [None; 3];
+    let step_b1 = step_destructure_use(copy, Some(f1), Some(classes[f1]), &mut moved_ba, s0);
+    let step_b2 = step_destructure_use(copy, Some(f0), Some(classes[f0]), &mut moved_ba, s1);
+
+    assert!(!matches!(
+        step_a1,
+        UseStep::RejectRoot | UseStep::RejectField(_)
+    ));
+    assert!(!matches!(
+        step_a2,
+        UseStep::RejectRoot | UseStep::RejectField(_)
+    ));
+    assert!(!matches!(
+        step_b1,
+        UseStep::RejectRoot | UseStep::RejectField(_)
+    ));
+    assert!(!matches!(
+        step_b2,
+        UseStep::RejectRoot | UseStep::RejectField(_)
+    ));
+
+    let mut rem_ab = 0u8;
+    let mut rem_ba = 0u8;
+    for i in 0..3 {
+        assert_eq!(moved_ab[i].is_some(), moved_ba[i].is_some());
+        if classes[i] == TypeClass::LexicalResource && moved_ab[i].is_none() {
+            rem_ab += 1;
+        }
+        if classes[i] == TypeClass::LexicalResource && moved_ba[i].is_none() {
+            rem_ba += 1;
+        }
+    }
+    assert_eq!(rem_ab, rem_ba);
+}

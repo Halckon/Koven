@@ -149,3 +149,21 @@ fn uniform_slot_merge_strictly_increases_rank_on_change() {
         assert!(slot_rank(slot) > slot_rank(before));
     }
 }
+
+/// 任意 4 步前驱合并序列中，`Slot::merge_predecessor` 至多触发 2 次状态变更
+/// （严格对应高度为 2 的格链 `Known -> MaybeOwned -> Multiple`）。
+#[kani::proof]
+#[kani::unwind(6)]
+fn uniform_slot_merge_bounded_two_changes_for_arbitrary_sequence() {
+    let mut slot = any_slot();
+    let mut changes = 0u8;
+    let mut step = 0u8;
+    while step < 4 {
+        let other = if kani::any() { Some(any_slot()) } else { None };
+        if slot.merge_predecessor(other.as_ref()) {
+            changes += 1;
+        }
+        step += 1;
+    }
+    assert!(changes <= 2);
+}

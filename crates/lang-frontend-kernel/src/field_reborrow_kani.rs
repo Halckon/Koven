@@ -148,3 +148,50 @@ fn field_reborrow_valid_argument_spans_requires_ampersand_iff_inout() {
     let res = valid_argument_spans(20, root_span, field_span, 8, &arg, mode);
     assert_eq!(res.is_ok(), has_amp == (mode == Mode::Inout));
 }
+
+/// 三实参访问互不相交的三个字段时永不产生 `ConflictingBorrow`，且成功当且仅当每个 `Inout` 字段本身可写且父级非 `Shared`。
+#[kani::proof]
+fn field_reborrow_three_disjoint_fields_never_conflict() {
+    let parent_mode = if kani::any() { Some(any_mode()) } else { None };
+    let root_span = Span { start: 1, end: 2 };
+
+    let modes = [any_mode(), any_mode(), any_mode()];
+    let muts = [
+        kani::any::<bool>(),
+        kani::any::<bool>(),
+        kani::any::<bool>(),
+    ];
+    let spans = [
+        Span { start: 10, end: 12 },
+        Span { start: 14, end: 16 },
+        Span { start: 18, end: 20 },
+    ];
+    let mut granted = [None, None, None];
+
+    for i in 0..3 {
+        let res = step_field_access(
+            parent_mode,
+            root_span,
+            muts[i],
+            modes[i],
+            spans[i],
+            &mut granted[i],
+        );
+        let expect_unwritable =
+            modes[i] == Mode::Inout && (parent_mode == Some(Mode::Shared) || !muts[i]);
+        match res {
+            None => {
+                assert!(!expect_unwritable);
+                assert_eq!(granted[i], Some((modes[i], spans[i])));
+            }
+            Some((ConflictKind::UnwritableInout, origin)) => {
+                assert!(expect_unwritable);
+                assert_eq!(origin, root_span);
+                assert!(granted[i].is_none());
+            }
+            Some((ConflictKind::ConflictingBorrow, _)) => {
+                panic!("disjoint fields must never trigger ConflictingBorrow");
+            }
+        }
+    }
+}
