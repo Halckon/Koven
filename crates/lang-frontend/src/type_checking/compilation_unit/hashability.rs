@@ -621,7 +621,7 @@ fn supports_structural_capability<'a>(
             } if context == PayloadContext::ValueClass
                 || (context == PayloadContext::Enum && field == ty) =>
             {
-                if copyability(field) != Copyability::Copyable {
+                if context == PayloadContext::Enum && copyability(field) != Copyability::Copyable {
                     return false;
                 }
                 fields.push((

@@ -409,3 +409,28 @@ fun main(): Unit {
         b"value class enum keys\n",
     );
 }
+
+#[test]
+fn concrete_generic_value_keys_with_string_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Wrap<T>(val value: T)
+value class Outer(val key: Wrap<String>, val label: String)
+
+fun main(): Unit {
+    var table = mutableMapOf<Wrap<String>, Int>()
+    table.put(Wrap("alpha".clone()), 10)
+    table.put(Wrap("beta".clone()), 20)
+    table.put(Wrap("alpha".clone()), 11)
+    println("${table.get(Wrap("alpha".clone())) ?: -1} ${table.get(Wrap("beta".clone())) ?: -1} ${table.get(Wrap("gamma".clone())) ?: -1}")
+    val removed = table.remove(Wrap("beta".clone()))
+    println("${removed ?: -1} ${table.get(Wrap("beta".clone())) ?: -1}")
+
+    var outer = mutableMapOf<Outer, Int>()
+    outer.put(Outer(Wrap("k".clone()), "one".clone()), 7)
+    outer.put(Outer(Wrap("k".clone()), "two".clone()), 8)
+    println("${outer.get(Outer(Wrap("k".clone()), "one".clone())) ?: -1} ${outer.get(Outer(Wrap("k".clone()), "two".clone())) ?: -1}")
+}
+"#,
+        b"11 20 -1\n20 -1\n7 8\n",
+    );
+}

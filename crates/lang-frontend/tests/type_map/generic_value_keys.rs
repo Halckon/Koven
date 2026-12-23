@@ -165,7 +165,6 @@ fn concrete_generic_value_keys_require_supported_hashable_field_layouts() {
     for (declarations, key) in [
         ("value class Key<T>(val field: T)", "Key<Double>"),
         ("value class Key<T>(val field: T)", "Key<Int?>"),
-        ("value class Key<T>(val field: T)", "Key<String>"),
     ] {
         let source = format!(
             "{declarations}\n\
@@ -207,7 +206,6 @@ fn generic_value_keys_require_closed_type_arguments_even_with_a_bound() {
 fn composite_generic_value_keys_keep_copyability_and_enum_boundaries() {
     for declarations in [
         "value class Outer(val key: Key<Double>)",
-        "value class Outer(val key: Key<String>, val label: String)",
         "enum class Outer { Keyed(key: Key<Int>), Empty }",
         "enum class Choice<T> { Picked(value: T), Empty }\nvalue class Outer(val key: Choice<Int>)",
     ] {
@@ -272,6 +270,26 @@ fn value_class_embedded_floating_generic_enum_with_sub_enum_satisfies_equatable(
         fun generic(x: Record, y: Record): Boolean = same(x, y)
     "#;
     for typed in checked_entries(ok_source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn concrete_generic_move_only_value_keys_with_string_satisfy_hashable_admission() {
+    let source = r#"
+        value class Key<T>(val field: T)
+        value class Outer(val key: Key<String>, val label: String)
+        fun <K: Hashable> accept(key: K): Unit {}
+        fun direct(key: Key<String>): Map<Key<String>, Int> {
+            accept(key)
+            return mapOf<Key<String>, Int>()
+        }
+        fun composite(outer: Outer): Map<Outer, Int> {
+            accept(outer)
+            return mapOf<Outer, Int>()
+        }
+    "#;
+    for typed in checked_entries(source).1 {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
     }
 }
