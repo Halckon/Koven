@@ -325,3 +325,202 @@ fn linear_prior_entry_lattice_monotone_and_exact() {
         assert_eq!(entry.admit(PriorState::Moved(s1)), None);
     }
 }
+
+/// `select_loop_backedge_keeper` 严格遵守循环回边保留策略：
+/// 1) 绝不选中自然循环外（如早退分支）或 `LOAN_UNAVAILABLE` 候选；
+/// 2) 优先保留自然循环内 `prior_move == Some(span)` 的自指重复边移动点；
+/// 3) 同类候选按源码区间 `(start, end)` 取最早者。
+#[kani::proof]
+#[kani::unwind(20)]
+fn linear_loop_backedge_keeper_prefers_self_prior_move_in_natural_loop() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    kani::assume(s0 != s1);
+
+    let nat0: bool = kani::any();
+    let nat1: bool = kani::any();
+    let move0: bool = kani::any();
+    let move1: bool = kani::any();
+    let self0: bool = kani::any();
+    let self1: bool = kani::any();
+
+    let r0 = LinearRejection {
+        statement: 0,
+        code: if move0 {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s0,
+        conflict: None,
+        prior_move: if self0 { Some(s0) } else { Some(s1) },
+    };
+    let r1 = LinearRejection {
+        statement: 1,
+        code: if move1 {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s1,
+        conflict: None,
+        prior_move: if self1 { Some(s1) } else { Some(s0) },
+    };
+
+    let rows = [(nat0, r0), (nat1, r1)];
+    let picked = select_loop_backedge_keeper(&[0, 1], |i| (rows[i].0, &rows[i].1));
+
+    let elig0 = nat0 && move0;
+    let elig1 = nat1 && move1;
+    let pref0 = elig0 && self0;
+    let pref1 = elig1 && self1;
+
+    let expected = if pref0 && pref1 {
+        if (s0.start, s0.end) < (s1.start, s1.end) {
+            Some(0)
+        } else {
+            Some(1)
+        }
+    } else if pref0 {
+        Some(0)
+    } else if pref1 {
+        Some(1)
+    } else if elig0 && elig1 {
+        if (s0.start, s0.end) < (s1.start, s1.end) {
+            Some(0)
+        } else {
+            Some(1)
+        }
+    } else if elig0 {
+        Some(0)
+    } else if elig1 {
+        Some(1)
+    } else {
+        None
+    };
+
+    assert_eq!(picked, expected);
+}
+
+/// `select_loop_backedge_keeper` 对候选排列顺序不敏感（不同区间下交换候选顺序必返回同一拒绝）。
+#[kani::proof]
+#[kani::unwind(20)]
+fn linear_loop_backedge_keeper_is_permutation_invariant() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    kani::assume(s0 != s1);
+
+    let nat0: bool = kani::any();
+    let nat1: bool = kani::any();
+    let move0: bool = kani::any();
+    let move1: bool = kani::any();
+    let self0: bool = kani::any();
+    let self1: bool = kani::any();
+
+    let r0 = LinearRejection {
+        statement: 0,
+        code: if move0 {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s0,
+        conflict: None,
+        prior_move: if self0 { Some(s0) } else { None },
+    };
+    let r1 = LinearRejection {
+        statement: 1,
+        code: if move1 {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s1,
+        conflict: None,
+        prior_move: if self1 { Some(s1) } else { None },
+    };
+
+    let rows = [(nat0, r0), (nat1, r1)];
+    let forward = select_loop_backedge_keeper(&[0, 1], |i| (rows[i].0, &rows[i].1));
+    let reversed = select_loop_backedge_keeper(&[1, 0], |i| (rows[i].0, &rows[i].1));
+    assert_eq!(forward, reversed);
+}
+
+/// `PriorEntry::admit` 对任意 5 步符号状态序列至多放行 3 次（`Available` 1 次 + 不可用通道至多 2 次），
+/// 为多块先前移动工作表提供有界终止上界。
+#[kani::proof]
+#[kani::unwind(8)]
+fn linear_prior_entry_admits_at_most_three_times_for_arbitrary_sequence() {
+    let mut entry = PriorEntry::default();
+    let mut admitted = 0usize;
+    let mut step = 0usize;
+    while step < 5 {
+        let kind: u8 = kani::any();
+        kani::assume(kind < 3);
+        let state = match kind {
+            0 => PriorState::Available,
+            1 => PriorState::Moved(PriorSite {
+                block: usize::from(kani::any::<bool>()),
+                statement: usize::from(kani::any::<bool>()),
+                span: any_span(),
+            }),
+            _ => PriorState::Unknown,
+        };
+        if entry.admit(state).is_some() {
+            admitted += 1;
+        }
+        step += 1;
+    }
+    assert!(admitted <= 3);
+}
+
+/// `select_loop_backedge_keeper` 在 3 候选符号输入下满足三元排列不变性与重复候选幂等性。
+#[kani::proof]
+#[kani::unwind(20)]
+fn linear_loop_backedge_keeper_three_candidates_idempotent_and_order_independent() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    let s2 = any_span();
+    kani::assume(s0 != s1 && s1 != s2 && s0 != s2);
+
+    let make = |stmt: usize, span: Span| -> (bool, LinearRejection) {
+        let in_nat: bool = kani::any();
+        let is_move: bool = kani::any();
+        let is_self: bool = kani::any();
+        (
+            in_nat,
+            LinearRejection {
+                statement: stmt,
+                code: if is_move {
+                    "MOVE_UNAVAILABLE"
+                } else {
+                    "LOAN_UNAVAILABLE"
+                },
+                local: 0,
+                span,
+                conflict: None,
+                prior_move: if is_self { Some(span) } else { None },
+            },
+        )
+    };
+
+    let rows = [make(0, s0), make(1, s1), make(2, s2)];
+    let p012 = select_loop_backedge_keeper(&[0, 1, 2], |i| (rows[i].0, &rows[i].1));
+    let p210 = select_loop_backedge_keeper(&[2, 1, 0], |i| (rows[i].0, &rows[i].1));
+    let p120 = select_loop_backedge_keeper(&[1, 2, 0], |i| (rows[i].0, &rows[i].1));
+    let dup = select_loop_backedge_keeper(&[0, 1, 2, 1], |i| (rows[i].0, &rows[i].1));
+
+    assert_eq!(p012, p210);
+    assert_eq!(p012, p120);
+    assert_eq!(p012, dup);
+}
