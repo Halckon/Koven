@@ -200,4 +200,33 @@ theorem scalar_always_satisfied (env : Nat → Cap → Bool) (cap : Cap) :
     evalCond env (leafCond .scalar cap) = true := by
   cases cap <;> rfl
 
+-- ============================================================================
+-- Theorem 16–21: Unit laws for `unconditional`, `evalCond` base rules, and `deinit` tightening
+-- ============================================================================
+
+theorem condAnd_unconditional_left (c : Cond) :
+    condAnd unconditional c = c := by
+  cases c <;> rfl
+
+theorem condAnd_unconditional_right (c : Cond) :
+    condAnd c unconditional = c := by
+  cases c with
+  | unsat => rfl
+  | reqs rs => simp [condAnd, unconditional]
+
+theorem condAll_nil : condAll [] = unconditional := rfl
+
+theorem evalCond_unconditional (env : Nat → Cap → Bool) :
+    evalCond env unconditional = true := rfl
+
+theorem evalCond_unsat (env : Nat → Cap → Bool) :
+    evalCond env .unsat = false := rfl
+
+theorem applyDeinitGate_stricterOrEq (hasDeinit : Bool) (cap : Cap) (body : Cond) :
+    stricterOrEq (applyDeinitGate hasDeinit cap body) body := by
+  unfold applyDeinitGate
+  split
+  · exact unsat_stricterOrEq_all body
+  · exact stricterOrEq_refl body
+
 end V2Kb4CapabilityDerivation

@@ -131,3 +131,74 @@ fn merge_slots_preserves_rc_sharing_when_unchanged_and_maybe_absorbs() {
         assert_eq!(lhs[1], Availability::Maybe);
     }
 }
+
+/// 任意 4 步 `merge_slots` 序列在 2 槽位上至多产生 2 次变更（每槽格高为 1：`Empty/Present -> Maybe`）。
+#[kani::proof]
+#[kani::unwind(6)]
+fn merge_two_slots_bounded_at_most_two_changes_over_arbitrary_sequence() {
+    let mut lhs: Slots = vec![any_availability(), any_availability()].into();
+    let mut changes = 0u8;
+    let mut step = 0u8;
+    while step < 4 {
+        let rhs: Slots = vec![any_availability(), any_availability()].into();
+        if merge_slots(&mut lhs, &rhs) {
+            changes += 1;
+        }
+        step += 1;
+    }
+    assert!(changes <= 2);
+}
+
+/// 任意 5 步 `merge_slots` 序列在 3 槽位上至多产生 3 次变更；若初始全为 `Maybe`，则恒为 0 次变更。
+#[kani::proof]
+#[kani::unwind(7)]
+fn merge_three_slots_bounded_at_most_three_changes_over_arbitrary_five_steps() {
+    let i0 = any_availability();
+    let i1 = any_availability();
+    let i2 = any_availability();
+    let all_maybe =
+        i0 == Availability::Maybe && i1 == Availability::Maybe && i2 == Availability::Maybe;
+    let mut lhs: Slots = vec![i0, i1, i2].into();
+    let mut changes = 0u8;
+    let mut step = 0u8;
+    while step < 5 {
+        let rhs: Slots = vec![any_availability(), any_availability(), any_availability()].into();
+        if merge_slots(&mut lhs, &rhs) {
+            changes += 1;
+        }
+        step += 1;
+    }
+    assert!(changes <= 3);
+    if all_maybe {
+        assert_eq!(changes, 0);
+    }
+}
+
+/// `Empty` 与 `Present` 互异合并必跃迁为 `Maybe`、报告 `changed == true` 并断开 `Rc` 共享；
+/// `Maybe` 自合并必返回 `false` 且保持 `Rc` 共享。
+#[kani::proof]
+fn merge_slots_empty_and_present_yields_maybe_and_reports_changed() {
+    let a = if kani::any() {
+        Availability::Empty
+    } else {
+        Availability::Present
+    };
+    let b = if a == Availability::Empty {
+        Availability::Present
+    } else {
+        Availability::Empty
+    };
+
+    let mut lhs: Slots = vec![a].into();
+    let before = std::rc::Rc::clone(&lhs);
+    let rhs: Slots = vec![b].into();
+
+    assert!(merge_slots(&mut lhs, &rhs));
+    assert_eq!(lhs[0], Availability::Maybe);
+    assert!(!std::rc::Rc::ptr_eq(&lhs, &before));
+
+    let after = std::rc::Rc::clone(&lhs);
+    let maybe_rhs: Slots = vec![Availability::Maybe].into();
+    assert!(!merge_slots(&mut lhs, &maybe_rhs));
+    assert!(std::rc::Rc::ptr_eq(&lhs, &after));
+}

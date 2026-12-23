@@ -125,3 +125,62 @@ fn prior_move_entry_admit_monotone_and_exact_change_semantics() {
         assert_eq!(res.is_some(), changed);
     }
 }
+
+/// `prior_move::Entry::admit` 对任意 5 步状态序列至多放行 3 次（`Available` 1 次 + 不可用通道至多 2 次）。
+#[kani::proof]
+#[kani::unwind(8)]
+fn prior_move_entry_admits_at_most_three_times_over_arbitrary_five_steps() {
+    let mut entry = Entry::default();
+    let mut admitted = 0u8;
+    let mut step = 0u8;
+    while step < 5 {
+        if entry.admit(any_state()).is_some() {
+            admitted += 1;
+        }
+        step += 1;
+    }
+    assert!(admitted <= 3);
+}
+
+/// 任意三个状态 `(s1, s2, s3)` 按不同排列顺序进入 `Entry::admit`，最终 `(available, unavailable)` 严格一致。
+#[kani::proof]
+fn prior_move_entry_three_state_order_independence() {
+    let s1 = any_state();
+    let s2 = any_state();
+    let s3 = any_state();
+
+    let mut e123 = Entry::default();
+    let _ = e123.admit(s1);
+    let _ = e123.admit(s2);
+    let _ = e123.admit(s3);
+
+    let mut e321 = Entry::default();
+    let _ = e321.admit(s3);
+    let _ = e321.admit(s2);
+    let _ = e321.admit(s1);
+
+    let mut e213 = Entry::default();
+    let _ = e213.admit(s2);
+    let _ = e213.admit(s1);
+    let _ = e213.admit(s3);
+
+    assert_eq!(e123.available, e321.available);
+    assert_eq!(e123.unavailable, e321.unavailable);
+    assert_eq!(e123.available, e213.available);
+    assert_eq!(e123.unavailable, e213.unavailable);
+}
+
+/// `Available` 通道与不可用通道完全正交：放行 `Available` 绝不改变 `unavailable`，放行不可用状态绝不改变 `available`。
+#[kani::proof]
+fn prior_move_entry_available_never_alters_unavailable_and_vice_versa() {
+    let mut entry = Entry::default();
+    let _ = entry.admit(any_state());
+
+    let unavail_before = entry.unavailable;
+    let _ = entry.admit(State::Available);
+    assert_eq!(entry.unavailable, unavail_before);
+
+    let avail_before = entry.available;
+    let _ = entry.admit(any_unavailable_state());
+    assert_eq!(entry.available, avail_before);
+}
