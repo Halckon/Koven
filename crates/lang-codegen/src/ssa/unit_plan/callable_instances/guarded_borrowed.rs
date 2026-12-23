@@ -65,8 +65,18 @@ impl CallablePlanner<'_> {
         let Some(arguments) = call.source_arguments(parsed) else {
             return false;
         };
-        let [operand, callback] = arguments.as_slice() else {
+        let [first_operand, second_operand] = arguments.as_slice() else {
             return false;
+        };
+        let (operand, callback, scalar_mapping) = match proof.callback_slot() {
+            0 if arguments
+                .iter()
+                .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()) =>
+            {
+                (second_operand, first_operand, second)
+            }
+            1 => (first_operand, second_operand, first),
+            _ => return false,
         };
         let Ok(node) = parsed.ast().expressions().get(operand.value) else {
             return false;
@@ -108,6 +118,6 @@ impl CallablePlanner<'_> {
             && formal.mode() == ParameterMode::Borrow
             && formals.next().is_none()
             && self.typed.types().get(formal.ty()) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            && formal.ty() == first.parameter_type()
+            && formal.ty() == scalar_mapping.parameter_type()
     }
 }

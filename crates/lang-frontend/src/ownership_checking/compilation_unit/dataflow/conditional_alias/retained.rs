@@ -9,6 +9,7 @@ pub(in crate::ownership_checking::compilation_unit) struct RetainedSite {
     pub(in crate::ownership_checking::compilation_unit) suffix: StatementId,
     pub(in crate::ownership_checking::compilation_unit) reads: [UnitExpressionId; 2],
     pub(in crate::ownership_checking::compilation_unit) scalar: (UnitExpressionId, UnitSymbolId),
+    pub(in crate::ownership_checking::compilation_unit) callback_slot: usize,
 }
 
 impl Checker<'_> {
@@ -134,12 +135,23 @@ impl Checker<'_> {
             return None;
         };
         reference(*callee)?;
-        let [scalar, callback] = arguments.as_slice() else {
+        let [first, second] = arguments.as_slice() else {
             return None;
         };
-        if reference(callback.value)? != chosen {
-            return None;
-        }
+        let (scalar, callback, callback_slot) = match (
+            reference(first.value)? == chosen,
+            reference(second.value)? == chosen,
+        ) {
+            (false, true) => (first, second, 1),
+            (true, false)
+                if arguments
+                    .iter()
+                    .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()) =>
+            {
+                (second, first, 0)
+            }
+            _ => return None,
+        };
         let scalar_symbol = reference(scalar.value)?;
         if self.symbol_kind(scalar_symbol) != Some(SymbolKind::ValueParameter)
             || !self.bindings.get(&scalar_symbol).is_some_and(|binding| {
@@ -165,9 +177,12 @@ impl Checker<'_> {
                     || a.mode() != ParameterMode::Borrow
                     || a.crosses_thread()
             })
-            || self.typed.types().get(first.parameter_type())
+            || self
+                .typed
+                .types()
+                .get([first, second][1 - callback_slot].parameter_type())
                 != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            || !matches!(self.typed.types().get(second.parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && self.typed.types().get(*return_type)==Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+            || !matches!(self.typed.types().get([first, second][callback_slot].parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && self.typed.types().get(*return_type)==Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
         {
             return None;
         }
@@ -261,6 +276,7 @@ impl Checker<'_> {
                 suffix,
                 reads: [base(*a_read, a_symbol)?, base(*b_read, b_symbol)?],
                 scalar: (self.unit_expression(scalar.value), scalar_symbol),
+                callback_slot,
             }),
         })
     }
