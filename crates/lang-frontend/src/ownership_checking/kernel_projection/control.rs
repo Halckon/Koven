@@ -131,6 +131,7 @@ impl Builder<'_> {
             // 语句级的 Nothing 调用照常求值，此后与 `return` 相同地离开（其后的代码不可达）。
             self.call(expr, bytes(node.span()))?;
             // 值位置的 Nothing 调用离开时，外层调用已求值的操作数照常检查。
+            self.diverging_returns.push(self.current);
             self.finish_return();
             self.current = self.block();
             return Ok(());

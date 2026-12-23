@@ -12,9 +12,11 @@ use crate::{
 };
 use lang_frontend_kernel::{
     Failure,
-    cleanup::dag_flags,
-    input::{LocalId, TypeClass},
-    ownership::{LinearRejection, linear_diagnostics},
+    cleanup::{checked_flow_flags, dag_flags, flow_flags},
+    input::{LocalId, Root, TypeClass},
+    ownership::{
+        LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet, linear_flow_diagnostics,
+    },
 };
 
 use super::super::{Projection, project_function};
@@ -239,18 +241,53 @@ fn compare_projection(
         Ok(projection) => projection,
         Err(reason) => return K02Outcome::OutOfK02Scope { reason },
     };
-    if !projection.lambdas.is_empty() || !projection.return_errors.is_empty() {
-        return K02Outcome::OutOfK02Scope {
-            reason: "k02: excludes lambdas and return-origin errors".into(),
-        };
-    }
     if projection.tracked == 0 {
         return K02Outcome::OutOfK02Scope {
             reason: "k02: no tracked move-only locals".into(),
         };
     }
-    let kernel_errors = match linear_diagnostics(&projection.input) {
+    if !projection.lambdas.is_empty() || !projection.return_errors.is_empty() {
+        if rejects.is_empty() && projection.return_errors.is_empty() {
+            return compare_multi_block_accepted(&projection, owned);
+        }
+        return match collect_projection_diagnostics(&projection) {
+            Ok(errors) => compare_multi_diagnostics(&errors, &rejects),
+            Err(Failure::Unsupported(reason)) => K02Outcome::OutOfK02Scope {
+                reason: reason.to_owned(),
+            },
+            Err(Failure::Invalid(reason)) => K02Outcome::KernelFailed {
+                reason: format!("invalid: {reason}"),
+            },
+            Err(Failure::Reject { code, .. }) => K02Outcome::KernelFailed {
+                reason: format!("unexpected direct reject: {code}"),
+            },
+        };
+    }
+    let kernel_errors = match linear_flow_diagnostics(&projection.input) {
         Ok(errors) => errors,
+        Err(Failure::Unsupported("linear diagnostics require one returning block")) => {
+            if rejects.is_empty() {
+                return compare_multi_block_accepted(&projection, owned);
+            }
+            match flow_diagnostics(&projection.input) {
+                Ok(errors) => errors,
+                Err(Failure::Unsupported(reason)) => {
+                    return K02Outcome::OutOfK02Scope {
+                        reason: reason.to_owned(),
+                    };
+                }
+                Err(Failure::Invalid(reason)) => {
+                    return K02Outcome::KernelFailed {
+                        reason: format!("invalid: {reason}"),
+                    };
+                }
+                Err(Failure::Reject { code, .. }) => {
+                    return K02Outcome::KernelFailed {
+                        reason: format!("unexpected direct reject: {code}"),
+                    };
+                }
+            }
+        }
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {
                 reason: reason.to_owned(),
@@ -272,7 +309,10 @@ fn compare_projection(
         return compare_multi_diagnostics(&kernel_errors, &rejects);
     }
 
-    let plan = match dag_flags(&projection.input) {
+    let plan = match dag_flags(&projection.input).or_else(|err| match err {
+        Failure::Unsupported(_) => checked_flow_flags(&projection.input),
+        other => Err(other),
+    }) {
         Ok(plan) => plan,
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {
@@ -296,6 +336,132 @@ fn compare_projection(
     }
 
     compare_cleanup(&projection, &plan, owned)
+}
+
+/// 递归收集带 lambda 体与借用返回来源错误的完整多错误列表，按前端捕获跳过规则、静音循环回边
+/// （SPEC-0996）与源码次序对齐。
+fn collect_projection_diagnostics(
+    projection: &Projection,
+) -> Result<Vec<LinearRejection>, Failure> {
+    let mut quiet: Vec<usize> = projection
+        .return_errors
+        .iter()
+        .flat_map(|error| error.loops.iter().copied())
+        .collect();
+    let mut lambda_bodies = Vec::with_capacity(projection.lambdas.len());
+    for lambda in &projection.lambdas {
+        let body = collect_projection_diagnostics(&lambda.projection)?;
+        if !body.is_empty() {
+            quiet.extend_from_slice(&lambda.loops);
+        }
+        lambda_bodies.push(body);
+    }
+
+    let mut outer = if projection.input.locals.is_empty() {
+        Vec::new()
+    } else {
+        flow_diagnostics_with_quiet(&projection.input, &quiet)?
+    };
+
+    for err in &mut outer {
+        if let Some(pair) = &projection.selected_conflicts
+            && let Failure::Reject {
+                code: c1,
+                local: l1,
+                span: s1,
+                conflict: f1,
+            } = pair[1]
+            && err.code == c1
+            && err.local == l1
+            && err.span == s1
+            && err.conflict == f1
+            && let Failure::Reject {
+                code: c0,
+                local: l0,
+                span: s0,
+                conflict: f0,
+            } = pair[0]
+        {
+            err.code = c0;
+            err.local = l0;
+            err.span = s0;
+            err.conflict = f0;
+        }
+        if err.code == "CLOSURE_ESCAPE"
+            && let Some((at, formed)) = projection.selected_escape
+            && at == err.span
+        {
+            err.conflict = Some(formed);
+        }
+        if matches!(err.code, "LOAN_UNAVAILABLE" | "LOAN_CONFLICT")
+            && let Some((_, _, full)) = projection
+                .field_reads
+                .iter()
+                .find(|(root, at, _)| *root == err.local && *at == err.span)
+        {
+            err.span = *full;
+        }
+    }
+    if let Some((at, _)) = projection.selected_escape {
+        let mut kept_selected_escape = false;
+        outer.retain(|err| {
+            if err.code == "CLOSURE_ESCAPE" && err.span == at {
+                if kept_selected_escape {
+                    return false;
+                }
+                kept_selected_escape = true;
+            }
+            true
+        });
+    }
+
+    let failed_captures: Vec<_> = outer
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.code,
+                "MOVE_UNAVAILABLE"
+                    | "LOAN_UNAVAILABLE"
+                    | "LOAN_CONFLICT"
+                    | "MOVE_BORROWED"
+                    | "ILLEGAL_OWNED_CAPTURE"
+            )
+        })
+        .map(|e| e.span)
+        .collect();
+
+    let mut all = outer;
+    for (lambda, body) in projection.lambdas.iter().zip(lambda_bodies) {
+        let skipped = !lambda.looped
+            && failed_captures
+                .iter()
+                .any(|at| lambda.formed.start <= at.start && at.end <= lambda.formed.end);
+        if !skipped {
+            all.extend(body);
+        }
+    }
+
+    for ret_err in &projection.return_errors {
+        if let Failure::Reject {
+            code,
+            local,
+            span,
+            conflict,
+        } = ret_err.failure
+        {
+            all.push(LinearRejection {
+                statement: usize::MAX,
+                code,
+                local,
+                span,
+                conflict,
+                prior_move: None,
+            });
+        }
+    }
+
+    all.sort_by_key(|e| (e.span.start, e.span.end, e.code));
+    Ok(all)
 }
 
 /// 逐条核对 K02 直线流的多错误列表：总数、顺序、完整主区间、诊断码以及冲突/先前移动标签。
@@ -402,6 +568,9 @@ fn compare_cleanup(
         let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
             continue;
         };
+        if projection.input.locals[local].root != Root::Owned {
+            continue;
+        }
         match projection.input.types[projection.input.locals[local].ty] {
             TypeClass::LexicalResource => frontend_lexical.push(sym),
             TypeClass::PureMoveOnly => frontend_immediate.push(sym),
@@ -424,6 +593,166 @@ fn compare_cleanup(
         lexical_drops: kernel_lexical.len(),
         immediate_releases: kernel_immediate.len(),
     }
+}
+
+/// 多块且前端接受的函数：先用 `check_flow_in_evaluation_order` 验证接受结论一致，
+/// 再用 `dag_flags`（遇环回退 `flow_flags`）核对具名清理符号集合。
+fn compare_multi_block_accepted(
+    projection: &Projection,
+    owned: &CompilationUnitOwnership,
+) -> K02Outcome {
+    match projection.check() {
+        Ok(()) => {}
+        Err(Failure::Reject { .. }) => {
+            return K02Outcome::VerdictDiffers {
+                kernel_rejected: true,
+                frontend_rejected: false,
+            };
+        }
+        Err(Failure::Unsupported(reason)) => {
+            return K02Outcome::OutOfK02Scope {
+                reason: reason.to_owned(),
+            };
+        }
+        Err(Failure::Invalid(reason)) => {
+            return K02Outcome::KernelFailed {
+                reason: format!("invalid: {reason}"),
+            };
+        }
+    }
+
+    let mut kernel_lexical = Vec::new();
+    let mut kernel_immediate = Vec::new();
+    let mut frontend_lexical = Vec::new();
+    let mut frontend_immediate = Vec::new();
+    if let Err(outcome) = collect_tree_cleanup(
+        projection,
+        owned,
+        &mut kernel_lexical,
+        &mut kernel_immediate,
+        &mut frontend_lexical,
+        &mut frontend_immediate,
+    ) {
+        return outcome;
+    }
+
+    if !owned.diagnostics().is_empty() || owned.has_deferred_facts() {
+        return K02Outcome::AgreeAcceptedWithoutUnitDrops;
+    }
+
+    kernel_lexical.sort_unstable();
+    kernel_lexical.dedup();
+    kernel_immediate.sort_unstable();
+    kernel_immediate.dedup();
+    frontend_lexical.sort_unstable();
+    frontend_lexical.dedup();
+    frontend_immediate.sort_unstable();
+    frontend_immediate.dedup();
+
+    if kernel_lexical != frontend_lexical || kernel_immediate != frontend_immediate {
+        return K02Outcome::CleanupDiffers {
+            kernel_lexical,
+            frontend_lexical,
+            kernel_immediate,
+            frontend_immediate,
+        };
+    }
+
+    K02Outcome::AgreeAcceptedAndCleanup {
+        lexical_drops: kernel_lexical.len(),
+        immediate_releases: kernel_immediate.len(),
+    }
+}
+
+fn collect_tree_cleanup(
+    projection: &Projection,
+    owned: &CompilationUnitOwnership,
+    kernel_lexical: &mut Vec<UnitSymbolId>,
+    kernel_immediate: &mut Vec<UnitSymbolId>,
+    frontend_lexical: &mut Vec<UnitSymbolId>,
+    frontend_immediate: &mut Vec<UnitSymbolId>,
+) -> Result<(), K02Outcome> {
+    if !projection.input.locals.is_empty() {
+        let plan = dag_flags(&projection.input)
+            .or_else(|err| match err {
+                Failure::Unsupported(_) => flow_flags(&projection.input),
+                other => Err(other),
+            })
+            .or_else(|err| match err {
+                Failure::Unsupported(_) => checked_flow_flags(&projection.input),
+                other => Err(other),
+            })
+            .map_err(|err| match err {
+                Failure::Unsupported(reason) => K02Outcome::OutOfK02Scope {
+                    reason: format!("cleanup: {reason}"),
+                },
+                Failure::Invalid(reason) => K02Outcome::KernelFailed {
+                    reason: format!("cleanup invalid: {reason}"),
+                },
+                Failure::Reject { code, .. } => K02Outcome::KernelFailed {
+                    reason: format!("cleanup unexpected reject: {code}"),
+                },
+            })?;
+
+        kernel_lexical.extend(
+            plan.overwrites
+                .values()
+                .chain(plan.storage_ends.values())
+                .chain(
+                    plan.returns
+                        .iter()
+                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                        .flat_map(|(_, slots)| slots),
+                )
+                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
+                .filter_map(|slot| symbol_of(projection, slot.owner)),
+        );
+        kernel_immediate.extend(
+            plan.immediate
+                .overwrites
+                .values()
+                .chain(plan.immediate.storage_ends.values())
+                .chain(
+                    plan.immediate
+                        .returns
+                        .iter()
+                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                        .flat_map(|(_, slots)| slots),
+                )
+                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
+                .filter_map(|slot| symbol_of(projection, slot.owner)),
+        );
+
+        for drop in owned.drops() {
+            let UnitDropTarget::Named(sym) = drop.target() else {
+                continue;
+            };
+            let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
+                continue;
+            };
+            if projection.input.locals[local].root != Root::Owned
+                || projection.owned_captures.contains(&local)
+            {
+                continue;
+            }
+            match projection.input.types[projection.input.locals[local].ty] {
+                TypeClass::LexicalResource => frontend_lexical.push(sym),
+                TypeClass::PureMoveOnly => frontend_immediate.push(sym),
+                _ => {}
+            }
+        }
+    }
+    for lambda in &projection.lambdas {
+        collect_tree_cleanup(
+            &lambda.projection,
+            owned,
+            kernel_lexical,
+            kernel_immediate,
+            frontend_lexical,
+            frontend_immediate,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

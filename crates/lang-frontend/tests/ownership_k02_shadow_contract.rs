@@ -136,8 +136,8 @@ fun moveAllCleanly(): Unit {
 }
 
 #[test]
-fn k02_branching_functions_stay_out_of_k02_scope_without_false_divergence() {
-    let text = r#"
+fn k02_branching_accepted_agrees_on_cleanup_and_branching_rejected_agrees_on_diagnostics() {
+    let accepted = r#"
 class Token(val id: Int)
 fun take(own t: Token): Unit {}
 
@@ -148,13 +148,32 @@ fun branched(flag: Boolean): Unit {
     }
 }
 "#;
-    let rows = compare_k02(text);
-    let outcome = outcome_of(&rows, "branched");
-    assert!(
-        matches!(outcome, K02Outcome::OutOfK02Scope { .. }),
-        "{outcome:?}"
+    let rows = compare_k02(accepted);
+    assert_eq!(
+        outcome_of(&rows, "branched"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 0,
+            immediate_releases: 1,
+        }
     );
-    assert!(!outcome.is_divergence());
+
+    let rejected = r#"
+class Token(val id: Int)
+fun take(own t: Token): Unit {}
+
+fun branchedRejected(flag: Boolean): Unit {
+    val t = Token(1)
+    if (flag) {
+        take(t)
+    }
+    take(t)
+}
+"#;
+    let rows = compare_k02(rejected);
+    assert_eq!(
+        outcome_of(&rows, "branchedRejected"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
 }
 
 #[test]
@@ -328,5 +347,58 @@ fun destructureDoubleReuse(): Unit {
     assert_eq!(
         outcome_of(&rows, "destructureDoubleReuse"),
         &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+    );
+}
+
+#[test]
+fn k02_accepted_move_closure_filters_owned_captures_and_tracks_lambda_body_locals() {
+    let text = r#"
+class Handle(val id: Int) { deinit() {} }
+fun callOnce(own f: move () -> Int): Int = f()
+
+fun withMoveClosure(): Int {
+    val captured = Handle(1)
+    val outerKept = Handle(2)
+    return callOnce(move {
+        val innerKept = Handle(3)
+        captured.id + innerKept.id
+    })
+}
+"#;
+    let rows = compare_k02(text);
+    // captured 被 move 闭包捕获（随闭包对象而非单次调用返回析构），outerKept 与 innerKept 各自词法析构。
+    assert_eq!(
+        outcome_of(&rows, "withMoveClosure"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 2,
+            immediate_releases: 0,
+        }
+    );
+}
+
+#[test]
+fn k02_rejected_loop_lambda_and_return_origin_errors_match_frontend() {
+    let text = r#"
+class R(val v: Int)
+fun eat(own r: R): Unit {}
+fun run(f: () -> Unit): Unit { f() }
+
+fun loopWithLambdaError(c: Boolean, own b: R, y: R): Unit {
+    while (c) {
+        eat(b)
+        run({ eat(y) })
+    }
+}
+
+fun badBorrowReturn(borrow a: R, borrow b: R): borrow R from a = b
+"#;
+    let rows = compare_k02(text);
+    assert_eq!(
+        outcome_of(&rows, "loopWithLambdaError"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
+    assert_eq!(
+        outcome_of(&rows, "badBorrowReturn"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
     );
 }

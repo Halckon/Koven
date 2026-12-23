@@ -106,6 +106,17 @@ pub(super) fn summarize_block<S: ReturnSlot, T>(
     input: &Input,
     id: BlockId,
     owners: &mut BTreeMap<LocalId, S>,
+    at_drop: impl FnMut((BlockId, usize), Disposition, LocalId, S),
+    at_return: impl Fn(LocalId, S) -> Result<T, Failure>,
+) -> Result<Option<Vec<T>>, Failure> {
+    summarize_block_tracked(input, id, owners, |_| true, at_drop, at_return)
+}
+
+pub(super) fn summarize_block_tracked<S: ReturnSlot, T>(
+    input: &Input,
+    id: BlockId,
+    owners: &mut BTreeMap<LocalId, S>,
+    tracked: impl Fn(LocalId) -> bool,
     mut at_drop: impl FnMut((BlockId, usize), Disposition, LocalId, S),
     at_return: impl Fn(LocalId, S) -> Result<T, Failure>,
 ) -> Result<Option<Vec<T>>, Failure> {
@@ -113,7 +124,7 @@ pub(super) fn summarize_block<S: ReturnSlot, T>(
         input,
         id,
         owners,
-        |_| true,
+        tracked,
         S::from,
         |index, kind, owner, slot| {
             if matches!(kind, Disposition::Overwrite | Disposition::StorageDead) {

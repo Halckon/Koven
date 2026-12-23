@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     OwnerResources,
-    origins::{flow_resources, resources_with_drops},
+    origins::{flow_resources, flow_resources_checked, resources_with_drops},
     trace::Disposition,
 };
 use crate::Failure;
-use crate::input::{Argument, BlockId, Input, LocalId, Op, TypeClass};
+use crate::input::{Argument, BlockId, Input, LocalId, Op, Root, TypeClass};
 use crate::ownership::Checked;
 
 /// 在指定块的第 `statement` 条语句正常完成后写入；同一语句的写入按列表顺序应用。
@@ -79,6 +79,36 @@ pub fn flow_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
     plan.returns = flow_resources(input, &mut reachable, |site, kind, old| {
         plan.record(site, kind, old)
     })?;
+    let mut plan = finish_flags(input, &reachable, plan)?;
+    plan.split_immediate(input);
+    Ok(plan)
+}
+
+/// 仅跟踪函数自有的移动专属槽（`Root::Owned` 且 `PureMoveOnly | LexicalResource`）。
+/// `Copyable` 局部以及 `Shared`/`Exclusive` 形参根不由本函数在出口析构。
+pub(super) fn is_owned_move_only(input: &Input, local: LocalId) -> bool {
+    let spec = &input.locals[local];
+    spec.root == Root::Owned
+        && matches!(
+            input.types[spec.ty],
+            TypeClass::PureMoveOnly | TypeClass::LexicalResource
+        )
+}
+
+/// 面向完整 `check_flow` 输入集合的只读清理标志计划：接纳 `Copyable`、借用局部、
+/// `Inout`/`Borrow` 形参根、两阶段 receiver、写入与字段复制，仅追踪本函数自有移动专属槽。
+/// 原有 `dag_flags`/`flow_flags` 的窄切片契约保持不变。
+pub fn checked_flow_flags(input: &Input) -> Result<FlowFlagPlan, Failure> {
+    crate::ownership::validate_locals(input, true)?;
+    crate::ownership::check_validated_flow(input)?;
+    let mut reachable = Vec::new();
+    let mut plan = FlowFlagPlan::default();
+    plan.returns = flow_resources_checked(
+        input,
+        |local| is_owned_move_only(input, local),
+        &mut reachable,
+        |site, kind, old| plan.record(site, kind, old),
+    )?;
     let mut plan = finish_flags(input, &reachable, plan)?;
     plan.split_immediate(input);
     Ok(plan)
