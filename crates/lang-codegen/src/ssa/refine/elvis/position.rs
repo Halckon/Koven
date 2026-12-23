@@ -441,10 +441,27 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         };
         match ast.expressions().get(root).map(|node| node.payload()) {
             Ok(Expression::Name | Expression::Literal(_)) => true,
-            Ok(Expression::Prefix { .. }) => matches!(
-                signed_literal(inputs, root),
-                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
-            ),
+            Ok(Expression::Prefix { .. }) => {
+                matches!(
+                    signed_literal(inputs, root),
+                    Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+                ) || pure_copyable_read(inputs, root, 0)
+            }
+            Ok(Expression::Binary {
+                operator:
+                    BinaryOperator::Add
+                    | BinaryOperator::Subtract
+                    | BinaryOperator::Multiply
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Remainder
+                    | BinaryOperator::Shl
+                    | BinaryOperator::Shr
+                    | BinaryOperator::Ushr
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::BitwiseOr,
+                ..
+            }) => pure_copyable_read(inputs, root, 0),
             Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
                 super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
             }),

@@ -140,3 +140,45 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn l20_nested_elvis_supports_scalar_expression_operands_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun checkedArg(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: -99
+
+fun checkedRecv(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: (a + 1).checkedMinus(c) ?: -99
+
+fun lookupExprIdx(xs: List<Int>, i: Int, j: Int): Int =
+    xs.getOrNull(i) ?: xs.getOrNull(j + 1) ?: -1
+
+fun convertExprRecv(x: Long, y: Long): Int =
+    x.toIntOrNull() ?: (y + 1L).toIntOrNull() ?: -1
+
+fun checkedThenLookup(xs: List<Int>, a: Int, b: Int, i: Int): Int =
+    a.checkedPlus(b) ?: xs.getOrNull(i + 1) ?: -1
+
+fun convertByteExpr(x: Int, y: Int): Byte =
+    x.toByteOrNull() ?: (y + 1).toByteOrNull() ?: 0.toByte()
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${checkedArg(2147483647, 1, 5)} ${checkedArg(3, 4, 5)}")
+    println("${checkedRecv(10, 2, 5)} ${checkedRecv(10, 2147483647, 5)}")
+    println("${lookupExprIdx(xs, 5, 0)} ${lookupExprIdx(xs, 5, 5)}")
+    println("${convertExprRecv(999999999999L, 41L)} ${convertExprRecv(7L, 41L)}")
+    println("${checkedThenLookup(xs, 2147483647, 1, 0)}")
+    println("${convertByteExpr(999, 41)}")
+}
+"#,
+        b"2147483641 7
+12 6
+20 -1
+42 7
+20
+42
+",
+    );
+}
