@@ -278,6 +278,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| invalid(span))?
             .outer
             .region = Some(Region {
+            preheader,
             header,
             body,
             finished,
