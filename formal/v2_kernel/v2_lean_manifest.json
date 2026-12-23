@@ -134,7 +134,13 @@
       "V2CfgAcyclicSoundness.joinSlot_assoc",
       "V2CfgAcyclicSoundness.joinSlot_idem",
       "V2CfgAcyclicSoundness.compatSlot_join_left",
-      "V2CfgAcyclicSoundness.compatSlot_join_right"
+      "V2CfgAcyclicSoundness.compatSlot_join_right",
+      "V2CfgAcyclicSoundness.joinSlot_maybe_left",
+      "V2CfgAcyclicSoundness.joinSlot_maybe_right",
+      "V2CfgAcyclicSoundness.acceptAbs_nil",
+      "V2CfgAcyclicSoundness.safeConc_nil",
+      "V2CfgAcyclicSoundness.checkAbs_read_move_drop_eq",
+      "V2CfgAcyclicSoundness.compatState_refl_empty"
     ]
   },
   {
