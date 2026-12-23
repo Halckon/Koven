@@ -92,6 +92,11 @@ fn infix_membership_rejects_wrong_key_types_and_overlapping_key_access() {
                 "expression type does not match the expected type",
             ),
             (
+                format!("fun wrong(key: Boolean): Boolean = key {operator} mapOf<Int?, Int>()\n"),
+                "L0084",
+                "expression type does not match the expected type",
+            ),
+            (
                 format!(
                     "fun take(own input: String): Map<String, Int> = mapOf<String, Int>()\n\
                      fun conflict(own key: String): Boolean = key {operator} take(key)\n"

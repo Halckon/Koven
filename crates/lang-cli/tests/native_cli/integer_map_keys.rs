@@ -349,3 +349,86 @@ fun main(): Unit {
         b"early null\nmap\nzero hit\nmap\nabsent miss\n",
     );
 }
+
+#[test]
+fn nonnullable_int_operands_lift_to_inline_nullable_map_keys() {
+    assert_both_native_entries(
+        r#"
+fun key(n: Int): Int { println("key"); return n }
+fun table(): MutableMap<Int?, Int> {
+    println("table")
+    var m = mutableMapOf<Int?, Int>()
+    val absent: Int? = null
+    m.put(absent, 11)
+    m.put(0, 22)
+    return m
+}
+fun main(): Unit {
+    if (!(key(0) in table())) { error("hit") }
+    if (!(key(7) !in table())) { error("miss") }
+    if (!table().contains(key(0))) { error("method hit") }
+    val m = table()
+    val n: Int? = null
+    val z: Int? = 0
+    if (m.size != 2 || !m.contains(n) || !m.contains(z) || !m.contains(0)) { error("null vs zero") }
+    println("inline lift")
+}
+"#,
+        b"key\ntable\nkey\ntable\ntable\nkey\ntable\ninline lift\n",
+    );
+}
+
+#[test]
+fn nonnullable_int_operands_lift_to_registered_nullable_map_keys() {
+    assert_both_native_entries(
+        r#"
+fun key(n: Int): Int { println("key"); return n }
+fun value(n: Int): Int { println("value"); return n }
+fun borrowedProbe(k: Int, m: Map<Int?, Int>): Boolean = k in m
+fun main(): Unit {
+    val absent: Int? = null
+    val zero: Int? = 0
+    var m = mutableMapOf<Int?, Int>()
+    m.put(absent, 11)
+    m.put(key(0), value(22))
+    m[key(1)] = value(33)
+    m.put(0, 44)
+    if (m.size != 3 || m.get(absent) != 11 || m.get(zero) != 44 || m[0] != 44 || m.get(1) != 33) {
+        error("registered nullable lift")
+    }
+    if (!(0 in m) || 7 in m || !(7 !in m) || !m.contains(0)) { error("membership lift") }
+    if (m.remove(1) != 33 || m.contains(1) || m.remove(7) != null) { error("remove lift") }
+    val frozen = m.consume()
+    if (frozen[0] != 44 || frozen.get(absent) != 11 || frozen.contains(1) || !borrowedProbe(0, frozen)) { error("frozen lift") }
+    println("registered lift")
+}
+"#,
+        b"key\nvalue\nkey\nvalue\nregistered lift\n",
+    );
+}
+
+#[test]
+fn nonnullable_int_operands_lift_before_map_key_borrow() {
+    assert_both_native_entries(
+        r#"
+fun visit(key: Int, m: Map<Int?, String>): Unit {
+    block {
+        borrow val item = m.requireValue(key)
+        println(item)
+    }
+    if (!m.withValue(key, { item -> println(item) })) { error("missing") }
+    if (m.withValue(7, { item -> error("unexpected item") })) { error("unexpected hit") }
+    println(key)
+}
+fun main(): Unit {
+    var m = mutableMapOf<Int?, String>()
+    val absent: Int? = null
+    m.put(absent, "null")
+    m.put(0, "zero")
+    val fixed = m.consume()
+    visit(0, fixed)
+}
+"#,
+        b"zero\nzero\n0\n",
+    );
+}

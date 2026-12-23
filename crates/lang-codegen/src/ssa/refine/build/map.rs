@@ -292,6 +292,9 @@ impl Builder<'_, '_> {
         key: ExpressionId,
         key_ty: UnitTypeId,
     ) -> Result<Option<Slot>, LoweringError> {
+        if self.expression_type(key)? != self.c(key_ty) {
+            return Ok(None);
+        }
         if let Some(loan) = self.borrowed_string_loan(key)? {
             return Ok(Some(loan));
         }
@@ -313,7 +316,10 @@ impl Builder<'_, '_> {
         if let Some(loan) = self.map_query_key_loan(key, key_ty)? {
             return Ok(Some(loan));
         }
-        self.required(key)
+        let Some(value) = self.required(key)? else {
+            return Ok(None);
+        };
+        self.adapt_borrowed(value, key, key_ty).map(Some)
     }
 
     pub(super) fn map_put(
@@ -333,6 +339,7 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Diverged);
         };
         let key = self.snapshot_binding_if_name(key_expr, key)?;
+        let key = self.adapt(key, key_expr, self.c(descriptor.key_type()))?;
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
             return Ok(Lowered::Diverged);
@@ -553,7 +560,7 @@ impl Builder<'_, '_> {
             if let Some(loan) = self.map_query_key_loan(key_expr, descriptor.key_type())? {
                 (loan, None, Some(key_expr))
             } else {
-                let Some(owner) = self.required(key_expr)? else {
+                let Some(owner) = self.map_query_key(key_expr, descriptor.key_type())? else {
                     return Ok(Lowered::Diverged);
                 };
                 let place = self.value(
