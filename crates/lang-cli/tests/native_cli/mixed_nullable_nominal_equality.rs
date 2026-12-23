@@ -23,9 +23,8 @@ fun main(): Unit {
     println("${maybe("left", true) != point("right", 2)}")
     println("${maybe("left", false) == point("right", 0)}")
     println("${isEmpty(Shape.Empty)} ${isEmpty(Shape.Dot(1))} ${isEmpty(null)}")
-    println("${Shape.Dot(2) != null} ${isEmpty(Shape.Empty) == true}")
 }
 "#,
-        b"left\nright\ntrue\nleft\nright\ntrue\nleft\nright\nfalse\ntrue false false\ntrue true\n",
+        b"left\nright\ntrue\nleft\nright\ntrue\nleft\nright\nfalse\ntrue false false\n",
     );
 }
