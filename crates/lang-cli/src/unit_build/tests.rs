@@ -378,3 +378,156 @@ fun main(): Unit {{
         }
     }
 }
+
+#[test]
+fn mixed_complementary_sinks_use_actual_project_receipt_and_source_pair() {
+    use crate::{project_build::prepare_project_unit, project_command::TemporaryDirectory};
+    use lang_frontend::{
+        analysis::analyze_final_basic_unit_ownership,
+        ownership_checking::{OwnershipDeferredReason, prepared_resource_refine_view},
+        type_checking::{UnitCallTarget, UnitCallableTarget, complete_compilation_unit_types},
+    };
+    use std::fs;
+
+    // Use the public probe's authored source, including its real caller and
+    // two-arm transfer/exit. The only difference is which sink is local.
+    const CLI_CASE: &str =
+        include_str!("../../tests/project_cli/complementary_resource_project.rs");
+    let caller = CLI_CASE
+        .split_once("const MAIN_SOURCE: &str = r#\"")
+        .expect("original public fixture")
+        .1
+        .split_once("\"#;")
+        .expect("complete original source")
+        .0
+        .replace(
+            "fun sink(own item: Guard): Unit { println(\"consume\") }\n",
+            "",
+        )
+        .replace("sink(first)", "sinkFirst(first)")
+        .replace("sink(second)", "sinkSecond(second)");
+    const FIRST: &str = "fun sinkFirst(own item: Guard): Unit { println(\"take first\") }\n";
+    const SECOND: &str = "fun sinkSecond(own item: Guard): Unit { println(\"take second\") }\n";
+    for (local, sibling, local_first) in [(FIRST, SECOND, true), (SECOND, FIRST, false)] {
+        let directory = TemporaryDirectory::create().expect("project temporary directory");
+        let root = directory.path();
+        fs::create_dir(root.join("src")).expect("source root");
+        let main_text = format!("{caller}\n{local}");
+        fs::write(root.join("src/Main.ko"), &main_text).expect("caller source");
+        fs::write(root.join("src/Sink.ko"), sibling).expect("sibling source");
+        let manifest = root.join("project.toml");
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"cf-mixed-source\"\nsource-roots = [\"src\"]\n",
+        )
+        .expect("project manifest");
+        let prepared = prepare_project_unit(&manifest, &[], false).expect("actual project input");
+        let snapshot = &prepared.snapshot;
+        let sources = snapshot.sources();
+        let inputs = snapshot.inputs();
+        let names = snapshot.validated_names().expect("actual names");
+        let index = names.names().index();
+        let body = prepared
+            .root_sources
+            .iter()
+            .copied()
+            .find(|id| sources.source_text(*id) == Ok(main_text.as_str()))
+            .expect("main source identity");
+        let other = prepared
+            .root_sources
+            .iter()
+            .copied()
+            .find(|id| sources.source_text(*id) == Ok(sibling))
+            .expect("sibling source identity");
+        assert_ne!(body, other);
+        let project = prepared
+            .resource_sources
+            .as_ref()
+            .expect("actual source registration");
+        assert_eq!(project.users.len(), 2);
+        assert!(project.users.contains(&body) && project.users.contains(&other));
+        assert!(
+            project
+                .user_pair
+                .is_some_and(|pair| pair.contains(&body) && pair.contains(&other))
+        );
+        assert!(project.complementary_user_triple.is_none());
+        assert!(
+            project
+                .production_loop_roots
+                .as_ref()
+                .is_some_and(|roots| roots.len() == 2
+                    && roots.contains(&body)
+                    && roots.contains(&other))
+        );
+
+        let raw = check_compilation_unit_types(sources, &inputs, names, &prepared.types)
+            .expect("actual project types");
+        let final_types =
+            complete_compilation_unit_types(sources, &inputs, names, &prepared.types, &raw)
+                .expect("strict actual final types")
+                .to_owned_receipt();
+        let (outcome, _) = analyze_final_basic_unit_ownership(
+            sources,
+            &inputs,
+            names,
+            &prepared.types,
+            raw,
+            &final_types,
+        )
+        .expect("actual ordinary ownership");
+        let (typed, owned) = outcome
+            .into_result()
+            .ok()
+            .expect("ordinary analyzed products");
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        let view =
+            prepared_resource_refine_view(sources, &inputs, names, &prepared.types, &typed, &owned)
+                .expect("same actual analysis")
+                .expect("raw complementary resource receipt before host gate");
+        let mut callers = view.callers().iter();
+        let (caller, proof) = callers.next().expect("one actual receipt");
+        assert!(callers.next().is_none());
+        let column = proof.additional_column().expect("second owner column");
+        assert!(column.consumes_on_opposite_arm());
+        assert_ne!(proof.root(), column.root());
+        assert_eq!(column.origin().source_id(), body);
+        let source_unit = |unit: lang_frontend::name_resolution::SourceUnitId| {
+            index
+                .source_units()
+                .get(unit.index())
+                .filter(|row| row.id() == unit)
+                .expect("source identity")
+                .source_id()
+        };
+        assert_eq!(source_unit(caller.source_unit()), body);
+        let call_source = |target, call| {
+            let UnitCallableTarget::Declaration(declaration) = target else {
+                panic!("actual direct consumer declaration");
+            };
+            assert_eq!(
+                typed.types().call(call).unwrap().target(),
+                UnitCallTarget::Declaration(declaration)
+            );
+            let declared = index
+                .declarations()
+                .iter()
+                .find(|row| row.id() == declaration)
+                .expect("actual selected declaration");
+            source_unit(declared.source_unit())
+        };
+        assert_eq!(
+            call_source(proof.callee(), proof.call()),
+            if local_first { body } else { other }
+        );
+        assert_eq!(
+            call_source(column.callee(), column.call()),
+            if local_first { other } else { body }
+        );
+        assert!(
+            matches!(owned.deferred(), [marker] if marker.expression() == proof.control()
+            && marker.reason() == OwnershipDeferredReason::ResourceLifetime)
+        );
+        assert!(super::ResourceIntake::Project(project).allows(&view));
+    }
+}

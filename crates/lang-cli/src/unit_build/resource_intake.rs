@@ -194,7 +194,28 @@ impl ResourceIntake<'_> {
                                 && sources.contains(&second)
                         })
                 });
+                let mixed_siblings = declared_in(secondary).is_some_and(|second| {
+                    // Exactly one of the two selected declarations is local
+                    // to the caller. The other must be the sole registered
+                    // sibling production source, not a dependency or test.
+                    let sibling = match (callee == body, second == body) {
+                        (true, false) => second,
+                        (false, true) => callee,
+                        _ => return false,
+                    };
+                    project.complementary_user_triple.is_none()
+                        && project
+                            .user_pair
+                            .is_some_and(|pair| pair.contains(&body) && pair.contains(&sibling))
+                        && project.users.len() == 2
+                        && project.users.contains(&body)
+                        && project.users.contains(&sibling)
+                        && project.production_loop_roots.as_ref().is_some_and(|roots| {
+                            roots.len() == 2 && roots.contains(&body) && roots.contains(&sibling)
+                        })
+                });
                 let admitted_sources = split_siblings
+                    || mixed_siblings
                     || project.production_loop_roots.as_ref().is_some_and(|roots| {
                         if callee == body {
                             project.users.as_slice() == [body]
