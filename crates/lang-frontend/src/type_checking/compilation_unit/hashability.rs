@@ -411,7 +411,24 @@ fn supports_structural_capability<'a>(
                                         || matches!(
                                             types.get(actual),
                                             Some(UnitTypeKind::Builtin(b))
-                                                if floating(*b) || *b == BuiltinType::Unit
+                                                if floating(*b)
+                                                    || matches!(
+                                                        b,
+                                                        BuiltinType::Unit
+                                                            | BuiltinType::IntRange
+                                                            | BuiltinType::LongRange
+                                                    )
+                                        )
+                                        || matches!(
+                                            types.get(actual),
+                                            Some(UnitTypeKind::Nullable(inner))
+                                                if matches!(
+                                                    types.get(*inner),
+                                                    Some(UnitTypeKind::Builtin(
+                                                        BuiltinType::IntRange
+                                                            | BuiltinType::LongRange
+                                                    ))
+                                                )
                                         )))
                                 || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))

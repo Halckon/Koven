@@ -420,3 +420,42 @@ fun main(): Unit {
         b"embedded enum range equatable ok\n",
     );
 }
+
+/// SPEC-1258 (L1)：闭合泛型 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+#[test]
+fn closed_generic_enum_range_and_nullable_range_satisfy_equatable() {
+    super::assert_both_native_entries(
+        r#"
+enum class BoxE<T> { V(v: T), E }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val r1: BoxE<IntRange> = BoxE.V(1..3)
+    val r2: BoxE<IntRange> = BoxE.V(1..3)
+    val r3: BoxE<IntRange> = BoxE.V(1..4)
+    val r4: BoxE<IntRange> = BoxE.E
+    if (!same(r1, r2) || same(r1, r3) || same(r1, r4)) { error("BoxE<IntRange>") }
+
+    val o1: BoxE<IntRange?> = BoxE.V(2..5)
+    val o2: BoxE<IntRange?> = BoxE.V(null)
+    val o3: BoxE<IntRange?> = BoxE.V(2..5)
+    val o4: BoxE<IntRange?> = BoxE.V(null)
+    if (!same(o1, o3) || same(o1, o2) || !same(o2, o4)) {
+        error("BoxE<IntRange?>")
+    }
+
+    val l1: BoxE<LongRange> = BoxE.V(10L..20L)
+    val l2: BoxE<LongRange> = BoxE.V(10L..20L)
+    val ln1: BoxE<LongRange?> = BoxE.V(10L..20L)
+    val ln2: BoxE<LongRange?> = BoxE.V(null)
+    val ln3: BoxE<LongRange?> = BoxE.V(10L..20L)
+    if (!same(l1, l2) || !same(ln1, ln3) || same(ln1, ln2)) {
+        error("BoxE<LongRange?>")
+    }
+    println("generic enum range equatable ok")
+}
+"#,
+        b"generic enum range equatable ok\n",
+    );
+}
