@@ -106,10 +106,12 @@ impl BodyChecker<'_> {
             && let Some(selector) = selector
             && self.body_path_reachable
             && subject_type == key_type
-            && !matches!(
-                self.signatures.types().get(key_type),
-                Some(UnitTypeKind::Nullable(_))
-            )
+            // L1 authenticates only the concrete root Int? key. Other
+            // nullable Hashable contracts remain outside this selector slice.
+            && match self.signatures.types().get(key_type) {
+                Some(UnitTypeKind::Nullable(inner)) => self.is_builtin(*inner, BuiltinType::Int),
+                _ => true,
+            }
             && (self.copyability_of(key_type) == Copyability::Copyable
                 || borrowed_formals.is_some())
             && self.is_hashable_type(key_type)

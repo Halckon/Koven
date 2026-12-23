@@ -3,6 +3,15 @@ use super::*;
 mod shared_map_when;
 
 impl RefineInputs<'_> {
+    /// L1 root nullable Int key, not arbitrary nullable or a Range payload.
+    pub(super) fn is_nullable_int_map_when_key(&self, key: UnitTypeId) -> bool {
+        self.concrete(key).is_some_and(|concrete| {
+            matches!(self.typed.types().get(concrete),
+            Some(UnitTypeKind::Nullable(inner))
+                if self.typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
+        })
+    }
+
     /// Revalidate the checked Map selector against its actual `when` site.
     pub(super) fn map_when_selector(
         &self,
@@ -56,7 +65,8 @@ impl RefineInputs<'_> {
             return None;
         };
         (*expected_key == key
-            && !matches!(self.typed.types().get(key)?, UnitTypeKind::Nullable(_))
+            && (!matches!(self.typed.types().get(key)?, UnitTypeKind::Nullable(_))
+                || self.is_nullable_int_map_when_key(key))
             && (self.typed.copyability(key) == Copyability::Copyable
                 || self.shared_map_when_formals(fact, key, map))
             && self.typed.signatures().satisfies_hashable_bound(key)

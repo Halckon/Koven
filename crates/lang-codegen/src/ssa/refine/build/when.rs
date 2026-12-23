@@ -267,8 +267,14 @@ impl Builder<'_, '_> {
                             )
                         })
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, entry.span))?;
-                    let Some(WhenSubject::Value(key)) = subject else {
-                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    let key = match subject {
+                        Some(WhenSubject::Value(key)) => key,
+                        Some(WhenSubject::CopyableNullable { owner, .. })
+                            if self.inputs.is_nullable_int_map_when_key(input.key_type()) =>
+                        {
+                            owner
+                        }
+                        _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
                     };
                     self.map_when_contains(input, key, (matched, next), entry.span)?;
                 } else {

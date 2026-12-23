@@ -180,3 +180,122 @@ fn borrowed_string_map_when_reuses_both_incoming_shared_slots() {
         }
     }
 }
+
+#[test]
+fn nullable_int_map_when_uses_saved_full_key_on_the_actual_refine_route() {
+    use crate::ssa::model::{EntityType, SsaTypeKind};
+    for (relation, early_null) in [("in", false), ("!in", false), ("in", true)] {
+        for registered in [false, true] {
+            let source = format!(
+                r#"package p
+fun table(): Map<Int?, Int> {{
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    var values = mutableMapOf<Int?, Int>()
+    values.put(nullKey, 11)
+    values.put(zero, 22)
+    {}
+    return values.consume()
+}}
+fun f(key: Int?): Boolean = when (key) {{
+    {}
+    {relation} table() -> true
+    else -> false
+}}
+"#,
+                if registered {
+                    "if (values.get(zero) != 22) { error(\"query\") }"
+                } else {
+                    ""
+                },
+                if early_null { "null -> true" } else { "" },
+            );
+            let mut sources = SourceMap::new();
+            let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+            for input in [
+                SourceUnitInput::new("root", "p/main.ko", source_id, &file),
+                SourceUnitInput::memory_document(source_id, &file),
+            ] {
+                let (program, routed) = lower(&sources, &[input], "f");
+                let program = program.expect("actual nullable Int Map when selector");
+                crate::ssa::verify::verify_program(&program).unwrap();
+                let module = &program.modules[0];
+                let function = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.starts_with("koven.p.f.d"))
+                    .unwrap();
+                assert!(routed.contains(&function.name), "actual Refine route");
+                let table = module
+                    .functions
+                    .iter()
+                    .find(|f| f.name.starts_with("koven.p.table.d"))
+                    .unwrap();
+                let calls: Vec<_> = function
+                    .instructions
+                    .iter()
+                    .filter(|i| matches!(i.operation, Operation::DirectCall { .. }))
+                    .collect();
+                let [call] = calls.as_slice() else {
+                    panic!("exactly one reached Map receiver call in the CFG")
+                };
+                assert!(
+                    matches!(call.operation, Operation::DirectCall { callee, .. } if callee==table.id)
+                );
+                let [map] = call.results.as_slice() else {
+                    panic!("actual Map owner")
+                };
+                let comparisons: Vec<_> = function
+                    .instructions
+                    .iter()
+                    .filter_map(|i| match i.operation {
+                        Operation::MapContains { owner, key } => Some((i, owner, key)),
+                        _ => None,
+                    })
+                    .collect();
+                let [(comparison, owner, key)] = comparisons.as_slice() else {
+                    panic!("one complete MapContains")
+                };
+                assert!(from_same_producer(function, *owner, *map));
+                let EntityType::Value(key_ty) = function.entity(*key).unwrap().ty else {
+                    panic!("full saved Copyable nullable key, not a payload or loan")
+                };
+                let map_ty = function.entity(*owner).unwrap().ty.semantic_type();
+                assert!(
+                    matches!(module.type_kind(map_ty),Some(SsaTypeKind::MapContainer{key,..}) if *key==key_ty)
+                );
+                let inner = module
+                    .nullable_int_map_key_payload(key_ty)
+                    .expect("authenticated root nullable Int identity");
+                if registered {
+                    assert_eq!(module.map_result_value(key_ty), Some(inner));
+                } else {
+                    assert_eq!(module.inline_nullable(key_ty), Some((inner, false)));
+                }
+                let rows:Vec<_>=function.instructions.iter().filter(|i|matches!(i.operation,Operation::Drop{owner} if from_same_producer(function,EntityId::Value(owner),*map))).collect();
+                let [drop] = rows.as_slice() else {
+                    panic!("one actual receiver cleanup")
+                };
+                assert_eq!(call.block, comparison.block);
+                assert_eq!(drop.block, comparison.block);
+                let comparison_block = &function.blocks[comparison.block.index()];
+                let position = |id| {
+                    comparison_block
+                        .instructions
+                        .iter()
+                        .position(|actual| *actual == id)
+                        .unwrap()
+                };
+                assert!(position(call.id) < position(comparison.id));
+                assert!(position(comparison.id) < position(drop.id));
+                if early_null {
+                    assert_ne!(
+                        Some(call.block),
+                        function.entry_block(),
+                        "earlier null arm must branch before receiver evaluation"
+                    );
+                }
+            }
+        }
+    }
+}
