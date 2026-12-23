@@ -176,4 +176,31 @@ theorem k4_shared_children_allow_read_and_sharedBorrow (children : List ChildLoa
       simp only [parentSuspendedConflict, List.any_cons, hc, accessConflicts, Bool.and_false, Bool.false_or]
       exact ih hcs
 
+-- ============================================================================
+-- Theorem 14–16: `receiver` two-phase `SharedEnd` (InnerReturn vs CallReturn)
+-- ============================================================================
+
+/-- End point of a shared operand borrow during a two-phase receiver call (`receiver::SharedEnd`). -/
+inductive SharedEnd where
+  | innerReturn
+  | callReturn
+  deriving DecidableEq, Repr
+
+/-- Surviving overlapping loans on the receiver root at activation time. -/
+def survivingLoansAtActivation (sameRoot : Bool) : SharedEnd → List LoanKind
+  | .innerReturn => []
+  | .callReturn => if sameRoot then [.shared] else []
+
+theorem receiver_innerReturn_allows_activation (sameRoot : Bool) :
+    activationAllowed (survivingLoansAtActivation sameRoot .innerReturn) = true := by
+  rfl
+
+theorem receiver_callReturn_same_root_blocks_activation :
+    activationAllowed (survivingLoansAtActivation true .callReturn) = false := by
+  rfl
+
+theorem receiver_distinct_root_always_allows_activation (se : SharedEnd) :
+    activationAllowed (survivingLoansAtActivation false se) = true := by
+  cases se <;> rfl
+
 end V2Kb2TwoPhaseAndReborrow
