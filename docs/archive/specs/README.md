@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1056 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1064 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1385,3 +1385,11 @@
 - [SPEC-1307](1307-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
 - [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
 - [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
+- [SPEC-1310](1310-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
+- [SPEC-1311](1311-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
+- [SPEC-1312](1312-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+- [SPEC-1313](1313-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
+- [SPEC-1314](1314-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
+- [SPEC-1315](1315-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
+- [SPEC-1316](1316-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
+- [SPEC-1317](1317-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`

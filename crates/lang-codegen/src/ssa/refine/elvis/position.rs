@@ -513,6 +513,9 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());
     }
+    if let Some(safe) = inputs.typed.safe_size(id) {
+        return read(safe.receiver());
+    }
     if let Some(projection) = inputs.typed.aggregate_projection(id)
         && projection.kind() == UnitAggregateProjectionKind::Field
         && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
@@ -685,12 +688,22 @@ pub(super) fn owned_diverging_call_elvis(
     }
     let payload_ok = match inputs.typed.types().get(payload) {
         Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+            constructor,
+            lang_frontend::type_checking::IntrinsicTypeConstructor::List
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+        ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()
             .declaration(*declaration)
             .and_then(|sig| sig.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::Class),
+            .is_some_and(|nominal| {
+                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+            }),
         _ => false,
     };
     if !payload_ok {
@@ -763,6 +776,30 @@ pub(super) fn copyable_construction_fallback(
         Ok(Expression::Member { .. }) => true,
         _ => false,
     }
+}
+
+pub(super) fn integer_range_literal_fallback(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    payload: UnitTypeId,
+) -> bool {
+    use lang_frontend::type_checking::IntegerRangeOperationKind;
+    let at = UnitExpressionId::new(inputs.source_unit, source);
+    inputs
+        .typed
+        .integer_range_operation(at)
+        .is_some_and(|op| {
+            matches!(
+                op.kind(),
+                IntegerRangeOperationKind::Inclusive | IntegerRangeOperationKind::Exclusive
+            ) && inputs.concrete(op.result_type()) == Some(payload)
+                && op.left().source_unit() == inputs.source_unit
+                && op.right().source_unit() == inputs.source_unit
+                && inputs.typed.expression_falls_through(op.left()) == Some(true)
+                && inputs.typed.expression_falls_through(op.right()) == Some(true)
+                && pure_copyable_read(inputs, op.left().expression(), 0)
+                && pure_copyable_read(inputs, op.right().expression(), 0)
+        })
 }
 
 fn pure_copyable_read(inputs: &RefineInputs<'_>, expr: ExpressionId, depth: usize) -> bool {

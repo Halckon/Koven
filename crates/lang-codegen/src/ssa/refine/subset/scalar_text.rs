@@ -521,12 +521,12 @@ impl Checker<'_, '_> {
                 descriptor.receiver().expression(),
                 descriptor.argument().map(UnitExpressionId::expression),
                 descriptor.safe(),
-            ) || (!descriptor.safe()
-                && descriptor.argument().is_none()
+            ) || (descriptor.argument().is_none()
                 && code_point_matches(
                     self.inputs.parsed,
                     expression,
                     descriptor.receiver().expression(),
+                    descriptor.safe(),
                 )))
             && self.expression(descriptor.receiver().expression())
             && descriptor
@@ -926,11 +926,12 @@ impl Checker<'_, '_> {
 
 pub(in crate::ssa::refine) mod control;
 
-/// SPEC-0883：`c.code`（非安全成员访问）或 `Char(code)`（名字 callee、唯一普通实参）。
+/// SPEC-0883 / SPEC-1314：`c.code`、`c?.code` 或 `Char(code)`。
 fn code_point_matches(
     parsed: &lang_frontend::parser::ParsedFile,
     expression: ExpressionId,
     receiver: ExpressionId,
+    expected_safe: bool,
 ) -> bool {
     let Ok(node) = parsed.ast().expressions().get(expression) else {
         return false;
@@ -938,15 +939,15 @@ fn code_point_matches(
     match node.payload() {
         Expression::Member {
             receiver: actual,
-            safe: false,
+            safe,
             ..
-        } => *actual == receiver,
+        } => *actual == receiver && *safe == expected_safe,
         Expression::Call {
             callee,
             type_arguments,
             arguments,
             ..
-        } => {
+        } if !expected_safe => {
             type_arguments.is_empty()
                 && matches!(arguments.as_slice(), [argument] if argument.value == receiver
                     && argument.named_prefix.is_none() && argument.mode_marker.is_none())

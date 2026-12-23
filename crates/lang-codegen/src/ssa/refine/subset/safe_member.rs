@@ -141,6 +141,67 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// SPEC-1315：顺序容器或 Map 的 `r?.size` 准入（支持具名 owned 局部或共享 Borrow 形参，含非空 receiver）。
+    pub(super) fn safe_size(&mut self, expression: ExpressionId) -> bool {
+        let Some(fact) = self.inputs.typed.safe_size(self.id(expression)) else {
+            return false;
+        };
+        if fact.receiver().source_unit() != self.inputs.source_unit {
+            return false;
+        }
+        let receiver = self.ungrouped(fact.receiver().expression());
+        let receiver_type = self.c(fact.receiver_type());
+        let inner_type = self.c(fact.inner_type());
+        let kind_ok = match fact.kind() {
+            lang_frontend::type_checking::UnitSafeSizeKind::Container(_) => {
+                self.container_element(inner_type).is_some()
+            }
+            lang_frontend::type_checking::UnitSafeSizeKind::Map => {
+                self.map_kv(inner_type).is_some()
+            }
+            lang_frontend::type_checking::UnitSafeSizeKind::StringLength
+            | lang_frontend::type_checking::UnitSafeSizeKind::StringIsEmpty => {
+                self.inputs.typed.types().builtin(lang_frontend::type_checking::BuiltinType::String)
+                    == Some(inner_type)
+            }
+            lang_frontend::type_checking::UnitSafeSizeKind::IntegerRange(range_builtin) => {
+                self.inputs.typed.types().builtin(range_builtin) == Some(inner_type)
+            }
+        };
+        if !kind_ok {
+            return false;
+        }
+        let is_name = matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(receiver)
+                .map(|node| node.payload()),
+            Ok(Expression::Name)
+        );
+        if !is_name {
+            return false;
+        }
+        let Some(symbol) = self.reference(receiver) else {
+            return false;
+        };
+        if self.symbol_type(symbol) != Some(receiver_type) || !self.known.contains(&symbol) {
+            return false;
+        }
+        let mode_ok = match self.parameter_mode(symbol) {
+            None | Some(ParameterMode::Value) | Some(ParameterMode::Borrow) => true,
+            Some(ParameterMode::Inout) => false,
+        };
+        if !mode_ok {
+            return false;
+        }
+        self.note_nullable(receiver_type);
+        self.note_nullable(self.c(fact.result_type()));
+        self.migrated = true;
+        true
+    }
+
     /// 临时根必须由本次读取的唯一清理事实指定；投影链再核对它确为当前字段的父对象。
     fn safe_field_parent(&self, receiver: UnitExpressionId) -> Option<UnitExpressionId> {
         let point = UnitDropPoint::AfterExpression(receiver);
