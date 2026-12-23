@@ -9,6 +9,14 @@ pub(super) enum ResourceIntake<'a> {
 }
 
 impl ResourceIntake<'_> {
+    pub(super) fn allows_partial_display_retry(self) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::Single => true,
+            Self::Project(project) => project.complementary_user_triple.is_none(),
+        }
+    }
+
     pub(super) fn allows_loop(
         self,
         view: &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
@@ -56,6 +64,18 @@ impl ResourceIntake<'_> {
         let Self::Project(project) = self else {
             return matches!(self, Self::Single);
         };
+        // The dedicated three-source capability is not an ordinary resource,
+        // Result, display, or loop admission. A validated view with any other
+        // receipt shape stays outside this gate.
+        if project.complementary_user_triple.is_some()
+            && !view.callers().values().any(|proof| {
+                proof
+                    .additional_column()
+                    .is_some_and(|column| column.consumes_on_opposite_arm())
+            })
+        {
+            return false;
+        }
         if let Some(row) = view.when_resource() {
             let Some(UnitTypeKind::Nominal { declaration, .. }) =
                 view.types().types().get(row.resource())
@@ -160,11 +180,22 @@ impl ResourceIntake<'_> {
                     return false;
                 };
                 // The prepared view binds each call expression to its typed
-                // declaration. Both consumers must belong to the same
-                // host-registered production sibling when either is external.
+                // declaration and its actual arm. Keep the existing one/two
+                // source gate, or authenticate exactly two distinct sibling
+                // declarations against the dedicated production triple.
                 // The resource and control provenance stays with the caller.
-                let admitted_sources =
-                    project.production_loop_roots.as_ref().is_some_and(|roots| {
+                let split_siblings = declared_in(secondary).is_some_and(|second| {
+                    body != callee
+                        && body != second
+                        && callee != second
+                        && project.complementary_user_triple.is_some_and(|sources| {
+                            sources.contains(&body)
+                                && sources.contains(&callee)
+                                && sources.contains(&second)
+                        })
+                });
+                let admitted_sources = split_siblings
+                    || project.production_loop_roots.as_ref().is_some_and(|roots| {
                         if callee == body {
                             project.users.as_slice() == [body]
                                 && roots.as_slice() == [body]

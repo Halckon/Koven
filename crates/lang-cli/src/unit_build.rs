@@ -565,7 +565,7 @@ fn finish_checked_unit<'a>(
                 }));
             }
             if retry_display
-                && !matches!(intake, ResourceIntake::Disabled)
+                && intake.allows_partial_display_retry()
                 && let Some(completed) = complete_partial_resource_display_types(
                     sources,
                     inputs,

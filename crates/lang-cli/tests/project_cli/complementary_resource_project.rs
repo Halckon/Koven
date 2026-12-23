@@ -134,3 +134,34 @@ fn project_complementary_split_sinks_still_reject_maybe_moved_roots() {
         assert_no_build_temporaries(project.path());
     }
 }
+
+#[test]
+fn project_complementary_triple_does_not_admit_unrelated_source() {
+    for split in [true, false] {
+        let project = TestProject::create("cf01-project-unrelated-source");
+        let manifest = project.manifest(&["src"]);
+        let caller = split_sink_caller();
+        if split {
+            write_split_sink_sources(&project, &caller);
+        } else {
+            project.write("src/Main.ko", &caller);
+            project.write(
+                "src/Sink.ko",
+                r#"fun sinkFirst(own item: Guard): Unit { println("take first") }
+fun sinkSecond(own item: Guard): Unit { println("take second") }
+"#,
+            );
+        }
+        project.write("src/Unrelated.ko", "fun unrelated(): Unit {}");
+        let executable = project.join("must-not-build");
+        let output = project_build(&manifest, "main", &executable, None);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("ownership analysis contains deferred codegen facts"),
+            "{output:?}"
+        );
+        assert!(!executable.exists());
+        assert_no_build_temporaries(project.path());
+    }
+}
