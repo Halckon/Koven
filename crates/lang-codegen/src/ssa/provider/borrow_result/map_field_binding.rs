@@ -373,8 +373,6 @@ pub(super) fn admitted_child(
         || parent.origin() != child.origin()
         || parent.marker_span().source_id() != file.source_id()
         || parent.marker_span().end() > child.marker_span().start()
-        || typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
-        || typed.symbol_type(child.binding()) != Some(ty)
         || descriptor.value_type() != ty
     {
         return false;
@@ -389,16 +387,6 @@ pub(super) fn admitted_child(
     let Ok(node) = file.ast().expressions().get(initializer) else {
         return false;
     };
-    if !matches!(node.payload(), Expression::Name)
-        || typed.expression_type(UnitExpressionId::new(unit, initializer)) != Some(ty)
-    {
-        return false;
-    }
-    let references = names.names().references_at(unit, node.span());
-    if !matches!(references, [reference] if reference.target() == &UnitReferenceTarget::Symbol(parent_symbol))
-    {
-        return false;
-    }
     let ends = indexes
         .ends
         .get_or_init(|| lexical_end::LexicalEnds::build(owned.borrow_results().ends()));
@@ -417,5 +405,48 @@ pub(super) fn admitted_child(
     {
         return false;
     }
-    admitted(file, names, typed, facts, parent, source, place)
+    let initializer_id = UnitExpressionId::new(unit, initializer);
+    // Preserve the original same-storage String Name reborrow (including groups).
+    if matches!(node.payload(), Expression::Name) {
+        return typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            && typed.symbol_type(child.binding()) == Some(ty)
+            && typed.expression_type(initializer_id) == Some(ty)
+            && matches!(names.names().references_at(unit, node.span()), [reference]
+                if reference.target() == &UnitReferenceTarget::Symbol(parent_symbol))
+            && admitted(file, names, typed, facts, parent, source, place);
+    }
+    // The addressable payload is a distinct String field, but its ordinary
+    // lexical source lease is still the exact parent Map slot loan. Do not
+    // treat the conservative lease as a path to this field.
+    let Some(child_ty) = typed.symbol_type(child.binding()) else {
+        return false;
+    };
+    if child.initializer() != initializer_id
+        || child.parent() != Some(parent_symbol)
+        || !matches!(node.payload(), Expression::Member { safe: false, .. })
+        || typed.types().get(child_ty) != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+        || typed.expression_type(initializer_id) != Some(child_ty)
+    {
+        return false;
+    }
+    let loans = indexes
+        .map_field_loans
+        .get_or_init(|| LoanIndex::build(owned));
+    crate::ssa::provider::borrow_result::projected_string_parent(
+        file,
+        names,
+        typed,
+        owned.formed_owned_locals(),
+        parent,
+        initializer_id,
+        |call, argument, target| {
+            loans
+                .0
+                .get(&(call, argument))
+                .copied()
+                .flatten()
+                .and_then(|ordinal| owned.loans().get(ordinal))
+                .is_some_and(|loan| loan.kind() == LoanKind::Shared && loan.target() == target)
+        },
+    )
 }
