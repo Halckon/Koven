@@ -47,7 +47,13 @@
       "V2Kb2Kb3LoanOrigin.originJoin_assoc_mem",
       "V2Kb2Kb3LoanOrigin.writeError_shared_always_immutable",
       "V2Kb2Kb3LoanOrigin.writeError_readonly_field_always_immutable",
-      "V2Kb2Kb3LoanOrigin.writeError_element_overrides_mutability_and_readonly"
+      "V2Kb2Kb3LoanOrigin.writeError_element_overrides_mutability_and_readonly",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_cons_same_field",
+      "V2Kb2Kb3LoanOrigin.accessConflicts_shared_iff_not_read",
+      "V2Kb2Kb3LoanOrigin.holderAlive_false_iff",
+      "V2Kb2Kb3LoanOrigin.loanLive_nil_false",
+      "V2Kb2Kb3LoanOrigin.writeError_owned_or_exclusive_receiver_whole_ok",
+      "V2Kb2Kb3LoanOrigin.writeError_payload_field_ignores_mutability"
     ]
   },
   {
