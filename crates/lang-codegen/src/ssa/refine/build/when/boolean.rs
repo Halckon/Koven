@@ -208,7 +208,7 @@ impl Builder<'_, '_> {
             })?;
             self.sync_dead();
             if let Some(cur) = self.block {
-                intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
+                super::joins::intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
                 predecessors.push(PredecessorBranch {
                     block: cur,
                     views: self.active_views.clone(),
