@@ -76,7 +76,7 @@ URI 查找索引，主位置和关联位置共享索引。发布仍按配置的 
 definition 直接消费已保存的 name/type target，不重新解析 package/import 或 overload。
 
 全文格式化读取已打开 snapshot，复用 frontend 固定样式并返回 UTF-16 编辑；语法错误或未打开文档返回 null，不应用结果或改变既有版本合同。
-`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，拒绝 surrogate pair 中间位置和越界 cursor。
+`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，含裸 CR 的文档改按 LSP 行尾规则逐行换算（SourceMap 登记源码时记录该标记），拒绝 surrogate pair 中间位置和越界 cursor。
 实现入口位于 `crates/lang-lsp/src/analysis.rs`、`source_set.rs`、`unit_session.rs`、`definition.rs` 和
 `diagnostic_adapter.rs`；`single_file_oracle` 以已审 Unit JSON 硬比十一原源完整诊断与逐 UTF-8 边界有序导航，旧基线只留历史，坐标变换独立核验。
 

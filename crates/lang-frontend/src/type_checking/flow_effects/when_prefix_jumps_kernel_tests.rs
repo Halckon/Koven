@@ -76,6 +76,6 @@ fn syntactic_jump_stop_rules_and_call_scopes_match_contracts() {
     );
     assert_eq!(
         call_callee_eval_scope(CallCalleeShape::Other),
-        CallEvalScope::ConservativeNoStop
+        CallEvalScope::CalleeAndArguments
     );
 }
