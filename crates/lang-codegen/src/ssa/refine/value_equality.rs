@@ -196,6 +196,23 @@ impl ValueEquality {
                         .filter(|plan| matches!(plan, Self::Scalar | Self::Range))?;
                     Some(Self::Nullable(*inner, Box::new(plan)))
                 }
+                UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                } => {
+                    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                    if nominal.kind() != NominalKind::ValueClass {
+                        return None;
+                    }
+                    let plan = Self::enum_value_class(
+                        inputs,
+                        *inner,
+                        nominal,
+                        arguments,
+                        &mut BTreeSet::new(),
+                    )?;
+                    Some(Self::Nullable(*inner, Box::new(plan)))
+                }
                 _ => None,
             },
             UnitTypeKind::Nominal {
@@ -246,6 +263,18 @@ impl ValueEquality {
                         UnitTypeKind::Builtin(builtin) => {
                             let inner_plan = Self::builtin(*builtin)
                                 .filter(|plan| matches!(plan, Self::Scalar | Self::Range))?;
+                            Self::Nullable(*inner, Box::new(inner_plan))
+                        }
+                        UnitTypeKind::Nominal {
+                            declaration,
+                            arguments,
+                        } => {
+                            let nested = typed.signatures().declaration(*declaration)?.nominal()?;
+                            if nested.kind() != NominalKind::ValueClass {
+                                return None;
+                            }
+                            let inner_plan =
+                                Self::enum_value_class(inputs, *inner, nested, arguments, active)?;
                             Self::Nullable(*inner, Box::new(inner_plan))
                         }
                         _ => return None,

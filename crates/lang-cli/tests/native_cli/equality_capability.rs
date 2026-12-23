@@ -272,3 +272,33 @@ fun main(): Unit {
         b"enum generic value class ok\n",
     );
 }
+
+/// SPEC-1253 (L1)：Copyable 枚举载荷与内联值类字段支持可空值类 `P?` 的构造与直接相等性。
+#[test]
+fn enum_nullable_value_class_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class P(val x: Int)
+value class Wrap(val p: P?, val flag: Boolean)
+enum class Tok { Opt(p: P?), W(w: Wrap), End }
+
+fun main(): Unit {
+    val a = Tok.Opt(P(1))
+    val b = Tok.Opt(P(1))
+    val c = Tok.Opt(P(2))
+    val n = Tok.Opt(null)
+    val n2 = Tok.Opt(null)
+    if (a != b || a == c || a == n || n != n2 || a == Tok.End) { error("Tok.Opt") }
+
+    val wa = Tok.W(Wrap(P(7), true))
+    val wb = Tok.W(Wrap(P(7), true))
+    val wc = Tok.W(Wrap(P(8), true))
+    val wn = Tok.W(Wrap(null, true))
+    if (wa != wb || wa == wc || wa == wn || wn != Tok.W(Wrap(null, true))) { error("Tok.W") }
+
+    println("enum nullable value class ok")
+}
+"#,
+        b"enum nullable value class ok\n",
+    );
+}

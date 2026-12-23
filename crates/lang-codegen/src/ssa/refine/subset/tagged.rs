@@ -98,7 +98,14 @@ impl Checker<'_, '_> {
                         || self.range_type(payload)
                         || matches!(
                             self.kind(payload),
-                            Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner) || self.range_type(*inner)
+                            Some(UnitTypeKind::Nullable(inner))
+                                if self.nullable_scalar_inner(*inner)
+                                    || self.range_type(*inner)
+                                    || (inline_value_payloads
+                                        && self.copyable_enum_value_payload(
+                                            *inner,
+                                            &mut BTreeSet::new(),
+                                        ))
                         )
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Err" && nullable_result_error == Some(payload))
@@ -139,7 +146,10 @@ impl Checker<'_, '_> {
                     || self.nullable_scalar_inner(field)
                     || matches!(
                         self.kind(field),
-                        Some(UnitTypeKind::Nullable(inner)) if self.nullable_scalar_inner(*inner) || self.range_type(*inner)
+                        Some(UnitTypeKind::Nullable(inner))
+                            if self.nullable_scalar_inner(*inner)
+                                || self.range_type(*inner)
+                                || self.copyable_enum_value_payload(*inner, active)
                     )
                     || self.range_type(field)
                     || self.copyable_enum_value_payload(field, active)
