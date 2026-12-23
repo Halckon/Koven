@@ -438,20 +438,32 @@ pub(super) fn loan_parameter_requirement(
         Operation::LoanReplace { .. } if !is_owned_field_loan(function, dependencies, loan) => {
             Some("LoanReplace requires an Inout parameter loan or a direct owned heap field loan")
         }
-        Operation::ContainerAppendInout { .. }
-        | Operation::ContainerMutateInout { .. }
+        Operation::ContainerAppendInout { .. } | Operation::ContainerMutateInout { .. }
             if !receiver_field_exchange::is_current_receiver_field_loan(
                 function,
                 dependencies,
                 loan,
-            ) =>
+            ) && !is_exclusive_field_loan(function, dependencies, loan) =>
         {
             Some(
-                "ContainerAppendInout requires an Inout parameter loan or a direct current receiver field loan",
+                "ContainerAppendInout requires an Inout parameter loan or a direct mutable field loan",
             )
         }
         _ => None,
     }
+}
+
+fn is_exclusive_field_loan(
+    function: &Function,
+    reborrows: &ReborrowDependencies,
+    loan: LoanId,
+) -> bool {
+    reborrows.flows.origins.get(&loan).is_some_and(|origins| {
+        !origins.is_empty()
+            && origins.iter().all(|origin| {
+                receiver_field_exchange::exclusive_field_base(function, *origin).is_some()
+            })
+    })
 }
 
 fn is_owned_field_loan(
@@ -578,12 +590,7 @@ pub(super) fn verify_container_mutate_inout(
     let valid_loan = receiver_field_exchange::is_current_receiver_field_loan(
         function, reborrows, loan,
     ) || inout::is_parameter_loan(function, reborrows, loan)
-        || reborrows.flows.origins.get(&loan).is_some_and(|origins| {
-            !origins.is_empty()
-                && origins.iter().all(|origin| {
-                    receiver_field_exchange::exclusive_field_base(function, *origin).is_some()
-                })
-        });
+        || is_exclusive_field_loan(function, reborrows, loan);
     if !valid_loan {
         errors.push(error(
             VerifyErrorKind::OperationContract {

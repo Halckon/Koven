@@ -758,7 +758,27 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::CallReturn(id))?;
             return Ok(Lowered::Unit);
         }
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let receiver = descriptor.receiver().expression();
+        if self.inputs.is_field_projection(receiver) {
+            let field_loans = self.nested_owner_loans(receiver, span)?;
+            let loan = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            self.push(
+                ROp::ContainerAppendInout { loan, element },
+                Vec::new(),
+                span,
+            )?;
+            for owner_loan in field_loans.into_iter().rev() {
+                self.end_owner_loan(owner_loan, span)?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+            self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
+            self.drops(UnitDropPoint::CallReturn(id))?;
+            return Ok(Lowered::Unit);
+        }
+        let symbol = self.named_container_symbol(receiver, span)?;
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
             self.push(

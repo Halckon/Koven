@@ -416,3 +416,43 @@ fun main(): Unit {
         b"9,3,1,1\n0\n15,2\n0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
     );
 }
+
+#[test]
+fn mutable_list_field_add_works_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+class Holder(var xs: MutableList<Int>)
+class Outer(var inner: Holder)
+class TokenHolder(var ts: MutableList<Token>)
+
+fun pushInt(inout h: Holder, v: Int): Unit {
+    h.xs.add(v)
+}
+
+fun pushToken(inout h: TokenHolder, own t: Token): Unit {
+    h.ts.add(t)
+}
+
+fun main(): Unit {
+    var h = Holder(mutableListOf(1, 2))
+    pushInt(&h, 3)
+    println("${h.xs[2]},${h.xs.size}")
+
+    var o = Outer(Holder(mutableListOf(10)))
+    o.inner.xs.add(20)
+    println("${o.inner.xs[0]},${o.inner.xs[1]},${o.inner.xs.size}")
+
+    var th = TokenHolder(mutableListOf(Token("a")))
+    pushToken(&th, Token("b"))
+    println("${th.ts.size}")
+}
+"#,
+        b"3,3\n10,20,2\n2\ndrop:b\ndrop:a\n",
+    );
+}

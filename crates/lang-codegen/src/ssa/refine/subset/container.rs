@@ -541,7 +541,10 @@ impl Checker<'_, '_> {
         let named_mutable = self
             .named_container_binding(receiver, container_ty)
             .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow));
-        if !named_mutable && self.inputs.container_append_field(id).is_none() {
+        if !named_mutable
+            && self.inputs.container_append_field(id).is_none()
+            && !self.mutable_field_projection(receiver, container_ty)
+        {
             return false;
         }
         let element = descriptor.element().expression();
