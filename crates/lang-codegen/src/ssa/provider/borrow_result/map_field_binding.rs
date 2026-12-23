@@ -418,6 +418,16 @@ pub(super) fn admitted_child(
     // The addressable payload is a distinct String field, but its ordinary
     // lexical source lease is still the exact parent Map slot loan. Do not
     // treat the conservative lease as a path to this field.
+    // Member admission must not inherit the legacy Name path's arbitrary
+    // binary-search choice when there is a duplicate binding row.
+    let exact_binding = |symbol, expected: &BorrowBindingFact<_, _, _>| {
+        let first = bindings.partition_point(|fact| fact.binding() < symbol);
+        let last = bindings.partition_point(|fact| fact.binding() <= symbol);
+        matches!(&bindings[first..last], [actual] if actual == expected)
+    };
+    if !exact_binding(parent_symbol, parent) || !exact_binding(child.binding(), child) {
+        return false;
+    }
     let Some(child_ty) = typed.symbol_type(child.binding()) else {
         return false;
     };
