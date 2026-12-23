@@ -814,7 +814,7 @@ mod registration_tests {
 fn nullable_int_map_key_identity_follows_actual_unit_query_registration() {
     for query in [false, true] {
         let text = format!(
-            "package p\nfun entry(): Unit {{ val key: Int? = null; var table = mutableMapOf<Int?, Int>(); table.put(key, 7); if (table.contains(key)) {{ println(\"found\") }} {} }}",
+            "package p\nfun entry(): Unit {{ val key: Int? = null; var table = mutableMapOf<Int?, Int>(); table.put(key, 7); if (table.contains(key)) {{ println(\"found\") }}\n {} }}",
             if query {
                 "if (table.get(key) == 7) { println(\"query\") }"
             } else {
