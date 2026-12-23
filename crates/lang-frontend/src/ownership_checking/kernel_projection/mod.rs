@@ -70,6 +70,8 @@ pub struct Projection {
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 因 Nothing 发散调用（如 `error(...)`）以 `Edge::Return` 结束的块，不产生正常返回析构。
     diverging_returns: Vec<BlockId>,
+    /// lambda 体内通过 `move` 捕获持有的槽：由闭包对象本身而非单次调用返回析构。
+    owned_captures: Vec<LocalId>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -447,6 +449,7 @@ impl<'a> Builder<'a> {
             field_reads: self.field_reads,
             symbols: self.symbols,
             diverging_returns: self.diverging_returns,
+            owned_captures: self.owned_captures,
             tracked,
         };
         if let Some(choice) = self.selection {

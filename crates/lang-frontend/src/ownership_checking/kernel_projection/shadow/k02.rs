@@ -239,14 +239,22 @@ fn compare_projection(
         Ok(projection) => projection,
         Err(reason) => return K02Outcome::OutOfK02Scope { reason },
     };
-    if !projection.lambdas.is_empty() || !projection.return_errors.is_empty() {
+    if !projection.return_errors.is_empty() {
         return K02Outcome::OutOfK02Scope {
-            reason: "k02: excludes lambdas and return-origin errors".into(),
+            reason: "k02: excludes return-origin errors".into(),
         };
     }
     if projection.tracked == 0 {
         return K02Outcome::OutOfK02Scope {
             reason: "k02: no tracked move-only locals".into(),
+        };
+    }
+    if !projection.lambdas.is_empty() {
+        if rejects.is_empty() {
+            return compare_multi_block_accepted(&projection, owned);
+        }
+        return K02Outcome::OutOfK02Scope {
+            reason: "k02: excludes rejected functions with lambdas".into(),
         };
     }
     let kernel_errors = match linear_flow_diagnostics(&projection.input) {
@@ -481,95 +489,29 @@ fn compare_multi_block_accepted(
         }
     }
 
-    let plan = match dag_flags(&projection.input)
-        .or_else(|err| match err {
-            Failure::Unsupported(_) => flow_flags(&projection.input),
-            other => Err(other),
-        })
-        .or_else(|err| match err {
-            Failure::Unsupported(_) => checked_flow_flags(&projection.input),
-            other => Err(other),
-        }) {
-        Ok(plan) => plan,
-        Err(Failure::Unsupported(reason)) => {
-            return K02Outcome::OutOfK02Scope {
-                reason: format!("cleanup: {reason}"),
-            };
-        }
-        Err(Failure::Invalid(reason)) => {
-            return K02Outcome::KernelFailed {
-                reason: format!("cleanup invalid: {reason}"),
-            };
-        }
-        Err(Failure::Reject { code, .. }) => {
-            return K02Outcome::KernelFailed {
-                reason: format!("cleanup unexpected reject: {code}"),
-            };
-        }
-    };
+    let mut kernel_lexical = Vec::new();
+    let mut kernel_immediate = Vec::new();
+    let mut frontend_lexical = Vec::new();
+    let mut frontend_immediate = Vec::new();
+    if let Err(outcome) = collect_tree_cleanup(
+        projection,
+        owned,
+        &mut kernel_lexical,
+        &mut kernel_immediate,
+        &mut frontend_lexical,
+        &mut frontend_immediate,
+    ) {
+        return outcome;
+    }
 
     if !owned.diagnostics().is_empty() || owned.has_deferred_facts() {
         return K02Outcome::AgreeAcceptedWithoutUnitDrops;
     }
 
-    compare_multi_block_cleanup(projection, &plan, owned)
-}
-
-fn compare_multi_block_cleanup(
-    projection: &Projection,
-    plan: &lang_frontend_kernel::cleanup::FlowFlagPlan,
-    owned: &CompilationUnitOwnership,
-) -> K02Outcome {
-    let mut kernel_lexical: Vec<UnitSymbolId> = plan
-        .overwrites
-        .values()
-        .chain(plan.storage_ends.values())
-        .chain(
-            plan.returns
-                .iter()
-                .filter(|&(block, _)| !projection.diverging_returns.contains(block))
-                .flat_map(|(_, slots)| slots),
-        )
-        .filter_map(|slot| symbol_of(projection, slot.owner))
-        .collect();
     kernel_lexical.sort_unstable();
     kernel_lexical.dedup();
-
-    let mut kernel_immediate: Vec<UnitSymbolId> = plan
-        .immediate
-        .overwrites
-        .values()
-        .chain(plan.immediate.storage_ends.values())
-        .chain(
-            plan.immediate
-                .returns
-                .iter()
-                .filter(|&(block, _)| !projection.diverging_returns.contains(block))
-                .flat_map(|(_, slots)| slots),
-        )
-        .filter_map(|slot| symbol_of(projection, slot.owner))
-        .collect();
     kernel_immediate.sort_unstable();
     kernel_immediate.dedup();
-
-    let mut frontend_lexical = Vec::new();
-    let mut frontend_immediate = Vec::new();
-    for drop in owned.drops() {
-        let UnitDropTarget::Named(sym) = drop.target() else {
-            continue;
-        };
-        let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
-            continue;
-        };
-        if projection.input.locals[local].root != Root::Owned {
-            continue;
-        }
-        match projection.input.types[projection.input.locals[local].ty] {
-            TypeClass::LexicalResource => frontend_lexical.push(sym),
-            TypeClass::PureMoveOnly => frontend_immediate.push(sym),
-            _ => {}
-        }
-    }
     frontend_lexical.sort_unstable();
     frontend_lexical.dedup();
     frontend_immediate.sort_unstable();
@@ -588,6 +530,97 @@ fn compare_multi_block_cleanup(
         lexical_drops: kernel_lexical.len(),
         immediate_releases: kernel_immediate.len(),
     }
+}
+
+fn collect_tree_cleanup(
+    projection: &Projection,
+    owned: &CompilationUnitOwnership,
+    kernel_lexical: &mut Vec<UnitSymbolId>,
+    kernel_immediate: &mut Vec<UnitSymbolId>,
+    frontend_lexical: &mut Vec<UnitSymbolId>,
+    frontend_immediate: &mut Vec<UnitSymbolId>,
+) -> Result<(), K02Outcome> {
+    if !projection.input.locals.is_empty() {
+        let plan = dag_flags(&projection.input)
+            .or_else(|err| match err {
+                Failure::Unsupported(_) => flow_flags(&projection.input),
+                other => Err(other),
+            })
+            .or_else(|err| match err {
+                Failure::Unsupported(_) => checked_flow_flags(&projection.input),
+                other => Err(other),
+            })
+            .map_err(|err| match err {
+                Failure::Unsupported(reason) => K02Outcome::OutOfK02Scope {
+                    reason: format!("cleanup: {reason}"),
+                },
+                Failure::Invalid(reason) => K02Outcome::KernelFailed {
+                    reason: format!("cleanup invalid: {reason}"),
+                },
+                Failure::Reject { code, .. } => K02Outcome::KernelFailed {
+                    reason: format!("cleanup unexpected reject: {code}"),
+                },
+            })?;
+
+        kernel_lexical.extend(
+            plan.overwrites
+                .values()
+                .chain(plan.storage_ends.values())
+                .chain(
+                    plan.returns
+                        .iter()
+                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                        .flat_map(|(_, slots)| slots),
+                )
+                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
+                .filter_map(|slot| symbol_of(projection, slot.owner)),
+        );
+        kernel_immediate.extend(
+            plan.immediate
+                .overwrites
+                .values()
+                .chain(plan.immediate.storage_ends.values())
+                .chain(
+                    plan.immediate
+                        .returns
+                        .iter()
+                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                        .flat_map(|(_, slots)| slots),
+                )
+                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
+                .filter_map(|slot| symbol_of(projection, slot.owner)),
+        );
+
+        for drop in owned.drops() {
+            let UnitDropTarget::Named(sym) = drop.target() else {
+                continue;
+            };
+            let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
+                continue;
+            };
+            if projection.input.locals[local].root != Root::Owned
+                || projection.owned_captures.contains(&local)
+            {
+                continue;
+            }
+            match projection.input.types[projection.input.locals[local].ty] {
+                TypeClass::LexicalResource => frontend_lexical.push(sym),
+                TypeClass::PureMoveOnly => frontend_immediate.push(sym),
+                _ => {}
+            }
+        }
+    }
+    for lambda in &projection.lambdas {
+        collect_tree_cleanup(
+            &lambda.projection,
+            owned,
+            kernel_lexical,
+            kernel_immediate,
+            frontend_lexical,
+            frontend_immediate,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

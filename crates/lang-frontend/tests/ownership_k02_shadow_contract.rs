@@ -349,3 +349,29 @@ fun destructureDoubleReuse(): Unit {
         &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
     );
 }
+
+#[test]
+fn k02_accepted_move_closure_filters_owned_captures_and_tracks_lambda_body_locals() {
+    let text = r#"
+class Handle(val id: Int) { deinit() {} }
+fun callOnce(own f: move () -> Int): Int = f()
+
+fun withMoveClosure(): Int {
+    val captured = Handle(1)
+    val outerKept = Handle(2)
+    return callOnce(move {
+        val innerKept = Handle(3)
+        captured.id + innerKept.id
+    })
+}
+"#;
+    let rows = compare_k02(text);
+    // captured 被 move 闭包捕获（随闭包对象而非单次调用返回析构），outerKept 与 innerKept 各自词法析构。
+    assert_eq!(
+        outcome_of(&rows, "withMoveClosure"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 2,
+            immediate_releases: 0,
+        }
+    );
+}
