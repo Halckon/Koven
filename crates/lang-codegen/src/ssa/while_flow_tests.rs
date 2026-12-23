@@ -98,6 +98,77 @@ fun entry(): Unit {
     }
 }
 
+/// Observe the original public N02 fixture at the sealed Unit boundary. This
+/// diagnostic does not assert successful lowering, native behavior, or Project route.
+#[test]
+fn original_borrowed_enum_loop_reports_actual_unit_boundary() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+
+    const CLI_CASE: &str = include_str!("../../../lang-cli/tests/project_cli/enum_case_borrow.rs");
+    let fixture = CLI_CASE
+        .split_once("fn borrowed_active_enum_payload_survives_while_jumps_and_post_loop_read() {")
+        .expect("the original public fixture")
+        .1;
+    let authored = |declaration: &str| {
+        fixture
+            .split_once(declaration)
+            .expect("the original fixture fragment")
+            .1
+            .split_once("\"#;")
+            .expect("the complete original fragment")
+            .0
+    };
+    let types = authored("const TYPES: &str = r#\"");
+    let visitor = authored("const VISITOR: &str = r#\"");
+    let main = authored("const MAIN: &str = r#\"");
+    let text = format!("{types}\n{visitor}\n{main}");
+    for rooted in [false, true] {
+        // Built-in println, literals and interpolation use the normal standard
+        // environments in UnitSource; the fixture has no imported standard source.
+        let admitted = if rooted {
+            UnitSource::analyze_rooted("borrowed-enum-loop.ko", &text)
+        } else {
+            UnitSource::analyze("borrowed-enum-loop.ko", &text)
+        };
+        let unit = match admitted {
+            Ok(unit) => unit,
+            Err(error) => {
+                eprintln!("rooted={rooted}: strict frontend admission={error:?}");
+                continue;
+            }
+        };
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.sources().source_text(unit.parsed().source_id()),
+            Ok(text.as_str())
+        );
+        eprintln!(
+            "rooted={rooted}: strict frontend clean; actual loans={:?}; drops={:?}",
+            unit.ownership().loans(),
+            unit.ownership().drops()
+        );
+        // Inspect remains the same authored function, selected independently as
+        // a Unit root to distinguish its body from the caller and its ownership.
+        for name in ["main", "inspect"] {
+            let declaration = unit.declaration(name, SymbolKind::Function);
+            let item = unit.declaration_span(declaration);
+            match unit.lower_entry(declaration) {
+                Ok((program, _)) => {
+                    let verified = verify_program(&program);
+                    eprintln!(
+                        "rooted={rooted} entry={name} item={item:?}: SSA verify={verified:?}"
+                    );
+                }
+                Err(error) => eprintln!(
+                    "rooted={rooted} entry={name} item={item:?}: Unit lowering={error:?}; source slice={:?}",
+                    error.span.map(|span| unit.sources().slice(span))
+                ),
+            }
+        }
+    }
+}
+
 #[test]
 fn observe_nullable_storage_and_while_boundaries() {
     let sources = [
