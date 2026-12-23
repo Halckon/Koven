@@ -6,11 +6,10 @@ use lang_frontend::{
     ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::{BinaryOperator, Expression},
     source::Span,
-    type_checking::{
-        BuiltinType, UnitMapContainsForm, UnitMapWhenMembershipDescriptor, UnitTypeId, UnitTypeKind,
-    },
+    type_checking::{BuiltinType, UnitMapContainsForm, UnitTypeId, UnitTypeKind},
 };
 
+mod when;
 use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
@@ -266,80 +265,6 @@ impl Builder<'_, '_> {
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(result))
-    }
-
-    pub(super) fn map_when_contains(
-        &mut self,
-        fact: UnitMapWhenMembershipDescriptor,
-        key: Slot,
-        (matched, next): (BlockRef, BlockRef),
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        let receiver = fact.receiver().expression();
-        let key_ty = self.ssa_type(self.c(fact.key_type()), span)?;
-        let map_ty = self.ssa_type(self.c(fact.map_type()), span)?;
-        if self.body.slots.get(key.0) != Some(&EntityType::Value(key_ty))
-            || !matches!(self.types.ssa_types.get(map_ty.index()),
-                Some(SsaTypeKind::MapContainer { key: actual, .. }) if *actual == key_ty)
-        {
-            return Err(error(LoweringErrorKind::InvalidModel, span));
-        }
-        self.reject_early_map_selector_drops(receiver, span)?;
-        let Some((owner, temporary)) = self.map_contains_owner(receiver, span)? else {
-            return Ok(());
-        };
-        let point = UnitDropPoint::WhenComparisonCompleted {
-            control: fact.control(),
-            entry: fact.entry(),
-            alternative: fact.alternative(),
-        };
-        let owner_type = self.body.slots.get(owner.0);
-        if temporary {
-            let expected_target = UnitDropTarget::Temporary(fact.receiver());
-            let expected_span = self.span(receiver);
-            let drops = self.collect_drops(point);
-            let mut receiver_rows = drops.iter().filter(|(_, target, _)| {
-                *target == expected_target
-                    || matches!(target, UnitDropTarget::Temporary(id) if self.temporaries.get(id) == Some(&owner))
-            });
-            if owner_type != Some(&EntityType::Value(map_ty))
-                || self.temporaries.get(&fact.receiver()) != Some(&owner)
-                || !receiver_rows.next().is_some_and(|(_, target, origin)| {
-                    *target == expected_target && *origin == expected_span
-                })
-                || receiver_rows.next().is_some()
-            {
-                return Err(error(LoweringErrorKind::MissingFact, span));
-            }
-        } else if owner_type != Some(&EntityType::Value(map_ty))
-            && owner_type
-                != Some(&EntityType::Loan {
-                    kind: LoanKind::Shared,
-                    target: map_ty,
-                })
-        {
-            return Err(error(LoweringErrorKind::InvalidModel, span));
-        }
-        let boolean = self.boolean_type(span)?;
-        let condition = self.value(
-            ROp::MapContains { owner, key },
-            EntityType::Value(boolean),
-            span,
-        )?;
-        self.drops(point)?;
-        let (when_true, when_false) = if fact.negated() {
-            (next, matched)
-        } else {
-            (matched, next)
-        };
-        self.terminate(
-            RTerm::Branch {
-                condition,
-                when_true,
-                when_false,
-            },
-            span,
-        )
     }
 
     fn map_contains_owner(

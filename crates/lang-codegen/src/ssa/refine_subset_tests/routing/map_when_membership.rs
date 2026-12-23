@@ -131,3 +131,52 @@ fun f(): Int = when (key()) {
     assert_eq!(arm_value(when_true.target), 1, "hit takes else for !in");
     assert_eq!(arm_value(when_false.target), 2, "miss selects the !in arm");
 }
+
+#[test]
+fn borrowed_string_map_when_reuses_both_incoming_shared_slots() {
+    for relation in ["in", "!in"] {
+        let source = format!(
+            "package p\nfun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) {{ {relation} table -> true; else -> false }}"
+        );
+        let mut sources = SourceMap::new();
+        let (source_id, file) = parsed(&mut sources, "p/main.ko", &source);
+        for input in [
+            SourceUnitInput::new("root", "p/main.ko", source_id, &file),
+            SourceUnitInput::memory_document(source_id, &file),
+        ] {
+            let (program, routed) = lower(&sources, &[input], "f");
+            let program = program.expect("authenticated borrowed String Map selector");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            let function = program.modules[0]
+                .functions
+                .iter()
+                .find(|function| function.name.starts_with("koven.p.f.d"))
+                .unwrap();
+            assert!(routed.contains(&function.name));
+            let comparisons: Vec<_> = function
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.operation {
+                    Operation::MapContains { owner, key } => Some((owner, key)),
+                    _ => None,
+                })
+                .collect();
+            let [(owner, key)] = comparisons.as_slice() else {
+                panic!("one actual comparison");
+            };
+            let parameters = &function.blocks[function.entry_block().unwrap().index()].parameters;
+            let [word, table] = parameters.as_slice() else {
+                panic!("two explicit formals");
+            };
+            assert!(matches!(word, EntityId::Loan(_)) && matches!(table, EntityId::Loan(_)));
+            assert!(from_same_producer(function, *key, *word));
+            assert!(from_same_producer(function, *owner, *table));
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|instruction| !matches!(instruction.operation, Operation::Drop { .. }))
+            );
+        }
+    }
+}

@@ -213,7 +213,7 @@ impl<'a> BodyChecker<'a> {
         environment: &'a TypeEnvironment,
         signatures: CompilationUnitSignatures,
     ) -> Self {
-        let indexes = BodyIndexes::new(names, &files);
+        let indexes = BodyIndexes::new(names, &files, &signatures);
         let mut checker = Self::start_pass(sources, files, names, environment, signatures, indexes);
         checker.indexes.stable_flow_symbols = flow::collect_stable_flow_symbols(&checker);
         checker

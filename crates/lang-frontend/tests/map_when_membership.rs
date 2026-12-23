@@ -23,6 +23,10 @@ enum Expected {
     },
     ExitingRhs,
     InvalidKey,
+    BorrowedString {
+        negated: bool,
+        admitted: bool,
+    },
 }
 
 fn observe(text: &str, expected: Expected) {
@@ -128,6 +132,28 @@ fn observe(text: &str, expected: Expected) {
                 assert_eq!(raw.expression_type(subject), Some(fact.key_type()));
                 assert_eq!(raw.expression_type(receiver), Some(fact.map_type()));
             }
+            Expected::BorrowedString { negated, admitted } => {
+                if admitted {
+                    let fact = fact.expect("actual borrowed String selector");
+                    let (key, map) = fact
+                        .borrowed_formals()
+                        .expect("two source-qualified formals");
+                    assert_eq!(fact.negated(), negated);
+                    assert_eq!(
+                        raw.types().builtin(BuiltinType::String),
+                        Some(fact.key_type())
+                    );
+                    for (id, symbol) in [(subject, key), (receiver, map)] {
+                        let span = ast.expressions().get(id.expression()).unwrap().span();
+                        let [reference] = names.names().references_at(unit, span) else {
+                            panic!("one formal reference");
+                        };
+                        assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(symbol));
+                    }
+                } else {
+                    assert!(fact.is_none(), "no authenticated shared selector");
+                }
+            }
             Expected::ExitingRhs => assert!(fact.is_none(), "no completed membership"),
             Expected::InvalidKey => unreachable!(),
         }
@@ -136,6 +162,17 @@ fn observe(text: &str, expected: Expected) {
             .expect("actual ownership");
         assert!(owned.is_compatible_with(&typed));
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        if matches!(
+            expected,
+            Expected::BorrowedString {
+                admitted: false,
+                ..
+            }
+        ) {
+            assert!(owned.deferred().iter().any(|fact|
+                fact.reason() == lang_frontend::ownership_checking::OwnershipDeferredReason::StringWhenComparisonLifetime));
+            continue;
+        }
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
         let receiver_rows = owned
             .drops()
@@ -283,6 +320,23 @@ fn map_when_membership_preserves_grouped_and_named_receiver_liveness() {
                 temporary: false,
                 named_last_use,
             },
+        );
+    }
+}
+
+#[test]
+fn borrowed_string_map_when_authenticates_actual_incoming_names_only() {
+    for (mode, negated, admitted) in [
+        ("borrow ", false, true),
+        ("borrow ", true, true),
+        ("own ", false, false),
+    ] {
+        let relation = if negated { "!in" } else { "in" };
+        observe(
+            &format!(
+                "fun f({mode}word: String, table: Map<String, Int>): Boolean = when (word) {{ {relation} table -> true; else -> false }}"
+            ),
+            Expected::BorrowedString { negated, admitted },
         );
     }
 }

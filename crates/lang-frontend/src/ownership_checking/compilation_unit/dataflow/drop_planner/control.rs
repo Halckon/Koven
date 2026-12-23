@@ -342,6 +342,7 @@ impl DropPlanner<'_, '_> {
                         .typed
                         .nullable_when(self.checker.unit_expression(id))
                         .is_none())
+            && !self.shared_string_map_when(id, subject, entries, state)?
             && let Some(continues) = self.try_string_when(id, subject, entries, state)?
         {
             return Ok(continues);

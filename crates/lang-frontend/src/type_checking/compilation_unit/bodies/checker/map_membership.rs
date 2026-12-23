@@ -3,8 +3,8 @@ use super::{BodyChecker, ExpressionCheck, UnitExpressionId};
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
-    name_resolution::SourceUnitId,
-    parser::BinaryOperator,
+    name_resolution::{Namespace, SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+    parser::{BinaryOperator, Expression, WhenCondition},
     type_checking::{
         BuiltinType, CompilationUnitTypeError, Copyability, TypeCheckingError,
         UnitMapWhenMembershipDescriptor, UnitTypeId, UnitTypeKind, UnitWhenSelector,
@@ -97,6 +97,11 @@ impl BodyChecker<'_> {
             return Ok(true);
         }
         let valid = self.check_map_membership_key(source, subject, subject_type, key_type)?;
+        let borrowed_formals = selector.and_then(|selector| {
+            self.shared_string_map_when_formals(
+                source, selector, subject, receiver, key_type, rhs.ty,
+            )
+        });
         if valid
             && let Some(selector) = selector
             && self.body_path_reachable
@@ -105,7 +110,8 @@ impl BodyChecker<'_> {
                 self.signatures.types().get(key_type),
                 Some(UnitTypeKind::Nullable(_))
             )
-            && self.copyability_of(key_type) == Copyability::Copyable
+            && (self.copyability_of(key_type) == Copyability::Copyable
+                || borrowed_formals.is_some())
             && self.is_hashable_type(key_type)
             && super::type_graph::ConcreteTypes::default()
                 .is_concrete(self.signatures.types(), rhs.ty)?
@@ -119,9 +125,77 @@ impl BodyChecker<'_> {
                     key_type,
                     map_type: rhs.ty,
                     negated,
+                    borrowed_formals,
                 },
             );
         }
         Ok(valid)
+    }
+
+    // Only a single Contains selector on plain incoming Borrow function names,
+    // followed by else. Do not admit owners, captures, computed keys or receivers.
+    fn shared_string_map_when_formals(
+        &self,
+        source: SourceUnitId,
+        selector: UnitWhenSelector,
+        subject: ExpressionId,
+        receiver: ExpressionId,
+        key_type: UnitTypeId,
+        map_type: UnitTypeId,
+    ) -> Option<(UnitSymbolId, UnitSymbolId)> {
+        if !self.is_builtin(key_type, BuiltinType::String)
+            || selector.entry() != 0
+            || selector.alternative() != 0
+            || selector.control().source_unit() != source
+        {
+            return None;
+        }
+        let ast = self.file(source).ast();
+        let control = ast
+            .expressions()
+            .get(selector.control().expression())
+            .ok()?;
+        let Expression::When {
+            subject: Some(actual),
+            entries,
+            ..
+        } = control.payload()
+        else {
+            return None;
+        };
+        let [first, otherwise] = entries.as_slice() else {
+            return None;
+        };
+        if *actual != subject
+            || first.else_span.is_some()
+            || otherwise.else_span.is_none()
+            || !otherwise.conditions.is_empty()
+            || !matches!(first.conditions.as_slice(), [WhenCondition::Contains { expression, .. }] if *expression == receiver)
+        {
+            return None;
+        }
+        let formal = |id, expected| {
+            let node = ast.expressions().get(id).ok()?;
+            if !matches!(node.payload(), Expression::Name) {
+                return None;
+            }
+            let UnitReferenceTarget::Symbol(symbol) =
+                self.reference(source, node.span(), Namespace::Value)?
+            else {
+                return None;
+            };
+            let symbol = *symbol;
+            let kind = self.names.source_units()[symbol.source_unit().index()]
+                .resolution()
+                .symbols()
+                .get(symbol.symbol().index())?
+                .kind();
+            (symbol.source_unit() == source
+                && kind == SymbolKind::ValueParameter
+                && self.indexes.shared_function_formals.contains(&symbol)
+                && self.signatures.symbol_type(symbol) == Some(expected))
+            .then_some(symbol)
+        };
+        Some((formal(subject, key_type)?, formal(receiver, map_type)?))
     }
 }

@@ -1,5 +1,6 @@
 //! Source-qualified ownership and type proofs consumed by Refine lowering.
 use super::*;
+mod shared_map_when;
 
 impl RefineInputs<'_> {
     /// Revalidate the checked Map selector against its actual `when` site.
@@ -56,7 +57,8 @@ impl RefineInputs<'_> {
         };
         (*expected_key == key
             && !matches!(self.typed.types().get(key)?, UnitTypeKind::Nullable(_))
-            && self.typed.copyability(key) == Copyability::Copyable
+            && (self.typed.copyability(key) == Copyability::Copyable
+                || self.shared_map_when_formals(fact, key, map))
             && self.typed.signatures().satisfies_hashable_bound(key)
             && self
                 .typed
