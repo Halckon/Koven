@@ -7,11 +7,12 @@
 //! C03 分支/提前返回/循环回边标志机不变量做有界符号证明；真实 `dag_flags`/`flow_flags` 全组合
 //! 穷举由 `tests/c03_cleanup_paths.rs` 覆盖。
 
+use super::flags::is_owned_move_only;
 use super::{MAX_PATH_PREFIXES, check_effects, check_profile, owned_arguments, validate_path};
 use crate::Failure;
 use crate::input::{
-    Argument, Block, BlockId, Edge, Input, Local, Mode, Op, Parameter, Root, Span, Statement,
-    TypeClass,
+    Argument, Block, BlockId, Edge, ElementIndex, Field, FieldAccess, FieldPlace, Input, Local,
+    Mode, Op, Parameter, Root, Span, Statement, TypeClass,
 };
 
 const SITE: Span = Span { start: 1, end: 2 };
@@ -280,4 +281,82 @@ fn c03_flag_state_machine_invariant_across_branch_and_backedge() {
     }
     assert!(!live);
     assert_eq!(created, consumed_or_dropped);
+}
+
+/// `checked_flow_flags` 的资源过滤与字段拷贝防护：
+/// 1) `is_owned_move_only` 仅对 `Root::Owned` 且 `PureMoveOnly | LexicalResource` 返回 true；
+/// 2) `owned_arguments` 必过滤带字段/元素投影的实参，避免 `Copyable` 字段读取误消耗 move-only 宿主。
+#[kani::proof]
+#[kani::unwind(5)]
+fn c03_is_owned_move_only_and_owned_arguments_filter_field_copies() {
+    let ty_code: u8 = kani::any();
+    let root_code: u8 = kani::any();
+    let has_field: bool = kani::any();
+    let has_element: bool = kani::any();
+    kani::assume(ty_code < 3 && root_code < 3);
+
+    let ty_class = match ty_code {
+        0 => TypeClass::Copyable,
+        1 => TypeClass::PureMoveOnly,
+        _ => TypeClass::LexicalResource,
+    };
+    let root = match root_code {
+        0 => Root::Owned,
+        1 => Root::Shared,
+        _ => Root::Exclusive,
+    };
+
+    let arg = Argument {
+        local: 0,
+        span: SITE,
+        field: if has_field {
+            Some(FieldPlace {
+                field: Field {
+                    owner: 0,
+                    ty: 0,
+                    span: SITE,
+                },
+                access: FieldAccess::Payload,
+            })
+        } else {
+            None
+        },
+        element: if has_element {
+            Some(ElementIndex::Known(0))
+        } else {
+            None
+        },
+        receiver: false,
+        name: None,
+    };
+    let input = Input {
+        source_len: 2,
+        types: vec![ty_class],
+        locals: vec![Local {
+            ty: 0,
+            scoped: false,
+            root,
+            mutable: true,
+        }],
+        callees: vec![vec![Parameter {
+            ty: 0,
+            mode: Mode::Own,
+        }]],
+        entry: 0,
+        blocks: vec![mk_block(Vec::new(), Edge::Return)],
+    };
+
+    let expected_tracked = root == Root::Owned && ty_class != TypeClass::Copyable;
+    assert_eq!(is_owned_move_only(&input, 0), expected_tracked);
+
+    let args = [arg];
+    let mut consumed = 0usize;
+    for (idx, local) in owned_arguments(&input, 0, &args) {
+        assert_eq!(idx, 0);
+        assert_eq!(local, 0);
+        consumed += 1;
+    }
+    let expected_consumed = usize::from(!has_field && !has_element);
+    assert_eq!(consumed, expected_consumed);
+    std::mem::forget(input);
 }

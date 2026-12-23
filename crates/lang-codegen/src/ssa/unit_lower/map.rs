@@ -8,7 +8,7 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BuiltinType, Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitMapContainsForm,
-        UnitTypeKind,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -154,7 +154,8 @@ impl UnitExpressionLowerer<'_> {
         let key = descriptor.key().expression();
         let infix = matches!(descriptor.form(), UnitMapContainsForm::Infix { .. });
         let (first, second) = if infix { (key, map) } else { (map, key) };
-        let Some((first, _)) = self.lower_map_operand(first, span)? else {
+        let key_type = descriptor.key_type();
+        let Some(first) = self.lower_map_comparison_operand(first, key, key_type, span)? else {
             return Ok(LoweredValue::Diverged);
         };
         let pending_start = self.pending_operands.len();
@@ -166,7 +167,8 @@ impl UnitExpressionLowerer<'_> {
             .get(second)
             .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, span))?
             .span();
-        let Some((second, _)) = self.lower_map_operand(second, second_span)? else {
+        let Some(second) = self.lower_map_comparison_operand(second, key, key_type, second_span)?
+        else {
             self.pending_operands.truncate(pending_start);
             return Ok(LoweredValue::Diverged);
         };
@@ -235,6 +237,8 @@ impl UnitExpressionLowerer<'_> {
             self.static_self,
             span,
         )?;
+        let (key, _) =
+            self.adapt_owned_value_to_expected(descriptor.key().expression(), key, key_type, span)?;
         if self.typed.copyability(key_type) == lang_frontend::type_checking::Copyability::MoveOnly {
             // A delivered named key is also a pending argument owner on return paths.
             self.temporaries.insert(descriptor.key(), key);
@@ -308,6 +312,46 @@ impl UnitExpressionLowerer<'_> {
         self.emit_drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
         self.emit_drops(UnitDropPoint::CallReturn(id))?;
         Ok(LoweredValue::Unit)
+    }
+
+    // Keep exact-type borrowed keys as their original loans. A narrower Copyable
+    // key must be read and lifted into the authenticated Map key type before
+    // dispatch (and before the right operand for infix membership).
+    fn lower_map_comparison_operand(
+        &mut self,
+        expression: ExpressionId,
+        key: ExpressionId,
+        key_type: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<EntityId>, LoweringError> {
+        let lift = if expression == key {
+            let actual = self
+                .typed
+                .expression_type(UnitExpressionId::new(self.source_unit, key))
+                .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+            let concrete = |ty| {
+                resolve_concrete_type(self.typed, ty, self.substitutions, self.static_self, span)
+            };
+            let actual = concrete(actual)?;
+            let expected = concrete(key_type)?;
+            self.typed.copyability(expected) == Copyability::Copyable
+                && matches!(self.typed.types().get(expected), Some(UnitTypeKind::Nullable(inner)) if *inner == actual)
+        } else {
+            false
+        };
+        if lift {
+            let lowered = self.lower(expression)?;
+            if lowered == LoweredValue::Diverged {
+                return Ok(None);
+            }
+            let value = require_lowered_value(lowered, span)?;
+            let (adapted, _) =
+                self.adapt_owned_value_to_expected(expression, value, key_type, span)?;
+            return Ok(Some(EntityId::Value(adapted)));
+        }
+        Ok(self
+            .lower_map_operand(expression, span)?
+            .map(|(operand, _)| operand))
     }
 
     fn map_owner_operand(

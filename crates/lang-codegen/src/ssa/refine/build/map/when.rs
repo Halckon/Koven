@@ -1,0 +1,108 @@
+//! The actual Map selector, saved value or shared-formal operand.
+use super::*;
+use lang_frontend::type_checking::UnitMapWhenMembershipDescriptor;
+
+impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn map_when_contains(
+        &mut self,
+        fact: UnitMapWhenMembershipDescriptor,
+        key: Slot,
+        (matched, next): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let receiver = fact.receiver().expression();
+        let key_ty = self.ssa_type(self.c(fact.key_type()), span)?;
+        let map_ty = self.ssa_type(self.c(fact.map_type()), span)?;
+        let borrowed = fact.borrowed_formals();
+        let key_valid = if let Some((formal, _)) = borrowed {
+            self.borrowed.get(&formal) == Some(&key)
+                && self.borrowed_string_loan(fact.subject().expression())? == Some(key)
+                && self.body.slots.get(key.0)
+                    == Some(&EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: key_ty,
+                    })
+        } else {
+            self.body.slots.get(key.0) == Some(&EntityType::Value(key_ty))
+        };
+        if !key_valid
+            || !matches!(self.types.ssa_types.get(map_ty.index()),
+                Some(SsaTypeKind::MapContainer { key: actual, .. }) if *actual == key_ty)
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        self.reject_early_map_selector_drops(receiver, span)?;
+        let Some((owner, temporary)) = self.map_contains_owner(receiver, span)? else {
+            return Ok(());
+        };
+        let point = UnitDropPoint::WhenComparisonCompleted {
+            control: fact.control(),
+            entry: fact.entry(),
+            alternative: fact.alternative(),
+        };
+        let owner_type = self.body.slots.get(owner.0);
+        if let Some((key_formal, map_formal)) = borrowed {
+            if temporary
+                || self.borrowed.get(&map_formal) != Some(&owner)
+                || owner_type
+                    != Some(&EntityType::Loan {
+                        kind: LoanKind::Shared,
+                        target: map_ty,
+                    })
+                || self.collect_drops(point).iter().any(|(_, target, _)| {
+                    *target == UnitDropTarget::Named(key_formal)
+                        || *target == UnitDropTarget::Named(map_formal)
+                        || *target == UnitDropTarget::Temporary(fact.subject())
+                        || *target == UnitDropTarget::Temporary(fact.receiver())
+                })
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+        } else if temporary {
+            let expected_target = UnitDropTarget::Temporary(fact.receiver());
+            let expected_span = self.span(receiver);
+            let drops = self.collect_drops(point);
+            let mut receiver_rows = drops.iter().filter(|(_, target, _)| {
+                *target == expected_target
+                    || matches!(target, UnitDropTarget::Temporary(id) if self.temporaries.get(id) == Some(&owner))
+            });
+            if owner_type != Some(&EntityType::Value(map_ty))
+                || self.temporaries.get(&fact.receiver()) != Some(&owner)
+                || !receiver_rows.next().is_some_and(|(_, target, origin)| {
+                    *target == expected_target && *origin == expected_span
+                })
+                || receiver_rows.next().is_some()
+            {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+        } else if owner_type != Some(&EntityType::Value(map_ty))
+            && owner_type
+                != Some(&EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: map_ty,
+                })
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        let boolean = self.boolean_type(span)?;
+        let condition = self.value(
+            ROp::MapContains { owner, key },
+            EntityType::Value(boolean),
+            span,
+        )?;
+        self.drops(point)?;
+        let (when_true, when_false) = if fact.negated() {
+            (next, matched)
+        } else {
+            (matched, next)
+        };
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true,
+                when_false,
+            },
+            span,
+        )
+    }
+}

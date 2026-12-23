@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1070 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1056 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1338,17 +1338,30 @@
 - [SPEC-1247](1247-v1-boolean-elvis-field-projections.md)：布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影
 - [SPEC-1248](1248-v1-boolean-elvis-nested-checked-elvis.md)：布尔比较 Elvis 回退准入嵌套受检标量 Elvis
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
-- [SPEC-1267](1267-v1-l20-signed-literal-elvis-if-when-fallbacks.md)：L20 Elvis `if`/`when` 回退准入带符号字面量
-- [SPEC-1268](1268-v1-l20-nested-elvis-scalar-expression-operands.md)：L20 嵌套 Elvis 准入纯标量表达式操作数
-- [SPEC-1269](1269-v1-n08-inout-receiver-result-propagation.md)：N08 `inout` 可变接收者方法前序借用临时 `String` 后的 `Result` 传播
-- [SPEC-1270](1270-v1-n08-enum-case-string-field-interpolation.md)：N08 具名 `EnumCase`（含 `Result`）`String` 字段直接插值
-- [SPEC-1271](1271-v1-l20-nested-elvis-diverging-rhs.md)：L20 嵌套 Elvis 准入内层发散右侧
-- [SPEC-1272](1272-v1-l1-value-class-string-display.md)：L1 值类 `String` 字段直接插值与泛型 `Display` 特化
-- [SPEC-1273](1273-v1-l1-generic-value-string-map-keys.md)：L1 闭合 `MoveOnly` 泛型值类 `String` Map 键
-- [SPEC-1274](1274-v1-l1-generic-enum-string-map-keys.md)：L1 闭合泛型枚举 `String` Map 键
-- [SPEC-1275](1275-v1-l20-map-remove-elvis.md)：L20 `MutableMap.remove` Elvis 汇合与插值
-- [SPEC-1276](1276-v1-l1-generic-enum-value-payload-map-keys.md)：L1 闭合泛型枚举非泛型值类载荷 Map 键
-- [SPEC-1277](1277-v1-l20-chained-map-remove-elvis.md)：L20 链式 `MutableMap.remove` 嵌套 Elvis 汇合
-- [SPEC-1278](1278-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
-- [SPEC-1279](1279-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
-- [SPEC-1280](1280-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键
+- [SPEC-1267](1267-v1-n08-inout-receiver-prefix-string-propagation.md)：`inout` 接收者与前缀 `String` 借用实参配合后缀 `?` 传播
+- [SPEC-1268](1268-v1-l1-enum-nullable-range-equality.md)：Copyable 枚举载荷与内联值类字段支持可空 `IntRange?` / `LongRange?` 构造与相等性
+- [SPEC-1269](1269-v1-l1-enum-nested-value-class-equality.md)：Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性
+- [SPEC-1270](1270-v1-l1-enum-generic-value-class-equality.md)：Copyable 枚举载荷支持封闭泛型值类构造与直接相等性
+- [SPEC-1271](1271-v1-l1-enum-nullable-value-class-equality.md)：Copyable 枚举载荷与内联值类字段支持可空值类构造与直接相等性
+- [SPEC-1272](1272-v1-l1-enum-nullable-range-equatable-bound.md)：Copyable 枚举载荷与内联值类字段的可空 Range 满足 Equatable 上界
+- [SPEC-1273](1273-v1-l1-enum-nested-nullable-value-class-equatable-bound.md)：Copyable 枚举载荷中的嵌套与可空非泛型值类满足 Equatable 上界
+- [SPEC-1274](1274-v1-l1-enum-generic-value-class-equatable-bound.md)：Copyable 枚举载荷中的封闭泛型值类满足 Equatable 上界
+- [SPEC-1275](1275-v1-l1-embedded-enum-range-equatable-bound.md)：值类内嵌 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
+- [SPEC-1276](1276-v1-l1-generic-enum-range-equatable-bound.md)：闭合泛型 Copyable 枚举的 Range 与可空 Range 载荷满足 Equatable 上界
+- [SPEC-1277](1277-v1-l1-generic-enum-value-class-payload-equatable.md)：闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界
+- [SPEC-1278](1278-v1-l1-move-value-class-string-equality.md)：含 `String` 字段的 MoveOnly `value class` 支持直接 `==`/`!=`
+- [SPEC-1279](1279-v1-l1-move-enum-string-equality.md)：含 `String` 载荷的 MoveOnly `enum class` 支持直接 `==`/`!=`
+- [SPEC-1281](1281-v1-l20-signed-literal-elvis-if-when-fallbacks.md)：L20 Elvis `if`/`when` 回退准入带符号字面量
+- [SPEC-1282](1282-v1-l20-nested-elvis-scalar-expression-operands.md)：L20 嵌套 Elvis 准入纯标量表达式操作数
+- [SPEC-1283](1283-v1-n08-inout-receiver-result-propagation.md)：N08 `inout` 可变接收者方法前序借用临时 `String` 后的 `Result` 传播
+- [SPEC-1284](1284-v1-n08-enum-case-string-field-interpolation.md)：N08 具名 `EnumCase`（含 `Result`）`String` 字段直接插值
+- [SPEC-1285](1285-v1-l20-nested-elvis-diverging-rhs.md)：L20 嵌套 Elvis 准入内层发散右侧
+- [SPEC-1286](1286-v1-l1-value-class-string-display.md)：L1 值类 `String` 字段直接插值与泛型 `Display` 特化
+- [SPEC-1287](1287-v1-l1-generic-value-string-map-keys.md)：L1 闭合 `MoveOnly` 泛型值类 `String` Map 键
+- [SPEC-1288](1288-v1-l1-generic-enum-string-map-keys.md)：L1 闭合泛型枚举 `String` Map 键
+- [SPEC-1289](1289-v1-l20-map-remove-elvis.md)：L20 `MutableMap.remove` Elvis 汇合与插值
+- [SPEC-1290](1290-v1-l1-generic-enum-value-payload-map-keys.md)：L1 闭合泛型枚举非泛型值类载荷 Map 键
+- [SPEC-1291](1291-v1-l20-chained-map-remove-elvis.md)：L20 链式 `MutableMap.remove` 嵌套 Elvis 汇合
+- [SPEC-1292](1292-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
+- [SPEC-1293](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
+- [SPEC-1294](1294-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键

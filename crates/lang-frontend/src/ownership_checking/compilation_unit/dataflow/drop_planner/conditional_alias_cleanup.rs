@@ -1,5 +1,7 @@
 //! Scoped plans for the exact immutable formation, one take, and terminal named call.
 mod nested_choice;
+mod retained;
+pub(in crate::ownership_checking::compilation_unit) use retained::RetainedReceipt;
 mod owned;
 mod previous_pick;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::Receipt as NestedReceipt;
@@ -27,6 +29,7 @@ pub(super) struct Plans<'a> {
     pub(super) owning: owned::Plans<'a>,
     pub(super) previous_pick: previous_pick::Plans<'a>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
+    pub(super) retained_complete: BTreeMap<UnitExpressionId, Option<RetainedReceipt>>,
 }
 
 struct Current<'a> {
@@ -38,6 +41,8 @@ struct Current<'a> {
     taken: bool,
     chosen: Option<OwnedValue>,
     view_end: Option<UnitLoanFact>,
+    retained_skips: [Option<UnitDropFact>; 2],
+    retained_arms: [bool; 2],
     invalid: bool,
 }
 
@@ -114,6 +119,7 @@ impl<'a> Plans<'a> {
             owning: self.owning.fork_empty(),
             previous_pick: self.previous_pick.fork_empty(),
             complete: BTreeMap::new(),
+            retained_complete: BTreeMap::new(),
         }
     }
 
@@ -132,6 +138,7 @@ impl<'a> Plans<'a> {
             owning: owned::Plans::new(checker),
             previous_pick: previous_pick::Plans::new(checker),
             complete: BTreeMap::new(),
+            retained_complete: BTreeMap::new(),
         }
     }
 }
@@ -191,11 +198,17 @@ impl DropPlanner<'_, '_> {
         let Some(witness) = self.alias_cleanup.sites.get(&statement.index()).copied() else {
             return;
         };
-        let duplicate = self
-            .alias_cleanup
-            .complete
-            .insert(witness.site.call, None)
-            .is_some();
+        let duplicate = if witness.site.retained.is_some() {
+            self.alias_cleanup
+                .retained_complete
+                .insert(witness.site.call, None)
+                .is_some()
+        } else {
+            self.alias_cleanup
+                .complete
+                .insert(witness.site.call, None)
+                .is_some()
+        };
         if let Some(current) = self.alias_cleanup.current.as_mut() {
             current.invalid = true;
         } else if !duplicate {
@@ -212,6 +225,8 @@ impl DropPlanner<'_, '_> {
                 taken: false,
                 chosen: None,
                 view_end: None,
+                retained_skips: [None; 2],
+                retained_arms: [false; 2],
                 invalid: false,
             }));
         }
@@ -300,6 +315,10 @@ impl DropPlanner<'_, '_> {
         let opposite = 1 - branch;
         let point =
             PlannerDropPoint::BranchEntry { control, branch }.into_unit(self.checker.source_unit);
+        if current.witness.site.retained.is_some() {
+            current.observe_retained_entry(branch, point, &self.facts[first_fact..]);
+            return;
+        }
         let [holder, backing] = &self.facts[first_fact..] else {
             current.invalid = true;
             return;
@@ -341,6 +360,10 @@ impl DropPlanner<'_, '_> {
         };
         if current.armed.take() != Some(index) {
             current.invalid = true;
+            return;
+        }
+        if current.witness.site.retained.is_some() {
+            current.finish_retained_arm(index, &self.facts[base..]);
             return;
         }
         if let Some(pair) = &current.preformed {
@@ -511,6 +534,7 @@ impl DropPlanner<'_, '_> {
         point: PlannerDropPoint,
         value: &OwnedValue,
         before: usize,
+        state: &ValueState,
     ) {
         self.replacement_choice
             .terminal(point, value, &self.facts[before..]);
@@ -546,6 +570,14 @@ impl DropPlanner<'_, '_> {
             || row.target() != PlannerDropTarget::Named(value.symbol)
             || flat.value_origin() != value.origin
         {
+            return;
+        }
+        if witness.site.retained.is_some() {
+            if let Some(receipt) = current.retained_receipt(flat, state) {
+                self.alias_cleanup
+                    .retained_complete
+                    .insert(witness.site.call, Some(receipt));
+            }
             return;
         }
         let skipped_holders = match current.preformed {

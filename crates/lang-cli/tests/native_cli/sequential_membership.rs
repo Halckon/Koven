@@ -26,6 +26,29 @@ fun main(): Unit {
     );
 }
 
+/// 可空元素满足 Equatable 时，null 与零独立命中；两侧在判定后仍可读。
+#[test]
+fn nullable_int_list_membership_distinguishes_null_zero_and_absence() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val nullKey: Int? = null
+    val zeroKey: Int? = 0
+    val missingKey: Int? = 7
+    val values = listOf<Int?>(null, 0)
+    val withoutNull = listOf<Int?>(0)
+    println("${nullKey in values} ${nullKey !in values}")
+    println("${zeroKey in values} ${zeroKey !in values}")
+    println("${missingKey in values} ${missingKey !in values}")
+    println("${nullKey in withoutNull} ${nullKey !in withoutNull}")
+    println("${zeroKey in withoutNull} ${zeroKey !in withoutNull}")
+    println("${nullKey ?: -1} ${zeroKey ?: -1} ${missingKey ?: -1} ${values.size} ${withoutNull.size}")
+}
+"#,
+        b"true false\ntrue false\nfalse true\nfalse true\ntrue false\n-1 0 7 2 1\n",
+    );
+}
+
 /// `View` 只检查视图范围内的元素；只为构造视图 import `drop`，`in` 本身不依赖 import。
 #[test]
 fn view_membership_only_sees_the_view_range() {

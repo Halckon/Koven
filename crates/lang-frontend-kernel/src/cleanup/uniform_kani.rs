@@ -95,3 +95,57 @@ fn uniform_slot_merge_same_and_distinct_resources() {
         assert_eq!(mk, Slot::Multiple);
     }
 }
+
+fn slot_rank(slot: Slot) -> u8 {
+    match slot {
+        Slot::Known(_) => 0,
+        Slot::MaybeOwned(_) => 1,
+        Slot::Multiple => 2,
+    }
+}
+
+#[kani::proof]
+fn uniform_slot_merge_is_commutative_and_associative() {
+    let a = any_slot();
+    let b = any_slot();
+    let c = any_slot();
+
+    // 交换律：a merge b == b merge a。
+    let mut ab = a;
+    let _ = ab.merge_predecessor(Some(&b));
+    let mut ba = b;
+    let _ = ba.merge_predecessor(Some(&a));
+    assert_eq!(ab, ba);
+
+    // 结合律：(a merge b) merge c == a merge (b merge c)。
+    let mut ab_c = ab;
+    let _ = ab_c.merge_predecessor(Some(&c));
+    let mut bc = b;
+    let _ = bc.merge_predecessor(Some(&c));
+    let mut a_bc = a;
+    let _ = a_bc.merge_predecessor(Some(&bc));
+    assert_eq!(ab_c, a_bc);
+
+    // 空前驱与任意槽合并满足交换：(a merge None) merge b == (a merge b) merge None。
+    let mut a_none_b = a;
+    let _ = a_none_b.merge_predecessor(None);
+    let _ = a_none_b.merge_predecessor(Some(&b));
+    let mut ab_none = ab;
+    let _ = ab_none.merge_predecessor(None);
+    assert_eq!(a_none_b, ab_none);
+}
+
+#[kani::proof]
+fn uniform_slot_merge_strictly_increases_rank_on_change() {
+    let mut slot = any_slot();
+    let before = slot;
+    let other = if kani::any() { Some(any_slot()) } else { None };
+
+    let changed = slot.merge_predecessor(other.as_ref());
+
+    assert!(slot_rank(slot) >= slot_rank(before));
+    assert_eq!(changed, slot != before);
+    if changed {
+        assert!(slot_rank(slot) > slot_rank(before));
+    }
+}

@@ -496,8 +496,10 @@ impl Builder<'_, '_> {
         }
         let key = descriptor.key().expression();
         let key_span = self.span(key);
+        let key_type = self.c(descriptor.key_type());
+        let lift = (self.expression_type(key)? != key_type).then_some(key_type);
         let Some((key_loan, key_created, key_read)) =
-            self.borrow_call_operand_loan(key, None, key_span)?
+            self.borrow_call_operand_loan(key, lift, key_span)?
         else {
             return Ok(None);
         };

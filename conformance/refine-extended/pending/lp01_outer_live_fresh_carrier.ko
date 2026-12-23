@@ -1,0 +1,20 @@
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun sink(own incoming: Guard): Unit { println("transfer") }
+fun show(item: Guard): Unit { println("read"); println(item.label) }
+fun work(): Unit {
+    val outer = Guard("drop outer")
+    var i = 0
+    var take = false
+    while (i < 4) {
+        val item = Guard("drop ${i}")
+        if (take) { sink(item) } else { println("retain") }
+        take = !take
+        i = i + 1
+        if (i == 3) { println("jump"); continue }
+        println("fallthrough")
+    }
+    println("outer still live")
+    show(outer)
+    println("done")
+}
+fun main(): Unit { work() }

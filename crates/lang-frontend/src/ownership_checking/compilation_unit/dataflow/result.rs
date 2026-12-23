@@ -45,6 +45,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::conditional_alias_cleanup::NestedReceipt>,
     pub(in crate::ownership_checking::compilation_unit) conditional_aliases:
         Vec<super::drop_planner::conditional_alias_cleanup::Receipt>,
+    pub(in crate::ownership_checking::compilation_unit) retained_aliases:
+        Vec<super::drop_planner::conditional_alias_cleanup::RetainedReceipt>,
     pub(in crate::ownership_checking::compilation_unit) map_callback_choices:
         BTreeMap<UnitExpressionId, crate::ownership_checking::UnitMapCallbackChoice>,
     pub(in crate::ownership_checking::compilation_unit) callback_prefixes:
@@ -184,6 +186,7 @@ impl Analysis {
             owned_conditional_aliases: Default::default(),
             nested_callable_choices: Default::default(),
             conditional_aliases: Default::default(),
+            retained_aliases: Default::default(),
             map_callback_choices: Default::default(),
             callback_prefixes: Default::default(),
             named_callable_prefixes: Default::default(),

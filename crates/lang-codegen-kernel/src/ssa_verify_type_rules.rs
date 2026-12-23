@@ -26,6 +26,8 @@ pub enum MapKeyKind {
     /// Structural composite (non-map-result aggregate or tagged union) whose members must also
     /// be supported keys (SPEC-0865/0868/0821); the caller walks the members.
     StructuralComposite,
+    /// Authenticated root nullable signed Int with explicit presence.
+    NullableInt32,
     /// Any other type kind.
     Other,
 }

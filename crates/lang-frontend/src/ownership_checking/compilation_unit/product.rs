@@ -87,22 +87,13 @@ impl CompilationUnitOwnership {
         } else {
             Vec::new()
         };
-        let mut conditional_alias_views = std::collections::BTreeMap::new();
-        let conditional_alias_cleanups = if successful && dataflow.deferred.is_empty() {
-            dataflow
-                .conditional_aliases
-                .into_iter()
-                .map(|receipt| {
-                    let cleanup = UnitConditionalAliasCleanup::new(receipt);
-                    if let Some(view) = cleanup.view_end() {
-                        conditional_alias_views.insert(view.call(), cleanup.scope());
-                    }
-                    (cleanup.scope(), cleanup)
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+        let (conditional_alias_views, conditional_alias_cleanups, retained_aliases) =
+            super::retained_alias_cleanup::publish_aliases(
+                successful && dataflow.deferred.is_empty(),
+                dataflow.conditional_aliases,
+                dataflow.retained_aliases,
+                &dataflow.drops,
+            );
         let nested_callable_cleanups = if successful && dataflow.deferred.is_empty() {
             dataflow
                 .nested_callable_choices
@@ -283,6 +274,7 @@ impl CompilationUnitOwnership {
             previous_choice_wrappers,
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,
+            retained_aliases,
             conditional_alias_views,
             conditional_alias_cleanups,
             map_callback_choices: if successful && dataflow.deferred.is_empty() {

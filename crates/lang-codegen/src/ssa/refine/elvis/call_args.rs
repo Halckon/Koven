@@ -86,3 +86,74 @@ pub(super) fn closed_string_call_arguments(
             scalar_ok || string_ok
         })
 }
+
+/// Every actual of the call at `source` is a positional, Copyable scalar literal or
+/// name read: evaluating it cannot mutate caller storage or retire a MoveOnly owner.
+pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let Ok(node) = ast.expressions().get(source) else {
+        return false;
+    };
+    let (Expression::Call { arguments, .. }, Some(call)) =
+        (node.payload(), inputs.typed.call(at(source)))
+    else {
+        return false;
+    };
+    let simple_read = |mut expr: ExpressionId| loop {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            Ok(Expression::Literal(_) | Expression::Name) => return true,
+            _ => return false,
+        }
+    };
+    arguments.len() == call.arguments().len()
+        && call
+            .arguments()
+            .iter()
+            .enumerate()
+            .all(|(index, argument)| {
+                let Some(actual) = arguments.get(index) else {
+                    return false;
+                };
+                let Some(ty) = inputs.concrete(argument.parameter_type()) else {
+                    return false;
+                };
+                let expression = at(actual.value);
+                actual.mode_marker.is_none()
+                    && actual.named_prefix.is_none()
+                    && argument.argument_index() == index
+                    && argument.parameter_index() == index
+                    && matches!(
+                        argument.mode(),
+                        ParameterMode::Value | ParameterMode::Borrow
+                    )
+                    && !argument.crosses_thread()
+                    && {
+                        let is_scalar = |t| {
+                            matches!(types.get(t), Some(UnitTypeKind::Builtin(b))
+                            if matches!(b, BuiltinType::Boolean | BuiltinType::Char)
+                                || crate::ssa::lowering_support::is_integer_builtin(*b)
+                                || crate::ssa::lowering_support::is_float_builtin(*b))
+                        };
+                        let actual_ty = inputs
+                            .typed
+                            .expression_type(expression)
+                            .and_then(|a| inputs.concrete(a));
+                        match types.get(ty) {
+                            Some(UnitTypeKind::Nullable(inner)) => {
+                                is_scalar(*inner)
+                                    && actual_ty.is_some_and(|a| {
+                                        a == ty || a == *inner || super::is_null_only(inputs, a)
+                                    })
+                            }
+                            _ => is_scalar(ty) && actual_ty == Some(ty),
+                        }
+                    }
+                    && inputs.typed.copyability(ty) == Copyability::Copyable
+                    && inputs.typed.expression_falls_through(expression) == Some(true)
+                    && inputs.owned.call_argument_completed(expression)
+                    && simple_read(actual.value)
+            })
+}

@@ -34,15 +34,26 @@ pub(in crate::ssa::refine) fn top_level_value(
         .any(|statement| statement_value(inputs, *statement, expression))
 }
 
-/// One statement of a searched body: a `val` initializer, a `return` value, an
-/// expression-statement call, a nested `block { }`, a loop body, or a
-/// statement-position `if` / subject-less `when` whose branches are searched in turn.
+fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> ExpressionId {
+    crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).unwrap_or(expr)
+}
+
+/// One statement of a searched body: a `val`/`var` initializer, a `return` value,
+/// a plain reassignment, an expression-statement call, a nested `block { }`, a loop
+/// body, or a statement-position `if` / subject-less `when` whose branches are searched.
 fn statement_value(
     inputs: &RefineInputs<'_>,
     statement: StatementId,
     expression: ExpressionId,
 ) -> bool {
     let ast = inputs.parsed.ast();
+    let matches_value = |value: ExpressionId| {
+        let inner = ungroup_expr(inputs, value);
+        value_or_elvis_chain(inputs, inner, expression)
+            || call_argument(inputs, inner, expression)
+            || interpolation_operand(inputs, inner, expression)
+            || string_concat_operand(inputs, inner, expression)
+    };
     match ast.statements().get(statement).map(|node| node.payload()) {
         Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
             top_level_value(inputs, statement, expression)
@@ -56,64 +67,63 @@ fn statement_value(
         ) => top_level_value(inputs, *body, expression),
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
-                matches!(item.payload(),
-                    Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
-                        if value_or_elvis_chain(inputs, *initializer, expression)
-                            || call_argument(inputs, *initializer, expression)
-                            || interpolation_operand(inputs, *initializer, expression)
-                            || string_concat_operand(inputs, *initializer, expression))
+                matches!(
+                    item.payload(),
+                    Item::Variable {
+                        kind: VariableKind::Val | VariableKind::Var,
+                        initializer,
+                        ..
+                    } if matches_value(*initializer)
+                )
             })
         }
         Ok(Statement::Expression {
             expression: statement,
-        }) => match ast.expressions().get(*statement).map(|node| node.payload()) {
-            Ok(Expression::Return {
-                value: Some(value), ..
-            }) => {
-                value_or_elvis_chain(inputs, *value, expression)
-                    || interpolation_operand(inputs, *value, expression)
-                    || string_concat_operand(inputs, *value, expression)
+        }) => {
+            let stmt_expr = ungroup_expr(inputs, *statement);
+            match ast.expressions().get(stmt_expr).map(|node| node.payload()) {
+                Ok(Expression::Return {
+                    value: Some(value), ..
+                }) => matches_value(*value),
+                Ok(Expression::Call { .. }) => call_argument(inputs, stmt_expr, expression),
+                Ok(Expression::Assignment {
+                    target,
+                    operator: lang_frontend::parser::AssignmentOperator::Assign,
+                    value,
+                    ..
+                }) if ast
+                    .expressions()
+                    .get(*target)
+                    .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
+                {
+                    matches_value(*value)
+                }
+                Ok(Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch,
+                    ..
+                }) => {
+                    condition_value(inputs, *condition, expression)
+                        || top_level_value(inputs, *then_branch, expression)
+                        || else_branch
+                            .is_some_and(|branch| statement_value(inputs, branch, expression))
+                }
+                // Only a subject-less `when` searches entry bodies: a subject may keep a
+                // loan or payload view open across the entries. The subject expression itself
+                // runs before any entry, with no pending loans of its own.
+                Ok(Expression::When {
+                    subject, entries, ..
+                }) => {
+                    subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                        || (subject.is_none()
+                            && entries
+                                .iter()
+                                .any(|entry| top_level_value(inputs, entry.body, expression)))
+                }
+                _ => false,
             }
-            Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
-            Ok(Expression::Assignment {
-                target,
-                operator: lang_frontend::parser::AssignmentOperator::Assign,
-                value,
-                ..
-            }) if ast
-                .expressions()
-                .get(*target)
-                .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
-            {
-                *value == expression
-                    || call_argument(inputs, *value, expression)
-                    || interpolation_operand(inputs, *value, expression)
-                    || string_concat_operand(inputs, *value, expression)
-            }
-            Ok(Expression::If {
-                condition,
-                then_branch,
-                else_branch,
-                ..
-            }) => {
-                condition_value(inputs, *condition, expression)
-                    || top_level_value(inputs, *then_branch, expression)
-                    || else_branch.is_some_and(|branch| statement_value(inputs, branch, expression))
-            }
-            // Only a subject-less `when` searches entry bodies: a subject may keep a
-            // loan or payload view open across the entries. The subject expression itself
-            // runs before any entry, with no pending loans of its own.
-            Ok(Expression::When {
-                subject, entries, ..
-            }) => {
-                subject.is_some_and(|subject| condition_value(inputs, subject, expression))
-                    || (subject.is_none()
-                        && entries
-                            .iter()
-                            .any(|entry| top_level_value(inputs, entry.body, expression)))
-            }
-            _ => false,
-        },
+        }
         _ => false,
     }
 }
@@ -170,24 +180,22 @@ fn control_branch_value(
     expression: ExpressionId,
 ) -> bool {
     let ast = inputs.parsed.ast();
+    let matches_tail = |value: ExpressionId| {
+        let inner = ungroup_expr(inputs, value);
+        inner == expression
+            || call_argument(inputs, inner, expression)
+            || expr_body_position(inputs, inner, expression)
+    };
     match ast.statements().get(branch).map(|node| node.payload()) {
         Ok(Statement::ControlBody { elements } | Statement::Block { elements }) => {
             elements.last().is_some_and(|last| {
                 match ast.statements().get(*last).map(|n| n.payload()) {
-                    Ok(Statement::Expression { expression: value }) => {
-                        *value == expression
-                            || call_argument(inputs, *value, expression)
-                            || expr_body_position(inputs, *value, expression)
-                    }
+                    Ok(Statement::Expression { expression: value }) => matches_tail(*value),
                     _ => false,
                 }
             })
         }
-        Ok(Statement::Expression { expression: value }) => {
-            *value == expression
-                || call_argument(inputs, *value, expression)
-                || expr_body_position(inputs, *value, expression)
-        }
+        Ok(Statement::Expression { expression: value }) => matches_tail(*value),
         _ => false,
     }
 }
@@ -270,6 +278,7 @@ pub(super) fn call_argument(
 ) -> bool {
     let ast = inputs.parsed.ast();
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let call = ungroup_expr(inputs, call);
     let Ok(Expression::Call { arguments, .. }) =
         ast.expressions().get(call).map(|node| node.payload())
     else {
@@ -281,9 +290,10 @@ pub(super) fn call_argument(
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
     let Some(position) = arguments.iter().position(|actual| {
-        actual.value == expression
-            || call_argument(inputs, actual.value, expression)
-            || interpolation_operand(inputs, actual.value, expression)
+        let value = ungroup_expr(inputs, actual.value);
+        value == expression
+            || call_argument(inputs, value, expression)
+            || interpolation_operand(inputs, value, expression)
     }) else {
         return false;
     };
@@ -331,6 +341,7 @@ pub(super) fn interpolation_operand(
     expression: ExpressionId,
 ) -> bool {
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let expr = ungroup_expr(inputs, expr);
     let Some(parts) = inputs.typed.interpolation_plan(at(expr)) else {
         return false;
     };
@@ -338,7 +349,7 @@ pub(super) fn interpolation_operand(
         UnitInterpolationPart::Format { operand, .. }
             if operand.source_unit() == inputs.source_unit =>
         {
-            let target = operand.expression();
+            let target = ungroup_expr(inputs, operand.expression());
             target == expression
                 || call_argument(inputs, target, expression)
                 || interpolation_operand(inputs, target, expression)
@@ -751,18 +762,16 @@ pub(super) fn copyable_construction_fallback(
     }
 }
 
-fn pure_copyable_read(inputs: &RefineInputs<'_>, mut expr: ExpressionId, depth: usize) -> bool {
+fn pure_copyable_read(inputs: &RefineInputs<'_>, expr: ExpressionId, depth: usize) -> bool {
     if depth > 16 {
         return false;
     }
     let ast = inputs.parsed.ast();
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    for _ in 0..64 {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            _ => break,
-        }
-    }
+    let Ok(expr) = crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span)
+    else {
+        return false;
+    };
     let Some(ty) = inputs
         .typed
         .expression_type(at(expr))
@@ -903,13 +912,13 @@ pub(super) fn result_propagation_fallback(
         return false;
     }
     let ast = inputs.parsed.ast();
-    let mut root = operand.expression();
-    for _ in 0..64 {
-        match ast.expressions().get(root).ok().map(|n| n.payload()) {
-            Some(Expression::Group { expression, .. }) => root = *expression,
-            _ => break,
-        }
-    }
+    let Ok(root) = crate::ssa::borrow_result_support::ungroup(
+        inputs.parsed,
+        operand.expression(),
+        inputs.span,
+    ) else {
+        return false;
+    };
     let root_id = UnitExpressionId::new(inputs.source_unit, root);
     match ast.expressions().get(root).ok().map(|n| n.payload()) {
         Some(Expression::Name | Expression::Literal(_)) => true,

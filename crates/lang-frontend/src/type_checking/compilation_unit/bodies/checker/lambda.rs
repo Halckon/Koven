@@ -386,7 +386,10 @@ impl BodyChecker<'_> {
         self.current_return_span = return_span;
         self.callable_loop_bases.push(self.loop_depth);
         let body_diagnostics = self.diagnostics.len();
+        // An outer Borrow formal is not an actual incoming parameter of this lambda.
+        let previous_map_formals = std::mem::take(&mut self.shared_map_when_formals);
         let result = self.check_lambda_value_body(source, body, expected, return_span, return_type);
+        self.shared_map_when_formals = previous_map_formals;
         if let (Some(origin), Ok(checked)) = (writeback_origin, &result)
             && !self.is_error(checked.ty)
         {

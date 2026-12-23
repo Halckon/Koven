@@ -385,4 +385,145 @@ theorem validStep_irrefl (W : Nat) (cfg : List (Option (List SlotVal))) :
   intro ⟨_, _, _, _, _, hne⟩
   exact hne rfl
 
+-- ============================================================================
+-- Theorem 10–13: `ownership::prior_move::Entry` lattice & 3*B termination bound
+-- ============================================================================
+
+/-- Prior-move path state (`ownership::prior_move::State`). -/
+inductive PriorState where
+  | available
+  | moved (site : Nat × Nat)
+  | unknown
+  deriving DecidableEq, Repr
+
+/-- Per-block entry table (`ownership::prior_move::Entry`). -/
+structure PriorEntry where
+  available : Bool := false
+  unavailable : Option PriorState := none
+  deriving DecidableEq, Repr
+
+/-- Admits a state into `PriorEntry`, returning `(updatedEntry, emittedState)`. -/
+def admitPrior (e : PriorEntry) (s : PriorState) : PriorEntry × Option PriorState :=
+  match s with
+  | .available =>
+      if e.available then (e, none)
+      else ({ e with available := true }, some .available)
+  | u =>
+      match e.unavailable with
+      | none => ({ e with unavailable := some u }, some u)
+      | some prev =>
+          if prev == u || prev == .unknown then (e, none)
+          else ({ e with unavailable := some .unknown }, some .unknown)
+
+/-- Potential of a `PriorEntry` (at most 3: 1 for `available` + 2 for `unavailable`). -/
+def priorEntryPot (e : PriorEntry) : Nat :=
+  (if e.available then 0 else 1) +
+  match e.unavailable with
+  | none => 2
+  | some .unknown => 0
+  | some _ => 1
+
+theorem priorMove_admit_available_idem (e : PriorEntry) :
+    let e1 := (admitPrior e .available).1
+    admitPrior e1 .available = (e1, none) := by
+  cases e with
+  | mk avail unavail =>
+    cases avail <;> simp [admitPrior]
+
+theorem priorMove_admit_unknown_absorbing (e : PriorEntry) (s : PriorState)
+    (hu : e.unavailable = some .unknown) (hnot : s ≠ .available) :
+    admitPrior e s = (e, none) := by
+  cases e with
+  | mk avail unavail =>
+    simp only at hu
+    subst hu
+    cases s with
+    | available => exact absurd rfl hnot
+    | moved site => simp [admitPrior]
+    | unknown => simp [admitPrior]
+
+theorem priorMove_admit_comm (e : PriorEntry) (s1 s2 : PriorState) :
+    (admitPrior (admitPrior e s1).1 s2).1 = (admitPrior (admitPrior e s2).1 s1).1 := by
+  cases e with
+  | mk avail unavail =>
+    cases unavail with
+    | none =>
+      cases s1 with
+      | available =>
+        cases s2 <;> cases avail <;> simp [admitPrior]
+      | moved p1 =>
+        cases s2 with
+        | available => cases avail <;> simp [admitPrior]
+        | moved p2 =>
+          by_cases h : p1 = p2
+          · subst h; simp [admitPrior]
+          · have hne : p2 ≠ p1 := Ne.symm h
+            simp [admitPrior, h, hne]
+        | unknown => simp [admitPrior]
+      | unknown =>
+        cases s2 <;> cases avail <;> simp [admitPrior]
+    | some prev =>
+      cases prev with
+      | available =>
+        cases s1 with
+        | available => cases s2 <;> cases avail <;> simp [admitPrior]
+        | moved p1 => cases s2 <;> cases avail <;> simp [admitPrior]
+        | unknown => cases s2 <;> cases avail <;> simp [admitPrior]
+      | moved p0 =>
+        cases s1 with
+        | available =>
+          cases s2 with
+          | available => cases avail <;> simp [admitPrior]
+          | moved p2 =>
+            by_cases h : p0 = p2 <;> cases avail <;> simp_all [admitPrior]
+          | unknown => cases avail <;> simp [admitPrior]
+        | moved p1 =>
+          cases s2 with
+          | available =>
+            by_cases h : p0 = p1 <;> cases avail <;> simp_all [admitPrior]
+          | moved p2 =>
+            by_cases h1 : p0 = p1 <;> by_cases h2 : p0 = p2 <;> simp_all [admitPrior]
+          | unknown =>
+            by_cases h1 : p0 = p1 <;> simp_all [admitPrior]
+        | unknown =>
+          cases s2 with
+          | available => cases avail <;> simp [admitPrior]
+          | moved p2 =>
+            by_cases h2 : p0 = p2 <;> simp_all [admitPrior]
+          | unknown => simp [admitPrior]
+      | unknown =>
+        cases s1 <;> cases s2 <;> cases avail <;> simp [admitPrior]
+
+theorem priorMove_admit_pot_strict_decrease (e : PriorEntry) (s out : PriorState)
+    (h : (admitPrior e s).2 = some out) :
+    priorEntryPot (admitPrior e s).1 < priorEntryPot e := by
+  cases e with
+  | mk avail unavail =>
+    cases s with
+    | available =>
+      cases avail
+      · simp [admitPrior, priorEntryPot]
+      · simp [admitPrior] at h
+    | moved p =>
+      cases unavail with
+      | none =>
+        cases avail <;> simp [admitPrior, priorEntryPot]
+      | some prev =>
+        cases prev with
+        | available => cases avail <;> simp [admitPrior, priorEntryPot]
+        | moved p0 =>
+          by_cases heq : p0 = p
+          · subst heq; simp [admitPrior] at h
+          · cases avail <;> simp [admitPrior, priorEntryPot, heq]
+        | unknown => simp [admitPrior] at h
+    | unknown =>
+      cases unavail with
+      | none =>
+        cases avail <;> simp [admitPrior, priorEntryPot]
+      | some prev =>
+        cases prev with
+        | available => cases avail <;> simp [admitPrior, priorEntryPot]
+        | moved p0 => cases avail <;> simp [admitPrior, priorEntryPot]
+        | unknown => simp [admitPrior] at h
+
 end V2CfgWorklistTermination

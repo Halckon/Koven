@@ -107,3 +107,148 @@ fn graph_local_root_capability_and_replaceability_contract() {
         }
     }
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn graph_edge_successors_deduplicates_identical_branch_targets() {
+    use crate::input::Edge;
+
+    let a: usize = kani::any();
+    let b: usize = kani::any();
+
+    let mut ret = Edge::Return.successors();
+    assert_eq!(ret.next(), None);
+
+    let mut goto = Edge::Goto(a).successors();
+    assert_eq!(goto.next(), Some(a));
+    assert_eq!(goto.next(), None);
+
+    let mut branch = Edge::Branch(a, b).successors();
+    assert_eq!(branch.next(), Some(a));
+    if a == b {
+        assert_eq!(branch.next(), None);
+    } else {
+        assert_eq!(branch.next(), Some(b));
+        assert_eq!(branch.next(), None);
+    }
+}
+
+#[kani::proof]
+fn graph_validate_write_exact_target_and_span_contract() {
+    use super::validate_write;
+    use crate::input::{ElementIndex, Input};
+
+    let root_ty = any_type_class();
+    let has_field: bool = kani::any();
+    let field_owner_matches: bool = kani::any();
+    let has_element: bool = kani::any();
+    let receiver: bool = kani::any();
+    let span_ok: bool = kani::any();
+
+    let input = Input {
+        source_len: 10,
+        types: vec![root_ty, TypeClass::Copyable],
+        locals: vec![Local {
+            ty: 0,
+            mutable: true,
+            scoped: false,
+            root: Root::Owned,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+
+    let stmt_span = Span { start: 1, end: 8 };
+    let place_span = if span_ok {
+        Span { start: 2, end: 5 }
+    } else {
+        Span { start: 5, end: 9 }
+    };
+    let place = Argument {
+        local: 0,
+        span: place_span,
+        field: has_field.then_some(FieldPlace {
+            field: Field {
+                owner: usize::from(!field_owner_matches),
+                ty: 1,
+                span: Span { start: 0, end: 1 },
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: has_element.then_some(ElementIndex::Unknown),
+        receiver,
+        name: None,
+    };
+
+    let expected_ok = span_ok
+        && !receiver
+        && (!has_field || field_owner_matches)
+        && if has_element {
+            root_ty != TypeClass::Copyable
+        } else if has_field {
+            true
+        } else {
+            root_ty == TypeClass::Copyable
+        };
+
+    assert_eq!(
+        validate_write(&input, place, stmt_span).is_ok(),
+        expected_ok
+    );
+}
+
+#[kani::proof]
+fn graph_validate_component_exact_owner_and_flag_contract() {
+    use super::validate_component;
+    use crate::input::{ElementIndex, Input};
+
+    let local_valid: bool = kani::any();
+    let has_field: bool = kani::any();
+    let field_owner_matches: bool = kani::any();
+    let has_element: bool = kani::any();
+    let receiver: bool = kani::any();
+    let span_ok: bool = kani::any();
+
+    let input = Input {
+        source_len: 10,
+        types: vec![TypeClass::PureMoveOnly, TypeClass::PureMoveOnly],
+        locals: vec![Local {
+            ty: 0,
+            mutable: true,
+            scoped: false,
+            root: Root::Owned,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+
+    let stmt_span = Span { start: 1, end: 8 };
+    let place = Argument {
+        local: usize::from(!local_valid),
+        span: if span_ok {
+            Span { start: 2, end: 5 }
+        } else {
+            Span { start: 4, end: 4 }
+        },
+        field: has_field.then_some(FieldPlace {
+            field: Field {
+                owner: usize::from(!field_owner_matches),
+                ty: 1,
+                span: Span { start: 0, end: 1 },
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: has_element.then_some(ElementIndex::Unknown),
+        receiver,
+        name: None,
+    };
+
+    let expected_ok =
+        local_valid && (!has_field || field_owner_matches) && !has_element && !receiver && span_ok;
+    assert_eq!(
+        validate_component(&input, place, stmt_span).is_ok(),
+        expected_ok
+    );
+}

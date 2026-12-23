@@ -754,6 +754,14 @@ impl Builder<'_, '_> {
                 left_type,
                 self.expression_type(right)?,
             )
+            .or_else(|| {
+                let right_type = self.expression_type(right).ok()?;
+                crate::ssa::refine::value_equality::ValueEquality::move_value_class(
+                    self.inputs,
+                    left_type,
+                    right_type,
+                )
+            })
         {
             return self.nominal_equality(expression, left, operator, right, plan, span);
         }

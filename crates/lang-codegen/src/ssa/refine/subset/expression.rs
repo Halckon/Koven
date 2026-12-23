@@ -672,9 +672,15 @@ impl Checker<'_, '_> {
         let admitted = match self.inputs.builtin_display(target, ty) {
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
-                    || (self.inputs.interpolated_class_string_field(operand)
+                    || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
+                        && self.inputs.interpolated_class_string_field(operand)
                         && (self.field_loan_receiver(expression, true) == Some(ty)
                             || self.interpolated_value_class_string_field(expression, ty)))
+                    || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
+                        && self
+                            .inputs
+                            .interpolated_owned_enum_string_payload(operand)
+                            .is_some_and(|field| self.borrowed_enum_payload(field) == Some(true)))
                     || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
                         && self
                             .inputs
@@ -907,6 +913,13 @@ impl Checker<'_, '_> {
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self.expression_type(right).is_some_and(|right| {
                 super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
+                    .or_else(|| {
+                        super::super::value_equality::ValueEquality::move_value_class(
+                            self.inputs,
+                            operand,
+                            right,
+                        )
+                    })
                     .is_some()
             })
         {

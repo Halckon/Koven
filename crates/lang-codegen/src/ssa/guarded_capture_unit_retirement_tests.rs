@@ -3,6 +3,10 @@
 mod callable_slots;
 #[path = "guarded_capture_unit_retirement_tests/callback_prefix.rs"]
 mod callback_prefix;
+#[path = "guarded_capture_unit_retirement_tests/cb01_diagnostic.rs"]
+mod cb01_diagnostic;
+#[path = "guarded_capture_unit_retirement_tests/cb01_retained.rs"]
+mod cb01_retained;
 #[path = "guarded_capture_unit_retirement_tests/computed_callee.rs"]
 mod computed_callee;
 #[path = "guarded_capture_unit_retirement_tests/conditional_alias.rs"]

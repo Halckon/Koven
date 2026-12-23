@@ -1,0 +1,386 @@
+//! A narrow outer-local invariant observed on real planner edges.
+//! No cleanup authority until a complete original lexical row is sealed.
+use super::*;
+use crate::ownership_checking::mixed_loop_cleanup::MixedLoopOuterPending;
+
+#[cfg(test)]
+mod break_diagnostic;
+
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Probe {
+    outer: ResourceBirth,
+    carrier: ResourceBirth,
+    function_body: StatementId,
+    statement: StatementId,
+    body: StatementId,
+    condition: UnitExpressionId,
+    control: UnitExpressionId,
+    guard: GuardedTransfer,
+    entry: Option<OwnedValue>,
+    split: Option<PartialResourceEdges>,
+    transfer_seen: bool,
+    natural: bool,
+    refused: bool,
+    #[cfg(test)]
+    break_diagnostic: Option<break_diagnostic::Evidence>,
+}
+
+impl Probe {
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn checked(
+        checker: &Checker<'_>,
+        outer: UnitSymbolId,
+        carrier: UnitSymbolId,
+    ) -> Option<Self> {
+        let ast = checker.parsed.ast();
+        let mut candidates = checker.parsed.roots().iter().filter_map(|item| {
+            let Item::Function {
+                form:
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Block(scope),
+                        ..
+                    },
+                extension_receiver: None,
+                type_parameters,
+                ..
+            } = ast.items().get(*item).ok()?.payload()
+            else {
+                return None;
+            };
+            if !type_parameters.is_empty() {
+                return None;
+            }
+            let Statement::Block { elements } = ast.statements().get(*scope).ok()?.payload() else {
+                return None;
+            };
+            let mut births = elements.iter().filter_map(|stmt| {
+                let birth = typed_resource_birth(checker, *stmt)?;
+                (birth.0 == outer).then_some(birth)
+            });
+            let original = births.next()?;
+            if births.next().is_some() {
+                return None;
+            }
+            let mut loops = elements.iter().filter_map(|stmt| {
+                let Statement::While {
+                    condition, body, ..
+                } = ast.statements().get(*stmt).ok()?.payload()
+                else {
+                    return None;
+                };
+                Some((*stmt, *condition, *body))
+            });
+            let (statement, condition, body) = loops.next()?;
+            if loops.next().is_some() {
+                return None;
+            }
+            let row = ast.statements().get(statement).ok()?;
+            if original.3.source_id() != row.span().source_id()
+                || original.3.end() >= row.span().start()
+                || checker.ordinary_condition_outcomes(condition) != (true, true)
+                || checker
+                    .references_by_span
+                    .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
+                    .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == outer)
+            {
+                return None;
+            }
+            let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+                return None;
+            };
+            let [first, second, rest @ ..] = elements.as_slice() else {
+                return None;
+            };
+            let fresh = typed_resource_birth(checker, *first)?;
+            if fresh.0 != carrier || carrier == outer || !ordered_resource_births([original, fresh])
+            {
+                return None;
+            }
+            let expression = |stmt| {
+                let Statement::Expression { expression } =
+                    ast.statements().get(stmt).ok()?.payload()
+                else {
+                    return None;
+                };
+                Some(*expression)
+            };
+            let control = checker.unit_expression(expression(*second)?);
+            let tail = rest
+                .iter()
+                .copied()
+                .map(expression)
+                .collect::<Option<Vec<_>>>()?;
+            let guard = guard::expected(checker, &tail, carrier)?;
+            if !matches!(guard.role, TransferExit::Continue | TransferExit::Break) {
+                return None;
+            }
+            Some(Self {
+                outer: original,
+                carrier: fresh,
+                function_body: *scope,
+                statement,
+                body,
+                condition: checker.unit_expression(condition),
+                control,
+                guard,
+                entry: None,
+                split: None,
+                transfer_seen: false,
+                natural: false,
+                refused: false,
+                #[cfg(test)]
+                break_diagnostic: None,
+            })
+        });
+        let probe = candidates.next()?;
+        candidates.next().is_none().then_some(probe)
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn begin(
+        &mut self,
+        statement: StatementId,
+        body: StatementId,
+        scope: usize,
+        state: &ValueState,
+    ) {
+        if statement != self.statement {
+            return;
+        }
+        let [outer] = state.values.as_slice() else {
+            self.refused = true;
+            return;
+        };
+        if self.entry.is_some()
+            || body != self.body
+            || !settled(state)
+            || outer.symbol != self.outer.0
+            || outer.origin != self.outer.3
+            || outer.declaration != self.outer.3
+            || outer.scope_depth != scope
+        {
+            self.refused = true;
+            return;
+        }
+        self.entry = Some(outer.clone());
+    }
+
+    fn same_outer(&self, actual: &OwnedValue) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|expected| retained_callback::same_live_value(actual, expected))
+    }
+
+    fn outer_only(&self, state: &ValueState) -> bool {
+        settled(state) && matches!(state.values.as_slice(), [actual] if self.same_outer(actual))
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn split(
+        &mut self,
+        checker: &Checker<'_>,
+        control: UnitExpressionId,
+        arms: [StatementId; 2],
+        incoming: &ValueState,
+        states: &[ValueState],
+    ) {
+        if control != self.control {
+            return;
+        }
+        let checked = (|| {
+            if self.split.is_some() {
+                return None;
+            }
+            let [outer, current] = incoming.values.as_slice() else {
+                return None;
+            };
+            if !self.same_outer(outer)
+                || current.symbol != self.carrier.0
+                || current.declaration != self.carrier.3
+                || current.origin != self.carrier.3
+                || current.scope_depth != outer.scope_depth + 1
+            {
+                return None;
+            }
+            let [then, otherwise] = states else {
+                return None;
+            };
+            let moving = match (
+                then.position(self.carrier.0),
+                otherwise.position(self.carrier.0),
+            ) {
+                (None, Some(_)) => 0,
+                (Some(_), None) => 1,
+                _ => return None,
+            };
+            let call = arm_expression(checker, arms[moving])?;
+            let kept = arm_expression(checker, arms[1 - moving])?;
+            static_output(checker, kept.expression())?;
+            let edge = partial_edges(
+                checker,
+                control,
+                (arms, incoming, states),
+                call,
+                self.carrier.0,
+                None,
+            )?;
+            let [retained_outer, retained_carrier] = states[1 - moving].values.as_slice() else {
+                return None;
+            };
+            if edge.original_rank != 1
+                || edge.absent_arm != moving
+                || !self.outer_only(&states[moving])
+                || !self.same_outer(retained_outer)
+                || !retained_callback::same_live_value(current, retained_carrier)
+                || !matches!(edge.unaffected.as_slice(), [actual] if self.same_outer(actual))
+                || !retained_callback::same_live_value(&edge.retained, current)
+            {
+                return None;
+            }
+            Some(edge)
+        })();
+        if checked.is_none() {
+            self.refused = true;
+        }
+        self.split = checked;
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn transfer(
+        &mut self,
+        checker: &Checker<'_>,
+        scope: Option<UnitStatementId>,
+        (role, jump): (TransferExit, ExpressionId),
+        boundaries: &[usize],
+        state: &ValueState,
+        raw: &[PlannerDropFact],
+    ) {
+        if scope != Some(UnitStatementId::new(checker.source_unit, self.statement)) {
+            return;
+        }
+        if self.transfer_seen
+            || self.split.is_none()
+            || role != self.guard.role
+            || !matches!(role, TransferExit::Continue | TransferExit::Break)
+            || self.guard.jump != checker.unit_expression(jump)
+            || self
+                .entry
+                .as_ref()
+                .is_none_or(|outer| boundaries != [outer.scope_depth])
+            || !self.outer_only(state)
+            || !raw.is_empty()
+        {
+            self.refused = true;
+            return;
+        }
+        self.transfer_seen = true;
+    }
+
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn natural(
+        &mut self,
+        statement: StatementId,
+        reached: bool,
+        state: &ValueState,
+        raw: &[PlannerDropFact],
+    ) {
+        if statement != self.statement {
+            return;
+        }
+        if self.natural
+            || self.split.is_none()
+            || !self.transfer_seen
+            || !reached
+            || !self.outer_only(state)
+            || raw.iter().any(|row| {
+                row.target() == PlannerDropTarget::Named(self.outer.0)
+                    || row.target() == PlannerDropTarget::Named(self.carrier.0)
+                    || matches!(row.point(), PlannerDropPoint::ControlTransfer(_))
+                    || row.point() == PlannerDropPoint::AfterStatement(self.body)
+            })
+        {
+            self.refused = true;
+            return;
+        }
+        self.natural = true;
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.entry.is_some() && !self.refused
+    }
+
+    pub(super) fn split_edge(&self) -> Option<&PartialResourceEdges> {
+        (!self.refused).then_some(self.split.as_ref()).flatten()
+    }
+
+    pub(super) fn matches_natural(&self, state: &ValueState, unaffected: &[OwnedValue]) -> bool {
+        self.natural
+            && !self.refused
+            && self.outer_only(state)
+            && matches!(unaffected, [actual] if self.same_outer(actual))
+    }
+
+    // This matches the original condition-state outer owner only at the
+    // actual ordinary while exit, not a synthetic merge or a different loop.
+    pub(super) fn matches_header_exit(
+        &self,
+        statement: UnitStatementId,
+        condition: UnitExpressionId,
+        depth: usize,
+        boundaries: &[usize],
+        state: &ValueState,
+    ) -> bool {
+        self.guard.role == TransferExit::Break
+            && !self.refused
+            && self.transfer_seen
+            && self.natural
+            && self.split.is_some()
+            && statement == UnitStatementId::new(self.outer.0.source_unit(), self.statement)
+            && condition == self.condition
+            && self
+                .entry
+                .as_ref()
+                .is_some_and(|outer| outer.scope_depth == depth)
+            && boundaries.is_empty()
+            && self.outer_only(state)
+    }
+
+    pub(super) fn pending(&self) -> Option<MixedLoopOuterPending> {
+        if self.refused || !self.natural || !self.transfer_seen || self.split.is_none() {
+            return None;
+        }
+        let (symbol, formation, resource, declaration) = self.outer;
+        Some(MixedLoopOuterPending::new(
+            symbol,
+            formation,
+            declaration,
+            resource,
+            UnitStatementId::new(symbol.source_unit(), self.function_body),
+            self.entry.as_ref()?.scope_depth,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn seal(
+        &self,
+        raw: &[PlannerDropFact],
+        deferred: &[UnitOwnershipDeferredFact],
+    ) -> Option<PlannerDropFact> {
+        if self.refused
+            || !self.natural
+            || !self.transfer_seen
+            || self.split.is_none()
+            || deferred
+                != [UnitOwnershipDeferredFact::new(
+                    self.control,
+                    OwnershipDeferredReason::ResourceLifetime,
+                )]
+        {
+            return None;
+        }
+        let source = self.outer.0.source_unit();
+        let units: Vec<_> = raw
+            .iter()
+            .copied()
+            .map(|row| row.into_unit(source))
+            .collect();
+        let sealed = self.pending()?.seal(&units)?;
+        raw.iter()
+            .copied()
+            .find(|row| row.into_unit(source) == sealed.post_drop())
+    }
+}

@@ -1,4 +1,5 @@
 //! Consume a checked mixed loop once on the taken edge and once on its sibling.
+mod invariant_outer;
 use super::super::LoopFrame;
 use super::{
     Builder, LoopResourcePhase,
@@ -9,6 +10,7 @@ use crate::ssa::{
     model::{EntityType, LoanKind},
     refine::body::{BlockRef, ROp, RStmt, RTerm, Slot},
 };
+use invariant_outer::OuterState;
 use lang_frontend::{
     ast::StatementId,
     ownership_checking::{MixedLoopTransfer, UnitDropPoint, UnitDropTarget},
@@ -26,6 +28,7 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     retained_seen: bool,
     peer_drops: [Option<RetainedDropSuffix>; 2],
     peer_owners: [Option<Slot>; 2],
+    outer: OuterState,
 }
 
 enum Exit {
@@ -196,10 +199,16 @@ impl<'proof> State<'proof> {
             retained_seen: false,
             peer_drops: [None, None],
             peer_owners: [None; 2],
+            outer: OuterState::default(),
         }
     }
 
-    pub(in crate::ssa::refine::build) fn finish(&self, span: Span) -> Result<(), LoweringError> {
+    pub(in crate::ssa::refine::build) fn finish(
+        &self,
+        body: &crate::ssa::refine::body::RefinedBody,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.outer.finish(self.plan.outer.as_ref(), body, span)?;
         if self.pending.is_some()
             || self.retained_seen != self.plan.retained.is_some()
             || self.explicit.is_none()
@@ -287,7 +296,9 @@ impl Builder<'_, '_> {
         selected: &[(usize, UnitDropTarget, Span)],
     ) -> Result<(), LoweringError> {
         let receipt = self.begin_mixed_ordinary_cleanup(point, selected)?;
+        let outer = self.begin_invariant_outer_post(point, selected)?;
         self.emit_drops(selected)?;
+        self.finish_invariant_outer_post(outer)?;
         if let Some(receipt) = receipt {
             self.finish_mixed_ordinary_cleanup(receipt)?;
         }

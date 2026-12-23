@@ -199,4 +199,172 @@ theorem applyOpen_rejects_non_live (k : Nat) (st : OpenState) (h : st.outer ≠ 
   | mk outer runs fields =>
     cases outer <;> simp [applyOpen] at h ⊢
 
+-- ============================================================================
+-- Theorem 11–16: `cleanup::uniform::Slot` merge algebra & lattice height bound
+-- ============================================================================
+
+/-- Return-block cleanup slot identity (`cleanup::uniform::Slot`). -/
+inductive UniformSlot where
+  | known (res : Nat × Nat)
+  | maybeOwned (res : Nat × Nat)
+  | multiple
+  deriving DecidableEq, Repr
+
+/-- Merge a predecessor slot (`none` = empty on all paths of that predecessor). -/
+def mergeUniformSlot : UniformSlot → Option UniformSlot → UniformSlot
+  | s, some t =>
+      if s == t then s
+      else
+        match s, t with
+        | .known a, .maybeOwned b => if a == b then .maybeOwned a else .multiple
+        | .maybeOwned a, .known b => if a == b then .maybeOwned a else .multiple
+        | _, _ => .multiple
+  | .known r, none => .maybeOwned r
+  | .maybeOwned r, none => .maybeOwned r
+  | .multiple, none => .multiple
+
+/-- Lattice rank of `UniformSlot` (`0 < 1 < 2`), bounding fixpoint height by 2. -/
+def uniformSlotRank : UniformSlot → Nat
+  | .known _ => 0
+  | .maybeOwned _ => 1
+  | .multiple => 2
+
+theorem uniformSlot_merge_idem (s : UniformSlot) :
+    mergeUniformSlot s (some s) = s := by
+  cases s <;> simp [mergeUniformSlot]
+
+theorem uniformSlot_merge_multiple_absorbing (o : Option UniformSlot) :
+    mergeUniformSlot .multiple o = .multiple := by
+  cases o with
+  | none => rfl
+  | some t => cases t <;> simp [mergeUniformSlot]
+
+theorem uniformSlot_merge_comm (a b : UniformSlot) :
+    mergeUniformSlot a (some b) = mergeUniformSlot b (some a) := by
+  cases a with
+  | known r1 =>
+    cases b with
+    | known r2 =>
+      by_cases h : r1 = r2
+      · subst h; simp [mergeUniformSlot]
+      · have hne : r2 ≠ r1 := Ne.symm h
+        simp [mergeUniformSlot, h, hne]
+    | maybeOwned r2 =>
+      by_cases h : r1 = r2
+      · subst h; simp [mergeUniformSlot]
+      · have hne : r2 ≠ r1 := Ne.symm h
+        simp [mergeUniformSlot, h, hne]
+    | multiple => simp [mergeUniformSlot]
+  | maybeOwned r1 =>
+    cases b with
+    | known r2 =>
+      by_cases h : r1 = r2
+      · subst h; simp [mergeUniformSlot]
+      · have hne : r2 ≠ r1 := Ne.symm h
+        simp [mergeUniformSlot, h, hne]
+    | maybeOwned r2 =>
+      by_cases h : r1 = r2
+      · subst h; simp [mergeUniformSlot]
+      · have hne : r2 ≠ r1 := Ne.symm h
+        simp [mergeUniformSlot, h, hne]
+    | multiple => simp [mergeUniformSlot]
+  | multiple =>
+    cases b <;> simp [mergeUniformSlot]
+
+theorem uniformSlot_merge_assoc (a b c : UniformSlot) :
+    mergeUniformSlot (mergeUniformSlot a (some b)) (some c) =
+      mergeUniformSlot a (some (mergeUniformSlot b (some c))) := by
+  cases a with
+  | known r1 =>
+    cases b with
+    | known r2 =>
+      cases c with
+      | known r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | maybeOwned r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | multiple =>
+        by_cases h12 : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | maybeOwned r2 =>
+      cases c with
+      | known r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | maybeOwned r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | multiple =>
+        by_cases h12 : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | multiple =>
+      cases c <;> simp [mergeUniformSlot]
+  | maybeOwned r1 =>
+    cases b with
+    | known r2 =>
+      cases c with
+      | known r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | maybeOwned r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | multiple =>
+        by_cases h12 : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | maybeOwned r2 =>
+      cases c with
+      | known r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | maybeOwned r3 =>
+        by_cases h12 : r1 = r2 <;> by_cases h23 : r2 = r3 <;> simp_all [mergeUniformSlot]
+      | multiple =>
+        by_cases h12 : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | multiple =>
+      cases c <;> simp [mergeUniformSlot]
+  | multiple =>
+    cases b <;> cases c <;> simp [mergeUniformSlot]
+
+theorem uniformSlot_merge_none_comm (a b : UniformSlot) :
+    mergeUniformSlot (mergeUniformSlot a none) (some b) =
+      mergeUniformSlot (mergeUniformSlot a (some b)) none := by
+  cases a with
+  | known r1 =>
+    cases b with
+    | known r2 =>
+      by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | maybeOwned r2 =>
+      by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | multiple => simp [mergeUniformSlot]
+  | maybeOwned r1 =>
+    cases b with
+    | known r2 =>
+      by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | maybeOwned r2 =>
+      by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot]
+    | multiple => simp [mergeUniformSlot]
+  | multiple =>
+    cases b <;> simp [mergeUniformSlot]
+
+theorem uniformSlot_rank_strict_on_change (s : UniformSlot) (o : Option UniformSlot)
+    (hne : mergeUniformSlot s o ≠ s) :
+    uniformSlotRank s < uniformSlotRank (mergeUniformSlot s o) := by
+  cases o with
+  | none =>
+    cases s with
+    | known r => simp [mergeUniformSlot, uniformSlotRank]
+    | maybeOwned r => simp [mergeUniformSlot] at hne
+    | multiple => simp [mergeUniformSlot] at hne
+  | some t =>
+    cases s with
+    | known r1 =>
+      cases t with
+      | known r2 =>
+        by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot, uniformSlotRank]
+      | maybeOwned r2 =>
+        by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot, uniformSlotRank]
+      | multiple => simp [mergeUniformSlot, uniformSlotRank]
+    | maybeOwned r1 =>
+      cases t with
+      | known r2 =>
+        by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot, uniformSlotRank]
+      | maybeOwned r2 =>
+        by_cases h : r1 = r2 <;> simp_all [mergeUniformSlot, uniformSlotRank]
+      | multiple => simp [mergeUniformSlot, uniformSlotRank]
+    | multiple =>
+      cases t <;> simp [mergeUniformSlot] at hne
+
 end V2Kb1DropObligation

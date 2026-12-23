@@ -97,3 +97,144 @@ fn loop_order_reinitialized_exact_single_following_stmt() {
     // 最后一条语句之后没有任何语句，必返回 false。
     assert!(!reinitialized(&input, 0, 1, queried));
 }
+
+/// 证明 `natural_loop` 对任意 4 块单回边图满足：
+/// 1. `header` 与 `source` 恒属于自然循环；
+/// 2. 仅指向 `header` 的外部前驱块（preheader，不经非 `header` 路径到达 `source`）绝不被纳入自然循环。
+#[kani::proof]
+#[kani::unwind(8)]
+fn loop_order_natural_loop_contains_header_and_source_and_excludes_preheader() {
+    use super::natural_loop;
+
+    // 4 块图：0 = preheader (仅连向 1 = header)，1 = header，2 = body，3 = optional latch。
+    let use_latch: bool = kani::any();
+    let preds: Vec<Vec<usize>> = if use_latch {
+        vec![
+            vec![],     // 0: preheader，无前驱
+            vec![0, 3], // 1: header，前驱为 preheader(0) 与回边源 latch(3)
+            vec![1],    // 2: body，前驱为 header(1)
+            vec![2],    // 3: latch，前驱为 body(2)
+        ]
+    } else {
+        vec![
+            vec![],     // 0: preheader
+            vec![0, 2], // 1: header，回边源为 body(2)
+            vec![1],    // 2: body
+            vec![1],    // 3: exit，不在回边可达前驱内
+        ]
+    };
+    let source = if use_latch { 3 } else { 2 };
+    let inside = natural_loop(&preds, source, 1);
+
+    assert!(!inside[0]); // preheader 绝不在自然循环内
+    assert!(inside[1]); // header 恒在自然循环内
+    assert!(inside[2]); // body 恒在自然循环内
+    assert_eq!(inside[3], use_latch); // latch 仅在作为回边源时属于自然循环
+}
+
+/// 证明 `quiet_exits` 仅对位于 `quiet` 且循环体入口 `body` 拥有唯一条件前驱的循环头给出正常出口：
+/// - `header` 不在 `quiet` 时返回空；
+/// - `header` 在 `quiet` 且条件块分支为 `(body, exit)` 或 `(exit, body)` 时精确返回 `[(header, Some(exit))]`；
+/// - 条件块为无出口 `Edge::Goto(body)`（无限 `loop`）时返回 `[(header, None)]`。
+#[kani::proof]
+#[kani::unwind(6)]
+fn loop_order_quiet_exits_exact_single_condition_predecessor_contract() {
+    use super::quiet_exits;
+
+    let is_quiet: bool = kani::any();
+    let has_exit: bool = kani::any();
+    let swap_arms: bool = kani::any();
+    let span = dummy_span();
+
+    let cond_edge = if !has_exit {
+        Edge::Goto(2)
+    } else if swap_arms {
+        Edge::Branch(3, 2)
+    } else {
+        Edge::Branch(2, 3)
+    };
+
+    // 0 -> 1 (header/cond), 1 -> cond_edge, 2 -> 1 (body backedge), 3 -> Return (exit)
+    let input = Input {
+        source_len: 4,
+        types: vec![],
+        locals: vec![],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![
+            Block {
+                statements: vec![],
+                edge: Edge::Goto(1),
+                span,
+            },
+            Block {
+                statements: vec![],
+                edge: cond_edge,
+                span,
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Goto(1),
+                span,
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Return,
+                span,
+            },
+        ],
+    };
+
+    let preds = [vec![], vec![0, 2], vec![1], vec![1]];
+    let quiet: &[usize] = if is_quiet { &[1] } else { &[] };
+    let exits = quiet_exits(&input, quiet, &[(1, 2)], &preds);
+
+    if !is_quiet {
+        assert!(exits.is_empty());
+    } else if has_exit {
+        assert_eq!(exits, vec![(1, Some(3))]);
+    } else {
+        assert_eq!(exits, vec![(1, None)]);
+    }
+}
+
+/// 证明嵌套自然循环的包含关系：在 5 块嵌套循环图（`0 -> 1(outer) -> 2(inner) -> 3(inner_body) -> 2`，
+/// `2 -> 4(outer_latch) -> 1`，可选 `3 -> 4` 跳出内层回外层）中，内层自然循环恒为外层自然循环的真子集，
+/// 且外层 preheader `0` 恒被两者排除。
+#[kani::proof]
+#[kani::unwind(7)]
+fn loop_order_natural_loop_nested_inner_is_subset_of_outer() {
+    use super::natural_loop;
+
+    let inner_breaks_to_latch: bool = kani::any();
+    let preds: [Vec<usize>; 5] = if inner_breaks_to_latch {
+        [
+            vec![],     // 0: preheader
+            vec![0, 4], // 1: outer header
+            vec![1, 3], // 2: inner header
+            vec![2],    // 3: inner body
+            vec![2, 3], // 4: outer latch
+        ]
+    } else {
+        [
+            vec![],     // 0: preheader
+            vec![0, 4], // 1: outer header
+            vec![1, 3], // 2: inner header
+            vec![2],    // 3: inner body
+            vec![2],    // 4: outer latch
+        ]
+    };
+
+    let outer = natural_loop(&preds, 4, 1);
+    let inner = natural_loop(&preds, 3, 2);
+
+    assert!(!outer[0] && !inner[0]);
+    assert!(outer[1] && !inner[1]);
+    assert!(outer[4] && !inner[4]);
+    assert!(!inner[2] || outer[2]);
+    assert!(!inner[3] || outer[3]);
+
+    std::mem::forget(outer);
+    std::mem::forget(inner);
+    std::mem::forget(preds);
+}

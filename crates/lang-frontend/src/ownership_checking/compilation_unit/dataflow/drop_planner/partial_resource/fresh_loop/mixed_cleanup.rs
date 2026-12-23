@@ -117,6 +117,13 @@ impl AuthenticatedCleanupEdges {
         );
         let unaffected = &split.unaffected;
         let split = SplitIdentity::from(split);
+        let backedge_matches = if let Some(outer) = &watch.outer {
+            watch.peer.is_none()
+                && watch.second_peer.is_none()
+                && outer.matches_natural(backedge, unaffected)
+        } else {
+            backedge.values.is_empty() && (watch.peer.is_some() || &backedge.values == unaffected)
+        };
         if watch.ambiguous_transfer
             || !watch.saw_transfer
             || watch.expected != Some(transfer.guard)
@@ -128,8 +135,7 @@ impl AuthenticatedCleanupEdges {
             || !transfer.settled_without_owner
             || transfer.ordinary_root_drops != 0
             || !settled(backedge)
-            || !backedge.values.is_empty()
-            || (watch.peer.is_none() && &backedge.values != unaffected)
+            || !backedge_matches
             || body_facts.iter().any(|fact| {
                 fact.target() == PlannerDropTarget::Named(watch.root)
                     || matches!(
@@ -198,7 +204,7 @@ impl PendingCleanupPair {
         };
         // Carry the real planner rows in their existing sequence; the inserted
         // carrier cleanup itself is still an obligation, not a UnitDropFact.
-        let actions = [self.natural.ordinary, self.explicit.ordinary].map(|facts| {
+        let actions: [Vec<_>; 2] = [self.natural.ordinary, self.explicit.ordinary].map(|facts| {
             facts
                 .into_iter()
                 .map(|fact| fact.into_unit(source))
@@ -237,6 +243,19 @@ impl PendingCleanupPair {
             (None, None, false) | (None, Some(_), true) => None,
             _ => return None,
         };
+        let outer_pending = if let Some(outer) = &watch.outer {
+            if ordered_peer.is_some()
+                || self.same_round_peers.is_some()
+                || watch.callback_retained
+                || !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                || actions.iter().any(|rows| !rows.is_empty())
+            {
+                return None;
+            }
+            Some(outer.pending()?)
+        } else {
+            None
+        };
         Some((
             UnitOwnershipDeferredFact::new(
                 watch.control,
@@ -263,6 +282,8 @@ impl PendingCleanupPair {
                 actions,
                 ordered_peer,
                 same_round_peers: self.same_round_peers,
+                outer_pending,
+                invariant_outer: None,
                 retained_callback: if watch.callback_retained {
                     Some(watch.callback.as_ref()?.receipt.clone())
                 } else {

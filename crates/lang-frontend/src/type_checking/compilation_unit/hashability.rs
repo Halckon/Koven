@@ -258,6 +258,12 @@ pub(super) fn is_hashable_type<'a>(
 ) -> bool {
     match types.get(ty) {
         Some(UnitTypeKind::Builtin(builtin)) => builtin.has_hashable_implementation(),
+        Some(UnitTypeKind::Nullable(inner)) => {
+            matches!(
+                types.get(*inner),
+                Some(UnitTypeKind::Builtin(BuiltinType::Int))
+            )
+        }
         Some(UnitTypeKind::TypeParameter(parameter)) => has_bound(*parameter),
         _ => supports_structural_capability(types, ty, nominal, copyability, Capability::Hashable),
     }
@@ -365,12 +371,19 @@ fn supports_structural_capability<'a>(
                 let Some(descriptor) = nominal(*declaration) else {
                     return false;
                 };
+                let is_enum_value_class = context == PayloadContext::Enum
+                    && !*is_root
+                    && *copyable_equality
+                    && descriptor.kind() == NominalKind::ValueClass;
                 let can_expand = context == PayloadContext::ValueClass
-                    || (context == PayloadContext::Enum && *is_root);
+                    || (context == PayloadContext::Enum && *is_root)
+                    || is_enum_value_class;
                 if !can_expand {
                     return false;
                 }
-                let expected_kind = if context == PayloadContext::Enum
+                let expected_kind = if is_enum_value_class {
+                    NominalKind::ValueClass
+                } else if context == PayloadContext::Enum
                     || descriptor.kind() == NominalKind::EnumClass && *copyable_equality
                 {
                     NominalKind::EnumClass
@@ -396,6 +409,7 @@ fn supports_structural_capability<'a>(
                 };
                 if expected_kind == NominalKind::EnumClass {
                     let mut expanded = BTreeSet::new();
+                    let mut pending_values = Vec::new();
                     if !layout_components(descriptor).all(|template| {
                         resolve_type(template).is_some_and(|actual| {
                             scalar_payload(actual)
@@ -436,14 +450,56 @@ fn supports_structural_capability<'a>(
                                         || matches!(
                                             types.get(actual),
                                             Some(UnitTypeKind::Builtin(b))
-                                                if floating(*b) || *b == BuiltinType::Unit
-                                        )))
+                                                if floating(*b)
+                                                    || matches!(
+                                                        b,
+                                                        BuiltinType::Unit
+                                                            | BuiltinType::IntRange
+                                                            | BuiltinType::LongRange
+                                                    )
+                                        )
+                                        || matches!(
+                                            types.get(actual),
+                                            Some(UnitTypeKind::Nullable(inner))
+                                                if matches!(
+                                                    types.get(*inner),
+                                                    Some(UnitTypeKind::Builtin(
+                                                        BuiltinType::IntRange
+                                                            | BuiltinType::LongRange
+                                                    ))
+                                                )
+                                        )
+                                        || match types.get(actual) {
+                                            Some(UnitTypeKind::Nominal {
+                                                declaration: nested_decl,
+                                                arguments: nested_args,
+                                            }) if value_payload(actual) => {
+                                                pending_values.push(if nested_args.is_empty() {
+                                                    WorkItem::Type(actual)
+                                                } else {
+                                                    WorkItem::Nominal(
+                                                        *nested_decl,
+                                                        nested_args.clone(),
+                                                        false,
+                                                    )
+                                                });
+                                                true
+                                            }
+                                            Some(UnitTypeKind::Nullable(inner))
+                                                if value_payload(*inner) =>
+                                            {
+                                                pending_values.push(WorkItem::Type(*inner));
+                                                true
+                                            }
+                                            _ => false,
+                                        }))
                                 || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })
                     }) {
                         return false;
                     }
+                    fields.extend(pending_values.into_iter().map(|item| (item, context)));
                     continue;
                 }
                 for field in descriptor.fields() {
@@ -499,7 +555,13 @@ fn supports_structural_capability<'a>(
                     PayloadContext::EmbeddedEnum => {
                         enum_scalar(*builtin)
                             || (*copyable_equality
-                                && (floating(*builtin) || *builtin == BuiltinType::Unit))
+                                && (floating(*builtin)
+                                    || matches!(
+                                        builtin,
+                                        BuiltinType::Unit
+                                            | BuiltinType::IntRange
+                                            | BuiltinType::LongRange
+                                    )))
                     }
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()
@@ -534,10 +596,18 @@ fn supports_structural_capability<'a>(
                 }
                 match types.get(*inner) {
                     Some(UnitTypeKind::Builtin(builtin))
-                        if enum_scalar(*builtin) || floating(*builtin) => {}
+                        if enum_scalar(*builtin)
+                            || floating(*builtin)
+                            || matches!(
+                                builtin,
+                                BuiltinType::IntRange | BuiltinType::LongRange
+                            ) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
-                    Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
+                    Some(UnitTypeKind::Nominal { .. })
+                        if context == PayloadContext::ValueClass
+                            || (context == PayloadContext::Enum && value_payload(*inner)) =>
+                    {
                         fields.push((WorkItem::Type(*inner), context))
                     }
                     _ => return false,
@@ -566,32 +636,51 @@ fn supports_structural_capability<'a>(
                         if embedded && !*copyable_equality {
                             return false;
                         }
-                        if !descriptor
-                            .fields()
-                            .iter()
-                            .all(|field| match types.get(field.ty()) {
+                        for field in descriptor.fields() {
+                            match types.get(field.ty()) {
                                 Some(UnitTypeKind::Builtin(builtin)) => {
-                                    enum_scalar(*builtin)
+                                    let ok = enum_scalar(*builtin)
                                         || (floating(*builtin)
                                             && (embedded || *floating_enum_payload))
                                         || matches!(
                                             builtin,
                                             BuiltinType::IntRange | BuiltinType::LongRange
-                                        )
+                                        );
+                                    if !ok {
+                                        return false;
+                                    }
                                 }
                                 Some(UnitTypeKind::Nullable(inner)) if *copyable_equality => {
-                                    matches!(
-                                        types.get(*inner),
-                                        Some(UnitTypeKind::Builtin(builtin))
-                                            if enum_scalar(*builtin)
+                                    match types.get(*inner) {
+                                        Some(UnitTypeKind::Builtin(builtin)) => {
+                                            let ok = enum_scalar(*builtin)
                                                 || (floating(*builtin)
                                                     && (embedded || *floating_enum_payload))
-                                    )
+                                                || matches!(
+                                                    builtin,
+                                                    BuiltinType::IntRange | BuiltinType::LongRange
+                                                );
+                                            if !ok {
+                                                return false;
+                                            }
+                                        }
+                                        Some(UnitTypeKind::Nominal { .. })
+                                            if !embedded && value_payload(*inner) =>
+                                        {
+                                            fields.push((WorkItem::Type(*inner), context));
+                                        }
+                                        _ => return false,
+                                    }
                                 }
-                                _ => false,
-                            })
-                        {
-                            return false;
+                                Some(UnitTypeKind::Nominal { .. })
+                                    if !embedded
+                                        && *copyable_equality
+                                        && value_payload(field.ty()) =>
+                                {
+                                    fields.push((WorkItem::Type(field.ty()), context));
+                                }
+                                _ => return false,
+                            }
                         }
                     }
                     NominalKind::ValueClass => {
@@ -651,7 +740,11 @@ fn supports_structural_capability<'a>(
                 declaration,
                 arguments,
             } if context == PayloadContext::ValueClass
-                || (context == PayloadContext::Enum && field == ty) =>
+                || (context == PayloadContext::Enum
+                    && (field == ty
+                        || (*copyable_equality
+                            && nominal(*declaration)
+                                .is_some_and(|d| d.kind() == NominalKind::ValueClass)))) =>
             {
                 if context == PayloadContext::Enum
                     && !(capability == Capability::Hashable && field == ty)

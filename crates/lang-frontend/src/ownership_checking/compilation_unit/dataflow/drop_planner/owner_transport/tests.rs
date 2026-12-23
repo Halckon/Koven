@@ -38,6 +38,7 @@ mod invariant_suffix;
 mod invariant_while;
 mod loop_boundaries;
 mod loop_generation;
+mod lp01_outer_observation;
 mod lp01_retained_callback;
 mod open_loop_return;
 mod origin_probe;

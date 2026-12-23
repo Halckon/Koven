@@ -195,3 +195,240 @@ fun main(): Unit {
         b"nested range key order\n",
     );
 }
+
+#[test]
+fn nullable_int_map_keys_inline_presence_retains_null_and_zero() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val missing: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(missing, 11)
+    table.put(zero, 22)
+    table.put(missing, 33)
+    if (table.size != 2 || !table.contains(missing) || !table.contains(zero)) {
+        error("inline nullable key occupancy")
+    }
+    println("inline nullable keys")
+}
+"#,
+        b"inline nullable keys\n",
+    );
+}
+
+#[test]
+fn nullable_int_map_keys_registered_presence_survives_query_growth_remove() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val missing: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(missing, 11)
+    table.put(zero, 22)
+    table.put(missing, 33)
+    if (table.size != 2 || table.get(missing) != 33 || table.get(zero) != 22) {
+        error("registered nullable keys")
+    }
+    var n = 1
+    while (n <= 60) {
+        val k: Int? = n
+        table.put(k, n)
+        n = n + 1
+    }
+    if (table.size != 62 || table.get(missing) != 33 || table.get(zero) != 22) {
+        error("nullable key growth")
+    }
+    var expected = 1
+    while (expected <= 60) {
+        val k: Int? = expected
+        if (table.get(k) != expected) { error("nullable key lost") }
+        expected = expected + 1
+    }
+    if (table.remove(missing) != 33 || table.contains(missing) || table.get(zero) != 22) {
+        error("nullable key removal")
+    }
+    val frozen = table.consume()
+    if (frozen.contains(missing) || frozen.get(zero) != 22) { error("frozen nullable keys") }
+    val empty = mapOf<Int?, Int>()
+    if (empty.contains(missing)) { error("empty nullable keys") }
+    println("registered nullable keys")
+}
+"#,
+        b"registered nullable keys\n",
+    );
+}
+
+// These probes compare the same nullable key domain and actual receivers.
+// Membership alone must distinguish an occupied null key from a miss, and
+// inserting null and zero must create separate keys (size == 2).
+const NULLABLE_MAP_SELECTOR_TABLE: &str = r#"
+fun selectorMap(): MutableMap<Int?, Int> {
+    println("map")
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(nullKey, 11)
+    table.put(zero, 22)
+    if (table.size != 2) { error("nullable key identity") }
+    return table
+}
+"#;
+
+fn assert_nullable_map_selector_membership(selectors: &str) {
+    let entry = r#"
+fun main(): Unit {
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    val absent: Int? = 7
+    if (positive(nullKey)) { println("in null") } else { error("stored null must hit") }
+    if (positive(zero)) { println("in zero") } else { error("stored zero must hit") }
+    if (!positive(absent)) { println("in absent") } else { error("absent value must miss") }
+    if (!negative(nullKey)) { println("!in null") } else { error("negated null hit") }
+    if (!negative(zero)) { println("!in zero") } else { error("negated zero hit") }
+    if (negative(absent)) { println("!in absent") } else { error("negated absent miss") }
+}
+"#;
+    assert_both_native_entries(
+        &format!("{NULLABLE_MAP_SELECTOR_TABLE}{selectors}{entry}"),
+        b"map\nin null\nmap\nin zero\nmap\nin absent\nmap\n!in null\nmap\n!in zero\nmap\n!in absent\n",
+    );
+}
+
+#[test]
+fn nullable_int_map_binary_membership_is_selector_control() {
+    assert_nullable_map_selector_membership(
+        r#"
+fun positive(key: Int?): Boolean = key in selectorMap()
+fun negative(key: Int?): Boolean = key !in selectorMap()
+"#,
+    );
+}
+
+#[test]
+fn nullable_int_map_when_membership_matches_binary_control() {
+    assert_nullable_map_selector_membership(
+        r#"
+fun positive(key: Int?): Boolean = when (key) {
+    in selectorMap() -> true
+    else -> false
+}
+fun negative(key: Int?): Boolean = when (key) {
+    !in selectorMap() -> true
+    else -> false
+}
+"#,
+    );
+}
+
+#[test]
+fn nullable_int_map_when_earlier_null_match_skips_receiver() {
+    // Distinct from the simple membership control above: a literal null arm
+    // matches before reaching the receiver. On other paths the Map is
+    // evaluated exactly once and its original occupancy checks still apply.
+    assert_both_native_entries(
+        &format!(
+            "{NULLABLE_MAP_SELECTOR_TABLE}{}",
+            r#"
+fun select(key: Int?): Boolean = when (key) {
+    null -> true
+    in selectorMap() -> true
+    else -> false
+}
+fun main(): Unit {
+    val nullKey: Int? = null
+    val zero: Int? = 0
+    val absent: Int? = 7
+    if (select(nullKey)) { println("early null") } else { error("null arm missed") }
+    if (select(zero)) { println("zero hit") } else { error("stored zero must hit") }
+    if (!select(absent)) { println("absent miss") } else { error("absent value must miss") }
+}
+"#,
+        ),
+        b"early null\nmap\nzero hit\nmap\nabsent miss\n",
+    );
+}
+
+#[test]
+fn nonnullable_int_operands_lift_to_inline_nullable_map_keys() {
+    assert_both_native_entries(
+        r#"
+fun key(n: Int): Int { println("key"); return n }
+fun table(): MutableMap<Int?, Int> {
+    println("table")
+    var m = mutableMapOf<Int?, Int>()
+    val absent: Int? = null
+    m.put(absent, 11)
+    m.put(0, 22)
+    return m
+}
+fun main(): Unit {
+    if (!(key(0) in table())) { error("hit") }
+    if (!(key(7) !in table())) { error("miss") }
+    if (!table().contains(key(0))) { error("method hit") }
+    val m = table()
+    val n: Int? = null
+    val z: Int? = 0
+    if (m.size != 2 || !m.contains(n) || !m.contains(z) || !m.contains(0)) { error("null vs zero") }
+    println("inline lift")
+}
+"#,
+        b"key\ntable\nkey\ntable\ntable\nkey\ntable\ninline lift\n",
+    );
+}
+
+#[test]
+fn nonnullable_int_operands_lift_to_registered_nullable_map_keys() {
+    assert_both_native_entries(
+        r#"
+fun key(n: Int): Int { println("key"); return n }
+fun value(n: Int): Int { println("value"); return n }
+fun borrowedProbe(k: Int, m: Map<Int?, Int>): Boolean = k in m
+fun main(): Unit {
+    val absent: Int? = null
+    val zero: Int? = 0
+    var m = mutableMapOf<Int?, Int>()
+    m.put(absent, 11)
+    m.put(key(0), value(22))
+    m[key(1)] = value(33)
+    m.put(0, 44)
+    if (m.size != 3 || m.get(absent) != 11 || m.get(zero) != 44 || m[0] != 44 || m.get(1) != 33) {
+        error("registered nullable lift")
+    }
+    if (!(0 in m) || 7 in m || !(7 !in m) || !m.contains(0)) { error("membership lift") }
+    if (m.remove(1) != 33 || m.contains(1) || m.remove(7) != null) { error("remove lift") }
+    val frozen = m.consume()
+    if (frozen[0] != 44 || frozen.get(absent) != 11 || frozen.contains(1) || !borrowedProbe(0, frozen)) { error("frozen lift") }
+    println("registered lift")
+}
+"#,
+        b"key\nvalue\nkey\nvalue\nregistered lift\n",
+    );
+}
+
+#[test]
+fn nonnullable_int_operands_lift_before_map_key_borrow() {
+    assert_both_native_entries(
+        r#"
+fun visit(key: Int, m: Map<Int?, String>): Unit {
+    block {
+        borrow val item = m.requireValue(key)
+        println(item)
+    }
+    if (!m.withValue(key, { item -> println(item) })) { error("missing") }
+    if (m.withValue(7, { item -> error("unexpected item") })) { error("unexpected hit") }
+    println("${key}")
+}
+fun main(): Unit {
+    var m = mutableMapOf<Int?, String>()
+    val absent: Int? = null
+    m.put(absent, "null")
+    m.put(0, "zero")
+    val fixed = m.consume()
+    visit(0, fixed)
+}
+"#,
+        b"zero\nzero\n0\n",
+    );
+}

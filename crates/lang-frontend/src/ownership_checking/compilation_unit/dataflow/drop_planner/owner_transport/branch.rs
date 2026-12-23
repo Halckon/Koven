@@ -553,6 +553,20 @@ impl DropPlanner<'_, '_> {
         self.observe_branch_return(state, true);
         self.observe_nested_return(id, state, true);
         self.observe_bounded_return(id, state, true);
+        #[cfg(test)]
+        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+            probe.transfer(
+                self.checker,
+                self.owner_controls.current(),
+                (
+                    super::super::partial_resource::fresh_loop::TransferExit::Return,
+                    id,
+                ),
+                &self.loop_boundaries,
+                state,
+                &self.facts[frontier..],
+            );
+        }
         if let Some(watch) = &mut self.partial_resource.fresh_loop {
             use super::super::partial_resource::fresh_loop::TransferExit;
 

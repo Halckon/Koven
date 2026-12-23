@@ -48,3 +48,127 @@ fn cleanup_check_profile_diamond_and_branch_bounded() {
     };
     assert!(budget == expected);
 }
+
+#[kani::proof]
+fn cleanup_charge_block_prefixes_deduplicates_self_branch_and_conserves_counts() {
+    let count: usize = (kani::any::<u8>() % 20) as usize;
+    let budget: usize = (kani::any::<u8>() % 40) as usize;
+    let left: usize = 1 + usize::from(kani::any::<bool>());
+    let right: usize = 1 + usize::from(kani::any::<bool>());
+    let mut paths = [count, 0usize, 0usize];
+
+    let res = charge_block_prefixes(0, Edge::Branch(left, right), &mut paths, budget);
+    if count > budget {
+        assert!(res.is_err());
+    } else {
+        let remaining = res.expect("within budget");
+        assert_eq!(remaining + count, budget);
+        if left == right {
+            assert_eq!(paths[left], count);
+            assert_eq!(paths[3 - left], 0);
+        } else {
+            assert_eq!(paths[left], count);
+            assert_eq!(paths[right], count);
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn cleanup_check_effects_rejects_iff_call_has_inout_param() {
+    use super::check_effects;
+    use crate::input::{Block, Input, Mode, Op, Parameter, Span, Statement};
+
+    let any_mode = || match kani::any::<u8>() % 3 {
+        0 => Mode::Shared,
+        1 => Mode::Own,
+        _ => Mode::Inout,
+    };
+    let m0 = any_mode();
+    let m1 = any_mode();
+    let span = Span { start: 0, end: 1 };
+
+    let block = Block {
+        statements: vec![Statement {
+            op: Op::CallUnit {
+                callee: 0,
+                reserved_receiver: false,
+                arguments: vec![],
+            },
+            span,
+        }],
+        edge: Edge::Return,
+        span,
+    };
+    let input = Input {
+        source_len: 2,
+        types: vec![],
+        locals: vec![],
+        callees: vec![vec![
+            Parameter { ty: 0, mode: m0 },
+            Parameter { ty: 0, mode: m1 },
+        ]],
+        entry: 0,
+        blocks: vec![],
+    };
+
+    let has_inout = m0 == Mode::Inout || m1 == Mode::Inout;
+    assert_eq!(check_effects(&input, &block).is_err(), has_inout);
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn cleanup_owned_arguments_filters_only_own_and_preserves_arg_index() {
+    use super::owned_arguments;
+    use crate::input::{Argument, Input, Mode, Parameter, Span};
+
+    let any_mode = || match kani::any::<u8>() % 3 {
+        0 => Mode::Shared,
+        1 => Mode::Own,
+        _ => Mode::Inout,
+    };
+    let m0 = any_mode();
+    let m1 = any_mode();
+    let span = Span { start: 0, end: 1 };
+    let mk_arg = |local| Argument {
+        local,
+        span,
+        field: None,
+        element: None,
+        receiver: false,
+        name: None,
+    };
+
+    let input = Input {
+        source_len: 2,
+        types: vec![],
+        locals: vec![],
+        callees: vec![vec![
+            Parameter { ty: 0, mode: m0 },
+            Parameter { ty: 0, mode: m1 },
+        ]],
+        entry: 0,
+        blocks: vec![],
+    };
+    let args = [mk_arg(10), mk_arg(20)];
+    let mut iter = owned_arguments(&input, 0, &args);
+
+    match (m0 == Mode::Own, m1 == Mode::Own) {
+        (false, false) => {
+            assert_eq!(iter.next(), None);
+        }
+        (true, false) => {
+            assert_eq!(iter.next(), Some((0, 10)));
+            assert_eq!(iter.next(), None);
+        }
+        (false, true) => {
+            assert_eq!(iter.next(), Some((1, 20)));
+            assert_eq!(iter.next(), None);
+        }
+        (true, true) => {
+            assert_eq!(iter.next(), Some((0, 10)));
+            assert_eq!(iter.next(), Some((1, 20)));
+            assert_eq!(iter.next(), None);
+        }
+    }
+}

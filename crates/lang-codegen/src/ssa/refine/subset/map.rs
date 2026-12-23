@@ -313,6 +313,8 @@ impl Checker<'_, '_> {
     fn key_or_nothing(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
         self.expression_type(key)
             .is_some_and(|ty| ty == key_ty || self.nothing(ty))
+            || (self.copyability_of(key_ty) == Copyability::Copyable
+                && self.adaptable_element(key, key_ty))
     }
 
     pub(super) fn map_query_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {

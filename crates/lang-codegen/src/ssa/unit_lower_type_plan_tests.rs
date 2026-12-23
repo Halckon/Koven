@@ -809,3 +809,66 @@ mod registration_tests {
         }
     }
 }
+
+#[test]
+fn nullable_int_map_key_identity_follows_actual_unit_query_registration() {
+    for query in [false, true] {
+        let text = format!(
+            "package p\nfun entry(): Unit {{ val key: Int? = null; var table = mutableMapOf<Int?, Int>(); table.put(key, 7); if (table.contains(key)) {{ println(\"found\") }}\n {} }}",
+            if query {
+                "if (table.get(key) == 7) { println(\"query\") }"
+            } else {
+                ""
+            },
+        );
+        let mut sources = SourceMap::new();
+        let (source, file) = parsed(&mut sources, "p/main.ko", &text);
+        let (name_environment, type_environment) = standard_environments();
+        for input in [
+            SourceUnitInput::new("root", "p/main.ko", source, &file),
+            SourceUnitInput::memory_document(source, &file),
+        ] {
+            let inputs = [input];
+            let (names, typed, owned) =
+                analyze(&sources, &inputs, &name_environment, &type_environment);
+            let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+                lower_scalar_unit_with_entry(
+                    &sources,
+                    &inputs,
+                    &names,
+                    &type_environment,
+                    &typed,
+                    &owned,
+                    declaration(&names, "p", "entry"),
+                )
+            });
+            let (program, entry) = lowered.expect("actual Unit map key");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            let module = program.module(entry.module()).unwrap();
+            let function = module.function(entry).unwrap();
+            assert!(
+                routes.contains(&function.name),
+                "expected actual Refine route: {routes:?}"
+            );
+            let keys = module
+                .types
+                .iter()
+                .filter_map(|kind| match kind {
+                    SsaTypeKind::MapContainer { key, .. } => Some(*key),
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            let [key] = keys.into_iter().collect::<Vec<_>>()[..] else {
+                panic!("expected one map key identity");
+            };
+            let inner = module
+                .nullable_int_map_key_payload(key)
+                .expect("authenticated nullable Int key");
+            if query {
+                assert_eq!(module.map_result_value(key), Some(inner));
+            } else {
+                assert_eq!(module.inline_nullable(key), Some((inner, false)));
+            }
+        }
+    }
+}

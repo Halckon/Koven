@@ -232,4 +232,75 @@ theorem validFlowTarget_iff (s : OriginSel) :
   | allOrigins _ => simp [validFlowTarget]
   | localVar _ => simp [validFlowTarget]
 
+-- ============================================================================
+-- Theorem 14–15: `return_origin` wrapper forwarding & 2-exit mismatch ordering
+-- ============================================================================
+
+/-- If a leaf returns field `f` of its `leafFrom` parameter and every wrapper exit
+    forwards `wrapperFrom` into `leafFrom`, then `paramSelf wrapperFrom` covers the
+    composed field origin. -/
+theorem wrapper_forward_preserves_param_origin
+    (wrapperFrom f : Nat) (actualArg : Nat) (heq : actualArg = wrapperFrom) :
+    covers (.paramSelf wrapperFrom) (.fieldPath actualArg [f]) = true := by
+  rw [heq]
+  exact paramSelf_covers_all_paths wrapperFrom [f]
+
+/-- Lexicographic key comparison for `(spanStart, spanEnd, actual)` used in
+    `return_origin::prove` to pick the earliest source-ordered mismatch. -/
+def mismatchKeyLe (k1 k2 : Nat × Nat × Nat) : Bool :=
+  (k1.1 < k2.1) ||
+  (k1.1 == k2.1 && k1.2.1 < k2.2.1) ||
+  (k1.1 == k2.1 && k1.2.1 == k2.2.1 && k1.2.2 ≤ k2.2.2)
+
+/-- Select the earliest mismatch across two wrapper exits. -/
+def pickEarliestMismatch
+    (e1 e2 : Option (Nat × Nat × Nat)) : Option (Nat × Nat × Nat) :=
+  match e1, e2 with
+  | none, none => none
+  | some k, none => some k
+  | none, some k => some k
+  | some k1, some k2 => some (if mismatchKeyLe k1 k2 then k1 else k2)
+
+theorem two_exit_mismatch_order_indep (e1 e2 : Option (Nat × Nat × Nat)) :
+    pickEarliestMismatch e1 e2 = pickEarliestMismatch e2 e1 := by
+  cases e1 with
+  | none => cases e2 <;> rfl
+  | some k1 =>
+    cases e2 with
+    | none => rfl
+    | some k2 =>
+      rcases k1 with ⟨s1, e1', a1⟩
+      rcases k2 with ⟨s2, e2', a2⟩
+      simp only [pickEarliestMismatch, mismatchKeyLe]
+      by_cases hs : s1 < s2
+      · have hs2 : ¬ s2 < s1 := by omega
+        have hne1 : (s1 == s2) = false := beq_false_of_ne (by omega)
+        have hne2 : (s2 == s1) = false := beq_false_of_ne (by omega)
+        simp [hs, hs2, hne1, hne2]
+      · by_cases hs2 : s2 < s1
+        · have hne1 : (s1 == s2) = false := beq_false_of_ne (by omega)
+          have hne2 : (s2 == s1) = false := beq_false_of_ne (by omega)
+          simp [hs, hs2, hne1, hne2]
+        · have hseq : s1 = s2 := by omega
+          subst hseq
+          by_cases he : e1' < e2'
+          · have he2 : ¬ e2' < e1' := by omega
+            have hne1 : (e1' == e2') = false := beq_false_of_ne (by omega)
+            have hne2 : (e2' == e1') = false := beq_false_of_ne (by omega)
+            simp [he, he2, hne1, hne2]
+          · by_cases he2 : e2' < e1'
+            · have hne1 : (e1' == e2') = false := beq_false_of_ne (by omega)
+              have hne2 : (e2' == e1') = false := beq_false_of_ne (by omega)
+              simp [he, he2, hne1, hne2]
+            · have heeq : e1' = e2' := by omega
+              subst heeq
+              by_cases ha : a1 ≤ a2
+              · by_cases ha2 : a2 ≤ a1
+                · have haeq : a1 = a2 := by omega
+                  subst haeq
+                  simp
+                · simp [ha, ha2]
+              · have ha2 : a2 ≤ a1 := by omega
+                simp [ha, ha2]
+
 end V2Kb3OriginContractRefinement

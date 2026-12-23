@@ -106,6 +106,8 @@ mod capture;
 mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
+mod retained_alias_cleanup;
+pub use retained_alias_cleanup::UnitRetainedConditionalAliasCleanup;
 mod previous_pick_cleanup;
 pub use previous_pick_cleanup::{UnitPreviousChoiceCleanup, UnitPreviousPickCleanup};
 mod constant;
@@ -522,6 +524,7 @@ pub struct CompilationUnitOwnership {
     pub(super) mixed_owned_wrappers:
         std::collections::BTreeMap<UnitStatementId, super::UnitMixedOwnedWrapper>,
     pub(super) comma_when: std::collections::BTreeMap<UnitStatementId, super::UnitCommaWhenCleanup>,
+    pub(super) retained_aliases: retained_alias_cleanup::RetainedAliases,
     pub(super) conditional_alias_views:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
     pub(super) previous_choice_wrappers:

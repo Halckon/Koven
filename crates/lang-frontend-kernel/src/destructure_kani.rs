@@ -102,3 +102,16 @@ fn destructure_double_move_and_copyable_idempotence() {
         TypeClass::Unknown | TypeClass::Error => unreachable!(),
     }
 }
+
+#[kani::proof]
+fn destructure_non_copy_root_use_always_rejects_and_preserves_moved() {
+    let prior0 = kani::any::<bool>().then_some(Span { start: 1, end: 2 });
+    let prior1 = kani::any::<bool>().then_some(Span { start: 3, end: 4 });
+    let initial = [prior0, prior1];
+    let mut moved = initial;
+    let at = Span { start: 10, end: 12 };
+
+    let step = step_destructure_use(false, None, None, &mut moved, at);
+    assert_eq!(step, UseStep::RejectRoot);
+    assert_eq!(moved, initial);
+}

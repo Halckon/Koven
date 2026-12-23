@@ -843,6 +843,44 @@ mod verify_map_tests {
     }
 
     #[test]
+    fn map_key_nullable_int_requires_authentic_root_identity() {
+        for case in 0..6 {
+            let mut program = Program::default();
+            let id = program.add_module("test");
+            let module = program.module_mut(id).unwrap();
+            let int = module.intern_type(SsaTypeKind::Integer {
+                bits: 32,
+                signed: true,
+            });
+            let boolean = module.intern_type(SsaTypeKind::Boolean);
+            let float = module.intern_type(SsaTypeKind::Float32);
+            let inline = module.add_inline_nullable_type(int).unwrap();
+            let registered = module.add_map_result_type(int).unwrap();
+            let lookalike = module
+                .add_aggregate_type("ordinary", vec![boolean, int])
+                .unwrap();
+            assert_eq!(module.nullable_int_map_key_payload(inline), Some(int));
+            assert_eq!(module.nullable_int_map_key_payload(registered), Some(int));
+            assert_eq!(module.nullable_int_map_key_payload(lookalike), None);
+            let key = match case {
+                0 => inline,
+                1 => registered,
+                2 => lookalike,
+                3 => module.add_inline_nullable_type(float).unwrap(),
+                4 => module.add_map_result_type(float).unwrap(),
+                _ => module.add_aggregate_type("nested", vec![inline]).unwrap(),
+            };
+            module
+                .add_map_container_type(MapContainerKind::Map, key, int)
+                .unwrap();
+            assert_eq!(
+                crate::ssa::verify::verify_program(&program).is_ok(),
+                case < 3
+            );
+        }
+    }
+
+    #[test]
     fn map_get_requires_registered_result_identity_instead_of_bare_payload() {
         let mut program = Program::default();
         let module = program.add_module("test");
