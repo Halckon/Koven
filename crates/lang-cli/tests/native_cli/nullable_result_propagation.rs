@@ -528,3 +528,110 @@ fun main(): Unit {{}}
         }
     }
 }
+
+#[test]
+fn nullable_unit_result_propagation_keeps_nominal_owned_error() {
+    assert_both_native_entries(
+        r#"class LocalIssue(val detail: String) {
+    deinit() {
+        println("drop issue")
+        println(this.detail)
+    }
+}
+class Guard(val text: String) { deinit() { println(this.text) } }
+
+fun effect(): Unit { println("source") }
+
+fun source(mode: Int, label: String): Result<Unit?, LocalIssue> {
+    println("produce")
+    if (mode == 2) { return Err(LocalIssue(label + " error")) }
+    if (mode == 0) { return Ok(null) }
+    val present: Unit? = effect()
+    return Ok(present)
+}
+
+fun same(mode: Int): Result<Unit?, LocalIssue> {
+    val guard = Guard("drop same")
+    val payload = source(mode, "same")?
+    println("same continued")
+    return Ok(payload)
+}
+
+fun cross(own original: Result<Unit?, LocalIssue>): Result<Int, LocalIssue> {
+    val guard = Guard("drop cross")
+    val payload: Unit? = original?
+    if (payload == null) { return Ok(0) }
+    return Ok(1)
+}
+
+fun showSame(own result: Result<Unit?, LocalIssue>) {
+    when (result) {
+        is Ok -> if (result.success == null) { println("same absent") } else { println("same present") }
+        is Err -> println("same failed")
+    }
+}
+
+fun showCross(own result: Result<Int, LocalIssue>) {
+    when (result) {
+        is Ok -> println("cross ${result.success}")
+        is Err -> println("cross failed")
+    }
+}
+
+fun main() {
+    showSame(same(0))
+    showSame(same(1))
+    showSame(same(2))
+    showCross(cross(source(0, "cross")))
+    showCross(cross(source(1, "cross")))
+    showCross(cross(source(2, "cross")))
+}
+"#,
+        b"produce\nsame continued\ndrop same\nsame absent\nproduce\nsource\nsame continued\ndrop same\nsame present\nproduce\ndrop same\nsame failed\ndrop issue\nsame error\nproduce\ndrop cross\ncross 0\nproduce\nsource\ndrop cross\ncross 1\nproduce\ndrop cross\ncross failed\ndrop issue\ncross error\n",
+    );
+}
+
+#[test]
+fn nullable_unit_result_propagation_keeps_nominal_copyable_case() {
+    assert_both_native_entries(
+        r#"enum class LocalCode { Closed, Short(count: Int) }
+
+fun effect(): Unit { println("ready") }
+
+fun source(mode: Int): Result<Unit?, LocalCode> {
+    if (mode == 2) { return Err(LocalCode.Short(7)) }
+    if (mode == 0) { return Ok(null) }
+    val present: Unit? = effect()
+    return Ok(present)
+}
+
+fun connect(mode: Int): Result<Int, LocalCode> {
+    val input = source(mode)
+    val payload: Unit? = input?
+    if (payload == null) { return Ok(0) }
+    return Ok(1)
+}
+
+fun show(mode: Int) {
+    val result = connect(mode)
+    when (result) {
+        is Ok -> println("code ${result.success}")
+        is Err -> {
+            val issue = result.error
+            when (issue) {
+                is LocalCode.Closed -> error("unexpected variant")
+                is LocalCode.Short -> println("short ${issue.count}")
+            }
+        }
+    }
+}
+
+fun main() {
+    show(0)
+    show(1)
+    show(2)
+}
+"#,
+        b"code 0\nready\ncode 1\nshort 7\n",
+    );
+}

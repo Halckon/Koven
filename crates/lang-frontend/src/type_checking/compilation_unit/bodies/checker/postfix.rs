@@ -231,7 +231,7 @@ impl BodyChecker<'_> {
             types.get(success_type),
             Some(UnitTypeKind::Nullable(inner))
                 if types.get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-        ) && (builtin_payload(error_type) || nullable_scalar_error);
+        );
         let nominal_error = matches!(
             types.get(error_type),
             Some(UnitTypeKind::Nominal { declaration, arguments })
