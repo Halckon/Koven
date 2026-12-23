@@ -220,6 +220,48 @@ fun main(): Unit {
     }
 }
 
+// Every template operand borrows its actual active payload; a repeated field
+// read and the following match must not consume the enclosing owner.
+#[test]
+fn owned_active_enum_interpolation_borrows_each_payload_and_retains_owner() {
+    const TYPES: &str = r#"
+enum class Msg { Pair2(a: String, b: String), Quit }
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    val m: Msg = Msg.Pair2("left", "right")
+    when (m) {
+        is Msg.Pair2 -> println("${m.a}|${m.b}|${m.a}")
+        is Msg.Quit -> error("wrong case")
+    }
+    when (m) {
+        is Msg.Pair2 -> println(m.b)
+        is Msg.Quit -> error("wrong case")
+    }
+}
+"#;
+    let project = TestProject::create("owned-enum-multi-string-interpolation");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{TYPES}\n{MAIN}"));
+    project.write("src/app/Types.ko", &format!("package app\n{TYPES}"));
+    project.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+    let source = project.join("single.ko");
+    for result in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert_eq!(result.stdout, b"left|right|left\nright\n");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
 #[test]
 fn active_case_borrow_does_not_expose_inactive_or_owned_payloads() {
     const WRONG_CASE: &str = r#"
