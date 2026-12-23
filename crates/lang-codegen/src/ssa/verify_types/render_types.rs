@@ -86,9 +86,23 @@ pub(in crate::ssa) mod map {
                 output.write_str(", ")?;
                 write_entity_id(output, EntityId::Value(*value))
             }
+            Operation::MapPutInout { loan, key, value } => {
+                output.write_str("map.put.inout ")?;
+                write_entity_id(output, EntityId::Loan(*loan))?;
+                output.write_str(", ")?;
+                write_entity_id(output, EntityId::Value(*key))?;
+                output.write_str(", ")?;
+                write_entity_id(output, EntityId::Value(*value))
+            }
             Operation::MapRemove { owner, key } => {
                 output.write_str("map.remove ")?;
                 write_entity_id(output, EntityId::Value(*owner))?;
+                output.write_str(", ")?;
+                write_entity_id(output, *key)
+            }
+            Operation::MapRemoveInout { loan, key } => {
+                output.write_str("map.remove.inout ")?;
+                write_entity_id(output, EntityId::Loan(*loan))?;
                 output.write_str(", ")?;
                 write_entity_id(output, *key)
             }
