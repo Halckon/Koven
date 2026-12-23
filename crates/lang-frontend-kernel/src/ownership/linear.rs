@@ -61,14 +61,21 @@ pub fn flow_diagnostics_with_quiet(
         return collect_linear_diagnostics(input);
     }
 
+    let all_back = crate::graph::back_edges(input);
     let muted_back: Vec<(crate::input::BlockId, crate::input::BlockId)> = if quiet.is_empty() {
         Vec::new()
     } else {
-        crate::graph::back_edges(input)
-            .into_iter()
+        all_back
+            .iter()
+            .copied()
             .filter(|(_, header)| quiet.contains(header))
             .collect()
     };
+    let active_back: Vec<(crate::input::BlockId, crate::input::BlockId)> = all_back
+        .iter()
+        .copied()
+        .filter(|edge| !muted_back.contains(edge))
+        .collect();
 
     let incoming = if muted_back.is_empty() {
         crate::graph::flow_entries(
@@ -78,24 +85,76 @@ pub fn flow_diagnostics_with_quiet(
             super::merge,
         )?
     } else {
-        let mut entries: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
-        entries[input.entry] = Some(FlowState::entry(input));
-        let mut pending = std::collections::VecDeque::from([input.entry]);
-        while let Some(id) = pending.pop_front() {
-            let mut state = entries[id].clone().expect("已入队的块必有入口状态");
-            super::transfer_block(input, &input.blocks[id], &mut state, None)?;
-            for next in input.blocks[id].edge.successors() {
-                if muted_back.contains(&(id, next)) {
-                    continue;
-                }
-                if super::merge(&mut entries[next], &state) {
-                    pending.push_back(next);
-                }
-            }
-        }
-        entries
+        flow_entries_muting(input, &muted_back)?
     };
 
+    let (mut raw, needs_witness) = collect_block_rejections(input, incoming)?;
+    if needs_witness {
+        return Err(Failure::Unsupported(
+            "flow diagnostics require no joint-path witness",
+        ));
+    }
+
+    // 为不可用错误按局部计算多块唯一先前移动点。
+    let mut locals_needing_prior: Vec<LocalId> = raw
+        .iter()
+        .filter(|(_, e)| matches!(e.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE"))
+        .map(|(_, e)| e.local)
+        .collect();
+    locals_needing_prior.sort_unstable();
+    locals_needing_prior.dedup();
+
+    for local in locals_needing_prior {
+        let sites = collect_prior_moves_for_local(input, local, &muted_back);
+        for (block_id, err) in &mut raw {
+            if err.local == local
+                && matches!(err.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+                && let Some(&PriorWitness::Single(site)) = sites.get(&(*block_id, err.statement))
+            {
+                err.prior_move = Some(site.span);
+            }
+        }
+    }
+
+    // 与前端 `check_loop_backedge` 对齐：若循环回边导致同一局部在循环内部（含提前返回分支）
+    // 产生多条回边诱发的不可用拒绝，则每个循环头对每个局部只保留首条重复边移动点处的
+    // `MOVE_UNAVAILABLE`（并保留其自身为 `prior_move`），不影响循环外后续使用或首轮错误。
+    if !active_back.is_empty() && !raw.is_empty() {
+        let forward_incoming = flow_entries_muting(input, &all_back)?;
+        let (forward_raw, _) = collect_block_rejections(input, forward_incoming)?;
+        dedup_loop_backedge_rejections(input, &active_back, &forward_raw, &mut raw);
+    }
+
+    raw.sort_by_key(|&(block_id, e)| (e.span.start, e.span.end, e.code, block_id, e.statement));
+    Ok(raw.into_iter().map(|(_, e)| e).collect())
+}
+
+fn flow_entries_muting(
+    input: &Input,
+    muted: &[(crate::input::BlockId, crate::input::BlockId)],
+) -> Result<Vec<Option<FlowState>>, Failure> {
+    let mut entries: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
+    entries[input.entry] = Some(FlowState::entry(input));
+    let mut pending = std::collections::VecDeque::from([input.entry]);
+    while let Some(id) = pending.pop_front() {
+        let mut state = entries[id].clone().expect("已入队的块必有入口状态");
+        super::transfer_block(input, &input.blocks[id], &mut state, None)?;
+        for next in input.blocks[id].edge.successors() {
+            if muted.contains(&(id, next)) {
+                continue;
+            }
+            if super::merge(&mut entries[next], &state) {
+                pending.push_back(next);
+            }
+        }
+    }
+    Ok(entries)
+}
+
+fn collect_block_rejections(
+    input: &Input,
+    incoming: Vec<Option<FlowState>>,
+) -> Result<(Vec<(usize, LinearRejection)>, bool), Failure> {
     let mut raw: Vec<(usize, LinearRejection)> = Vec::new();
     let mut needs_witness = false;
     for (block_id, state) in incoming.into_iter().enumerate() {
@@ -138,36 +197,146 @@ pub fn flow_diagnostics_with_quiet(
             raw.push((block_id, err));
         }
     }
+    Ok((raw, needs_witness))
+}
 
-    if needs_witness {
-        return Err(Failure::Unsupported(
-            "flow diagnostics require no joint-path witness",
-        ));
+fn dedup_loop_backedge_rejections(
+    input: &Input,
+    active_back: &[(crate::input::BlockId, crate::input::BlockId)],
+    forward_raw: &[(usize, LinearRejection)],
+    raw: &mut Vec<(usize, LinearRejection)>,
+) {
+    use std::collections::{BTreeSet, VecDeque};
+
+    let n = input.blocks.len();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (id, block) in input.blocks.iter().enumerate() {
+        for next in block.edge.successors() {
+            preds[next].push(id);
+        }
     }
 
-    // 为不可用错误按局部计算多块唯一先前移动点。
-    let mut locals_needing_prior: Vec<LocalId> = raw
-        .iter()
-        .filter(|(_, e)| matches!(e.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE"))
-        .map(|(_, e)| e.local)
-        .collect();
-    locals_needing_prior.sort_unstable();
-    locals_needing_prior.dedup();
+    let mut headers: Vec<usize> = active_back.iter().map(|&(_, h)| h).collect();
+    headers.sort_unstable();
+    headers.dedup();
 
-    for local in locals_needing_prior {
-        let sites = collect_prior_moves_for_local(input, local, &muted_back);
-        for (block_id, err) in &mut raw {
-            if err.local == local
-                && matches!(err.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
-                && let Some(&PriorWitness::Single(site)) = sites.get(&(*block_id, err.statement))
-            {
-                err.prior_move = Some(site.span);
+    let is_forward = |block_id: usize, err: &LinearRejection| {
+        forward_raw.iter().any(|(fb, fe)| {
+            *fb == block_id
+                && fe.statement == err.statement
+                && fe.local == err.local
+                && fe.code == err.code
+                && fe.span == err.span
+        })
+    };
+
+    let mut drop_indices: BTreeSet<usize> = BTreeSet::new();
+    for header in headers {
+        // 1. 计算自然循环节点集合（含 header 与所有可到达回边尾的循环体块）。
+        let mut natural = vec![false; n];
+        natural[header] = true;
+        let mut queue = VecDeque::new();
+        for &(tail, h) in active_back {
+            if h == header && !natural[tail] {
+                natural[tail] = true;
+                queue.push_back(tail);
+            }
+        }
+        while let Some(node) = queue.pop_front() {
+            for &pred in &preds[node] {
+                if !natural[pred] {
+                    natural[pred] = true;
+                    queue.push_back(pred);
+                }
+            }
+        }
+
+        // 2. 计算循环内部块集合：natural ∪ 被 (natural \ {header}) 支配的提前退出块。
+        let mut outside = vec![false; n];
+        if !(natural[input.entry] && input.entry != header) {
+            outside[input.entry] = true;
+            let mut q = VecDeque::from([input.entry]);
+            while let Some(node) = q.pop_front() {
+                for next in input.blocks[node].edge.successors() {
+                    if !outside[next] && !(natural[next] && next != header) {
+                        outside[next] = true;
+                        q.push_back(next);
+                    }
+                }
+            }
+        }
+        let in_interior = |b: usize| natural[b] || !outside[b];
+
+        // 3. 对循环内部由回边诱发（非首轮前向错误）的不可用拒绝按局部去重，仅保留首条重复边移动点。
+        let mut locals: Vec<LocalId> = raw
+            .iter()
+            .enumerate()
+            .filter(|(idx, (b, e))| {
+                !drop_indices.contains(idx)
+                    && in_interior(*b)
+                    && matches!(e.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+                    && !is_forward(*b, e)
+            })
+            .map(|(_, (_, e))| e.local)
+            .collect();
+        locals.sort_unstable();
+        locals.dedup();
+
+        for local in locals {
+            let group: Vec<usize> = raw
+                .iter()
+                .enumerate()
+                .filter(|(idx, (b, e))| {
+                    !drop_indices.contains(idx)
+                        && in_interior(*b)
+                        && e.local == local
+                        && matches!(e.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+                        && !is_forward(*b, e)
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            if group.len() <= 1 {
+                continue;
+            }
+            let keeper = group
+                .iter()
+                .copied()
+                .filter(|&idx| {
+                    let (b, e) = &raw[idx];
+                    natural[*b] && e.code == "MOVE_UNAVAILABLE" && e.prior_move == Some(e.span)
+                })
+                .min_by_key(|&idx| (raw[idx].1.span.start, raw[idx].1.span.end))
+                .or_else(|| {
+                    group
+                        .iter()
+                        .copied()
+                        .filter(|&idx| {
+                            let (b, e) = &raw[idx];
+                            natural[*b] && e.code == "MOVE_UNAVAILABLE"
+                        })
+                        .min_by_key(|&idx| (raw[idx].1.span.start, raw[idx].1.span.end))
+                });
+            if let Some(keep_idx) = keeper {
+                if raw[keep_idx].1.prior_move.is_none() {
+                    raw[keep_idx].1.prior_move = Some(raw[keep_idx].1.span);
+                }
+                for idx in group {
+                    if idx != keep_idx {
+                        drop_indices.insert(idx);
+                    }
+                }
             }
         }
     }
 
-    raw.sort_by_key(|&(block_id, e)| (e.span.start, e.span.end, e.code, block_id, e.statement));
-    Ok(raw.into_iter().map(|(_, e)| e).collect())
+    if !drop_indices.is_empty() {
+        let mut idx = 0usize;
+        raw.retain(|_| {
+            let keep = !drop_indices.contains(&idx);
+            idx += 1;
+            keep
+        });
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

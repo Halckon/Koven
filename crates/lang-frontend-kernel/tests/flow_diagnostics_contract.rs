@@ -312,3 +312,67 @@ fn flow_diagnostics_with_quiet_suppresses_muted_loop_backedge_rejection() {
     let muted = flow_diagnostics_with_quiet(&input, &[1]).unwrap();
     assert!(muted.is_empty());
 }
+
+#[test]
+fn flow_diagnostics_dedups_loop_interior_early_return_and_duplicate_backedge_moves() {
+    // b0: Init(0); Goto(1)
+    // b1 (header): Branch(2, 5)
+    // b2 (when dispatch): Branch(3, 4)
+    // b3 (early-return arm): Move(0) @ 10..12; Return
+    // b4 (repeating arm): Move(0) @ 20..22; Goto(1)
+    // b5 (post-loop exit): Move(0) @ 30..32; Return
+    let input = Input {
+        source_len: 40,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![Local {
+            ty: 0,
+            scoped: false,
+            root: Root::Owned,
+            mutable: false,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![
+            Block {
+                statements: vec![stmt(Op::Init(0), 0, 2)],
+                edge: Edge::Goto(1),
+                span: sp(0, 4),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(2, 5),
+                span: sp(5, 8),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(3, 4),
+                span: sp(8, 9),
+            },
+            Block {
+                statements: vec![stmt(Op::Move(0), 10, 12)],
+                edge: Edge::Return,
+                span: sp(10, 14),
+            },
+            Block {
+                statements: vec![stmt(Op::Move(0), 20, 22)],
+                edge: Edge::Goto(1),
+                span: sp(20, 24),
+            },
+            Block {
+                statements: vec![stmt(Op::Move(0), 30, 32)],
+                edge: Edge::Return,
+                span: sp(30, 34),
+            },
+        ],
+    };
+
+    let errors = flow_diagnostics(&input).unwrap();
+    // 循环内部仅保留重复边移动点 20..22（过滤提前返回臂 10..12 的回边连锁误报），同时保留循环外 30..32。
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors[0].code, "MOVE_UNAVAILABLE");
+    assert_eq!(errors[0].span, sp(20, 22));
+    assert_eq!(errors[0].prior_move, Some(sp(20, 22)));
+    assert_eq!(errors[1].code, "MOVE_UNAVAILABLE");
+    assert_eq!(errors[1].span, sp(30, 32));
+    assert_eq!(errors[1].prior_move, Some(sp(20, 22)));
+}
