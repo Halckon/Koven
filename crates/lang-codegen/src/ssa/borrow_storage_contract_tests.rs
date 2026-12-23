@@ -853,26 +853,15 @@ fn diagnose_map_field_binding(
         assert_eq!(descriptor.receiver(), parent_loan.argument());
         assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
         if projected {
-            let [loan] = owned
-                .loans()
-                .iter()
-                .filter(|loan| {
-                    loan.call() == parent_loan.call() && loan.argument() == parent_loan.argument()
-                })
-                .collect::<Vec<_>>()[..]
-            else {
-                panic!("one actual Map source loan")
-            };
-            assert_eq!(
-                loan.kind(),
-                lang_frontend::ownership_checking::LoanKind::Shared
+            projected_map_field::report_projected_parent(
+                &sources,
+                &file,
+                &names,
+                typed.types(),
+                owned,
+                parent,
+                with_child,
             );
-            assert_eq!(loan.target(), parent.origin());
-            assert_eq!(
-                typed.types().symbol_type(parent.binding()),
-                Some(descriptor.value_type())
-            );
-            eprintln!("diagnostic only: Map descriptor={descriptor:?}; loan={loan:?}");
         }
         if with_child {
             let child = child.expect("actual Shared child");

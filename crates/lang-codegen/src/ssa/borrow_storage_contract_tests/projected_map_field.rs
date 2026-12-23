@@ -5,7 +5,7 @@ use lang_frontend::{
     ownership_checking::{BorrowBindingEndFact, BorrowBindingFact, UnitDropPoint, UnitLoanTarget},
     parser::{Expression, ParsedFile},
     type_checking::{
-        BuiltinType, CompilationUnitTypes, NominalKind, UnitAggregateProjectionKind,
+        BuiltinType, CompilationUnitTypes, NominalKind, ParameterMode, UnitAggregateProjectionKind,
         UnitAggregateProjectionReceiver, UnitExpressionId, UnitTypeKind,
     },
 };
@@ -63,52 +63,8 @@ pub(super) fn assert_child_projection(
     ends: &[BorrowBindingEndFact<UnitSymbolId, UnitDropPoint>],
 ) {
     let initializer = child.initializer();
-    let projection = typed
-        .aggregate_projection(initializer)
-        .expect("typed member projection");
-    assert_eq!(projection.expression(), initializer);
-    assert_eq!(projection.kind(), UnitAggregateProjectionKind::Field);
-    let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
-        panic!("actual expression receiver");
-    };
-    assert_eq!(receiver.source_unit(), child.binding().source_unit());
-    let node = file.ast().expressions().get(receiver.expression()).unwrap();
-    assert!(matches!(node.payload(), Expression::Name));
-    let refs = names
-        .names()
-        .references_at(receiver.source_unit(), node.span());
-    assert!(
-        matches!(refs, [reference] if reference.target() == &UnitReferenceTarget::Symbol(parent.binding()))
-    );
-    let parent_ty = typed.symbol_type(parent.binding()).unwrap();
-    let child_ty = typed.symbol_type(child.binding()).unwrap();
-    assert_eq!(typed.expression_type(receiver), Some(parent_ty));
-    assert_eq!(typed.expression_type(initializer), Some(child_ty));
-    assert_eq!(projection.ty(), child_ty);
-    assert_eq!(
-        typed.types().get(child_ty),
-        Some(&UnitTypeKind::Builtin(BuiltinType::String))
-    );
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(parent_ty)
-    else {
-        panic!("concrete Packet");
-    };
-    let nominal = typed
-        .signatures()
-        .declaration(*declaration)
-        .and_then(|item| item.nominal())
-        .unwrap();
-    assert_eq!(nominal.kind(), NominalKind::ValueClass);
-    assert!(arguments.is_empty());
-    assert!(
-        nominal
-            .fields()
-            .iter()
-            .any(|field| field.symbol() == projection.field() && field.ty() == child_ty)
-    );
+    let projection = assert_projection(file, names, typed, parent, initializer);
+    assert_eq!(typed.symbol_type(child.binding()), Some(projection.ty()));
     let unique_end = |binding| {
         let [(index, end)] = ends
             .iter()
@@ -205,5 +161,163 @@ pub(super) fn report_constructions(
                 );
             }
         }
+    }
+}
+
+/// Existing typed projection check, using the parent binding and actual source
+/// expression whether the consumer is a local child or a synchronous argument.
+fn assert_projection(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    parent: &Binding,
+    initializer: UnitExpressionId,
+) -> lang_frontend::type_checking::UnitAggregateProjectionDescriptor {
+    let projection = typed
+        .aggregate_projection(initializer)
+        .expect("typed member projection");
+    assert_eq!(projection.expression(), initializer);
+    assert_eq!(projection.kind(), UnitAggregateProjectionKind::Field);
+    let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+        panic!("actual expression receiver");
+    };
+    assert_eq!(receiver.source_unit(), parent.binding().source_unit());
+    let node = file.ast().expressions().get(receiver.expression()).unwrap();
+    assert!(matches!(node.payload(), Expression::Name));
+    let refs = names
+        .names()
+        .references_at(receiver.source_unit(), node.span());
+    assert!(
+        matches!(refs, [reference] if reference.target() == &UnitReferenceTarget::Symbol(parent.binding()))
+    );
+    let parent_ty = typed.symbol_type(parent.binding()).unwrap();
+    let child_ty = typed.expression_type(initializer).unwrap();
+    assert_eq!(typed.expression_type(receiver), Some(parent_ty));
+    assert_eq!(typed.expression_type(initializer), Some(child_ty));
+    assert_eq!(projection.ty(), child_ty);
+    assert_eq!(
+        typed.types().get(child_ty),
+        Some(&UnitTypeKind::Builtin(BuiltinType::String))
+    );
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(parent_ty)
+    else {
+        panic!("concrete Packet");
+    };
+    let nominal = typed
+        .signatures()
+        .declaration(*declaration)
+        .and_then(|item| item.nominal())
+        .unwrap();
+    assert_eq!(nominal.kind(), NominalKind::ValueClass);
+    assert!(arguments.is_empty());
+    assert!(
+        nominal
+            .fields()
+            .iter()
+            .any(|field| field.symbol() == projection.field() && field.ty() == child_ty)
+    );
+    projection
+}
+
+pub(super) fn report_projected_parent(
+    sources: &lang_frontend::source::SourceMap,
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    parent: &Binding,
+    with_child: bool,
+) {
+    use lang_frontend::ownership_checking::LoanKind;
+    let parent_loan = parent.source_loan().expect("actual requireValue loan");
+    let descriptor = typed
+        .map_require_value(parent_loan.call())
+        .expect("actual Map slot descriptor");
+    assert_eq!(descriptor.receiver(), parent_loan.argument());
+    let [loan] = owned
+        .loans()
+        .iter()
+        .filter(|loan| {
+            loan.call() == parent_loan.call() && loan.argument() == parent_loan.argument()
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual Map source loan")
+    };
+    assert_eq!(loan.kind(), LoanKind::Shared);
+    assert_eq!(loan.target(), parent.origin());
+    assert_eq!(
+        typed.symbol_type(parent.binding()),
+        Some(descriptor.value_type())
+    );
+    eprintln!("diagnostic only: Map descriptor={descriptor:?}; loan={loan:?}");
+    if with_child {
+        return;
+    }
+
+    // The parent-only fixture is unchanged. Observe its actual source-qualified
+    // ordinary synchronous argument and normal call-end rows, if any.
+    let nodes = file.ast().expressions();
+    let matches = nodes
+        .iter()
+        .filter_map(|(id, node)| {
+            (sources.slice(node.span()) == Ok("println(parent.text)"))
+                .then_some(UnitExpressionId::new(parent.binding().source_unit(), id))
+        })
+        .collect::<Vec<_>>();
+    let [call] = matches.as_slice() else {
+        panic!("one actual parent field consumer")
+    };
+    let Expression::Call { arguments, .. } = nodes.get(call.expression()).unwrap().payload() else {
+        panic!("actual direct call");
+    };
+    let [argument] = arguments.as_slice() else {
+        panic!("one argument")
+    };
+    let operand = UnitExpressionId::new(call.source_unit(), argument.value);
+    assert_eq!(
+        sources.slice(nodes.get(argument.value).unwrap().span()),
+        Ok("parent.text")
+    );
+    let projection = assert_projection(file, names, typed, parent, operand);
+    let target = typed.call(*call).expect("actual typed direct call");
+    assert_eq!(target.expression(), *call);
+    assert!(target.prints_line() && target.receiver().is_none());
+    let [formal] = target.arguments() else {
+        panic!("one actual formal mapping")
+    };
+    assert_eq!(formal.argument_index(), 0);
+    assert_eq!(formal.parameter_index(), 0);
+    assert_eq!(formal.mode(), ParameterMode::Borrow);
+    assert_eq!(formal.parameter_type(), projection.ty());
+
+    let call_loans: Vec<_> = owned
+        .loans()
+        .iter()
+        .filter(|row| row.call() == *call)
+        .collect();
+    let ends: Vec<_> = owned
+        .direct_call_loan_ends()
+        .iter()
+        .filter(|row| row.loan().call() == *call)
+        .collect();
+    let exact_loan = matches!(call_loans.as_slice(), [row]
+        if row.argument() == operand && row.kind() == LoanKind::Shared
+            && row.target() == parent.origin());
+    let exact_end = matches!((call_loans.as_slice(), ends.as_slice()), ([row], [end])
+        if end.loan() == *row && end.point() == UnitDropPoint::CallReturn(*call));
+    eprintln!(
+        "diagnostic only: actual member={projection:?}; mapped formal={formal:?}; call={call:?}; operand={operand:?}; parent_loan={loan:?}; actual call_loans={call_loans:?}; actual direct_call_loan_ends={ends:?}; exact_shared_parent_origin={exact_loan}; exact_normal_CallReturn_end={exact_end}; parent_binding_ends={:?}",
+        owned.borrow_results().ends()
+    );
+    // These are observations of actual rows, not synthesized certificates.
+    // Missing or mismatching end rows are kept explicit, not feature passage.
+    if !exact_end {
+        eprintln!(
+            "diagnostic only: missing or mismatching normal CallReturn loan-end; no direct-call certificate"
+        );
     }
 }
