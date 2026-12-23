@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1063 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1064 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1358,3 +1358,4 @@
 - [SPEC-1290](1290-v1-l1-move-nullable-equatable-bound.md)：含 `String?` 或可空 MoveOnly 值类字段的 MoveOnly 类型满足 `Equatable` 上界
 - [SPEC-1291](1291-v1-l1-top-level-nullable-move-equatable-bound.md)：顶层可空 MoveOnly 值类满足 `Equatable` 上界
 - [SPEC-1292](1292-v1-l1-move-value-float-equatable-bound.md)：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
+- [SPEC-1293](1293-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
