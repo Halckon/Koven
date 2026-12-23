@@ -299,11 +299,11 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_mut() else {
             return Ok(());
         };
-        if !state
+        if state
             .plan
             .outer
             .as_ref()
-            .is_some_and(|outer| outer.common_borrow.is_some())
+            .is_none_or(|outer| outer.common_borrow.is_none())
         {
             return Ok(());
         }
